@@ -5,6 +5,7 @@
  * This component owns no rendering itself — it only reflects/drives runtime state.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { createNackaRuntime, type CameraMode, type InspectionHit, type NearbyItem, type NackaRuntime, type PlayerMode, type RuntimeStatus } from '@/game/nackaRuntime';
 import type { WorldSource } from '@/world/types';
 import { applyQualityPreset, GRASS_AVAILABLE, loadRenderOptions, matchesQualityPreset, saveRenderOptions, type RenderOptions, type RenderQuality } from '@/world/render/renderOptions';
@@ -1950,6 +1951,8 @@ export default function App() {
           onCycleWeapon={() => runtimeRef.current?.cycleWeapon()}
         />
       ) : null}
+
+      <SpeedInsights />
     </main>
   );
 }
