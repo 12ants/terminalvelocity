@@ -1,0 +1,55 @@
+# Real elevation
+
+The Mapterhorn ground and what still assumes a flat world. Part of the
+[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+a `logs/` entry.
+
+- ~~**Facades on a slope draw their uphill windows and doors into the hill**~~, and
+  doorsteps on the downhill side need more than a three-riser stoop: done 2026-11-18
+  ([`logs/2026-11-18-door-paths-stage-three.md`](../logs/2026-11-18-door-paths-stage-three.md)).
+  Walls on plots steeper than 4 m stand on a foundation since 2026-11-19, and mapped
+  `steps` are flights since 2026-11-20
+  ([`logs/2026-11-20-mapped-steps.md`](../logs/2026-11-20-mapped-steps.md)).
+- **Flights are only as steep as the eight-metre ground model**, which smooths away the
+  banks real steps climb: the steepest measured rose 0.24 m a metre. A finer ground, or
+  flights given their own rise, would make them read as the stairs they are.
+
+From [`logs/2026-11-07-real-elevation-and-title-screen.md`](../logs/2026-11-07-real-elevation-and-title-screen.md):
+
+- ~~**Turn it on by default again**~~ Done 2026-11-28, asked for before it was cheaper: Hills
+  defaults to Real, and a Flat stored while Flat was the default is moved onto it once
+  ([`logs/2026-11-28-hills-by-default.md`](../logs/2026-11-28-hills-by-default.md)). It still
+  draws at about two thirds of the flat world's frame rate under software WebGL, below.
+- **Measure it on a GPU.** A hilly build writes about three times the vertices of a flat one
+  (landuse 0.66M, roads 0.42M, ground 0.18M at Nacka) and takes 1.6s of build against 0.8s.
+  The ground layers are now tiles, frustum-culled and hidden past the fog's opaque depth
+  (`render/splitGeometryJob.ts`, `render/fogCull.ts`). Software WebGL still draws about 0.5M
+  more triangles a frame than the flat world (roads 259K against 115K, landuse 214K against
+  24K, ground 123K against 18K at Nacka) and runs at about two thirds of its frame rate. A
+  real GPU has not been measured.
+- **A coarser grid in the distance.** An 8m cell 800m away is a few pixels across and a
+  fraction of one tall. The ground mesh and everything cut onto it (latticeDrape.ts,
+  `buildDrapedParkGeometryJob`) would have to change grid together, tile by tile, to stay
+  parallel; with the default 95 degree field of view the fog cull removes little, so this
+  is where the remaining cost is.
+- **The ground under a landuse polygon is drawn and then covered.** The cells wholly inside a
+  polygon's top (`interiorCells`) could be left out of the ground mesh when landuse is drawn.
+- **Bridges are datum lines, not structures in the model.** The terrain model has no decks,
+  so a bridge spans in a straight line between where its chain meets the streets; an arched
+  bridge (Västerbron) is drawn flatter than it is, and a street the model has in a cut under
+  an untagged deck dips into the cut with it.
+- ~~**Tunnel approaches are no longer dug over real ground**: the cut is the model's. A
+  vehicle cannot drive into a tunnel, which it could not see before either.~~ Done
+  2026-11-17: a drivable road tunnel's approaches are dug again, as cuttings opened in the
+  ground, and a vehicle drives through (`logs/2026-11-17-drivable-road-tunnels.md`). Not yet
+  looked at with Hills on Real: see [tunnels and rails](tunnels-and-rails.md).
+- **A few road tops still sit under the ground**: about 0.3% of upward faces at Sergels Torg,
+  Nacka and Gamla Stan, worst 2m (the flat world, measured the same way, is 3% and 5m, its
+  tunnel approaches). Not yet traced.
+- **The bus's speed plan does not know about hills.** `buildRideProfile` (busRouting.ts)
+  plans from the route's plan view alone (`LocalPoint`s, no heights), so the bus takes a
+  climb and a descent at the speed it would take the same curve on the flat.
+- **Lamp shadow decals and signal pools are flat quads** on whatever the ground is under
+  their centre; on a steep street their downhill edge floats.
+- **The far ground past 1.6km is coarse** (64m cells) and water there is still ground
+  coloured, as the flat plane always was.

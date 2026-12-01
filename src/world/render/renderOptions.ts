@@ -1,0 +1,468 @@
+import {
+  DEFAULT_TERRAIN_SETTINGS,
+  normalizeTerrainSettings,
+  type TerrainSettings,
+} from '@/world/terrain/terrain';
+import { COARSE_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import { DEFAULT_WORLD_GENERATION, normalizeWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
+
+/** Which world surfaces to render and at what quality; persisted to localStorage between sessions. */
+export type RenderQuality = 'performance' | 'balanced' | 'high';
+/** The street lamps' light, baked into a map the ground, roads and walls read (lampLightMap.ts):
+ * none, or baked at 4m or 2m a texel. */
+export type LampLightBake = 'off' | 'low' | 'high';
+/** The sun's shadow map: none; baked, drawn again only when the view recentres, the world
+ * changes or something casting moves (the runtime's shadow block); or drawn every frame. */
+export type ShadowMode = 'off' | 'baked' | 'live';
+/** The shadow map's size and reach: each tier's SHADOW_QUALITY. */
+export type ShadowResolution = 'low' | 'medium' | 'high';
+/** A distance, as one of the tiers' own: near is Performance's, medium Balanced's, far High's. */
+export type ViewDistance = 'near' | 'medium' | 'far';
+/** The elevation grid the ground is cut on: 16m or 8m (groundCellSizeFor). */
+export type GroundDetail = 'coarse' | 'fine';
+/** How the ground, the landuse and the pavements are lit: Lambert, or physically based with
+ * the ground's patterns (terrain/surfacePattern.ts). */
+export type LightingModel = 'simple' | 'full';
+/** How often the generated benches and bins stand along a street (streetFurniture.ts). */
+export type PropDensity = 'sparse' | 'normal' | 'dense';
+/** The frame's resolution as a share of the tier's pixel ratio: fixed, or moved by the
+ * render budget (renderBudget.ts) between 35% and 100%. */
+export type ResolutionScale = 'dynamic' | 0.5 | 0.75 | 1;
+/** How the buildings past the full facades are drawn (buildingSkyline.ts): with each one's
+ * own window grid, frames and shop, or with one generic grid that costs less to build. */
+export type DistantBuildings = 'simple' | 'matched';
+
+export interface RenderOptions {
+  /** The preset last chosen: it set the options in QualityPreset and still decides what no
+   * option names (the facade and tree budgets, the pixel ratio). */
+  quality: RenderQuality;
+  ground: boolean;
+  parks: boolean;
+  water: boolean;
+  roads: boolean;
+  buildings: boolean;
+  facades: boolean;
+  /** Street furniture at all, mapped and generated: the Props setting's None. */
+  streetFurniture: boolean;
+  streetLights: boolean;
+  facadeDetails: boolean;
+  cinematicMaterials: boolean;
+  lampLight: LampLightBake;
+  shadows: ShadowMode;
+  shadowResolution: ShadowResolution;
+  /** How far the city is drawn: the skyline, and the fog that hides its edge. */
+  drawDistance: ViewDistance;
+  /** How far the street detail reaches: the level of detail. */
+  detailDistance: ViewDistance;
+  /** How much of the detail distance the buildings are drawn in full (facades, roofs,
+   * doorsteps); past it they are the skyline's (FACADE_DISTANCE_SHARE). */
+  facadeDistance: ViewDistance;
+  distantBuildings: DistantBuildings;
+  groundDetail: GroundDetail;
+  lighting: LightingModel;
+  propDensity: PropDensity;
+  resolution: ResolutionScale;
+  /** Grass blades round the player in the wind, and the wind's gusts across a meadow
+   * (terrain/grassTufts.ts). Switched off for now (GRASS_AVAILABLE): no setting shows it and
+   * a stored one is read as off. */
+  grass: boolean;
+  /** The PS2 look (retroLook.ts): a 448-line frame upscaled with hard pixels, 16-bit
+   * colour, the smallest shadow map, and a shorter, foggier draw distance. On by default,
+   * because it is also the cheapest way to draw the world. */
+  retro: boolean;
+  /** Draws every collision frame, contact and suspension ray the physics world is
+   * actually solving, over the top of the scene. See physics/debugRenderer.ts. */
+  physicsWireframe: boolean;
+  /**
+   * The explicit debug/editor override for backlog item 9's surface-visibility split:
+   * draws every road in range, including tunnels and fully-covered ground roads that
+   * `surfaceVisibility` (`./surfaceVisibility.ts`) hides by default. Only ever exposed
+   * from the developer panel, itself gated behind `?dev=1` (see devMode.ts) — a normal
+   * player never reaches this flag, and it never affects which roads exist in `WorldData`
+   * or are routable, only which ones get a drawn surface.
+   */
+  debugShowHiddenRoads: boolean;
+  /** How tall the mapped landuse stands and how its edges slope — the ground both the
+   * renderer and the physics world read. See terrain.ts. */
+  terrain: TerrainSettings;
+  /** How much of the map the world is generated from, and how: buildings, roads, trees.
+   * Applied to the map data before the renderer and the colliders see it; see
+   * worldGeneration.ts. */
+  world: WorldGeneration;
+}
+
+/** Whether the grass can be had at all. Off for now: the setting is hidden and a stored one
+ * is read as off; the layer and its tests stay, so it comes back by turning this on. */
+export const GRASS_AVAILABLE = false;
+
+/** What pressing a quality tier sets. Anything changed afterwards makes the settings Custom
+ * (matchesQualityPreset) until a tier is pressed again. The PS2 look, the street lights and
+ * the world's own settings are not the tier's: they are what the player is looking at, not
+ * how well it is drawn. */
+export type QualityPreset = Pick<RenderOptions,
+  | 'cinematicMaterials' | 'facadeDetails' | 'lampLight' | 'shadows' | 'shadowResolution'
+  | 'drawDistance' | 'detailDistance' | 'facadeDistance' | 'distantBuildings' | 'groundDetail'
+  | 'lighting' | 'streetFurniture' | 'propDensity' | 'resolution'>;
+
+/** Each tier as it drew before the options were its own: Performance, the default since
+ * 2026-11-29, has no shadow map, no baked lamp light and no cinematic materials, sees as
+ * far as its own tier, and cuts and lights the ground the cheap way. */
+export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPreset>>> = {
+  performance: {
+    cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
+    drawDistance: 'near', detailDistance: 'near', facadeDistance: 'medium', distantBuildings: 'matched',
+    groundDetail: 'coarse', lighting: 'simple',
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic',
+  },
+  balanced: {
+    cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
+    drawDistance: 'medium', detailDistance: 'medium', facadeDistance: 'medium', distantBuildings: 'matched',
+    groundDetail: 'fine', lighting: 'full',
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic',
+  },
+  high: {
+    cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
+    drawDistance: 'far', detailDistance: 'far', facadeDistance: 'medium', distantBuildings: 'matched',
+    groundDetail: 'fine', lighting: 'full',
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic',
+  },
+};
+
+const PRESET_KEYS = Object.keys(QUALITY_PRESETS.performance) as Array<keyof QualityPreset>;
+
+/** The options with `quality` pressed: its preset over everything it sets. */
+export function applyQualityPreset(options: RenderOptions, quality: RenderQuality): RenderOptions {
+  return { ...options, quality, ...QUALITY_PRESETS[quality] };
+}
+
+/** Whether every option the tier sets is still what it set; false is Custom. */
+export function matchesQualityPreset(options: RenderOptions): boolean {
+  const preset = QUALITY_PRESETS[options.quality];
+  return PRESET_KEYS.every((key) => options[key] === preset[key]);
+}
+
+/** The real ground with no landuse relief over it, since 2026-11-29: the mounds were made-up
+ * heights over a surveyed ground that already has the hills, and their banks a seam at every
+ * polygon edge. The relief is still a choice (Height differences); DEFAULT_TERRAIN_SETTINGS
+ * stays the relief's own settings for when it is on. */
+const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: false };
+
+export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
+  quality: 'performance', ground: true, parks: true, water: true,
+  roads: true, buildings: true, facades: true, streetLights: true,
+  ...QUALITY_PRESETS.performance,
+  grass: false, retro: true, physicsWireframe: false,
+  debugShowHiddenRoads: false,
+  terrain: { ...DEFAULT_GROUND },
+  world: { ...DEFAULT_WORLD_GENERATION },
+};
+
+export const RENDER_OPTIONS_STORAGE_KEY = 'nacka:render-options';
+const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
+const SURFACES = ['ground', 'parks', 'water', 'roads', 'buildings', 'facades', 'streetFurniture'] as const;
+const FLAGS = ['physicsWireframe', 'grass', 'retro', 'streetLights', 'debugShowHiddenRoads'] as const;
+/** Flags a tier sets. Before the tiers were presets they were on in a stored payload while
+ * the tier ignored them (Performance drew neither), so a payload from then reads them as
+ * the tier's and the player's together. */
+const PRESET_FLAGS = ['cinematicMaterials', 'facadeDetails'] as const;
+const CHOICES = {
+  lampLight: ['off', 'low', 'high'],
+  shadows: ['off', 'baked', 'live'],
+  shadowResolution: ['low', 'medium', 'high'],
+  drawDistance: ['near', 'medium', 'far'],
+  detailDistance: ['near', 'medium', 'far'],
+  facadeDistance: ['near', 'medium', 'far'],
+  distantBuildings: ['simple', 'matched'],
+  groundDetail: ['coarse', 'fine'],
+  lighting: ['simple', 'full'],
+  propDensity: ['sparse', 'normal', 'dense'],
+  resolution: ['dynamic', 0.5, 0.75, 1],
+} as const satisfies Partial<Record<keyof QualityPreset, readonly unknown[]>>;
+
+/**
+ * A stored or authored payload as options. Whatever a tier sets and the payload does not say
+ * comes from its tier's preset, so an old payload, from before the options were there, draws
+ * as its tier drew. That one's two shadow and resolution switches are read into the options
+ * that took their place: low-quality shadows are the small map, a fixed resolution is 100%.
+ */
+export function normalizeRenderOptions(raw: unknown): RenderOptions {
+  if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_RENDER_OPTIONS };
+  const input = raw as Record<string, unknown>;
+  const quality = typeof input.quality === 'string' && (QUALITIES as readonly string[]).includes(input.quality)
+    ? input.quality as RenderQuality
+    : DEFAULT_RENDER_OPTIONS.quality;
+  const options = applyQualityPreset({ ...DEFAULT_RENDER_OPTIONS }, quality);
+  for (const surface of SURFACES) {
+    if (typeof input[surface] === 'boolean') options[surface] = input[surface];
+  }
+  for (const flag of FLAGS) {
+    if (typeof input[flag] === 'boolean') options[flag] = input[flag];
+  }
+  const fromPresets = typeof input.lighting === 'string';
+  for (const flag of PRESET_FLAGS) {
+    if (typeof input[flag] !== 'boolean') continue;
+    options[flag] = fromPresets ? input[flag] : options[flag] && input[flag];
+  }
+  if (input.highQualityShadows === false) options.shadowResolution = 'low';
+  if (input.dynamicResolution === false) options.resolution = 1;
+  const pick = <K extends keyof typeof CHOICES>(key: K): void => {
+    const value = input[key];
+    if ((CHOICES[key] as readonly unknown[]).includes(value)) (options as unknown as Record<string, unknown>)[key] = value;
+  };
+  for (const key of Object.keys(CHOICES) as Array<keyof typeof CHOICES>) pick(key);
+  if (!GRASS_AVAILABLE) options.grass = false;
+  options.terrain = normalizeTerrainSettings(input.terrain, DEFAULT_GROUND);
+  options.world = normalizeWorldGeneration(input.world);
+  return options;
+}
+
+/**
+ * Stamped on what `saveRenderOptions` stores. A browser stores every option whenever any one
+ * is changed, so a stored value that was the default of its day says nothing about what the
+ * player wanted; the stamp says which defaults a payload was written under.
+ *
+ * - Before 1: Hills defaulted to Flat (2026-11-07 to 2026-11-28), so an unstamped Flat is
+ *   read as the default of this day. A Flat stored with a stamp is the player's own.
+ * - Before 2: quality defaulted to Balanced (until 2026-11-29), so a Balanced stored before
+ *   then is read as Performance, today's default, with everything Performance sets. A
+ *   Balanced stored since is a choice.
+ * - Before 3: the landuse relief (Height differences) defaulted to Mapped (until
+ *   2026-11-29), so a relief stored before then is read as off, today's default.
+ */
+export const RENDER_OPTIONS_REVISION = 3;
+
+export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
+  try {
+    const stored = storage.getItem(RENDER_OPTIONS_STORAGE_KEY);
+    if (!stored) return { ...DEFAULT_RENDER_OPTIONS };
+    const raw: unknown = JSON.parse(stored);
+    let options = normalizeRenderOptions(raw);
+    const stamp = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).revision : undefined;
+    const revision = typeof stamp === 'number' && Number.isFinite(stamp) ? stamp : 0;
+    if (revision < 1 && options.terrain.elevation === 0) {
+      options.terrain = { ...options.terrain, elevation: DEFAULT_TERRAIN_SETTINGS.elevation };
+    }
+    if (revision < 2 && options.quality === 'balanced') options = applyQualityPreset(options, DEFAULT_RENDER_OPTIONS.quality);
+    if (revision < 3 && options.terrain.enabled) {
+      options.terrain = { ...options.terrain, enabled: DEFAULT_GROUND.enabled };
+    }
+    return options;
+  } catch {
+    return { ...DEFAULT_RENDER_OPTIONS };
+  }
+}
+
+export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: RenderOptions): void {
+  try {
+    storage.setItem(RENDER_OPTIONS_STORAGE_KEY, JSON.stringify({ ...options, revision: RENDER_OPTIONS_REVISION }));
+  } catch {
+    // Persistence is best-effort.
+  }
+}
+
+/** Lamp caps half as large again as when streets were lit every 30m (STREET_LAMP_SPACING),
+ * so the cap still reaches as far down the street as it did.
+ *
+ * Performance's skyline is short of the others' because the fog is tied to it
+ * (fogDensityFor) and the fog is what culls the ground (fogCull.ts): over real elevation the
+ * ground, landuse and roads in view are most of a frame's vertices, and each 100 m the fog
+ * comes in drops a band of them out of every frame. */
+export const RENDER_QUALITY = {
+  performance: { pixelRatio: 1, facadeInstances: 1_400, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 300, treeInstances: 1_600 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 6_000, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 630, treeInstances: 6_000 },
+  high: { pixelRatio: 2, facadeInstances: 10_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 975, treeInstances: 9_000 },
+} as const;
+
+/** The tier whose distance each ViewDistance is. */
+const VIEW_DISTANCE_TIER: Readonly<Record<ViewDistance, RenderQuality>> = { near: 'performance', medium: 'balanced', far: 'high' };
+/** The tier whose shadow map each ShadowResolution is (SHADOW_QUALITY). */
+const SHADOW_RESOLUTION_TIER: Readonly<Record<ShadowResolution, RenderQuality>> = { low: 'performance', medium: 'balanced', high: 'high' };
+/** Metres a texel of the lamp light map covers, by bake (lampLightMap.ts' LAMP_MAP_TEXEL is the
+ * fine one). A pool is 15m across, so 4m still reads as a pool, if a soft one. */
+const LAMP_LIGHT_TEXEL: Readonly<Record<Exclude<LampLightBake, 'off'>, number>> = { low: 4, high: 2 };
+/** Generated street furniture per metre of street, against the normal spacing. */
+const PROP_DENSITY: Readonly<Record<PropDensity, number>> = { sparse: 0.5, normal: 1, dense: 2 };
+
+/**
+ * The elevation grid a snapshot loaded under these options is cut on, in metres, or null for
+ * the flat world (Hills 0), which ignores any grid. The grid belongs to the snapshot (its
+ * sampler, the physics' ground and every draped layer read the same one), so a change of it
+ * is a new load of the place, not a rebuild: see the runtime's applyRenderOptions.
+ */
+export function groundCellSizeFor(options: Pick<RenderOptions, 'groundDetail' | 'terrain'>): number | null {
+  if (!(options.terrain.elevation > 0)) return null;
+  return options.groundDetail === 'coarse' ? COARSE_ELEVATION_CELL_SIZE : ELEVATION_CELL_SIZE;
+}
+
+/** How far the street detail reaches with the PS2 look on, at most, metres: the lamps,
+ * furniture and near buildings of the console's short sight line. The skyline beyond it
+ * reaches RETRO_SKYLINE_DISTANCE. */
+export const RETRO_BUILDING_DISTANCE = 400;
+/** How far buildings are drawn at all with the PS2 look on. Short of the plain look's,
+ * under its thicker fog, but far past the street detail: the city reads as far as its
+ * roads do rather than stopping a few blocks out while the street lights carry on. */
+export const RETRO_SKYLINE_DISTANCE = 850;
+
+/** The lowest the render budget pulls the building distance to, as a fraction of the
+ * tier's. Below this the near buildings' edge came in to a couple of blocks, which is a
+ * pop-in a player sees, while the frame time it saved was small next to the facade cap's;
+ * the cap and the resolution still go all the way down. */
+const MIN_DISTANCE_SCALE = 0.75;
+
+/** Share of the building distance within which buildings are drawn in full, by the Full
+ * facades option: facades, a roof each, shadows and doorsteps. Past it they are the
+ * skyline, merged per cell. Medium, half, is what every tier drew before it was an option;
+ * near is for a slower machine, now that the skyline is drawn as the facades are. */
+const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.3, medium: 0.5, far: 0.75 };
+
+export interface EffectiveRenderQuality {
+  pixelRatioCap: number;
+  /** The PS2 look (retroLook.ts). */
+  retro: boolean;
+  shadows: boolean;
+  /** The shadow map drawn every frame rather than baked (the runtime's shadow block). */
+  liveShadows: boolean;
+  shadowTier: RenderQuality;
+  facadeInstances: number;
+  /** How far the street detail reaches: the lamps, furniture, signals and post boxes round
+   * the street layer's anchor, which follows the player (threeWorld's buildStreetInto), and
+   * the footpaths, plus a restream's drift, round the snapshot's. */
+  buildingDistance: number;
+  /** Within this, buildings are drawn in full (threeWorld's near tier): facades, roofs,
+   * shadows. Measured to the nearest point of a building cell, see buildingSkyline.ts. */
+  nearBuildingDistance: number;
+  /** Out to this, every building is drawn as the merged skyline. Never pulled in by the
+   * render budget: a cell is one draw call, and the fog is set by this distance. */
+  skylineDistance: number;
+  streetLightInstances: number;
+  /** Trees scattered through the world's landuse polygons — see vegetation.ts. Instanced
+   * per cell, so this bounds geometry and shadow-map cost rather than draw calls. */
+  treeInstances: number;
+  secondaryDetails: boolean;
+  cinematicMaterials: boolean;
+  /** Metres a texel of the baked lamp light map covers, or 0 for none: then the street keeps
+   * the flat night fill, and the shaders skip the fetch (no map is bound). */
+  lampLightTexel: number;
+  /** The patches, stripes and plots over the ground and landuse (terrain/surfacePattern.ts). */
+  surfacePatterns: boolean;
+  /** The grass blades round the player, in the wind, and the gusts across a meadow
+   * (terrain/grassTufts.ts, SurfacePattern.sway). */
+  grassBlades: boolean;
+  /** Lambert in place of the physically based shading on the ground, the landuse and the
+   * pavements (worldMaterials.ts' groundSurfaceMaterial): the largest surfaces on screen,
+   * all but rough and unlit by anything but the sun, the sky and the lamps, where PBR's
+   * specular term costs a frame for a sheen nobody sees at the PS2 look's resolution. */
+  simpleLighting: boolean;
+  /** Generated street furniture against the normal spacing (streetFurniture.ts). */
+  propDensity: number;
+  /** The skyline with each building's own facade grid (true) or the generic one. */
+  matchedSkyline: boolean;
+}
+
+export function resolveEffectiveRenderQuality(
+  options: RenderOptions,
+  budgetScale: number,
+): EffectiveRenderQuality {
+  const tier = RENDER_QUALITY[options.quality];
+  const scale = Math.min(1, Math.max(0.35, budgetScale));
+  const distanceScale = Math.max(MIN_DISTANCE_SCALE, scale);
+  const detail = RENDER_QUALITY[VIEW_DISTANCE_TIER[options.detailDistance]].buildingDistance;
+  const sight = RENDER_QUALITY[VIEW_DISTANCE_TIER[options.drawDistance]].skylineDistance;
+  const buildingDistance = Math.max(1, Math.round(
+    (options.retro ? Math.min(detail, RETRO_BUILDING_DISTANCE) : detail) * distanceScale,
+  ));
+  const skylineDistance = options.retro ? Math.min(sight, RETRO_SKYLINE_DISTANCE) : sight;
+  const full = options.lighting === 'full';
+  return {
+    pixelRatioCap: tier.pixelRatio * (options.resolution === 'dynamic' ? scale : options.resolution),
+    retro: options.retro,
+    shadows: options.shadows !== 'off',
+    liveShadows: options.shadows === 'live',
+    // The PS2 look keeps its shadows on the smallest map: a 448-line frame cannot show the
+    // finer texels of the larger ones, and the shadow pass is the cost the look trims.
+    shadowTier: options.retro ? 'performance' : SHADOW_RESOLUTION_TIER[options.shadowResolution],
+    facadeInstances: Math.max(1, Math.round(tier.facadeInstances * scale)),
+    buildingDistance,
+    nearBuildingDistance: Math.max(1, Math.round(buildingDistance * FACADE_DISTANCE_SHARE[options.facadeDistance])),
+    skylineDistance: Math.max(buildingDistance, skylineDistance),
+    // Not scaled by the budget: the lamps are baked light, one instanced draw, and a
+    // street going dark as the frame rate dips is the wrong thing to give up.
+    streetLightInstances: options.streetLights ? tier.streetLightInstances : 0,
+    treeInstances: Math.max(0, Math.round(tier.treeInstances * scale)),
+    secondaryDetails: options.facadeDetails && scale >= 0.6,
+    cinematicMaterials: options.cinematicMaterials,
+    lampLightTexel: options.lampLight === 'off' ? 0 : LAMP_LIGHT_TEXEL[options.lampLight],
+    // Not scaled by the budget: the ground and the landuse are built once a snapshot, and a
+    // budget change rebuilds only the buildings. The patterns are physically shaded, so they
+    // go with simple lighting: under SwiftShader they cost a suburb's view a few percent.
+    surfacePatterns: full,
+    // Not scaled by the budget either: two draws whose cost is their vertices, a fixed
+    // count, and a frame budget dipping would only make the grass round the player blink.
+    grassBlades: options.grass && full,
+    // Not scaled by the budget: a change of material is a rebuild of the whole ground.
+    simpleLighting: !full,
+    propDensity: PROP_DENSITY[options.propDensity],
+    matchedSkyline: options.distantBuildings === 'matched',
+  };
+}
+
+/**
+ * How opaque the fog is at the skyline distance, expressed as the `density * distance`
+ * product FogExp2 actually reads: `1 - exp(-(d * x)^2)`, so 1.9 is about 97%.
+ *
+ * Buildings are hard-cut at the skyline distance, and the only thing hiding that cut is
+ * fog having already swallowed them. Tying the two together with one number means the
+ * cut stays hidden wherever the distance ends up, rather than the fog being tuned for
+ * one tier and leaking at the others.
+ */
+const FOG_OPACITY_AT_DRAW_DISTANCE = 1.9;
+/** Floor and ceiling on the resulting density. The floor keeps a long-sighted tier from
+ * losing the haze that gives the city its depth; the ceiling stops a degenerate distance
+ * from fogging the world in at arm's length. */
+const MIN_FOG_DENSITY = 0.0016;
+const MAX_FOG_DENSITY = 0.0042;
+/** The PS2 look's fog: thicker at its shorter skyline (2.4 is over 99% opaque there). */
+const RETRO_FOG_OPACITY_AT_DRAW_DISTANCE = 2.4;
+const RETRO_MAX_FOG_DENSITY = 0.0075;
+
+/**
+ * FogExp2 density that reaches the same opacity at whatever skyline distance the tier
+ * settles on.
+ *
+ * It used to follow the near building distance, which the render budget pulls in, so a
+ * struggling machine got thicker fog to hide buildings blinking out. The skyline is not
+ * pulled in by the budget, so the fog no longer needs to close in either: a slower
+ * machine loses facade detail and resolution, not sight of the city.
+ */
+export function fogDensityFor(skylineDistance: number, retro = false): number {
+  const max = retro ? RETRO_MAX_FOG_DENSITY : MAX_FOG_DENSITY;
+  if (!(skylineDistance > 0)) return max;
+  const density = (retro ? RETRO_FOG_OPACITY_AT_DRAW_DISTANCE : FOG_OPACITY_AT_DRAW_DISTANCE) / skylineDistance;
+  return Math.min(max, Math.max(MIN_FOG_DENSITY, density));
+}
+
+/**
+ * `radius` is in shadow-map texels: under PCFShadowMap (see SHADOW_CONFIG in
+ * nackaRuntime) it scales a 5-tap Vogel disk whose rotation is dithered per pixel, so
+ * it buys penumbra width without the banding a fixed-kernel blur produces. Kept at a
+ * roughly constant *world* penumbra across tiers. Texel size is `extent * 2 / mapSize`,
+ * which is not monotonic in tier — `high` widens the frustum over the same 4096 map
+ * that `balanced` uses, so its texels are the *coarser* of the two — and the radii
+ * follow from that rather than from the tier order. All three land near a 31cm soft
+ * edge, so changing quality doesn't visibly change how soft shadows look.
+ */
+const SHADOW_QUALITY = {
+  performance: { mapSize: 2048, radius: 3, normalBias: 0.05, extent: 105 },
+  balanced: { mapSize: 4096, radius: 5, normalBias: 0.04, extent: 130 },
+  high: { mapSize: 4096, radius: 4.5, normalBias: 0.032, extent: 150 },
+} as const;
+
+/**
+ * Resolves the shadow settings for a quality tier. `highQualityShadows` is the HUD's
+ * own opt-out: turning it off drops to the `performance` settings (smaller map, tighter
+ * frustum, less blur) at any tier, which is the cheapest meaningful lever a player has
+ * over frame cost short of changing tier outright.
+ */
+export function shadowQualityFor(quality: RenderQuality, highQualityShadows = true) {
+  return SHADOW_QUALITY[highQualityShadows ? quality : 'performance'];
+}

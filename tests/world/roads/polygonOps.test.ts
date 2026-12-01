@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  bufferPolylines,
+  clipToBox,
+  curvesThatCut,
+  differencePaths,
+  offsetPaths,
+  partitionPolygons,
+  partitionPolygonsJob,
+  polygonArea,
+  type Polygon,
+  toPolygons,
+  unionPaths,
+} from '@/world/roads/polygonOps';
+
+const totalArea = (paths: Parameters<typeof toPolygons>[0]) =>
+  toPolygons(paths).reduce((sum, polygon) => sum + polygonArea(polygon), 0);
+
+describe('polygonOps', () => {
+  it('widens a line into a strip with round ends', () => {
+    const strip = bufferPolylines([[{ x: 0, z: 0 }, { x: 10, z: 0 }]], 2);
+    const polygons = toPolygons(strip);
+    expect(polygons).toHaveLength(1);
+    expect(polygons[0].holes).toHaveLength(0);
+    const expected = 10 * 4 + Math.PI * 4;
+    expect(Math.abs(polygonArea(polygons[0]) - expected) / expected).toBeLessThan(0.02);
+  });
+
+  it('has no strip for a line with no length', () => {
+    expect(bufferPolylines([[{ x: 3, z: 3 }]], 2)).toHaveLength(0);
+    expect(bufferPolylines([[{ x: 3, z: 3 }, { x: 3, z: 3 }]], 2)).toHaveLength(0);
+    expect(bufferPolylines([[{ x: 0, z: 0 }, { x: 5, z: 0 }]], 0)).toHaveLength(0);
+    expect(toPolygons([])).toHaveLength(0);
+  });
+
+  it('joins two crossing strips into one outline', () => {
+    const strips = [
+      ...bufferPolylines([[{ x: -20, z: 0 }, { x: 20, z: 0 }]], 3),
+      ...bufferPolylines([[{ x: 0, z: -20 }, { x: 0, z: 20 }]], 2),
+    ];
+    expect(strips).toHaveLength(2);
+    const joined = toPolygons(unionPaths(strips));
+    expect(joined).toHaveLength(1);
+    expect(joined[0].holes).toHaveLength(0);
+  });
+
+  it('rounds an inside corner when grown and shrunk, and leaves the rest', () => {
+    const strips = unionPaths(bufferPolylines([
+      [{ x: 0, z: 0 }, { x: 40, z: 0 }],
+      [{ x: 0, z: 0 }, { x: 0, z: 40 }],
+    ], 4));
+    const before = toPolygons(strips)[0];
+    const closed = toPolygons(offsetPaths(offsetPaths(strips, 3), -3))[0];
+    // The fillet in the one inside corner: r² (1 - π/4).
+    const fillet = 9 * (1 - Math.PI / 4);
+    expect(polygonArea(closed) - polygonArea(before)).toBeGreaterThan(fillet * 0.8);
+    expect(polygonArea(closed) - polygonArea(before)).toBeLessThan(fillet * 1.3);
+    // Where the inside corner was, there is paving now.
+    const inside = closed.outer.some((point) => point.x > 4.2 && point.x < 6.8 && point.z > 4.2 && point.z < 6.8);
+    expect(inside).toBe(true);
+  });
+
+  it('closes a gap narrower than twice the distance', () => {
+    const strips = unionPaths(bufferPolylines([
+      [{ x: 0, z: 0 }, { x: 60, z: 0 }],
+      [{ x: 0, z: 10 }, { x: 60, z: 10 }],
+    ], 4));
+    expect(toPolygons(strips)).toHaveLength(2);
+    expect(toPolygons(offsetPaths(offsetPaths(strips, 3), -3))).toHaveLength(1);
+  });
+
+  it('cuts one outline out of another, leaving a hole', () => {
+    const big = bufferPolylines([[{ x: 0, z: 0 }, { x: 0.01, z: 0 }]], 10);
+    const small = bufferPolylines([[{ x: 0, z: 0 }, { x: 0.01, z: 0 }]], 4);
+    const ring = toPolygons(differencePaths(big, small));
+    expect(ring).toHaveLength(1);
+    expect(ring[0].holes).toHaveLength(1);
+    const expected = Math.PI * (100 - 16);
+    expect(Math.abs(polygonArea(ring[0]) - expected) / expected).toBeLessThan(0.03);
+    expect(differencePaths([], small)).toHaveLength(0);
+    expect(differencePaths(big, [])).toBe(big);
+  });
+
+  it('keeps only what is inside a box', () => {
+    const strip = bufferPolylines([[{ x: -50, z: 0 }, { x: 50, z: 0 }]], 2);
+    const clipped = clipToBox(strip, { minX: 0, minZ: -10, maxX: 20, maxZ: 10 });
+    expect(Math.abs(totalArea(clipped) - 80)).toBeLessThan(0.5);
+    for (const polygon of toPolygons(clipped)) {
+      for (const point of polygon.outer) {
+        expect(point.x).toBeGreaterThanOrEqual(0);
+        expect(point.x).toBeLessThanOrEqual(20);
+      }
+    }
+  });
+
+  describe('cutting along curves', () => {
+    /** A square ring, clipper units: (x0, y0) to (x1, y1). */
+    const square = (x0: number, y0: number, x1: number, y1: number) => [
+      { X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 },
+    ];
+    // A 20m square of road with a 4m square hole in the middle, wound against the outline
+    // as the clipper's holes are.
+    const road: Polygon = {
+      outer: [{ x: 0, z: 0 }, { x: 20, z: 0 }, { x: 20, z: 20 }, { x: 0, z: 20 }],
+      holes: [[{ x: 8, z: 8 }, { x: 8, z: 12 }, { x: 12, z: 12 }, { x: 12, z: 8 }]],
+    };
+    const rings = [square(0, 0, 2000, 2000), square(800, 800, 1200, 1200)];
+    const crossing = square(1500, 1500, 2500, 2500);
+    const insideRoad = square(200, 200, 400, 400);
+    const aroundRoad = square(-500, -500, 2500, 2500);
+    const beside = square(3000, 0, 4000, 1000);
+    const inHole = square(900, 900, 1100, 1100);
+    const touching = square(2000, 500, 2600, 900);
+
+    it('keeps the curves that cross, touch or lie in the rings and drops the rest', () => {
+      const kept = curvesThatCut(rings, [crossing, insideRoad, aroundRoad, beside, inHole, touching]);
+      expect(kept).toEqual([crossing, insideRoad, touching]);
+      expect(curvesThatCut([], [crossing])).toEqual([]);
+    });
+
+    it('cuts the same pieces with the curves that cut nothing as without them', () => {
+      const area = (pieces: Polygon[]) => pieces.reduce((sum, piece) => sum + polygonArea(piece), 0);
+      const all = partitionPolygons([road], [crossing, insideRoad, aroundRoad, beside, inHole]);
+      const cutting = partitionPolygons([road], [crossing, insideRoad]);
+      // The road less its hole, in three pieces: the corner the crossing curve takes, the
+      // square inside the other, and the rest.
+      expect(Math.abs(area(all) - (400 - 16))).toBeLessThan(1e-6);
+      expect(all).toHaveLength(3);
+      const sorted = (pieces: Polygon[]) => pieces.map((piece) => +polygonArea(piece).toFixed(4)).sort((a, b) => a - b);
+      expect(sorted(all)).toEqual(sorted(cutting));
+      expect(sorted(all)).toEqual([4, 25, 355]);
+      // With nothing that cuts, the road comes back whole, hole and all.
+      const none = partitionPolygons([road], [aroundRoad, beside, inHole]);
+      expect(none).toHaveLength(1);
+      expect(none[0].holes).toHaveLength(1);
+      expect(Math.abs(polygonArea(none[0]) - 384)).toBeLessThan(1e-6);
+    });
+
+    it('cuts a big sheet a cell at a time, into the same ground', () => {
+      // A deck sheet 400 m square with a courtyard, cut across by a quad every 4 m along
+      // two ways: far past what one partition is given whole.
+      // Its outline a vertex every half metre, as a deck's round its ways' kerbs nearly is.
+      const outline: Array<{ x: number; z: number }> = [];
+      for (let at = 0; at < 400; at += 0.5) outline.push({ x: at, z: 0 });
+      for (let at = 0; at < 400; at += 0.5) outline.push({ x: 400, z: at });
+      for (let at = 400; at > 0; at -= 0.5) outline.push({ x: at, z: 400 });
+      for (let at = 400; at > 0; at -= 0.5) outline.push({ x: 0, z: at });
+      const sheet: Polygon = {
+        outer: outline,
+        holes: [[{ x: 150, z: 150 }, { x: 150, z: 250 }, { x: 250, z: 250 }, { x: 250, z: 150 }]],
+      };
+      const quads = [];
+      for (let along = 2; along < 398; along += 8) {
+        quads.push(square(along * 100, 4000, (along + 4) * 100, 6000));
+        quads.push(square(34000, along * 100, 36000, (along + 4) * 100));
+      }
+      const job = partitionPolygonsJob([sheet], quads);
+      let step = job.next();
+      let slices = 0;
+      while (!step.done) {
+        slices += 1;
+        step = job.next();
+      }
+      const pieces = step.value;
+      expect(slices).toBeGreaterThan(4);
+      const area = pieces.reduce((sum, piece) => sum + polygonArea(piece), 0);
+      expect(Math.abs(area - (400 * 400 - 100 * 100))).toBeLessThan(0.01);
+      // No piece crosses a quad's edge: each lies wholly inside the quads or wholly out.
+      for (const piece of pieces) {
+        const xs = piece.outer.map((point) => point.x);
+        const zs = piece.outer.map((point) => point.z);
+        const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 };
+        const inQuad = quads.some((quad) => middle.x * 100 >= quad[0].X && middle.x * 100 <= quad[2].X && middle.z * 100 >= quad[0].Y && middle.z * 100 <= quad[2].Y);
+        for (const point of piece.outer) {
+          const onAQuad = quads.some((quad) => point.x * 100 >= quad[0].X - 1 && point.x * 100 <= quad[2].X + 1 && point.z * 100 >= quad[0].Y - 1 && point.z * 100 <= quad[2].Y + 1);
+          if (inQuad) expect(onAQuad).toBe(true);
+        }
+      }
+    });
+  });
+});

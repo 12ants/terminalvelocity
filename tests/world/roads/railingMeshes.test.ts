@@ -1,0 +1,111 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+
+import { createPropLayer } from '@/physics/propLayer';
+import { createBody } from '@/physics/rigidBody';
+import { box, collider } from '@/physics/types';
+import { createPhysicsWorld } from '@/physics/world';
+import { railingProps } from '@/world/props/registerWorldProps';
+import { RAILING_HEIGHT, type RailingLook, type RailingSection } from '@/world/roads/bridgeRailings';
+import { createRailingBatches, GUARDRAIL_POST_HEIGHT } from '@/world/roads/railingMeshes';
+
+const parapet: RailingLook = { style: 'parapet', height: 1, tone: 1, beams: 1 };
+const guardrail = (beams: 1 | 2): RailingLook => ({ style: 'guardrail', height: 1, tone: 0, beams });
+
+/** A section from (x, 0) three metres along +x, climbing `rise` over it, at full height. */
+const section = (x: number, rise = 0, z = 5): RailingSection => ({
+  a: { x, y: 4, z, height: RAILING_HEIGHT },
+  b: { x: x + 3, y: 4 + rise, z, height: RAILING_HEIGHT },
+});
+
+function instanceBox(mesh: THREE.InstancedMesh, index: number): THREE.Box3 {
+  const matrix = new THREE.Matrix4();
+  mesh.getMatrixAt(index, matrix);
+  mesh.geometry.computeBoundingBox();
+  return mesh.geometry.boundingBox!.clone().applyMatrix4(matrix);
+}
+
+function mesh(group: THREE.Object3D, name: string): THREE.InstancedMesh {
+  return group.getObjectByName(`world:railings:${name}`) as THREE.InstancedMesh;
+}
+
+describe('createRailingBatches', () => {
+  it('builds a parapet section of two blocks whose tops follow the deck up a slope', () => {
+    const { parapet: batch, guardrail: none } = createRailingBatches([{ id: 'deck', look: parapet, sections: [section(0, 0.15)] }]);
+    expect(none).toBeNull();
+    const blocks = mesh(batch!.group, 'blocks');
+    expect(blocks.count).toBe(2);
+    const first = instanceBox(blocks, 0);
+    const second = instanceBox(blocks, 1);
+    expect(second.max.y).toBeGreaterThan(first.max.y);
+    // A metre of wall over the deck at each block's middle (the look's own height).
+    expect(first.getCenter(new THREE.Vector3()).x).toBeCloseTo(0.75, 1);
+    expect(first.max.y - (4 + 0.15 * 0.25)).toBeCloseTo(1, 1);
+    // A wall, thinner than it is long or tall.
+    expect(first.max.z - first.min.z).toBeLessThan(0.3);
+  });
+
+  it('draws a guardrail\'s second beam only on a road given two', () => {
+    const one = createRailingBatches([{ id: 'a', look: guardrail(1), sections: [section(0)] }]).guardrail!;
+    const two = createRailingBatches([{ id: 'b', look: guardrail(2), sections: [section(0)] }]).guardrail!;
+    const scaleOf = (batch: typeof one, slot: number) => {
+      const matrix = new THREE.Matrix4();
+      mesh(batch.group, 'beams').getMatrixAt(slot, matrix);
+      return new THREE.Vector3().setFromMatrixScale(matrix).length();
+    };
+    expect(mesh(one.group, 'beams').count).toBe(2);
+    expect(scaleOf(one, 1)).toBe(0);
+    expect(scaleOf(two, 1)).toBeGreaterThan(0);
+    const post = instanceBox(mesh(one.group, 'posts'), 0);
+    expect(post.max.y - 4).toBeCloseTo(GUARDRAIL_POST_HEIGHT, 1);
+  });
+
+  it('scales a section down with the fade at the end of a ramp', () => {
+    const low: RailingSection = { a: { x: 0, y: 1, z: 0, height: RAILING_HEIGHT / 2 }, b: { x: 3, y: 1, z: 0, height: RAILING_HEIGHT / 2 } };
+    const blocks = mesh(createRailingBatches([{ id: 'r', look: parapet, sections: [low] }]).parapet!.group, 'blocks');
+    expect(instanceBox(blocks, 0).max.y - 1).toBeCloseTo(0.5, 1);
+  });
+});
+
+describe('railingProps', () => {
+  it('makes one breakable prop per section, in the pieces it falls apart into', () => {
+    const { parapet: walls, guardrail: rails } = createRailingBatches([
+      { id: 'a', look: parapet, sections: [section(0), section(3)] },
+      { id: 'b', look: guardrail(2), sections: [section(0, 0, -5)] },
+    ]);
+    const wallProps = railingProps(walls!, 0, 0);
+    expect(wallProps.map((prop) => prop.kind)).toEqual(['railing', 'railing']);
+    expect(wallProps[0].pieces!.map((piece) => piece.id)).toEqual(['a', 'b']);
+    expect(wallProps[0].pieces![0].parts.map((part) => [part.mesh.name, part.index])).toEqual([['world:railings:blocks', 0]]);
+    expect(wallProps[1].pieces![1].parts.map((part) => [part.mesh.name, part.index])).toEqual([['world:railings:blocks', 3]]);
+    const [rail] = railingProps(rails!, 0, 0);
+    expect(rail.pieces!.map((piece) => piece.id)).toEqual(['post', 'beams']);
+    expect(rail.pieces![1].parts).toHaveLength(2);
+    expect(rail.colliders).toHaveLength(3);
+    expect(new Set(wallProps.map((prop) => prop.id)).size).toBe(2);
+  });
+
+  it('gives way to a car at about 25 km/h, and holds one at 18', () => {
+    const struck = (speed: number) => {
+      const world = createPhysicsWorld();
+      const layer = createPropLayer(world);
+      const { parapet: walls } = createRailingBatches([{ id: 'a', look: parapet, sections: [{ a: { x: -1.5, y: 0, z: 0, height: RAILING_HEIGHT }, b: { x: 1.5, y: 0, z: 0, height: RAILING_HEIGHT } }] }]);
+      layer.setProps(railingProps(walls!, 0, 0));
+      layer.update(new THREE.Vector3());
+      const car = createBody({
+        id: 'car', mass: 1500, neverSleep: true,
+        colliders: [collider(box(0.9, 0.6, 2), new THREE.Vector3(0, 0.8, 0))],
+        position: new THREE.Vector3(0, 0, -2.3),
+      });
+      car.linearVelocity.set(0, 0, speed);
+      world.addBody(car);
+      for (let step = 0; step < 60; step += 1) {
+        world.step(1 / 60);
+        layer.sync();
+      }
+      return layer.dislodgedCount();
+    };
+    expect(struck(7)).toBe(1);
+    expect(struck(5)).toBe(0);
+  });
+});

@@ -1,0 +1,76 @@
+import type {
+  DistantBuildings,
+  GroundDetail,
+  LampLightBake,
+  LightingModel,
+  RenderOptions,
+  ResolutionScale,
+  ShadowMode,
+  ShadowResolution,
+  ViewDistance,
+} from '@/world/render/renderOptions';
+import { ChoiceRow, type Choice } from './ChoiceRow';
+
+const LIGHTING: Choice<LightingModel>[] = [{ value: 'simple', label: 'Simple' }, { value: 'full', label: 'Full' }];
+const LAMP_LIGHT: Choice<LampLightBake>[] = [
+  { value: 'off', label: 'Off' }, { value: 'low', label: 'Low' }, { value: 'high', label: 'High' },
+];
+const SHADOWS: Choice<ShadowMode>[] = [
+  { value: 'off', label: 'Off' }, { value: 'baked', label: 'Baked' }, { value: 'live', label: 'Live' },
+];
+const SHADOW_RESOLUTION: Choice<ShadowResolution>[] = [
+  { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' },
+];
+const DISTANCES: Choice<ViewDistance>[] = [
+  { value: 'near', label: 'Near' }, { value: 'medium', label: 'Medium' }, { value: 'far', label: 'Far' },
+];
+const GROUND: Choice<GroundDetail>[] = [{ value: 'coarse', label: 'Coarse' }, { value: 'fine', label: 'Fine' }];
+const DISTANT: Choice<DistantBuildings>[] = [{ value: 'simple', label: 'Simple' }, { value: 'matched', label: 'Matched' }];
+/** None is the street furniture switched off altogether, mapped benches included. */
+const PROPS: Choice<'none' | RenderOptions['propDensity']>[] = [
+  { value: 'none', label: 'None' }, { value: 'sparse', label: 'Sparse' },
+  { value: 'normal', label: 'Normal' }, { value: 'dense', label: 'Dense' },
+];
+const RESOLUTION: Choice<ResolutionScale>[] = [
+  { value: 'dynamic', label: 'Auto' }, { value: 0.5, label: '50%' }, { value: 0.75, label: '75%' }, { value: 1, label: '100%' },
+];
+
+/**
+ * How well the world is drawn: what each quality tier sets (renderOptions.ts' QUALITY_PRESETS),
+ * one row each. Changing one makes the settings Custom until a tier is pressed again.
+ */
+export function GraphicsOptions({ renderOptions, onUpdate }: {
+  renderOptions: RenderOptions;
+  onUpdate: (next: RenderOptions) => void;
+}) {
+  const set = (patch: Partial<RenderOptions>) => onUpdate({ ...renderOptions, ...patch });
+  return (
+    <div className="world-options">
+      <ChoiceRow label="Lighting" hint="ground and pavements: plain, or with sheen and patterns" choices={LIGHTING} value={renderOptions.lighting} onPick={(lighting) => set({ lighting })} />
+      <ChoiceRow label="Lamp light" hint="street lamps' pools, baked into a light map" choices={LAMP_LIGHT} value={renderOptions.lampLight} onPick={(lampLight) => set({ lampLight })} />
+      <ChoiceRow label="Shadows" hint="baked: redrawn when something moves; live: every frame" choices={SHADOWS} value={renderOptions.shadows} onPick={(shadows) => set({ shadows })} />
+      {renderOptions.shadows !== 'off' ? (
+        <ChoiceRow
+          label="Shadow detail"
+          hint={renderOptions.retro ? 'the PS2 look always draws the smallest' : 'the shadow map’s size and reach'}
+          choices={SHADOW_RESOLUTION}
+          value={renderOptions.shadowResolution}
+          onPick={(shadowResolution) => set({ shadowResolution })}
+        />
+      ) : null}
+      <ChoiceRow label="Draw distance" hint="how far the city is seen, and where the fog closes" choices={DISTANCES} value={renderOptions.drawDistance} onPick={(drawDistance) => set({ drawDistance })} />
+      <ChoiceRow label="Detail distance" hint="lamps, benches and signs along the streets" choices={DISTANCES} value={renderOptions.detailDistance} onPick={(detailDistance) => set({ detailDistance })} />
+      <ChoiceRow label="Full facades" hint="how much of that the buildings are drawn in full" choices={DISTANCES} value={renderOptions.facadeDistance} onPick={(facadeDistance) => set({ facadeDistance })} />
+      <ChoiceRow label="Distant buildings" hint="each one's own windows and shop, or a plain grid" choices={DISTANT} value={renderOptions.distantBuildings} onPick={(distantBuildings) => set({ distantBuildings })} />
+      <ChoiceRow label="Ground detail" hint="the hills' grid, 16m or 8m; reloads the place" choices={GROUND} value={renderOptions.groundDetail} onPick={(groundDetail) => set({ groundDetail })} />
+      <ChoiceRow
+        label="Props"
+        hint="benches and bins along the streets"
+        choices={PROPS}
+        value={renderOptions.streetFurniture ? renderOptions.propDensity : 'none'}
+        onPick={(props) => set(props === 'none' ? { streetFurniture: false } : { streetFurniture: true, propDensity: props })}
+      />
+      <ChoiceRow label="Resolution" hint="auto follows the frame rate" choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
+    </div>
+  );
+}

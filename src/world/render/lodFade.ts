@@ -1,0 +1,94 @@
+/**
+ * The cross-fade between the near tier's buildings and the skyline's.
+ *
+ * A building near the player is drawn in full (its facade, roof and plinth); past the near
+ * tier's edge it is the skyline's merged box (buildingSkyline.ts). Swapped outright, every
+ * building crossing that edge changed at once. Instead, over a band inside the edge both are
+ * drawn, each keeping only its share of the pixels by an ordered dither: the near tier's
+ * share falls from all to none across the band while the skyline's rises, pixel for pixel
+ * the complement, so no pixel is drawn by both and none by neither.
+ *
+ * The edge is a circle round the point the near tier was chosen round, and its radius the
+ * distance it was chosen to: the near tier holds every building within it (whole cells, so
+ * more besides), which is what lets the skyline drop out entirely inside the band without a
+ * hole. It moves only when a near tier is swapped in, so what each side draws never runs
+ * ahead of what the other has built.
+ */
+import * as THREE from 'three';
+
+export interface LodFadeUniforms {
+  uLodCenter: { value: THREE.Vector2 };
+  /** The near tier's edge, metres; below 0 nothing fades and each side draws everything. */
+  uLodRadius: { value: number };
+  /** How far inside the edge the fade starts, metres. */
+  uLodBand: { value: number };
+}
+
+/** Metres over which one tier dissolves into the other: a building or two across, enough
+ * that the dither reads as a soft edge rather than a stripe of noise. */
+export const LOD_FADE_BAND = 24;
+
+export function createLodFadeUniforms(): LodFadeUniforms {
+  return {
+    uLodCenter: { value: new THREE.Vector2() },
+    uLodRadius: { value: -1 },
+    uLodBand: { value: LOD_FADE_BAND },
+  };
+}
+
+/** Points the fade at a near tier swapped in round (x, z) out to `radius`, or off. */
+export function setLodFade(uniforms: LodFadeUniforms, x: number, z: number, radius: number | null): void {
+  uniforms.uLodCenter.value.set(x, z);
+  uniforms.uLodRadius.value = radius ?? -1;
+}
+
+/**
+ * `uLodSide` is the material's own: 1 for the skyline, drawn past the edge, -1 for the near
+ * tier, drawn inside it, and 0 for a material on neither side (a skyline cell the near tier
+ * does not cover). `lodFade(worldXZ)` discards the fragment the other side keeps.
+ */
+export const LOD_FADE_PARS_GLSL = `
+  uniform vec2 uLodCenter;
+  uniform float uLodRadius;
+  uniform float uLodBand;
+  uniform float uLodSide;
+  float lodBayer4(vec2 fragCoord) {
+    ivec2 cell = ivec2(mod(fragCoord, 4.0));
+    const float threshold[16] = float[16](
+      0.0, 8.0, 2.0, 10.0,
+      12.0, 4.0, 14.0, 6.0,
+      3.0, 11.0, 1.0, 9.0,
+      15.0, 7.0, 13.0, 5.0
+    );
+    return (threshold[cell.x + cell.y * 4] + 0.5) / 16.0;
+  }
+  void lodFade(vec2 worldXZ) {
+    if (uLodRadius < 0.0 || abs(uLodSide) < 0.5) return;
+    float band = max(uLodBand, 1e-3);
+    float past = smoothstep(uLodRadius - band, uLodRadius, distance(worldXZ, uLodCenter));
+    float threshold = lodBayer4(gl_FragCoord.xy);
+    if (uLodSide > 0.0 ? past <= threshold : past > threshold) discard;
+  }
+`;
+
+/**
+ * Brings a built-in material (a near roof's MeshStandardMaterial) into the near side of the
+ * fade, after whatever it already does before compiling. Its program is keyed apart from
+ * the unfaded one's.
+ */
+export function withLodFade<T extends THREE.Material>(material: T, uniforms: LodFadeUniforms): T {
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
+    Object.assign(shader.uniforms, uniforms, { uLodSide: { value: -1 } });
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vLodWorldXZ;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvLodWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec2 vLodWorldXZ;\n${LOD_FADE_PARS_GLSL}`)
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nlodFade(vLodWorldXZ);');
+  };
+  material.customProgramCacheKey = () => `${key()}|lodFade`;
+  return material;
+}

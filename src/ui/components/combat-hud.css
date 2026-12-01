@@ -1,0 +1,40 @@
+/* Health, weapon and tally, low and centred over the stamina meter, in the same square
+   monochrome tokens; only the health running low takes a colour. */
+.combat-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 160px;
+  z-index: 24;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  color: var(--game-ui-text);
+  font: 700 9px/1 ui-monospace, monospace;
+  letter-spacing: .14em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+  white-space: nowrap;
+}
+.combat-track {
+  width: 96px;
+  height: 10px;
+  padding: 1px;
+  border: 1px solid var(--game-ui-border);
+  outline: 1px solid rgba(0, 0, 0, .6);
+  background: var(--game-ui-bg);
+}
+.combat-fill {
+  height: 100%;
+  background: var(--game-ui-accent);
+  transition: width .15s linear;
+}
+.combat-track.is-low .combat-fill { background: #d8322a; }
+.combat-weapon,
+.combat-tally {
+  padding: 2px 5px;
+  border: 1px solid var(--game-ui-border);
+  background: var(--game-ui-bg);
+}
+/* Out of ammunition: the one other thing in the strip that takes a colour. */
+.combat-weapon.is-empty { color: #ff6a5a; border-color: #d8322a; }

@@ -1,0 +1,26 @@
+# Facades
+
+Facade layout, shopfronts and ornament. Part of the [backlog](README.md); anything
+finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+
+From [`logs/2026-11-01-stoops-off-the-carriageway.md`](../logs/2026-11-01-stoops-off-the-carriageway.md)
+and the four logs before it:
+
+- **Canopies, awnings and balconies have nothing to stand on or bump into.** All three
+  are overhead, so only a jump or a wall climb meets them, and both pass through.
+  Stoops are stood on (`doorstepSurfaceAt`), but a stoop's side does not stop a walker,
+  who steps up onto it as onto a kerb.
+- **The drawn road is wider than the real one.** The provider widens every class past
+  OSM's lanes for driving, so in an old-town lane the road covers the pavement and the
+  doorsteps that stood on it go too. The tiles carry no per-way width or lane count, so
+  giving them back means narrowing a street where buildings stand close on both sides.
+- **The ornament bitfield is full.** `ORNAMENT_BITS.signBoard` is bit 23, the last a
+  float32 carries exactly. The next per-wall flag needs a spare component (`aFacadeColor`
+  and `aDoorGlass` are vec3s) or packing elsewhere, not a new bit.
+- **A shop in a storey under 2.85m** still gets its shop door and its neon above the
+  ground storey, but no display glass. Real ones are rare; a 2.8m floor is a tagging
+  artefact as often as not.
+- **Measure the facade shader on a real GPU.** It does more per pixel than before. Every
+  figure so far is SwiftShader. Since 2026-11-29 so does the skyline, which draws each
+  building's own windows, frames and shop band (Distant buildings: Matched), and both
+  discard pixels over the fade band between them (`lodFade.ts`).

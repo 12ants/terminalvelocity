@@ -1,0 +1,106 @@
+# Performance
+
+Frame time, build slices, draw calls, shadows, measurement gaps. Part of the
+[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+a `logs/` entry.
+
+Ranked, with sizes measured on the live deployment, in
+[`performance/2026-11-08-load-and-frame-guide.md`](../performance/2026-11-08-load-and-frame-guide.md).
+The `performance/*` files linked below were not carried over in the split from `nacka`;
+their figures survive only as quoted here and in `PROGRESS.md` and `docs/logs/`.
+
+The evidence slice is done — see
+[`performance/2026-08-04-baseline.md`](../performance/2026-08-04-baseline.md). The terrain
+ground-height query now has a spatial index (10.7x faster, measured; see
+[`performance/2026-08-05-terrain-spatial-index.md`](../performance/2026-08-05-terrain-spatial-index.md)
+and `docs/logs/2026-08-05-terrain-spatial-index.md`). In priority order, and deliberately
+narrow:
+
+- **Performance is the default tier since 2026-11-29** (16 m ground grid, Lambert ground,
+  450 m sight line, no drawing under the loading curtain;
+  [`logs/2026-11-29-performance-default.md`](../logs/2026-11-29-performance-default.md)).
+  Left from that pass: `perf:baseline`'s scenario names still say `initial-balanced` for
+  what is now not the default. The landuse is a mesh per tile and variant since the same
+  day, without the surface patterns; with them (Balanced, High) it is still a draw call
+  and a material per polygon, since each pattern's frame is the polygon's own uniform
+  ([`logs/2026-11-29-facades-and-fast-driving.md`](../logs/2026-11-29-facades-and-fast-driving.md)).
+- **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
+  frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
+  ranked until this exists.
+- **The world rebuilds every ~5 seconds during play.** Six then eight completed
+  replacements inside a 30-second capture, every capture ending mid-build. Measured in
+  counts, not milliseconds, so it is real regardless of renderer. Check replacement count
+  against distance travelled from the streaming anchor before changing anything.
+- **Build slices overrun the frame budget 4-11x** (worst 72ms, 186ms, 112ms). The
+  scheduler cannot interrupt a slice, so some generator steps are simply too coarse.
+  `buildScheduler.ts` now reports a per-slice duration histogram
+  (`WorldBuildDiagnostics.sliceHistogram`), so the next capture can show whether this is a
+  few outliers or most slices — that data didn't exist before. The tree scatter now yields
+  every few hundred cells (2026-10-10, warm worst slice ~2-5 ms; the first use of the
+  shared building grid is still one ~10 ms block). The lamps, signals and neon-sign
+  placement stages are sliced generators too now (2026-10-13), as is the lamp light map
+  bake. Not fixed by the terrain index above —
+  that made per-query terrain lookups cheaper, not the scheduler's inability to interrupt a
+  slice mid-way; a same-host repeat capture after the index landed still showed
+  `worstSliceMs`/`elapsedMs` move (in the noisy, unhelpful direction), consistent with this
+  sandbox's already-documented host-contention variance rather than a regression.
+- **Long single slices on real data.** The bucket merge (~135 ms) and the ramp
+  relaxation are sliced since 2026-11-01: the worst warm slice at Sergels Torg went from
+  149 ms to 28 ms (`docs/logs/2026-11-01-improvements-round.md`). Still one slice each:
+  `orderRoadDrawing` for the largest bucket (11-25 ms), the water loop's cold first run
+  (~68 ms, warm ~25 ms), `indexRoads` (11-12 ms measured here), and the deck quad
+  index's grid filing (5-20 ms in nacka's measurement).
+- **A small sidewalk cut can still take about 110 ms** (`polygonOps.ts`'s
+  `partitionPolygons`): Clipper's strictly-simple pass, which splits outlines pinched where
+  two contours cross, is quadratic in the pieces, and neighbouring landuse patches that share
+  stretches of edge make many (central Sydney: 90 by 128 m, 18 curves, 39 shared edges; 9 ms
+  without the pass). Since 2026-11-28 a big partition is cut into 96 m cells and doubled
+  contours are dropped ([`logs/2026-11-28-world-anywhere.md`](../logs/2026-11-28-world-anywhere.md)),
+  but cells do not help one this small, and 398 of 1,145 pieces in a deck at Sergels torg are
+  pinched, so running the pass only when needed saves nothing. Splitting pinches ourselves
+  would.
+- **No hardware capture of the opening load's shader timeline.** Every figure so far is
+  SwiftShader, which compiles one program at a time.
+- **Draw calls at balanced quality** (1072 for 225 buildings, 3221 roads, 949 parks, before
+  the skyline). Since 2026-11-01 the buildings past the near tier are one draw per 128 m
+  cell and the near tier is about half as many buildings; not yet re-measured. Ranked
+  last: most likely of the three to be a software-rendering artifact.
+- ~~**Street detail runs out ahead of a long drive.**~~ Done 2026-11-09: the street layer
+  follows the player (`docs/logs/2026-11-09-street-layer-follows-player.md`), and keeps up
+  at the car's boost since the same day's streaming pass
+  (`docs/logs/2026-11-09-world-keeps-up-at-speed.md`): a street rebuild is 80-215 ms over
+  300-400 slices at Nacka (Node), was 257-454 ms over 700-820. The pavements were four
+  fifths of it. Not yet measured in a browser, and the skyline only builds when nothing
+  else is.
+- **The next CPU hogs of a full rebuild** (profiled 2026-11-09 at Nacka, Node, share of a
+  full rebuild's CPU): the first street layer of a snapshot plans its pavements from
+  scratch (about a quarter; the plan cache is per snapshot), `planRoadCorridorsJob` (11%),
+  `buildRoadGeometry` with `roadDeckSamples` and the drape (10%), `planRoadJunctionsJob`
+  (7%), park geometry (5%), the road elevation profiles (5%), the tree scatter (4%). Most of
+  a new snapshot is the old one's ground again; carrying per-way results across snapshots
+  (pavement runs, road ribbons) is the large win left, and needs a way to tell that a way
+  and everything round it are unchanged between two snapshots.
+- **`perf:drive` is Node only.** It models a frame as a fixed draw cost plus the builder's
+  pump; check the same drives in a browser (`perf:baseline`) and on a GPU before tuning
+  `FAST_WORLD_BUILD_BUDGET_MS` or the street lead further.
+- **Trees are one instanced batch per kind**, so every tree is in every shadow pass. Per
+  cell (as the skyline is) the shadow camera would cull all but the nearest few; the props
+  registry addresses trees by batch name and index, so it moves with them.
+- **The GPU upload of a swapped-in world is one frame.** The build is sliced, but its
+  geometry reaches the GPU on the first frame that draws it.
+- **Two programs still link after the curtain**: the boxman's and the shadow depth
+  material's, 1.2-3.3s each under SwiftShader on a first visit (seen 2026-11-01 by logging
+  links in the page). The shader warm-up world has no boxman and draws no shadow pass.
+- **The skyline by day has not been looked at**: the opening keeps the clock at night and
+  the screenshot script could not move it.
+- The capture sampler records one sample per rendered frame, so sample counts collapse
+  exactly when frames are slowest. A wall-clock-paced sampler, or a minimum sample count
+  rather than a fixed duration, would fix it.
+- **Capture schema gap**: JS heap size and instanced-mesh counts are in the backlog's
+  required metric list but not in `PerformanceCaptureSnapshot`/`PerformanceReport` yet.
+  Needs a deliberate `schemaVersion: 2` bump, not a quiet field addition.
+- **Building-collider terrain lookups** (`buildingColliders.ts`/`buildingLayer.ts`) still
+  call the plain linear `terrainHeightAt`, not the new indexed version — left alone because
+  they're cached per building id and gated behind a 25m refresh-distance check, a different
+  cost profile from the per-query hot paths the index was built for. Revisit only if a
+  measurement shows it matters.

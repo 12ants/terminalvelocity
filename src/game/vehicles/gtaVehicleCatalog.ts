@@ -1,0 +1,46 @@
+/**
+ * The spawnable vehicles, as the spawn menu lists them.
+ *
+ * Pure data. Three GLBs are gta11's own (Sketchbook's car, helicopter and airplane) and
+ * still carry the metadata Sketchbook reads off them: which nodes are wheels, rotors and
+ * control surfaces, and which hidden boxes and spheres make up the collision hull. See
+ * gtaVehicleModel.ts for how that metadata becomes this game's physics. The Winnebago is
+ * a plain model with no such markers; winnebagoModel.ts declares the same things for it.
+ */
+
+export const GTA_VEHICLE_KINDS = ['sedan', 'helicopter', 'airplane', 'winnebago'] as const;
+export type GtaVehicleKind = typeof GTA_VEHICLE_KINDS[number];
+
+/**
+ * Sketchbook units to metres. Its character is 1.03 units tall and the boxman stands
+ * 1.75m here (boxmanModel.ts), and at the same factor its car is 4.2m long, which is a
+ * small hatchback, so one scale holds for the character and every vehicle.
+ */
+export const GTA_VEHICLE_SCALE = 1.7;
+
+interface GtaVehicleDefinition {
+  kind: GtaVehicleKind;
+  /** What the spawn menu calls it. */
+  label: string;
+  /** Kilograms. Decides what it shoves aside and what shoves it. */
+  mass: number;
+  /** How the frame loop drives it. */
+  handling: 'car' | 'helicopter' | 'airplane';
+  /** What the scene is multiplied by to be in metres. */
+  scale: number;
+}
+
+export const GTA_VEHICLES: Record<GtaVehicleKind, GtaVehicleDefinition> = {
+  // The onana car's own mass, because the sedan is driven through the same
+  // applyCarControls, whose drag and forces are sized for it.
+  sedan: { kind: 'sedan', label: 'Sedan', mass: 1250, handling: 'car', scale: GTA_VEHICLE_SCALE },
+  helicopter: { kind: 'helicopter', label: 'Helicopter', mass: 1400, handling: 'helicopter', scale: GTA_VEHICLE_SCALE },
+  airplane: { kind: 'airplane', label: 'Airplane', mass: 700, handling: 'airplane', scale: GTA_VEHICLE_SCALE },
+  // A loaded Chieftain is about five tonnes. Its scene arrives in metres already
+  // (winnebagoModel.ts), so nothing is left to scale.
+  winnebago: { kind: 'winnebago', label: 'Winnebago', mass: 5000, handling: 'car', scale: 1 },
+};
+
+/** How many spawned vehicles stand in the world at once. A spawn past this removes the
+ * oldest, so a player tapping SPAWN does not fill the street with rigid bodies. */
+export const MAX_GTA_VEHICLES = 8;

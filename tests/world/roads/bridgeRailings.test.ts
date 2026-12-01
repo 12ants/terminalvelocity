@@ -1,0 +1,273 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import {
+  railingHeightForLift,
+  buildLineRailingGeometry,
+  lineRailingSectionsJob,
+  railingLookFor,
+  roadRailingSections,
+  RAILING_MIN_SPAN,
+  SECTION_LENGTH,
+  type RailingSection,
+} from '@/world/roads/bridgeRailings';
+import type { RoadElevationProfile } from '@/world/roads/roadElevationProfile';
+import type { WorldRoad } from '@/world/types';
+
+/** A straight ten-metre carriageway, plus the deck samples a profile would hand it. */
+function deck(lift: number, structure: WorldRoad['structure'] = 'bridge') {
+  const road: WorldRoad = {
+    id: 'span', kind: 'primary', width: 10, structure, layer: 1,
+    points: [{ x: 0, z: 0 }, { x: 40, z: 0 }],
+  };
+  const base = 0.17;
+  const points = road.points;
+  const elevations = points.map(() => base + lift);
+  const lifts = points.map(() => lift);
+  return { road, points, elevations, lifts };
+}
+
+describe('railingHeightForLift', () => {
+  it('is nothing at grade, and full height once the deck is a structure', () => {
+    expect(railingHeightForLift(0)).toBe(0);
+    expect(railingHeightForLift(0.4)).toBe(0);
+    expect(railingHeightForLift(4)).toBeGreaterThan(1);
+  });
+
+  it('grows monotonically with lift, so a ramp gains its parapet gradually instead of popping', () => {
+    const heights = [0, 0.5, 1.2, 1.4, 1.6, 1.8, 2, 3].map((lift) => railingHeightForLift(lift));
+    for (let index = 1; index < heights.length; index += 1) {
+      expect(heights[index]).toBeGreaterThanOrEqual(heights[index - 1]);
+    }
+    // Genuinely partway up at mid-ramp — not a threshold dressed up as a ramp.
+    const middle = railingHeightForLift(1.6);
+    expect(middle).toBeGreaterThan(0.2);
+    expect(middle).toBeLessThan(railingHeightForLift(2));
+  });
+
+  it('starts a ramp\'s railing only once it is 1.2m off the ground', () => {
+    expect(railingHeightForLift(1.15)).toBe(0);
+    expect(railingHeightForLift(1.3)).toBeGreaterThan(0);
+  });
+});
+
+describe('a railing along a line', () => {
+  const line = (lift: (x: number) => number) => Array.from({ length: 13 }, (_, step) => ({ x: step * 5, y: 4, z: 0, lift: lift(step * 5) }));
+  const xs = (geometry: THREE.BufferGeometry | null) => {
+    if (!geometry) return [];
+    const position = geometry.getAttribute('position');
+    return Array.from({ length: position.count }, (_, index) => position.getX(index));
+  };
+
+  it('stands along the whole of a line that is off the ground', () => {
+    const geometry = buildLineRailingGeometry([line(() => 5)], 1.2);
+    expect(geometry).not.toBeNull();
+    expect(Math.min(...xs(geometry))).toBeLessThan(0.1);
+    expect(Math.max(...xs(geometry))).toBeGreaterThan(59.9);
+  });
+
+  it('has nothing where the deck is under the least lift a parapet starts at', () => {
+    // Climbing: on the ground at x = 0, five metres up at x = 60.
+    const geometry = buildLineRailingGeometry([line((x) => x / 12)], 1.2);
+    // 1.2m is reached at x = 14.4: no post before it.
+    expect(Math.min(...xs(geometry))).toBeGreaterThan(14);
+    expect(buildLineRailingGeometry([line(() => 1)], 1.2)).toBeNull();
+    expect(buildLineRailingGeometry([], 1.2)).toBeNull();
+  });
+
+  it('is left open where the road carries on', () => {
+    const geometry = buildLineRailingGeometry([line(() => 5)], 1.2, (x) => x > 20 && x < 40);
+    const posts = xs(geometry);
+    expect(posts.filter((x) => x > 21 && x < 39)).toEqual([]);
+    expect(posts.some((x) => x < 20)).toBe(true);
+    expect(posts.some((x) => x > 40)).toBe(true);
+  });
+});
+
+
+/** The two feet of every section, for asserting where railings stand. */
+const feet = (sections: readonly RailingSection[]) => sections.flatMap((section) => [section.a, section.b]);
+
+describe('roadRailingSections', () => {
+  it('rails a long bridge end to end on both sides, a section every three metres', () => {
+    const { road, points, elevations, lifts } = deck(0.3);
+    const sections = roadRailingSections(road, points, elevations, lifts);
+    for (const side of [1, -1]) {
+      const own = sections.filter((section) => Math.sign(section.a.z) === side);
+      expect(own.length).toBe(Math.round(40 / SECTION_LENGTH));
+      expect(Math.min(...feet(own).map((foot) => foot.x))).toBeLessThan(0.1);
+      expect(Math.max(...feet(own).map((foot) => foot.x))).toBeGreaterThan(39.9);
+      for (const section of own) expect(Math.hypot(section.b.x - section.a.x, section.b.z - section.a.z)).toBeCloseTo(40 / 13, 6);
+    }
+    // At full parapet height over the deck, the tag's floor.
+    for (const foot of feet(sections)) expect(foot.height).toBeCloseTo(railingHeightForLift(4), 6);
+  });
+
+  it('leaves a culvert\'s short bridge bare', () => {
+    const road: WorldRoad = {
+      id: 'culvert', kind: 'residential', width: 8, structure: 'bridge', layer: 1,
+      points: [{ x: 0, z: 0 }, { x: 10, z: 0 }],
+    };
+    expect(10).toBeLessThan(RAILING_MIN_SPAN);
+    expect(roadRailingSections(road, road.points, [1.17, 1.17], [1, 1])).toEqual([]);
+  });
+
+  it('starts a ramp\'s railing where it is 1.2m up, and keeps each end at its own height', () => {
+    // Sampled every two metres, as a profile is: the fade is read at each sample and run
+    // straight between them.
+    const liftAt = (x: number) => (x < 40 ? 4.5 - (2.3 * x) / 40 : 2.2 - (2.2 * (x - 40)) / 40);
+    const road: WorldRoad = {
+      id: 'approach', kind: 'primary', width: 10,
+      points: Array.from({ length: 41 }, (_, step) => ({ x: step * 2, z: 0 })),
+    };
+    const lifts = road.points.map((point) => liftAt(point.x));
+    const elevations = lifts.map((lift) => 0.17 + lift);
+    const sections = roadRailingSections(road, road.points, elevations, lifts);
+    // 1.2m is reached at x = 40 + 40 * (1 / 2.2), about 58.2.
+    expect(Math.max(...feet(sections).map((foot) => foot.x))).toBeLessThan(58.2);
+    const fading = sections.find((section) => section.a.x > 41 && Math.abs(section.a.height - section.b.height) > 0.01);
+    expect(fading).toBeDefined();
+    for (const foot of feet(sections)) expect(foot.height).toBeGreaterThanOrEqual(0.18);
+  });
+
+  it('stands along both edges of a deck, inside its paved width, on the deck', () => {
+    const { road, points, elevations, lifts } = deck(4.5);
+    const sections = roadRailingSections(road, points, elevations, lifts);
+    const zs = feet(sections).map((foot) => foot.z);
+    expect(Math.max(...zs)).toBeCloseTo(5 - 0.3, 6);
+    expect(Math.min(...zs)).toBeCloseTo(-(5 - 0.3), 6);
+    for (const foot of feet(sections)) expect(foot.y).toBeCloseTo(elevations[0], 6);
+  });
+
+  it('builds nothing for a road lying on the ground, however long', () => {
+    const plain = deck(0.3, 'ground');
+    expect(roadRailingSections(plain.road, plain.points, plain.elevations, plain.lifts)).toEqual([]);
+  });
+
+  it('stands both sides on a deck that falls across its width', () => {
+    // A deck lying across a bank, its +offset kerb (the +z side here) 40cm above the other.
+    const { road, points, elevations, lifts } = deck(4.5);
+    const tilts = points.map(() => 0.4);
+    const sections = roadRailingSections(road, points, elevations, lifts, undefined, tilts);
+    for (const side of [1, -1]) {
+      const deckAtRail = elevations[0] + side * ((5 - 0.3) / 5) * (0.4 / 2);
+      for (const foot of feet(sections).filter((candidate) => Math.sign(candidate.z) === side)) expect(foot.y).toBeCloseTo(deckAtRail, 6);
+    }
+  });
+
+  it('keeps to the deck through a bend rather than cutting the corner', () => {
+    const road: WorldRoad = {
+      id: 'bend', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: 0, z: 0 }, { x: 40, z: 0 }, { x: 40, z: 40 }],
+    };
+    const sections = roadRailingSections(road, road.points, road.points.map(() => 4.67), road.points.map(() => 4.5));
+    for (const foot of feet(sections)) {
+      expect(foot.x).toBeLessThanOrEqual(45);
+      expect(foot.z).toBeLessThanOrEqual(45);
+      expect(foot.z).toBeGreaterThanOrEqual(-5);
+    }
+  });
+
+  it('keeps the railing over a road on another level, and opens it for a narrow path that joins', () => {
+    const joining = (height: number, width: number): Map<string, RoadElevationProfile> => new Map([['joining', {
+      roadId: 'joining', structure: 'bridge', layer: 1, width, unresolvedCrossings: [],
+      samples: [
+        { point: { x: 20, z: -20 }, height, distanceAlong: 0 },
+        { point: { x: 20, z: 20 }, height, distanceAlong: 40 },
+      ],
+    } satisfies RoadElevationProfile]]);
+    const { road, points, elevations, lifts } = deck(4.5);
+    const plain = roadRailingSections(road, points, elevations, lifts);
+    expect(roadRailingSections(road, points, elevations, lifts, joining(0.14, 8))).toEqual(plain);
+    const path = roadRailingSections(road, points, elevations, lifts, joining(4.67, 0.6));
+    for (const section of path) {
+      expect(Math.max(section.a.x, section.b.x) < 19.7 || Math.min(section.a.x, section.b.x) > 20.3).toBe(true);
+    }
+  });
+
+  it('leaves both carriageways open where bridge decks join', () => {
+    const profile: RoadElevationProfile = {
+      roadId: 'joining-road', structure: 'bridge', layer: 1, width: 8, unresolvedCrossings: [],
+      samples: [
+        { point: { x: 20, z: -20 }, height: 4.67, distanceAlong: 0 },
+        { point: { x: 20, z: 20 }, height: 4.67, distanceAlong: 40 },
+      ],
+    };
+    const { road, points, elevations, lifts } = deck(4.5);
+    const sections = roadRailingSections(road, points, elevations, lifts, new Map([[profile.roadId, profile]]));
+    for (const section of sections) {
+      const low = Math.min(section.a.x, section.b.x);
+      const high = Math.max(section.a.x, section.b.x);
+      expect(high < 16 || low > 24).toBe(true);
+    }
+    expect(sections.some((section) => section.a.x < 10)).toBe(true);
+    expect(sections.some((section) => section.a.x > 30)).toBe(true);
+  });
+});
+
+describe('lineRailingSectionsJob', () => {
+  const run = (job: Generator<void, RailingSection[], void>) => {
+    let step = job.next();
+    while (!step.done) step = job.next();
+    return step.value;
+  };
+  const line = (lift: (x: number) => number) => Array.from({ length: 13 }, (_, step) => ({ x: step * 5, y: 4, z: 0, lift: lift(step * 5) }));
+
+  it('rails a line off the ground end to end, and nothing under the least lift', () => {
+    const sections = run(lineRailingSectionsJob([line(() => 5)], 1.2));
+    expect(Math.min(...feet(sections).map((foot) => foot.x))).toBeLessThan(0.1);
+    expect(Math.max(...feet(sections).map((foot) => foot.x))).toBeGreaterThan(59.9);
+    expect(run(lineRailingSectionsJob([line(() => 1)], 1.2))).toEqual([]);
+  });
+
+  it('is left open where the road carries on', () => {
+    const sections = run(lineRailingSectionsJob([line(() => 5)], 1.2, (x) => x > 20 && x < 40));
+    for (const section of sections) expect(Math.max(section.a.x, section.b.x) <= 20 || Math.min(section.a.x, section.b.x) >= 40).toBe(true);
+  });
+});
+
+describe('railingLookFor', () => {
+  const looks = (kind: string) => Array.from({ length: 200 }, (_, index) => railingLookFor(`${kind}-${index}`, kind));
+
+  it('gives a bridge the same look every time', () => {
+    expect(railingLookFor('way/123', 'primary')).toEqual(railingLookFor('way/123', 'primary'));
+  });
+
+  it('gives a bridge one look across the tiles and the pieces it was cut into', () => {
+    // One mapped way, clipped by two tiles and split in two in one of them.
+    const ids = [
+      'maplibre:transportation:14/9014/4818:244888230:0',
+      'maplibre:transportation:14/9014/4818:244888230:1',
+      'maplibre:transportation:14/9015/4818:244888230:0',
+    ];
+    for (let probe = 0; probe < 40; probe += 1) {
+      const looks = ids.map((id) => railingLookFor(id.replace('244888230', String(244888230 + probe)), 'secondary'));
+      expect(looks[1]).toEqual(looks[0]);
+      expect(looks[2]).toEqual(looks[0]);
+    }
+  });
+
+  it('never puts a motorway guardrail along a footbridge', () => {
+    for (const look of looks('path')) expect(look.style).toBe('parapet');
+  });
+
+  it('puts most motorways behind a guardrail, two beams high', () => {
+    const motorway = looks('motorway');
+    const share = motorway.filter((look) => look.style === 'guardrail').length / motorway.length;
+    expect(share).toBeGreaterThan(0.7);
+    expect(share).toBeLessThan(0.9);
+    for (const look of motorway) if (look.style === 'guardrail') expect(look.beams).toBe(2);
+  });
+
+  it('gives most streets a concrete parapet, of a height and a tone of its own', () => {
+    const street = looks('residential');
+    const parapets = street.filter((look) => look.style === 'parapet');
+    expect(parapets.length / street.length).toBeGreaterThan(0.65);
+    expect(parapets.length / street.length).toBeLessThan(0.85);
+    for (const look of parapets) {
+      expect(look.height).toBeGreaterThanOrEqual(0.85);
+      expect(look.height).toBeLessThanOrEqual(1.05);
+    }
+    expect(new Set(parapets.map((look) => look.tone)).size).toBe(3);
+    for (const look of street) if (look.style === 'guardrail') expect(look.beams).toBe(1);
+  });
+});

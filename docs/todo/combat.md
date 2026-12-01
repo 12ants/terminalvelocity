@@ -1,0 +1,51 @@
+# Combat
+
+The enemies and the weapons (`src/game/combat/`, 2026-11-27). Part of the
+[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+a `logs/` entry. Built in
+[`logs/2026-11-27-enemies-and-weapons.md`](../logs/2026-11-27-enemies-and-weapons.md).
+
+- **No pathfinding.** A box heads straight for the walker and walks along a wall it is
+  stopped by, turning back at a corner. That gets round a building but not out of a closed
+  courtyard. A navigation grid from the building footprints would do it.
+- ~~Boxes pass through vehicles, and a car cannot run one over.~~ Done 2026-11-27: vehicles
+  block them, and a car, the bus or a train going faster than 4 m/s kills one it is in
+  ([`logs/2026-11-27-combat-sound-and-run-overs.md`](../logs/2026-11-27-combat-sound-and-run-overs.md)).
+  Still open: they pass over anything lower than the controller's step (a bench, a kerb),
+  since their height is the ground's, not the obstacle's.
+- **In a vehicle, enemies still chase but neither spawn nor hurt.** Getting into a car is
+  the way out of a fight (and now a way to fight back), which may not be what a story
+  wants.
+- **Each box is moved through the walker's character controller**, which walks every
+  body's bounds on every call. Eight boxes cost what eight walkers would. The static
+  broadphase grid item in [`play.md`](play.md) would fix both.
+- **A prop shot loose rocks rather than settles on its side.** The engine turns a loose
+  body about its origin, which the prop generators put at the base. Struck by a car, props
+  behave the same; it shows more here, since a weapon hits a prop standing still.
+- **The weapons are box models at a fixed point by the right hand**, not on the boxman's
+  arm bone (`arm_lower.R`).
+  - The walk and run clips swing the arm without them.
+  - There is no aiming pose and no swing clip: the crowbar's swing is the pivot's own
+    rotation.
+- **The reticle sits over the walker's head** for most aims. That is where a far aim
+  point projects from a camera behind and above the chest. An over-the-shoulder camera
+  while armed would move it off.
+- ~~No sound.~~ Done 2026-11-27: shots, the swing and its thud, a box hit and killed, a
+  prop broken, a vehicle wrecked and the walker hurt or knocked down, each made in the
+  browser (`game/audio/combatSounds.ts`), with a Sound effects switch. Not placed in space:
+  a box killed by a train down the street sounds as close as one at the walker's feet.
+- ~~No ammunition, reloading or pickups.~~ Done 2026-11-27 with the inventory: guns are
+  found in places and fed rounds, a shot spends one, and boxes drop ammunition
+  ([`logs/2026-11-27-inventory.md`](../logs/2026-11-27-inventory.md)). Still no reloading:
+  a gun fires straight from what is carried.
+- **Nothing combat does is saved.**
+  - The damage ledger is per session: a lamp shot twice and reloaded needs three shots
+    again.
+  - Props knocked over stay down only for the session, as with a car.
+- **Not every vehicle can be hurt.**
+  - The onana car is shoved by shots but takes no damage; only the spawned gta vehicles
+    have hit points.
+  - The bus and trains are immune, as carried bodies.
+- ~~Shader compiles on first sight.~~ Not so: the start-up warm-up's `renderer.compile`
+  walks hidden objects too, and the combat meshes are in the scene before it runs, so the
+  weapons, tracers, puffs and boxes are compiled with everything else.

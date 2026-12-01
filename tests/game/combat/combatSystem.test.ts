@@ -1,0 +1,484 @@
+import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import { createCombatSystem, type CombatTickInput, type CombatVehicle, type CombatWorld } from '@/game/combat/combatSystem';
+import { ENEMY } from '@/game/combat/enemies';
+import { hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, VEHICLE_HEALTH } from '@/game/combat/health';
+import { WEAPONS, type WeaponKind } from '@/game/combat/weapons';
+import type { ItemStack } from '@/game/inventory/inventory';
+import { createBody } from '@/physics/rigidBody';
+import { box, collider, CATEGORY_BUILDINGS, CATEGORY_CAR, CATEGORY_PROPS } from '@/physics/types';
+import { createPhysicsWorld, type PhysicsWorld } from '@/physics/world';
+
+const DT = 1 / 60;
+
+function setup(options: {
+  vehicles?: CombatVehicle[];
+  canSpawnAt?: (x: number, z: number) => boolean;
+  /** What is carried, and how many rounds for each gun: everything, and plenty, unless
+   * the test is about running out. */
+  carried?: Set<WeaponKind>;
+  rounds?: Partial<Record<WeaponKind, number>>;
+  room?: boolean;
+} = {}) {
+  const physics = createPhysicsWorld();
+  const vehicles = options.vehicles ?? [];
+  const wreck = vi.fn((vehicle: CombatVehicle) => { vehicle.wrecked = true; });
+  const carried = options.carried ?? new Set<WeaponKind>(['crowbar', 'pistol', 'shotgun']);
+  const rounds: Partial<Record<WeaponKind, number>> = options.rounds ?? { pistol: 999, shotgun: 999 };
+  const pockets: ItemStack[] = [];
+  const world: CombatWorld = {
+    physics,
+    groundAt: () => 0,
+    canSpawnAt: options.canSpawnAt ?? (() => true),
+    vehicles: () => vehicles,
+    wreck,
+    hasWeapon: (kind) => carried.has(kind),
+    rounds: (kind) => (kind === 'crowbar' ? null : rounds[kind] ?? 0),
+    spendRound: (kind) => {
+      if (kind === 'crowbar') return true;
+      if ((rounds[kind] ?? 0) <= 0) return false;
+      rounds[kind] = (rounds[kind] ?? 0) - 1;
+      return true;
+    },
+    take: (stacks) => {
+      if (options.room === false) return false;
+      pockets.push(...stacks);
+      return true;
+    },
+  };
+  for (const vehicle of vehicles) physics.addBody(vehicle.body);
+  const combat = createCombatSystem(world);
+  let now = 0;
+  const base = (): CombatTickInput => ({
+    now,
+    dt: DT,
+    position: new THREE.Vector3(0, 0, 0),
+    aimYaw: 0,
+    aimPitch: 0,
+    walkerBody: null,
+    onFoot: true,
+    armed: true,
+    trigger: false,
+    enemiesOn: false,
+    random: () => 0.5,
+  });
+  const run = (seconds: number, overrides: Partial<CombatTickInput> = {}) => {
+    for (let t = 0; t < Math.round(seconds / DT); t += 1) {
+      now += DT;
+      combat.tick({ ...base(), ...overrides, now });
+      physics.step(DT);
+    }
+  };
+  return { physics, combat, world, wreck, run, now: () => now, carried, rounds, pockets };
+}
+
+/** A post box standing `z` metres ahead, anchored like the prop layer's. */
+function postBox(physics: PhysicsWorld, z: number) {
+  const body = createBody({
+    id: 'prop:box',
+    type: 'static',
+    colliders: [collider(box(0.25, 0.7, 0.25), new THREE.Vector3(0, 0.7, 0))],
+    position: new THREE.Vector3(0, 0, z),
+    userData: { layer: 'props', propId: 'box', propKind: 'mailbox', mass: 60, anchorImpulse: 3_000, category: CATEGORY_PROPS },
+  });
+  physics.addBody(body);
+  return body;
+}
+
+describe('guns', () => {
+  it('wears a post box down and knocks it loose at the last hit, away from the walker', () => {
+    const { physics, combat, run } = setup();
+    const listener = vi.fn();
+    physics.onDislodge(listener);
+    const post = postBox(physics, 8);
+    combat.selectWeapon('pistol');
+    const shotsNeeded = Math.ceil(PROP_HEALTH.mailbox / WEAPONS.pistol.damage);
+    // One cooldown short of the shot that breaks it.
+    run(WEAPONS.pistol.cooldown * (shotsNeeded - 1) - DT, { trigger: true });
+    expect(post.type).toBe('static');
+    run(WEAPONS.pistol.cooldown + DT, { trigger: true });
+    expect(post.type).toBe('dynamic');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(combat.ledger.destroyedCount()).toBe(1);
+    // Goes over away from the walker. Not checked lying still: a loose box in this engine
+    // turns about its base, and rocks rather than settles on its side.
+    let leaned = 1;
+    const up = new THREE.Vector3();
+    for (let t = 0; t < 60; t += 1) {
+      run(DT);
+      leaned = Math.min(leaned, up.set(0, 1, 0).applyQuaternion(post.quaternion).y);
+    }
+    expect(post.position.z).toBeGreaterThan(8);
+    expect(leaned).toBeLessThan(0.5);
+  });
+
+  it('dips onto something low it can damage, under a level aim', () => {
+    const { physics, combat, run } = setup();
+    // A bench-height crate six metres ahead: its top is well under the chest a shot
+    // leaves from, so a level shot passes over it.
+    const crate = createBody({
+      id: 'prop:crate', type: 'static', colliders: [collider(box(0.6, 0.25, 0.3), new THREE.Vector3(0, 0.25, 0))],
+      position: new THREE.Vector3(0, 0, 6),
+      userData: { layer: 'props', propId: 'crate', propKind: 'bench', mass: 40, anchorImpulse: 900, category: CATEGORY_PROPS },
+    });
+    physics.addBody(crate);
+    combat.selectWeapon('pistol');
+    run(DT * 2, { trigger: true });
+    expect(combat.ledger.remaining('prop:crate', PROP_HEALTH.bench)).toBe(PROP_HEALTH.bench - WEAPONS.pistol.damage);
+  });
+
+  it('stops at a wall: what is behind it is not hit', () => {
+    const { physics, combat, run } = setup();
+    physics.addBody(createBody({
+      id: 'wall', type: 'static', colliders: [collider(box(3, 3, 0.2))], position: new THREE.Vector3(0, 1.5, 4),
+      userData: { category: CATEGORY_BUILDINGS },
+    }));
+    const post = postBox(physics, 8);
+    combat.selectWeapon('pistol');
+    run(5, { trigger: true });
+    expect(post.type).toBe('static');
+    expect(combat.ledger.destroyedCount()).toBe(0);
+  });
+
+  it('kills a box a little off the aim through the assist, and counts it', () => {
+    const { combat, run, now } = setup();
+    const enemy = combat.spawnEnemyAt(Math.sin(0.07) * 15, Math.cos(0.07) * 15, 0, 0, now());
+    combat.selectWeapon('pistol');
+    run(WEAPONS.pistol.cooldown * 2 + DT, { trigger: true, enemiesOn: true });
+    expect(enemy.diedAt).not.toBeNull();
+    expect(combat.director.kills).toBe(1);
+    expect(combat.reading(true).kills).toBe(1);
+  });
+
+  it('wrecks a vehicle once its health is gone, and throws it up', () => {
+    const body = createBody({
+      id: 'vehicle:sedan', mass: 1250, colliders: [collider(box(0.9, 0.7, 2.1), new THREE.Vector3(0, 0.7, 0))],
+      position: new THREE.Vector3(0, 0, 10),
+    });
+    const sedan: CombatVehicle = { id: 'gta-sedan-1', kind: 'sedan', body, wrecked: false };
+    const { combat, wreck, run } = setup({ vehicles: [sedan] });
+    combat.selectWeapon('pistol');
+    const shots = Math.ceil(VEHICLE_HEALTH.sedan / WEAPONS.pistol.damage);
+    run(WEAPONS.pistol.cooldown * (shots - 1) + DT * 2, { trigger: true });
+    expect(wreck).toHaveBeenCalledTimes(1);
+    expect(sedan.wrecked).toBe(true);
+    expect(body.linearVelocity.y).toBeGreaterThan(1);
+  });
+
+  it('does nothing holstered, or unarmed', () => {
+    const { physics, combat, run } = setup();
+    const post = postBox(physics, 3);
+    run(3, { trigger: true });
+    combat.selectWeapon('pistol');
+    run(3, { trigger: true, armed: false });
+    expect(post.type).toBe('static');
+    expect(combat.weapon.shots).toBe(0);
+  });
+});
+
+describe('the crowbar', () => {
+  it('hits a box within reach, twice to kill, and not one out of reach', () => {
+    const { combat, run, now } = setup();
+    const near = combat.spawnEnemyAt(0, 1.6, 0, 0, now());
+    const far = combat.spawnEnemyAt(4, 6, 0, 0, now());
+    combat.selectWeapon('crowbar');
+    run(DT, { trigger: true, enemiesOn: true });
+    expect(near.hp).toBe(ENEMY.maxHp - WEAPONS.crowbar.damage);
+    expect(far.hp).toBe(ENEMY.maxHp);
+    run(WEAPONS.crowbar.cooldown + DT * 2, { trigger: true, enemiesOn: true });
+    expect(near.diedAt).not.toBeNull();
+    expect(far.diedAt).toBeNull();
+  });
+
+  it('dents the post box it is swung at', () => {
+    const { physics, combat, run } = setup();
+    postBox(physics, 1.2);
+    combat.selectWeapon('crowbar');
+    run(DT * 2, { trigger: true });
+    expect(combat.ledger.remaining('prop:box', PROP_HEALTH.mailbox)).toBe(PROP_HEALTH.mailbox - WEAPONS.crowbar.damage);
+  });
+});
+
+describe('the inventory', () => {
+  const tick = (combat: ReturnType<typeof setup>['combat'], t: number, overrides: Partial<CombatTickInput> = {}) => combat.tick({
+    now: t, dt: DT, position: new THREE.Vector3(), aimYaw: 0, aimPitch: 0, walkerBody: null,
+    onFoot: true, armed: true, trigger: false, enemiesOn: false, random: () => 0.5, ...overrides,
+  });
+
+  it('draws only a weapon that is carried', () => {
+    const { combat } = setup({ carried: new Set(['crowbar']) });
+    expect(combat.selectWeapon('pistol')).toBe(false);
+    expect(combat.weapon.drawn).toBeNull();
+    expect(combat.selectWeapon('crowbar')).toBe(true);
+    expect(combat.weapon.drawn).toBe('crowbar');
+  });
+
+  it('cycles through carried weapons only', () => {
+    const { combat } = setup({ carried: new Set(['crowbar', 'shotgun']) });
+    const seen: Array<WeaponKind | null> = [];
+    for (let i = 0; i < 3; i += 1) {
+      combat.cycleWeapon();
+      seen.push(combat.weapon.drawn);
+    }
+    expect(seen).toEqual(['crowbar', 'shotgun', null]);
+  });
+
+  it('spends a round a shot, then clicks dry and fires nothing', () => {
+    const { combat, rounds } = setup({ rounds: { pistol: 2 } });
+    combat.selectWeapon('pistol');
+    let t = 0;
+    const results = [];
+    for (let i = 0; i < 4; i += 1) {
+      t += WEAPONS.pistol.cooldown + DT;
+      results.push(tick(combat, t, { trigger: true }));
+    }
+    expect(rounds.pistol).toBe(0);
+    expect(results.map((result) => result.dry)).toEqual([false, false, true, true]);
+    expect(results[0].sounds).toContain('pistol');
+    expect(results[2].sounds).toEqual(['empty']);
+    expect(combat.reading(false).ammo).toBe(0);
+  });
+
+  it('shows no flash or kick for an empty gun: nothing fired', () => {
+    const { combat } = setup({ rounds: { pistol: 1 } });
+    combat.selectWeapon('pistol');
+    tick(combat, 1, { trigger: true });
+    expect(combat.weapon.lastAttackAt).toBe(1);
+    const dry = tick(combat, 1 + WEAPONS.pistol.cooldown + DT, { trigger: true });
+    expect(dry.dry).toBe(true);
+    expect(combat.weapon.lastAttackAt).toBe(1);
+  });
+
+  it('spends one shell a shotgun shot, whatever its pellets', () => {
+    const { combat, rounds } = setup({ rounds: { shotgun: 5 } });
+    combat.selectWeapon('shotgun');
+    tick(combat, 1, { trigger: true });
+    expect(rounds.shotgun).toBe(4);
+    expect(combat.reading(false).ammo).toBe(4);
+  });
+
+  it('holsters a weapon no longer carried on the next tick', () => {
+    const { combat, carried } = setup();
+    combat.selectWeapon('pistol');
+    carried.delete('pistol');
+    const result = tick(combat, 1, { trigger: true });
+    expect(combat.weapon.drawn).toBeNull();
+    expect(result.sounds).toEqual([]);
+  });
+
+  it('reads no ammunition for the crowbar or empty hands', () => {
+    const { combat } = setup();
+    expect(combat.reading(false).ammo).toBeNull();
+    combat.selectWeapon('crowbar');
+    expect(combat.reading(false).ammo).toBeNull();
+  });
+
+  it('heals up to the maximum, and no further', () => {
+    const { combat, now } = setup();
+    hurtPlayer(combat.health, 70, now());
+    combat.heal(40);
+    expect(combat.health.hp).toBe(70);
+    combat.heal(40);
+    expect(combat.health.hp).toBe(PLAYER_HEALTH.max);
+  });
+});
+
+describe('ammunition dropped by a box', () => {
+  const tick = (combat: ReturnType<typeof setup>['combat'], t: number, overrides: Partial<CombatTickInput> = {}) => combat.tick({
+    now: t, dt: DT, position: new THREE.Vector3(), aimYaw: 0, aimPitch: 0, walkerBody: null,
+    onFoot: true, armed: true, trigger: false, enemiesOn: true, random: () => 0, ...overrides,
+  });
+  /** Kills a box at (0, 1.5) with the crowbar, which drops what random() = 0 decides. */
+  const killOne = (state: ReturnType<typeof setup>) => {
+    const enemy = state.combat.spawnEnemyAt(0, 1.5, 0, 0, 0);
+    state.combat.selectWeapon('crowbar');
+    enemy.hp = 1;
+    tick(state.combat, 1, { trigger: true });
+    expect(enemy.diedAt).not.toBeNull();
+  };
+
+  it('is left where the box died, and picked up by walking onto it', () => {
+    const state = setup();
+    killOne(state);
+    expect(state.combat.pickups()).toHaveLength(1);
+    const [pickup] = state.combat.pickups();
+    expect(pickup.stacks[0].item).toBe('pistol-rounds');
+    // Away from it, nothing; onto it, taken.
+    expect(tick(state.combat, 3, { position: new THREE.Vector3(10, 0, 10) }).picked).toEqual([]);
+    const result = tick(state.combat, 4, { position: new THREE.Vector3(pickup.x, 0, pickup.z) });
+    expect(result.picked).toEqual(pickup.stacks);
+    expect(result.sounds).toContain('pickup');
+    expect(state.pockets).toEqual(pickup.stacks);
+    expect(state.combat.pickups()).toHaveLength(0);
+  });
+
+  it('stays when there is no room, saying so once', () => {
+    const state = setup({ room: false });
+    killOne(state);
+    const [pickup] = state.combat.pickups();
+    const at = new THREE.Vector3(pickup.x, 0, pickup.z);
+    expect(tick(state.combat, 3, { position: at }).noRoom).toBe(true);
+    expect(tick(state.combat, 3 + DT, { position: at }).noRoom).toBe(false);
+    expect(state.combat.pickups()).toHaveLength(1);
+  });
+
+  it('is gone after a minute', () => {
+    const state = setup();
+    killOne(state);
+    tick(state.combat, 60, { position: new THREE.Vector3(50, 0, 50), enemiesOn: false });
+    expect(state.combat.pickups()).toHaveLength(1);
+    tick(state.combat, 62, { position: new THREE.Vector3(50, 0, 50), enemiesOn: false });
+    expect(state.combat.pickups()).toHaveLength(0);
+  });
+
+  it('is not left when the roll says not', () => {
+    const state = setup();
+    const enemy = state.combat.spawnEnemyAt(0, 1.5, 0, 0, 0);
+    state.combat.selectWeapon('crowbar');
+    enemy.hp = 1;
+    tick(state.combat, 1, { trigger: true, random: () => 0.9 });
+    expect(enemy.diedAt).not.toBeNull();
+    expect(state.combat.pickups()).toHaveLength(0);
+  });
+});
+
+describe('sounds', () => {
+  it('hears each shot, swing, hit, kill and breakage once a tick', () => {
+    const { physics, combat, now } = setup();
+    let t = now();
+    const tick = (overrides: Partial<CombatTickInput>) => {
+      t += DT;
+      const result = combat.tick({
+        now: t, dt: DT, position: new THREE.Vector3(), aimYaw: 0, aimPitch: 0, walkerBody: null,
+        onFoot: true, armed: true, trigger: true, enemiesOn: true, random: () => 0.5, ...overrides,
+      });
+      physics.step(DT);
+      return result.sounds;
+    };
+
+    combat.selectWeapon('crowbar');
+    expect(tick({})).toEqual(['swing']);
+
+    const enemy = combat.spawnEnemyAt(0, 1.5, 0, 0, t);
+    t += WEAPONS.crowbar.cooldown;
+    expect(new Set(tick({}))).toEqual(new Set(['swing', 'thud', 'hit']));
+    t += WEAPONS.crowbar.cooldown;
+    expect(tick({})).toContain('kill');
+    expect(enemy.diedAt).not.toBeNull();
+
+    combat.selectWeapon('shotgun');
+    t += 1;
+    expect(tick({})).toEqual(['shotgun']);
+    // Nothing fired, nothing heard.
+    expect(tick({ trigger: false })).toEqual([]);
+
+    postBox(physics, 2.5);
+    combat.selectWeapon('pistol');
+    const heard = new Set<string>();
+    for (let i = 0; i < 4; i += 1) {
+      t += WEAPONS.pistol.cooldown;
+      for (const sound of tick({ enemiesOn: false })) heard.add(sound);
+    }
+    expect(heard).toEqual(new Set(['pistol', 'break']));
+  });
+
+  it('hears the walker hurt, and knocked down', () => {
+    const { combat, now } = setup();
+    let t = now();
+    for (let i = 0; i < 6; i += 1) combat.spawnEnemyAt(Math.sin(i) * 1.1, Math.cos(i) * 1.1, 0, 0, t);
+    const heard = new Set<string>();
+    for (let i = 0; i < 600 && !heard.has('down'); i += 1) {
+      t += DT;
+      const result = combat.tick({
+        now: t, dt: DT, position: new THREE.Vector3(), aimYaw: 0, aimPitch: 0, walkerBody: null,
+        onFoot: true, armed: false, trigger: false, enemiesOn: true, random: () => 0.5,
+      });
+      for (const sound of result.sounds) heard.add(sound);
+    }
+    expect(heard).toEqual(new Set(['hurt', 'down']));
+  });
+});
+
+describe('enemies', () => {
+  it('spawn on the ring while switched on and on foot, and are cleared when switched off', () => {
+    const { combat, run } = setup();
+    run(ENEMY.spawnInterval * 2 + DT * 3, { enemiesOn: true });
+    expect(combat.director.enemies.length).toBe(3);
+    const [first] = combat.director.enemies;
+    expect(Math.hypot(first.x, first.z)).toBeGreaterThan(ENEMY.spawnMinRadius - ENEMY.speed * ENEMY.spawnInterval * 3);
+    run(DT, { enemiesOn: false });
+    expect(combat.director.enemies).toHaveLength(0);
+  });
+
+  it('do not spawn into water, nor while the player is not on foot', () => {
+    const { combat, run } = setup({ canSpawnAt: () => false });
+    run(5, { enemiesOn: true });
+    expect(combat.director.enemies).toHaveLength(0);
+    const dry = setup();
+    dry.run(5, { enemiesOn: true, onFoot: false });
+    expect(dry.combat.director.enemies).toHaveLength(0);
+  });
+
+  it('are not put down inside a building', () => {
+    const { physics, combat, run } = setup();
+    // A block covering the whole spawn ring: every point drawn is inside it.
+    physics.addBody(createBody({
+      id: 'block', type: 'static', colliders: [collider(box(60, 10, 60))], position: new THREE.Vector3(0, 10, 0),
+      userData: { category: CATEGORY_BUILDINGS },
+    }));
+    run(5, { enemiesOn: true });
+    expect(combat.director.enemies).toHaveLength(0);
+  });
+
+  it('knock the walker down, which clears them, refills health and pauses spawning', () => {
+    const { combat, run, now } = setup();
+    for (let i = 0; i < 4; i += 1) combat.spawnEnemyAt(Math.sin(i * 1.5) * 1.2, Math.cos(i * 1.5) * 1.2, 0, 0, now());
+    run(1.5, { enemiesOn: true, armed: false });
+    expect(combat.health.hp).toBeLessThan(PLAYER_HEALTH.max);
+    run(12, { enemiesOn: true, armed: false });
+    expect(combat.health.downs).toBeGreaterThanOrEqual(1);
+    const downedSpawns = combat.director.pausedUntil;
+    expect(downedSpawns).toBeGreaterThan(0);
+  });
+
+  it('are run over by a car going faster than a walk, and thrown on along its way', () => {
+    const { physics, combat, run, now } = setup();
+    const enemy = combat.spawnEnemyAt(0, 20, 0, 0, now());
+    const car = createBody({
+      id: 'vehicle:car', mass: 1250, colliders: [collider(box(0.9, 0.6, 2), new THREE.Vector3(0, 0.6, 0))],
+      position: new THREE.Vector3(0, 0, 24), userData: { category: CATEGORY_CAR },
+    });
+    car.linearVelocity.set(0, 0, -12);
+    physics.addBody(car);
+    run(0.5, { enemiesOn: true, onFoot: false });
+    expect(enemy.diedAt).not.toBeNull();
+    expect(combat.director.kills).toBe(1);
+    expect(enemy.knockZ).toBeLessThan(-5);
+  });
+
+  it('are nudged, not run over, by a car rolling at a walk, and go round one parked', () => {
+    const { physics, combat, run, now } = setup();
+    const enemy = combat.spawnEnemyAt(0, 20, 0, 0, now());
+    // Parked across the box's way to the walker: 6 m wide, 2 m deep.
+    const car = createBody({
+      id: 'vehicle:car', mass: 1250, colliders: [collider(box(3, 0.7, 1), new THREE.Vector3(0, 0.7, 0))],
+      position: new THREE.Vector3(0, 0, 10), userData: { category: CATEGORY_CAR },
+    });
+    physics.addBody(car);
+    let entered = false;
+    for (let t = 0; t < 600; t += 1) {
+      run(DT, { enemiesOn: true, armed: false });
+      if (Math.abs(enemy.x) < 3 && Math.abs(enemy.z - 10) < 1) entered = true;
+    }
+    expect(entered).toBe(false);
+    expect(enemy.diedAt).toBeNull();
+    expect(Math.hypot(enemy.x, enemy.z)).toBeLessThan(2);
+  });
+
+  it('cannot hurt a walker who is not on foot', () => {
+    const { combat, run, now } = setup();
+    combat.spawnEnemyAt(0, 1.2, 0, 0, now());
+    run(3, { enemiesOn: true, onFoot: false });
+    expect(combat.health.hp).toBe(PLAYER_HEALTH.max);
+  });
+});

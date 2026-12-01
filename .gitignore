@@ -1,0 +1,20 @@
+node_modules
+coverage/
+test-results/
+playwright-report/
+performance-baseline/
+# Ad-hoc captures are throwaway; the README's one screenshot lives at docs/screenshot-city.png.
+screenshot-*.png
+!docs/screenshot-city.png
+.DS_Store
+*.log
+.vercel
+dist/
+.worktrees/
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
+.wrangler/
+vendor/worldcache/areas/
+.remember/
+*.tsbuildinfo

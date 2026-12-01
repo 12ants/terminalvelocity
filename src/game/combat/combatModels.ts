@@ -1,0 +1,356 @@
+/**
+ * What combat looks like: the enemy boxes, the weapon in the walker's hand, and the
+ * tracers, muzzle flashes and puffs a hit leaves.
+ *
+ * All of it is drawn as a pure function of the clock it is handed and the state it is
+ * shown, never by advancing anything per frame, so a dropped frame or a slow one changes
+ * nothing about what is on screen (the world's own rule, see setAnimationTime).
+ *
+ * No lights. A muzzle flash that was a PointLight would change the number of lights in
+ * the scene every shot, and three.js recompiles every lit material when that number
+ * changes: a stall the length of the facade shaders' compile on each trigger pull. The
+ * flash is an unlit additive sprite instead.
+ */
+import * as THREE from 'three';
+import { ENEMY, type Enemy } from './enemies';
+import type { WeaponKind } from './weapons';
+
+/** Instances allocated for boxes: the live cap plus room for those still shrinking. */
+const ENEMY_INSTANCES = ENEMY.maxAlive * 3;
+const ENEMY_COLOUR = new THREE.Color(0.86, 0.12, 0.14);
+const FLASH_COLOUR = new THREE.Color(1, 1, 1);
+const HIT_FLASH_SECONDS = 0.12;
+/** Metres of hop at the top of a bound, and bounds per second: a box scuttles. */
+const HOP_HEIGHT = 0.14;
+const HOP_RATE = 9;
+
+const TRACER_SECONDS = 0.07;
+const TRACERS = 24;
+const PUFF_SECONDS = 0.35;
+const PUFFS = 24;
+const MUZZLE_FLASH_SECONDS = 0.05;
+/** Instances for dropped ammunition: combatSystem keeps at most sixteen. */
+const PICKUPS = 16;
+
+/** Where the hand holds a weapon, in the walker's own frame (+z forward, +x left). Out
+ * to the right of the body rather than in front of it: the chase camera is always behind
+ * the walker, and a weapon held at the chest is a weapon behind the walker's own back. */
+const HAND = new THREE.Vector3(-0.42, 1.0, 0.12);
+const GUN_HAND = new THREE.Vector3(-0.42, 1.22, 0.3);
+/** The weapons are drawn a size up from life, as the boxman is a chunkier man than life. */
+const WEAPON_SCALE = 1.35;
+/** Radians a gun is turned out to the right of straight ahead. */
+const GUN_TURN_OUT = -0.3;
+/** Seconds a crowbar swing takes from over the shoulder to the follow-through. */
+const SWING_SECONDS = 0.28;
+
+export interface CombatModels {
+  /** Everything drawn in the world: added to the scene once. */
+  group: THREE.Group;
+  /** The weapon in hand: parented under the walker's own group. */
+  hand: THREE.Group;
+  /** Muzzle position, in the hand group's frame, of the gun in hand. */
+  muzzleLocal(kind: WeaponKind): THREE.Vector3;
+  drawEnemies(enemies: readonly Enemy[], now: number): void;
+  /** The weapon in hand, mid-swing or flashing if it has just been used. */
+  drawWeapon(kind: WeaponKind | null, now: number, lastAttackAt: number): void;
+  addTracer(from: THREE.Vector3, to: THREE.Vector3, now: number): void;
+  addPuff(at: THREE.Vector3, colour: THREE.ColorRepresentation, now: number): void;
+  /** Tracers and puffs at `now`. */
+  drawEffects(now: number): void;
+  /** Ammunition lying where boxes died, bobbing and turning on the clock. */
+  drawPickups(pickups: readonly { x: number; y: number; z: number; droppedAt: number }[], now: number): void;
+  /** The ring where a shot would land, facing the camera; `lockColour` when it is on an
+   * enemy, null for the plain one. Hidden with a null point. */
+  drawReticle(point: THREE.Vector3 | null, lockColour: THREE.ColorRepresentation | null, camera: THREE.Camera): void;
+  dispose(): void;
+}
+
+interface Effect {
+  bornAt: number;
+}
+
+export function createCombatModels(): CombatModels {
+  const group = new THREE.Group();
+  group.name = 'combat';
+  const disposables: Array<{ dispose(): void }> = [];
+  const own = <T extends { dispose(): void }>(thing: T): T => {
+    disposables.push(thing);
+    return thing;
+  };
+
+  // --- Enemies: one instanced mesh, a box standing on its origin. -----------------------
+  const boxGeometry = own(new THREE.BoxGeometry(ENEMY.size, ENEMY.size, ENEMY.size).translate(0, ENEMY.size / 2, 0));
+  // White, so the per-instance colour is the colour; a little self-lit so a box reads on
+  // an unlit street at night, which is most of this game.
+  const boxMaterial = own(new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x3a0606, roughness: 0.55 }));
+  const boxes = new THREE.InstancedMesh(boxGeometry, boxMaterial, ENEMY_INSTANCES);
+  boxes.name = 'combat:enemies';
+  boxes.castShadow = true;
+  boxes.receiveShadow = true;
+  // The instances wander far from the mesh's own origin, which is all its bounds know of.
+  boxes.frustumCulled = false;
+  boxes.count = 0;
+  for (let i = 0; i < ENEMY_INSTANCES; i += 1) boxes.setColorAt(i, ENEMY_COLOUR);
+  group.add(boxes);
+
+  // --- The weapons, built from boxes, each in its own pivot under the hand. -------------
+  const hand = new THREE.Group();
+  hand.name = 'combat:hand';
+  const steel = own(new THREE.MeshStandardMaterial({ color: 0xc0281e, roughness: 0.45, metalness: 0.4 }));
+  // Lighter than real gunmetal: a near-black gun is invisible on a night street.
+  const gunmetal = own(new THREE.MeshStandardMaterial({ color: 0x50545c, roughness: 0.4, metalness: 0.5 }));
+  const wood = own(new THREE.MeshStandardMaterial({ color: 0x5a3820, roughness: 0.8 }));
+  const part = (w: number, h: number, d: number, material: THREE.Material, x: number, y: number, z: number) => {
+    const mesh = new THREE.Mesh(own(new THREE.BoxGeometry(w, h, d)), material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    return mesh;
+  };
+
+  // A crowbar held by its straight end, its claw at the top end bent forward.
+  const crowbar = new THREE.Group();
+  crowbar.add(part(0.035, 0.78, 0.035, steel, 0, 0.3, 0));
+  const claw = part(0.035, 0.035, 0.13, steel, 0, 0.69, 0.05);
+  claw.rotation.x = -0.5;
+  crowbar.add(claw);
+
+  // Pistol and shotgun point down +z from the grip; the muzzle is at each one's front.
+  const pistol = new THREE.Group();
+  pistol.add(part(0.04, 0.11, 0.05, gunmetal, 0, -0.05, -0.02));
+  pistol.add(part(0.045, 0.05, 0.2, gunmetal, 0, 0.02, 0.05));
+  const shotgun = new THREE.Group();
+  shotgun.add(part(0.05, 0.07, 0.32, wood, 0, -0.02, -0.2));
+  shotgun.add(part(0.045, 0.05, 0.62, gunmetal, 0, 0.03, 0.25));
+  shotgun.add(part(0.05, 0.05, 0.18, wood, 0, -0.02, 0.2));
+  const muzzles: Record<WeaponKind, THREE.Vector3> = {
+    crowbar: new THREE.Vector3(0, 0.7, 0),
+    pistol: new THREE.Vector3(0, 0.02, 0.16),
+    shotgun: new THREE.Vector3(0, 0.03, 0.57),
+  };
+  const pivots: Record<WeaponKind, THREE.Group> = { crowbar, pistol, shotgun };
+  for (const pivot of Object.values(pivots)) {
+    pivot.visible = false;
+    pivot.scale.setScalar(WEAPON_SCALE);
+    hand.add(pivot);
+  }
+
+  const flashMaterial = own(new THREE.MeshBasicMaterial({
+    color: 0xffd27a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }));
+  const flash = new THREE.Mesh(own(new THREE.OctahedronGeometry(0.09)), flashMaterial);
+  flash.visible = false;
+  hand.add(flash);
+
+  // --- Tracers: one line-segment buffer, two vertices per tracer. ------------------------
+  const tracerPositions = new Float32Array(TRACERS * 2 * 3);
+  const tracerColours = new Float32Array(TRACERS * 2 * 3);
+  const tracerGeometry = own(new THREE.BufferGeometry());
+  tracerGeometry.setAttribute('position', new THREE.BufferAttribute(tracerPositions, 3));
+  tracerGeometry.setAttribute('color', new THREE.BufferAttribute(tracerColours, 3));
+  const tracerMaterial = own(new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }));
+  const tracerLines = new THREE.LineSegments(tracerGeometry, tracerMaterial);
+  tracerLines.name = 'combat:tracers';
+  tracerLines.frustumCulled = false;
+  group.add(tracerLines);
+  const tracers: Array<Effect & { from: THREE.Vector3; to: THREE.Vector3 }> = [];
+  let nextTracer = 0;
+
+  // --- Puffs: small cubes that pop out of a hit and fade. -------------------------------
+  // Additive, so fading a puff is dimming its colour to nothing rather than to black.
+  const puffMaterial = own(new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  }));
+  const puffMeshes = new THREE.InstancedMesh(own(new THREE.BoxGeometry(0.12, 0.12, 0.12)), puffMaterial, PUFFS);
+  puffMeshes.name = 'combat:puffs';
+  puffMeshes.frustumCulled = false;
+  puffMeshes.count = 0;
+  // Coloured from the start: the instance colour attribute is part of the shader, and one
+  // that first appeared on the first hit would recompile it in the middle of a fight.
+  for (let i = 0; i < PUFFS; i += 1) puffMeshes.setColorAt(i, FLASH_COLOUR);
+  group.add(puffMeshes);
+  const puffs: Array<Effect & { at: THREE.Vector3; colour: THREE.Color }> = [];
+  let nextPuff = 0;
+
+  // --- Pickups: amber boxes where a box dropped ammunition. ------------------------------
+  // Self-lit, as the boxes are, so one lying on an unlit street is still seen.
+  const pickupMaterial = own(new THREE.MeshStandardMaterial({ color: 0xffb020, emissive: 0x6a4000, roughness: 0.5 }));
+  const pickupMeshes = new THREE.InstancedMesh(own(new THREE.BoxGeometry(0.25, 0.25, 0.25)), pickupMaterial, PICKUPS);
+  pickupMeshes.name = 'combat:pickups';
+  pickupMeshes.castShadow = true;
+  pickupMeshes.frustumCulled = false;
+  pickupMeshes.count = 0;
+  group.add(pickupMeshes);
+
+  // --- The reticle: a ring drawn over everything, a constant size on screen. ------------
+  const reticleMaterial = own(new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, toneMapped: false,
+  }));
+  const reticle = new THREE.Mesh(own(new THREE.RingGeometry(0.75, 1, 24)), reticleMaterial);
+  reticle.name = 'combat:reticle';
+  reticle.renderOrder = 10;
+  reticle.frustumCulled = false;
+  reticle.visible = false;
+  group.add(reticle);
+  const reticleColour = new THREE.Color(0xffffff);
+
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const euler = new THREE.Euler();
+  const colour = new THREE.Color();
+
+  return {
+    group,
+    hand,
+    muzzleLocal: (kind) => muzzles[kind].clone().applyMatrix4(pivots[kind].matrix),
+
+    drawEnemies(enemies, now) {
+      let count = 0;
+      for (const enemy of enemies) {
+        if (count >= ENEMY_INSTANCES) break;
+        const dying = enemy.diedAt !== null ? Math.min(1, (now - enemy.diedAt) / ENEMY.dyingSeconds) : 0;
+        // A bound per step, phased by id so a crowd does not hop in step.
+        const hop = dying > 0 ? 0 : Math.abs(Math.sin((now - enemy.spawnedAt) * HOP_RATE + enemy.id)) * HOP_HEIGHT;
+        const tumble = dying * 1.6;
+        euler.set(tumble, enemy.heading, tumble * 0.6, 'YXZ');
+        quaternion.setFromEuler(euler);
+        position.set(enemy.x, enemy.y + hop, enemy.z);
+        scale.setScalar(Math.max(0.001, 1 - dying));
+        matrix.compose(position, quaternion, scale);
+        boxes.setMatrixAt(count, matrix);
+        const flashing = now - enemy.hitAt < HIT_FLASH_SECONDS;
+        boxes.setColorAt(count, flashing ? FLASH_COLOUR : colour.copy(ENEMY_COLOUR).multiplyScalar(1 - dying * 0.7));
+        count += 1;
+      }
+      boxes.count = count;
+      boxes.instanceMatrix.needsUpdate = true;
+      if (boxes.instanceColor) boxes.instanceColor.needsUpdate = true;
+    },
+
+    drawWeapon(kind, now, lastAttackAt) {
+      for (const [name, pivot] of Object.entries(pivots) as Array<[WeaponKind, THREE.Group]>) {
+        pivot.visible = name === kind;
+      }
+      flash.visible = false;
+      if (!kind) return;
+      const pivot = pivots[kind];
+      const since = now - lastAttackAt;
+      if (kind === 'crowbar') {
+        pivot.position.copy(HAND);
+        // Resting, it hangs forward and down; a swing comes from over the shoulder,
+        // through level, to low across the body. Eased so it whips through the middle.
+        const t = since >= 0 && since < SWING_SECONDS ? since / SWING_SECONDS : 1;
+        const eased = t < 1 ? 1 - (1 - t) * (1 - t) : 1;
+        pivot.rotation.set(
+          t < 1 ? THREE.MathUtils.lerp(-1.6, 1.9, eased) : 0.9,
+          t < 1 ? THREE.MathUtils.lerp(0.5, -0.4, eased) : 0,
+          0,
+          'YXZ',
+        );
+        return;
+      }
+      pivot.position.copy(GUN_HAND);
+      // A kick up on firing that settles in a tenth of a second. Turned a little out to
+      // the right: pointed straight away from a camera behind the walker, a gun is only its
+      // own back end.
+      const kick = since >= 0 && since < 0.1 ? (1 - since / 0.1) * (kind === 'shotgun' ? 0.35 : 0.2) : 0;
+      pivot.rotation.set(-kick, GUN_TURN_OUT, 0, 'YXZ');
+      if (since >= 0 && since < MUZZLE_FLASH_SECONDS) {
+        pivot.updateMatrix();
+        flash.position.copy(muzzles[kind]).applyMatrix4(pivot.matrix);
+        flash.rotation.set(since * 40, since * 25, 0);
+        flash.scale.setScalar(kind === 'shotgun' ? 1.6 : 1);
+        flash.visible = true;
+      }
+    },
+
+    addTracer(from, to, now) {
+      const slot = nextTracer % TRACERS;
+      nextTracer += 1;
+      tracers[slot] = { bornAt: now, from: from.clone(), to: to.clone() };
+    },
+
+    addPuff(at, puffColour, now) {
+      const slot = nextPuff % PUFFS;
+      nextPuff += 1;
+      puffs[slot] = { bornAt: now, at: at.clone(), colour: new THREE.Color(puffColour) };
+    },
+
+    drawEffects(now) {
+      for (let i = 0; i < TRACERS; i += 1) {
+        const tracer = tracers[i];
+        const life = tracer ? (now - tracer.bornAt) / TRACER_SECONDS : 1;
+        const fade = life >= 0 && life < 1 ? 1 - life : 0;
+        const o = i * 6;
+        if (fade > 0 && tracer) {
+          tracerPositions.set([tracer.from.x, tracer.from.y, tracer.from.z, tracer.to.x, tracer.to.y, tracer.to.z], o);
+        } else {
+          tracerPositions.fill(0, o, o + 6);
+        }
+        // The near end dimmer than the far: a streak toward the hit, not a bar.
+        tracerColours.set([fade * 0.5, fade * 0.42, fade * 0.2, fade, fade * 0.86, fade * 0.45], o);
+      }
+      tracerGeometry.attributes.position.needsUpdate = true;
+      tracerGeometry.attributes.color.needsUpdate = true;
+
+      let count = 0;
+      for (const puff of puffs) {
+        if (!puff) continue;
+        const life = (now - puff.bornAt) / PUFF_SECONDS;
+        if (life < 0 || life >= 1) continue;
+        position.copy(puff.at);
+        position.y += life * 0.4;
+        quaternion.setFromEuler(euler.set(life * 3, life * 5, 0));
+        scale.setScalar(0.6 + life * 1.6);
+        matrix.compose(position, quaternion, scale);
+        puffMeshes.setMatrixAt(count, matrix);
+        puffMeshes.setColorAt(count, colour.copy(puff.colour).multiplyScalar(1 - life));
+        count += 1;
+      }
+      puffMeshes.count = count;
+      puffMeshes.instanceMatrix.needsUpdate = true;
+      if (puffMeshes.instanceColor) puffMeshes.instanceColor.needsUpdate = true;
+    },
+
+    drawPickups(pickups, now) {
+      let count = 0;
+      for (const pickup of pickups) {
+        if (count >= PICKUPS) break;
+        const age = now - pickup.droppedAt;
+        position.set(pickup.x, pickup.y + 0.3 + Math.sin(age * 3) * 0.08, pickup.z);
+        quaternion.setFromEuler(euler.set(0, age * 1.6, 0));
+        scale.setScalar(1);
+        matrix.compose(position, quaternion, scale);
+        pickupMeshes.setMatrixAt(count, matrix);
+        count += 1;
+      }
+      pickupMeshes.count = count;
+      pickupMeshes.instanceMatrix.needsUpdate = true;
+    },
+
+    drawReticle(point, lockColour, camera) {
+      reticle.visible = point !== null;
+      if (!point) return;
+      reticle.position.copy(point);
+      reticle.quaternion.copy(camera.quaternion);
+      // A fixed share of the view's height at that distance: about 1.2% of it.
+      const distance = camera.position.distanceTo(point);
+      const fov = camera instanceof THREE.PerspectiveCamera ? THREE.MathUtils.degToRad(camera.fov) : 1;
+      reticle.scale.setScalar(Math.max(0.02, distance * Math.tan(fov / 2) * 0.024));
+      reticleMaterial.color.copy(lockColour === null ? reticleColour : colour.set(lockColour));
+    },
+
+    dispose() {
+      group.removeFromParent();
+      hand.removeFromParent();
+      boxes.dispose();
+      puffMeshes.dispose();
+      pickupMeshes.dispose();
+      for (const thing of disposables) thing.dispose();
+    },
+  };
+}

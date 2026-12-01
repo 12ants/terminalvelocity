@@ -1,0 +1,530 @@
+/**
+ * The road network as surfaces rather than strips: every way on the ground widened to its
+ * width and joined with the others into one outline.
+ *
+ * Each way used to be a ribbon of its own, and a junction was whatever its ribbons made
+ * where they overlapped: square ends, corners at right angles, a wide road's lip past a
+ * narrow one's kerb, one way's edge line across the lane it merges into. Everything that
+ * made that read as a network was a patch over one arrangement of overlapping ribbons
+ * (junction fans, fills between ways side by side, paint fades, shade ramps, a draw order
+ * per road), and every arrangement the map had that the patches did not was a seam.
+ *
+ * Joined, there is no overlap to patch. The outline is then *closed*: grown by
+ * CLOSE_RADIUS and shrunk by the same. A kerb that was straight is back where it was. An
+ * inside corner, which is what every junction is made of, comes back with that radius; a
+ * gap narrower than twice it does not come back at all, and that is the gore where a slip
+ * road joins, the sliver between a roundabout's arm and its ring, the seam between the two
+ * carriageways of a divided road and the outside of a bend between two ways. None of them
+ * is a case here.
+ *
+ * Planned a tile at a time, so no slice of a build is longer than one tile's clipping, and
+ * a tile takes only the stretches of each way that can reach it. Two tiles clip the same
+ * strips against the same line in whole centimetres (polygonOps.ts), so they put the same
+ * vertices on the edge they share.
+ *
+ * Pure geometry: no three.js, and nothing about heights. roadSurfaceMesh.ts lays the
+ * outlines on the ground.
+ */
+import {
+  bufferPolylines,
+  cleanPaths,
+  differencePaths,
+  fillSmallHoles,
+  offsetPaths,
+  outlineProbe,
+  pathsToRings,
+  polygonArea,
+  polygonPaths,
+  ringsToPaths,
+  toPolygons,
+  unionPaths,
+  type Box,
+  type ClipPaths,
+  type Polygon,
+  type SmallHole,
+} from './polygonOps';
+import { kerbDropsFor, type KerbDrop } from './kerbDrops';
+import type { LocalPoint } from '@/world/types';
+
+/** A tile's side, metres. Measured on the Nacka snapshot: 128m tiles clip in about 2ms at
+ * the median and 7ms at the 95th percentile; at 64m the worst tile halves and the build
+ * does a third more work in total, the padded margins overlapping. */
+export const SURFACE_TILE = 128;
+
+/** The radius an inside corner of the carriageway is rounded to, and half the widest gap
+ * between two ways that is paved over: the two are one number, since a corner is rounded
+ * by filling what a disc this size cannot get into. A kerb radius at a Stockholm side
+ * street is 3-6m, but at 3 a median six metres wide, with its lamps and its trees, was
+ * paved; at 2.5 one of five metres is the widest that goes. */
+export const CLOSE_RADIUS = 2.5;
+
+/**
+ * A hole in the carriageway like this is paved over: the triangle of kerb a slip lane
+ * leaves in the mouth of a junction, the sliver between two links of a signalled box. The
+ * map draws every one of them, and a junction made of five strips of road round four
+ * scraps of island is harder to read and to drive than the one junction it is.
+ *
+ * An island a roundabout goes round is not a scrap, and is told by its shape: it is as
+ * round as the ring is, where what a slip lane cuts off is a triangle with its corners
+ * taken off (measured: 0.88 against 0.99 or better). The median of a divided road is too
+ * long to be either. The extent is also what a tile has to see of the ways round itself
+ * (reachOf), so that two tiles either side of an island agree on whether it is one.
+ */
+const ISLAND: SmallHole = { area: 120, extent: 16, roundness: 0.95, roundOver: 12 };
+
+/** The same for paths: enough to round where two meet, not enough to pave the lawn
+ * between two that run side by side. */
+const PATH_CLOSE_RADIUS = 1;
+
+/**
+ * What a way is laid as. `carriageway` is anything driven on, every class in one surface.
+ * `paved` is a city footway, which is part of the sidewalk. `gravel` is a path.
+ */
+/** `cut` draws nothing: it is where a sidewalk must not go, the first metres of a road
+ * where it leaves the ground (surfaceWays.ts), laid square across from that line. `mouth`
+ * is where neither the carriageway nor its sidewalk goes: the first metres of a hidden way
+ * a street runs into (a building passage, a sunken road), so the street ends square at its
+ * mouth rather than in a round end out over it (surfaceWays.ts' passageMouths). */
+export type SurfaceLayer = 'carriageway' | 'paved' | 'gravel' | 'cut' | 'mouth';
+
+/** One way, or one stretch of one, as the planner sees it. */
+export interface SurfaceWay {
+  points: readonly LocalPoint[];
+  halfWidth: number;
+  layer: SurfaceLayer;
+  /** How far a sidewalk reaches beyond each kerb, metres; 0 for none. Only read on a
+   * carriageway. */
+  pavement: number;
+}
+
+/**
+ * A paved area the map draws as a polygon (WorldPlaza): a square, laid as part of the
+ * sidewalk. Joined into it and closed with it, so where a square meets a pavement the two
+ * are one paving with a rounded corner, and the carriageway is cut out of it with a kerb
+ * like any pavement's.
+ */
+export interface SurfaceArea {
+  outer: readonly LocalPoint[];
+  holes: ReadonlyArray<readonly LocalPoint[]>;
+}
+
+export interface SurfaceTile {
+  box: Box;
+  carriageway: Polygon[];
+  gravel: Polygon[];
+}
+
+/**
+ * Tiles kept from one plan to the next. A world streams a new snapshot every few hundred
+ * metres, and nearly every tile of it has the same ways in it as the last one did: such a
+ * tile is handed over as it was, its sidewalk with it, and only the tiles at the edge of
+ * what is loaded are clipped again.
+ */
+export interface SurfaceTileCache {
+  tiles: Map<string, { signature: number; tile: SurfaceTile }>;
+}
+
+export function createSurfaceTileCache(): SurfaceTileCache {
+  return { tiles: new Map() };
+}
+
+/** Tiles a cache holds before the ones longest unused go: a few snapshots' worth. */
+const CACHE_LIMIT = 3_000;
+
+/** A number that differs when a tile's runs or areas do: every run's width, layer and
+ * pavement and every one of its points, every area's. Not a proof of equality, a hash; the
+ * ways are the same objects' coordinates from one snapshot to the next, so equal runs hash
+ * equal exactly. */
+function signatureOf(runs: readonly SurfaceWay[], areas: readonly SurfaceArea[]): number {
+  let hash = 2_166_136_261;
+  const mix = (value: number) => { hash = Math.imul(hash ^ (Math.round(value * 100) | 0), 16_777_619) >>> 0; };
+  for (const run of runs) {
+    mix(run.halfWidth);
+    mix(run.pavement);
+    mix(run.layer.length);
+    mix(run.points.length);
+    for (const point of run.points) { mix(point.x); mix(point.z); }
+  }
+  for (const area of areas) {
+    for (const ring of [area.outer, ...area.holes]) {
+      mix(ring.length);
+      for (const point of ring) { mix(point.x); mix(point.z); }
+    }
+  }
+  return hash;
+}
+
+interface PlannedTile extends SurfaceTile {
+  /** The stretches of each way that reach this tile, by layer. */
+  runs: SurfaceWay[];
+  /** The areas whose outline, closed, can reach into it. */
+  areas: SurfaceArea[];
+  /** The carriageway before it was cut to the box: what the sidewalk is cut round, so a
+   * kerb just over the tile's edge still stops it. */
+  closedCarriageway: ClipPaths;
+  /** Planned the first time it is asked for (planTileSidewalk). */
+  sidewalk: Polygon[] | null;
+  /** Found the first time they are asked for (tileKerbDrops). */
+  drops: KerbDrop[] | null;
+}
+
+export interface RoadSurfacePlan {
+  tiles: readonly SurfaceTile[];
+  /** The tile over a point, if anything was planned there. */
+  tileAt(x: number, z: number): SurfaceTile | null;
+}
+
+interface PlanInternals extends RoadSurfacePlan {
+  tiles: readonly PlannedTile[];
+}
+
+/** How far a simplified way may leave the line it was drawn on. Round a curve the map
+ * puts a vertex every metre or two; at four centimetres a 20m radius keeps one every 2.5m. */
+const SIMPLIFY_TOLERANCE = 0.04;
+
+/** A piece of sidewalk smaller than this that a cut left is a scrap of a round end, not a
+ * pavement: the scraps between two ramps' cuts measured 10-25m². */
+const MIN_SIDEWALK_PIECE = 30;
+
+/**
+ * `points` without the ones that lie within SIMPLIFY_TOLERANCE of the line between their
+ * neighbours that are kept. Done once a way, before it is cut into tiles' runs, so every
+ * tile widens the same line and two of them agree on its kerbs at their seam.
+ */
+function simplified(points: readonly LocalPoint[]): readonly LocalPoint[] {
+  if (points.length < 3) return points;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+  const spans = [0, points.length - 1];
+  while (spans.length) {
+    const to = spans.pop()!;
+    const from = spans.pop()!;
+    const a = points[from];
+    const b = points[to];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lengthSq = dx * dx + dz * dz;
+    let worst = -1;
+    let worstBy = SIMPLIFY_TOLERANCE * SIMPLIFY_TOLERANCE;
+    for (let index = from + 1; index < to; index += 1) {
+      const px = points[index].x - a.x;
+      const pz = points[index].z - a.z;
+      // A way closed on itself has its two ends at one point: distance to that point.
+      const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, (px * dx + pz * dz) / lengthSq)) : 0;
+      const by = (px - dx * t) ** 2 + (pz - dz * t) ** 2;
+      if (by > worstBy) { worstBy = by; worst = index; }
+    }
+    if (worst < 0) continue;
+    keep[worst] = 1;
+    spans.push(from, worst, worst, to);
+  }
+  const kept: LocalPoint[] = [];
+  for (let index = 0; index < points.length; index += 1) if (keep[index]) kept.push(points[index]);
+  return kept;
+}
+
+/** How far outside a tile a stretch of way can still change what is inside it: its own
+ * half-width and pavement, and the closing either side of both. */
+function reachOf(way: SurfaceWay): number {
+  return way.halfWidth + way.pavement + 2 * CLOSE_RADIUS + 1 + (way.layer === 'carriageway' ? ISLAND.extent : 0);
+}
+
+/**
+ * The stretches of each way that reach each tile. A way through a tile's corner is cut to
+ * the segments whose own box, grown by the way's reach, meets the tile: the cut ends then
+ * lie a reach outside it, and the round end the clipper gives each of them cannot change
+ * anything inside.
+ */
+function runsByTile(ways: readonly SurfaceWay[]): Map<string, { ix: number; iz: number; runs: SurfaceWay[] }> {
+  const tiles = new Map<string, { ix: number; iz: number; runs: SurfaceWay[]; open: Map<number, { last: number; points: LocalPoint[] }> }>();
+  for (let wayIndex = 0; wayIndex < ways.length; wayIndex += 1) {
+    const way = ways[wayIndex];
+    if (way.points.length < 2 || !(way.halfWidth > 0)) continue;
+    const reach = reachOf(way);
+    const points = simplified(way.points);
+    for (let segment = 0; segment < points.length - 1; segment += 1) {
+      const a = points[segment];
+      const b = points[segment + 1];
+      const minIx = Math.floor((Math.min(a.x, b.x) - reach) / SURFACE_TILE);
+      const maxIx = Math.floor((Math.max(a.x, b.x) + reach) / SURFACE_TILE);
+      const minIz = Math.floor((Math.min(a.z, b.z) - reach) / SURFACE_TILE);
+      const maxIz = Math.floor((Math.max(a.z, b.z) + reach) / SURFACE_TILE);
+      for (let iz = minIz; iz <= maxIz; iz += 1) {
+        for (let ix = minIx; ix <= maxIx; ix += 1) {
+          const key = `${ix},${iz}`;
+          let tile = tiles.get(key);
+          if (!tile) {
+            tile = { ix, iz, runs: [], open: new Map() };
+            tiles.set(key, tile);
+          }
+          const run = tile.open.get(wayIndex);
+          if (run && run.last === segment - 1) {
+            run.points.push(b);
+            run.last = segment;
+          } else {
+            const points = [a, b];
+            tile.open.set(wayIndex, { last: segment, points });
+            tile.runs.push({ points, halfWidth: way.halfWidth, layer: way.layer, pavement: way.pavement });
+          }
+        }
+      }
+    }
+  }
+  return tiles;
+}
+
+/** `runs` widened by `extra` beyond their own width and joined: one offset per width, as
+ * the clipper takes one distance a call. */
+function widened(runs: readonly SurfaceWay[], widthOf: (run: SurfaceWay) => number): ClipPaths {
+  const byWidth = new Map<number, Array<readonly LocalPoint[]>>();
+  for (const run of runs) {
+    const width = Math.round(widthOf(run) * 100) / 100;
+    const lines = byWidth.get(width);
+    if (lines) lines.push(run.points);
+    else byWidth.set(width, [run.points]);
+  }
+  const strips: Array<ClipPaths[number]> = [];
+  for (const [width, lines] of byWidth) strips.push(...bufferPolylines(lines, width));
+  return byWidth.size > 1 ? unionPaths(strips) : strips;
+}
+
+/** `runs` joined into one outline and closed by `radius`, a slice for the joining and one
+ * for the closing: the two together took up to 20ms for a dense tile. `areas` are joined
+ * in with them, grown by the radius as the runs are, so the closing rounds where the two
+ * meet. */
+function* closedSurfaceJob(
+  runs: readonly SurfaceWay[],
+  radius: number,
+  widthOf: (run: SurfaceWay) => number,
+  areas: readonly SurfaceArea[] = [],
+): Generator<void, ClipPaths, void> {
+  if (runs.length === 0 && areas.length === 0) return [];
+  let joined = runs.length ? widened(runs, (run) => widthOf(run) + radius) : [];
+  if (areas.length) {
+    const grown = offsetPaths(areas.flatMap((area) => polygonPaths(area.outer, area.holes)), radius);
+    yield;
+    joined = joined.length ? unionPaths([...joined, ...grown]) : grown;
+  }
+  yield;
+  return offsetPaths(joined, -radius);
+}
+
+const ofLayer = (runs: readonly SurfaceWay[], layer: SurfaceLayer) => runs.filter((run) => run.layer === layer);
+
+/** Each area under the tiles its box, grown by the closing, meets. */
+function areasByTile(areas: readonly SurfaceArea[]): Map<string, { ix: number; iz: number; areas: SurfaceArea[] }> {
+  const tiles = new Map<string, { ix: number; iz: number; areas: SurfaceArea[] }>();
+  const reach = 2 * CLOSE_RADIUS + 1;
+  for (const area of areas) {
+    if (area.outer.length < 3) continue;
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (const point of area.outer) {
+      if (point.x < minX) minX = point.x;
+      if (point.x > maxX) maxX = point.x;
+      if (point.z < minZ) minZ = point.z;
+      if (point.z > maxZ) maxZ = point.z;
+    }
+    for (let iz = Math.floor((minZ - reach) / SURFACE_TILE); iz <= Math.floor((maxZ + reach) / SURFACE_TILE); iz += 1) {
+      for (let ix = Math.floor((minX - reach) / SURFACE_TILE); ix <= Math.floor((maxX + reach) / SURFACE_TILE); ix += 1) {
+        const key = `${ix},${iz}`;
+        const tile = tiles.get(key);
+        if (tile) tile.areas.push(area);
+        else tiles.set(key, { ix, iz, areas: [area] });
+      }
+    }
+  }
+  return tiles;
+}
+
+/** Whether a run's paving can reach into the box: its own sidewalk or footway, closed.
+ * Narrower than what makes it one of the tile's runs, which is everything that could
+ * change the tile's outlines; a tile with nothing but that context in it is no tile. */
+function pavesInto(run: SurfaceWay, box: Box): boolean {
+  if (run.layer !== 'paved' && !(run.layer === 'carriageway' && run.pavement > 0)) return false;
+  const reach = run.halfWidth + run.pavement + CLOSE_RADIUS;
+  for (let index = 0; index < run.points.length - 1; index += 1) {
+    const a = run.points[index];
+    const b = run.points[index + 1];
+    if (Math.max(a.x, b.x) + reach >= box.minX && Math.min(a.x, b.x) - reach <= box.maxX
+      && Math.max(a.z, b.z) + reach >= box.minZ && Math.min(a.z, b.z) - reach <= box.maxZ) return true;
+  }
+  return false;
+}
+
+export interface RoadSurfaceOptions {
+  focus?: { x: number; z: number; radius: number };
+  cache?: SurfaceTileCache;
+  /** Squares laid with the sidewalk (SurfaceArea). */
+  areas?: readonly SurfaceArea[];
+}
+
+/**
+ * The carriageway and the paths of every tile any way or area reaches, a tile a slice.
+ * With a `focus`, only the tiles within its radius.
+ */
+export function* planRoadSurfaceJob(
+  ways: readonly SurfaceWay[],
+  options: RoadSurfaceOptions = {},
+): Generator<void, RoadSurfacePlan, void> {
+  const byKey = new Map<string, PlannedTile>();
+  const tiles: PlannedTile[] = [];
+  const { focus, cache } = options;
+  const byTile = new Map<string, { ix: number; iz: number; runs: SurfaceWay[]; areas: SurfaceArea[] }>();
+  for (const [key, { ix, iz, runs }] of runsByTile(ways)) byTile.set(key, { ix, iz, runs, areas: [] });
+  for (const [key, { ix, iz, areas }] of areasByTile(options.areas ?? [])) {
+    const tile = byTile.get(key);
+    if (tile) tile.areas = areas;
+    else byTile.set(key, { ix, iz, runs: [], areas });
+  }
+  for (const [key, { ix, iz, runs, areas }] of byTile) {
+    const box: Box = {
+      minX: ix * SURFACE_TILE, minZ: iz * SURFACE_TILE, maxX: (ix + 1) * SURFACE_TILE, maxZ: (iz + 1) * SURFACE_TILE,
+    };
+    if (focus) {
+      const dx = Math.max(box.minX - focus.x, 0, focus.x - box.maxX);
+      const dz = Math.max(box.minZ - focus.z, 0, focus.z - box.maxZ);
+      if (dx * dx + dz * dz > focus.radius * focus.radius) continue;
+    }
+    const signature = cache ? signatureOf(runs, areas) : 0;
+    const cached = cache?.tiles.get(key);
+    let tile: PlannedTile;
+    if (cached && cached.signature === signature) {
+      tile = cached.tile as PlannedTile;
+      // Back of the queue: the oldest entries are the first a Map hands out.
+      cache!.tiles.delete(key);
+    } else {
+      const closed = yield* closedSurfaceJob(ofLayer(runs, 'carriageway'), CLOSE_RADIUS, (run) => run.halfWidth);
+      yield;
+      let closedCarriageway = fillSmallHoles(cleanPaths(closed), ISLAND);
+      const mouths = ofLayer(runs, 'mouth');
+      if (mouths.length && closedCarriageway.length) {
+        closedCarriageway = differencePaths(closedCarriageway, mouths.flatMap((run) => bufferPolylines([run.points], run.halfWidth, 'butt')));
+        yield;
+      }
+      const carriageway = toPolygons(closedCarriageway, box);
+      yield;
+      const gravel = toPolygons(yield* closedSurfaceJob(ofLayer(runs, 'gravel'), PATH_CLOSE_RADIUS, (run) => run.halfWidth), box);
+      tile = { box, carriageway, gravel, runs, areas, closedCarriageway, sidewalk: null, drops: null };
+      yield;
+    }
+    cache?.tiles.set(key, { signature, tile });
+    if (tile.carriageway.length || tile.gravel.length || areas.length || runs.some((run) => pavesInto(run, box))) {
+      byKey.set(key, tile);
+      tiles.push(tile);
+    }
+  }
+  if (cache) {
+    for (const key of cache.tiles.keys()) {
+      if (cache.tiles.size <= CACHE_LIMIT) break;
+      cache.tiles.delete(key);
+    }
+  }
+  const plan: PlanInternals = {
+    tiles,
+    tileAt: (x, z) => byKey.get(`${Math.floor(x / SURFACE_TILE)},${Math.floor(z / SURFACE_TILE)}`) ?? null,
+  };
+  return plan;
+}
+
+export function planRoadSurface(
+  ways: readonly SurfaceWay[],
+  options: RoadSurfaceOptions = {},
+): RoadSurfacePlan {
+  const job = planRoadSurfaceJob(ways, options);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/**
+ * A tile's sidewalk: the carriageways that take one, grown by their pavement's width, and
+ * the paved footways, joined and closed like the carriageway, with the carriageway cut out
+ * of them. Round every corner and every island because the carriageway is.
+ *
+ * Planned when first asked for and kept on the tile: the street layer wants the tiles
+ * near the player, again and again as they move, and the far ones never.
+ */
+export function planTileSidewalk(tile: SurfaceTile): Polygon[] {
+  const job = planTileSidewalkJob(tile);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** `planTileSidewalk` in slices: the band's joining, its closing, and the carriageway cut
+ * out of it. */
+export function* planTileSidewalkJob(tile: SurfaceTile): Generator<void, Polygon[], void> {
+  const planned = tile as PlannedTile;
+  if (planned.sidewalk) return planned.sidewalk;
+  const paving = planned.runs.filter((run) => run.layer === 'paved' || (run.layer === 'carriageway' && run.pavement > 0));
+  const band = yield* closedSurfaceJob(
+    paving,
+    CLOSE_RADIUS,
+    (run) => run.halfWidth + (run.layer === 'carriageway' ? run.pavement : 0),
+    planned.areas,
+  );
+  yield;
+  // Round the end of a street's surface, the sidewalk goes on round: a dead end's. Where
+  // the street carries on up a ramp or over a bridge, that ring lay across the road, a
+  // kerb and a disc of paving at the foot of every ramp; cut there, it ends square.
+  const cuts: ClipPaths[number][] = [];
+  for (const run of planned.runs) {
+    if (run.layer === 'cut' || run.layer === 'mouth') cuts.push(...bufferPolylines([run.points], run.halfWidth, 'butt'));
+  }
+  const clear = cuts.length ? [...planned.closedCarriageway, ...cuts] : planned.closedCarriageway;
+  const laid = differencePaths(band, clear);
+  if (cuts.length === 0) {
+    planned.sidewalk = toPolygons(laid, tile.box);
+    return planned.sidewalk;
+  }
+  yield;
+  // Where a street ends in two ramps going different ways, what is left of its sidewalk's
+  // round end between their two cuts is a wedge of paving on its own beside the road.
+  // Told apart by size and by a cut being what made its edge, and whole, before the tile's
+  // edge cuts anything.
+  const onCut = outlineProbe(toPolygons(unionPaths(cuts)), 0.05);
+  const pieces = toPolygons(laid).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_PIECE
+    || !polygon.outer.some((point) => onCut(point.x, point.z)));
+  planned.sidewalk = toPolygons(ringsToPaths(pieces.flatMap((polygon) => [polygon.outer, ...polygon.holes])), tile.box);
+  return planned.sidewalk;
+}
+
+/**
+ * Where the tile's paths meet its kerb: each footway's, paved or gravel, crossing of the
+ * carriageway's closed outline, the line its sidewalk is kerbed on (kerbDrops.ts). The
+ * outline before the tile's box cut it, so a seam is no kerb. Kept on the tile.
+ */
+export function tileKerbDrops(tile: SurfaceTile): KerbDrop[] {
+  const planned = tile as PlannedTile;
+  if (planned.drops) return planned.drops;
+  const paths = planned.runs.filter((run) => run.layer === 'paved' || run.layer === 'gravel');
+  planned.drops = paths.length ? kerbDropsFor(paths, pathsToRings(planned.closedCarriageway)) : [];
+  return planned.drops;
+}
+
+/** Whether (x, z) is inside the ring, by crossing count. */
+function inRing(ring: readonly LocalPoint[], x: number, z: number): boolean {
+  let inside = false;
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+    const a = ring[index];
+    const b = ring[previous];
+    if ((a.z > z) !== (b.z > z) && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Whether (x, z) is on any of the polygons: inside an outline and in none of its holes. */
+export function pointInPolygons(polygons: readonly Polygon[], x: number, z: number): boolean {
+  for (const polygon of polygons) {
+    if (!inRing(polygon.outer, x, z)) continue;
+    if (!polygon.holes.some((hole) => inRing(hole, x, z))) return true;
+  }
+  return false;
+}
+
+/** Whether (x, z) is on the planned carriageway. */
+export function onCarriageway(plan: RoadSurfacePlan, x: number, z: number): boolean {
+  const tile = plan.tileAt(x, z);
+  return !!tile && pointInPolygons(tile.carriageway, x, z);
+}

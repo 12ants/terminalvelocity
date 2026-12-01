@@ -1,0 +1,99 @@
+# Tunnels and rails
+
+What the drivable road tunnels (2026-11-17) leave open, and the rail project that comes
+next. Part of the [backlog](README.md); anything finished moves to
+[`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry. Design:
+[`superpowers/specs/2026-11-17-drivable-road-tunnels-design.md`](../superpowers/specs/2026-11-17-drivable-road-tunnels-design.md).
+
+## Rails: done 2026-11-18, and what is left
+
+- ~~Rail lines drawn as a network of their own.~~ Done: `WorldData.railways`, ballast,
+  sleepers and rails, trams in the street, rails set into the road at a level crossing,
+  decks on piers, and a rail tunnel's mouth (`logs/2026-11-18-rails.md`).
+- ~~Trains~~: done 2026-11-20 as trains you watch, on the lines round the player
+  (`logs/2026-11-20-trains.md`). What they leave open:
+  - ~~Riding a train, and stops~~: done the same day. Trains stop at mapped stations, and a
+    standing train is boarded and left with E. What that leaves open:
+    - **A track that ends at a switch**, a double track merging into one: its trains run off
+      the end of their run there and vanish, and a ride on one ends there. Sharing a single
+      track both ways needs a timetable that plans where trains pass.
+    - ~~**Platforms**~~: done 2026-11-27 for the map's platforms on the ground: raised by
+      the track along them, solid, and a rider steps off onto one ([`logs/2026-11-27-squares-streets-platforms.md`](../logs/2026-11-27-squares-streets-platforms.md)).
+      Still on the ground beside the track: below a viaduct at a station on one, and over a
+      station in a tunnel, whose platforms are on another layer or in it and not built.
+    - **Inside a car**: the rider is hidden and the camera on the train outside.
+    - **Only the ridden train is carried across a rebuild**: the others on its run follow it,
+      and trains on other runs can still move when their run's anchor changes.
+  - ~~Collisions~~: done 2026-11-21. Cars near the player are bodies (trainBodies.ts):
+    solid to cars, props and the walker. Still no barriers at a level crossing; and a walker
+    on the track is shoved along in front of a train rather than knocked down.
+  - **A train appears at a run's end within sight**: at a terminus, or the end of the
+    built track after the player has moved on.
+  - **Level crossings**: a train keeps its height over the bed across one, about 0.4 m
+    over the rails set into the road.
+  - **Several parallel tracks**: a middle one, with a track each side, takes its direction
+    by its id rather than by the rule of the road.
+- ~~Checked in a browser by what is drawn, not by eye.~~ Looked at 2026-11-19: beside the
+  mainline the track reads as track, sleepers, rails and bed
+  (`logs/2026-11-19-tunnels-and-rails-by-eye.md`).
+- **A little cost left in the densest snapshot.** Round Sergels Torg (729 rail ways) rails
+  still leave a few slices of 54 to 66 ms where the build without them stays under 45 ms.
+  The crossing search, whole subway tunnels and the piers were traced and fixed
+  (`logs/2026-11-18-rails.md`); what is left was not traced.
+- **A rail tunnel's inside**: the mouth is closed just inside by a dark wall; a train goes
+  into it and out of sight.
+- **Stations, overhead wires, signals, level-crossing barriers**: none. Platforms on the
+  ground are built (2026-11-27), and since 2026-11-28 those mapped as lines beside a track
+  too; none has stairs or a ramp up its end, so a walker climbs onto one.
+- **Past the street's reach a line is a flat strip of stones**, with no rails: a far
+  viaduct's deck is still drawn.
+- **Furniture under a rail bridge**: the track's keep-out runs under a deck too, so no lamp
+  stands right under one.
+
+## Tunnels: looked at 2026-11-19
+
+- ~~The inside of a tube has not been seen in a browser.~~ Seen with the walker stood in a
+  real tube (`standIn` on the dev bridge). It turned up a walker lifted onto the hill over a
+  tube on every restream, a black road, a dirt band that did not show and lights across the
+  road, all fixed (`logs/2026-11-19-tunnels-and-rails-by-eye.md`).
+- ~~Nothing has been looked at with Hills on Real.~~ Measured at the 26 portals round the
+  start. Out of a hillside mouth the approach was dug 3.5 m under level ground for 60 m,
+  because a ramp was limited to 6% over the ground rather than in the world. An approach may
+  now climb at 6% in either frame, whichever is out sooner. The floor of a cutting stood over
+  the road on real ground and is now laid on the shoulders only.
+
+## Tunnels: known gaps
+
+- **A covered stretch shallower than a tube.** Where a building or a street at grade
+  stands over a cutting less than `TUNNEL_HEADROOM + TUNNEL_ROOF` deep, the plan roofs it
+  anyway, and the roof stands above the ground there. Since 2026-11-28 a street meeting the
+  dug road at a node or running alongside it, or over a dig under a metre, is no cover
+  ([`logs/2026-11-28-footways-on-bridge-decks.md`](../logs/2026-11-28-footways-on-bridge-decks.md)
+  section 6): at Slussen 103 roof points over the ground became 17, at Sergels torg 111
+  became 63. Left: streets whose surface reaches over an approach 1-5 m down without
+  crossing its centreline. Digging approaches deeper under crossing streets was tried and
+  made the rail approaches worse.
+- **Underground junctions**: where two tubes meet, their ceilings overlap at one height
+  and may flicker; the walls open correctly.
+- **On real ground a body stands 5 to 16 cm over the drawn road in a dug approach**
+  (measured at a hillside portal): physics reads the profile straight between its points,
+  and the drawn road is cut onto the elevation grid and follows its bends. This comes from
+  how any raised or dug road is drawn over real ground, not from tunnels.
+- **A tube under water is measured from the water's surface**, not the lake bed: 2 tunnel
+  pieces on the shipped map touch water.
+- **Road paint in a tube is lit by the sun**, unlike the road under it.
+- **End walls**: 25 to 34 per central snapshot, mostly ramps into car parks not mapped
+  under a building, and tunnels whose far end is outside the build's range.
+- **Lamps in a cutting**: furniture keeps 0.6 m clear of a cutting, so an approach in a
+  cutting has no street lamps beside it; nothing lights it at night.
+
+## Tunnels: follow-ups
+
+- **Building passages**: archways through a building into its courtyard, and ramps into a
+  garage under one. OpenMapTiles tags them `brunnel=tunnel`; they stay hidden
+  (`tunnelScope.ts`, `PASSAGE_MAX_LENGTH`). Opening one means cutting the arch through the
+  facade and its collider.
+- **Foot and cycle underpasses**: about 600 ways on the shipped tiles, hidden by choice.
+  The same machinery would build them; stairs down into one need handling.
+- **The bus through tunnels**: `HIDDEN_ROAD_COST` still applies to every tunnel, so no bus
+  route changed. Letting the bus use them would move the opening ride.

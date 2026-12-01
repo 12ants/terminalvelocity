@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+import type * as THREE from 'three';
+
+import { planRoadMarkingsJob, takesMarkings, type MarkingWay } from '@/world/roads/roadMarkings';
+import type { WorldRoad } from '@/world/types';
+
+const SURFACE = 0.05;
+
+function plan(ways: MarkingWay[]) {
+  const job = planRoadMarkingsJob(ways, { surfaceAt: () => SURFACE });
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+const ground = (road: WorldRoad): MarkingWay => ({ road, profile: null });
+
+/** The middle of every pair of vertices of a paint geometry: points along its lines. */
+function linePoints(geometry: THREE.BufferGeometry | null): Array<{ x: number; y: number; z: number }> {
+  if (!geometry) return [];
+  const position = geometry.getAttribute('position');
+  const points: Array<{ x: number; y: number; z: number }> = [];
+  for (let index = 0; index < position.count; index += 2) {
+    points.push({
+      x: (position.getX(index) + position.getX(index + 1)) / 2,
+      y: (position.getY(index) + position.getY(index + 1)) / 2,
+      z: (position.getZ(index) + position.getZ(index + 1)) / 2,
+    });
+  }
+  return points;
+}
+
+const main: WorldRoad = { id: 'main', kind: 'secondary', width: 8.4, points: [{ x: 0, z: 0 }, { x: 240, z: 0 }] };
+
+describe('road markings', () => {
+  it('gives a two-way main road a dashed centre line and nothing along its kerbs', () => {
+    const { ground: paint, raised } = plan([ground(main)]);
+    expect(raised).toBeNull();
+    const points = linePoints(paint);
+    expect(points.length).toBeGreaterThan(20);
+    for (const point of points) {
+      expect(Math.abs(point.z)).toBeLessThan(0.01);
+      expect(point.y).toBeGreaterThan(SURFACE);
+      expect(point.y).toBeLessThan(SURFACE + 0.02);
+    }
+    // 3m dashes every 12m: none of the line in the nine metres between two.
+    for (const point of points) expect(((point.x % 12) + 12) % 12).toBeLessThanOrEqual(3 + 1e-6);
+    // The strip is wider than the line, which the shader paints within it.
+    const position = paint!.getAttribute('position');
+    const uv = paint!.getAttribute('aRoadUV');
+    expect(Math.abs(position.getZ(0) - position.getZ(1))).toBeGreaterThan(2 * uv.getX(0) + 0.3);
+    expect(uv.getX(0)).toBeCloseTo(0.06, 6);
+  });
+
+  it('gives a motorway carriageway its lane dividers and a solid line in from each edge', () => {
+    const motorway: WorldRoad = { id: 'e4', kind: 'motorway', width: 11.6, oneway: 1, points: [{ x: 0, z: 0 }, { x: 240, z: 0 }] };
+    const points = linePoints(plan([ground(motorway)]).ground);
+    const offsets = new Set(points.map((point) => Math.round(point.z * 100) / 100));
+    // Three lanes: two dividers, and an edge line 35cm in from each kerb. No centre line.
+    expect([...offsets].sort((a, b) => a - b)).toEqual([-5.45, -1.93, 1.93, 5.45]);
+    // The edge lines are solid from end to end; the dividers are dashes.
+    const along = (z: number) => points.filter((point) => Math.abs(point.z - z) < 0.01).map((point) => point.x);
+    expect(Math.min(...along(5.45))).toBeLessThan(1);
+    expect(Math.max(...along(5.45))).toBeGreaterThan(239);
+    expect(along(1.93).every((x) => ((x % 12) + 12) % 12 <= 3 + 1e-6)).toBe(true);
+  });
+
+  it('paints no line where another carriageway covers it', () => {
+    // A street crossing the main road: it has no lines of its own, and the main road's
+    // centre line stops for it.
+    const street: WorldRoad = { id: 'street', kind: 'residential', width: 7, points: [{ x: 120, z: -60 }, { x: 120, z: 60 }] };
+    const points = linePoints(plan([ground(main), ground(street)]).ground);
+    expect(points.length).toBeGreaterThan(10);
+    for (const point of points) expect(Math.abs(point.x - 120)).toBeGreaterThan(3.2);
+    // Far from the crossing it is as it was.
+    expect(points.some((point) => point.x < 30)).toBe(true);
+    expect(points.some((point) => point.x > 210)).toBe(true);
+  });
+
+  it('stops a slip road\'s edge line where the lane it joins begins, and keeps its outer one', () => {
+    const carriageway: WorldRoad = { id: 'carriageway', kind: 'motorway', width: 11.6, oneway: 1, points: [{ x: 0, z: 0 }, { x: 300, z: 0 }] };
+    // Alongside, kerb on kerb, from x = 100; before that it comes in from the side.
+    const slip: WorldRoad = {
+      id: 'slip', kind: 'motorway', width: 6.5, oneway: 1, ramp: true,
+      points: [{ x: 0, z: 40 }, { x: 100, z: 9.05 }, { x: 300, z: 9.05 }],
+    };
+    const points = linePoints(plan([ground(carriageway), ground(slip)]).ground);
+    // The slip's inner edge line (toward the carriageway) and the carriageway's own edge
+    // line on that side: neither runs between the two where they lie together.
+    const between = points.filter((point) => point.x > 130 && point.x < 290 && point.z > 5 && point.z < 6.5);
+    expect(between).toEqual([]);
+    // The slip's outer edge line carries on.
+    expect(points.some((point) => point.x > 150 && Math.abs(point.z - (9.05 + 3.25 - 0.35)) < 0.02)).toBe(true);
+    // And before they meet, the slip has both.
+    expect(points.some((point) => point.x < 60 && point.z > 20)).toBe(true);
+  });
+
+  it('paints a way on its own heights there, and is not covered by a road it crosses over', () => {
+    const deck: MarkingWay = {
+      road: { id: 'deck', kind: 'secondary', width: 8.4, structure: 'bridge', points: [{ x: 120, z: -60 }, { x: 120, z: 60 }] },
+      profile: { liftAt: () => 6, heightAt: () => 6.05 },
+    };
+    const { ground: below, raised } = plan([ground(main), deck]);
+    // The road underneath keeps its centre line under the bridge.
+    expect(linePoints(below).some((point) => Math.abs(point.x - 120) < 3)).toBe(true);
+    const over = linePoints(raised);
+    expect(over.length).toBeGreaterThan(4);
+    for (const point of over) expect(point.y).toBeGreaterThan(6.05);
+    expect(over.some((point) => Math.abs(point.z) < 3)).toBe(true);
+  });
+
+  it('paints nothing on a street, a path or a tunnel', () => {
+    const street: WorldRoad = { id: 'street', kind: 'residential', width: 7, points: [{ x: 0, z: 0 }, { x: 100, z: 0 }] };
+    expect(plan([ground(street)])).toEqual({ ground: null, raised: null });
+    expect(plan([])).toEqual({ ground: null, raised: null });
+    expect(takesMarkings(street)).toBe(true);
+    expect(takesMarkings({ ...street, kind: 'footway' })).toBe(false);
+    expect(takesMarkings({ ...main, structure: 'tunnel' })).toBe(false);
+    expect(takesMarkings({ ...main, points: [{ x: 0, z: 0 }] })).toBe(false);
+  });
+});

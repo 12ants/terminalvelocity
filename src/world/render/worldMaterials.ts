@@ -1,0 +1,350 @@
+import * as THREE from 'three';
+
+import { DEPTH_BIAS, withLogDepthBias } from './depthBias';
+import type { SceneLighting } from './shaderLighting';
+import { getGrassNormalMap } from './grassTexture';
+
+const GRASS_LIKE_KINDS = new Set([
+  'park', 'garden', 'grass', 'grassland', 'meadow', 'recreation_ground', 'allotments',
+  'pitch', 'village_green', 'dog_park', 'playground', 'golf_course', 'cemetery',
+  'grave_yard', 'heath',
+]);
+
+let waterNormalMap: THREE.DataTexture | null = null;
+
+function getWaterNormalMap(): THREE.DataTexture {
+  if (waterNormalMap) return waterNormalMap;
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let z = 0; z < size; z += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const index = (z * size + x) * 4;
+      const wave = Math.sin(x * 0.45 + z * 0.17) * 18 + Math.sin(z * 0.6 - x * 0.12) * 10;
+      data[index] = 128 + wave;
+      data[index + 1] = 128 - wave * 0.65;
+      data[index + 2] = 255;
+      data[index + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  // Repeats per world unit, not per polygon: water surfaces come from a ShapeGeometry
+  // whose UVs are the shape's own coordinates in meters. See grassTexture's TILE_REPEAT
+  // for the same trap — 18 meant 18 wave tiles per meter, which is noise, not water.
+  texture.repeat.set(WATER_TILE_REPEAT, WATER_TILE_REPEAT);
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.anisotropy = worldTextureAnisotropy;
+  texture.needsUpdate = true;
+  waterNormalMap = texture;
+  return texture;
+}
+
+/** One wave tile per 12m of open water. */
+const WATER_TILE_REPEAT = 1 / 12;
+
+/**
+ * Ground and water detail maps are viewed almost entirely at grazing angles here — a
+ * lawn or a lake stretching to the horizon is the normal case, not the exception —
+ * where mipmaps alone over-blur and anisotropic filtering is what keeps them readable.
+ * The supported maximum is a renderer capability and these modules never see the
+ * renderer, so the runtime pushes it in once at startup.
+ */
+let worldTextureAnisotropy = 1;
+
+export function setWorldTextureAnisotropy(anisotropy: number): void {
+  worldTextureAnisotropy = Math.max(1, Math.floor(anisotropy));
+  for (const texture of [waterNormalMap, getGrassNormalMap()]) {
+    if (!texture) continue;
+    texture.anisotropy = worldTextureAnisotropy;
+    texture.needsUpdate = true;
+  }
+}
+
+/**
+ * The clock every water and foam material animates from, hung on the material's own
+ * `userData` so one write reaches the shader without the caller having to know what kind
+ * of material it got. Nothing here accumulates: `seconds` is the same monotonic world
+ * clock `ThreeWorld.setAnimationTime` hands the traffic signals, so a dropped frame, a
+ * pause or a rebuild changes nothing about what the water shows.
+ */
+const WATER_TIME_KEY = 'waterTime';
+
+function withWaterClock<T extends THREE.Material>(material: T): T {
+  material.userData[WATER_TIME_KEY] = { value: 0 };
+  return material;
+}
+
+/** Advances a material made here, and ignores anything else — so a caller can hand it
+ * every material in a group without first sorting out which ones animate. */
+export function setWaterAnimationTime(material: THREE.Material, seconds: number): void {
+  const clock = material.userData[WATER_TIME_KEY] as { value: number } | undefined;
+  if (clock) clock.value = seconds;
+}
+
+/**
+ * Two normal-map samples scrolling in different directions at different scales, summed.
+ *
+ * One scrolling layer reads as a *sheet sliding sideways*, which is worse than a still
+ * one — the eye locks onto the single direction immediately. Two layers moving against
+ * each other never repeat within the time anyone looks at them, which is the whole of why
+ * this is the standard cheap-water trick. Both are the same texture and the same fetch
+ * count as a bump map, so the cost is one extra tap per water fragment.
+ *
+ * Replaces the whole `normal_fragment_maps` include rather than editing inside it: at
+ * `onBeforeCompile` the includes are still unresolved, so the include directive is the
+ * only thing there is to hook. With no normal map (the non-cinematic tier) the define is
+ * absent and this compiles away to nothing, exactly as the stock include would.
+ */
+const WATER_NORMAL_CHUNK = `
+#ifdef USE_NORMALMAP_TANGENTSPACE
+  vec2 waterDriftA = vec2( uWaterTime * 0.013, uWaterTime * 0.008 );
+  vec2 waterDriftB = vec2( uWaterTime * -0.009, uWaterTime * 0.016 );
+  vec3 waterN = texture2D( normalMap, vNormalMapUv + waterDriftA ).xyz * 2.0 - 1.0;
+  waterN += texture2D( normalMap, vNormalMapUv * 1.7 + waterDriftB ).xyz * 2.0 - 1.0;
+  vec3 mapN = normalize( waterN );
+  mapN.xy *= normalScale;
+  normal = normalize( tbn * mapN );
+#endif
+`;
+
+/**
+ * The sky every water material reflects, hung on the material's `userData` the same way
+ * as its clock, so the per-build material is the only thing a lighting update has to
+ * reach. Deliberately per material rather than one module-level colour: the World Editor
+ * preview and the game can both be alive in one page, at different hours.
+ */
+const WATER_SKY_KEY = 'waterSky';
+
+interface WaterSkyUniforms {
+  uWaterHorizon: { value: THREE.Color };
+  uWaterZenith: { value: THREE.Color };
+}
+
+/** Copies the sky into a water material made here, and ignores anything else — the same
+ * contract as setWaterAnimationTime, so a caller can hand it every water-layer material. */
+export function setWaterSky(material: THREE.Material, sky: Pick<SceneLighting, 'horizonColor' | 'zenithColor'>): void {
+  const uniforms = material.userData[WATER_SKY_KEY] as WaterSkyUniforms | undefined;
+  if (!uniforms) return;
+  uniforms.uWaterHorizon.value.copy(sky.horizonColor);
+  uniforms.uWaterZenith.value.copy(sky.zenithColor);
+}
+
+/**
+ * How much of the reflected sky replaces the water's own lit colour at a grazing view.
+ *
+ * Real water is nearly transparent looking straight down and nearly a mirror looking
+ * along it; without that split a lake is one flat blue slab whichever way you face. This
+ * used to be a fixed daylight blue mixed into the albedo, which the scene's lights then
+ * lit like paint: a night bay glowed pale under a black sky and a sunset never reached the
+ * water. It is now the sky the dome is drawing, added as light, so far water converges on
+ * the horizon colour at every hour — the same colour the fog fades the shore into.
+ * Short of 1 so the body colour still shows through at the most grazing angles.
+ *
+ * The sun's and the moon's glints are not added here: both are the scene's real
+ * DirectionalLight (see keyLight in timeOfDay.ts), whose specular highlight the scrolling
+ * normal map already breaks into a glitter path. A second, shader-made glint would double
+ * it.
+ */
+const WATER_SKY_REFLECTANCE = 0.9;
+
+/**
+ * Schlick's Fresnel for water, and the sky the reflected ray sees, computed per fragment
+ * from the scrolling normal so the reflection ripples with the waves. Applied to the
+ * diffuse and emissive light only: the direct specular already carries its own Fresnel,
+ * and mixing it away here would erase the sun's glitter path at exactly the grazing
+ * angles a sunset is seen at.
+ */
+const WATER_REFLECTION_CHUNK = `
+  vec3 waterToEye = normalize( vViewPosition );
+  vec3 waterReflected = transformDirectionByInverseViewMatrix( reflect( -waterToEye, normal ), viewMatrix );
+  float waterFresnel = 0.02 + 0.98 * pow( 1.0 - saturate( dot( normal, waterToEye ) ), 5.0 );
+  vec3 waterSky = mix( uWaterHorizon, uWaterZenith, smoothstep( 0.0, 0.6, waterReflected.y ) );
+  outgoingLight = mix( totalDiffuse + totalEmissiveRadiance, waterSky, waterFresnel * ${WATER_SKY_REFLECTANCE.toFixed(2)} )
+    + totalSpecular;
+  #include <opaque_fragment>
+`;
+
+export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStandardMaterial {
+  // The polygonOffset below is inert under this scene's logarithmic depth buffer; the
+  // bias applied after construction is what keeps a lake sheet off the ground plane a
+  // few centimetres beneath it. See depthBias.ts.
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x2d7186,
+    roughness: 0.18,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    // Each pixel of water drawn once, by whichever sheet gets there first. The map overlaps
+    // polygons of one stretch of water (a strait over the bay it opens into), and seen from
+    // above, at 77% opacity, a second sheet over the first was a darker patch with a hard
+    // edge. The sheets are flat and all but level with each other, so two overlap on screen
+    // only where they overlap on the map. The stencil is WORLD_RENDERER_PARAMS'.
+    stencilWrite: true,
+    stencilRef: 1,
+    stencilFunc: THREE.NotEqualStencilFunc,
+    stencilZPass: THREE.ReplaceStencilOp,
+    normalMap: cinematicMaterials ? getWaterNormalMap() : null,
+    ...(cinematicMaterials ? { normalScale: new THREE.Vector2(0.18, 0.18) } : {}),
+  });
+  withWaterClock(material);
+  const clock = material.userData[WATER_TIME_KEY] as { value: number };
+  // A daylight sky until the first lighting update, so a material that renders before
+  // one still reads as water.
+  const sky: WaterSkyUniforms = {
+    uWaterHorizon: { value: new THREE.Color(0x91aeb7) },
+    uWaterZenith: { value: new THREE.Color(0x2f7fb8) },
+  };
+  material.userData[WATER_SKY_KEY] = sky;
+  // Not applyLogDepthBias: that helper *assigns* onBeforeCompile, and this material needs
+  // the bias and the water shader in the same hook. The bias itself is the same one, from
+  // the same place.
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterTime = clock;
+    shader.uniforms.uWaterHorizon = sky.uWaterHorizon;
+    shader.uniforms.uWaterZenith = sky.uWaterZenith;
+    shader.vertexShader = withLogDepthBias(shader.vertexShader, DEPTH_BIAS.surface)
+      .replace('void main() {', 'varying float vWaterFacing;\nvoid main() {')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        vec3 waterWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+        vWaterFacing = abs( normalize( cameraPosition - waterWorld ).y );`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        'uniform float uWaterTime;\nuniform vec3 uWaterHorizon;\nuniform vec3 uWaterZenith;\nvarying float vWaterFacing;\nvoid main() {',
+      )
+      .replace('#include <normal_fragment_maps>', WATER_NORMAL_CHUNK)
+      // Opacity still follows the view angle per vertex, which is only defensible because
+      // water here is always a horizontal sheet (see the flat-world note in
+      // README/AGENTS): over a flat polygon the quantity interpolates exactly.
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float waterGrazing = 1.0 - clamp( vWaterFacing, 0.0, 1.0 );
+        diffuseColor.a *= mix( 0.86, 1.0, waterGrazing * waterGrazing );`,
+      )
+      .replace('#include <opaque_fragment>', WATER_REFLECTION_CHUNK);
+  };
+  // Two MeshStandardMaterials differing only in what onBeforeCompile did to them share a
+  // compiled program otherwise, and whichever compiled first would decide for both — the
+  // same trap applyLogDepthBias documents.
+  material.customProgramCacheKey = () => `water:${DEPTH_BIAS.surface}`;
+  return material;
+}
+
+/**
+ * The shallows wash: the pale bottom-colour band that runs in from every shore.
+ *
+ * Deliberately *not* animated, unlike the water and the foam either side of it. It stands
+ * in for the lake bed, and a bed does not move — giving it the same wash the foam has
+ * would turn a shelving beach into a second ring of surf. It also means one fewer uniform
+ * write per frame, and no shader patch at all.
+ *
+ * Its geometry carries a four-component colour (`buildShallowsGeometry`), which is what
+ * lets the band fade to fully transparent at its inner edge instead of to another colour;
+ * three.js switches the shader onto its alpha path off the attribute's itemSize.
+ */
+export function createShallowsMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+/** How far the foam wash travels along a shoreline per second, and how tightly the bands
+ * are spaced along it — slow and long, so it reads as swell arriving rather than as a
+ * texture scrolling. */
+const FOAM_WASH_SPEED = 0.85;
+const FOAM_WASH_WAVELENGTH = 11;
+
+/**
+ * The foam band's material: one per build, shared by every shoreline in it.
+ *
+ * The band's vertex colours already fade foam-white at the true shoreline to the water's
+ * own tint at the inner edge (see `buildShorelineGeometry`). What is added here is the
+ * only thing that made a still band read as painted-on rather than wet: its opacity
+ * travels along the shore, so the foam washes in and out in slow bands instead of ringing
+ * every lake with a constant white outline.
+ */
+export function createShorelineFoamMaterial(): THREE.MeshBasicMaterial {
+  const material = withWaterClock(new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.5,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  }));
+  const clock = material.userData[WATER_TIME_KEY] as { value: number };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterTime = clock;
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'varying vec3 vFoamWorld;\nvoid main() {')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        vFoamWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform float uWaterTime;\nvarying vec3 vFoamWorld;\nvoid main() {')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float foamPhase = ( vFoamWorld.x + vFoamWorld.z ) / ${FOAM_WASH_WAVELENGTH.toFixed(1)} - uWaterTime * ${FOAM_WASH_SPEED.toFixed(2)};
+        diffuseColor.a *= mix( 0.35, 1.0, 0.5 + 0.5 * sin( foamPhase ) );`,
+      );
+  };
+  material.customProgramCacheKey = () => 'shorelineFoam';
+  return material;
+}
+
+/**
+ * Whether the large, slowly shaded ground surfaces dither their output. A lawn or a
+ * residential blanket running into the fog is a smooth gradient across a third of the
+ * frame, and at night it is a gradient between near-blacks that 8-bit output draws as
+ * contour bands. The sky dome dithers for the same reason, so the two meet without one
+ * of them banding.
+ */
+export const GROUND_DITHERING = true;
+
+/** The material the ground, the landuse and the pavements are drawn with. */
+export type GroundSurfaceMaterial = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
+
+/**
+ * A ground surface's material: physically based, or Lambert under `simpleLighting`
+ * (EffectiveRenderQuality). Lambert takes the same colour, vertex colours, normal map and
+ * dithering and lights them with the same lights; it has no roughness or metalness, which
+ * on these surfaces only ever set a near-invisible specular sheen. Its fragment shader has
+ * the chunks the lamp pools, the paving and the ground's own patches hook into.
+ */
+export function groundSurfaceMaterial(parameters: THREE.MeshStandardMaterialParameters, simpleLighting: boolean): GroundSurfaceMaterial {
+  if (!simpleLighting) return new THREE.MeshStandardMaterial(parameters);
+  const lambert: Record<string, unknown> = { ...parameters };
+  delete lambert.roughness;
+  delete lambert.metalness;
+  return new THREE.MeshLambertMaterial(lambert as THREE.MeshLambertMaterialParameters);
+}
+
+export function landuseMaterialOptions(kind: string, retro = false): THREE.MeshStandardMaterialParameters {
+  // Not under the PS2 look: a 448-line frame cannot show the blades, and the map is
+  // fetched with full anisotropy across most of the ground.
+  const grassLike = GRASS_LIKE_KINDS.has(kind) && !retro;
+  return {
+    roughness: 1,
+    dithering: GROUND_DITHERING,
+    normalMap: grassLike ? getGrassNormalMap() : null,
+    ...(grassLike
+      ? { normalScale: new THREE.Vector2(kind === 'pitch' ? 0.65 : 1, kind === 'pitch' ? 0.65 : 1) }
+      : {}),
+  };
+}

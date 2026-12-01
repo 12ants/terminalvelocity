@@ -1,0 +1,1024 @@
+import { describe, expect, it } from 'vitest';
+import {
+  atGradeAround,
+  attachRoadSurfaces,
+  sampleRoadLift,
+  bridgeDeckLift,
+  BRIDGE_MIN_DECK_LIFT,
+  buildRoadElevationProfiles,
+  CROSSING_VERTICAL_CLEARANCE,
+  findRoadCrossings,
+  normalizeRoadStructure,
+  PIER_FREEBOARD,
+  resolveCrossing,
+  ROAD_BASE_ELEVATION,
+  roadElevationAtPoint,
+  sampleRoadElevation,
+  structureInfo,
+  buildRoadElevationProfilesJob,
+  prepareRoadElevationQueriesJob,
+  TUNNEL_DEPTH,
+  type RoadElevationProfile,
+} from '@/world/roads/roadElevationProfile';
+import { buildTerrainIndex, computeTerrainClearance, terrainHeightAt } from '@/world/terrain/terrain';
+import { ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
+import type { WorldArea, WorldRoad } from '@/world/types';
+
+describe('normalizeRoadStructure', () => {
+  it('reads brunnel=bridge/tunnel/ford first', () => {
+    expect(normalizeRoadStructure({ brunnel: 'bridge' }).structure).toBe('bridge');
+    expect(normalizeRoadStructure({ brunnel: 'tunnel' }).structure).toBe('tunnel');
+    expect(normalizeRoadStructure({ brunnel: 'ford' }).structure).toBe('ford');
+  });
+
+  it('falls back to boolean bridge/tunnel/ford tags when brunnel is absent', () => {
+    expect(normalizeRoadStructure({ bridge: 'yes' }).structure).toBe('bridge');
+    expect(normalizeRoadStructure({ tunnel: 'yes' }).structure).toBe('tunnel');
+    expect(normalizeRoadStructure({ ford: 'yes' }).structure).toBe('ford');
+  });
+
+  it('defaults to ground/layer 0 for missing or unrecognized tags', () => {
+    expect(normalizeRoadStructure(undefined)).toEqual({ structure: 'ground', layer: 0 });
+    expect(normalizeRoadStructure({})).toEqual({ structure: 'ground', layer: 0 });
+    expect(normalizeRoadStructure({ brunnel: 'nonsense' }).structure).toBe('ground');
+  });
+
+  it('parses a finite layer and ignores a non-numeric one', () => {
+    expect(normalizeRoadStructure({ layer: '2' }).layer).toBe(2);
+    expect(normalizeRoadStructure({ layer: 'not-a-number' }).layer).toBe(0);
+  });
+
+  it('bridge takes precedence over a conflicting boolean tunnel tag when brunnel says bridge', () => {
+    expect(normalizeRoadStructure({ brunnel: 'bridge', tunnel: 'yes' }).structure).toBe('bridge');
+  });
+});
+
+describe('structureInfo', () => {
+  it('reads a road\'s own normalized fields, defaulting missing ones', () => {
+    expect(structureInfo({ structure: 'bridge', layer: 1 })).toEqual({ structure: 'bridge', layer: 1 });
+    expect(structureInfo({})).toEqual({ structure: 'ground', layer: 0 });
+  });
+});
+
+describe('resolveCrossing', () => {
+  it('ranks bridge above ground/ford above tunnel regardless of layer', () => {
+    expect(resolveCrossing({ structure: 'bridge', layer: 0 }, { structure: 'ground', layer: 5 })).toBe('road');
+    expect(resolveCrossing({ structure: 'ground', layer: 0 }, { structure: 'tunnel', layer: 5 })).toBe('road');
+    expect(resolveCrossing({ structure: 'tunnel', layer: 5 }, { structure: 'bridge', layer: 0 })).toBe('other');
+  });
+
+  it('breaks a same-structure tie by layer', () => {
+    expect(resolveCrossing({ structure: 'ground', layer: 1 }, { structure: 'ground', layer: 0 })).toBe('road');
+    expect(resolveCrossing({ structure: 'bridge', layer: 2 }, { structure: 'bridge', layer: 3 })).toBe('other');
+  });
+
+  it('is unresolved when structure and layer both tie', () => {
+    expect(resolveCrossing({ structure: 'ground', layer: 0 }, { structure: 'ground', layer: 0 })).toBe('unresolved');
+  });
+});
+
+function crossRoads(): { bridge: WorldRoad; ground: WorldRoad } {
+  return {
+    bridge: {
+      id: 'bridge-road', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: -50, z: 0 }, { x: 50, z: 0 }],
+    },
+    ground: {
+      id: 'ground-road', kind: 'residential', width: 8, structure: 'ground', layer: 0,
+      points: [{ x: 0, z: -50 }, { x: 0, z: 50 }],
+    },
+  };
+}
+
+describe('findRoadCrossings', () => {
+  it('finds a perpendicular crossing between two roads with differing structure', () => {
+    const { bridge, ground } = crossRoads();
+    const crossings = findRoadCrossings([bridge, ground]);
+    // One entry from each road's own perspective.
+    expect(crossings).toHaveLength(2);
+    const fromBridge = crossings.find((c) => c.roadId === 'bridge-road')!;
+    expect(fromBridge.point.x).toBeCloseTo(0);
+    expect(fromBridge.point.z).toBeCloseTo(0);
+    expect(fromBridge.distanceAlong).toBeCloseTo(50);
+    expect(fromBridge.resolution).toBe('road');
+    const fromGround = crossings.find((c) => c.roadId === 'ground-road')!;
+    expect(fromGround.resolution).toBe('other');
+  });
+
+  it('does not flag an ordinary at-grade crossing between two plain roads (no ordering evidence)', () => {
+    const roadA: WorldRoad = { id: 'a', kind: 'residential', width: 8, points: [{ x: -50, z: 0 }, { x: 50, z: 0 }] };
+    const roadB: WorldRoad = { id: 'b', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };
+    expect(findRoadCrossings([roadA, roadB])).toHaveLength(0);
+  });
+
+  it('takes a way that ends on another for a junction, not a crossing', () => {
+    const bridge: WorldRoad = { id: 'canal-bridge', kind: 'minor', width: 6, structure: 'bridge', layer: 1, points: [{ x: 0, z: 0 }, { x: 0, z: 16 }] };
+    // The quay street runs past the bridge's foot, and a cycle track ends on its deck.
+    const quay: WorldRoad = { id: 'quay', kind: 'minor', width: 6, points: [{ x: -40, z: 0 }, { x: 40, z: 0 }] };
+    const track: WorldRoad = { id: 'track', kind: 'path', width: 2.5, points: [{ x: -20, z: 8 }, { x: 0, z: 8 }] };
+    expect(findRoadCrossings([bridge, quay, track])).toHaveLength(0);
+  });
+
+  it('still finds a way crossing another just inside its end', () => {
+    const bridge: WorldRoad = { id: 'bridge', kind: 'minor', width: 6, structure: 'bridge', layer: 1, points: [{ x: 0, z: 0 }, { x: 0, z: 30 }] };
+    const under: WorldRoad = { id: 'under', kind: 'path', width: 2.5, points: [{ x: -20, z: 1 }, { x: 20, z: 1 }] };
+    expect(findRoadCrossings([bridge, under])).toHaveLength(2);
+  });
+
+  it('finds nothing for roads that never cross', () => {
+    const { bridge } = crossRoads();
+    const farAway: WorldRoad = { id: 'far', kind: 'residential', width: 8, structure: 'tunnel', layer: -1, points: [{ x: 500, z: -50 }, { x: 500, z: 50 }] };
+    expect(findRoadCrossings([bridge, farAway])).toHaveLength(0);
+  });
+});
+
+describe('buildRoadElevationProfiles', () => {
+  it('lifts the bridge to clear the ground road\'s vehicle envelope at the crossing, and leaves the ground road untouched', () => {
+    const { bridge, ground } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge, ground]);
+    const bridgeProfile = profiles.get('bridge-road')!;
+    const groundProfile = profiles.get('ground-road')!;
+
+    const bridgeHeightAtCrossing = sampleRoadElevation(bridgeProfile, 50);
+    const groundHeightAtCrossing = sampleRoadElevation(groundProfile, 50);
+    expect(bridgeHeightAtCrossing - groundHeightAtCrossing).toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 1e-6);
+
+    // The ground road passes underneath unmodified — it never gained a tunnel dig
+    // because it wasn't tagged as one.
+    expect(groundProfile.samples.every((s) => s.height === groundProfile.samples[0].height)).toBe(true);
+  });
+
+  it('leaves a short canal bridge at its own deck lift where the quay street meets its foot', () => {
+    const bridge: WorldRoad = { id: 'canal-bridge', kind: 'minor', width: 6, structure: 'bridge', layer: 1, points: [{ x: 0, z: 0 }, { x: 0, z: 16 }] };
+    const quayA: WorldRoad = { id: 'quay-a', kind: 'minor', width: 6, points: [{ x: -40, z: 0 }, { x: 40, z: 0 }] };
+    const quayB: WorldRoad = { id: 'quay-b', kind: 'minor', width: 6, points: [{ x: -40, z: 16 }, { x: 40, z: 16 }] };
+    const profiles = buildRoadElevationProfiles([bridge, quayA, quayB]);
+    const top = Math.max(...profiles.get('canal-bridge')!.samples.map((sample) => sample.height));
+    expect(top).toBeLessThanOrEqual(ROAD_BASE_ELEVATION + BRIDGE_MIN_DECK_LIFT + 1e-6);
+  });
+
+  it('asks nothing of a street crossing a hidden way on a lower layer, nor of two such ways', () => {
+    // A station's passages, mapped under the street with no tunnel tag: not drawn.
+    const street: WorldRoad = { id: 'street', kind: 'secondary', width: 9, points: [{ x: -60, z: 0 }, { x: 60, z: 0 }] };
+    const passage: WorldRoad = { id: 'passage', kind: 'path', width: 3, layer: -1, points: [{ x: 0, z: -40 }, { x: 0, z: 40 }] };
+    const deeper: WorldRoad = { id: 'deeper', kind: 'path', width: 3, layer: -3, points: [{ x: -30, z: -30 }, { x: 30, z: 30 }] };
+    const profiles = buildRoadElevationProfiles([street, passage, deeper]);
+    for (const id of ['street', 'passage', 'deeper']) {
+      const profile = profiles.get(id);
+      const top = profile ? Math.max(...profile.samples.map((sample) => sample.height)) : 0;
+      expect(top).toBeLessThan(ROAD_BASE_ELEVATION + 0.5);
+    }
+  });
+
+  it('digs a tunnel below whatever it resolves under', () => {
+    const ground: WorldRoad = {
+      id: 'ground-road', kind: 'primary', width: 10,
+      points: [{ x: -50, z: 0 }, { x: 50, z: 0 }],
+    };
+    const tunnel: WorldRoad = {
+      id: 'tunnel-road', kind: 'residential', width: 8, structure: 'tunnel', layer: -1,
+      points: [{ x: 0, z: -50 }, { x: 0, z: 50 }],
+    };
+    const profiles = buildRoadElevationProfiles([ground, tunnel]);
+    const groundHeight = sampleRoadElevation(profiles.get('ground-road')!, 50);
+    const tunnelHeight = sampleRoadElevation(profiles.get('tunnel-road')!, 50);
+    expect(groundHeight - tunnelHeight).toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 1e-6);
+  });
+
+  it('keeps approach ramps within the configured max grade', () => {
+    const { bridge, ground } = crossRoads();
+    const maxGrade = 0.06;
+    const profiles = buildRoadElevationProfiles([bridge, ground], [], { maxGrade });
+    const samples = profiles.get('bridge-road')!.samples;
+    for (let i = 1; i < samples.length; i += 1) {
+      const rise = Math.abs(samples[i].height - samples[i - 1].height);
+      const run = Math.hypot(samples[i].point.x - samples[i - 1].point.x, samples[i].point.z - samples[i - 1].point.z);
+      expect(rise / run).toBeLessThanOrEqual(maxGrade + 1e-9);
+    }
+  });
+
+  it('extends the ramp beyond the tagged span rather than jumping straight down at the endpoint', () => {
+    // A short bridge tag (just the crossing segment) still needs its neighbors, from a
+    // longer surrounding way, to ramp down gradually rather than stepping.
+    const bridge: WorldRoad = {
+      id: 'bridge-road', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: -50, z: 0 }, { x: -5, z: 0 }, { x: 5, z: 0 }, { x: 50, z: 0 }],
+    };
+    const ground: WorldRoad = {
+      id: 'ground-road', kind: 'residential', width: 8,
+      points: [{ x: 0, z: -50 }, { x: 0, z: 50 }],
+    };
+    const profiles = buildRoadElevationProfiles([bridge, ground]);
+    const samples = profiles.get('bridge-road')!.samples;
+    // First and last point should have settled back toward ground level, not still be
+    // at the lifted crossing height.
+    expect(samples[0].height).toBeLessThan(samples[1].height);
+    expect(samples[samples.length - 1].height).toBeLessThan(samples[samples.length - 2].height);
+  });
+
+  it('stands a tagged bridge off the ground even where nothing crosses beneath it', () => {
+    // The common case in a city built on water: the bridge spans a channel, so the
+    // crossing search finds no road under it at all and used to leave the deck lying flat
+    // on the surface it was meant to carry traffic over.
+    const bridge: WorldRoad = {
+      id: 'over-water', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: 0, z: 0 }, { x: 120, z: 0 }],
+    };
+    const profile = buildRoadElevationProfiles([bridge])!.get('over-water')!;
+    expect(profile).toBeDefined();
+    for (const sample of profile.samples) {
+      expect(sample.height).toBeGreaterThanOrEqual(BRIDGE_MIN_DECK_LIFT);
+    }
+  });
+
+  it('scales a short span\'s lift to what its own length can ramp out, rather than to the ceiling', () => {
+    // A six-metre footbridge over a ditch carries the same OSM tag as a viaduct. Lifting
+    // it the full ceiling would push a 37m earthwork into the paths at both of its ends.
+    const short: WorldRoad = {
+      id: 'ditch', kind: 'residential', width: 4, structure: 'bridge',
+      points: [{ x: 0, z: 0 }, { x: 6, z: 0 }],
+    };
+    const long: WorldRoad = {
+      id: 'viaduct', kind: 'residential', width: 4, structure: 'bridge',
+      points: [{ x: 0, z: 500 }, { x: 120, z: 500 }],
+    };
+    const profiles = buildRoadElevationProfiles([short, long]);
+    const peak = (id: string) => Math.max(...profiles.get(id)!.samples.map((sample) => sample.height));
+    expect(peak('ditch')).toBeLessThan(1);
+    expect(peak('viaduct')).toBeGreaterThanOrEqual(BRIDGE_MIN_DECK_LIFT);
+    // What the cap actually means: each approach is no longer than the span it serves.
+    expect(bridgeDeckLift(6, 0.06) / 0.06).toBeLessThanOrEqual(6 + 1e-9);
+  });
+
+  it('leaves a crossing\'s own clearance in charge where it asks for more than the deck lift', () => {
+    const { bridge, ground } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge, ground]);
+    const atCrossing = sampleRoadElevation(profiles.get('bridge-road')!, 50);
+    expect(atCrossing - sampleRoadElevation(profiles.get('ground-road')!, 50))
+      .toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 1e-6);
+    expect(atCrossing).toBeGreaterThan(BRIDGE_MIN_DECK_LIFT);
+  });
+
+  it('does not create a profile for either side of an ordinary at-grade junction (no evidence, nothing to resolve)', () => {
+    const roadA: WorldRoad = { id: 'a', kind: 'residential', width: 8, points: [{ x: -50, z: 0 }, { x: 50, z: 0 }] };
+    const roadB: WorldRoad = { id: 'b', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };
+    const profiles = buildRoadElevationProfiles([roadA, roadB]);
+    expect(profiles.size).toBe(0);
+  });
+
+  it('surfaces an unresolved crossing rather than guessing a height, when both sides tie on structure and layer', () => {
+    // Two bridges on the same layer crossing each other: real separation evidence (both
+    // are bridges, not ground), but nothing to decide which one is physically above.
+    const bridgeA: WorldRoad = { id: 'bridge-a', kind: 'primary', width: 10, structure: 'bridge', layer: 1, points: [{ x: -50, z: 0 }, { x: 50, z: 0 }] };
+    const bridgeB: WorldRoad = { id: 'bridge-b', kind: 'primary', width: 10, structure: 'bridge', layer: 1, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };
+    const profiles = buildRoadElevationProfiles([bridgeA, bridgeB]);
+    expect(profiles.get('bridge-a')!.unresolvedCrossings).toHaveLength(1);
+    expect(profiles.get('bridge-b')!.unresolvedCrossings).toHaveLength(1);
+    expect(profiles.get('bridge-a')!.unresolvedCrossings[0].resolution).toBe('unresolved');
+  });
+
+  it('ramps the road a deck hands over to, so the two meet at the same height instead of at a cliff', () => {
+    // The shape OSM actually produces: the bridge way is tagged over the span alone, far
+    // shorter than the ~75m a 4.5m lift needs to ramp out at 6%, and ordinary streets
+    // continue from each of its ends.
+    const bridge: WorldRoad = {
+      id: 'span', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: -15, z: 0 }, { x: 15, z: 0 }],
+    };
+    const under: WorldRoad = {
+      id: 'under', kind: 'residential', width: 8,
+      points: [{ x: 0, z: -50 }, { x: 0, z: 50 }],
+    };
+    const approach: WorldRoad = {
+      id: 'approach', kind: 'primary', width: 10,
+      points: [{ x: 15, z: 0 }, { x: 200, z: 0 }],
+    };
+    const profiles = buildRoadElevationProfiles([bridge, under, approach]);
+
+    const deckEnd = sampleRoadElevation(profiles.get('span')!, 30);
+    // The approach was a plain, evidence-free road: it only has a profile at all because
+    // the deck's lift has to ramp out through it.
+    const approachProfile = profiles.get('approach')!;
+    expect(approachProfile.samples[0].height).toBeCloseTo(deckEnd, 6);
+    // ...and it gets back to street level by its far end rather than staying up.
+    expect(approachProfile.samples[approachProfile.samples.length - 1].height).toBeLessThan(0.5);
+  });
+
+  it('carries the ramp through a chain of ways, still within the max grade at every step', () => {
+    const bridge: WorldRoad = {
+      id: 'span', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: -15, z: 0 }, { x: 15, z: 0 }],
+    };
+    const under: WorldRoad = { id: 'under', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };
+    // Two short ways in sequence off the deck's east end — neither is long enough on its
+    // own to absorb the lift, so the second only settles if the first passed it on.
+    const first: WorldRoad = { id: 'first', kind: 'primary', width: 10, points: [{ x: 15, z: 0 }, { x: 45, z: 0 }] };
+    const second: WorldRoad = { id: 'second', kind: 'primary', width: 10, points: [{ x: 45, z: 0 }, { x: 200, z: 0 }] };
+    const maxGrade = 0.06;
+    const profiles = buildRoadElevationProfiles([bridge, under, first, second], [], { maxGrade });
+
+    expect(profiles.has('second')).toBe(true);
+    const firstProfile = profiles.get('first')!;
+    const secondProfile = profiles.get('second')!;
+    expect(secondProfile.samples[0].height).toBeCloseTo(firstProfile.samples[firstProfile.samples.length - 1].height, 6);
+
+    for (const profile of profiles.values()) {
+      for (let index = 1; index < profile.samples.length; index += 1) {
+        const previous = profile.samples[index - 1];
+        const current = profile.samples[index];
+        const run = current.distanceAlong - previous.distanceAlong;
+        expect(Math.abs(current.height - previous.height) / run).toBeLessThanOrEqual(maxGrade + 1e-9);
+      }
+    }
+  });
+
+  it('trims the stub where a lifted way carries straight on into the next, so it stands over neither', () => {
+    // A stub stands flat at its end's height. Over the next way down a 6% ramp, a 5m one
+    // stood 30cm proud of it: a ledge drawn across the road and a step under the wheels.
+    const bridge: WorldRoad = {
+      id: 'span', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: -15, z: 0 }, { x: 15, z: 0 }],
+    };
+    const under: WorldRoad = { id: 'under', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };
+    const first: WorldRoad = { id: 'first', kind: 'primary', width: 10, points: [{ x: 15, z: 0 }, { x: 45, z: 0 }] };
+    const second: WorldRoad = { id: 'second', kind: 'primary', width: 10, points: [{ x: 45, z: 0 }, { x: 200, z: 0 }] };
+    const profiles = buildRoadElevationProfiles([bridge, under, first, second], [], { maxGrade: 0.06 });
+    const span = profiles.get('span')!;
+    const firstProfile = profiles.get('first')!;
+    const secondProfile = profiles.get('second')!;
+    expect(firstProfile.samples[firstProfile.samples.length - 1].height).toBeGreaterThan(1);
+    // Straight on, end to end: only the margin left of each, at the deck's end and between
+    // the two ramps.
+    expect(span.stubs?.end).toBeCloseTo(0.25, 6);
+    expect(firstProfile.stubs).toEqual({ start: expect.closeTo(0.25, 6), end: expect.closeTo(0.25, 6) });
+    expect(secondProfile.stubs?.start).toBeCloseTo(0.25, 6);
+    // Its far end is back at grade, where its stub dissolves into whatever it meets.
+    expect(secondProfile.stubs?.end).toBe(5);
+    // What physics stands on climbs the ramp in steps of its grade, with no ledge at either
+    // joint.
+    let previous = roadElevationAtPoint(5, 0, profiles)!;
+    for (let x = 5.25; x <= 60; x += 0.25) {
+      const height = roadElevationAtPoint(x, 0, profiles)!;
+      expect(Math.abs(height - previous)).toBeLessThan(0.04);
+      previous = height;
+    }
+
+    // Turning sharply onto a way at the node, the corner outside it is open: the stub
+    // stays whole.
+    const side: WorldRoad = { id: 'side', kind: 'primary', width: 10, points: [{ x: 45, z: 0 }, { x: 70, z: 43 }] };
+    const forked = buildRoadElevationProfiles([bridge, under, first, second, side], [], { maxGrade: 0.06 });
+    expect(forked.get('first')!.stubs?.end ?? 5).toBe(5);
+    // Nor where a third way runs through the node, here one coming up from the side and
+    // turning on alongside: its node is no end to measure a turn from.
+    const through: WorldRoad = { id: 'through', kind: 'primary', width: 10, points: [{ x: 45, z: -30 }, { x: 45, z: 0 }, { x: 60, z: 1 }, { x: 90, z: 2 }] };
+    const crossed = buildRoadElevationProfiles([bridge, under, first, second, through], [], { maxGrade: 0.06 });
+    expect(crossed.get('first')!.stubs?.end ?? 5).toBe(5);
+
+    // At grade, a street split into two ways between two bridges it passes under: the tips
+    // dissolve into each other over their full stubs, as on any street.
+    const other: WorldRoad = { ...bridge, id: 'other', points: [{ x: -15, z: 30 }, { x: 15, z: 30 }] };
+    const south: WorldRoad = { id: 'south', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 15 }] };
+    const north: WorldRoad = { id: 'north', kind: 'residential', width: 8, points: [{ x: 0, z: 15 }, { x: 0, z: 50 }] };
+    const split = buildRoadElevationProfiles([bridge, other, south, north], [], { maxGrade: 0.06 });
+    expect(split.has('south') && split.has('north')).toBe(true);
+    expect(split.get('south')!.stubs?.end ?? 4).toBe(4);
+    expect(split.get('north')!.stubs?.start ?? 4).toBe(4);
+  });
+
+  it('does not flatten a crossing into a junction: roads that cross without sharing a node stay separated', () => {
+    // The two roads cross at (0,0) but neither has a vertex there — which is exactly how
+    // OSM records grade separation. The ramp propagation keys off shared vertices, so it
+    // must not treat this as a place the two have to agree on a height.
+    const { bridge, ground } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge, ground]);
+    const groundProfile = profiles.get('ground-road')!;
+    expect(groundProfile.samples.every((sample) => sample.height === groundProfile.samples[0].height)).toBe(true);
+    expect(sampleRoadElevation(profiles.get('bridge-road')!, 50) - groundProfile.samples[0].height)
+      .toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 1e-6);
+  });
+
+  it('keeps the grade limit rather than the connection when a junction is over-constrained', () => {
+    // Real Stockholm data contains junctions where a dig and a lift meet within a few
+    // metres of each other - a footpath ducking under one road and climbing onto a bridge
+    // deck almost immediately after. No profile can satisfy both at maxGrade: the data is
+    // asking for several metres of climb inside a few metres of run. When that happens the
+    // upper bound (the clearance something else needs to pass underneath) wins and the
+    // connection does not, which is the conservative half to keep - a deck end that does
+    // not line up looks wrong, but a dig that quietly fills in puts a road through
+    // whatever was passing under it.
+    const tunnel: WorldRoad = {
+      id: 'tunnel', kind: 'residential', width: 8, structure: 'tunnel', layer: -1,
+      points: [{ x: -40, z: 0 }, { x: -4, z: 0 }],
+    };
+    const over: WorldRoad = { id: 'over', kind: 'primary', width: 10, points: [{ x: -20, z: -40 }, { x: -20, z: 40 }] };
+    // Joins the tunnel's own east end, then reaches a bridge deck four metres later.
+    const link: WorldRoad = { id: 'link', kind: 'path', width: 3, points: [{ x: -4, z: 0 }, { x: 0, z: 0 }] };
+    const deck: WorldRoad = {
+      id: 'deck', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: 0, z: 0 }, { x: 60, z: 0 }],
+    };
+    const under: WorldRoad = { id: 'under', kind: 'residential', width: 8, points: [{ x: 30, z: -40 }, { x: 30, z: 40 }] };
+
+    const maxGrade = 0.06;
+    const profiles = buildRoadElevationProfiles([tunnel, over, link, deck, under], [], { maxGrade });
+
+    // The grade limit holds everywhere, which is the guarantee being protected...
+    for (const profile of profiles.values()) {
+      for (let index = 1; index < profile.samples.length; index += 1) {
+        const run = profile.samples[index].distanceAlong - profile.samples[index - 1].distanceAlong;
+        if (run < 1e-9) continue;
+        const rise = Math.abs(profile.samples[index].height - profile.samples[index - 1].height);
+        expect(rise / run).toBeLessThanOrEqual(maxGrade + 1e-9);
+      }
+    }
+    // ...and the tunnel still clears the road passing over it, rather than being filled in
+    // by the deck's ramp reaching back through the link.
+    const tunnelProfile = profiles.get('tunnel')!;
+    expect(Math.min(...tunnelProfile.samples.map((sample) => sample.height))).toBeLessThan(0);
+  });
+
+  it('leaves an ordinary junction alone: a road at its own ground level propagates nothing', () => {
+    // A bridge somewhere else in the snapshot must not drag every street that happens to
+    // share a node with another street into the profile map.
+    const bridge: WorldRoad = {
+      id: 'span', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: 900, z: 0 }, { x: 940, z: 0 }],
+    };
+    const streetA: WorldRoad = { id: 'a', kind: 'residential', width: 8, points: [{ x: 0, z: 0 }, { x: 50, z: 0 }] };
+    const streetB: WorldRoad = { id: 'b', kind: 'residential', width: 8, points: [{ x: 50, z: 0 }, { x: 50, z: 50 }] };
+    const profiles = buildRoadElevationProfiles([bridge, streetA, streetB]);
+    expect(profiles.has('a')).toBe(false);
+    expect(profiles.has('b')).toBe(false);
+  });
+
+  it('is deterministic: rebuilding from the same input yields identical profiles regardless of road order', () => {
+    const { bridge, ground } = crossRoads();
+    const first = buildRoadElevationProfiles([bridge, ground]);
+    const second = buildRoadElevationProfiles([ground, bridge]);
+    for (const id of ['bridge-road', 'ground-road']) {
+      expect(second.get(id)!.samples.map((s) => s.height)).toEqual(first.get(id)!.samples.map((s) => s.height));
+    }
+  });
+
+  it('relaxes ramps to the same heights whichever road the propagation starts from', () => {
+    const span: WorldRoad = {
+      id: 'span', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: -15, z: 0 }, { x: 15, z: 0 }],
+    };
+    const under: WorldRoad = { id: 'under', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };
+    const east: WorldRoad = { id: 'east', kind: 'primary', width: 10, points: [{ x: 15, z: 0 }, { x: 120, z: 0 }] };
+    const west: WorldRoad = { id: 'west', kind: 'primary', width: 10, points: [{ x: -120, z: 0 }, { x: -15, z: 0 }] };
+
+    const forward = buildRoadElevationProfiles([span, under, east, west]);
+    const reversed = buildRoadElevationProfiles([west, east, under, span]);
+    expect([...reversed.keys()].sort()).toEqual([...forward.keys()].sort());
+    for (const id of forward.keys()) {
+      expect(reversed.get(id)!.samples.map((s) => s.height)).toEqual(forward.get(id)!.samples.map((s) => s.height));
+    }
+  });
+});
+
+describe('sampleRoadElevation', () => {
+  it('interpolates linearly between samples and clamps at the ends', () => {
+    const profile = {
+      roadId: 'r', structure: 'ground' as const, layer: 0, width: 8, unresolvedCrossings: [],
+      samples: [
+        { distanceAlong: 0, point: { x: 0, z: 0 }, height: 1 },
+        { distanceAlong: 10, point: { x: 10, z: 0 }, height: 3 },
+      ],
+    };
+    expect(sampleRoadElevation(profile, 5)).toBeCloseTo(2);
+    expect(sampleRoadElevation(profile, -5)).toBe(1);
+    expect(sampleRoadElevation(profile, 50)).toBe(3);
+  });
+});
+
+describe('atGradeAround', () => {
+  // A street at grade for its first 40m, then a ramp up to a 5m deck at 60m: lifted 0 at
+  // 40m, 2.5 at 50m, 5 at 60m. Grade 0.04 throughout, sampled only at its vertices.
+  const grade = 0.04;
+  const profile = {
+    roadId: 'r', structure: 'ground' as const, layer: 0, width: 8, unresolvedCrossings: [],
+    samples: [0, 40, 60, 100].map((distanceAlong) => ({
+      distanceAlong,
+      point: { x: distanceAlong, z: 0 },
+      height: grade + (distanceAlong <= 40 ? 0 : 5),
+      grade,
+    })),
+  };
+
+  it('answers for the window, not the road: the start is a street', () => {
+    expect(atGradeAround(profile, 0, 20, grade)).toBe(true);
+    expect(atGradeAround(profile, 19, 20, grade)).toBe(true);
+  });
+
+  it('sees the ramp between two vertices, at the window\'s own end', () => {
+    // [25, 45] holds no lifted vertex, but at 45m the ramp has climbed 1.25m already.
+    expect(atGradeAround(profile, 25, 20, grade)).toBe(false);
+    expect(atGradeAround(profile, 100, 20, grade)).toBe(false);
+  });
+
+  it('counts a dig as much as a lift', () => {
+    const dug = { ...profile, samples: profile.samples.map((sample) => ({ ...sample, height: grade - (sample.distanceAlong > 40 ? 3 : 0) })) };
+    expect(atGradeAround(dug, 0, 20, grade)).toBe(true);
+    expect(atGradeAround(dug, 90, 20, grade)).toBe(false);
+  });
+});
+
+describe('piers', () => {
+  // A quay along z = 0 with the water north of it, its surface 2cm up; a pier runs from
+  // 5m back on the quay 40m out over the water.
+  const surfaceAt = (_x: number, z: number) => (z > 0 ? 0.02 : null);
+  const pier: WorldRoad = { id: 'jetty', kind: 'pier', width: 3, points: [{ x: 0, z: -5 }, { x: 0, z: 5 }, { x: 0, z: 40 }] };
+  const quay: WorldRoad = { id: 'quay', kind: 'residential', width: 8, points: [{ x: -40, z: -5 }, { x: 40, z: -5 }] };
+  const build = () => buildRoadElevationProfiles([quay, pier], [], {
+    baseElevation: () => ROAD_BASE_ELEVATION,
+    waterDeck: { carries: (road) => road.kind === 'pier', surfaceAt },
+  });
+
+  it('stands a pier on a deck clear of the water, so a body out on it is not swimming', () => {
+    const profiles = build();
+    expect(profiles.has('jetty')).toBe(true);
+    // 20m out: the runtime swims a body whose ground is within 10cm of the water surface.
+    const deck = roadElevationAtPoint(0, 20, profiles, 0, 1)!;
+    expect(deck).toBeCloseTo(0.02 + PIER_FREEBOARD, 6);
+    expect(deck).toBeGreaterThan(0.02 + 0.1);
+  });
+
+  it('ramps up from the quay in steps a walker\'s feet can find', () => {
+    const profiles = build();
+    // A body finds ground no more than 30cm above its feet. Walk out from the quay and the
+    // deck is never further above where the last step stood.
+    let feet = ROAD_BASE_ELEVATION;
+    for (let z = -5; z <= 30; z += 0.5) {
+      const ground = roadElevationAtPoint(0, z, profiles, 0, feet + 0.3);
+      expect(ground).not.toBeNull();
+      expect(ground!).toBeGreaterThan(feet - 0.3);
+      feet = ground!;
+    }
+    expect(feet).toBeCloseTo(0.02 + PIER_FREEBOARD, 6);
+  });
+
+  it('keeps a two-node jetty clear of the water from the shoreline out, not just at its far end', () => {
+    // Half a metre of it on the quay, the rest over the water. Only the vertex over the
+    // water used to be lifted, so the deck ramped up from street height across the
+    // shoreline and its first ten metres were inside the runtime's swim band.
+    const jetty: WorldRoad = { id: 'jetty', kind: 'pier', width: 3, points: [{ x: 0, z: -0.5 }, { x: 0, z: 30 }] };
+    const profiles = buildRoadElevationProfiles([jetty], [], {
+      baseElevation: () => ROAD_BASE_ELEVATION,
+      waterDeck: { carries: (road) => road.kind === 'pier', surfaceAt },
+    });
+    for (let z = 0.25; z <= 30; z += 0.25) {
+      expect(roadElevationAtPoint(0, z, profiles, 0, 1)!).toBeGreaterThan(0.02 + 0.1);
+    }
+  });
+
+  it('leaves a pier at street level where no water is known', () => {
+    const profiles = buildRoadElevationProfiles([quay, pier], [], { baseElevation: () => ROAD_BASE_ELEVATION });
+    expect(profiles.has('jetty')).toBe(false);
+  });
+});
+
+describe('the ground where a profiled road meets a plain one', () => {
+  it('steps by no more than a few centimetres, the way physics reads it', () => {
+    // The plain residential street is profiled only because the bridge crosses it; the
+    // street carrying on past its north end is not profiled at all. Physics stands on the
+    // profile on one side of that node and on bare terrain on the other.
+    const { bridge, ground } = crossRoads();
+    const onward: WorldRoad = {
+      id: 'onward', kind: 'residential', width: 8, points: [{ x: 0, z: 50 }, { x: 0, z: 120 }],
+    };
+    const profiles = buildRoadElevationProfiles([bridge, ground, onward], [], {
+      baseElevation: (road) => ROAD_BASE_ELEVATION + (road.kind === 'primary' ? 0.03 : 0.012),
+    });
+    expect(profiles.has('ground-road')).toBe(true);
+    expect(profiles.has('onward')).toBe(false);
+    const physicsGround = (x: number, z: number) => Math.max(0, roadElevationAtPoint(x, z, profiles, 0, 1) ?? 0);
+    const before = physicsGround(0, 45);
+    const after = physicsGround(0, 60);
+    expect(before).toBeGreaterThan(0);
+    expect(Math.abs(before - after)).toBeLessThan(0.06);
+  });
+});
+
+describe('roadElevationAtPoint', () => {
+  it('returns the profiled height for a point on a road\'s paved surface', () => {
+    const { bridge, ground } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge, ground]);
+    const height = roadElevationAtPoint(0, 0, profiles);
+    expect(height).not.toBeNull();
+    // At the crossing, the higher (bridge) surface wins.
+    const bridgeHeightAtCrossing = sampleRoadElevation(profiles.get('bridge-road')!, 50);
+    expect(height).toBeCloseTo(bridgeHeightAtCrossing, 1);
+  });
+
+  it('selects the lower road beneath a bridge and the deck when already on it', () => {
+    const { bridge, ground } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge, ground]);
+    expect(roadElevationAtPoint(0, 0, profiles, 0, 0.5)).toBeCloseTo(ROAD_BASE_ELEVATION);
+    expect(roadElevationAtPoint(0, 0, profiles, 0, 6)).toBeGreaterThan(4);
+  });
+
+  it('supports the rendered endpoint overlap without inventing pavement beyond its cap', () => {
+    const { bridge } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge]);
+    expect(roadElevationAtPoint(54, 4, profiles)).toBeGreaterThan(2);
+    expect(roadElevationAtPoint(56, 0, profiles)).toBeNull();
+  });
+
+  it('returns null far from every road', () => {
+    const { bridge, ground } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge, ground]);
+    expect(roadElevationAtPoint(1000, 1000, profiles)).toBeNull();
+  });
+
+  it('leaves out the road it is told to', () => {
+    const { bridge, ground } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge, ground]);
+    // Over the crossing, with the deck left out, only the street under it answers.
+    expect(roadElevationAtPoint(0, 0, profiles, 0, Infinity, -Infinity, 'bridge-road')).toBeCloseTo(ROAD_BASE_ELEVATION);
+    expect(roadElevationAtPoint(30, 0, profiles, 0, Infinity, -Infinity, 'bridge-road')).toBeNull();
+  });
+
+  it('finds a long deck all along it, however many cells one stretch of it covers', () => {
+    // Two kilometres of viaduct in four straight stretches, each several hundred metres
+    // of one quad: filed by the quad, a stretch like that covers a great many cells, and
+    // a diagonal one more than any one quad is filed under.
+    const viaduct: WorldRoad = {
+      id: 'viaduct', kind: 'motorway', width: 18, structure: 'bridge', layer: 2,
+      points: [{ x: 0, z: 0 }, { x: 600, z: 0 }, { x: 1100, z: 500 }, { x: 1100, z: 1100 }, { x: 1700, z: 1100 }],
+    };
+    const profiles = buildRoadElevationProfiles([viaduct]);
+    const profile = profiles.get('viaduct')!;
+    for (const [x, z, along] of [[300, 0, 300], [850, 250, 600 + 250 * Math.SQRT2], [1100, 800, 600 + 500 * Math.SQRT2 + 300]]) {
+      expect(roadElevationAtPoint(x, z, profiles)).toBeCloseTo(sampleRoadElevation(profile, along), 3);
+    }
+    expect(roadElevationAtPoint(850, 300, profiles)).toBeNull();
+  });
+
+  it('answers the same through an index prepared in slices as through one built on demand', () => {
+    const { bridge, ground } = crossRoads();
+    const prepared = buildRoadElevationProfiles([bridge, ground]);
+    const onDemand = buildRoadElevationProfiles([bridge, ground]);
+    const job = prepareRoadElevationQueriesJob(prepared, 0.15);
+    let slices = 0;
+    while (!job.next().done) slices += 1;
+    expect(slices).toBeGreaterThan(0);
+    for (let x = -60; x <= 60; x += 3.7) {
+      for (let z = -60; z <= 60; z += 3.7) {
+        expect(roadElevationAtPoint(x, z, prepared, 0.15)).toBe(roadElevationAtPoint(x, z, onDemand, 0.15));
+      }
+    }
+  });
+});
+
+describe('the terrain index option', () => {
+  // The ground query behind these profiles runs once per point of every road profiled,
+  // and a linear scan per query was the dominant cost of the whole step — see
+  // docs/performance/2026-09-04-road-elevation-terrain-index.md. The option exists so a
+  // caller that already holds an index does not build a second one; what must not change
+  // is the answer.
+  const parks: WorldArea[] = [];
+  for (let index = 0; index < 24; index += 1) {
+    const x = -300 + (index % 6) * 120;
+    const z = -300 + Math.floor(index / 6) * 120;
+    parks.push({
+      id: `wood${index}`,
+      kind: index % 2 === 0 ? 'forest' : 'park',
+      rings: [[{ x, z }, { x: x + 90, z }, { x: x + 90, z: z + 90 }, { x, z: z + 90 }]],
+    });
+  }
+  const terrain = computeTerrainClearance(parks);
+
+  const roads: WorldRoad[] = [
+    { id: 'span', kind: 'primary', width: 12, structure: 'bridge', layer: 1,
+      points: [{ x: -40, z: 0 }, { x: 0, z: 0 }, { x: 40, z: 0 }] },
+    { id: 'under', kind: 'residential', width: 8, points: [{ x: 0, z: -120 }, { x: 0, z: 120 }] },
+    { id: 'approach', kind: 'primary', width: 12, points: [{ x: 40, z: 0 }, { x: 260, z: 0 }] },
+  ];
+
+  it('gives byte-identical profiles whether the index is supplied or built internally', () => {
+    const internal = buildRoadElevationProfiles(roads, terrain);
+    const supplied = buildRoadElevationProfiles(roads, terrain, { terrainIndex: buildTerrainIndex(terrain) });
+    expect([...supplied.keys()].sort()).toEqual([...internal.keys()].sort());
+    for (const [roadId, profile] of internal) {
+      expect(supplied.get(roadId)!.samples, roadId).toEqual(profile.samples);
+    }
+  });
+
+  it('actually reads the terrain — a road over a mound sits above one on flat ground', () => {
+    // Guards the plumbing against the failure that would make the test above pass
+    // vacuously: an index that answered 0 everywhere.
+    const overMound = buildRoadElevationProfiles(roads, terrain, { terrainIndex: buildTerrainIndex(terrain) });
+    const onFlat = buildRoadElevationProfiles(roads, []);
+    const highest = (profiles: ReturnType<typeof buildRoadElevationProfiles>) =>
+      Math.max(...(profiles.get('under')?.samples ?? []).map((sample) => sample.height));
+    expect(highest(overMound)).toBeGreaterThan(highest(onFlat));
+  });
+});
+
+describe('slicing the build', () => {
+  // This is the largest single step in the road phase, and CLAUDE.md's invariant is that
+  // build work stays sliced — heavy work between two yields is a dropped frame. See
+  // docs/performance/2026-09-04-road-elevation-slicing.md for the measured before/after.
+  function corridor(count: number): WorldRoad[] {
+    const roads: WorldRoad[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const z = index * 12;
+      roads.push({
+        id: `ew${index}`, kind: 'residential', width: 8,
+        points: [{ x: -400, z }, { x: 0, z }, { x: 400, z }],
+      });
+    }
+    // Short spans, as OSM actually tags them, each crossing the ways beneath it.
+    for (let index = 0; index < Math.max(1, Math.floor(count / 8)); index += 1) {
+      const x = -300 + index * 90;
+      roads.push({
+        id: `br${index}`, kind: 'primary', width: 12, structure: 'bridge', layer: 1,
+        points: [{ x, z: -40 }, { x, z: count * 6 }, { x, z: count * 12 + 40 }],
+      });
+    }
+    return roads;
+  }
+
+  it('returns exactly what running it whole returns', () => {
+    // The eager function drains this same generator, so what is really being checked is
+    // that stopping and resuming at a yield cannot leave half-applied state behind.
+    const roads = corridor(40);
+    const job = buildRoadElevationProfilesJob(roads);
+    let step = job.next();
+    let yields = 0;
+    while (!step.done) {
+      yields += 1;
+      step = job.next();
+    }
+    expect(yields).toBeGreaterThan(1);
+
+    const eager = buildRoadElevationProfiles(roads);
+    expect([...step.value.keys()].sort()).toEqual([...eager.keys()].sort());
+    for (const [roadId, profile] of eager) {
+      expect(step.value.get(roadId)!.samples, roadId).toEqual(profile.samples);
+    }
+  });
+
+  it('yields more often on more roads, so the loops are sliced and not just the phases', () => {
+    const countYields = (roads: WorldRoad[]) => {
+      const job = buildRoadElevationProfilesJob(roads);
+      let yields = 0;
+      for (let step = job.next(); !step.done; step = job.next()) yields += 1;
+      return yields;
+    };
+    // A fixed set of phase boundaries would give the same count either way.
+    expect(countYields(corridor(700))).toBeGreaterThan(countYields(corridor(40)));
+  });
+});
+
+describe('stacked bridge clearance', () => {
+  it('clears the lower deck rather than its terrain baseline regardless of input order', () => {
+    const { bridge, ground } = crossRoads();
+    const lower = { ...ground, structure: 'bridge' as const, layer: 1 };
+    const upper = { ...bridge, layer: 2 };
+    for (const roads of [[lower, upper], [upper, lower]]) {
+      const profiles = buildRoadElevationProfiles(roads);
+      const low = sampleRoadElevation(profiles.get(lower.id)!, 50);
+      const high = sampleRoadElevation(profiles.get(upper.id)!, 50);
+      expect(high - low).toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 0.001);
+    }
+  });
+});
+
+describe('bent bridge footprint', () => {
+  it('supports the outer miter and excludes the empty inner corner', () => {
+    const road: WorldRoad = { id: 'bend', kind: 'primary', structure: 'bridge', width: 10,
+      points: [{ x: -30, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 30 }] };
+    const profiles = buildRoadElevationProfiles([road]);
+    expect(roadElevationAtPoint(4, -4, profiles)).toBeGreaterThan(2);
+    expect(roadElevationAtPoint(-6, 6, profiles)).toBeNull();
+  });
+});
+
+describe('sampleRoadLift', () => {
+  it('measures a road against its own at-grade surface along its length', () => {
+    const profile = {
+      roadId: 'ramp', structure: 'ground' as const, layer: 0, width: 8, unresolvedCrossings: [],
+      samples: [
+        { point: { x: 0, z: 0 }, distanceAlong: 0, height: 0.05 },
+        { point: { x: 0, z: 40 }, distanceAlong: 40, height: 4.95, grade: 0.05 },
+        { point: { x: 0, z: 80 }, distanceAlong: 80, height: 4.95, grade: 0.05 },
+      ],
+    };
+    expect(sampleRoadLift(profile, 0, 0.05)).toBeCloseTo(0, 9);
+    expect(sampleRoadLift(profile, 20, 0.05)).toBeCloseTo(2.45, 9);
+    expect(sampleRoadLift(profile, 60, 0.05)).toBeCloseTo(4.9, 9);
+    // Clamped to its own span at either end.
+    expect(sampleRoadLift(profile, 500, 0.05)).toBeCloseTo(4.9, 9);
+  });
+});
+
+
+describe('decks side by side', () => {
+  // A bridge drawn as two carriageways 15m apart, and a street under the middle of the
+  // bridge that only the first one's way crosses: its far end stops short of the second.
+  const carriageways = (): WorldRoad[] => [
+    { id: 'east', kind: 'trunk', width: 12, structure: 'bridge', layer: 1, oneway: 1, points: [{ x: -100, z: 0 }, { x: 100, z: 0 }] },
+    { id: 'west', kind: 'trunk', width: 12, structure: 'bridge', layer: 1, oneway: 1, points: [{ x: 100, z: 15 }, { x: -100, z: 15 }] },
+    { id: 'under', kind: 'residential', width: 8, points: [{ x: 0, z: -40 }, { x: 0, z: 7 }] },
+  ];
+
+  it('stands both carriageways of one bridge as high as the one a crossing lifted', () => {
+    const profiles = buildRoadElevationProfiles(carriageways());
+    const east = sampleRoadElevation(profiles.get('east')!, 100);
+    const west = sampleRoadElevation(profiles.get('west')!, 100);
+    expect(east).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE);
+    expect(west).toBeCloseTo(east, 6);
+  });
+
+  it('leaves a bridge on another layer, or far off, at its own height', () => {
+    const roads = carriageways();
+    roads[1] = { ...roads[1], layer: 2 };
+    const profiles = buildRoadElevationProfiles(roads);
+    expect(sampleRoadElevation(profiles.get('west')!, 100)).toBeLessThan(CROSSING_VERTICAL_CLEARANCE);
+    const apart = carriageways();
+    apart[1] = { ...apart[1], points: [{ x: 100, z: 40 }, { x: -100, z: 40 }] };
+    const apartProfiles = buildRoadElevationProfiles(apart);
+    expect(sampleRoadElevation(apartProfiles.get('west')!, 100)).toBeLessThan(CROSSING_VERTICAL_CLEARANCE);
+  });
+
+  it('does not carry a lift on from partner to partner across a whole interchange', () => {
+    // A third deck beside the second but not the first: the first's lift is the second's,
+    // and stops there.
+    const roads = [
+      ...carriageways(),
+      { id: 'slip', kind: 'trunk', width: 12, structure: 'bridge' as const, layer: 1, oneway: 1 as const, points: [{ x: 100, z: 30 }, { x: -100, z: 30 }] },
+    ];
+    const profiles = buildRoadElevationProfiles(roads);
+    expect(sampleRoadElevation(profiles.get('slip')!, 100)).toBeLessThan(CROSSING_VERTICAL_CLEARANCE);
+  });
+});
+
+describe('attachRoadSurfaces', () => {
+  it('answers point queries on a surface drawn between two decks, as drawn', () => {
+    const { bridge } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge]);
+    // A quad from z=5 to z=8 along the deck's +z kerb, at 2m.
+    const corners = [[-20, 2, 5], [20, 2, 5], [20, 2, 8], [-20, 2, 8]];
+    attachRoadSurfaces(profiles, [{ id: 'fill', triangles: [...corners[0], ...corners[1], ...corners[2], ...corners[0], ...corners[2], ...corners[3]] }]);
+    expect(roadElevationAtPoint(0, 7, profiles)).toBeCloseTo(2, 6);
+    // The margin a railing asks at does not grow it: it already reaches under the deck.
+    expect(roadElevationAtPoint(0, 8.1, profiles, 0.15)).toBeNull();
+    // It is no road's own, so a railing leaving out its deck still finds it.
+    expect(roadElevationAtPoint(0, 7, profiles, 0, Infinity, -Infinity, 'bridge-road')).toBeCloseTo(2, 6);
+  });
+});
+
+describe('drivable tunnels', () => {
+  const way = (id: string, points: Array<[number, number]>, patch: Partial<WorldRoad> = {}): WorldRoad => ({
+    id, kind: 'primary', width: 8, points: points.map(([x, z]) => ({ x, z })), ...patch,
+  });
+  const south = way('south', [[0, -150], [0, 0]]);
+  const tube = way('tube', [[0, 0], [0, 100], [0, 200]], { structure: 'tunnel' });
+  const north = way('north', [[0, 200], [0, 350]]);
+  const drivable = { drivableTunnel: (road: WorldRoad) => road.id === 'tube' };
+
+  /** Rise over run between each pair of samples. */
+  const steepest = (profile: RoadElevationProfile) => {
+    let worst = 0;
+    for (let index = 1; index < profile.samples.length; index += 1) {
+      const a = profile.samples[index - 1];
+      const b = profile.samples[index];
+      const run = b.distanceAlong - a.distanceAlong;
+      if (run > 1e-6) worst = Math.max(worst, Math.abs(b.height - a.height) / run);
+    }
+    return worst;
+  };
+
+  /** A ground of `at(x, z)` metres on an 8 m grid over ±480 m, wide enough for the fixture. */
+  const samplerOf = (at: (x: number, z: number) => number) => {
+    const cellSize = 8;
+    const columns = 121;
+    const heights = new Float32Array(columns * columns);
+    for (let row = 0; row < columns; row += 1) {
+      for (let column = 0; column < columns; column += 1) heights[row * columns + column] = at(-480 + column * cellSize, -480 + row * cellSize);
+    }
+    const elevation: WorldElevation = { minX: -480, minZ: -480, cellSize, columns, rows: columns, heights };
+    return new ElevationSampler(elevation, 1);
+  };
+
+  it('digs a drivable tunnel TUNNEL_DEPTH under flat ground along its whole length', () => {
+    const profiles = buildRoadElevationProfiles([south, tube, north], [], drivable);
+    const samples = profiles.get('tube')!.samples;
+    expect(samples.length).toBeGreaterThan(1);
+    for (const sample of samples) expect(sample.height).toBeLessThanOrEqual(-TUNNEL_DEPTH + 1e-6);
+  });
+
+  it('ramps its approaches back to grade at no more than the road grade', () => {
+    const profiles = buildRoadElevationProfiles([south, tube, north], [], drivable);
+    for (const id of ['south', 'north']) {
+      const profile = profiles.get(id)!;
+      expect(steepest(profile)).toBeLessThanOrEqual(0.06 + 1e-3);
+    }
+    expect(profiles.get('south')!.samples[0].height).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    const northSamples = profiles.get('north')!.samples;
+    expect(northSamples[northSamples.length - 1].height).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+  });
+
+  it('marks the tube and the roads its dig reaches', () => {
+    const profiles = buildRoadElevationProfiles([south, tube, north], [], drivable);
+    expect(profiles.get('tube')!.tunnel).toBe('tube');
+    expect(profiles.get('south')!.tunnel).toBe('approach');
+    expect(profiles.get('north')!.tunnel).toBe('approach');
+  });
+
+  it('carries the dig into a side street at a junction inside the ramp', () => {
+    const outer = way('south-outer', [[0, -150], [0, -40]]);
+    const inner = way('south-inner', [[0, -40], [0, 0]]);
+    const side = way('side', [[0, -40], [60, -40]]);
+    const profiles = buildRoadElevationProfiles([outer, inner, side, tube, north], [], drivable);
+    expect(profiles.get('side')!.tunnel).toBe('approach');
+    expect(profiles.get('side')!.samples[0].height).toBeLessThan(-2);
+  });
+
+  it('does not carry the dig into a footpath or another tunnel at a junction', () => {
+    // A footway and an archway (a tunnel the world does not open) leaving the ramp where
+    // it is already dug: neither is a carriageway into the tunnel, and opening either over
+    // the ground was the footpath underpasses this world leaves hidden.
+    const outer = way('south-outer', [[0, -150], [0, -40]]);
+    const inner = way('south-inner', [[0, -40], [0, 0]]);
+    const footway = way('footway', [[0, -40], [-60, -40]], { kind: 'footway', width: 3 });
+    const arch = way('arch', [[0, -40], [60, -40]], { kind: 'service', width: 4, structure: 'tunnel' });
+    const profiles = buildRoadElevationProfiles([outer, inner, footway, arch, tube, north], [], drivable);
+    expect(profiles.get('south-inner')!.tunnel).toBe('approach');
+    expect(profiles.get('footway')?.tunnel).toBeUndefined();
+    expect(profiles.get('arch')?.tunnel).toBeUndefined();
+  });
+
+  it('digs under the ground there, not under the sea', () => {
+    const wood: WorldArea = { id: 'wood', kind: 'wood', rings: [[{ x: -60, z: 50 }, { x: 60, z: 50 }, { x: 60, z: 150 }, { x: -60, z: 150 }]] };
+    const terrain = computeTerrainClearance([wood]);
+    const relief = terrainHeightAt({ x: 0, z: 100 }, terrain);
+    expect(relief).toBeGreaterThan(0.2);
+    const profiles = buildRoadElevationProfiles([south, tube, north], terrain, { ...drivable, terrainIndex: buildTerrainIndex(terrain) });
+    const middle = profiles.get('tube')!.samples.find((sample) => Math.abs(sample.point.z - 100) < 1e-6)!;
+    expect(middle.height).toBeLessThanOrEqual(relief - TUNNEL_DEPTH + 1e-6);
+  });
+
+  it('leaves a tunnel that is not drivable as it was', () => {
+    const profiles = buildRoadElevationProfiles([south, tube, north], []);
+    expect(profiles.has('tube')).toBe(false);
+  });
+
+  /** The fixture's approaches with a vertex every 5 m, as a mapped street has them: the
+   * slope limit acts at vertices, and over two a 150 m street had none to act at. */
+  const dense = (id: string, from: number, to: number) =>
+    way(id, Array.from({ length: Math.abs(to - from) / 5 + 1 }, (_, step) => [0, from + Math.sign(to - from) * step * 5] as [number, number]));
+  const southDense = dense('south', -150, 0);
+  const northDense = dense('north', 200, 350);
+
+  it('brings an approach out of a hillside to grade where the land falls away from the portal', () => {
+    // A hill over the tube, 30 m high, its faces falling at 25% to a plain at 25 m: each
+    // portal opens out of the hillside a metre under the plain. Ramped at 6% over the
+    // ground, the approach carried the full dig out over the plain, metres under it for a
+    // hundred metres; at 6% in the world it is out within about twenty.
+    const face = (outside: number) => (outside <= 0 ? 30 : Math.max(25, 30 - outside * 0.25));
+    const hillside = samplerOf((_x, z) => face(Math.max(-z, z - 200)));
+    const terrainIndex = buildTerrainIndex([], undefined, hillside);
+    const profiles = buildRoadElevationProfiles([southDense, tube, northDense], [], { ...drivable, terrainIndex });
+    const southSamples = profiles.get('south')!.samples;
+    const atPortal = southSamples.find((sample) => sample.point.z > -3)!;
+    expect(atPortal.height).toBeLessThan((atPortal.grade ?? 0) - 3);
+    for (const sample of southSamples.filter((point) => point.point.z < -40)) {
+      expect(sample.height).toBeGreaterThan((sample.grade ?? 0) - 0.5);
+    }
+    for (const sample of profiles.get('north')!.samples.filter((point) => point.point.z > 240)) {
+      expect(sample.height).toBeGreaterThan((sample.grade ?? 0) - 0.5);
+    }
+  });
+
+  it('keeps the approach ramp over the ground where the land rises away from the portal', () => {
+    // A tube under a hollow's floor, the ground rising away from each portal at 10%: in the
+    // world's heights alone the cut would deepen all the way up; over the ground it is out
+    // within a hundred metres, as on flat ground.
+    const rising = samplerOf((_x, z) => 20 + Math.max(0, Math.max(-z, z - 200)) * 0.1);
+    const terrainIndex = buildTerrainIndex([], undefined, rising);
+    const profiles = buildRoadElevationProfiles([southDense, tube, northDense], [], { ...drivable, terrainIndex });
+    for (const sample of profiles.get('south')!.samples.filter((point) => point.point.z < -110)) {
+      expect(sample.height).toBeGreaterThan((sample.grade ?? 0) - 0.5);
+    }
+  });
+
+  it('digs the approach over real ground only from a drivable tunnel', () => {
+    const plateau = samplerOf(() => 20);
+    const terrainIndex = buildTerrainIndex([], undefined, plateau);
+    const dug = buildRoadElevationProfiles([south, tube, north], [], { ...drivable, terrainIndex });
+    const nearPortal = dug.get('south')!.samples.find((sample) => sample.point.z > -5)!;
+    expect(nearPortal.height).toBeLessThan((nearPortal.grade ?? 0) - 1);
+
+    // A tunnel dug only at a crossing, as every tunnel was before: its streets keep to the
+    // real ground, which already has the cut.
+    const over = way('over', [[-50, 100], [50, 100]]);
+    const crossed = buildRoadElevationProfiles([south, tube, north, over], [], { terrainIndex });
+    for (const sample of crossed.get('south')?.samples ?? []) {
+      expect(sample.height).toBeGreaterThanOrEqual((sample.grade ?? 0) - 1e-3);
+    }
+  });
+});

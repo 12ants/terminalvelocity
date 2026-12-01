@@ -1,0 +1,854 @@
+/**
+ * Road "family" resolution: classify an OSM `highway` tag into a small visual
+ * vocabulary (path / minor / major) and resolve the shared ShaderMaterial that
+ * paints it — pale gravel for paths, plain asphalt for minor streets,
+ * lane markings for major roads and highways. One material per family, cached
+ * by caller, so a whole city of roads costs three shader programs, not one per road.
+ */
+import * as THREE from 'three';
+
+import { DEPTH_BIAS, withGroundSurfacePull, withLogDepthBias } from '@/world/render/depthBias';
+
+import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
+
+type RoadFamily = 'path' | 'minor' | 'major';
+
+/** A footway in the built-up city, paved rather than gravel (threeWorld's repaving): not
+ * a class the map uses, but the kind a build gives a path it judges paved. */
+export const PAVED_FOOTWAY_KIND = 'footway_paved';
+
+const PATH_KINDS = new Set([
+  'path', 'footway', 'pedestrian', 'cycleway', 'track', 'steps', 'bridleway', 'corridor', PAVED_FOOTWAY_KIND,
+]);
+const MAJOR_KINDS = new Set(['motorway', 'trunk', 'primary', 'secondary']);
+
+/**
+ * The streets people live and walk along — where a bench, a bin or a post box belongs.
+ *
+ * `minor` is the word that matters. OpenMapTiles folds residential, unclassified and
+ * living_street ways into that one class, and the live provider takes a road's kind
+ * straight from it, so a set that named only the OSM tags matched nothing but tertiary
+ * roads in the real world: every residential street went without furniture. `street` is
+ * the provider's own fallback for a way with no class at all. The OSM names stay for the
+ * editor's sample world and for fixtures, which still speak raw `highway` tags.
+ */
+export const PEDESTRIAN_STREET_KINDS: ReadonlySet<string> = new Set([
+  'minor', 'street', 'residential', 'living_street', 'unclassified', 'tertiary',
+]);
+
+/**
+ * Motorways and trunk roads paint as their own style tier — see RoadStyleKey — but stay
+ * in the 'major' RoadFamily everywhere else in the codebase: trafficLights.ts counts
+ * `family === 'major'` junction complexity by it, and busStops.ts's own comment on why
+ * its shelter-eligible set deliberately excludes motorway/trunk depends on 'major' still
+ * meaning what it always has. Splitting the *paint*, not the *family*, gets highways a
+ * distinct look without moving either of those.
+ */
+const HIGHWAY_KINDS = new Set(['motorway', 'trunk']);
+
+/**
+ * OpenMapTiles' `transportation` layer (and, less often, raw `highway` tags) carries
+ * "ways" that aren't a physical paved/walked surface at all — a ferry route, a rail
+ * line, a cable car. Rendering these as a road ribbon draws a dark strip of "pavement"
+ * straight across open water or parkland, which reads as broken terrain rather than
+ * a route. These are filtered out of the roads where WorldData is built, before any road
+ * ever reaches geometry — not just re-skinned to a different family. Rail lines are not
+ * lost: the provider keeps them as WorldData.railways (rails/railStyle.ts), track of
+ * their own.
+ */
+const NON_PHYSICAL_KINDS = new Set(['ferry', 'rail', 'transit', 'aerialway', 'light_rail', 'subway']);
+
+export function isPhysicalRoadKind(kind: string): boolean {
+  return !NON_PHYSICAL_KINDS.has(kind);
+}
+
+/**
+ * Bus-only carriageways. Painted as ordinary asphalt they put a road where general
+ * traffic cannot go, and OSM often maps one alongside the street it runs beside, which
+ * renders as a second ribbon overlapping the first.
+ */
+const UNDRAWN_KINDS = new Set(['bus', 'bus_guideway']);
+
+/**
+ * Service roads worth drawing and the ones that are only clutter.
+ *
+ * `service` is one class covering two very different things. Driveways, parking aisles
+ * and alley stubs are short spurs that add a spray of tarmac fragments across every yard
+ * and car park without leading anywhere — those go. Plain service roads are the park
+ * drives and back streets that make up most of the drivable network in a place like
+ * Djurgården: dropping the class wholesale left the spawn point with no road under it at
+ * all, since the two ways within 120m of it are both `service`.
+ */
+const SERVICE_CLUTTER = new Set(['driveway', 'parking_aisle', 'alley', 'yard', 'drive-through']);
+
+function isServiceClutter(properties: Record<string, unknown>): boolean {
+  const subclass = String(properties.service ?? properties.subclass ?? '').toLowerCase();
+  return SERVICE_CLUTTER.has(subclass);
+}
+
+/** Ways carried by the source data that this world does not draw at all. Service clutter
+ * is excluded separately, by tag rather than by kind — see isRenderedWay. */
+export function isRenderedRoadKind(kind: string): boolean {
+  return isPhysicalRoadKind(kind) && !UNDRAWN_KINDS.has(kind);
+}
+
+/**
+ * Whether a source way belongs in the world at all, given its kind and its own tags.
+ *
+ * This used to also drop tunnels and negative-layer ways, on the reasoning that this
+ * renderer draws the ground as a solid surface and a tunnel painted on top of it reads as
+ * a road crossing over whatever it actually passes beneath. That conflated two different
+ * questions: whether a way is real road the world (and routing) should know about, and
+ * whether its surface should be *drawn*. A bus or a route search still needs a tunnel
+ * edge to exist even when nothing paints it — see backlog item 9. Surface drawing is now
+ * decided separately, per road, by `surfaceVisibility` (`../world/surfaceVisibility.ts`),
+ * off the normalized `structure`/`layer` fields the provider boundary attaches to each
+ * `WorldRoad`. This function only ever answers "does this way exist in `WorldData`."
+ */
+export function isRenderedWay(kind: string, properties: Record<string, unknown>): boolean {
+  if (!isRenderedRoadKind(kind)) return false;
+  if (kind === 'service' && isServiceClutter(properties)) return false;
+  if (isIndoorWay(properties)) return false;
+  return true;
+}
+
+/**
+ * A corridor or stair inside a building or a station (OSM `indoor=yes`, the tiles' `indoor`):
+ * no road the world has, which has no insides. Kept, it was drawn as a path across a
+ * station's square and through shops; and off layer 0 without a tunnel tag, a station's
+ * concourse was plain ground the streets over it rose to clear, Odengatan nearly 10 m over
+ * Odenplan. A covered footbridge between two buildings is kept: it spans the street
+ * outside and is seen there.
+ */
+function isIndoorWay(properties: Record<string, unknown>): boolean {
+  return Number(properties.indoor) === 1 && properties.brunnel !== 'bridge';
+}
+
+/**
+ * Roads the bus is willing to route over: paved carriageways only.
+ *
+ * The bus used to plan across the whole road graph, which includes footways, cycle paths
+ * and park tracks — so a route could send an 11-metre vehicle down a gravel walking path
+ * between two lawns. Paths are excluded by family. Service is *not* excluded here,
+ * because the driveways and parking aisles were already dropped from the world by
+ * isRenderedWay — what reaches the graph under that class is real road.
+ */
+export function isBusDrivableKind(kind: string): boolean {
+  return isPhysicalRoadKind(kind) && getRoadFamily(kind) !== 'path' && !isUnderConstruction(kind);
+}
+
+/**
+ * OpenMapTiles names a way under construction after the class it will be:
+ * `path_construction`, `minor_construction`. Read as a kind of its own it was in no set
+ * here, so every one was a 'minor' street: a footpath being laid across a park was drawn
+ * as six metres of asphalt, and the bus could route down it.
+ */
+const CONSTRUCTION_SUFFIX = '_construction';
+
+function isUnderConstruction(kind: string): boolean {
+  return kind.endsWith(CONSTRUCTION_SUFFIX);
+}
+
+/** The class a way is, or will be once it is built: drawn, sized and styled as that. */
+export function baseRoadKind(kind: string): string {
+  return isUnderConstruction(kind) ? kind.slice(0, -CONSTRUCTION_SUFFIX.length) : kind;
+}
+
+/**
+ * A slip road is one lane and its shoulders, whatever class it links. Drawn at its class's
+ * width, every ramp of an interchange was a 14m motorway carriageway: they overlapped each
+ * other and the main line for tens of metres where they part and meet, lanes and edge
+ * lines crossing. Both providers narrow a ramp by this (`kind` is the class it links).
+ */
+export function rampWidth(kind: string, width: number): number {
+  return Math.min(width, kind === 'motorway' || kind === 'trunk' ? 6.5 : 6);
+}
+
+export function getRoadFamily(kind: string): RoadFamily {
+  const base = baseRoadKind(kind);
+  if (PATH_KINDS.has(base)) return 'path';
+  if (MAJOR_KINDS.has(base)) return 'major';
+  return 'minor';
+}
+
+/** Paint tier — like RoadFamily, but splits motorway/trunk out of 'major' into their own
+ * 'highway' look. See HIGHWAY_KINDS for why the RoadFamily itself stays merged. */
+export type RoadStyleKey = RoadFamily | 'highway' | 'pier' | 'paved' | 'paint';
+
+/** OpenMapTiles' class for a pier, jetty or boardwalk — a timber deck over the water, not
+ * a street. Painted as dark asphalt it read as a road laid on the lake. */
+export const PIER_KIND = 'pier';
+
+/** Not a way at all: the kind road paint's strips are drawn as (roadMarkings.ts). */
+export const ROAD_PAINT_KIND = 'road_paint';
+
+export function getRoadStyleKey(kind: string): RoadStyleKey {
+  if (kind === ROAD_PAINT_KIND) return 'paint';
+  if (HIGHWAY_KINDS.has(baseRoadKind(kind))) return 'highway';
+  if (kind === PIER_KIND) return 'pier';
+  if (kind === PAVED_FOOTWAY_KIND) return 'paved';
+  return getRoadFamily(kind);
+}
+
+/**
+ * Draw order for the merged per-style-key road mesh (see the road block in threeWorld.ts's
+ * buildSurfacesInto) — one mesh per RoadStyleKey rather than one per road, so
+ * `roadRenderOrder`'s per-road hash can no longer place every road in a single global
+ * order. Within a merged mesh, same-class overlaps are instead resolved by triangle
+ * *append* order (roads sorted by `roadRenderOrder` before merging, so a higher-class
+ * road's triangles land later in the buffer and paint over a lower-class one — see the
+ * merge loop). Across meshes, this table keeps the coarse class hierarchy roads already
+ * had (path under minor under major under highway); the one behavior change is at the
+ * rare path/minor tie at the shared layer-2 band (unmapped path kinds like cycleway
+ * default there), which used to be an arbitrary hash tie-break and is now always
+ * decided in minor's favor — still deterministic, just no longer hash-dependent.
+ * Offset well clear of the other `renderOrder` values this scene sets (the water's three
+ * sheets use 2-4) so merged road meshes never interleave with them by accident. Lives
+ * here rather than beside that merge so the transparent things that must draw after
+ * every road can be ordered from LAST_ROAD_RENDER_ORDER without importing the world.
+ */
+const ROAD_STYLE_RENDER_ORDER: Record<RoadStyleKey, number> = {
+  // A pier between the two: over a footpath that runs onto it, under the quay street it
+  // leaves from, without renumbering the classes.
+  // A paved footway over the gravel path it meets, under everything else.
+  path: 40, paved: 40.25, pier: 40.5, minor: 41, major: 42, highway: 43,
+  // Over every asphalt it is painted on, under the crossings' plates.
+  paint: 43.25,
+};
+
+/**
+ * Added to a deck mesh's own class render order, so every elevated road draws after every
+ * ground one regardless of class. A footbridge over a motorway is still above it, and the
+ * class hierarchy is preserved within each half. Wide enough to clear the four class
+ * slots above without landing on anything else this scene orders.
+ */
+const ELEVATED_ROAD_RENDER_ORDER_OFFSET = 8;
+
+/**
+ * A compound junction (roadJunctions.ts's joinCompoundJunctions) draws after every ground
+ * road of every class and before the decks: it is drawn in the style of its own links, and
+ * has to cover the ribbons of every road ending in it, a motorway ramp's included, whatever
+ * class's slot they draw in.
+ */
+const JUNCTION_RENDER_ORDER = Math.max(...Object.values(ROAD_STYLE_RENDER_ORDER)) + 0.5;
+
+/** A zebra crossing (roadCrossings.ts) draws after the compound junctions too: its plate is
+ * the street's own asphalt, and anything on the ground drawn after it would paint over the
+ * stripes. */
+const CROSSING_RENDER_ORDER = JUNCTION_RENDER_ORDER + 0.25;
+
+/** The render order of one merged road mesh: its class's slot, in the deck band when it
+ * stands off the ground, or the compound junctions' after every ground road, and the
+ * crossings' after those. */
+export function roadMeshRenderOrder(styleKey: RoadStyleKey, elevated: boolean, junction = false, crossing = false): number {
+  if (crossing) return CROSSING_RENDER_ORDER;
+  if (junction) return JUNCTION_RENDER_ORDER;
+  return ROAD_STYLE_RENDER_ORDER[styleKey] + (elevated ? ELEVATED_ROAD_RENDER_ORDER_OFFSET : 0);
+}
+
+/**
+ * The highest render order any road mesh takes: the top class's deck. Every road blends,
+ * at full alpha in its body, so whatever else in the transparent pass has to show
+ * over a road is ordered from this, not from a number of its own that a new class or a
+ * wider deck band could quietly overtake. See LAMP_HALO_RENDER_ORDER (lampHalos.ts).
+ */
+export const LAST_ROAD_RENDER_ORDER = Math.max(...Object.values(ROAD_STYLE_RENDER_ORDER))
+  + ELEVATED_ROAD_RENDER_ORDER_OFFSET;
+
+/**
+ * Where a family's paint goes, in metres. The shader reads the road's own half-width per
+ * vertex (aRoadSide.y), so a line is the same width on every road it is painted on.
+ *
+ * Markings used to be a fraction of the road's width: the "centre line" was 0.54m wide on a
+ * secondary and 1.08m down the middle of a motorway, against the 10-15cm real lines are.
+ * And a motorway or trunk way in OSM is one carriageway of a divided road, so a line down
+ * its middle marked a centre that isn't there; what one has is lane dividers and edges.
+ */
+interface RoadMarkingLayout {
+  /** Half-width of the line down the middle; 0 paints none. */
+  centreHalfWidth: number;
+  /** Dash and gap of the centre line; a dash of 0 paints it solid. */
+  centreDash: number;
+  centreGap: number;
+  /** Nominal lane width the dividers are spaced from — as many whole lanes as fit, shared
+   * out evenly; 0 paints no dividers. */
+  laneWidth: number;
+  /** Lanes counted across the whole width from one kerb (a one-way carriageway), rather
+   * than out from the centre line on each side (a two-way road). */
+  lanesAcross: boolean;
+  laneHalfWidth: number;
+  laneDash: number;
+  laneGap: number;
+  /** Distance in from each kerb to the middle of a solid edge line; 0 paints none. Only
+   * a highway has them: on an ordinary street two lines in from the kerbs read as motorway
+   * hatching and fought the kerb dirt for the same pixels. */
+  edgeInset: number;
+  edgeHalfWidth: number;
+}
+
+const NO_MARKINGS: RoadMarkingLayout = {
+  centreHalfWidth: 0, centreDash: 0, centreGap: 0,
+  laneWidth: 0, lanesAcross: false, laneHalfWidth: 0, laneDash: 0, laneGap: 0,
+  edgeInset: 0, edgeHalfWidth: 0,
+};
+
+interface RoadStyle {
+  color: string;
+  /** Antialias the edges over a pixel: a 2m path is only a few pixels wide at any
+   * distance, and a hard edge crawled along it. */
+  edgeFade: boolean;
+  lineColor: string;
+  markings: RoadMarkingLayout;
+  /** Overall alpha multiplier (0-1) applied on top of edge fade. Every style is 1: a path
+   * drawn at 0.22 compounded wherever two crossed or one way met the next, and every
+   * crossing and join came out a paler blob than the paths either side of it. */
+  opacity: number;
+  /**
+   * 0-1 weight on everything that makes a surface read as *paved*: aggregate grain,
+   * polished wheel tracks, grime toward the kerb, and the wet-looking grazing sheen
+   * asphalt picks up from the sky. Paths sit at 0: gravel takes no wheel tracks, and
+   * graining a ribbon two metres wide just made it noisy.
+   */
+  wear: number;
+  /** Boards laid across the deck (PIER_PLANK_PITCH apart) instead of a continuous surface. */
+  planks: boolean;
+  /** Square concrete slabs (PAVING_SLAB) with their joints, the raised pavements' own. */
+  slabs: boolean;
+}
+
+/** The raised pavements' concrete slabs, square, metres (pavements.ts lays them too): a
+ * paved footway leaving a pavement carries its joints on, and without them the two read
+ * as two materials where one carries on from the other. */
+export const PAVING_SLAB = 0.6;
+
+/** Timber decking: a board and its gap every this many metres along a pier, and the gap's
+ * own width — wide enough to read as a dark line at walking distance and no wider. */
+export const PIER_PLANK_PITCH = 0.22;
+const PIER_PLANK_GAP = 0.02;
+
+const ASPHALT: RoadStyle = {
+  color: '#303336', edgeFade: false,
+  lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 1, planks: false, slabs: false,
+};
+
+const ROAD_STYLES: Record<RoadStyleKey, RoadStyle> = {
+  path: {
+    // Opaque, so a crossing is the same colour as the paths into it. Warm gravel rather
+    // than the old neutral grey, which at full opacity was the residential landuse's own
+    // colour and a path through a housing block vanished into it.
+    color: '#a59b83', edgeFade: true,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false,
+  },
+  // A footway in the built-up city: concrete paving, the raised pavements' own grey, so a
+  // footway carries on from the pavement it leaves rather than turning to gravel at its
+  // back edge. Paths keep the gravel out in the parks and the woods.
+  paved: {
+    color: '#8a877f', edgeFade: true,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: true,
+  },
+  // One asphalt for everything driven on. The three keys stay, since the classes are still
+  // told apart by them elsewhere, but they are one surface now (roadSurface.ts) and a slip
+  // road joining a street must not change grey where it does. A style's `markings` say
+  // where its lines go; they are laid as strips of their own (roadMarkings.ts), where no
+  // other carriageway covers them, rather than painted across each way's own width by the
+  // shader, which ran one way's edge line across the lane it merged into.
+  minor: { ...ASPHALT },
+  // A two-way road: a dashed centre line, and dashed dividers wherever a side is wide
+  // enough for two 3.5m lanes. 3m dashes on a 12m period, the Swedish rural spacing.
+  major: {
+    ...ASPHALT,
+    markings: {
+      ...NO_MARKINGS,
+      centreHalfWidth: 0.06, centreDash: 3, centreGap: 9,
+      laneWidth: 3.5, laneHalfWidth: 0.05, laneDash: 3, laneGap: 9,
+    },
+  },
+  // One carriageway of a divided road: dashed lane dividers across its width and a solid
+  // line in from each edge, no centre line.
+  highway: {
+    ...ASPHALT,
+    markings: {
+      ...NO_MARKINGS,
+      // 3.75m, a Swedish motorway lane; it was 4.5 when a motorway way was 13.6m wide.
+      laneWidth: 3.75, lanesAcross: true, laneHalfWidth: 0.06, laneDash: 3, laneGap: 9,
+      edgeInset: 0.35, edgeHalfWidth: 0.08,
+    },
+  },
+  // Road paint: the lines themselves, strips of their own over the surface
+  // (roadMarkings.ts), with none of asphalt's grain. Its edges are the shader's (uPaintLine).
+  paint: {
+    color: '#ece7d8', edgeFade: false,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false,
+  },
+  // Weathered timber boards: opaque, unpainted, and with none of asphalt's grain, wheel
+  // tracks or crown, which on a deck a few metres wide read as a street.
+  pier: {
+    color: '#8b7b66', edgeFade: false,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: true, slabs: false,
+  },
+};
+
+export function roadMarkingLayout(styleKey: RoadStyleKey): RoadMarkingLayout {
+  return ROAD_STYLES[styleKey].markings;
+}
+
+/**
+ * Which of its style's lines a way paints: `roadMarkingLines`' layout, and the second
+ * component of `aRoadPaint`, the first being how much of the wheel tracks and kerb grime a
+ * surface carries, the third its shade.
+ *
+ * - `style`: the style's own layout, a two-way road.
+ * - `oneWay`: one carriageway of a road the map splits into one per direction, or a
+ *   one-way street. A line down its middle marks a centre that is not there, so it has
+ *   none, and its lanes are counted across its whole width like a motorway's. Two of these
+ *   side by side, each with a two-way centre line, read as two roads where there is one.
+ * - `crossing`: a zebra crossing's plate (roadCrossings.ts), striped across the street
+ *   and nothing else. Its along coordinate runs from kerb to kerb. The one layout the
+ *   shader still paints; every other line is a strip of its own (roadMarkings.ts).
+ *
+ * 2 was the median between two carriageways, gone with the fills that drew it.
+ */
+export const ROAD_LANES = { style: 0, oneWay: 1, crossing: 3 } as const;
+export type RoadLanes = typeof ROAD_LANES[keyof typeof ROAD_LANES];
+
+/** `aRoadPaint` for `count` vertices: each one's paint weight, lane layout and shade (1: the
+ * style's own colour). */
+export function roadPaint(count: number, weight: number, lanes: RoadLanes): Float32Array {
+  const values = new Float32Array(count * 3);
+  for (let index = 0; index < count; index += 1) {
+    values[index * 3] = weight;
+    values[index * 3 + 1] = lanes;
+    values[index * 3 + 2] = 1;
+  }
+  return values;
+}
+
+/** How much darker an unpainted surface (the road surface, a crossing) is drawn than its
+ * style's colour:
+ * what a ribbon's wheel tracks (0.08 at their crest, about 0.3 of that on average across
+ * it) and its kerb grime (a quarter darker over the outer 13%) take off it between them,
+ * averaged across its width. */
+export const UNPAINTED_WEAR = 0.055;
+
+/** A zebra crossing's stripes and the gaps between them, metres across the street: the
+ * Swedish övergångsställe's half-metre bands. */
+export const ZEBRA_STRIPE = 0.5;
+export const ZEBRA_GAP = 0.5;
+
+interface RoadMarkingLine {
+  /** Metres from the centreline toward the road's `+offset` kerb. */
+  offset: number;
+  halfWidth: number;
+  dashed: boolean;
+}
+
+/** Every line a layout paints across a road of this width, as strips (roadMarkings.ts). */
+export function roadMarkingLines(layout: RoadMarkingLayout, width: number, lanesLayout: RoadLanes = ROAD_LANES.style): RoadMarkingLine[] {
+  const half = width / 2;
+  const lines: RoadMarkingLine[] = [];
+  // Its whole width, dashed along it in ZEBRA_STRIPE bands: the stripes.
+  if (lanesLayout === ROAD_LANES.crossing) return [{ offset: 0, halfWidth: half, dashed: true }];
+  const oneWay = lanesLayout === ROAD_LANES.oneWay;
+  if (layout.centreHalfWidth > 0 && !oneWay) {
+    lines.push({ offset: 0, halfWidth: layout.centreHalfWidth, dashed: layout.centreDash > 0 });
+  }
+  if (layout.laneWidth > 0) {
+    const lanesAcross = layout.lanesAcross || oneWay;
+    const span = lanesAcross ? width : half;
+    const lanes = Math.max(1, Math.floor(span / layout.laneWidth));
+    const lane = span / lanes;
+    for (let divider = 1; divider < lanes; divider += 1) {
+      const dashed = layout.laneDash > 0;
+      if (lanesAcross) {
+        lines.push({ offset: -half + divider * lane, halfWidth: layout.laneHalfWidth, dashed });
+      } else {
+        lines.push({ offset: -divider * lane, halfWidth: layout.laneHalfWidth, dashed });
+        lines.push({ offset: divider * lane, halfWidth: layout.laneHalfWidth, dashed });
+      }
+    }
+  }
+  if (layout.edgeInset > 0) {
+    lines.push({ offset: -(half - layout.edgeInset), halfWidth: layout.edgeHalfWidth, dashed: false });
+    lines.push({ offset: half - layout.edgeInset, halfWidth: layout.edgeHalfWidth, dashed: false });
+  }
+  return lines.sort((a, b) => a.offset - b.offset);
+}
+
+export function getRoadStyle(kind: string): RoadStyle {
+  return ROAD_STYLES[getRoadStyleKey(kind)];
+}
+
+/**
+ * How far the surface normal is tilted toward the centreline at the kerb, as a fraction
+ * of the up vector — roughly a 3% cross-fall, which is what a real carriageway is built
+ * with so water runs off it.
+ *
+ * The geometry stays flat: a ribbon two vertices wide has no room for a crown, and
+ * building one would triple the vertex count of every road in the world. Tilting the
+ * *shading* normal instead gets what the crown is actually for visually — the two halves
+ * of the carriageway catch the sky and the sun at slightly different angles, so a wide
+ * road reads as a surface with a shape rather than as a flat grey cutout, and the
+ * grazing sheen forms a bright band along the crown exactly as it does on a wet street.
+ */
+const ROAD_CAMBER = 0.06;
+
+export const ROAD_VERTEX_SHADER = `
+  attribute vec3 aRoadUV;
+  attribute vec3 aRoadSide;
+  attribute vec3 aRoadPaint;
+  varying vec3 vRoadUV;
+  varying vec3 vRoadPaint;
+  varying vec3 vRoadSide;
+  varying float vHalfWidth;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPosition;
+  varying vec3 vViewPosition;
+  varying float vFogDepth;
+
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  #include <shadowmap_pars_vertex>
+
+  void main() {
+    vRoadUV = aRoadUV;
+    vRoadPaint = aRoadPaint;
+    // x/z are the unit across-direction; y carries the road's half-width in metres, which
+    // the markings are laid out in, and is no part of the direction.
+    vRoadSide = (modelMatrix * vec4(aRoadSide.x, 0.0, aRoadSide.z, 0.0)).xyz;
+    vHalfWidth = aRoadSide.y;
+    // Computed explicitly rather than reusing the worldPosition that
+    // <worldpos_vertex> only declares under a specific set of feature defines.
+    vWorldPosition = (modelMatrix * vec4(position, 1.0)).xyz;
+
+    #include <beginnormal_vertex>
+    #include <defaultnormal_vertex>
+    vWorldNormal = transformNormalByInverseViewMatrix(transformedNormal, viewMatrix);
+
+    vec3 transformed = vec3(position);
+    #include <project_vertex>
+    // Camera-space position — the space Three uploads dynamic light positions in, see
+    // dynamicLightsContribution in shaderLighting.ts.
+    vViewPosition = mvPosition.xyz;
+    vFogDepth = -mvPosition.z;
+    #include <worldpos_vertex>
+    #include <shadowmap_vertex>
+    #include <logdepthbuf_vertex>
+  }
+`;
+
+export const ROAD_FRAGMENT_SHADER = `
+  uniform vec3 uColor;
+  uniform vec3 uLineColor;
+  uniform float uEdgeFade;
+  uniform float uOpacity;
+  uniform float uWear;
+  uniform float uCamber;
+  uniform float uAlphaClip;
+  uniform float uPlanks;
+  uniform float uSlabs;
+  uniform float uPaintLine;
+  uniform float uInTunnel;
+  uniform vec3 uTunnelLight;
+  // Declared directly (not via the <fog_pars_fragment> chunk) — the chunk's
+  // conditionally-declared uniforms were being dropped from this program's
+  // active-uniform list, which crashes WebGLRenderer's per-frame fog refresh.
+  uniform vec3 fogColor;
+  uniform float fogDensity;
+
+  varying vec3 vRoadUV;
+  varying vec3 vRoadPaint;
+  varying vec3 vRoadSide;
+  varying float vHalfWidth;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPosition;
+  varying vec3 vViewPosition;
+  varying float vFogDepth;
+
+  #include <common>
+  #include <packing>
+  #include <lights_pars_begin>
+  #include <shadowmap_pars_fragment>
+  #include <shadowmask_pars_fragment>
+  #include <logdepthbuf_pars_fragment>
+${SCENE_LIGHTING_PARS_GLSL}
+
+  float roadHash(vec2 p) {
+    vec2 wrapped = fract(p * vec2(127.31, 311.7));
+    wrapped += dot(wrapped, wrapped + 41.17);
+    return fract(wrapped.x * wrapped.y);
+  }
+
+  /** Smooth value noise in world meters — the aggregate/patching grain that keeps a road
+   * from reading as one flat swatch of gray. */
+  float roadNoise(vec2 p) {
+    vec2 cell = floor(p);
+    vec2 offset = fract(p);
+    vec2 blend = offset * offset * (3.0 - 2.0 * offset);
+    return mix(
+      mix(roadHash(cell), roadHash(cell + vec2(1.0, 0.0)), blend.x),
+      mix(roadHash(cell + vec2(0.0, 1.0)), roadHash(cell + vec2(1.0, 1.0)), blend.x),
+      blend.y
+    );
+  }
+
+  /** How much of a pixel 'pixel' metres across, centred 'distance' from the middle of a
+   * line 'halfLine' either side, the line covers. Box-filtered rather than a smoothstep, so
+   * a 12cm line far off fades to the fraction of a pixel it is instead of painting a
+   * half-bright band a pixel wide either side. */
+  float paintedLine(float distance, float halfLine, float pixel) {
+    float footprint = max(pixel, 1e-4);
+    return (clamp(distance + footprint, -halfLine, halfLine) - clamp(distance - footprint, -halfLine, halfLine))
+      / (2.0 * footprint);
+  }
+
+  /** 1 on a dash and 0 in the gap after it, antialiased along the road; solid for a dash of 0. */
+  float dashed(vec2 dash, float alongPixel) {
+    if (dash.x <= 0.0) return 1.0;
+    float phase = mod(vRoadUV.x, dash.x + dash.y);
+    return smoothstep(-alongPixel, alongPixel, dash.x - phase);
+  }
+
+  void main() {
+    // vRoadUV: x = distance along the road (meters, for dash phase), y = -1..1 across
+    // width, z = 0 at the extended tip rising to 1 at the road's own mapped end.
+    float side = abs(vRoadUV.y);
+    // Constant across a triangle: every one belongs to a single ribbon, crossing or piece
+    // of surface (ROAD_LANES). A crossing is painted, but no carriageway: worn by neither
+    // tracks nor kerb grime.
+    bool plate = vRoadPaint.y > 2.5;
+    float paintWeight = vRoadPaint.x;
+    vec3 color = uColor * vRoadPaint.z;
+    // A ribbon that stopped at full opacity ended in a hard rectangular lip standing
+    // proud of the surface it met. Fading the tip instead lets the last half-width
+    // dissolve: a dead end trails off, and at a junction the crossing road's own body
+    // shows through the overlap rather than seaming against it.
+    float alpha = smoothstep(0.0, 1.0, clamp(vRoadUV.z, 0.0, 1.0));
+
+    // A pixel and a half of softening, no more: the old fade over the outer three fifths
+    // of each side compounded wherever two paths' fringes overlapped.
+    float acrossPixel = fwidth(vRoadUV.y);
+    if (uEdgeFade > 0.5) {
+      alpha *= 1.0 - smoothstep(1.0 - acrossPixel * 1.5, 1.0, side);
+    }
+
+    // Surface detail is meter-scale, so it aliases into noise once a fragment covers
+    // more than a few centimeters. Fading it out with distance is cheaper and steadier
+    // than any amount of filtering, and the far end of a road is fog-bound anyway.
+    float detailFade = uWear * (1.0 - smoothstep(40.0, 110.0, vFogDepth));
+    if (detailFade > 0.001) {
+      // Two octaves: coarse patching/repair variation, plus the chip-seal aggregate.
+      float grain = roadNoise(vWorldPosition.xz * 2.7) * 0.65
+        + roadNoise(vWorldPosition.xz * 13.0) * 0.35;
+      color *= 1.0 + (grain - 0.5) * 0.22 * detailFade;
+      // Wheel tracks: two polished bands where traffic actually runs, roughly halfway
+      // out to each kerb.
+      float track = exp(-pow((side - 0.46) / 0.17, 2.0));
+      color *= 1.0 - track * 0.08 * detailFade * paintWeight * (plate ? 0.0 : 1.0);
+      // Grit and road dirt collect against the kerb, so the outer fifth is dirtier and
+      // slightly warmer than the running surface. Not a crossing, laid across a street.
+      color = mix(color, color * vec3(0.76, 0.75, 0.71), smoothstep(0.74, 1.0, side) * detailFade * paintWeight * (plate ? 0.0 : 1.0));
+      // The road surface has no across coordinate to put tracks or grime at, and laid flat
+      // it was ~5% lighter than the ribbons it meets (a deck, a ramp). What the tracks and the
+      // grime take off a ribbon on average, it takes off evenly, and so does a crossing.
+      color *= 1.0 - ${UNPAINTED_WEAR.toFixed(3)} * (plate ? 1.0 : 1.0 - paintWeight) * detailFade;
+    }
+
+    // Paint, planks and slab joints antialias against their own screen-space footprint: a
+    // dash edge or a painted line is a few centimeters wide on a surface that recedes to
+    // the horizon, so a fixed-width smoothstep shimmers badly at any real driving
+    // distance. Both footprints are taken here, outside any branch, where the derivatives
+    // are defined.
+    float halfWidth = vHalfWidth;
+    // From the signed coordinate, not from abs(): abs() folds a derivative quad that
+    // straddles the centreline onto itself, so the footprint collapsed to nothing exactly
+    // where a paint strip's line runs, and it was point-sampled into shimmer.
+    float sidePixel = fwidth(vRoadUV.y) * halfWidth;
+    float alongPixel = fwidth(vRoadUV.x);
+
+    if (uPlanks > 0.5) {
+      // Boards across the deck, each its own shade of weathered timber, with a dark gap
+      // between — see PIER_PLANK_PITCH.
+      float board = floor(vRoadUV.x / ${PIER_PLANK_PITCH.toFixed(3)});
+      float intoBoard = vRoadUV.x - board * ${PIER_PLANK_PITCH.toFixed(3)};
+      float toGap = min(intoBoard, ${PIER_PLANK_PITCH.toFixed(3)} - intoBoard);
+      // The per-board shade fades to its mean once a pixel spans boards, where it would
+      // only shimmer.
+      color *= 0.97 + (roadHash(vec2(board, 7.0)) - 0.5) * 0.3 * (1.0 - smoothstep(0.04, 0.15, alongPixel));
+      color *= 1.0 - 0.6 * paintedLine(toGap, ${(PIER_PLANK_GAP / 2).toFixed(3)}, alongPixel);
+    }
+
+    if (uSlabs > 0.5) {
+      // The pavement's slabs, laid from the ribbon's own edge as the pavement lays them from
+      // its kerb, each a shade of its own, the joints a little darker. Both fade once a
+      // pixel spans more than a few centimetres, where they would only shimmer.
+      vec2 slabAt = vec2(vRoadUV.x, (vRoadUV.y + 1.0) * halfWidth);
+      float slabBlur = max(alongPixel, sidePixel);
+      float slabFade = 1.0 - smoothstep(0.02, 0.09, slabBlur);
+      vec2 slab = floor(slabAt / ${PAVING_SLAB.toFixed(2)});
+      color *= 1.0 + (roadHash(slab + 0.5) - 0.5) * 0.08 * (1.0 - smoothstep(0.04, 0.15, slabBlur));
+      vec2 toJoint = abs(fract(slabAt / ${PAVING_SLAB.toFixed(2)} + 0.5) - 0.5) * ${PAVING_SLAB.toFixed(2)};
+      float joint = max(paintedLine(toJoint.x, 0.006, alongPixel), paintedLine(toJoint.y, 0.006, sidePixel));
+      color *= 1.0 - 0.2 * joint * slabFade;
+    }
+
+    if (plate) {
+      // A zebra crossing's stripes, across the street.
+      color = mix(color, uLineColor, dashed(vec2(${ZEBRA_STRIPE.toFixed(3)}, ${ZEBRA_GAP.toFixed(3)}), alongPixel) * paintWeight);
+    }
+
+    if (uPaintLine > 0.5) {
+      // A strip of road paint (roadMarkings.ts): the strip is drawn wider than the line it
+      // carries, which is as much of each pixel as the line covers. Drawn at its own
+      // width, a line 12cm wide was under a pixel from any distance worth driving at and
+      // came out as a row of dots. vRoadUV.x is the line's own half-width in metres.
+      alpha *= paintedLine(vRoadUV.y * halfWidth, vRoadUV.x, sidePixel);
+    }
+
+    // Cross-fall: tilt the normal toward the crown, away from whichever kerb this
+    // fragment is nearer. See ROAD_CAMBER.
+    vec3 cambered = normalize(vWorldNormal - vRoadSide * (vRoadUV.y * uCamber));
+    color = uInTunnel > 0.5 ? color * uTunnelLight : shadeSurface(color, cambered, getShadowMask(), vViewPosition);
+
+    // Asphalt is a rough dielectric: nearly matte head-on, but it picks the sky up at a
+    // grazing angle, which is why a road ahead of you always looks paler and slightly wet
+    // while the same road under your wheels looks black. A Fresnel-weighted sky term is
+    // the cheap version of that, and it is the single strongest realism cue on a surface
+    // this large and this flat.
+    vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
+    float grazing = pow(1.0 - clamp(dot(viewDirection, cambered), 0.0, 1.0), 5.0);
+    color += uSkyColor * uAmbientIntensity * grazing * 0.09 * uWear * (1.0 - uInTunnel);
+
+    // A deck writes depth (see getOrCreateRoadMaterial's 'elevated' variant), and a depth
+    // write happens whatever the fragment's alpha is — so the see-through fringe the tip
+    // fade and the edge fade leave behind was punching a hole through everything drawn
+    // after it, most visibly the water and the road under a bridge's own end. Ground
+    // roads do not write depth and so keep the soft fade; on a deck the near-invisible
+    // fringe is discarded outright instead of written as an invisible occluder.
+    if (alpha * uOpacity < uAlphaClip) discard;
+
+    gl_FragColor = vec4(color, alpha * uOpacity);
+
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
+
+    #include <logdepthbuf_fragment>
+    #include <tonemapping_fragment>
+    // THREE.Color stores values in linear space (ColorManagement); built-in
+    // materials convert back to the renderer's sRGB output via this chunk, but
+    // a custom ShaderMaterial has to opt in explicitly or everything renders
+    // far too dark.
+    #include <colorspace_fragment>
+  }
+`;
+
+/**
+ * A pavement on a bridge is mapped as a deck of its own, and where the carriageway's deck
+ * is drawn wider than the map's kerbs the two overlap. Decks write depth, and level with
+ * each other, as decks side by side are made to stand (sideBySideDecks), the two flickered
+ * for every pixel of the overlap, beige through asphalt. The carriageway wins there, as it
+ * does on the ground, where it is drawn over the path: won by the pavement, the pavement
+ * widened in a square step where its deck began.
+ */
+export const PAVEMENT_DECK_DEPTH_BIAS = DEPTH_BIAS.surface * 0.5;
+
+/**
+ * `elevated` selects the deck variant of a family's material: same paint, but it writes
+ * depth.
+ *
+ * At ground level roads deliberately do not write depth (see the `depthWrite` note
+ * below), because two coplanar ribbons crossing at a junction cannot be separated by a
+ * depth test and flicker if you try. A deck several meters up is not coplanar with
+ * anything — it is the one road surface with a world underneath it — and not writing
+ * depth there means whatever is drawn afterwards paints straight through it: the road the
+ * bridge crosses over shows up on top of the bridge, which is the single most obvious way
+ * a grade separation reads as broken. Only geometry actually standing off the ground gets
+ * this variant, so the junction flicker the ground variant avoids is left exactly as it
+ * was.
+ */
+/** How bright a tube's lamps make the road under them, in linear light: about what the sun
+ * and sky give an open road at noon (shadeSurface, some 0.85 of its colour), a little warm.
+ * As the sRGB colour 0xc9c1ad it was about half that, and under tone mapping the road came
+ * out black beside the tube's pale, unlit walls. */
+const TUNNEL_ROAD_LIGHT: readonly [number, number, number] = [0.9, 0.86, 0.74];
+
+export function getOrCreateRoadMaterial(
+  kind: string,
+  materialsMap: Map<string, THREE.ShaderMaterial>,
+  elevated = false,
+  tunnel = false,
+): THREE.ShaderMaterial {
+  const styleKey = getRoadStyleKey(kind);
+  const cacheKey = elevated ? `${styleKey}:deck` : tunnel ? `${styleKey}:tunnel` : styleKey;
+  const cached = materialsMap.get(cacheKey);
+  if (cached) return cached;
+
+  const style = ROAD_STYLES[styleKey];
+  const material = new THREE.ShaderMaterial({
+    // On the ground: pulled clear of the terrain it lies on, like every surface laid there
+    // (GROUND_SURFACE_PULL). A pier is a deck over the water whichever variant draws it.
+    vertexShader: !elevated && styleKey !== 'pier'
+      ? withGroundSurfacePull(ROAD_VERTEX_SHADER)
+      : withLogDepthBias(ROAD_VERTEX_SHADER, styleKey === 'paint'
+        // Paint lies on the surface it marks, a deck's included, which writes depth.
+        ? DEPTH_BIAS.decal
+        : styleKey === 'path' || styleKey === 'paved' ? PAVEMENT_DECK_DEPTH_BIAS : DEPTH_BIAS.surface),
+    fragmentShader: ROAD_FRAGMENT_SHADER,
+    // THREE.UniformsLib.fog supplies fogColor/fogDensity — for built-in material
+    // types WebGLPrograms auto-merges that in, but for a plain ShaderMaterial the
+    // renderer's per-frame uniform cache is just `material.uniforms` verbatim, so
+    // without merging it in ourselves `material.fog = true` crashes the renderer
+    // the first time it tries to refresh a fog uniform that was never declared here.
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, THREE.UniformsLib.lights, {
+      ...createSceneLightingUniforms(),
+      uColor: { value: new THREE.Color(style.color) },
+      uLineColor: { value: new THREE.Color(style.lineColor) },
+      uEdgeFade: { value: style.edgeFade ? 1 : 0 },
+      uOpacity: { value: style.opacity },
+      uWear: { value: style.wear },
+      // Paths are a worn line through grass, not a built carriageway — nothing crowned
+      // them, so they stay flat. `wear` already means "is this a paved surface".
+      uCamber: { value: ROAD_CAMBER * style.wear },
+      // Only the depth-writing deck variant clips; a ground ribbon keeps its full soft
+      // fade because nothing it writes can occlude anything. See the fragment shader.
+      // Paint on a deck is laid over it like paint on the ground: it writes no depth, so
+      // it has nothing to clip, and clipped, a line thinner than a pixel was gone.
+      uAlphaClip: { value: elevated && styleKey !== 'paint' ? 0.35 : 0 },
+      uPlanks: { value: style.planks ? 1 : 0 },
+      uSlabs: { value: style.slabs ? 1 : 0 },
+      uPaintLine: { value: styleKey === 'paint' ? 1 : 0 },
+      // A road in a tube is lit by the tube's lamps, the same at noon and midnight, like
+      // the walls beside it (tunnelGeometry.ts) rather than by a sky it cannot see.
+      uInTunnel: { value: tunnel ? 1 : 0 },
+      uTunnelLight: { value: new THREE.Color().setRGB(...TUNNEL_ROAD_LIGHT) },
+    }]),
+    /**
+     * Every family blends now, and none of them writes depth — except the deck variant,
+     * which does; see `elevated` above.
+     *
+     * Two roads of the same class are exactly coplanar where they cross, so the depth
+     * test cannot separate them — whichever fragment won that pixel flickered as the
+     * camera moved, and no amount of millimetre elevation stepping fixed it because the
+     * gaps sit below the depth buffer's resolution at the distances roads are seen from.
+     * With depth writes off, roads simply paint over each other in `roadRenderOrder`,
+     * which is deterministic per road, so a junction resolves the same way every frame
+     * from every angle. Nothing is lost by not writing: roads lie flat on the ground and
+     * never occlude anything above them, and they still depth-*test* against terrain and
+     * buildings.
+     *
+     * Blending is also what makes the tip fade in the shader read as a fade rather than
+     * as a hard alpha cutoff against the ground.
+     */
+    transparent: true,
+    depthWrite: elevated && styleKey !== 'paint',
+    fog: true,
+    lights: true,
+    // Dead under the log depth buffer this scene runs with, and kept only so the
+    // separation survives if that is ever switched off — the bias above is what actually
+    // holds a road off the terrain today. See depthBias.ts.
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  materialsMap.set(cacheKey, material);
+  return material;
+}

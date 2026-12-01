@@ -1,0 +1,494 @@
+/**
+ * Parapet railings for road decks: the posts and rails that stand along both edges of a
+ * bridge and of the approach ramps carrying it back to street level.
+ *
+ * Placed off the same mitered ribbon frame the carriageway itself is built from
+ * (`roadRibbon.ts`), and off the same `RoadElevationProfile` heights physics grounds a
+ * vehicle on — so a railing is bolted to the deck rather than merely near it, at a bend
+ * and on a ramp alike.
+ *
+ * Height is a function of how far the deck actually stands off its own baseline, not a
+ * flag. A railing that switched on at a threshold would appear out of nowhere partway up
+ * every approach; growing it out of the deck as the ramp climbs is what makes the
+ * structure read as continuous from the street to the span and back.
+ */
+import * as THREE from 'three';
+import { roadRibbonFrames } from './roadRibbon';
+import { getRoadFamily } from './roadStyle';
+import { roadElevationAtPoint, type RoadElevationProfile } from './roadElevationProfile';
+import type { LocalPoint, WorldRoad } from '@/world/types';
+
+/** Height of the top rail above the deck surface, in meters — a shade over the 1.1m a
+ * European road parapet is built to. */
+export const RAILING_HEIGHT = 1.15;
+
+/** Deck lift at which a railing starts to show, and the lift at which it reaches full
+ * height. Below the first there is nothing to fall off; by the second the deck is a
+ * structure and wants a full parapet. Both are read against the road's own at-grade
+ * baseline, the same quantity `ROAD_DECK_LIFT` is measured in. From 0.5 and 1.6: every
+ * approach ramp in town grew a railing from knee height, and a city of ramps read as a
+ * city of fences. */
+const RAILING_START_LIFT = 1.2;
+export const RAILING_FULL_LIFT = 2;
+/** The steel post-and-rail railing's own ramp, which the parapets round a tunnel cutting
+ * keep (tunnelGeometry.ts): a cutting's edge is a drop from the first half metre. */
+export const STEEL_RAILING_RAMP = { start: 0.5, full: 1.6 } as const;
+
+/**
+ * Below this length a tagged bridge is not given a railing end to end: OSM maps every
+ * culvert and stream crossing as a bridge way of its own, a few metres long, and each
+ * stood a parapet in the middle of a street that runs straight over a ditch. Shorter
+ * spans get a railing only where their lift earns one, which bridgeDeckLift caps by
+ * span, so a culvert gets none.
+ */
+export const RAILING_MIN_SPAN = 15;
+
+/** Metres between a bridge railing's sections: a precast parapet unit's length, and a
+ * guardrail's post spacing. */
+export const SECTION_LENGTH = 3;
+
+/** Below this the parapet is a kerb nobody would model, and its posts cost more triangles
+ * than they buy. */
+const MIN_RAILING_HEIGHT = 0.18;
+
+/** Meters in from the paved edge the railing line sits, measured across the carriageway.
+ * Far enough that a wheel is not inside the posts, close enough that the deck does not
+ * grow a visible shoulder. */
+export const RAILING_INSET = 0.3;
+
+/** Meters between posts. Real highway parapets run 2-3m; at the low end the railing still
+ * reads as a railing rather than as a fence when seen from a car. */
+const POST_SPACING = 2.4;
+
+/** How far past its own paved edge another deck still counts as meeting the parapet, in
+ * meters: the margin a railing's junction test asks `roadElevationAtPoint` at. Exported
+ * so the world build can index the deck surfaces at this margin ahead of the railings. */
+export const RAILING_JUNCTION_MARGIN = 0.15;
+
+/** Half-thickness of a post and of each rail, in meters. */
+const POST_HALF = 0.045;
+const TOP_RAIL_HALF_WIDTH = 0.05;
+const TOP_RAIL_HALF_HEIGHT = 0.055;
+const MID_RAIL_HALF_WIDTH = 0.035;
+const MID_RAIL_HALF_HEIGHT = 0.035;
+
+/** How far a post is sunk into the deck so no gap opens between the two where the deck
+ * slopes — the post's bottom face is inside the slab, which also means it is never a
+ * coplanar surface fighting the carriageway for pixels. */
+const POST_EMBED = 0.04;
+
+interface RailPoint {
+  x: number;
+  y: number;
+  z: number;
+  /** Parapet height at this point, already faded in by the deck's own lift. */
+  height: number;
+}
+
+/**
+ * Parapet height for a given lift above the road's at-grade baseline. Smoothstep rather
+ * than a linear ramp so the railing neither pops nor spends the whole approach as a
+ * knee-high stub.
+ */
+export function railingHeightForLift(lift: number, start = RAILING_START_LIFT, full = RAILING_FULL_LIFT): number {
+  const t = Math.min(1, Math.max(0, (lift - start) / (full - start)));
+  return RAILING_HEIGHT * t * t * (3 - 2 * t);
+}
+
+/** Whether a road is a tagged bridge long enough to be railed end to end
+ * (RAILING_MIN_SPAN), whatever its own lift. */
+export function railsWholeSpan(road: WorldRoad): boolean {
+  if (road.structure !== 'bridge') return false;
+  let length = 0;
+  for (let index = 1; index < road.points.length; index += 1) {
+    length += Math.hypot(road.points[index].x - road.points[index - 1].x, road.points[index].z - road.points[index - 1].z);
+  }
+  return length >= RAILING_MIN_SPAN;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/**
+ * Samples one edge of the deck at post spacing: the mitered edge offset pulled in by
+ * `RAILING_INSET`, the profile's own height, and the parapet height that lift earns.
+ *
+ * Sampling the *edge* polyline (rather than the centreline, offset afterwards) is what
+ * keeps a post on the deck through a bend: the ribbon's own edge vertices are the mitered
+ * ones, and anything interpolated between two of them lies exactly on the carriageway's
+ * boundary, which is not true of a centreline point offset by a constant.
+ */
+function sampleEdge(
+  points: readonly LocalPoint[],
+  elevations: readonly number[],
+  tilts: readonly number[] | undefined,
+  lifts: readonly number[],
+  width: number,
+  side: 1 | -1,
+  spacing = POST_SPACING,
+): RailPoint[] {
+  const half = width / 2;
+  // Insetting by scaling the offset keeps the miter stretch intact while moving the line
+  // `RAILING_INSET` meters across the carriageway; subtracting a constant from the offset
+  // vector's length instead would cut a sharp bend's stretch off with it.
+  const insetScale = Math.max(0, (half - RAILING_INSET) / half);
+  const frames = roadRibbonFrames(points, width);
+  const edge = points.map((point, index) => ({
+    x: point.x + frames[index].offsetX * insetScale * side,
+    // Where the deck falls across its width (RoadElevationSample.tilt), the +offset kerb
+    // is the high one. At the centreline's height one parapet was sunk into the deck and
+    // the other stood off it on posts that did not reach.
+    y: elevations[index] + side * insetScale * (tilts?.[index] ?? 0) / 2,
+    z: point.z + frames[index].offsetZ * insetScale * side,
+    height: railingHeightForLift(lifts[index]),
+  }));
+
+  const samples: RailPoint[] = [];
+  for (let index = 0; index < edge.length - 1; index += 1) {
+    const a = edge[index];
+    const b = edge[index + 1];
+    const span = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.max(1, Math.round(span / spacing));
+    for (let step = 0; step < steps; step += 1) {
+      const t = step / steps;
+      samples.push({
+        x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t),
+        height: lerp(a.height, b.height, t),
+      });
+    }
+  }
+  const last = edge[edge.length - 1];
+  if (last) samples.push({ ...last });
+  return samples;
+}
+
+interface Vec3 { x: number; y: number; z: number }
+
+/**
+ * Appends a rectangular prism running `a` to `b`. Its width axis is horizontal and
+ * perpendicular to the run, its height axis perpendicular to both, so a rail following a
+ * sloping ramp stays square to the deck rather than to the world.
+ *
+ * `fallbackSideX/Z` covers the vertical run a post is — there is no horizontal
+ * perpendicular to "straight up", so the caller supplies the direction the section should
+ * face instead.
+ */
+function pushPrism(
+  positions: number[],
+  indices: number[],
+  a: Vec3,
+  b: Vec3,
+  halfWidth: number,
+  halfHeight: number,
+  fallbackSideX: number,
+  fallbackSideZ: number,
+): void {
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+  const length = Math.hypot(dx, dy, dz);
+  if (length < 1e-6) return;
+  const dirX = dx / length, dirY = dy / length, dirZ = dz / length;
+
+  // The width axis: horizontal, perpendicular to the run. Degenerate for the vertical run
+  // a post is, which is what the fallback direction is for.
+  let sideX = -dirZ;
+  let sideZ = dirX;
+  const sideLength = Math.hypot(sideX, sideZ);
+  if (sideLength < 1e-6) { sideX = fallbackSideX; sideZ = fallbackSideZ; }
+  else { sideX /= sideLength; sideZ /= sideLength; }
+
+  // The height axis: side x dir, which is unit (both are, and they are perpendicular) and
+  // comes out pointing up for any run that is not itself vertical.
+  const upX = -sideZ * dirY;
+  const upY = sideZ * dirX - sideX * dirZ;
+  const upZ = sideX * dirY;
+
+  const base = positions.length / 3;
+  for (const end of [a, b]) {
+    for (const [across, high] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+      positions.push(
+        end.x + sideX * halfWidth * across + upX * halfHeight * high,
+        end.y + upY * halfHeight * high,
+        end.z + sideZ * halfWidth * across + upZ * halfHeight * high,
+      );
+    }
+  }
+  // 0-3 are the corners at `a`, 4-7 their counterparts at `b`, both in the same
+  // (across, high) order, so every face is one quad between a pair and its counterpart.
+  // Wound outward throughout — the material is FrontSide, and an inward-facing railing is
+  // an invisible one.
+  const quad = (p0: number, p1: number, p2: number, p3: number) => {
+    indices.push(base + p0, base + p1, base + p2, base + p0, base + p2, base + p3);
+  };
+  quad(0, 1, 2, 3); // cap at `a`, facing back along the run
+  quad(7, 6, 5, 4); // cap at `b`
+  quad(0, 4, 5, 1);
+  quad(1, 5, 6, 2);
+  quad(2, 6, 7, 3);
+  quad(3, 7, 4, 0);
+}
+
+/** One point of a line a railing runs along: where its foot stands, and how far the deck
+ * is off the ground there. */
+export interface RailingLinePoint {
+  x: number;
+  y: number;
+  z: number;
+  lift: number;
+}
+
+/**
+ * Railing geometry along lines that are not a road's own two edges: the outline of a deck
+ * made of several ways (bridgeDecks.ts). Posts at POST_SPACING along each line, a rail
+ * between two posts that both stand, and nothing where the deck is under `minLift` off
+ * the ground: a ramp on an embankment has no parapet. Nor where `open` says the road
+ * carries on: across the end of a bridge the street it hands over to begins. Null where
+ * none of it stands.
+ */
+export function buildLineRailingGeometry(
+  lines: ReadonlyArray<readonly RailingLinePoint[]>,
+  minLift: number,
+  open: (x: number, y: number, z: number) => boolean = () => false,
+  ramp: { start: number; full: number } = STEEL_RAILING_RAMP,
+): THREE.BufferGeometry | null {
+  const job = buildLineRailingGeometryJob(lines, minLift, open, ramp);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** Posts placed between two yields of `buildLineRailingGeometryJob`: each asks `open`,
+ * which is a deck-height query, and an interchange's sheet railed in one step took 15ms
+ * and more. */
+const POSTS_PER_YIELD = 120;
+
+/** `buildLineRailingGeometry` in slices. */
+export function* buildLineRailingGeometryJob(
+  lines: ReadonlyArray<readonly RailingLinePoint[]>,
+  minLift: number,
+  open: (x: number, y: number, z: number) => boolean = () => false,
+  ramp: { start: number; full: number } = STEEL_RAILING_RAMP,
+): Generator<void, THREE.BufferGeometry | null, void> {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const line of lines) {
+    const samples = yield* lineSamplesJob(line, minLift, open, ramp, POST_SPACING);
+    for (let index = 0; index < samples.length; index += 1) {
+      const sample = samples[index];
+      if (sample.height >= MIN_RAILING_HEIGHT) {
+        pushPrism(
+          positions, indices,
+          { x: sample.x, y: sample.y - POST_EMBED, z: sample.z },
+          { x: sample.x, y: sample.y + sample.height, z: sample.z },
+          POST_HALF, POST_HALF, 1, 0,
+        );
+      }
+      const next = samples[index + 1];
+      if (!next || sample.height < MIN_RAILING_HEIGHT || next.height < MIN_RAILING_HEIGHT) continue;
+      pushPrism(
+        positions, indices,
+        { x: sample.x, y: sample.y + sample.height, z: sample.z },
+        { x: next.x, y: next.y + next.height, z: next.z },
+        TOP_RAIL_HALF_WIDTH, TOP_RAIL_HALF_HEIGHT, 1, 0,
+      );
+      pushPrism(
+        positions, indices,
+        { x: sample.x, y: sample.y + sample.height * 0.5, z: sample.z },
+        { x: next.x, y: next.y + next.height * 0.5, z: next.z },
+        MID_RAIL_HALF_WIDTH, MID_RAIL_HALF_HEIGHT, 1, 0,
+      );
+    }
+  }
+  if (!indices.length) return null;
+  yield;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Posts sampled along a line, between two yields: each asks `open`, a deck-height
+ * query, and an interchange's sheet railed in one step took 15ms and more. */
+let lineSamplesSinceYield = 0;
+
+/** A line's posts at `spacing`, each with the height its lift earns, or 0 where it is under
+ * `minLift` or `open`. Shared by the steel railing and the bridge sections, so the two
+ * cannot disagree about where a railing stands. */
+function* lineSamplesJob(
+  line: readonly RailingLinePoint[],
+  minLift: number,
+  open: (x: number, y: number, z: number) => boolean,
+  ramp: { start: number; full: number },
+  spacing: number,
+): Generator<void, RailPoint[], void> {
+  const samples: RailPoint[] = [];
+  const heightAt = (lift: number, x: number, y: number, z: number) =>
+    (lift >= minLift && !open(x, y, z) ? railingHeightForLift(lift, ramp.start, ramp.full) : 0);
+  for (let index = 0; index < line.length - 1; index += 1) {
+    if (lineSamplesSinceYield >= POSTS_PER_YIELD) {
+      lineSamplesSinceYield = 0;
+      yield;
+    }
+    const a = line[index];
+    const b = line[index + 1];
+    const span = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.max(1, Math.round(span / spacing));
+    lineSamplesSinceYield += steps;
+    for (let step = 0; step < steps; step += 1) {
+      const t = step / steps;
+      const x = lerp(a.x, b.x, t);
+      const y = lerp(a.y, b.y, t);
+      const z = lerp(a.z, b.z, t);
+      samples.push({ x, y, z, height: heightAt(lerp(a.lift, b.lift, t), x, y, z) });
+    }
+  }
+  const end = line[line.length - 1];
+  if (end) samples.push({ x: end.x, y: end.y, z: end.z, height: heightAt(end.lift, end.x, end.y, end.z) });
+  return samples;
+}
+
+/** Where a bridge railing section's end stands: the deck at the railing line, and the
+ * parapet height its lift earns there (0..RAILING_HEIGHT), which the meshes scale to the
+ * railing's own look. */
+export interface RailingFoot {
+  x: number;
+  y: number;
+  z: number;
+  height: number;
+}
+
+/** One stretch of bridge railing between two standing ends, SECTION_LENGTH or so long:
+ * what is drawn, collided with and knocked down as one (railingMeshes.ts). */
+export interface RailingSection {
+  a: RailingFoot;
+  b: RailingFoot;
+}
+
+/** Sections between each pair of neighbouring samples that both stand, and that `across`
+ * does not rule out. */
+function sectionsOf(samples: readonly RailPoint[], across: (a: RailPoint, b: RailPoint) => boolean = () => false): RailingSection[] {
+  const sections: RailingSection[] = [];
+  for (let index = 0; index < samples.length - 1; index += 1) {
+    const a = samples[index];
+    const b = samples[index + 1];
+    if (a.height < MIN_RAILING_HEIGHT || b.height < MIN_RAILING_HEIGHT || across(a, b)) continue;
+    sections.push({ a: { ...a }, b: { ...b } });
+  }
+  return sections;
+}
+
+/**
+ * A bridge's railing along a road's own two edges, as sections: the same walk as
+ * buildRoadRailingGeometry (the inset, mitered edge, the deck's cross-fall, the lift fade,
+ * the openings where another deck joins), at SECTION_LENGTH. Empty where the road never
+ * stands high enough off its own baseline to need one.
+ */
+export function roadRailingSections(
+  road: WorldRoad,
+  points: readonly LocalPoint[],
+  elevations: readonly number[],
+  lifts: readonly number[],
+  profiles?: Map<string, RoadElevationProfile>,
+  tilts?: readonly number[],
+): RailingSection[] {
+  if (points.length < 2 || road.width <= 2 * RAILING_INSET) return [];
+  const effectiveLifts = railsWholeSpan(road) ? lifts.map((lift) => Math.max(lift, RAILING_FULL_LIFT)) : lifts;
+  if (!effectiveLifts.some((lift) => railingHeightForLift(lift) >= MIN_RAILING_HEIGHT)) return [];
+  const inJunction = (x: number, y: number, z: number) => profiles
+    ? roadElevationAtPoint(x, z, profiles, RAILING_JUNCTION_MARGIN, y + 0.3, y - 0.3, road.id) !== null
+    : false;
+  const crossesJunction = (a: RailPoint, b: RailPoint) => {
+    if (!profiles) return false;
+    // Its interior too, so a narrow path between two ends still gets an opening.
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.2));
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      if (inJunction(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t))) return true;
+    }
+    return false;
+  };
+  const sections: RailingSection[] = [];
+  for (const side of [1, -1] as const) {
+    sections.push(...sectionsOf(sampleEdge(points, elevations, tilts, effectiveLifts, road.width, side, SECTION_LENGTH), crossesJunction));
+  }
+  return sections;
+}
+
+/** A bridge's railing along lines (a deck sheet's outline, bridgeDecks.ts), as sections:
+ * the line walk of buildLineRailingGeometryJob at SECTION_LENGTH, on the bridge ramp. */
+export function* lineRailingSectionsJob(
+  lines: ReadonlyArray<readonly RailingLinePoint[]>,
+  minLift: number,
+  open: (x: number, y: number, z: number) => boolean = () => false,
+): Generator<void, RailingSection[], void> {
+  const sections: RailingSection[] = [];
+  const ramp = { start: RAILING_START_LIFT, full: RAILING_FULL_LIFT };
+  for (const line of lines) sections.push(...sectionsOf(yield* lineSamplesJob(line, minLift, open, ramp, SECTION_LENGTH)));
+  return sections;
+}
+
+export type RailingStyle = 'parapet' | 'guardrail';
+
+/** How one bridge's railing looks: picked per bridge, so a bridge keeps its look. */
+export interface RailingLook {
+  style: RailingStyle;
+  /** A parapet's height at full lift, metres. A guardrail stands at its own fixed height. */
+  height: number;
+  /** Which of the concrete greys, 0 pale to 2 weathered. */
+  tone: 0 | 1 | 2;
+  /** A guardrail's beams: two on a motorway, one elsewhere. */
+  beams: 1 | 2;
+}
+
+/** The share of fast roads' bridges given a guardrail, and of every other road's. */
+const GUARDRAIL_SHARE_FAST = 0.8;
+const GUARDRAIL_SHARE = 0.25;
+const PARAPET_HEIGHTS: readonly [number, number] = [0.85, 1.05];
+
+/** FNV-1a over the id, then a mulberry32 step per draw: the same bridge, the same look. */
+function lookRandom(id: string): () => number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < id.length; index += 1) {
+    hash ^= id.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  let state = hash | 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * The mapped way a road id names, without the tile it was cut from and the piece of it this
+ * is (maplibreProvider.ts builds ids as `maplibre:<layer>:<tile>:<feature>`, and a way split
+ * at a junction or a seam takes a `:<n>` after that). Keyed on the id as it came, a bridge
+ * over a tile seam was a parapet on one side of the seam and a guardrail on the other.
+ */
+function lookKey(id: string): string {
+  const way = /^maplibre:[^:]+:[^:]*:([^:]+)/.exec(id);
+  return way ? `way:${way[1]}` : id;
+}
+
+/** A bridge's railing look, from its id and the kind of road it carries. Motorways and
+ * trunk roads mostly behind a guardrail, the rest of town mostly behind concrete, and a
+ * footbridge always: a crash barrier along a footway is guarding nothing. */
+export function railingLookFor(id: string, kind: string): RailingLook {
+  const random = lookRandom(lookKey(id));
+  const fast = kind.startsWith('motorway') || kind.startsWith('trunk');
+  const share = getRoadFamily(kind) === 'path' ? 0 : fast ? GUARDRAIL_SHARE_FAST : GUARDRAIL_SHARE;
+  const style: RailingStyle = random() < share ? 'guardrail' : 'parapet';
+  const height = PARAPET_HEIGHTS[0] + (PARAPET_HEIGHTS[1] - PARAPET_HEIGHTS[0]) * random();
+  const tone = Math.min(2, Math.floor(random() * 3)) as 0 | 1 | 2;
+  return { style, height, tone, beams: style === 'guardrail' && kind.startsWith('motorway') ? 2 : 1 };
+}
+
+/** Galvanised steel: dark, fairly rough, and metallic enough to pick up the sky the way a
+ * parapet does against water. Shared for the world's lifetime like the facade materials —
+ * a rebuild reuses it rather than disposing and recreating one per snapshot. */
+export function createRailingMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: 0x53575b, roughness: 0.55, metalness: 0.6 });
+}

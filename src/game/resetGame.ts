@@ -1,0 +1,80 @@
+/**
+ * The reset/restart command: one place that knows every Nacka-owned localStorage key,
+ * so a "reset all settings" action never has to guess and never reaches for
+ * `localStorage.clear()`, which would also take out whatever the browser or another
+ * origin's tooling keeps alongside it.
+ *
+ * A key belongs here the moment something starts persisting it, not when the reset
+ * command happens to get written — an unlisted key is a bug, not an intentional
+ * survivor.
+ */
+import { RENDER_OPTIONS_STORAGE_KEY } from '@/world/render/renderOptions';
+import { USER_SETTINGS_STORAGE_KEY } from './userSettings';
+import { STORY_ENGINE_STORAGE_KEY } from '@/story/storyEngine';
+import { STAMINA_SAVE_STORAGE_KEY } from '@/game/player/staminaSave';
+import { PLACE_SAVE_STORAGE_KEY } from '@/game/places/placeSave';
+import { INVENTORY_SAVE_STORAGE_KEY } from '@/game/inventory/inventorySave';
+import { RESUME_STORAGE_KEY, SAVE_SLOTS_STORAGE_KEY } from './saveGame';
+
+export const NACKA_STORAGE_KEYS: readonly string[] = [
+  RENDER_OPTIONS_STORAGE_KEY,
+  USER_SETTINGS_STORAGE_KEY,
+  STORY_ENGINE_STORAGE_KEY,
+  STAMINA_SAVE_STORAGE_KEY,
+  PLACE_SAVE_STORAGE_KEY,
+  INVENTORY_SAVE_STORAGE_KEY,
+  SAVE_SLOTS_STORAGE_KEY,
+  RESUME_STORAGE_KEY,
+];
+
+/** Keys this app used to persist under but no longer does — kept here only so "reset
+ * all settings" can still clean them off a returning player's storage. Not part of
+ * NACKA_STORAGE_KEYS because nothing reads these back; add a key here when you retire
+ * one from that list, never when you add a new one. */
+export const NACKA_LEGACY_STORAGE_KEYS: readonly string[] = [
+  'nacka:hud-visibility',
+  // The dog companion's trust, retired with the dog on 2026-10-21.
+  'nacka.dog.v1',
+  // A first stamina save, on main for part of 2026-10-25 before staminaSave.ts replaced it.
+  'nacka:stamina-progress',
+];
+
+/**
+ * Removes every Nacka-owned key and nothing else. Errors from an individual removal
+ * (a full or disabled storage) are collected rather than thrown on the first one, so a
+ * failing key does not stop the rest from going.
+ */
+export function resetNackaStorage(storage: Pick<Storage, 'removeItem'>): { failed: string[] } {
+  return removeKeys(storage, [...NACKA_STORAGE_KEYS, ...NACKA_LEGACY_STORAGE_KEYS]);
+}
+
+function removeKeys(storage: Pick<Storage, 'removeItem'>, keys: readonly string[]): { failed: string[] } {
+  const failed: string[] = [];
+  for (const key of keys) {
+    try {
+      storage.removeItem(key);
+    } catch {
+      failed.push(key);
+    }
+  }
+  return { failed };
+}
+
+/**
+ * The keys that hold the player's progress through the game rather than how they like to
+ * play it: the start screen's NEW GAME erases these and keeps the settings, render options
+ * and camera dials, which a player starting over has no reason to set again. The save
+ * slots stay too (saveGame.ts): they are what a player kept on purpose to come back to.
+ */
+export const NACKA_PROGRESS_STORAGE_KEYS: readonly string[] = [
+  STORY_ENGINE_STORAGE_KEY,
+  STAMINA_SAVE_STORAGE_KEY,
+  PLACE_SAVE_STORAGE_KEY,
+  INVENTORY_SAVE_STORAGE_KEY,
+  RESUME_STORAGE_KEY,
+];
+
+/** Removes the progress keys and nothing else, collecting failures like resetNackaStorage. */
+export function resetNackaProgress(storage: Pick<Storage, 'removeItem'>): { failed: string[] } {
+  return removeKeys(storage, NACKA_PROGRESS_STORAGE_KEYS);
+}

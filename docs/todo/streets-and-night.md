@@ -1,0 +1,75 @@
+# Streets and night
+
+Pavements, lamps, relief and the night town. Part of the [backlog](README.md); anything
+finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+
+## Night, pavements and relief, next steps
+
+From [`logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`](../logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md):
+
+- **Wheels step up a kerb.** The raised pavement is footing for walkers only; cars and the
+  bus drive through its 10 cm kerb.
+- **Dropped kerbs at crossings.** Done 2026-11-07 where a path reaches the kerb and at every
+  pavement end ([`logs/2026-11-07-paths-into-pavements.md`](../logs/2026-11-07-paths-into-pavements.md)),
+  open again from 2026-11-16 (the sidewalk grown from the road surface had one kerb height
+  everywhere), and done again 2026-11-27 where a path's centreline crosses the kerb line
+  (`roads/kerbDrops.ts`, [`logs/2026-11-27-squares-streets-platforms.md`](../logs/2026-11-27-squares-streets-platforms.md)). Still none: tactile paving behind a
+  drop (the shader has the band, but the surface's top carries world coordinates where it
+  reads distance behind the kerb), and a lowered kerb across a driveway, which cuts the
+  sidewalk instead.
+- ~~**Sidewalks on bridge decks**~~ Done 2026-11-17: the inner 1.6 m of a street's sheet,
+  a kerb over it, from the line the ground's sidewalk now stops on
+  ([`logs/2026-11-17-road-surface-follow-ups.md`](../logs/2026-11-17-road-surface-follow-ups.md)).
+- ~~**Keep sidewalks off water and out of buildings**~~ (2026-11-16). Measured and left
+  alone 2026-11-17: water is noise and the paving in footprints is under the walls
+  ([`logs/2026-11-17-road-surface-follow-ups.md`](../logs/2026-11-17-road-surface-follow-ups.md)).
+- ~~**Paved footways in the city.**~~ Done (2026-11-07), per way by built-up density
+  (`repavePaths`). Per stretch is still open, for a path that runs from town into a wood.
+- **Pavements, paths and bridges, left over** (from [`logs/2026-11-07-pavements-paths-bridges.md`](../logs/2026-11-07-pavements-paths-bridges.md)):
+  match the `paved` footway's grey to the pavement's on a real GPU; a throat from a street
+  pavement's end into a mapped footway deck. The deck sidewalk items went with the deck
+  sidewalk (above).
+- **`vehicle-enter.spec.ts` fails** (seen 2026-11-08): after clicking ENTER beside the
+  spawned car the player stays on foot. It fails the same way at 440ac84, so it predates
+  the 2026-11-07 title and pavement work; bisect further back.
+- **`gta-vehicle-interaction` Airplane is flaky** (seen 2026-11-08): in the full suite the
+  plane stood 75 m above its spawn height once driving, during a restream; alone it passed.
+- **Paving colour per palette.** The pavement's colours are fixed in `roads/pavements.ts`
+  (`withPavingPattern`);
+  `facadePalette.ts` already carries a `pavement` colour per palette.
+- **Measure the lamp lights on a real GPU.** Four shadowed spot lights on every lit fragment
+  has only been seen under SwiftShader; pick the count per quality tier from that.
+- ~~**Real elevation.**~~ Done (2026-11-07): Mapterhorn terrain under the relief; see
+  "Real elevation, next steps" below.
+
+## Crashable street follow-ups (2026-11-28)
+
+From [`logs/2026-11-28-crashable-street.md`](../logs/2026-11-28-crashable-street.md):
+
+- **Islands at big junctions**, not only where the map's footpath crosses a street, and a
+  keep-right bollard on an island's nose.
+- **The bus passes 0.12 m from an island lamp's hitbox**; a bus off its line knocks one over.
+- **Traffic signals could come apart** into pole and head the way lamps do.
+- **A broken lamp still lights its pool**: the light map is baked from where the lamps were
+  placed, so the pool under a knocked-down post stays lit, as it did before lamps broke.
+- **Railing debris mixes concrete and steel**, as the strike does not say which look the
+  section had.
+
+## Night town follow-ups (2026-11-01)
+
+- The "no" boards have no colliders: a walker or a car passes through the pillars. They are
+  not props in `propRegistry.ts`, so they cannot be knocked over either.
+- Their light on the ground is the lamp light map's, which only the cinematic tier bakes;
+  on the performance tier a board glows but throws no pool. Their glow, and the traffic
+  signals' halos and pools, compile their programs at the first dusk, not in the warm-up
+  (both start hidden, as the lamp halos do).
+- The signals' road pools are flat quads 8 cm over the ground the mast stands on. Where
+  the carriageway is lifted more than that over its verge (a deck, a ramp), the pool is
+  under the road and does not show.
+- With the neon off, the shopfronts' own fascia lettering is the only signage, dimmed
+  and broken on purpose. Turning neon back on is `DEFAULT_WORLD_FEATURES.neonSigns`.
+- The music starts at the first press anywhere, not with the film itself, because the
+  browser will not start audio before one. An installed app, or a site the browser has
+  learnt the player plays sound on, may start it straight away.
+- The music's volume is fixed (`MUSIC_VOLUME`); there is no slider, and the switch is not
+  saved: every ride turns it back on.

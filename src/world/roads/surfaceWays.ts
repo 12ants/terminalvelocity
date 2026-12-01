@@ -1,0 +1,324 @@
+/**
+ * Which roads lie on the ground, to be joined into the road surface (roadSurface.ts), and
+ * which stand on heights of their own and are drawn as ribbons on them.
+ *
+ * A road the grade separation lifted or dug has an elevation profile, and physics stands
+ * on that profile. Where it leaves its grade it is a deck, a ramp or a cut, and the one
+ * thing it must not be is a patch of asphalt on the ground under itself: a bridge would
+ * lay a road on the water it crosses. So a profiled road gives the surface only the
+ * stretches where it is at grade, each run on one sample into the climb, where the ribbon
+ * above takes over. A tagged bridge or tunnel gives it nothing.
+ *
+ * A carriageway is also cut where it enters and leaves built-up ground, since only the
+ * stretch among buildings has a pavement (PAVEMENT_MIN_DENSITY).
+ *
+ * Where a carriageway leaves the ground, its sidewalk must stop: the surface ends there
+ * like a dead end, and a dead end's sidewalk goes round it, across the road that carries
+ * on up the ramp. So each end of a lifted stretch that is down at the ground gets a cut
+ * (the `cut` layer): its first metres, as wide as the road and a pavement either side,
+ * which the sidewalk is laid round, square across the line where it leaves.
+ */
+import { MAJOR_PAVEMENT_WIDTH } from './pavements';
+import type { RoadElevationProfile } from './roadElevationProfile';
+import { getRoadFamily, PAVED_FOOTWAY_KIND, PIER_KIND } from './roadStyle';
+import { CLOSE_RADIUS, type SurfaceLayer, type SurfaceWay } from './roadSurface';
+import type { LocalPoint, WorldRoad } from '@/world/types';
+
+/** Within this of its own grade a profiled road is on the ground: clear of the few
+ * millimetres a class step and a drape leave, under anything that reads as a rise. */
+export const GRADE_TOLERANCE = 0.05;
+
+/** An unpaved stretch shorter than this between two paved ones keeps its pavement: the
+ * density grid is 80m cells, and its contour crossing a street would otherwise end a
+ * pavement for a few metres in the middle of a block. */
+const PAVEMENT_BRIDGE = 30;
+/** A paved stretch shorter than this is a stub between two verges, not a pavement. */
+const PAVEMENT_MIN_RUN = 8;
+/** An end of a lifted stretch within this of the ground is where a street leaves it. One
+ * higher is a deck joining a deck; a cut there would take out the sidewalk under it. */
+const END_AT_GROUND = 1;
+/** How far beyond its own kerb a cut reaches: past the widest sidewalk round the end of
+ * the street it leaves, whatever that street's class. */
+const CUT_REACH = MAJOR_PAVEMENT_WIDTH + 0.5;
+
+export interface SurfaceWayContext {
+  profileOf(road: WorldRoad): RoadElevationProfile | undefined;
+  /** A road's own surface height over flat ground (roadSurfaceElevation). */
+  baseElevation(road: WorldRoad): number;
+  /** How far a sidewalk reaches beyond each kerb of this carriageway at this point of it,
+   * metres; 0 where it has a verge instead. */
+  pavementAt(road: WorldRoad, point: LocalPoint): number;
+}
+
+export interface SurfaceWays {
+  /** The ways the surface is joined from, and the cuts its sidewalks are laid round. */
+  ways: SurfaceWay[];
+  /** The roads drawn as ribbons on their own heights: piers, bridges, tunnels, and any
+   * road its profile takes off the ground. In the order they were given. */
+  ribbons: WorldRoad[];
+  /** The stretches of the ribbons that are off the ground, each from the line where the
+   * surface's sidewalk is cut: what a deck's own sidewalk runs along (bridgeDecks.ts).
+   * `raised` is a stretch that stands over its grade somewhere, not one only dug. */
+  lifted: Array<{ road: WorldRoad; points: LocalPoint[]; raised: boolean }>;
+}
+
+export function surfaceLayerOf(road: WorldRoad): SurfaceLayer {
+  if (getRoadFamily(road.kind) !== 'path') return 'carriageway';
+  return road.kind === PAVED_FOOTWAY_KIND ? 'paved' : 'gravel';
+}
+
+/** The stretches between the runs at grade: from the point each run ends at, one into the
+ * climb, to the point the next starts at, with whether each end is down at a run. A road
+ * that starts or ends off the ground has a stretch to that end, open there. */
+function liftedStretches(profile: RoadElevationProfile, base: number): Array<{ points: LocalPoint[]; fromGround: boolean; toGround: boolean; raised: boolean }> {
+  const { samples } = profile;
+  const atGrade = samples.map((sample) => Math.abs(sample.height - (sample.grade ?? base)) <= GRADE_TOLERANCE);
+  const stretches: Array<{ points: LocalPoint[]; fromGround: boolean; toGround: boolean; raised: boolean }> = [];
+  let index = 0;
+  while (index < samples.length) {
+    if (atGrade[index]) { index += 1; continue; }
+    let end = index;
+    while (end + 1 < samples.length && !atGrade[end + 1]) end += 1;
+    // The runs either side reach one sample into the climb: the stretch starts and ends on
+    // those samples, so it begins where the surface stops.
+    const stretch = samples.slice(index, end + 1);
+    stretches.push({
+      points: stretch.map((sample) => sample.point),
+      fromGround: index > 0,
+      toGround: end < samples.length - 1,
+      raised: stretch.some((sample) => sample.height - (sample.grade ?? base) > GRADE_TOLERANCE),
+    });
+    index = end + 1;
+  }
+  return stretches;
+}
+
+/** The first `length` metres of `points`. */
+function firstMetres(points: readonly LocalPoint[], length: number): LocalPoint[] {
+  const out: LocalPoint[] = [points[0]];
+  let left = length;
+  for (let index = 1; index < points.length && left > 0; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const span = Math.hypot(b.x - a.x, b.z - a.z);
+    if (span <= left) {
+      out.push(b);
+      left -= span;
+      continue;
+    }
+    const t = left / span;
+    out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+    left = 0;
+  }
+  return out;
+}
+
+/** The cut at the start of `points`, a road `halfWidth` either side of it. */
+function cutAt(points: readonly LocalPoint[], halfWidth: number): SurfaceWay | null {
+  const reach = halfWidth + CUT_REACH;
+  // Past the round end of a sidewalk that reach wide, and the closing beyond it.
+  const along = firstMetres(points, reach + 2 * CLOSE_RADIUS);
+  if (along.length < 2) return null;
+  return { points: along, halfWidth: reach, layer: 'cut', pavement: 0 };
+}
+
+/** Two ends this near are one place: the map's shared node, a few centimetres apart after
+ * each way was smoothed on its own. */
+const SAME_END = 0.3;
+
+/**
+ * Where a street on the ground runs into a way that is not drawn (a building passage, a
+ * road on a lower layer: surfaceVisibility.ts), the first metres of that way as a `mouth`:
+ * the street ends square on the line it enters it, not in a round end out over it, and its
+ * sidewalk likewise (a `cut` as wide as the one where a street leaves the ground). Only
+ * where the street's end is its own (no other drawn street meets it there or comes within
+ * the mouth's reach), since the mouth takes out whatever carriageway is in it.
+ */
+export function passageMouths(visible: readonly WorldRoad[], hidden: readonly WorldRoad[]): SurfaceWay[] {
+  const carriageway = (road: WorldRoad) => getRoadFamily(road.kind) !== 'path' && road.kind !== PIER_KIND && road.points.length >= 2;
+  const ends = hidden.filter(carriageway).flatMap((road) => [
+    { point: road.points[0], into: road.points },
+    { point: road.points[road.points.length - 1], into: road.points.slice().reverse() },
+  ]);
+  if (ends.length === 0) return [];
+  // Filed by the metre they lie in, so a street's end asks the few round it, not all of them.
+  // Keyed by a number, as every grid here is: a street end asks nine cells, and a string key
+  // each was tens of thousands of strings a build. A world is far inside 2^20 m of its origin.
+  const cellKey = (ix: number, iz: number) => (ix + 1_048_576) * 2_097_152 + (iz + 1_048_576);
+  const filed = new Map<number, typeof ends>();
+  for (const end of ends) {
+    const key = cellKey(Math.floor(end.point.x), Math.floor(end.point.z));
+    const known = filed.get(key);
+    if (known) known.push(end);
+    else filed.set(key, [end]);
+  }
+  const endAt = (point: LocalPoint) => {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dz = -1; dz <= 1; dz += 1) {
+        for (const candidate of filed.get(cellKey(Math.floor(point.x) + dx, Math.floor(point.z) + dz)) ?? []) {
+          if (Math.hypot(candidate.point.x - point.x, candidate.point.z - point.z) <= SAME_END) return candidate;
+        }
+      }
+    }
+    return null;
+  };
+  const streets = visible.filter((road) => carriageway(road) && (road.structure ?? 'ground') !== 'bridge' && road.structure !== 'tunnel' && (road.layer ?? 0) >= 0);
+  const mouths: SurfaceWay[] = [];
+  for (const road of streets) {
+    for (const [point, next] of [[road.points[0], road.points[1]], [road.points[road.points.length - 1], road.points[road.points.length - 2]]]) {
+      const end = endAt(point);
+      if (!end) continue;
+      // Out of the street's end, not back along it: a hidden way doubling back is no mouth.
+      const ahead = end.into[1];
+      if ((ahead.x - point.x) * (point.x - next.x) + (ahead.z - point.z) * (point.z - next.z) <= 0) continue;
+      const half = road.width / 2;
+      const reach = half + CLOSE_RADIUS;
+      const crowded = streets.some((other) => other !== road && other.points.some((p, index) => {
+        if (index === 0) return Math.hypot(p.x - point.x, p.z - point.z) <= reach + other.width / 2 + 1;
+        const a = other.points[index - 1];
+        const dx = p.x - a.x, dz = p.z - a.z;
+        const lengthSq = dx * dx + dz * dz;
+        const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.z - a.z) * dz) / lengthSq)) : 0;
+        return Math.hypot(point.x - a.x - dx * t, point.z - a.z - dz * t) <= reach + other.width / 2 + 1;
+      }));
+      if (crowded) continue;
+      const along = firstMetres(end.into, reach);
+      if (along.length >= 2) mouths.push({ points: along, halfWidth: reach, layer: 'mouth', pavement: 0 });
+      // And the sidewalk round the end, wider than the carriageway's: cut square too.
+      const cut = cutAt(end.into, half);
+      if (cut) mouths.push(cut);
+    }
+  }
+  return mouths;
+}
+
+/** The runs of consecutive points at grade, each one point into the climb either side. */
+function gradeRuns(profile: RoadElevationProfile, base: number): LocalPoint[][] {
+  const { samples } = profile;
+  const atGrade = samples.map((sample) => Math.abs(sample.height - (sample.grade ?? base)) <= GRADE_TOLERANCE);
+  const runs: LocalPoint[][] = [];
+  let index = 0;
+  while (index < samples.length) {
+    if (!atGrade[index]) { index += 1; continue; }
+    let end = index;
+    while (end + 1 < samples.length && atGrade[end + 1]) end += 1;
+    const from = Math.max(0, index - 1);
+    const to = Math.min(samples.length - 1, end + 1);
+    if (to > from) runs.push(samples.slice(from, to + 1).map((sample) => sample.point));
+    index = end + 1;
+  }
+  return runs;
+}
+
+/** `points` cut where the pavement starts and stops, each piece with its width. */
+function pavedPieces(points: readonly LocalPoint[], widthAt: (point: LocalPoint) => number): Array<{ points: LocalPoint[]; pavement: number }> {
+  const widths = points.map(widthAt);
+  const segments = points.length - 1;
+  // A segment is paved when both its ends are.
+  const paved: boolean[] = [];
+  const lengths: number[] = [];
+  for (let index = 0; index < segments; index += 1) {
+    paved.push(widths[index] > 0 && widths[index + 1] > 0);
+    lengths.push(Math.hypot(points[index + 1].x - points[index].x, points[index + 1].z - points[index].z));
+  }
+  const smooth = (value: boolean, shorterThan: number) => {
+    let index = 0;
+    while (index < segments) {
+      if (paved[index] !== value) { index += 1; continue; }
+      let end = index;
+      let length = lengths[index];
+      while (end + 1 < segments && paved[end + 1] === value) { end += 1; length += lengths[end]; }
+      // Only a run with the other kind on both sides of it: a road's own end is not a gap.
+      if (length < shorterThan && index > 0 && end < segments - 1) {
+        for (let at = index; at <= end; at += 1) paved[at] = !value;
+      }
+      index = end + 1;
+    }
+  };
+  smooth(false, PAVEMENT_BRIDGE);
+  smooth(true, PAVEMENT_MIN_RUN);
+  const pieces: Array<{ points: LocalPoint[]; pavement: number }> = [];
+  let start = 0;
+  for (let index = 1; index <= segments; index += 1) {
+    if (index < segments && paved[index] === paved[start]) continue;
+    let pavement = 0;
+    if (paved[start]) for (let at = start; at <= index; at += 1) pavement = Math.max(pavement, widths[at]);
+    pieces.push({ points: points.slice(start, index + 1), pavement });
+    start = index;
+  }
+  return pieces;
+}
+
+export function surfaceWaysFor(roads: readonly WorldRoad[], context: SurfaceWayContext): SurfaceWays {
+  const job = surfaceWaysForJob(roads, context);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** Roads sorted between two yields of `surfaceWaysForJob`: each carriageway's pavement is
+ * asked for every point of it, and a snapshot's five thousand roads at once took 10ms. */
+const ROADS_PER_YIELD = 400;
+
+/** `surfaceWaysFor` in slices. */
+export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: SurfaceWayContext): Generator<void, SurfaceWays, void> {
+  const ways: SurfaceWay[] = [];
+  const ribbons: WorldRoad[] = [];
+  const lifted: Array<{ road: WorldRoad; points: LocalPoint[]; raised: boolean }> = [];
+  /** Cuts at the ends of a lifted stretch that are down at the ground. */
+  const cut = (points: readonly LocalPoint[], halfWidth: number, fromGround: boolean, toGround: boolean) => {
+    if (points.length < 2) return;
+    const start = fromGround ? cutAt(points, halfWidth) : null;
+    const end = toGround ? cutAt(points.slice().reverse(), halfWidth) : null;
+    if (start) ways.push(start);
+    if (end) ways.push(end);
+  };
+  let sorted = 0;
+  for (const road of roads) {
+    sorted += 1;
+    if (sorted % ROADS_PER_YIELD === 0) yield;
+    if (road.points.length < 2 || !(road.width > 0)) continue;
+    if (road.kind === PIER_KIND || road.structure === 'bridge' || road.structure === 'tunnel') {
+      ribbons.push(road);
+      if (road.kind !== PIER_KIND && surfaceLayerOf(road) === 'carriageway') {
+        // A bridge's end at its abutment, a tunnel's at its portal: where a street meets it.
+        const profile = context.profileOf(road);
+        const samples = profile && profile.samples.length >= 2 ? profile.samples : null;
+        const base = context.baseElevation(road);
+        const liftAt = (index: number) => (samples ? Math.abs(samples[index].height - (samples[index].grade ?? base)) : 0);
+        const points = samples ? samples.map((sample) => sample.point) : road.points.slice();
+        lifted.push({ road, points, raised: road.structure === 'bridge' });
+        cut(points, road.width / 2, liftAt(0) <= END_AT_GROUND, liftAt(points.length - 1) <= END_AT_GROUND);
+      }
+      continue;
+    }
+    const layer = surfaceLayerOf(road);
+    const halfWidth = road.width / 2;
+    let runs: Array<readonly LocalPoint[]> = [road.points];
+    const profile = context.profileOf(road);
+    if (profile && profile.samples.length >= 2) {
+      const base = context.baseElevation(road);
+      const leaves = profile.samples.some((sample) => Math.abs(sample.height - (sample.grade ?? base)) > GRADE_TOLERANCE);
+      if (leaves) {
+        ribbons.push(road);
+        runs = gradeRuns(profile, base);
+        if (layer === 'carriageway') {
+          for (const stretch of liftedStretches(profile, base)) {
+            lifted.push({ road, points: stretch.points, raised: stretch.raised });
+            cut(stretch.points, halfWidth, stretch.fromGround, stretch.toGround);
+          }
+        }
+      }
+    }
+    for (const points of runs) {
+      if (layer !== 'carriageway') {
+        ways.push({ points, halfWidth, layer, pavement: 0 });
+        continue;
+      }
+      for (const piece of pavedPieces(points, (point) => context.pavementAt(road, point))) {
+        ways.push({ points: piece.points, halfWidth, layer, pavement: piece.pavement });
+      }
+    }
+  }
+  return { ways, ribbons, lifted };
+}

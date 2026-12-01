@@ -1,0 +1,802 @@
+/**
+ * Decks that adjoin at one height, as the one deck they make.
+ *
+ * A bridge is mapped as several ways: a carriageway each direction, the slip roads that
+ * join it, the ramps at its ends. Each used to be a slab of its own with a parapet down
+ * both its edges, and what joined them was planned a pair of ways at a time: a fill
+ * between two that ran side by side, an opening in a parapet where another deck met it.
+ * Where the pairs ran out there was a hole to the water between two carriageways, and a
+ * railing down the middle of the road wherever a slip road ran alongside before joining.
+ *
+ * It is the ground's answer again (roadSurface.ts): the ways' strips joined into one
+ * outline and closed, so the seam between two carriageways and the gore of a slip road
+ * are deck, and the only edge left to rail is the outside. What is different up here is
+ * that two ways one over the other are not one surface. Ways are gathered into a sheet
+ * only where they come within reach of each other at the same height, and never into a
+ * sheet with a way they pass over or under.
+ *
+ * A sheet's height at a point is its ways' heights there, off each one's own profile,
+ * weighted by how near each way's centreline is: a way's own in the middle of it, and a
+ * smooth fall from one to the next across the seam between two. Over real ground the two
+ * carriageways of one bridge come out a few decimetres apart, each spanning between its
+ * own ends, and at the nearer way's height alone the deck had a ridge down every seam.
+ * The sheet's triangles are what physics stands on, in place of its ways' own
+ * (RoadElevationProfile.sheeted), so what is drawn is what is driven on.
+ *
+ * A street on a sheet has a sidewalk inside each edge of it, a kerb's height over the
+ * deck, from the line where the street's sidewalk on the ground was cut square
+ * (surfaceWays.ts). Not where a footway is mapped on a deck of its own beside it: that
+ * footway is gathered into the sheet with the street (DeckWay.footway), and its strip, off
+ * the carriageway, is the sidewalk there. Kept apart, it was a deck of its own with a
+ * parapet down both sides, and a railing ran between the street and its footway the whole
+ * length of the bridge.
+ */
+import * as THREE from 'three';
+
+import { RAILING_FULL_LIFT, RAILING_INSET, railsWholeSpan, type RailingLinePoint } from './bridgeRailings';
+import {
+  bufferPolylines,
+  differencePaths,
+  intersectPaths,
+  offsetPaths,
+  outlineProbe,
+  polygonArea,
+  ringsToPaths,
+  toPolygons,
+  unionPaths,
+  type ClipPaths,
+  type Polygon,
+} from './polygonOps';
+import { CLOSE_RADIUS, pointInPolygons } from './roadSurface';
+import { triangulateOnGroundJob } from './roadSurfaceMesh';
+import { buildSidewalkPieceJob, KERB_HEIGHT, type SidewalkPiece } from './sidewalks';
+import type { LocalPoint, WorldRoad } from '@/world/types';
+
+/** One way that stands on heights of its own. */
+export interface DeckWay {
+  road: WorldRoad;
+  /** Its centreline, as its profile samples it. */
+  points: readonly LocalPoint[];
+  /** Its surface height `along` it, `across` from -1 at one kerb to 1 at the other. */
+  heightAt(along: number, across: number): number;
+  /** How far it stands over the ground there. */
+  liftAt(along: number): number;
+  /** How deep its slab is there; 0 where it lies on the ground. */
+  thicknessAt(along: number): number;
+  /** The stretches of it with a sidewalk inside each edge, each from where it leaves the
+   * ground (surfaceWays.ts's `lifted`). None for a road that has none. */
+  sidewalks?: ReadonlyArray<readonly LocalPoint[]>;
+  /** A footway or cycle track beside a street's deck: one sheet with it, its sidewalk. */
+  footway?: boolean;
+}
+
+/** A footway mapped on a deck of its own, beside which a street's deck has no sidewalk. */
+export interface DeckFootway {
+  points: readonly LocalPoint[];
+  halfWidth: number;
+}
+
+export interface DeckSheet {
+  ways: DeckWay[];
+  /** The slab: top, underside and the walls round its outline, with the road shader's
+   * attributes of an unpainted surface. */
+  geometry: THREE.BufferGeometry;
+  /** The top's triangles, nine numbers each and an even number of them, for the elevation
+   * queries (roadElevationProfile.ts's attachRoadSurfaces). */
+  surface: number[];
+  /** The lines a parapet runs along: round the outline, a little in from it, each point
+   * with how far the deck is off the ground there. Left as lines for the caller to rail
+   * (bridgeRailings.ts's buildLineRailingGeometry), since where the road carries on off
+   * the end of a sheet is known only once every deck's surface can be asked about. */
+  railingLines: RailingLinePoint[][];
+  /** The sheet's surface height over (x, z): what paint on any of its ways lies on. */
+  heightAt(x: number, z: number): number;
+  /** Its sidewalks, on its own heights, a kerb over them; null with none. */
+  sidewalk: SidewalkPiece | null;
+}
+
+/** Two ways within this of each other in height, where they come within reach, are one
+ * deck there. A ramp joins a carriageway at its height; one crossing over it clears it by
+ * a lorry's height and a slab. Over real ground the two carriageways of one bridge can
+ * stand most of a metre apart, each spanning between its own ends. */
+const SAME_LEVEL = 2;
+/** No parapet until the deck stands this far off the ground: a ramp climbing an
+ * embankment had a railing from its first half metre. */
+export const RAILING_MIN_LIFT = 1.2;
+/** A sheet is cut across each of its ways at the points that way's profile is sampled
+ * at, so every piece of it is a plane of the heights it is laid on and needs no fitting. */
+const DECK_FIT = { bury: 0.004, float: 0.004, planar: true };
+/** Metres between the points a way is compared with its neighbours at. */
+const LINK_STEP = 4;
+/** Cell of the grid the ways' segments are looked up in, metres. */
+const CELL = 16;
+/** A slab thinner than this has no walls or underside worth drawing. */
+const MIN_THICKNESS = 1e-3;
+/** How far in from a deck's edge its sidewalk reaches: a Stockholm street bridge's, inside
+ * the parapet. The ground's pavement (pavements.ts) is two to four times as wide; on a
+ * deck that width is carriageway. */
+const DECK_SIDEWALK = 1.6;
+/** A footway mapped on its own deck within this of a street deck's edge is that street's
+ * sidewalk there, and the deck gets none of its own. */
+const FOOTWAY_BESIDE = 3;
+/** A piece of deck sidewalk smaller than this is a corner's sliver, not a sidewalk. */
+const MIN_SIDEWALK_AREA = 2;
+/** A deck at the same level whose kerb comes within this of a sheet's is its partner: the
+ * other carriageway of the same road, or a ramp alongside. The sheet has no sidewalk on the
+ * side facing it, as it has none round a gap between two carriageways that are one sheet. */
+const PARTNER_GAP = 12;
+/** Metres between the points a way is compared with a possible partner at. */
+const PARTNER_STEP = 8;
+
+/** What a sheet's planning made, kept for the next snapshot with the same sheet in it. */
+interface KeptSheet {
+  positions: Float32Array;
+  normals: Float32Array;
+  index: ArrayLike<number>;
+  surface: number[];
+  railingLines: RailingLinePoint[][];
+  sidewalk: SidewalkPiece | null;
+}
+
+/**
+ * Sheets planned so far, by what they were planned from: a streamed snapshot has the same
+ * bridges on the same profiles as the last one, and planned again, each was its outline,
+ * its partition and its sidewalk over again. Held for the world's lifetime, like the road
+ * surface's tiles (roadSurface.ts).
+ */
+export interface DeckSheetCache {
+  sheets: Map<number, KeptSheet>;
+}
+
+/** Sheets kept, the oldest dropped first: a few snapshots' worth. */
+const CACHE_LIMIT = 256;
+
+export function createDeckSheetCache(): DeckSheetCache {
+  return { sheets: new Map() };
+}
+
+/** FNV-1a over whole millimetres, as finely as anything a sheet is built from differs. */
+function signatureMixer() {
+  let hash = 0x811c9dc5;
+  return {
+    mix(value: number) {
+      hash = Math.imul(hash ^ (Math.round(value * 1000) | 0), 0x01000193);
+    },
+    text(value: string) {
+      for (let index = 0; index < value.length; index += 1) hash = Math.imul(hash ^ value.charCodeAt(index), 0x01000193);
+    },
+    value: () => hash >>> 0,
+  };
+}
+
+/** The slab of a kept sheet as a geometry of its own: the merge into the deck bucket
+ * disposes the one it is given, never the arrays under it. */
+function keptGeometry(kept: KeptSheet): THREE.BufferGeometry {
+  const vertices = kept.positions.length / 3;
+  const roadUVs = new Float32Array(vertices * 3);
+  const roadSides = new Float32Array(vertices * 3);
+  const paint = new Float32Array(vertices * 3);
+  for (let index = 0; index < vertices; index += 1) {
+    roadUVs[index * 3 + 2] = 1;
+    roadSides[index * 3 + 1] = 1;
+    paint[index * 3 + 2] = 1;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(kept.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(kept.normals, 3));
+  geometry.setAttribute('aRoadUV', new THREE.BufferAttribute(roadUVs, 3));
+  geometry.setAttribute('aRoadSide', new THREE.BufferAttribute(roadSides, 3));
+  geometry.setAttribute('aRoadPaint', new THREE.BufferAttribute(paint, 3));
+  geometry.setIndex(Array.from(kept.index));
+  return geometry;
+}
+
+/** The nearest point of `points` to (x, z): how far along it, and how far off it. */
+function closestAlong(points: readonly LocalPoint[], x: number, z: number): { along: number; distance: number } {
+  let best = { along: 0, distance: Infinity };
+  let walked = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index];
+    const b = points[index + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const length = Math.hypot(dx, dz);
+    const t = length > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (length * length))) : 0;
+    const distance = Math.hypot(x - a.x - dx * t, z - a.z - dz * t);
+    if (distance < best.distance) best = { along: walked + length * t, distance };
+    walked += length;
+  }
+  return best;
+}
+
+/**
+ * The footways of `footways` whose decks run beside a street's deck at its height, as deck
+ * ways to gather into its sheet (`footway` set): within FOOTWAY_BESIDE of its kerb somewhere
+ * along them, and within SAME_LEVEL of its height there. `wayFor` makes one's deck way, or
+ * null for one that stands on no deck. A footbridge of its own stays the ribbon it was.
+ */
+export function footwayDeckWays(
+  footways: readonly WorldRoad[],
+  carriageways: readonly DeckWay[],
+  wayFor: (road: WorldRoad) => DeckWay | null,
+): DeckWay[] {
+  if (footways.length === 0 || carriageways.length === 0) return [];
+  const boxes = carriageways.map(({ points, road }) => {
+    const grow = road.width / 2 + FOOTWAY_BESIDE;
+    const box = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+    for (const point of points) {
+      box.minX = Math.min(box.minX, point.x - grow); box.maxX = Math.max(box.maxX, point.x + grow);
+      box.minZ = Math.min(box.minZ, point.z - grow); box.maxZ = Math.max(box.maxZ, point.z + grow);
+    }
+    return box;
+  });
+  const joined: DeckWay[] = [];
+  for (const road of footways) {
+    if (road.points.length < 2) continue;
+    // Its own box first: most footways are nowhere near a street's deck.
+    const reach = road.width / 2;
+    const near = boxes.map((box, index) => (road.points.some((point) => point.x >= box.minX - reach && point.x <= box.maxX + reach
+      && point.z >= box.minZ - reach && point.z <= box.maxZ + reach) ? index : -1)).filter((index) => index >= 0);
+    if (near.length === 0) continue;
+    const way = wayFor(road);
+    if (!way) continue;
+    let beside = false;
+    let walked = 0;
+    for (let index = 0; index < way.points.length - 1 && !beside; index += 1) {
+      const a = way.points[index];
+      const b = way.points[index + 1];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(1, Math.ceil(length / LINK_STEP));
+      for (let step = 0; step <= steps && !beside; step += 1) {
+        const t = step / steps;
+        const x = a.x + (b.x - a.x) * t;
+        const z = a.z + (b.z - a.z) * t;
+        for (const other of near) {
+          const street = carriageways[other];
+          const found = closestAlong(street.points, x, z);
+          if (found.distance > street.road.width / 2 + reach + FOOTWAY_BESIDE) continue;
+          if (Math.abs(street.heightAt(found.along, 0) - way.heightAt(walked + length * t, 0)) > SAME_LEVEL) continue;
+          beside = true;
+          break;
+        }
+      }
+      walked += length;
+    }
+    if (beside) joined.push({ ...way, footway: true });
+  }
+  return joined;
+}
+
+interface Segment {
+  way: number;
+  ax: number;
+  az: number;
+  dx: number;
+  dz: number;
+  length: number;
+  from: number;
+  halfWidth: number;
+}
+
+/** Where a point lies against a way: how far along it and across it, and how far off it. */
+interface Nearest {
+  way: number;
+  along: number;
+  /** Signed, in half-widths: beyond 1 either way is off the way's own strip. */
+  across: number;
+  /** Metres outside the way's strip; 0 on it. */
+  outside: number;
+}
+
+/**
+ * The sheets `ways` make, each with its geometry. A way no other joins is a sheet of its
+ * own: its slab is the same slab, cut from the same outline.
+ */
+export function* planDeckSheetsJob(
+  ways: readonly DeckWay[],
+  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache } = {},
+): Generator<void, DeckSheet[], void> {
+  const { cache } = options;
+  if (ways.length === 0) return [];
+  const segments: Segment[] = [];
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  ways.forEach(({ road, points }, way) => {
+    let from = 0;
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const a = points[index];
+      const b = points[index + 1];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (length > 1e-6) {
+        segments.push({ way, ax: a.x, az: a.z, dx: (b.x - a.x) / length, dz: (b.z - a.z) / length, length, from, halfWidth: road.width / 2 });
+        minX = Math.min(minX, a.x, b.x); maxX = Math.max(maxX, a.x, b.x);
+        minZ = Math.min(minZ, a.z, b.z); maxZ = Math.max(maxZ, a.z, b.z);
+      }
+      from += length;
+    }
+  });
+  if (segments.length === 0) return [];
+  const wayBoxes = ways.map(({ points }) => {
+    const box = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+    for (const point of points) {
+      box.minX = Math.min(box.minX, point.x); box.maxX = Math.max(box.maxX, point.x);
+      box.minZ = Math.min(box.minZ, point.z); box.maxZ = Math.max(box.maxZ, point.z);
+    }
+    return box;
+  });
+  const reach = 2 * CLOSE_RADIUS;
+  const pad = 40;
+  minX -= pad; minZ -= pad; maxX += pad; maxZ += pad;
+  const columns = Math.floor((maxX - minX) / CELL) + 1;
+  const rows = Math.floor((maxZ - minZ) / CELL) + 1;
+  const cells = new Map<number, number[]>();
+  segments.forEach((segment, index) => {
+    const bx = segment.ax + segment.dx * segment.length;
+    const bz = segment.az + segment.dz * segment.length;
+    const grow = segment.halfWidth + reach;
+    const fromColumn = Math.max(0, Math.floor((Math.min(segment.ax, bx) - grow - minX) / CELL));
+    const toColumn = Math.min(columns - 1, Math.floor((Math.max(segment.ax, bx) + grow - minX) / CELL));
+    const fromRow = Math.max(0, Math.floor((Math.min(segment.az, bz) - grow - minZ) / CELL));
+    const toRow = Math.min(rows - 1, Math.floor((Math.max(segment.az, bz) + grow - minZ) / CELL));
+    for (let row = fromRow; row <= toRow; row += 1) {
+      for (let column = fromColumn; column <= toColumn; column += 1) {
+        const key = row * columns + column;
+        const cell = cells.get(key);
+        if (cell) cell.push(index);
+        else cells.set(key, [index]);
+      }
+    }
+  });
+  yield;
+
+  /** Every way within `within` of (x, z) outside its own strip, nearest segment of each. */
+  const near = (x: number, z: number, within: number, visit: (found: Nearest) => void): void => {
+    if (x < minX || x > maxX || z < minZ || z > maxZ) return;
+    const cell = cells.get(Math.floor((z - minZ) / CELL) * columns + Math.floor((x - minX) / CELL));
+    if (!cell) return;
+    for (const index of cell) {
+      const segment = segments[index];
+      const px = x - segment.ax;
+      const pz = z - segment.az;
+      const along = Math.max(0, Math.min(segment.length, px * segment.dx + pz * segment.dz));
+      const offX = px - segment.dx * along;
+      const offZ = pz - segment.dz * along;
+      const distance = Math.hypot(offX, offZ);
+      const outside = Math.max(0, distance - segment.halfWidth);
+      if (outside > within) continue;
+      // Which side of the way: its +offset kerb is to the left of its direction.
+      const side = segment.dz * offX - segment.dx * offZ >= 0 ? -1 : 1;
+      visit({ way: segment.way, along: segment.from + along, across: side * distance / segment.halfWidth, outside });
+    }
+  };
+
+  // Which ways are one deck: joined wherever they come within reach at one height, kept
+  // apart for good where one passes over the other.
+  const links: Array<[number, number]> = [];
+  const apart = new Set<number>();
+  const pairKey = (a: number, b: number) => (a < b ? a * ways.length + b : b * ways.length + a);
+  const linked = new Set<number>();
+  for (let way = 0; way < ways.length; way += 1) {
+    const { points, road } = ways[way];
+    const half = road.width / 2;
+    let walked = 0;
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const a = points[index];
+      const b = points[index + 1];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(1, Math.ceil(length / LINK_STEP));
+      for (let step = 0; step <= steps; step += 1) {
+        const t = step / steps;
+        const along = walked + length * t;
+        const x = a.x + (b.x - a.x) * t;
+        const z = a.z + (b.z - a.z) * t;
+        const height = ways[way].heightAt(along, 0);
+        near(x, z, half + reach, (found) => {
+          if (found.way === way) return;
+          const key = pairKey(way, found.way);
+          const other = ways[found.way].heightAt(found.along, Math.max(-1, Math.min(1, found.across)));
+          if (Math.abs(other - height) <= SAME_LEVEL) {
+            if (!linked.has(key)) { linked.add(key); links.push([way, found.way]); }
+          } else if (found.outside < half) {
+            // One over the other, in plan.
+            apart.add(key);
+          }
+        });
+      }
+      walked += length;
+    }
+    if (way % 8 === 7) yield;
+  }
+  const sheetOf = ways.map((_, way) => way);
+  const members = ways.map((_, way) => [way]);
+  for (const [a, b] of links) {
+    const into = sheetOf[a];
+    const from = sheetOf[b];
+    if (into === from) continue;
+    // Not into one sheet with a way it crosses at another height.
+    if (members[into].some((p) => members[from].some((q) => apart.has(pairKey(p, q))))) continue;
+    for (const way of members[from]) { sheetOf[way] = into; members[into].push(way); }
+    members[from] = [];
+  }
+  yield;
+
+  const sheets: DeckSheet[] = [];
+  for (const group of members) {
+    if (group.length === 0) continue;
+    const inSheet = new Set(group);
+    /** The way of this sheet whose centreline a point is nearest, in half-widths. */
+    const nearestAt = (x: number, z: number): Nearest | null => {
+      let best: Nearest | null = null;
+      near(x, z, reach + 1, (found) => {
+        if (!inSheet.has(found.way)) return;
+        if (!best || Math.abs(found.across) < Math.abs(best.across)) best = found;
+      });
+      return best;
+    };
+    // Per way of the sheet, the nearest of its segments to the point being asked about.
+    const nearestOf = new Map<number, Nearest>();
+    const heightAt = (x: number, z: number): number => {
+      nearestOf.clear();
+      near(x, z, reach + 1, (found) => {
+        if (!inSheet.has(found.way)) return;
+        const known = nearestOf.get(found.way);
+        if (!known || Math.abs(found.across) < Math.abs(known.across)) nearestOf.set(found.way, found);
+      });
+      let total = 0;
+      let weights = 0;
+      for (const found of nearestOf.values()) {
+        const way = ways[found.way];
+        const half = way.road.width / 2;
+        // Full at the way's centreline, nothing a reach beyond its kerb.
+        const weight = Math.max(1e-4, 1 - Math.min(1, (Math.abs(found.across) * half) / (half + reach))) ** 2;
+        total += weight * way.heightAt(found.along, Math.max(-1, Math.min(1, found.across)));
+        weights += weight;
+      }
+      return weights > 0 ? total / weights : 0;
+    };
+
+    // What its sidewalk runs along and keeps clear of, worked out before anything is built:
+    // it is part of what makes this the sheet planned last time.
+    const walkways: Array<{ line: readonly LocalPoint[]; halfWidth: number }> = [];
+    for (const way of group) {
+      for (const line of ways[way].sidewalks ?? []) walkways.push({ line, halfWidth: ways[way].road.width / 2 });
+    }
+    // Decks of other sheets at the same level whose kerb comes within PARTNER_GAP of one
+    // of this sheet's: it has no sidewalk on the side facing them.
+    const partners = new Set<number>();
+    for (const way of walkways.length ? group : []) {
+      const { points, road } = ways[way];
+      const box = wayBoxes[way];
+      for (let other = 0; other < ways.length; other += 1) {
+        if (inSheet.has(other) || partners.has(other)) continue;
+        const within = road.width / 2 + ways[other].road.width / 2 + PARTNER_GAP;
+        const otherBox = wayBoxes[other];
+        if (otherBox.minX > box.maxX + within || otherBox.maxX < box.minX - within
+          || otherBox.minZ > box.maxZ + within || otherBox.maxZ < box.minZ - within) continue;
+        let walkedAlong = 0;
+        for (let index = 0; index < points.length - 1 && !partners.has(other); index += 1) {
+          const a = points[index];
+          const b = points[index + 1];
+          const length = Math.hypot(b.x - a.x, b.z - a.z);
+          const steps = Math.max(1, Math.ceil(length / PARTNER_STEP));
+          for (let step = 0; step <= steps; step += 1) {
+            const t = step / steps;
+            const found = closestAlong(ways[other].points, a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+            if (found.distance > within) continue;
+            const here = ways[way].heightAt(walkedAlong + length * t, 0);
+            if (Math.abs(ways[other].heightAt(found.along, 0) - here) <= SAME_LEVEL) {
+              partners.add(other);
+              break;
+            }
+          }
+          walkedAlong += length;
+        }
+      }
+    }
+    // Footways mapped on decks of their own within reach of its outline.
+    const around = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+    for (const way of group) {
+      const grow = ways[way].road.width / 2 + CLOSE_RADIUS + FOOTWAY_BESIDE;
+      around.minX = Math.min(around.minX, wayBoxes[way].minX - grow);
+      around.maxX = Math.max(around.maxX, wayBoxes[way].maxX + grow);
+      around.minZ = Math.min(around.minZ, wayBoxes[way].minZ - grow);
+      around.maxZ = Math.max(around.maxZ, wayBoxes[way].maxZ + grow);
+    }
+    const beside = walkways.length
+      ? (options.footways ?? []).filter(({ points }) => points.some((point) => point.x >= around.minX && point.x <= around.maxX
+        && point.z >= around.minZ && point.z <= around.maxZ))
+      : [];
+
+    let signature = 0;
+    if (cache) {
+      const mixer = signatureMixer();
+      for (const way of group.slice().sort((a, b) => (ways[a].road.id < ways[b].road.id ? -1 : 1))) {
+        const { road, points } = ways[way];
+        mixer.text(road.id);
+        mixer.text(road.kind);
+        mixer.text(road.structure ?? '');
+        mixer.mix(road.width);
+        let along = 0;
+        for (let index = 0; index < points.length; index += 1) {
+          if (index > 0) along += Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z);
+          mixer.mix(points[index].x);
+          mixer.mix(points[index].z);
+          mixer.mix(ways[way].heightAt(along, -1));
+          mixer.mix(ways[way].heightAt(along, 0));
+          mixer.mix(ways[way].heightAt(along, 1));
+          mixer.mix(ways[way].liftAt(along));
+          mixer.mix(ways[way].thicknessAt(along));
+        }
+        for (const line of ways[way].sidewalks ?? []) for (const point of line) { mixer.mix(point.x); mixer.mix(point.z); }
+        mixer.mix(-1);
+      }
+      for (const other of [...partners].sort((a, b) => a - b)) {
+        mixer.mix(ways[other].road.width);
+        for (const point of ways[other].points) { mixer.mix(point.x); mixer.mix(point.z); }
+      }
+      for (const footway of beside) {
+        mixer.mix(footway.halfWidth);
+        for (const point of footway.points) { mixer.mix(point.x); mixer.mix(point.z); }
+      }
+      signature = mixer.value();
+      const kept = cache.sheets.get(signature);
+      if (kept) {
+        // Back of the queue: the oldest entries are the first a Map hands out.
+        cache.sheets.delete(signature);
+        cache.sheets.set(signature, kept);
+        sheets.push({
+          ways: group.map((way) => ways[way]),
+          geometry: keptGeometry(kept),
+          surface: kept.surface,
+          railingLines: kept.railingLines,
+          heightAt,
+          sidewalk: kept.sidewalk,
+        });
+        yield;
+        continue;
+      }
+    }
+
+    // The outline: each way's strip, joined and closed like the carriageway on the ground.
+    const byWidth = new Map<number, Array<readonly LocalPoint[]>>();
+    for (const way of group) {
+      const width = Math.round((ways[way].road.width / 2 + CLOSE_RADIUS) * 100) / 100;
+      const lines = byWidth.get(width);
+      if (lines) lines.push(ways[way].points);
+      else byWidth.set(width, [ways[way].points]);
+    }
+    // A slice for each step: an interchange's sheet took one of 30-40ms in one.
+    const strips: Array<ClipPaths[number]> = [];
+    for (const [width, lines] of byWidth) {
+      strips.push(...bufferPolylines(lines, width));
+      yield;
+    }
+    const joined = byWidth.size > 1 ? unionPaths(strips) : strips;
+    yield;
+    const polygons = toPolygons(offsetPaths(joined, -CLOSE_RADIUS));
+    yield;
+    // Laid on its ways' heights as the ground's surface is laid on the ground, and cut
+    // first across each way at the points its profile is sampled at, where its grade
+    // changes: between two of them a way is a plane, so a piece cut there needs no
+    // fitting. Left to find the grade's bends by halving its triangles, a ramp took
+    // thousands of them and a second of the build. The cuts are the outlines of every
+    // other stretch between two samples: crossing from one stretch to the next is then
+    // always into or out of one of them, which is what the partition cuts on.
+    const cells: LocalPoint[][] = [];
+    for (const way of group) {
+      const { points, road } = ways[way];
+      const half = road.width / 2 + CLOSE_RADIUS + 1;
+      for (let index = 0; index < points.length - 1; index += 2) {
+        const a = points[index];
+        const b = points[index + 1];
+        const length = Math.hypot(b.x - a.x, b.z - a.z);
+        if (!(length > 1e-6)) continue;
+        const nx = (-(b.z - a.z) / length) * half;
+        const nz = ((b.x - a.x) / length) * half;
+        cells.push([
+          { x: a.x + nx, z: a.z + nz }, { x: b.x + nx, z: b.z + nz },
+          { x: b.x - nx, z: b.z - nz }, { x: a.x - nx, z: a.z - nz },
+        ]);
+      }
+    }
+    const cuts = ringsToPaths(cells);
+    const top = yield* triangulateOnGroundJob(polygons, { heightAt, contoursIn: () => cuts }, undefined, DECK_FIT);
+    if (top.indices.length === 0) continue;
+    yield;
+
+    // The sidewalk: the inner DECK_SIDEWALK of the outline, along the stretches of the
+    // sheet's ways that have one, butt-ended so it starts on the line the ground's stopped
+    // on, and not beside a partner or a footway with a deck of its own.
+    let sidewalk: SidewalkPiece | null = null;
+    let sidewalkPolygons: Polygon[] = [];
+    // A footway of the sheet beside a carriageway of it is the sidewalk there: its strip,
+    // out to the outline, off the carriageway. A sheet of footways alone has no kerb.
+    const footwayWays = group.filter((way) => ways[way].footway);
+    const carriagewayWays = group.filter((way) => !ways[way].footway);
+    const footwaySidewalk = footwayWays.length > 0 && carriagewayWays.length > 0;
+    if (walkways.length || footwaySidewalk) {
+      // Round the outside only: a hole in a sheet is the gap between two carriageways of
+      // one road, a median with a railing round it, and nobody walks round that.
+      const outside = ringsToPaths(polygons.map((polygon) => polygon.outer));
+      const inner = offsetPaths(outside, -DECK_SIDEWALK);
+      const along: Array<ClipPaths[number]> = [];
+      // Past the way's own kerb, so the band takes in the outline the closing rounded out.
+      for (const { line, halfWidth } of walkways) along.push(...bufferPolylines([line], halfWidth + CLOSE_RADIUS, 'butt'));
+      yield;
+      // And on the deck: where a hole comes within a sidewalk's width of the outside, not
+      // out over it.
+      const deck = ringsToPaths(polygons.flatMap((polygon) => [polygon.outer, ...polygon.holes]));
+      let band = along.length ? intersectPaths(intersectPaths(differencePaths(outside, inner), along), deck) : [];
+      /** The carriageways' own strips, whose edge is the kerb of a footway's sidewalk. */
+      let carriageway: ClipPaths = [];
+      if (partners.size) {
+        const facing: Array<ClipPaths[number]> = [];
+        for (const other of partners) facing.push(...bufferPolylines([ways[other].points], ways[other].road.width / 2 + PARTNER_GAP));
+        band = differencePaths(band, facing);
+      }
+      if (beside.length) {
+        const footways: Array<ClipPaths[number]> = [];
+        for (const footway of beside) footways.push(...bufferPolylines([footway.points], footway.halfWidth + FOOTWAY_BESIDE));
+        band = differencePaths(band, footways);
+      }
+      // Then the footways' own, which the street's gave way to.
+      if (footwaySidewalk) {
+        carriageway = unionPaths(carriagewayWays.flatMap((way) => bufferPolylines([ways[way].points], ways[way].road.width / 2)));
+        const footwayStrips = footwayWays.flatMap((way) => bufferPolylines([ways[way].points], ways[way].road.width / 2 + CLOSE_RADIUS));
+        yield;
+        const footBand = intersectPaths(differencePaths(unionPaths(footwayStrips), carriageway), deck);
+        band = band.length ? unionPaths([...band, ...footBand]) : footBand;
+        yield;
+      }
+      sidewalkPolygons = toPolygons(band).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_AREA);
+      yield;
+      if (sidewalkPolygons.length) {
+        // Flat at a kerb's height over the deck, its kerb on the inner edge and its back
+        // stepping down to the deck along the outline; cut on the deck's own cells, so each
+        // piece is a plane like the deck under it. A box round it all: a sheet has no seams.
+        // Its kerb on the band's inner edge, and on a footway's along the carriageway.
+        const kerbLine = carriageway.length ? [...toPolygons(inner), ...toPolygons(carriageway)] : toPolygons(inner);
+        sidewalk = yield* buildSidewalkPieceJob(sidewalkPolygons, kerbLine, {
+          paving: { heightAt: (px, pz) => heightAt(px, pz) + KERB_HEIGHT, contoursIn: () => cuts },
+          roadAt: heightAt,
+        }, around);
+      }
+    }
+
+    const { x, y, z, indices } = top;
+    const count = x.length;
+    const thickness = new Float64Array(count);
+    const lift = new Float64Array(count);
+    for (let index = 0; index < count; index += 1) {
+      const found = nearestAt(x[index], z[index]);
+      if (!found) continue;
+      const way = ways[found.way];
+      thickness[index] = way.thicknessAt(found.along);
+      // A tagged bridge is a structure end to end, railed whether or not anything was
+      // found for it to clear, once it is long enough to be more than a culvert.
+      lift[index] = railsWholeSpan(way.road) ? Math.max(way.liftAt(found.along), RAILING_FULL_LIFT) : way.liftAt(found.along);
+    }
+
+    const positions: number[] = [];
+    const triangles: number[] = [];
+    const push = (px: number, py: number, pz: number) => { positions.push(px, py, pz); return positions.length / 3 - 1; };
+    // Top, then the underside on vertices of its own, wound the other way.
+    for (let index = 0; index < count; index += 1) push(x[index], y[index], z[index]);
+    for (let at = 0; at < indices.length; at += 3) triangles.push(indices[at], indices[at + 1], indices[at + 2]);
+    const under = positions.length / 3;
+    for (let index = 0; index < count; index += 1) push(x[index], y[index] - thickness[index], z[index]);
+    for (let at = 0; at < indices.length; at += 3) {
+      const a = indices[at], b = indices[at + 1], c = indices[at + 2];
+      if (thickness[a] + thickness[b] + thickness[c] > MIN_THICKNESS) triangles.push(under + a, under + c, under + b);
+    }
+    // The outline: the top's edges that one triangle uses, in that triangle's direction.
+    const span = count + 1;
+    const uses = new Map<number, number>();
+    for (let at = 0; at < indices.length; at += 3) {
+      for (let corner = 0; corner < 3; corner += 1) {
+        const a = indices[at + corner];
+        const b = indices[at + ((corner + 1) % 3)];
+        const key = a < b ? a * span + b : b * span + a;
+        uses.set(key, (uses.get(key) ?? 0) + (a < b ? 1 : -1) + 1_000);
+      }
+    }
+    const next = new Map<number, number>();
+    // Only what lies on the sheet's own outline: where a triangle with no area was left
+    // out of a straight run, the run's halves and the whole of it are each used once.
+    const onOutline = outlineProbe(polygons, 0.02);
+    for (const [key, used] of uses) {
+      if (used > 1_500) continue;
+      const low = Math.floor(key / span);
+      const high = key - low * span;
+      const a = used > 1_000 ? low : high;
+      const b = used > 1_000 ? high : low;
+      if (!onOutline((x[a] + x[b]) / 2, (z[a] + z[b]) / 2)) continue;
+      next.set(a, b);
+      if (thickness[a] + thickness[b] <= MIN_THICKNESS) continue;
+      // A wall on vertices of its own, so it is lit as a wall and the top as a floor.
+      const a0 = push(x[a], y[a], z[a]);
+      const b0 = push(x[b], y[b], z[b]);
+      const b1 = push(x[b], y[b] - thickness[b], z[b]);
+      const a1 = push(x[a], y[a] - thickness[a], z[a]);
+      triangles.push(a0, b1, b0, a0, a1, b1);
+    }
+
+    const vertices = positions.length / 3;
+    const roadUVs = new Float32Array(vertices * 3);
+    const roadSides = new Float32Array(vertices * 3);
+    const paint = new Float32Array(vertices * 3);
+    for (let index = 0; index < vertices; index += 1) {
+      roadUVs[index * 3 + 2] = 1;
+      roadSides[index * 3 + 1] = 1;
+      paint[index * 3 + 2] = 1;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('aRoadUV', new THREE.BufferAttribute(roadUVs, 3));
+    geometry.setAttribute('aRoadSide', new THREE.BufferAttribute(roadSides, 3));
+    geometry.setAttribute('aRoadPaint', new THREE.BufferAttribute(paint, 3));
+    geometry.setIndex(triangles);
+    geometry.computeVertexNormals();
+
+    // The parapet: round each loop of the outline, a little in from the edge.
+    const lines: RailingLinePoint[][] = [];
+    const walked = new Set<number>();
+    for (const start of next.keys()) {
+      if (walked.has(start)) continue;
+      const loop: number[] = [];
+      for (let at: number | undefined = start; at !== undefined && !walked.has(at); at = next.get(at)) {
+        walked.add(at);
+        loop.push(at);
+      }
+      if (loop.length < 3) continue;
+      // Round and back to where it started, or a stretch that ran into one already
+      // walked (two loops meeting at a point): only the first is joined end to start.
+      const closed = next.get(loop[loop.length - 1]) === start;
+      const line: RailingLinePoint[] = [];
+      for (let index = 0; index < loop.length + (closed ? 1 : 0); index += 1) {
+        const at = loop[index % loop.length];
+        const before = closed || index > 0 ? loop[(index + loop.length - 1) % loop.length] : at;
+        const after = closed || index < loop.length - 1 ? loop[(index + 1) % loop.length] : at;
+        // In from the edge: to the left of the way round, which is the paving's side.
+        const dx = x[after] - x[before];
+        const dz = z[after] - z[before];
+        const length = Math.hypot(dx, dz) || 1;
+        const px = x[at] + (dz / length) * RAILING_INSET;
+        const pz = z[at] - (dx / length) * RAILING_INSET;
+        // The deck's height where the post stands, not at the edge beside it: a deck that
+        // falls across its width had one parapet sunk in it and the other on stilts. On
+        // the sidewalk where there is one.
+        const kerb = sidewalkPolygons.length && pointInPolygons(sidewalkPolygons, px, pz) ? KERB_HEIGHT : 0;
+        line.push({ x: px, y: heightAt(px, pz) + kerb, z: pz, lift: lift[at] });
+      }
+      lines.push(line);
+    }
+    const surface: number[] = [];
+    for (let at = 0; at < indices.length; at += 1) surface.push(x[indices[at]], y[indices[at]], z[indices[at]]);
+    // In pairs, as the queries file them.
+    if ((surface.length / 9) % 2 === 1) surface.push(...surface.slice(-9));
+    sheets.push({
+      ways: group.map((way) => ways[way]),
+      geometry,
+      surface,
+      railingLines: lines,
+      heightAt,
+      sidewalk,
+    });
+    if (cache) {
+      cache.sheets.set(signature, {
+        positions: geometry.getAttribute('position').array as Float32Array,
+        normals: geometry.getAttribute('normal').array as Float32Array,
+        index: geometry.getIndex()!.array,
+        surface,
+        railingLines: lines,
+        sidewalk,
+      });
+      for (const key of cache.sheets.keys()) {
+        if (cache.sheets.size <= CACHE_LIMIT) break;
+        cache.sheets.delete(key);
+      }
+    }
+    yield;
+  }
+  return sheets;
+}

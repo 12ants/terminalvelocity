@@ -1,0 +1,153 @@
+# Rendering
+
+Roads, junctions, water, signals and neon: what is drawn wrong or not at all. Part of the
+[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+a `logs/` entry.
+
+- Road survey findings (2026-10-21, measured on the shipped tile cache; see
+  `docs/logs/2026-10-21-cinematic-opening.md`):
+  - ~~The opening ride's first ~760 m ran through the hidden Södra länken tunnel.~~ Done
+    2026-10-21: the bus routes over drawn roads and with one-way traffic
+    (`docs/logs/2026-10-21-bus-routes-over-drawn-roads.md`). Still open from it: the ride
+    now ends at the destination tunnel's drawn portal ~200 m from the camp, after an
+    850 m overshoot; `busway` still passes `isBusDrivableKind` and is drawn
+    (`UNDRAWN_KINDS` names `bus`, which is not an OpenMapTiles class). Check whether a
+    route depends on a busway before dropping them.
+  - ~~One-way carriageways and slip roads are drawn with two-way markings.~~ Done
+    2026-10-29: a one-way way paints lanes across its width, and the strip between two
+    opposite carriageways is a median with a double line
+    (`docs/logs/2026-10-29-roads-merge-side-by-side.md`). Slip roads are a lane wide since
+    the same day's second round (`rampWidth`). One-way carriageways are still drawn at
+    full two-way width, so a divided road's carriageways overlap by up to 6m on bridges
+    and 5m on the ground. Where they overlap, a strip over the shared band covers each
+    one's inner lines and grime and paints a double line between the two directions
+    (`docs/logs/2026-10-29-divided-roads-overlap.md`). Since 2026-11-16 the two
+    carriageways are one surface and there is no strip or double line (see the road
+    surface entry below). Still open: each carriageway keeps its own lane dividers, so
+    the lanes where the two overlap can be narrower than the outer ones.
+  - Footpaths and platforms that run out over water are drawn as gravel on the lake (24
+    on the map); they could become piers.
+  - ~~Every road crossing a tile edge is drawn twice for ~39 m.~~ Done 2026-10-29: each
+    copy is cut at its own tile edge where the neighbour tile was fetched
+    (`clipToOwnTile`). The two copies still restart their dash phase at the seam, as any
+    two ways meeting at a node do. Water is cut the same way since the same day's third
+    round, its cut edges seams and not shores (`docs/logs/2026-10-29-water-across-seams.md`).
+    Landuse copies are left whole on purpose: cut, each would bank down to the seam.
+    ~~The same seam disconnected the road graph (Skuru, Ektorp, Orminge).~~ Done
+    2026-10-24: `joinSeamCopies` in `busRouting.ts`, see
+    `docs/logs/2026-10-24-tile-seam-routing.md`. 85 interior seam ends stay unjoined
+    (one copy cuts across the other's curve 0.9–3.9 m off it); Saltsjöbadsleden's
+    outbound carriageway routes but 2935 m against traffic under the 2x wrong-way cost;
+    re-run the opening-start search now Värmdöleden from Skuru is routable.
+  - The tile cache mixes OpenFreeMap builds: 11 tiles fetched 2026-10-24 (build of
+    2026-10-18) beside the rest from 2026-08-09. Re-fetch from one build.
+- The car still drives through a red without noticing, and there is no cross traffic to
+  be stopped by one — the bus itself now obeys signals (see `docs/PROGRESS.md`), which
+  was the smaller half of this. Giving the world other vehicles is the larger, still
+  entirely open, half.
+- Neon signs carry no lettering. The shader draws a rhythm of strokes, which reads from a
+  vehicle but not from the pavement — the shop's name is in the POI and unused. Real
+  lettering needs a build-time text-to-texture atlas plus new per-instance shader
+  attributes to keep the single-draw-call design (`nacka/neonSigns.ts`) — scoped as a
+  standalone feature, not attempted yet.
+- Roads still pop in at the terrain draw distance when driving fast on a straight.
+  Checked the fog math (2026-08-03): at `MAX_TERRAIN_DRAW_DISTANCE` (2200m), fog opacity
+  is already >99% under every quality tier's current `buildingDistance` tuning, so this
+  may already be largely masked — no reproduction was found, but none was tried under
+  real GPU rendering either (only this sandbox's software-rendered headless Chromium).
+  Worth re-checking on a real device before spending more time on it.
+- Water reflects the hour's sky (2026-10-13: horizon colour at grazing angles, zenith
+  looking down, through a Fresnel term on the rippling normal) but not the city: no
+  `WebGLRenderTarget`/mirror-camera pass exists anywhere in this codebase yet, so
+  buildings and lamps on the quay have no reflection.
+- Water sheets have no vertex wave motion. They come from a `ShapeGeometry` with a handful
+  of triangles, so there is nothing to displace — doing it properly means tessellating
+  them, with its own cost.
+- The road surface (`roads/roadSurface.ts`, `roadSurfaceMesh.ts`, `roadMarkings.ts`,
+  `sidewalks.ts`, `bridgeDecks.ts`, 2026-11-16) replaced the junction patches
+  (`roadJunctions.ts`) and the fills between ways (`roadCorridors.ts`). See
+  [`logs/2026-11-16-unified-road-surface.md`](../logs/2026-11-16-unified-road-surface.md).
+  Open from it:
+  - **A first build is about 0.5 s slower** than before the surface (1.9-2.1 s against
+    1.4-1.7 s at the start location, measured side by side on 2026-11-17), all of it
+    behind the loading curtain; a streamed rebuild's street layer is faster. The clipper's
+    unions and the closing are most of it. Deck sheets are planned again every build: kept
+    across snapshots like the tiles, a streamed rebuild would skip them. The worst slices
+    are back near what they were (2026-11-17,
+    [`logs/2026-11-17-road-surface-follow-ups.md`](../logs/2026-11-17-road-surface-follow-ups.md));
+    the 4 ms left on a streamed rebuild's worst is single clipper calls.
+  - ~~**Sidewalks go where their width takes them**: under a building's corner, out over
+    water.~~ Measured 2026-11-17 and left alone: at most 23 m² in water and 0.3-3% in
+    footprints, where the paving runs up to a facade and under its wall, unseen.
+  - ~~**No sidewalk on a bridge deck**~~ Done 2026-11-17: a band inside each outer edge of
+    a street's sheet, and the ground's sidewalk cut square where a street leaves the ground
+    (it used to ring across the road at every ramp foot and bridge head). The kerb drops
+    where a path meets it since 2026-11-27. Still none: tactile paving, a lowered kerb
+    across a driveway. See [`streets-and-night.md`](streets-and-night.md).
+  - **Deck heights move with the snapshot.** The elevation profile a bridge stands on comes
+    out differently from one snapshot to the next: at Gamla Stan 10 of 17 sheets moved
+    between two streamed snapshots, by decimetres and in places 1.4-2.7 m. A bridge can
+    change height when the world restreams round the player, and a kept sheet
+    (`DeckSheetCache`) cannot be reused for it.
+  - **Parapets over open ground with Hills at Real**, north-east of the raised roundabout
+    830 m west of the start (about -700, -230): a tangle of railing loops with no deck
+    visible under them. On `main` as well as after 2026-11-17.
+  - **Lamps on a deck stand 0.7 m in from their carriageway's edge**, which is the street's
+    own deck sidewalk, or since 2026-11-28 out on a joined footway's ([`logs/2026-11-28-footways-on-bridge-decks.md`](../logs/2026-11-28-footways-on-bridge-decks.md)).
+    Where a sheet's outline lies well outside the way the lamp is planted along (a wide
+    gore, a slip road beside), the lamp can still stand in a lane of the sheet.
+  - **A dead end is a round end**, not a turning circle, and still ignores OSM's
+    `turning_circle` / `turning_loop` nodes and their size.
+  - **No line down a median.** Opposite carriageways within 5 m are one surface with each
+    one's own centre and edge lines stopped where the other covers them, so a divided road
+    reads as one wide road with lanes.
+  - **Squares and platforms** (2026-11-27, [`logs/2026-11-27-squares-streets-platforms.md`](../logs/2026-11-27-squares-streets-platforms.md)): the map's
+    pedestrian areas are paved with the sidewalk and its platforms raised by their track.
+    Still dropped: bridge outlines (`class=bridge`, 140 on the tiles), pier areas (127), and
+    any square on a layer or a structure.
+  - ~~**A road into a building passage ends round**~~ Done 2026-11-28: it ends square at the
+    passage's mouth (`passageMouths`), where no other street is within reach.
+  - **Gravel and asphalt are two layers.** A gravel path beside a street is not joined to
+    it, and ends square on the kerb.
+  - **Tunnels, cuttings and footbridges are still ribbons** of their own, overlapping at
+    their ends as before. Carriageways on decks are joined into sheets, and since
+    2026-11-28 so is a footway deck beside a street's, as its sidewalk ([`logs/2026-11-28-footways-on-bridge-decks.md`](../logs/2026-11-28-footways-on-bridge-decks.md));
+    a footbridge on its own is not.
+  - **The inspector reads the ground surface as one record**, not a road at a time.
+  - **A few triangles under a bank.** 58 of 125,000 points sampled over 700 m round the
+    start are more than 6 mm under the ground, all in triangles under 0.5 m across; the
+    depth pull (`GROUND_SURFACE_PULL`) covers them. The pull is capped at 8 cm: raise the
+    cap and the road paints up the houses in front of it from the air.
+  - **A sheet is not railed inside** where two of its ways part in height over real
+    ground. The blend covers the usual decimetres; a real step would want a wall.
+  - **Lifting is one hop** (`sideBySideDecks`, 2026-10-29). A deck takes the lift of the
+    deck beside it, not of the one beyond that. Chained, the lifts ran through the whole
+    interchange at Tegelbacken and stood Centralbron 7-10m up. A bridge drawn as three
+    ways leans on the sheet's blend for the step between the outer two.
+  - **Interchanges stay busy.** The ramps north of Centralbron still cross at odd
+    heights, as they did before.
+  - ~~**A hidden way on a lower layer lifts the street over it.**~~ Done 2026-11-28: a
+    crossing with one asks nothing of either side (`isHiddenGround`), so neither a street
+    over a station's passage nor two passages stacked under each other are lifted
+    ([`logs/2026-11-28-world-anywhere.md`](../logs/2026-11-28-world-anywhere.md)).
+  - **A tunnel approach dips into the junction it climbs out to**: at Slussen's portal the
+    dig is 0.6 m down at the junction node, and the streets meeting there dip with it.
+- Ground surface patterns (2026-11-28, [`logs/2026-11-28-ground-surface-patterns.md`](../logs/2026-11-28-ground-surface-patterns.md)).
+  Open from it:
+  - **`suburb`, `neighbourhood` and `quarter` landuse is still drawn**, in the residential
+    colour. Like the protected areas the provider drops, it says where a district is, not what
+    covers it; dropping it changes the terrain index, so it was left.
+  - **A flower seen at a grazing angle is a smear** a few pixels long; a cluster of dots would
+    read better close to.
+  - **Stripes and plots follow a smallest enclosing rectangle**, arbitrary for an L-shaped
+    golf course; allotment plots are a grid, not the mapped plots.
+  - **Trees go by class, not cover**: scrub could have bushes, a meadow taller tufts.
+- Grass blades and wind (2026-11-29, [`logs/2026-11-29-grass-blades-and-wind.md`](../logs/2026-11-29-grass-blades-and-wind.md);
+  a setting off by default since [`logs/2026-11-29-grass-off-by-default.md`](../logs/2026-11-29-grass-off-by-default.md)).
+  Open from it:
+  - **Nothing parts the grass**: a body walking through a meadow could push the blades
+    aside; the player's position is already one of its uniforms.
+  - **Trees stand still in the wind.** The crowns could sway with the same uniforms.
+  - **The grass follows the player, not the camera**: in the freecam it stays round the body.
+  - **A new street layer asks the whole field again** for its pavements; only the texels
+    near a pavement that came or went need it.

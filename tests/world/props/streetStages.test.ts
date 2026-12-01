@@ -1,0 +1,114 @@
+/**
+ * The street stages of a world build, as wired together in threeWorld: which placements
+ * survive the per-snapshot caps, and how generated furniture is turned. Kept apart from
+ * threeWorld.test.ts, which is already the largest test file, because these exercise the
+ * placement generators through the build rather than the scene builder itself.
+ */
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { createThreeWorld } from '@/world/threeWorld';
+import { DEFAULT_RENDER_OPTIONS, RENDER_QUALITY } from '@/world/render/renderOptions';
+import type { WorldData, WorldRoad } from '@/world/types';
+
+function emptyWorld(): WorldData {
+  return { source: 'maplibre', roads: [], water: [], parks: [], labels: [], objects: [], buildings: [] };
+}
+
+function instancePositions(mesh: THREE.InstancedMesh): THREE.Vector3[] {
+  const matrix = new THREE.Matrix4();
+  return Array.from({ length: mesh.count }, (_, index) => {
+    mesh.getMatrixAt(index, matrix);
+    return new THREE.Vector3().setFromMatrixPosition(matrix);
+  });
+}
+
+describe('street stages in a world build', () => {
+  it('spends the lamp budget on the street the player is on, not the roads listed first', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    world.setRenderOptions({ ...DEFAULT_RENDER_OPTIONS, quality: 'performance' });
+    const data = emptyWorld();
+    // Twenty long streets 100-330m out, every one listed ahead of the street at the
+    // anchor, and between them far more lamps in range than the performance tier draws.
+    for (let index = 0; index < 20; index += 1) {
+      // Drawn with a vertex every 20m, the way the provider smooths real ways.
+      const points = Array.from({ length: 31 }, (_, step) => ({ x: -300 + step * 20, z: 100 + index * 12 }));
+      data.roads.push({ id: `far-${index}`, kind: 'minor', width: 6, points });
+    }
+    const here: WorldRoad = { id: 'here', kind: 'minor', width: 6, points: [{ x: -100, z: 0 }, { x: 100, z: 0 }] };
+    data.roads.push(here);
+    world.replace(data);
+
+    const poles = scene.getObjectByName('world:street-lights:poles') as THREE.InstancedMesh;
+    expect(poles).toBeInstanceOf(THREE.InstancedMesh);
+    const lamps = instancePositions(poles);
+    expect(lamps.length).toBe(RENDER_QUALITY.performance.streetLightInstances);
+    // The street at the anchor is lit along its whole length...
+    expect(lamps.filter((lamp) => Math.abs(lamp.z) < 10).length).toBeGreaterThanOrEqual(4);
+    // ...and nothing beyond the building draw distance took a slot.
+    for (const lamp of lamps) {
+      expect(Math.hypot(lamp.x, lamp.z)).toBeLessThanOrEqual(RENDER_QUALITY.performance.buildingDistance + 1e-6);
+    }
+  });
+
+  it('turns generated benches to face their street, mesh and collision frame alike', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = emptyWorld();
+    data.roads.push({ id: 'avenue', kind: 'minor', width: 6, points: [{ x: 0, z: -300 }, { x: 0, z: 300 }] });
+    world.replace(data);
+
+    const seats = scene.getObjectByName('world:objects:bench') as THREE.InstancedMesh;
+    expect(seats).toBeInstanceOf(THREE.InstancedMesh);
+    expect(seats.count).toBeGreaterThan(0);
+    const matrix = new THREE.Matrix4();
+    const front = new THREE.Vector3();
+    const position = new THREE.Vector3();
+    for (let index = 0; index < seats.count; index += 1) {
+      seats.getMatrixAt(index, matrix);
+      position.setFromMatrixPosition(matrix);
+      // Local +Z (the seat's front) in world space faces back across the street.
+      front.set(0, 0, 1).transformDirection(matrix);
+      expect(Math.abs(front.z)).toBeLessThan(1e-6);
+      expect(Math.sign(front.x)).toBe(-Math.sign(position.x));
+    }
+
+    const benches = world.getProps().filter((prop) => prop.kind === 'bench');
+    expect(benches.length).toBeGreaterThan(0);
+    for (const bench of benches) {
+      expect(Math.abs(Math.abs(bench.yaw) - Math.PI / 2)).toBeLessThan(1e-9);
+    }
+  });
+
+  it('keeps shelters off a bridge and out of the water beside a shore road', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = emptyWorld();
+    data.roads.push(
+      { id: 'shore', kind: 'primary', width: 14, points: [{ x: -400, z: 0 }, { x: 400, z: 0 }] },
+      {
+        id: 'span', kind: 'primary', width: 14, structure: 'bridge', layer: 1,
+        points: [{ x: -400, z: -200 }, { x: 400, z: -200 }],
+      },
+    );
+    // Open water from a metre past the shore road's north kerb. The bridge crosses only a
+    // narrow channel, so nearly all of its verge is dry land: water alone would accept a
+    // shelter there, and only the bridge rule keeps one off the span.
+    data.water.push({
+      id: 'bay', kind: 'water',
+      rings: [[{ x: -500, z: 8 }, { x: 500, z: 8 }, { x: 500, z: 300 }, { x: -500, z: 300 }]],
+    }, {
+      id: 'channel', kind: 'water',
+      rings: [[{ x: -30, z: -400 }, { x: 30, z: -400 }, { x: 30, z: -120 }, { x: -30, z: -120 }]],
+    });
+    world.replace(data);
+
+    const shelters = world.getProps().filter((prop) => prop.kind === 'bus-stop');
+    expect(shelters.length).toBeGreaterThan(0);
+    for (const shelter of shelters) {
+      // Only the dry kerb of the shore road: south of it, and well north of the channel.
+      expect(shelter.position.z).toBeLessThan(0);
+      expect(shelter.position.z).toBeGreaterThan(-100);
+    }
+  });
+});

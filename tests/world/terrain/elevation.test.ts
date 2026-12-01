@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest';
+import {
+  decodeTerrarium,
+  ELEVATION_TILE_SIZE,
+  ElevationSampler,
+  elevationBoundsFor,
+  elevationLattice,
+  elevationSamplerFor,
+  elevationTileId,
+  elevationTileKeys,
+  resampleElevation,
+  waterLevelAt,
+  type ElevationLattice,
+  type WorldElevation,
+} from '@/world/terrain/elevation';
+import type { LngLat } from '@/world/types';
+
+const ORIGIN: LngLat = { lng: 18.176857, lat: 59.309383 };
+const ZOOM = 13;
+
+function encode(height: number): [number, number, number, number] {
+  const value = height + 32768;
+  const r = Math.floor(value / 256);
+  const g = Math.floor(value - r * 256);
+  const b = Math.round((value - r * 256 - g) * 256);
+  return [r, g, b, 255];
+}
+
+/** Tiles over the lattice whose pixels carry `field(globalPixelX, globalPixelY)`. */
+function tilesFor(lattice: ElevationLattice, field: (x: number, y: number) => number, skip?: (id: string) => boolean) {
+  const tiles = new Map<string, Float32Array | null>();
+  for (const key of elevationTileKeys(ORIGIN, lattice, ZOOM)) {
+    const id = elevationTileId(key);
+    if (skip?.(id)) continue;
+    const heights = new Float32Array(ELEVATION_TILE_SIZE * ELEVATION_TILE_SIZE);
+    for (let y = 0; y < ELEVATION_TILE_SIZE; y += 1) {
+      for (let x = 0; x < ELEVATION_TILE_SIZE; x += 1) {
+        heights[y * ELEVATION_TILE_SIZE + x] = field(key.x * ELEVATION_TILE_SIZE + x, key.y * ELEVATION_TILE_SIZE + y);
+      }
+    }
+    tiles.set(id, heights);
+  }
+  return tiles;
+}
+
+function grid(columns: number, rows: number, at: (column: number, row: number) => number, cellSize = 8): WorldElevation {
+  const heights = new Float32Array(columns * rows);
+  for (let row = 0; row < rows; row += 1) for (let column = 0; column < columns; column += 1) heights[row * columns + column] = at(column, row);
+  return { minX: 0, minZ: 0, cellSize, columns, rows, heights };
+}
+
+describe('decodeTerrarium', () => {
+  it('reads R * 256 + G + B / 256 - 32768', () => {
+    const rgba = new Uint8Array([...encode(0), ...encode(1.5), ...encode(-10.25), ...encode(91.5)]);
+    expect(Array.from(decodeTerrarium(rgba))).toEqual([0, 1.5, -10.25, 91.5]);
+  });
+});
+
+describe('elevationLattice', () => {
+  it('snaps outward to whole cells, so two snapshots share node positions', () => {
+    const a = elevationLattice({ minX: -13, maxX: 30, minZ: 5, maxZ: 9 }, 8)!;
+    expect(a).toEqual({ minX: -16, minZ: 0, cellSize: 8, columns: 7, rows: 3 });
+    const b = elevationLattice({ minX: 3, maxX: 60, minZ: -40, maxZ: 9 }, 8)!;
+    expect(Math.abs((a.minX - b.minX) % 8)).toBe(0);
+    expect(Math.abs((a.minZ - b.minZ) % 8)).toBe(0);
+  });
+
+  it('refuses bounds that are not finite', () => {
+    expect(elevationLattice({ minX: Infinity, maxX: 1, minZ: 0, maxZ: 1 })).toBeNull();
+  });
+
+  it('pads a radial request past the data radius', () => {
+    const bounds = elevationBoundsFor({ x: 100, z: -50 }, 1500);
+    expect(bounds.minX).toBeLessThan(100 - 1500);
+    expect(bounds.maxZ).toBeGreaterThan(-50 + 1500);
+  });
+});
+
+describe('resampleElevation', () => {
+  const lattice = elevationLattice({ minX: -400, maxX: 400, minZ: -300, maxZ: 300 })!;
+
+  it('reproduces a flat tile exactly', () => {
+    const elevation = resampleElevation(ORIGIN, lattice, tilesFor(lattice, () => 12.5), ZOOM)!;
+    expect(elevation.columns).toBe(lattice.columns);
+    expect(elevation.rows).toBe(lattice.rows);
+    expect(Math.min(...elevation.heights)).toBeCloseTo(12.5, 5);
+    expect(Math.max(...elevation.heights)).toBeCloseTo(12.5, 5);
+  });
+
+  it('follows a slope in pixel space, across tile seams', () => {
+    // 0.1m per pixel eastward: ~2cm per metre at 4.9m pixels.
+    const elevation = resampleElevation(ORIGIN, lattice, tilesFor(lattice, (x) => x * 0.1), ZOOM)!;
+    const sampler = new ElevationSampler(elevation, 1);
+    const west = sampler.heightAt(-300, 0);
+    const east = sampler.heightAt(300, 0);
+    const metresPerPixel = (2 * Math.PI * 6_378_137 * Math.cos(ORIGIN.lat * Math.PI / 180)) / (2 ** ZOOM * ELEVATION_TILE_SIZE);
+    expect(east - west).toBeCloseTo((600 / metresPerPixel) * 0.1, 0);
+  });
+
+  it('gives the same height at a shared node whichever snapshot it is in', () => {
+    const field = (x: number, y: number) => Math.sin(x / 9) * 4 + Math.cos(y / 13) * 3;
+    const other = elevationLattice({ minX: -96, maxX: 700, minZ: -48, maxZ: 500 })!;
+    const a = resampleElevation(ORIGIN, lattice, tilesFor(lattice, field), ZOOM)!;
+    const b = resampleElevation(ORIGIN, other, tilesFor(other, field), ZOOM)!;
+    const sa = new ElevationSampler(a, 1);
+    const sb = new ElevationSampler(b, 1);
+    for (const [x, z] of [[0, 0], [96, 40], [200, 200], [392, 296]]) {
+      expect(sb.heightAt(x, z)).toBeCloseTo(sa.heightAt(x, z), 5);
+    }
+  });
+
+  it('fills a missing tile from its neighbours and returns null when nothing loaded', () => {
+    const keys = elevationTileKeys(ORIGIN, lattice, ZOOM).map(elevationTileId);
+    expect(keys.length).toBeGreaterThan(1);
+    const partial = resampleElevation(ORIGIN, lattice, tilesFor(lattice, () => 7, (id) => id === keys[0]), ZOOM)!;
+    expect(partial.heights.every((height) => Math.abs(height - 7) < 1e-4)).toBe(true);
+    expect(resampleElevation(ORIGIN, lattice, new Map(), ZOOM)).toBeNull();
+  });
+});
+
+describe('ElevationSampler', () => {
+  const elevation = grid(4, 3, (column, row) => column * 2 + row * 10 + (column === 1 && row === 1 ? 3 : 0));
+
+  it('is exact at the nodes', () => {
+    const sampler = new ElevationSampler(elevation, 1);
+    expect(sampler.heightAt(8, 8)).toBe(15);
+    expect(sampler.heightAt(24, 16)).toBe(26);
+  });
+
+  it('interpolates each cell as the two triangles split on its low-to-high diagonal', () => {
+    const sampler = new ElevationSampler(elevation, 1);
+    // Cell (0,0): h00 = 0, h10 = 2, h01 = 10, h11 = 15. On the diagonal, the mean of its ends.
+    expect(sampler.heightAt(4, 4)).toBeCloseTo(7.5, 6);
+    // Below the diagonal (fx > fz): the triangle h00, h10, h11.
+    expect(sampler.heightAt(6, 2)).toBeCloseTo(0 + 0.75 * 2 + 0.25 * (15 - 2), 6);
+    // Above it: h00, h01, h11.
+    expect(sampler.heightAt(2, 6)).toBeCloseTo(0 + 0.75 * 10 + 0.25 * (15 - 10), 6);
+  });
+
+  it('clamps to the rim outside the grid and scales', () => {
+    const sampler = new ElevationSampler(elevation, 2);
+    expect(sampler.heightAt(-50, -50)).toBe(0);
+    expect(sampler.heightAt(500, 500)).toBe((3 * 2 + 2 * 10) * 2);
+    expect(Number.isFinite(sampler.heightAt(Number.NaN, 3))).toBe(true);
+  });
+
+  it('is shared per grid and scale, and absent at scale 0', () => {
+    expect(elevationSamplerFor(elevation, 1)).toBe(elevationSamplerFor(elevation, 1));
+    expect(elevationSamplerFor(elevation, 0)).toBeNull();
+    expect(elevationSamplerFor(undefined, 1)).toBeNull();
+  });
+});
+
+describe('waterLevelAt', () => {
+  it('finds a hydro-flattened lake under cliffs round its shore', () => {
+    // A 200m lake at 1.0 whose shore is a 30m cliff.
+    const elevation = grid(41, 41, (column, row) => {
+      const x = column * 8;
+      const z = row * 8;
+      return x > 60 && x < 260 && z > 60 && z < 260 ? 1 : 31;
+    });
+    const sampler = new ElevationSampler(elevation, 1);
+    const ring = [{ x: 64, z: 64 }, { x: 256, z: 64 }, { x: 256, z: 256 }, { x: 64, z: 256 }];
+    expect(waterLevelAt(ring, sampler)).toBeCloseTo(1, 5);
+  });
+});

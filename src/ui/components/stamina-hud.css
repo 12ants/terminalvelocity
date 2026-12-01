@@ -1,0 +1,60 @@
+/* The ball's stamina, low and centred above the action hint: near the body it belongs to,
+   in the HUD's own square, monochrome tokens. A segmented, hard-edged bar in the manner of
+   a PS2 gauge: tick marks every 25 points, which is one item's worth. */
+.stamina-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 124px;
+  z-index: 24;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.stamina-meter { display: flex; align-items: center; gap: 8px; }
+.stamina-label {
+  color: var(--game-ui-text);
+  font: 700 9px/1 ui-monospace, monospace;
+  letter-spacing: .14em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+}
+.stamina-track {
+  position: relative;
+  height: 10px;
+  padding: 1px;
+  border: 1px solid var(--game-ui-border);
+  outline: 1px solid rgba(0, 0, 0, .6);
+  background: var(--game-ui-bg);
+  transition: width .3s steps(4);
+}
+.stamina-fill {
+  height: 100%;
+  background: var(--game-ui-accent);
+  transition: width .2s linear;
+}
+/* One notch per item's worth (24px is 25 points at the base bar's 96px). */
+.stamina-track::after {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  background: repeating-linear-gradient(90deg, transparent 0 23px, rgba(0, 0, 0, .7) 23px 24px);
+}
+.stamina-meter.is-climbing .stamina-fill { background: #fff; }
+.stamina-meter.is-low .stamina-fill { background: #ff8a76; animation: stamina-low .5s steps(2) infinite; }
+@keyframes stamina-low { 50% { opacity: .45; } }
+.stamina-pickup {
+  margin: 0;
+  color: #7dffcf;
+  font: 700 10px/1 ui-monospace, monospace;
+  letter-spacing: .16em;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .9);
+  animation: announce-in .3s steps(3) both;
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .stamina-hud { bottom: max(140px, calc(env(safe-area-inset-bottom) + 128px)); }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  .stamina-hud { bottom: max(52px, calc(env(safe-area-inset-bottom) + 40px)); }
+}

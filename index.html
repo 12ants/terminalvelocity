@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Onana</title>
+<meta name="description" content="An open-world ride through Stockholm, built from OpenStreetMap." />
+<meta name="theme-color" content="#0d1414" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Onana" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+<style>
+body {
+margin: 0;
+padding: 0;
+height: 100dvh;
+overflow: hidden;
+background-color: #000;
+}
+.overlay-panel {
+position: absolute;
+inset: 0;
+z-index: 50;
+display: flex;
+align-items: center;
+justify-content: center;
+background: rgba(0, 0, 0, 0.5);
+pointer-events: auto;
+overflow: auto;
+}
+.touch-controls-movement {
+position: absolute;
+margin-left: calc(50vw - 68px);
+z-index: 20;
+bottom: 1dvw;
+opacity: .5;
+pointer-events: none;
+filter: drop-shadow(0px 0px 5px #ffbbcc);
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

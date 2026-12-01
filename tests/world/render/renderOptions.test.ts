@@ -1,0 +1,381 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  applyQualityPreset,
+  DEFAULT_RENDER_OPTIONS,
+  groundCellSizeFor,
+  matchesQualityPreset,
+  QUALITY_PRESETS,
+  RENDER_OPTIONS_REVISION,
+  RENDER_OPTIONS_STORAGE_KEY,
+  RENDER_QUALITY,
+  RETRO_BUILDING_DISTANCE,
+  RETRO_SKYLINE_DISTANCE,
+  GRASS_AVAILABLE,
+  loadRenderOptions,
+  normalizeRenderOptions,
+  fogDensityFor,
+  resolveEffectiveRenderQuality,
+  saveRenderOptions,
+  shadowQualityFor,
+} from '@/world/render/renderOptions';
+import { shadowTexelSize } from '@/world/render/shadowSnap';
+import { COARSE_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import { DEFAULT_TERRAIN_SETTINGS } from '@/world/terrain/terrain';
+
+/** A tier as pressing it sets the options. */
+const tier = (quality: 'performance' | 'balanced' | 'high') => applyQualityPreset(DEFAULT_RENDER_OPTIONS, quality);
+
+describe('render options', () => {
+  it('normalizes valid fields and falls back invalid fields independently', () => {
+    expect(normalizeRenderOptions({ quality: 'high', water: false, roads: 'no' })).toEqual({
+      ...tier('high'),
+      water: false,
+    });
+  });
+
+  it('loads defaults from malformed storage and persists valid options', () => {
+    expect(loadRenderOptions({ getItem: () => '{bad json' })).toEqual(DEFAULT_RENDER_OPTIONS);
+    const setItem = vi.fn();
+    const options = { ...DEFAULT_RENDER_OPTIONS, buildings: false };
+    saveRenderOptions({ setItem }, options);
+    expect(setItem).toHaveBeenCalledWith(RENDER_OPTIONS_STORAGE_KEY, JSON.stringify({ ...options, revision: RENDER_OPTIONS_REVISION }));
+    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] })).toEqual(options);
+  });
+
+  it('normalizes the world generation settings with the rest, defaults for a payload without them', () => {
+    expect(normalizeRenderOptions({ quality: 'high' }).world).toEqual(DEFAULT_RENDER_OPTIONS.world);
+    expect(normalizeRenderOptions({ world: { buildings: 0.25, roads: 'streets', trees: 7 } }).world).toEqual({
+      ...DEFAULT_RENDER_OPTIONS.world, buildings: 0.25, roads: 'streets', trees: 2,
+    });
+  });
+
+  it('reads the switches the graphics options took the place of into those options', () => {
+    // Low-quality shadows were the small map, and a fixed resolution was the whole of it.
+    const old = normalizeRenderOptions({ quality: 'balanced', cinematicMaterials: false, highQualityShadows: false, dynamicResolution: false });
+    expect(old).toMatchObject({ cinematicMaterials: false, shadowResolution: 'low', resolution: 1, lighting: 'full' });
+    expect(old).not.toHaveProperty('highQualityShadows');
+    expect(old).not.toHaveProperty('dynamicResolution');
+    // Before the tiers were presets, Performance ignored the cinematic switches stored on:
+    // such a payload draws as it did. One written since says what it means.
+    expect(normalizeRenderOptions({ quality: 'performance', cinematicMaterials: true, facadeDetails: true }))
+      .toMatchObject({ cinematicMaterials: false, facadeDetails: false });
+    expect(normalizeRenderOptions({ quality: 'performance', lighting: 'simple', cinematicMaterials: true }).cinematicMaterials).toBe(true);
+  });
+
+  it('fills what an old payload does not say from its tier', () => {
+    expect(normalizeRenderOptions({ quality: 'high', water: false })).toMatchObject({
+      ...QUALITY_PRESETS.high,
+      streetLights: true,
+      water: false,
+    });
+  });
+
+  it('makes a tier a preset, and anything changed after it Custom', () => {
+    for (const quality of ['performance', 'balanced', 'high'] as const) {
+      const pressed = applyQualityPreset({ ...DEFAULT_RENDER_OPTIONS, lighting: 'full', shadows: 'live', retro: false }, quality);
+      expect(pressed).toMatchObject({ quality, ...QUALITY_PRESETS[quality] });
+      // Not the tier's: the look and the world stay as they were.
+      expect(pressed.retro).toBe(false);
+      expect(matchesQualityPreset(pressed)).toBe(true);
+      expect(matchesQualityPreset({ ...pressed, drawDistance: pressed.drawDistance === 'far' ? 'near' : 'far' })).toBe(false);
+      expect(matchesQualityPreset({ ...pressed, retro: true, streetLights: false })).toBe(true);
+    }
+    expect(matchesQualityPreset(DEFAULT_RENDER_OPTIONS)).toBe(true);
+  });
+
+  it('draws each graphics option as it says, whatever the tier under it', () => {
+    const base = tier('performance');
+    const at = (patch: Partial<typeof base>) => resolveEffectiveRenderQuality({ ...base, retro: false, ...patch }, 1);
+    expect(at({ lampLight: 'off' }).lampLightTexel).toBe(0);
+    expect(at({ lampLight: 'low' }).lampLightTexel).toBeGreaterThan(at({ lampLight: 'high' }).lampLightTexel);
+    expect(at({ shadows: 'off' })).toMatchObject({ shadows: false, liveShadows: false });
+    expect(at({ shadows: 'baked' })).toMatchObject({ shadows: true, liveShadows: false });
+    expect(at({ shadows: 'live' })).toMatchObject({ shadows: true, liveShadows: true });
+    expect(at({ shadowResolution: 'high' }).shadowTier).toBe('high');
+    // The PS2 look draws the smallest map whatever is asked.
+    expect(resolveEffectiveRenderQuality({ ...base, retro: true, shadowResolution: 'high' }, 1).shadowTier).toBe('performance');
+    expect(at({ drawDistance: 'far' }).skylineDistance).toBe(RENDER_QUALITY.high.skylineDistance);
+    expect(at({ detailDistance: 'far' }).buildingDistance).toBe(RENDER_QUALITY.high.buildingDistance);
+    expect(at({ lighting: 'full' })).toMatchObject({ simpleLighting: false, surfacePatterns: true });
+    expect(at({ lighting: 'simple' })).toMatchObject({ simpleLighting: true, surfacePatterns: false });
+    expect(at({ propDensity: 'dense' }).propDensity).toBeGreaterThan(at({ propDensity: 'sparse' }).propDensity);
+    // Full facades: a share of the detail distance, half of it as every tier drew before.
+    const facades = (facadeDistance: 'near' | 'medium' | 'far') => at({ facadeDistance }).nearBuildingDistance;
+    expect(facades('medium')).toBe(Math.round(at({}).buildingDistance / 2));
+    expect(facades('near')).toBeLessThan(facades('medium'));
+    expect(facades('far')).toBeGreaterThan(facades('medium'));
+    expect(at({ distantBuildings: 'matched' }).matchedSkyline).toBe(true);
+    expect(at({ distantBuildings: 'simple' }).matchedSkyline).toBe(false);
+    // A fixed resolution is not moved by the frame budget; Auto is.
+    expect(resolveEffectiveRenderQuality({ ...base, resolution: 0.5 }, 0.35).pixelRatioCap).toBe(RENDER_QUALITY.performance.pixelRatio * 0.5);
+    expect(resolveEffectiveRenderQuality({ ...base, resolution: 'dynamic' }, 0.5).pixelRatioCap).toBe(RENDER_QUALITY.performance.pixelRatio * 0.5);
+    expect(normalizeRenderOptions({ resolution: 0.6, shadows: 'always', propDensity: 'dense' })).toMatchObject({
+      resolution: 'dynamic', shadows: 'off', propDensity: 'dense',
+    });
+  });
+
+  it('cuts the ground on the grid the ground detail asks for, and none on the flat world', () => {
+    expect(groundCellSizeFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(COARSE_ELEVATION_CELL_SIZE);
+    expect(groundCellSizeFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(ELEVATION_CELL_SIZE);
+    expect(groundCellSizeFor({ groundDetail: 'fine', terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } })).toBeNull();
+  });
+
+  it('defaults the hidden-roads debug override off and normalizes it like any other flag', () => {
+    expect(DEFAULT_RENDER_OPTIONS.debugShowHiddenRoads).toBe(false);
+    expect(normalizeRenderOptions({ debugShowHiddenRoads: true }).debugShowHiddenRoads).toBe(true);
+    // Malformed input falls back to the default rather than propagating garbage.
+    expect(normalizeRenderOptions({ debugShowHiddenRoads: 'yes' }).debugShowHiddenRoads).toBe(false);
+  });
+
+  it('derives one bounded effective configuration for every quality tier', () => {
+    for (const quality of ['performance', 'balanced', 'high'] as const) {
+      const effective = resolveEffectiveRenderQuality({
+        ...DEFAULT_RENDER_OPTIONS,
+        quality,
+      }, 0.1);
+      expect(effective.pixelRatioCap).toBeGreaterThan(0);
+      expect(effective.facadeInstances).toBeGreaterThan(0);
+      expect(effective.buildingDistance).toBeGreaterThan(0);
+      expect(effective.streetLightInstances).toBeGreaterThanOrEqual(0);
+    }
+
+    const performance = resolveEffectiveRenderQuality({
+      ...DEFAULT_RENDER_OPTIONS,
+      quality: 'performance',
+    }, 1);
+    expect(performance).toMatchObject({
+      shadows: false,
+      secondaryDetails: false,
+      cinematicMaterials: false,
+      surfacePatterns: false,
+      grassBlades: false,
+    });
+  });
+
+  it('lays the surface patterns at every tier but performance, whatever the frame budget', () => {
+    for (const quality of ['balanced', 'high'] as const) {
+      for (const scale of [0, 1]) {
+        expect(resolveEffectiveRenderQuality(tier(quality), scale).surfacePatterns).toBe(true);
+      }
+    }
+    expect(resolveEffectiveRenderQuality(tier('performance'), 1).surfacePatterns).toBe(false);
+  });
+
+  it('grows grass only when asked for, which it is not by default, and never at the performance tier', () => {
+    expect(DEFAULT_RENDER_OPTIONS.grass).toBe(false);
+    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 1).grassBlades).toBe(false);
+    for (const quality of ['balanced', 'high'] as const) {
+      for (const scale of [0, 1]) {
+        expect(resolveEffectiveRenderQuality({ ...tier(quality), grass: true }, scale).grassBlades).toBe(true);
+      }
+    }
+    expect(resolveEffectiveRenderQuality({ ...tier('performance'), grass: true }, 1).grassBlades).toBe(false);
+    // Switched off for now: a stored or authored on is read as off, and nothing can turn it on.
+    expect(GRASS_AVAILABLE).toBe(false);
+    expect(normalizeRenderOptions({ grass: true }).grass).toBe(false);
+    expect(normalizeRenderOptions({ grass: 'yes' }).grass).toBe(false);
+  });
+
+  it('applies user flags and clamps adaptive scale from 0.35 to 1', () => {
+    const disabled = resolveEffectiveRenderQuality({
+      ...tier('balanced'),
+      cinematicMaterials: false,
+      shadowResolution: 'low',
+      streetLights: false,
+      facadeDetails: false,
+      resolution: 1,
+    }, 2);
+    const low = resolveEffectiveRenderQuality({ ...tier('balanced'), retro: false }, 0);
+
+    expect(disabled).toMatchObject({
+      cinematicMaterials: false,
+      streetLightInstances: 0,
+      secondaryDetails: false,
+    });
+    expect(disabled.pixelRatioCap).toBe(1.5);
+    expect(low.facadeInstances).toBe(Math.round(6_000 * 0.35));
+    // The distance stops at three quarters: below it the near buildings' edge came in to
+    // a couple of blocks for little saved.
+    expect(low.buildingDistance).toBe(Math.round(500 * 0.75));
+    expect(low.nearBuildingDistance).toBe(Math.round(low.buildingDistance / 2));
+    expect(low.secondaryDetails).toBe(false);
+  });
+
+  it('keeps the street lights and the skyline whatever the budget', () => {
+    for (const retro of [false, true]) {
+      const options = { ...DEFAULT_RENDER_OPTIONS, retro };
+      const healthy = resolveEffectiveRenderQuality(options, 1);
+      const struggling = resolveEffectiveRenderQuality(options, 0.35);
+      expect(struggling.streetLightInstances).toBe(healthy.streetLightInstances);
+      expect(struggling.skylineDistance).toBe(healthy.skylineDistance);
+      expect(struggling.facadeInstances).toBeLessThan(healthy.facadeInstances);
+    }
+  });
+
+  it('reaches the skyline well past the near buildings and the street detail, at every tier', () => {
+    for (const quality of ['performance', 'balanced', 'high'] as const) {
+      for (const retro of [false, true]) {
+        const effective = resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, quality, retro }, 1);
+        expect(effective.nearBuildingDistance).toBeLessThan(effective.buildingDistance);
+        expect(effective.skylineDistance).toBeGreaterThan(effective.buildingDistance);
+      }
+    }
+  });
+
+  it('uses tighter and more detailed shadows at higher quality', () => {
+    expect(shadowQualityFor('performance').mapSize).toBeLessThan(shadowQualityFor('balanced').mapSize);
+    expect(shadowQualityFor('high').extent).toBeGreaterThan(shadowQualityFor('balanced').extent);
+    expect(shadowQualityFor('high').normalBias).toBeLessThan(shadowQualityFor('performance').normalBias);
+  });
+
+  it('keeps the shadow penumbra roughly the same width in world meters at every tier', () => {
+    // radius is in shadow-map texels, and a texel is a different number of meters at
+    // every tier. Scaling radius with texel size is what stops a quality change from
+    // also silently changing how soft every shadow in the scene looks.
+    const penumbra = (quality: 'performance' | 'balanced' | 'high') => {
+      const { radius, extent, mapSize } = shadowQualityFor(quality);
+      return radius * shadowTexelSize(extent, mapSize);
+    };
+    const widths = (['performance', 'balanced', 'high'] as const).map(penumbra);
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.1);
+  });
+
+  it('drops any tier to the cheapest shadow settings when high-quality shadows are off', () => {
+    // The HUD exposes this toggle; before it resolved here it was read by nothing.
+    for (const quality of ['performance', 'balanced', 'high'] as const) {
+      expect(shadowQualityFor(quality, false)).toEqual(shadowQualityFor('performance'));
+    }
+    expect(shadowQualityFor('high', true)).not.toEqual(shadowQualityFor('performance'));
+  });
+
+  it('thins the fog as the skyline reaches further', () => {
+    // The skyline is hard-cut at its distance and fog is the only thing hiding that cut,
+    // so a tier that sees further has to get clearer air to see it through.
+    const near = fogDensityFor(500);
+    const far = fogDensityFor(1_200);
+    expect(near).toBeGreaterThan(far);
+
+    // Same opacity at whatever distance the cut lands on: 1 - exp(-(density * d)^2).
+    const opacityAt = (distance: number) => 1 - Math.exp(-((fogDensityFor(distance) * distance) ** 2));
+    expect(opacityAt(700)).toBeCloseTo(opacityAt(950), 2);
+  });
+
+  it('keeps the fog inside sane bounds however extreme the draw distance', () => {
+    expect(fogDensityFor(10_000)).toBeGreaterThan(0);
+    // A machine at the floor of the render budget must not end up fogged in at arm's
+    // length, and a degenerate distance must not produce a NaN density.
+    expect(fogDensityFor(1)).toBeLessThan(0.01);
+    expect(Number.isFinite(fogDensityFor(0))).toBe(true);
+    expect(Number.isFinite(fogDensityFor(-5))).toBe(true);
+  });
+
+  it('leaves the fog alone under the render budget: a struggling machine still sees the city', () => {
+    for (const retro of [false, true]) {
+      const options = { ...DEFAULT_RENDER_OPTIONS, retro };
+      const healthy = resolveEffectiveRenderQuality(options, 1);
+      const struggling = resolveEffectiveRenderQuality(options, 0.35);
+      expect(struggling.buildingDistance).toBeLessThan(healthy.buildingDistance);
+      expect(fogDensityFor(struggling.skylineDistance, retro)).toBe(fogDensityFor(healthy.skylineDistance, retro));
+    }
+  });
+
+  it('draws the PS2 look shorter and foggier, on the smallest shadow map, and is on by default', () => {
+    expect(DEFAULT_RENDER_OPTIONS.retro).toBe(true);
+    for (const quality of ['performance', 'balanced', 'high'] as const) {
+      const plain = resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, quality, retro: false }, 1);
+      const retro = resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, quality, retro: true }, 1);
+      expect(retro.retro).toBe(true);
+      // Shadows stay on wherever the tier has them, on the smallest shadow map.
+      expect(retro.shadows).toBe(plain.shadows);
+      expect(retro.shadowTier).toBe('performance');
+      expect(retro.buildingDistance).toBe(Math.min(plain.buildingDistance, RETRO_BUILDING_DISTANCE));
+      expect(retro.skylineDistance).toBe(Math.max(retro.buildingDistance, Math.min(plain.skylineDistance, RETRO_SKYLINE_DISTANCE)));
+      // Its fog is over 99% opaque at its own cut, where the plain look's is about 97%.
+      const opacity = (density: number, distance: number) => 1 - Math.exp(-((density * distance) ** 2));
+      expect(opacity(fogDensityFor(retro.skylineDistance, true), retro.skylineDistance)).toBeGreaterThan(0.99);
+      expect(fogDensityFor(retro.skylineDistance, true)).toBeGreaterThan(fogDensityFor(plain.skylineDistance));
+    }
+    // A stored choice survives a reload, and an old save without the field gets the default.
+    expect(normalizeRenderOptions({ ...DEFAULT_RENDER_OPTIONS, retro: false }).retro).toBe(false);
+    expect(normalizeRenderOptions({ quality: 'high' }).retro).toBe(true);
+  });
+});
+
+describe('street lamp budget', () => {
+  it('keeps half as many lamps again on every tier, for streets lit every 20m', () => {
+    expect([RENDER_QUALITY.performance, RENDER_QUALITY.balanced, RENDER_QUALITY.high].map((tier) => tier.streetLightInstances))
+      .toEqual([300, 630, 975]);
+  });
+});
+
+describe('terrain settings', () => {
+  it('ships on the real ground with the landuse relief off, which keeps its own settings for when it is on', () => {
+    expect(DEFAULT_RENDER_OPTIONS.terrain.enabled).toBe(false);
+    expect(DEFAULT_RENDER_OPTIONS.terrain.elevation).toBe(1);
+    expect(DEFAULT_RENDER_OPTIONS.terrain).toEqual({ ...DEFAULT_TERRAIN_SETTINGS, enabled: false });
+    expect(DEFAULT_TERRAIN_SETTINGS.scale).toBe(1);
+    expect(DEFAULT_TERRAIN_SETTINGS.slope).toBeGreaterThan(0);
+    // A payload that says nothing of it gets the player's default, not the relief's.
+    expect(normalizeRenderOptions({}).terrain.enabled).toBe(false);
+  });
+
+  it('moves a relief stored while it was on by default to off, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    const reliefThen = { ...DEFAULT_RENDER_OPTIONS, terrain: { ...DEFAULT_TERRAIN_SETTINGS, scale: 3 } };
+    for (const revision of [undefined, 1, 2]) {
+      const moved = loadRenderOptions(stored({ ...reliefThen, revision }));
+      expect(moved.terrain.enabled).toBe(false);
+      // The rest of it is kept, for when it is turned on again.
+      expect(moved.terrain.scale).toBe(3);
+    }
+    const setItem = vi.fn();
+    saveRenderOptions({ setItem }, reliefThen);
+    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain.enabled).toBe(true);
+  });
+
+  it('moves a Flat stored while Flat was the default onto the real ground, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    // Stored before the stamp: every option was written whenever any one changed.
+    const flatThen = { ...DEFAULT_RENDER_OPTIONS, buildings: false, terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } };
+    const moved = loadRenderOptions(stored(flatThen));
+    expect(moved.terrain.elevation).toBe(1);
+    expect(moved.buildings).toBe(false);
+    // Another stored height was picked, and stays.
+    expect(loadRenderOptions(stored({ ...flatThen, terrain: { ...flatThen.terrain, elevation: 2 } })).terrain.elevation).toBe(2);
+    // Flat picked since is saved with the stamp, and stays Flat.
+    const setItem = vi.fn();
+    saveRenderOptions({ setItem }, flatThen);
+    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain.elevation).toBe(0);
+  });
+
+  it('moves a Balanced stored while Balanced was the default onto Performance, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    expect(DEFAULT_RENDER_OPTIONS.quality).toBe('performance');
+    const balancedThen = { ...DEFAULT_RENDER_OPTIONS, quality: 'balanced', water: false };
+    // Unstamped, and stamped by the build that stamped the Hills move: both before the switch.
+    for (const revision of [undefined, 1]) {
+      const moved = loadRenderOptions(stored({ ...balancedThen, revision }));
+      expect(moved.quality).toBe('performance');
+      expect(moved.water).toBe(false);
+    }
+    // High was never the default, so it was picked, and stays.
+    expect(loadRenderOptions(stored({ ...balancedThen, quality: 'high', revision: 1 })).quality).toBe('high');
+    // Balanced picked since is saved with the new stamp, and stays Balanced.
+    const setItem = vi.fn();
+    saveRenderOptions({ setItem }, { ...DEFAULT_RENDER_OPTIONS, quality: 'balanced' });
+    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).quality).toBe('balanced');
+    // A Flat stamped by the Hills move's build was chosen then, and the new stamp keeps it.
+    expect(loadRenderOptions(stored({ ...balancedThen, revision: 1, terrain: { ...balancedThen.terrain, elevation: 0 } })).terrain.elevation).toBe(0);
+  });
+
+  it('round-trips through storage', () => {
+    const stored = JSON.stringify({ ...DEFAULT_RENDER_OPTIONS, terrain: { enabled: false, scale: 2, slope: 3, reach: 'green', elevation: 2 } });
+    expect(normalizeRenderOptions(JSON.parse(stored)).terrain).toEqual({ enabled: false, scale: 2, slope: 3, reach: 'green', elevation: 2 });
+  });
+
+  it('repairs a stored value that is out of range or missing', () => {
+    expect(normalizeRenderOptions({}).terrain).toEqual(DEFAULT_RENDER_OPTIONS.terrain);
+    expect(normalizeRenderOptions({ terrain: { scale: 500 } }).terrain.scale).toBeLessThanOrEqual(8);
+  });
+});

@@ -1,0 +1,44 @@
+# Loading and streaming
+
+First load, the tile and snapshot caches, Hills reloads. Part of the [backlog](README.md);
+anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+
+- Persist the tile cache to IndexedDB so a reload of the same area is instant. A cheaper
+  first step: let `vendor/sw.js` answer `/worldcache/` cache-first under a versioned name.
+- Left from the 2026-11-08 load pass (details in
+  [`performance/2026-11-08-load-and-frame-guide.md`](../performance/2026-11-08-load-and-frame-guide.md);
+  the rest of it landed, see `docs/logs/2026-11-08-load-optimisations.md`):
+  - Confirm on the deployment that `vendor/_headers` took effect: `curl -sI` an
+    `/assets/` file (immutable) and a `/worldcache/tiles/14/` tile (`content-encoding`).
+  - ~~GLBs go over the wire uncompressed~~: the boxman and the gta vehicles are meshopt and
+    WebP since 2026-11-29 (2.3 MB to 0.6 MB, `scripts/compress-models.mjs`). Left: the horse
+    and the blob (both off), and `horse.glb` has a loader of its own without the meshopt
+    decoder, so it needs `gltfLoader()` first.
+  - `renderer.compileAsync` for the warm-up, judged on a hardware capture only.
+  - The precomputed area is still parsed on the main thread (31-49 ms in Node here).
+  - Turning Hills up from 0 reloads the current place; streamed snapshots taken flat stay
+    in the snapshot cache under their own key until evicted. So does switching quality
+    between Performance (16 m ground grid) and Balanced or High (8 m) since 2026-11-29.
+- **The first frame of the first world is still one long frame** (about 4 s under
+  SwiftShader, 2026-11-29): the GPU side uploads 23 MB of buffers and, under SwiftShader,
+  compiles its draw routines on the first draw. Program links and uniform lookups are
+  primed before it (`programPrimer.ts`). A streamed world's buffers go up over the frames
+  before it swaps in since the same day (`uploadStagedJob`: empty draw ranges, a few
+  megabytes a frame), but under the curtain no frame is drawn for that to ride on. Both
+  need a hardware capture to judge.
+- **The dense city outruns the builder at 100 m/s and over** (2026-11-29,
+  [`logs/2026-11-29-facades-and-fast-driving.md`](../logs/2026-11-29-facades-and-fast-driving.md)).
+  A streamed world there is 5-6 s of building, and the roads' end comes into sight in
+  about half the frames from Slussen to Odenplan (`pnpm perf:stream -- --speed 100 --from
+  18.0717,59.3195 --to 18.0490,59.3428`). Every snapshot builds all its surfaces again
+  though most were built by the last: reusing the road surface's triangulation per tile
+  and the landuse per polygon is the fix that scales. That needs the next item first.
+- **A way's elevation profile differs from one snapshot to the next.** Bridge decks were
+  measured moving by 1.4 cm at the median and up to 2.7 m for the same way. A bridge
+  visibly settles as a world goes in, and the deck sheet cache, whose signature takes
+  the heights, hit 12 times in 78. The profile takes in the roads and water within the
+  build's reach.
+- **The street layer lags a fast driver**: since 2026-11-29 a streamed world goes in
+  without waiting for it, and at 150 m/s the pavements and lamps are out of reach in
+  16-30% of frames (12% before). Its first build of each snapshot plans every pavement
+  from scratch; carrying the plan across snapshots needs the same stable profiles.

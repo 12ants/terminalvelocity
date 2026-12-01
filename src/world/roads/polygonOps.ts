@@ -1,0 +1,604 @@
+/**
+ * Polygon arithmetic for the road surface: widen a line into a strip, join strips into
+ * one outline, grow and shrink an outline, cut one out of another.
+ *
+ * A thin layer over clipper-lib, and the only file that knows it exists. The clipper works
+ * in integers, so everything crossing this boundary is local metres on the outside and
+ * centimetres on the inside: a centimetre is under anything a road is drawn to, and whole
+ * numbers are what make two tiles that clip the same strip agree on where it crosses the
+ * edge between them (roadSurface.ts).
+ *
+ * `ClipPaths` is what the operations hand each other. It is deliberately opaque: rings in
+ * no particular order, holes wound against their outlines. `toPolygons` is the way out.
+ */
+import ClipperLib from 'clipper-lib';
+import type { IntPoint, Paths } from 'clipper-lib';
+
+import type { LocalPoint } from '@/world/types';
+
+/** One outline and the holes in it, metres, neither ring repeating its first point. */
+export interface Polygon {
+  outer: LocalPoint[];
+  holes: LocalPoint[][];
+}
+
+export interface Box {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+export type ClipPaths = ReadonlyArray<ReadonlyArray<IntPoint>>;
+
+/** Clipper units per metre. */
+const SCALE = 100;
+
+/** How far a rounded corner's chords may stand off the true arc, in clipper units. Five
+ * centimetres draws a 3m kerb radius as 17 chords a turn: round from a driver's seat, and
+ * a third of the vertices two centimetres cost. */
+const ARC_TOLERANCE = 5;
+
+/** The same for a strip's round ends, which are a dead end's and nothing finer. */
+const END_ARC_TOLERANCE = 10;
+
+/** A bend of a strip sharper than this many half-widths out is cut square, not mitered to
+ * a point: the clipper's own default, about 60 degrees between the two sides. */
+const MITER_LIMIT = 2;
+
+/** Vertices nearer than this to their neighbours' line are dropped from a finished outline
+ * (clipper units): what an offset leaves along a straight, each one a triangle to draw. */
+const CLEAN_DISTANCE = 1.5;
+
+const { ClipType, PolyType, PolyFillType, JoinType, EndType } = ClipperLib;
+
+const toInt = (point: LocalPoint): IntPoint => ({ X: Math.round(point.x * SCALE), Y: Math.round(point.z * SCALE) });
+const toLocal = (point: IntPoint): LocalPoint => ({ x: point.X / SCALE, z: point.Y / SCALE });
+
+/** The clipper takes mutable arrays and leaves them alone. */
+const mutable = (paths: ClipPaths): Paths => paths as unknown as Paths;
+
+/**
+ * Each line widened to a strip `halfWidth` either side of it, with round ends and mitered
+ * bends, as a ribbon's are. Mitered rather than round: a road is drawn with a vertex every
+ * metre or two round a curve, and a round join at each was most of the vertices the clipper
+ * had to carry through every later step, for a bend nobody can see is not an arc.
+ *
+ * The strips of one call come back joined where they overlap (the offset ends in a union
+ * of its own); strips of different widths are joined by `unionPaths`. A line with no
+ * length (one point, or all its points the same) has no strip.
+ */
+export function bufferPolylines(
+  lines: ReadonlyArray<readonly LocalPoint[]>,
+  halfWidth: number,
+  // Square across the line's last point instead of round past it: for a strip that has to
+  // stop where something else begins.
+  ends: 'round' | 'butt' = 'round',
+): ClipPaths {
+  if (!(halfWidth > 0)) return [];
+  const endType = ends === 'butt' ? EndType.etOpenButt : EndType.etOpenRound;
+  const offset = new ClipperLib.ClipperOffset(MITER_LIMIT, END_ARC_TOLERANCE);
+  let any = false;
+  for (const line of lines) {
+    const path: IntPoint[] = [];
+    for (const point of line) {
+      const next = toInt(point);
+      const last = path[path.length - 1];
+      if (!last || last.X !== next.X || last.Y !== next.Y) path.push(next);
+    }
+    if (path.length < 2) continue;
+    offset.AddPath(path, JoinType.jtMiter, endType);
+    any = true;
+  }
+  if (!any) return [];
+  const solution: Paths = [];
+  offset.Execute(solution, halfWidth * SCALE);
+  return solution;
+}
+
+function execute(clipType: number, subject: ClipPaths, clip: ClipPaths | null, solution: Paths | InstanceType<typeof ClipperLib.PolyTree>): void {
+  const clipper = new ClipperLib.Clipper();
+  clipper.AddPaths(mutable(subject), PolyType.ptSubject, true);
+  if (clip) clipper.AddPaths(mutable(clip), PolyType.ptClip, true);
+  clipper.Execute(clipType, solution, PolyFillType.pftNonZero, PolyFillType.pftNonZero);
+}
+
+/** Every path joined into the outlines of what they cover between them. */
+export function unionPaths(paths: ClipPaths): ClipPaths {
+  if (paths.length === 0) return [];
+  const solution: Paths = [];
+  execute(ClipType.ctUnion, paths, null, solution);
+  return solution;
+}
+
+/**
+ * The outlines moved out by `delta` metres (in, if negative), corners rounded. Out and
+ * back in by the same distance is a closing: gaps narrower than twice the distance are
+ * gone and every inside corner has that radius, while a straight kerb is where it was.
+ */
+export function offsetPaths(paths: ClipPaths, delta: number): ClipPaths {
+  if (paths.length === 0) return [];
+  const offset = new ClipperLib.ClipperOffset(2, ARC_TOLERANCE);
+  offset.AddPaths(mutable(paths), JoinType.jtRound, EndType.etClosedPolygon);
+  const solution: Paths = [];
+  offset.Execute(solution, delta * SCALE);
+  return solution;
+}
+
+/** What `subject` and `clip` both cover. */
+export function intersectPaths(subject: ClipPaths, clip: ClipPaths): ClipPaths {
+  if (subject.length === 0 || clip.length === 0) return [];
+  const solution: Paths = [];
+  execute(ClipType.ctIntersection, subject, clip, solution);
+  return solution;
+}
+
+/** `subject` with everything `clip` covers taken out of it. */
+export function differencePaths(subject: ClipPaths, clip: ClipPaths): ClipPaths {
+  if (subject.length === 0) return [];
+  if (clip.length === 0) return subject;
+  const solution: Paths = [];
+  execute(ClipType.ctDifference, subject, clip, solution);
+  return solution;
+}
+
+const boxPath = (box: Box): Paths => [[
+  { X: Math.round(box.minX * SCALE), Y: Math.round(box.minZ * SCALE) },
+  { X: Math.round(box.maxX * SCALE), Y: Math.round(box.minZ * SCALE) },
+  { X: Math.round(box.maxX * SCALE), Y: Math.round(box.maxZ * SCALE) },
+  { X: Math.round(box.minX * SCALE), Y: Math.round(box.maxZ * SCALE) },
+]];
+
+/** The part of `paths` inside `box`. */
+export function clipToBox(paths: ClipPaths, box: Box): ClipPaths {
+  if (paths.length === 0) return [];
+  const solution: Paths = [];
+  execute(ClipType.ctIntersection, paths, boxPath(box), solution);
+  return solution;
+}
+
+/** The paths without the vertices an offset leaves along a straight. What two layers are
+ * both cut from has to be cleaned before either is, or the kerb between them is two lines
+ * a centimetre apart with the ground showing in the gap. */
+export function cleanPaths(paths: ClipPaths): ClipPaths {
+  return paths.length ? ClipperLib.Clipper.CleanPolygons(mutable(paths), CLEAN_DISTANCE) : paths;
+}
+
+/** What makes a hole small enough to fill (fillSmallHoles). */
+export interface SmallHole {
+  /** Square metres at most. */
+  area: number;
+  /** And fits in a square this many metres across. */
+  extent: number;
+  /** Unless it is rounder than this, 1 being a circle (4π·area / perimeter²)... */
+  roundness: number;
+  /** ...and bigger than this many square metres. */
+  roundOver: number;
+}
+
+/**
+ * The paths without their small holes. Told from an outline by which way round it runs,
+ * which the clipper keeps opposite for the two.
+ */
+export function fillSmallHoles(paths: ClipPaths, small: SmallHole): ClipPaths {
+  if (paths.length < 2) return paths;
+  // The largest ring is an outline, whichever way round the clipper happened to run them.
+  let largest = 0;
+  const areas = paths.map((path) => {
+    const area = ClipperLib.Clipper.Area(path as IntPoint[]);
+    if (Math.abs(area) > Math.abs(largest)) largest = area;
+    return area;
+  });
+  const limit = small.area * SCALE * SCALE;
+  const extent = small.extent * SCALE;
+  const kept = paths.filter((path, index) => {
+    const area = Math.abs(areas[index]);
+    if (Math.sign(areas[index]) === Math.sign(largest) || area > limit) return true;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    let perimeter = 0;
+    for (let at = 0; at < path.length; at += 1) {
+      const point = path[at];
+      const next = path[(at + 1) % path.length];
+      perimeter += Math.hypot(next.X - point.X, next.Y - point.Y);
+      if (point.X < minX) minX = point.X;
+      if (point.X > maxX) maxX = point.X;
+      if (point.Y < minY) minY = point.Y;
+      if (point.Y > maxY) maxY = point.Y;
+    }
+    if (maxX - minX > extent || maxY - minY > extent) return true;
+    return area > small.roundOver * SCALE * SCALE && (4 * Math.PI * area) / (perimeter * perimeter) >= small.roundness;
+  });
+  return kept.length === paths.length ? paths : kept;
+}
+
+/**
+ * The paths as outlines with their holes, in metres, cut to `box` if one is given: clipped
+ * once more on the way, which is what sorts each hole under the outline it is in, and
+ * cleaned of the vertices an offset leaves along a straight.
+ */
+export function toPolygons(paths: ClipPaths, box?: Box): Polygon[] {
+  if (paths.length === 0) return [];
+  const tree = new ClipperLib.PolyTree();
+  const cleaned = ClipperLib.Clipper.CleanPolygons(mutable(paths), CLEAN_DISTANCE);
+  if (box) execute(ClipType.ctIntersection, cleaned, boxPath(box), tree);
+  else execute(ClipType.ctUnion, cleaned, null, tree);
+  const polygons: Polygon[] = [];
+  treePolygons(tree, polygons);
+  return polygons;
+}
+
+/**
+ * `subject` with everything `clip` covers taken out, as outlines with their holes, and
+ * nothing cleaned: a piece of ground cut this way has to meet the uncut ground beside it
+ * vertex for vertex, and cleaning drops a vertex its neighbour keeps. `evenOdd` reads the
+ * subject as rings whose winding nobody chose, as a map polygon's holes are: by non-zero,
+ * a hole wound like its outline would be filled.
+ */
+export function differenceToPolygons(subject: ClipPaths, clip: ClipPaths, evenOdd = false): Polygon[] {
+  if (subject.length === 0) return [];
+  const clipper = new ClipperLib.Clipper();
+  clipper.AddPaths(mutable(subject), PolyType.ptSubject, true);
+  if (clip.length) clipper.AddPaths(mutable(clip), PolyType.ptClip, true);
+  const tree = new ClipperLib.PolyTree();
+  clipper.Execute(ClipType.ctDifference, tree, evenOdd ? PolyFillType.pftEvenOdd : PolyFillType.pftNonZero, PolyFillType.pftNonZero);
+  const polygons: Polygon[] = [];
+  treePolygons(tree, polygons);
+  return polygons;
+}
+
+/**
+ * A map polygon's outline and holes as paths wound the way the clipper reads an outline
+ * and its holes by non-zero: the outline one way round, each hole the other. A map's own
+ * winding is whatever the tile's encoder and the projection to metres left it.
+ */
+export function polygonPaths(outer: readonly LocalPoint[], holes: ReadonlyArray<readonly LocalPoint[]> = []): ClipPaths {
+  const wound = (ring: readonly LocalPoint[], positive: boolean) => {
+    const path = ring.map(toInt);
+    return (ClipperLib.Clipper.Area(path) >= 0) === positive ? path : path.reverse();
+  };
+  return [wound(outer, true), ...holes.map((hole) => wound(hole, false))];
+}
+
+/** Paths as rings in metres, each as it stands. */
+export function pathsToRings(paths: ClipPaths): LocalPoint[][] {
+  return paths.map((path) => path.map(toLocal));
+}
+
+/** Rings in metres as paths, each as it stands. */
+export function ringsToPaths(rings: ReadonlyArray<readonly LocalPoint[]>): ClipPaths {
+  return rings.map((ring) => ring.map(toInt));
+}
+
+/**
+ * Each closed path cut to `box`, an edge at a time (Sutherland-Hodgman), without the
+ * clipper: for an outline far larger than the box, a landuse polygon blanketing a
+ * district, of which a tile wants only what crosses it. What is cut off is replaced by
+ * runs along the box's own edges, which may lie on each other; nothing inside the box is
+ * moved, so the path still has the same inside there.
+ */
+export function cutPathsToBox(paths: ClipPaths, box: Box): ClipPaths {
+  const minX = Math.round(box.minX * SCALE);
+  const maxX = Math.round(box.maxX * SCALE);
+  const minY = Math.round(box.minZ * SCALE);
+  const maxY = Math.round(box.maxZ * SCALE);
+  const cut: IntPoint[][] = [];
+  for (const path of paths) {
+    let ring: ReadonlyArray<IntPoint> = path;
+    // Each of the box's four sides in turn: keep what is on its inner side.
+    for (let side = 0; side < 4 && ring.length >= 3; side += 1) {
+      const vertical = side < 2;
+      const limit = side === 0 ? minX : side === 1 ? maxX : side === 2 ? minY : maxY;
+      const sign = side % 2 === 0 ? 1 : -1;
+      const inside = (point: IntPoint) => sign * ((vertical ? point.X : point.Y) - limit) >= 0;
+      const kept: IntPoint[] = [];
+      let previous = ring[ring.length - 1];
+      let previousInside = inside(previous);
+      for (const point of ring) {
+        const pointInside = inside(point);
+        if (pointInside !== previousInside) {
+          const along = vertical
+            ? (limit - previous.X) / (point.X - previous.X)
+            : (limit - previous.Y) / (point.Y - previous.Y);
+          kept.push(vertical
+            ? { X: limit, Y: Math.round(previous.Y + (point.Y - previous.Y) * along) }
+            : { X: Math.round(previous.X + (point.X - previous.X) * along), Y: limit });
+        }
+        if (pointInside) kept.push(point);
+        previous = point;
+        previousInside = pointInside;
+      }
+      ring = kept;
+    }
+    if (ring.length >= 3) cut.push(ring as IntPoint[]);
+  }
+  return cut;
+}
+
+function treePolygons(tree: InstanceType<typeof ClipperLib.PolyTree>, into: Polygon[]): void {
+  for (const { outer, holes } of ClipperLib.JS.PolyTreeToExPolygons(tree)) {
+    if (outer.length < 3) continue;
+    into.push({
+      outer: outer.map(toLocal),
+      holes: holes.filter((hole) => hole.length >= 3).map((hole) => hole.map(toLocal)),
+    });
+  }
+}
+
+/** Cell of the grid the subject's edges are looked up in by `curvesThatCut`, clipper units:
+ * a few metres, so a cell holds a handful of a tile's kerb edges. */
+const CUT_CELL = 400;
+
+/** Twice the signed area of (a, b, c): exact, since every coordinate is a whole number of
+ * centimetres well inside what a double holds exactly. */
+function turn(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+/** Whether segments (a, b) and (c, d) meet, touching or overlapping included. */
+function segmentsMeet(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): boolean {
+  if (Math.max(ax, bx) < Math.min(cx, dx) || Math.max(cx, dx) < Math.min(ax, bx)
+    || Math.max(ay, by) < Math.min(cy, dy) || Math.max(cy, dy) < Math.min(ay, by)) return false;
+  const d1 = turn(cx, cy, dx, dy, ax, ay);
+  const d2 = turn(cx, cy, dx, dy, bx, by);
+  const d3 = turn(ax, ay, bx, by, cx, cy);
+  const d4 = turn(ax, ay, bx, by, dx, dy);
+  // Strictly either side both ways is a crossing; a zero is a touch, which the boxes above
+  // already showed overlap, and a touch is kept: a curve through an outline's vertex cuts.
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  return d1 === 0 || d2 === 0 || d3 === 0 || d4 === 0;
+}
+
+/**
+ * The curves that cut the rings: the ones that cross or touch one of their edges, or lie
+ * inside them. A curve that does neither has every ring wholly inside it or wholly outside,
+ * so it cuts nothing; left in, it still costs both of `partitionPolygons`' clips a sweep of
+ * every one of its edges. Landuse lies mostly beside the streets, so most contours a tile
+ * is asked to cut along are of mounds the carriageway never goes up.
+ */
+export function curvesThatCut(rings: ReadonlyArray<ReadonlyArray<IntPoint>>, curves: ClipPaths): ClipPaths {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const ring of rings) {
+    for (const point of ring) {
+      if (point.X < minX) minX = point.X;
+      if (point.X > maxX) maxX = point.X;
+      if (point.Y < minY) minY = point.Y;
+      if (point.Y > maxY) maxY = point.Y;
+    }
+  }
+  if (!(maxX >= minX)) return [];
+  const columns = Math.floor((maxX - minX) / CUT_CELL) + 1;
+  const rows = Math.floor((maxY - minY) / CUT_CELL) + 1;
+  // Each edge as its four coordinates, and per cell the edges whose box meets it.
+  const edges: number[] = [];
+  const cells = new Map<number, number[]>();
+  for (const ring of rings) {
+    for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+      const a = ring[previous];
+      const b = ring[index];
+      const edge = edges.length;
+      edges.push(a.X, a.Y, b.X, b.Y);
+      const c0 = Math.floor((Math.min(a.X, b.X) - minX) / CUT_CELL);
+      const c1 = Math.floor((Math.max(a.X, b.X) - minX) / CUT_CELL);
+      const r0 = Math.floor((Math.min(a.Y, b.Y) - minY) / CUT_CELL);
+      const r1 = Math.floor((Math.max(a.Y, b.Y) - minY) / CUT_CELL);
+      for (let row = r0; row <= r1; row += 1) {
+        for (let column = c0; column <= c1; column += 1) {
+          const key = row * columns + column;
+          const list = cells.get(key);
+          if (list) list.push(edge);
+          else cells.set(key, [edge]);
+        }
+      }
+    }
+  }
+  /** Whether (x, y) is inside an odd number of the rings: inside an outline and out of its
+   * holes. */
+  const inside = (x: number, y: number): boolean => {
+    let odd = false;
+    for (let edge = 0; edge < edges.length; edge += 4) {
+      const ax = edges[edge], ay = edges[edge + 1], bx = edges[edge + 2], by = edges[edge + 3];
+      if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) odd = !odd;
+    }
+    return odd;
+  };
+  const crosses = (curve: ReadonlyArray<IntPoint>): boolean => {
+    for (let index = 0, previous = curve.length - 1; index < curve.length; previous = index, index += 1) {
+      const a = curve[previous];
+      const b = curve[index];
+      if (Math.max(a.X, b.X) < minX || Math.min(a.X, b.X) > maxX
+        || Math.max(a.Y, b.Y) < minY || Math.min(a.Y, b.Y) > maxY) continue;
+      // Only the cells inside the grid: a key built outside it would wrap onto another row.
+      const c0 = Math.max(0, Math.floor((Math.min(a.X, b.X) - minX) / CUT_CELL));
+      const c1 = Math.min(columns - 1, Math.floor((Math.max(a.X, b.X) - minX) / CUT_CELL));
+      const r0 = Math.max(0, Math.floor((Math.min(a.Y, b.Y) - minY) / CUT_CELL));
+      const r1 = Math.min(rows - 1, Math.floor((Math.max(a.Y, b.Y) - minY) / CUT_CELL));
+      for (let row = r0; row <= r1; row += 1) {
+        for (let column = c0; column <= c1; column += 1) {
+          const list = cells.get(row * columns + column);
+          if (!list) continue;
+          for (const edge of list) {
+            if (segmentsMeet(a.X, a.Y, b.X, b.Y, edges[edge], edges[edge + 1], edges[edge + 2], edges[edge + 3])) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+  const kept: Array<ClipPaths[number]> = [];
+  for (const curve of curves) {
+    if (curve.length < 3) continue;
+    // Crossing nothing, a curve lies wholly inside the rings or wholly outside: one of its
+    // points says which.
+    if (crosses(curve) || inside(curve[0].X, curve[0].Y)) kept.push(curve);
+  }
+  return kept;
+}
+
+/**
+ * The polygons cut along every one of `curves`, which are closed: the pieces between
+ * them, none of which a curve crosses.
+ *
+ * Two clips do it for any number of curves. Crossing any one curve changes whether a
+ * point is inside an odd or an even number of them, so the part of the polygons inside an
+ * odd number and the part inside an even number are, between them, all of the polygons,
+ * and every curve is a boundary between a piece of one and a piece of the other. Both
+ * clips sweep the same edges, so they put the same points where a curve meets an outline.
+ */
+export function partitionPolygons(polygons: readonly Polygon[], allCurves: ClipPaths): Polygon[] {
+  const job = partitionPolygonsJob(polygons, allCurves);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/**
+ * Subject vertices times the vertices of the curves that cut them, past which the polygons
+ * are cut into PARTITION_CELL squares first and each partitioned in a slice of its own.
+ * The strictly-simple pass below is quadratic in the pieces, and one deck sheet over the
+ * interchange west of Sergels torg (2,330 vertices, 762 cuts across its ways) took 110 ms
+ * whole; a sidewalk tile is far under it.
+ */
+const PARTITION_WHOLE_WORK = 1_000_000;
+/** Side of a partition cell, clipper units: a block or two. */
+const PARTITION_CELL = 96 * SCALE;
+
+/** `partitionPolygons` in slices, a cell at a time where the polygons are big enough to need
+ * it. A cell's pieces meet the next cell's along the line between them, where both put the
+ * same points: each is the same outline or curve edge crossing the same line. */
+export function* partitionPolygonsJob(polygons: readonly Polygon[], allCurves: ClipPaths): Generator<void, Polygon[], void> {
+  if (allCurves.length === 0) return polygons.slice();
+  const subject: IntPoint[][] = [];
+  for (const polygon of polygons) {
+    subject.push(polygon.outer.map(toInt));
+    for (const hole of polygon.holes) subject.push(hole.map(toInt));
+  }
+  const curves = curvesThatCut(subject, allCurves);
+  const subjectVertices = subject.reduce((sum, ring) => sum + ring.length, 0);
+  const curveVertices = curves.reduce((sum, curve) => sum + curve.length, 0);
+  if (subjectVertices * curveVertices <= PARTITION_WHOLE_WORK) return partitionSubject(subject, curves);
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const ring of subject) {
+    for (const point of ring) {
+      if (point.X < minX) minX = point.X;
+      if (point.X > maxX) maxX = point.X;
+      if (point.Y < minY) minY = point.Y;
+      if (point.Y > maxY) maxY = point.Y;
+    }
+  }
+  const pieces: Polygon[] = [];
+  for (let y0 = minY; y0 < maxY; y0 += PARTITION_CELL) {
+    for (let x0 = minX; x0 < maxX; x0 += PARTITION_CELL) {
+      const x1 = Math.min(maxX, x0 + PARTITION_CELL);
+      const y1 = Math.min(maxY, y0 + PARTITION_CELL);
+      const cell: Paths = [];
+      execute(ClipType.ctIntersection, subject, [[{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }]], cell);
+      if (!cell.length) continue;
+      pieces.push(...partitionSubject(cell, curvesThatCut(cell, curves)));
+      yield;
+    }
+  }
+  return pieces;
+}
+
+function partitionSubject(subject: ClipPaths, curves: ClipPaths): Polygon[] {
+  const pieces: Polygon[] = [];
+  // With none left the difference is the polygons themselves, made strictly simple as
+  // the pieces would have been: one sweep of their own edges.
+  for (const clipType of curves.length ? [ClipType.ctIntersection, ClipType.ctDifference] : [ClipType.ctDifference]) {
+    const clipper = new ClipperLib.Clipper();
+    // A vertex on a straight run is kept: the piece across the curve has it too.
+    clipper.PreserveCollinear = true;
+    // Two pieces that meet at one point, where two curves cross, come back as two: as one
+    // outline pinched there, the triangulation ran triangles from one lobe into the other,
+    // across the curve between them.
+    clipper.StrictlySimple = true;
+    clipper.AddPaths(mutable(subject), PolyType.ptSubject, true);
+    clipper.AddPaths(mutable(curves), PolyType.ptClip, true);
+    const tree = new ClipperLib.PolyTree();
+    clipper.Execute(clipType, tree, PolyFillType.pftNonZero, PolyFillType.pftEvenOdd);
+    treePolygons(tree, pieces);
+  }
+  return pieces;
+}
+
+/** Cell of the grid an outline's segments are looked up in, metres. */
+const OUTLINE_CELL = 4;
+
+/** Whether a point is within `reach` of the polygons' outlines, holes' included: a test
+ * built once over a grid of their segments, for asking of many points. */
+export function outlineProbe(polygons: readonly Polygon[], reach: number): (x: number, z: number) => boolean {
+  const cells = new Map<number, number[]>();
+  const segments: number[] = [];
+  // Cells are keyed within a box round every ring, so no key is built outside it.
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const polygon of polygons) {
+    for (const ring of [polygon.outer, ...polygon.holes]) {
+      for (const point of ring) {
+        if (point.x < minX) minX = point.x;
+        if (point.x > maxX) maxX = point.x;
+        if (point.z < minZ) minZ = point.z;
+        if (point.z > maxZ) maxZ = point.z;
+      }
+    }
+  }
+  if (!(maxX >= minX)) return () => false;
+  minX -= reach; minZ -= reach; maxX += reach; maxZ += reach;
+  const columns = Math.floor((maxX - minX) / OUTLINE_CELL) + 1;
+  const rows = Math.floor((maxZ - minZ) / OUTLINE_CELL) + 1;
+  for (const polygon of polygons) {
+    for (const ring of [polygon.outer, ...polygon.holes]) {
+      for (let index = 0; index < ring.length; index += 1) {
+        const a = ring[index];
+        const b = ring[(index + 1) % ring.length];
+        const at = segments.length;
+        segments.push(a.x, a.z, b.x, b.z);
+        const fromColumn = Math.floor((Math.min(a.x, b.x) - reach - minX) / OUTLINE_CELL);
+        const toColumn = Math.floor((Math.max(a.x, b.x) + reach - minX) / OUTLINE_CELL);
+        const fromRow = Math.floor((Math.min(a.z, b.z) - reach - minZ) / OUTLINE_CELL);
+        const toRow = Math.floor((Math.max(a.z, b.z) + reach - minZ) / OUTLINE_CELL);
+        for (let row = Math.max(0, fromRow); row <= Math.min(rows - 1, toRow); row += 1) {
+          for (let column = Math.max(0, fromColumn); column <= Math.min(columns - 1, toColumn); column += 1) {
+            const key = row * columns + column;
+            const cell = cells.get(key);
+            if (cell) cell.push(at);
+            else cells.set(key, [at]);
+          }
+        }
+      }
+    }
+  }
+  return (x, z) => {
+    if (x < minX || x > maxX || z < minZ || z > maxZ) return false;
+    const cell = cells.get(Math.floor((z - minZ) / OUTLINE_CELL) * columns + Math.floor((x - minX) / OUTLINE_CELL));
+    if (!cell) return false;
+    for (const at of cell) {
+      const ax = segments[at], az = segments[at + 1];
+      const dx = segments[at + 2] - ax, dz = segments[at + 3] - az;
+      const lengthSq = dx * dx + dz * dz;
+      const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSq)) : 0;
+      if ((x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 <= reach * reach) return true;
+    }
+    return false;
+  };
+}
+
+function ringArea(ring: readonly LocalPoint[]): number {
+  let twice = 0;
+  for (let index = 0; index < ring.length; index += 1) {
+    const a = ring[index];
+    const b = ring[(index + 1) % ring.length];
+    twice += a.x * b.z - b.x * a.z;
+  }
+  return Math.abs(twice) / 2;
+}
+
+/** Square metres the polygon covers: its outline's, less its holes'. */
+export function polygonArea(polygon: Polygon): number {
+  let area = ringArea(polygon.outer);
+  for (const hole of polygon.holes) area -= ringArea(hole);
+  return area;
+}

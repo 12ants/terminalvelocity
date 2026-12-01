@@ -1,0 +1,2135 @@
+/**
+ * The one `RoadElevationProfile` builder: sampled per-road heights derived from
+ * normalized `structure`/`layer` semantics, crossing resolution, and terrain
+ * clearance, with slope-limited approach ramps. Rendering (`threeWorld.ts`) and
+ * physics (`nackaRuntime.tsx`'s ground-height callback) both read the same profile
+ * instead of keeping independent copies — see backlog item 8.
+ *
+ * `layer` is ordering evidence, not a height in meters (backlog item 8's own framing):
+ * it only ever decides *which* of two crossing roads is resolved above the other. The
+ * actual clearance in meters is a constant this module owns (`CROSSING_VERTICAL_CLEARANCE`),
+ * applied on top of whichever baseline (terrain-cleared) height the lower road already has.
+ */
+import { roadRibbonFrames, extendRoadEndpoints, ribbonQuadCut, roadEndpointExtension } from './roadRibbon';
+import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
+import {
+  buildTerrainIndex,
+  terrainBreaksAmong,
+  terrainEnvelopeHeightAmong,
+  terrainIndexCandidatesInBox,
+  terrainReliefAtIndexed,
+  terrainReliefAtXZIndexed,
+  terrainReliefEnvelopeAtXZIndexed,
+  settleTerrainInBox,
+  type TerrainClearance,
+  type TerrainIndex,
+} from '@/world/terrain/terrain';
+import type { ElevationSampler } from '@/world/terrain/elevation';
+import { roadDatum, structureDatumsJob } from './roadDatum';
+import { getRoadFamily } from './roadStyle';
+import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
+
+interface RoadStructureInfo {
+  structure: RoadStructure;
+  layer: number;
+}
+
+/** Bridge outranks ground/ford, which outrank tunnel — a bridge is always drawn above
+ * whatever it crosses, a tunnel always below, and plain roads sort by `layer` only when
+ * they tie on structure. */
+const STRUCTURE_RANK: Record<RoadStructure, number> = { tunnel: 0, ground: 1, ford: 1, bridge: 2 };
+
+/**
+ * Reads a road's normalized `structure`/`layer` off its own typed fields — the
+ * provider boundary (see `maplibreProvider.ts`) is what turns raw `brunnel`/`bridge`/
+ * `tunnel`/`layer` tags into these two fields, once, so every consumer downstream reads
+ * the same explicit state rather than re-parsing tags.
+ */
+export function structureInfo(road: Pick<WorldRoad, 'structure' | 'layer'>): RoadStructureInfo {
+  return { structure: road.structure ?? 'ground', layer: Number.isFinite(road.layer) ? (road.layer as number) : 0 };
+}
+
+/**
+ * Normalizes a raw OSM/vector-tile property bag into `{ structure, layer }` — the
+ * minimal slice of backlog item 5's OSM semantic model this item actually depends on.
+ * `brunnel` (OpenMapTiles' own bridge/tunnel/ford enum) wins when present; otherwise
+ * falls back to boolean `bridge`/`tunnel`/`ford` tags. Unknown/missing tags default to
+ * `'ground'` at `layer` 0 — a conservative default, never a guessed structure.
+ */
+export function normalizeRoadStructure(properties: Record<string, unknown> | undefined): RoadStructureInfo {
+  const props = properties ?? {};
+  const layerRaw = Number(props.layer);
+  const layer = Number.isFinite(layerRaw) ? layerRaw : 0;
+  const brunnel = String(props.brunnel ?? '').toLowerCase();
+  if (brunnel === 'bridge' || String(props.bridge ?? '').toLowerCase() === 'yes') return { structure: 'bridge', layer };
+  if (brunnel === 'tunnel' || String(props.tunnel ?? '').toLowerCase() === 'yes') return { structure: 'tunnel', layer };
+  if (brunnel === 'ford' || String(props.ford ?? '').toLowerCase() === 'yes') return { structure: 'ford', layer };
+  return { structure: 'ground', layer };
+}
+
+export interface RoadCrossing {
+  roadId: string;
+  otherRoadId: string;
+  point: LocalPoint;
+  /** Distance in meters along `roadId` from its first point to the crossing. */
+  distanceAlong: number;
+  /** Distance in meters along `otherRoadId`. */
+  otherDistanceAlong: number;
+  /** Which side resolves above the other, or 'unresolved' when structure and layer both
+   * tie — surfaced for debug inspection rather than silently guessed. */
+  resolution: 'road' | 'other' | 'unresolved';
+}
+
+function cumulativeDistances(points: LocalPoint[]): number[] {
+  const out = [0];
+  for (let index = 1; index < points.length; index += 1) {
+    out.push(out[index - 1] + Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+  }
+  return out;
+}
+
+/** Standard parametric segment/segment intersection; null when parallel or the
+ * crossing falls outside either segment's own span. */
+function segmentIntersection(
+  a: LocalPoint, b: LocalPoint, c: LocalPoint, d: LocalPoint,
+): { x: number; z: number; t: number; u: number } | null {
+  const rx = b.x - a.x, rz = b.z - a.z;
+  const sx = d.x - c.x, sz = d.z - c.z;
+  const denom = rx * sz - rz * sx;
+  if (Math.abs(denom) < 1e-9) return null;
+  const t = ((c.x - a.x) * sz - (c.z - a.z) * sx) / denom;
+  const u = ((c.x - a.x) * rz - (c.z - a.z) * rx) / denom;
+  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+  return { x: a.x + t * rx, z: a.z + t * rz, t, u };
+}
+
+/**
+ * Resolves which side of a crossing sits above the other, given each side's own
+ * normalized structure/layer. Structure decides first (bridge > ground/ford > tunnel);
+ * `layer` only breaks a tie between two roads of the same structure rank. Both tying
+ * (e.g. two plain roads on the same layer that happen to cross) is `'unresolved'` — not
+ * a conflict this module has evidence to resolve, and not something it guesses.
+ */
+export function resolveCrossing(road: RoadStructureInfo, other: RoadStructureInfo): 'road' | 'other' | 'unresolved' {
+  const rankRoad = STRUCTURE_RANK[road.structure];
+  const rankOther = STRUCTURE_RANK[other.structure];
+  if (rankRoad !== rankOther) return rankRoad > rankOther ? 'road' : 'other';
+  if (road.layer !== other.layer) return road.layer > other.layer ? 'road' : 'other';
+  return 'unresolved';
+}
+
+interface RoadBounds { minX: number; maxX: number; minZ: number; maxZ: number }
+
+/**
+ * How near either way's end two ways that touch are meeting there, not crossing.
+ *
+ * A way that ends on another (a quay street at the foot of a canal bridge, a tram track
+ * onto its bridge, stairs up to a deck) is a junction, and the segment test finds it all
+ * the same: the end lies on the other's line. Taken as a crossing, the bridge was lifted
+ * the full clearance over the street that joins it, and every way at its foot ramped up
+ * to meet it. Central Amsterdam's canal bridges, 5 to 23 m long, all stood 5 m up, and
+ * 1,002 of its ground ways were humped more than 3 m over them; Venice's 242. A way that
+ * really passes under another crosses it somewhere along both.
+ */
+export const CROSSING_END_TOUCH = 0.5;
+
+function isAtEnd(distanceAlong: number, length: number): boolean {
+  return distanceAlong <= CROSSING_END_TOUCH || distanceAlong >= length - CROSSING_END_TOUCH;
+}
+
+function boundsOf(points: LocalPoint[]): RoadBounds {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const point of points) {
+    if (point.x < minX) minX = point.x;
+    if (point.x > maxX) maxX = point.x;
+    if (point.z < minZ) minZ = point.z;
+    if (point.z > maxZ) maxZ = point.z;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+function boundsOverlap(a: RoadBounds, b: RoadBounds): boolean {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minZ <= b.maxZ && a.maxZ >= b.minZ;
+}
+
+function crossingsBetween(
+  roadA: WorldRoad, infoA: RoadStructureInfo, distA: number[],
+  roadB: WorldRoad, infoB: RoadStructureInfo, distB: number[],
+): RoadCrossing[] {
+  const out: RoadCrossing[] = [];
+  const lengthA = distA[distA.length - 1] ?? 0;
+  const lengthB = distB[distB.length - 1] ?? 0;
+  for (let ai = 0; ai < roadA.points.length - 1; ai += 1) {
+    for (let bi = 0; bi < roadB.points.length - 1; bi += 1) {
+      const hit = segmentIntersection(roadA.points[ai], roadA.points[ai + 1], roadB.points[bi], roadB.points[bi + 1]);
+      if (!hit) continue;
+      const point = { x: hit.x, z: hit.z };
+      const distanceAlongA = distA[ai] + hit.t * (distA[ai + 1] - distA[ai]);
+      const distanceAlongB = distB[bi] + hit.u * (distB[bi + 1] - distB[bi]);
+      if (isAtEnd(distanceAlongA, lengthA) || isAtEnd(distanceAlongB, lengthB)) continue;
+      const resolution = resolveCrossing(infoA, infoB);
+      out.push({ roadId: roadA.id, otherRoadId: roadB.id, point, distanceAlong: distanceAlongA, otherDistanceAlong: distanceAlongB, resolution });
+      out.push({
+        roadId: roadB.id, otherRoadId: roadA.id, point, distanceAlong: distanceAlongB, otherDistanceAlong: distanceAlongA,
+        resolution: resolution === 'road' ? 'other' : resolution === 'other' ? 'road' : 'unresolved',
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Side of one cell in the crossing search's grid, in meters. A z14 tile is roughly 1.2 km
+ * across and the roads inside it are a few hundred meters long at most, so a
+ * quarter-kilometre cell puts almost every road in one or two cells while keeping the
+ * number of cells over a 2.8 km fetch in the hundreds rather than the thousands.
+ */
+const CROSSING_GRID_CELL_METERS = 250;
+
+/**
+ * Finds every crossing between two *different* roads where at least one side carries
+ * grade-separation evidence (a non-`'ground'` structure, or a non-zero `layer`). An
+ * ordinary at-grade intersection — two plain roads, both layer 0 — is never searched
+ * for: it has no ordering evidence at all, and every normal street junction in the
+ * world is one of these, so treating them as candidate crossings would cost an O(n^2)
+ * pair enumeration for nothing. Only pairs with at least one "special" road (bridge,
+ * tunnel, ford, or non-zero layer) are considered at all.
+ *
+ * "Proportional to the bridges, not to the whole road count" was the intent, but pairing
+ * every special road against every *other* road is still a product, and a real snapshot
+ * is not sparse in bridges: Nacka's own opening fetch has 646 special roads out of
+ * 10 840, which is seven million pairs — each of which built a two-id string and inserted
+ * it into a Set *before* the bounding-box reject ever ran. That was ~23 seconds of
+ * unyielded main-thread work, and the larger half of the game freezing on "Assembling
+ * streets, water and rooftops".
+ *
+ * So candidates now come out of a uniform grid over road bounding boxes: a special road
+ * only ever meets roads filed in the cells its own box covers. The result is identical,
+ * order included — the outer loop is still `special` in input order, candidates are still
+ * visited in ascending input index, and a special/special pair is still handled once from
+ * the earlier road's side, which is exactly what the old first-come pair set worked out
+ * to.
+ *
+ * A pair that *does* carry evidence but where `resolveCrossing` still can't decide which
+ * side is above (e.g. two bridges crossing on the same layer) is still returned, with
+ * `resolution: 'unresolved'` — that's the case backlog item 8 calls out for debug
+ * inspection rather than a guess.
+ */
+export function findRoadCrossings(roads: WorldRoad[]): RoadCrossing[] {
+  const job = crossingsFromIndexJob(indexRoads(roads));
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** Road pairs tested between yields. A rail line kilometres long is filed in every cell it
+ * spans and paired with every road in them: run whole, the search was a slice of 165 ms in
+ * a central build. */
+const CROSSING_PAIRS_PER_SLICE = 2_000;
+
+/**
+ * A way on a lower layer with no tunnel tag: not drawn (surfaceVisibility.ts), and no
+ * evidence of where under the ground it runs. Mostly a station's passages, mapped below
+ * the street without `indoor` or `tunnel`. A crossing with one asks nothing of either side:
+ * a street crossing it rose the crossing clearance over a passage nobody sees (59 such on
+ * the shipped tiles), and passages stacked under central Sydney lifted each other and the
+ * stairs down to them 9.9 m into the air. Dug instead, as a tunnel loser is, the dig would
+ * carry out through the stairs and entrances leading down to it on the flat world.
+ */
+function isHiddenGround(info: RoadStructureInfo): boolean {
+  return info.structure !== 'bridge' && info.structure !== 'tunnel' && info.layer < 0;
+}
+
+/** Whether a road carries any grade-separation evidence at all — a non-`'ground'`
+ * structure, or a non-zero `layer`. A plain road on layer 0 crossing another plain road
+ * on layer 0 is an ordinary junction with nothing to resolve, which is what makes the
+ * crossing search proportional to the bridges rather than to the whole road count. */
+function hasSeparationEvidence(info: RoadStructureInfo): boolean {
+  return info.structure !== 'ground' || info.layer !== 0;
+}
+
+/**
+ * The per-road derived data both searches over a road set need — cumulative distances,
+ * normalized structure, bounding boxes, and the grid that turns "which roads are near
+ * this one" into a bounded lookup. Built once per `buildRoadElevationProfiles` call and
+ * shared by the crossing search and the shared-node junction lookup, rather than each
+ * walking every road's points again.
+ */
+interface RoadIndex {
+  roads: WorldRoad[];
+  distances: number[][];
+  infos: RoadStructureInfo[];
+  bounds: RoadBounds[];
+  grid: SpatialGrid<number>;
+}
+
+function indexRoads(roads: WorldRoad[]): RoadIndex {
+  const distances: number[][] = new Array(roads.length);
+  const infos: RoadStructureInfo[] = new Array(roads.length);
+  const bounds: RoadBounds[] = new Array(roads.length);
+  for (let index = 0; index < roads.length; index += 1) {
+    const road = roads[index];
+    distances[index] = cumulativeDistances(road.points);
+    infos[index] = structureInfo(road);
+    bounds[index] = boundsOf(road.points);
+  }
+  // Candidate lookup by area: a special road only ever meets roads filed in the cells its
+  // own bounding box covers. Indices rather than roads, so the crossing list can be kept
+  // in input order without sorting by id.
+  const grid = createSpatialGrid(
+    bounds.map((_, index) => index),
+    (index) => (Number.isFinite(bounds[index].minX) ? bounds[index] : null),
+    { cellMeters: CROSSING_GRID_CELL_METERS },
+  );
+  return { roads, distances, infos, bounds, grid };
+}
+
+function* crossingsFromIndexJob({ roads, distances, infos, bounds, grid }: RoadIndex): Generator<void, RoadCrossing[], void> {
+  const crossings: RoadCrossing[] = [];
+  let pairs = 0;
+
+  // "No separation evidence at all" is the only case worth skipping outright (see
+  // hasSeparationEvidence). Anything else — including two same-layer bridges, which do
+  // carry evidence, just not enough to resolve which is above — is worth searching so
+  // resolveCrossing's own 'unresolved' outcome has a chance to surface.
+  const special: number[] = [];
+  for (let index = 0; index < roads.length; index += 1) {
+    if (hasSeparationEvidence(infos[index])) special.push(index);
+  }
+  if (!special.length) return crossings;
+
+  // Stamp-marking instead of a fresh Set per special road: a road filed in four cells
+  // would otherwise be considered four times over, and allocating and clearing a Set for
+  // every bridge costs more than the search it guards. -1 can never be a road index, so
+  // the array needs no reset between roads.
+  const consideredBy = new Int32Array(roads.length).fill(-1);
+  const candidates: number[] = [];
+
+  for (const indexA of special) {
+    const boundsA = bounds[indexA];
+    if (!Number.isFinite(boundsA.minX)) continue;
+    candidates.length = 0;
+    grid.forEachNear(boundsA, (indexB) => {
+      if (consideredBy[indexB] === indexA) return;
+      consideredBy[indexB] = indexA;
+      candidates.push(indexB);
+    });
+    // Input order, so the crossing list comes out exactly as the unindexed search's did.
+    candidates.sort((a, b) => a - b);
+
+    const roadA = roads[indexA];
+    const infoA = infos[indexA];
+    for (const indexB of candidates) {
+      if (indexA === indexB) continue;
+      pairs += 1;
+      if (pairs > CROSSING_PAIRS_PER_SLICE) {
+        pairs = 0;
+        yield;
+      }
+      // A special/special pair is reachable from both sides: take it from the earlier
+      // road only, which is what the old first-come pair set amounted to.
+      if (indexB < indexA && hasSeparationEvidence(infos[indexB])) continue;
+      if (!boundsOverlap(boundsA, bounds[indexB])) continue;
+      crossings.push(...crossingsBetween(
+        roadA, infoA, distances[indexA],
+        roads[indexB], infos[indexB], distances[indexB],
+      ));
+    }
+  }
+  return crossings;
+}
+
+export interface RoadElevationSample {
+  distanceAlong: number;
+  point: LocalPoint;
+  height: number;
+  /**
+   * The road's own at-grade height here — its class base, or just clear of the terrain it
+   * crosses — so `height - grade` is how far grade separation actually lifted it. Absent
+   * on a hand-built profile, where the caller's class base stands in for it.
+   *
+   * Measuring lift from the class base alone counted a road following the bank of a wood
+   * as standing a metre in the air: it grew a deck slab and lost the dissolve at its tips.
+   */
+  grade?: number;
+  /**
+   * How much higher the road's `+offset` kerb stands than its `-offset` one (see
+   * roadRibbonFrames), with `height` at the centre between them. Non-zero only where the
+   * road lies on a bank that rises across it; absent means level.
+   */
+  tilt?: number;
+}
+
+export interface RoadElevationProfile {
+  roadId: string;
+  structure: RoadStructure;
+  layer: number;
+  /** The road's own paved width, carried here so `roadElevationAtPoint` can answer
+   * "which deck covers this point" from the profile map alone — see its doc comment. */
+  width: number;
+  samples: RoadElevationSample[];
+  /** Crossings involving this road that neither structure nor layer could resolve —
+   * surfaced for debug inspection instead of an assumed height. */
+  unresolvedCrossings: RoadCrossing[];
+  /** How far each end's ribbon reaches past its last sample (extendRoadEndpoints), where
+   * trimJoinedStubs cut it short of the full extension. The deck, its colliders and the
+   * surface physics stands on are all laid through these. */
+  stubs?: { start: number; end: number };
+  /** Set on a way that is part of a deck sheet (bridgeDecks.ts): `roadElevationAtPoint`
+   * answers with the sheet's own surface there, which is attached, rather than with this
+   * way's, which the sheet blends into its neighbours' across the seams between them. */
+  sheeted?: true;
+  /** A drivable tunnel (`'tube'`), or a road its dig was carried out into (`'approach'`):
+   * the ways the tunnel planner (tunnelPlan.ts) builds tubes and cuttings along. Absent on
+   * every other road, a dug footpath underpass's approaches included. */
+  tunnel?: 'tube' | 'approach';
+}
+
+/**
+ * How far a road stands over bare ground, before threeWorld.ts's `roadSurfaceElevation`
+ * adds its class step. One constant, which that function and the profile builder both
+ * read, so a profiled road and a plain one agree on where "at grade" is.
+ *
+ * Physics stands on the bare terrain under a plain road and on this under a profiled one,
+ * so it is also the gap between what a tyre or a foot rests on and the asphalt drawn over
+ * it, and the step where the two kinds of road meet. At 14cm the ribbon painted over the
+ * bottom of every tyre and both feet, and a car leaving a profiled road dropped off a
+ * kerb. Coplanar layers are separated by DEPTH_BIAS in the road shader now, not by height,
+ * so this only has to keep the ribbon visibly on top of the ground plane.
+ */
+export const ROAD_BASE_ELEVATION = 0.03;
+/**
+ * Clearance a road keeps over a park/landuse mound it runs across, measured from the taller
+ * of the drawn bank and the solved one (see terrainBankEnvelope), so it only has to keep
+ * the two out of each other's depth pixels — the same job, and the same size, as the base.
+ * Before the drape sampled the ground under every bend, the road chorded across banks
+ * between its vertices and needed more than this to stay out of them.
+ */
+export const ROAD_TERRAIN_CLEARANCE = 0.03;
+/** Meters of elevation change allowed per meter traveled on a grade-separation approach
+ * ramp. At 6% a 4.9m crossing clearance ramps out over about 80m, shallower than a car
+ * park entrance. Terrain is no longer smoothed with it: a road over a mound follows the
+ * bank (see drapeRoadPolyline). */
+const ROAD_ELEVATION_MAX_SLOPE = 0.06;
+
+/**
+ * How far a pier's deck stands over the water under it. Enough that a body on it is plainly
+ * out of the water (the runtime swims a body whose ground is within 10cm of the surface),
+ * and no more than a step: a pier whose first vertex is already over the water starts at
+ * this height straight off the quay, and a body only finds ground within 30cm of its feet.
+ */
+export const PIER_FREEBOARD = 0.25;
+
+/** How far a bridge deck's underside sits below its top surface, in meters — see
+ * `deckThicknessProfile` in `threeWorld.ts`, which extrudes the slab, and
+ * `bridgeDeckColliders`, which gives that slab its collision box. Enough to read as a slab
+ * looking up from underneath without exaggerating the deck past what a real girder
+ * bridge's structural depth would be at this scale. It lives here rather than with the
+ * geometry because the clearance below has to be measured from the underside: a deck
+ * lifted by only the headroom would leave its own slab hanging in that headroom. */
+export const BRIDGE_DECK_THICKNESS = 0.4;
+
+/** Vertical clearance a road resolved "above" a crossing keeps over whatever it passes
+ * over — enough for ordinary road/bus traffic underneath, not a rail loading gauge.
+ * Measured to the deck's *underside*, so the slab's own depth is added on top. */
+export const CROSSING_VERTICAL_CLEARANCE = 4.5 + BRIDGE_DECK_THICKNESS;
+
+/**
+ * How far a drivable tunnel's road lies under the ground over it, along its whole length:
+ * five metres of headroom (the crossing clearance and the lights), the roof, and a margin
+ * so the roof never shows through the landuse relief laid over it. Dug only where it
+ * crossed a street, as tunnels used to be, a tunnel under a park stayed at grade on the
+ * flat world, and there is no tube to drive through at grade.
+ */
+export const TUNNEL_DEPTH = 6;
+
+/**
+ * How high a road tagged `bridge` stands over its own terrain baseline even where nothing
+ * crosses underneath it.
+ *
+ * Crossing resolution alone only ever lifts a bridge that meets another *road*, and in a
+ * city built on water most bridges cross none: they span a channel, a rail cut or a park,
+ * so every one of them rendered as a ribbon lying 14cm above the water it was supposed to
+ * carry traffic over. A deck is a deck because it was tagged one — that is source
+ * evidence, exactly like `structure` is everywhere else in this module — so a tagged span
+ * gets a deck's height whether or not the crossing search found something beneath it.
+ *
+ * Deliberately far below CROSSING_VERTICAL_CLEARANCE: this is "stands clear of what it
+ * spans", not "a bus fits underneath". Where a crossing *is* found, the clearance it asks
+ * for is larger and wins outright.
+ */
+export const BRIDGE_MIN_DECK_LIFT = 2.2;
+
+/**
+ * The lift a span of this length is actually given, which is the ceiling above capped by
+ * what the bridge's own length can pay for: at `maxGrade`, a lift of `L` needs `L/maxGrade`
+ * meters of approach ramp on each side, so capping the lift at `spanLength * maxGrade`
+ * keeps each ramp no longer than the bridge it serves.
+ *
+ * Without the cap a six-metre footbridge over a ditch — which OSM tags exactly like a
+ * motorway viaduct — would climb the full ceiling and push a 37m ramp into the footpaths at
+ * both ends, turning a kerb-height hump into the largest earthwork in the neighbourhood.
+ */
+export function bridgeDeckLift(spanLength: number, maxGrade: number, ceiling = BRIDGE_MIN_DECK_LIFT): number {
+  return Math.max(0, Math.min(ceiling, spanLength * maxGrade));
+}
+
+/**
+ * Lift above a road's own ground baseline at which it stops being a ribbon lying on the
+ * ground and starts being a deck standing over it. Terrain clearance alone can only ever
+ * account for a landuse mound, and the tallest of those (a wood) tops out near 1.1m plus
+ * ROAD_TERRAIN_CLEARANCE — so anything past this is grade separation, not a road riding
+ * over a park boundary. Rendering reads it to decide which geometry needs to occlude
+ * what passes underneath (see threeWorld.ts's road block).
+ */
+export const ROAD_DECK_LIFT = 1.5;
+
+/** True if any part of this profile stands a deck's height over its own at-grade surface
+ * — each sample's `grade` where the profile carries one, otherwise `baseElevation`, which
+ * is the caller's to supply because the class-based offset lives in threeWorld.ts
+ * (`roadSurfaceElevation`). */
+export function isElevatedRoadProfile(profile: RoadElevationProfile, baseElevation: number): boolean {
+  for (const sample of profile.samples) {
+    if (sample.height - (sample.grade ?? baseElevation) > ROAD_DECK_LIFT) return true;
+  }
+  return false;
+}
+
+/** A road within this of its own grade is at grade: a profile that touches nothing it
+ * has to clear is laid exactly on its grade (drapeRoadPolyline). */
+const AT_GRADE = 0.01;
+
+/**
+ * Whether `profile` lies at grade, neither lifted nor dug, everywhere within `reach` of
+ * `distanceAlong` it. Exact for the piecewise-linear lift between samples: its extremes on
+ * the window are at the samples inside it and at the window's two ends.
+ *
+ * A road the grade-separation search touched gets a profile end to end, raised only where
+ * it climbs, and most of one is the street it always was: on the cached map 1207 of 2725
+ * roads in range, and asking only whether a road had a profile left 604 of its junctions
+ * as overlapping ribbons.
+ */
+export function atGradeAround(profile: RoadElevationProfile, distanceAlong: number, reach: number, baseElevation: number): boolean {
+  const from = distanceAlong - reach;
+  const to = distanceAlong + reach;
+  if (Math.abs(sampleRoadLift(profile, from, baseElevation)) > AT_GRADE) return false;
+  if (Math.abs(sampleRoadLift(profile, to, baseElevation)) > AT_GRADE) return false;
+  for (const sample of profile.samples) {
+    if (sample.distanceAlong < from || sample.distanceAlong > to) continue;
+    if (Math.abs(sample.height - (sample.grade ?? baseElevation)) > AT_GRADE) return false;
+  }
+  return true;
+}
+
+/**
+ * How far this road stands over its own at-grade surface `distanceAlong` its length, in the
+ * terms ROAD_DECK_LIFT is set in: zero on the ground, the deck's height off it on a bridge or
+ * a ramp. For anything placed beside a road, which needs to know whether that road is a
+ * street there or a structure.
+ */
+export function sampleRoadLift(profile: RoadElevationProfile, distanceAlong: number, baseElevation: number): number {
+  const samples = profile.samples;
+  if (samples.length === 0) return 0;
+  const lift = (sample: RoadElevationSample) => sample.height - (sample.grade ?? baseElevation);
+  if (samples.length === 1 || distanceAlong <= samples[0].distanceAlong) return lift(samples[0]);
+  const lastIndex = samples.length - 1;
+  if (distanceAlong >= samples[lastIndex].distanceAlong) return lift(samples[lastIndex]);
+  for (let index = 1; index <= lastIndex; index += 1) {
+    if (distanceAlong <= samples[index].distanceAlong) {
+      const prev = samples[index - 1];
+      const curr = samples[index];
+      const span = curr.distanceAlong - prev.distanceAlong;
+      const t = span > 1e-9 ? (distanceAlong - prev.distanceAlong) / span : 0;
+      return lerp(lift(prev), lift(curr), t);
+    }
+  }
+  return lift(samples[lastIndex]);
+}
+
+/**
+ * How close two road vertices have to be, in meters, to count as the same physical node.
+ *
+ * Two OSM ways that share a junction node are decoded independently and their
+ * coordinates are quantized to the vector tile's own extent grid (roughly 0.3m at z14),
+ * so their copies of that node rarely land on the same float. Wide enough to absorb
+ * that, far narrower than any road's width, so two genuinely distinct nodes a lane apart
+ * never merge into one.
+ *
+ * Crossings are deliberately *not* found this way: grade-separated ways do not share a
+ * node in OSM precisely because they do not meet, which is what makes vertex coincidence
+ * the right evidence for "these two roads are physically joined and must agree on a
+ * height here" — see propagateRampsAcrossJunctions.
+ */
+const JUNCTION_SNAP_METERS = 0.75;
+
+/** Side of one cell in the shared-node lookup's grid, in meters. Small enough that a
+ * lookup scans a handful of vertices rather than a whole neighbourhood's worth, large
+ * enough that a 2.8km fetch files ~100k vertices into tens of thousands of buckets
+ * rather than millions. */
+const JUNCTION_CELL_METERS = 20;
+
+interface RoadNode {
+  roadIndex: number;
+  vertex: number;
+}
+
+/**
+ * A hash grid over every road *vertex*, so "which other roads have a vertex at this
+ * point" is a lookup over the four cells the snap radius can straddle rather than a scan
+ * of the whole road set.
+ *
+ * Built lazily and only once per `buildRoadElevationProfiles` call, and only when
+ * something actually needs a ramp propagated — a snapshot with no grade separation in it
+ * never pays for this at all. Cell keys are packed integers rather than strings: filing
+ * a hundred thousand vertices is the whole cost of the structure, and string keys were
+ * what made the old crossing search's own bookkeeping dominate the build.
+ */
+/** Roads filed into the node index between yields. Filed whole, the index over a central
+ * Stockholm snapshot's 23 000 roads was 13 to 33ms of one slice. */
+const NODE_INDEX_ROADS_PER_SLICE = 2_000;
+
+function* createNodeIndexJob(roads: WorldRoad[]): Generator<void, (point: LocalPoint, excludeRoadIndex: number) => RoadNode[], void> {
+  const cellOf = (value: number) => Math.floor(value / JUNCTION_CELL_METERS);
+  // Packing offset: keeps a negative cell index (the world origin is a spawn point, not a
+  // corner) positive before it is folded into one number.
+  const CELL_ORIGIN = 1 << 15;
+  const keyOf = (cellX: number, cellZ: number) => (cellX + CELL_ORIGIN) * (1 << 16) + (cellZ + CELL_ORIGIN);
+
+  const cells = new Map<number, RoadNode[]>();
+  for (let roadIndex = 0; roadIndex < roads.length; roadIndex += 1) {
+    const points = roads[roadIndex].points;
+    for (let vertex = 0; vertex < points.length; vertex += 1) {
+      const point = points[vertex];
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) continue;
+      const key = keyOf(cellOf(point.x), cellOf(point.z));
+      const bucket = cells.get(key);
+      if (bucket) bucket.push({ roadIndex, vertex });
+      else cells.set(key, [{ roadIndex, vertex }]);
+    }
+    if ((roadIndex + 1) % NODE_INDEX_ROADS_PER_SLICE === 0) yield;
+  }
+
+  return (point, excludeRoadIndex) => {
+    const found: RoadNode[] = [];
+    const loX = cellOf(point.x - JUNCTION_SNAP_METERS);
+    const hiX = cellOf(point.x + JUNCTION_SNAP_METERS);
+    const loZ = cellOf(point.z - JUNCTION_SNAP_METERS);
+    const hiZ = cellOf(point.z + JUNCTION_SNAP_METERS);
+    for (let cellX = loX; cellX <= hiX; cellX += 1) {
+      for (let cellZ = loZ; cellZ <= hiZ; cellZ += 1) {
+        const bucket = cells.get(keyOf(cellX, cellZ));
+        if (!bucket) continue;
+        for (const node of bucket) {
+          if (node.roadIndex === excludeRoadIndex) continue;
+          const other = roads[node.roadIndex].points[node.vertex];
+          if (Math.abs(other.x - point.x) > JUNCTION_SNAP_METERS) continue;
+          if (Math.abs(other.z - point.z) > JUNCTION_SNAP_METERS) continue;
+          found.push(node);
+        }
+      }
+    }
+    return found;
+  };
+}
+
+/** A road's at-grade height over ground standing at `ground`: its class base, or just clear
+ * of the terrain where that is higher. The one formula for it, so a profiled road and a
+ * plain one agree on where "at grade" is. */
+function gradeHeight(ground: number, base: number): number {
+  return ground > 0 ? Math.max(base, ground + ROAD_TERRAIN_CLEARANCE) : base;
+}
+
+/** In the relief frame: over the landuse relief, leaving out the real ground under it,
+ * which the road's datum adds once the profile is built (roadDatum.ts). */
+function groundDefaultHeight(point: LocalPoint, terrain: TerrainIndex, base: number): number {
+  return gradeHeight(terrainReliefAtIndexed(point, terrain), base);
+}
+
+/**
+ * A road's at-grade surface at (x, z) in the world's own heights: its class base, or just
+ * clear of the relief, over the real ground there. The one formula outside the drape for
+ * where a street lies, for the junction patches, fills and crossings laid between ribbons
+ * and the pavements beside them. `envelope` clears the drawn bank as well as the solved one
+ * (terrain.ts's terrainBankEnvelope), as a surface lying on it has to.
+ */
+export function roadGradeAtXZ(x: number, z: number, base: number, index: TerrainIndex, envelope = true): number {
+  const relief = envelope ? terrainReliefEnvelopeAtXZIndexed(x, z, index) : terrainReliefAtXZIndexed(x, z, index);
+  const grade = gradeHeight(relief, base);
+  return index.elevation ? grade + index.elevation.heightAt(x, z) : grade;
+}
+
+/**
+ * `roadGradeAtXZ` in the relief frame: over the landuse relief alone, leaving the real
+ * ground out. For the road surface (roadSurfaceMesh.ts), which is built over the relief and
+ * laid on the real ground by the lattice drape, like the landuse it lies on.
+ */
+export function roadReliefGradeAtXZ(x: number, z: number, base: number, index: TerrainIndex): number {
+  return gradeHeight(terrainReliefEnvelopeAtXZIndexed(x, z, index), base);
+}
+
+/**
+ * Parameters in (0, 1) along `a→b` where it crosses a crease of the elevation grid's
+ * triangulation — a column, a row or a cell diagonal — appended to `out`. Between two of
+ * them the ground under the line is one plane, so a road with a vertex on each lies on it
+ * exactly. For the profiles physics stands on; what is drawn is cut on the lattice anyway
+ * (latticeDrape.ts).
+ */
+function pushElevationBreaks(ax: number, az: number, bx: number, bz: number, elevation: ElevationSampler, out: number[]): void {
+  const inverse = 1 / elevation.cellSize;
+  const u0 = (ax - elevation.minX) * inverse;
+  const v0 = (az - elevation.minZ) * inverse;
+  const du = (bx - ax) * inverse;
+  const dv = (bz - az) * inverse;
+  const crossings = (start: number, delta: number) => {
+    if (Math.abs(delta) < 1e-9) return;
+    const end = start + delta;
+    for (let line = Math.ceil(Math.min(start, end)); line <= Math.floor(Math.max(start, end)); line += 1) {
+      const t = (line - start) / delta;
+      if (t > 1e-6 && t < 1 - 1e-6) out.push(t);
+    }
+  };
+  crossings(u0, du);
+  crossings(v0, dv);
+  crossings(u0 - v0, du - dv);
+}
+
+/**
+ * A road's polyline laid over the terrain: the input vertices plus a vertex everywhere the
+ * ground under it changes slope (see terrain.ts's terrainBreaksAlongSegment), each with
+ * both kerbs clear of the ground under them.
+ *
+ * This is what replaced a per-vertex terrain sample smoothed by a 6% slope limiter. Sampled
+ * only at its own vertices a road ran straight through any mound between two of them —
+ * vector tiles are full of 40m straights — and the limiter that hid the spikes lifted the
+ * ribbon up to 0.8m over the bank the wheels were actually driving on. Following the ground
+ * directly removes both, and draws the bank the car already climbs.
+ *
+ * Across its width the ribbon tilts rather than staying level: each kerb sits just clear of
+ * its own ground, and both rise together only as far as the centreline needs. A level
+ * cross-section has to clear the higher kerb everywhere, so a road meeting a bank at an
+ * angle, or running along a wood with one kerb up its slope, was carried as a flat shelf up
+ * to a metre over the ground under its other half.
+ *
+ * `profile`, when given, is the road's own height at each input vertex and the at-grade
+ * baseline that height was lifted or dug from. Where grade separation raised the road,
+ * neither kerb goes below that height (an inserted vertex interpolates it), so a deck is
+ * level and two ways sharing a raised node still meet there exactly. Where it dug the road
+ * in, the road is meant to be under the ground and stays level at the dug height. Where it
+ * did neither, the road is simply draped, the same as one with no profile.
+ *
+ * Every input vertex is kept — miters and the tip dissolve are keyed on them — while an
+ * inserted one is dropped again wherever the surface would be straight through it anyway,
+ * so a road with no terrain near it comes back exactly as it went in.
+ */
+export function drapeRoadPolyline(
+  points: readonly LocalPoint[],
+  width: number,
+  base: number,
+  terrainIndex: TerrainIndex,
+  profile?: { heights: readonly number[]; baselines: readonly number[] },
+  options: { elevationBreaks?: boolean } = {},
+): DrapedRoadPolyline {
+  const count = points.length;
+  // Heights come out in the world's own terms: the relief drape over the real ground. The
+  // profile handed in is in them too (its datum added, see roadDatum.ts).
+  const elevation = terrainIndex.elevation;
+  const elevationBreaks = options.elevationBreaks === true && elevation !== null;
+  const half = width / 2;
+  // The ground at which terrain clearance takes over from the class base (gradeHeight).
+  const floor = base - ROAD_TERRAIN_CLEARANCE;
+  // A frame needs a neighbour to point along; a lone point is draped as a dot.
+  const frames = count >= 2 ? roadRibbonFrames(points, width) : points.map(() => LEVEL_FRAME);
+  const raisedAt = (vertex: number) => profile !== undefined
+    && profile.heights[vertex] > profile.baselines[vertex] + JUNCTION_HEIGHT_EPSILON;
+  const dugAt = (vertex: number) => profile !== undefined
+    && profile.heights[vertex] < profile.baselines[vertex] - JUNCTION_HEIGHT_EPSILON;
+  const outPoints: LocalPoint[] = [];
+  const elevations: number[] = [];
+  const grades: number[] = [];
+  const tilts: number[] = [];
+  const distances: number[] = [];
+  const original: boolean[] = [];
+  /** The height of the polygons flat under the whole segment being draped; `segmentNear`
+   * holds the rest (see settleSegmentTerrain). */
+  let segmentFlat = 0;
+  /** The same again for the one cross-section being sampled: `sampleNear`, narrowed from
+   * `segmentNear`, and the height of the ones flat under all of it. */
+  let sampleFlat = 0;
+  const gradeAt = elevation
+    ? (x: number, z: number) => gradeHeight(terrainEnvelopeHeightAmong(x, z, sampleNear, sampleFlat), base) + elevation.heightAt(x, z)
+    : (x: number, z: number) => gradeHeight(terrainEnvelopeHeightAmong(x, z, sampleNear, sampleFlat), base);
+
+  /** `height` is the profile's height here where it raised (or, with `dug`, dug) the road,
+   * and null where the road is at grade. */
+  const emit = (
+    x: number, z: number, offsetX: number, offsetZ: number,
+    distance: number, height: number | null, dug: boolean, isOriginal: boolean,
+  ) => {
+    // Narrowed again to this cross-section: a road on the bank of one polygon is usually
+    // on the plateau of every other one near it, and settling those once here spares
+    // each of the dozen questions below a point-in-ring test against them.
+    sampleNear.length = 0;
+    sampleFlat = segmentNear.length === 0 ? segmentFlat : Math.max(segmentFlat, settleTerrainInBox(
+      Math.min(x - offsetX, x + offsetX), Math.max(x - offsetX, x + offsetX),
+      Math.min(z - offsetZ, z + offsetZ), Math.max(z - offsetZ, z + offsetZ),
+      segmentNear, sampleNear,
+    ));
+    const centre = gradeAt(x, z);
+    let plus = gradeAt(x + offsetX, z + offsetZ);
+    let minus = gradeAt(x - offsetX, z - offsetZ);
+    // Two vertices across means a straight cross-section, so ground standing proud of the
+    // line between the kerbs — the upper half of a bank the road lies across, a strip
+    // narrower than the road, the ridge where a road cuts the corner of a wood — lifts
+    // both kerbs together.
+    let sag = centre - (plus + minus) / 2;
+    // Only a polygon taller than the lower kerb less the clearance can reach past that line,
+    // since each kerb already stands the clearance over its own ground. That, not the kerbs
+    // and centre agreeing, is what lets the look across be skipped: a verge lying between
+    // the centreline and one kerb meets none of the three, and skipping on their agreement
+    // left it standing through the asphalt. The height test also spares the search every
+    // lower bank under a road on a plateau, which is most of what a cross-section takes in.
+    // In the relief frame: the polygons' heights are over the ground.
+    const lowest = Math.min(plus, minus) - ROAD_TERRAIN_CLEARANCE
+      - (elevation ? Math.max(elevation.heightAt(x + offsetX, z + offsetZ), elevation.heightAt(x - offsetX, z - offsetZ)) : 0);
+    lateralNear.length = 0;
+    for (const bounds of sampleNear) if (bounds.height > lowest) lateralNear.push(bounds);
+    if (lateralNear.length > 0) {
+      // Every contour the cross-section crosses, which is where the ground across it bends:
+      // between two of them it is straight to within the drape's tolerance, so clearing
+      // these clears all of it. A fixed handful of points across (the quarter points) left
+      // a 12m road meeting a wood at 45 degrees six centimetres into the top of the bank,
+      // which steepens across the road faster than the points were spaced.
+      const mid = (plus + minus) / 2;
+      const fall = (plus - minus) / 2;
+      lateralBreaks.length = 0;
+      terrainBreaksAmong(x - offsetX, z - offsetZ, x + offsetX, z + offsetZ, 0, lateralNear, lateralBreaks, floor);
+      for (const t of lateralBreaks) {
+        const fraction = 2 * t - 1;
+        sag = Math.max(sag, gradeAt(x + offsetX * fraction, z + offsetZ * fraction) - (mid + fall * fraction));
+      }
+    }
+    if (sag > 0) { plus += sag; minus += sag; }
+    const grade = (plus + minus) / 2;
+    if (height !== null) {
+      if (dug) { plus = height; minus = height; } else { plus = Math.max(plus, height); minus = Math.max(minus, height); }
+    }
+    outPoints.push({ x, z });
+    elevations.push((plus + minus) / 2);
+    grades.push(grade);
+    tilts.push(plus - minus);
+    distances.push(distance);
+    original.push(isOriginal);
+  };
+
+  let distance = 0;
+  for (let vertex = 0; vertex < count; vertex += 1) {
+    const a = points[vertex];
+    const frame = frames[vertex];
+    // The last vertex keeps the last segment's polygons, whose box already covers its kerbs.
+    if (vertex < count - 1 || count === 1) segmentFlat = settleSegmentTerrain(points, frames, vertex, half, terrainIndex);
+    const vertexDug = dugAt(vertex);
+    emit(
+      a.x, a.z, frame.offsetX, frame.offsetZ, distance,
+      vertexDug || raisedAt(vertex) ? profile!.heights[vertex] : null, vertexDug, true,
+    );
+    if (vertex >= count - 1) break;
+    const b = points[vertex + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const length = Math.hypot(dx, dz);
+    drapeBreaks.length = 0;
+    if (segmentNear.length > 0 && length > 0) {
+      terrainBreaksAmong(a.x, a.z, b.x, b.z, half, segmentNear, drapeBreaks, floor);
+      pushOutlineBreaks(a.x, a.z, dx, dz, length, half, floor, drapeBreaks);
+    }
+    if (elevationBreaks && length > 0) pushElevationBreaks(a.x, a.z, b.x, b.z, elevation!, drapeBreaks);
+    if (drapeBreaks.length > 0 && length > 0) {
+      drapeBreaks.sort(ascending);
+      // Inserted vertices are collinear, so their frame is the segment's own normal at
+      // the road's plain half-width — exactly what roadRibbonFrames will give them.
+      const offsetX = (-dz / length) * half;
+      const offsetZ = (dx / length) * half;
+      const dug = dugAt(vertex) || dugAt(vertex + 1);
+      const held = dug || raisedAt(vertex) || raisedAt(vertex + 1);
+      let previous = 0;
+      for (const t of drapeBreaks) {
+        const along = t * length;
+        if (along - previous < DRAPE_MIN_SPACING || length - along < DRAPE_MIN_SPACING) continue;
+        previous = along;
+        emit(
+          a.x + dx * t, a.z + dz * t, offsetX, offsetZ, distance + along,
+          held ? profile!.heights[vertex] + (profile!.heights[vertex + 1] - profile!.heights[vertex]) * t : null,
+          dug, false,
+        );
+      }
+    }
+    distance += length;
+  }
+
+  const kept = simplifiedDrape([elevations, grades, tilts], distances, original);
+  if (kept.length === outPoints.length) return { points: outPoints, elevations, grades, tilts, distances };
+  return {
+    points: kept.map((index) => outPoints[index]),
+    elevations: kept.map((index) => elevations[index]),
+    grades: kept.map((index) => grades[index]),
+    tilts: kept.map((index) => tilts[index]),
+    distances: kept.map((index) => distances[index]),
+  };
+}
+
+const LEVEL_FRAME = { normalX: 0, normalZ: 0, offsetX: 0, offsetZ: 0 };
+
+/** The polygons whose bank reaches the segment being draped, and of those the ones whose
+ * bank reaches the cross-section being sampled. Module scratch, refilled per segment and
+ * per sample, so draping allocates only what it returns. */
+const segmentNear: TerrainClearance[] = [];
+const sampleNear: TerrainClearance[] = [];
+/** Of `sampleNear`, the polygons tall enough to stand proud of the cross-section. */
+const lateralNear: TerrainClearance[] = [];
+
+/**
+ * Narrows the terrain to the ribbon between vertex `segment` and the next one — both ends'
+ * mitered kerbs and the plain kerbs of the segment between — and settles it (see terrain.ts's
+ * settleTerrainInBox): `segmentNear` is refilled with the polygons whose bank reaches it,
+ * and the return value is the height of the ones it lies flat on. Every ground query and
+ * break search the drape makes along the segment then reads only those.
+ */
+function settleSegmentTerrain(
+  points: readonly LocalPoint[],
+  frames: readonly { offsetX: number; offsetZ: number }[],
+  segment: number,
+  half: number,
+  terrainIndex: TerrainIndex,
+): number {
+  const a = points[segment];
+  const b = points[Math.min(points.length - 1, segment + 1)];
+  const length = Math.hypot(b.x - a.x, b.z - a.z);
+  // The plain kerbs of the segment's inserted vertices, which a sharp miter at either end
+  // can tuck inside its own corners.
+  const spreadX = length > 0 ? Math.abs((b.z - a.z) / length) * half : 0;
+  const spreadZ = length > 0 ? Math.abs((b.x - a.x) / length) * half : 0;
+  const frameA = frames[segment];
+  const frameB = frames[Math.min(points.length - 1, segment + 1)];
+  const reachX = Math.max(spreadX, Math.abs(frameA.offsetX), Math.abs(frameB.offsetX));
+  const reachZ = Math.max(spreadZ, Math.abs(frameA.offsetZ), Math.abs(frameB.offsetZ));
+  const minX = Math.min(a.x, b.x) - reachX;
+  const maxX = Math.max(a.x, b.x) + reachX;
+  const minZ = Math.min(a.z, b.z) - reachZ;
+  const maxZ = Math.max(a.z, b.z) + reachZ;
+  segmentNear.length = 0;
+  return settleTerrainInBox(
+    minX, maxX, minZ, maxZ,
+    terrainIndexCandidatesInBox(minX, maxX, minZ, maxZ, terrainIndex),
+    segmentNear,
+  );
+}
+
+/** How far either side of a vertical-sided polygon's corner (ramp 0) the cross-sections
+ * pushOutlineBreaks adds go — terrain.ts's STEP_BREAK_OFFSET, for the same reason. */
+const OUTLINE_STEP_OFFSET = 0.06;
+/** Up a sharp corner's ridge, no further than this to where its bank tops out: a sliver of
+ * a corner tops out further than any road it is under could reach. */
+const CORNER_RIDGE_REACH = 60;
+
+/**
+ * Cross-sections where a nearby polygon's outline turns inside the ribbon, and a ramp's
+ * width either side of each, as parameters along the segment appended to `out`.
+ *
+ * The break search follows the centreline and both kerbs, and a polygon lying between two
+ * of those lines — a verge or a median under a ribbon wider than the road — crosses none of
+ * them. No cross-section was ever taken beside it, so it stood through the asphalt however
+ * the look across was done. Its outline turning is where the ground across the road starts
+ * and stops changing along it, and a ramp further in is where its bank tops out.
+ *
+ * At a sharp corner the bank tops out further in than a ramp: the two sides' banks meet in
+ * a ridge up the corner's bisector, which reaches the full height a ramp over the sine of
+ * half the corner's angle from it (CORNER_RIDGE_REACH at most). A grass gore ending in a wedge seven
+ * degrees across, its tip under a motorway's right lane, climbed for ten metres between the
+ * centreline and the kerb, and the road ran straight from a cross-section at the tip to one
+ * past the wedge, under the ridge's shoulder.
+ */
+function pushOutlineBreaks(
+  ax: number, az: number, dx: number, dz: number,
+  length: number, half: number, floor: number,
+  out: number[],
+): void {
+  const ux = dx / length;
+  const uz = dz / length;
+  for (const bounds of segmentNear) {
+    // Ground no higher than the floor leaves the road on its class base (gradeHeight).
+    if (!(bounds.height > floor)) continue;
+    const reach = bounds.ramp > 0 ? bounds.ramp : OUTLINE_STEP_OFFSET;
+    const ring = bounds.ring;
+    for (let index = 0; index < ring.length; index += 1) {
+      const vertex = ring[index];
+      const rx = vertex.x - ax;
+      const rz = vertex.z - az;
+      if (Math.abs(rx * uz - rz * ux) >= half) continue;
+      const along = rx * ux + rz * uz;
+      if (along <= -reach || along >= length + reach) continue;
+      if (along - reach > 0) out.push((along - reach) / length);
+      if (along > 0 && along < length) out.push(along / length);
+      if (along + reach < length) out.push((along + reach) / length);
+      if (!(bounds.ramp > 0)) continue;
+      // The corner's two sides, out from it, skipping the closing repeat of the first point.
+      const last = ring.length - 1;
+      const closed = ring[0].x === ring[last].x && ring[0].z === ring[last].z;
+      const before = ring[index > 0 ? index - 1 : closed ? last - 1 : last];
+      const after = ring[index < last ? index + 1 : closed ? 1 : 0];
+      const px = before.x - vertex.x;
+      const pz = before.z - vertex.z;
+      const nx = after.x - vertex.x;
+      const nz = after.z - vertex.z;
+      const lengthP = Math.hypot(px, pz);
+      const lengthN = Math.hypot(nx, nz);
+      if (!(lengthP > 0 && lengthN > 0)) continue;
+      // Up the bisector of the angle between the two sides: inside a sharp corner, out from
+      // a reflex one, where the extra cross-section is straight and dropped again.
+      const cos = Math.max(-1, Math.min(1, (px * nx + pz * nz) / (lengthP * lengthN)));
+      const halfSine = Math.sqrt((1 - cos) / 2);
+      const bx = px / lengthP + nx / lengthN;
+      const bz = pz / lengthP + nz / lengthN;
+      const bisector = Math.hypot(bx, bz);
+      if (!(bisector > 0 && halfSine > 0)) continue;
+      const top = Math.min(CORNER_RIDGE_REACH, bounds.ramp / halfSine);
+      const ridge = along + ((bx / bisector) * ux + (bz / bisector) * uz) * top;
+      if (ridge > 0 && ridge < length) out.push(ridge / length);
+    }
+  }
+}
+
+interface DrapedRoadPolyline {
+  points: LocalPoint[];
+  /** Centreline surface height at each point. */
+  elevations: number[];
+  /** At-grade height at each point — see RoadElevationSample.grade. */
+  grades: number[];
+  /** Cross-fall at each point — see RoadElevationSample.tilt. */
+  tilts: number[];
+  /** Distance along the polyline to each point. */
+  distances: number[];
+}
+
+/** Scratch for the per-segment break list, reused so draping a road allocates only what it
+ * returns. */
+const drapeBreaks: number[] = [];
+const lateralBreaks: number[] = [];
+const ascending = (a: number, b: number) => a - b;
+
+/** Two inserted vertices closer than this are one. The three lines a road is searched
+ * along (centre and kerbs) cross a bank a little apart from one another, and a vertex for
+ * each is a vertex whose terrain queries buy nothing; a vertical-sided step's pair of
+ * breaks is 12cm apart (see terrain.ts), so it survives. */
+const DRAPE_MIN_SPACING = 0.1;
+
+/** How far off the straight line through its neighbours an inserted vertex has to be to be
+ * worth keeping. Small next to the terrain clearance, so dropping one cannot put the road
+ * into the bank. */
+const DRAPE_TOLERANCE = 0.002;
+
+/** Indices of the drape samples worth keeping: every input vertex, plus each inserted one
+ * at which any of `channels` — the surface, its at-grade height (which deck thickness is
+ * measured from) and its cross-fall — actually bends. Greedy, and rechecks every vertex it
+ * has already dropped against the longer chord dropping one more would leave, so errors
+ * cannot accumulate along a run. */
+function simplifiedDrape(
+  channels: readonly (readonly number[])[],
+  distances: readonly number[],
+  original: readonly boolean[],
+): number[] {
+  const count = distances.length;
+  const kept: number[] = [0];
+  const onChord = (from: number, to: number, at: number) => {
+    const span = distances[to] - distances[from];
+    const f = span > 1e-9 ? (distances[at] - distances[from]) / span : 0;
+    for (const values of channels) {
+      if (Math.abs(values[at] - (values[from] + (values[to] - values[from]) * f)) > DRAPE_TOLERANCE) return false;
+    }
+    return true;
+  };
+  for (let index = 1; index < count - 1; index += 1) {
+    if (original[index]) { kept.push(index); continue; }
+    const anchor = kept[kept.length - 1];
+    let straight = true;
+    for (let dropped = anchor + 1; dropped <= index && straight; dropped += 1) {
+      straight = onChord(anchor, index + 1, dropped);
+    }
+    if (!straight) kept.push(index);
+  }
+  if (count > 1) kept.push(count - 1);
+  return kept;
+}
+
+/** Slope-limited dilation toward peaks: never below `raw`, and any rise is spread over
+ * at least `1/maxGrade` meters per meter of height, so a bridge's lift ramps in gently
+ * instead of stepping. */
+function maxTwoPass(raw: number[], segmentLength: number[], maxGrade: number): number[] {
+  const count = raw.length;
+  if (count < 2) return raw.slice();
+  const left = raw.slice();
+  for (let index = 1; index < count; index += 1) {
+    left[index] = Math.max(raw[index], left[index - 1] - segmentLength[index - 1] * maxGrade);
+  }
+  const right = raw.slice();
+  for (let index = count - 2; index >= 0; index -= 1) {
+    right[index] = Math.max(raw[index], right[index + 1] - segmentLength[index] * maxGrade);
+  }
+  return raw.map((_, index) => Math.max(left[index], right[index]));
+}
+
+/** The dual of `maxTwoPass`: slope-limited erosion toward troughs, never above `cap`.
+ * `cap` defaults to `Infinity` almost everywhere (no ceiling) except near a tunnel
+ * crossing, where it dips to the required under-clearance height and then loosens back
+ * toward `Infinity` at the same `maxGrade` moving away — the tunnel's own approach ramp. */
+function minTwoPass(cap: number[], segmentLength: number[], maxGrade: number): number[] {
+  const count = cap.length;
+  if (count < 2) return cap.slice();
+  const left = cap.slice();
+  for (let index = 1; index < count; index += 1) {
+    left[index] = Math.min(cap[index], left[index - 1] + segmentLength[index - 1] * maxGrade);
+  }
+  const right = cap.slice();
+  for (let index = count - 2; index >= 0; index -= 1) {
+    right[index] = Math.min(cap[index], right[index + 1] + segmentLength[index] * maxGrade);
+  }
+  return cap.map((_, index) => Math.min(left[index], right[index]));
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/** Height that would apply to `roadId` at `distanceAlong`, read out of its own already
+ * (terrain-only) baseline heights before any crossing adjustment — used to size the
+ * clearance the *other* side of a crossing needs, without a circular dependency on the
+ * other road's still-being-computed final profile. */
+function baselineHeightAt(baseline: ArrayLike<number>, cumDist: number[], distanceAlong: number): number {
+  if (distanceAlong <= cumDist[0]) return baseline[0];
+  const last = cumDist.length - 1;
+  if (distanceAlong >= cumDist[last]) return baseline[last];
+  for (let index = 1; index <= last; index += 1) {
+    if (distanceAlong <= cumDist[index]) {
+      const span = cumDist[index] - cumDist[index - 1];
+      const t = span > 1e-9 ? (distanceAlong - cumDist[index - 1]) / span : 0;
+      return lerp(baseline[index - 1], baseline[index], t);
+    }
+  }
+  return baseline[last];
+}
+
+/** The segment index whose span contains `distanceAlong`, so a crossing's clearance
+ * requirement can be applied to that segment's own two endpoints. */
+function segmentIndexAt(cumDist: number[], distanceAlong: number): number {
+  for (let index = 0; index < cumDist.length - 1; index += 1) {
+    if (distanceAlong <= cumDist[index + 1]) return index;
+  }
+  return Math.max(0, cumDist.length - 2);
+}
+
+/**
+ * Builds one `RoadElevationProfile` per road that actually needs one: any road carrying
+ * bridge/tunnel/ford/non-zero-layer evidence, any plain road resolved as the *other*
+ * side of one of those roads' crossings (needed to size that crossing's clearance, even
+ * though the plain road's own profile stays at its terrain baseline), and any road a
+ * lift or dig has to ramp out through to get back to ground level (see
+ * `propagateRampsAcrossJunctions`). Every other road — the overwhelming majority in an
+ * ordinary city block — never enters this map at all: `buildRoadGeometry` drapes those over
+ * the terrain itself (drapeRoadPolyline), at no cost to this builder. See
+ * `findRoadCrossings` for why the search itself is bounded the same way.
+ *
+ * Deterministic and order-independent: every crossing's clearance is sized off both
+ * sides' plain terrain-cleared baselines (computed once, lazily, per road), never off
+ * another road's own already-adjusted profile — so rebuilding from the same
+ * `roads`/`terrain` always yields byte-identical output regardless of road order.
+ */
+export function* buildRoadElevationProfilesJob(
+  roads: WorldRoad[],
+  terrain: TerrainClearance[] = [],
+  options: {
+    clearance?: number;
+    maxGrade?: number;
+    deckLift?: number;
+    baseElevation?: (road: WorldRoad) => number;
+    /**
+     * The caller's own index over `terrain`, when it has one. This function asks for the
+     * ground height once per point of every road it profiles — hundreds to thousands of
+     * queries against an array that holds ~1000 landuse polygons — and a linear scan per
+     * query was measured as the single dominant cost of the whole build (see
+     * `docs/performance/2026-09-04-road-elevation-terrain-index.md`). Omit it and an index
+     * is built here instead, which is still far cheaper than scanning; pass the one you
+     * already have to skip even that.
+     */
+    terrainIndex?: TerrainIndex;
+    /**
+     * Roads that stand on a deck over the water (piers), and the water surface at a point,
+     * or null on dry land. Without a deck a pier lay at street height on the water, and
+     * anyone walking out along it was in the lake and swam. See PIER_FREEBOARD.
+     */
+    waterDeck?: {
+      carries: (road: WorldRoad) => boolean;
+      surfaceAt: (x: number, z: number) => number | null;
+    };
+    /** Tunnels the world builds a tube for (tunnelScope.ts): dug TUNNEL_DEPTH under the
+     * ground along their whole length, with the dig carried out into their approaches. */
+    drivableTunnel?: (road: WorldRoad) => boolean;
+  } = {},
+): Generator<void, Map<string, RoadElevationProfile>, void> {
+  const clearance = options.clearance ?? CROSSING_VERTICAL_CLEARANCE;
+  const terrainIndex = options.terrainIndex ?? buildTerrainIndex(terrain);
+  const maxGrade = options.maxGrade ?? ROAD_ELEVATION_MAX_SLOPE;
+  const deckLiftCeiling = options.deckLift ?? BRIDGE_MIN_DECK_LIFT;
+  const baseElevationOf = options.baseElevation ?? (() => ROAD_BASE_ELEVATION);
+
+  // The road index below has no yield inside it, so it is bracketed instead (11ms over
+  // central Stockholm's 3 500 profiled roads). The ramp relaxation further down yields as
+  // it goes: bracketed, it was the longest slice left in a build there.
+  const index = indexRoads(roads);
+  yield;
+  // The real ground each road is measured from, solved once for every bridge and tunnel
+  // in range (roadDatum.ts). Everything below works in heights over it.
+  const structureDatums = yield* structureDatumsJob(
+    roads.map((road, position) => ({ points: road.points, structure: index.infos[position].structure })),
+    terrainIndex.elevation,
+  );
+  const datumOf = new Map<string, Float64Array>();
+  const roadIndexById = new Map(roads.map((road, position) => [road.id, position]));
+  const roadById = new Map(roads.map((road) => [road.id, road]));
+  const baseline = new Map<string, number[]>();
+  const cumDist = new Map<string, number[]>();
+  const segLengths = new Map<string, number[]>();
+  const rawTarget = new Map<string, number[]>();
+  const rawCap = new Map<string, number[]>();
+  const infoById = new Map<string, RoadStructureInfo>();
+  const unresolved = new Map<string, RoadCrossing[]>();
+  /** Roads a crossing actually moved off their own terrain baseline — the only ones with
+   * anything to hand on to a neighbour. The rest of the profiled set (a plain road pulled
+   * in only to size a crossing's clearance) sits exactly where the terrain put it, so
+   * relaxing it would compute a full pair of slope sweeps to discover it has nothing to
+   * say. */
+  const offGround = new Set<string>();
+  /** Drivable tunnels and every road their dig reaches: the only roads dug under real
+   * ground, and the ones a cutting is opened over. */
+  const deep = new Set<string>();
+
+  const ensure = (roadId: string): void => {
+    if (baseline.has(roadId)) return;
+    const road = roadById.get(roadId);
+    if (!road) return;
+    const base = baseElevationOf(road);
+    const heights = road.points.map((point) => groundDefaultHeight(point, terrainIndex, base));
+    const distances = index.distances[roadIndexById.get(roadId)!];
+    const lengths: number[] = [];
+    for (let position = 0; position < distances.length - 1; position += 1) {
+      lengths.push(distances[position + 1] - distances[position]);
+    }
+    baseline.set(roadId, heights);
+    datumOf.set(roadId, roadDatum(road.points, structureDatums.get(roadIndexById.get(roadId)!), terrainIndex.elevation));
+    cumDist.set(roadId, distances);
+    segLengths.set(roadId, lengths);
+    rawTarget.set(roadId, heights.slice());
+    rawCap.set(roadId, road.points.map(() => Infinity));
+    infoById.set(roadId, structureInfo(road));
+    unresolved.set(roadId, []);
+  };
+
+  /** The road's height as it stands right now: its lower bounds dilated and its upper
+   * bounds eroded, both slope-limited, then intersected. The one place a height is ever
+   * read from, so the propagation below and the profiles emitted at the end cannot
+   * disagree about what a road's surface currently does. */
+  const currentHeights = (roadId: string): number[] => {
+    const lengths = segLengths.get(roadId)!;
+    const smoothedTarget = maxTwoPass(rawTarget.get(roadId)!, lengths, maxGrade);
+    const smoothedCap = erodedCap(roadId, lengths);
+    return smoothedTarget.map((value, position) => Math.min(value, smoothedCap[position]));
+  };
+
+  /**
+   * A road's upper bounds, eroded at the road grade. Over the ground, as a ramp's grade is
+   * everywhere else. A tunnel's approach over real ground may also climb at the road grade
+   * in the world, whichever lets it out sooner: out of a hillside portal the land falls
+   * away, and over the ground alone the approach carried the full dig out under the plain
+   * below the hill, three metres down for sixty metres where the real road runs at grade.
+   * Where the land rises instead, the climb over the ground is the sooner one, as before.
+   */
+  const erodedCap = (roadId: string, lengths: number[]): number[] => {
+    const cap = rawCap.get(roadId)!;
+    const overGround = minTwoPass(cap, lengths, maxGrade);
+    if (!terrainIndex.elevation || !deep.has(roadId) || infoById.get(roadId)!.structure === 'tunnel') return overGround;
+    const datum = datumOf.get(roadId)!;
+    const inWorld = minTwoPass(cap.map((height, position) => height + datum[position]), lengths, maxGrade);
+    return overGround.map((height, position) => Math.max(height, inWorld[position] - datum[position]));
+  };
+
+  const partners = yield* sideBySideDecks(index);
+  yield;
+  /** Raises `roadId`'s lower bound at `vertex` to `height`, and the decks beside it there
+   * with it (sideBySideDecks): both vertices of the stretch beside, since a partner is
+   * straight between them and a lift at only the nearer would leave it climbing across
+   * the middle of the bridge. */
+  const lift = (roadId: string, vertex: number, height: number) => {
+    const target = rawTarget.get(roadId)!;
+    target[vertex] = Math.max(target[vertex], height);
+    for (const link of partners.get(roadId) ?? []) {
+      if (link.vertex !== vertex) continue;
+      ensure(link.partner);
+      const partnerTarget = rawTarget.get(link.partner);
+      if (!partnerTarget) continue;
+      partnerTarget[link.from] = Math.max(partnerTarget[link.from], height);
+      partnerTarget[link.to] = Math.max(partnerTarget[link.to], height);
+      offGround.add(link.partner);
+    }
+  };
+
+  const crossings = yield* crossingsFromIndexJob(index);
+  // Resolve lower structures first so stacked bridges clear the actual lower deck.
+  crossings.sort((a, b) => {
+    const left = structureInfo(roadById.get(a.roadId)!);
+    const right = structureInfo(roadById.get(b.roadId)!);
+    return STRUCTURE_RANK[left.structure] - STRUCTURE_RANK[right.structure]
+      || left.layer - right.layer || a.roadId.localeCompare(b.roadId);
+  });
+  yield;
+  for (let position = 0; position < crossings.length; position += 1) {
+    if (position > 0 && position % PROFILE_CHUNK === 0) yield;
+    ensure(crossings[position].roadId);
+    ensure(crossings[position].otherRoadId);
+  }
+  yield;
+
+  // A tagged bridge is a deck whether or not the crossing search found a road beneath it
+  // — see BRIDGE_MIN_DECK_LIFT. Crossings read this lift too: an upper deck must
+  // clear the lower bridge itself, not the terrain below both of them.
+  for (let position = 0; position < roads.length; position += 1) {
+    if (position > 0 && position % PROFILE_CHUNK === 0) yield;
+    const road = roads[position];
+    if (options.waterDeck?.carries(road)) {
+      // Clear of the water wherever the deck is over it; the slope sweeps then ramp it
+      // down to the quay at the land end like any other lift.
+      ensure(road.id);
+      const target = rawTarget.get(road.id)!;
+      const datum = datumOf.get(road.id)!;
+      let lifted = false;
+      // The water surface is in the world's own heights; the target is over the datum.
+      const decks = road.points.map((point) => {
+        const surface = options.waterDeck!.surfaceAt(point.x, point.z);
+        return surface === null ? null : surface + PIER_FREEBOARD;
+      });
+      decks.forEach((deck, index) => {
+        // A vertex on land next to one over the water takes its deck height too. The deck is
+        // straight between vertices, so lifting only the end over the water left the
+        // stretch past the shoreline a ramp up from street height, and on a two-node jetty
+        // its first third sat inside the runtime's 10cm swim band: a body walking out fell
+        // through the drawn planks into the lake. The step this leaves at the quay is the
+        // freeboard at most, which PIER_FREEBOARD already allows for.
+        const wanted = (deck ?? Math.max(decks[index - 1] ?? -Infinity, decks[index + 1] ?? -Infinity)) - datum[index];
+        if (!(wanted > target[index])) return;
+        target[index] = wanted;
+        lifted = true;
+      });
+      if (lifted) offGround.add(road.id);
+      continue;
+    }
+    if (options.drivableTunnel?.(road)) {
+      ensure(road.id);
+      const cap = rawCap.get(road.id)!;
+      const datum = datumOf.get(road.id)!;
+      const elevation = terrainIndex.elevation;
+      road.points.forEach((point, vertex) => {
+        // The ground over the tube in the relief frame: the landuse relief, and on real
+        // ground the hill over the line this tunnel's datum runs along between its portals.
+        const over = terrainReliefAtIndexed(point, terrainIndex) + (elevation ? elevation.heightAt(point.x, point.z) - datum[vertex] : 0);
+        cap[vertex] = Math.min(cap[vertex], over - TUNNEL_DEPTH);
+      });
+      offGround.add(road.id);
+      deep.add(road.id);
+      continue;
+    }
+    if (structureInfo(road).structure !== 'bridge') continue;
+    ensure(road.id);
+    const distances = cumDist.get(road.id);
+    if (!distances || distances.length < 2) continue;
+    const deckLift = bridgeDeckLift(distances[distances.length - 1], maxGrade, deckLiftCeiling);
+    if (deckLift <= JUNCTION_HEIGHT_EPSILON) continue;
+    const base = baseline.get(road.id)!;
+    for (let position = 0; position < base.length; position += 1) lift(road.id, position, base[position] + deckLift);
+    offGround.add(road.id);
+  }
+  yield;
+  for (let position = 0; position < crossings.length; position += 1) {
+    if (position > 0 && position % PROFILE_CHUNK === 0) yield;
+    const crossing = crossings[position];
+    if (crossing.resolution === 'unresolved') {
+      unresolved.get(crossing.roadId)?.push(crossing);
+      continue;
+    }
+    // Each undirected crossing is emitted twice (once from each road's perspective) —
+    // only process the 'road'-side entry so the winner/loser pair below is handled once.
+    if (crossing.resolution !== 'road') continue;
+
+    const roadId = crossing.roadId;
+    const otherId = crossing.otherRoadId;
+    const otherInfo = infoById.get(otherId)!;
+    if (isHiddenGround(infoById.get(roadId)!) || isHiddenGround(otherInfo)) continue;
+    const roadBaseline = baseline.get(roadId)!;
+    const otherBaseline = currentHeights(otherId);
+    const roadDist = cumDist.get(roadId)!;
+    const otherDist = cumDist.get(otherId)!;
+
+    const otherHeightHere = baselineHeightAt(otherBaseline, otherDist, crossing.otherDistanceAlong);
+    const roadHeightHere = baselineHeightAt(roadBaseline, roadDist, crossing.distanceAlong);
+    // The two are over different datums where a bridge spans a street: its own runs between
+    // its ends, the street's is the ground there. The clearance is between the two roads as
+    // they stand, so each side's target is the other's height brought into its own frame.
+    const datumGap = baselineHeightAt(datumOf.get(otherId)!, otherDist, crossing.otherDistanceAlong)
+      - baselineHeightAt(datumOf.get(roadId)!, roadDist, crossing.distanceAlong);
+
+    if (otherInfo.structure === 'tunnel') {
+      // The lower side is an explicit tunnel: dig it down, leave the winner (already
+      // above by structure/layer) at its own baseline — a plain road doesn't rise just
+      // because something tunnels beneath it.
+      const segment = segmentIndexAt(otherDist, crossing.otherDistanceAlong);
+      const cap = rawCap.get(otherId)!;
+      const target = roadHeightHere - clearance - datumGap;
+      cap[segment] = Math.min(cap[segment], target);
+      cap[segment + 1] = Math.min(cap[segment + 1], target);
+      offGround.add(otherId);
+    } else {
+      // No tunnel evidence on the loser: the winner (a bridge, or the higher-layer side
+      // of an otherwise plain pair) is the one that physically rises to clear it.
+      const segment = segmentIndexAt(roadDist, crossing.distanceAlong);
+      const required = otherHeightHere + clearance + datumGap;
+      lift(roadId, segment, required);
+      lift(roadId, segment + 1, required);
+      offGround.add(roadId);
+    }
+  }
+
+  yield;
+  yield* propagateRampsAcrossJunctions({
+    roads, index, roadById, roadIndexById, baseline, rawTarget, rawCap, offGround, deep, ensure, currentHeights,
+  });
+  yield;
+
+  const profiles = new Map<string, RoadElevationProfile>();
+  let sinceYield = 0;
+  for (const roadId of baseline.keys()) {
+    const road = roadById.get(roadId);
+    if (!road) continue;
+    // Each of these runs two slope sweeps over the road (currentHeights) and drapes it over
+    // the terrain, which queries the ground under every vertex — so the slice is measured
+    // in vertices, not roads: one long arterial is worth dozens of cul-de-sacs. And in the
+    // vertices the drape lays down, not the ones it is given: a short road across a wood
+    // comes back with ten times as many, and counting its input let one slice run to 50ms.
+    if (sinceYield > PROFILE_DRAPE_VERTICES) {
+      sinceYield = 0;
+      yield;
+    }
+    const info = infoById.get(roadId)!;
+    const base = baseline.get(roadId)!;
+    // Over real ground only a tunnel goes below its grade, and the streets a drivable
+    // tunnel's dig is carried out into. The dig a tunnel is given carries out through its
+    // portals into the streets that lead to it, as a cut those streets dive into; the
+    // terrain model already has the real cut at every portal, and a street dug the crossing
+    // clearance below it again was buried five metres under the hillside, out of sight. A
+    // drivable tunnel's approach is cut open over it (tunnelPlan.ts), so it is a cutting to
+    // drive down rather than a buried street, and only such a dig may do it.
+    const dugAllowed = !terrainIndex.elevation || info.structure === 'tunnel' || deep.has(roadId);
+    const final = dugAllowed
+      ? currentHeights(roadId)
+      : currentHeights(roadId).map((height, position) => Math.max(height, base[position]));
+    // Laid over the terrain here rather than when it is drawn, so the vertices physics
+    // builds its surface from (profileSurfaceTriangles) are the ones the ribbon is drawn
+    // through: a profiled road crossing a bank between two vertices would otherwise be
+    // buried in it on screen and driven on as bare bank.
+    // Into the world's own heights on the way to the drape, which lays the road over the
+    // real ground as well as the relief.
+    const datum = datumOf.get(roadId)!;
+    const draped = drapeRoadPolyline(road.points, road.width, baseElevationOf(road), terrainIndex, {
+      heights: final.map((height, position) => height + datum[position]),
+      baselines: base.map((height, position) => height + datum[position]),
+    }, { elevationBreaks: true });
+    sinceYield += Math.max(road.points.length, draped.points.length);
+    profiles.set(roadId, {
+      roadId,
+      structure: info.structure,
+      layer: info.layer,
+      width: road.width,
+      samples: draped.points.map((point, position) => ({
+        distanceAlong: draped.distances[position],
+        point,
+        height: draped.elevations[position],
+        grade: draped.grades[position],
+        tilt: draped.tilts[position],
+      })),
+      unresolvedCrossings: unresolved.get(roadId) ?? [],
+      ...(deep.has(roadId) ? { tunnel: options.drivableTunnel?.(road) ? 'tube' as const : 'approach' as const } : {}),
+    });
+  }
+  yield;
+  yield* trimJoinedStubs(profiles, (roadId) => baseElevationOf(roadById.get(roadId)!));
+  return profiles;
+}
+
+/** An end this far over its grade is up on a ramp or a deck, where its stub is a slab
+ * that is drawn and stood on. */
+const STUB_LIFT = 0.05;
+/** Two ends this close in height carry one road on, rather than pass on two levels. */
+const STUB_LEVEL = 0.1;
+/** Turning further than this onto the next way, a way keeps its full stub (30 degrees):
+ * the corner outside the bend is open that wide only a full stub closes it. */
+const STUB_MAX_TURN = Math.cos((30 * Math.PI) / 180);
+/** Overlap kept past what closes the bend, for the two ends' own mismatch. */
+const STUB_MARGIN = 0.25;
+/** Grid cells for the lifted ends, each filed over the 1.5m its node spans. */
+const STUB_CELL_METERS = 2;
+/** Profiles whose samples are looked up between two yields. */
+const STUB_PROFILES_PER_YIELD = 256;
+
+/**
+ * Cuts the stub short at every lifted end that carries straight on into another profiled
+ * way at its height, to what the bend between the two needs.
+ *
+ * A stub stands flat at its end's height for half the road's width, 6.8m on a motorway, to
+ * close the hairline or the corner two ways leave where they meet. Up on a ramp the way it
+ * reaches over keeps climbing or falling under it, so the stub stood over that way's
+ * surface by its grade times the stub: up to 41cm where the motorway climbs onto its
+ * bridge at the start. Its end wall was a dark ledge across the carriageway, and since
+ * physics stands on the highest surface, a step under the wheels. Where the two carry
+ * straight on their end sections lie on each other and no stub is needed; through a bend,
+ * one as long as the corner outside it.
+ *
+ * Left whole: an end at grade, which dissolves into whatever it meets; one meeting nothing
+ * at its height; one where a third way runs through the node; one turning more than
+ * STUB_MAX_TURN onto any way it meets.
+ */
+function* trimJoinedStubs(profiles: Map<string, RoadElevationProfile>, baseOf: (roadId: string) => number): Generator<void, void> {
+  interface LiftedEnd {
+    profile: RoadElevationProfile;
+    atStart: boolean;
+    x: number;
+    z: number;
+    height: number;
+    /** Unit direction out past the end, away from the road. */
+    outX: number;
+    outZ: number;
+    /** The stub the ways it carries on into need, 0 while it has met none. */
+    needed: number;
+    /** It keeps its full stub whatever else it meets. */
+    whole: boolean;
+  }
+  const lifted: LiftedEnd[] = [];
+  for (const profile of profiles.values()) {
+    const last = profile.samples.length - 1;
+    if (last < 1) continue;
+    const base = baseOf(profile.roadId);
+    for (const atStart of [true, false]) {
+      const end = profile.samples[atStart ? 0 : last];
+      if (end.height - (end.grade ?? base) < STUB_LIFT) continue;
+      const next = profile.samples[atStart ? 1 : last - 1].point;
+      const length = Math.hypot(end.point.x - next.x, end.point.z - next.z) || 1;
+      lifted.push({
+        profile, atStart, x: end.point.x, z: end.point.z, height: end.height,
+        outX: (end.point.x - next.x) / length, outZ: (end.point.z - next.z) / length, needed: 0, whole: false,
+      });
+    }
+  }
+  if (!lifted.length) return;
+  // Every sample is looked up among the few lifted ends, rather than every end among all
+  // the samples: in the junctions' 20m cells that scanned hundreds of samples an end, and
+  // took 10-27ms a build at Sergels Torg.
+  const grid = createSpatialGrid(lifted, (end) => ({
+    minX: end.x - JUNCTION_SNAP_METERS, maxX: end.x + JUNCTION_SNAP_METERS,
+    minZ: end.z - JUNCTION_SNAP_METERS, maxZ: end.z + JUNCTION_SNAP_METERS,
+  }), { cellMeters: STUB_CELL_METERS });
+  const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  let done = 0;
+  for (const profile of profiles.values()) {
+    done += 1;
+    if (done % STUB_PROFILES_PER_YIELD === 0) yield;
+    const last = profile.samples.length - 1;
+    for (let index = 0; index <= last; index += 1) {
+      const sample = profile.samples[index];
+      box.minX = box.maxX = sample.point.x;
+      box.minZ = box.maxZ = sample.point.z;
+      grid.forEachNear(box, (end) => {
+        if (end.whole || end.profile === profile) return;
+        const apart = Math.hypot(sample.point.x - end.x, sample.point.z - end.z);
+        if (apart > JUNCTION_SNAP_METERS || Math.abs(sample.height - end.height) > STUB_LEVEL) return;
+        if (index !== 0 && index !== last) {
+          end.whole = true;
+          return;
+        }
+        // This way's own direction on from the node, against the end's out of it.
+        const next = profile.samples[index === 0 ? 1 : last - 1].point;
+        const length = Math.hypot(sample.point.x - next.x, sample.point.z - next.z) || 1;
+        const turn = (end.outX * (next.x - sample.point.x) + end.outZ * (next.z - sample.point.z)) / length;
+        if (turn < STUB_MAX_TURN) {
+          end.whole = true;
+          return;
+        }
+        const halfTan = Math.sqrt(Math.max(0, (1 - turn) / (1 + turn)));
+        end.needed = Math.max(end.needed, apart + (Math.max(end.profile.width, profile.width) / 2) * halfTan + STUB_MARGIN);
+      });
+    }
+  }
+  for (const end of lifted) {
+    const full = roadEndpointExtension(end.profile.width);
+    if (end.whole || end.needed === 0 || end.needed >= full) continue;
+    const stubs = end.profile.stubs ?? { start: full, end: full };
+    stubs[end.atStart ? 'start' : 'end'] = end.needed;
+    end.profile.stubs = stubs;
+  }
+}
+
+/**
+ * The whole job, run to completion. Every caller outside the sliced world build wants this
+ * — tests, and anything that needs profiles before it can do anything else — and it is
+ * also what keeps the generator above honest: there is exactly one implementation, so a
+ * sliced build and an eager one cannot produce different profiles.
+ */
+export function buildRoadElevationProfiles(
+  roads: WorldRoad[],
+  terrain: TerrainClearance[] = [],
+  options: Parameters<typeof buildRoadElevationProfilesJob>[2] = {},
+): Map<string, RoadElevationProfile> {
+  const job = buildRoadElevationProfilesJob(roads, terrain, options);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/**
+ * Items per yield inside this builder's own loops.
+ *
+ * Sized so one chunk is well under a frame's build budget (WORLD_BUILD_BUDGET_MS is 4ms)
+ * without making the generator machinery itself the cost: at ~3000 nearby roads the whole
+ * emit loop is under 2ms, so a few hundred items is a fraction of a millisecond per chunk
+ * and the scheduler still gets a dozen-odd chances to hand the frame back.
+ */
+const PROFILE_CHUNK = 256;
+
+/** Road vertices per yield in the emit loop, which drapes each road over the terrain at
+ * roughly 10-30µs a vertex where it crosses landuse — a slice of about a millisecond. */
+const PROFILE_DRAPE_VERTICES = 64;
+
+/** A height difference below this (1mm) is not a slope anyone can see and not a step
+ * anything can fall off — the floor that stops the relaxation below from chasing
+ * floating-point dust from one road to the next forever. */
+const JUNCTION_HEIGHT_EPSILON = 1e-3;
+
+/**
+ * Hard stop on the relaxation, so a pathological snapshot degrades into a slightly
+ * shorter ramp rather than a hung build. Not normally approached: every hop sheds
+ * `maxGrade` meters of lift per meter travelled, so a full CROSSING_VERTICAL_CLEARANCE
+ * lift is spent inside ~75m of road no matter how many ways that 75m is cut into.
+ */
+const MAX_JUNCTION_RELAXATION_STEPS = 20_000;
+/** Road vertices the ramp relaxation walks between yields. Each step runs the road's two
+ * slope sweeps (currentHeights) and asks the node index about every lifted vertex; run
+ * to quiescence in one go, the relaxation at Sergels Torg was 41 to 51ms of one slice. */
+const RELAXATION_VERTICES_PER_SLICE = 2_000;
+
+/**
+ * Kerbs of two tagged bridges on one layer this close, side by side, make them one bridge
+ * the map draws as several ways: a carriageway each way, a pavement, a cycle track. Past
+ * it they are two bridges. roadCorridors.ts joins decks up to the same gap.
+ */
+const SIDE_BY_SIDE_DECK_GAP = 6;
+/** Directions this close (15 degrees) run side by side. */
+const SIDE_BY_SIDE_COSINE = Math.cos((15 * Math.PI) / 180);
+/** How far past the end of the other way, along it, a vertex may stand and still be
+ * beside it. */
+const SIDE_BY_SIDE_SLACK = 1;
+
+/** One vertex of a deck and the segment of the deck beside it that has to stand as high. */
+interface DeckPartner {
+  vertex: number;
+  partner: string;
+  /** The partner's two vertices either side of the point beside `vertex`. */
+  from: number;
+  to: number;
+}
+
+/**
+ * For every tagged bridge, which of its vertices have another tagged bridge of its layer
+ * beside them, and where on that one. The crossing search lifts a deck over what it
+ * crosses, and a bridge drawn as two carriageways is two decks: one of Centralbron's
+ * carriageways crosses a street the other's way stops short of, and was lifted 4.9m
+ * where the other stood at 2.3m, a step down the middle of one bridge. So every lift a
+ * deck is given, its own as a bridge and each crossing's clearance, is given to the decks
+ * beside it too (`lift` in buildRoadElevationProfilesJob), and the ramp relaxation then
+ * carries both out to street level as it would any lift.
+ *
+ * One hop, not a relaxation of its own: carried on from partner to partner, a lift ran
+ * through every carriageway, slip road and pavement of the interchange at Centralbron's
+ * north end and stood the whole bridge 7-10m up, where its tallest crossing wants 4.9m.
+ */
+function* sideBySideDecks(index: RoadIndex): Generator<void, Map<string, DeckPartner[]>, void> {
+  const partners = new Map<string, DeckPartner[]>();
+  const { roads, distances, infos, bounds, grid } = index;
+  let widest = 0;
+  for (const road of roads) widest = Math.max(widest, road.width);
+  const reach = SIDE_BY_SIDE_DECK_GAP + widest;
+  const seenBy = new Int32Array(roads.length).fill(-1);
+  let work = 0;
+  for (let at = 0; at < roads.length; at += 1) {
+    const road = roads[at];
+    if (infos[at].structure !== 'bridge' || road.points.length < 2) continue;
+    if (work > PROFILE_CHUNK * 64) {
+      work = 0;
+      yield;
+    }
+    const box = bounds[at];
+    const near: number[] = [];
+    // The grid's cells are a quarter of a kilometre: a bridge's box, not its cell, is what
+    // says another one could be beside it.
+    const query = { minX: box.minX - reach, maxX: box.maxX + reach, minZ: box.minZ - reach, maxZ: box.maxZ + reach };
+    grid.forEachNear(query, (other) => {
+      if (other === at || seenBy[other] === at) return;
+      seenBy[other] = at;
+      const otherBox = bounds[other];
+      if (otherBox.minX > query.maxX || otherBox.maxX < query.minX || otherBox.minZ > query.maxZ || otherBox.maxZ < query.minZ) return;
+      if (infos[other].structure === 'bridge' && infos[other].layer === infos[at].layer && roads[other].points.length >= 2) near.push(other);
+    });
+    for (const other of near) work += road.points.length * roads[other].points.length;
+    if (!near.length) continue;
+    const links: DeckPartner[] = [];
+    for (let vertex = 0; vertex < road.points.length; vertex += 1) {
+      const point = road.points[vertex];
+      const a = road.points[Math.max(0, vertex - 1)];
+      const b = road.points[Math.min(road.points.length - 1, vertex + 1)];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (length < 1e-6) continue;
+      const tx = (b.x - a.x) / length;
+      const tz = (b.z - a.z) / length;
+      for (const other of near) {
+        const otherRoad = roads[other];
+        let best: { distance: number; segment: number } | null = null;
+        for (let segment = 0; segment < otherRoad.points.length - 1; segment += 1) {
+          const c = otherRoad.points[segment];
+          const d = otherRoad.points[segment + 1];
+          const span = distances[other][segment + 1] - distances[other][segment];
+          if (span < 1e-6) continue;
+          const ux = (d.x - c.x) / span;
+          const uz = (d.z - c.z) / span;
+          if (Math.abs(ux * tx + uz * tz) < SIDE_BY_SIDE_COSINE) continue;
+          const t = (point.x - c.x) * ux + (point.z - c.z) * uz;
+          if (t < -SIDE_BY_SIDE_SLACK || t > span + SIDE_BY_SIDE_SLACK) continue;
+          const clamped = Math.max(0, Math.min(span, t));
+          const distance = Math.hypot(c.x + ux * clamped - point.x, c.z + uz * clamped - point.z);
+          if (distance - road.width / 2 - otherRoad.width / 2 > SIDE_BY_SIDE_DECK_GAP) continue;
+          if (!best || distance < best.distance) best = { distance, segment };
+        }
+        if (best) links.push({ vertex, partner: otherRoad.id, from: best.segment, to: best.segment + 1 });
+      }
+    }
+    if (links.length) partners.set(road.id, links);
+  }
+  return partners;
+}
+
+/**
+ * Carries a lift (or a dig) out through the junctions at a road's ends until it has
+ * ramped back to ground level, pulling whatever roads it passes through into the profile
+ * set on the way.
+ *
+ * Without this a deck simply stops in mid-air. OSM tags a bridge over exactly the span
+ * it bridges, and that way is usually far shorter than the ~75m a
+ * CROSSING_VERTICAL_CLEARANCE lift needs to ramp out at ROAD_ELEVATION_MAX_SLOPE, so
+ * smoothing the bridge way alone leaves both its ends several meters above the ordinary
+ * streets they join — a cliff the deck geometry ends on and a step physics drops a
+ * vehicle off. Backlog item 8 calls for exactly this: "continuous approach ramps within
+ * a defined maximum grade, extending beyond the tagged span when necessary".
+ *
+ * The evidence used is vertex coincidence (see JUNCTION_SNAP_METERS). Two ways sharing a
+ * node meet physically and therefore must agree on a height there; two ways that cross
+ * without sharing one — which is what grade separation looks like in OSM — must not, and
+ * are left to the crossing resolution above. So the propagation can never flatten a
+ * crossing it was built to separate.
+ *
+ * Mechanically this is a monotone relaxation over the same slope-limited bounds the rest
+ * of the module uses: a raised node only ever raises a neighbour's lower bound, a dug one
+ * only ever lowers a neighbour's upper bound, and a road is only revisited when one of
+ * its own bounds actually moved. Because both bounds only travel in one direction and the
+ * loop runs to quiescence, the result does not depend on which road is relaxed first.
+ * Ordinary roads are never touched: a road whose height matches its own terrain baseline
+ * everywhere propagates nothing, which is what keeps a flat city's profile map empty.
+ *
+ * Known limitation: a road that both passes under a deck and joins that deck's approach
+ * a short way off gets raised by the approach, which eats into the clearance the crossing
+ * asked for. Real junction layouts avoid this by not putting the two within a ramp length
+ * of each other; the profile does not currently detect the case.
+ */
+function* propagateRampsAcrossJunctions(state: {
+  roads: WorldRoad[];
+  index: RoadIndex;
+  roadById: Map<string, WorldRoad>;
+  roadIndexById: Map<string, number>;
+  baseline: Map<string, number[]>;
+  rawTarget: Map<string, number[]>;
+  rawCap: Map<string, number[]>;
+  offGround: Set<string>;
+  deep: Set<string>;
+  ensure: (roadId: string) => void;
+  currentHeights: (roadId: string) => number[];
+}): Generator<void, void, void> {
+  const { roads, index, roadById, roadIndexById, baseline, rawTarget, rawCap, offGround, deep, ensure, currentHeights } = state;
+  if (offGround.size === 0) return;
+
+  // Everything this mutates is the profile job's own, so stopping for a frame between two
+  // roads changes nothing about where the relaxation ends up.
+  const nodesAt = yield* createNodeIndexJob(roads);
+  yield;
+  const queued = new Set<string>();
+  const queue: string[] = [];
+  const enqueue = (roadId: string) => {
+    if (queued.has(roadId)) return;
+    queued.add(roadId);
+    queue.push(roadId);
+  };
+  // Seeded in input order rather than in the order crossings happened to touch roads, so
+  // a snapshot relaxes the same way however its roads were listed.
+  for (const road of roads) if (offGround.has(road.id)) enqueue(road.id);
+
+  let cursor = 0;
+  let steps = 0;
+  let sinceYield = 0;
+  while (cursor < queue.length && steps < MAX_JUNCTION_RELAXATION_STEPS) {
+    if (sinceYield > RELAXATION_VERTICES_PER_SLICE) {
+      sinceYield = 0;
+      yield;
+    }
+    steps += 1;
+    const roadId = queue[cursor];
+    cursor += 1;
+    queued.delete(roadId);
+    // The consumed prefix is dropped once it dominates, so a long relaxation doesn't grow
+    // an unbounded array behind the cursor.
+    if (cursor > 512 && cursor * 2 > queue.length) {
+      queue.splice(0, cursor);
+      cursor = 0;
+    }
+
+    const road = roadById.get(roadId)!;
+    sinceYield += road.points.length;
+    const heights = currentHeights(roadId);
+    const base = baseline.get(roadId)!;
+    for (let vertex = 0; vertex < road.points.length; vertex += 1) {
+      const lift = heights[vertex] - base[vertex];
+      if (Math.abs(lift) <= JUNCTION_HEIGHT_EPSILON) continue;
+      for (const node of nodesAt(road.points[vertex], roadIndexById.get(roadId)!)) {
+        const neighbour = index.roads[node.roadIndex];
+        ensure(neighbour.id);
+        if (!baseline.has(neighbour.id)) continue;
+        if (lift > 0) {
+          const target = rawTarget.get(neighbour.id)!;
+          if (heights[vertex] <= target[node.vertex] + JUNCTION_HEIGHT_EPSILON) continue;
+          target[node.vertex] = heights[vertex];
+        } else {
+          const cap = rawCap.get(neighbour.id)!;
+          // A road already dug as deep by another tunnel still joins this one's approaches:
+          // its cutting is opened all the same. A carriageway only: a footpath or an archway
+          // meeting the ramp is not a way into the tunnel, and spreading through them opened
+          // every footpath underpass and courtyard arch the dig reached over the ground.
+          const joinsDeep = deep.has(roadId) && !deep.has(neighbour.id)
+            && neighbour.structure !== 'tunnel' && getRoadFamily(neighbour.kind) !== 'path';
+          if (joinsDeep) deep.add(neighbour.id);
+          if (heights[vertex] >= cap[node.vertex] - JUNCTION_HEIGHT_EPSILON && !joinsDeep) continue;
+          cap[node.vertex] = Math.min(cap[node.vertex], heights[vertex]);
+        }
+        offGround.add(neighbour.id);
+        enqueue(neighbour.id);
+      }
+    }
+  }
+}
+
+/** Interpolated height along one road's own profile at `distanceAlong`, clamped to the
+ * profile's own span. The one function rendering and physics both call — see this
+ * file's header comment.
+ *
+ * `across` moves off the centreline, as a fraction of the half-width toward the `+offset`
+ * kerb (-1 is the other kerb), and follows the deck's cross-fall there — see
+ * RoadElevationSample.tilt. */
+export function sampleRoadElevation(profile: RoadElevationProfile, distanceAlong: number, across = 0): number {
+  const samples = profile.samples;
+  if (samples.length === 0) return ROAD_BASE_ELEVATION;
+  const at = (sample: RoadElevationSample) => sample.height + across * (sample.tilt ?? 0) / 2;
+  if (samples.length === 1) return at(samples[0]);
+  if (distanceAlong <= samples[0].distanceAlong) return at(samples[0]);
+  const lastIndex = samples.length - 1;
+  if (distanceAlong >= samples[lastIndex].distanceAlong) return at(samples[lastIndex]);
+  for (let index = 1; index <= lastIndex; index += 1) {
+    if (distanceAlong <= samples[index].distanceAlong) {
+      const prev = samples[index - 1];
+      const curr = samples[index];
+      const span = curr.distanceAlong - prev.distanceAlong;
+      const t = span > 1e-9 ? (distanceAlong - prev.distanceAlong) / span : 0;
+      return lerp(at(prev), at(curr), t);
+    }
+  }
+  return at(samples[lastIndex]);
+}
+
+/**
+ * Side of one cell in the point-query index below, in meters. Sized to the *queries*
+ * (a wheel contact point, a footfall — effectively a point) and to the quads filed in it,
+ * which a draped road cuts into a few metres to a few tens of metres each.
+ */
+const ELEVATION_QUERY_CELL_METERS = 16;
+/** A long straight quad on a motorway deck spans a few dozen cells at this size; past
+ * this many it is checked against every query instead (createSpatialGrid). */
+const ELEVATION_QUERY_MAX_CELLS_PER_QUAD = 256;
+
+/** Every surface quad of one profile map at one margin, flattened so a query reads
+ * numbers rather than chasing a profile, its surface cache and its arrays per visit. */
+interface SurfaceQuadIndex {
+  grid: SpatialGrid<number>;
+  /** The road each quad belongs to, for `excludeRoadId`. */
+  roadIds: string[];
+  /** Two triangles per quad, nine numbers each. */
+  triangles: Float64Array;
+  /** Each quad's footprint as `minX, maxX, minZ, maxZ`. */
+  boxes: Float64Array;
+}
+
+/**
+ * Point-query index over one profile map's surface quads at one margin, memoized on the
+ * map itself.
+ *
+ * `roadElevationAtPoint` is called from the physics ground callback, which runs a couple
+ * of hundred point queries per tick, and from the railings, which ask every 20cm along
+ * every parapet whether another deck meets it there. Filed by profile, a query walked
+ * every quad of every profile whose bounds touched its cell, and a motorway's profile
+ * is hundreds of quads long and touches a great many cells: on a central-Stockholm build
+ * that walk was half of the whole build. Filed by quad, a query reads only the few quads
+ * whose own footprint covers its cell.
+ *
+ * A profile map is built whole by `buildRoadElevationProfiles` and never mutated
+ * afterwards, which is what makes memoizing on its identity safe: a rebuild produces a
+ * new map, and the old index goes with the old map.
+ */
+const surfaceQuadIndexes = new WeakMap<Map<string, RoadElevationProfile>, Map<number, SurfaceQuadIndex>>();
+
+/** Surfaces drawn as part of the decks without being any one road's: the fills joining
+ * decks that stand side by side (roadCorridors.ts), per profile map. */
+const attachedSurfaces = new WeakMap<Map<string, RoadElevationProfile>, AttachedRoadSurface[]>();
+
+interface AttachedRoadSurface {
+  /** Reported as the road a quad belongs to, for `excludeRoadId`; no road's own id, so a
+   * railing asking past its own deck finds it. */
+  id: string;
+  /** Two triangles per quad, nine numbers each (x, y, z per corner). */
+  triangles: readonly number[];
+}
+
+/**
+ * Adds surfaces to what `roadElevationAtPoint` answers for this profile map, as they are
+ * drawn: the margin a query asks at does not grow them, since a fill already reaches under
+ * the decks either side of it. Must come before the map's first query or prepare: the
+ * index is memoized on the map, and a surface attached after it is built is never seen.
+ */
+export function attachRoadSurfaces(profiles: Map<string, RoadElevationProfile>, surfaces: readonly AttachedRoadSurface[]): void {
+  const attached = attachedSurfaces.get(profiles);
+  if (attached) attached.push(...surfaces);
+  else attachedSurfaces.set(profiles, [...surfaces]);
+}
+
+function attachedSurface(surface: AttachedRoadSurface): ProfileSurface {
+  const boxes: number[] = [];
+  for (let at = 0; at + 18 <= surface.triangles.length; at += 18) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let corner = at; corner < at + 18; corner += 3) {
+      minX = Math.min(minX, surface.triangles[corner]);
+      maxX = Math.max(maxX, surface.triangles[corner]);
+      minZ = Math.min(minZ, surface.triangles[corner + 2]);
+      maxZ = Math.max(maxZ, surface.triangles[corner + 2]);
+    }
+    boxes.push(minX, maxX, minZ, maxZ);
+  }
+  return { triangles: surface.triangles.slice(0, (boxes.length / 4) * 18), boxes };
+}
+
+function surfaceQuadIndex(profiles: Map<string, RoadElevationProfile>, margin: number): SurfaceQuadIndex {
+  const cached = surfaceQuadIndexes.get(profiles)?.get(margin);
+  if (cached) return cached;
+  const job = surfaceQuadIndexJob(profiles, margin);
+  while (!job.next().done) { /* a query that cannot wait: run the job through */ }
+  return surfaceQuadIndexes.get(profiles)!.get(margin)!;
+}
+
+/** Profiles whose surfaces are triangulated between two yields of the index job: about
+ * a millisecond's work on a central-Stockholm build. */
+const SURFACES_PER_YIELD = 96;
+
+function* surfaceQuadIndexJob(profiles: Map<string, RoadElevationProfile>, margin: number): Generator<void, void, void> {
+  let byMargin = surfaceQuadIndexes.get(profiles);
+  if (!byMargin) { byMargin = new Map(); surfaceQuadIndexes.set(profiles, byMargin); }
+  if (byMargin.has(margin)) return;
+  const surfaces: ProfileSurface[] = [];
+  const owners: string[] = [];
+  let quads = 0;
+  for (const profile of profiles.values()) {
+    if (profile.sheeted) continue;
+    const surface = profileSurface(profile, margin);
+    surfaces.push(surface);
+    owners.push(profile.roadId);
+    quads += surface.boxes.length / 4;
+    if (surfaces.length % SURFACES_PER_YIELD === 0) yield;
+  }
+  for (const attached of attachedSurfaces.get(profiles) ?? []) {
+    const surface = attachedSurface(attached);
+    surfaces.push(surface);
+    owners.push(attached.id);
+    quads += surface.boxes.length / 4;
+    if (surfaces.length % SURFACES_PER_YIELD === 0) yield;
+  }
+  yield;
+  const roadIds = new Array<string>(quads);
+  const triangles = new Float64Array(quads * 18);
+  const boxes = new Float64Array(quads * 4);
+  let at = 0;
+  for (let index = 0; index < surfaces.length; index += 1) {
+    const surface = surfaces[index];
+    const count = surface.boxes.length / 4;
+    triangles.set(surface.triangles, at * 18);
+    boxes.set(surface.boxes, at * 4);
+    roadIds.fill(owners[index], at, at + count);
+    at += count;
+  }
+  const grid = createSpatialGrid(
+    Array.from({ length: quads }, (_, quad) => quad),
+    (quad) => ({ minX: boxes[quad * 4], maxX: boxes[quad * 4 + 1], minZ: boxes[quad * 4 + 2], maxZ: boxes[quad * 4 + 3] }),
+    { cellMeters: ELEVATION_QUERY_CELL_METERS, maxCellsPerItem: ELEVATION_QUERY_MAX_CELLS_PER_QUAD },
+  );
+  byMargin.set(margin, { grid, roadIds, triangles, boxes });
+}
+
+/**
+ * Builds the point-query index `roadElevationAtPoint` will need at `margin`, sliced, so
+ * the first query against a freshly built profile map is not the one that pays for it:
+ * tens of milliseconds on a central-Stockholm build, which unsliced would be the railing
+ * loop's first deck, or the physics step's first tick against the new world.
+ */
+export function* prepareRoadElevationQueriesJob(
+  profiles: Map<string, RoadElevationProfile>,
+  margin = 0,
+): Generator<void, void, void> {
+  if (profiles.size || attachedSurfaces.has(profiles)) yield* surfaceQuadIndexJob(profiles, margin);
+}
+
+/** Reused across queries: the physics step asks this a couple of hundred times a tick. */
+const _queryBox = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+
+/**
+ * The road-surface counterpart to `terrainHeightAt`: height of whichever profiled road's
+ * own paved surface (plus `margin`) covers `(x, z)`, or `null` off every one of them.
+ * Where two profiled roads both cover the point (a deck crossing over a lower road), the
+ * highest surface at or below `maxHeight` wins. Movement supplies its current
+ * support height plus a small step allowance so an overhead deck cannot become ground. This is what feeds the shared ground-height callback physics uses (see
+ * `nackaRuntime.tsx`), so a car on a bridge deck is grounded on the deck, not on the
+ * terrain far beneath it.
+ *
+ * Reads the profile map alone, not a parallel road list. A profile already carries every
+ * point, its distance along the road, and the road's width, so pairing the map back up
+ * with `WorldRoad`s bought nothing and cost a fresh cumulative-distance array per road
+ * per query — on a callback the physics step runs several times a frame. It also removes
+ * the caller's need to guess which roads are profiled: the map itself is the answer, and
+ * since `buildRoadElevationProfiles` now profiles approach ramps too, a guess made from
+ * `structure` alone would have dropped a car back to terrain height the moment it left
+ * the tagged deck for the ramp.
+ */
+export function roadElevationAtPoint(
+  x: number,
+  z: number,
+  profiles: Map<string, RoadElevationProfile>,
+  margin = 0,
+  maxHeight = Infinity,
+  minHeight = -Infinity,
+  excludeRoadId?: string,
+): number | null {
+  let best: number | null = null;
+  const { grid, roadIds, triangles, boxes } = surfaceQuadIndex(profiles, margin);
+  // Only a quad whose footprint holds the point can answer, and such a quad is filed in
+  // the point's own cell, so the query box is the point itself.
+  _queryBox.minX = x;
+  _queryBox.maxX = x;
+  _queryBox.minZ = z;
+  _queryBox.maxZ = z;
+  // A quad filed in several cells is still visited once here, since a point touches one
+  // cell; and taking the maximum would be idempotent if it were not.
+  grid.forEachNear(_queryBox, (quad) => {
+    if (x < boxes[quad * 4] || x > boxes[quad * 4 + 1] || z < boxes[quad * 4 + 2] || z > boxes[quad * 4 + 3]) return;
+    if (roadIds[quad] === excludeRoadId) return;
+    for (let i = quad * 18; i < quad * 18 + 18; i += 9) {
+      const height = triangleHeightAt(x, z, triangles, i);
+      if (height !== null && height <= maxHeight && height >= minHeight && (best === null || height > best)) best = height;
+    }
+  });
+  return best;
+}
+
+interface ProfileSurface {
+  /** Two triangles per quad, nine numbers each. */
+  triangles: number[];
+  /** Each quad's footprint as `minX, maxX, minZ, maxZ`. */
+  boxes: number[];
+}
+
+/** The same triangles the renderer draws, including miters and endpoint overlaps. A
+ * capsule around the centreline misses outer bends and invents round end caps. Each quad
+ * is cut along the same diagonal as the drawn one (ribbonQuadCut): a tilted quad is not
+ * flat, and cut the other way it would put the wheels centimetres off the road they are
+ * drawn on. Not cached: the query index copies them, and is itself the cache. */
+function profileSurface(profile: RoadElevationProfile, margin: number): ProfileSurface {
+  const triangles: number[] = [];
+  const boxes: number[] = [];
+  if (profile.samples.length >= 2) {
+    const points = extendRoadEndpoints(profile.samples.map(s => s.point), profile.width, undefined, profile.stubs);
+    const frames = roadRibbonFrames(points, profile.width + margin * 2);
+    const vertices = points.flatMap((point, i) => {
+      const sample = profile.samples[Math.max(0, Math.min(profile.samples.length - 1, i - 1))];
+      const halfTilt = (sample.tilt ?? 0) / 2;
+      const frame = frames[i];
+      return [
+        point.x + frame.offsetX, sample.height + halfTilt, point.z + frame.offsetZ,
+        point.x - frame.offsetX, sample.height - halfTilt, point.z - frame.offsetZ,
+      ];
+    });
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const a = i * 2;
+      const cut = ribbonQuadCut(vertices[a * 3 + 1], vertices[a * 3 + 4], vertices[a * 3 + 7], vertices[a * 3 + 10]);
+      for (const corner of cut) {
+        const vertex = a + corner;
+        triangles.push(vertices[vertex * 3], vertices[vertex * 3 + 1], vertices[vertex * 3 + 2]);
+      }
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let vertex = i * 2; vertex <= i * 2 + 3; vertex += 1) {
+        const vx = vertices[vertex * 3];
+        const vz = vertices[vertex * 3 + 2];
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+        if (vz < minZ) minZ = vz;
+        if (vz > maxZ) maxZ = vz;
+      }
+      boxes.push(minX - 1e-6, maxX + 1e-6, minZ - 1e-6, maxZ + 1e-6);
+    }
+  }
+  return { triangles, boxes };
+}
+
+function triangleHeightAt(x: number, z: number, vertices: ArrayLike<number>, i: number): number | null {
+  const ax = vertices[i], az = vertices[i + 2];
+  const bx = vertices[i + 3], bz = vertices[i + 5];
+  const cx = vertices[i + 6], cz = vertices[i + 8];
+  const denominator = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+  if (Math.abs(denominator) < 1e-10) return null;
+  const a = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / denominator;
+  const b = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / denominator;
+  const c = 1 - a - b;
+  if (a < -1e-8 || b < -1e-8 || c < -1e-8) return null;
+  return a * vertices[i + 1] + b * vertices[i + 4] + c * vertices[i + 7];
+}

@@ -1,0 +1,119 @@
+/* ---------------------------------------------------------------------------
+   The bus driver's question. A PS2 dialogue box in the HUD's own quiet look:
+   square, monochrome, monospaced, the speaker named over the lines, the answers
+   as a row of options with a cursor, and a blinking arrow under the last line
+   once there is nothing left to answer.
+
+   Low and centred like .hud-speech, above the action hint, which still says how
+   to get off: B works while the driver is talking.
+   --------------------------------------------------------------------------- */
+.driver-dialogue {
+  position: fixed;
+  left: 50%;
+  bottom: 124px;
+  z-index: 45;
+  width: min(520px, calc(100vw - 32px));
+  padding: 12px 18px 10px;
+  transform: translateX(-50%);
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  /* The inner rule is the PS2 menu's double frame, drawn without a second box. */
+  outline: 1px solid rgba(255, 255, 255, .08);
+  outline-offset: -5px;
+  background: var(--game-ui-bg);
+  color: var(--game-ui-text);
+  font: 400 15px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  pointer-events: auto;
+  animation: driver-dialogue-in .16s steps(4, end) both;
+}
+.driver-dialogue:focus { outline: 1px solid rgba(255, 255, 255, .08); }
+@keyframes driver-dialogue-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+.driver-dialogue-speaker {
+  margin: 0 0 6px;
+  color: var(--game-ui-muted);
+  font: 700 9px/1 ui-monospace, monospace;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+}
+
+.driver-dialogue-lines p { margin: 0; }
+/* Line by line, in steps rather than a fade: what the era's text boxes did, and the
+   order the driver says them in. */
+.driver-dialogue-line { animation: driver-line-in .2s steps(3, end) both; animation-delay: calc(var(--line, 0) * 280ms); }
+@keyframes driver-line-in { from { opacity: 0; } to { opacity: 1; } }
+.driver-dialogue-answer { color: var(--game-ui-muted); }
+.driver-dialogue-answer::before { content: "\203A  "; }
+
+.driver-dialogue-choices { display: flex; gap: 10px; margin-top: 10px; }
+.driver-dialogue-choices button {
+  min-width: 76px;
+  padding: 7px 14px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  color: var(--game-ui-muted);
+  background: var(--game-ui-panel);
+  font: 700 12px/1 ui-monospace, monospace;
+  letter-spacing: .12em;
+  text-align: left;
+  cursor: pointer;
+}
+.driver-dialogue-choices button::before { content: "\00A0 "; }
+.driver-dialogue-choices button[data-selected='true'] {
+  border-color: var(--game-ui-accent);
+  color: #080808;
+  background: var(--game-ui-accent);
+}
+.driver-dialogue-choices button[data-selected='true']::before { content: "\25B8 "; }
+
+.driver-dialogue-continue {
+  display: block;
+  margin: 4px 0 0 auto;
+  padding: 2px 6px;
+  border: 0;
+  color: var(--game-ui-accent);
+  background: none;
+  font: 700 10px/1 ui-monospace, monospace;
+  cursor: pointer;
+  animation: driver-continue-blink 1s steps(1, end) infinite;
+}
+@keyframes driver-continue-blink { 50% { opacity: 0; } }
+
+.driver-dialogue-keys {
+  margin: 10px 0 0;
+  color: var(--game-ui-muted);
+  font: 700 9px/1 ui-monospace, monospace;
+  letter-spacing: .08em;
+}
+.driver-dialogue-keys kbd {
+  padding: 2px 5px;
+  border: 1px solid var(--game-ui-border);
+  color: var(--game-ui-text);
+  font: inherit;
+}
+
+@media (pointer: coarse) {
+  /* Clear of the touch controls and of the action hint above them. */
+  .driver-dialogue { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 172px); }
+  .driver-dialogue-choices button { min-width: 88px; min-height: 44px; }
+  .driver-dialogue-continue { min-width: 44px; min-height: 32px; }
+  .driver-dialogue-keys { display: none; }
+}
+
+@media (pointer: coarse) and (orientation: landscape) {
+  /* Between the joystick and the action buttons, over the hint. */
+  .driver-dialogue {
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 44px);
+    width: min(480px, calc(100vw - 380px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The global rule shortens animations but keeps their delays, which would still hold
+     the lines back one by one. */
+  .driver-dialogue, .driver-dialogue-line, .driver-dialogue-continue { animation: none; }
+}
+
+@media (prefers-contrast: more) {
+  .driver-dialogue { border: 2px solid #fff; background: #0b1010; }
+}

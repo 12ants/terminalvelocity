@@ -1,0 +1,28 @@
+# Vehicles
+
+The spawnable gta11 vehicles: seats, water, saving, pointer lock. Part of the
+[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+a `logs/` entry.
+
+- Re-run the full browser gate with live map-route access. Cloud validation passed the four
+  vehicle playtests, but the opening cinematic cannot start when route fetching is denied.
+
+- Passenger seats and seat switching remain unimplemented; the animated interaction is driver-only.
+
+- Spawned vehicles ignore water: the sedan drives on it and the aircraft land on it.
+- Optional pointer lock on desktop, as gta11 has, behind a setting (the HUD sits over the
+  canvas, so it cannot simply be on).
+- Spawned vehicles are not saved across a reload.
+
+## Winnebago
+
+- Walking the cabin while it moves. Needs someone, or something, at the wheel.
+- The cupboards, the wardrobe and the bed are furniture, not places: nothing in the cabin
+  can be used or sat on but the driver's seat.
+- The control legend reads DRIVE while the cabin is walked; it wants a cabin row.
+- A spawn does not look for street furniture under where it lands, so a long vehicle can
+  be parked onto a lamp post and tipped by it. True of all four; worst for this one.
+- The bus's lifecycle puts the player back on foot as it reaches `waiting`, which takes
+  them out of any spawned vehicle entered in the seconds before.
+- `1974WinnebagoChieftainRV2.glb` in `12ants/models` is a second motorhome, not wired in.
+

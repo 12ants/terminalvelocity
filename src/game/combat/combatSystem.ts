@@ -1,0 +1,669 @@
+/**
+ * Combat, as one object the runtime ticks: the weapon in hand, the enemies, the walker's
+ * health and the ledger of what has been broken.
+ *
+ * The runtime hands it the walker's pose and the trigger once a fixed tick (`tick`) and
+ * the clock once a frame (`draw`), and reads back what happened. Everything combat needs
+ * of the world arrives through `CombatWorld`, so this file holds the rules of hitting
+ * things and nackaRuntime holds only the wiring.
+ *
+ * What a hit does depends on what it lands on:
+ * - an enemy loses health and is shoved along the shot;
+ * - a piece of street furniture loses health and, at none, is torn loose through the
+ *   physics world's own dislodge, so the prop layer remembers it lying where it falls;
+ * - a spawned vehicle loses health and, at none, is wrecked: burnt out and thrown;
+ * - anything else loose (a prop already down, the car) is shoved;
+ * - buildings and the ground take the puff and nothing else.
+ */
+import * as THREE from 'three';
+import { applyImpulse, createBody, updateBodyDerived, type RigidBody } from '@/physics/rigidBody';
+import { resolveCharacterMovement } from '@/physics/characterController';
+import { collideBodies, type Manifold } from '@/physics/collision';
+import {
+  aabbOverlaps, bodyCategory, collider, sphere, CATEGORY_BUILDINGS, CATEGORY_BUS, CATEGORY_CAR, CATEGORY_PROPS,
+  CATEGORY_TRAINS,
+} from '@/physics/types';
+import type { PhysicsWorld } from '@/physics/world';
+import type { PropKind } from '@/world/props/propProfiles';
+import type { GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
+import type { CombatSound } from '@/game/audio/combatSounds';
+import type { ItemStack } from '@/game/inventory/inventory';
+import { createCombatModels, type CombatModels } from './combatModels';
+import {
+  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY, isAlive, pruneEnemies, spawnPointAround,
+  stepEnemies, wantsSpawn, type Enemy, type EnemyDirector, type EnemyWorld,
+} from './enemies';
+import {
+  createDamageLedger, createPlayerHealth, hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, stepPlayerHealth, VEHICLE_HEALTH,
+  type DamageLedger, type PlayerHealth,
+} from './health';
+import {
+  aimAt, aimDirection, createWeaponState, meleeTargets, pelletOffset, pickAssistTarget, selectWeapon,
+  tryAttack, WEAPON_ORDER, WEAPONS, type AimTarget, type GunWeapon, type MeleeWeapon, type WeaponKind, type WeaponState,
+} from './weapons';
+
+/** A spawned vehicle as combat sees it. */
+export interface CombatVehicle {
+  id: string;
+  kind: GtaVehicleKind;
+  body: RigidBody;
+  wrecked: boolean;
+}
+
+export interface CombatWorld {
+  physics: PhysicsWorld;
+  /** Ground height at a point, no higher than `maxHeight`: what an enemy stands on. */
+  groundAt(x: number, z: number, maxHeight?: number): number;
+  /** Whether an enemy may be put here: dry ground, not open water. */
+  canSpawnAt(x: number, z: number): boolean;
+  vehicles(): readonly CombatVehicle[];
+  /** Burns a vehicle out (gtaVehicles.ts's wreckGtaVehicle). */
+  wreck(vehicle: CombatVehicle): void;
+  /** Whether the walker carries this weapon (the inventory). */
+  hasWeapon(kind: WeaponKind): boolean;
+  /** Rounds carried for a gun; null for the crowbar, which needs none. */
+  rounds(kind: WeaponKind): number | null;
+  /** Spends one round for a shot: whether there was one. Always true for the crowbar. */
+  spendRound(kind: WeaponKind): boolean;
+  /** Puts what was picked up in the walker's pockets, all of it or none. */
+  take(stacks: readonly ItemStack[]): boolean;
+}
+
+/** Ammunition a box left where it died, to be walked over. */
+export interface CombatPickup {
+  x: number;
+  y: number;
+  z: number;
+  stacks: ItemStack[];
+  droppedAt: number;
+  /** Refused for want of room while the walker stood on it, and said so: not said again
+   * until the walker has stepped off and on again. */
+  refused: boolean;
+}
+
+export interface CombatTickInput {
+  now: number;
+  dt: number;
+  /** The walker's feet. */
+  position: THREE.Vector3;
+  /** Which way a shot goes: the walker's facing, squared up to the view. */
+  aimYaw: number;
+  aimPitch: number;
+  /** The walker's own body, which its own shots pass through. */
+  walkerBody: RigidBody | null;
+  /** On foot and standing in the street: the only time enemies come, hit, or are fought. */
+  onFoot: boolean;
+  /** On foot and able to use a weapon: not curled up, not swimming, not climbing. */
+  armed: boolean;
+  trigger: boolean;
+  enemiesOn: boolean;
+  random: () => number;
+}
+
+export interface CombatTickResult {
+  /** Health reached nothing this tick: the enemies are gone and health is back. */
+  downed: boolean;
+  /** What was heard this tick, each once however many times it happened: eight pellets
+   * landing are one hit. */
+  sounds: CombatSound[];
+  /** The trigger was pulled on an empty gun. */
+  dry: boolean;
+  /** What was picked up off the ground this tick. */
+  picked: readonly ItemStack[];
+  /** A pickup was stood on with no room for it, for the first tick of standing on it. */
+  noRoom: boolean;
+}
+
+/** What the HUD shows. */
+export interface CombatReading {
+  weapon: WeaponKind | null;
+  hp: number;
+  maxHp: number;
+  enemiesOn: boolean;
+  enemies: number;
+  kills: number;
+  destroyed: number;
+  /** Rounds carried for the gun in hand; null for the crowbar or empty hands. */
+  ammo: number | null;
+}
+
+export function combatReadingChanged(a: CombatReading | null, b: CombatReading): boolean {
+  return !a || a.weapon !== b.weapon || a.hp !== b.hp || a.maxHp !== b.maxHp || a.enemiesOn !== b.enemiesOn
+    || a.enemies !== b.enemies || a.kills !== b.kills || a.destroyed !== b.destroyed || a.ammo !== b.ammo;
+}
+
+export interface CombatSystem {
+  models: CombatModels;
+  readonly weapon: WeaponState;
+  readonly health: PlayerHealth;
+  readonly director: EnemyDirector;
+  readonly ledger: DamageLedger;
+  /** What the last shot or swing landed on, for the debug bridge: a body's id, 'enemy',
+   * or null for nothing within range. */
+  lastHit(): { what: string | null; distance: number; pitch: number } | null;
+  /** Draws a carried weapon, or puts it away if it is in hand: false when not carried. */
+  selectWeapon(kind: WeaponKind): boolean;
+  /** Empty hands, then each carried weapon in turn, then empty hands again. */
+  cycleWeapon(): void;
+  /** Gives back health, up to the maximum. */
+  heal(points: number): void;
+  /** Ammunition lying where boxes died. */
+  pickups(): readonly CombatPickup[];
+  tick(input: CombatTickInput): CombatTickResult;
+  /** Draws the enemies and effects at `now`, and the weapon in hand if `armed`. The
+   * reticle needs the camera, to face it and to hold its size on screen. */
+  draw(now: number, armed: boolean, camera: THREE.Camera): void;
+  reading(enemiesOn: boolean): CombatReading;
+  /** A box on the ground at (x, z), for the debug bridge. */
+  spawnEnemyAt(x: number, z: number, faceX: number, faceZ: number, now: number): Enemy;
+  /** Every enemy gone, as switching them off does. */
+  clearEnemies(now: number): void;
+  dispose(): void;
+}
+
+/** Where on the walker a shot leaves from, metres over the feet. Its collider is a sphere
+ * at 0.85 m of 0.42 m: a ray from inside it starts inside no wall. */
+const CHEST_HEIGHT = 1.3;
+/** Heights over the feet the crowbar is swung at, and the angles either side of the aim,
+ * each a ray: one at a post box's height and one at a bench's. */
+const SWING_HEIGHTS = [1.1, 0.5];
+const SWING_ANGLES = [-0.45, 0, 0.45];
+/** What a rigid thing is thrown with when it gives way, as m/s of its own mass. */
+const DISLODGE_THROW = 3;
+const WRECK_LIFT = 3.5;
+/** Most a hit changes the speed of something loose by, m/s: a pistol shot shoves a lamp
+ * already lying in the road along it, and barely rocks a car. */
+const PUSH_SPEED_CAP = 4;
+const ENEMY_HIT_RADIUS = ENEMY.size * 0.6;
+/** m/s a vehicle must be doing to run a box over rather than nudge it: a walking pace,
+ * so a car rolling to a stop among them does not count. */
+const RUN_OVER_SPEED = 4;
+/** Share of the vehicle's speed a box run over is thrown on at. */
+const RUN_OVER_THROW = 0.8;
+const NO_SOUNDS: CombatSound[] = [];
+const NOTHING_PICKED: readonly ItemStack[] = [];
+/** Chance a box leaves ammunition where it dies, and of that being rounds over shells. */
+const DROP_CHANCE = 0.35;
+const DROP_ROUNDS_SHARE = 0.6;
+/** Seconds ammunition lies before it is gone, and how many lie at once. */
+const PICKUP_SECONDS = 60;
+const MAX_PICKUPS = 16;
+/** Metres from the walker's feet at which a pickup is taken. */
+const PICKUP_REACH = 1.2;
+/** What runs a box over: a car, the bus, a train. */
+const VEHICLE_CATEGORIES = CATEGORY_CAR | CATEGORY_BUS | CATEGORY_TRAINS;
+/** Dips, radians below the aim, a shot tries for something it can damage, nearest the
+ * aim first; the last is a little over it, for a sign or a lamp head. Down to 14 degrees:
+ * the top of a car's bonnet at four metres from a chest at 1.3 m. */
+const PITCH_ASSIST = [0, -0.05, -0.1, -0.17, -0.25, 0.06];
+/** Seconds between the reticle's looks at what the aim is on. */
+const RETICLE_INTERVAL = 1 / 30;
+/** A spawn point the controller moves by more than this was inside or against a wall. */
+const SPAWN_CLEARANCE_SLOP = 0.05;
+/** Height a spawn point is looked down on from for a roof over it: over the tallest
+ * tower in Stockholm, so the ray never starts inside one. */
+const ROOF_PROBE_HEIGHT = 200;
+const DOWN = new THREE.Vector3(0, -1, 0);
+/** Within this of the enemy aimed at, the reticle turns red. */
+const AIM_LOCK_COLOUR = 0xff4a3a;
+
+const PUFF_ENEMY = 0xff3020;
+const PUFF_PROP = 0xd8c8a0;
+const PUFF_GROUND = 0x9a948a;
+
+export function createCombatSystem(world: CombatWorld): CombatSystem {
+  const models = createCombatModels();
+  const weapon = createWeaponState();
+  const health = createPlayerHealth();
+  const director = createEnemyDirector();
+  const ledger = createDamageLedger();
+
+  // The walker's own collision against buildings and street furniture, at a box's size,
+  // so a box is held by what holds the walker; and by vehicles, which the walker shoves
+  // through its own body but a box has none to shove with.
+  const resolve = (feetY: number, x: number, z: number) => resolveCharacterMovement(
+    world.physics, feetY, x, z, ENEMY.size / 2, ENEMY.size / 2,
+    CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS | CATEGORY_CAR, ENEMY.size * 0.6, false, 'marked', CATEGORY_CAR,
+  );
+
+  // A box as a body, for asking whether a vehicle is in it: the shape the controller
+  // moves it as, so what a car can run over is what would have stopped the box.
+  const probe = createBody({
+    id: 'combat:enemy-probe',
+    colliders: [collider(sphere(ENEMY.size / 2), new THREE.Vector3(0, ENEMY.size / 2, 0))],
+    neverSleep: true,
+  });
+  probe.type = 'dynamic';
+  const contacts: Manifold[] = [];
+  const heard = new Set<CombatSound>();
+  /** An enemy hit, heard as a kill if it was one. */
+  const pickups: CombatPickup[] = [];
+  /** The tick's random source, for what a box drops: the tick's input carries it. */
+  let random: () => number = Math.random;
+  const hitEnemy = (enemy: Enemy, damage: number, dirX: number, dirZ: number, knockback: number, now: number) => {
+    const killed = damageEnemy(director, enemy, damage, dirX, dirZ, knockback, now);
+    heard.add(killed ? 'kill' : 'hit');
+    if (killed && random() < DROP_CHANCE) {
+      const stacks: ItemStack[] = random() < DROP_ROUNDS_SHARE
+        ? [{ item: 'pistol-rounds', count: 6 + Math.floor(random() * 7) }]
+        : [{ item: 'shotgun-shells', count: 4 + Math.floor(random() * 5) }];
+      pickups.push({ x: enemy.x, y: enemy.y, z: enemy.z, stacks, droppedAt: now, refused: false });
+      if (pickups.length > MAX_PICKUPS) pickups.shift();
+    }
+  };
+
+  /** Takes what the walker stands on, and lets go of what has lain too long. */
+  const collect = (input: CombatTickInput): { picked: ItemStack[]; noRoom: boolean } => {
+    const picked: ItemStack[] = [];
+    let noRoom = false;
+    for (let index = pickups.length - 1; index >= 0; index -= 1) {
+      const pickup = pickups[index];
+      if (input.now - pickup.droppedAt > PICKUP_SECONDS) {
+        pickups.splice(index, 1);
+        continue;
+      }
+      const near = input.onFoot
+        && Math.hypot(pickup.x - input.position.x, pickup.z - input.position.z) <= PICKUP_REACH
+        && Math.abs(pickup.y - input.position.y) < 2;
+      if (!near) {
+        pickup.refused = false;
+        continue;
+      }
+      if (world.take(pickup.stacks)) {
+        picked.push(...pickup.stacks);
+        pickups.splice(index, 1);
+        heard.add('pickup');
+      } else if (!pickup.refused) {
+        pickup.refused = true;
+        noRoom = true;
+      }
+    }
+    return { picked, noRoom };
+  };
+  const movers: RigidBody[] = [];
+
+  /** Kills every box a vehicle going faster than RUN_OVER_SPEED is in, and throws it on
+   * along the vehicle's way. The count of those it killed. */
+  const runOver = (now: number): number => {
+    // The scan below walks every body in the world; with no box up there is nothing to find.
+    if (aliveCount(director) === 0) return 0;
+    movers.length = 0;
+    for (const body of world.physics.bodies()) {
+      if ((bodyCategory(body.userData) & VEHICLE_CATEGORIES) === 0) continue;
+      if (body.linearVelocity.lengthSq() < RUN_OVER_SPEED * RUN_OVER_SPEED) continue;
+      movers.push(body);
+    }
+    if (movers.length === 0) return 0;
+    let killed = 0;
+    for (const enemy of director.enemies) {
+      if (!isAlive(enemy)) continue;
+      probe.position.set(enemy.x, enemy.y, enemy.z);
+      updateBodyDerived(probe);
+      for (const body of movers) {
+        if (!aabbOverlaps(probe.aabb, body.aabb)) continue;
+        contacts.length = 0;
+        collideBodies(probe, body, contacts);
+        if (!contacts.some((manifold) => manifold.points.some((point) => point.penetration > 0))) continue;
+        const velocity = body.linearVelocity;
+        hitEnemy(enemy, enemy.hp, velocity.x, velocity.z, Math.hypot(velocity.x, velocity.z) * RUN_OVER_THROW, now);
+        centre.set(enemy.x, enemy.y + ENEMY.size / 2, enemy.z);
+        models.addPuff(centre, PUFF_ENEMY, now);
+        killed += 1;
+        break;
+      }
+    }
+    return killed;
+  };
+  const enemyWorld: EnemyWorld = {
+    groundAt: world.groundAt,
+    move: (feetY, _fromX, _fromZ, toX, toZ) => resolve(feetY, toX, toZ),
+  };
+  /**
+   * Whether a box put down here would stand in the open: under no roof, and clear of
+   * every wall. Both, because the controller only pushes a box out of a wall it is near;
+   * well inside a building the nearest face is the floor, and it stayed in there for good.
+   */
+  const inTheOpen = (x: number, y: number, z: number) => {
+    origin.set(x, y + ROOF_PROBE_HEIGHT, z);
+    const roof = world.physics.raycast(origin, DOWN, ROOF_PROBE_HEIGHT, null, CATEGORY_BUILDINGS);
+    if (roof && roof.point.y > y + ENEMY.size) return false;
+    const settled = resolve(y, x, z);
+    return Math.hypot(settled.x - x, settled.z - z) < SPAWN_CLEARANCE_SLOP;
+  };
+
+  const origin = new THREE.Vector3();
+  const direction = new THREE.Vector3();
+  const end = new THREE.Vector3();
+  const muzzle = new THREE.Vector3();
+  const impulse = new THREE.Vector3();
+  const centre = new THREE.Vector3();
+
+  const enemyTargets = (): { targets: AimTarget[]; enemies: Enemy[] } => {
+    const enemies = director.enemies.filter(isAlive);
+    return {
+      enemies,
+      targets: enemies.map((enemy) => ({ x: enemy.x, y: enemy.y + ENEMY.size / 2, z: enemy.z, radius: ENEMY.size / 2 })),
+    };
+  };
+
+  /** Distance along a unit ray to where it enters a sphere, or null. */
+  const raySphere = (from: THREE.Vector3, dir: THREE.Vector3, c: AimTarget, radius: number, max: number): number | null => {
+    const ox = from.x - c.x;
+    const oy = from.y - c.y;
+    const oz = from.z - c.z;
+    const b = ox * dir.x + oy * dir.y + oz * dir.z;
+    const cc = ox * ox + oy * oy + oz * oz - radius * radius;
+    const disc = b * b - cc;
+    if (disc < 0) return null;
+    const t = -b - Math.sqrt(disc);
+    const entry = t >= 0 ? t : cc <= 0 ? 0 : null;
+    return entry !== null && entry <= max ? entry : null;
+  };
+
+  /** What a hit on a body of the world does to it. */
+  const hitBody = (body: RigidBody, point: THREE.Vector3, dir: THREE.Vector3, damage: number, push: number, now: number) => {
+    const userData = body.userData;
+    const category = bodyCategory(userData);
+    // The bus and the trains are carried along paths of their own, and the walker's own
+    // body is never shot: neither takes a shove, which their pose would overwrite.
+    if (body === world.physics.ground || userData.carried || category === CATEGORY_BUS || category === CATEGORY_TRAINS) {
+      models.addPuff(point, PUFF_GROUND, now);
+      return;
+    }
+    if (category === CATEGORY_BUILDINGS) {
+      models.addPuff(point, PUFF_GROUND, now);
+      return;
+    }
+
+    const propId = userData.propId;
+    const propKind = userData.propKind as PropKind | undefined;
+    if (typeof propId === 'string' && propKind) {
+      models.addPuff(point, PUFF_PROP, now);
+      const outcome = ledger.hit(`prop:${propId}`, PROP_HEALTH[propKind], damage);
+      if (outcome === 'destroyed' && world.physics.dislodge(body)) {
+        heard.add('break');
+        // Along the shot, at the top of the thing: a post goes over away from the walker
+        // rather than sliding off its base, which a push at the hit point (chest height,
+        // most of the way up a post box) did.
+        impulse.set(dir.x, 0, dir.z).normalize().multiplyScalar(body.mass * DISLODGE_THROW);
+        centre.set(point.x, body.aabb.max.y, point.z);
+        applyImpulse(body, impulse, centre);
+        return;
+      }
+      if (body.type === 'dynamic') shove(body, point, dir, push);
+      return;
+    }
+
+    const vehicle = world.vehicles().find((entry) => entry.body === body);
+    if (vehicle) {
+      models.addPuff(point, PUFF_PROP, now);
+      if (!vehicle.wrecked && ledger.hit(vehicle.id, VEHICLE_HEALTH[vehicle.kind], damage) === 'destroyed') {
+        world.wreck(vehicle);
+        heard.add('wreck');
+        impulse.set(dir.x, 0, dir.z).normalize().multiplyScalar(body.mass);
+        impulse.y = body.mass * WRECK_LIFT;
+        applyImpulse(body, impulse, point);
+        return;
+      }
+      shove(body, point, dir, push);
+      return;
+    }
+
+    models.addPuff(point, PUFF_PROP, now);
+    if (body.type === 'dynamic') shove(body, point, dir, push);
+  };
+
+  const shove = (body: RigidBody, point: THREE.Vector3, dir: THREE.Vector3, push: number) => {
+    if (body.invMass === 0) return;
+    impulse.copy(dir).multiplyScalar(Math.min(push, body.mass * PUSH_SPEED_CAP));
+    applyImpulse(body, impulse, point);
+  };
+
+  /** Whether a hit on this body does something: a prop, a vehicle, or something loose. */
+  const isTarget = (body: RigidBody) => {
+    if (body === world.physics.ground || body.userData.carried) return false;
+    const category = bodyCategory(body.userData);
+    if (category === CATEGORY_BUILDINGS || category === CATEGORY_BUS || category === CATEGORY_TRAINS) return false;
+    return typeof body.userData.propId === 'string' || body.type === 'dynamic';
+  };
+
+  /**
+   * The pitch a shot along `yaw` goes at: the aim's own, unless something it can damage
+   * lies a few degrees under it. A shot leaves at chest height and the view gives no way
+   * to aim down at a car, a bench or a post box, all lower than a chest; this dips onto
+   * the first of those it finds, nearest the aim first, as the early shooters' vertical
+   * auto-aim did. A wall in the way still stops it: only a ray whose first hit is a target
+   * counts.
+   */
+  const assistedPitch = (yaw: number, aimPitch: number, range: number, walkerBody: RigidBody | null): number => {
+    for (const dip of PITCH_ASSIST) {
+      aimDirection(yaw, aimPitch + dip, direction);
+      const hit = world.physics.raycast(origin, direction, range, walkerBody);
+      if (hit && isTarget(hit.body)) return aimPitch + dip;
+    }
+    return aimPitch;
+  };
+
+  const muzzleWorld = (kind: WeaponKind, out: THREE.Vector3) => {
+    models.hand.updateWorldMatrix(true, false);
+    return models.hand.localToWorld(out.copy(models.muzzleLocal(kind)));
+  };
+
+  const fireGun = (spec: GunWeapon, kind: WeaponKind, input: CombatTickInput) => {
+    origin.set(input.position.x, input.position.y + CHEST_HEIGHT, input.position.z);
+    const { enemies, targets } = enemyTargets();
+    let yaw = input.aimYaw;
+    let pitch = input.aimPitch;
+    const locked = pickAssistTarget(origin, yaw, targets, spec.assistCone, spec.range);
+    if (locked >= 0) ({ yaw, pitch } = aimAt(origin, targets[locked]));
+    else pitch = assistedPitch(yaw, pitch, spec.range, input.walkerBody);
+    const from = muzzleWorld(kind, muzzle);
+
+    for (let pellet = 0; pellet < spec.pellets; pellet += 1) {
+      const offset = pelletOffset(weapon.shots, pellet, spec.spread);
+      aimDirection(yaw + offset.yaw, pitch + offset.pitch, direction);
+      const worldHit = world.physics.raycast(origin, direction, spec.range, input.walkerBody);
+      let nearest = worldHit ? worldHit.distance : spec.range;
+      let enemyHit = -1;
+      for (let i = 0; i < targets.length; i += 1) {
+        const distance = raySphere(origin, direction, targets[i], ENEMY_HIT_RADIUS, nearest);
+        if (distance === null || distance >= nearest) continue;
+        nearest = distance;
+        enemyHit = i;
+      }
+      end.copy(origin).addScaledVector(direction, nearest);
+      models.addTracer(from, end, input.now);
+      last = { what: enemyHit >= 0 ? 'enemy' : worldHit ? worldHit.body.id : null, distance: nearest, pitch };
+      if (enemyHit >= 0) {
+        hitEnemy(enemies[enemyHit], spec.damage, direction.x, direction.z, spec.knockback, input.now);
+        models.addPuff(end, PUFF_ENEMY, input.now);
+      } else if (worldHit) {
+        hitBody(worldHit.body, worldHit.point, direction, spec.damage, spec.push, input.now);
+      }
+    }
+  };
+
+  const swing = (spec: MeleeWeapon, input: CombatTickInput) => {
+    origin.set(input.position.x, input.position.y + CHEST_HEIGHT, input.position.z);
+    const { enemies, targets } = enemyTargets();
+    const struck = meleeTargets(origin, input.aimYaw, targets, spec.reach, spec.halfArc);
+    heard.add('swing');
+    if (struck.length > 0) heard.add('thud');
+    for (const index of struck) {
+      const enemy = enemies[index];
+      hitEnemy(enemy, spec.damage, enemy.x - origin.x, enemy.z - origin.z, spec.knockback, input.now);
+      centre.set(targets[index].x, targets[index].y, targets[index].z);
+      models.addPuff(centre, PUFF_ENEMY, input.now);
+    }
+    // One thing of the world per swing, the nearest any of the rays finds: a crowbar
+    // dents the first thing it meets, not everything in the arc.
+    let best: ReturnType<PhysicsWorld['raycast']> = null;
+    let bestDirection = 0;
+    for (const height of SWING_HEIGHTS) {
+      origin.y = input.position.y + height;
+      for (const angle of SWING_ANGLES) {
+        aimDirection(input.aimYaw + angle, 0, direction);
+        const hit = world.physics.raycast(origin, direction, spec.reach, input.walkerBody);
+        if (hit && hit.body !== world.physics.ground && (!best || hit.distance < best.distance)) {
+          best = hit;
+          bestDirection = input.aimYaw + angle;
+        }
+      }
+    }
+    last = { what: best ? best.body.id : struck.length > 0 ? 'enemy' : null, distance: best ? best.distance : 0, pitch: 0 };
+    if (best) {
+      heard.add('thud');
+      aimDirection(bestDirection, 0, direction);
+      hitBody(best.body, best.point, direction, spec.damage, spec.push, input.now);
+    }
+  };
+
+  const reticleState = { point: new THREE.Vector3(), visible: false, locked: false };
+  let last: ReturnType<CombatSystem['lastHit']> = null;
+
+  let reticleAt = Number.NEGATIVE_INFINITY;
+  const updateReticle = (input: CombatTickInput) => {
+    // Up to seven rays, each walking every body's bounds: at the tick rate, several times
+    // a frame, that is more than the reticle needs to keep up with a turning walker.
+    if (input.armed && weapon.drawn && input.now - reticleAt < RETICLE_INTERVAL) return;
+    reticleAt = input.now;
+    reticleState.visible = false;
+    const drawn = weapon.drawn;
+    if (!input.armed || !drawn) return;
+    const spec = WEAPONS[drawn];
+    if (spec.kind !== 'gun') return;
+    origin.set(input.position.x, input.position.y + CHEST_HEIGHT, input.position.z);
+    const { targets } = enemyTargets();
+    const locked = pickAssistTarget(origin, input.aimYaw, targets, spec.assistCone, spec.range);
+    if (locked >= 0) {
+      const target = targets[locked];
+      reticleState.point.set(target.x, target.y, target.z);
+    } else {
+      const pitch = assistedPitch(input.aimYaw, input.aimPitch, spec.range, input.walkerBody);
+      aimDirection(input.aimYaw, pitch, direction);
+      const hit = world.physics.raycast(origin, direction, spec.range, input.walkerBody);
+      reticleState.point.copy(origin).addScaledVector(direction, hit ? hit.distance : spec.range);
+    }
+    reticleState.visible = true;
+    reticleState.locked = locked >= 0;
+  };
+
+  return {
+    models,
+    weapon,
+    health,
+    director,
+    ledger,
+    lastHit: () => last,
+    selectWeapon(kind) {
+      if (!world.hasWeapon(kind)) return false;
+      selectWeapon(weapon, kind);
+      return true;
+    },
+    cycleWeapon() {
+      const carried = WEAPON_ORDER.filter((kind) => world.hasWeapon(kind));
+      const index = weapon.drawn === null ? -1 : carried.indexOf(weapon.drawn);
+      weapon.drawn = index + 1 < carried.length ? carried[index + 1] : null;
+    },
+    heal(points) {
+      health.hp = Math.min(health.max, health.hp + points);
+    },
+    pickups: () => pickups,
+
+    tick(input) {
+      const { now, dt } = input;
+      let downed = false;
+      let dry = false;
+      heard.clear();
+      random = input.random;
+      // A weapon put down from the inventory is out of the hand before it can be used.
+      if (weapon.drawn && !world.hasWeapon(weapon.drawn)) weapon.drawn = null;
+      if (!input.enemiesOn) {
+        if (director.enemies.length > 0) clearEnemies(director, now);
+      } else {
+        if (input.onFoot && wantsSpawn(director, now)) {
+          const point = spawnPointAround(input.position.x, input.position.z, input.random);
+          // Open water and the inside of a building are no place for a box. Tried again
+          // next tick rather than looped here: a walker on a jetty has water most of the
+          // way round, and one in an alley walls.
+          const groundY = world.groundAt(point.x, point.z);
+          if (world.canSpawnAt(point.x, point.z) && inTheOpen(point.x, groundY, point.z)) {
+            addEnemy(director, point.x, groundY, point.z, input.position.x, input.position.z, now);
+          }
+        }
+        const damage = stepEnemies(director, {
+          x: input.position.x, y: input.position.y, z: input.position.z, radius: 0.42,
+        }, now, dt, enemyWorld);
+        runOver(now);
+        if (input.onFoot && damage > 0) {
+          if (hurtPlayer(health, damage, now)) {
+            downed = true;
+            heard.add('down');
+            clearEnemies(director, now, PLAYER_HEALTH.downedPause);
+          } else {
+            heard.add('hurt');
+          }
+        }
+        pruneEnemies(director, now, input.position.x, input.position.z);
+      }
+      stepPlayerHealth(health, now, dt);
+
+      // Kept to put back on a dry click: the swing, the kick and the muzzle flash are all
+      // drawn from lastAttackAt, and an empty gun that kicked and flashed looked fired.
+      const lastAttackAt = weapon.lastAttackAt;
+      if (input.armed && input.trigger && tryAttack(weapon, now)) {
+        const kind = weapon.drawn!;
+        const spec = WEAPONS[kind];
+        if (spec.kind === 'gun') {
+          // The cooldown has run either way, so an empty gun clicks at its rate of fire.
+          if (world.spendRound(kind)) {
+            heard.add(kind === 'shotgun' ? 'shotgun' : 'pistol');
+            fireGun(spec, kind, input);
+          } else {
+            dry = true;
+            weapon.lastAttackAt = lastAttackAt;
+            heard.add('empty');
+          }
+        } else {
+          swing(spec, input);
+        }
+      }
+      const { picked, noRoom } = pickups.length > 0 ? collect(input) : { picked: NOTHING_PICKED, noRoom: false };
+      updateReticle(input);
+      return { downed, sounds: heard.size > 0 ? [...heard] : NO_SOUNDS, dry, picked, noRoom };
+    },
+
+    draw(now, armed, camera) {
+      models.drawEnemies(director.enemies, now);
+      models.drawWeapon(armed ? weapon.drawn : null, now, weapon.lastAttackAt);
+      models.drawEffects(now);
+      models.drawPickups(pickups, now);
+      models.drawReticle(armed && reticleState.visible ? reticleState.point : null, reticleState.locked ? AIM_LOCK_COLOUR : null, camera);
+    },
+
+    reading(enemiesOn) {
+      return {
+        weapon: weapon.drawn,
+        hp: Math.round(health.hp),
+        maxHp: health.max,
+        enemiesOn,
+        enemies: aliveCount(director),
+        kills: director.kills,
+        destroyed: ledger.destroyedCount(),
+        ammo: weapon.drawn ? world.rounds(weapon.drawn) : null,
+      };
+    },
+
+    spawnEnemyAt(x, z, faceX, faceZ, now) {
+      return addEnemy(director, x, world.groundAt(x, z), z, faceX, faceZ, now);
+    },
+
+    clearEnemies(now) {
+      clearEnemies(director, now);
+    },
+
+    dispose() {
+      models.dispose();
+    },
+  };
+}

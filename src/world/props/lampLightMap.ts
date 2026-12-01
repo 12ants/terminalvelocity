@@ -1,0 +1,356 @@
+/**
+ * Pools of street light, baked once per surfaces build into one small texture.
+ *
+ * The lamps along every street are not lights: hundreds of real point lights would cost
+ * every MeshStandardMaterial fragment in the scene under Three's forward model, so night
+ * used to be one flat warm fill (SceneLighting.nightFill) laid over every road and wall
+ * alike — a park path 400m from any post glowed exactly as brightly as the kerb under
+ * one, and nothing on the ground said where a lamp stood. What makes a street read as lit
+ * at night is the rhythm: a pool under each post and a darker gap before the next.
+ *
+ * The lamps never move between two surfaces builds, so their light can be precomputed:
+ * each one is splatted as a soft disc into a top-down grid around the build's anchor,
+ * and every lit surface samples that grid by its world position (shaderLighting.ts).
+ * One texture fetch per fragment buys every lamp in range, at no per-lamp cost at all.
+ *
+ * The splat is a pure function of the placements and returns a plain typed array, so it
+ * is unit-testable without WebGL; only createLampLightBinding touches Three.
+ */
+import * as THREE from 'three';
+
+import type { BusStopPlacement } from '@/world/roads/busStops';
+import type { LampPlacement } from './streetLights';
+import type { NeonSignPlacement } from '@/world/buildings/neonSigns';
+import type { NoSignPlacement } from './noSigns';
+
+/**
+ * Target size of one texel, in meters. A pool is LAMP_POOL_RADIUS across in each
+ * direction, so this gives it fifteen texels of falloff, which linear filtering turns
+ * into a smooth disc; finer would only spend upload and memory on a gradient that was
+ * already smooth.
+ */
+export const LAMP_MAP_TEXEL = 2;
+/** Hard cap on the grid's side. 1024² RGBA is 4MB of upload per surfaces build; past
+ * that the texel is allowed to grow instead, so a wider draw distance costs sharpness,
+ * never memory. */
+export const LAMP_MAP_MAX_SIZE = 1024;
+/**
+ * The RGB channels store light divided by this, so two lamps' pools can overlap at full
+ * strength before the 8-bit channel clips. One would clip the brightest spot on every
+ * street where two posts stand close; more spends precision on overlaps that never occur.
+ */
+export const LAMP_MAP_RANGE = 2;
+/**
+ * The alpha channel stores the height of the surface the light falls on, as a fraction of
+ * this many meters. The map is flat but the world is not quite: a deck lamp's pool must
+ * not paint the ground beneath the bridge, and a wall must stop catching a street lamp's
+ * light a few storeys up. Sixty-four meters at 8 bits is a quarter-meter step — far finer
+ * than the several-meter bands the shader fades over.
+ */
+export const LAMP_MAP_HEIGHT_RANGE = 64;
+
+/** Reach of one street lamp's pool, in meters, and how far its centre sits out from the
+ * post toward the lane. Real luminaires hang their head over the carriageway; centring
+ * the pool on the post would spend half of it lighting the verge behind. */
+export const LAMP_POOL_RADIUS = 15;
+export const LAMP_POOL_REACH = 2.5;
+/** Sodium tone of the street lamps — the bulb's lit colour (streetLightMeshes.ts) and the flat
+ * fill's (timeOfDay.ts), so the pool, the lens and the fill between pools agree. */
+const LAMP_POOL_COLOR = 0xffd9a0;
+
+/** A shelter's fluorescent tube throws a small, cool pool over its own footprint. */
+const SHELTER_POOL_RADIUS = 5;
+const SHELTER_POOL_COLOR = 0xf3fff2;
+const SHELTER_POOL_INTENSITY = 0.5;
+/** A neon sign spills its own colour onto the pavement under it and the wall around it.
+ * Out from the wall along the sign's normal, so the spill lands on the pavement in front
+ * of the shop rather than inside the building. */
+const NEON_SPILL_RADIUS = 4.5;
+const NEON_SPILL_REACH = 1.4;
+const NEON_SPILL_INTENSITY = 0.45;
+/** A lit "no" board (noSigns.ts) throws its colour round itself on both sides: a wide
+ * pool, brighter than a neon sign's, since its whole face is the light, and centred on
+ * the post, as the board shines both ways. */
+export const NO_SIGN_SPILL_RADIUS = 7.5;
+const NO_SIGN_SPILL_INTENSITY = 0.8;
+
+/**
+ * Peak light a single pool adds at its centre, in the units of SceneLighting.nightFill
+ * (the lamp colour times a strength). The flat fill is 2.3 at full night; inside the
+ * lamp-lit area it drops to LAMP_FILL_FLOOR of that, and a pool lifts the asphalt under a
+ * post to about three times what the old flat fill gave every street. It has to: the
+ * asphalt palette is dark enough that a pool of twice the fill barely separated from the
+ * gap after it once tone mapped, while the grazing sky sheen on the road stayed put.
+ * Averaged along a street lit every LAMP_SPACING meters, floor plus pools comes to about
+ * 1.5 times the old level, so a lamp-lit street is never darker than it was except in the
+ * gaps, which keep LAMP_FILL_FLOOR of it.
+ */
+export const LAMP_POOL_PEAK = 5.5;
+/**
+ * Fraction of the flat night fill kept where the lamp map speaks for the street. Lower
+ * buys more contrast between a pool and the gap after it, but the fill exists to keep
+ * asphalt readable from a moving car (docs/logs/2026-09-05-street-furniture-night.md),
+ * and the tone curve's toe crushes dark asphalt harder than the light on it drops: at
+ * 0.6 a main road's lane between two posts fell to under two thirds of its old on-screen
+ * brightness, a near-black band. At this level it keeps about three quarters, and the
+ * pool beyond it is still several times brighter (tests/world/nightBalance.test.ts).
+ */
+export const LAMP_FILL_FLOOR = 0.75;
+/**
+ * Meters over which the flat fill hands over to the lamp map at the edge of the lamps'
+ * reach. Past the last placed lamp there are no pools, so a street there keeps the old
+ * flat fill rather than dropping to the floor — beyond the lamp horizon the city is not
+ * allowed to get darker than it was.
+ */
+export const LAMP_COVERAGE_FADE = 60;
+
+/**
+ * How far the lamps are switched on, 0..1, for a night factor. Steep on purpose: a street
+ * goes from unlit to lit over a few minutes of in-game evening, not across the whole
+ * afternoon. One curve for the lens, the halo and the pool, so the three never disagree
+ * about whether a lamp is on.
+ */
+export function lampStrike(nightFactor: number): number {
+  return Math.min(1, Math.max(0, nightFactor) * 1.8);
+}
+
+/** One soft disc of light: where it lands, how far it reaches, and its colour already
+ * scaled by its strength, in linear light. */
+export interface LampLightSource {
+  x: number;
+  z: number;
+  /** Height of the surface the light lands on — see LAMP_MAP_HEIGHT_RANGE. */
+  y: number;
+  radius: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+function linearColor(hex: number, intensity: number): { r: number; g: number; b: number } {
+  // THREE.Color converts sRGB hex to the linear working space, which is what the shaders
+  // add light in.
+  const color = new THREE.Color(hex);
+  return { r: color.r * intensity, g: color.g * intensity, b: color.b * intensity };
+}
+
+/** A pool per street lamp, centred out over the lane it faces. */
+export function streetLampSources(lamps: readonly LampPlacement[]): LampLightSource[] {
+  const color = linearColor(LAMP_POOL_COLOR, 1);
+  return lamps.map((lamp) => ({
+    x: lamp.x + Math.sin(lamp.facing) * LAMP_POOL_REACH,
+    z: lamp.z + Math.cos(lamp.facing) * LAMP_POOL_REACH,
+    y: lamp.y,
+    radius: LAMP_POOL_RADIUS,
+    ...color,
+  }));
+}
+
+/** A small cool pool under each shelter's tube. */
+export function shelterLightSources(stops: readonly BusStopPlacement[]): LampLightSource[] {
+  const color = linearColor(SHELTER_POOL_COLOR, SHELTER_POOL_INTENSITY);
+  return stops.map((stop) => ({ x: stop.x, z: stop.z, y: stop.y ?? 0, radius: SHELTER_POOL_RADIUS, ...color }));
+}
+
+/** Coloured spill under each neon sign. A sign carries its own mounting height, not the
+ * ground's, so the surface under the spill is asked for separately. */
+export function neonSpillSources(
+  signs: readonly NeonSignPlacement[],
+  groundAt: (x: number, z: number) => number,
+): LampLightSource[] {
+  return signs.map((sign) => {
+    const x = sign.x + Math.sin(sign.yaw) * NEON_SPILL_REACH;
+    const z = sign.z + Math.cos(sign.yaw) * NEON_SPILL_REACH;
+    return { x, z, y: groundAt(x, z), radius: NEON_SPILL_RADIUS, ...linearColor(sign.color, NEON_SPILL_INTENSITY) };
+  });
+}
+
+/** A coloured pool round each "no" board, on the ground it stands on. */
+export function noSignSpillSources(signs: readonly NoSignPlacement[]): LampLightSource[] {
+  return signs.map((sign) => ({
+    x: sign.x,
+    z: sign.z,
+    y: sign.y ?? 0,
+    radius: NO_SIGN_SPILL_RADIUS,
+    ...linearColor(sign.color, NO_SIGN_SPILL_INTENSITY),
+  }));
+}
+
+/** The square of world the map covers, and how finely. */
+interface LampLightRect {
+  centerX: number;
+  centerZ: number;
+  /** Side length in meters. */
+  extent: number;
+  /** Side length in texels; one texel is extent / size meters. */
+  size: number;
+}
+
+/**
+ * The rect around `center` that holds every pool of every light within `reach` of it.
+ * Padded by a pool radius, so a lamp at the very edge of the reach keeps its whole disc,
+ * plus two texels, so the outermost ring of texels is always dark: the texture clamps to
+ * its edge, and a lit edge texel would smear that light across everything outside the map.
+ */
+export function lampLightRect(
+  center: { x: number; z: number },
+  reach: number,
+  texelMeters = LAMP_MAP_TEXEL,
+): LampLightRect {
+  const padded = 2 * (Math.max(0, reach) + LAMP_POOL_RADIUS + 2 * texelMeters);
+  const size = Math.min(LAMP_MAP_MAX_SIZE, Math.max(4, Math.ceil(padded / texelMeters)));
+  return { centerX: center.x, centerZ: center.z, extent: padded, size };
+}
+
+/**
+ * How far from the anchor the lamps can be trusted to stand on every street. Where the
+ * walk kept every lamp in reach, that is the reach itself; where the instance cap cut it
+ * short, it is the farthest lamp that survived, because past it there are streets the cap
+ * left dark and the flat fill has to carry on lighting them (LAMP_COVERAGE_FADE).
+ */
+export function lampCoverageRadius(
+  lamps: readonly { x: number; z: number }[],
+  center: { x: number; z: number },
+  cap: number,
+  reach: number,
+): number {
+  if (!lamps.length) return 0;
+  if (lamps.length < cap) return reach;
+  let farthestSq = 0;
+  for (const lamp of lamps) {
+    const dx = lamp.x - center.x;
+    const dz = lamp.z - center.z;
+    farthestSq = Math.max(farthestSq, dx * dx + dz * dz);
+  }
+  return Math.min(reach, Math.sqrt(farthestSq));
+}
+
+/** The baked map: RGBA8, row-major with rows along +z and columns along +x, so a texel
+ * row is the texture's v axis exactly as uploaded (no flip). */
+interface LampLightMap {
+  data: Uint8Array;
+  rect: LampLightRect;
+  /** See lampCoverageRadius. 0 means the map speaks for nothing and the flat fill is
+   * left exactly as it was. */
+  coverageRadius: number;
+}
+
+/** Lights splatted between two yields. A pool is a couple of hundred texels, so a few
+ * hundred lamps — the whole high tier — are well under a millisecond either way; the
+ * yield is for the snapshot that turns out far denser than that. */
+const SOURCES_PER_YIELD = 128;
+
+/** (1 - (d/r)²)²: full at the centre, zero *and flat* at the rim, so a pool has no
+ * visible edge and overlapping pools blend instead of showing seams. */
+export function lampPoolFalloff(distance: number, radius: number): number {
+  if (!(radius > 0)) return 0;
+  const q = (distance * distance) / (radius * radius);
+  return q >= 1 ? 0 : (1 - q) * (1 - q);
+}
+
+/**
+ * Splats every source into the rect as a soft disc. Light adds per channel and saturates
+ * at LAMP_MAP_RANGE times one pool's peak. The height channel takes the surface of
+ * whichever light is strongest at that texel, so where a deck lamp's pool and a street
+ * lamp's overlap, each texel answers for the light that actually dominates it.
+ */
+export function* splatLampLightJob(
+  sources: readonly LampLightSource[],
+  rect: LampLightRect,
+  coverageRadius = 0,
+): Generator<void, LampLightMap, void> {
+  const { size, extent } = rect;
+  const data = new Uint8Array(size * size * 4);
+  /** Strongest single contribution seen per texel, in the same units as the colour
+   * channels — what decides whose height the alpha channel carries. */
+  const dominance = new Uint8Array(size * size);
+  const texel = extent / size;
+  const minX = rect.centerX - extent / 2;
+  const minZ = rect.centerZ - extent / 2;
+  const scale = 255 / LAMP_MAP_RANGE;
+  for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
+    if (sourceIndex > 0 && sourceIndex % SOURCES_PER_YIELD === 0) yield;
+    const source = sources[sourceIndex];
+    if (!Number.isFinite(source.x) || !Number.isFinite(source.z) || !(source.radius > 0)) continue;
+    // Fractional texel coordinates of the source: texel c has its centre at
+    // minX + (c + 0.5) * texel, which is where LinearFilter reads it back from.
+    const cx = (source.x - minX) / texel - 0.5;
+    const cz = (source.z - minZ) / texel - 0.5;
+    const radius = source.radius / texel;
+    // Clamped to the interior *before* any index is formed. One column past either edge
+    // would wrap onto the neighbouring row and light a strip on the far side of the map;
+    // the outer ring stays dark for the clamp-to-edge reason given on lampLightRect.
+    const c0 = Math.max(1, Math.ceil(cx - radius));
+    const c1 = Math.min(size - 2, Math.floor(cx + radius));
+    const r0 = Math.max(1, Math.ceil(cz - radius));
+    const r1 = Math.min(size - 2, Math.floor(cz + radius));
+    if (c0 > c1 || r0 > r1) continue;
+    const red = source.r * scale;
+    const green = source.g * scale;
+    const blue = source.b * scale;
+    const strength = Math.max(red, green, blue);
+    const height = Math.min(255, Math.max(0, Math.round(((source.y || 0) / LAMP_MAP_HEIGHT_RANGE) * 255)));
+    const inverseRadiusSq = 1 / (radius * radius);
+    for (let row = r0; row <= r1; row += 1) {
+      const dz = row - cz;
+      const dzSq = dz * dz;
+      for (let column = c0; column <= c1; column += 1) {
+        const dx = column - cx;
+        const q = (dx * dx + dzSq) * inverseRadiusSq;
+        if (q >= 1) continue;
+        const falloff = (1 - q) * (1 - q);
+        const cell = row * size + column;
+        const index = cell * 4;
+        data[index] = Math.min(255, data[index] + Math.round(red * falloff));
+        data[index + 1] = Math.min(255, data[index + 1] + Math.round(green * falloff));
+        data[index + 2] = Math.min(255, data[index + 2] + Math.round(blue * falloff));
+        const weight = Math.round(strength * falloff);
+        if (weight > dominance[cell]) {
+          dominance[cell] = Math.min(255, weight);
+          data[index + 3] = height;
+        }
+      }
+    }
+  }
+  return { data, rect, coverageRadius: Math.max(0, coverageRadius) };
+}
+
+/** The whole splat in one call, for anything outside the sliced world build. */
+export function splatLampLight(
+  sources: readonly LampLightSource[],
+  rect: LampLightRect,
+  coverageRadius = 0,
+): LampLightMap {
+  const job = splatLampLightJob(sources, rect, coverageRadius);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/**
+ * What a lit material needs to read a baked map: the texture, and the rect packed the way
+ * the shader reads it — (centre x, centre z, 1 / extent, coverage radius).
+ */
+export interface LampLightBinding {
+  texture: THREE.Texture;
+  rect: THREE.Vector4;
+}
+
+export function createLampLightBinding(map: LampLightMap): LampLightBinding {
+  const { rect } = map;
+  const texture = new THREE.DataTexture(map.data, rect.size, rect.size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  // Linear data, not a colour image: decoding it from sRGB would bend the falloff.
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  // No mipmaps: a texel is meters across, so the map is only ever minified at
+  // kilometres, and a mip chain would be a second upload for nothing.
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return {
+    texture,
+    rect: new THREE.Vector4(rect.centerX, rect.centerZ, 1 / rect.extent, map.coverageRadius),
+  };
+}

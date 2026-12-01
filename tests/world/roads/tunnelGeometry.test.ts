@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { buildRoadElevationProfiles } from '@/world/roads/roadElevationProfile';
+import { planTunnels, TUNNEL_HEADROOM, TUNNEL_SHOULDER } from '@/world/roads/tunnelPlan';
+import { buildTunnelGeometry, createTunnelLights, createTunnelMaterial } from '@/world/roads/tunnelGeometry';
+import { getOrCreateRoadMaterial } from '@/world/roads/roadStyle';
+import { takesMarkings } from '@/world/roads/roadMarkings';
+import type { WorldRoad } from '@/world/types';
+
+const WIDTH = 8;
+const way = (id: string, points: Array<[number, number]>, patch: Partial<WorldRoad> = {}): WorldRoad => ({
+  id, kind: 'primary', width: WIDTH, points: points.map(([x, z]) => ({ x, z })), ...patch,
+});
+const roads = [
+  way('south', [[0, -150], [0, 0]]),
+  way('tube', [[0, 0], [0, 100], [0, 200]], { structure: 'tunnel' }),
+  way('north', [[0, 200], [0, 350]]),
+];
+
+function fixture() {
+  const profiles = buildRoadElevationProfiles(roads, [], { drivableTunnel: (road) => road.structure === 'tunnel' });
+  const ways = [...profiles.values()].filter((profile) => profile.tunnel).map((profile) => ({ id: profile.roadId, width: profile.width, profile }));
+  return planTunnels(ways, { groundAt: () => 0, coveredAt: () => false });
+}
+
+function box(geometry: THREE.BufferGeometry): THREE.Box3 {
+  geometry.computeBoundingBox();
+  return geometry.boundingBox!;
+}
+
+/** Each triangle's face normal, from its winding. */
+function faceNormals(geometry: THREE.BufferGeometry): Array<{ normal: THREE.Vector3; centre: THREE.Vector3 }> {
+  const position = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  const count = index ? index.count : position.count;
+  const vertex = (at: number) => {
+    const slot = index ? index.getX(at) : at;
+    return new THREE.Vector3(position.getX(slot), position.getY(slot), position.getZ(slot));
+  };
+  const faces = [];
+  for (let at = 0; at < count; at += 3) {
+    const [a, b, c] = [vertex(at), vertex(at + 1), vertex(at + 2)];
+    const normal = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
+    faces.push({ normal, centre: a.add(b).add(c).divideScalar(3) });
+  }
+  return faces;
+}
+
+describe('buildTunnelGeometry', () => {
+  it('builds both walls, a ceiling and two portals for the fixture', () => {
+    const geometry = buildTunnelGeometry(fixture());
+    expect(geometry.tubeWalls).not.toBeNull();
+    expect(geometry.ceilings).not.toBeNull();
+    expect(geometry.portals).not.toBeNull();
+    expect(geometry.endWalls).toBeNull();
+    const walls = box(geometry.tubeWalls!);
+    expect(walls.min.z).toBeCloseTo(0, 3);
+    expect(walls.max.z).toBeCloseTo(200, 3);
+    expect(walls.max.x).toBeCloseTo(WIDTH / 2 + TUNNEL_SHOULDER, 3);
+    expect(walls.min.x).toBeCloseTo(-(WIDTH / 2 + TUNNEL_SHOULDER), 3);
+    expect(box(geometry.ceilings!).max.y).toBeCloseTo(-6 + TUNNEL_HEADROOM, 2);
+  });
+
+  it('floors the shoulders from under the road\'s edge to the wall, just under the road', () => {
+    // Between the kerb and the wall there is no road ribbon: without a floor the sky showed
+    // through the shoulder of every cutting and tube. Under the road itself there is none:
+    // on real ground the road is cut onto the elevation grid and the straight floor stood
+    // over most of it.
+    const geometry = buildTunnelGeometry(fixture());
+    // Lit by the tube in it, by the sun in a cutting: two meshes.
+    expect(geometry.tubeFloors).not.toBeNull();
+    expect(geometry.cuttingFloors).not.toBeNull();
+    const floors = [geometry.tubeFloors!, geometry.cuttingFloors!];
+    const covers = (x: number, z: number) => {
+      for (const floor of floors) {
+      const position = floor.getAttribute('position');
+      const index = floor.getIndex();
+      const count = index ? index.count : position.count;
+      for (let at = 0; at < count; at += 3) {
+        const [a, b, c] = [0, 1, 2].map((offset) => new THREE.Vector3().fromBufferAttribute(position, index ? index.getX(at + offset) : at + offset));
+        const area = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+        if (Math.abs(area) < 1e-9) continue;
+        const u = ((b.x - x) * (c.z - z) - (b.z - z) * (c.x - x)) / area;
+        const v = ((x - a.x) * (c.z - a.z) - (z - a.z) * (c.x - a.x)) / area;
+        if (u > 1e-6 && v > 1e-6 && 1 - u - v > 1e-6) return a.y;
+      }
+      }
+      return null;
+    };
+    const shoulder = WIDTH / 2 + TUNNEL_SHOULDER - 0.1;
+    expect(covers(shoulder, 100.5)).not.toBeNull();
+    expect(covers(-shoulder, -30.5)).not.toBeNull();
+    expect(covers(WIDTH / 2 - 0.1, 100.5)).not.toBeNull();
+    expect(covers(0, 100.5)).toBeNull();
+    expect(covers(-(WIDTH / 2 - 1), -30.5)).toBeNull();
+    // Under the tube's road at -6, by a few centimetres.
+    const under = covers(shoulder, 100.5)!;
+    expect(under).toBeLessThan(-6);
+    expect(under).toBeGreaterThan(-6.1);
+    for (const floor of floors) for (const { normal } of faceNormals(floor)) expect(normal.y).toBeGreaterThan(0);
+  });
+
+  it('darkens a band at the foot of a tube wall, and leaves the wall over it clean', () => {
+    const walls = buildTunnelGeometry(fixture()).tubeWalls!;
+    const position = walls.getAttribute('position');
+    const color = walls.getAttribute('color');
+    const floor = box(walls).min.y;
+    const shadeAt = new Map<number, Set<number>>();
+    for (let vertex = 0; vertex < position.count; vertex += 1) {
+      const over = Math.round((position.getY(vertex) - floor) * 10) / 10;
+      if (!shadeAt.has(over)) shadeAt.set(over, new Set());
+      shadeAt.get(over)!.add(Math.round(color.getX(vertex) * 100) / 100);
+    }
+    // The fixture's tube is level, so its walls stand at three heights: the foot, the top
+    // of the band, and the top of the wall.
+    expect([...shadeAt.keys()].sort((a, b) => a - b)).toEqual([0, 1.2, TUNNEL_HEADROOM]);
+    expect(Math.max(...shadeAt.get(0)!)).toBeLessThan(0.8);
+    expect([...shadeAt.get(1.2)!]).toEqual([1]);
+  });
+
+  it('faces the walls and ceiling inward', () => {
+    const geometry = buildTunnelGeometry(fixture());
+    for (const { normal, centre } of faceNormals(geometry.tubeWalls!)) {
+      expect(Math.sign(normal.x)).toBe(-Math.sign(centre.x));
+    }
+    for (const { normal } of faceNormals(geometry.ceilings!)) expect(normal.y).toBeLessThan(0);
+  });
+
+  it('rails the top of a cutting and not a tube', () => {
+    const geometry = buildTunnelGeometry(fixture());
+    expect(geometry.parapets).not.toBeNull();
+    const position = geometry.parapets!.getAttribute('position');
+    for (let vertex = 0; vertex < position.count; vertex += 1) {
+      const z = position.getZ(vertex);
+      expect(z > 1 && z < 199).toBe(false);
+    }
+  });
+
+  it('lights the tube with one instance per light', () => {
+    const plan = fixture();
+    const lights = createTunnelLights(plan.lights)!;
+    expect(lights.count).toBe(plan.lights.length);
+    const matrix = new THREE.Matrix4();
+    const at = new THREE.Vector3();
+    lights.getMatrixAt(0, matrix);
+    at.setFromMatrixPosition(matrix);
+    expect(at.distanceTo(new THREE.Vector3(plan.lights[0].x, plan.lights[0].y, plan.lights[0].z))).toBeLessThan(1e-6);
+    expect(createTunnelLights([])).toBeNull();
+  });
+
+  it('lays each fitting along its road', () => {
+    const lights = createTunnelLights([{ x: 0, y: 5, z: 0, heading: Math.PI / 2 }])!;
+    const matrix = new THREE.Matrix4();
+    lights.getMatrixAt(0, matrix);
+    // The fitting's long side is its local z: along a road running east, that is world x.
+    const long = new THREE.Vector3(0, 0, 1).transformDirection(matrix);
+    expect(Math.abs(long.x)).toBeCloseTo(1, 6);
+  });
+});
+
+describe('tunnel materials', () => {
+  it('takes no sun inside the tube, and the open air outside it', () => {
+    // Unlit: a tube is lit by its own lights, the same at noon and at midnight.
+    expect(createTunnelMaterial('wall')).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect(createTunnelMaterial('ceiling')).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect(createTunnelMaterial('end')).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect(createTunnelMaterial('portal')).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(createTunnelMaterial('cutting')).toBeInstanceOf(THREE.MeshStandardMaterial);
+  });
+
+  it('lights a tunnel road by the tunnel, not the sky', () => {
+    const cache = new Map<string, THREE.ShaderMaterial>();
+    const open = getOrCreateRoadMaterial('primary', cache);
+    const inside = getOrCreateRoadMaterial('primary', cache, false, true);
+    expect(inside).not.toBe(open);
+    expect(getOrCreateRoadMaterial('primary', cache, false, true)).toBe(inside);
+    expect(inside.uniforms.uInTunnel.value).toBe(1);
+    expect(open.uniforms.uInTunnel.value).toBe(0);
+  });
+});
+
+describe('takesMarkings in tunnels', () => {
+  it('paints a drivable tunnel', () => {
+    const tunnel = way('t', [[0, 0], [0, 100]], { structure: 'tunnel' });
+    expect(takesMarkings(tunnel)).toBe(false);
+    expect(takesMarkings(tunnel, new Set(['t']))).toBe(true);
+    const footway = way('f', [[0, 0], [0, 100]], { structure: 'tunnel', kind: 'footway' });
+    expect(takesMarkings(footway, new Set(['f']))).toBe(false);
+  });
+});

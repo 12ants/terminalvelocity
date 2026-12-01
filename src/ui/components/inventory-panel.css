@@ -1,0 +1,324 @@
+/* Bottom-docked, subtle monochrome inventory tray tuned for both desktop and mobile touch. */
+.inventory-panel {
+  position: fixed;
+  left: 50%;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 41;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 20px));
+  max-height: min(68dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  background: rgba(8, 10, 10, 0.88);
+  color: var(--game-ui-text);
+  font: 600 11px/1.35 ui-monospace, monospace;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.inventory-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.inventory-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.inventory-heading small {
+  color: var(--game-ui-muted);
+  font: 700 9px/1 ui-monospace, monospace;
+  letter-spacing: 0.14em;
+}
+
+.inventory-heading h2 {
+  margin: 0;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.inventory-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  background: var(--game-ui-panel);
+  color: var(--game-ui-muted);
+  cursor: pointer;
+}
+
+.inventory-close:hover,
+.inventory-close:focus-visible {
+  border-color: var(--game-ui-accent);
+  color: var(--game-ui-text);
+}
+
+.inventory-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border: 1px solid var(--game-ui-inner-rule);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.inventory-gps {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--game-ui-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inventory-gps .hud-icon {
+  color: var(--game-ui-accent);
+}
+
+.inventory-gps-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.inventory-gps-area {
+  color: var(--game-ui-text);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.inventory-gps-coords {
+  color: var(--game-ui-muted);
+  letter-spacing: 0.03em;
+}
+
+.inventory-tool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.inventory-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  background: var(--game-ui-panel);
+  color: var(--game-ui-text);
+  font: 700 10px/1 ui-monospace, monospace;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.inventory-tool-btn:hover,
+.inventory-tool-btn:focus-visible {
+  border-color: var(--game-ui-accent);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.inventory-tool-btn[aria-checked="true"] {
+  border-color: var(--game-ui-accent);
+  background: var(--game-ui-accent);
+  color: var(--game-ui-on-accent);
+}
+
+.inventory-tool-state {
+  font-size: 9px;
+  opacity: 0.78;
+}
+
+.inventory-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  margin: 0 0 8px;
+}
+
+.inventory-slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: 6px 4px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  background: rgba(12, 14, 14, 0.72);
+  color: var(--game-ui-text);
+  font: 700 8.5px/1.15 ui-monospace, monospace;
+  letter-spacing: 0.06em;
+  text-align: center;
+  cursor: pointer;
+}
+
+.inventory-slot:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.inventory-slot.is-selected {
+  border-color: var(--game-ui-accent);
+  outline: 1px solid var(--game-ui-accent);
+}
+
+.inventory-slot.is-in-hand {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.inventory-slot.is-in-hand::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 6px;
+  height: 6px;
+  background: var(--game-ui-accent);
+}
+
+.inventory-icon {
+  width: 15px;
+  height: 15px;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+}
+
+.inventory-slot.is-empty .inventory-icon {
+  background: transparent;
+  border-color: var(--game-ui-border);
+  opacity: 0.35;
+}
+
+.inventory-slot.is-consumable .inventory-icon { background: #5fae6a; }
+.inventory-slot.is-weapon .inventory-icon { background: #c0281e; }
+.inventory-slot.is-ammo .inventory-icon { background: #ffb020; }
+.inventory-slot.is-key .inventory-icon { background: #7aa7d8; }
+
+.inventory-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inventory-count {
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  color: var(--game-ui-text);
+}
+
+.inventory-count.is-ammo {
+  color: #ffb020;
+}
+
+.inventory-details {
+  min-height: 44px;
+  padding-top: 8px;
+  border-top: 1px solid var(--game-ui-inner-rule);
+}
+
+.inventory-details-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.inventory-details-copy {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.inventory-details h3 {
+  margin: 0 0 2px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.inventory-details p {
+  margin: 0;
+  color: var(--game-ui-muted);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.inventory-details-empty {
+  line-height: 28px;
+}
+
+.inventory-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.inventory-actions button {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  background: var(--game-ui-panel);
+  color: var(--game-ui-text);
+  font: 700 10px/1 ui-monospace, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.inventory-actions button:hover,
+.inventory-actions button:focus-visible {
+  border-color: var(--game-ui-accent);
+  background: var(--game-ui-accent);
+  color: var(--game-ui-on-accent);
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  .inventory-panel {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: calc(100vw - 16px);
+    max-height: min(74dvh, 460px);
+    padding: 10px;
+  }
+
+  .inventory-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .inventory-slot {
+    min-height: 54px;
+  }
+
+  .inventory-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .inventory-tool-btn,
+  .inventory-actions button {
+    min-height: 40px;
+    padding: 6px 10px;
+  }
+}

@@ -1,0 +1,335 @@
+/**
+ * A spawned gta11 vehicle: its scene, its rigid body, its wheels, and how one fixed tick
+ * of input moves it.
+ *
+ * Every spawned vehicle is a real dynamic body in the physics world from the moment it
+ * appears, piloted or not, so a parked helicopter can be shunted by the bus and a sedan
+ * left on a slope stays put on its brakes. The body's origin is the GLB's origin and the
+ * group is drawn at the body's pose, so there is no centre-of-mass offset to carry around
+ * the way the onana car has one.
+ *
+ * The sedan uses its own transmission and spring steering on a raycast vehicle
+ * built from the GLB's wheel nodes. The aircraft fly by gtaFlight.ts; the airplane keeps
+ * its three wheels as landing gear.
+ */
+import * as THREE from 'three';
+import { createBody, type RigidBody } from '@/physics/rigidBody';
+import { createRaycastVehicle, type RaycastVehicle, type WheelSpec } from '@/physics/vehicle';
+import { CATEGORY_ALL, CATEGORY_CAR } from '@/physics/types';
+import { createSedanState, SEDAN_TUNE, stepSedan, type SedanState, type SedanTune } from './gtaSedanPhysics';
+import { createDoorState, stepDoor, type DoorState } from './gtaVehicleDoors';
+import { GTA_VEHICLE_SCALE, GTA_VEHICLES, type GtaVehicleKind } from './gtaVehicleCatalog';
+import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
+import { prepareWinnebagoScene, stepCamperParts, type CamperState } from './winnebagoModel';
+import {
+  createFlightState, NO_CONTROLS, stepAirplane, stepHelicopter, type FlightState, type GtaVehicleControls,
+} from './gtaFlight';
+import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
+
+/** Sketchbook mounts every strut 0.2 units above its wheel node (Vehicle.ts). */
+const STRUT_MOUNT = 0.2 * GTA_VEHICLE_SCALE;
+/** Static sag per strut at rest, metres. The onana car sits 9cm down; the same here. */
+const REST_SAG = 0.09;
+
+interface GearSetup {
+  radius: number;
+  rest: number;
+  travel: number;
+  grip: number;
+  /** How far above its wheel node a strut is mounted, metres. */
+  mount: number;
+}
+
+/** Sketchbook's own wheel radius and rest length per vehicle, in metres. */
+const GEAR: Partial<Record<GtaVehicleKind, GearSetup>> = {
+  sedan: { radius: 0.25 * GTA_VEHICLE_SCALE, rest: 0.35 * GTA_VEHICLE_SCALE, travel: 0.22, grip: 1.6, mount: STRUT_MOUNT },
+  airplane: { radius: 0.12 * GTA_VEHICLE_SCALE, rest: 0.25 * GTA_VEHICLE_SCALE, travel: 0.16, grip: 1.2, mount: STRUT_MOUNT },
+  // The radius is the model's tyre. Mounted a rest length less the sag over the hub, so
+  // that standing on its springs the hubs are exactly where the model has them and the
+  // body sits at the model's own ride height.
+  winnebago: { radius: 0.46, rest: 0.5, travel: 0.26, grip: 1.5, mount: 0.5 - REST_SAG },
+};
+
+/** The brake a parked sedan sits on, N: enough to hold it on any slope this world has. */
+const PARKED_BRAKE = 22_000;
+
+/**
+ * The Winnebago through the sedan's transmission (gtaSedanPhysics.ts): four times the
+ * mass, so every force is scaled up with it, but geared short and steered slow, so it
+ * pulls away like a loaded motorhome and tops out at a little under 80 km/h.
+ */
+const WINNEBAGO_TUNE: SedanTune = {
+  tops: [0, 5, 9, 13, 17, 21],
+  engine: 16_000,
+  reverseEngine: 9_000,
+  reverseTop: 5,
+  brake: 70_000,
+  coast: 3_200,
+  steerMax: 0.5,
+  steerSpring: 60,
+  steerDamping: 14,
+  drag: 1.4,
+};
+const TUNES: Partial<Record<GtaVehicleKind, SedanTune>> = { winnebago: WINNEBAGO_TUNE };
+
+export interface GtaVehicle {
+  id: string;
+  kind: GtaVehicleKind;
+  /** Drawn at the body's pose every tick. */
+  group: THREE.Group;
+  body: RigidBody;
+  /** The sedan's wheels and the airplane's landing gear; null for the helicopter. */
+  gear: RaycastVehicle | null;
+  metadata: GtaVehicleMetadata;
+  /** One pivot per gear wheel, in gear order, holding the GLB's wheel node. */
+  wheelPivots: THREE.Group[];
+  flight: FlightState;
+  sedan: SedanState;
+  doors: DoorState[];
+  doorTargets: Map<THREE.Object3D, number>;
+  previousVelocity: THREE.Vector3;
+  /** Height of the body origin above the ground it rests on, metres. */
+  restHeight: number;
+  /** Control surface deflections, eased so they swing rather than snap. */
+  surfaces: { aileron: number; elevator: number; rudder: number };
+  /** The Winnebago's steering wheel and doors; null for everything else. */
+  camper: CamperState | null;
+  /** Shot to pieces (combat/health.ts): drawn burnt out, and no longer boarded. */
+  wrecked: boolean;
+}
+
+function gearSpec(
+  position: THREE.Vector3, steered: boolean, driven: boolean, setup: GearSetup, mass: number, wheels: number,
+): WheelSpec {
+  const stiffness = (mass * 9.81 / wheels) / REST_SAG;
+  // A little under critical damping for one corner's share of the mass, as the onana
+  // car is set up: critical is 2*sqrt(k*m).
+  const critical = 2 * Math.sqrt(stiffness * (mass / wheels));
+  return {
+    connection: new THREE.Vector3(position.x, position.y + setup.mount, position.z),
+    radius: setup.radius,
+    suspensionRest: setup.rest,
+    stiffness,
+    dampingCompression: critical * 0.5,
+    dampingRebound: critical * 0.75,
+    maxTravel: setup.travel,
+    maxForce: stiffness * 0.4,
+    steered,
+    driven,
+    handbraked: !steered,
+    brakeShare: 1 / wheels,
+    grip: setup.grip,
+    rollInfluence: 0.25,
+  };
+}
+
+/** Builds a vehicle around a fresh scene from instantiateGtaVehicleScene. */
+export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id: string): GtaVehicle {
+  const definition = GTA_VEHICLES[kind];
+  const scale = definition.scale;
+  let metadata: GtaVehicleMetadata;
+  let camper: CamperState | null = null;
+  if (kind === 'winnebago') {
+    // No markers to read: its metadata is declared, and its scene rebuilt in metres.
+    const prepared = prepareWinnebagoScene(scene);
+    ({ scene, metadata, camper } = prepared);
+  } else {
+    metadata = readGtaVehicleMetadata(scene, scale);
+    scene.scale.setScalar(scale);
+  }
+
+  const group = new THREE.Group();
+  group.name = `gta-vehicle:${kind}`;
+  group.add(scene);
+  group.userData[INSPECTION_USER_DATA_KEY] = {
+    id: `runtime:${id}`, category: 'vehicle', title: definition.label, source: 'runtime', properties: { kind },
+  } satisfies WorldInspectionRecord;
+
+  const body = createBody({
+    id: `vehicle:${id}`,
+    mass: definition.mass,
+    colliders: metadata.colliders,
+    friction: 0.45,
+    restitution: 0.1,
+    // Damping is per unit of mass, so the figure that costs the sedan a few hundred
+    // newtons at speed is a two-kilonewton brake on five tonnes, more than top gear pulls.
+    linearDamping: kind === 'winnebago' ? 0.01 : 0.03,
+    angularDamping: definition.handling === 'car' ? 1.2 : 0.6,
+    userData: { kind: `gta-${kind}`, category: CATEGORY_CAR, mask: CATEGORY_ALL },
+  });
+
+  const setup = GEAR[kind];
+  let gear: RaycastVehicle | null = null;
+  const wheelPivots: THREE.Group[] = [];
+  let restHeight = -metadata.hullBottom;
+  if (setup && metadata.wheels.length > 0) {
+    // The sedan is all-wheel drive like the onana car (see carPhysics.ts); the airplane's
+    // wheels are never driven, its thrust is the propeller's.
+    const driven = definition.handling === 'car';
+    gear = createRaycastVehicle({
+      chassis: body,
+      wheels: metadata.wheels.map((wheel) => gearSpec(
+        wheel.position, wheel.steered, driven, setup, definition.mass, metadata.wheels.length,
+      )),
+      steerRate: 3.4,
+    });
+    for (const wheel of metadata.wheels) {
+      const pivot = new THREE.Group();
+      pivot.name = `${group.name}:wheel`;
+      // The wheel node leaves the scaled scene for a pivot in the body frame, where the
+      // suspension can place it in metres; it keeps its own size by taking the scale.
+      wheel.node.removeFromParent();
+      wheel.node.position.set(0, 0, 0);
+      wheel.node.scale.multiplyScalar(scale);
+      pivot.add(wheel.node);
+      pivot.position.copy(wheel.position);
+      group.add(pivot);
+      wheelPivots.push(pivot);
+    }
+    // Standing on its springs: strut mount, rest length less the sag, then the tyre.
+    restHeight = Math.max(...gear.wheels.map((wheel) => (
+      wheel.spec.suspensionRest - REST_SAG + wheel.spec.radius - wheel.spec.connection.y
+    )));
+  }
+
+  return {
+    id,
+    kind,
+    group,
+    body,
+    gear,
+    metadata,
+    wheelPivots,
+    flight: createFlightState(),
+    sedan: createSedanState(),
+    doors: metadata.seats.flatMap((seat) => seat.door ? [createDoorState(seat.door)] : []),
+    doorTargets: new Map(),
+    previousVelocity: new THREE.Vector3(),
+    restHeight,
+    surfaces: { aileron: 0, elevator: 0, rudder: 0 },
+    camper,
+    wrecked: false,
+  };
+}
+
+/** The burnt-out shell's tint: what is left of a paint colour after a fire. */
+const WRECK_TINT = new THREE.Color(0.16, 0.14, 0.13);
+
+/**
+ * Marks a vehicle wrecked and draws it burnt out. Its materials are copied before they
+ * are darkened: the GLB's are shared by every vehicle spawned from the same model, and
+ * tinting them in place would burn out every other sedan in the street with this one.
+ */
+export function wreckGtaVehicle(vehicle: GtaVehicle): void {
+  if (vehicle.wrecked) return;
+  vehicle.wrecked = true;
+  const burnt = new Map<THREE.Material, THREE.Material>();
+  const burn = (material: THREE.Material): THREE.Material => {
+    let copy = burnt.get(material);
+    if (!copy) {
+      copy = material.clone();
+      if ('color' in copy && copy.color instanceof THREE.Color) copy.color.multiply(WRECK_TINT);
+      if ('emissive' in copy && copy.emissive instanceof THREE.Color) copy.emissive.setScalar(0);
+      burnt.set(material, copy);
+    }
+    return copy;
+  };
+  vehicle.group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.material = Array.isArray(object.material) ? object.material.map(burn) : burn(object.material);
+  });
+}
+
+/** Stands the vehicle at rest on the ground at (x, groundY, z), facing `heading`. */
+export function placeGtaVehicle(vehicle: GtaVehicle, x: number, groundY: number, z: number, heading: number): void {
+  const { body } = vehicle;
+  body.position.set(x, groundY + vehicle.restHeight + 0.02, z);
+  body.quaternion.setFromAxisAngle(_up.set(0, 1, 0), heading);
+  body.linearVelocity.set(0, 0, 0);
+  body.angularVelocity.set(0, 0, 0);
+  body.sleeping = false;
+  body.sleepTimer = 0;
+  vehicle.flight = createFlightState(heading);
+  vehicle.sedan = createSedanState();
+  vehicle.previousVelocity.set(0, 0, 0);
+  syncGtaVehicle(vehicle, 0);
+}
+
+/**
+ * One fixed tick of control, before the physics step. `controls` is null for every
+ * vehicle nobody is in, which is all but one of them at most.
+ */
+export function stepGtaVehicle(vehicle: GtaVehicle, controls: GtaVehicleControls | null, gravity: number, dt: number): void {
+  const piloted = controls !== null;
+  const input = controls ?? NO_CONTROLS;
+  const { body, gear } = vehicle;
+  if (piloted) {
+    body.sleeping = false;
+    body.sleepTimer = 0;
+  }
+  switch (GTA_VEHICLES[vehicle.kind].handling) {
+    case 'car':
+      if (!gear) break;
+      stepSedan(gear, input, vehicle.sedan, dt, TUNES[vehicle.kind]);
+      // Scaled with the mass: the sedan's brake would let five tonnes creep down a hill.
+      if (!piloted) gear.setBrake(PARKED_BRAKE * Math.max(1, body.mass / 1250));
+      break;
+    case 'helicopter':
+      stepHelicopter(body, input, vehicle.flight, piloted, gravity, dt);
+      break;
+    case 'airplane':
+      stepAirplane(body, gear, input, vehicle.flight, piloted, dt);
+      break;
+  }
+  const surfaces = vehicle.surfaces;
+  const ease = 1 - Math.exp(-dt / 0.12);
+  surfaces.aileron += ((piloted ? input.turn : 0) * 0.7 - surfaces.aileron) * ease;
+  surfaces.elevator += ((piloted ? -input.forward : 0) * 0.7 - surfaces.elevator) * ease;
+  surfaces.rudder += ((piloted ? input.turn : 0) * 0.7 - surfaces.rudder) * ease;
+}
+
+/**
+ * Puts the group on the body and the wheels on their struts, and turns the rotors. `dt`
+ * is the tick the rotors turn by; zero only places.
+ */
+export function syncGtaVehicle(vehicle: GtaVehicle, dt: number): void {
+  const { group, body, gear } = vehicle;
+  group.position.copy(body.position);
+  group.quaternion.copy(body.quaternion);
+  if (gear) {
+    for (let index = 0; index < vehicle.wheelPivots.length; index += 1) {
+      const wheel = gear.wheels[index];
+      const pivot = vehicle.wheelPivots[index];
+      if (!wheel || !pivot) continue;
+      pivot.position.set(wheel.spec.connection.x, wheel.spec.connection.y - wheel.suspensionLength, wheel.spec.connection.z);
+      pivot.quaternion.setFromAxisAngle(_up.set(0, 1, 0), wheel.steer)
+        .multiply(_roll.setFromAxisAngle(_right.set(1, 0, 0), wheel.roll));
+    }
+  }
+  const { metadata, flight, surfaces } = vehicle;
+  if (dt > 0) {
+    const acceleration = body.linearVelocity.clone().sub(vehicle.previousVelocity).divideScalar(dt)
+      .applyQuaternion(body.quaternion.clone().invert()).z;
+    for (const door of vehicle.doors) stepDoor(door, vehicle.doorTargets.get(door.door.node) ?? 0, dt, acceleration);
+    vehicle.previousVelocity.copy(body.linearVelocity);
+  }
+  if (vehicle.camper && dt > 0) {
+    stepCamperParts(vehicle.camper, vehicle.sedan.steer / (TUNES[vehicle.kind] ?? SEDAN_TUNE).steerMax, dt);
+  }
+  // Sketchbook's own rotor rates: radians per tick at 60Hz, times the engine power.
+  const spin = flight.enginePower * dt * 60;
+  for (const rotor of metadata.rotors) rotor.rotateX(spin * (vehicle.kind === 'airplane' ? 1 : 0.5));
+  if (metadata.leftAileron) metadata.leftAileron.rotation.y = surfaces.aileron;
+  if (metadata.rightAileron) metadata.rightAileron.rotation.y = -surfaces.aileron;
+  for (const elevator of metadata.elevators) elevator.rotation.y = surfaces.elevator;
+  if (metadata.rudder) metadata.rudder.rotation.y = surfaces.rudder;
+}
+
+/** Ground speed for the HUD, m/s. */
+export function gtaVehicleSpeed(vehicle: GtaVehicle): number {
+  return vehicle.body.linearVelocity.length();
+}
+
+const _up = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _roll = new THREE.Quaternion();

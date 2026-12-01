@@ -1,0 +1,44 @@
+# Testing
+
+Test coverage and the e2e harness. Part of the [backlog](README.md); anything finished
+moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+
+- The dev server Playwright starts watches the whole checkout, `.worktrees/` included, so
+  creating a worktree there (the convention in AGENTS.md) during an e2e run full-reloads
+  the page under the spec running at that moment (2026-11-01: `phone-pickup.spec.ts`).
+  `server.watch.ignored` in the Vite config could leave `.worktrees/` out.
+
+- ~~`tests/` is outside `tsconfig.json`'s `include`, so nothing type-checks the tests.~~
+  Fixed 2026-11-01: `pnpm typecheck` covers `src/`, `tests/` and `e2e/`.
+
+- **`tunnels.spec.ts` "draws the rails and sleepers ... runs trains on it" depends on the
+  hour** (seen 2026-11-27): on `main` as on the branch, every train on the line by the spec's
+  spot stood at a station when it looked, the bridge's `first` fell back to one standing at
+  Lillängen, and `expect(before.atStop).toBeNull()` failed three runs in a row. The
+  timetable is a function of the clock; the spec should look for a moving car over time,
+  or set the time, rather than take whichever is first.
+- No test covers the opening ride end to end. It needs a runtime harness that can fake a
+  world-ready transition, which does not exist yet.
+- e2e specs assert structure, not pixels. A screenshot-diff job would catch the class of
+  regression (z-fighting, shadow acne, missing surfaces) these changes keep touching.
+- Nothing asserts that a sign, gauge or in-world display faces the player. Two of them
+  were pointed the wrong way for a while and only a screenshot found it; `busModel` now
+  pins its three, but the general problem is unsolved.
+- **Five `hud-mobile.spec.ts` specs fail since the start menu (2026-11-08, `c74ef3c`).**
+  "Escape closes the active overlay", "1024x768 keeps desktop actions reachable" and the
+  three touch layouts open `/` and wait for the in-game Menu button, which the start menu
+  now hides until the game starts; the one spec that goes through `gotoWorldReady` passes.
+  Seen 2026-11-09, identical on the commit before the street-layer change. They need to
+  pass the start screen first.
+- `e2e/street-follow.spec.ts` (`@lean`, 2026-11-09) takes 1.4-1.6 min, most of it a street
+  rebuild advancing about one slice per software-rendered frame. A spec-only way to give
+  the build more of each frame, or a lighter scene to draw while it builds, would bring it
+  under a minute.
+- **`tunnels.spec.ts`'s "draws the rails and sleepers ... and runs trains on it" times out
+  late in the lean slice.** On 2026-11-27 it failed twice as the eighth heavy spec of a
+  `pnpm test:lean` run. It waits 60 s for the first sleeper of the track round the player,
+  and got none. It passed alone straight after both times (45 s), and in a run of its
+  file. The street layer that draws the track is built a slice a frame, and the spec's
+  wait is wall clock, so a machine slowed by the specs before it can run out of time.
+  Either the wait is measured in game time, as `ball-form.spec.ts` measures its roll, or
+  the spec waits on the street layer's build being done.

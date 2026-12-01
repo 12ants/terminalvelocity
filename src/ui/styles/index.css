@@ -1,0 +1,1215 @@
+:root {
+  --game-ui-bg: rgba(8, 8, 8, .92);
+  --game-ui-panel: #111;
+  --game-ui-border: rgba(255, 255, 255, .28);
+  --game-ui-text: #eeeeea;
+  --game-ui-muted: rgba(238, 238, 234, .62);
+  --game-ui-accent: #deded6;
+  /* Text and borders on an accent-filled (hovered or pressed) control. */
+  --game-ui-on-accent: #080808;
+  /* The thin inner rule of the PS2 double frame. */
+  --game-ui-inner-rule: rgba(255, 255, 255, .08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  color: var(--game-ui-text);
+  background: #090909;
+  font-synthesis: none;
+}
+* { box-sizing: border-box; }
+html, body, #root { width: 100%; height: 100dvh; margin: 0; overflow: hidden; }
+button { font: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--game-ui-accent); outline-offset: 2px; }
+.nacka-shell { position: relative; width: 100%; height: 100%; background: #000; }
+.three-world, .three-world canvas { display: block; width: 100%; height: 100%; }
+/* Every drag on the view is the game's: without this a touch on the canvas is the
+   browser's to pan or zoom the page with, and the drag is cancelled under the thumb. */
+.three-world { touch-action: none; }
+/* Cinematic mode's letterbox: bars that crop the view to 2.39:1. Capped at 13% of the
+   height each, because on a portrait phone a true 2.39:1 crop would leave a sliver. */
+.cinematic-letterbox { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.cinematic-letterbox::before, .cinematic-letterbox::after {
+  content: ""; position: absolute; left: 0; right: 0; background: #000;
+  height: clamp(0px, calc((100% - 100vw / 2.39) / 2), 13%);
+  transition: transform 3.6s cubic-bezier(.7, 0, .35, 1);
+}
+/* Out of the opening film: as long as most of the camera's hand-over (cameraBlend.ts), on
+   a slow-in slow-out that leaves as gently as it does, so the frame opens up with the
+   move rather than ahead of it. Only then: C into and out of cinematic keeps the shorter
+   slide, since a player who asked for it is waiting on it. */
+.cinematic-letterbox.is-opening::before, .cinematic-letterbox.is-opening::after {
+  transition: transform 8.7s cubic-bezier(.85, 0, .35, 1);
+}
+.cinematic-letterbox::before { top: 0; transform: translateY(-100%); }
+.cinematic-letterbox::after { bottom: 0; transform: translateY(100%); }
+.is-cinematic .cinematic-letterbox::before, .is-cinematic .cinematic-letterbox::after { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cinematic-letterbox::before, .cinematic-letterbox::after { transition: none; }
+}
+/* The opening comes up out of black. Opaque from the first frame, under the loading
+   curtain (z 50), so the curtain's backdrop can fade near the end of the load as it always
+   has and still leave black behind it rather than a half-built city. Lifted once the first
+   world is revealed: held black for a beat, then a long fade that is slowest at the start,
+   so the picture is a while coming up out of the dark and only clears at the end. Over
+   everything else, WAKE UP included, which does not come in until it is gone. */
+.opening-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 49;
+  background: #000;
+  pointer-events: none;
+}
+.opening-veil.is-lifted {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 9s cubic-bezier(.55, 0, .4, 1) .8s, visibility 0s linear 9.8s;
+}
+/* The build stamp under the title menu: faint, like the loading screen's. */
+.start-build {
+  margin: 6px 0 0;
+  color: rgba(236, 238, 240, .3);
+  font: 600 9px/1 ui-monospace, monospace;
+  letter-spacing: .08em;
+  text-align: center;
+}
+/* NEW GAME: black the instant it is pressed, held, then a slow fade up. Over the title
+   backdrop and the curtain, so neither shows while it is black. */
+.new-game-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: #000;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+.new-game-veil.is-black { opacity: 1; visibility: visible; }
+.new-game-veil.is-fading {
+  opacity: 0;
+  visibility: visible;
+  transition: opacity 8s ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .new-game-veil.is-fading { transition-duration: 1.5s; }
+}
+/* Darker and moodier while the film holds: the night pressed in at the edges and the
+   whole frame a shade down, a bus seen half asleep. Over the view, under every control.
+   Lifts with the camera's hand-over to the cabin, which is when the rider is awake. */
+.opening-mood {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(ellipse 72% 64% at 50% 52%, rgba(3, 5, 14, .3) 0%, rgba(3, 5, 14, .52) 55%, rgba(0, 0, 0, .9) 100%);
+  pointer-events: none;
+}
+.opening-mood.is-lifted {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 4.6s cubic-bezier(.55, 0, .35, 1), visibility 0s linear 4.6s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .opening-veil.is-lifted { transition: opacity 1.5s ease .3s, visibility 0s linear 1.8s; }
+  .opening-mood.is-lifted { transition: opacity 1s ease, visibility 0s linear 1s; }
+}
+/* Full-screen curtain shared by the initial load and the load-failed state. Its own
+   background is transparent — the gradient wash lives in .world-curtain-backdrop, a
+   separate layer behind the content, so the backdrop alone can fade out near the end
+   of the load while the verse/bar/build badge stay fully legible until the curtain
+   unmounts outright. */
+.world-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 28px;
+  padding: 32px 24px;
+  color: #eef3ef;
+  text-align: center;
+  font: 600 12px/1.4 ui-monospace, monospace;
+}
+/* The radial wash keeps the centre readable while the edges stay near-black, so the
+   verse reads as printed on the dark rather than floating in a flat panel. Opacity is
+   driven from JS as load progress nears completion; the transition is what makes that
+   a slow fade rather than a jump cut. */
+.world-curtain-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(120% 90% at 50% 42%, rgba(24, 33, 38, 0.96) 0%, rgba(6, 9, 11, 0.99) 72%),
+    #06090b;
+  transition: opacity 1.4s ease;
+  pointer-events: none;
+}
+.loading-verse {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  max-width: min(46ch, calc(100vw - 48px));
+  color: #dfe7e2;
+  font: 400 clamp(15px, 2.4vw, 20px)/1.5 Inter, ui-sans-serif, system-ui, sans-serif;
+  animation: verse-in 1.1s ease-out both;
+}
+.loading-verse span { display: block; text-wrap: balance; }
+@keyframes verse-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .loading-verse { animation: none; } }
+.world-load-error {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+.world-loading-progress {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  color: rgba(189, 201, 195, 0.85);
+  font: 600 10px/1.3 ui-monospace, monospace;
+  letter-spacing: 0.08em;
+}
+.world-loading-progress progress { width: min(420px, calc(100vw - 48px)); accent-color: #f3c96b; }
+.world-load-error button { min-height: 44px; }
+.loading-build {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  /* Deliberately faint: it is a stamp you go looking for to check what is live, not
+     something the loading screen should be presenting. */
+  color: rgba(238, 238, 234, 0.26);
+  font: 600 9px/1 ui-monospace, monospace;
+  letter-spacing: 0.08em;
+}
+/* The symbols (Icon.tsx) sit on the text's baseline grid and never take a pointer event
+   of their own, so a click on one is a click on its button. */
+.hud-icon { flex: none; display: block; pointer-events: none; }
+/* The key legend. Wraps leftwards from the bottom right; a chip that presses something is
+   a button and lifts when pointed at, a held key is a plain label. */
+.control-hint { position: absolute; right: 20px; bottom: 22px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 10px; max-width: min(760px, calc(100vw - 380px)); color: rgba(244,246,239,.8); font: 700 9px/1 ui-monospace, monospace; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.legend-key { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; color: inherit; background: none; font: inherit; letter-spacing: .04em; }
+.legend-key kbd { padding: 6px 8px; background: rgba(13,20,20,.82); border: 1px solid rgba(255,255,255,.18); border-radius: 3px; color: #fff; font: inherit; }
+.legend-key.is-action { cursor: pointer; border-radius: 4px; }
+.legend-key.is-action kbd { border-color: rgba(127,224,155,.55); }
+.legend-key.is-action:hover kbd, .legend-key.is-action:focus-visible kbd { color: #101817; background: #7fe09b; border-color: #7fe09b; }
+.legend-key.is-action:hover, .legend-key.is-action:focus-visible { color: #fff; }
+/* Transient contextual prompt (entering a car, a bus pulling in). Centred low so it
+   reads as an in-world call to action rather than part of the persistent HUD. */
+/* Placed by the runtime: top-left is the canvas origin, and every frame it writes a
+   transform onto the vehicle's screen position. Above the canvas, below the overlays. */
+.floating-action { position: absolute; left: 0; top: 0; z-index: 5; display: inline-flex; align-items: center; gap: 7px; min-width: 64px; min-height: 36px; padding: 6px 7px 6px 11px; border: 1px solid rgba(255,255,255,.4); border-radius: 4px; color: #101817; background: #7fe09b; font: 700 12px/1 ui-monospace, monospace; letter-spacing: .1em; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.45); will-change: transform; }
+.floating-action[hidden] { display: none; }
+.floating-action:hover { background: #a3f0ba; }
+/* The key, as a key cap on the button's own colour: dark on the green. */
+.floating-action kbd { min-width: 20px; padding: 4px 5px; border-radius: 3px; color: #e9fff0; background: rgba(16,24,23,.82); font: 700 10px/1 ui-monospace, monospace; letter-spacing: 0; text-align: center; }
+/* GET UP, over the rider just woken in the opening's seat: WAKE UP's dim white on black
+   rather than the green of a door, since it belongs to the same waking, and faded in
+   rather than popped, as the camera is still drifting in from the street. */
+.get-up.floating-action { color: rgba(255,255,255,.82); background: rgba(0,0,0,.55); border-color: rgba(255,255,255,.3); animation: get-up-in 1.6s ease both; }
+.get-up.floating-action:hover, .get-up.floating-action:focus-visible { color: #fff; background: rgba(0,0,0,.72); border-color: rgba(255,255,255,.55); }
+.get-up.floating-action kbd { color: #0c0c0c; background: rgba(255,255,255,.72); }
+@keyframes get-up-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .get-up.floating-action { animation: none; } }
+.action-hint { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); padding: 8px 14px; background: rgba(13,20,20,.86); border: 1px solid rgba(255,255,255,.22); border-radius: 4px; color: #fff; font: 700 11px/1 ui-monospace, monospace; letter-spacing: .1em; pointer-events: none; animation: action-hint-in .18s ease-out; }
+@keyframes action-hint-in { from { opacity: 0; } to { opacity: 1; } }
+/* A hint that names a key is that key as a button (hintPrompt.ts): the same pill, pressable,
+   with the key on a cap the way the floating buttons carry theirs. Touch has its own
+   buttons for every one of these (TouchControls), so a coarse pointer does not get two. */
+.action-prompt { display: inline-flex; align-items: center; gap: 9px; padding: 6px 14px 6px 7px; cursor: pointer; pointer-events: auto; }
+.action-prompt:hover, .action-prompt:focus-visible { border-color: rgba(255,255,255,.5); background: rgba(24,34,34,.92); }
+.action-prompt kbd { min-width: 20px; padding: 4px 5px; border-radius: 3px; color: #101817; background: rgba(255,255,255,.86); font: 700 10px/1 ui-monospace, monospace; letter-spacing: 0; text-align: center; }
+@media (pointer: coarse) { .action-prompt { display: none; } }
+/* A refused request (see HudNotice). High enough to clear the hint, the speech line and the
+   stamina meter at the bottom, low enough to stay under the area name at the top. */
+.hud-notice { position: fixed; left: 50%; top: 24%; z-index: 24; max-width: calc(100vw - 32px); margin: 0; padding: 8px 14px; transform: translateX(-50%); border: 1px solid var(--game-ui-border); border-left: 3px solid #ff8a76; color: var(--game-ui-text); background: var(--game-ui-bg); font: 700 11px/1.3 ui-monospace, monospace; letter-spacing: .1em; text-align: center; pointer-events: none; animation: action-hint-in .18s ease-out; }
+.world-panel { position: absolute; top: 88px; right: 20px; z-index: 27; width: min(380px, calc(100vw - 40px)); max-height: calc(100vh - 108px); overflow-y: auto; padding: 20px; color: #eef2eb; background: rgba(15,22,22,.96); border: 1px solid rgba(255,255,255,.14); border-radius: 6px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
+.panel-heading { display: flex; justify-content: space-between; align-items: start; }
+.panel-heading small { color: #ff765f; font: 700 9px/1 ui-monospace, monospace; }
+.panel-heading h2 { margin: 5px 0 0; font-size: 22px; letter-spacing: 0; }
+.panel-heading button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 4px; color: #eaf0ea; background: #293231; cursor: pointer; font-size: 22px; }
+.world-panel > p { margin: 16px 0; color: #aeb9b3; font-size: 13px; line-height: 1.5; }
+.source-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.source-switch button { min-width: 0; padding: 12px; text-align: left; color: #dfe6df; background: #202928; border: 1px solid #36413f; border-radius: 4px; cursor: pointer; }
+.source-switch button[aria-pressed="true"] { border-color: #ff765f; background: #352a27; box-shadow: inset 0 -2px #ff5b40; }
+.source-switch strong, .source-switch span { display: block; }
+.source-switch strong { font-size: 13px; }
+.source-switch span { margin-top: 5px; color: #96a39d; font: 600 9px/1.3 ui-monospace, monospace; }
+.render-section-title { display: flex; align-items: center; gap: 6px; margin: 18px 0 8px; color: #87948e; font: 700 9px/1 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
+.world-panel-credit { margin: 16px 0 0; color: #6f7c76; font: 600 9px/1.5 ui-monospace, monospace; }
+.quality-switch { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.quality-switch button:disabled { cursor: default; }
+.quality-switch button:disabled[aria-pressed="false"] { opacity: .45; }
+.camera-switch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.camera-switch button { min-width: 0; padding: 9px 4px; border: 1px solid #36413f; border-radius: 4px; color: #aeb9b3; background: #202928; cursor: pointer; font: 700 9px/1 ui-monospace, monospace; }
+.camera-switch button[aria-pressed="true"] { border-color: #ff765f; color: #fff; background: #352a27; }
+.quality-switch button { min-width: 0; padding: 9px 4px; border: 1px solid #36413f; border-radius: 4px; color: #aeb9b3; background: #202928; cursor: pointer; font: 700 9px/1 ui-monospace, monospace; }
+.quality-switch button[aria-pressed="true"] { border-color: #ff765f; color: #fff; background: #352a27; }
+.world-options { display: grid; gap: 8px; }
+.world-choice { display: grid; gap: 5px; }
+.world-choice-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: #cbd3ce; font: 600 10px/1.2 ui-monospace, monospace; }
+.world-choice-label small { color: #87948e; font: 500 9px/1.2 ui-monospace, monospace; }
+.choice-switch { display: grid; gap: 6px; }
+.choice-switch button { min-width: 0; padding: 9px 2px; border: 1px solid #36413f; border-radius: 4px; color: #aeb9b3; background: #202928; cursor: pointer; font: 700 9px/1 ui-monospace, monospace; }
+.model-library { display: grid; gap: 6px; }
+.model-library select { width: 100%; padding: 7px 8px; border: 1px solid #303a38; border-radius: 4px; color: #cbd3ce; background: #182120; font: 600 10px/1.2 ui-monospace, monospace; }
+.model-library-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.model-library-actions button { padding: 8px 9px; border: 0; border-radius: 3px; color: #101817; background: #7fe09b; cursor: pointer; font: 700 9px/1 ui-monospace, monospace; }
+.model-library-actions button:disabled { color: #8b968f; background: #293231; cursor: default; }
+.model-library-note { margin: 0; color: #87948e; font: 600 9px/1.45 ui-monospace, monospace; }
+.model-library-note code { color: #a9b6af; }
+.render-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.render-option { display: flex; align-items: center; justify-content: space-between; padding: 8px 9px; border: 1px solid #303a38; border-radius: 4px; color: #cbd3ce; font: 600 10px/1 ui-monospace, monospace; }
+.render-option button { min-width: 42px; padding: 5px 7px; border: 0; border-radius: 3px; color: #101817; background: #7fe09b; cursor: pointer; font: 700 9px/1 ui-monospace, monospace; }
+.render-option button[aria-checked="false"] { color: #aab6af; background: #293231; }
+.render-slider { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 8px 9px; border: 1px solid #303a38; border-radius: 4px; color: #cbd3ce; font: 600 10px/1 ui-monospace, monospace; }
+.render-slider input { width: 100%; accent-color: #7fe09b; cursor: pointer; }
+.render-slider input:disabled { cursor: default; opacity: 0.4; }
+.render-slider output { min-width: 44px; text-align: right; color: #7fe09b; }
+.time-of-day-readout { min-width: 44px; color: #cbd3ce; font: 700 11px/1 ui-monospace, monospace; text-align: right; }
+.pipeline-list { margin: 18px 0 0; border-top: 1px solid #303a38; }
+.pipeline-list div { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid #303a38; font: 600 10px/1 ui-monospace, monospace; }
+.pipeline-list dt { color: #87948e; }.pipeline-list dd { margin: 0; text-transform: uppercase; }
+@keyframes pulse { to { opacity: .35; } }
+@media (max-width: 600px) {
+  .control-hint { display: none; }
+  .world-panel { top: 86px; right: 12px; width: calc(100vw - 24px); }
+  .hud-announce { top: max(46px, calc(env(safe-area-inset-top) + 34px)); }
+  .time-bar { width: min(240px, calc(100vw - 24px)); }
+}
+.maplibregl-ctrl-bottom-right {
+  display: none;
+}
+.world-inspector { position: fixed; top: 76px; right: 16px; z-index: 20; width: min(320px, calc(100vw - 32px)); max-height: calc(100vh - 100px); overflow: auto; padding: 14px; border: 1px solid rgba(92,224,255,.45); border-radius: 8px; background: rgba(8,16,18,.92); color: #e8f7f7; font: 12px/1.4 ui-monospace, monospace; pointer-events: auto; }
+.world-inspector h2 { margin: 8px 0; font-size: 16px; }
+.world-inspector dl, .world-inspector p { margin: 8px 0 0; }
+.world-inspector dl div { display: flex; gap: 12px; justify-content: space-between; }
+.world-inspector dt { color: rgba(232,247,247,.64); text-transform: capitalize; }
+.world-inspector dd { margin: 0; overflow-wrap: anywhere; text-align: right; }
+.world-inspector button { min-width: 44px; min-height: 44px; margin-top: 12px; }
+.world-inspector-crosshair { position: fixed; left: 50%; top: 50%; color: #5ce0ff; font-size: 24px; transform: translate(-50%,-50%); pointer-events: none; }
+
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* One line of small text in the corner, in place of the old brand block, the large
+   speed panel and the bottom-left status line. No panel, no border, no backdrop. */
+.hud-readout {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: rgba(244, 246, 239, .72);
+  font: 600 11px/1 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+  pointer-events: none;
+}
+/* Clear of the fullscreen button in the same corner. */
+.corner-fullscreen ~ .hud-readout { left: calc(max(10px, env(safe-area-inset-left)) + 52px); top: calc(max(10px, env(safe-area-inset-top)) + 16px); }
+.hud-readout small { margin-left: 2px; opacity: .55; font-size: 9px; }
+.hud-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #7fe09b;
+  box-shadow: 0 0 8px #7fe09b;
+}
+.hud-dot.loading { background: #f3c96b; box-shadow: 0 0 8px #f3c96b; animation: pulse 1s infinite alternate; }
+.hud-dot.error { background: #ff715b; box-shadow: 0 0 8px #ff715b; }
+
+/* Centred white text with nothing behind it, fading in on each change. */
+.hud-announce {
+  position: fixed;
+  top: max(52px, calc(env(safe-area-inset-top) + 40px));
+  left: 50%;
+  z-index: 24;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 40px));
+  text-align: center;
+  pointer-events: none;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .6);
+}
+.hud-announce p { margin: 0; animation: announce-in .5s ease both; }
+.hud-announce-area {
+  color: #fff;
+  font: 600 15px/1.2 Inter, ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: .02em;
+}
+.hud-announce-nearby {
+  margin-top: 4px !important;
+  color: rgba(255, 255, 255, .68);
+  font: 600 10px/1.3 ui-monospace, monospace;
+}
+@keyframes announce-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* Somebody talking to you. Sits above the action hint rather than with the announcements
+   at the top: what a person says belongs near them and near the key you pressed to hear
+   it, not up with the street names. No box — a border round it made it read as a system
+   message rather than as speech. */
+.hud-speech {
+  position: fixed;
+  left: 50%;
+  bottom: 124px;
+  z-index: 24;
+  transform: translateX(-50%);
+  width: min(620px, calc(100vw - 48px));
+  margin: 0;
+  color: #f4efe4;
+  font: 400 17px/1.45 Inter, ui-sans-serif, system-ui, sans-serif;
+  text-align: center;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, .85), 0 0 26px rgba(0, 0, 0, .6);
+  pointer-events: none;
+  animation: speech-in .45s ease both;
+}
+@keyframes speech-in { from { opacity: 0; transform: translate(-50%, 5px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* Time of day, on the main screen instead of inside the world panel. */
+/* Bottom left, not centred: the control hints wrap leftwards from the bottom right, and
+   a centred bar collides with them the moment the hint list gets long (freecam's does). */
+.time-bar {
+  position: fixed;
+  bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: min(320px, calc(100vw - 40px));
+  pointer-events: auto;
+}
+.time-bar input[type="range"] { flex: 1; accent-color: #ff765f; cursor: pointer; }
+.time-bar-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 52px;
+  color: rgba(244, 246, 239, .72);
+  font: 600 11px/1 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+}
+.time-bar-auto {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: rgba(244, 246, 239, .8);
+  background: rgba(13, 20, 20, .55);
+  cursor: pointer;
+  font-size: 9px;
+  line-height: 1;
+}
+.time-bar-auto:hover, .time-bar-auto:focus-visible { color: #ff9b89; outline: none; }
+
+/* The action bar: groups of symbol buttons, a word under each symbol and the key in the
+   corner. One row on a desktop; below 761px it sits lower and scrolls instead. */
+.hud-actions {
+  position: fixed;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(108px, calc(env(safe-area-inset-right) + 100px));
+  z-index: 50;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+.hud-action-group {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 8px;
+  background: rgba(13,20,20,.72);
+  backdrop-filter: blur(6px);
+}
+
+/* The row reaches toward the middle of the screen, so the area name steps down under it
+   while it is up. Wide screens only. */
+@media (min-width: 761px) {
+  .hud-actions ~ .hud-announce { top: max(72px, calc(env(safe-area-inset-top) + 60px)); }
+}
+
+.hud-actions button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 52px;
+  min-height: 44px;
+  padding: 5px 8px 4px;
+  border: 0;
+  border-radius: 6px;
+  color: rgba(244,246,239,.86);
+  background: transparent;
+  cursor: pointer;
+  font: 800 8px/1 ui-monospace, monospace;
+  letter-spacing: .08em;
+  transition: background .12s, color .12s;
+}
+.hud-actions button:hover,
+.hud-actions button:focus-visible { color: #fff; background: rgba(255,255,255,.1); }
+.hud-actions button[aria-pressed="true"] { color: #5ce0ff; background: rgba(92,224,255,.12); }
+.hud-actions kbd {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  color: #ff9b89;
+  font: 800 7px/1 ui-monospace, monospace;
+}
+.hud-actions .hud-badge { position: absolute; top: 2px; left: 4px; margin: 0; }
+
+/* The corner buttons: fullscreen top left, the game menu top right, the chrome that is
+   always up. Faint until pointed at, so they stay out of the picture, and a 44px target
+   round a small symbol so a thumb still finds them. */
+.corner-buttons {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 42;
+  display: flex;
+  gap: 4px;
+}
+.corner-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: rgba(244,246,239,.45);
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+/* Top left, from the loading screen on: above the curtain (z 50), so the world can be
+   loading while the screen is taken. */
+.corner-fullscreen {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  z-index: 51;
+}
+.corner-menu,
+.corner-inventory { background: rgba(13,20,20,.35); color: rgba(244,246,239,.72); }
+.corner-button:hover,
+.corner-button:focus-visible,
+.corner-button[aria-expanded="true"] {
+  border-color: rgba(255,255,255,.3);
+  background: rgba(13,20,20,.85);
+  color: #f4f6ef;
+}
+/* Something unread on the phone, which is behind the menu. */
+.corner-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff4d3d;
+}
+/* The title screen: a column of square-cornered choices in the middle of the screen, on a
+   dim black ground, so it reads as a title card over the world rather than controls laid
+   on it, and in a dim white rather than a colour, so it does not compete with the city's
+   lamps for the eye. NEW GAME, the story's way in, is the one that pulses. Nothing comes up
+   over the bus intro itself: only the WAKE UP prompt (.ps2-prompt). */
+.start-screen {
+  z-index: 42;
+  flex-flow: wrap;
+  gap: 10px;
+  overflow: unset;
+  width: auto;
+  display: flex;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%,-50%);
+  flex-direction: column;
+}
+/* In at once, and scrolled rather than clipped on a short phone screen in landscape. */
+.start-screen.is-title {
+  max-height: calc(100vh - 32px);
+  animation: opening-fade-in 1.2s ease .3s both;
+}
+.start-screen.is-title .start-choice.is-primary,
+.start-screen.is-title .start-choice.is-primary::after { animation-delay: 2s; }
+.start-choice:disabled { opacity: .45; cursor: default; }
+.title-screen-name {
+  margin: 0 0 10px;
+  color: rgba(236,238,240,.82);
+  font: 700 34px/1 ui-monospace, monospace;
+  letter-spacing: .6em;
+  text-align: center;
+  text-indent: .6em;
+  text-shadow: 0 2px 18px rgba(0,0,0,.6);
+}
+.start-choice {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow: unset;
+  gap: 5px;
+  align-items: center;
+  padding: 15px;
+  border: 1px solid rgba(255,255,255,.24);
+  border-radius: 0;
+  background: rgba(0,0,0,.5);
+  color: rgba(236,238,240,.6);
+  font: 700 15px/1 ui-monospace, monospace;
+  letter-spacing: .26em;
+  text-align: left;
+  cursor: pointer;
+  transition: background .3s, color .3s, border-color .3s;
+}
+/* No icons: the label on the left, its detail under it on the right. */
+.start-choice-detail {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  text-align: right;
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: .08em;
+  opacity: .75;
+}
+.start-choice.is-primary {
+  animation: opening-pulse-text 4.8s ease-in-out 13.6s infinite;
+}
+/* The pulse: every few seconds a brief white flash round the frame and across the face,
+   in and gone inside a second. Its own layer, so the flash never overrides what hover and
+   focus do to the button's own colours. */
+.start-choice.is-primary::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 1px solid rgba(255,255,255,.95);
+  background: rgba(255,255,255,.07);
+  box-shadow: 0 0 24px 3px rgba(255,255,255,.26), inset 0 0 14px rgba(255,255,255,.14);
+  opacity: 0;
+  pointer-events: none;
+  animation: opening-pulse 4.8s ease-in-out 13.6s infinite;
+}
+.start-choice:hover,
+.start-choice:focus-visible {
+  border-color: rgba(255,255,255,.7);
+  background: rgba(0,0,0,.72);
+  color: #fff;
+}
+.start-choice.is-compact {
+  min-height: 42px;
+  padding: 8px 18px;
+  font-size: 13px;
+}
+.start-choice.is-quiet {
+  border-color: rgba(255,255,255,.14);
+  background: rgba(0,0,0,.36);
+  color: rgba(236,238,240,.46);
+}
+.start-screen-heading,
+.start-screen-note {
+  margin: 0 0 2px;
+  color: rgba(236,238,240,.6);
+  font: 700 12px/1.4 ui-monospace, monospace;
+  letter-spacing: .26em;
+  text-align: center;
+}
+.start-screen-note {
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: .06em;
+}
+/* The save slots, in the game menu and on the start screen's LOAD GAME. */
+.save-slots {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.save-slot {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 6px 9px;
+  border: 1px solid rgba(255,255,255,.14);
+  background: rgba(0,0,0,.36);
+  color: var(--game-ui-text);
+}
+.save-slot-name { font: 700 11px/1.3 ui-monospace, monospace; letter-spacing: .12em; text-transform: uppercase; }
+.save-slot-detail { grid-column: 1; color: var(--game-ui-muted); font: 400 10px/1.4 ui-monospace, monospace; }
+.save-slot-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 6px; }
+.save-slot-actions button {
+  min-width: 48px;
+  min-height: 30px;
+  border: 1px solid var(--game-ui-border);
+  background: transparent;
+  color: var(--game-ui-text);
+  font: 700 11px/1 ui-monospace, monospace;
+  cursor: pointer;
+}
+.save-slot-actions button:hover:not(:disabled) { border-color: #fff; }
+.save-slot-actions button:disabled { opacity: .35; cursor: default; }
+@media (pointer: coarse) {
+  .save-slot-actions button { min-height: 40px; }
+}
+
+@keyframes opening-fade-in {
+  from { opacity: 0; visibility: hidden; }
+  to { opacity: 1; visibility: visible; }
+}
+/* Brief, then a long rest: a pulse that took half its cycle read as a breathing glow,
+   which is a button that is waiting; this is one that is calling. */
+@keyframes opening-pulse {
+  0%, 22%, 100% { opacity: 0; }
+  7% { opacity: 1; }
+}
+@keyframes opening-pulse-text {
+  0%, 22%, 100% { text-shadow: 0 0 0 rgba(255,255,255,0); }
+  7% { text-shadow: 0 0 10px rgba(255,255,255,.85); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .start-screen.is-title { animation: opening-fade-in .4s ease both; }
+  .start-choice.is-primary,
+  .start-choice.is-primary::after { animation: none; }
+}
+
+/* The game menu: a short list of sections under the corner, each opening in place, one
+   at a time, so it stays a narrow column rather than a sheet over the view. */
+.game-menu {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top)) + 50px);
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  width: min(232px, calc(100vw - 20px));
+  max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--game-ui-border);
+  background: var(--game-ui-bg);
+  font: 700 11px/1 ui-monospace, monospace;
+}
+.game-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 9px;
+  border: 0;
+  color: var(--game-ui-text);
+  background: transparent;
+  font: inherit;
+  letter-spacing: .04em;
+  text-align: left;
+  cursor: pointer;
+}
+.game-menu-item:hover,
+.game-menu-item:focus-visible { background: rgba(255,255,255,.08); }
+.game-menu-item .hud-icon { color: var(--game-ui-muted); }
+.game-menu-item[aria-pressed="true"] { color: #7fe09b; }
+.game-menu-item[aria-pressed="true"]::after { content: "●"; font-size: 8px; }
+.game-menu-label { flex: 1; }
+.game-menu-spacer { width: 15px; flex: none; }
+.game-menu-item kbd { color: var(--game-ui-muted); font: 700 9px/1 ui-monospace, monospace; }
+.game-menu-chevron { transition: transform .15s; }
+.game-menu-heading[aria-expanded="true"] .game-menu-chevron { transform: rotate(90deg); }
+.game-menu-heading[aria-expanded="true"] { color: #fff; }
+/* A section's items, indented under it. */
+.game-menu-nested { margin: 0 0 4px 16px; padding-left: 4px; border-left: 1px solid var(--game-ui-border); }
+.game-menu-nested .game-menu-item { min-height: 32px; font-weight: 600; }
+.game-menu-switch input { width: 34px; height: 18px; margin: 0; accent-color: #7fe09b; cursor: pointer; }
+.game-menu-note { margin: 4px 9px 6px; color: var(--game-ui-muted); font: 600 9px/1.4 ui-monospace, monospace; }
+.game-menu-note kbd { padding: 1px 4px; border: 1px solid rgba(255,255,255,.2); color: #fff; }
+.game-menu .hud-badge { margin: 0; }
+
+/* Touch targets stay a thumb high however compact the menu is on a desktop. */
+@media (pointer: coarse) {
+  .game-menu-item, .game-menu-nested .game-menu-item { min-height: 42px; }
+  /* The menu has everything the action bar has, and on a phone the top of the screen is
+     better spent on the view. */
+  .hud-actions { display: none; }
+}
+
+button:focus-visible,
+[role="slider"]:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+  .hud-actions {
+    top: max(66px, calc(env(safe-area-inset-top) + 58px));
+    right: max(12px, env(safe-area-inset-right));
+    left: max(12px, env(safe-area-inset-left));
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  /* Symbols only: the words would push half the bar off a phone's width. */
+  .hud-action-label { display: none; }
+  .hud-action-group { flex: 0 0 auto; }
+  .hud-actions button { min-width: 44px; }
+  .world-panel {
+    inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    z-index: 40;
+    width: auto;
+    max-height: min(78dvh, 680px);
+    border-radius: 12px 12px 6px 6px;
+    overscroll-behavior: contain;
+  }
+  .action-hint { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 126px); }
+}
+
+@media (pointer: coarse) {
+  .control-hint { display: none; }
+  /* Clear of the touch controls, which own the bottom of the screen. */
+  .time-bar { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 120px); }
+}
+
+@media (pointer: coarse) and (orientation: landscape) {
+  .hud-actions { right: 64px; left: 140px; }
+  .action-hint { bottom: max(12px, env(safe-area-inset-bottom)); }
+  .time-bar { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 76px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .hud-actions button,
+  .corner-menu,
+  .game-menu,
+  .world-panel,
+  .action-hint {
+    border: 2px solid #fff;
+    background: #0b1010;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   The phone: a 1997 candybar handset, and the message that flashes on arrival.
+
+   Built from elements rather than an image so the screen can carry live text —
+   the inbox, the clock and the signal meter are all real content. The palette is
+   the era's: a green-grey STN panel that is legible mostly because the contrast
+   is bad, over a dark plastic shell.
+   --------------------------------------------------------------------------- */
+.hud-badge {
+  display: inline-block; min-width: 14px; margin-left: 5px; padding: 0 3px;
+  background: #ff4d3d; color: #fff; border-radius: 7px;
+  font: 700 9px/14px ui-monospace, monospace; text-align: center; vertical-align: middle;
+}
+
+.phone {
+  position: absolute; right: 18px; bottom: 96px; z-index: 6;
+  animation: phone-in .22s ease-out;
+}
+@keyframes phone-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+.phone-shell {
+  position: relative; width: 186px; padding: 14px 12px 12px;
+  background: linear-gradient(#3a3f42, #23272a 42%, #191c1e);
+  border: 1px solid #4a5054; border-radius: 16px 16px 20px 20px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+/* The stub aerial. Every phone of the period had one and it is most of the
+   silhouette, so it is worth the eight lines of CSS. */
+.phone-antenna {
+  position: absolute; top: -16px; right: 20px; width: 7px; height: 18px;
+  background: linear-gradient(#2b2f31, #16191a); border-radius: 4px 4px 1px 1px;
+}
+.phone-earpiece {
+  width: 46px; height: 5px; margin: 0 auto 9px;
+  background: #14171a; border-radius: 3px; box-shadow: inset 0 1px 1px rgba(0, 0, 0, .8);
+}
+
+.phone-screen {
+  padding: 6px 7px; border-radius: 4px; outline: none;
+  background: #97a888; color: #1d2418;
+  border: 2px solid #14171a;
+  box-shadow: inset 0 0 12px rgba(29, 36, 24, .35);
+  font: 700 9px/1.35 ui-monospace, monospace; letter-spacing: .04em;
+}
+/* Torch on: the backlight goes with it, which is exactly what happened when you
+   held any key down on one of these in the dark. */
+.phone-screen-torch { background: #c8dcae; box-shadow: inset 0 0 12px rgba(29, 36, 24, .2), 0 0 16px rgba(220, 240, 190, .5); }
+.phone-screen:focus-visible { border-color: #7fd3ff; }
+
+.phone-status {
+  display: flex; align-items: flex-end; gap: 6px;
+  padding-bottom: 3px; margin-bottom: 4px; border-bottom: 1px solid rgba(29, 36, 24, .35);
+}
+.phone-signal { display: flex; align-items: flex-end; gap: 1px; }
+.phone-signal i { width: 2px; background: rgba(29, 36, 24, .22); }
+.phone-signal i.on { background: #1d2418; }
+.phone-carrier { flex: 1; font-size: 8px; letter-spacing: .12em; }
+.phone-clock { font-size: 8px; }
+
+.phone-body { min-height: 92px; }
+.phone-title { margin: 0 0 3px; font-size: 8px; letter-spacing: .1em; }
+.phone-empty { margin: 18px 0 0; text-align: center; opacity: .7; }
+.phone-list { list-style: none; margin: 0; padding: 0; max-height: 84px; overflow-y: auto; }
+.phone-list button {
+  display: flex; gap: 5px; width: 100%; padding: 2px 3px;
+  background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.phone-list button.selected { background: #1d2418; color: #97a888; }
+.phone-envelope { font-size: 8px; }
+.phone-notes { padding: 2px 3px; }
+.phone-notes li { padding: 3px 0; border-bottom: 1px solid rgba(29, 36, 24, .2); }
+.phone-notes li:last-child { border-bottom: none; }
+.phone-note-title { margin: 0 0 2px; font-size: 8px; letter-spacing: .06em; }
+.phone-note-body { margin: 0; font-weight: 400; opacity: .85; overflow-wrap: anywhere; }
+.phone-key-notes { color: #bcd9a3; }
+.phone-from { margin: 0 0 4px; font-size: 8px; letter-spacing: .08em; }
+.phone-text { margin: 0; font-weight: 400; overflow-wrap: anywhere; }
+
+.phone-soft {
+  display: flex; justify-content: space-between;
+  margin-top: 5px; padding-top: 3px; border-top: 1px solid rgba(29, 36, 24, .35);
+  font-size: 7px; letter-spacing: .1em;
+}
+
+.phone-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 10px; }
+.phone-key {
+  padding: 5px 0; border: 1px solid #4d5357; border-radius: 5px;
+  background: linear-gradient(#41474b, #2a2f32); color: #d7dde0;
+  font: 700 9px/1 ui-monospace, monospace; cursor: pointer;
+}
+.phone-key:hover { background: linear-gradient(#4b5155, #33383c); }
+.phone-key-end { color: #ff8f7f; }
+.phone-key-torch.on { background: linear-gradient(#c8b45a, #8d7c2f); color: #1d1a09; }
+.phone-pad {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+  margin-top: 2px;
+}
+.phone-pad span {
+  padding: 4px 0; border: 1px solid #3d4245; border-radius: 4px;
+  background: linear-gradient(#383d40, #24282b); color: #8f979b;
+  font: 700 9px/1 ui-monospace, monospace; text-align: center;
+}
+
+/* The arrival. Just the text, centred, with no frame to dismiss. */
+.phone-toast {
+  position: absolute; left: 50%; top: 34%; z-index: 6;
+  width: min(440px, 74vw); transform: translateX(-50%);
+  text-align: center; pointer-events: none;
+  animation: phone-toast-in .35s ease-out both;
+}
+.phone-toast-from {
+  margin: 0 0 5px; color: #a8e6a0;
+  font: 700 10px/1 ui-monospace, monospace; letter-spacing: .22em;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .9);
+}
+.phone-toast-text {
+  margin: 0; color: #fff;
+  font: 500 17px/1.35 ui-monospace, monospace;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, .95);
+}
+@keyframes phone-toast-in { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+@media (max-width: 720px) {
+  .phone { right: 10px; bottom: 150px; }
+  .phone-shell { width: 158px; }
+  .phone-toast { top: 26%; }
+  .phone-toast-text { font-size: 14px; }
+}
+
+/* Shared quiet presentation. The rendered world supplies colour; controls remain
+   monochrome and discrete across HUD, panels, maps, loading, and the phone. */
+.world-panel, .world-inspector, .game-menu, .phone, .overlay-panel,
+.action-hint {
+  border-color: var(--game-ui-border); border-radius: 0; color: var(--game-ui-text);
+  background: var(--game-ui-bg); box-shadow: none; font-family: inherit;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.world-curtain { font-family: inherit; }
+.world-loading-progress { color: var(--game-ui-muted); }
+.loading-verse, .hud-announce-area, .hud-speech { font-family: inherit; }
+.world-loading-progress progress { accent-color: var(--game-ui-accent); }
+.panel-heading button, .source-switch button, .quality-switch button, .choice-switch button,
+.camera-switch button, .render-option, .render-option button, .btn-close, .preset-btn {
+  border: 1px solid var(--game-ui-border); border-radius: 0; color: var(--game-ui-muted);
+  background: var(--game-ui-panel); box-shadow: none; font-family: inherit;
+}
+.source-switch button[aria-pressed='true'], .quality-switch button[aria-pressed='true'],
+.choice-switch button[aria-pressed='true'],
+.camera-switch button[aria-pressed='true'], .render-option button[aria-checked='true'],
+.preset-btn:hover, .preset-btn:focus-visible {
+  border-color: var(--game-ui-accent); color: #080808; background: var(--game-ui-accent); box-shadow: none;
+}
+.panel-heading small, .render-section-title, .world-panel > p, .world-inspector dt,
+.hud-announce-nearby { color: var(--game-ui-muted); }
+
+@media (pointer: coarse), (max-width: 600px) {
+  .panel-heading button, .source-switch button, .quality-switch button,
+  .camera-switch button, .render-option button, .btn-close, .preset-btn { min-width: 44px; min-height: 44px; }
+  .choice-switch button { min-height: 44px; }
+  .world-panel {
+    top: auto; right: 0; bottom: 0; left: 0; width: 100%;
+    max-height: min(78dvh, calc(100dvh - env(safe-area-inset-top) - 56px));
+    padding: 16px max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    border-width: 1px 0 0;
+  }
+  .action-hint { bottom: max(96px, calc(env(safe-area-inset-bottom) + 84px)); }
+  .teleport-presets, .bus-route-bar { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+}
+
+/* The spawn menu reuses the world panel; each row names the controls under the vehicle. */
+.vehicle-spawn-panel .render-option span small {
+  display: block;
+  margin-top: 4px;
+  color: var(--game-ui-muted);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   The PS2 look for every button. One frame, as the driver's dialogue box has it: square
+   corners, a 1px border and a thin inner rule (the era's double frame, drawn without a
+   second box), monospaced capitals, and a selected or hovered option that inverts to the
+   accent with a ▸ cursor. Colour comes from the world; the controls stay monochrome.
+   Last in the file on purpose: these replace the rounded, tinted buttons above.
+   --------------------------------------------------------------------------- */
+
+/* Under the title and its map: a dark ground in the console's menu style, so nothing of the
+   world (and no player standing in it) shows behind the first menu. Deep blue-black, a
+   faint scan-line raster and a vignette, nothing that moves but a slow shimmer. */
+.title-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, .85);
+  pointer-events: none;
+}
+/* Out slowly when the game begins, so the film comes up out of the dark. */
+.title-backdrop.is-gone {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 2.4s ease, visibility 0s linear 2.4s;
+}
+/* Settings opened from the title are panels (z 27): the ground stays under them. */
+.title-backdrop.is-under-panel { z-index: 26; }
+
+/* The world's build reports no fraction, so the bar slides rather than fills. */
+.start-loading-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px));
+  width: min(120px, calc(100vw - 32px));
+  height: 12px;
+  overflow: hidden;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, .5);
+  pointer-events: none;
+  z-index: 44;
+}
+.start-loading-bar span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  background: rgba(255, 255, 255, .4);
+  animation: start-loading-slide 1.2s ease-in-out infinite;
+}
+@keyframes start-loading-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+/* The curtain stands in for "the world is not ready" and draws nothing under the title. */
+.world-curtain.is-quiet { display: none; }
+
+.start-screen.is-title .title-screen-name {
+  color: var(--game-ui-text);
+  text-shadow: 0 0 18px rgba(120, 150, 255, .45);
+}
+.start-choice {
+  border: 1px solid var(--game-ui-border);
+  outline: 1px solid var(--game-ui-inner-rule);
+  outline-offset: -5px;
+  background: var(--game-ui-bg);
+  color: var(--game-ui-muted);
+}
+.start-choice:hover,
+.start-choice:focus-visible {
+  border-color: var(--game-ui-accent);
+  background: var(--game-ui-accent);
+  color: var(--game-ui-on-accent);
+}
+
+/* WAKE UP over the opening film, in the dialogue box's own frame, low and centred where
+   the middle of the screen. Comes up eight seconds in so the film is seen first, fading
+   in over five. */
+.ps2-prompt {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 45;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--game-ui-border);
+  outline: 1px solid var(--game-ui-inner-rule);
+  outline-offset: -5px;
+  background: var(--game-ui-bg);
+  color: var(--game-ui-text);
+  font: 700 14px/1 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  letter-spacing: .18em;
+  pointer-events: auto;
+}
+.ps2-prompt.wake-up { animation: ps2-prompt-in 8s ease-out 12s both; }
+@keyframes ps2-prompt-in { from { opacity: 0; } to { opacity: 1; } }
+.ps2-prompt-button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 190px;
+  min-height: 44px;
+  padding: 12px 18px 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ps2-prompt-cursor { color: var(--game-ui-accent); animation: driver-continue-blink 1s steps(1, end) infinite; }
+.ps2-prompt-button kbd {
+  margin-left: auto;
+  padding: 3px 6px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  color: var(--game-ui-muted);
+  font: 700 10px/1 ui-monospace, monospace;
+  letter-spacing: 0;
+}
+.ps2-prompt-button:hover, .ps2-prompt-button:focus-visible { background: var(--game-ui-accent); color: var(--game-ui-on-accent); }
+.ps2-prompt-button:hover .ps2-prompt-cursor, .ps2-prompt-button:focus-visible .ps2-prompt-cursor,
+.ps2-prompt-button:hover kbd, .ps2-prompt-button:focus-visible kbd { color: var(--game-ui-on-accent); border-color: var(--game-ui-on-accent); }
+@media (prefers-reduced-motion: reduce) {
+  .ps2-prompt.wake-up, .ps2-prompt-cursor, .start-loading-bar span { animation: none; }
+}
+
+/* ENTER, TALK, GET UP and the rest that float over the world. */
+.floating-action,
+.get-up.floating-action {
+  gap: 9px;
+  min-height: 36px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  outline: 1px solid var(--game-ui-inner-rule);
+  outline-offset: -4px;
+  color: var(--game-ui-text);
+  background: var(--game-ui-bg);
+  box-shadow: none;
+  letter-spacing: .14em;
+}
+.floating-action::before { content: "\25B8"; color: var(--game-ui-accent); }
+/* Held at the edge of the screen while its object is off it (floatingButtonPlacement.ts),
+   the arrow points the way the object is. */
+.floating-action[data-edge="left"]::before { content: "\25C2"; }
+.floating-action[data-edge="top"]::before { content: "\25B4"; }
+.floating-action[data-edge="bottom"]::before { content: "\25BE"; }
+.floating-action:hover, .floating-action:focus-visible,
+.get-up.floating-action:hover, .get-up.floating-action:focus-visible {
+  border-color: var(--game-ui-accent);
+  color: var(--game-ui-on-accent);
+  background: var(--game-ui-accent);
+}
+.floating-action:hover::before, .floating-action:focus-visible::before { color: var(--game-ui-on-accent); }
+.floating-action kbd,
+.get-up.floating-action kbd {
+  min-width: 18px;
+  padding: 3px 5px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  color: var(--game-ui-muted);
+  background: transparent;
+}
+.floating-action:hover kbd, .floating-action:focus-visible kbd { color: var(--game-ui-on-accent); border-color: var(--game-ui-on-accent); }
+/* The floating buttons keep their icon out: the cursor is the symbol now. */
+.floating-action .hud-icon { display: none; }
+
+.action-prompt kbd,
+.legend-key kbd { border-radius: 0; }
+.action-prompt:hover, .action-prompt:focus-visible { border-color: var(--game-ui-accent); background: var(--game-ui-accent); color: var(--game-ui-on-accent); }
+.action-prompt:hover kbd, .action-prompt:focus-visible kbd { color: var(--game-ui-on-accent); background: transparent; border: 1px solid var(--game-ui-on-accent); }
+.legend-key.is-action { border-radius: 0; }
+.legend-key.is-action kbd { border-color: var(--game-ui-border); }
+.legend-key.is-action:hover kbd, .legend-key.is-action:focus-visible kbd {
+  color: var(--game-ui-on-accent); background: var(--game-ui-accent); border-color: var(--game-ui-accent);
+}
+
+section.reset-confirm-dialog {
+  position: fixed;
+  left: 50%;
+  bottom: 50%;
+  z-index: 99;
+  transform: translate(-50%, 50%);
+  background: #000000dd;
+  padding: 18px;
+  display: flex;
+  border: 1px solid #ffffffdd;
+  flex-direction: column;
+  align-content: space-between;
+  align-items: stretch;
+}
+
+.reset-confirm-actions p {
+font-size:x-small;
+}
+.reset-confirm-actions button {
+  background: #000000;
+  display: flex;
+  border: 1px solid #ffffff;
+  margin-bottom: 12px;
+  color: #ffffff;
+  padding: 8px;
+  cursor: pointer;
+}
+
+
+button.reset-confirm-dialog:hover {
+background:#ffffff;
+color:#000000;
+
+}
+/* No border or background on the corner buttons, at rest or pointed at. */
+.corner-button,
+.corner-button:hover, .corner-button:focus-visible, .corner-button[aria-expanded="true"] {
+  border: 0;
+  background: none;
+}
+.corner-button:hover, .corner-button:focus-visible, .corner-button[aria-expanded="true"] { color: var(--game-ui-text); }
+.corner-menu { color: var(--game-ui-text); }
+
+.hud-action-group { border: 1px solid var(--game-ui-border); border-radius: 0; background: var(--game-ui-bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.hud-actions button { border-radius: 0; color: var(--game-ui-muted); }
+.hud-actions button:hover, .hud-actions button:focus-visible { color: var(--game-ui-on-accent); background: var(--game-ui-accent); }
+.hud-actions button[aria-pressed="true"] { color: var(--game-ui-on-accent); background: var(--game-ui-accent); }
+.hud-actions kbd { color: inherit; opacity: .7; }
+
+.top-icon-button, .text-button { border-radius: 0; }
