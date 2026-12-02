@@ -126,6 +126,18 @@ describe('createNoSigns', () => {
     expect(createNoSigns([]).group.children).toHaveLength(0);
   });
 
+  it('extinguishes both faces and the glow of a single knocked-over board', () => {
+    const batch = createNoSigns([
+      { x: 0, z: 0, yaw: 0, color: AD_POSTERS[0].color, poster: 0, seed: 0.2 },
+      { x: 50, z: 0, yaw: 0, color: AD_POSTERS[1].color, poster: 1, seed: 0.7 },
+    ]);
+    const faces = batch.group.getObjectByName('world:no-signs:faces') as THREE.InstancedMesh;
+    const glow = batch.group.getObjectByName('world:no-signs:glow') as THREE.InstancedMesh;
+    batch.setLit(0, false);
+    expect(Array.from(faces.geometry.getAttribute('aLit').array)).toEqual([0, 0, 1, 1]);
+    expect(Array.from(glow.geometry.getAttribute('aLit').array)).toEqual([0, 1]);
+  });
+
   it('throws each board\'s own colour onto the ground round it', () => {
     const sources = noSignSpillSources(signs);
     expect(sources).toHaveLength(signs.length);

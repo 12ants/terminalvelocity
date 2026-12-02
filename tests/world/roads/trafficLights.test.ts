@@ -335,4 +335,23 @@ describe('createTrafficLights', () => {
     expect(brightness(red, 0)).toBeGreaterThan(brightness(green, 0));
     expect(brightness(green, 2)).toBeGreaterThan(brightness(red, 2));
   });
+
+  it('keeps an extinguished signal head dark across aspect updates', () => {
+    const batch = createTrafficLights(findTrafficSignals(crossroads(), 64));
+    const mesh = (part: string) => batch.group.getObjectByName(`world:traffic-lights:${part}`) as THREE.InstancedMesh;
+    batch.setNight(1);
+    batch.update(0);
+    batch.setLit(0, false);
+    for (const aspect of ['red', 'amber', 'green']) {
+      expect(mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(0)).toBe(0);
+    }
+    const pool = mesh('pools').geometry.getAttribute('aPoolColor');
+    expect([pool.getX(0), pool.getY(0), pool.getZ(0)]).toEqual([0, 0, 0]);
+    // Advancing the clock must not re-light the knocked-over head.
+    batch.update(SIGNAL_CYCLE_SECONDS / 2);
+    for (const aspect of ['red', 'amber', 'green']) {
+      expect(mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(0)).toBe(0);
+    }
+    expect([pool.getX(0), pool.getY(0), pool.getZ(0)]).toEqual([0, 0, 0]);
+  });
 });

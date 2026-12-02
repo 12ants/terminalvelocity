@@ -100,6 +100,7 @@ import {
   noSignProps,
   mappedObjectProps,
   parkedCarProps,
+  placedIds,
   railingProps,
   streetLightProps,
   trafficSignalProps,
@@ -2136,6 +2137,9 @@ export interface ThreeWorld {
   getStreetLamps(): readonly LampPlacement[];
   /** The committed build's lit "no" boards, which share the lamps' real lights. */
   getNoSignBoards(): readonly NoSignPlacement[];
+  /** Turns off every light channel of a knocked-over street lamp, ad board, or traffic
+   * signal and remembers it across future street rebuilds. */
+  extinguishProp(propId: string): void;
   getBridgeColliders(): readonly BridgeCollider[];
   /**
    * The committed build's `RoadElevationProfile` per road id — see backlog item 8. This
@@ -2626,6 +2630,10 @@ interface StreetBuild {
   lamps: LampPlacement[];
   /** The lit "no" boards this build stood up, which share those lights (lampLightRig.ts). */
   boards: NoSignPlacement[];
+  /** Maps stable prop id to batch instance index so broken lights can be extinguished in place. */
+  lampIndexById: Map<string, number>;
+  boardIndexById: Map<string, number>;
+  signalIndexById: Map<string, number>;
   /** Street furniture this build drew, mapped and generated, for the build counts. */
   objects: number;
   /** This build's baked lamp light (lampLightMap.ts), or null when it has none. Owned by
@@ -2653,6 +2661,9 @@ const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number
     pavements: null,
     lamps: [],
     boards: [],
+    lampIndexById: new Map(),
+    boardIndexById: new Map(),
+    signalIndexById: new Map(),
     objects,
     lampLight: null,
   };
@@ -2867,6 +2878,12 @@ export function createThreeWorld(
   let pavements: PavementIndex | null = null;
   let streetLamps: readonly LampPlacement[] = [];
   let streetBoards: readonly NoSignPlacement[] = [];
+  let lampIndexById = new Map<string, number>();
+  let boardIndexById = new Map<string, number>();
+  let signalIndexById = new Map<string, number>();
+  /** Prop ids of street lights, ad boards, and traffic signals knocked over this session,
+   * kept across street rebuilds so broken props never pop back on. */
+  const brokenLightIds = new Set<string>();
   let bridgeColliders: BridgeCollider[] = [];
   /** The committed build's flights of steps, stood on like the doorsteps. */
   let stairs: StairFooting | null = null;
@@ -3407,6 +3424,32 @@ export function createThreeWorld(
     lampLight = null;
   };
 
+  /** Turns off every active light channel owned by `propId` on the committed street layer. */
+  const applyExtinguishToLive = (propId: string) => {
+    const lampIndex = lampIndexById.get(propId);
+    if (lampIndex !== undefined) {
+      streetLights?.setLit(lampIndex, false);
+      if (streetLamps.some((lamp) => lamp.id === propId)) {
+        streetLamps = streetLamps.filter((lamp) => lamp.id !== propId);
+      }
+      lampLight?.extinguish(propId);
+      lightShadows?.setDisabled(propId);
+    }
+    const boardIndex = boardIndexById.get(propId);
+    if (boardIndex !== undefined) {
+      noSigns?.setLit(boardIndex, false);
+      if (streetBoards.some((board) => board.id === propId)) {
+        streetBoards = streetBoards.filter((board) => board.id !== propId);
+      }
+      lampLight?.extinguish(propId);
+      lightShadows?.setDisabled(propId);
+    }
+    const signalIndex = signalIndexById.get(propId);
+    if (signalIndex !== undefined) {
+      trafficLights?.setLit(signalIndex, false);
+    }
+  };
+
   /** Makes `street` the live street layer: what animates, lights, collides and is stood on. */
   const adoptStreet = (street: StreetBuild) => {
     trafficLights = street.trafficLights;
@@ -3423,7 +3466,12 @@ export function createThreeWorld(
     pavements = street.pavements;
     streetLamps = street.lamps;
     streetBoards = street.boards;
+    lampIndexById = street.lampIndexById;
+    boardIndexById = street.boardIndexById;
+    signalIndexById = street.signalIndexById;
     lampLight = street.lampLight;
+    // Replay anything knocked over while this street build was staged in the background.
+    for (const id of brokenLightIds) applyExtinguishToLive(id);
     builtCounts = { ...builtCounts, objects: street.objects };
     streetFrom = street.from;
     streetAt = street.anchor;
@@ -5444,9 +5492,14 @@ export function createThreeWorld(
         side,
       );
       if (signals.length) {
-        const grounded = standOnGround(signals, streetGroundAt);
+        const signalIdOf = placedIds('traffic-signal');
+        const grounded = standOnGround(signals, streetGroundAt).map((signal) => ({ ...signal, id: signalIdOf(signal) }));
         for (const head of grounded) occupancy.occupy(head.x, head.z, SIGNAL_FOOTPRINT, 'signal', { top: SIGNAL_TOP });
         street.trafficLights = createTrafficLights(grounded);
+        grounded.forEach((head, index) => {
+          street.signalIndexById.set(head.id, index);
+          if (brokenLightIds.has(head.id)) street.trafficLights?.setLit(index, false);
+        });
         target.add(street.trafficLights.group);
         street.props.push(...trafficSignalProps(street.trafficLights.group, grounded, atX, atZ));
       }
@@ -5523,15 +5576,21 @@ export function createThreeWorld(
           const lamp = islandLamp(island, 0);
           return { ...lamp, y: streetGroundAt(lamp.x, lamp.z) };
         });
-      const lights = keepNearest(walked.concat(onIslands), streetAnchor, effective.streetLightInstances, effective.buildingDistance);
+      const lampIdOf = placedIds('street-light');
+      const lights = keepNearest(walked.concat(onIslands), streetAnchor, effective.streetLightInstances, effective.buildingDistance)
+        .map((lamp) => ({ ...lamp, id: lampIdOf(lamp) }));
       layer.commit(lights);
       placedLamps = lights;
-      street.lamps = lights;
+      street.lamps = brokenLightIds.size ? lights.filter((lamp) => !brokenLightIds.has(lamp.id)) : lights;
       if (lights.length) {
         yield;
         // The halos ride the cinematic tier, like the light map: on the performance tier
         // the lamps keep their plain lenses and the frame keeps its overdraw.
         street.streetLights = createStreetLightInstances(lights, effective.cinematicMaterials);
+        lights.forEach((lamp, index) => {
+          street.lampIndexById.set(lamp.id, index);
+          if (brokenLightIds.has(lamp.id)) street.streetLights?.setLit(index, false);
+        });
         target.add(street.streetLights.group);
         street.props.push(...streetLightProps(street.streetLights.group, lights, atX, atZ));
       }
@@ -5614,10 +5673,15 @@ export function createThreeWorld(
       );
       layer.commit(signs);
       if (signs.length) {
-        const grounded = standOnGround(signs, streetGroundAt);
+        const boardIdOf = placedIds('no-sign');
+        const grounded = standOnGround(signs, streetGroundAt).map((sign) => ({ ...sign, id: boardIdOf(sign) }));
         placedNoSigns = grounded;
-        street.boards = grounded;
+        street.boards = brokenLightIds.size ? grounded.filter((sign) => !brokenLightIds.has(sign.id)) : grounded;
         street.noSigns = createNoSigns(grounded);
+        grounded.forEach((sign, index) => {
+          street.boardIndexById.set(sign.id, index);
+          if (brokenLightIds.has(sign.id)) street.noSigns?.setLit(index, false);
+        });
         target.add(street.noSigns.group);
         street.props.push(...noSignProps(street.noSigns.group, grounded, atX, atZ));
       }
@@ -5679,18 +5743,20 @@ export function createThreeWorld(
       && (placedLamps.length || placedStops.length || placedSigns.length || placedNoSigns.length)) {
       yield;
       const groundAt = (x: number, z: number) => terrainHeightAtXZIndexed(x, z, terrainIndex());
-      const sources = streetLampSources(placedLamps)
-        .concat(shelterLightSources(placedStops), neonSpillSources(placedSigns, groundAt), noSignSpillSources(placedNoSigns));
+      const activeLamps = street.lamps;
+      const activeBoards = street.boards;
+      const sources = streetLampSources(activeLamps)
+        .concat(shelterLightSources(placedStops), neonSpillSources(placedSigns, groundAt), noSignSpillSources(activeBoards));
       const map = yield* splatLampLightJob(
         sources,
         lampLightRect(streetAnchor, effective.buildingDistance, effective.lampLightTexel),
-        // Shelters and signs alone are spill, not street lighting: without lamps the map
-        // speaks for no street, so the flat fill stays exactly as it was everywhere.
+        // Coverage stays keyed to all placed lamps, including knocked-over ones, so a
+        // dark broken street does not revert to the flat fill outside coverage.
         lampCoverageRadius(placedLamps, streetAnchor, effective.streetLightInstances, effective.buildingDistance),
       );
       street.lampLight = createLampLightBinding(map);
       // The same lights, as things a body can stand in the way of (lightShadows.ts).
-      street.lightShadows = createLightShadows(lampShadowSources(placedLamps).concat(signShadowSources(placedNoSigns)));
+      street.lightShadows = createLightShadows(lampShadowSources(activeLamps).concat(signShadowSources(activeBoards)));
       target.add(street.lightShadows.group);
     }
   }
@@ -6267,6 +6333,11 @@ export function createThreeWorld(
     getTreeCrowns: () => treeCrowns,
     getStreetLamps: () => streetLamps,
     getNoSignBoards: () => streetBoards,
+    extinguishProp(propId) {
+      if (brokenLightIds.has(propId)) return;
+      brokenLightIds.add(propId);
+      applyExtinguishToLive(propId);
+    },
     doorstepSurfaceAt(x, z, feetY) {
       const tread = facadeRenderer.doorstepTreadAt(x, z);
       const kerb = pavements?.topAt(x, z, feetY + DOORSTEP_STEP_REACH) ?? null;
@@ -6312,6 +6383,7 @@ export function createThreeWorld(
     },
     dispose() {
       queuedData = null;
+      brokenLightIds.clear();
       scheduler.cancel();
       scene.onBeforeRender = previousBeforeRender;
       fogCulled = [];

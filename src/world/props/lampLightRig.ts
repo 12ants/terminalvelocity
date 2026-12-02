@@ -199,7 +199,10 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
         moved = true;
         if (lamp) onLamp(light, lamp);
         else if (board) onBoard(light, board, side);
-        else return;
+        else {
+          light.position.set(0, -1000, 0);
+          light.target.position.set(0, -1001, 0);
+        }
         light.target.updateMatrixWorld();
       });
       return moved;

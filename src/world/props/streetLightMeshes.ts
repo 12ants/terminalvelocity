@@ -12,17 +12,19 @@
 import * as THREE from 'three';
 
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
-import { createLampHaloMesh, setLampHaloLevel } from './lampHalos';
+import { createLampHaloMesh, setLampHaloInstanceLit, setLampHaloLevel } from './lampHalos';
 import { lampStrike } from './lampLightMap';
 import { LAMP_SHAPES, lampLensPosition, type LampPlacement, type LampStyle } from './streetLights';
 import { box, collider } from '@/physics/types';
 import type { PropPieceSpec } from './propRegistry';
 
-/** A built lamp-post batch, plus the one call that switches the lamps on. */
+/** A built lamp-post batch, plus the calls that switch the lamps on or extinguish a broken one. */
 export interface StreetLightBatch {
   group: THREE.Group;
   /** 0 by day, 1 at full night. */
   setNight(nightFactor: number): void;
+  /** Switches one lamp instance (lens and halo) on or off. */
+  setLit(index: number, lit: boolean): void;
 }
 
 /** Lens colour with the lamps off and full on. A sodium lamp is a dull grey-brown lump
@@ -104,7 +106,7 @@ function partMesh(
 export function createStreetLightInstances(lights: readonly LampPlacement[], halos: boolean): StreetLightBatch {
   const group = new THREE.Group();
   group.name = 'world:street-lights';
-  if (!lights.length) return { group, setNight: () => {} };
+  if (!lights.length) return { group, setNight: () => {}, setLit: () => {} };
   const count = lights.length;
 
   const baseGeometry = new THREE.CylinderGeometry(BASE_RADIUS * 0.9, BASE_RADIUS, 1, 8);
@@ -133,12 +135,26 @@ export function createStreetLightInstances(lights: readonly LampPlacement[], hal
   // A plain MeshBasicMaterial lens is unlit by the scene, which is what a lamp lens
   // wants — cheap and legible from a moving car, unlike a real point light per post
   // (hundreds of those would blow the dynamic-light budget). Its colour is driven from
-  // the time of day instead, so the light is baked rather than simulated and the lamps
-  // still come on at dusk. See setNight.
+  // the time of day instead, and per-instance `aLit` switches a knocked-over post back to
+  // dark glass without touching any other lamp or recompiling the material.
+  const dark = new THREE.Color(BULB_DARK);
   const bulbMaterial = new THREE.MeshBasicMaterial({ color: BULB_DARK });
+  bulbMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uBulbDark = { value: dark };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aLit;\nvarying float vLit;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uBulbDark;\nvarying float vLit;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(uBulbDark, diffuseColor.rgb, vLit);');
+  };
+  bulbMaterial.customProgramCacheKey = () => 'street-light-bulb-lit';
+  const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 8, 6);
+  const bulbLit = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1);
+  bulbGeometry.setAttribute('aLit', bulbLit);
   // Never a shadow caster: it is the light source, so casting put a hard blob under every
   // post at a low sun.
-  const bulbs = partMesh('world:street-lights:bulbs', new THREE.SphereGeometry(LENS_RADIUS, 8, 6), bulbMaterial, count, false);
+  const bulbs = partMesh('world:street-lights:bulbs', bulbGeometry, bulbMaterial, count, false);
 
   // A direct child with exactly one instance per lamp, written beside the lens, on
   // purpose: the prop registry treats every InstancedMesh in this group as one part per
@@ -208,7 +224,6 @@ export function createStreetLightInstances(lights: readonly LampPlacement[], hal
     haloMesh.instanceMatrix.needsUpdate = true;
     group.add(haloMesh);
   }
-  const dark = new THREE.Color(BULB_DARK);
   const lit = new THREE.Color(BULB_LIT).multiplyScalar(BULB_LIT_GAIN);
   return {
     group,
@@ -218,6 +233,16 @@ export function createStreetLightInstances(lights: readonly LampPlacement[], hal
       const level = lampStrike(nightFactor);
       bulbMaterial.color.copy(dark).lerp(lit, level);
       if (haloMesh) setLampHaloLevel(haloMesh, level);
+    },
+    setLit(index: number, isLit: boolean) {
+      if (index < 0 || index >= count) return;
+      const value = isLit ? 1 : 0;
+      if (bulbLit.getX(index) !== value) {
+        bulbLit.setX(index, value);
+        bulbLit.addUpdateRange(index, 1);
+        bulbLit.needsUpdate = true;
+      }
+      if (haloMesh) setLampHaloInstanceLit(haloMesh, index, isLit);
     },
   };
 }

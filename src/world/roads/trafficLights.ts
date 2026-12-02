@@ -25,6 +25,8 @@ type SignalAspect = 'red' | 'amber' | 'green';
 
 /** One signal head, controlling one approach into one junction. */
 export interface TrafficSignal {
+  /** Stable prop id matching registerWorldProps.ts, assigned when the street layer finalizes signals. */
+  id?: string;
   x: number;
   z: number;
   /** Height of the surface the mast stands on — see BusStopPlacement's own `y`. */
@@ -373,6 +375,8 @@ export interface TrafficLightBatch {
   update(timeSeconds: number): void;
   /** Brings the lit lenses, their glow and the light they throw up at dusk (0..1). */
   setNight(nightFactor: number): void;
+  /** Switches one signal head on or off when knocked over. */
+  setLit(index: number, lit: boolean): void;
 }
 
 const POLE_HEIGHT = 3.6;
@@ -528,7 +532,7 @@ function signalLightMesh(geometry: THREE.BufferGeometry, material: THREE.ShaderM
 export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch {
   const group = new THREE.Group();
   group.name = 'world:traffic-lights';
-  if (!signals.length) return { group, update: () => {}, setNight: () => {} };
+  if (!signals.length) return { group, update: () => {}, setNight: () => {}, setLit: () => {} };
 
   const poleGeometry = new THREE.CylinderGeometry(0.07, 0.1, POLE_HEIGHT, 6);
   poleGeometry.translate(0, POLE_HEIGHT / 2, 0);
@@ -639,13 +643,29 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
   const haloLit = halos.map((mesh) => mesh.geometry.getAttribute('aLit') as THREE.InstancedBufferAttribute);
   const poolColors = poolGeometry.getAttribute('aPoolColor') as THREE.InstancedBufferAttribute;
 
-  // 255 marks "never painted", so the first update always writes every head.
+  // 255 marks "never painted", 254 marks "extinguished" (knocked over).
   const shown = new Uint8Array(signals.length).fill(255);
+  const disabled = new Uint8Array(signals.length);
+  const paintDark = (index: number) => {
+    for (let lamp = 0; lamp < lenses.length; lamp += 1) {
+      lenses[lamp].setColorAt(index, color.setHex(DARK_COLORS[lamp]));
+      haloLit[lamp].setX(index, 0);
+    }
+    poolColors.setXYZ(index, 0, 0, 0);
+  };
   return {
     group,
     update(timeSeconds: number) {
       let touched = false;
       for (let index = 0; index < signals.length; index += 1) {
+        if (disabled[index]) {
+          if (shown[index] !== 254) {
+            shown[index] = 254;
+            touched = true;
+            paintDark(index);
+          }
+          continue;
+        }
         const aspect = ASPECT_ORDER.indexOf(resolveSignalAspect(signals[index], timeSeconds));
         if (shown[index] === aspect) continue;
         shown[index] = aspect;
@@ -670,6 +690,21 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
         (mesh.material as THREE.ShaderMaterial).uniforms.uNight.value = night;
         // Nothing to add by day, so nothing drawn.
         mesh.visible = night > 0.02;
+      }
+    },
+    setLit(index: number, isLit: boolean) {
+      if (index < 0 || index >= signals.length) return;
+      const off = isLit ? 0 : 1;
+      if (disabled[index] === off) return;
+      disabled[index] = off;
+      if (off) {
+        shown[index] = 254;
+        paintDark(index);
+        for (const mesh of lenses) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        for (const attribute of haloLit) attribute.needsUpdate = true;
+        poolColors.needsUpdate = true;
+      } else {
+        shown[index] = 255;
       }
     },
   };

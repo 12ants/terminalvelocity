@@ -3633,6 +3633,35 @@ describe('Three.js world geometry', () => {
       expect(Math.max(...lampXs(world))).toBeGreaterThan(Math.max(...lamps.map((lamp) => lamp.x)));
     });
 
+    it('turns off a knocked-over lamp across bulbs, halos, rig candidates and street rebuilds', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(longStreet());
+      const lamps = world.getStreetLamps();
+      expect(lamps.length).toBeGreaterThan(2);
+      const target = lamps[0];
+      expect(target.id).toBeTruthy();
+
+      // Start an incremental street rebuild, then break the lamp while the rebuild is staged.
+      world.setAnchor(300, 0);
+      world.updateStreetDetail({ incremental: true });
+      world.pump(0);
+      world.extinguishProp(target.id!);
+
+      // Live street immediately drops it from rig candidates and zeroes its bulb aLit.
+      expect(world.getStreetLamps().some((lamp) => lamp.id === target.id)).toBe(false);
+      const liveBulbs = scene.getObjectByName('world:street-lights:bulbs') as THREE.InstancedMesh;
+      expect(liveBulbs.geometry.getAttribute('aLit').getX(0)).toBe(0);
+
+      // Once the staged rebuild commits (and back at origin), the broken lamp stays dark.
+      while (world.pump(1_000)) { /* finish staged street */ }
+      world.setAnchor(0, 0);
+      world.updateStreetDetail();
+      expect(world.getStreetLamps().some((lamp) => lamp.id === target.id)).toBe(false);
+      const rebuiltBulbs = scene.getObjectByName('world:street-lights:bulbs') as THREE.InstancedMesh;
+      expect(Array.from(rebuiltBulbs.geometry.getAttribute('aLit').array)).toContain(0);
+    });
+
     it('builds a first world\'s street layer before it goes in, having none to keep up', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);

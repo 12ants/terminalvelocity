@@ -154,4 +154,15 @@ describe('createStreetLightInstances', () => {
       expect(halfHeight * 2).toBeCloseTo(LAMP_SHAPES[lamps[index].style].poleHeight);
     });
   });
+
+  it('extinguishes one lamp lens and halo via setLit without touching its neighbours', () => {
+    const batch = createStreetLightInstances(lamps, true);
+    const bulbs = part(batch.group, 'bulbs');
+    const halos = part(batch.group, 'halos');
+    expect(Array.from(bulbs.geometry.getAttribute('aLit').array)).toEqual([1, 1, 1]);
+    expect(Array.from(halos.geometry.getAttribute('aLit').array)).toEqual([1, 1, 1]);
+    batch.setLit(1, false);
+    expect(Array.from(bulbs.geometry.getAttribute('aLit').array)).toEqual([1, 0, 1]);
+    expect(Array.from(halos.geometry.getAttribute('aLit').array)).toEqual([1, 0, 1]);
+  });
 });

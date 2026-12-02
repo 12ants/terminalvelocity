@@ -117,6 +117,8 @@ export function lampStrike(nightFactor: number): number {
 /** One soft disc of light: where it lands, how far it reaches, and its colour already
  * scaled by its strength, in linear light. */
 export interface LampLightSource {
+  /** Stable prop id for breakable lights (street lights, ad signs) so they can be turned off. */
+  id?: string;
   x: number;
   z: number;
   /** Height of the surface the light lands on — see LAMP_MAP_HEIGHT_RANGE. */
@@ -138,6 +140,7 @@ function linearColor(hex: number, intensity: number): { r: number; g: number; b:
 export function streetLampSources(lamps: readonly LampPlacement[]): LampLightSource[] {
   const color = linearColor(LAMP_POOL_COLOR, 1);
   return lamps.map((lamp) => ({
+    ...(lamp.id ? { id: lamp.id } : {}),
     x: lamp.x + Math.sin(lamp.facing) * LAMP_POOL_REACH,
     z: lamp.z + Math.cos(lamp.facing) * LAMP_POOL_REACH,
     y: lamp.y,
@@ -168,6 +171,7 @@ export function neonSpillSources(
 /** A coloured pool round each "no" board, on the ground it stands on. */
 export function noSignSpillSources(signs: readonly NoSignPlacement[]): LampLightSource[] {
   return signs.map((sign) => ({
+    ...(sign.id ? { id: sign.id } : {}),
     x: sign.x,
     z: sign.z,
     y: sign.y ?? 0,
@@ -227,12 +231,17 @@ export function lampCoverageRadius(
 
 /** The baked map: RGBA8, row-major with rows along +z and columns along +x, so a texel
  * row is the texture's v axis exactly as uploaded (no flip). */
-interface LampLightMap {
+export interface LampLightMap {
   data: Uint8Array;
   rect: LampLightRect;
   /** See lampCoverageRadius. 0 means the map speaks for nothing and the flat fill is
    * left exactly as it was. */
   coverageRadius: number;
+  /** Sources baked into `data`, retained so knocking over one lamp re-splats only its
+   * own dirty texel rect without corrupting overlapping pools or alpha heights. */
+  sources: readonly LampLightSource[];
+  /** 1 while active, 0 once knocked over. */
+  active: Uint8Array;
 }
 
 /** Lights splatted between two yields. A pool is a couple of hundred texels, so a few
@@ -248,6 +257,88 @@ export function lampPoolFalloff(distance: number, radius: number): number {
   return q >= 1 ? 0 : (1 - q) * (1 - q);
 }
 
+interface TexelBounds {
+  cx: number;
+  cz: number;
+  radius: number;
+  c0: number;
+  c1: number;
+  r0: number;
+  r1: number;
+}
+
+function sourceTexelBounds(source: LampLightSource, rect: LampLightRect): TexelBounds | null {
+  if (!Number.isFinite(source.x) || !Number.isFinite(source.z) || !(source.radius > 0)) return null;
+  const { size, extent } = rect;
+  const texel = extent / size;
+  const minX = rect.centerX - extent / 2;
+  const minZ = rect.centerZ - extent / 2;
+  // Fractional texel coordinates of the source: texel c has its centre at
+  // minX + (c + 0.5) * texel, which is where LinearFilter reads it back from.
+  const cx = (source.x - minX) / texel - 0.5;
+  const cz = (source.z - minZ) / texel - 0.5;
+  const radius = source.radius / texel;
+  // Clamped to the interior *before* any index is formed. One column past either edge
+  // would wrap onto the neighbouring row and light a strip on the far side of the map;
+  // the outer ring stays dark for the clamp-to-edge reason given on lampLightRect.
+  const c0 = Math.max(1, Math.ceil(cx - radius));
+  const c1 = Math.min(size - 2, Math.floor(cx + radius));
+  const r0 = Math.max(1, Math.ceil(cz - radius));
+  const r1 = Math.min(size - 2, Math.floor(cz + radius));
+  if (c0 > c1 || r0 > r1) return null;
+  return { cx, cz, radius, c0, c1, r0, r1 };
+}
+
+function splatSourceInto(
+  source: LampLightSource,
+  bounds: TexelBounds,
+  data: Uint8Array,
+  dominance: Uint8Array,
+  mapSize: number,
+  domColOffset: number,
+  domRowOffset: number,
+  domStride: number,
+  clipC0: number,
+  clipC1: number,
+  clipR0: number,
+  clipR1: number,
+): void {
+  const c0 = Math.max(bounds.c0, clipC0);
+  const c1 = Math.min(bounds.c1, clipC1);
+  const r0 = Math.max(bounds.r0, clipR0);
+  const r1 = Math.min(bounds.r1, clipR1);
+  if (c0 > c1 || r0 > r1) return;
+  const scale = 255 / LAMP_MAP_RANGE;
+  const red = source.r * scale;
+  const green = source.g * scale;
+  const blue = source.b * scale;
+  const strength = Math.max(red, green, blue);
+  const height = Math.min(255, Math.max(0, Math.round(((source.y || 0) / LAMP_MAP_HEIGHT_RANGE) * 255)));
+  const inverseRadiusSq = 1 / (bounds.radius * bounds.radius);
+  for (let row = r0; row <= r1; row += 1) {
+    const dz = row - bounds.cz;
+    const dzSq = dz * dz;
+    const domRow = (row - domRowOffset) * domStride;
+    for (let column = c0; column <= c1; column += 1) {
+      const dx = column - bounds.cx;
+      const q = (dx * dx + dzSq) * inverseRadiusSq;
+      if (q >= 1) continue;
+      const falloff = (1 - q) * (1 - q);
+      const cell = row * mapSize + column;
+      const index = cell * 4;
+      data[index] = Math.min(255, data[index] + Math.round(red * falloff));
+      data[index + 1] = Math.min(255, data[index + 1] + Math.round(green * falloff));
+      data[index + 2] = Math.min(255, data[index + 2] + Math.round(blue * falloff));
+      const weight = Math.round(strength * falloff);
+      const domCell = domRow + (column - domColOffset);
+      if (weight > dominance[domCell]) {
+        dominance[domCell] = Math.min(255, weight);
+        data[index + 3] = height;
+      }
+    }
+  }
+}
+
 /**
  * Splats every source into the rect as a soft disc. Light adds per channel and saturates
  * at LAMP_MAP_RANGE times one pool's peak. The height channel takes the surface of
@@ -259,60 +350,20 @@ export function* splatLampLightJob(
   rect: LampLightRect,
   coverageRadius = 0,
 ): Generator<void, LampLightMap, void> {
-  const { size, extent } = rect;
+  const { size } = rect;
   const data = new Uint8Array(size * size * 4);
   /** Strongest single contribution seen per texel, in the same units as the colour
    * channels — what decides whose height the alpha channel carries. */
   const dominance = new Uint8Array(size * size);
-  const texel = extent / size;
-  const minX = rect.centerX - extent / 2;
-  const minZ = rect.centerZ - extent / 2;
-  const scale = 255 / LAMP_MAP_RANGE;
+  const active = new Uint8Array(sources.length).fill(1);
   for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
     if (sourceIndex > 0 && sourceIndex % SOURCES_PER_YIELD === 0) yield;
     const source = sources[sourceIndex];
-    if (!Number.isFinite(source.x) || !Number.isFinite(source.z) || !(source.radius > 0)) continue;
-    // Fractional texel coordinates of the source: texel c has its centre at
-    // minX + (c + 0.5) * texel, which is where LinearFilter reads it back from.
-    const cx = (source.x - minX) / texel - 0.5;
-    const cz = (source.z - minZ) / texel - 0.5;
-    const radius = source.radius / texel;
-    // Clamped to the interior *before* any index is formed. One column past either edge
-    // would wrap onto the neighbouring row and light a strip on the far side of the map;
-    // the outer ring stays dark for the clamp-to-edge reason given on lampLightRect.
-    const c0 = Math.max(1, Math.ceil(cx - radius));
-    const c1 = Math.min(size - 2, Math.floor(cx + radius));
-    const r0 = Math.max(1, Math.ceil(cz - radius));
-    const r1 = Math.min(size - 2, Math.floor(cz + radius));
-    if (c0 > c1 || r0 > r1) continue;
-    const red = source.r * scale;
-    const green = source.g * scale;
-    const blue = source.b * scale;
-    const strength = Math.max(red, green, blue);
-    const height = Math.min(255, Math.max(0, Math.round(((source.y || 0) / LAMP_MAP_HEIGHT_RANGE) * 255)));
-    const inverseRadiusSq = 1 / (radius * radius);
-    for (let row = r0; row <= r1; row += 1) {
-      const dz = row - cz;
-      const dzSq = dz * dz;
-      for (let column = c0; column <= c1; column += 1) {
-        const dx = column - cx;
-        const q = (dx * dx + dzSq) * inverseRadiusSq;
-        if (q >= 1) continue;
-        const falloff = (1 - q) * (1 - q);
-        const cell = row * size + column;
-        const index = cell * 4;
-        data[index] = Math.min(255, data[index] + Math.round(red * falloff));
-        data[index + 1] = Math.min(255, data[index + 1] + Math.round(green * falloff));
-        data[index + 2] = Math.min(255, data[index + 2] + Math.round(blue * falloff));
-        const weight = Math.round(strength * falloff);
-        if (weight > dominance[cell]) {
-          dominance[cell] = Math.min(255, weight);
-          data[index + 3] = height;
-        }
-      }
-    }
+    const bounds = sourceTexelBounds(source, rect);
+    if (!bounds) continue;
+    splatSourceInto(source, bounds, data, dominance, size, 0, 0, size, 1, size - 2, 1, size - 2);
   }
-  return { data, rect, coverageRadius: Math.max(0, coverageRadius) };
+  return { data, rect, coverageRadius: Math.max(0, coverageRadius), sources, active };
 }
 
 /** The whole splat in one call, for anything outside the sliced world build. */
@@ -328,12 +379,58 @@ export function splatLampLight(
 }
 
 /**
+ * Removes every active source matching `id` by clearing and re-splatting only its own
+ * texel rectangle from the remaining active sources. Leaves `coverageRadius` untouched so
+ * knocking lamps down makes the street darker rather than reverting it to flat night fill.
+ */
+export function extinguishLampLight(map: LampLightMap, id: string): boolean {
+  const { rect, data, sources, active } = map;
+  let dirtyC0 = rect.size;
+  let dirtyC1 = -1;
+  let dirtyR0 = rect.size;
+  let dirtyR1 = -1;
+  let matched = false;
+  for (let i = 0; i < sources.length; i += 1) {
+    if (!active[i] || sources[i].id !== id) continue;
+    active[i] = 0;
+    matched = true;
+    const bounds = sourceTexelBounds(sources[i], rect);
+    if (!bounds) continue;
+    if (bounds.c0 < dirtyC0) dirtyC0 = bounds.c0;
+    if (bounds.c1 > dirtyC1) dirtyC1 = bounds.c1;
+    if (bounds.r0 < dirtyR0) dirtyR0 = bounds.r0;
+    if (bounds.r1 > dirtyR1) dirtyR1 = bounds.r1;
+  }
+  if (!matched || dirtyC0 > dirtyC1 || dirtyR0 > dirtyR1) return matched;
+  const width = dirtyC1 - dirtyC0 + 1;
+  const height = dirtyR1 - dirtyR0 + 1;
+  for (let row = dirtyR0; row <= dirtyR1; row += 1) {
+    const start = (row * rect.size + dirtyC0) * 4;
+    data.fill(0, start, start + width * 4);
+  }
+  const dominance = new Uint8Array(width * height);
+  for (let i = 0; i < sources.length; i += 1) {
+    if (!active[i]) continue;
+    const bounds = sourceTexelBounds(sources[i], rect);
+    if (!bounds || bounds.c1 < dirtyC0 || bounds.c0 > dirtyC1 || bounds.r1 < dirtyR0 || bounds.r0 > dirtyR1) continue;
+    splatSourceInto(
+      sources[i], bounds, data, dominance, rect.size,
+      dirtyC0, dirtyR0, width,
+      dirtyC0, dirtyC1, dirtyR0, dirtyR1,
+    );
+  }
+  return true;
+}
+
+/**
  * What a lit material needs to read a baked map: the texture, and the rect packed the way
  * the shader reads it — (centre x, centre z, 1 / extent, coverage radius).
  */
 export interface LampLightBinding {
   texture: THREE.Texture;
   rect: THREE.Vector4;
+  /** Removes a knocked-over source's pool in place and flags the texture for re-upload. */
+  extinguish(id: string): boolean;
 }
 
 export function createLampLightBinding(map: LampLightMap): LampLightBinding {
@@ -352,5 +449,10 @@ export function createLampLightBinding(map: LampLightMap): LampLightBinding {
   return {
     texture,
     rect: new THREE.Vector4(rect.centerX, rect.centerZ, 1 / rect.extent, map.coverageRadius),
+    extinguish(id: string) {
+      if (!extinguishLampLight(map, id)) return false;
+      texture.needsUpdate = true;
+      return true;
+    },
   };
 }

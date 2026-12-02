@@ -67,6 +67,8 @@ export function lampLensPosition(lamp: LampPlacement): { x: number; y: number; z
 }
 
 export interface LampPlacement {
+  /** Stable prop id matching registerWorldProps.ts, assigned when the street layer finalizes lamps. */
+  id?: string;
   x: number;
   z: number;
   /** Height of the surface the post stands on: the terrain under it, or the deck it is
