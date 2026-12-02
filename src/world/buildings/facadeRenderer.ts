@@ -26,7 +26,7 @@ import type { NackaFacadeBuilding, NackaFacadeWall } from './facadeRecords';
 import { fasciaKey } from './storefrontFrontage';
 import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
 import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
-import type { LodFadeUniforms } from '@/world/render/lodFade';
+import { withLodFade, type LodFadeUniforms } from '@/world/render/lodFade';
 import { parsedColor } from '@/world/render/parsedColor';
 
 export { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP };
@@ -145,14 +145,17 @@ export function createFacadeRenderer(
   const addAwnings = (buildings: NackaFacadeBuilding[]): void => {
     const awnings = collectAwnings(buildings).slice(0, MAX_AWNINGS);
     if (awnings.length === 0) return;
-    awningMaterial ??= new THREE.MeshStandardMaterial({
-      // Faded, sun-bleached and dirty canvas over the shop's swatch, not a fresh stripe:
-      // nothing on these shopfronts is trying to draw anyone in.
-      color: 0x8f8a83,
-      map: awningStripes(),
-      roughness: 0.85,
-      side: THREE.DoubleSide,
-    });
+    if (!awningMaterial) {
+      awningMaterial = new THREE.MeshStandardMaterial({
+        // Faded, sun-bleached and dirty canvas over the shop's swatch, not a fresh stripe:
+        // nothing on these shopfronts is trying to draw anyone in.
+        color: 0x8f8a83,
+        map: awningStripes(),
+        roughness: 0.85,
+        side: THREE.DoubleSide,
+      });
+      if (options.lodFade) withLodFade(awningMaterial, options.lodFade);
+    }
     const mesh = new THREE.InstancedMesh(awningGeometry(), awningMaterial, awnings.length);
     mesh.name = 'nacka-facades:store-awnings';
     mesh.castShadow = true;
@@ -234,7 +237,7 @@ export function createFacadeRenderer(
       }
     }
     // Structure, not detail: drawn whatever the detail, or a wall on a steep plot floats.
-    addFoundations(accepted, group, meshes, doorstepMaterials, options.detailCastShadow !== false);
+    addFoundations(accepted, group, meshes, doorstepMaterials, options.detailCastShadow !== false, options.lodFade);
     const detailAnchor = options.detailAnchor;
     const detailed = detailAnchor
       ? accepted.filter((building) => buildingWithinAnchor(building, detailAnchor))
@@ -251,6 +254,7 @@ export function createFacadeRenderer(
       doorstepMaterials,
       options.detailCastShadow !== false,
       withSecondary,
+      options.lodFade,
     );
     const surfaces: DoorstepSurface[] = [];
     for (const building of detailed) {
@@ -273,7 +277,7 @@ export function createFacadeRenderer(
       yield;
       addAwnings(detailed);
       yield;
-      addBalconies(detailed, group, meshes, doorstepMaterials, options.detailCastShadow !== false);
+      addBalconies(detailed, group, meshes, doorstepMaterials, options.detailCastShadow !== false, options.lodFade);
     }
     stats = {
       buildings: accepted.length,
@@ -493,12 +497,14 @@ function addFoundations(
   meshes: THREE.Object3D[],
   materials: Map<string, THREE.MeshStandardMaterial>,
   castShadow: boolean,
+  lodFade?: LodFadeUniforms,
 ): void {
   const walls = buildings.flatMap((building) => building.walls.filter((wall) => wall.footing !== undefined));
   if (!walls.length) return;
   let material = materials.get('foundation');
   if (!material) {
     material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+    if (lodFade) withLodFade(material, lodFade);
     materials.set('foundation', material);
   }
   const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, walls.length);
@@ -568,11 +574,13 @@ function addDoorsteps(
   materials: Map<string, THREE.MeshStandardMaterial>,
   castShadow: boolean,
   includeOrnament = true,
+  lodFade?: LodFadeUniforms,
 ): void {
   const materialFor = (key: string, color: string) => {
     let material = materials.get(key);
     if (!material) {
       material = new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
+      if (lodFade) withLodFade(material, lodFade);
       materials.set(key, material);
     }
     return material;

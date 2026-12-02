@@ -15,6 +15,7 @@ import {
   WALL_OUTWARD_STANDOFF,
   WALL_TOP_OVERLAP,
 } from '@/world/buildings/facadeRenderer';
+import { createLodFadeUniforms } from '@/world/render/lodFade';
 import type { WorldBuilding } from '@/world/types';
 
 /** The wall batches a renderer drew, without the doorsteps, canopies and awnings beside
@@ -568,5 +569,36 @@ describe('createFacadeRenderer', () => {
     // Roofs are placed at building.height + capLift (roofStyle.ts), up to 0.047m above
     // the wall top. Anything less than that here reopens the slit under every roof.
     expect(WALL_TOP_OVERLAP).toBeGreaterThan(0.047);
+  });
+
+  it('applies lodFade to foundations, doorsteps, canopies, awnings, and balconies when lodFade is passed', () => {
+    const lod = createLodFadeUniforms();
+    const block: WorldBuilding = {
+      id: 'lod-attachments-shop',
+      height: 16,
+      properties: { shop: 'bakery' },
+      rings: [[{ x: 0, z: 0 }, { x: 18, z: 0 }, { x: 18, z: 10 }, { x: 0, z: 10 }, { x: 0, z: 0 }]],
+    };
+    const record = buildFacadeRecord(block, {
+      buildings: [block],
+      water: [],
+      baseY: 2,
+      groundAt: (x) => 2 - x * 0.35,
+    })!;
+    const group = new THREE.Group();
+    const renderer = createFacadeRenderer(group, { lodFade: lod, secondaryDetails: true });
+    renderer.replace([record]);
+
+    const attachmentNames: string[] = [];
+    group.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      if (child.material instanceof THREE.ShaderMaterial) return;
+      attachmentNames.push(child.name);
+      const material = child.material as THREE.Material;
+      expect(material.customProgramCacheKey(), child.name).toContain('lodFade');
+    });
+    expect(attachmentNames.some((name) => name.includes('foundation'))).toBe(true);
+    expect(attachmentNames.some((name) => name.includes('doorsteps'))).toBe(true);
+    renderer.dispose();
   });
 });

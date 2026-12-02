@@ -44,6 +44,7 @@ import {
 import { WALL_BASE_SINK } from './facadeQuad';
 import {
   ornamentUnit,
+  resolveBaseOrnamentAppearance,
   resolveDoorOrnament,
   resolveShopfront,
   resolveStoopSteps,
@@ -53,6 +54,7 @@ import {
   wallTakesShopfront,
   type DoorOrnament,
   type FacadeOrnament,
+  type OrnamentStyle,
 } from './facadeOrnament';
 import { pointInRing, pointSegmentDistanceSquared } from '@/world/geo';
 import type { CarriagewayIndex } from '@/world/roads/carriagewayIndex';
@@ -466,11 +468,40 @@ export function resolveBuildingDoors(
   });
 }
 
-export function buildFacadeRecord(
+export interface BaseFacadeGrid {
+  footprint: { center: LocalPoint; winding: 1 | -1 };
+  edges: FootprintEdge[];
+  areaKind: FacadeAreaKind;
+  resolved: ResolvedFacadeProfile;
+  storeys: ReturnType<typeof resolveStoreys>;
+  archetype: WindowArchetype | null;
+  ornamentStyle: OrnamentStyle;
+  lightFrames: boolean;
+  trimTone: number;
+  basePlinth: number;
+  baseCornice: number;
+  walls: Array<{
+    start: LocalPoint;
+    end: LocalPoint;
+    width: number;
+    outwardX: number;
+    outwardZ: number;
+    layout: FacadeLayout;
+    seed: number;
+  }>;
+  litWall: { wallIndex: number; column: number } | null;
+}
+
+/**
+ * Pure, allocation-light building window grid and palette resolver shared by near facades
+ * (`buildFacadeRecord`) and distant Simple skylines (`simpleSkylineWalls`). Runs zero
+ * spatial or ornament queries while guaranteeing identical ring winding, window modules,
+ * bay spacing, row/column counts, startY, frame colours, and lit window placement.
+ */
+export function solveBaseFacadeGrid(
   building: WorldBuilding,
-  context?: FacadeRecordContext,
-): NackaFacadeBuilding | null {
-  const baseY = context?.baseY ?? 0;
+  mappedShop = false,
+): BaseFacadeGrid | null {
   if (!Number.isFinite(building.height) || building.height <= 0) return null;
   const raw = normalizeFootprint(building.rings[0]);
   if (!raw) return null;
@@ -480,12 +511,11 @@ export function buildFacadeRecord(
   const edges = extractEdges(points);
   if (!edges) return null;
   const areaKind = buildingAreaKind(building);
-  const mappedShops = context?.storefronts ?? [];
   let resolved = resolveBuildingFacadeProfile(building, areaKind);
   // A block the map has a shop in is flats over a shop, as a `shop=*` tag on it would
   // say. Residential and store take their wall colour the same way, so the box past the
   // facade radius, which knows nothing of POIs, keeps the same colour.
-  if (mappedShops.length && resolved.family === 'residential') {
+  if (mappedShop && resolved.family === 'residential') {
     resolved = resolveBuildingFacadeProfile(building, areaKind, true);
   }
   // One window row per storey, starting on the ground floor. The profile's own fixed
@@ -528,6 +558,56 @@ export function buildFacadeRecord(
       windowHeight: Math.min(resolved.profile.windowHeight, 1.35),
     };
   }
+  const unit = (key: string) => ornamentUnit(`${building.id}:${key}`);
+  const ornamentStyle = selectOrnamentStyle({
+    family: resolved.family,
+    archetype,
+    height: building.height,
+    areaKind,
+    roll: unit('style'),
+  });
+  const baseAppearance = resolveBaseOrnamentAppearance(ornamentStyle, resolved.profile.wallColor, unit);
+  const walls = edges.map((edge, edgeIndex) => {
+    const outward = outwardNormal((edge.end.x - edge.start.x) / edge.width, (edge.end.z - edge.start.z) / edge.width);
+    const layout = solveFacadeLayout(edge.width, building.height, resolved.profile)
+      ?? solveFacadeColumns(edge.width, resolved.profile);
+    return {
+      start: edge.start,
+      end: edge.end,
+      width: edge.width,
+      outwardX: outward.x,
+      outwardZ: outward.z,
+      layout,
+      seed: stableSeed(`${building.id}:${edgeIndex}`),
+    };
+  });
+  const litWall = litWindowFor(building.id, walls);
+  return {
+    footprint,
+    edges,
+    areaKind,
+    resolved,
+    storeys,
+    archetype,
+    ornamentStyle,
+    lightFrames: baseAppearance.lightFrames,
+    trimTone: baseAppearance.trimTone,
+    basePlinth: baseAppearance.plinth,
+    baseCornice: baseAppearance.cornice,
+    walls,
+    litWall,
+  };
+}
+
+export function buildFacadeRecord(
+  building: WorldBuilding,
+  context?: FacadeRecordContext,
+): NackaFacadeBuilding | null {
+  const baseY = context?.baseY ?? 0;
+  const mappedShops = context?.storefronts ?? [];
+  const base = solveBaseFacadeGrid(building, mappedShops.length > 0);
+  if (!base) return null;
+  const { footprint, edges, areaKind, resolved, storeys, archetype } = base;
   // Without the other buildings there is nothing to stand against.
   const shared = context
     ? sharedWalls(edges.map((edge) => {
@@ -542,8 +622,7 @@ export function buildFacadeRecord(
     const isShared = shared?.[edgeIndex] === true;
     const layout = isShared
       ? blankFacadeLayout(edge.width)
-      : solveFacadeLayout(edge.width, building.height, resolved.profile)
-        ?? solveFacadeColumns(edge.width, resolved.profile);
+      : base.walls[edgeIndex].layout;
     const wall = createWall(edge, edgeIndex, building, resolved, layout, baseY);
     if (isShared) wall.shared = true;
     return wall;

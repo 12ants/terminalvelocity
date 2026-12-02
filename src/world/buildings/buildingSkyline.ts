@@ -25,11 +25,19 @@ import * as THREE from 'three';
 
 import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, type LodFadeUniforms } from '@/world/render/lodFade';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
-import type { LocalPoint } from '@/world/types';
-import { FACADE_SUN_RESPONSE, type FacadeProfile } from './buildingFacade';
+import type { LocalPoint, WorldBuilding } from '@/world/types';
+import {
+  FACADE_SUN_RESPONSE,
+  GROUND_PLINTH_HEIGHT,
+  ROOM_VARIETY_GLSL,
+  WINDOW_GROUND_CLEARANCE,
+  windowNoiseKey,
+  type FacadeProfile,
+} from './buildingFacade';
+import { DOOR_PALETTE, doorSwatchIndex } from './doorStyle';
 import { blankFacadeLayout, solveFacadeLayout, type FacadeLayout } from './facadeLayout';
-import { ORNAMENT_BITS, ORNAMENT_METRICS, SHOPFRONT_METRICS } from './facadeOrnament';
-import { litWindowFor, type NackaFacadeBuilding } from './facadeRecords';
+import { ORNAMENT_BITS, ORNAMENT_METRICS, packOrnament, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
+import { litWindowFor, solveBaseFacadeGrid, type NackaFacadeBuilding } from './facadeRecords';
 
 /** Side of a skyline cell, metres. Small enough that the near tier's edge (whole cells
  * at a time) is not a visible square, large enough that a cell is a worthwhile batch:
@@ -66,9 +74,9 @@ export function skylineCellDistanceSq(cx: number, cz: number, x: number, z: numb
 
 /**
  * One wall of a building as its own facade lays it out (facadeRecords.ts): where it runs,
- * its window grid, its frames, its lit window and its shop. The skyline draws the window
- * grid the near tier's facade would, so a building crossing the facade radius keeps its
- * rhythm of windows rather than trading it for a generic one.
+ * its window grid, its frames, its lit window, door, ground slope, plinth, cornice, and
+ * shopfront. The skyline draws the matching window grid and facade features so a building
+ * crossing the LOD fade band keeps its appearance rather than jumping through the dither.
  */
 export interface SkylineWall {
   /** Its ends; `along` in the shader runs from `start`. */
@@ -92,6 +100,27 @@ export interface SkylineWall {
   litColumn: number;
   /** Top of a shopfront's storey over the base, 0 for a wall with none. */
   shopTop: number;
+  /** Packed shopfront code (`signSwatch * 4 + shopScheme`), 0 when no shopfront. */
+  shopCode?: number;
+  /** Window frame width matching buildingFacade (`0.055 + floor(seed * 4) * 0.012`). */
+  frameWidth?: number;
+  /** Whole-texel wall seed key for deterministic room-variety tinting. */
+  wallSeedKey?: number;
+  /** Door opening along this wall (width 0 when absent). */
+  doorCenterX?: number;
+  doorBottom?: number;
+  doorWidth?: number;
+  doorTop?: number;
+  /** Linear door leaf colour multiplied by styleShade. */
+  doorColor?: THREE.Color;
+  /** Ground rise over building base at start and end of wall (0 on flat ground). */
+  groundStart?: number;
+  groundEnd?: number;
+  /** Plinth and cornice heights matching the near facade shader. */
+  plinthHeight?: number;
+  corniceHeight?: number;
+  /** Signed trim tone matching vOrnament.y. */
+  trimTone?: number;
   /** Linear working-space colours, as THREE.Color holds them. */
   wallColor: THREE.Color;
   frameColor: THREE.Color;
@@ -119,8 +148,8 @@ export interface SkylineBuilding {
   /** A pitched roof's triangles in the building's frame (y from its base), or null for
    * a flat cap. */
   pitched: { positions: Float32Array; normals: Float32Array; colors: Float32Array } | null;
-  /** Its walls as its facade lays them out (the Matched look, skylineWallsOf). Absent, the
-   * footprint's own edges take the generic module (the Simple look). */
+  /** Its walls as its facade lays them out (Matched or Simple shared base grid). Absent,
+   * the footprint's own edges take the generic module. */
   walls?: readonly SkylineWall[];
   /** Its id, which picks the one lit window of a Simple building as the facade's does. */
   id?: string;
@@ -131,8 +160,7 @@ export interface SkylineBuilding {
 /** Walls run this far into the ground, so a box on a slope or a mound shows no gap
  * under its downhill side. */
 const WALL_SINK = 0.4;
-/** The Simple look's window module: a storey and a bay, and the window in it, about the
- * city's residential average (buildingFacade.ts' profiles). */
+/** The fallback generic window module when no WorldBuilding is supplied. */
 export const SKYLINE_BAY_WIDTH = 3.2;
 const SKYLINE_FLOOR_HEIGHT = 3.1;
 const GENERIC_PROFILE: FacadeProfile = {
@@ -144,17 +172,19 @@ const GENERIC_PROFILE: FacadeProfile = {
   windowSpacingX: SKYLINE_BAY_WIDTH,
   windowSpacingY: SKYLINE_FLOOR_HEIGHT,
   wallColor: '#808080',
-  windowColor: '#ffeaad',
+  windowColor: '#FFD98A',
   doorColor: '#000000',
   litRatio: 0,
 };
-/** The warm lamp most lit windows are (buildingFacade.ts' residential windowColor). */
-const SKYLINE_LIT_COLOR = new THREE.Color('#ffeaad');
+/** The warm lamp most lit windows are (facadePalette.ts's stockholm-dusk litWindow). */
+const SKYLINE_LIT_COLOR = new THREE.Color('#FFD98A');
 /** How a facade's frames are painted (buildingFacade.ts): the dressing's stone where the
  * period has light frames, the wall darkened where it has not. */
 const TRIM_STONE = new THREE.Color('#E6DECB');
+const DEFAULT_DOOR_COLOR = new THREE.Color('#3B312B');
 const DARK_FRAME = 0.34;
 const LIGHT_FRAME = 0.92;
+const DEFAULT_FRAME_WIDTH = 0.06;
 
 const ROOF = 1;
 const WALL = 0;
@@ -169,6 +199,9 @@ interface Buffers {
   extra: number[];
   frame: number[];
   lit: number[];
+  door: number[];
+  ground: number[];
+  trim: number[];
   index: number[];
 }
 
@@ -179,6 +212,7 @@ function pushVertex(
   nx: number, ny: number, nz: number,
   albedo: THREE.Color,
   along: number, up: number,
+  wallLength: number, wallHeight: number,
   wall: SkylineWall | null,
   lit: THREE.Color,
   kind: number,
@@ -186,19 +220,27 @@ function pushVertex(
   out.positions.push(x, y, z);
   out.normals.push(nx, ny, nz);
   out.colors.push(albedo.r, albedo.g, albedo.b);
-  out.pos.push(along, up);
+  out.pos.push(along, up, wallLength, wallHeight);
   if (wall) {
     out.grid.push(wall.startX, wall.startY, wall.columns, wall.rows);
     out.window.push(wall.windowWidth, wall.windowHeight, wall.spacingX, wall.spacingY);
-    out.extra.push(wall.litColumn + 1, wall.shopTop, kind, 0);
-    out.frame.push(wall.frameColor.r, wall.frameColor.g, wall.frameColor.b);
+    out.extra.push(wall.litColumn + 1, wall.shopTop, kind, wall.shopCode ?? 0);
+    out.frame.push(wall.frameColor.r, wall.frameColor.g, wall.frameColor.b, wall.frameWidth ?? DEFAULT_FRAME_WIDTH);
+    out.lit.push(lit.r, lit.g, lit.b, wall.wallSeedKey ?? 0);
+    out.door.push(wall.doorCenterX ?? 0, wall.doorBottom ?? 0, wall.doorWidth ?? 0, wall.doorTop ?? 0);
+    out.ground.push(wall.groundStart ?? 0, wall.groundEnd ?? 0, wall.plinthHeight ?? 0, wall.corniceHeight ?? 0);
+    const doorCol = wall.doorColor ?? DEFAULT_DOOR_COLOR;
+    out.trim.push(doorCol.r, doorCol.g, doorCol.b, wall.trimTone ?? 0);
   } else {
     out.grid.push(0, 0, 0, 0);
     out.window.push(1, 1, 1, 1);
     out.extra.push(0, 0, kind, 0);
-    out.frame.push(0, 0, 0);
+    out.frame.push(0, 0, 0, DEFAULT_FRAME_WIDTH);
+    out.lit.push(lit.r, lit.g, lit.b, 0);
+    out.door.push(0, 0, 0, 0);
+    out.ground.push(0, 0, 0, 0);
+    out.trim.push(0, 0, 0, 0);
   }
-  out.lit.push(lit.r, lit.g, lit.b);
   return out.positions.length / 3 - 1;
 }
 
@@ -216,10 +258,63 @@ function signedArea(ring: readonly LocalPoint[]): number {
 
 const frameFor = (wallColor: THREE.Color, out = new THREE.Color()) => out.copy(wallColor).multiplyScalar(DARK_FRAME);
 
+function frameColorFor(wallColor: THREE.Color, lightFrames: boolean, trimTone: number): THREE.Color {
+  if (!lightFrames) return frameFor(wallColor);
+  const trim = trimTone >= 0
+    ? wallColor.clone().lerp(TRIM_STONE, trimTone)
+    : wallColor.clone().multiplyScalar(1 + trimTone);
+  return trim.multiplyScalar(LIGHT_FRAME);
+}
+
 /**
- * The Simple look's walls: the footprint's own edges, each with as many whole modules of
- * the generic grid as fit, and the building's one lit window where the facade would put
- * it (litWindowFor, by id).
+ * Fast Simple-look walls powered by `solveBaseFacadeGrid`: zero spatial or ornament
+ * queries, yet matches near facades' exact canonical ring winding, window archetype and
+ * variant scales, storey grid, frame width and colour (`B_LIGHT_FRAMES`), lit window
+ * placement, and nominal plinth/cornice bands.
+ */
+export function simpleSkylineWalls(building: WorldBuilding): { walls: SkylineWall[]; litColor: THREE.Color } | null {
+  const base = solveBaseFacadeGrid(building);
+  if (!base) return null;
+  const { resolved, lightFrames, trimTone, basePlinth, baseCornice, litWall } = base;
+  const wallColor = new THREE.Color(resolved.profile.wallColor);
+  const frameColor = frameColorFor(wallColor, lightFrames, trimTone);
+  const litColor = new THREE.Color(resolved.profile.windowColor);
+  const walls: SkylineWall[] = base.walls.map((wall, wallIndex) => {
+    const hasGrid = wall.layout.columns > 0 && wall.layout.rows > 0;
+    const topClear = hasGrid ? building.height - wall.layout.endY : building.height;
+    const corniceHeight = Math.min(baseCornice, Math.max(0, topClear - 0.06), building.height * 0.18);
+    const plinthHeight = Math.min(basePlinth, Math.max(0, (hasGrid ? wall.layout.startY : building.height) - 0.06), building.height * 0.25);
+    return {
+      start: wall.start,
+      end: wall.end,
+      outwardX: wall.outwardX,
+      outwardZ: wall.outwardZ,
+      startX: wall.layout.startX,
+      startY: wall.layout.startY,
+      columns: wall.layout.columns,
+      rows: wall.layout.rows,
+      windowWidth: resolved.profile.windowWidth,
+      windowHeight: resolved.profile.windowHeight,
+      spacingX: resolved.profile.windowSpacingX,
+      spacingY: resolved.profile.windowSpacingY,
+      litColumn: litWall && litWall.wallIndex === wallIndex ? litWall.column : -1,
+      shopTop: 0,
+      shopCode: 0,
+      frameWidth: 0.055 + Math.floor(wall.seed * 4) * 0.012,
+      wallSeedKey: windowNoiseKey(wall.seed),
+      plinthHeight,
+      corniceHeight: corniceHeight >= 0.15 ? corniceHeight : 0,
+      trimTone,
+      wallColor,
+      frameColor,
+    };
+  });
+  return { walls, litColor };
+}
+
+/**
+ * Fallback generic walls for hand-crafted SkylineBuilding fixtures or elevated minHeight
+ * parts where no full WorldBuilding record is used.
  */
 export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'height' | 'minHeight' | 'wallColor' | 'id'>): SkylineWall[] {
   const { ring, height, wallColor } = building;
@@ -249,6 +344,9 @@ export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'he
       spacingY: GENERIC_PROFILE.windowSpacingY,
       litColumn: -1,
       shopTop: 0,
+      shopCode: 0,
+      frameWidth: DEFAULT_FRAME_WIDTH,
+      wallSeedKey: 0,
       wallColor,
       frameColor,
     });
@@ -260,9 +358,20 @@ export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'he
   return walls;
 }
 
+function doorStyleIndexFor(kind: NonNullable<NackaFacadeBuilding['walls'][number]['door']>['style']['kind']): number {
+  switch (kind) {
+    case 'glazed': return 1;
+    case 'double': return 2;
+    case 'shopfront': return 3;
+    case 'service': return 4;
+    default: return 0;
+  }
+}
+
 /**
  * The Matched look's walls: a facade record's own (buildFacadeRecord), with the grid,
- * frames, lit window and shop band it draws. A party wall is blank, as it is up close.
+ * frames, lit window, door, ground slope, plinth, cornice, and shopfront it draws. A
+ * party wall is blank, as it is up close.
  */
 export function skylineWallsOf(record: NackaFacadeBuilding): SkylineWall[] {
   return record.walls.map((wall) => {
@@ -270,16 +379,17 @@ export function skylineWallsOf(record: NackaFacadeBuilding): SkylineWall[] {
     const dz = Math.sin(wall.yaw) * wall.width / 2;
     const wallColor = new THREE.Color(wall.profile.wallColor);
     const ornament = wall.ornament;
-    let frameColor: THREE.Color;
-    if (ornament && (ornament.bits & ORNAMENT_BITS.lightFrames)) {
-      const trim = ornament.trimTone >= 0
-        ? wallColor.clone().lerp(TRIM_STONE, ornament.trimTone)
-        : wallColor.clone().multiplyScalar(1 + ornament.trimTone);
-      frameColor = trim.multiplyScalar(LIGHT_FRAME);
-    } else {
-      frameColor = frameFor(wallColor);
-    }
+    const trimTone = ornament?.trimTone ?? 0;
+    const frameColor = frameColorFor(wallColor, Boolean(ornament && (ornament.bits & ORNAMENT_BITS.lightFrames)), trimTone);
     const blank = wall.shared === true;
+    const shopCode = ornament?.shopfront ? packOrnament(ornament)[3] : 0;
+    let doorColor: THREE.Color | undefined;
+    if (wall.door) {
+      const swatchIdx = doorSwatchIndex(wall.door.style);
+      const baseDoor = new THREE.Color(swatchIdx >= 0 ? DOOR_PALETTE[swatchIdx] : wall.profile.doorColor);
+      const styleShade = 0.82 + doorStyleIndexFor(wall.door.style.kind) * 0.045;
+      doorColor = baseDoor.multiplyScalar(styleShade);
+    }
     return {
       start: { x: wall.centerX - dx, z: wall.centerZ - dz },
       end: { x: wall.centerX + dx, z: wall.centerZ + dz },
@@ -295,6 +405,20 @@ export function skylineWallsOf(record: NackaFacadeBuilding): SkylineWall[] {
       spacingY: wall.profile.windowSpacingY,
       litColumn: wall.litWindow ?? -1,
       shopTop: ornament?.shopfront ? ornament.groundTop : 0,
+      shopCode,
+      frameWidth: 0.055 + Math.floor(wall.seed * 4) * 0.012,
+      wallSeedKey: windowNoiseKey(wall.seed),
+      ...(wall.door ? {
+        doorCenterX: wall.door.centerX,
+        doorBottom: wall.door.bottom,
+        doorWidth: wall.door.width,
+        doorTop: wall.door.bottom + wall.door.height,
+        doorColor,
+      } : {}),
+      ...(wall.ground ? { groundStart: wall.ground.start, groundEnd: wall.ground.end } : {}),
+      plinthHeight: ornament?.plinthHeight ?? 0,
+      corniceHeight: ornament?.corniceHeight ?? 0,
+      trimTone,
       wallColor,
       frameColor,
     };
@@ -310,7 +434,10 @@ function addWalls(out: Buffers, building: SkylineBuilding): void {
     ? baseY + minHeight
     : Math.min(baseY, building.footing ?? baseY) - WALL_SINK;
   const wallOriginY = baseY + minHeight;
-  const top = baseY + height;
+  const wallHeight = Math.max(0.5, height - minHeight);
+  // Raise flat-roofed skyline wall tops up to the roof cap (baseY + height + capLift) to
+  // close the 3.5-4.7cm slit visible under flat roofs across the LOD fade band.
+  const top = building.pitched ? baseY + height : baseY + height + building.capLift;
   const lit = building.litColor ?? SKYLINE_LIT_COLOR;
   const walls = minHeight > 0 ? genericSkylineWalls(building) : (building.walls ?? genericSkylineWalls(building));
   for (const wall of walls) {
@@ -326,7 +453,9 @@ function addWalls(out: Buffers, building: SkylineBuilding): void {
       [a.x, top, a.z, 0],
     ];
     const first = out.positions.length / 3;
-    for (const [x, y, z, along] of corners) pushVertex(out, x, y, z, nx, 0, nz, wall.wallColor, along, y - wallOriginY, wall, lit, WALL);
+    for (const [x, y, z, along] of corners) {
+      pushVertex(out, x, y, z, nx, 0, nz, wall.wallColor, along, y - wallOriginY, length, wallHeight, wall, lit, WALL);
+    }
     // Wound so its front faces along the outward normal: corners 0, 1, 2 face
     // (b - a) x up, which is (-dz, 0, dx); flipped when the outward normal is the other way.
     const facesOut = (-(b.z - a.z)) * nx + (b.x - a.x) * nz > 0;
@@ -354,7 +483,7 @@ function addUndersideCap(out: Buffers, building: SkylineBuilding): void {
     const upward = (p2.x - p0.x) * (p1.z - p0.z) - (p2.z - p0.z) * (p1.x - p0.x) > 0;
     const corners = upward ? [p0, p2, p1] : [p0, p1, p2];
     for (const point of corners) {
-      out.index.push(pushVertex(out, point.x, y, point.z, 0, -1, 0, soffitColor, 0, 0, null, SKYLINE_LIT_COLOR, ROOF));
+      out.index.push(pushVertex(out, point.x, y, point.z, 0, -1, 0, soffitColor, 0, 0, 0, 0, null, SKYLINE_LIT_COLOR, ROOF));
     }
   }
 }
@@ -373,7 +502,7 @@ function addFlatRoof(out: Buffers, building: SkylineBuilding): void {
     const upward = (p2.x - p0.x) * (p1.z - p0.z) - (p2.z - p0.z) * (p1.x - p0.x) > 0;
     const corners = upward ? [p0, p1, p2] : [p0, p2, p1];
     for (const point of corners) {
-      out.index.push(pushVertex(out, point.x, y, point.z, 0, 1, 0, roofColor, 0, 0, null, SKYLINE_LIT_COLOR, ROOF));
+      out.index.push(pushVertex(out, point.x, y, point.z, 0, 1, 0, roofColor, 0, 0, 0, 0, null, SKYLINE_LIT_COLOR, ROOF));
     }
   }
 }
@@ -382,34 +511,44 @@ const pitchedColor = new THREE.Color();
 
 function addPitchedRoof(out: Buffers, building: SkylineBuilding): void {
   const { positions, normals, colors } = building.pitched!;
+  // Emit underside soffit backfaces first so overhanging eaves match near pitched roofs'
+  // DoubleSide material without turning backface culling off on walls.
+  for (let tri = 0; tri + 8 < positions.length; tri += 9) {
+    for (const offset of [0, 6, 3]) {
+      const idx = tri + offset;
+      pitchedColor.setRGB(colors[idx], colors[idx + 1], colors[idx + 2]);
+      out.index.push(pushVertex(
+        out,
+        positions[idx], positions[idx + 1] + building.baseY, positions[idx + 2],
+        -normals[idx], -normals[idx + 1], -normals[idx + 2],
+        pitchedColor, 0, 0, 0, 0, null, SKYLINE_LIT_COLOR, ROOF,
+      ));
+    }
+  }
   for (let index = 0; index < positions.length; index += 3) {
     pitchedColor.setRGB(colors[index], colors[index + 1], colors[index + 2]);
     out.index.push(pushVertex(
       out,
       positions[index], positions[index + 1] + building.baseY, positions[index + 2],
       normals[index], normals[index + 1], normals[index + 2],
-      pitchedColor, 0, 0, null, SKYLINE_LIT_COLOR, ROOF,
+      pitchedColor, 0, 0, 0, 0, null, SKYLINE_LIT_COLOR, ROOF,
     ));
   }
 }
 
 /**
- * One cell's buildings as a single indexed geometry: walls, then roofs. Besides
- * `position`, `normal` and `color` (the wall's or the roof's albedo), each vertex carries
- * its wall's facade: `aSkyPos` (along the wall from its start, up from the base),
- * `aSkyGrid` (the grid's origin, columns, rows), `aSkyWindow` (window size and spacing),
- * `aSkyExtra` (lit column + 1, shop top, 1 on a roof), `aSkyFrame` and `aSkyLit`.
- * `faceBuildings`, given, is filled with each triangle's building, as an index into
- * `buildings`, for a mesh that answers the inspector per building; `roofs: false` leaves the
- * roofs out, for buildings whose roofs are drawn on their own. Null when there is nothing
- * to draw.
+ * One cell's buildings as a single indexed geometry: walls, then roofs (12 vertex
+ * attributes total, well under WebGL2's 16-attribute guarantee).
  */
 export function buildSkylineGeometry(
   buildings: readonly SkylineBuilding[],
   options: { faceBuildings?: number[]; roofs?: boolean } = {},
 ): THREE.BufferGeometry | null {
   const { faceBuildings, roofs = true } = options;
-  const out: Buffers = { positions: [], normals: [], colors: [], pos: [], grid: [], window: [], extra: [], frame: [], lit: [], index: [] };
+  const out: Buffers = {
+    positions: [], normals: [], colors: [], pos: [], grid: [], window: [], extra: [],
+    frame: [], lit: [], door: [], ground: [], trim: [], index: [],
+  };
   buildings.forEach((building, buildingIndex) => {
     if (building.ring.length < 3 || !(building.height > 0)) return;
     const before = out.index.length;
@@ -426,12 +565,15 @@ export function buildSkylineGeometry(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(out.positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(out.normals, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(out.colors, 3));
-  geometry.setAttribute('aSkyPos', new THREE.Float32BufferAttribute(out.pos, 2));
+  geometry.setAttribute('aSkyPos', new THREE.Float32BufferAttribute(out.pos, 4));
   geometry.setAttribute('aSkyGrid', new THREE.Float32BufferAttribute(out.grid, 4));
   geometry.setAttribute('aSkyWindow', new THREE.Float32BufferAttribute(out.window, 4));
   geometry.setAttribute('aSkyExtra', new THREE.Float32BufferAttribute(out.extra, 4));
-  geometry.setAttribute('aSkyFrame', new THREE.Float32BufferAttribute(out.frame, 3));
-  geometry.setAttribute('aSkyLit', new THREE.Float32BufferAttribute(out.lit, 3));
+  geometry.setAttribute('aSkyFrame', new THREE.Float32BufferAttribute(out.frame, 4));
+  geometry.setAttribute('aSkyLit', new THREE.Float32BufferAttribute(out.lit, 4));
+  geometry.setAttribute('aSkyDoor', new THREE.Float32BufferAttribute(out.door, 4));
+  geometry.setAttribute('aSkyGround', new THREE.Float32BufferAttribute(out.ground, 4));
+  geometry.setAttribute('aSkyTrim', new THREE.Float32BufferAttribute(out.trim, 4));
   const vertices = out.positions.length / 3;
   geometry.setIndex(vertices > 65_535 ? new THREE.Uint32BufferAttribute(out.index, 1) : new THREE.Uint16BufferAttribute(out.index, 1));
   geometry.computeBoundingSphere();
@@ -439,28 +581,38 @@ export function buildSkylineGeometry(
 }
 
 const glsl = (value: number) => value.toFixed(4);
+const glslColor = (hex: string) => {
+  const c = new THREE.Color(hex);
+  return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
+};
 
 const SKYLINE_VERTEX_SHADER = `
-  attribute vec2 aSkyPos;
+  attribute vec4 aSkyPos;
   attribute vec4 aSkyGrid;
   attribute vec4 aSkyWindow;
   attribute vec4 aSkyExtra;
-  attribute vec3 aSkyFrame;
-  attribute vec3 aSkyLit;
+  attribute vec4 aSkyFrame;
+  attribute vec4 aSkyLit;
+  attribute vec4 aSkyDoor;
+  attribute vec4 aSkyGround;
+  attribute vec4 aSkyTrim;
   varying vec3 vAlbedo;
-  varying vec2 vSkyPos;
+  varying vec4 vSkyPos;
   varying vec4 vSkyGrid;
   varying vec4 vSkyWindow;
   varying vec4 vSkyExtra;
-  varying vec3 vSkyFrame;
-  varying vec3 vSkyLit;
+  varying vec4 vSkyFrame;
+  varying vec4 vSkyLit;
+  varying vec4 vSkyDoor;
+  varying vec4 vSkyGround;
+  varying vec4 vSkyTrim;
   varying vec3 vWorldNormal;
   varying vec3 vViewPosition;
-  varying float vFogDepth;
   varying vec2 vWorldXZ;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
+  #include <shadowmap_pars_vertex>
 
   void main() {
     vAlbedo = color;
@@ -470,12 +622,17 @@ const SKYLINE_VERTEX_SHADER = `
     vSkyExtra = aSkyExtra;
     vSkyFrame = aSkyFrame;
     vSkyLit = aSkyLit;
+    vSkyDoor = aSkyDoor;
+    vSkyGround = aSkyGround;
+    vSkyTrim = aSkyTrim;
     vWorldNormal = normalize(mat3(modelMatrix) * normal);
     vec3 transformed = vec3(position);
+    vec3 transformedNormal = normalMatrix * normal;
     #include <project_vertex>
     vViewPosition = mvPosition.xyz;
-    vFogDepth = -mvPosition.z;
     vWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;
+    #include <worldpos_vertex>
+    #include <shadowmap_vertex>
     #include <logdepthbuf_vertex>
   }
 `;
@@ -486,23 +643,32 @@ const SKYLINE_FRAGMENT_SHADER = `
   uniform vec3 fogColor;
   uniform float fogDensity;
   uniform float uWindowGlow;
+  uniform float uWindowVariety;
   uniform float uWallSunResponse;
+  uniform float uReceiveShadow;
+  uniform vec3 uSignPalette[${SIGN_PALETTE.length}];
   ${LOD_FADE_PARS_GLSL}
+  ${ROOM_VARIETY_GLSL}
 
   varying vec3 vAlbedo;
-  varying vec2 vSkyPos;
+  varying vec4 vSkyPos;
   varying vec4 vSkyGrid;
   varying vec4 vSkyWindow;
   varying vec4 vSkyExtra;
-  varying vec3 vSkyFrame;
-  varying vec3 vSkyLit;
+  varying vec4 vSkyFrame;
+  varying vec4 vSkyLit;
+  varying vec4 vSkyDoor;
+  varying vec4 vSkyGround;
+  varying vec4 vSkyTrim;
   varying vec3 vWorldNormal;
   varying vec3 vViewPosition;
-  varying float vFogDepth;
   varying vec2 vWorldXZ;
 
   #include <common>
+  #include <packing>
   #include <lights_pars_begin>
+  #include <shadowmap_pars_fragment>
+  #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
 ${SCENE_LIGHTING_PARS_GLSL}
 
@@ -511,15 +677,25 @@ ${SCENE_LIGHTING_PARS_GLSL}
   const float FASCIA_MIN = ${glsl(SM.fasciaMin)};
   const float FASCIA_FLOOR = ${glsl(SM.fasciaFloor)};
   const float PIER = ${glsl(SM.pier)};
-  const float RISER = 0.45;
-  const float FRAME = 0.06;
+  const float SHOP_DOOR_MARGIN = ${glsl(SM.doorMargin)};
+  const float RISER_BAYS = ${glsl(SM.riser.bays)};
+  const float RISER_GLAZED = ${glsl(SM.riser.glazed)};
+  const float RISER_ARCHED = ${glsl(SM.riser.arched)};
+  const float GROUND_CLEARANCE = ${glsl(WINDOW_GROUND_CLEARANCE)};
+  const float GROUND_PLINTH = ${glsl(GROUND_PLINTH_HEIGHT)};
+  const vec3 TRIM_STONE = ${glslColor('#E6DECB')};
+  const vec3 PLINTH_STONE = ${glslColor('#6E6A65')};
+  const vec3 SHOP_FRAME = ${glslColor('#2A2622')};
+  const vec3 SHOP_LIGHT = ${glslColor('#C6D2C4')};
+  const vec3 GRIME = ${glslColor('#2B2925')};
+  const float SHOP_GLOW = 0.6;
 
   /**
    * A roof as the near tier's MeshStandardMaterial roofs are lit: Lambert under the scene's
    * own hemisphere and directional lights, read from Three's light uniforms, so the two
    * meet without a seam in the fade's band, where they share the pixels of one roof.
    */
-  vec3 shadeRoof(vec3 albedo, vec3 worldNormal) {
+  vec3 shadeRoof(vec3 albedo, vec3 worldNormal, float shadowMask) {
     vec3 normal = normalize((viewMatrix * vec4(worldNormal, 0.0)).xyz);
     vec3 irradiance = vec3(0.0);
     #if NUM_HEMI_LIGHTS > 0
@@ -534,7 +710,7 @@ ${SCENE_LIGHTING_PARS_GLSL}
       #pragma unroll_loop_start
       for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
         getDirectionalLightInfo(directionalLights[i], sun);
-        irradiance += saturate(dot(normal, sun.direction)) * sun.color;
+        irradiance += saturate(dot(normal, sun.direction)) * sun.color * shadowMask;
       }
       #pragma unroll_loop_end
     #endif
@@ -560,8 +736,35 @@ ${SCENE_LIGHTING_PARS_GLSL}
     if (!roof) {
       float x = vSkyPos.x;
       float y = vSkyPos.y;
+      float wallLength = max(vSkyPos.z, 0.001);
+      float wallTop = vSkyPos.w;
       float pixelX = fwidth(x);
       float pixelY = fwidth(y);
+      float trimTone = vSkyTrim.w;
+      vec3 trim = trimTone >= 0.0
+        ? mix(wall, TRIM_STONE, trimTone)
+        : wall * (1.0 + trimTone);
+
+      // Ground slope, plinth, and top cornice matching FACADE_FRAGMENT_SHADER.
+      float groundStart = vSkyGround.x;
+      float groundEnd = vSkyGround.y;
+      float groundHere = mix(groundStart, groundEnd, clamp(x / wallLength, 0.0, 1.0));
+      float plinthTop = max(vSkyGround.z, groundHere + GROUND_PLINTH * smoothstep(0.0, GROUND_PLINTH, groundHere));
+      float corniceHeight = vSkyGround.w;
+      float corniceBottom = wallTop - corniceHeight;
+      if (plinthTop > 0.0) {
+        vec3 plinth = mix(wall, PLINTH_STONE, 0.65) * 0.85;
+        plinth = mix(plinth, mix(wall, PLINTH_STONE, 0.5) * 1.08, above(y, plinthTop - 0.06, pixelY));
+        albedo = mix(albedo, plinth, 1.0 - above(y, plinthTop, pixelY));
+      }
+      if (corniceHeight > 0.0) {
+        float t = (y - corniceBottom) / corniceHeight;
+        float tPixel = pixelY / corniceHeight;
+        vec3 cornice = mix(trim * 0.5, trim, above(t, 0.17, tPixel));
+        cornice = mix(cornice, trim * 1.08, above(t, 0.86, tPixel));
+        albedo = mix(albedo, cornice, above(y, corniceBottom, pixelY));
+      }
+
       float ww = vSkyWindow.x;
       float wh = vSkyWindow.y;
       float sx = vSkyWindow.z;
@@ -576,47 +779,118 @@ ${SCENE_LIGHTING_PARS_GLSL}
       float u = rx - cellX * sx - ww * 0.5;
       float v = ry - cellY * sy - wh * 0.5;
       float shopTop = vSkyExtra.y;
+      int shopCode = int(vSkyExtra.w + 0.5);
+      int shopScheme = shopCode - (shopCode / 4) * 4;
+      bool hasShop = shopTop > 0.0 && shopScheme > 0;
       bool inColumns = cellX >= 0.0 && cellX < columns;
+
+      bool hasDoor = vSkyDoor.z > 0.01;
+      float doorCenterX = vSkyDoor.x;
+      float doorBottom = vSkyDoor.y;
+      float doorHalf = vSkyDoor.z * 0.5;
+      float doorTop = vSkyDoor.w;
+      bool onDoor = hasDoor && abs(x - doorCenterX) <= doorHalf && y >= doorBottom && y <= doorTop;
+
       // The facade's unlit glazing: dark, with a little of the sky it faces.
       vec3 darkGlass = mix(mix(wall * 0.12, vec3(0.08, 0.12, 0.16), 0.55), uSkyColor * 0.5, 0.35);
       float glowScale = mix(0.12, 1.0, uNightFactor);
-      // A shopfront owns its storey: the grid's ground row is not drawn over it.
-      bool shopStorey = shopTop > 0.0 && vSkyGrid.y + cellY * sy < shopTop;
-      if (inColumns && cellY >= 0.0 && cellY < rows && !shopStorey) {
-        float hw = ww * 0.5;
-        float hh = wh * 0.5;
-        float opening = bandMask(u + hw, ww, pixelX) * bandMask(v + hh, wh, pixelY);
-        float pane = opening * bandMask(u + hw - FRAME, ww - FRAME * 2.0, pixelX) * bandMask(v + hh - FRAME, wh - FRAME * 2.0, pixelY);
-        float lit = (vSkyExtra.x > 0.5 && abs(cellX - (vSkyExtra.x - 1.0)) < 0.5 && abs(cellY - (rows - 1.0)) < 0.5) ? 1.0 : 0.0;
-        albedo = mix(albedo, vSkyFrame, opening - pane);
-        albedo = mix(albedo, mix(darkGlass, vSkyLit, lit), pane);
-        emissive += vSkyLit * uWindowGlow * glowScale * lit * pane;
-      }
-      if (shopTop > 0.0 && y < shopTop) {
-        // shopfrontLevels() in facadeOrnament.ts: the sign band, and the display glass
-        // under it in bays between piers on the window grid's columns.
+
+      // Shopfront parity: bounded uSignPalette fascia, scheme riser/glassHalf, door margin,
+      // and cool green-grey night glass matching FACADE_FRAGMENT_SHADER's far range.
+      if (hasShop && y < shopTop - BELT_HALF && !onDoor) {
         float fasciaTop = shopTop - BELT_HALF - 0.04;
-        float fascia = min(FASCIA, max(FASCIA_MIN, fasciaTop - FASCIA_FLOOR));
+        float fascia = clamp(fasciaTop - FASCIA_FLOOR, FASCIA_MIN, FASCIA);
         float fasciaBottom = fasciaTop - fascia;
         float glassTop = fasciaBottom - 0.08;
-        albedo = mix(albedo, wall * 0.42, bandMask(y - fasciaBottom, fascia, pixelY));
-        float seam = mod(rx + (sx - ww) * 0.5, sx);
-        float fromSeam = min(seam, sx - seam);
-        float bay = inColumns ? above(fromSeam, PIER * 0.5, pixelX) : 0.0;
-        float glass = bay * bandMask(y - RISER, glassTop - RISER, pixelY);
-        vec3 display = mix(mix(darkGlass, vec3(0.3, 0.3, 0.28), 0.3), vSkyLit, 0.08 * uNightFactor);
-        albedo = mix(albedo, display, glass);
-        emissive += vSkyLit * uWindowGlow * glowScale * 0.25 * glass * uNightFactor;
+        float bayHalf = (sx - PIER) * 0.5;
+        float firstCentre = vSkyGrid.x + ww * 0.5;
+        float shopLeft = firstCentre - bayHalf - PIER * 0.5;
+        float shopWidth = (columns - 1.0) * sx + bayHalf * 2.0 + PIER;
+        int signIndex = clamp(shopCode / 4, 0, ${SIGN_PALETTE.length - 1});
+        if (columns > 0.0) {
+          float along = bandMask(x - shopLeft, shopWidth, pixelX);
+          vec3 board = mix(uSignPalette[signIndex], GRIME, 0.45);
+          albedo = mix(albedo, board, along * bandMask(y - fasciaBottom, fascia, pixelY));
+        }
+        float bayCentre = firstCentre + cellX * sx;
+        bool bayClear = inColumns
+          && (!hasDoor || abs(bayCentre - doorCenterX) >= bayHalf + doorHalf + SHOP_DOOR_MARGIN);
+        if (bayClear && y < fasciaBottom) {
+          float riser = shopScheme == 1 ? RISER_BAYS : (shopScheme == 2 ? RISER_GLAZED : RISER_ARCHED);
+          float glassHalf = shopScheme == 2 ? sx * 0.5 - 0.05 : bayHalf;
+          float au = abs(u);
+          float riserMask = (1.0 - above(au, glassHalf, pixelX)) * (1.0 - above(y, riser, pixelY));
+          vec3 riserColor = shopScheme == 3 ? trim * 0.9 : SHOP_FRAME * 1.4;
+          albedo = mix(albedo, riserColor, riserMask);
+          float glass = (1.0 - above(au, glassHalf, pixelX)) * bandMask(y - riser, glassTop - riser, pixelY);
+          if (glass > 0.0) {
+            float frameW = 0.06;
+            float pane = (1.0 - above(au, glassHalf - frameW, pixelX))
+              * bandMask(y - riser - frameW, glassTop - riser - frameW * 2.0, pixelY);
+            vec3 glassColor = mix(mix(darkGlass, GRIME, 0.3), vec3(0.14), 0.3);
+            albedo = mix(albedo, SHOP_FRAME, glass - pane);
+            albedo = mix(albedo, glassColor, pane);
+            emissive += SHOP_LIGHT * 0.12 * SHOP_GLOW * glowScale * pane * uNightFactor;
+          }
+        }
       }
+
+      // A shopfront owns its storey: the grid's ground row is not drawn over it.
+      bool shopStorey = shopTop > 0.0 && vSkyGrid.y + cellY * sy < shopTop;
+      if (inColumns && cellY >= 0.0 && cellY < rows && !shopStorey && !onDoor) {
+        float cellLeft = vSkyGrid.x + cellX * sx;
+        float cellBottom = vSkyGrid.y + cellY * sy;
+        bool cellOverlapsDoor = hasDoor
+          && cellLeft < doorCenterX + doorHalf
+          && cellLeft + ww > doorCenterX - doorHalf
+          && cellBottom < doorTop
+          && cellBottom + wh > doorBottom;
+        float cellGround = max(
+          mix(groundStart, groundEnd, clamp(cellLeft / wallLength, 0.0, 1.0)),
+          mix(groundStart, groundEnd, clamp((cellLeft + ww) / wallLength, 0.0, 1.0)));
+        bool buried = cellGround > 0.0 && cellBottom < cellGround + GROUND_CLEARANCE;
+        if (!cellOverlapsDoor && !buried) {
+          float hw = ww * 0.5;
+          float hh = wh * 0.5;
+          float frameWidth = vSkyFrame.w;
+          float opening = bandMask(u + hw, ww, pixelX) * bandMask(v + hh, wh, pixelY);
+          float pane = opening
+            * bandMask(u + hw - frameWidth, ww - frameWidth * 2.0, pixelX)
+            * bandMask(v + hh - frameWidth, wh - frameWidth * 2.0, pixelY);
+          float lit = (vSkyExtra.x > 0.5 && abs(cellX - (vSkyExtra.x - 1.0)) < 0.5 && abs(cellY - (rows - 1.0)) < 0.5) ? 1.0 : 0.0;
+          vec3 litColor = vSkyLit.rgb;
+          if (lit > 0.5) {
+            float noiseKey = floor(vSkyLit.w + 0.5);
+            float roomVal = roomVarietyHash(noiseKey, cellX, cellY);
+            litColor = mix(litColor, vec3(0.78, 0.86, 1.0), step(0.82, roomVal) * uWindowVariety);
+            litColor *= 1.0 - step(roomVal, 0.12) * 0.4 * uWindowVariety;
+          }
+          albedo = mix(albedo, vSkyFrame.rgb, opening - pane);
+          albedo = mix(albedo, mix(darkGlass, litColor, lit), pane);
+          emissive += litColor * uWindowGlow * glowScale * lit * pane;
+        }
+      }
+
+      if (onDoor) {
+        albedo = vSkyTrim.rgb;
+      }
+
+      // Ground contact shadow matching FACADE_FRAGMENT_SHADER's bottom 0.6m darkening.
+      float groundContact = 1.0 - smoothstep(0.0, 0.6, y);
+      albedo *= 1.0 - groundContact * 0.3;
     }
+    float shadowMask = uReceiveShadow > 0.5 ? getShadowMask() : 1.0;
     // The walls lit as the facades are (shadeSurface, side-lit by FACADE_SUN_RESPONSE); a
     // roof as the near tier's roofs are.
-    vec3 color = (roof ? shadeRoof(albedo, vWorldNormal) : shadeSurfaceWith(albedo, vWorldNormal, 1.0, vViewPosition, uWallSunResponse)) + emissive;
+    vec3 color = (roof
+      ? shadeRoof(albedo, vWorldNormal, shadowMask)
+      : shadeSurfaceWith(albedo, vWorldNormal, shadowMask, vViewPosition, uWallSunResponse)) + emissive;
     gl_FragColor = vec4(color, 1.0);
     // Fogged as each tier's own is: a facade before its tone mapping, a MeshStandardMaterial
     // roof after (Three's fog_fragment comes after colorspace_fragment). Mixed in linear light,
     // the haze lifted a dark roof into a pale one beside the same roof up close.
-    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+    float fogDepth = -vViewPosition.z;
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * fogDepth * fogDepth);
     if (!roof) gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
@@ -649,7 +923,10 @@ export function createSkylineMaterial(lod: LodFadeUniforms = createLodFadeUnifor
       ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog, THREE.UniformsLib.lights, {
         ...createSceneLightingUniforms(),
         uWindowGlow: { value: 0.8 },
+        uWindowVariety: { value: 1 },
         uWallSunResponse: { value: FACADE_SUN_RESPONSE },
+        uReceiveShadow: { value: 0 },
+        uSignPalette: { value: SIGN_PALETTE.map((hex) => new THREE.Color(hex)) },
         uLodSide: { value: side },
       }]),
       // Shared by reference, not merged (merge clones): every material on either side of

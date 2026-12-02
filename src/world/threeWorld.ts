@@ -27,12 +27,14 @@ import { createFacadeRenderer, type NackaFacadeRenderer } from '@/world/building
 import {
   buildSkylineGeometry,
   createSkylineMaterial,
+  simpleSkylineWalls,
   SKYLINE_CELL_METERS,
   skylineCellDistanceSq,
   skylineCellKey,
   skylineCellOf,
   skylineWallsOf,
   type SkylineBuilding,
+  type SkylineWall,
 } from '@/world/buildings/buildingSkyline';
 import { createLodFadeUniforms, LOD_FADE_BAND, setLodFade, withLodFade } from '@/world/render/lodFade';
 import { createBuildScheduler, type BuildJob } from './buildScheduler';
@@ -2492,6 +2494,10 @@ interface SkylineEntry {
   signature: string;
   /** setRenderOptions bumps the epoch: the ground a cell stands on depends on them. */
   epoch: number;
+  /** How many buildings in the cell were built from full context-aware near facade
+   * records (doors, party walls, storefronts, ground slopes); edge cells rebuild when
+   * more near records become available in the cache. */
+  contextCount: number;
 }
 
 /** How far past the near distance a cell already in the near tier may get before it is
@@ -3601,6 +3607,7 @@ export function createThreeWorld(
     visibleBuildings: WorldBuilding[],
     boards: ReadonlySet<string>,
     profiles: ReadonlyMap<string, RoadElevationProfile> = roadElevationProfiles,
+    nearBounds?: { x: number; z: number; radius: number },
   ): BuildJob {
     if (!currentData) return;
     const data = currentData;
@@ -3626,12 +3633,25 @@ export function createThreeWorld(
     if (facadeRecords) {
       let wallBudget = effective.facadeInstances;
       let solved = 0;
+      const facadeCutoffSq = nearBounds && skylineShown() ? (nearBounds.radius + 2) ** 2 : Infinity;
       for (let index = 0; index < visibleBuildings.length; index += 1) {
         const building = visibleBuildings[index];
         // Elevated parts (skybridges, overhangs) render via the near-skyline path so
         // their walls start cleanly at baseY + minHeight with an underside soffit cap
         // rather than drawing WALL_BASE_SINK below their floor.
         if ((building.minHeight ?? 0) > 0) continue;
+        // 128m cells extend well past nearLodRadius; buildings wholly outside radius + 2m
+        // are 100% discarded by lodFade and rendered by the edge skyline cell instead, so
+        // skipping them preserves Performance's 900-wall facade cap for visible buildings.
+        if (nearBounds && Number.isFinite(facadeCutoffSq)) {
+          const ring = building.rings[0];
+          if (ring && ring.length > 0) {
+            const bounds = ringBounds(ring);
+            const dx = Math.max(bounds.minX - nearBounds.x, 0, nearBounds.x - bounds.maxX);
+            const dz = Math.max(bounds.minZ - nearBounds.z, 0, nearBounds.z - bounds.maxZ);
+            if (dx * dx + dz * dz > facadeCutoffSq) continue;
+          }
+        }
         const fresh = !cachedFacades.has(building.id);
         const facade = facadeFor(building);
         if (facade && facade.walls.length > wallBudget) break;
@@ -3852,7 +3872,7 @@ export function createThreeWorld(
     const cells = new Set<number>();
     const x = anchorX;
     const z = anchorZ;
-    const radius = effective.nearBuildingDistance;
+    let radius = effective.nearBuildingDistance;
     if (!currentData || !(options.buildings || options.facades)) return { cells, key: '', buildings: [], x, z, radius };
     const enterSq = effective.nearBuildingDistance ** 2;
     // Cap hysteresis to a quarter of the near distance so a reduced render budget
@@ -3868,14 +3888,23 @@ export function createThreeWorld(
     }
     candidates.sort((a, b) => a.distanceSq - b.distanceSq);
     const chosen: Array<{ building: WorldBuilding; distanceSq: number }> = [];
-    for (const { cell } of candidates) {
-      if (chosen.length + cell.metrics.length > MAX_VISIBLE_BUILDINGS) break;
+    let truncatedDistanceSq: number | null = null;
+    for (const { cell, distanceSq } of candidates) {
+      if (chosen.length + cell.metrics.length > MAX_VISIBLE_BUILDINGS) {
+        truncatedDistanceSq = distanceSq;
+        break;
+      }
       cells.add(cell.key);
       for (const { building, centroid } of cell.metrics) {
         const dx = centroid.x - anchorX;
         const dz = centroid.z - anchorZ;
         chosen.push({ building, distanceSq: dx * dx + dz * dz });
       }
+    }
+    if (truncatedDistanceSq !== null) {
+      // Pull the fade radius inside the first omitted cell so the near tier dissolves
+      // cleanly into that cell's skyline instead of leaving a hard cut at its edge.
+      radius = Math.min(radius, Math.max(LOD_FADE_BAND, Math.floor(Math.sqrt(truncatedDistanceSq))));
     }
     chosen.sort((a, b) => a.distanceSq - b.distanceSq);
     return {
@@ -3890,15 +3919,49 @@ export function createThreeWorld(
 
   const skylineShown = () => options.buildings || options.facades;
 
-  /** A building as the skyline draws it: with its own facade's walls under the Matched
-   * look (its record solved already, see prepareSkylineRecords), the footprint's edges and
-   * the generic grid under the Simple one. */
-  const skylineBuildingFor = (data: WorldData, building: WorldBuilding): SkylineBuilding => {
+  /** How many ground-level buildings in `cell` already have a full context-aware near
+   * facade record cached (doors, party walls, storefronts, ground slopes). */
+  const cellFullContextCount = (data: WorldData, cell: SkylineCell): number => {
+    const cache = facadeRecordsFor(buildingTerrainIndexFor(data));
+    let count = 0;
+    for (const { building } of cell.metrics) {
+      if ((building.minHeight ?? 0) > 0) continue;
+      if (cache.get(building.id)) count += 1;
+    }
+    return count;
+  };
+
+  /** A building as the skyline draws it: reusing its solved context-aware facade record
+   * on edge cells (and whenever cached under Matched), its standalone facade record under
+   * Matched, or the fast shared-base-grid Simple walls (simpleSkylineWalls) on distant
+   * cells so every tier agrees on window layout and winding. */
+  const skylineBuildingFor = (
+    data: WorldData,
+    building: WorldBuilding,
+    preferFullContext = false,
+  ): SkylineBuilding => {
     const roof = roofOf(data, building);
-    const record = effective.matchedSkyline && !(building.minHeight && building.minHeight > 0)
-      ? skylineRecordOf(data, building)
-      : null;
-    const litColor = record?.walls[0]?.profile.windowColor;
+    let walls: SkylineWall[] | undefined;
+    let litColor: THREE.Color | undefined;
+    if (!(building.minHeight && building.minHeight > 0)) {
+      const full = facadeRecordsFor(buildingTerrainIndexFor(data)).get(building.id);
+      if (full && (preferFullContext || effective.matchedSkyline)) {
+        walls = skylineWallsOf(full);
+        if (full.walls[0]?.profile.windowColor) litColor = new THREE.Color(full.walls[0].profile.windowColor);
+      } else if (effective.matchedSkyline) {
+        const record = skylineRecordOf(data, building);
+        if (record) {
+          walls = skylineWallsOf(record);
+          if (record.walls[0]?.profile.windowColor) litColor = new THREE.Color(record.walls[0].profile.windowColor);
+        }
+      } else {
+        const simple = simpleSkylineWalls(building);
+        if (simple) {
+          walls = simple.walls;
+          litColor = simple.litColor;
+        }
+      }
+    }
     return {
       ring: building.rings[0] ?? [],
       baseY: baseYOf(data, building),
@@ -3910,8 +3973,8 @@ export function createThreeWorld(
       capLift: roof.style.capLift,
       pitched: roof.pitched,
       id: building.id,
-      ...(record ? { walls: skylineWallsOf(record) } : {}),
-      ...(litColor ? { litColor: new THREE.Color(litColor) } : {}),
+      ...(walls ? { walls } : {}),
+      ...(litColor ? { litColor } : {}),
     };
   };
 
@@ -3953,16 +4016,25 @@ export function createThreeWorld(
     skylineMeshes.delete(key);
   };
 
-  const skylineStale = (cell: SkylineCell) => {
+  const skylineStale = (cell: SkylineCell, data?: WorldData, requireContext = false) => {
     const entry = skylineMeshes.get(cell.key);
-    return !entry || entry.signature !== cell.signature || entry.epoch !== skylineEpoch;
+    if (!entry || entry.signature !== cell.signature || entry.epoch !== skylineEpoch) return true;
+    // An edge cell originally built ahead of the player lacked near context (doors, party
+    // walls, mapped storefronts, ground slopes); rebuild once near records are solved.
+    if (requireContext && data && entry.contextCount < cellFullContextCount(data, cell)) return true;
+    return false;
   };
 
   /** Builds (or rebuilds) one cell's skyline mesh. The one it replaces, if any, stays on
    * screen until this moment, so a new snapshot never blanks a cell while it is redone. */
-  const buildSkylineCell = (data: WorldData, cell: SkylineCell) => {
+  const buildSkylineCell = (data: WorldData, cell: SkylineCell, isEdge = false) => {
+    const preferFull = isEdge || nearCells.has(cell.key);
     const faces: number[] = [];
-    const geometry = buildSkylineGeometry(cell.metrics.map((metric) => skylineBuildingFor(data, metric.building)), { faceBuildings: faces });
+    const geometry = buildSkylineGeometry(
+      cell.metrics.map((metric) => skylineBuildingFor(data, metric.building, preferFull)),
+      { faceBuildings: faces },
+    );
+    const contextCount = preferFull || effective.matchedSkyline ? cellFullContextCount(data, cell) : 0;
     disposeSkylineEntry(cell.key);
     let mesh: THREE.Mesh | null = null;
     if (geometry) {
@@ -3983,7 +4055,14 @@ export function createThreeWorld(
       }
       skylineGroup.add(mesh);
     }
-    skylineMeshes.set(cell.key, { cx: cell.cx, cz: cell.cz, mesh, signature: cell.signature, epoch: skylineEpoch });
+    skylineMeshes.set(cell.key, {
+      cx: cell.cx,
+      cz: cell.cz,
+      mesh,
+      signature: cell.signature,
+      epoch: skylineEpoch,
+      contextCount,
+    });
     if (nearCells.has(cell.key)) applySkylineVisibility();
     else if (mesh) mesh.visible = true;
   };
@@ -3996,15 +4075,23 @@ export function createThreeWorld(
   const applySkylineVisibility = () => {
     const fade = lodFadeReady();
     setLodFade(lodFade, nearLodX, nearLodZ, fade ? nearLodRadius : null);
+    // On Balanced/High with shadows on, directional shadows reach across the 104-128m
+    // crossfade band; enable shadows on visible edge cells only so shadowed walls and
+    // roofs do not jump brightness through the dither while distant skyline stays free.
+    const edgeShadows = effective.shadows && effective.shadowTier !== 'performance';
+    skylineFadeMaterial.uniforms.uReceiveShadow.value = edgeShadows ? 1 : 0;
     for (const [key, entry] of skylineMeshes) {
       if (!entry.mesh) continue;
       if (!nearCells.has(key)) {
         entry.mesh.material = skylineMaterial;
+        entry.mesh.receiveShadow = false;
         entry.mesh.visible = true;
         continue;
       }
+      const visibleEdge = fade && nearCellOnEdge(entry.cx, entry.cz, nearLodX, nearLodZ, nearLodRadius);
       entry.mesh.material = skylineFadeMaterial;
-      entry.mesh.visible = fade && nearCellOnEdge(entry.cx, entry.cz, nearLodX, nearLodZ, nearLodRadius);
+      entry.mesh.receiveShadow = edgeShadows && visibleEdge;
+      entry.mesh.visible = visibleEdge;
     }
   };
 
@@ -4048,8 +4135,8 @@ export function createThreeWorld(
     const wanted: Array<{ cell: SkylineCell; rank: number }> = [];
     for (const cell of cells.values()) {
       const distanceSq = skylineCellDistanceSq(cell.cx, cell.cz, anchorX, anchorZ);
-      if (distanceSq > enterSq || !skylineStale(cell)) continue;
-      const onEdge = nearCellOnEdge(cell.cx, cell.cz, nearLodX, nearLodZ, nearLodRadius);
+      const onEdge = nearCells.has(cell.key) && nearCellOnEdge(cell.cx, cell.cz, nearLodX, nearLodZ, nearLodRadius);
+      if (distanceSq > enterSq || !skylineStale(cell, data, onEdge)) continue;
       const hidden = nearCells.has(cell.key) && !onEdge;
       if (!hidden && !skylineMeshes.has(cell.key)) {
         missing.push({ cell, distanceSq });
@@ -4081,8 +4168,9 @@ export function createThreeWorld(
     let built = 0;
     while (queue.length && (performance.now() < deadline || (atLeastOne && built === 0))) {
       const cell = queue[0];
+      const onEdge = nearCells.has(cell.key) && nearCellOnEdge(cell.cx, cell.cz, nearLodX, nearLodZ, nearLodRadius);
       // Queued against an older snapshot, or already built since: skip it.
-      if (cells.get(cell.key) !== cell || !skylineStale(cell)) {
+      if (cells.get(cell.key) !== cell || !skylineStale(cell, data, onEdge)) {
         queue.shift();
         continue;
       }
@@ -4091,7 +4179,7 @@ export function createThreeWorld(
       const buildings = cell.metrics.map(({ building }) => building);
       if (!prepareSkylineRecords(data, buildings, atLeastOne && built === 0 ? Infinity : deadline)) break;
       queue.shift();
-      buildSkylineCell(data, cell);
+      buildSkylineCell(data, cell, onEdge);
       built += 1;
     }
     return built;
@@ -4111,7 +4199,8 @@ export function createThreeWorld(
     const cells = skylineCellsFor(data);
     while (missingSkylineQueue.length) {
       const front = missingSkylineQueue[0];
-      if (cells.get(front.key) === front && skylineStale(front) && !skylineMeshes.has(front.key)) break;
+      const onEdge = nearCells.has(front.key) && nearCellOnEdge(front.cx, front.cz, nearLodX, nearLodZ, nearLodRadius);
+      if (cells.get(front.key) === front && skylineStale(front, data, onEdge) && !skylineMeshes.has(front.key)) break;
       missingSkylineQueue.shift();
     }
     if (!missingSkylineQueue.length) return;
@@ -4156,25 +4245,27 @@ export function createThreeWorld(
     if (!skylineShown()) return;
     const cells = skylineCellsFor(data);
     const reachSq = (effective.skylineDistance + SKYLINE_RELEASE_MARGIN) ** 2;
-    const wanted: SkylineCell[] = [];
+    const wanted = new Map<number, { cell: SkylineCell; isEdge: boolean }>();
     for (const key of nearCells) {
       if (next.cells.has(key)) continue;
       const cell = cells.get(key);
-      if (cell) wanted.push(cell);
+      if (cell) wanted.set(cell.key, { cell, isEdge: false });
     }
     // And the incoming near tier's own cells on the fade's edge, so it dissolves into its
     // skyline from the frame it is swapped in rather than waiting for the skyline's turn.
     for (const key of next.cells) {
       const cell = cells.get(key);
-      if (cell && nearCellOnEdge(cell.cx, cell.cz, next.x, next.z, next.radius)) wanted.push(cell);
+      if (cell && nearCellOnEdge(cell.cx, cell.cz, next.x, next.z, next.radius)) {
+        wanted.set(cell.key, { cell, isEdge: true });
+      }
     }
-    for (const cell of wanted) {
-      if (!skylineStale(cell)) continue;
+    for (const { cell, isEdge } of wanted.values()) {
+      if (!skylineStale(cell, data, isEdge)) continue;
       if (skylineCellDistanceSq(cell.cx, cell.cz, anchorX, anchorZ) > reachSq) continue;
       const buildings = cell.metrics.map(({ building }) => building);
       while (!prepareSkylineRecords(data, buildings, performance.now() + SKYLINE_RECORD_SLICE_MS)) yield;
       yield;
-      buildSkylineCell(data, cell);
+      buildSkylineCell(data, cell, isEdge);
     }
   }
 
@@ -6212,7 +6303,11 @@ export function createThreeWorld(
       // Lettered round the signs of the street layer it goes in with; under a kept one, the
       // one built next marks the layer for a rebuild if its signs differ near enough to
       // matter (rebuildStreetJob).
-      yield* buildBuildingsInto(layer, renderer, visible, street?.signBoards ?? signBoards, staging.roadElevationProfiles);
+      yield* buildBuildingsInto(layer, renderer, visible, street?.signBoards ?? signBoards, staging.roadElevationProfiles, {
+        x: near.x,
+        z: near.z,
+        radius: near.radius,
+      });
       yield* warmShadersJob([layer]);
       yield* ensureSkylineFor(data, near);
       staging.builtCounts.buildings = options.buildings || options.facades ? visible.length : 0;
@@ -6345,7 +6440,11 @@ export function createThreeWorld(
     let committed = false;
     const version = effectiveVersion;
     try {
-      yield* buildBuildingsInto(layer, renderer, visible, signBoards, roadElevationProfiles);
+      yield* buildBuildingsInto(layer, renderer, visible, signBoards, roadElevationProfiles, {
+        x: near.x,
+        z: near.z,
+        radius: near.radius,
+      });
       yield* warmShadersJob([layer]);
       if (currentData) yield* ensureSkylineFor(currentData, near);
       builtCounts = { ...builtCounts, buildings: options.buildings || options.facades ? visible.length : 0 };
