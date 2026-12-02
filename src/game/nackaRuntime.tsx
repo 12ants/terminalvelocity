@@ -650,7 +650,7 @@ function carryDrivenBody(
  * a passing train shoves it out of (trainBodies.ts). */
 const WALKER_SOLIDS = CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS;
 /** Trains are drawn within this of the player: past the skyline's fog on every tier. */
-const TRAIN_REACH = 1_300;
+const TRAIN_REACH = 2_100;
 /** The ridden train's seat over its last car's rail heads: about where a rider's eyes are. */
 const TRAIN_SEAT_LIFT = 2;
 /** How close the pill must be to the car's centre for ENTER to come up, on the ground
@@ -1131,7 +1131,7 @@ const PRELOAD_MIN_SPEED = 2;
 /** How far the bus has to travel since the last route-corridor fetch before the next leg
  * is due. Kept well under BUS_CORRIDOR_LOOKAHEAD_METERS so the next leg is always fetched
  * with plenty of the current one still unconsumed ahead of the bus. */
-const BUS_CORRIDOR_RESTREAM_METERS = 1_200;
+const BUS_CORRIDOR_RESTREAM_METERS = 750;
 /** How far ahead of the bus each fetched corridor leg reaches. Comfortably past
  * WORLD_DATA_RADIUS.terrain so a long ride actually finds new ground, not data the
  * initial disc load already covered. */
@@ -6056,8 +6056,10 @@ function WorldScene({
           .addScaledVector(flashlightAimRef.current, FLASHLIGHT_REACH);
       }
     }
-    world.setAnchor(active.position.x, active.position.z);
-    world.setTravelSpeed(groundSpeedRef.current.sample(active.position.x, active.position.z, rawDelta));
+    const freecamActive = control.cameraMode === 'freecam' && !freecamSeedPendingRef.current;
+    const anchorPos = freecamActive ? freecamPositionRef.current : active.position;
+    world.setAnchor(anchorPos.x, anchorPos.z);
+    world.setTravelSpeed(groundSpeedRef.current.sample(anchorPos.x, anchorPos.z, rawDelta));
     // The world reports its builds only while the developer's system log is on.
     const systemLogging = isSystemLogging();
     if (systemLogging !== worldLoggingRef.current) {
@@ -6694,8 +6696,11 @@ function WorldScene({
         // the snapshot is fetched round where its roads will be built round.
         const speed = groundSpeedRef.current.speed();
         const aheadDistance = STREAM_AHEAD_DISTANCE + streamLeadMeters(speed);
-        const focusX = active.position.x + Math.sin(activeHeading) * aheadDistance;
-        const focusZ = active.position.z + Math.cos(activeHeading) * aheadDistance;
+        const streamPos = freecamActive ? freecamPositionRef.current : active.position;
+        // Freecam looks along (-sin yaw, -cos yaw), opposite the vehicle heading convention.
+        const streamHeading = freecamActive ? freecamYawRef.current + Math.PI : activeHeading;
+        const focusX = streamPos.x + Math.sin(streamHeading) * aheadDistance;
+        const focusZ = streamPos.z + Math.cos(streamHeading) * aheadDistance;
         let sinceRestream = streamAnchorRef.current.distanceTo(new THREE.Vector2(focusX, focusZ));
 
         if (sinceRestream > STREAM_RESTREAM_DISTANCE) {
@@ -6725,8 +6730,8 @@ function WorldScene({
           // The next restream's own centre, if the player keeps on as they are going: so the
           // restream finds its snapshot loaded (or loading) under the very same key.
           const predicted = predictStreamCenter(
-            { x: active.position.x, z: active.position.z },
-            activeHeading,
+            { x: streamPos.x, z: streamPos.z },
+            streamHeading,
             aheadDistance + Math.max(0, STREAM_RESTREAM_DISTANCE - sinceRestream) + speed * STREAM_CHECK_INTERVAL_MS / 2_000,
           );
           const predictedLngLat = localToLngLat(WORLD_ORIGIN, predicted);

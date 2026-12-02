@@ -61,6 +61,18 @@ describe('buildTrainRuns', () => {
     expect(runs.map((run) => run.pieces[0].railId).sort()).toEqual(['main', 'metro', 'roslagsbanan', 'saltsjobanan', 'tram']);
   });
 
+  it('bridges a short service-tagged link between two running tracks of the same kind', () => {
+    const runs = buildTrainRuns([
+      line('main-a', [[0, 0], [0, 100]]),
+      line('crossover', [[0, 100], [0, 140]], { service: 'crossover' }),
+      line('main-b', [[0, 140], [0, 260]]),
+      line('dangling-spur', [[0, 260], [10, 310]], { service: 'spur' }),
+    ]);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].length).toBeCloseTo(260, 0);
+    expect(runs[0].pieces.map((piece) => piece.railId).sort()).toEqual(['crossover', 'main-a', 'main-b']);
+  });
+
   it('does not join two kinds of line where they meet', () => {
     const runs = buildTrainRuns([line('rail', [[0, 0], [0, 100]]), line('tram', [[0, 100], [0, 200]], { kind: 'tram' })]);
     expect(runs).toHaveLength(2);

@@ -49,6 +49,7 @@ function isStructure(structure: RoadStructure): boolean {
 export function* structureDatumsJob(
   roads: readonly DatumRoad[],
   elevation: ElevationSampler | null,
+  boundaryEdge?: (x: number, z: number) => boolean,
 ): Generator<void, Map<number, Float64Array>, void> {
   const datums = new Map<number, Float64Array>();
   if (!elevation) return datums;
@@ -163,12 +164,50 @@ export function* structureDatumsJob(
       run = 0;
     }
   }
-  // An end no street and no other structure meets is pinned to the ground under it. A node
-  // is its union-find root, which is one of its own slots.
+  // An end no street and no other structure meets is pinned to the ground under it — except
+  // when that loose end sits on the outer edge of the loaded tile snapshot AND its connected
+  // bridge chain already has a real ground anchor elsewhere: leaving the cut boundary end
+  // free lets Laplace relaxation hold the deck level instead of diving down to water level.
+  const looseBoundary: number[] = [];
   for (const [node, list] of links) {
     if (list.length <= 1 && !pinned.has(node) && (members.get(node) ?? 1) === 1) {
       const point = pointOf(node, roadOfSlot[node]);
-      pinned.set(node, elevation.heightAt(point.x, point.z));
+      if (boundaryEdge?.(point.x, point.z)) {
+        looseBoundary.push(node);
+      } else {
+        pinned.set(node, elevation.heightAt(point.x, point.z));
+      }
+    }
+  }
+  if (looseBoundary.length) {
+    // If an entire cut component has zero pinned anchors at all, pin its boundary ends so
+    // it still resolves to a definite ground height.
+    const seen = new Set<number>();
+    for (const start of looseBoundary) {
+      if (seen.has(start)) continue;
+      const component: number[] = [];
+      const queue = [start];
+      seen.add(start);
+      let hasAnchor = false;
+      for (let head = 0; head < queue.length; head += 1) {
+        const node = queue[head];
+        component.push(node);
+        if (pinned.has(node)) hasAnchor = true;
+        for (const { to } of links.get(node) ?? []) {
+          if (!seen.has(to)) {
+            seen.add(to);
+            queue.push(to);
+          }
+        }
+      }
+      if (!hasAnchor) {
+        for (const node of component) {
+          if (looseBoundary.includes(node)) {
+            const point = pointOf(node, roadOfSlot[node]);
+            pinned.set(node, elevation.heightAt(point.x, point.z));
+          }
+        }
+      }
     }
   }
   yield;

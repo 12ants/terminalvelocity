@@ -129,15 +129,23 @@ import { buildElevatedGroundJob, carveUnderWaterJob, groundFineBounds } from '@/
 import { splitGeometryByTilesJob } from '@/world/render/splitGeometryJob';
 import { createSpatialGrid } from '@/world/spatialGrid';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
-import { createRailCorridorTest, railAsRoad, trimTunnelInterior } from '@/world/rails/railStyle';
+import { createRailCorridorTest, hasBallastBed, railAsRoad } from '@/world/rails/railStyle';
 import { buildRailGeometryJob, createRailMaterial, createSleeperMesh, RAIL_DECK_THICKNESS, type RailGeometryContext } from '@/world/rails/railGeometry';
+import {
+  BRIDGE_CHAIN_EXTENSION_METERS,
+  extendConnectedBridgeChainsJob,
+  extendConnectedRailChainsJob,
+  PROFILE_PAD_METERS,
+  RAIL_CHAIN_REACH_METERS,
+  snapshotBoundaryTest,
+} from '@/world/roads/structureReach';
 import { planTunnelsJob, type TunnelPlan, type TunnelWayInput } from '@/world/roads/tunnelPlan';
 import { createTunnelFootprints, tunnelColliders, type TunnelFootprints } from '@/world/roads/tunnelGround';
 import { buildTunnelGeometryJob, createTunnelLights, createTunnelMaterial, type TunnelMaterialKind } from '@/world/roads/tunnelGeometry';
 import { createGroundCuts, planeToWorld, subtractCutsFromArea, subtractCutsJob, type GroundCuts } from '@/world/terrain/groundCuts';
 import { differenceToPolygons, offsetPaths, ringsToPaths, type Box } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
-import { applyFogCull, fogCullEntry, type FogCullEntry } from '@/world/render/fogCull';
+import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FogCullEntry } from '@/world/render/fogCull';
 import { buildPlinthGeometry } from '@/world/buildings/plinths';
 import {
   areaTerrainHeight,
@@ -883,9 +891,19 @@ function* buildRailDetailInto(
   anchor: LocalPoint,
   reach: number,
 ): Generator<void, void, void> {
-  const near = lines.filter((rail) => roadReaches(railAsRoad(rail), anchor, reach));
+  // Extend steel rails farther than dense sleepers so track iron stays continuous past
+  // Performance's short buildingDistance without multiplying sleeper instances.
+  const railReach = Math.max(reach * 1.5, 650);
+  // Trams are drawn full-length by buildRailsInto in the surface pass (no ballast/sleepers),
+  // so the detail pass only builds bedded lines' rails, sleepers, and level crossings.
+  const near = lines.filter((rail) => hasBallastBed(rail.kind) && roadReaches(railAsRoad(rail), anchor, railReach));
   if (!near.length) return;
-  const built = yield* buildRailGeometryJob(near, { ...context, draw: 'detail', detail: { x: anchor.x, z: anchor.z, radius: reach } });
+  const built = yield* buildRailGeometryJob(near, {
+    ...context,
+    draw: 'detail',
+    detail: { x: anchor.x, z: anchor.z, radius: reach },
+    railReach,
+  });
   const parts: Array<[string, THREE.BufferGeometry | null, 'rails' | 'embedded']> = [
     ['world:rail-rails', built.rails, 'rails'],
     ['world:rail-embedded', built.embedded, 'embedded'],
@@ -914,6 +932,7 @@ function* buildRailsInto(
   pierContext: PierContext,
   colliders: BridgeCollider[],
   source: WorldData['source'],
+  fogCulled?: FogCullEntry[],
 ): Generator<void, void, void> {
   const built = yield* buildRailGeometryJob(rails, context);
   const record: WorldInspectionRecord = {
@@ -932,12 +951,20 @@ function* buildRailsInto(
   ];
   for (const [name, geometry, kind, casts] of parts) {
     if (!geometry) continue;
-    const mesh = new THREE.Mesh(geometry, createRailMaterial(kind));
-    mesh.name = name;
-    mesh.castShadow = casts;
-    mesh.receiveShadow = true;
-    mesh.userData[INSPECTION_USER_DATA_KEY] = record;
-    target.add(mesh);
+    const material = createRailMaterial(kind);
+    const split = fogCulled
+      ? yield* splitGeometryByTilesJob(geometry, ROAD_TILES)
+      : { pieces: [geometry], triangles: null };
+    if (split.pieces[0] !== geometry) geometry.dispose();
+    for (const piece of split.pieces) {
+      const mesh = new THREE.Mesh(piece, material);
+      mesh.name = name;
+      mesh.castShadow = casts;
+      mesh.receiveShadow = true;
+      mesh.userData[INSPECTION_USER_DATA_KEY] = record;
+      target.add(mesh);
+      fogCulled?.push(fogCullEntry(mesh));
+    }
   }
   yield;
   const sleepers = createSleeperMesh(built.sleepers);
@@ -4138,9 +4165,21 @@ export function createThreeWorld(
     // as the scattered trees do, which is as far as the player can get before the next
     // build, rather than as far as a motorway is worth seeing down. Dropped from every
     // stage, not only from drawing, so no junction is patched for an arm that is not there.
+    const roadDrawReach = effectiveRoadDrawReach();
     const pathReach = Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.buildingDistance + ANCHOR_DRIFT);
-    const nearbyMapped = data.roads.filter((road) => anyPointWithinDrawDistance(road.points, anchorX, anchorZ, MAX_TERRAIN_DRAW_DISTANCE)
-      && (getRoadFamily(road.kind) !== 'path' || roadReaches(road, buildAnchor, pathReach)));
+    const initialRoadIds = new Set<string>();
+    for (const road of data.roads) {
+      const reach = getRoadFamily(road.kind) === 'path' ? pathReach : roadDrawReach;
+      if (roadReaches(road, buildAnchor, reach)) initialRoadIds.add(road.id);
+    }
+    // Finish every connected bridge chain (and its abutting ground approach roads) across
+    // z14 tile splits so bridges never terminate mid-water or mid-span inside the snapshot.
+    const nearbyMapped = yield* extendConnectedBridgeChainsJob(
+      data.roads,
+      initialRoadIds,
+      buildAnchor,
+      roadDrawReach + BRIDGE_CHAIN_EXTENSION_METERS,
+    );
     // Paths that stop a step short of a street, carried on to it (pathLinks.ts). Over the
     // roads this build draws rather than the whole snapshot: its every segment in one grid
     // was a 42ms slice on the first build of each snapshot.
@@ -4172,11 +4211,23 @@ export function createThreeWorld(
     const visibleRoads = options.debugShowHiddenRoads
       ? nearbyRoads
       : nearbyRoads.filter((road) => isSurfaceVisible(road, { drivableTunnels }));
-    // Track in range, with the roads: it is lifted, dug and drawn with them. A rail tunnel
-    // is only its two mouths here (trimTunnelInterior): its middle is never built.
-    const nearbyRails: WorldRailway[] = options.roads
-      ? (data.railways ?? []).filter((rail) => anyPointWithinDrawDistance(rail.points, anchorX, anchorZ, MAX_TERRAIN_DRAW_DISTANCE)).map(trimTunnelInterior)
-      : [];
+    // Track in range, extended across connected rail corridors out to the snapshot's loaded
+    // tile edge so train lines and viaducts stay unbroken. Keep full tunnel geometry intact
+    // so train runs and station stops align with underground curves (railGeometry skips
+    // drawing underground interior segments, and tunnelPlan only builds tunnel mouths).
+    let nearbyRails: WorldRailway[] = [];
+    if (options.roads && data.railways?.length) {
+      const initialRailIds = new Set<string>();
+      for (const rail of data.railways) {
+        if (roadReaches(railAsRoad(rail), buildAnchor, roadDrawReach)) initialRailIds.add(rail.id);
+      }
+      nearbyRails = yield* extendConnectedRailChainsJob(
+        data.railways,
+        initialRailIds,
+        buildAnchor,
+        RAIL_CHAIN_REACH_METERS,
+      );
+    }
     staging.railways = nearbyRails;
     const railIds = new Set(nearbyRails.map((rail) => rail.id));
     /** A rail tunnel is opened at its mouth like a road tunnel, and closed just inside it. */
@@ -4232,30 +4283,24 @@ export function createThreeWorld(
     /** Where this build's ground has its fine lattice (groundMesh.ts): the street layer's
      * pavements are cut on the same one as the roads beside them, wherever it is built. */
     const fineBounds = groundFineBounds(anchorX, anchorZ);
-    // One RoadElevationProfile per road that grade separation actually reaches, built
-    // once for the whole nearby set — resolves bridge/tunnel crossings against
-    // normalized structure/layer, not just terrain, and carries each lift out through
-    // the junctions at its ends until it has ramped back to street level. Physics reads
-    // this same map (see nackaRuntime.tsx's ground callback) so a deck renders exactly
-    // where a vehicle driving it is grounded, ramps included. Every other road — the
-    // overwhelming majority — is absent from the map by design and is draped over the
-    // terrain inside buildRoadGeometry (drapeRoadPolyline) instead; physics stands on the
-    // bare terrain under it.
-    // Built from every nearby road, not just the visible ones — a hidden road (a
-    // tunnel) still needs a profile so physics/routing can ground a vehicle traveling
-    // it, even though the loop below never builds a mesh for it.
-    // `yield*`, not a plain call: this is the largest single step in the road phase, and
-    // running it whole between two yields is a guaranteed dropped frame — the invariant
-    // CLAUDE.md states as "heavy work between yields". The generator hands the frame
-    // back at each of its own phase boundaries instead.
-    // Ahead of the ground, since a drivable tunnel's cuttings are taken out of every
-    // ground layer as it is built, and where they lie comes from how deep these dig.
-    // Only against terrain that's actually being rendered — with parks off there's
-    // nothing for a road to be buried under.
-    // The rail lines go in with the roads, shaped as roads (railAsRoad), so a rail bridge
-    // clears the street under it, a road bridge clears the line, and a rail tunnel is dug.
+    // Feed a padded neighborhood of non-path roads into profiling so extended bridges and
+    // viaducts see the streets crossing underneath them and their approach ramps cleanly,
+    // stabilizing deck heights across restreams.
+    const profileInputs = (() => {
+      if (!options.roads) return [];
+      const drawnIds = new Set(nearbyRoads.map((road) => road.id));
+      const profileReach = roadDrawReach + PROFILE_PAD_METERS;
+      const extra: WorldRoad[] = [];
+      for (const road of data.roads) {
+        if (drawnIds.has(road.id) || getRoadFamily(road.kind) === 'path') continue;
+        if (roadReaches(road, buildAnchor, profileReach)) extra.push(road);
+      }
+      const all = extra.length ? [...nearbyRoads, ...extra] : nearbyRoads;
+      return nearbyRails.length ? [...all, ...nearbyRails.map(railAsRoad)] : all;
+    })();
+    const boundaryEdge = snapshotBoundaryTest(data.roads, data.railways);
     const builtProfiles = options.roads
-      ? yield* buildRoadElevationProfilesJob(nearbyRails.length ? [...nearbyRoads, ...nearbyRails.map(railAsRoad)] : nearbyRoads, terrainProfile(), {
+      ? yield* buildRoadElevationProfilesJob(profileInputs, terrainProfile(), {
         baseElevation: roadSurfaceElevation,
         // The index this build already holds, rather than a second one built inside the
         // call: the ground query behind it runs once per point of every road profiled,
@@ -4264,6 +4309,7 @@ export function createThreeWorld(
         terrainIndex: terrainIndex(),
         waterDeck: pierWaterDeck(nearbyRoads, data.water, waterSurfaceOf),
         drivableTunnel: (road) => drivableTunnels.has(road.id) || isRailTunnel(road),
+        boundaryEdge,
       })
       : null;
     /** The ground opened over this build's tunnel cuttings, or null with none. */
@@ -5142,7 +5188,7 @@ export function createThreeWorld(
         groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()),
         isWater: (x, z) => isInAnyWater(x, z, data.water),
         isClear: (x, z, radius) => !isPointOnAnyRoad(x, z, visibleRoads, radius) && !isInsideAnyBuilding(x, z, data.buildings),
-      }, staging.bridgeColliders, data.source);
+      }, staging.bridgeColliders, data.source, staging.fogCulled);
     }
     /** The track's corridor, which no lamp, post or tree stands in. A line under the hill
      * has none: the ground over a tunnel is anyone's. */
@@ -5325,7 +5371,7 @@ export function createThreeWorld(
     // it is redrawn into the shadow map whether or not it is anywhere near the light's
     // frustum. A railing is also fine detail nobody resolves at the full terrain radius.
     const nearRailings = context.railings
-      .filter(({ along }) => along.some((points) => anyPointWithinDrawDistance(points, atX, atZ, effective.buildingDistance)));
+      .filter(({ along }) => along.some((points) => roadReaches({ id: '', kind: 'primary', width: 2, points: points as LocalPoint[] }, streetAnchor, effective.buildingDistance)));
     if (nearRailings.length) {
       yield;
       // Instanced, a prop per section, so a car can go through one (railingMeshes.ts).
@@ -5886,6 +5932,16 @@ export function createThreeWorld(
    * where they stopped. Ahead, no further than its roads still reach past the sight line
    * behind: a player who turns round must not see them end.
    */
+  /** Main-road and bridge draw reach from the build anchor: stays inside groundMesh's
+   * FINE_REACH (1600m) while clearing fog opaque depth plus restream drift. */
+  const effectiveRoadDrawReach = (): number => {
+    const fogDepth = fogOpaqueDepth(scene.fog as THREE.Fog | THREE.FogExp2 | null);
+    const wanted = Number.isFinite(fogDepth)
+      ? Math.ceil(fogDepth) + ANCHOR_DRIFT
+      : MAX_TERRAIN_DRAW_DISTANCE + 400;
+    return Math.min(1_600, Math.max(MAX_TERRAIN_DRAW_DISTANCE, wanted));
+  };
+
   const surfaceCentre = (): LocalPoint => {
     const here = { x: anchorX, z: anchorZ };
     const from = surfacesFrom;
@@ -5895,8 +5951,9 @@ export function createThreeWorld(
     const dz = anchorZ - from.z;
     const moved = Math.hypot(dx, dz);
     // Too little to say which way the road goes, or a jump no vehicle makes.
-    if (!(moved > SURFACE_DIRECTION_MIN_METERS) || moved > MAX_TERRAIN_DRAW_DISTANCE * 2) return here;
-    const behind = MAX_TERRAIN_DRAW_DISTANCE - effective.skylineDistance - SURFACE_LEAD_MARGIN;
+    const drawReach = effectiveRoadDrawReach();
+    if (!(moved > SURFACE_DIRECTION_MIN_METERS) || moved > drawReach * 2) return here;
+    const behind = drawReach - effective.skylineDistance - SURFACE_LEAD_MARGIN;
     const lead = Math.min(streamLeadMeters(travelSpeed), Math.max(0, behind)) / moved;
     return { x: anchorX + dx * lead, z: anchorZ + dz * lead };
   };
