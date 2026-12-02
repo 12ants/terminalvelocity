@@ -559,7 +559,7 @@ describe('Nacka', () => {
     expect(localStorage.getItem(STAMINA_SAVE_STORAGE_KEY)).toBeNull();
     expect(JSON.parse(localStorage.getItem(USER_SETTINGS_STORAGE_KEY) ?? '{}').showSmsToast).toBe(true);
     // The reload it makes goes straight to the intro: the player chose the bus already.
-    expect(sessionStorage.getItem('onana:straight-to-intro')).toBe('1');
+    expect(sessionStorage.getItem('terminal-velocity:straight-to-intro')).toBe('1');
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
   });
 
@@ -1274,7 +1274,7 @@ describe('Nacka', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
     expect(localStorage.getItem(INVENTORY_SAVE_STORAGE_KEY)).toBeNull();
-    expect(sessionStorage.getItem('onana:straight-to-intro')).toBe('1');
+    expect(sessionStorage.getItem('terminal-velocity:straight-to-intro')).toBe('1');
   });
 
   it('counts what a new game starts with as nothing to erase', () => {

@@ -100,9 +100,9 @@ describe('render options', () => {
     expect(at({ lighting: 'full' })).toMatchObject({ simpleLighting: false, surfacePatterns: true });
     expect(at({ lighting: 'simple' })).toMatchObject({ simpleLighting: true, surfacePatterns: false });
     expect(at({ propDensity: 'dense' }).propDensity).toBeGreaterThan(at({ propDensity: 'sparse' }).propDensity);
-    // Full facades: a share of the detail distance, half of it as every tier drew before.
+    // Full facades: a share of the detail distance, the tier's own remaining the default.
     const facades = (facadeDistance: 'near' | 'medium' | 'far') => at({ facadeDistance }).nearBuildingDistance;
-    expect(facades('medium')).toBe(Math.round(at({}).buildingDistance / 2));
+    expect(facades('medium')).toBe(Math.round(at({}).buildingDistance * 0.4));
     expect(facades('near')).toBeLessThan(facades('medium'));
     expect(facades('far')).toBeGreaterThan(facades('medium'));
     expect(at({ distantBuildings: 'matched' }).matchedSkyline).toBe(true);
@@ -198,7 +198,7 @@ describe('render options', () => {
     // The distance stops at three quarters: below it the near buildings' edge came in to
     // a couple of blocks for little saved.
     expect(low.buildingDistance).toBe(Math.round(500 * 0.75));
-    expect(low.nearBuildingDistance).toBe(Math.round(low.buildingDistance / 2));
+    expect(low.nearBuildingDistance).toBe(Math.round(low.buildingDistance * 0.4));
     expect(low.secondaryDetails).toBe(false);
   });
 

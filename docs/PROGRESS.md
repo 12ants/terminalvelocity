@@ -1633,6 +1633,35 @@ storage. The dev state panel shows the story state only. The design records stay
   still outruns the builder at 100 m/s and over. See
   [`logs/2026-11-29-facades-and-fast-driving.md`](logs/2026-11-29-facades-and-fast-driving.md).
 
+## Buildings before a streamed snapshot commits (2026-12-02)
+
+- A streamed snapshot's colliders go live when its data arrives, but its world only swaps
+  in at the end of a full rebuild. The cells it brought in were blank until then, so for
+  seconds the player met invisible walls. `rebuildAllJob` now covers the incoming near
+  tier with the skyline before the surfaces, built from the light facade records and
+  marked provisional; the cells on the fade edge are redone with the full records once
+  the buildings layer has solved them. See
+  [`logs/2026-12-02-buildings-before-commit-and-shorter-facade-reach.md`](logs/2026-12-02-buildings-before-commit-and-shorter-facade-reach.md).
+- Full facades reach less far: the facade-distance shares went from 0.3/0.5/0.75 to
+  0.25/0.4/0.6, so the default Performance near tier is 140 m (was 175 m), Balanced 200 m
+  (was 250 m) and High 260 m (was 325 m). More of the city is the merged matched skyline
+  the 2026-11-29 pass drew like the facades.
+
+## Synthetic monitoring (2026-12-02)
+
+- One Checkly Playwright Check Suite monitors the opening smoke flow
+  (`e2e/app-smoke.spec.ts`) every 30 minutes from `eu-west-1`, alerting
+  `leonljunghorn@gmail.com` on failure and recovery. It runs against the deployed game at
+  `https://onana.12ants.workers.dev`; local Playwright runs still start Vite and use
+  `127.0.0.1:7790`. See
+  [`logs/2026-12-02-checkly-playwright-monitoring.md`](logs/2026-12-02-checkly-playwright-monitoring.md).
+- The suite is selected by a new `checkly` Playwright project, so the rest of the e2e
+  suite is unchanged. Checkly 9.5.0 is pinned: 10.x bundles an `oxc-parser` native binary
+  that needs AVX2 and crashes on this machine.
+- Recorded run passed in 114s and the project deployed; check
+  `d45126ae-319d-471e-b022-47d90187725b` has the email channel subscribed. A local
+  `npx checkly deploy` on 9.5 asks for `--force` before it applies.
+
 ## Verification
 
 2052 Vitest tests across 176 files and 29 Playwright e2e specs, lint and `pnpm typecheck`

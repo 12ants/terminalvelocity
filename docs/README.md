@@ -34,7 +34,7 @@ budget protects. Working agreements and the command reference are in
 | `tests/` | Vitest unit/component tests, mirroring `src/`. |
 | `e2e/` | Playwright end-to-end specs. |
 | `scripts/` | Dev helpers (see [Helper scripts](#helper-scripts)). `scripts/lib/` holds the prefetch and environment logic the tests cover. |
-| `wrangler.jsonc`, `vendor/404.html` | The Cloudflare deployment: a static-assets Worker named `onana`. See "Deploying" in [`AGENTS.md`](../AGENTS.md#deploying). |
+| `wrangler.jsonc`, `vendor/404.html` | The Cloudflare deployment: a static-assets Worker named `terminal-velocity`. See "Deploying" in [`AGENTS.md`](../AGENTS.md#deploying). |
 | `.claude/hooks/session-start.sh` | Runs `scripts/bootstrap.sh --agent` at the start of a Claude Code cloud session. |
 | `vendor/worldcache/` | Offline vector tiles and Mapterhorn elevation tiles (`elevation/`), served as Vite's `publicDir`; refresh with `pnpm prefetch:world`. |
 | `docs/PROGRESS.md` | What exists, by area, each entry linking the log that built it. |

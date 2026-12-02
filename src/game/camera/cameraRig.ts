@@ -89,7 +89,7 @@ export const HORSE_RIG: CameraRig = {
 
 /**
  * The gta11 vehicles (gtaVehicles.ts). Their origin is the body's, about a metre up inside
- * the hull rather than on the road like the onana car's, so every height here is measured
+ * the hull rather than on the road like the terminal-velocity car's, so every height here is measured
  * from there.
  */
 export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {

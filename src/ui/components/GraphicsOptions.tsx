@@ -34,6 +34,9 @@ const PROPS: Choice<'none' | RenderOptions['propDensity']>[] = [
 const RESOLUTION: Choice<ResolutionScale>[] = [
   { value: 'dynamic', label: 'Auto' }, { value: 0.5, label: '50%' }, { value: 0.75, label: '75%' }, { value: 1, label: '100%' },
 ];
+const CEL_SHADED: Choice<'off' | 'on'>[] = [
+  { value: 'off', label: 'Off' }, { value: 'on', label: 'On' },
+];
 
 /**
  * How well the world is drawn: what each quality tier sets (renderOptions.ts' QUALITY_PRESETS),
@@ -71,6 +74,7 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
         onPick={(props) => set(props === 'none' ? { streetFurniture: false } : { streetFurniture: true, propDensity: props })}
       />
       <ChoiceRow label="Resolution" hint="auto follows the frame rate" choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
+      <ChoiceRow label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />
     </div>
   );
 }

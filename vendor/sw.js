@@ -11,7 +11,7 @@
  *
  * Bump CACHE to drop every cached response from older versions on activation.
  */
-const CACHE = 'onana-shell-v1';
+const CACHE = 'terminal-velocity-shell-v1';
 const SHELL = ['/', '/manifest.webmanifest', '/favicon.ico', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (event) => {

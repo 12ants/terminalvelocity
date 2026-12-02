@@ -6,7 +6,7 @@
  * appears, piloted or not, so a parked helicopter can be shunted by the bus and a sedan
  * left on a slope stays put on its brakes. The body's origin is the GLB's origin and the
  * group is drawn at the body's pose, so there is no centre-of-mass offset to carry around
- * the way the onana car has one.
+ * the way the terminal-velocity car has one.
  *
  * The sedan uses its own transmission and spring steering on a raycast vehicle
  * built from the GLB's wheel nodes. The aircraft fly by gtaFlight.ts; the airplane keeps
@@ -28,7 +28,7 @@ import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/in
 
 /** Sketchbook mounts every strut 0.2 units above its wheel node (Vehicle.ts). */
 const STRUT_MOUNT = 0.2 * GTA_VEHICLE_SCALE;
-/** Static sag per strut at rest, metres. The onana car sits 9cm down; the same here. */
+/** Static sag per strut at rest, metres. The terminal-velocity car sits 9cm down; the same here. */
 const REST_SAG = 0.09;
 
 interface GearSetup {
@@ -102,8 +102,8 @@ function gearSpec(
   position: THREE.Vector3, steered: boolean, driven: boolean, setup: GearSetup, mass: number, wheels: number,
 ): WheelSpec {
   const stiffness = (mass * 9.81 / wheels) / REST_SAG;
-  // A little under critical damping for one corner's share of the mass, as the onana
-  // car is set up: critical is 2*sqrt(k*m).
+// A little under critical damping for one corner's share of the mass, as the terminal-velocity
+// car is set up: critical is 2*sqrt(k*m).
   const critical = 2 * Math.sqrt(stiffness * (mass / wheels));
   return {
     connection: new THREE.Vector3(position.x, position.y + setup.mount, position.z),
@@ -163,7 +163,7 @@ export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id
   const wheelPivots: THREE.Group[] = [];
   let restHeight = -metadata.hullBottom;
   if (setup && metadata.wheels.length > 0) {
-    // The sedan is all-wheel drive like the onana car (see carPhysics.ts); the airplane's
+    // The sedan is all-wheel drive like the terminal-velocity car (see carPhysics.ts); the airplane's
     // wheels are never driven, its thrust is the propeller's.
     const driven = definition.handling === 'car';
     gear = createRaycastVehicle({

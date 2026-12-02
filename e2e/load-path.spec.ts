@@ -20,7 +20,7 @@ test('the first load stands on the shipped ground, fetches no blob and no tile i
   expect(requests.filter((url) => /mapterhorn/.test(url))).toEqual([]);
   // The shipped tiles are read without waiting on openfreemap's TileJSON.
   expect(requests.filter((url) => /openfreemap\.org\/planet/.test(url))).toEqual([]);
-  expect(await page.evaluate(() => performance.getEntriesByName('onana:load', 'measure').length)).toBe(1);
+  expect(await page.evaluate(() => performance.getEntriesByName('terminal-velocity:load', 'measure').length)).toBe(1);
 });
 
 test('a load at Hills 0 fetches no ground, and turning Hills up brings it back under the player', async ({ page }) => {

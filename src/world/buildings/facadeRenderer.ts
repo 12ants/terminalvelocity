@@ -83,6 +83,8 @@ export function createFacadeRenderer(
     detailCastShadow?: boolean;
     /** The cross-fade to the skyline its facades dissolve into (lodFade.ts). */
     lodFade?: LodFadeUniforms;
+    /** Whether to use cell-shaded (toon) lighting. */
+    celShaded?: boolean;
   } = {},
 ): NackaFacadeRenderer {
   const maxInstances = Math.max(0, Math.floor(options.maxInstances ?? DEFAULT_MAX_INSTANCES));
@@ -221,7 +223,7 @@ export function createFacadeRenderer(
     // the near tier, so each part is a slice of its own.
     let filled = 0;
     for (const [profileKey, batch] of batches) {
-      const mesh = createBatchMesh(profileKey, batch, materials, signed, options.lodFade);
+      const mesh = createBatchMesh(profileKey, batch, materials, signed, options.lodFade, options.celShaded);
       meshes.push(mesh);
       group.add(mesh);
       filled += batch.walls.length;
@@ -309,6 +311,7 @@ function createBatchMesh(
   materials: Map<string, THREE.ShaderMaterial>,
   signed: ReadonlySet<NackaFacadeWall>,
   lodFade?: LodFadeUniforms,
+  celShaded?: boolean,
 ): THREE.InstancedMesh {
   const count = batch.walls.length;
   const geometry = new THREE.PlaneGeometry(1, 1);
@@ -325,7 +328,7 @@ function createBatchMesh(
   const doorGlass = addAttribute(geometry, 'aDoorGlass', count, 4);
   const doorStyles = addAttribute(geometry, 'aDoorStyle', count, 4);
   const ornaments = addAttribute(geometry, 'aOrnament', count, 4);
-  const material = getOrCreateFacadeMaterial(profileKey, batch.profile, materials, lodFade);
+  const material = getOrCreateFacadeMaterial(profileKey, batch.profile, materials, lodFade, celShaded ?? false);
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.userData[INSPECTION_USER_DATA_KEY] = batch.walls.map((wall) => wall.inspection);
   mesh.name = `nacka-facades:${profileKey}`;

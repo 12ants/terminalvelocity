@@ -4,7 +4,7 @@
  * Kept apart from the loader because it is a pure question of the walker's state, so it
  * can be tested without a GLB or a mixer. The clip names are the ones gta11's (and
  * gta1111's) Sketchbook character state machine plays, and the boxman GLB ships all 34.
- * The state machine itself is not ported, since the walk physics here is onana's; what is
+ * The state machine itself is not ported, since the walk physics here is terminal-velocity's; what is
  * ported is its choice of clip, including the transitions it plays between the steady
  * ones: setting off, pulling up, turning on the spot, landing, and the hard landing's roll.
  *

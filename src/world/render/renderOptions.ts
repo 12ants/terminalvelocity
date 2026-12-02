@@ -32,6 +32,9 @@ export type ResolutionScale = 'dynamic' | 0.5 | 0.75 | 1;
  * own window grid, frames and shop, or with one generic grid that costs less to build. */
 export type DistantBuildings = 'simple' | 'matched';
 
+/** Whether to use cell-shaded (toon) lighting instead of smooth shading. */
+export type CelShaded = boolean;
+
 export interface RenderOptions {
   /** The preset last chosen: it set the options in QualityPreset and still decides what no
    * option names (the facade and tree budgets, the pixel ratio). */
@@ -66,10 +69,12 @@ export interface RenderOptions {
    * (terrain/grassTufts.ts). Switched off for now (GRASS_AVAILABLE): no setting shows it and
    * a stored one is read as off. */
   grass: boolean;
-  /** The PS2 look (retroLook.ts): a 448-line frame upscaled with hard pixels, 16-bit
-   * colour, the smallest shadow map, and a shorter, foggier draw distance. On by default,
-   * because it is also the cheapest way to draw the world. */
-  retro: boolean;
+/** The PS2 look (retroLook.ts): a 448-line frame upscaled with hard pixels, 16-bit
+ * colour, the smallest shadow map, and a shorter, foggier draw distance. On by default,
+ * because it is also the cheapest way to draw the world. */
+retro: boolean;
+/** Whether to use cell-shaded (toon) lighting instead of smooth shading. */
+celShaded: boolean;
   /** Draws every collision frame, contact and suspension ray the physics world is
    * actually solving, over the top of the scene. See physics/debugRenderer.ts. */
   physicsWireframe: boolean;
@@ -102,7 +107,7 @@ export const GRASS_AVAILABLE = false;
 export type QualityPreset = Pick<RenderOptions,
   | 'cinematicMaterials' | 'facadeDetails' | 'lampLight' | 'shadows' | 'shadowResolution'
   | 'drawDistance' | 'detailDistance' | 'facadeDistance' | 'distantBuildings' | 'groundDetail'
-  | 'lighting' | 'streetFurniture' | 'propDensity' | 'resolution'>;
+  | 'lighting' | 'streetFurniture' | 'propDensity' | 'resolution' | 'celShaded'>;
 
 /** Each tier as it drew before the options were its own: Performance, the default since
  * 2026-11-29, has no shadow map, no baked lamp light and no cinematic materials, sees as
@@ -112,19 +117,19 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
     drawDistance: 'near', detailDistance: 'near', facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'coarse', lighting: 'simple',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic',
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
   },
   balanced: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
     drawDistance: 'medium', detailDistance: 'medium', facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'fine', lighting: 'full',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic',
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
   },
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
     drawDistance: 'far', detailDistance: 'far', facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'fine', lighting: 'full',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic',
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
   },
 };
 
@@ -151,7 +156,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   quality: 'performance', ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, streetLights: true,
   ...QUALITY_PRESETS.performance,
-  grass: false, retro: true, physicsWireframe: false,
+  grass: false, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
   terrain: { ...DEFAULT_GROUND },
   world: { ...DEFAULT_WORLD_GENERATION },
@@ -160,7 +165,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
 export const RENDER_OPTIONS_STORAGE_KEY = 'nacka:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
 const SURFACES = ['ground', 'parks', 'water', 'roads', 'buildings', 'facades', 'streetFurniture'] as const;
-const FLAGS = ['physicsWireframe', 'grass', 'retro', 'streetLights', 'debugShowHiddenRoads'] as const;
+const FLAGS = ['physicsWireframe', 'grass', 'retro', 'streetLights', 'debugShowHiddenRoads', 'celShaded'] as const;
 /** Flags a tier sets. Before the tiers were presets they were on in a stored payload while
  * the tier ignored them (Performance drew neither), so a payload from then reads them as
  * the tier's and the player's together. */
@@ -312,8 +317,10 @@ const MIN_DISTANCE_SCALE = 0.75;
 /** Share of the building distance within which buildings are drawn in full, by the Full
  * facades option: facades, a roof each, shadows and doorsteps. Past it they are the
  * skyline, merged per cell. Medium, half, is what every tier drew before it was an option;
- * near is for a slower machine, now that the skyline is drawn as the facades are. */
-const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.3, medium: 0.5, far: 0.75 };
+ * since 2026-12-02 it is two fifths, so more of the same buildings take the cheaper matched
+ * skyline. Near is for a slower machine, now that the skyline is drawn as the facades are,
+ * and Far restores most of what Medium gives up. */
+const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.25, medium: 0.4, far: 0.6 };
 
 export interface EffectiveRenderQuality {
   pixelRatioCap: number;
@@ -357,6 +364,8 @@ export interface EffectiveRenderQuality {
   propDensity: number;
   /** The skyline with each building's own facade grid (true) or the generic one. */
   matchedSkyline: boolean;
+  /** Whether to use cell-shaded (toon) lighting. */
+  celShaded: boolean;
 }
 
 export function resolveEffectiveRenderQuality(
@@ -403,6 +412,7 @@ export function resolveEffectiveRenderQuality(
     simpleLighting: !full,
     propDensity: PROP_DENSITY[options.propDensity],
     matchedSkyline: options.distantBuildings === 'matched',
+    celShaded: options.celShaded,
   };
 }
 

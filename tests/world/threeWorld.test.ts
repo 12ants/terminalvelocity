@@ -3997,22 +3997,23 @@ describe('Three.js world geometry', () => {
     it('holds a cell in the near tier until the player is well past its edge', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      // The block's cell starts at x = 256: 200m from x = 56, the near tier's reach.
-      world.setAnchor(60, 5);
+      // The block's cell starts at x = 256: 156m from x = 100, inside the near tier's
+      // 160m reach (the PS2 look cuts the Balanced tier's 500m to 400m first).
+      world.setAnchor(100, 5);
       world.replace(worldOf(block('edge', 300)));
       expect(roofOf(scene, 'edge')).toBeDefined();
 
-      world.setAnchor(40, 5);
+      world.setAnchor(80, 5);
       world.updateVisibleBuildings();
       expect(roofOf(scene, 'edge')).toBeDefined();
 
-      world.setAnchor(-20, 5);
+      world.setAnchor(20, 5);
       world.updateVisibleBuildings();
       expect(roofOf(scene, 'edge')).toBeUndefined();
       expect(skylineCovers(scene, 300, 0)).toBe(true);
 
       // Back inside the margin, but not inside the reach: it stays skyline.
-      world.setAnchor(40, 5);
+      world.setAnchor(80, 5);
       world.updateVisibleBuildings();
       expect(roofOf(scene, 'edge')).toBeUndefined();
     });
@@ -4033,6 +4034,28 @@ describe('Three.js world geometry', () => {
       while (world.pump(1)) { /* until the layer is committed */ }
       expect(roofOf(scene, 'far')).toBeDefined();
       expect(skylineCovers(scene, 600, 0)).toBe(false);
+    });
+
+    it('draws the cells a streamed snapshot brings in before its world build commits, not just its colliders', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      // A world already on screen, so the next snapshot arrives under it.
+      world.replace(worldOf());
+
+      world.replace(worldOf(block('incoming', 100)), { incremental: true });
+      // The cover pass is the first thing the new job does; the surfaces and the buildings
+      // layer are still ahead of it, so the colliders are live with no facade behind them.
+      let pumped = 0;
+      while (!skylineCovers(scene, 100, 0) && pumped < 20) {
+        expect(world.pump(0)).toBe(true);
+        pumped += 1;
+      }
+      expect(skylineCovers(scene, 100, 0)).toBe(true);
+      expect(roofOf(scene, 'incoming')).toBeUndefined();
+
+      while (world.pump(0)) { /* until the layer is committed */ }
+      expect(roofOf(scene, 'incoming')).toBeDefined();
+      expect(skylineCovers(scene, 100, 0)).toBe(false);
     });
 
     it('keeps a built skyline cell across a snapshot with the same buildings in it, and redoes it where they changed', () => {
@@ -4092,8 +4115,9 @@ describe('Three.js world geometry', () => {
   });
 
   describe('setRenderBudgetScale', () => {
-    // Without the PS2 look the near tier reaches 250m at full budget and 188m at the
-    // budget's floor of three quarters. The block's cell starts 246m from the anchor.
+    // Without the PS2 look the near tier reaches 300m at full budget (500m * 0.6 Full
+    // facades) and 225m at the budget's floor of three quarters, with a 48m release
+    // margin. The block's cell starts 276m from the anchor: in at 1, out at 0.5.
     const edgeWorld = (): WorldData => ({
       source: 'maplibre', labels: [], objects: [], roads: [], water: [], parks: [],
       buildings: [{
@@ -4105,8 +4129,8 @@ describe('Three.js world geometry', () => {
     it('pulls the near tier inward under a reduced budget, and the skyline takes over', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.setAnchor(10, 0);
-      world.setRenderOptions({ ...TEST_RENDER_OPTIONS, retro: false });
+      world.setAnchor(-20, 0);
+      world.setRenderOptions({ ...TEST_RENDER_OPTIONS, retro: false, facadeDistance: 'far' });
       world.replace(edgeWorld());
       expect(scene.getObjectByName('world:roof:near-edge')).toBeDefined();
 
@@ -4119,8 +4143,8 @@ describe('Three.js world geometry', () => {
     it('restores the full near tier when the scale returns to 1', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.setAnchor(10, 0);
-      world.setRenderOptions({ ...TEST_RENDER_OPTIONS, retro: false });
+      world.setAnchor(-20, 0);
+      world.setRenderOptions({ ...TEST_RENDER_OPTIONS, retro: false, facadeDistance: 'far' });
       world.replace(edgeWorld());
       world.setRenderBudgetScale(0.5);
       world.updateVisibleBuildings();
@@ -4134,7 +4158,7 @@ describe('Three.js world geometry', () => {
     it('never rebuilds the world on the spot: the change waits for the next sliced check', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.setAnchor(10, 0);
+      world.setAnchor(-20, 0);
       world.replace(edgeWorld());
       const root = scene.getObjectByName('world:maplibre');
       const layer = scene.getObjectByName('world:buildings-layer');

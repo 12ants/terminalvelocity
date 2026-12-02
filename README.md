@@ -1,27 +1,13 @@
-
-# Onana
-
-A game in development, built with AI assistance: a Three.js open-world driving, riding and
-walking game in a Stockholm generated from OpenStreetMap data. Split from the `nacka`
-repository on 2026-10-28 to focus on world generation and the game itself.
+A game in development, built with AI assistance: a Three.js open-world driving and walking game generated from OpenStreetMap data. Split from the 
 
 One Three.js scene renders everything: ground, water, parks, roads, buildings with
 procedural facades, street furniture, vegetation, lighting, signalised junctions, vehicles
 and the camera. React is a thin DOM overlay for the HUD and renders no 3D.
 
-The game **opens mid-journey** on a bus heading west from Nacka toward Ryssbergen, on a
-route planned at startup from live road data. A start screen over that film asks how to
-play: **Wake up** (or **X**) rides the bus, and **B** later brakes it and lets you off at the
-kerb; **Walk**, **Drive** and **Fly** step off at once, on foot, in a sedan or in a
-helicopter.
-
-![The route from above](docs/screenshot-city.png)
-
 ## Run
 
 ```bash
 scripts/bootstrap.sh   # installs pnpm, deps and Playwright's browser; ends with pnpm doctor
-pnpm dev               # http://127.0.0.1:7777/
 ```
 
 Needs Node 22.12+ (or 20.19+). Re-running the bootstrap is cheap.
@@ -71,13 +57,6 @@ pnpm test:all   # check + Playwright end-to-end, the full gate
 `pnpm test:e2e` starts its own dev server. To use a different Chromium, set
 `NACKA_E2E_CHROMIUM` (and optionally `NACKA_E2E_CHROMIUM_ARGS`); `pnpm doctor` suggests it
 when the pinned browser is missing. Full command list: [`AGENTS.md`](AGENTS.md#quick-reference).
-
-## Deploy
-
-A static build on Cloudflare at <https://onana.12ants.workers.dev>, deployed on every push
-to `main` by Workers Builds. By hand: `pnpm release:preview` (preview version) or
-`pnpm release` (everyone), after `pnpm exec wrangler login` or with a
-`CLOUDFLARE_API_TOKEN`. See [`AGENTS.md`](AGENTS.md#deploying).
 
 ## Working with AI agents
 

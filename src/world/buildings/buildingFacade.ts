@@ -1113,7 +1113,10 @@ ${ORNAMENT_BIT_GLSL}
     albedo *= 1.0 - groundContact * 0.3;
 
     float shadowMask = getShadowMask();
-    vec3 color = shadeSurface(albedo, vWorldNormal, shadowMask, vViewPosition) + emissive;
+    vec3 color = uCelShaded > 0.5
+      ? shadeSurfaceCel(albedo, vWorldNormal, shadowMask, vViewPosition)
+      : shadeSurface(albedo, vWorldNormal, shadowMask, vViewPosition);
+    color += emissive;
     gl_FragColor = vec4(color, 1.0);
 
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
@@ -1150,9 +1153,13 @@ export function getOrCreateFacadeMaterial(
   /** The cross-fade to the skyline, shared by reference with every material on its edge;
    * absent, a material of its own that never fades. */
   lod: LodFadeUniforms = createLodFadeUniforms(),
+  /** Whether to use cell-shaded (toon) lighting. */
+  celShaded = false,
 ): THREE.ShaderMaterial {
-  if (materialsMap.has(profileKey)) {
-    return materialsMap.get(profileKey)!;
+  // Include celShaded in the cache key so we don't mix materials with different shading modes
+  const cacheKey = `${profileKey}:${celShaded ? 'cel' : 'smooth'}`;
+  if (materialsMap.has(cacheKey)) {
+    return materialsMap.get(cacheKey)!;
   }
 
   const windowColor = new THREE.Color(profile.windowColor);
@@ -1181,6 +1188,7 @@ export function getOrCreateFacadeMaterial(
         uNoise: { value: getSharedNoiseTexture() },
         uSunResponse: { value: FACADE_SUN_RESPONSE },
         uLodSide: { value: -1 },
+        uCelShaded: { value: celShaded },
       }]),
       // By reference, not merged (merge clones): the fade's edge moves for every material
       // on it at once.
@@ -1204,6 +1212,6 @@ export function getOrCreateFacadeMaterial(
     lights: true,
   });
 
-  materialsMap.set(profileKey, material);
+  materialsMap.set(cacheKey, material);
   return material;
 }
