@@ -74,7 +74,7 @@ interface DoorParentCandidate {
 export const DEFAULT_DOOR_WIDTH = 1.1;
 export const DEFAULT_DOOR_HEIGHT = 2.2;
 export const DEFAULT_DOOR_BOTTOM = 0.02;
-const MAX_MAPPED_DISTANCE = 2;
+const MAX_MAPPED_DISTANCE = 3;
 const MAX_GROUND_MIN_HEIGHT = 0.25;
 
 /** Project a point onto a wall without accepting extensions beyond either endpoint. */

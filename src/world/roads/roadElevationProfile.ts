@@ -1198,6 +1198,9 @@ export function* buildRoadElevationProfilesJob(
     /** Tunnels the world builds a tube for (tunnelScope.ts): dug TUNNEL_DEPTH under the
      * ground along their whole length, with the dig carried out into their approaches. */
     drivableTunnel?: (road: WorldRoad) => boolean;
+    /** Marks endpoints sitting on the outer edge of the loaded tile snapshot so cut bridges
+     * hold their connected deck height rather than pinning down to water level. */
+    boundaryEdge?: (x: number, z: number) => boolean;
   } = {},
 ): Generator<void, Map<string, RoadElevationProfile>, void> {
   const clearance = options.clearance ?? CROSSING_VERTICAL_CLEARANCE;
@@ -1216,6 +1219,7 @@ export function* buildRoadElevationProfilesJob(
   const structureDatums = yield* structureDatumsJob(
     roads.map((road, position) => ({ points: road.points, structure: index.infos[position].structure })),
     terrainIndex.elevation,
+    options.boundaryEdge,
   );
   const datumOf = new Map<string, Float64Array>();
   const roadIndexById = new Map(roads.map((road, position) => [road.id, position]));

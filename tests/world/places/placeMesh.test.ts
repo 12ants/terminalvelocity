@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { doorstepTreadAt } from '@/world/buildings/doorstep';
 import { placeLayout } from '@/world/places/placeLayout';
-import { buildPlaceModel, placeGround } from '@/world/places/placeMesh';
+import { buildPlaceModel, placeExteriorSteps, placeGround } from '@/world/places/placeMesh';
 import { rectToWorld } from '@/world/places/placeRect';
 import type { WorldPlace } from '@/world/types';
 
@@ -27,6 +28,7 @@ describe('placeGround', () => {
 describe('buildPlaceModel', () => {
   const layout = placeLayout(station);
   const ground = placeGround(station, (x) => slope(x));
+  const exterior = placeExteriorSteps(station, layout, ground);
   const model = buildPlaceModel(station, layout, ground);
 
   it('sets the place in its own frame and draws every box once', () => {
@@ -38,7 +40,17 @@ describe('buildPlaceModel', () => {
         vertices += (object.geometry as THREE.BufferGeometry).getAttribute('position').count;
       }
     });
-    expect(vertices).toBe(layout.boxes.length * 36);
+    expect(exterior.boxes.length).toBeGreaterThan(0);
+    expect(vertices).toBe((layout.boxes.length + exterior.boxes.length) * 36);
+  });
+
+  it('emits exterior steps and a walkable DoorstepSurface on slopes, and none on flat ground', () => {
+    const flatGround = placeGround(station, () => 0);
+    expect(placeExteriorSteps(station, layout, flatGround)).toEqual({ boxes: [], surface: null });
+
+    expect(exterior.surface).not.toBeNull();
+    const atDoor = rectToWorld(station.shop, layout.door.x, station.shop.halfDepth + 0.3);
+    expect(doorstepTreadAt(exterior.surface!, atDoor.x, atDoor.z)).toBeCloseTo(ground.floorY, 5);
   });
 
   it('reaches the walls down to the lowest ground, and the pillars up to the canopy', () => {
@@ -65,3 +77,4 @@ describe('buildPlaceModel', () => {
     model.dispose();
   });
 });
+

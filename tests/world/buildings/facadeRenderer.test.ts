@@ -15,6 +15,7 @@ import {
   WALL_OUTWARD_STANDOFF,
   WALL_TOP_OVERLAP,
 } from '@/world/buildings/facadeRenderer';
+import { createLodFadeUniforms } from '@/world/render/lodFade';
 import type { WorldBuilding } from '@/world/types';
 
 /** The wall batches a renderer drew, without the doorsteps, canopies and awnings beside
@@ -282,11 +283,53 @@ describe('createFacadeRenderer', () => {
     expect(renderer.doorstepTreadAt(atLanding.x, atLanding.z)).toBeNull();
     renderer.dispose();
 
-    // Without secondary details no doorstep is drawn, so there is none to stand on.
-    const plain = createFacadeRenderer(new THREE.Group(), { secondaryDetails: false });
+    // Functional doorsteps and their treads stay emitted when secondaryDetails is false
+    // (Performance preset), while decorative awnings, canopies, and rails stay omitted.
+    const plainGroup = new THREE.Group();
+    const plain = createFacadeRenderer(plainGroup, { secondaryDetails: false });
     plain.replace([record]);
-    expect(plain.doorstepTreadAt(atLanding.x, atLanding.z)).toBeNull();
+    expect(plain.doorstepTreadAt(atLanding.x, atLanding.z)).toBeCloseTo(tread, 9);
+    expect(plainGroup.getObjectByName('nacka-facades:door-canopies')).toBeUndefined();
+    expect(plainGroup.getObjectByName('nacka-facades:store-awnings')).toBeUndefined();
     plain.dispose();
+  });
+
+  it('renders dog-leg landings/flights, cross-slope skirts, and long-building doorsteps within bounding-box detailAnchor', () => {
+    // 400m long building whose centroid is 200m from origin while its west end stands at x = 0.
+    const longBlock: WorldBuilding = {
+      id: 'long-block',
+      height: 12,
+      properties: { building: 'apartments' },
+      entrances: [{ point: { x: 0, z: 4 }, tags: {} }],
+      rings: [[{ x: 0, z: 0 }, { x: 400, z: 0 }, { x: 400, z: 8 }, { x: 0, z: 8 }]],
+    };
+    const steepCross = (x: number, z: number) => (x <= 0 ? -2.4 : 0) - Math.max(0, z - 4) * 0.2;
+    const record = buildFacadeRecord(longBlock, {
+      buildings: [longBlock],
+      water: [],
+      baseY: 0,
+      groundAt: steepCross,
+    })!;
+    const doorWall = record.walls.find((wall) => wall.doorstep?.dogLeg)!;
+    expect(doorWall).toBeDefined();
+
+    const group = new THREE.Group();
+    const renderer = createFacadeRenderer(group, {
+      secondaryDetails: false,
+      detailAnchor: { x: 0, z: 4, radius: 40 },
+    });
+    renderer.replace([record]);
+    expect(group.getObjectByName('nacka-facades:doorsteps:dogleg-landing')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(group.getObjectByName(`nacka-facades:doorsteps:dogleg-flight-${doorWall.doorstep!.dogLeg!.flightSteps}`))
+      .toBeInstanceOf(THREE.InstancedMesh);
+    expect(group.getObjectByName('nacka-facades:doorstep-skirts')).toBeInstanceOf(THREE.InstancedMesh);
+    // Landing and parallel flight are both walkable via doorstepTreadAt.
+    const landingTread = renderer.doorstepTreadAt(doorWall.doorstep!.center.x, doorWall.doorstep!.center.z);
+    const flightTread = renderer.doorstepTreadAt(doorWall.doorstep!.dogLeg!.center.x, doorWall.doorstep!.dogLeg!.center.z);
+    expect(landingTread).not.toBeNull();
+    expect(flightTread).not.toBeNull();
+    expect(landingTread!).toBeGreaterThan(flightTread!);
+    renderer.dispose();
   });
 
   it('keeps an awning\'s valance over head height, cutting it shallower in a low storey', () => {
@@ -526,5 +569,36 @@ describe('createFacadeRenderer', () => {
     // Roofs are placed at building.height + capLift (roofStyle.ts), up to 0.047m above
     // the wall top. Anything less than that here reopens the slit under every roof.
     expect(WALL_TOP_OVERLAP).toBeGreaterThan(0.047);
+  });
+
+  it('applies lodFade to foundations, doorsteps, canopies, awnings, and balconies when lodFade is passed', () => {
+    const lod = createLodFadeUniforms();
+    const block: WorldBuilding = {
+      id: 'lod-attachments-shop',
+      height: 16,
+      properties: { shop: 'bakery' },
+      rings: [[{ x: 0, z: 0 }, { x: 18, z: 0 }, { x: 18, z: 10 }, { x: 0, z: 10 }, { x: 0, z: 0 }]],
+    };
+    const record = buildFacadeRecord(block, {
+      buildings: [block],
+      water: [],
+      baseY: 2,
+      groundAt: (x) => 2 - x * 0.35,
+    })!;
+    const group = new THREE.Group();
+    const renderer = createFacadeRenderer(group, { lodFade: lod, secondaryDetails: true });
+    renderer.replace([record]);
+
+    const attachmentNames: string[] = [];
+    group.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      if (child.material instanceof THREE.ShaderMaterial) return;
+      attachmentNames.push(child.name);
+      const material = child.material as THREE.Material;
+      expect(material.customProgramCacheKey(), child.name).toContain('lodFade');
+    });
+    expect(attachmentNames.some((name) => name.includes('foundation'))).toBe(true);
+    expect(attachmentNames.some((name) => name.includes('doorsteps'))).toBe(true);
+    renderer.dispose();
   });
 });

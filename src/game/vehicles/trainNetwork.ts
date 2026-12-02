@@ -115,14 +115,59 @@ const ENDS_PER_SLICE = 300;
 const CHAINS_PER_SLICE = 40;
 const RUNS_PER_SLICE = 6;
 
+/** Maximum length of a `service`-tagged switch/crossover link promoted to bridge two
+ * running tracks of the same kind so a train line is not cut in half across a junction. */
+const MAX_SERVICE_BRIDGE_METERS = 80;
+
 export function* buildTrainRunsJob(rails: readonly WorldRailway[]): Generator<void, TrainRun[], void> {
   // In id order, so the same lines make the same runs however they were listed.
-  const ways: Way[] = rails
+  const mainWays: Way[] = rails
     .filter((rail) => RUNNING_KINDS.has(rail.kind) && !rail.service && rail.points.length >= 2)
     .map((rail) => ({ rail, length: lengthOf(rail.points) }))
-    .filter((way) => way.length > 0)
-    .sort((a, b) => (a.rail.id < b.rail.id ? -1 : a.rail.id > b.rail.id ? 1 : 0));
-  if (!ways.length) return [];
+    .filter((way) => way.length > 0);
+  if (!mainWays.length) return [];
+
+  // Short service-tagged connectors (crossovers, station throats) whose both endpoints meet
+  // running tracks of the same kind cleanly bridge gaps without turning yards/sidings into runs.
+  const serviceCandidates = rails
+    .filter((rail) => RUNNING_KINDS.has(rail.kind) && !!rail.service && rail.points.length >= 2)
+    .map((rail) => ({ rail, length: lengthOf(rail.points) }))
+    .filter((way) => way.length > 0 && way.length < MAX_SERVICE_BRIDGE_METERS);
+  const ways: Way[] = [...mainWays];
+  if (serviceCandidates.length) {
+    const mainEnds: Array<{ kind: string; point: LocalPoint; out: LocalPoint }> = [];
+    for (const way of mainWays) {
+      const pts = way.rail.points;
+      mainEnds.push({ kind: way.rail.kind, point: pts[0], out: unit(pts[1], pts[0]) });
+      mainEnds.push({ kind: way.rail.kind, point: pts[pts.length - 1], out: unit(pts[pts.length - 2], pts[pts.length - 1]) });
+    }
+    const mainGrid = createSpatialGrid(mainEnds, (end) => ({
+      minX: end.point.x - JOIN_METERS,
+      maxX: end.point.x + JOIN_METERS,
+      minZ: end.point.z - JOIN_METERS,
+      maxZ: end.point.z + JOIN_METERS,
+    }), { cellMeters: 4 });
+    const connectsMain = (kind: string, point: LocalPoint, out: LocalPoint): boolean => {
+      const box = { minX: point.x, maxX: point.x, minZ: point.z, maxZ: point.z };
+      return mainGrid.anyNear(box, (other) => (
+        other.kind === kind
+        && Math.hypot(other.point.x - point.x, other.point.z - point.z) <= JOIN_METERS
+        && -(out.x * other.out.x + out.z * other.out.z) >= MIN_CARRY_ON_COS
+      ));
+    };
+    for (const candidate of serviceCandidates) {
+      const pts = candidate.rail.points;
+      const startOut = unit(pts[1], pts[0]);
+      const endOut = unit(pts[pts.length - 2], pts[pts.length - 1]);
+      if (
+        connectsMain(candidate.rail.kind, pts[0], startOut)
+        && connectsMain(candidate.rail.kind, pts[pts.length - 1], endOut)
+      ) {
+        ways.push(candidate);
+      }
+    }
+  }
+  ways.sort((a, b) => (a.rail.id < b.rail.id ? -1 : a.rail.id > b.rail.id ? 1 : 0));
 
   const ends: WayEnd[] = [];
   ways.forEach((way, index) => {

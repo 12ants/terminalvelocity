@@ -33,10 +33,18 @@ import { sharedWalls } from './partyWalls';
 import { frontageStrip, resolveAwnings, type AwningRecord, type FrontageClear } from './awnings';
 import { resolveBalconies, type BalconyRecord } from './balconies';
 import { resolveDoorStyle } from './doorStyle';
-import { MAX_STOOP_STEPS, resolveDoorstep, STOOP_RISER, type DoorstepRecord } from './doorstep';
+import {
+  MAX_DOG_LEG_STEPS,
+  MAX_STOOP_STEPS,
+  resolveDogLegDoorstep,
+  resolveDoorstep,
+  STOOP_RISER,
+  type DoorstepRecord,
+} from './doorstep';
 import { WALL_BASE_SINK } from './facadeQuad';
 import {
   ornamentUnit,
+  resolveBaseOrnamentAppearance,
   resolveDoorOrnament,
   resolveShopfront,
   resolveStoopSteps,
@@ -46,10 +54,11 @@ import {
   wallTakesShopfront,
   type DoorOrnament,
   type FacadeOrnament,
+  type OrnamentStyle,
 } from './facadeOrnament';
-import { pointSegmentDistanceSquared } from '@/world/geo';
+import { pointInRing, pointSegmentDistanceSquared } from '@/world/geo';
 import type { CarriagewayIndex } from '@/world/roads/carriagewayIndex';
-import { isInsideAnyBuilding } from '@/world/roads/roadClearance';
+import { forEachBuildingNear, isInsideAnyBuilding } from '@/world/roads/roadClearance';
 import type { WalkableIndex } from '@/world/roads/walkableIndex';
 import type { LocalPoint, WorldArea, WorldBuilding } from '@/world/types';
 import type { WorldInspectionRecord } from '@/world/inspection';
@@ -162,6 +171,12 @@ const MAX_DOOR_LIFT = 1.2;
 /** Lowest the ground may fall under a wall's floor for a door to go in it: the most risers
  * a stoop is given, and its landing's step. */
 const MAX_DOOR_DROP = (MAX_STOOP_STEPS + 1) * STOOP_RISER;
+/** Steepest drop reachable by a parallel dog-leg flight before penalizing fallback/shop walls. */
+const MAX_DOG_LEG_DROP = (MAX_DOG_LEG_STEPS + 1) * STOOP_RISER;
+/** Minimum unobstructed outward depth ahead of a door (exceeds 2 * CHARACTER.radius = 0.84m). */
+const DOOR_OUTWARD_CLEARANCE = 0.9;
+/** Elevated building parts at or above head height do not block doorways underneath. */
+const OVERHANG_CLEARANCE = 2.2;
 /** Points along a wall the ground is read at, as fractions of its length: its ends and
  * enough between that a bulge in the slope is not missed under a window. */
 const GROUND_SAMPLES = [0, 0.25, 0.5, 0.75, 1];
@@ -190,6 +205,52 @@ export interface BuildingDoor {
   wallStart: LocalPoint;
   wallEnd: LocalPoint;
   source: FacadeDoorRecord['source'];
+}
+
+/** Checks that a doorway at (x, z) facing (outwardX, outwardZ) has at least 0.9m clear
+ * walking depth outside without hitting an adjacent non-elevated building. */
+function doorClearOutside(
+  x: number,
+  z: number,
+  outwardX: number,
+  outwardZ: number,
+  building: WorldBuilding,
+  buildings: WorldBuilding[] | undefined,
+): boolean {
+  if (!buildings || buildings.length <= 1) return true;
+  const inside = { x: x - outwardX * 0.15, z: z - outwardZ * 0.15 };
+  const p1 = { x: x + outwardX * 0.45, z: z + outwardZ * 0.45 };
+  const p2 = { x: x + outwardX * DOOR_OUTWARD_CLEARANCE, z: z + outwardZ * DOOR_OUTWARD_CLEARANCE };
+  const box = {
+    minX: Math.min(p1.x, p2.x) - 0.1,
+    maxX: Math.max(p1.x, p2.x) + 0.1,
+    minZ: Math.min(p1.z, p2.z) - 0.1,
+    maxZ: Math.max(p1.z, p2.z) + 0.1,
+  };
+  let blocked = false;
+  forEachBuildingNear(box, buildings, (candidate) => {
+    if (blocked || candidate.id === building.id) return;
+    if ((candidate.minHeight ?? 0) >= OVERHANG_CLEARANCE) return;
+    const outer = candidate.rings[0];
+    if (!outer || outer.length < 3) return;
+    // Sibling/parent building:part rings enclosing the same wall interior do not block outside.
+    if (pointInRing(inside, outer)) return;
+    for (const probe of [p1, p2]) {
+      if (!pointInRing(probe, outer)) continue;
+      let inHole = false;
+      for (let h = 1; h < candidate.rings.length; h += 1) {
+        if (pointInRing(probe, candidate.rings[h])) {
+          inHole = true;
+          break;
+        }
+      }
+      if (!inHole) {
+        blocked = true;
+        return;
+      }
+    }
+  });
+  return !blocked;
 }
 
 /** The walls of a canonically wound footprint, as door choice sees them. */
@@ -226,7 +287,22 @@ function chooseDoors(
   shops: readonly LocalPoint[],
   walkables: WalkableIndex | undefined,
   riseAt?: (x: number, z: number) => number,
+  buildings?: WorldBuilding[],
 ) {
+  let access: ((wallIndex: number) => number | null) | undefined;
+  if (walkables) {
+    const strict = walls.map((wall) => wallAccess(wall, walkables, riseAt, building, buildings));
+    if (strict.some((score) => score !== null)) {
+      access = (wallIndex) => strict[wallIndex];
+    }
+  }
+  if (!access && (riseAt || (buildings && buildings.length > 1))) {
+    // Fallback slope + clearance ranking when no wall met strict walkables (or walkables
+    // was omitted): keeps doors out of tight (< 0.9m) gaps, uphill buries, and steep cliffs.
+    const fallbackScores = walls.map((wall) => fallbackWallAccess(wall, riseAt, building, buildings));
+    const hasSlopeOrBlock = riseAt !== undefined || fallbackScores.some((score) => score >= 1_000);
+    if (hasSlopeOrBlock) access = (wallIndex) => fallbackScores[wallIndex];
+  }
   const selection = selectBuildingDoors({
     walls: walls.map(toDoorCandidate),
     entrances: (building.entrances ?? []).map((entrance, index) => ({
@@ -235,11 +311,11 @@ function chooseDoors(
       y: entrance.point.z,
     })),
     detail: 'balanced',
-    access: walkables ? (wallIndex) => wallAccess(walls[wallIndex], walkables, riseAt) : undefined,
+    access,
   });
   // Each mapped shop takes the nearest wall in view, and opens a door in it where the
   // shop is. A guessed door gives way to them; a mapped entrance stays where it is.
-  const shopWalls = assignShopWalls(walls, shops);
+  const shopWalls = assignShopWalls(walls, shops, riseAt, building, buildings);
   const shopDoors = [...shopWalls].flatMap(([wallIndex, point]) => {
     const centerX = shopDoorCenter(walls[wallIndex], point);
     return centerX === null ? [] : [{
@@ -267,15 +343,45 @@ function chooseDoors(
  * ground, or has its sill lifted to it. Asked from a few centimetres off the wall, so the
  * wall itself is not in the way.
  */
-function wallAccess(wall: DoorWall, walkables: WalkableIndex, riseAt?: (x: number, z: number) => number): number | null {
+function wallAccess(
+  wall: DoorWall,
+  walkables: WalkableIndex,
+  riseAt: ((x: number, z: number) => number) | undefined,
+  building: WorldBuilding,
+  buildings: WorldBuilding[] | undefined,
+): number | null {
   const middleX = (wall.start.x + wall.end.x) / 2;
   const middleZ = (wall.start.z + wall.end.z) / 2;
+  if (!doorClearOutside(middleX, middleZ, wall.outwardX, wall.outwardZ, building, buildings)) return null;
   const rise = riseAt ? riseAt(middleX, middleZ) : 0;
-  if (rise > MAX_DOOR_LIFT || -rise > MAX_DOOR_DROP) return null;
+  const maxLift = Math.min(MAX_DOOR_LIFT, Math.max(0, wall.height - DEFAULT_DOOR_HEIGHT - 0.3));
+  if (rise > maxLift || -rise > MAX_DOOR_DROP) return null;
   const x = middleX + wall.outwardX * 0.05;
   const z = middleZ + wall.outwardZ * 0.05;
   const distance = walkables.reachFrom(x, z, wall.outwardX, wall.outwardZ, DOOR_ACCESS_REACH)?.distance;
   return distance === undefined ? null : distance + DOOR_HEIGHT_COST * Math.abs(rise);
+}
+
+/** Penalty score used only when no wall passed strict walkables: prefers clear walls with
+ * the smallest vertical gap over blocked alleys, buried uphill walls, or cliff drops. */
+function fallbackWallAccess(
+  wall: DoorWall,
+  riseAt: ((x: number, z: number) => number) | undefined,
+  building: WorldBuilding,
+  buildings: WorldBuilding[] | undefined,
+): number {
+  const middleX = (wall.start.x + wall.end.x) / 2;
+  const middleZ = (wall.start.z + wall.end.z) / 2;
+  let score = 0;
+  if (!doorClearOutside(middleX, middleZ, wall.outwardX, wall.outwardZ, building, buildings)) score += 1_000;
+  if (riseAt) {
+    const rise = riseAt(middleX, middleZ);
+    const maxUphill = Math.max(0, wall.height - DEFAULT_DOOR_HEIGHT - 0.3);
+    if (rise > maxUphill) score += 500 + (rise - maxUphill) * 50;
+    else if (-rise > MAX_DOG_LEG_DROP) score += 200 + (-rise - MAX_DOG_LEG_DROP) * 20;
+    score += DOOR_HEIGHT_COST * Math.abs(rise);
+  }
+  return score;
 }
 
 /** The ground's height over `baseY` at a point, or undefined in the flat world. */
@@ -331,7 +437,8 @@ export function resolveBuildingDoors(
   context: Pick<FacadeRecordContext, 'buildings' | 'storefronts' | 'walkables' | 'groundAt' | 'baseY'>,
 ): BuildingDoor[] {
   if (!Number.isFinite(building.height) || building.height <= 0) return [];
-  if ((building.minHeight ?? 0) >= 1.5) return [];
+  // Matches buildBuildingsInto's elevated-part skip so door paths are never paved to unrendered doors.
+  if ((building.minHeight ?? 0) > 0) return [];
   const raw = normalizeFootprint(building.rings[0]);
   if (!raw) return [];
   const footprint = describeFootprint(raw);
@@ -345,7 +452,7 @@ export function resolveBuildingDoors(
   }
   const shared = sharedWalls(doorWallsOf(edges, null, 0, 0), building, context.buildings);
   const walls = doorWallsOf(edges, shared, building.height, resolved.profile.sidePadding);
-  return chooseDoors(walls, building, shops, context.walkables, riseOver(context.groundAt, context.baseY ?? 0)).doors.map((door) => {
+  return chooseDoors(walls, building, shops, context.walkables, riseOver(context.groundAt, context.baseY ?? 0), context.buildings).doors.map((door) => {
     const wall = walls[door.wallIndex];
     const t = door.centerX / wall.width;
     return {
@@ -361,11 +468,40 @@ export function resolveBuildingDoors(
   });
 }
 
-export function buildFacadeRecord(
+export interface BaseFacadeGrid {
+  footprint: { center: LocalPoint; winding: 1 | -1 };
+  edges: FootprintEdge[];
+  areaKind: FacadeAreaKind;
+  resolved: ResolvedFacadeProfile;
+  storeys: ReturnType<typeof resolveStoreys>;
+  archetype: WindowArchetype | null;
+  ornamentStyle: OrnamentStyle;
+  lightFrames: boolean;
+  trimTone: number;
+  basePlinth: number;
+  baseCornice: number;
+  walls: Array<{
+    start: LocalPoint;
+    end: LocalPoint;
+    width: number;
+    outwardX: number;
+    outwardZ: number;
+    layout: FacadeLayout;
+    seed: number;
+  }>;
+  litWall: { wallIndex: number; column: number } | null;
+}
+
+/**
+ * Pure, allocation-light building window grid and palette resolver shared by near facades
+ * (`buildFacadeRecord`) and distant Simple skylines (`simpleSkylineWalls`). Runs zero
+ * spatial or ornament queries while guaranteeing identical ring winding, window modules,
+ * bay spacing, row/column counts, startY, frame colours, and lit window placement.
+ */
+export function solveBaseFacadeGrid(
   building: WorldBuilding,
-  context?: FacadeRecordContext,
-): NackaFacadeBuilding | null {
-  const baseY = context?.baseY ?? 0;
+  mappedShop = false,
+): BaseFacadeGrid | null {
   if (!Number.isFinite(building.height) || building.height <= 0) return null;
   const raw = normalizeFootprint(building.rings[0]);
   if (!raw) return null;
@@ -375,12 +511,11 @@ export function buildFacadeRecord(
   const edges = extractEdges(points);
   if (!edges) return null;
   const areaKind = buildingAreaKind(building);
-  const mappedShops = context?.storefronts ?? [];
   let resolved = resolveBuildingFacadeProfile(building, areaKind);
   // A block the map has a shop in is flats over a shop, as a `shop=*` tag on it would
   // say. Residential and store take their wall colour the same way, so the box past the
   // facade radius, which knows nothing of POIs, keeps the same colour.
-  if (mappedShops.length && resolved.family === 'residential') {
+  if (mappedShop && resolved.family === 'residential') {
     resolved = resolveBuildingFacadeProfile(building, areaKind, true);
   }
   // One window row per storey, starting on the ground floor. The profile's own fixed
@@ -423,6 +558,56 @@ export function buildFacadeRecord(
       windowHeight: Math.min(resolved.profile.windowHeight, 1.35),
     };
   }
+  const unit = (key: string) => ornamentUnit(`${building.id}:${key}`);
+  const ornamentStyle = selectOrnamentStyle({
+    family: resolved.family,
+    archetype,
+    height: building.height,
+    areaKind,
+    roll: unit('style'),
+  });
+  const baseAppearance = resolveBaseOrnamentAppearance(ornamentStyle, resolved.profile.wallColor, unit);
+  const walls = edges.map((edge, edgeIndex) => {
+    const outward = outwardNormal((edge.end.x - edge.start.x) / edge.width, (edge.end.z - edge.start.z) / edge.width);
+    const layout = solveFacadeLayout(edge.width, building.height, resolved.profile)
+      ?? solveFacadeColumns(edge.width, resolved.profile);
+    return {
+      start: edge.start,
+      end: edge.end,
+      width: edge.width,
+      outwardX: outward.x,
+      outwardZ: outward.z,
+      layout,
+      seed: stableSeed(`${building.id}:${edgeIndex}`),
+    };
+  });
+  const litWall = litWindowFor(building.id, walls);
+  return {
+    footprint,
+    edges,
+    areaKind,
+    resolved,
+    storeys,
+    archetype,
+    ornamentStyle,
+    lightFrames: baseAppearance.lightFrames,
+    trimTone: baseAppearance.trimTone,
+    basePlinth: baseAppearance.plinth,
+    baseCornice: baseAppearance.cornice,
+    walls,
+    litWall,
+  };
+}
+
+export function buildFacadeRecord(
+  building: WorldBuilding,
+  context?: FacadeRecordContext,
+): NackaFacadeBuilding | null {
+  const baseY = context?.baseY ?? 0;
+  const mappedShops = context?.storefronts ?? [];
+  const base = solveBaseFacadeGrid(building, mappedShops.length > 0);
+  if (!base) return null;
+  const { footprint, edges, areaKind, resolved, storeys, archetype } = base;
   // Without the other buildings there is nothing to stand against.
   const shared = context
     ? sharedWalls(edges.map((edge) => {
@@ -437,8 +622,7 @@ export function buildFacadeRecord(
     const isShared = shared?.[edgeIndex] === true;
     const layout = isShared
       ? blankFacadeLayout(edge.width)
-      : solveFacadeLayout(edge.width, building.height, resolved.profile)
-        ?? solveFacadeColumns(edge.width, resolved.profile);
+      : base.walls[edgeIndex].layout;
     const wall = createWall(edge, edgeIndex, building, resolved, layout, baseY);
     if (isShared) wall.shared = true;
     return wall;
@@ -459,6 +643,7 @@ export function buildFacadeRecord(
     mappedShops,
     context?.walkables,
     riseAt,
+    context?.buildings,
   );
   for (const door of doors) {
     const { wallIndex, ...record } = door;
@@ -570,11 +755,25 @@ export function buildFacadeRecord(
         ...(atGrade ? { kind: 'landing' as const } : {}),
         ...(riseAt ? { footAt: riseAt } : {}),
       };
+      const along = wall.door.centerX - wall.width / 2;
+      const riseAtDoor = riseAt
+        ? riseAt(wall.centerX + Math.cos(wall.yaw) * along, wall.centerZ + Math.sin(wall.yaw) * along)
+        : 0;
       // A stoop that runs into a neighbour, the water or the street falls back to a
-      // single step before it gives up on a step at all. On a slope a stair down to the
-      // ground that does not fit falls back to a shorter one, still down to the ground,
-      // with the door lower in its wall.
-      wall.doorstep = (resolveDoorstep({ ...doorstepInput, steps })
+      // parallel dog-leg flight (on downhill slopes), then a shorter straight flight, then
+      // a single step before giving up on a step at all.
+      let resolvedStep = resolveDoorstep({ ...doorstepInput, steps });
+      const straightShort = resolvedStep !== null
+        && riseAt !== undefined
+        && riseAtDoor < -STOOP_RISER
+        && (resolvedStep.foot ?? 0) + resolvedStep.height < -STOOP_RISER;
+      if ((!resolvedStep && riseAt && riseAtDoor < -STOOP_RISER) || straightShort) {
+        const dogLeg = resolveDogLegDoorstep({ ...doorstepInput, steps });
+        if (dogLeg && (!resolvedStep || (dogLeg.foot ?? 0) + dogLeg.height > (resolvedStep.foot ?? 0) + resolvedStep.height + 0.05)) {
+          resolvedStep = dogLeg;
+        }
+      }
+      wall.doorstep = (resolvedStep
         ?? (riseAt ? resolveDoorstep({ ...doorstepInput, steps, maxSteps: MAX_STOOP_STEPS / 2 }) : null)
         ?? (steps > 1 || riseAt ? resolveDoorstep({ ...doorstepInput, steps: 1, maxSteps: 1 }) : null)) ?? undefined;
       const foot = wall.doorstep?.foot ?? 0;
@@ -586,9 +785,10 @@ export function buildFacadeRecord(
       if (wall.doorstep && (wall.doorstep.kind === 'step' || wall.doorstep.kind === 'stair')) {
         bottom = DEFAULT_DOOR_BOTTOM + foot + wall.doorstep.height;
       } else if (riseAt) {
-        const along = wall.door.centerX - wall.width / 2;
-        const rise = wall.doorstep ? foot : riseAt(wall.centerX + Math.cos(wall.yaw) * along, wall.centerZ + Math.sin(wall.yaw) * along);
-        bottom = DEFAULT_DOOR_BOTTOM + Math.max(0, rise);
+        const rise = wall.doorstep ? foot : riseAtDoor;
+        // When every step/stair attempt failed on a downhill wall, lower the door flush to
+        // street grade instead of clamping at 0 (which left it stranded in mid-air).
+        bottom = DEFAULT_DOOR_BOTTOM + (wall.doorstep ? Math.max(0, rise) : rise);
       }
       if (riseAt) {
         // Within the drawn wall: it reaches WALL_BASE_SINK under the base, and the door's
@@ -667,17 +867,38 @@ const DOOR_BAND_CLEARANCE = 0.04;
 const SHOP_ENTRANCE_TAGS: Readonly<Record<string, unknown>> = { entrance: 'shop' };
 
 /** Wall index to the first shop facing it, for the walls in view nearest each shop. */
-function assignShopWalls(walls: readonly DoorWall[], shops: readonly LocalPoint[]): Map<number, LocalPoint> {
+function assignShopWalls(
+  walls: readonly DoorWall[],
+  shops: readonly LocalPoint[],
+  riseAt: ((x: number, z: number) => number) | undefined,
+  building: WorldBuilding,
+  buildings: WorldBuilding[] | undefined,
+): Map<number, LocalPoint> {
   const assigned = new Map<number, LocalPoint>();
   for (const shop of shops) {
     let best = -1;
-    let bestDistance = Number.POSITIVE_INFINITY;
+    let bestScore = Number.POSITIVE_INFINITY;
     walls.forEach((wall, wallIndex) => {
       if (wall.shared) return;
-      const distance = pointSegmentDistanceSquared(shop.x, shop.z, wall.start, wall.end);
-      if (distance < bestDistance) {
+      const dist = Math.sqrt(pointSegmentDistanceSquared(shop.x, shop.z, wall.start, wall.end));
+      let penalty = 0;
+      const along = Math.max(0, Math.min(wall.width,
+        ((shop.x - wall.start.x) * (wall.end.x - wall.start.x) + (shop.z - wall.start.z) * (wall.end.z - wall.start.z)) / wall.width));
+      const t = wall.width > 0 ? along / wall.width : 0.5;
+      const px = wall.start.x + (wall.end.x - wall.start.x) * t;
+      const pz = wall.start.z + (wall.end.z - wall.start.z) * t;
+      if (!doorClearOutside(px, pz, wall.outwardX, wall.outwardZ, building, buildings)) penalty += 1_000;
+      if (riseAt) {
+        const rise = riseAt(px, pz);
+        const maxUphill = Math.max(0, wall.height - DEFAULT_DOOR_HEIGHT - 0.3);
+        if (rise > maxUphill) penalty += 500 + (rise - maxUphill) * 50;
+        else if (-rise > MAX_DOG_LEG_DROP) penalty += 200 + (-rise - MAX_DOG_LEG_DROP) * 20;
+        else if (Math.abs(rise) > 1.0) penalty += (Math.abs(rise) - 1.0) * 2;
+      }
+      const score = dist + penalty;
+      if (score < bestScore) {
         best = wallIndex;
-        bestDistance = distance;
+        bestScore = score;
       }
     });
     if (best >= 0 && !assigned.has(best)) assigned.set(best, shop);

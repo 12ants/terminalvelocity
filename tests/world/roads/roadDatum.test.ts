@@ -74,6 +74,22 @@ describe('structureDatumsJob', () => {
     expect(datums.get(1)![1]).toBeCloseTo(20, 1);
     expect(datums.get(2)![0]).toBeCloseTo(20, 1);
   });
+
+  it('holds a bridge cut at the outer snapshot boundary level with its anchored bank instead of collapsing into water', () => {
+    // Only the west bank (+20m) and half the bridge are in the snapshot; the cut east end
+    // sits over water (0m) on the snapshot's outer edge.
+    const halfBridge: WorldRoad = { ...bridge, id: 'cut-bridge', points: [{ x: -70, z: 0 }, { x: -20, z: 0 }, { x: 0, z: 0 }] };
+    const datums = run(structureDatumsJob(
+      [west, halfBridge].map((road) => ({ points: road.points, structure: road.structure ?? 'ground' })),
+      valley,
+      (x) => x >= -5,
+    ));
+    const datum = datums.get(1)!;
+    const bankHeight = valley.heightAt(-70, 0);
+    expect(bankHeight).toBeGreaterThan(15);
+    // Cut end holds the bank's deck height rather than dropping to water level (0m).
+    expect(datum[2]).toBeCloseTo(bankHeight, 2);
+  });
 });
 
 describe('road profiles over real ground', () => {

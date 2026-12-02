@@ -6,8 +6,10 @@ import {
 import {
   COARSE_ELEVATION_CELL_SIZE,
   ELEVATION_CELL_SIZE,
+  ELEVATION_COARSE_INNER_REACH,
   ELEVATION_INNER_REACH,
   ELEVATION_INNER_TILE_ZOOM,
+  ELEVATION_TILE_ZOOM,
   ELEVATION_ULTRA_INNER_REACH,
   ELEVATION_ULTRA_TILE_ZOOM,
   FINE_ELEVATION_CELL_SIZE,
@@ -318,8 +320,10 @@ export function groundGridSpecFor(options: Pick<RenderOptions, 'groundDetail' | 
     return {
       outerCellSize: COARSE_ELEVATION_CELL_SIZE,
       innerCellSize: ELEVATION_CELL_SIZE,
-      innerZoom: ELEVATION_INNER_TILE_ZOOM,
-      innerReach: ELEVATION_INNER_REACH,
+      // Shipped z13 tiles (~4.9m/px at Stockholm) already resolve the 8m inner grid while
+      // keeping the default first load strictly offline with zero Mapterhorn network calls.
+      innerZoom: ELEVATION_TILE_ZOOM,
+      innerReach: ELEVATION_COARSE_INNER_REACH,
     };
   }
   if (options.groundDetail === 'ultra') {

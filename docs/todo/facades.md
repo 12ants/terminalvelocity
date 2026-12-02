@@ -25,3 +25,7 @@ and the four logs before it:
   both discard pixels over the fade band between them (`lodFade.ts`). On 2026-12-01 the
   facade shader added a 55 m distance LOD skipping fine procedural ornament and unlit-window
   noise lookups, and Performance moved to Distant buildings Simple and Full facades Near.
+  On 2026-12-02 `Simple` and `Matched` skylines were unified onto `solveBaseFacadeGrid`
+  with edge-cell context upgrade, smooth `detailFade`, Bayer phase decorrelation against the
+  retro pass, `WALL_OUTWARD_STANDOFF` subtraction, instanced `withLodFade`, and roof-slit
+  closure ([`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)).

@@ -66,15 +66,17 @@ export const LOD_FADE_PARS_GLSL = `
     if (uLodRadius < 0.0 || abs(uLodSide) < 0.5) return;
     float band = max(uLodBand, 1e-3);
     float past = smoothstep(uLodRadius - band, uLodRadius, distance(worldXZ, uLodCenter));
-    float threshold = lodBayer4(gl_FragCoord.xy);
+    // Shift phase relative to retroBayer4 (retroLook.ts) so near and skyline pixels
+    // sample balanced 5-bit quantization thresholds instead of biasing in opposite ways.
+    float threshold = lodBayer4(gl_FragCoord.xy + vec2(2.0, 1.0));
     if (uLodSide > 0.0 ? past <= threshold : past > threshold) discard;
   }
 `;
 
 /**
- * Brings a built-in material (a near roof's MeshStandardMaterial) into the near side of the
- * fade, after whatever it already does before compiling. Its program is keyed apart from
- * the unfaded one's.
+ * Brings a built-in material (a near roof's MeshStandardMaterial, or an instanced
+ * attachment material) into the near side of the fade, after whatever it already does
+ * before compiling. Its program is keyed apart from the unfaded one's.
  */
 export function withLodFade<T extends THREE.Material>(material: T, uniforms: LodFadeUniforms): T {
   const before = material.onBeforeCompile.bind(material);
@@ -84,7 +86,10 @@ export function withLodFade<T extends THREE.Material>(material: T, uniforms: Lod
     Object.assign(shader.uniforms, uniforms, { uLodSide: { value: -1 } });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vLodWorldXZ;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvLodWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLodWorldXZ = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;\n#else\nvLodWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;\n#endif',
+      );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec2 vLodWorldXZ;\n${LOD_FADE_PARS_GLSL}`)
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nlodFade(vLodWorldXZ);');

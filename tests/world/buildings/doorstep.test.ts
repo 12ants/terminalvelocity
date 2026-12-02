@@ -4,7 +4,9 @@ import {
   DOORSTEP_LIFT,
   MAX_STOOP_STEPS,
   doorstepSurface,
+  doorstepSurfaces,
   doorstepTreadAt,
+  resolveDogLegDoorstep,
   resolveDoorstep,
   STOOP_LANDING,
   STOOP_RISER,
@@ -326,5 +328,73 @@ describe('a doorstep on a slope', () => {
     const z = stair.center.z + wall.outwardZ * front;
     expect(doorstepTreadAt(surface, x, z)).toBeCloseTo(base - 1 + DOORSTEP_LIFT + STOOP_RISER, 9);
   });
+
+  it('triggers downhill stairs at a hill crest where ground plunges just outside the wall', () => {
+    // Ground is level at the wall (0) but drops 0.6m a metre out.
+    const crest = resolve(falling(0, 0.6))!;
+    expect(crest.kind).toBe('stair');
+    expect(crest.steps).toBeGreaterThanOrEqual(4);
+    expect(crest.foot).toBeLessThan(-0.5);
+  });
+
+  it('computes a masonry skirt on a cross-slope so downhill corners never float', () => {
+    const { wall } = entrance();
+    const alongX = Math.cos(wall.yaw);
+    const alongZ = Math.sin(wall.yaw);
+    const crossSlope = (x: number, z: number) => {
+      const along = (x - wall.centerX) * alongX + (z - wall.centerZ) * alongZ;
+      return -0.6 - Math.max(0, along) * 0.4;
+    };
+    const result = resolve(crossSlope)!;
+    expect(result.skirt).toBeDefined();
+    expect(result.skirt!).toBeGreaterThan(0.2);
+  });
+
+  it('ignores sibling building:part rings and elevated overhangs >= 2.2m', () => {
+    const { wall, door } = entrance();
+    const overhang: WorldBuilding = {
+      ...building,
+      id: 'skybridge',
+      minHeight: 3.5,
+      rings: [obstacleOutsideEntrance(1, 2)],
+    };
+    expect(resolveDoorstep({
+      wall, door, building, allBuildings: [building, overhang], water: [],
+    })).not.toBeNull();
+
+    // Co-incident parent/sibling building:part sharing the facade wall (within trace jitter)
+    // does not block a doorstep whose front edge exits into open air.
+    const siblingShell: WorldBuilding = {
+      ...building,
+      id: 'parent-shell',
+      rings: [[{ x: -0.1, z: -0.1 }, { x: 12.1, z: -0.1 }, { x: 12.1, z: 8.1 }, { x: -0.1, z: 8.1 }]],
+    };
+    expect(resolveDoorstep({
+      wall, door, building, allBuildings: [building, siblingShell], water: [],
+    })).not.toBeNull();
+  });
+
+  it('resolves a parallel-to-facade dog-leg stair with walkable landing and flight surfaces', () => {
+    const { wall, door } = entrance();
+    const dogLeg = resolveDogLegDoorstep({
+      wall,
+      door,
+      building,
+      allBuildings: [building],
+      water: [],
+      footAt: falling(2.4),
+    })!;
+    expect(dogLeg).not.toBeNull();
+    expect(dogLeg.dogLeg).toBeDefined();
+    expect(dogLeg.steps).toBe(15);
+    const surfaces = doorstepSurfaces(dogLeg, wall);
+    expect(surfaces).toHaveLength(2);
+    const landingY = doorstepTreadAt(surfaces[0], dogLeg.center.x, dogLeg.center.z);
+    const flightY = doorstepTreadAt(surfaces[1], dogLeg.dogLeg!.center.x, dogLeg.dogLeg!.center.z);
+    expect(landingY).not.toBeNull();
+    expect(flightY).not.toBeNull();
+    expect(landingY!).toBeGreaterThan(flightY!);
+  });
 });
+
 

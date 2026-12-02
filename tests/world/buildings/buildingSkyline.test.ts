@@ -5,6 +5,7 @@ import {
   buildSkylineGeometry,
   createSkylineMaterial,
   genericSkylineWalls,
+  simpleSkylineWalls,
   SKYLINE_CELL_METERS,
   skylineCellDistanceSq,
   skylineCellKey,
@@ -193,5 +194,82 @@ describe('buildingSkyline', () => {
     }
     expect([plain, fadeIn, fadeOut].map((material) => material.uniforms.uLodSide.value)).toEqual([0, 1, -1]);
     expect(new Set([plain, fadeIn, fadeOut].map((material) => material.fragmentShader)).size).toBe(1);
+    expect(plain.fragmentShader).toContain('roomVarietyHash');
+    expect(plain.fragmentShader).toContain('uReceiveShadow');
+    expect(plain.fragmentShader).toContain('getShadowMask()');
+    expect(plain.uniforms.uReceiveShadow.value).toBe(0);
+    expect(plain.uniforms.uSignPalette.value.length).toBeGreaterThan(0);
+  });
+
+  it('matches buildFacadeRecord window grid, canonical winding, frame width, and lit color in simpleSkylineWalls', () => {
+    const cases: WorldBuilding[] = [
+      { id: 'res-cw', height: 15, properties: { building: 'apartments' }, rings: [square(0, 0, 18)] },
+      { id: 'res-ccw', height: 15, properties: { building: 'apartments' }, rings: [[...square(0, 0, 18)].reverse()] },
+      { id: 'office-1', height: 32, properties: { building: 'office' }, rings: [square(10, 10, 24)] },
+      { id: 'comm-1', height: 18, properties: { building: 'commercial' }, rings: [square(-20, 5, 22)] },
+      { id: 'ind-1', height: 11, properties: { building: 'industrial' }, rings: [square(40, -10, 30)] },
+      { id: 'shop-1', height: 14, properties: { shop: 'bakery' }, rings: [square(-10, -25, 16)] },
+    ];
+    for (const source of cases) {
+      const record = buildFacadeRecord(source)!;
+      const simple = simpleSkylineWalls(source)!;
+      expect(simple).not.toBeNull();
+      expect(simple.walls).toHaveLength(record.walls.length);
+      expect(simple.litColor.equals(new THREE.Color(record.walls[0].profile.windowColor))).toBe(true);
+      record.walls.forEach((wall, index) => {
+        const sky = simple.walls[index];
+        expect([sky.startX, sky.startY, sky.columns, sky.rows])
+          .toEqual([wall.layout.startX, wall.layout.startY, wall.layout.columns, wall.layout.rows]);
+        expect([sky.windowWidth, sky.windowHeight, sky.spacingX, sky.spacingY])
+          .toEqual([wall.profile.windowWidth, wall.profile.windowHeight, wall.profile.windowSpacingX, wall.profile.windowSpacingY]);
+        expect([sky.outwardX, sky.outwardZ]).toEqual([wall.outwardX, wall.outwardZ]);
+        expect(sky.frameWidth).toBeCloseTo(0.055 + Math.floor(wall.seed * 4) * 0.012, 6);
+      });
+    }
+  });
+
+  it('packs door, ground slope, plinth, cornice, and shopfront data within WebGL2\'s 16-attribute cap and closes flat roof slits', () => {
+    const slopedShop: WorldBuilding = {
+      id: 'sloped-shop',
+      height: 15,
+      properties: { shop: 'bakery' },
+      rings: [square(0, 0, 18)],
+    };
+    const record = buildFacadeRecord(slopedShop, {
+      buildings: [slopedShop],
+      water: [],
+      baseY: 2,
+      groundAt: (x) => 2 + x * 0.12,
+    })!;
+    const walls = skylineWallsOf(record);
+    expect(walls.some((wall) => (wall.doorWidth ?? 0) > 0)).toBe(true);
+    expect(walls.some((wall) => (wall.shopCode ?? 0) > 0)).toBe(true);
+    expect(walls.some((wall) => Math.abs((wall.groundStart ?? 0) - (wall.groundEnd ?? 0)) > 0.5)).toBe(true);
+
+    const geometry = buildSkylineGeometry([building(square(0, 0, 18), { baseY: 2, capLift: 0.045, walls })])!;
+    expect(Object.keys(geometry.attributes).length).toBeLessThanOrEqual(16);
+    expect(Object.keys(geometry.attributes).length).toBe(12);
+    // Flat-roofed wall tops meet the roof cap with zero vertical slit.
+    const pos = geometry.getAttribute('position');
+    const extra = geometry.getAttribute('aSkyExtra');
+    let maxWallY = -Infinity;
+    for (let i = 0; i < pos.count; i += 1) {
+      if (extra.getZ(i) < 0.5) maxWallY = Math.max(maxWallY, pos.getY(i));
+    }
+    expect(maxWallY).toBeCloseTo(2 + 15 + 0.045, 5);
+  });
+
+  it('emits reverse-wound soffit backfaces on pitched skyline roofs while keeping wall normals outward', () => {
+    const pitched = {
+      positions: new Float32Array([0, 15, 0, 10, 15, 10, 20, 15, 0]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+      colors: new Float32Array([0.6, 0.2, 0.1, 0.6, 0.2, 0.1, 0.6, 0.2, 0.1]),
+    };
+    const geometry = buildSkylineGeometry([building(square(0, 0, 20), { baseY: 5, pitched })])!;
+    const roofFaces = triangles(geometry).filter((face) => face.roof);
+    expect(roofFaces).toHaveLength(2);
+    expect(roofFaces.some((face) => face.stored.y > 0.99)).toBe(true);
+    expect(roofFaces.some((face) => face.stored.y < -0.99)).toBe(true);
+    for (const face of roofFaces) expect(face.wound.dot(face.stored)).toBeGreaterThan(0.999);
   });
 });

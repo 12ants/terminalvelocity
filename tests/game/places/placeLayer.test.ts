@@ -147,4 +147,32 @@ describe('createPlaceLayer', () => {
     expect(material.colorWrite).toBe(true);
     layer.dispose();
   });
+
+  it('provides walkable exterior step treads up to a sloped doorway so the door stays reachable', () => {
+    const layer = createPlaceLayer(null, { budgetMs: Infinity });
+    const station = closedStation();
+    const layout = placeLayout(station);
+    // Steep slope falling away toward the shop's front (+z in shop frame): back at +1.5m, front at -0.5m.
+    const slopedGround = (x: number, z: number) => {
+      const forward = -Math.sin(station.shop.angle) * (x - station.shop.center.x)
+        + Math.cos(station.shop.angle) * (z - station.shop.center.z);
+      return -forward * 0.25;
+    };
+    const atDoor = rectToWorld(station.shop, layout.door.x, station.shop.halfDepth + 0.3);
+    for (let frame = 0; frame < 3; frame += 1) {
+      layer.update({ places: [station], t: 0, player: { x: atDoor.x, y: 0, z: atDoor.z }, groundAt: slopedGround, terrain: 'sloped' });
+    }
+    const floorY = layer.summary()[0].floorY;
+    // Walk inward from the bottom of the flight toward the door, stepping smoothly onto each tread.
+    let feetY = slopedGround(atDoor.x, atDoor.z);
+    for (let out = 4.0; out >= 0.2; out -= 0.15) {
+      const p = rectToWorld(station.shop, layout.door.x, station.shop.halfDepth + out);
+      const tread = layer.stepSurfaceAt(p.x, p.z, feetY);
+      feetY = Math.max(slopedGround(p.x, p.z), tread ?? -Infinity);
+    }
+    expect(feetY).toBeCloseTo(floorY, 4);
+    expect(layer.spotAt(atDoor.x, feetY, atDoor.z, 0)?.prompt).toBe('E · OPEN THE DOOR');
+    layer.dispose();
+  });
 });
+

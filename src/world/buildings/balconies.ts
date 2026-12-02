@@ -27,6 +27,7 @@ import type { FacadeProfile } from './buildingFacade';
 import type { FacadeDoorRecord } from './doorPlacement';
 import type { NackaFacadeBuilding, NackaFacadeWall } from './facadeRecords';
 import { WALL_OUTWARD_STANDOFF } from './facadeQuad';
+import { withLodFade, type LodFadeUniforms } from '@/world/render/lodFade';
 import { parsedColor } from '@/world/render/parsedColor';
 
 type BalconyKind = 'slab' | 'funkis' | 'iron';
@@ -301,6 +302,7 @@ export function addBalconies(
   meshes: THREE.InstancedMesh[],
   materials: Map<string, THREE.MeshStandardMaterial>,
   castShadow: boolean,
+  lodFade?: LodFadeUniforms,
 ): void {
   const placements = collectBalconies(buildings);
   if (!placements.length) return;
@@ -308,6 +310,7 @@ export function addBalconies(
     let material = materials.get(key);
     if (!material) {
       material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness });
+      if (lodFade) withLodFade(material, lodFade);
       materials.set(key, material);
     }
     return material;

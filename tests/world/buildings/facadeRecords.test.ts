@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildFacadeRecord, resolveBuildingDoors, wallGroundLine, wallLowestGround } from '@/world/buildings/facadeRecords';
+import { buildCarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { buildWalkableIndex } from '@/world/roads/walkableIndex';
 import { DEFAULT_DOOR_BOTTOM, DEFAULT_DOOR_HEIGHT } from '@/world/buildings/doorPlacement';
 import { STOOP_RISER } from '@/world/buildings/doorstep';
@@ -475,5 +476,63 @@ describe('a building on a slope', () => {
     const wall = record!.walls.find((candidate) => candidate.door)!;
     expect(wall.doorstep).not.toHaveProperty('foot');
   });
+
+  it('lowers a downhill door flush to street grade when every step is blocked by a road at the wall', () => {
+    // A carriageway touching the south wall (kerb = 0) rejects straight, dog-leg, and single steps.
+    const huggingRoad = [{ id: 'hug', kind: 'residential', width: 8, points: [{ x: -40, z: -4 }, { x: 60, z: -4 }] }];
+    const withStreet = buildFacadeRecord(rectangle, {
+      buildings: [rectangle],
+      water: [],
+      baseY,
+      groundAt,
+      walkables: southOnly,
+      carriageways: buildCarriagewayIndex(huggingRoad, [rectangle]),
+    });
+    const wall = withStreet!.walls.find((candidate) => candidate.door)!;
+    expect([wall.outwardX, wall.outwardZ]).toEqual([0, -1]);
+    expect(wall.doorstep).toBeUndefined();
+    // Door lowers to street grade (-1 + DEFAULT_DOOR_BOTTOM) instead of floating at +0.02.
+    expect(wall.door!.bottom).toBeCloseTo(DEFAULT_DOOR_BOTTOM - 1, 6);
+  });
+
+  it('falls back to a parallel dog-leg stair on a steep downhill drop past 12 risers', () => {
+    // 2.6m drop at the south mapped entrance exceeds straight MAX_STOOP_STEPS (12 * 0.16 = 1.92m).
+    const steepDrop = (_x: number, z: number) => (z <= 0 ? baseY - 2.6 : baseY);
+    const withEntrance: WorldBuilding = {
+      ...rectangle,
+      entrances: [{ point: { x: 6, z: 0 }, tags: {} }],
+    };
+    const record = buildFacadeRecord(withEntrance, {
+      buildings: [withEntrance],
+      water: [],
+      baseY,
+      groundAt: steepDrop,
+      walkables: southOnly,
+    });
+    const wall = record!.walls.find((candidate) => candidate.door)!;
+    expect(wall.doorstep?.dogLeg).toBeDefined();
+    expect(wall.doorstep!.steps).toBeGreaterThan(12);
+    expect(Math.abs(wall.doorstep!.foot! + wall.doorstep!.height)).toBeLessThanOrEqual(STOOP_RISER);
+  });
+
+  it('keeps a guessed door out of a tight (< 0.9m) gap against a neighbouring building', () => {
+    // Neighbour 0.5m off the z = 8 wall (narrower than 2 * CHARACTER.radius = 0.84m).
+    const neighbour: WorldBuilding = {
+      id: 'tight-neighbour',
+      height: 16,
+      properties: { building: 'apartments' },
+      rings: [[{ x: 0, z: 8.5 }, { x: 12, z: 8.5 }, { x: 12, z: 16 }, { x: 0, z: 16 }]],
+    };
+    const record = buildFacadeRecord(rectangle, { buildings: [rectangle, neighbour], water: [] });
+    const wall = record!.walls.find((candidate) => candidate.door)!;
+    // Must not open toward +z into the 0.5m gap.
+    expect([wall.outwardX, wall.outwardZ]).not.toEqual([0, 1]);
+  });
+
+  it('skips any elevated minHeight > 0 building part in resolveBuildingDoors', () => {
+    const elevated: WorldBuilding = { ...rectangle, id: 'skybridge', minHeight: 0.8 };
+    expect(resolveBuildingDoors(elevated, { buildings: [elevated] })).toEqual([]);
+  });
 });
+
 

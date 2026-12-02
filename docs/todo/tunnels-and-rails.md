@@ -45,8 +45,13 @@ next. Part of the [backlog](README.md); anything finished moves to
 - **Stations, overhead wires, signals, level-crossing barriers**: none. Platforms on the
   ground are built (2026-11-27), and since 2026-11-28 those mapped as lines beside a track
   too; none has stairs or a ramp up its end, so a walker climbs onto one.
-- **Past the street's reach a line is a flat strip of stones**, with no rails: a far
-  viaduct's deck is still drawn.
+- **Past the steel-rail reach a bedded line is a flat strip of stones**: since 2026-12-02
+  ([`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)),
+  connected bridge chains and railway corridors are closed across tile splits
+  (`structureReach.ts`), trams render full-length rails in the surface pass, bedded steel
+  rails extend past sleepers (`railReach`), and `trainNetwork.ts` builds unbroken runs
+  across the loaded snapshot rather than clipping tracks at `buildingDistance`. Far
+  viaduct decks are still drawn.
 - **Furniture under a rail bridge**: the track's keep-out runs under a deck too, so no lamp
   stands right under one.
 

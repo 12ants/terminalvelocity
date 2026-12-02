@@ -163,6 +163,10 @@ function isWalkable(road: WorldRoad): boolean {
     && getRoadStyleKey(road.kind) !== 'highway';
 }
 
+/** Building parts elevated at least this high clear a walking person's head (CHARACTER.height = 1.8m)
+ * and do not block door sightlines or entry paths underneath them. */
+const OVERHANG_CLEARANCE = 2.2;
+
 /**
  * Whether the open line from (x, z) to (toX, toZ) crosses a wall of any of `buildings`
  * or runs over water. A building holding `inside`, a point just inside the wall the line
@@ -188,6 +192,7 @@ export function lineBlocked(
     buildings,
     (building) => {
       if (crossed) return;
+      if ((building.minHeight ?? 0) >= OVERHANG_CLEARANCE) return;
       if (inside && building.rings[0] && pointInRing(inside, building.rings[0])) return;
       for (const ring of building.rings) {
         for (let index = 0; index < ring.length && !crossed; index += 1) {
@@ -205,6 +210,33 @@ export function lineBlocked(
   return false;
 }
 
+/** Minimal road-elevation view needed by buildWalkableIndexJob to skip bridge ramps and
+ * tunnel cuttings without importing the full elevation profile module. */
+export interface WalkableRoadProfile {
+  tunnel?: 'tube' | 'approach';
+  samples: ReadonlyArray<{ distanceAlong: number; height: number; grade?: number }>;
+}
+
+/** Lifts past this metre threshold have parapets or approach walls that block walking off
+ * a doorway onto them. */
+const WALKABLE_MAX_LIFT = 1.0;
+
+function segmentLifted(profile: WalkableRoadProfile, along: number): boolean {
+  if (profile.tunnel) return true;
+  const samples = profile.samples;
+  if (!samples.length) return false;
+  let nearest = samples[0];
+  let best = Math.abs(nearest.distanceAlong - along);
+  for (let i = 1; i < samples.length; i += 1) {
+    const delta = Math.abs(samples[i].distanceAlong - along);
+    if (delta < best) {
+      best = delta;
+      nearest = samples[i];
+    }
+  }
+  return Math.abs(nearest.height - (nearest.grade ?? 0)) > WALKABLE_MAX_LIFT;
+}
+
 /**
  * The walkable surfaces of `roads`. `pavementAt` is how far a carriageway's sidewalk
  * reaches past its kerb at a point of it, 0 where it has none (the surface plan's own
@@ -215,16 +247,24 @@ export function* buildWalkableIndexJob(
   buildings: WorldBuilding[],
   water: readonly WorldArea[],
   pavementAt: (road: WorldRoad, point: LocalPoint) => number,
+  roadProfiles?: ReadonlyMap<string, WalkableRoadProfile>,
 ): Generator<void, WalkableIndex, void> {
   const capsules: Array<Capsule<WalkableKind>> = [];
   for (let index = 0; index < roads.length; index += 1) {
     const road = roads[index];
     if (isWalkable(road)) {
+      const profile = roadProfiles?.get(road.id);
+      if (profile?.tunnel) continue;
       const path = getRoadFamily(road.kind) === 'path';
       const halfWidth = road.width / 2;
+      let travelled = 0;
       for (let point = 1; point < road.points.length; point += 1) {
         const a = road.points[point - 1];
         const b = road.points[point];
+        const span = Math.hypot(b.x - a.x, b.z - a.z);
+        const midAlong = travelled + span * 0.5;
+        travelled += span;
+        if (profile && segmentLifted(profile, midAlong)) continue;
         const pavement = path ? 0 : pavementAt(road, { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
         capsules.push({
           ax: a.x, az: a.z, bx: b.x, bz: b.z,
@@ -268,8 +308,9 @@ export function buildWalkableIndex(
   buildings: WorldBuilding[],
   water: readonly WorldArea[],
   pavementAt: (road: WorldRoad, point: LocalPoint) => number,
+  roadProfiles?: ReadonlyMap<string, WalkableRoadProfile>,
 ): WalkableIndex {
-  const job = buildWalkableIndexJob(roads, buildings, water, pavementAt);
+  const job = buildWalkableIndexJob(roads, buildings, water, pavementAt, roadProfiles);
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;

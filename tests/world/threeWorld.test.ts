@@ -2095,7 +2095,10 @@ describe('Three.js world geometry', () => {
     mesh.geometry.computeBoundingBox();
     const roof = roofRecordsFor(scene, building.id)!.mesh;
     roof.geometry.computeBoundingBox();
-    expect(mesh.geometry.boundingBox!.max.y).toBeCloseTo(expectedBaseY + building.height, 5);
+    expect(mesh.geometry.boundingBox!.max.y).toBeCloseTo(
+      expectedBaseY + building.height + resolveRoofStyle(building).capLift,
+      5,
+    );
     expect(roof.geometry.boundingBox!.min.y).toBeCloseTo(
       expectedBaseY + building.height + resolveRoofStyle(building).capLift,
       5,
@@ -2866,7 +2869,11 @@ describe('Three.js world geometry', () => {
 
     const simpleWater = scene.getObjectByName('world:water-surface:water') as THREE.Mesh;
     expect((simpleWater.material as THREE.MeshStandardMaterial).normalMap).toBeNull();
-    expect(doorstepMesh(scene)).toBeUndefined();
+    // Functional doorsteps remain even with facadeDetails off so lifted doors stay reachable,
+    // while decorative details (rooftops, awnings, canopies) are omitted.
+    expect(doorstepMesh(scene)).toBeDefined();
+    expect(scene.getObjectByName('world:rooftop')).toBeUndefined();
+    expect(scene.getObjectByName('nacka-facades:door-canopies')).toBeUndefined();
   });
 
   it('draws a foam shoreline band alongside every water surface', () => {
@@ -3909,16 +3916,18 @@ describe('Three.js world geometry', () => {
       };
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene, { ...DEFAULT_WORLD_FEATURES, neonSigns: true });
+      world.setRenderOptions({ ...TEST_RENDER_OPTIONS, facadeDistance: 'far' });
       const data = worldData('maplibre');
-      // In the far corner of the skyline cell at the origin, its shop in front of it.
-      data.buildings[0].rings = [[{ x: 115, z: 115 }, { x: 127, z: 115 }, { x: 127, z: 123 }, { x: 115, z: 123 }]];
-      data.objects.push({ id: 'shop', kind: 'storefront', point: { x: 121, z: 112 }, properties: { class: 'bar' } });
+      // Inside cell (0, 0) and within the 200m near fade radius from both anchors below.
+      data.buildings[0].rings = [[{ x: 70, z: 0 }, { x: 82, z: 0 }, { x: 82, z: 8 }, { x: 70, z: 8 }]];
+      data.objects.push({ id: 'shop', kind: 'storefront', point: { x: 76, z: -3 }, properties: { class: 'bar' } });
       world.replace(data);
       expect(signBoards(scene)).toBe(1);
 
-      // Walking southwest, the street layer is built 100m on from the player, past the
-      // sign's 400m reach, while cell (0, 0) is still within the near tier's release margin.
-      world.setAnchor(-130, -90);
+      // Driving west, the street layer leads 240m ahead to (-365, 0), past the sign's 400m
+      // reach, while the building at 195m stays inside the 200m near facade radius.
+      world.setTravelSpeed(200);
+      world.setAnchor(-125, 0);
       world.updateVisibleBuildings();
       world.updateStreetDetail();
       expect(scene.getObjectByName('world:neon-signs:faces')).toBeUndefined();
@@ -4001,7 +4010,7 @@ describe('Three.js world geometry', () => {
       expect(skylineCovers(scene, 600, 0)).toBe(true);
     });
 
-    it('draws the skyline with each building\'s own facade grid, or the generic one when asked', () => {
+    it('matches each building\'s own facade window grid in both Matched and Simple skyline modes', () => {
       const gridOf = (distantBuildings: 'matched' | 'simple') => {
         const scene = new THREE.Scene();
         const world = createThreeWorld(scene);
@@ -4018,8 +4027,110 @@ describe('Three.js world geometry', () => {
       expect([matched.columns, matched.rows]).toEqual([wall.layout.columns, wall.layout.rows]);
       expect(matched.spacingX).toBeCloseTo(wall.profile.windowSpacingX, 5);
       expect(matched.spacingY).toBeCloseTo(wall.profile.windowSpacingY, 5);
+      // Simple uses solveBaseFacadeGrid, keeping the same window grid while skipping
+      // spatial context and full ornament solving on distant cells.
       const simple = gridOf('simple');
-      expect([simple.spacingX, simple.spacingY]).not.toEqual([matched.spacingX, matched.spacingY]);
+      expect([simple.columns, simple.rows]).toEqual([matched.columns, matched.rows]);
+      expect(simple.spacingX).toBeCloseTo(matched.spacingX, 5);
+      expect(simple.spacingY).toBeCloseTo(matched.spacingY, 5);
+    });
+
+    it('upgrades an edge skyline cell once full context-aware near facade records are solved', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.setRenderOptions(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
+      const data = worldOf(block('shop-block', 50, 0, 14));
+      data.objects.push({ id: 'poi-shop', kind: 'storefront', point: { x: 56, z: -2 }, properties: { shop: 'bakery' } });
+      // First build from far away so cell (0, 0) enters skylineMeshes as a distant Simple cell.
+      world.setAnchor(350, 0);
+      world.replace(data);
+      const before = skylineMeshes(scene).find((mesh) => mesh.name === 'world:skyline:0:0')!;
+      expect(before).toBeDefined();
+      const beforeDoor = before.geometry.getAttribute('aSkyDoor');
+      const hasDoorBefore = Array.from({ length: beforeDoor.count }, (_, i) => beforeDoor.getZ(i)).some((w) => w > 0);
+      expect(hasDoorBefore).toBe(false);
+
+      // Approach so cell (0, 0) becomes a near edge cell: buildBuildingsInto solves the
+      // context-aware facade (door + mapped storefront) and ensureSkylineFor upgrades the cell.
+      world.setAnchor(0, 0);
+      world.updateVisibleBuildings();
+      const after = skylineMeshes(scene).find((mesh) => mesh.name === 'world:skyline:0:0')!;
+      expect(after).toBeDefined();
+      expect(after).not.toBe(before);
+      const afterDoor = after.geometry.getAttribute('aSkyDoor');
+      const afterExtra = after.geometry.getAttribute('aSkyExtra');
+      expect(Array.from({ length: afterDoor.count }, (_, i) => afterDoor.getZ(i)).some((w) => w > 0)).toBe(true);
+      expect(Array.from({ length: afterExtra.count }, (_, i) => afterExtra.getW(i)).some((code) => code > 0)).toBe(true);
+    });
+
+    it('skips full facade emission for outer-cell overhang buildings beyond nearLodRadius + 2', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      // Performance nearBuildingDistance is 70m, while cell (0, 0) reaches (128, 128).
+      world.setRenderOptions(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
+      world.replace(worldOf(block('inner', 15, 0, 12), block('overhang', 110, 110, 12)));
+
+      const facadeIds = new Set<string>();
+      scene.traverse((child) => {
+        if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('nacka-facades:residential')) return;
+        const records = child.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
+        for (const record of records.slice(0, child.count)) facadeIds.add(record.id);
+      });
+      expect(facadeIds.has('inner')).toBe(true);
+      expect(facadeIds.has('overhang')).toBe(false);
+    });
+
+    it('clamps nearLodRadius to the first omitted cell when MAX_VISIBLE_BUILDINGS truncates the near tier', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.setRenderOptions({ ...applyQualityPreset(TEST_RENDER_OPTIONS, 'high'), retro: false });
+      // Cell (0, 0) holds 450 buildings; cell (1, 0) (starting at x = 128) holds 200,
+      // exceeding MAX_VISIBLE_BUILDINGS (600) while well inside High's 325m near distance.
+      const buildings = [];
+      for (let i = 0; i < 450; i += 1) {
+        buildings.push(block(`c0-${i}`, 4 + (i % 15) * 7, 4 + Math.floor(i / 15) * 4, 10));
+      }
+      for (let i = 0; i < 200; i += 1) {
+        buildings.push(block(`c1-${i}`, 132 + (i % 10) * 10, 4 + Math.floor(i / 10) * 5, 10));
+      }
+      world.replace(worldOf(...buildings));
+
+      let lodRadius = Infinity;
+      scene.traverse((child) => {
+        if (child instanceof THREE.InstancedMesh && child.material instanceof THREE.ShaderMaterial && child.name.startsWith('nacka-facades:')) {
+          lodRadius = child.material.uniforms.uLodRadius.value;
+        }
+      });
+      expect(lodRadius).toBeGreaterThan(0);
+      expect(lodRadius).toBeLessThanOrEqual(128);
+    });
+
+    it('enables directional shadow reception on visible edge skyline cells only under Balanced/High shadows', () => {
+      const runWith = (options: typeof TEST_RENDER_OPTIONS) => {
+        const scene = new THREE.Scene();
+        const world = createThreeWorld(scene);
+        world.setRenderOptions(options);
+        world.replace(worldOf(block('near', 20, 0), block('edge', 120, 40), block('far', 300, 0)));
+        const edge = skylineMeshes(scene).find((mesh) => mesh.name === 'world:skyline:0:0')!;
+        const far = skylineMeshes(scene).find((mesh) => mesh.name === 'world:skyline:2:0')!;
+        return {
+          edgeReceive: edge.receiveShadow,
+          edgeUniform: (edge.material as THREE.ShaderMaterial).uniforms.uReceiveShadow.value,
+          farReceive: far.receiveShadow,
+          farUniform: (far.material as THREE.ShaderMaterial).uniforms.uReceiveShadow.value,
+        };
+      };
+
+      const balanced = runWith({ ...applyQualityPreset(TEST_RENDER_OPTIONS, 'balanced'), retro: false });
+      expect(balanced.edgeReceive).toBe(true);
+      expect(balanced.edgeUniform).toBe(1);
+      expect(balanced.farReceive).toBe(false);
+      expect(balanced.farUniform).toBe(0);
+
+      const perf = runWith(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
+      expect(perf.edgeReceive).toBe(false);
+      expect(perf.edgeUniform).toBe(0);
+      expect(perf.farReceive).toBe(false);
     });
 
     it('casts no shadow from the skyline and lights its windows by the hour', () => {
@@ -4382,7 +4493,7 @@ describe('OSM2World world richness', () => {
     expect(fallback).toBeDefined();
     fallback.geometry.computeBoundingBox();
     expect(fallback.geometry.boundingBox!.min.y).toBeCloseTo(7, 4);
-    expect(fallback.geometry.boundingBox!.max.y).toBeCloseTo(18, 4);
+    expect(fallback.geometry.boundingBox!.max.y).toBeCloseTo(18 + resolveRoofStyle(data.buildings[0]).capLift, 4);
 
     // Downward-facing underside soffit normal exists at y = minHeight.
     const normals = fallback.geometry.getAttribute('normal');
@@ -4512,4 +4623,103 @@ describe('OSM2World world richness', () => {
     expect(parkedBodies.count).toBeGreaterThan(0);
     expect(world.getProps().some((prop) => prop.id.startsWith('parked-car:'))).toBe(true);
   });
+
+  it('keeps functional doorsteps and walkable treads active on the performance preset', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    world.setRenderOptions(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
+    const data = worldData('maplibre');
+    world.replace(data);
+
+    expect(doorstepMesh(scene)).toBeInstanceOf(THREE.InstancedMesh);
+    // Walk across the perimeter of the 12x8 building to confirm doorstepSurfaceAt finds the tread.
+    let foundTread: number | null = null;
+    for (let x = -2; x <= 14 && foundTread === null; x += 0.5) {
+      for (let z = -2; z <= 10 && foundTread === null; z += 0.5) {
+        const y = world.doorstepSurfaceAt(x, z, 0);
+        if (y !== null && y > 0.1) foundTread = y;
+      }
+    }
+    expect(foundTread).not.toBeNull();
+  });
+
+  it('does not let an unreachable tall stoop shadow a reachable lower pavement in doorstepSurfaceAt', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    // Steep southward drop: centroid at z=4 is at y=4, south wall at z=0 is at y=2 (stoop top ~4.0),
+    // while street runs just south at z=-6 with sidewalk at y~2.0.
+    const columns = 21;
+    const rows = 21;
+    const heights = new Float32Array(columns * rows);
+    for (let r = 0; r < rows; r += 1) {
+      const z = -80 + r * 8;
+      for (let c = 0; c < columns; c += 1) heights[r * columns + c] = Math.max(0, 2 + z * 0.5);
+    }
+    data.elevation = { minX: -80, minZ: -80, cellSize: 8, columns, rows, heights };
+    data.roads = [{ id: 'south-st', kind: 'residential', width: 8, points: [{ x: -40, z: -7 }, { x: 60, z: -7 }] }];
+    world.setRenderOptions({ ...TEST_RENDER_OPTIONS, terrain: { ...TEST_RENDER_OPTIONS.terrain, elevation: 1 } });
+    world.replace(data);
+
+    // At the top landing of the south stoop, asking from feetY = 0 (far below the landing)
+    // must NOT shadow a reachable surface if one exists, and asking from feetY = landing - 0.2
+    // must return the landing height.
+    let landingX = 6;
+    let landingZ = -0.3;
+    let landingY: number | null = null;
+    for (let x = 2; x <= 10 && landingY === null; x += 0.5) {
+      for (let z = -0.2; z >= -2.5 && landingY === null; z -= 0.2) {
+        const y = world.doorstepSurfaceAt(x, z, 3.8);
+        if (y !== null && y > 3.5) {
+          landingX = x;
+          landingZ = z;
+          landingY = y;
+        }
+      }
+    }
+    expect(landingY).not.toBeNull();
+    // From far below, the tall landing itself is filtered out (<= feetY + 0.60), rather than
+    // shadowing any reachable surface beneath it.
+    const fromBelow = world.doorstepSurfaceAt(landingX, landingZ, 0);
+    if (fromBelow !== null) expect(fromBelow).toBeLessThanOrEqual(0.6);
+  });
+
+  it('keeps generated street props clear of building doorways', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [{
+      id: 'frontage-block',
+      height: 16,
+      properties: { building: 'apartments' },
+      entrances: [{ point: { x: 6, z: 0 }, tags: {} }],
+      rings: [[{ x: 0, z: 0 }, { x: 12, z: 0 }, { x: 12, z: 8 }, { x: 0, z: 8 }]],
+    }];
+    // Street running parallel 5.5m south of the entrance wall so the pavement covers z = -1.5..0.
+    data.roads = [{ id: 'front-st', kind: 'residential', width: 8, points: [{ x: -60, z: -5.5 }, { x: 72, z: -5.5 }] }];
+    world.replace(data);
+
+    // Every generated street light or prop must keep clear of the door at (6, 0) facing (0, -1).
+    for (const lamp of world.getStreetLamps()) {
+      const distToDoor = Math.hypot(lamp.x - 6, lamp.z - (-0.6));
+      expect(distToDoor).toBeGreaterThan(0.9);
+    }
+  });
+
+  it('reports when the committed street layer covers the anchor and recovers after a street rebuild', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.roads = [{ id: 'long-st', kind: 'residential', width: 8, points: [{ x: -100, z: 0 }, { x: 900, z: 0 }] }];
+    world.replace(data);
+
+    expect(world.streetLayerCoversAnchor()).toBe(true);
+    // Teleport well beyond buildingDistance (500 m) into uncovered streets.
+    world.setAnchor(650, 0);
+    expect(world.streetLayerCoversAnchor()).toBe(false);
+
+    world.updateStreetDetail();
+    expect(world.streetLayerCoversAnchor()).toBe(true);
+  });
 });
+

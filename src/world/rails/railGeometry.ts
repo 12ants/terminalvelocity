@@ -52,6 +52,9 @@ export interface RailGeometryContext {
   skip(rail: WorldRailway, x: number, z: number): boolean;
   /** Sleepers are drawn within this of the point only: past it they are under a pixel. */
   detail: { x: number; z: number; radius: number };
+  /** Steel rail strips reach this far from `detail` (defaults to `detail.radius`): lets
+   * steel rails extend past dense sleeper reach without multiplying sleeper instances. */
+  railReach?: number;
   /**
    * Which part to build: the bed and the decks under it, which go with the ground and are
    * built with it, or the rails and sleepers on it, which are the street layer's and follow
@@ -203,11 +206,13 @@ export function* buildRailGeometryJob(rails: readonly WorldRailway[], context: R
   const sleepers: RailSleeper[] = [];
   const deckSpans: RailDeck[] = [];
   const reachSq = context.detail.radius ** 2;
+  const railRadius = Math.max(context.detail.radius, context.railReach ?? context.detail.radius);
+  const railReachSq = railRadius ** 2;
   const wantBed = context.draw !== 'detail';
   const wantDetail = context.draw !== 'bed';
   /** Past this, the detail pass has nothing to draw: it is asked round the player on every
    * street rebuild, and a line's far stations are not worth asking the ground about. */
-  const detailOnlySq = (context.detail.radius + STATION_STEP * 2) ** 2;
+  const detailOnlySq = (railRadius + STATION_STEP * 2) ** 2;
   let work = 0;
 
   for (let lineIndex = 0; lineIndex < rails.length; lineIndex += 1) {
@@ -272,7 +277,9 @@ export function* buildRailGeometryJob(rails: readonly WorldRailway[], context: R
       const b = stations[index];
       if (a.skipped || b.skipped) continue;
       const onBed = bedded && !a.crossing && !b.crossing;
-      const near = ((a.x + b.x) / 2 - context.detail.x) ** 2 + ((a.z + b.z) / 2 - context.detail.z) ** 2 <= reachSq;
+      const distSq = ((a.x + b.x) / 2 - context.detail.x) ** 2 + ((a.z + b.z) / 2 - context.detail.z) ** 2;
+      const near = distSq <= reachSq;
+      const nearRail = distSq <= railReachSq;
       if (onBed && !near && wantBed) {
         // Past the street's reach the track is a strip of stones a few pixels wide: one flat
         // quad, and no rails. Drawn whole there, the lines in range of a central build were
@@ -280,18 +287,18 @@ export function* buildRailGeometryJob(rails: readonly WorldRailway[], context: R
         const topA = a.base + BED_HEIGHT;
         const topB = b.base + BED_HEIGHT;
         bed.quad(at(a, -half, topA), at(a, half, topA), at(b, half, topB), at(b, -half, topB), true);
-      } else if (onBed && near) {
+      } else if (onBed && near && wantBed) {
         const topA = a.base + BED_HEIGHT;
         const topB = b.base + BED_HEIGHT;
-        if (wantBed) {
-          bed.quad(at(a, -bedTopHalf, topA), at(a, bedTopHalf, topA), at(b, bedTopHalf, topB), at(b, -bedTopHalf, topB), true);
-          for (const side of [-1, 1]) {
-            bed.quad(at(a, side * bedTopHalf, topA), at(a, side * half, a.base), at(b, side * half, b.base), at(b, side * bedTopHalf, topB), true);
-          }
+        bed.quad(at(a, -bedTopHalf, topA), at(a, bedTopHalf, topA), at(b, bedTopHalf, topB), at(b, -bedTopHalf, topB), true);
+        for (const side of [-1, 1]) {
+          bed.quad(at(a, side * bedTopHalf, topA), at(a, side * half, a.base), at(b, side * half, b.base), at(b, side * bedTopHalf, topB), true);
         }
-        const railA = topA + SLEEPER_HEIGHT;
-        const railB = topB + SLEEPER_HEIGHT;
-        for (const side of wantDetail ? [-1, 1] : []) {
+      }
+      if (onBed && nearRail && wantDetail) {
+        const railA = a.base + BED_HEIGHT + SLEEPER_HEIGHT;
+        const railB = b.base + BED_HEIGHT + SLEEPER_HEIGHT;
+        for (const side of [-1, 1]) {
           const inner = side * gaugeHalf - RAIL_WIDTH / 2;
           const outer = side * gaugeHalf + RAIL_WIDTH / 2;
           steel.quad(at(a, inner, railA + RAIL_HEIGHT), at(a, outer, railA + RAIL_HEIGHT), at(b, outer, railB + RAIL_HEIGHT), at(b, inner, railB + RAIL_HEIGHT), true);
@@ -299,8 +306,9 @@ export function* buildRailGeometryJob(rails: readonly WorldRailway[], context: R
             steel.quad(at(a, edge, railA), at(a, edge, railA + RAIL_HEIGHT), at(b, edge, railB + RAIL_HEIGHT), at(b, edge, railB), null);
           }
         }
-      } else if (wantDetail && !onBed && (near || !bedded)) {
-        // In the street: a tram's whole way, and a line's across a level crossing.
+      } else if (!onBed && ((!bedded && (wantBed || wantDetail)) || (wantDetail && nearRail))) {
+        // In the street: a tram's whole way (emitted in the bed surface pass too so trams
+        // carry on to the fog instead of stopping at detail reach) and a line's level crossing.
         const yA = a.base + EMBEDDED_LIFT;
         const yB = b.base + EMBEDDED_LIFT;
         for (const side of [-1, 1]) {

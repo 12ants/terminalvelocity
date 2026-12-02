@@ -4,6 +4,7 @@ import {
   applyQualityPreset,
   DEFAULT_RENDER_OPTIONS,
   groundCellSizeFor,
+  groundGridSpecFor,
   matchesQualityPreset,
   QUALITY_PRESETS,
   RENDER_OPTIONS_REVISION,
@@ -118,7 +119,24 @@ describe('render options', () => {
   it('cuts the ground on the grid the ground detail asks for, and none on the flat world', () => {
     expect(groundCellSizeFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(COARSE_ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(ELEVATION_CELL_SIZE);
+    expect(groundCellSizeFor({ groundDetail: 'ultra', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'fine', terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } })).toBeNull();
+    expect(groundGridSpecFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
+      outerCellSize: 16,
+      innerCellSize: 8,
+      innerZoom: 13,
+    });
+    expect(groundGridSpecFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
+      outerCellSize: 8,
+      innerCellSize: 4,
+      innerZoom: 14,
+    });
+    expect(groundGridSpecFor({ groundDetail: 'ultra', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
+      outerCellSize: 8,
+      innerCellSize: 2,
+      innerZoom: 15,
+    });
+    expect(groundGridSpecFor({ groundDetail: 'ultra', terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } })).toBeNull();
   });
 
   it('defaults the hidden-roads debug override off and normalizes it like any other flag', () => {

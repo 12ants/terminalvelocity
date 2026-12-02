@@ -523,14 +523,8 @@ export function resolveWallOrnament(input: {
   if (has('glazingTransom', recipe.glazingTransom) && wh >= 1.1) set('glazingTransom');
   if (has('glazingMullion', recipe.glazingMullion) && ww >= 0.8) set('glazingMullion');
   if (hasGrid && layout.rows >= 2 && has('railings', recipe.railings)) set('railings');
-  if (has('lightFrames', recipe.lightFrames)) set('lightFrames');
-
-  // Trim lighter than the wall reads on a dark wall and vanishes on a white one, which
-  // then takes a darker stone instead. Villas keep white on white: that is the house.
-  let trimTone = lerp(recipe.trim[0], recipe.trim[1], unit('trim'));
-  if (trimTone > 0 && style !== 'villa' && luminance(input.wallColor) > 0.66) trimTone = -0.22 - trimTone * 0.3;
-  // Some owners paint the dressing darker than the wall rather than lighter.
-  else if (trimTone > 0 && style !== 'villa' && unit('trim-dark') < DARK_TRIM_CHANCE) trimTone = -0.15 - trimTone * 0.35;
+  const { lightFrames, trimTone } = resolveBaseOrnamentAppearance(style, input.wallColor, unit);
+  if (lightFrames) set('lightFrames');
 
   return {
     style,
@@ -541,6 +535,30 @@ export function resolveWallOrnament(input: {
     groundTop: ground,
     ...(shopfront ? { shopfront } : {}),
   };
+}
+
+/**
+ * Fast building-level ornament colours (light-frame flag, trim tone, nominal plinth and
+ * cornice height) shared between near facades and Simple distant skylines so frame colour,
+ * plinth, and cornice match across the LOD crossfade without full ornament solving.
+ */
+export function resolveBaseOrnamentAppearance(
+  style: OrnamentStyle,
+  wallColor: string,
+  unit: (key: string) => number,
+): { lightFrames: boolean; trimTone: number; plinth: number; cornice: number } {
+  const recipe = RECIPES[style];
+  const richness = buildingRichness(unit);
+  const lightFrames = recipe.lightFrames > 0 && unit('lightFrames') < Math.min(1, recipe.lightFrames * richness);
+  // Trim lighter than the wall reads on a dark wall and vanishes on a white one, which
+  // then takes a darker stone instead. Villas keep white on white: that is the house.
+  let trimTone = lerp(recipe.trim[0], recipe.trim[1], unit('trim'));
+  if (trimTone > 0 && style !== 'villa' && luminance(wallColor) > 0.66) trimTone = -0.22 - trimTone * 0.3;
+  // Some owners paint the dressing darker than the wall rather than lighter.
+  else if (trimTone > 0 && style !== 'villa' && unit('trim-dark') < DARK_TRIM_CHANCE) trimTone = -0.15 - trimTone * 0.35;
+  const cornice = lerp(recipe.cornice[0], recipe.cornice[1], unit('cornice'))
+    * lerp(0.75, 1.2, Math.min(1, richness / RICHNESS_RANGE[1]));
+  return { lightFrames, trimTone, plinth: recipe.plinth, cornice };
 }
 
 /** The half-width and top of what a door occupies on its wall: its frame, a fanlight or

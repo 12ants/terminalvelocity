@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  constrainInnerSeam,
   decodeTerrarium,
   ELEVATION_TILE_SIZE,
   ElevationSampler,
@@ -8,6 +9,7 @@ import {
   elevationSamplerFor,
   elevationTileId,
   elevationTileKeys,
+  innerElevationLattice,
   resampleElevation,
   waterLevelAt,
   type ElevationLattice,
@@ -162,5 +164,59 @@ describe('waterLevelAt', () => {
     const sampler = new ElevationSampler(elevation, 1);
     const ring = [{ x: 64, z: 64 }, { x: 256, z: 64 }, { x: 256, z: 256 }, { x: 64, z: 256 }];
     expect(waterLevelAt(ring, sampler)).toBeCloseTo(1, 5);
+  });
+});
+
+describe('nested elevation grids and parent-tile overzoom', () => {
+  it('snaps innerElevationLattice to whole outer cells and constrains perimeter seams conformally', () => {
+    const outer = grid(21, 21, (c, r) => c * 0.8 + r * 0.5 + Math.sin(c * 0.4) * 2, 16);
+    const innerLattice = innerElevationLattice(outer, { minX: 50, maxX: 190, minZ: 40, maxZ: 210 }, 4)!;
+    expect(innerLattice).not.toBeNull();
+    expect((innerLattice.minX - outer.minX) % outer.cellSize).toBe(0);
+    expect((innerLattice.minZ - outer.minZ) % outer.cellSize).toBe(0);
+    expect(((innerLattice.columns - 1) * innerLattice.cellSize) % outer.cellSize).toBe(0);
+    expect(((innerLattice.rows - 1) * innerLattice.cellSize) % outer.cellSize).toBe(0);
+
+    const innerHeights = new Float32Array(innerLattice.columns * innerLattice.rows);
+    for (let r = 0; r < innerLattice.rows; r += 1) {
+      for (let c = 0; c < innerLattice.columns; c += 1) {
+        const x = innerLattice.minX + c * innerLattice.cellSize;
+        const z = innerLattice.minZ + r * innerLattice.cellSize;
+        innerHeights[r * innerLattice.columns + c] = 5 + Math.sin(x / 11) * 3 + Math.cos(z / 13) * 2;
+      }
+    }
+    const inner = { ...innerLattice, heights: innerHeights };
+    constrainInnerSeam(outer, inner);
+
+    const outerOnly = new ElevationSampler(outer, 1);
+    const nested = new ElevationSampler({ ...outer, inner }, 1);
+    const maxX = inner.minX + (inner.columns - 1) * inner.cellSize;
+    const maxZ = inner.minZ + (inner.rows - 1) * inner.cellSize;
+
+    // Along every perimeter edge (including quarter-points between outer nodes), outer and inner agree exactly.
+    for (let x = inner.minX; x <= maxX; x += 1) {
+      expect(nested.heightAt(x, inner.minZ)).toBeCloseTo(outerOnly.heightAt(x, inner.minZ), 4);
+      expect(nested.heightAt(x, maxZ)).toBeCloseTo(outerOnly.heightAt(x, maxZ), 4);
+    }
+    for (let z = inner.minZ; z <= maxZ; z += 1) {
+      expect(nested.heightAt(inner.minX, z)).toBeCloseTo(outerOnly.heightAt(inner.minX, z), 4);
+      expect(nested.heightAt(maxX, z)).toBeCloseTo(outerOnly.heightAt(maxX, z), 4);
+    }
+    // Strictly inside inner, nested answers inner's finer relief rather than outer's.
+    const cx = inner.minX + 20;
+    const cz = inner.minZ + 20;
+    expect(nested.heightAt(cx, cz)).toBeCloseTo(5 + Math.sin(cx / 11) * 3 + Math.cos(cz / 13) * 2, 4);
+  });
+
+  it('overzooms parent z13 tiles when z14 tiles are absent', () => {
+    const lattice = elevationLattice({ minX: -128, maxX: 128, minZ: -128, maxZ: 128 }, 4)!;
+    // Provide only z13 tiles carrying a smooth linear eastward ramp, while requesting z14.
+    const z13Lattice = elevationLattice({ minX: -192, maxX: 192, minZ: -192, maxZ: 192 }, 8)!;
+    const parentTiles = tilesFor(z13Lattice, (x) => 10 + x * 0.05);
+    const resampled = resampleElevation(ORIGIN, lattice, parentTiles, 14, 13)!;
+    expect(resampled).not.toBeNull();
+    const sampler = new ElevationSampler(resampled, 1);
+    expect(sampler.heightAt(100, 0)).toBeGreaterThan(sampler.heightAt(-100, 0) + 1.5);
+    expect(resampled.heights.every(Number.isFinite)).toBe(true);
   });
 });

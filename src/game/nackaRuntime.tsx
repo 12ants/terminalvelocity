@@ -31,7 +31,7 @@ import {
 } from '@/game/camera/cameraSettings';
 import { rankNearbyPlaces, type NearbyItem } from './nearbyPlaces';
 import { accumulateFixedSteps } from './fixedTimestep';
-import { createGroundSpeed, WORLD_BUILD_BUDGET_MS, worldBuildBudgetMs } from './worldBuildBudget';
+import { createGroundSpeed, FAST_WORLD_BUILD_BUDGET_MS, WORLD_BUILD_BUDGET_MS, worldBuildBudgetMs } from './worldBuildBudget';
 import { createTransformHistory, presentInterpolated, recordTick, restoreSimulated } from './renderInterpolation';
 import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, WORLD_DATA_RADIUS } from './config';
 import { AT_HOME, ORIGIN_NAME, WORLD_ORIGIN } from './worldOrigin';
@@ -84,12 +84,14 @@ import {
   RENDER_QUALITY,
   fogDensityFor,
   groundCellSizeFor,
+  groundGridSpecFor,
   resolveEffectiveRenderQuality,
   shadowQualityFor,
   type EffectiveRenderQuality,
+  type GroundGridSpec,
   type RenderOptions,
 } from '@/world/render/renderOptions';
-import { ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
@@ -648,7 +650,7 @@ function carryDrivenBody(
  * a passing train shoves it out of (trainBodies.ts). */
 const WALKER_SOLIDS = CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS;
 /** Trains are drawn within this of the player: past the skyline's fog on every tier. */
-const TRAIN_REACH = 1_300;
+const TRAIN_REACH = 2_100;
 /** The ridden train's seat over its last car's rail heads: about where a rider's eyes are. */
 const TRAIN_SEAT_LIFT = 2;
 /** How close the pill must be to the car's centre for ENTER to come up, on the ground
@@ -1129,7 +1131,7 @@ const PRELOAD_MIN_SPEED = 2;
 /** How far the bus has to travel since the last route-corridor fetch before the next leg
  * is due. Kept well under BUS_CORRIDOR_LOOKAHEAD_METERS so the next leg is always fetched
  * with plenty of the current one still unconsumed ahead of the bus. */
-const BUS_CORRIDOR_RESTREAM_METERS = 1_200;
+const BUS_CORRIDOR_RESTREAM_METERS = 750;
 /** How far ahead of the bus each fetched corridor leg reaches. Comfortably past
  * WORLD_DATA_RADIUS.terrain so a long ride actually finds new ground, not data the
  * initial disc load already covered. */
@@ -1180,12 +1182,12 @@ export async function resolveWorldData(
   center: LngLat,
   signal: AbortSignal,
   corridor: WorldDataCorridor | undefined,
-  groundCell: number | null = ELEVATION_CELL_SIZE,
+  ground: number | GroundGridSpec | null = ELEVATION_CELL_SIZE,
 ): Promise<WorldData> {
   // Alongside the map data rather than after it: the two come from different hosts, and
   // the precomputed area carries no ground of its own (see WorldData.elevation).
-  const withElevation = groundCell !== null
-    ? startSnapshotElevation(WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, corridor, signal, groundCell)
+  const withElevation = ground !== null
+    ? startSnapshotElevation(WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, corridor, signal, ground)
     : async (data: WorldData) => data;
   const precomputed = await lookupPrecomputedArea(cacheKey, WORLD_ORIGIN, signal);
   sys('stream', () => precomputed ? 'precomputed area found: nothing to fetch or decode' : 'no precomputed area: reading tiles');
@@ -1195,8 +1197,19 @@ export async function resolveWorldData(
   if (!hasMapData(data)) {
     throw new Error('World source returned insufficient map data');
   }
-  sys('stream', () => groundCell !== null ? `waiting for the elevation tiles (${groundCell}m grid)` : 'flat world (Hills 0): no elevation fetched');
+  sys('stream', () => ground !== null ? `waiting for the elevation tiles (${describeGroundGrid(ground)})` : 'flat world (Hills 0): no elevation fetched');
   return withElevation(data);
+}
+
+function describeGroundGrid(ground: number | GroundGridSpec): string {
+  if (typeof ground === 'number') return `${ground}m grid`;
+  return `${ground.innerCellSize}/${ground.outerCellSize}m z${ground.innerZoom} grid`;
+}
+
+function groundGridKey(ground: number | GroundGridSpec | null): string | null {
+  if (ground === null) return null;
+  if (typeof ground === 'number') return `${ground}`;
+  return `${ground.outerCellSize}x${ground.innerCellSize}z${ground.innerZoom}`;
 }
 
 /**
@@ -1209,13 +1222,28 @@ export function groundCellFor(options: RenderOptions): number | null {
   return groundCellSizeFor(options);
 }
 
+/** The nested elevation grid spec a snapshot loaded under these options needs, or null when flat. */
+export function groundGridFor(options: RenderOptions): GroundGridSpec | null {
+  return groundGridSpecFor(options);
+}
+
 /** The snapshot cache's key: a flat snapshot carries no ground, and a snapshot on one grid
  * is not the ground a load wanting another is to stand on, so neither may be handed to it.
- * The 8m grid keeps the bare key. The precomputed area is still looked up by worldCacheKey
- * alone; it never carries ground of its own. */
-export function snapshotCacheKey(baseKey: string, groundCell: number | null): string {
-  if (groundCell === null) return `${baseKey}:flat`;
-  return groundCell === ELEVATION_CELL_SIZE ? baseKey : `${baseKey}:ground${groundCell}`;
+ * The standard 8m / fine (4/8m z14) grid keeps the bare key. The precomputed area is still
+ * looked up by worldCacheKey alone; it never carries ground of its own. */
+export function snapshotCacheKey(baseKey: string, ground: number | GroundGridSpec | null): string {
+  if (ground === null) return `${baseKey}:flat`;
+  if (typeof ground === 'number') {
+    return ground === ELEVATION_CELL_SIZE ? baseKey : `${baseKey}:ground${ground}`;
+  }
+  if (
+    ground.outerCellSize === ELEVATION_CELL_SIZE
+    && ground.innerCellSize === FINE_ELEVATION_CELL_SIZE
+    && ground.innerZoom === ELEVATION_INNER_TILE_ZOOM
+  ) {
+    return baseKey;
+  }
+  return `${baseKey}:ground${ground.outerCellSize}x${ground.innerCellSize}z${ground.innerZoom}`;
 }
 
 function endShaderWarmup(state: { phase: string; warmup: ShaderWarmup | null; timer: number }): void {
@@ -1768,9 +1796,11 @@ function WorldScene({
     const roof = buildingLayerRef.current?.roofSurfaceAt(x, z, feetY) ?? null;
     // A doorstep or stoop has no collider (see doorstepSurfaceAt): its tread is footing.
     const step = worldRef.current?.doorstepSurfaceAt(x, z, feetY) ?? null;
+    const placeStep = placesRef.current?.stepSurfaceAt(x, z, feetY) ?? null;
     let best = top;
     if (roof !== null && (best === null || roof > best)) best = roof;
     if (step !== null && (best === null || step > best)) best = step;
+    if (placeStep !== null && (best === null || placeStep > best)) best = placeStep;
     return best;
   }, []);
   /**
@@ -1897,10 +1927,10 @@ function WorldScene({
     streaming: boolean;
     corridor?: WorldDataCorridor;
   } | null>(null);
-  /** The ground grid the latest world load asked for (groundCellFor), null for none.
+  /** The ground grid the latest world load asked for (groundGridKey), null for none.
    * Turning Hills up from 0 reloads the world when it asked for none, since that snapshot
    * has none to raise, and a quality whose grid differs reloads it onto that grid. */
-  const groundRequestedRef = useRef<number | null>(null);
+  const groundRequestedRef = useRef<string | null>(null);
   /** The first world's load-stage marks (performance/loadMarks.ts): set once, never per
    * stream or teleport. */
   const firstLoadMarksRef = useRef<'pending' | 'loading' | 'done'>('pending');
@@ -2673,18 +2703,18 @@ function WorldScene({
       const controller = new AbortController();
       activeControllerRef.current = controller;
       const cacheKey = worldCacheKey(source, center, corridor);
-      const groundCell = groundCellFor(controlRef.current.renderOptions);
-      groundRequestedRef.current = groundCell;
+      const groundGrid = groundGridFor(controlRef.current.renderOptions);
+      groundRequestedRef.current = groundGridKey(groundGrid);
       const loadStartedAt = performance.now();
       const tilesBefore = { ...getTileSourceDiagnostics() };
       sys('stream', () => `load #${request} (${corridor ? 'bus route corridor' : streaming ? 'streamed' : 'first'}) at `
         + `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}: snapshot `
-        + `${worldDataCache.has(snapshotCacheKey(cacheKey, groundCell)) ? 'already cached' : 'to load'}, ${groundCell !== null ? `on a ${groundCell}m ground grid` : 'flat'}`);
+        + `${worldDataCache.has(snapshotCacheKey(cacheKey, groundGrid)) ? 'already cached' : 'to load'}, ${groundGrid !== null ? `on a ${describeGroundGrid(groundGrid)}` : 'flat'}`);
       worldDataCacheRef.current.load(
-        snapshotCacheKey(cacheKey, groundCell),
+        snapshotCacheKey(cacheKey, groundGrid),
         // Explicitly foreground: this corridor is about to be the world on screen, not a
         // route-finding fetch queued behind it — see WorldDataProvider.load's priority.
-        signal => resolveWorldData(cacheKey, center, signal, corridor, groundCell),
+        signal => resolveWorldData(cacheKey, center, signal, corridor, groundGrid),
         controller.signal,
       ).then((loaded) => {
         if (disposedRef.current || request !== generationRef.current) {
@@ -2787,7 +2817,7 @@ function WorldScene({
       // still in flight is replaced the same way, in the mode it started in. Hills down to 0
       // loads nothing: the flat world ignores whatever grid the snapshot has.
       const last = lastLoadRef.current;
-      const wantedGround = groundCellFor(options);
+      const wantedGround = groundGridKey(groundGridFor(options));
       if (last && wantedGround !== null && wantedGround !== groundRequestedRef.current) {
         loadWorld(last.source, last.center, last.streaming || worldReadyRef.current, last.corridor);
       }
@@ -2883,6 +2913,7 @@ function WorldScene({
         placeGtaVehicle(ridden, local.x, groundHeightAt(local.x, local.z), local.z, bodyHeading(ridden.body));
         velocityRef.current = 0;
         boomOcclusionRef.current.limit = Infinity;
+        groundSpeedRef.current.reset(local.x, local.z);
         return true;
       }
       car.position.x = local.x;
@@ -2905,14 +2936,18 @@ function WorldScene({
         personVerticalRef.current.grounded = true;
         // Whatever bus it was standing in is not here any more.
         insideBusRef.current = false;
+        groundSpeedRef.current.reset(x, z);
       } else if (controlRef.current.mode === 'blob') {
         const x = local.x - Math.cos(blob.rotation.y) * CAR.alightSideOffset;
         const z = local.z + Math.sin(blob.rotation.y) * CAR.alightSideOffset;
+        groundSpeedRef.current.reset(x, z);
         const settled = settleOnSurface(x, z);
         blob.position.set(x, settled.y, z);
         blobSwimRef.current = { swimming: settled.swimming, vx: 0, vz: 0 };
         blobVerticalRef.current.verticalVelocity = 0;
         blobVerticalRef.current.grounded = true;
+      } else {
+        groundSpeedRef.current.reset(local.x, local.z);
       }
       velocityRef.current = 0;
       // The boom goes with the body (see followCamera), but a limit set by a wall at the
@@ -4453,7 +4488,13 @@ function WorldScene({
     const behindCurtain = !!pending && pending.status.mode === 'initial';
     // Behind the curtain the timer loop is doing the real work (see
     // CURTAIN_BUILD_BUDGET_MS); this frame only needs to observe where it got to.
-    const buildBudget = worldBuildBudgetMs(groundSpeedRef.current.speed());
+    const baseBudget = worldBuildBudgetMs(groundSpeedRef.current.speed());
+    // After a teleport or resume outside the committed street layer, the player stands
+    // without local pavements, lamps, or rail sleepers; lend the builder the fast-driving
+    // share until the new street layer swaps in (already excluded from renderBudget below).
+    const buildBudget = !behindCurtain && !world.streetLayerCoversAnchor()
+      ? Math.max(baseBudget, FAST_WORLD_BUILD_BUDGET_MS)
+      : baseBudget;
     const pumpStarted = performance.now();
     const building = behindCurtain ? world.isBuilding() : world.pump(buildBudget);
     // The share past the base budget that speed bought the builder, which the render budget
@@ -5020,7 +5061,11 @@ function WorldScene({
             personVertical.verticalVelocity = CHARACTER.jumpVelocity;
             personVertical.grounded = false;
           } else {
-            person.position.y = THREE.MathUtils.lerp(person.position.y, groundY + bob, 1 - Math.exp(-dt / CHARACTER.groundSnapTau));
+            const targetY = groundY + bob;
+            // Fast upward snap keeps sprinting up multi-step stoops and stairways inside
+            // DOORSTEP_STEP_REACH (0.60m), while downward movement stays smoothly eased.
+            const snapTau = targetY > person.position.y ? CHARACTER.groundSnapTau * 0.15 : CHARACTER.groundSnapTau;
+            person.position.y = THREE.MathUtils.lerp(person.position.y, targetY, 1 - Math.exp(-dt / snapTau));
           }
         }
         if (!personVertical.grounded && personClimbTop === null && !stroke.swimming) {
@@ -6028,8 +6073,10 @@ function WorldScene({
           .addScaledVector(flashlightAimRef.current, FLASHLIGHT_REACH);
       }
     }
-    world.setAnchor(active.position.x, active.position.z);
-    world.setTravelSpeed(groundSpeedRef.current.sample(active.position.x, active.position.z, rawDelta));
+    const freecamActive = control.cameraMode === 'freecam' && !freecamSeedPendingRef.current;
+    const anchorPos = freecamActive ? freecamPositionRef.current : active.position;
+    world.setAnchor(anchorPos.x, anchorPos.z);
+    world.setTravelSpeed(groundSpeedRef.current.sample(anchorPos.x, anchorPos.z, rawDelta));
     // The world reports its builds only while the developer's system log is on.
     const systemLogging = isSystemLogging();
     if (systemLogging !== worldLoggingRef.current) {
@@ -6666,8 +6713,11 @@ function WorldScene({
         // the snapshot is fetched round where its roads will be built round.
         const speed = groundSpeedRef.current.speed();
         const aheadDistance = STREAM_AHEAD_DISTANCE + streamLeadMeters(speed);
-        const focusX = active.position.x + Math.sin(activeHeading) * aheadDistance;
-        const focusZ = active.position.z + Math.cos(activeHeading) * aheadDistance;
+        const streamPos = freecamActive ? freecamPositionRef.current : active.position;
+        // Freecam looks along (-sin yaw, -cos yaw), opposite the vehicle heading convention.
+        const streamHeading = freecamActive ? freecamYawRef.current + Math.PI : activeHeading;
+        const focusX = streamPos.x + Math.sin(streamHeading) * aheadDistance;
+        const focusZ = streamPos.z + Math.cos(streamHeading) * aheadDistance;
         let sinceRestream = streamAnchorRef.current.distanceTo(new THREE.Vector2(focusX, focusZ));
 
         if (sinceRestream > STREAM_RESTREAM_DISTANCE) {
@@ -6697,12 +6747,12 @@ function WorldScene({
           // The next restream's own centre, if the player keeps on as they are going: so the
           // restream finds its snapshot loaded (or loading) under the very same key.
           const predicted = predictStreamCenter(
-            { x: active.position.x, z: active.position.z },
-            activeHeading,
+            { x: streamPos.x, z: streamPos.z },
+            streamHeading,
             aheadDistance + Math.max(0, STREAM_RESTREAM_DISTANCE - sinceRestream) + speed * STREAM_CHECK_INTERVAL_MS / 2_000,
           );
           const predictedLngLat = localToLngLat(WORLD_ORIGIN, predicted);
-          const preloadGround = groundCellFor(controlRef.current.renderOptions);
+          const preloadGround = groundGridFor(controlRef.current.renderOptions);
           const predictedKey = snapshotCacheKey(worldCacheKey('maplibre', predictedLngLat), preloadGround);
           // Kept even when it is cached already (a lap of the same streets), for the
           // restream to load the cached one rather than its own centre from scratch.

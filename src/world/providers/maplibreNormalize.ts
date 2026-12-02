@@ -355,9 +355,23 @@ function finishAccumulator(
 ): Omit<WorldData, 'source'> {
   markInnerWaterEdges(acc.water);
   annotateWorshipBuildings(buildings, acc.objects);
+  // Railway station labels drive train stops and timetables: keep every mapped station
+  // even in dense city-centre snapshots whose POIs exceed the 500-label cap.
+  let labels = acc.labels;
+  if (labels.length > 500) {
+    const stations: typeof labels = [];
+    const others: typeof labels = [];
+    for (const label of labels) {
+      if (label.category === 'POI' && label.detail === 'railway') stations.push(label);
+      else others.push(label);
+    }
+    labels = stations.length >= 500
+      ? stations
+      : [...stations, ...others.slice(0, 500 - stations.length)];
+  }
   return {
     roads: acc.roads, buildings, water: acc.water, parks: acc.parks,
-    labels: acc.labels.slice(0, 500), objects: acc.objects, railways: acc.railways,
+    labels, objects: acc.objects, railways: acc.railways,
     ...(acc.waterways.length ? { waterways: acc.waterways } : {}),
     ...(acc.plazas.length ? { plazas: acc.plazas } : {}),
   };

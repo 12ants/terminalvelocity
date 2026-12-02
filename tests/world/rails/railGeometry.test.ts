@@ -135,4 +135,22 @@ describe('buildRailGeometry', () => {
     expect(box(built.bed!).max.z).toBeLessThanOrEqual(52);
     expect(box(built.rails!).max.z).toBeLessThanOrEqual(52);
   });
+
+  it('emits tram embedded rails in the bed pass across full reach and extends steel rails to railReach', () => {
+    const tramSurface = buildRailGeometry([line('tram', { points: [{ x: 0, z: 0 }, { x: 0, z: 900 }] })], flat({
+      draw: 'bed',
+      detail: { x: 0, z: 0, radius: 100 },
+    }));
+    expect(tramSurface.bed).toBeNull();
+    expect(tramSurface.embedded).not.toBeNull();
+    expect(box(tramSurface.embedded!).max.z).toBeCloseTo(900, 0);
+
+    const railDetail = buildRailGeometry([line('rail', { points: [{ x: 0, z: 0 }, { x: 0, z: 500 }] })], flat({
+      draw: 'detail',
+      detail: { x: 0, z: 0, radius: 100 },
+      railReach: 300,
+    }));
+    expect(box(railDetail.rails!).max.z).toBeGreaterThan(290);
+    expect(Math.max(...railDetail.sleepers.map((s) => s.z))).toBeLessThanOrEqual(100);
+  });
 });

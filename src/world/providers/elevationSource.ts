@@ -71,11 +71,37 @@ export function getElevationSourceDiagnostics(): Readonly<ElevationSourceDiagnos
   return { ...diagnostics };
 }
 
+const LOCAL_ELEVATION_MANIFEST_URL = '/worldcache/elevation/manifest.json';
+
+/** Shipped offline elevation tile IDs from vendor/worldcache/elevation/manifest.json, or
+ * null if the manifest could not be read (fall back to trying local paths directly). */
+let localElevationPromise: Promise<Set<string> | null> | null = null;
+
+function localElevationSet(): Promise<Set<string> | null> {
+  if (localElevationPromise) return localElevationPromise;
+  localElevationPromise = (async () => {
+    try {
+      const response = await fetch(LOCAL_ELEVATION_MANIFEST_URL);
+      if (!response.ok) {
+        if (response.status !== 404) localElevationPromise = null;
+        return null;
+      }
+      const manifest = await response.json() as { tiles?: unknown };
+      return Array.isArray(manifest.tiles) ? new Set(manifest.tiles.map(String)) : null;
+    } catch {
+      localElevationPromise = null;
+      return null;
+    }
+  })();
+  return localElevationPromise;
+}
+
 /** Test/teardown hook, the same contract as resetTileSource. */
 export function resetElevationSource(): void {
   cache.clear();
   pending.clear();
   missingTiles.clear();
+  localElevationPromise = null;
   for (const key of Object.keys(diagnostics) as Array<keyof ElevationSourceDiagnostics>) diagnostics[key] = 0;
 }
 
@@ -112,14 +138,18 @@ async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Arr
   const id = elevationTileId(key);
   if (missingTiles.has(id)) return null;
   const tileDb = getTileDbCache();
+  const localSet = await localElevationSet();
+  if (signal.aborted) throw signal.reason;
   let response: Response | undefined;
-  try {
-    response = await fetch(`/worldcache/elevation/${id}.webp`, { signal });
-    // A dev server answers a missing public file with index.html and a 200.
-    if (response.ok && !(response.headers.get('content-type') ?? '').includes('image')) response = undefined;
-    else if (response.ok) diagnostics.localHits += 1;
-  } catch (error) {
-    if (signal.aborted) throw error;
+  if (localSet === null || localSet.has(id)) {
+    try {
+      response = await fetch(`/worldcache/elevation/${id}.webp`, { signal });
+      // A dev server answers a missing public file with index.html and a 200.
+      if (response.ok && !(response.headers.get('content-type') ?? '').includes('image')) response = undefined;
+      else if (response.ok) diagnostics.localHits += 1;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
   }
   if (response && response.ok) {
     return decodeTile(await response.blob());
@@ -305,8 +335,23 @@ export async function loadWorldElevation(
 
   const outerKeys = elevationTileKeys(origin, outerLattice, ELEVATION_TILE_ZOOM);
   // Request tiles covering the widest smoothing apron we might need (z13 fallback uses apron 2).
-  const innerKeys = innerLattice ? elevationTileKeys(origin, innerLattice, innerZoom, 2) : [];
-  const allKeys = outerKeys.concat(innerKeys);
+  const innerKeys = innerLattice && innerZoom > ELEVATION_TILE_ZOOM
+    ? elevationTileKeys(origin, innerLattice, innerZoom, 2)
+    : [];
+  const seenKeys = new Set<string>();
+  const allKeys: Array<{ key: ChunkKey; isInner: boolean }> = [];
+  for (const key of outerKeys) {
+    const id = elevationTileId(key);
+    if (seenKeys.has(id)) continue;
+    seenKeys.add(id);
+    allKeys.push({ key, isInner: false });
+  }
+  for (const key of innerKeys) {
+    const id = elevationTileId(key);
+    if (seenKeys.has(id)) continue;
+    seenKeys.add(id);
+    allKeys.push({ key, isInner: true });
+  }
   const tiles = new Map<string, Float32Array | null>();
   let innerBestZoom = ELEVATION_TILE_ZOOM;
   let next = 0;
@@ -314,11 +359,11 @@ export async function loadWorldElevation(
     while (next < allKeys.length) {
       const index = next;
       next += 1;
-      const key = allKeys[index];
+      const { key, isInner } = allKeys[index];
       const resolved = await tileWithFallback(key, signal);
       if (resolved) {
         tiles.set(elevationTileId(resolved.key), resolved.heights);
-        if (index >= outerKeys.length && resolved.key.z > innerBestZoom) {
+        if (isInner && resolved.key.z > innerBestZoom) {
           innerBestZoom = resolved.key.z;
         }
       } else {
@@ -330,31 +375,21 @@ export async function loadWorldElevation(
   await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_ELEVATION_FETCHES, allKeys.length) }, worker));
   if (![...tiles.values()].some(Boolean)) return undefined;
 
-  const outerJob = resampleElevationJob(origin, outerLattice, tiles, ELEVATION_TILE_ZOOM);
-  let outer: WorldElevation | null = null;
-  for (let step = outerJob.next(); ; step = outerJob.next()) {
-    if (signal.aborted) throw signal.reason;
-    if (step.done) {
-      outer = step.value;
-      break;
+  const runResample = async (job: Generator<void, WorldElevation | null, void>): Promise<WorldElevation | null> => {
+    for (let step = job.next(); ; step = job.next()) {
+      if (signal.aborted) throw signal.reason;
+      if (step.done) return step.value;
+      await nextTask();
     }
-    await nextTask();
-  }
+  };
+
+  const outer = await runResample(resampleElevationJob(origin, outerLattice, tiles, ELEVATION_TILE_ZOOM));
   if (!outer) return undefined;
   if (!innerLattice) return outer;
 
   // Use the highest zoom actually loaded for the inner patch to choose smoothing passes so
   // an offline/fallback z13 patch still removes 0.25m terracing while z14/z15 stay crisp.
-  const innerJob = resampleElevationJob(origin, innerLattice, tiles, innerZoom, innerBestZoom);
-  let inner: WorldElevation | null = null;
-  for (let step = innerJob.next(); ; step = innerJob.next()) {
-    if (signal.aborted) throw signal.reason;
-    if (step.done) {
-      inner = step.value;
-      break;
-    }
-    await nextTask();
-  }
+  const inner = await runResample(resampleElevationJob(origin, innerLattice, tiles, innerZoom, innerBestZoom));
   if (!inner) return outer;
   constrainInnerSeam(outer, inner);
   return { ...outer, inner };
