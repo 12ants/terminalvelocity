@@ -11,9 +11,11 @@ import * as THREE from 'three';
 import { createBody, type RigidBody } from '@/physics/rigidBody';
 import { box, CATEGORY_ALL, CATEGORY_BUILDINGS, CATEGORY_PROPS, collider } from '@/physics/types';
 import type { PhysicsWorld } from '@/physics/world';
+import { doorstepTreadAt, type DoorstepSurface } from '@/world/buildings/doorstep';
 import { insidePlace, placeLayout, type PlaceLayout, type PlaceSolid, type PlaceSpot } from '@/world/places/placeLayout';
-import { boxSpan, buildPlaceModelJob, placeGround, placeResolver, type PlaceGround, type PlaceModel } from '@/world/places/placeMesh';
+import { boxSpan, buildPlaceModelJob, placeExteriorSteps, placeGround, placeResolver, type PlaceGround, type PlaceModel } from '@/world/places/placeMesh';
 import { rectToLocal, rectToWorld } from '@/world/places/placeRect';
+import { DOORSTEP_STEP_REACH } from '@/world/threeWorld';
 import type { WorldPlace } from '@/world/types';
 import { doorOpenness, initialPlaceState, placeMemoryOf, pressSpot, spotPrompt, tubeLevel, type PlaceState, type PlaceUse, type TakeItems } from './placeState';
 import type { PlaceMemory } from './placeSave';
@@ -48,6 +50,8 @@ interface Built {
   layout: PlaceLayout;
   ground: PlaceGround;
   model: PlaceModel;
+  stepSurface: DoorstepSurface | null;
+  doorGroundY: number;
   bodies: RigidBody[] | null;
   doorBodies: RigidBody[];
   /** The door opening the door's bodies stand for. */
@@ -101,6 +105,8 @@ export interface PlaceLayer {
   use(target: PlaceSpotTarget, t: number, take: TakeItems): PlaceUse;
   /** Whether (x, y, z) is in a place's room. */
   insideAt(x: number, y: number, z: number): boolean;
+  /** World height of a built place's exterior step tread under (x, z) reachable from `feetY`, or null. */
+  stepSurfaceAt(x: number, z: number, feetY: number): number | null;
   /** The snapshot's places, built or not, nearest the player first, for the dev bridge. */
   summary(): PlaceSummary[];
   dispose(): void;
@@ -221,10 +227,20 @@ export function createPlaceLayer(
     pending = { place, previous, layout, ground, job: buildPlaceModelJob(place, layout, ground) };
   };
 
+  const doorOutsideGround = (place: WorldPlace, layout: PlaceLayout, sample: (x: number, z: number) => number): number => {
+    const outside = rectToWorld(place.shop, layout.door.x, place.shop.halfDepth + 0.15);
+    return sample(outside.x, outside.z);
+  };
+
   /** A built model in the scene, in place of what was there of the place before. */
   const finishBuild = ({ place, previous, layout, ground }: Pending, model: PlaceModel) => {
     group.add(model.group);
-    const entry: Built = { place, layout, ground, model, bodies: null, doorBodies: [], doorBodiesAt: null, stale: false, cut: false, dark: false };
+    const { surface: stepSurface } = placeExteriorSteps(place, layout, ground);
+    const doorGroundY = doorOutsideGround(place, layout, ground.groundAt);
+    const entry: Built = {
+      place, layout, ground, model, stepSurface, doorGroundY,
+      bodies: null, doorBodies: [], doorBodiesAt: null, stale: false, cut: false, dark: false,
+    };
     if (previous) {
       const hadBodies = !!previous.bodies;
       removeBodies(previous);
@@ -281,7 +297,12 @@ export function createPlaceLayer(
         lastTerrain = terrain;
         for (const entry of built.values()) {
           const fresh = placeGround(entry.place, groundAt);
-          if (Math.abs(fresh.floorY - entry.ground.floorY) > 0.02 || Math.abs(fresh.canopyY - entry.ground.canopyY) > 0.02) entry.stale = true;
+          const freshDoorGround = doorOutsideGround(entry.place, entry.layout, groundAt);
+          if (
+            Math.abs(fresh.floorY - entry.ground.floorY) > 0.02
+            || Math.abs(fresh.canopyY - entry.ground.canopyY) > 0.02
+            || Math.abs(freshDoorGround - entry.doorGroundY) > 0.02
+          ) entry.stale = true;
         }
       }
       // Drop the far; build (or build again) the nearest that needs it, one a frame.
@@ -373,6 +394,18 @@ export function createPlaceLayer(
         if (insidePlace(entry.place, x, z) && y > entry.ground.floorY - 0.5 && y < entry.ground.floorY + entry.layout.ceiling) return true;
       }
       return false;
+    },
+    stepSurfaceAt(x, z, feetY) {
+      let best: number | null = null;
+      for (const entry of built.values()) {
+        if (!entry.stepSurface) continue;
+        if (distanceTo(entry.place, x, z) > 60) continue;
+        const tread = doorstepTreadAt(entry.stepSurface, x, z);
+        if (tread !== null && tread <= feetY + DOORSTEP_STEP_REACH && (best === null || tread > best)) {
+          best = tread;
+        }
+      }
+      return best;
     },
     summary() {
       return [...current]

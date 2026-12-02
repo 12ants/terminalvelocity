@@ -1796,9 +1796,11 @@ function WorldScene({
     const roof = buildingLayerRef.current?.roofSurfaceAt(x, z, feetY) ?? null;
     // A doorstep or stoop has no collider (see doorstepSurfaceAt): its tread is footing.
     const step = worldRef.current?.doorstepSurfaceAt(x, z, feetY) ?? null;
+    const placeStep = placesRef.current?.stepSurfaceAt(x, z, feetY) ?? null;
     let best = top;
     if (roof !== null && (best === null || roof > best)) best = roof;
     if (step !== null && (best === null || step > best)) best = step;
+    if (placeStep !== null && (best === null || placeStep > best)) best = placeStep;
     return best;
   }, []);
   /**
@@ -5048,7 +5050,11 @@ function WorldScene({
             personVertical.verticalVelocity = CHARACTER.jumpVelocity;
             personVertical.grounded = false;
           } else {
-            person.position.y = THREE.MathUtils.lerp(person.position.y, groundY + bob, 1 - Math.exp(-dt / CHARACTER.groundSnapTau));
+            const targetY = groundY + bob;
+            // Fast upward snap keeps sprinting up multi-step stoops and stairways inside
+            // DOORSTEP_STEP_REACH (0.60m), while downward movement stays smoothly eased.
+            const snapTau = targetY > person.position.y ? CHARACTER.groundSnapTau * 0.15 : CHARACTER.groundSnapTau;
+            person.position.y = THREE.MathUtils.lerp(person.position.y, targetY, 1 - Math.exp(-dt / snapTau));
           }
         }
         if (!personVertical.grounded && personClimbTop === null && !stroke.swimming) {

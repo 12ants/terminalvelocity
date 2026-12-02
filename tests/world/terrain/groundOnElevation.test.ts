@@ -216,6 +216,34 @@ describe('buildings on a slope', () => {
     for (let vertex = 0; vertex < position.count; vertex += 1) low = Math.min(low, position.getY(vertex));
     expect(low).toBeLessThan(19);
   });
+
+  it('lowers the proud plinth skirt across a lowered downhill doorway opening', () => {
+    // Downhill west edge x = -10 from z = -5..15; door spans z = 4..6 with threshold at y = 19.2.
+    const plinth = buildPlinthGeometry([{
+      ring: building.rings[0],
+      base: 20,
+      low: 18,
+      doors: [{ startX: -10, startZ: 4, endX: -10, endZ: 6, bottom: 19.2 }],
+    }])!;
+    const position = plinth.getAttribute('position');
+    let doorEdgeHigh = -Infinity;
+    let flankEdgeHigh = -Infinity;
+    for (let i = 0; i < position.count; i += 3) {
+      const xs = [position.getX(i), position.getX(i + 1), position.getX(i + 2)];
+      const ys = [position.getY(i), position.getY(i + 1), position.getY(i + 2)];
+      const zs = [position.getZ(i), position.getZ(i + 1), position.getZ(i + 2)];
+      if (xs.every((x) => x < -9.5)) {
+        const minZ = Math.min(...zs);
+        const maxZ = Math.max(...zs);
+        const maxY = Math.max(...ys);
+        if (minZ >= 3.8 && maxZ <= 6.2) doorEdgeHigh = Math.max(doorEdgeHigh, maxY);
+        if (maxZ <= 4.0 || minZ >= 6.0) flankEdgeHigh = Math.max(flankEdgeHigh, maxY);
+      }
+    }
+    expect(doorEdgeHigh).toBeGreaterThan(18);
+    expect(doorEdgeHigh).toBeLessThanOrEqual(19.2 + 1e-4);
+    expect(flankEdgeHigh).toBeGreaterThan(20.2);
+  });
 });
 
 describe('regroundBodies', () => {

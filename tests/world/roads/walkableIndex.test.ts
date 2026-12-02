@@ -132,4 +132,23 @@ describe('walkable index', () => {
     expect(slices).toBeGreaterThan(2);
     expect(step.value.reachFrom(0, 1.5, 0, 1, 10)?.distance).toBe(0);
   });
+
+  it('ignores elevated overhangs >= 2.2m and skips lifted bridge ramps and tunnel approaches', () => {
+    const skybridge: WorldBuilding = { ...box('skybridge', -10, -8, 20, -4), minHeight: 3.5 };
+    const road = street(-12);
+    const underOverhang = buildWalkableIndex([road], [skybridge], [], noPavement);
+    expect(underOverhang.reachFrom(5, 0, 0, -1, 40)).not.toBeNull();
+
+    // Lifted bridge ramp (height 2.5m above grade 0) and tunnel approach must not attract doors.
+    const liftedProfiles = new Map([
+      [road.id, { samples: [{ distanceAlong: 0, height: 2.5, grade: 0 }, { distanceAlong: 120, height: 2.5, grade: 0 }] }],
+    ]);
+    expect(buildWalkableIndex([road], [], [], noPavement, liftedProfiles).reachFrom(5, 0, 0, -1, 40)).toBeNull();
+
+    const tunnelProfiles = new Map([
+      [road.id, { tunnel: 'approach' as const, samples: [{ distanceAlong: 0, height: 0, grade: 0 }] }],
+    ]);
+    expect(buildWalkableIndex([road], [], [], noPavement, tunnelProfiles).reachFrom(5, 0, 0, -1, 40)).toBeNull();
+  });
 });
+

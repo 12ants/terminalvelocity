@@ -2866,7 +2866,11 @@ describe('Three.js world geometry', () => {
 
     const simpleWater = scene.getObjectByName('world:water-surface:water') as THREE.Mesh;
     expect((simpleWater.material as THREE.MeshStandardMaterial).normalMap).toBeNull();
-    expect(doorstepMesh(scene)).toBeUndefined();
+    // Functional doorsteps remain even with facadeDetails off so lifted doors stay reachable,
+    // while decorative details (rooftops, awnings, canopies) are omitted.
+    expect(doorstepMesh(scene)).toBeDefined();
+    expect(scene.getObjectByName('world:rooftop')).toBeUndefined();
+    expect(scene.getObjectByName('nacka-facades:door-canopies')).toBeUndefined();
   });
 
   it('draws a foam shoreline band alongside every water surface', () => {
@@ -4512,4 +4516,87 @@ describe('OSM2World world richness', () => {
     expect(parkedBodies.count).toBeGreaterThan(0);
     expect(world.getProps().some((prop) => prop.id.startsWith('parked-car:'))).toBe(true);
   });
+
+  it('keeps functional doorsteps and walkable treads active on the performance preset', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    world.setRenderOptions(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
+    const data = worldData('maplibre');
+    world.replace(data);
+
+    expect(doorstepMesh(scene)).toBeInstanceOf(THREE.InstancedMesh);
+    // Walk across the perimeter of the 12x8 building to confirm doorstepSurfaceAt finds the tread.
+    let foundTread: number | null = null;
+    for (let x = -2; x <= 14 && foundTread === null; x += 0.5) {
+      for (let z = -2; z <= 10 && foundTread === null; z += 0.5) {
+        const y = world.doorstepSurfaceAt(x, z, 0);
+        if (y !== null && y > 0.1) foundTread = y;
+      }
+    }
+    expect(foundTread).not.toBeNull();
+  });
+
+  it('does not let an unreachable tall stoop shadow a reachable lower pavement in doorstepSurfaceAt', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    // Steep southward drop: centroid at z=4 is at y=4, south wall at z=0 is at y=2 (stoop top ~4.0),
+    // while street runs just south at z=-6 with sidewalk at y~2.0.
+    const columns = 21;
+    const rows = 21;
+    const heights = new Float32Array(columns * rows);
+    for (let r = 0; r < rows; r += 1) {
+      const z = -80 + r * 8;
+      for (let c = 0; c < columns; c += 1) heights[r * columns + c] = Math.max(0, 2 + z * 0.5);
+    }
+    data.elevation = { minX: -80, minZ: -80, cellSize: 8, columns, rows, heights };
+    data.roads = [{ id: 'south-st', kind: 'residential', width: 8, points: [{ x: -40, z: -7 }, { x: 60, z: -7 }] }];
+    world.setRenderOptions({ ...TEST_RENDER_OPTIONS, terrain: { ...TEST_RENDER_OPTIONS.terrain, elevation: 1 } });
+    world.replace(data);
+
+    // At the top landing of the south stoop, asking from feetY = 0 (far below the landing)
+    // must NOT shadow a reachable surface if one exists, and asking from feetY = landing - 0.2
+    // must return the landing height.
+    let landingX = 6;
+    let landingZ = -0.3;
+    let landingY: number | null = null;
+    for (let x = 2; x <= 10 && landingY === null; x += 0.5) {
+      for (let z = -0.2; z >= -2.5 && landingY === null; z -= 0.2) {
+        const y = world.doorstepSurfaceAt(x, z, 3.8);
+        if (y !== null && y > 3.5) {
+          landingX = x;
+          landingZ = z;
+          landingY = y;
+        }
+      }
+    }
+    expect(landingY).not.toBeNull();
+    // From far below, the tall landing itself is filtered out (<= feetY + 0.60), rather than
+    // shadowing any reachable surface beneath it.
+    const fromBelow = world.doorstepSurfaceAt(landingX, landingZ, 0);
+    if (fromBelow !== null) expect(fromBelow).toBeLessThanOrEqual(0.6);
+  });
+
+  it('keeps generated street props clear of building doorways', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [{
+      id: 'frontage-block',
+      height: 16,
+      properties: { building: 'apartments' },
+      entrances: [{ point: { x: 6, z: 0 }, tags: {} }],
+      rings: [[{ x: 0, z: 0 }, { x: 12, z: 0 }, { x: 12, z: 8 }, { x: 0, z: 8 }]],
+    }];
+    // Street running parallel 5.5m south of the entrance wall so the pavement covers z = -1.5..0.
+    data.roads = [{ id: 'front-st', kind: 'residential', width: 8, points: [{ x: -60, z: -5.5 }, { x: 72, z: -5.5 }] }];
+    world.replace(data);
+
+    // Every generated street light or prop must keep clear of the door at (6, 0) facing (0, -1).
+    for (const lamp of world.getStreetLamps()) {
+      const distToDoor = Math.hypot(lamp.x - 6, lamp.z - (-0.6));
+      expect(distToDoor).toBeGreaterThan(0.9);
+    }
+  });
 });
+

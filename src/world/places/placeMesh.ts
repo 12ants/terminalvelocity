@@ -9,9 +9,16 @@
  * the cutaway while the player is inside (setCutaway).
  */
 import * as THREE from 'three';
+import {
+  DOORSTEP_LIFT,
+  STOOP_LANDING,
+  STOOP_RISER,
+  STOOP_TREAD,
+  type DoorstepSurface,
+} from '@/world/buildings/doorstep';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import type { WorldPlace } from '@/world/types';
-import { rectCorners, rectToWorld } from './placeRect';
+import { rectCorners, rectFront, rectToWorld } from './placeRect';
 import type { PlaceBase, PlaceBox, PlaceLayer, PlaceLayout, PlaceTone } from './placeLayout';
 
 /** What the ground is under a place: its floor, its canopy's footing, and anywhere else. */
@@ -28,6 +35,8 @@ export interface PlaceGround {
 /** The floor stands this far over the highest ground under the building: a step up at the
  * door, and clear of the ground's own triangles. */
 const FLOOR_LIFT = 0.12;
+/** Most risers generated outside an enterable place on steep slopes (~3.2m drop). */
+const MAX_PLACE_STEP_RISERS = 20;
 
 /** The ground under a place, sampled at its corners, edge middles and centre. */
 export function placeGround(place: WorldPlace, groundAt: (x: number, z: number) => number): PlaceGround {
@@ -43,6 +52,89 @@ export function placeGround(place: WorldPlace, groundAt: (x: number, z: number) 
     canopyY: place.canopy ? sample(place.canopy).high : shop.high,
     groundAt,
   };
+}
+
+/**
+ * Exterior concrete steps bridging a place's raised floor slab down to sloped terrain
+ * outside its doorway, plus the walkable DoorstepSurface for physics/walker footing.
+ * Returns empty boxes and null surface when the threshold drop is within one riser.
+ */
+export function placeExteriorSteps(
+  place: WorldPlace,
+  layout: PlaceLayout,
+  ground: PlaceGround,
+): { boxes: PlaceBox[]; surface: DoorstepSurface | null } {
+  const door = layout.door;
+  const frontZ = place.shop.halfDepth;
+  const width = Math.min(door.width + 0.6, Math.max(door.width, place.shop.halfWidth * 2 - 0.2));
+  const sampleGround = (out: number) => {
+    const p = rectToWorld(place.shop, door.x, frontZ + out);
+    return ground.groundAt(p.x, p.z);
+  };
+  const atThreshold = sampleGround(0.15);
+  let steps = Math.max(1, Math.min(MAX_PLACE_STEP_RISERS, Math.ceil((ground.floorY - atThreshold) / STOOP_RISER)));
+  let groundAtBottom = atThreshold;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const depth = STOOP_LANDING + Math.max(0, steps - 1) * STOOP_TREAD;
+    const atFront = sampleGround(depth);
+    const minGround = Math.min(atThreshold, atFront);
+    const drop = ground.floorY - minGround;
+    if (drop <= STOOP_RISER) return { boxes: [], surface: null };
+    const nextSteps = Math.max(1, Math.min(MAX_PLACE_STEP_RISERS, Math.ceil(drop / STOOP_RISER)));
+    groundAtBottom = minGround;
+    if (nextSteps === steps && pass >= 1) break;
+    steps = nextSteps;
+  }
+  const depth = STOOP_LANDING + Math.max(0, steps - 1) * STOOP_TREAD;
+  const drop = ground.floorY - groundAtBottom;
+  if (drop <= STOOP_RISER) return { boxes: [], surface: null };
+
+  // Extend the masonry base below the lowest corner of the step footprint so cross-slopes never float.
+  const halfW = width * 0.5;
+  let minCorner = groundAtBottom;
+  for (const lx of [door.x - halfW, door.x + halfW]) {
+    for (const lz of [frontZ, frontZ + depth]) {
+      const p = rectToWorld(place.shop, lx, lz);
+      minCorner = Math.min(minCorner, ground.groundAt(p.x, p.z));
+    }
+  }
+  const baseRel = (minCorner - 0.35) - ground.floorY;
+
+  const boxes: PlaceBox[] = [];
+  for (let step = 0; step < steps; step += 1) {
+    const reach = STOOP_LANDING + (steps - 1 - step) * STOOP_TREAD;
+    const topRel = -drop + ((step + 1) / steps) * drop;
+    const h = Math.max(0.05, topRel - baseRel);
+    boxes.push({
+      layer: 'shell',
+      tone: 'concrete',
+      base: 'floor',
+      x: door.x,
+      y: baseRel + h / 2,
+      z: frontZ + reach / 2,
+      w: width,
+      h,
+      d: reach,
+      shade: step === steps - 1 ? 0.96 : 0.9,
+    });
+  }
+
+  const outward = rectFront(place.shop);
+  const center = rectToWorld(place.shop, door.x, frontZ + depth / 2);
+  const surface: DoorstepSurface = {
+    centerX: center.x,
+    centerZ: center.z,
+    alongX: Math.cos(place.shop.angle),
+    alongZ: Math.sin(place.shop.angle),
+    outwardX: outward.x,
+    outwardZ: outward.z,
+    width,
+    depth,
+    baseY: groundAtBottom - DOORSTEP_LIFT,
+    height: drop,
+    steps,
+  };
+  return { boxes, surface };
 }
 
 const PALETTE: Record<Exclude<PlaceTone, 'wall' | 'accent'>, number> = {
@@ -324,6 +416,12 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
     const list = byLayer.get(box.layer) ?? [];
     list.push(box);
     byLayer.set(box.layer, list);
+  }
+  const exterior = placeExteriorSteps(place, layout, ground);
+  if (exterior.boxes.length) {
+    const shellBoxes = byLayer.get('shell') ?? [];
+    shellBoxes.push(...exterior.boxes);
+    byLayer.set('shell', shellBoxes);
   }
   const owned: THREE.Material[] = [];
   const geometries: THREE.BufferGeometry[] = [];

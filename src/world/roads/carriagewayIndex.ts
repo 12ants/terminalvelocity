@@ -31,7 +31,7 @@ export interface CarriagewayIndex {
 
 /** How far past a footprint a query shape may reach and still be answered: the deepest
  * stoop (three risers, 1.35m) with room to spare. */
-export const CARRIAGEWAY_QUERY_REACH = 3;
+export const CARRIAGEWAY_QUERY_REACH = 5;
 
 /** A road the bus drives, at street level. A footway is the pavement a step belongs on,
  * a bridge passes over the street and a tunnel under it. */

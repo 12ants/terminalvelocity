@@ -41,7 +41,7 @@
 import type { WorldObject } from '@/world/types';
 import { TREE_CROWN_SHAPES, type TreeKind, type TreePlacement } from '@/world/terrain/vegetation';
 
-type OccupantKind = 'tree' | 'signal' | 'shelter' | 'lamp' | 'deck-lamp' | 'post_box' | 'billboard' | 'object' | 'parked-car';
+type OccupantKind = 'tree' | 'signal' | 'shelter' | 'lamp' | 'deck-lamp' | 'post_box' | 'billboard' | 'object' | 'parked-car' | 'door';
 
 /** A tree's crown as drawn, in metres above the ground the tree stands on. */
 interface Crown {

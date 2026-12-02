@@ -11,7 +11,7 @@ import { addBalconies } from './balconies';
 import { getOrCreateFacadeMaterial, windowNoiseKey } from './buildingFacade';
 import {
   DOORSTEP_LIFT,
-  doorstepSurface,
+  doorstepSurfaces,
   doorstepTreadAt as treadOnDoorstep,
   STOOP_LANDING,
   STOOP_RISER,
@@ -235,42 +235,45 @@ export function createFacadeRenderer(
     }
     // Structure, not detail: drawn whatever the detail, or a wall on a steep plot floats.
     addFoundations(accepted, group, meshes, doorstepMaterials, options.detailCastShadow !== false);
-    if (options.secondaryDetails !== false) {
-      const detailAnchor = options.detailAnchor;
-      const detailed = detailAnchor
-        ? accepted.filter((building) => {
-          const dx = building.centerX - detailAnchor.x;
-          const dz = building.centerZ - detailAnchor.z;
-          return dx * dx + dz * dz <= detailAnchor.radius * detailAnchor.radius;
-        })
-        : accepted;
+    const detailAnchor = options.detailAnchor;
+    const detailed = detailAnchor
+      ? accepted.filter((building) => buildingWithinAnchor(building, detailAnchor))
+      : accepted;
+    const withSecondary = options.secondaryDetails !== false;
+    // Functional steps/stoops and their walkable tread surfaces are always emitted for near
+    // buildings (including Performance preset) so doors lifted onto stoops stay reachable.
+    // Decorative canopies, rails, awnings, and balconies stay gated on secondaryDetails.
+    yield;
+    addDoorsteps(
+      detailed,
+      group,
+      meshes,
+      doorstepMaterials,
+      options.detailCastShadow !== false,
+      withSecondary,
+    );
+    const surfaces: DoorstepSurface[] = [];
+    for (const building of detailed) {
+      for (const wall of building.walls) {
+        if (wall.doorstep) surfaces.push(...doorstepSurfaces(wall.doorstep, wall));
+      }
+    }
+    if (surfaces.length) {
+      doorsteps = createSpatialGrid(surfaces, (surface) => {
+        const reach = Math.hypot(surface.width, surface.depth) / 2;
+        return {
+          minX: surface.centerX - reach,
+          maxX: surface.centerX + reach,
+          minZ: surface.centerZ - reach,
+          maxZ: surface.centerZ + reach,
+        };
+      }, { cellMeters: DOORSTEP_GRID_CELL });
+    }
+    if (withSecondary) {
       yield;
       addAwnings(detailed);
       yield;
-      addDoorsteps(
-        detailed,
-        group,
-        meshes,
-        doorstepMaterials,
-        options.detailCastShadow !== false,
-      );
-      yield;
       addBalconies(detailed, group, meshes, doorstepMaterials, options.detailCastShadow !== false);
-      const surfaces: DoorstepSurface[] = [];
-      for (const building of detailed) {
-        for (const wall of building.walls) if (wall.doorstep) surfaces.push(doorstepSurface(wall.doorstep, wall));
-      }
-      if (surfaces.length) {
-        doorsteps = createSpatialGrid(surfaces, (surface) => {
-          const reach = Math.hypot(surface.width, surface.depth) / 2;
-          return {
-            minX: surface.centerX - reach,
-            maxX: surface.centerX + reach,
-            minZ: surface.centerZ - reach,
-            maxZ: surface.centerZ + reach,
-          };
-        }, { cellMeters: DOORSTEP_GRID_CELL });
-      }
     }
     stats = {
       buildings: accepted.length,
@@ -530,12 +533,41 @@ function addFoundations(
   group.add(mesh);
 }
 
+function buildingWithinAnchor(
+  building: NackaFacadeBuilding,
+  anchor: { x: number; z: number; radius: number },
+): boolean {
+  if (!building.walls.length) {
+    const dx = building.centerX - anchor.x;
+    const dz = building.centerZ - anchor.z;
+    return dx * dx + dz * dz <= anchor.radius * anchor.radius;
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const wall of building.walls) {
+    const halfX = Math.abs(Math.cos(wall.yaw)) * (wall.width * 0.5);
+    const halfZ = Math.abs(Math.sin(wall.yaw)) * (wall.width * 0.5);
+    minX = Math.min(minX, wall.centerX - halfX);
+    maxX = Math.max(maxX, wall.centerX + halfX);
+    minZ = Math.min(minZ, wall.centerZ - halfZ);
+    maxZ = Math.max(maxZ, wall.centerZ + halfZ);
+  }
+  const dx = Math.max(minX - anchor.x, 0, anchor.x - maxX);
+  const dz = Math.max(minZ - anchor.z, 0, anchor.z - maxZ);
+  return dx * dx + dz * dz <= anchor.radius * anchor.radius;
+}
+
+const DOORSTEP_SKIRT_SINK = 0.3;
+
 function addDoorsteps(
   buildings: NackaFacadeBuilding[],
   group: THREE.Group,
   meshes: THREE.InstancedMesh[],
   materials: Map<string, THREE.MeshStandardMaterial>,
   castShadow: boolean,
+  includeOrnament = true,
 ): void {
   const materialFor = (key: string, color: string) => {
     let material = materials.get(key);
@@ -546,11 +578,65 @@ function addDoorsteps(
     return material;
   };
   const byKind = new Map<string, NackaFacadeWall[]>();
+  const dogLegLandings: NackaFacadeWall[] = [];
+  const dogLegFlights = new Map<number, NackaFacadeWall[]>();
+  const skirtBoxes: Array<{
+    centerX: number;
+    centerZ: number;
+    alongX: number;
+    alongZ: number;
+    outwardX: number;
+    outwardZ: number;
+    width: number;
+    depth: number;
+    topY: number;
+    height: number;
+  }> = [];
   const canopies: NackaFacadeWall[] = [];
   for (const wall of buildings.flatMap(building => building.walls)) {
-    if (wall.door && wall.doorOrnament?.canopyY !== undefined) canopies.push(wall);
-    if (!wall.doorstep) continue;
-    const key = wall.doorstep.kind === 'stair' ? `stair-${wall.doorstep.steps}` : wall.doorstep.kind;
+    if (includeOrnament && wall.door && wall.doorOrnament?.canopyY !== undefined) canopies.push(wall);
+    const doorstep = wall.doorstep;
+    if (!doorstep) continue;
+    const baseY = wall.centerY - wall.height / 2 + (doorstep.foot ?? 0);
+    if (doorstep.skirt && doorstep.skirt > 0.04) {
+      const skirtHeight = doorstep.skirt + DOORSTEP_SKIRT_SINK;
+      const alongX = Math.cos(doorstep.yaw);
+      const alongZ = Math.sin(doorstep.yaw);
+      skirtBoxes.push({
+        centerX: doorstep.center.x,
+        centerZ: doorstep.center.z,
+        alongX,
+        alongZ,
+        outwardX: wall.outwardX,
+        outwardZ: wall.outwardZ,
+        width: doorstep.width,
+        depth: doorstep.depth,
+        topY: baseY + DOORSTEP_LIFT,
+        height: skirtHeight,
+      });
+      if (doorstep.dogLeg) {
+        skirtBoxes.push({
+          centerX: doorstep.dogLeg.center.x,
+          centerZ: doorstep.dogLeg.center.z,
+          alongX,
+          alongZ,
+          outwardX: wall.outwardX,
+          outwardZ: wall.outwardZ,
+          width: doorstep.dogLeg.length,
+          depth: doorstep.depth,
+          topY: baseY + DOORSTEP_LIFT,
+          height: skirtHeight,
+        });
+      }
+    }
+    if (doorstep.dogLeg) {
+      dogLegLandings.push(wall);
+      const batch = dogLegFlights.get(doorstep.dogLeg.flightSteps);
+      if (batch) batch.push(wall);
+      else dogLegFlights.set(doorstep.dogLeg.flightSteps, [wall]);
+      continue;
+    }
+    const key = doorstep.kind === 'stair' ? `stair-${doorstep.steps}` : doorstep.kind;
     const batch = byKind.get(key);
     if (batch) batch.push(wall);
     else byKind.set(key, [wall]);
@@ -582,7 +668,7 @@ function addDoorsteps(
     meshes.push(mesh);
     group.add(mesh);
 
-    if (kind !== 'stair') continue;
+    if (kind !== 'stair' || !includeOrnament) continue;
     // A handrail down each side of a stoop: unscaled, since a rail is as thick on a
     // wide stoop as on a narrow one.
     const rails = new THREE.InstancedMesh(stoopRailGeometry(steps), materialFor('stoop-rail', STOOP_RAIL_COLOR), walls.length * 2);
@@ -610,6 +696,88 @@ function addDoorsteps(
     rails.instanceMatrix.needsUpdate = true;
     meshes.push(rails);
     group.add(rails);
+  }
+
+  if (dogLegLandings.length > 0) {
+    const landingMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      materialFor('stair', DOORSTEP_COLORS.stair),
+      dogLegLandings.length,
+    );
+    landingMesh.name = 'nacka-facades:doorsteps:dogleg-landing';
+    landingMesh.castShadow = castShadow;
+    landingMesh.receiveShadow = true;
+    landingMesh.userData[INSPECTION_USER_DATA_KEY] = dogLegLandings.map(wall => wall.inspection);
+    dogLegLandings.forEach((wall, index) => {
+      const doorstep = wall.doorstep!;
+      const baseY = wall.centerY - wall.height / 2 + (doorstep.foot ?? 0);
+      matrix.makeBasis(
+        new THREE.Vector3(Math.cos(doorstep.yaw), 0, Math.sin(doorstep.yaw)).multiplyScalar(doorstep.width),
+        new THREE.Vector3(0, doorstep.height, 0),
+        new THREE.Vector3(wall.outwardX, 0, wall.outwardZ).multiplyScalar(doorstep.depth),
+      );
+      matrix.setPosition(doorstep.center.x, baseY + doorstep.height / 2 + DOORSTEP_LIFT, doorstep.center.z);
+      landingMesh.setMatrixAt(index, matrix);
+    });
+    landingMesh.instanceMatrix.needsUpdate = true;
+    meshes.push(landingMesh);
+    group.add(landingMesh);
+  }
+
+  for (const [flightSteps, walls] of dogLegFlights) {
+    const mesh = new THREE.InstancedMesh(
+      dogLegFlightGeometry(flightSteps),
+      materialFor('stair', DOORSTEP_COLORS.stair),
+      walls.length,
+    );
+    mesh.name = `nacka-facades:doorsteps:dogleg-flight-${flightSteps}`;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    mesh.userData[INSPECTION_USER_DATA_KEY] = walls.map(wall => wall.inspection);
+    walls.forEach((wall, index) => {
+      const doorstep = wall.doorstep!;
+      const dogLeg = doorstep.dogLeg!;
+      const alongX = Math.cos(doorstep.yaw);
+      const alongZ = Math.sin(doorstep.yaw);
+      const flightHeight = doorstep.height * (dogLeg.flightSteps / Math.max(1, doorstep.steps));
+      const baseY = wall.centerY - wall.height / 2 + (doorstep.foot ?? 0);
+      // Right-handed basis: +z descends along the facade, +x spans across the flight depth.
+      matrix.makeBasis(
+        new THREE.Vector3(-wall.outwardX * dogLeg.side, 0, -wall.outwardZ * dogLeg.side).multiplyScalar(doorstep.depth),
+        new THREE.Vector3(0, flightHeight, 0),
+        new THREE.Vector3(alongX * dogLeg.side, 0, alongZ * dogLeg.side).multiplyScalar(dogLeg.length),
+      );
+      matrix.setPosition(dogLeg.center.x, baseY + flightHeight / 2 + DOORSTEP_LIFT, dogLeg.center.z);
+      mesh.setMatrixAt(index, matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    meshes.push(mesh);
+    group.add(mesh);
+  }
+
+  if (skirtBoxes.length > 0) {
+    // Separate masonry base apron grounding cross-slope undersides without altering
+    // stoopGeometry's unit bounding box.
+    const skirtMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      materialFor('stair', DOORSTEP_COLORS.stair),
+      skirtBoxes.length,
+    );
+    skirtMesh.name = 'nacka-facades:doorstep-skirts';
+    skirtMesh.castShadow = castShadow;
+    skirtMesh.receiveShadow = true;
+    skirtBoxes.forEach((skirt, index) => {
+      matrix.makeBasis(
+        new THREE.Vector3(skirt.alongX, 0, skirt.alongZ).multiplyScalar(skirt.width),
+        new THREE.Vector3(0, skirt.height, 0),
+        new THREE.Vector3(skirt.outwardX, 0, skirt.outwardZ).multiplyScalar(skirt.depth),
+      );
+      matrix.setPosition(skirt.centerX, skirt.topY - skirt.height / 2, skirt.centerZ);
+      skirtMesh.setMatrixAt(index, matrix);
+    });
+    skirtMesh.instanceMatrix.needsUpdate = true;
+    meshes.push(skirtMesh);
+    group.add(skirtMesh);
   }
 
   if (canopies.length > 0) {
@@ -655,6 +823,23 @@ function stoopGeometry(steps: number): THREE.BufferGeometry {
   for (let step = 0; step < steps; step += 1) {
     const reach = (STOOP_LANDING + (steps - 1 - step) * STOOP_TREAD) / depth;
     const top = (step + 1) / steps;
+    const box = new THREE.BoxGeometry(1, top, reach);
+    box.translate(0, -0.5 + top / 2, -0.5 + reach / 2);
+    parts.push(box);
+  }
+  const merged = mergeGeometries(parts, false) ?? new THREE.BoxGeometry(1, 1, 1);
+  for (const part of parts) part.dispose();
+  return merged;
+}
+
+/** A uniform-tread descending flight of `flightSteps` risers in a unit box (z=-0.5 at the
+ * landing edge down to z=+0.5 at the bottom tread), used for parallel dog-leg stairs. */
+function dogLegFlightGeometry(flightSteps: number): THREE.BufferGeometry {
+  const count = Math.max(1, flightSteps);
+  const parts: THREE.BufferGeometry[] = [];
+  for (let step = 0; step < count; step += 1) {
+    const reach = (count - step) / count;
+    const top = (step + 1) / count;
     const box = new THREE.BoxGeometry(1, top, reach);
     box.translate(0, -0.5 + top / 2, -0.5 + reach / 2);
     parts.push(box);

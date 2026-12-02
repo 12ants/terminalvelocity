@@ -146,7 +146,7 @@ import { createGroundCuts, planeToWorld, subtractCutsFromArea, subtractCutsJob, 
 import { differenceToPolygons, offsetPaths, ringsToPaths, type Box } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
 import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FogCullEntry } from '@/world/render/fogCull';
-import { buildPlinthGeometry } from '@/world/buildings/plinths';
+import { buildPlinthGeometry, type PlinthDoorCutout } from '@/world/buildings/plinths';
 import {
   areaTerrainHeight,
   buildGroundIndex,
@@ -2405,7 +2405,7 @@ export const DEFAULT_WORLD_FEATURES: ThreeWorldFeatures = { neonSigns: false, no
 /** How far above an on-foot body's feet a doorstep tread still counts as underfoot. A
  * three-step stoop stands 0.5m, under the 0.85m a walker steps onto anything; a body
  * standing above a stoop on something higher keeps that, being the highest footing. */
-const DOORSTEP_STEP_REACH = 0.6;
+export const DOORSTEP_STEP_REACH = 0.6;
 /** A deck's sidewalk within this of the deck's height is the one a lamp beside it stands
  * on, not one on a deck over or under it. */
 const DECK_SIDEWALK_REACH = 0.5;
@@ -2830,10 +2830,14 @@ export function createThreeWorld(
    * legitimate key (no near cells), so a *separate* forceRebuild flag — not a sentinel
    * key value — is what makes a budget change actually take effect on the next check. */
   let lastNearKey = '';
+  let lastDetailAnchorX = 0;
+  let lastDetailAnchorZ = 0;
   /** The near set an incremental buildings rebuild is currently working towards.
    * Without it, a rebuild that outlives one visibility check would be cancelled and
    * restarted by the next check for the very same set, forever. */
   let pendingNearKey: string | null = null;
+  let pendingDetailAnchorX = 0;
+  let pendingDetailAnchorZ = 0;
   /** The cells of that in-flight rebuild: moving across a cell edge while it overlaps
    * lets it finish rather than discarding its work and starving the near tier. */
   let pendingNearCells: ReadonlySet<number> | null = null;
@@ -3217,15 +3221,21 @@ export function createThreeWorld(
    */
   let walkables: WalkableIndex | null = null;
   let walkablesSource: WorldData | null = null;
+  let walkablesProfiles: ReadonlyMap<string, RoadElevationProfile> | null = null;
 
-  function* walkablesFor(data: WorldData): Generator<void, WalkableIndex, void> {
-    if (walkablesSource === data && walkables) return walkables;
+  function* walkablesFor(
+    data: WorldData,
+    profiles?: ReadonlyMap<string, RoadElevationProfile>,
+  ): Generator<void, WalkableIndex, void> {
+    const activeProfiles = profiles && profiles.size > 0 ? profiles : null;
+    if (walkablesSource === data && walkables && walkablesProfiles === activeProfiles) return walkables;
     const density = densityGridFor(data);
     const index = yield* buildWalkableIndexJob(data.roads, data.buildings, data.water, (road, point) => (
       density && takesPavement(road) && densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY
         ? pavementWidthFor(road)
-        : 0));
+        : 0), activeProfiles ?? undefined);
     walkablesSource = data;
+    walkablesProfiles = activeProfiles;
     walkables = index;
     return index;
   }
@@ -3241,11 +3251,12 @@ export function createThreeWorld(
     data: WorldData,
     ways: readonly SurfaceWay[],
     focus: { x: number; z: number; radius: number },
+    profiles?: ReadonlyMap<string, RoadElevationProfile>,
   ): Generator<void, SurfaceWay[], void> {
     if (!data.buildings.length) return [];
     const paving = yield* buildPavingGridJob(ways);
     const shops = options.facades ? yield* storefrontMatchFor(data) : null;
-    const walks = options.facades ? yield* walkablesFor(data) : null;
+    const walks = options.facades ? yield* walkablesFor(data, profiles) : null;
     const near = data.buildings.filter((building) => (building.rings[0]?.length ?? 0) >= 3
       && anyPointWithinDrawDistance(building.rings[0], focus.x, focus.z, focus.radius));
     const places = new Map((data.places ?? []).map((place) => [place.id, place]));
@@ -3290,16 +3301,19 @@ export function createThreeWorld(
   /**
    * The ground a building's facade is solved on: its base on the same ground as every other
    * piece of the building (see baseYFor in buildBuildingsInto), so a facade stands where
-   * its collider does, and, where the snapshot has real elevation, the slope its walls,
-   * doors and doorsteps meet. The facade record and the street build's door paths ask it
-   * alike, so a path is laid to the door that is drawn.
+   * its collider does, and, where the snapshot has real elevation or landuse relief, the
+   * slope its walls, doors and doorsteps meet. The facade record and the street build's
+   * door paths ask it alike, so a path is laid to the door that is drawn.
    */
   const facadeGroundFor = (data: WorldData, building: WorldBuilding): { baseY: number; groundAt?: (x: number, z: number) => number } => {
     const terrain = buildingTerrainIndexFor(data);
     const centroid = buildingMetricsByIdFor(data).get(building.id)?.centroid ?? ringCentroid(building.rings[0] ?? []);
     const baseY = terrainHeightAtIndexed(centroid, terrain);
-    // Without elevation the ground is the base, and the flat world is what it was.
-    return terrain.elevation ? { baseY, groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrain) } : { baseY };
+    // Without elevation or raised landuse relief the ground is flat at baseY.
+    const hasRelief = options.terrain.enabled && data.parks.length > 0;
+    return terrain.elevation || hasRelief
+      ? { baseY, groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrain) }
+      : { baseY };
   };
 
   /**
@@ -3571,13 +3585,13 @@ export function createThreeWorld(
   /** Quality tier bounds how many facade wall instances actually get GPU time; the
    * render budget then pulls further inward from that under sustained frame drops
    * (never past it — scale 1 reproduces the tier's own cap exactly). */
-  const createBuildingsRenderer = (layer: THREE.Group): NackaFacadeRenderer =>
+  const createBuildingsRenderer = (layer: THREE.Group, detailX = anchorX, detailZ = anchorZ): NackaFacadeRenderer =>
     createFacadeRenderer(layer, {
       maxInstances: effective.facadeInstances,
       materials: facadeMaterials,
       secondaryDetails: effective.secondaryDetails,
       detailCastShadow: effective.shadowTier !== 'performance',
-      detailAnchor: { x: anchorX, z: anchorZ, radius: FACADE_DETAIL_RADIUS },
+      detailAnchor: { x: detailX, z: detailZ, radius: FACADE_DETAIL_RADIUS },
       lodFade,
     });
 
@@ -3586,6 +3600,7 @@ export function createThreeWorld(
     renderer: NackaFacadeRenderer,
     visibleBuildings: WorldBuilding[],
     boards: ReadonlySet<string>,
+    profiles: ReadonlyMap<string, RoadElevationProfile> = roadElevationProfiles,
   ): BuildJob {
     if (!currentData) return;
     const data = currentData;
@@ -3604,7 +3619,7 @@ export function createThreeWorld(
     const cachedFacades = facadeRecordsFor(terrainIndex);
     const shops = useFacades ? yield* storefrontMatchFor(data) : null;
     const streets = useFacades ? yield* carriagewaysFor(data) : null;
-    const walks = useFacades ? yield* walkablesFor(data) : null;
+    const walks = useFacades ? yield* walkablesFor(data, profiles) : null;
     const facadeFor = (building: WorldBuilding): NackaFacadeBuilding | null =>
       (shops && streets && walks ? facadeRecordFor(data, building, shops, streets, walks) : null);
     const facadeRecords = useFacades ? new Map<string, NackaFacadeBuilding | null>() : null;
@@ -3780,10 +3795,34 @@ export function createThreeWorld(
       yield;
       const plinths = buildPlinthGeometry(visibleBuildings
         .filter((building) => !(building.minHeight && building.minHeight > 0))
-        .map((building) => ({
-          ring: building.rings[0] ?? [],
-          ...footprintGroundOf(data, building),
-        })));
+        .map((building) => {
+          const facade = facadeRecords?.get(building.id);
+          const doors: PlinthDoorCutout[] = [];
+          if (facade) {
+            for (const wall of facade.walls) {
+              if (!wall.door) continue;
+              const wallBase = wall.centerY - wall.height / 2;
+              const alongX = Math.cos(wall.yaw);
+              const alongZ = Math.sin(wall.yaw);
+              const offset = wall.door.centerX - wall.width / 2;
+              const halfW = wall.door.width * 0.5;
+              const cx = wall.centerX + alongX * offset;
+              const cz = wall.centerZ + alongZ * offset;
+              doors.push({
+                startX: cx - alongX * halfW,
+                startZ: cz - alongZ * halfW,
+                endX: cx + alongX * halfW,
+                endZ: cz + alongZ * halfW,
+                bottom: wallBase + wall.door.bottom,
+              });
+            }
+          }
+          return {
+            ring: building.rings[0] ?? [],
+            ...footprintGroundOf(data, building),
+            ...(doors.length ? { doors } : {}),
+          };
+        }));
       if (plinths) {
         const mesh = new THREE.Mesh(plinths, plinthMaterial);
         mesh.name = 'world:building-plinths';
@@ -4785,7 +4824,7 @@ export function createThreeWorld(
       }
       // The pavement run on to the facades that stand just behind it, out to the doors set
       // further back, and a footpath to every door it does not reach (doorPaving.ts).
-      const doorPaving = yield* doorPavingFor(data, surfaceWays, focus);
+      const doorPaving = yield* doorPavingFor(data, surfaceWays, focus, roadElevationProfiles);
       pavedWalks = doorPaving.map((way, index) => ({
         id: `door-paving:${index}`, kind: 'footway', width: way.halfWidth * 2, points: way.points.slice(),
       }));
@@ -5424,6 +5463,57 @@ export function createThreeWorld(
       ? data.objects.filter((object) => withinDrawDistance(object.point, atX, atZ, effective.buildingDistance))
       : [];
     occupyMappedObjects(occupancy, nearObjects);
+    // Reserve doorway and stoop approach zones before placing signals, shelters, street
+    // lights, benches, mailboxes, no-signs, parked cars, and scattered trees so street
+    // props never spawn directly in front of doors.
+    if (options.facades && data.buildings.length) {
+      const doorShops = yield* storefrontMatchFor(data);
+      const doorWalks = yield* walkablesFor(data, context.roadElevationProfiles);
+      const cachedFacades = facadeRecordsFor(terrainIndex());
+      const doorReach = effective.buildingDistance;
+      const reserveDoor = (x: number, z: number, outX: number, outZ: number, width: number, stoopDepthMeters = 0) => {
+        const doorRadius = Math.max(0.75, width * 0.5);
+        const stoopReach = Math.max(0.55, stoopDepthMeters);
+        occupancy.occupy(x + outX * (stoopReach * 0.5), z + outZ * (stoopReach * 0.5), Math.max(doorRadius, stoopReach * 0.5), 'door', { top: 2.5 });
+        occupancy.occupy(x + outX * (stoopReach + 0.9), z + outZ * (stoopReach + 0.9), 0.75, 'door', { top: 2.5 });
+      };
+      let checked = 0;
+      for (const building of data.buildings) {
+        if ((building.minHeight ?? 0) > 0 || !building.rings[0]?.length) continue;
+        if (!anyPointWithinDrawDistance(building.rings[0], atX, atZ, doorReach)) continue;
+        const cached = cachedFacades.get(building.id);
+        if (cached) {
+          for (const wall of cached.walls) {
+            if (!wall.door) continue;
+            const along = wall.door.centerX - wall.width / 2;
+            const dx = wall.centerX + Math.cos(wall.yaw) * along;
+            const dz = wall.centerZ + Math.sin(wall.yaw) * along;
+            reserveDoor(dx, dz, wall.outwardX, wall.outwardZ, wall.door.width, wall.doorstep?.depth ?? 0);
+            if (wall.doorstep?.dogLeg) {
+              const dl = wall.doorstep.dogLeg;
+              occupancy.occupy(dl.center.x, dl.center.z, Math.max(0.75, dl.length * 0.5), 'door', { top: 2.5 });
+            }
+          }
+        } else {
+          const doors = resolveBuildingDoors(building, {
+            buildings: data.buildings,
+            storefronts: doorShops.byBuilding.get(building.id),
+            walkables: doorWalks,
+            ...facadeGroundFor(data, building),
+          });
+          for (const door of doors) reserveDoor(door.x, door.z, door.outwardX, door.outwardZ, door.width);
+        }
+        if (++checked % 80 === 0) yield;
+      }
+    }
+    if (data.places?.length) {
+      for (const place of data.places) {
+        if (!withinDrawDistance(place.shop.center, atX, atZ, effective.buildingDistance + 30)) continue;
+        const doorway = placeDoorway(place);
+        occupancy.occupy(doorway.point.x + doorway.outward.x * 0.6, doorway.point.z + doorway.outward.z * 0.6, 1.0, 'door', { top: 2.5 });
+        occupancy.occupy(doorway.point.x + doorway.outward.x * 1.8, doorway.point.z + doorway.outward.z * 1.8, 0.85, 'door', { top: 2.5 });
+      }
+    }
     /** Surveyed post boxes, kept ahead of the generated ones under the cap as well. */
     let mappedBoxes: MailboxPlacement[] = [];
     if (options.streetFurniture && (visibleRoads.length || data.objects.length)) {
@@ -5854,7 +5944,7 @@ export function createThreeWorld(
       // The cap keeps the signs nearest the player rather than the first shops by id.
       const shops = yield* storefrontMatchFor(data);
       const streets = options.facades ? yield* carriagewaysFor(data) : null;
-      const walks = options.facades ? yield* walkablesFor(data) : null;
+      const walks = options.facades ? yield* walkablesFor(data, context.roadElevationProfiles) : null;
       const signs = yield* generateNeonSignsJob(
         data.objects.filter((object) => withinDrawDistance(object.point, atX, atZ, effective.buildingDistance)),
         data.buildings,
@@ -6118,11 +6208,11 @@ export function createThreeWorld(
       const layer = new THREE.Group();
       layer.name = BUILDINGS_LAYER;
       staging.target.add(layer);
-      renderer = createBuildingsRenderer(layer);
+      renderer = createBuildingsRenderer(layer, near.x, near.z);
       // Lettered round the signs of the street layer it goes in with; under a kept one, the
       // one built next marks the layer for a rebuild if its signs differ near enough to
       // matter (rebuildStreetJob).
-      yield* buildBuildingsInto(layer, renderer, visible, street?.signBoards ?? signBoards);
+      yield* buildBuildingsInto(layer, renderer, visible, street?.signBoards ?? signBoards, staging.roadElevationProfiles);
       yield* warmShadersJob([layer]);
       yield* ensureSkylineFor(data, near);
       staging.builtCounts.buildings = options.buildings || options.facades ? visible.length : 0;
@@ -6160,6 +6250,8 @@ export function createThreeWorld(
       for (const object of groundAnchored) object.position.set(anchorX, object.position.y, anchorZ);
       scene.add(root);
       lastNearKey = near.key;
+      lastDetailAnchorX = near.x;
+      lastDetailAnchorZ = near.z;
       nearCells = near.cells;
       nearLodX = near.x;
       nearLodZ = near.z;
@@ -6249,11 +6341,11 @@ export function createThreeWorld(
     const visible = near.buildings;
     const layer = new THREE.Group();
     layer.name = BUILDINGS_LAYER;
-    const renderer = createBuildingsRenderer(layer);
+    const renderer = createBuildingsRenderer(layer, near.x, near.z);
     let committed = false;
     const version = effectiveVersion;
     try {
-      yield* buildBuildingsInto(layer, renderer, visible, signBoards);
+      yield* buildBuildingsInto(layer, renderer, visible, signBoards, roadElevationProfiles);
       yield* warmShadersJob([layer]);
       if (currentData) yield* ensureSkylineFor(currentData, near);
       builtCounts = { ...builtCounts, buildings: options.buildings || options.facades ? visible.length : 0 };
@@ -6261,6 +6353,8 @@ export function createThreeWorld(
       facadeRenderer = renderer;
       root.add(layer);
       lastNearKey = near.key;
+      lastDetailAnchorX = near.x;
+      lastDetailAnchorZ = near.z;
       nearCells = near.cells;
       nearLodX = near.x;
       nearLodZ = near.z;
@@ -6427,7 +6521,10 @@ export function createThreeWorld(
       // same reason; this check comes round again four times a second.
       if (rebuildingAll || pendingStreet) return;
       const near = computeNearTier();
-      if (!forceRebuild && (near.key === lastNearKey || near.key === pendingNearKey)) return;
+      const detailMoved = Math.hypot(near.x - lastDetailAnchorX, near.z - lastDetailAnchorZ) > FACADE_DETAIL_RADIUS * 0.4;
+      const pendingMatches = near.key === pendingNearKey
+        && Math.hypot(near.x - pendingDetailAnchorX, near.z - pendingDetailAnchorZ) <= FACADE_DETAIL_RADIUS * 0.4;
+      if (!forceRebuild && ((near.key === lastNearKey && !detailMoved) || pendingMatches)) return;
       // Moving across a cell edge while a buildings rebuild is already in flight used to
       // cancel and discard it every 250ms, starving both near facades and the skyline.
       // Let an overlapping build finish and commit; still replace immediately on a
@@ -6455,6 +6552,8 @@ export function createThreeWorld(
       forceRebuild = false;
       pendingNearKey = near.key;
       pendingNearCells = near.cells;
+      pendingDetailAnchorX = near.x;
+      pendingDetailAnchorZ = near.z;
       if (!rebuild?.incremental) {
         scheduler.flush();
         flushSkyline();
@@ -6492,11 +6591,11 @@ export function createThreeWorld(
       const kerb = pavements?.topAt(x, z, feetY + DOORSTEP_STEP_REACH) ?? null;
       // A flight of steps on a hill has no collider either (stairways.ts).
       const step = stairs?.topAt(x, z) ?? null;
-      let top = tread;
+      let top: number | null = tread !== null && tread <= feetY + DOORSTEP_STEP_REACH ? tread : null;
       for (const candidate of [kerb, step]) {
         if (candidate !== null && candidate <= feetY + DOORSTEP_STEP_REACH && (top === null || candidate > top)) top = candidate;
       }
-      return top !== null && top <= feetY + DOORSTEP_STEP_REACH ? top : null;
+      return top;
     },
     getBridgeColliders: () => bridgeColliders,
     getRoadElevationProfiles: () => roadElevationProfiles,
