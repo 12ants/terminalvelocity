@@ -248,9 +248,12 @@ function footprintClear(
     // Ignore elevated overhangs (skybridges/arcades) above head height.
     if ((candidate.minHeight ?? 0) >= OVERHANG_CLEARANCE) return false;
     if (!boundsOverlap(bounds, footprintBox)) return false;
-    // Ignore parent/sibling building:part rings overlapping the same wall interior.
+    // Ignore parent/sibling building:part rings sharing the same wall when the step clears
+    // outside them; an enclosing neighbour that buries the step's front edge still blocks.
     const outer = candidate.rings[0];
-    if (outer && pointInRing(insidePoint, outer)) return false;
+    if (outer && pointInRing(insidePoint, outer) && !footprint.slice(2).some(corner => pointInRing(corner, outer))) {
+      return false;
+    }
     return candidate.rings.some(ring => polygonsOverlap(footprint, ring));
   })) return false;
   if (input.carriageways?.reaches(footprint)) return false;

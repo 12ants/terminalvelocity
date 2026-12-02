@@ -362,14 +362,15 @@ describe('a doorstep on a slope', () => {
       wall, door, building, allBuildings: [building, overhang], water: [],
     })).not.toBeNull();
 
-    // Parent outline enclosing the same building wall interior.
-    const enclosing: WorldBuilding = {
+    // Co-incident parent/sibling building:part sharing the facade wall (within trace jitter)
+    // does not block a doorstep whose front edge exits into open air.
+    const siblingShell: WorldBuilding = {
       ...building,
       id: 'parent-shell',
-      rings: [[{ x: -1, z: -1 }, { x: 13, z: -1 }, { x: 13, z: 9 }, { x: -1, z: 9 }]],
+      rings: [[{ x: -0.1, z: -0.1 }, { x: 12.1, z: -0.1 }, { x: 12.1, z: 8.1 }, { x: -0.1, z: 8.1 }]],
     };
     expect(resolveDoorstep({
-      wall, door, building, allBuildings: [building, enclosing], water: [],
+      wall, door, building, allBuildings: [building, siblingShell], water: [],
     })).not.toBeNull();
   });
 
