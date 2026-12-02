@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
+import { constrainInnerSeam, ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
 import { drapeOnLattice } from '@/world/terrain/latticeDrape';
 
 function hillySampler(): ElevationSampler {
@@ -125,5 +125,56 @@ describe('drapeOnLattice', () => {
     const source = quad(500, 500, 540, 520, 0.2);
     const draped = soup(drapeOnLattice(source, sampler, { absolute: false }));
     expect(draped.getAttribute('position').count).toBe(6);
+  });
+
+  it('drapes flat sheets and vertical kerbs across a nested inner/outer seam with zero gap', () => {
+    const outerCols = 16;
+    const outerRows = 16;
+    const outerHeights = new Float32Array(outerCols * outerRows);
+    for (let r = 0; r < outerRows; r += 1) {
+      for (let c = 0; c < outerCols; c += 1) {
+        outerHeights[r * outerCols + c] = Math.sin(c * 0.6) * 2.5 + Math.cos(r * 0.8) * 1.8;
+      }
+    }
+    const outer: WorldElevation = { minX: -64, minZ: -64, cellSize: 8, columns: outerCols, rows: outerRows, heights: outerHeights };
+    // Inner 4m grid spanning [-16, 16] x [-16, 16] (aligned to 8m outer cells) with sharp local hill.
+    const innerCols = 9;
+    const innerRows = 9;
+    const innerHeights = new Float32Array(innerCols * innerRows);
+    for (let r = 0; r < innerRows; r += 1) {
+      for (let c = 0; c < innerCols; c += 1) {
+        const x = -16 + c * 4;
+        const z = -16 + r * 4;
+        innerHeights[r * innerCols + c] = Math.sin(x * 0.25) * 2.2 + Math.cos(z * 0.3) * 1.9 + 1.5;
+      }
+    }
+    const inner = { minX: -16, minZ: -16, cellSize: 4, columns: innerCols, rows: innerRows, heights: innerHeights };
+    constrainInnerSeam(outer, inner);
+    const nested = new ElevationSampler({ ...outer, inner }, 1);
+
+    const sheet = quad(-30.5, -26.3, 28.7, 29.1, 0.05);
+    const draped = drapeOnLattice(sheet, nested, { absolute: false });
+    expect(worstGap(draped, nested, 0.05)).toBeLessThan(1e-4);
+    expect(planArea(draped)).toBeCloseTo(planArea(sheet), 3);
+
+    // Vertical kerb crossing out of outer, across the seam, through inner, and back out.
+    const kerb = new THREE.BufferGeometry();
+    kerb.setAttribute('position', new THREE.Float32BufferAttribute([
+      -26, 0, -22, 24, 0, 20, 24, 0.14, 20,
+      -26, 0, -22, 24, 0.14, 20, -26, 0.14, -22,
+    ], 3));
+    const drapedKerb = soup(drapeOnLattice(kerb, nested, { absolute: false }));
+    const p = drapedKerb.getAttribute('position');
+    const relief = (i: number) => p.getY(i) - nested.heightAt(p.getX(i), p.getZ(i));
+    let worstFoot = 0;
+    for (let i = 0; i < p.count; i += 3) {
+      for (const [a, b] of [[i, i + 1], [i + 1, i + 2], [i + 2, i]]) {
+        if (Math.abs(relief(a)) > 1e-4 || Math.abs(relief(b)) > 1e-4) continue;
+        if (Math.hypot(p.getX(a) - p.getX(b), p.getZ(a) - p.getZ(b)) < 1e-3) continue;
+        const midY = (p.getY(a) + p.getY(b)) / 2;
+        worstFoot = Math.max(worstFoot, Math.abs(midY - nested.heightAt((p.getX(a) + p.getX(b)) / 2, (p.getZ(a) + p.getZ(b)) / 2)));
+      }
+    }
+    expect(worstFoot).toBeLessThan(1e-4);
   });
 });

@@ -5,7 +5,7 @@ import { createBody } from '@/physics/rigidBody';
 import { box, collider } from '@/physics/types';
 import { buildingColliderDescriptor } from '@/world/buildings/buildingColliders';
 import { buildPlinthGeometry, PLINTH_MIN_DROP } from '@/world/buildings/plinths';
-import { ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
+import { constrainInnerSeam, ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
 import { buildElevatedGroundJob, carveUnderWaterJob } from '@/world/terrain/groundMesh';
 import { SURFACE_LAWN_ATTRIBUTE } from '@/world/terrain/surfacePattern';
 import { drapeOnLattice } from '@/world/terrain/latticeDrape';
@@ -248,5 +248,74 @@ describe('regroundBodies', () => {
     world.regroundBodies(() => 30);
     expect(resting.position.y).toBeCloseTo(0.5, 3);
     expect(flying.position.y).toBe(60);
+  });
+});
+
+describe('nested elevation ground mesh and draped parks', () => {
+  function nestedElevation(): WorldElevation {
+    const outer = hill((x, z) => 12 + x * 0.04 + Math.sin(z / 30) * 2);
+    const cellSize = 4;
+    const columns = 33; // [-64, +64] aligned to outer 8m cells
+    const rows = 33;
+    const heights = new Float32Array(columns * rows);
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < columns; c += 1) {
+        const x = -64 + c * cellSize;
+        const z = -64 + r * cellSize;
+        heights[r * columns + c] = 12 + x * 0.04 + Math.sin(z / 30) * 2 + Math.cos(x / 7) * Math.sin(z / 7) * 1.4;
+      }
+    }
+    const inner = { minX: -64, minZ: -64, cellSize, columns, rows, heights };
+    constrainInnerSeam(outer, inner);
+    return { ...outer, inner };
+  }
+
+  it('builds a conformal nested ground mesh with carved canal across the seam and matching draped park', () => {
+    const raw = new ElevationSampler(nestedElevation(), 1);
+    const canal = (x: number, z: number) => (Math.abs(x) < 10 && Math.abs(z) < 120 ? { surface: 11, depth: 2 } : null);
+    const carved = run(carveUnderWaterJob(raw, 0, 0, canal));
+    expect(carved.inner).not.toBeNull();
+    // Perimeter of inner stays watertight against outer even where the canal crosses z = ±64.
+    const outerOnly = new ElevationSampler({
+      minX: carved.minX,
+      minZ: carved.minZ,
+      cellSize: carved.cellSize,
+      columns: carved.columns,
+      rows: carved.rows,
+      heights: carved.heights,
+    }, 1);
+    for (let x = -64; x <= 64; x += 2) {
+      expect(carved.heightAt(x, -64)).toBeCloseTo(outerOnly.heightAt(x, -64), 4);
+      expect(carved.heightAt(x, 64)).toBeCloseTo(outerOnly.heightAt(x, 64), 4);
+    }
+
+    const groundGeo = run(buildElevatedGroundJob(carved, {
+      anchorX: 0,
+      anchorZ: 0,
+      toneAt: (_x, _z, out) => { out.setRGB(0.4, 0.5, 0.4); },
+      waterAt: () => null,
+    }));
+    const pos = groundGeo.getAttribute('position');
+    let checkedInner = 0;
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      if (Math.abs(x) <= 64 && Math.abs(z) <= 64 && (Math.abs(x % 8) === 4 || Math.abs(z % 8) === 4)) {
+        expect(pos.getY(i)).toBeCloseTo(carved.heightAt(x, z), 4);
+        checkedInner += 1;
+      }
+    }
+    expect(checkedInner).toBeGreaterThan(200);
+
+    // Park spanning across both inner and outer stays tightly parallel to carved ground.
+    const park: WorldArea = { id: 'span-park', kind: 'wood', rings: [square(-96, -96, 192)] };
+    const parkGeo = run(buildDrapedParkGeometryJob(park, DEFAULT_TERRAIN_SETTINGS, carved));
+    const terrainIdx = buildTerrainIndex(computeTerrainClearance([park]), undefined, carved);
+    const pPos = parkGeo.getAttribute('position');
+    let worst = 0;
+    for (let i = 0; i < pPos.count; i += 1) {
+      worst = Math.max(worst, Math.abs(pPos.getY(i) - terrainHeightAtXZIndexed(pPos.getX(i), pPos.getZ(i), terrainIdx)));
+    }
+    expect(worst).toBeLessThan(0.12);
   });
 });

@@ -21,52 +21,89 @@ import type { ChunkKey, LngLat, LocalPoint } from '@/world/types';
 export const ELEVATION_TILE_TEMPLATE = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 
 /**
- * Zoom the world reads elevation at. z13 pixels are 4.9m across at Stockholm's latitude,
- * finer than the grid below samples them at, and a snapshot needs nine or twelve tiles
- * rather than the forty z14 would cost. Its 0.25m vertical steps would terrace a gentle
- * slope into visible contour bands; the smoothing pass is what hides them.
+ * Outer zoom the world reads elevation at. z13 pixels are 4.9m across at Stockholm's
+ * latitude, finer than the outer grid samples them at, and shipped offline under
+ * vendor/worldcache/elevation/. Its 0.25m vertical steps would terrace a gentle slope into
+ * visible contour bands; two smoothing passes hide them.
  */
 export const ELEVATION_TILE_ZOOM = 13;
+/** Higher-resolution zoom for the nested inner elevation patch (2.44m/px at Stockholm,
+ * 0.125m vertical step); falls back transparently to parent z13 tiles when unavailable. */
+export const ELEVATION_INNER_TILE_ZOOM = 14;
+/** Highest-resolution zoom for the Ultra inner elevation patch (1.22m/px at Stockholm,
+ * 0.0625m vertical step); falls back to z14 then z13 outside LiDAR coverage. */
+export const ELEVATION_ULTRA_TILE_ZOOM = 15;
 export const ELEVATION_TILE_SIZE = 512;
 
+/** Spacing of the Ultra inner elevation grid, in metres. */
+export const ULTRA_ELEVATION_CELL_SIZE = 2;
+
+/** Spacing of the Fine inner elevation grid, in metres. */
+export const FINE_ELEVATION_CELL_SIZE = 4;
+
 /**
- * Spacing of the elevation grid, in metres. Everything drawn on the ground is subdivided to
- * about this, so it is a direct multiplier on vertex counts: the ground mesh alone is
- * (extent / cell)^2 vertices. 8m keeps a residential street's camber and a hill's shoulder
- * and loses only what a driving game should lose anyway — kerb-height ledges and the
- * one-pixel spikes a DTM leaves at bridge abutments.
+ * Spacing of the standard elevation grid, in metres. Used as the outer tier for Balanced
+ * and High (and as the inner tier for Performance).
  */
 export const ELEVATION_CELL_SIZE = 8;
 
 /**
- * The grid at the performance tier (renderOptions.ts' groundCellSizeFor). Every ground layer
- * is cut on the grid's triangles (latticeDrape.ts), so over real elevation the ground,
- * landuse and roads in view were about nine tenths of a frame's vertices, nine times what
- * the same view held over the flat world; at 16m the landuse and the ground are about a
- * quarter of them and a road ribbon half. What goes is a slope's shoulder rounded over
- * another eight metres, which reads as gentler hills, not as a different place.
+ * Outer grid at the performance tier (renderOptions.ts' groundCellSizeFor). Farther from
+ * the player 16m keeps draped ground, landuse and road vertices low while the nested 8m
+ * inner grid preserves local hill shoulders around the player.
  */
 export const COARSE_ELEVATION_CELL_SIZE = 16;
 
-/** Smoothing passes of a [1 2 1] kernel over the grid. Two take the 0.25m terraces of z13
+/**
+ * Half-width of the high-resolution inner elevation patch around the snapshot center, in
+ * metres. Exceeds STREAM_RESTREAM_DISTANCE (520m) so the player does not walk out of the
+ * inner tier before the next snapshot commits.
+ */
+export const ELEVATION_INNER_REACH = 560;
+
+/**
+ * Half-width of the 2m Ultra inner elevation patch around the snapshot center, in metres:
+ * capped to keep vertex counts bounded (~200k vertices) and snapped to outer 8m cells.
+ */
+export const ELEVATION_ULTRA_INNER_REACH = 448;
+
+/** Smoothing passes of a [1 2 1] kernel over a z13 grid. Two take the 0.25m terraces of z13
  * out of a slope without rounding a real hillside off. */
 const ELEVATION_SMOOTHING_PASSES = 2;
 
+/** Smoothing apron / passes suited to a tile zoom's vertical quantization step: z13 (0.25m)
+ * needs two passes, z14 (0.125m) needs one light pass, z15+ (0.0625m) needs none. */
+export function elevationSmoothingPasses(zoom: number): number {
+  if (zoom <= ELEVATION_TILE_ZOOM) return ELEVATION_SMOOTHING_PASSES;
+  if (zoom === ELEVATION_INNER_TILE_ZOOM) return 1;
+  return 0;
+}
+
 /**
- * A snapshot's ground, row-major with rows running along +z: `heights[row * columns +
+ * One regular height grid, row-major with rows running along +z: `heights[row * columns +
  * column]` is the ground at `(minX + column * cellSize, minZ + row * cellSize)`.
  *
  * Node positions are multiples of `cellSize` in the local frame, so two snapshots that
  * both cover a point hold the same nodes there, resampled from the same tiles — the ground
  * under a parked car does not move when the world restreams around it.
  */
-export interface WorldElevation {
+export interface ElevationGrid {
   minX: number;
   minZ: number;
   cellSize: number;
   columns: number;
   rows: number;
   heights: Float32Array;
+}
+
+/**
+ * A snapshot's ground: an outer grid covering the full snapshot plus an optional nested
+ * higher-resolution `inner` grid aligned to whole outer cells around the snapshot center.
+ * Perimeter edge-midpoint nodes of `inner` are constrained to the outer edge's linear
+ * interpolation so the two tiers meet conformally with zero cracks.
+ */
+export interface WorldElevation extends ElevationGrid {
+  inner?: ElevationGrid;
 }
 
 /** Terrarium: height = R * 256 + G + B / 256 - 32768, metres. Alpha is ignored. */
@@ -111,6 +148,83 @@ export function elevationLattice(bounds: LocalBounds, cellSize = ELEVATION_CELL_
   return { minX, minZ, cellSize, columns, rows };
 }
 
+/**
+ * Computes a nested inner lattice strictly inside `outer`, snapped to whole `outer` cell
+ * boundaries so every edge of `inner` coincides with an `outer` column or row line.
+ * Returns null if `innerCellSize` does not evenly divide `outer.cellSize` or the overlap is empty.
+ */
+export function innerElevationLattice(
+  outer: ElevationLattice,
+  bounds: LocalBounds,
+  innerCellSize: number,
+): ElevationLattice | null {
+  if (![bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ].every(Number.isFinite)) return null;
+  if (!(innerCellSize > 0) || !(outer.cellSize > innerCellSize)) return null;
+  const ratio = outer.cellSize / innerCellSize;
+  if (!Number.isInteger(ratio)) return null;
+  let c0 = Math.max(0, Math.floor((bounds.minX - outer.minX) / outer.cellSize));
+  let c1 = Math.min(outer.columns - 1, Math.ceil((bounds.maxX - outer.minX) / outer.cellSize));
+  let r0 = Math.max(0, Math.floor((bounds.minZ - outer.minZ) / outer.cellSize));
+  let r1 = Math.min(outer.rows - 1, Math.ceil((bounds.maxZ - outer.minZ) / outer.cellSize));
+  const maxOuterSpan = Math.floor((MAX_LATTICE_SIDE - 1) / ratio);
+  if (c1 - c0 > maxOuterSpan) {
+    const excess = (c1 - c0) - maxOuterSpan;
+    c0 += Math.floor(excess / 2);
+    c1 = c0 + maxOuterSpan;
+  }
+  if (r1 - r0 > maxOuterSpan) {
+    const excess = (r1 - r0) - maxOuterSpan;
+    r0 += Math.floor(excess / 2);
+    r1 = r0 + maxOuterSpan;
+  }
+  if (c1 <= c0 || r1 <= r0) return null;
+  return {
+    minX: outer.minX + c0 * outer.cellSize,
+    minZ: outer.minZ + r0 * outer.cellSize,
+    cellSize: innerCellSize,
+    columns: (c1 - c0) * ratio + 1,
+    rows: (r1 - r0) * ratio + 1,
+  };
+}
+
+/**
+ * Constrains every node on `inner`'s four perimeter edges to the linear interpolation of
+ * the coincident `outer` edge. Guarantees C0 watertight continuity with zero T-junction
+ * cracks between `outer` and `inner` triangles across ground, draped layers, and physics.
+ */
+export function constrainInnerSeam(outer: ElevationGrid, inner: ElevationGrid): void {
+  const ratio = Math.round(outer.cellSize / inner.cellSize);
+  if (!(ratio >= 2)) return;
+  const oc0 = Math.round((inner.minX - outer.minX) / outer.cellSize);
+  const or0 = Math.round((inner.minZ - outer.minZ) / outer.cellSize);
+  const outerHeight = (oc: number, or: number) => {
+    const c = Math.max(0, Math.min(outer.columns - 1, oc));
+    const r = Math.max(0, Math.min(outer.rows - 1, or));
+    return outer.heights[r * outer.columns + c];
+  };
+  for (const ir of [0, inner.rows - 1]) {
+    const or = or0 + Math.round(ir / ratio);
+    const rowBase = ir * inner.columns;
+    for (let ic = 0; ic < inner.columns; ic += 1) {
+      const oc = oc0 + Math.floor(ic / ratio);
+      const frac = (ic % ratio) / ratio;
+      const h0 = outerHeight(oc, or);
+      const h1 = frac > 0 ? outerHeight(oc + 1, or) : h0;
+      inner.heights[rowBase + ic] = h0 + (h1 - h0) * frac;
+    }
+  }
+  for (const ic of [0, inner.columns - 1]) {
+    const oc = oc0 + Math.round(ic / ratio);
+    for (let ir = 0; ir < inner.rows; ir += 1) {
+      const or = or0 + Math.floor(ir / ratio);
+      const frac = (ir % ratio) / ratio;
+      const h0 = outerHeight(oc, or);
+      const h1 = frac > 0 ? outerHeight(oc, or + 1) : h0;
+      inner.heights[ir * inner.columns + ic] = h0 + (h1 - h0) * frac;
+    }
+  }
+}
+
 const DEG_TO_RAD = Math.PI / 180;
 
 /** Web Mercator pixel coordinates (at `zoom`, 512px tiles) of a lng/lat. */
@@ -127,7 +241,7 @@ export function elevationTileKeys(
   origin: LngLat,
   lattice: ElevationLattice,
   zoom = ELEVATION_TILE_ZOOM,
-  apron = ELEVATION_SMOOTHING_PASSES,
+  apron = elevationSmoothingPasses(zoom),
 ): ChunkKey[] {
   const { minTileX, maxTileX, minTileY, maxTileY } = tileRange(origin, lattice, zoom, apron);
   const keys: ChunkKey[] = [];
@@ -172,6 +286,11 @@ const RESAMPLE_ROWS_PER_SLICE = 48;
  * Resamples decoded tiles onto `lattice`: bilinear between pixel centres, then smoothed.
  * Returns null when not one node could be sampled (every tile missing).
  *
+ * When a tile at `zoom` is absent from `tiles` (for example a z14/z15 tile outside LiDAR
+ * coverage), sampling falls back to any ancestor tile down to `ELEVATION_TILE_ZOOM` in
+ * `tiles`, bilinearly overzooming the exact Mercator pixel coordinates so mixed-zoom edges
+ * stay smooth.
+ *
  * A generator so a caller on the main thread can spread it over frames; `resampleElevation`
  * runs it whole. The lattice is grown by the smoothing kernel's reach before sampling and
  * cropped after, so every node kept was smoothed over a full neighbourhood: a node near the
@@ -182,8 +301,10 @@ export function* resampleElevationJob(
   lattice: ElevationLattice,
   tiles: ElevationTiles,
   zoom = ELEVATION_TILE_ZOOM,
+  smoothingZoom = zoom,
 ): Generator<void, WorldElevation | null, void> {
-  const apron = ELEVATION_SMOOTHING_PASSES;
+  const passes = elevationSmoothingPasses(smoothingZoom);
+  const apron = passes;
   const columns = lattice.columns + apron * 2;
   const rows = lattice.rows + apron * 2;
   const minX = lattice.minX - apron * lattice.cellSize;
@@ -191,19 +312,65 @@ export function* resampleElevationJob(
   const { minTileX, maxTileX, minTileY, maxTileY } = tileRange(origin, lattice, zoom, apron);
   const tileColumns = maxTileX - minTileX + 1;
   const mosaic: Array<Float32Array | null> = [];
+  let hasMissing = false;
   for (let y = minTileY; y <= maxTileY; y += 1) {
-    for (let x = minTileX; x <= maxTileX; x += 1) mosaic.push(tiles.get(`${zoom}/${x}/${y}`) ?? null);
+    for (let x = minTileX; x <= maxTileX; x += 1) {
+      const tile = tiles.get(`${zoom}/${x}/${y}`) ?? null;
+      if (!tile) hasMissing = true;
+      mosaic.push(tile);
+    }
   }
   const size = ELEVATION_TILE_SIZE;
+  const parentPixel = (parentZoom: number, px: number, py: number): number => {
+    const limit = (2 ** parentZoom) * size - 1;
+    const clampedX = Math.max(0, Math.min(limit, px));
+    const clampedY = Math.max(0, Math.min(limit, py));
+    const tx = Math.floor(clampedX / size);
+    const ty = Math.floor(clampedY / size);
+    const tile = tiles.get(`${parentZoom}/${tx}/${ty}`);
+    if (!tile) return Number.NaN;
+    return tile[(clampedY - ty * size) * size + (clampedX - tx * size)];
+  };
+  const sampleFromParent = (globalX: number, globalY: number): number => {
+    for (let parentZoom = zoom - 1; parentZoom >= ELEVATION_TILE_ZOOM; parentZoom -= 1) {
+      const scale = 2 ** (zoom - parentZoom);
+      const u = (globalX + 0.5) / scale - 0.5;
+      const v = (globalY + 0.5) / scale - 0.5;
+      const x0 = Math.floor(u);
+      const y0 = Math.floor(v);
+      const tx = Math.floor(Math.max(0, x0) / size);
+      const ty = Math.floor(Math.max(0, y0) / size);
+      const baseTile = tiles.get(`${parentZoom}/${tx}/${ty}`);
+      if (!baseTile) continue;
+      const fx = u - x0;
+      const fy = v - y0;
+      const h00 = parentPixel(parentZoom, x0, y0);
+      const h10 = parentPixel(parentZoom, x0 + 1, y0);
+      const h01 = parentPixel(parentZoom, x0, y0 + 1);
+      const h11 = parentPixel(parentZoom, x0 + 1, y0 + 1);
+      // If a neighbour parent tile across a tile edge is absent, clamp inside this parent tile.
+      const fallback = Number.isNaN(h00)
+        ? baseTile[Math.max(0, Math.min(size - 1, y0 - ty * size)) * size + Math.max(0, Math.min(size - 1, x0 - tx * size))]
+        : h00;
+      const c00 = Number.isNaN(h00) ? fallback : h00;
+      const c10 = Number.isNaN(h10) ? c00 : h10;
+      const c01 = Number.isNaN(h01) ? c00 : h01;
+      const c11 = Number.isNaN(h11) ? (c10 + c01) * 0.5 : h11;
+      return (c00 * (1 - fx) + c10 * fx) * (1 - fy) + (c01 * (1 - fx) + c11 * fx) * fy;
+    }
+    return Number.NaN;
+  };
   const pixel = (globalX: number, globalY: number): number => {
     const tileX = Math.floor(globalX / size);
     const tileY = Math.floor(globalY / size);
     const column = tileX - minTileX;
     const row = tileY - minTileY;
-    if (column < 0 || column >= tileColumns || row < 0 || tileY > maxTileY) return Number.NaN;
+    if (column < 0 || column >= tileColumns || row < 0 || tileY > maxTileY) {
+      return hasMissing && zoom > ELEVATION_TILE_ZOOM ? sampleFromParent(globalX, globalY) : Number.NaN;
+    }
     const tile = mosaic[row * tileColumns + column];
-    if (!tile) return Number.NaN;
-    return tile[(globalY - tileY * size) * size + (globalX - tileX * size)];
+    if (tile) return tile[(globalY - tileY * size) * size + (globalX - tileX * size)];
+    return zoom > ELEVATION_TILE_ZOOM ? sampleFromParent(globalX, globalY) : Number.NaN;
   };
 
   // The local frame is equirectangular, so a column of nodes shares one longitude and a row
@@ -239,8 +406,15 @@ export function* resampleElevationJob(
   if (sampled < raw.length) fillMissing(raw, columns, rows);
   yield;
   let smoothed: Float32Array = raw;
-  for (let pass = 0; pass < ELEVATION_SMOOTHING_PASSES; pass += 1) smoothed = smoothOnce(smoothed, columns, rows);
-  yield;
+  if (passes > 0) {
+    // z14 gets a lighter [1 6 1]/8 pass so sharp banks stay crisp; z13 keeps two [1 2 1]/4
+    // passes to erase its 0.25m quantization bands.
+    const centerWeight = smoothingZoom === ELEVATION_INNER_TILE_ZOOM ? 6 : 2;
+    for (let pass = 0; pass < passes; pass += 1) {
+      smoothed = smoothOnce(smoothed, columns, rows, centerWeight);
+      yield;
+    }
+  }
 
   const heights = new Float32Array(lattice.columns * lattice.rows);
   for (let row = 0; row < lattice.rows; row += 1) {
@@ -255,8 +429,9 @@ export function resampleElevation(
   lattice: ElevationLattice,
   tiles: ElevationTiles,
   zoom = ELEVATION_TILE_ZOOM,
+  smoothingZoom = zoom,
 ): WorldElevation | null {
-  const job = resampleElevationJob(origin, lattice, tiles, zoom);
+  const job = resampleElevationJob(origin, lattice, tiles, zoom, smoothingZoom);
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;
@@ -290,15 +465,16 @@ function fillMissing(heights: Float32Array, columns: number, rows: number): void
   for (let at = 0; at < heights.length; at += 1) if (heights[at] !== heights[at]) heights[at] = 0;
 }
 
-/** One separable [1 2 1] / 4 pass, edges clamped. */
-function smoothOnce(heights: Float32Array, columns: number, rows: number): Float32Array {
+/** One separable [1, centerWeight, 1] / (centerWeight + 2) pass, edges clamped. */
+function smoothOnce(heights: Float32Array, columns: number, rows: number, centerWeight = 2): Float32Array {
+  const denom = centerWeight + 2;
   const across = new Float32Array(heights.length);
   for (let row = 0; row < rows; row += 1) {
     const base = row * columns;
     for (let column = 0; column < columns; column += 1) {
       const left = heights[base + Math.max(0, column - 1)];
       const right = heights[base + Math.min(columns - 1, column + 1)];
-      across[base + column] = (left + 2 * heights[base + column] + right) / 4;
+      across[base + column] = (left + centerWeight * heights[base + column] + right) / denom;
     }
   }
   const out = new Float32Array(heights.length);
@@ -307,7 +483,7 @@ function smoothOnce(heights: Float32Array, columns: number, rows: number): Float
     const down = Math.min(rows - 1, row + 1) * columns;
     const here = row * columns;
     for (let column = 0; column < columns; column += 1) {
-      out[here + column] = (across[up + column] + 2 * across[here + column] + across[down + column]) / 4;
+      out[here + column] = (across[up + column] + centerWeight * across[here + column] + across[down + column]) / denom;
     }
   }
   return out;
@@ -322,6 +498,10 @@ function smoothOnce(heights: Float32Array, columns: number, rows: number): Float
  * mesh is what the player sees their feet on, so the two have to be the same surface; a
  * bilinear sample stood a wheel a few centimetres off the drawn ground in every saddle.
  *
+ * When a nested higher-resolution `inner` grid is present, queries inside its bounds read
+ * `inner`, whose perimeter is constrained to outer's linear edge interpolation so both
+ * meshes and the sampler agree across the seam.
+ *
  * Outside the grid the nearest edge node answers, which leaves the far ground plane flat at
  * the grid's rim rather than dropping it to sea level.
  */
@@ -333,6 +513,11 @@ export class ElevationSampler {
   readonly rows: number;
   readonly heights: Float32Array;
   readonly scale: number;
+  readonly inner: ElevationSampler | null;
+  readonly innerMinX: number;
+  readonly innerMaxX: number;
+  readonly innerMinZ: number;
+  readonly innerMaxZ: number;
   private readonly inverseCell: number;
 
   constructor(elevation: WorldElevation, scale: number) {
@@ -344,6 +529,20 @@ export class ElevationSampler {
     this.heights = elevation.heights;
     this.scale = scale;
     this.inverseCell = 1 / elevation.cellSize;
+    const inner = elevation.inner;
+    if (inner && inner.columns > 1 && inner.rows > 1 && inner.cellSize > 0 && inner.cellSize < elevation.cellSize) {
+      this.inner = new ElevationSampler(inner, scale);
+      this.innerMinX = inner.minX;
+      this.innerMaxX = inner.minX + (inner.columns - 1) * inner.cellSize;
+      this.innerMinZ = inner.minZ;
+      this.innerMaxZ = inner.minZ + (inner.rows - 1) * inner.cellSize;
+    } else {
+      this.inner = null;
+      this.innerMinX = Infinity;
+      this.innerMaxX = -Infinity;
+      this.innerMinZ = Infinity;
+      this.innerMaxZ = -Infinity;
+    }
   }
 
   /** Scaled height of node (column, row), clamped onto the grid. */
@@ -354,6 +553,13 @@ export class ElevationSampler {
   }
 
   heightAt(x: number, z: number): number {
+    if (
+      this.inner
+      && x >= this.innerMinX && x <= this.innerMaxX
+      && z >= this.innerMinZ && z <= this.innerMaxZ
+    ) {
+      return this.inner.heightAt(x, z);
+    }
     let u = (x - this.minX) * this.inverseCell;
     let v = (z - this.minZ) * this.inverseCell;
     const lastColumn = this.columns - 1;
@@ -387,6 +593,13 @@ export class ElevationSampler {
    * it — reads this one, so they shade alike where they lie on each other.
    */
   gradientAt(x: number, z: number, out: { x: number; z: number }): { x: number; z: number } {
+    if (
+      this.inner
+      && x >= this.innerMinX && x <= this.innerMaxX
+      && z >= this.innerMinZ && z <= this.innerMaxZ
+    ) {
+      return this.inner.gradientAt(x, z, out);
+    }
     let u = (x - this.minX) * this.inverseCell;
     let v = (z - this.minZ) * this.inverseCell;
     const lastColumn = this.columns - 1;

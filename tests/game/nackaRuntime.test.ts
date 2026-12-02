@@ -7,7 +7,7 @@ const rootMock = vi.hoisted(() => {
 
 vi.mock('react-dom/client', () => ({ createRoot: rootMock.createRoot }));
 
-import { createNackaRuntime, groundCellFor, resolveWorldData, snapshotCacheKey, worldCacheKey } from '@/game/nackaRuntime';
+import { createNackaRuntime, groundCellFor, groundGridFor, resolveWorldData, snapshotCacheKey, worldCacheKey } from '@/game/nackaRuntime';
 import { COARSE_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { resetAreaManifestCache } from '@/world/providers/areaManifestCache';
 import { START_LOCATION } from '@/game/config';
@@ -121,6 +121,13 @@ describe('the ground a snapshot is loaded with', () => {
     expect(snapshotCacheKey(key, ELEVATION_CELL_SIZE)).toBe(key);
     const keys = [null, ELEVATION_CELL_SIZE, COARSE_ELEVATION_CELL_SIZE].map((cell) => snapshotCacheKey(key, cell));
     expect(new Set(keys).size).toBe(3);
+    const nestedKeys = [
+      null,
+      groundGridFor({ ...withHills(1), groundDetail: 'coarse' }),
+      groundGridFor({ ...withHills(1), groundDetail: 'fine' }),
+      groundGridFor({ ...withHills(1), groundDetail: 'ultra' }),
+    ].map((spec) => snapshotCacheKey(key, spec));
+    expect(new Set(nestedKeys).size).toBe(4);
   });
 });
 

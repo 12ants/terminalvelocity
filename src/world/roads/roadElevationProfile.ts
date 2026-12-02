@@ -680,17 +680,43 @@ function pushElevationBreaks(ax: number, az: number, bx: number, bz: number, ele
   const v0 = (az - elevation.minZ) * inverse;
   const du = (bx - ax) * inverse;
   const dv = (bz - az) * inverse;
-  const crossings = (start: number, delta: number) => {
+  const crossings = (start: number, delta: number, filter?: (t: number) => boolean) => {
     if (Math.abs(delta) < 1e-9) return;
     const end = start + delta;
     for (let line = Math.ceil(Math.min(start, end)); line <= Math.floor(Math.max(start, end)); line += 1) {
       const t = (line - start) / delta;
-      if (t > 1e-6 && t < 1 - 1e-6) out.push(t);
+      if (t > 1e-6 && t < 1 - 1e-6 && (!filter || filter(t))) out.push(t);
     }
   };
   crossings(u0, du);
   crossings(v0, dv);
   crossings(u0 - v0, du - dv);
+  const inner = elevation.inner;
+  if (inner) {
+    const minX = Math.min(ax, bx);
+    const maxX = Math.max(ax, bx);
+    const minZ = Math.min(az, bz);
+    const maxZ = Math.max(az, bz);
+    if (
+      maxX >= elevation.innerMinX && minX <= elevation.innerMaxX
+      && maxZ >= elevation.innerMinZ && minZ <= elevation.innerMaxZ
+    ) {
+      const innerInv = 1 / inner.cellSize;
+      const iu0 = (ax - inner.minX) * innerInv;
+      const iv0 = (az - inner.minZ) * innerInv;
+      const idu = (bx - ax) * innerInv;
+      const idv = (bz - az) * innerInv;
+      const inInner = (t: number) => {
+        const x = ax + (bx - ax) * t;
+        const z = az + (bz - az) * t;
+        return x >= elevation.innerMinX - 1e-5 && x <= elevation.innerMaxX + 1e-5
+          && z >= elevation.innerMinZ - 1e-5 && z <= elevation.innerMaxZ + 1e-5;
+      };
+      crossings(iu0, idu, inInner);
+      crossings(iv0, idv, inInner);
+      crossings(iu0 - iv0, idu - idv, inInner);
+    }
+  }
 }
 
 /**

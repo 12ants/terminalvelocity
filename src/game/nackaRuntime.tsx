@@ -84,12 +84,14 @@ import {
   RENDER_QUALITY,
   fogDensityFor,
   groundCellSizeFor,
+  groundGridSpecFor,
   resolveEffectiveRenderQuality,
   shadowQualityFor,
   type EffectiveRenderQuality,
+  type GroundGridSpec,
   type RenderOptions,
 } from '@/world/render/renderOptions';
-import { ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
@@ -1180,12 +1182,12 @@ export async function resolveWorldData(
   center: LngLat,
   signal: AbortSignal,
   corridor: WorldDataCorridor | undefined,
-  groundCell: number | null = ELEVATION_CELL_SIZE,
+  ground: number | GroundGridSpec | null = ELEVATION_CELL_SIZE,
 ): Promise<WorldData> {
   // Alongside the map data rather than after it: the two come from different hosts, and
   // the precomputed area carries no ground of its own (see WorldData.elevation).
-  const withElevation = groundCell !== null
-    ? startSnapshotElevation(WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, corridor, signal, groundCell)
+  const withElevation = ground !== null
+    ? startSnapshotElevation(WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, corridor, signal, ground)
     : async (data: WorldData) => data;
   const precomputed = await lookupPrecomputedArea(cacheKey, WORLD_ORIGIN, signal);
   sys('stream', () => precomputed ? 'precomputed area found: nothing to fetch or decode' : 'no precomputed area: reading tiles');
@@ -1195,8 +1197,19 @@ export async function resolveWorldData(
   if (!hasMapData(data)) {
     throw new Error('World source returned insufficient map data');
   }
-  sys('stream', () => groundCell !== null ? `waiting for the elevation tiles (${groundCell}m grid)` : 'flat world (Hills 0): no elevation fetched');
+  sys('stream', () => ground !== null ? `waiting for the elevation tiles (${describeGroundGrid(ground)})` : 'flat world (Hills 0): no elevation fetched');
   return withElevation(data);
+}
+
+function describeGroundGrid(ground: number | GroundGridSpec): string {
+  if (typeof ground === 'number') return `${ground}m grid`;
+  return `${ground.innerCellSize}/${ground.outerCellSize}m z${ground.innerZoom} grid`;
+}
+
+function groundGridKey(ground: number | GroundGridSpec | null): string | null {
+  if (ground === null) return null;
+  if (typeof ground === 'number') return `${ground}`;
+  return `${ground.outerCellSize}x${ground.innerCellSize}z${ground.innerZoom}`;
 }
 
 /**
@@ -1209,13 +1222,28 @@ export function groundCellFor(options: RenderOptions): number | null {
   return groundCellSizeFor(options);
 }
 
+/** The nested elevation grid spec a snapshot loaded under these options needs, or null when flat. */
+export function groundGridFor(options: RenderOptions): GroundGridSpec | null {
+  return groundGridSpecFor(options);
+}
+
 /** The snapshot cache's key: a flat snapshot carries no ground, and a snapshot on one grid
  * is not the ground a load wanting another is to stand on, so neither may be handed to it.
- * The 8m grid keeps the bare key. The precomputed area is still looked up by worldCacheKey
- * alone; it never carries ground of its own. */
-export function snapshotCacheKey(baseKey: string, groundCell: number | null): string {
-  if (groundCell === null) return `${baseKey}:flat`;
-  return groundCell === ELEVATION_CELL_SIZE ? baseKey : `${baseKey}:ground${groundCell}`;
+ * The standard 8m / fine (4/8m z14) grid keeps the bare key. The precomputed area is still
+ * looked up by worldCacheKey alone; it never carries ground of its own. */
+export function snapshotCacheKey(baseKey: string, ground: number | GroundGridSpec | null): string {
+  if (ground === null) return `${baseKey}:flat`;
+  if (typeof ground === 'number') {
+    return ground === ELEVATION_CELL_SIZE ? baseKey : `${baseKey}:ground${ground}`;
+  }
+  if (
+    ground.outerCellSize === ELEVATION_CELL_SIZE
+    && ground.innerCellSize === FINE_ELEVATION_CELL_SIZE
+    && ground.innerZoom === ELEVATION_INNER_TILE_ZOOM
+  ) {
+    return baseKey;
+  }
+  return `${baseKey}:ground${ground.outerCellSize}x${ground.innerCellSize}z${ground.innerZoom}`;
 }
 
 function endShaderWarmup(state: { phase: string; warmup: ShaderWarmup | null; timer: number }): void {
@@ -1897,10 +1925,10 @@ function WorldScene({
     streaming: boolean;
     corridor?: WorldDataCorridor;
   } | null>(null);
-  /** The ground grid the latest world load asked for (groundCellFor), null for none.
+  /** The ground grid the latest world load asked for (groundGridKey), null for none.
    * Turning Hills up from 0 reloads the world when it asked for none, since that snapshot
    * has none to raise, and a quality whose grid differs reloads it onto that grid. */
-  const groundRequestedRef = useRef<number | null>(null);
+  const groundRequestedRef = useRef<string | null>(null);
   /** The first world's load-stage marks (performance/loadMarks.ts): set once, never per
    * stream or teleport. */
   const firstLoadMarksRef = useRef<'pending' | 'loading' | 'done'>('pending');
@@ -2673,18 +2701,18 @@ function WorldScene({
       const controller = new AbortController();
       activeControllerRef.current = controller;
       const cacheKey = worldCacheKey(source, center, corridor);
-      const groundCell = groundCellFor(controlRef.current.renderOptions);
-      groundRequestedRef.current = groundCell;
+      const groundGrid = groundGridFor(controlRef.current.renderOptions);
+      groundRequestedRef.current = groundGridKey(groundGrid);
       const loadStartedAt = performance.now();
       const tilesBefore = { ...getTileSourceDiagnostics() };
       sys('stream', () => `load #${request} (${corridor ? 'bus route corridor' : streaming ? 'streamed' : 'first'}) at `
         + `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}: snapshot `
-        + `${worldDataCache.has(snapshotCacheKey(cacheKey, groundCell)) ? 'already cached' : 'to load'}, ${groundCell !== null ? `on a ${groundCell}m ground grid` : 'flat'}`);
+        + `${worldDataCache.has(snapshotCacheKey(cacheKey, groundGrid)) ? 'already cached' : 'to load'}, ${groundGrid !== null ? `on a ${describeGroundGrid(groundGrid)}` : 'flat'}`);
       worldDataCacheRef.current.load(
-        snapshotCacheKey(cacheKey, groundCell),
+        snapshotCacheKey(cacheKey, groundGrid),
         // Explicitly foreground: this corridor is about to be the world on screen, not a
         // route-finding fetch queued behind it — see WorldDataProvider.load's priority.
-        signal => resolveWorldData(cacheKey, center, signal, corridor, groundCell),
+        signal => resolveWorldData(cacheKey, center, signal, corridor, groundGrid),
         controller.signal,
       ).then((loaded) => {
         if (disposedRef.current || request !== generationRef.current) {
@@ -2787,7 +2815,7 @@ function WorldScene({
       // still in flight is replaced the same way, in the mode it started in. Hills down to 0
       // loads nothing: the flat world ignores whatever grid the snapshot has.
       const last = lastLoadRef.current;
-      const wantedGround = groundCellFor(options);
+      const wantedGround = groundGridKey(groundGridFor(options));
       if (last && wantedGround !== null && wantedGround !== groundRequestedRef.current) {
         loadWorld(last.source, last.center, last.streaming || worldReadyRef.current, last.corridor);
       }
@@ -6702,7 +6730,7 @@ function WorldScene({
             aheadDistance + Math.max(0, STREAM_RESTREAM_DISTANCE - sinceRestream) + speed * STREAM_CHECK_INTERVAL_MS / 2_000,
           );
           const predictedLngLat = localToLngLat(WORLD_ORIGIN, predicted);
-          const preloadGround = groundCellFor(controlRef.current.renderOptions);
+          const preloadGround = groundGridFor(controlRef.current.renderOptions);
           const predictedKey = snapshotCacheKey(worldCacheKey('maplibre', predictedLngLat), preloadGround);
           // Kept even when it is cached already (a lap of the same streets), for the
           // restream to load the cached one rather than its own centre from scratch.
