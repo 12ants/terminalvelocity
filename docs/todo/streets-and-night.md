@@ -50,15 +50,20 @@ From [`logs/2026-11-28-crashable-street.md`](../logs/2026-11-28-crashable-street
   keep-right bollard on an island's nose.
 - **The bus passes 0.12 m from an island lamp's hitbox**; a bus off its line knocks one over.
 - **Traffic signals could come apart** into pole and head the way lamps do.
-- **A broken lamp still lights its pool**: the light map is baked from where the lamps were
-  placed, so the pool under a knocked-down post stays lit, as it did before lamps broke.
+- ~~**A broken lamp still lights its pool**~~: done 2026-12-02 (`logs/2026-12-02-world-and-rendering-pass.md`). Knocking over a street lamp, "no" board, or traffic/pedestrian signal extinguishes its emissive lens/panel, halo, real spot light, shadow decal, and baked `lampLightMap` pool (keeping coverage radius intact) and persists across street rebuilds.
 - **Railing debris mixes concrete and steel**, as the strike does not say which look the
   section had.
 
 ## Night town follow-ups (2026-11-01)
 
-- The "no" boards have no colliders: a walker or a car passes through the pillars. They are
-  not props in `propRegistry.ts`, so they cannot be knocked over either.
+- ~~The "no" boards have no colliders: a walker or a car passes through the pillars. They are
+  not props in `propRegistry.ts`, so they cannot be knocked over either.~~ Done 2026-12-02:
+  `noSignProps` registers colliders and base/screen debris pieces, and knocking a board down
+  turns off its glowing faces, real light, shadow decal, and baked pool
+  ([`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)).
+- Mid-block zebra crossings on major roads now carry paired vehicle and pedestrian traffic
+  signals with stop lines and bus obedience (2026-12-02); signals on quiet residential
+  streets stay unsignalised by design.
 - Their light on the ground is the lamp light map's, which only the cinematic tier bakes;
   on the performance tier a board glows but throws no pool. Their glow, and the traffic
   signals' halos and pools, compile their programs at the first dusk, not in the warm-up

@@ -136,7 +136,11 @@ as the fallback if per-wall culling leaves too much blank wall on steep sites.
    ([`logs/2026-11-18-door-paths-stage-three.md`](../logs/2026-11-18-door-paths-stage-three.md)),
    with the floor kept at the centroid's ground, the doors and stoops adapting, and
    straight stoops up to 12 risers. Left over:
-   - dog-leg flights for drops of more than 13 risers (the door is set lower instead);
+   - ~~dog-leg flights for drops of more than 13 risers (the door is set lower instead)~~:
+     done 2026-12-02 ([`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)),
+     with parallel-to-facade dog-leg flights, doorsteps emitted on Performance too, plinth
+     cutouts at downhill doors, doorway prop keep-out, and exterior steps on enterable
+     `WorldPlace` buildings;
    - ~~mapped `steps` ways as real stairs~~: done 2026-11-20, on real elevation only
      ([`logs/2026-11-20-mapped-steps.md`](../logs/2026-11-20-mapped-steps.md));
    - ~~facades on plots steeper than `WALL_BASE_SINK` (4 m)~~: done 2026-11-19, a stone

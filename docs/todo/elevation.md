@@ -10,9 +10,12 @@ a `logs/` entry.
   Walls on plots steeper than 4 m stand on a foundation since 2026-11-19, and mapped
   `steps` are flights since 2026-11-20
   ([`logs/2026-11-20-mapped-steps.md`](../logs/2026-11-20-mapped-steps.md)).
-- **Flights are only as steep as the eight-metre ground model**, which smooths away the
-  banks real steps climb: the steepest measured rose 0.24 m a metre. A finer ground, or
-  flights given their own rise, would make them read as the stairs they are.
+- **Flights are only as steep as the ground model**: on 2026-12-02 `Ground detail` moved to
+  nested multi-resolution grids (8/16 m z13 on Coarse, 4/8 m z14 on Fine, 2/8 m z15 on Ultra,
+  with conformal outer seams and parent-tile fallback; see
+  [`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)).
+  Where LiDAR z14/z15 tiles exist, Fine and Ultra resolve steeper banks; Coarse stays on
+  shipped z13 tiles offline.
 
 From [`logs/2026-11-07-real-elevation-and-title-screen.md`](../logs/2026-11-07-real-elevation-and-title-screen.md):
 
@@ -27,11 +30,11 @@ From [`logs/2026-11-07-real-elevation-and-title-screen.md`](../logs/2026-11-07-r
   more triangles a frame than the flat world (roads 259K against 115K, landuse 214K against
   24K, ground 123K against 18K at Nacka) and runs at about two thirds of its frame rate. A
   real GPU has not been measured.
-- **A coarser grid in the distance.** An 8m cell 800m away is a few pixels across and a
-  fraction of one tall. The ground mesh and everything cut onto it (latticeDrape.ts,
-  `buildDrapedParkGeometryJob`) would have to change grid together, tile by tile, to stay
-  parallel; with the default 95 degree field of view the fog cull removes little, so this
-  is where the remaining cost is.
+- ~~**A coarser grid in the distance.**~~ Done 2026-12-02 via conformal two-tier
+  `WorldElevation.inner` grids (`groundMesh.ts`, `latticeDrape.ts`, `terrainGeometry.ts`):
+  the ground mesh and every draped surface step smoothly from 8/4/2 m near the snapshot
+  centre to 16/8 m outside the inner patch without cracks. Per-tile dynamic distance LOD
+  beyond two tiers remains optional if GPU measurements call for it.
 - **The ground under a landuse polygon is drawn and then covered.** The cells wholly inside a
   polygon's top (`interiorCells`) could be left out of the ground mesh when landuse is drawn.
 - **Bridges are datum lines, not structures in the model.** The terrain model has no decks,

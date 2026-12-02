@@ -1,6 +1,6 @@
 # Plan: world and rendering pass (6 tasks)
 
-Status: approved 2026-12-02, implementing on branch `feat/world-and-rendering-pass`.
+Status: completed 2026-12-02 on branch `feat/world-and-rendering-pass`.
 
 Six items implemented in dependency order:
 
@@ -11,4 +11,4 @@ Six items implemented in dependency order:
 5. Make building doors (and enterable places) reachable from the outside (steps always emitted, dog-leg flights, slope/plinth/physics fixes, prop keep-out)
 6. Match building LODs across the dithered crossfade (shared base grid, edge-cell context upgrade, shader parity, Bayer decorrelation, standoff pinhole and attachment fade fixes)
 
-See session log in `docs/logs/` once completed for measurements, verification counts, and trade-offs.
+See [`docs/logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md) for measurements, verification counts, and trade-offs.
