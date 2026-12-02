@@ -14,16 +14,18 @@
  */
 import * as THREE from 'three';
 
+import { createSpatialGrid } from '@/world/spatialGrid';
 import { getRoadFamily } from './roadStyle';
 import type { DrivingSide } from './drivingSide';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import { LAMP_HALO_MIN_SCREEN, LAMP_HALO_RENDER_ORDER } from '@/world/props/lampHalos';
 import { isPointOnAnyRoad } from './roadClearance';
+import type { StopLine } from './roadMarkings';
 
 type SignalAspect = 'red' | 'amber' | 'green';
 
-/** One signal head, controlling one approach into one junction. */
+/** One signal head, controlling one approach into one junction or zebra crossing. */
 export interface TrafficSignal {
   /** Stable prop id matching registerWorldProps.ts, assigned when the street layer finalizes signals. */
   id?: string;
@@ -40,7 +42,22 @@ export interface TrafficSignal {
   /** Seconds this junction's cycle is shifted by, so neighbouring junctions don't all
    * change together. Derived from position, so it is stable across rebuilds. */
   offsetSeconds: number;
+  /** Junction signal (default) or mid-block zebra crossing signal. */
+  kind?: 'junction' | 'crossing';
 }
+
+/** One pedestrian red/green head on a kerb at a signalised zebra crossing. */
+export interface PedestrianSignal {
+  id?: string;
+  x: number;
+  z: number;
+  y?: number;
+  /** Yaw facing across the carriageway toward waiting walkers on the opposite kerb. */
+  yaw: number;
+  offsetSeconds: number;
+}
+
+export type PedestrianAspect = 'red' | 'green';
 
 export const SIGNAL_GREEN_SECONDS = 12;
 export const SIGNAL_AMBER_SECONDS = 3;
@@ -50,16 +67,44 @@ const SIGNAL_ALL_RED_SECONDS = 2;
 const HALF_CYCLE = SIGNAL_GREEN_SECONDS + SIGNAL_AMBER_SECONDS + SIGNAL_ALL_RED_SECONDS;
 export const SIGNAL_CYCLE_SECONDS = HALF_CYCLE * 2;
 
+/** Mid-block zebra crossing cycle, summing to SIGNAL_CYCLE_SECONDS (34 s):
+ * vehicles run 18 s green + 3 s amber + 2 s all-red before walkers get 8 s green,
+ * followed by a 3 s all-red clearance gap before vehicles start again. */
+export const CROSSING_VEHICLE_GREEN_SECONDS = 18;
+export const CROSSING_VEHICLE_AMBER_SECONDS = 3;
+export const CROSSING_ALL_RED_BEFORE_WALK = 2;
+export const CROSSING_WALK_SECONDS = 8;
+export const CROSSING_CLEARANCE_SECONDS = 3;
+
+function crossingCyclePhase(offsetSeconds: number, timeSeconds: number): number {
+  const shifted = timeSeconds + offsetSeconds;
+  return ((shifted % SIGNAL_CYCLE_SECONDS) + SIGNAL_CYCLE_SECONDS) % SIGNAL_CYCLE_SECONDS;
+}
+
 /**
  * What one head is showing at `timeSeconds`. Total function of the clock: no state, no
  * accumulation, and the same answer on every machine at the same time.
  */
 export function resolveSignalAspect(signal: TrafficSignal, timeSeconds: number): SignalAspect {
+  if (signal.kind === 'crossing') {
+    const phase = crossingCyclePhase(signal.offsetSeconds, timeSeconds);
+    if (phase < CROSSING_VEHICLE_GREEN_SECONDS) return 'green';
+    if (phase < CROSSING_VEHICLE_GREEN_SECONDS + CROSSING_VEHICLE_AMBER_SECONDS) return 'amber';
+    return 'red';
+  }
   const shifted = timeSeconds + signal.offsetSeconds - signal.group * HALF_CYCLE;
   const phase = ((shifted % SIGNAL_CYCLE_SECONDS) + SIGNAL_CYCLE_SECONDS) % SIGNAL_CYCLE_SECONDS;
   if (phase < SIGNAL_GREEN_SECONDS) return 'green';
   if (phase < SIGNAL_GREEN_SECONDS + SIGNAL_AMBER_SECONDS) return 'amber';
   return 'red';
+}
+
+/** What a pedestrian head at a zebra crossing is showing at `timeSeconds`. Pure clock
+ * function, guaranteed red whenever vehicles have green or amber plus both all-red gaps. */
+export function resolvePedestrianAspect(signal: Pick<PedestrianSignal, 'offsetSeconds'>, timeSeconds: number): PedestrianAspect {
+  const phase = crossingCyclePhase(signal.offsetSeconds, timeSeconds);
+  const walkStart = CROSSING_VEHICLE_GREEN_SECONDS + CROSSING_VEHICLE_AMBER_SECONDS + CROSSING_ALL_RED_BEFORE_WALK;
+  return phase >= walkStart && phase < walkStart + CROSSING_WALK_SECONDS ? 'green' : 'red';
 }
 
 /** Grid cell size for the "do these roads meet here" test. A little wider than a large
@@ -703,6 +748,495 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
         for (const mesh of lenses) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         for (const attribute of haloLit) attribute.needsUpdate = true;
         poolColors.needsUpdate = true;
+      } else {
+        shown[index] = 255;
+      }
+    },
+  };
+}
+
+/** A zebra crossing candidate for mid-block traffic signal placement. Matches
+ * RoadCrossing.place plus whether a refuge island was placed on it. */
+export interface CrossingSignalSite {
+  id?: string;
+  road: WorldRoad;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  hasIsland?: boolean;
+}
+
+export interface CrossingSignalOptions {
+  /** Pre-planned crossings from planRoadCrossingsJob (threeWorld.ts). When omitted
+   * (busCorridor.ts), crossings are inferred directly from `roads`. */
+  crossings?: readonly CrossingSignalSite[];
+  /** Optional extra clearance predicate (buildings, water, pavement) used in the world build. */
+  canPlace?: (x: number, z: number) => boolean;
+}
+
+export interface CrossingSignalResult {
+  vehicleSignals: TrafficSignal[];
+  pedestrianSignals: PedestrianSignal[];
+  stopLines: StopLine[];
+}
+
+const CROSSING_STREET_KINDS = new Set(['primary', 'secondary', 'tertiary']);
+const CROSSING_MIN_SIN = Math.sin((60 * Math.PI) / 180);
+const CROSSING_DEDUP_METERS = 8;
+/** Minimum distance from an existing junction signal head so mid-block crossing signals
+ * never double-plant poles at a signalised intersection. */
+const CROSSING_JUNCTION_EXCLUSION = 36;
+/** Minimum distance between two distinct signalised zebra crossings. */
+const MIN_CROSSING_SIGNAL_SPACING = 60;
+/** How far upstream of the zebra centre a vehicle signal pole stands (1.5 m half-zebra + 1.5 m). */
+const CROSSING_SIGNAL_SETBACK = 3.0;
+/** How far upstream of the zebra centre the painted stop bar lies. */
+const CROSSING_STOP_LINE_SETBACK = 2.6;
+/** Lateral clearance outside the kerb for crossing poles. */
+const CROSSING_VEHICLE_CLEARANCE = 1.2;
+const CROSSING_PEDESTRIAN_CLEARANCE = 1.0;
+const CROSSING_MEDIAN_MAX = 12;
+const CROSSING_OPPOSED_DOT = -0.7;
+const CROSSING_TERTIARY_MIN_WIDTH = 8;
+const CROSSING_SEGMENTS_PER_YIELD = 512;
+
+function crossingWarrantsSignals(site: CrossingSignalSite): boolean {
+  if (site.road.kind === 'primary' || site.road.kind === 'secondary') return true;
+  return site.road.kind === 'tertiary' && (site.hasIsland === true || site.road.width >= CROSSING_TERTIARY_MIN_WIDTH);
+}
+
+interface CrossingSegment {
+  road: WorldRoad;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  along: number;
+}
+
+function crossingSegmentsOf(road: WorldRoad): CrossingSegment[] {
+  const segments: CrossingSegment[] = [];
+  let along = 0;
+  for (let i = 1; i < road.points.length; i += 1) {
+    const a = road.points[i - 1];
+    const b = road.points[i];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len > 1e-6) segments.push({ road, ax: a.x, az: a.z, bx: b.x, bz: b.z, along });
+    along += len;
+  }
+  return segments;
+}
+
+/** Pure road-only fallback matching planRoadCrossingsJob's geometric criteria, used by
+ * busCorridor.ts so the bus stops at the same zebra crossing lights the world builds. */
+function* discoverCrossingSitesJob(roads: readonly WorldRoad[]): Generator<void, CrossingSignalSite[], void> {
+  const streets = roads.filter((road) => (
+    CROSSING_STREET_KINDS.has(road.kind)
+    && !road.ramp
+    && road.structure !== 'bridge'
+    && road.structure !== 'tunnel'
+    && (road.layer ?? 0) === 0
+  ));
+  const paths = roads.filter((road) => (
+    getRoadFamily(road.kind) === 'path'
+    && road.structure !== 'bridge'
+    && road.structure !== 'tunnel'
+    && (road.layer ?? 0) === 0
+  ));
+  if (!streets.length || !paths.length) return [];
+  const streetSegments = streets.flatMap(crossingSegmentsOf);
+  const grid = createSpatialGrid(
+    streetSegments,
+    (seg) => ({
+      minX: Math.min(seg.ax, seg.bx), maxX: Math.max(seg.ax, seg.bx),
+      minZ: Math.min(seg.az, seg.bz), maxZ: Math.max(seg.az, seg.bz),
+    }),
+    { cellMeters: 16 },
+  );
+  yield;
+
+  const sites: CrossingSignalSite[] = [];
+  const placed = new Map<WorldRoad, number[]>();
+  let work = 0;
+  for (const path of paths) {
+    for (const seg of crossingSegmentsOf(path)) {
+      work += 1;
+      if (work >= CROSSING_SEGMENTS_PER_YIELD) {
+        work = 0;
+        yield;
+      }
+      const fx = seg.bx - seg.ax;
+      const fz = seg.bz - seg.az;
+      const lenF = Math.hypot(fx, fz);
+      grid.forEachNear(
+        { minX: Math.min(seg.ax, seg.bx), maxX: Math.max(seg.ax, seg.bx), minZ: Math.min(seg.az, seg.bz), maxZ: Math.max(seg.az, seg.bz) },
+        (street) => {
+          const ex = street.bx - street.ax;
+          const ez = street.bz - street.az;
+          const cross = ex * fz - ez * fx;
+          const lenE = Math.hypot(ex, ez);
+          if (Math.abs(cross) < CROSSING_MIN_SIN * lenE * lenF) return;
+          const t = ((seg.ax - street.ax) * fz - (seg.az - street.az) * fx) / cross;
+          const u = ((seg.ax - street.ax) * ez - (seg.az - street.az) * ex) / cross;
+          if (t < 0 || t > 1 || u < 0 || u > 1) return;
+          const alongStreet = street.along + t * lenE;
+          const near = placed.get(street.road);
+          if (near?.some((a) => Math.abs(a - alongStreet) < CROSSING_DEDUP_METERS)) return;
+          sites.push({
+            road: street.road,
+            x: street.ax + ex * t,
+            z: street.az + ez * t,
+            dirX: ex / lenE,
+            dirZ: ez / lenE,
+          });
+          if (near) near.push(alongStreet);
+          else placed.set(street.road, [alongStreet]);
+        },
+      );
+    }
+  }
+  return sites;
+}
+
+/** Pairs opposite one-way crossing sites on a divided road so both carriageways share
+ * one signal cycle and spacing group. */
+function groupCrossingSites(sites: readonly CrossingSignalSite[]): CrossingSignalSite[][] {
+  const groups: CrossingSignalSite[][] = [];
+  const taken = new Set<number>();
+  for (let i = 0; i < sites.length; i += 1) {
+    if (taken.has(i)) continue;
+    const a = sites[i];
+    taken.add(i);
+    if (!a.road.oneway) {
+      groups.push([a]);
+      continue;
+    }
+    let bestIndex = -1;
+    let bestApart = Infinity;
+    for (let j = i + 1; j < sites.length; j += 1) {
+      if (taken.has(j)) continue;
+      const b = sites[j];
+      if (!b.road.oneway || b.road === a.road) continue;
+      if (a.dirX * b.dirX + a.dirZ * b.dirZ > CROSSING_OPPOSED_DOT) continue;
+      const apart = Math.hypot(b.x - a.x, b.z - a.z);
+      const maxApart = (a.road.width + b.road.width) / 2 + CROSSING_MEDIAN_MAX;
+      if (apart < 2 || apart > maxApart || apart >= bestApart) continue;
+      bestApart = apart;
+      bestIndex = j;
+    }
+    if (bestIndex >= 0) {
+      taken.add(bestIndex);
+      groups.push([a, sites[bestIndex]]);
+    } else {
+      groups.push([a]);
+    }
+  }
+  return groups;
+}
+
+/**
+ * Finds signalised mid-block zebra crossings and emits vehicle heads, pedestrian heads,
+ * and painted stop lines. Sliced for the world build; `findCrossingSignals` runs eagerly.
+ */
+export function* findCrossingSignalsJob(
+  roads: WorldRoad[],
+  junctionSignals: readonly TrafficSignal[],
+  limit: number,
+  side: DrivingSide = 'right',
+  options: CrossingSignalOptions = {},
+): Generator<void, CrossingSignalResult, void> {
+  const empty: CrossingSignalResult = { vehicleSignals: [], pedestrianSignals: [], stopLines: [] };
+  if (limit <= 0) return empty;
+  const rawSites = options.crossings
+    ? options.crossings.filter(crossingWarrantsSignals)
+    : (yield* discoverCrossingSitesJob(roads)).filter(crossingWarrantsSignals);
+  if (!rawSites.length) return empty;
+
+  const groups = groupCrossingSites(rawSites);
+  const junctionExclSq = CROSSING_JUNCTION_EXCLUSION * CROSSING_JUNCTION_EXCLUSION;
+  const spacingSq = MIN_CROSSING_SIGNAL_SPACING * MIN_CROSSING_SIGNAL_SPACING;
+  const placedSites: Array<{ x: number; z: number }> = [];
+  const vehicleSignals: TrafficSignal[] = [];
+  const pedestrianSignals: PedestrianSignal[] = [];
+  const stopLines: StopLine[] = [];
+  const sideSign = side === 'right' ? 1 : -1;
+
+  const tryPlacePole = (
+    baseX: number,
+    baseZ: number,
+    outX: number,
+    outZ: number,
+  ): { x: number; z: number } | null => {
+    for (const nudge of [0, 0.4, 0.8]) {
+      const px = baseX + outX * nudge;
+      const pz = baseZ + outZ * nudge;
+      if (isPointOnAnyRoad(px, pz, roads, 0)) continue;
+      if (options.canPlace && !options.canPlace(px, pz)) continue;
+      return { x: px, z: pz };
+    }
+    return null;
+  };
+
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    if (groupIndex > 0 && groupIndex % CANDIDATES_PER_YIELD === 0) yield;
+    const group = groups[groupIndex];
+    let cx = 0;
+    let cz = 0;
+    for (const site of group) {
+      cx += site.x;
+      cz += site.z;
+    }
+    cx /= group.length;
+    cz /= group.length;
+
+    if (junctionSignals.some((head) => (head.x - cx) ** 2 + (head.z - cz) ** 2 < junctionExclSq)) continue;
+    if (placedSites.some((site) => (site.x - cx) ** 2 + (site.z - cz) ** 2 < spacingSq)) continue;
+
+    const offsetSeconds = positionSeed(cx, cz) * SIGNAL_CYCLE_SECONDS;
+    const groupVehicles: TrafficSignal[] = [];
+    const groupPeds: PedestrianSignal[] = [];
+    const groupStops: StopLine[] = [];
+
+    for (const site of group) {
+      const { road, dirX, dirZ } = site;
+      const directions = road.oneway === 1 ? [1] : road.oneway === -1 ? [-1] : [1, -1];
+      const halfWidth = road.width / 2;
+      for (const sign of directions) {
+        const tx = dirX * sign;
+        const tz = dirZ * sign;
+        // Right normal to travel direction (tx, tz) in Three.js Y-up coordinates.
+        const rx = -tz;
+        const rz = tx;
+        const lateral = halfWidth + CROSSING_VEHICLE_CLEARANCE;
+        const spot = tryPlacePole(
+          site.x - tx * CROSSING_SIGNAL_SETBACK + rx * lateral * sideSign,
+          site.z - tz * CROSSING_SIGNAL_SETBACK + rz * lateral * sideSign,
+          rx * sideSign,
+          rz * sideSign,
+        );
+        if (!spot) continue;
+        groupVehicles.push({
+          x: spot.x,
+          z: spot.z,
+          yaw: Math.atan2(-tx, -tz),
+          group: 0,
+          offsetSeconds,
+          kind: 'crossing',
+        });
+        const kerbInset = Math.max(0.35, halfWidth - 0.35);
+        const acrossStart = road.oneway ? -kerbInset : (side === 'right' ? 0.15 : -kerbInset);
+        const acrossEnd = road.oneway ? kerbInset : (side === 'right' ? kerbInset : -0.15);
+        groupStops.push({
+          x: site.x - tx * CROSSING_STOP_LINE_SETBACK,
+          z: site.z - tz * CROSSING_STOP_LINE_SETBACK,
+          dirX: tx,
+          dirZ: tz,
+          acrossStart,
+          acrossEnd,
+        });
+      }
+
+      // Pedestrian red/green heads on each kerb beside the zebra edge (offset along the
+      // street so the pole stands clear of the crossing footpath itself).
+      const rx = -dirZ;
+      const rz = dirX;
+      const pedLateral = halfWidth + CROSSING_PEDESTRIAN_CLEARANCE;
+      const PED_ALONG_OFFSET = 1.9;
+      for (const kerbSide of [-1, 1] as const) {
+        const spot = tryPlacePole(
+          site.x + dirX * PED_ALONG_OFFSET * kerbSide + rx * pedLateral * kerbSide,
+          site.z + dirZ * PED_ALONG_OFFSET * kerbSide + rz * pedLateral * kerbSide,
+          rx * kerbSide,
+          rz * kerbSide,
+        ) ?? tryPlacePole(
+          site.x - dirX * PED_ALONG_OFFSET * kerbSide + rx * pedLateral * kerbSide,
+          site.z - dirZ * PED_ALONG_OFFSET * kerbSide + rz * pedLateral * kerbSide,
+          rx * kerbSide,
+          rz * kerbSide,
+        );
+        if (!spot) continue;
+        groupPeds.push({
+          x: spot.x,
+          z: spot.z,
+          yaw: Math.atan2(-rx * kerbSide, -rz * kerbSide),
+          offsetSeconds,
+        });
+      }
+    }
+
+    if (!groupVehicles.length) continue;
+    if (vehicleSignals.length + groupVehicles.length > limit) break;
+    placedSites.push({ x: cx, z: cz });
+    vehicleSignals.push(...groupVehicles);
+    pedestrianSignals.push(...groupPeds);
+    stopLines.push(...groupStops);
+  }
+
+  return { vehicleSignals, pedestrianSignals, stopLines };
+}
+
+/** Eager wrapper around findCrossingSignalsJob for busCorridor.ts and unit tests. */
+export function findCrossingSignals(
+  roads: WorldRoad[],
+  junctionSignals: readonly TrafficSignal[],
+  limit: number,
+  side: DrivingSide = 'right',
+  options: CrossingSignalOptions = {},
+): CrossingSignalResult {
+  const job = findCrossingSignalsJob(roads, junctionSignals, limit, side, options);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+const PED_POLE_HEIGHT = 2.6;
+export const PEDESTRIAN_SIGNAL_TOP = PED_POLE_HEIGHT;
+const PED_HOUSING_Y = PED_POLE_HEIGHT - 0.45;
+const PED_LAMP_HEIGHTS = [2.33, 1.97] as const;
+const PED_ASPECT_ORDER: readonly PedestrianAspect[] = ['red', 'green'];
+const PED_LIT_COLORS = [0xff2d1c, 0x2bff62] as const;
+const PED_DARK_COLORS = [0x2a0d0a, 0x0a2a14] as const;
+const PED_HALO_RADIUS = 0.55;
+
+export interface PedestrianSignalBatch {
+  group: THREE.Group;
+  update(timeSeconds: number): void;
+  setNight(nightFactor: number): void;
+  setLit(index: number, lit: boolean): void;
+}
+
+/** Instanced 2-aspect red/green pedestrian signal heads at signalised zebra crossings. */
+export function createPedestrianSignals(signals: readonly PedestrianSignal[]): PedestrianSignalBatch {
+  const group = new THREE.Group();
+  group.name = 'world:pedestrian-signals';
+  if (!signals.length) return { group, update: () => {}, setNight: () => {}, setLit: () => {} };
+
+  const poleGeometry = new THREE.CylinderGeometry(0.055, 0.08, PED_POLE_HEIGHT, 6);
+  poleGeometry.translate(0, PED_POLE_HEIGHT / 2, 0);
+  const metal = new THREE.MeshStandardMaterial({ color: 0x23272a, roughness: 0.55, metalness: 0.4 });
+  const poles = new THREE.InstancedMesh(poleGeometry, metal, signals.length);
+  poles.name = 'world:pedestrian-signals:poles';
+  poles.castShadow = true;
+  poles.receiveShadow = true;
+
+  const housings = new THREE.InstancedMesh(new THREE.BoxGeometry(0.32, 0.72, 0.24), metal, signals.length);
+  housings.name = 'world:pedestrian-signals:housings';
+  housings.castShadow = true;
+  housings.receiveShadow = true;
+
+  const lensGeometry = new THREE.SphereGeometry(0.095, 8, 6);
+  const lenses = PED_ASPECT_ORDER.map((aspect) => {
+    const mesh = new THREE.InstancedMesh(lensGeometry, new THREE.MeshBasicMaterial({ color: 0xffffff }), signals.length);
+    mesh.name = `world:pedestrian-signals:${aspect}`;
+    mesh.castShadow = false;
+    return mesh;
+  });
+
+  const halos = PED_ASPECT_ORDER.map((aspect, lamp) => {
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(signals.length), 1));
+    const lit = new THREE.Color(PED_LIT_COLORS[lamp]).multiplyScalar(LENS_NIGHT_BOOST);
+    const material = signalLightMaterial(SIGNAL_HALO_VERTEX_SHADER, SIGNAL_HALO_FRAGMENT_SHADER, {
+      uColor: { value: lit },
+      uRadius: { value: PED_HALO_RADIUS },
+      uMinScreen: { value: LAMP_HALO_MIN_SCREEN },
+    });
+    return signalLightMesh(geometry, material, signals.length, `world:pedestrian-signals:${aspect}-glow`);
+  });
+
+  const matrix = new THREE.Matrix4();
+  const color = new THREE.Color();
+  signals.forEach((signal, index) => {
+    const base = signal.y ?? 0;
+    matrix.makeRotationY(signal.yaw);
+    matrix.setPosition(signal.x, base, signal.z);
+    poles.setMatrixAt(index, matrix);
+    matrix.setPosition(signal.x, base + PED_HOUSING_Y, signal.z);
+    housings.setMatrixAt(index, matrix);
+    const outX = Math.sin(signal.yaw) * 0.14;
+    const outZ = Math.cos(signal.yaw) * 0.14;
+    PED_LAMP_HEIGHTS.forEach((y, lamp) => {
+      matrix.makeRotationY(signal.yaw);
+      matrix.setPosition(signal.x + outX, base + y, signal.z + outZ);
+      lenses[lamp].setMatrixAt(index, matrix);
+      halos[lamp].setMatrixAt(index, matrix);
+      lenses[lamp].setColorAt(index, color.setHex(PED_DARK_COLORS[lamp]));
+    });
+  });
+  poles.instanceMatrix.needsUpdate = true;
+  housings.instanceMatrix.needsUpdate = true;
+  for (const mesh of [...lenses, ...halos]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  const records = signals.map((signal, index) => ({
+    id: `runtime:pedestrian-signal:${index}:${signal.x.toFixed(1)}:${signal.z.toFixed(1)}`,
+    category: 'object',
+    title: 'Pedestrian signal',
+    source: 'runtime',
+    properties: { kind: 'pedestrian_signals' },
+  } satisfies WorldInspectionRecord));
+  poles.userData[INSPECTION_USER_DATA_KEY] = records;
+  housings.userData[INSPECTION_USER_DATA_KEY] = records;
+
+  group.add(poles, housings, ...lenses, ...halos);
+  const lensMaterials = lenses.map((mesh) => mesh.material as THREE.MeshBasicMaterial);
+  const haloLit = halos.map((mesh) => mesh.geometry.getAttribute('aLit') as THREE.InstancedBufferAttribute);
+  const shown = new Uint8Array(signals.length).fill(255);
+  const disabled = new Uint8Array(signals.length);
+  const paintDark = (index: number) => {
+    for (let lamp = 0; lamp < lenses.length; lamp += 1) {
+      lenses[lamp].setColorAt(index, color.setHex(PED_DARK_COLORS[lamp]));
+      haloLit[lamp].setX(index, 0);
+    }
+  };
+  return {
+    group,
+    update(timeSeconds: number) {
+      let touched = false;
+      for (let index = 0; index < signals.length; index += 1) {
+        if (disabled[index]) {
+          if (shown[index] !== 254) {
+            shown[index] = 254;
+            touched = true;
+            paintDark(index);
+          }
+          continue;
+        }
+        const aspect = PED_ASPECT_ORDER.indexOf(resolvePedestrianAspect(signals[index], timeSeconds));
+        if (shown[index] === aspect) continue;
+        shown[index] = aspect;
+        touched = true;
+        for (let lamp = 0; lamp < lenses.length; lamp += 1) {
+          lenses[lamp].setColorAt(index, color.setHex(lamp === aspect ? PED_LIT_COLORS[lamp] : PED_DARK_COLORS[lamp]));
+          haloLit[lamp].setX(index, lamp === aspect ? 1 : 0);
+        }
+      }
+      if (!touched) return;
+      for (const mesh of lenses) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      for (const attribute of haloLit) attribute.needsUpdate = true;
+    },
+    setNight(nightFactor: number) {
+      const night = Math.min(1, Math.max(0, nightFactor));
+      const boost = 1 + (LENS_NIGHT_BOOST - 1) * night;
+      for (const material of lensMaterials) material.color.setRGB(boost, boost, boost);
+      for (const mesh of halos) {
+        (mesh.material as THREE.ShaderMaterial).uniforms.uNight.value = night;
+        mesh.visible = night > 0.02;
+      }
+    },
+    setLit(index: number, isLit: boolean) {
+      if (index < 0 || index >= signals.length) return;
+      const off = isLit ? 0 : 1;
+      if (disabled[index] === off) return;
+      disabled[index] = off;
+      if (off) {
+        shown[index] = 254;
+        paintDark(index);
+        for (const mesh of lenses) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        for (const attribute of haloLit) attribute.needsUpdate = true;
       } else {
         shown[index] = 255;
       }

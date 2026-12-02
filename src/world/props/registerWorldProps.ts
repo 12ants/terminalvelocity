@@ -36,7 +36,7 @@ import type { MailboxPlacement } from './mailboxes';
 import type { NoSignPlacement } from './noSigns';
 import type { BusStopPlacement } from '@/world/roads/busStops';
 import type { TreePlacement } from '@/world/terrain/vegetation';
-import type { TrafficSignal } from '@/world/roads/trafficLights';
+import { PEDESTRIAN_SIGNAL_TOP, type PedestrianSignal, type TrafficSignal } from '@/world/roads/trafficLights';
 import type { WorldObject } from '@/world/types';
 import { withinLocalRadius } from '@/world/geo';
 import { objectYaw } from './streetFurniture';
@@ -141,6 +141,7 @@ export const streetLightProps = uniformProps<LampPlacement>('street-light',
   (lamp) => streetLightColliders(LAMP_SHAPES[lamp.style].poleHeight),
   (lamp) => streetLightPieces(lamp.style, lamp.facing - lamp.yaw));
 export const trafficSignalProps = uniformProps<TrafficSignal>('traffic-signal', () => trafficSignalColliders());
+export const pedestrianSignalProps = uniformProps<PedestrianSignal>('traffic-signal', () => trafficSignalColliders(PEDESTRIAN_SIGNAL_TOP));
 export const mailboxProps = uniformProps<MailboxPlacement>('mailbox', mailboxColliders);
 export const busStopProps = uniformProps<BusStopPlacement>('bus-stop', busStopColliders);
 export const noSignProps = uniformProps<NoSignPlacement>('no-sign', noSignColliders, noSignPieces);

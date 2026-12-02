@@ -36,12 +36,27 @@ export interface MarkingWay {
   profile: { liftAt(along: number): number; heightAt(along: number, across: number, x: number, z: number): number } | null;
 }
 
+/** Transverse stop bar painted across approaching lane(s) before a signalised crossing. */
+export interface StopLine {
+  x: number;
+  z: number;
+  /** Unit direction of traffic approaching the crossing. */
+  dirX: number;
+  dirZ: number;
+  /** Signed lateral offsets along the road's left normal (-dirZ, dirX) where the bar begins and ends. */
+  acrossStart: number;
+  acrossEnd: number;
+  halfWidth?: number;
+}
+
 export interface MarkingContext {
   /** The carriageway's height over (x, z) on the ground, in the frame the ground paint is
    * built in. */
   surfaceAt(x: number, z: number): number;
   /** Tunnels drawn in a tube, which take paint like any carriageway (takesMarkings). */
   drivableTunnels?: ReadonlySet<string>;
+  /** Optional transverse stop lines to paint on ground approaches. */
+  stopLines?: readonly StopLine[];
 }
 
 interface RoadMarkings {
@@ -122,7 +137,12 @@ export function* planRoadMarkingsJob(
       from += length;
     }
   });
-  if (segments.length === 0) return { ground: null, raised: null };
+  if (segments.length === 0) {
+    if (!context.stopLines?.length) return { ground: null, raised: null };
+    const ground = new StripBuffer();
+    emitStopLines(ground, context.stopLines, context.surfaceAt);
+    return { ground: ground.geometry(), raised: null };
+  }
   yield;
   const pad = 16;
   minX -= pad; minZ -= pad; maxX += pad; maxZ += pad;
@@ -277,7 +297,36 @@ export function* planRoadMarkingsJob(
       }
     }
   }
+  if (context.stopLines?.length) {
+    emitStopLines(ground, context.stopLines, context.surfaceAt);
+  }
   return { ground: ground.geometry(), raised: raised.geometry() };
+}
+
+const STOP_LINE_HALF_WIDTH = 0.22;
+
+function emitStopLines(
+  ground: StripBuffer,
+  stopLines: readonly StopLine[],
+  surfaceAt: MarkingContext['surfaceAt'],
+): void {
+  for (const stop of stopLines) {
+    const length = Math.abs(stop.acrossEnd - stop.acrossStart);
+    if (length < 0.5) continue;
+    // Left normal to approaching traffic; the stop line runs transversely along it while
+    // its thickness runs along (dirX, dirZ).
+    const nx = -stop.dirZ;
+    const nz = stop.dirX;
+    const half = stop.halfWidth ?? STOP_LINE_HALF_WIDTH;
+    const steps = Math.max(1, Math.ceil(length / SAMPLE_STEP));
+    ground.begin();
+    for (let step = 0; step <= steps; step += 1) {
+      const across = stop.acrossStart + (stop.acrossEnd - stop.acrossStart) * (step / steps);
+      const x = stop.x + nx * across;
+      const z = stop.z + nz * across;
+      ground.pair(x, surfaceAt(x, z) + PAINT_LIFT, z, stop.dirX, stop.dirZ, half);
+    }
+  }
 }
 
 /** Strips of paint, each a row of pairs of vertices either side of a line, as one

@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
+  createPedestrianSignals,
   createTrafficLights,
+  CROSSING_ALL_RED_BEFORE_WALK,
+  CROSSING_VEHICLE_AMBER_SECONDS,
+  CROSSING_VEHICLE_GREEN_SECONDS,
+  CROSSING_WALK_SECONDS,
+  findCrossingSignals,
   findRouteSignalStops,
   findTrafficSignals,
   findTrafficSignalsJob,
   nextBlockingSignalStop,
+  resolvePedestrianAspect,
   resolveSignalAspect,
   SIGNAL_AMBER_SECONDS,
   SIGNAL_CYCLE_SECONDS,
@@ -353,5 +360,87 @@ describe('createTrafficLights', () => {
       expect(mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(0)).toBe(0);
     }
     expect([pool.getX(0), pool.getY(0), pool.getZ(0)]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('zebra crossing traffic lights', () => {
+  const twoWayStreetWithPath = (): WorldRoad[] => [
+    { id: 'ave', kind: 'primary', width: 10, points: [{ x: -120, z: 0 }, { x: 120, z: 0 }] },
+    { id: 'walk', kind: 'footway', width: 2.2, points: [{ x: 0, z: -40 }, { x: 0, z: 40 }] },
+  ];
+
+  it('keeps vehicle green/amber and pedestrian green strictly mutually exclusive with all-red clearance', () => {
+    const vehicle = signal({ kind: 'crossing', offsetSeconds: 0 });
+    const ped = { offsetSeconds: 0 };
+    const walkStart = CROSSING_VEHICLE_GREEN_SECONDS + CROSSING_VEHICLE_AMBER_SECONDS + CROSSING_ALL_RED_BEFORE_WALK;
+    for (let t = 0; t < SIGNAL_CYCLE_SECONDS * 2; t += 0.5) {
+      const v = resolveSignalAspect(vehicle, t);
+      const p = resolvePedestrianAspect(ped, t);
+      if (p === 'green') expect(v).toBe('red');
+      if (v !== 'red') expect(p).toBe('red');
+    }
+    expect(resolveSignalAspect(vehicle, 1)).toBe('green');
+    expect(resolveSignalAspect(vehicle, CROSSING_VEHICLE_GREEN_SECONDS + 1)).toBe('amber');
+    expect(resolvePedestrianAspect(ped, walkStart + 1)).toBe('green');
+    expect(resolvePedestrianAspect(ped, walkStart + CROSSING_WALK_SECONDS + 0.5)).toBe('red');
+    expect(resolveSignalAspect(vehicle, walkStart + CROSSING_WALK_SECONDS + 0.5)).toBe('red');
+  });
+
+  it('places two vehicle heads, two pedestrian heads, and two stop lines on a two-way primary crossing', () => {
+    const roads = twoWayStreetWithPath();
+    const result = findCrossingSignals(roads, [], 32, 'right');
+    expect(result.vehicleSignals).toHaveLength(2);
+    expect(result.pedestrianSignals).toHaveLength(2);
+    expect(result.stopLines).toHaveLength(2);
+    expect(result.vehicleSignals.every((head) => head.kind === 'crossing')).toBe(true);
+    // Both approaches and pedestrian heads share one cycle offset.
+    const offset = result.vehicleSignals[0].offsetSeconds;
+    expect(result.vehicleSignals[1].offsetSeconds).toBe(offset);
+    expect(result.pedestrianSignals[0].offsetSeconds).toBe(offset);
+    expect(result.pedestrianSignals[1].offsetSeconds).toBe(offset);
+    // Vehicle heads sit upstream on the right-hand kerb facing oncoming traffic.
+    const eastbound = result.vehicleSignals.find((head) => head.x < 0)!;
+    expect(eastbound.z).toBeGreaterThan(5);
+    expect(Math.sin(eastbound.yaw)).toBeCloseTo(-1, 4);
+    // Route stop matching finds the crossing head for an eastbound bus.
+    const stops = findRouteSignalStops([{ x: -50, z: 0 }, { x: 50, z: 0 }], result.vehicleSignals);
+    expect(stops).toHaveLength(1);
+    expect(stops[0].signal).toBe(eastbound);
+  });
+
+  it('emits one approach per one-way carriageway and pairs divided roads onto one cycle', () => {
+    const divided: WorldRoad[] = [
+      { id: 'eb', kind: 'primary', width: 9, oneway: 1, points: [{ x: -120, z: 6 }, { x: 120, z: 6 }] },
+      { id: 'wb', kind: 'primary', width: 9, oneway: 1, points: [{ x: 120, z: -6 }, { x: -120, z: -6 }] },
+      { id: 'walk', kind: 'footway', width: 2.2, points: [{ x: 0, z: -40 }, { x: 0, z: 40 }] },
+    ];
+    const result = findCrossingSignals(divided, [], 32, 'right');
+    expect(result.vehicleSignals).toHaveLength(2);
+    expect(result.vehicleSignals[0].offsetSeconds).toBe(result.vehicleSignals[1].offsetSeconds);
+  });
+
+  it('skips crossings right next to an already signalised road junction', () => {
+    const roads = [
+      ...crossroads(0, 0),
+      { id: 'walk', kind: 'footway', width: 2, points: [{ x: 15, z: -30 }, { x: 15, z: 30 }] } satisfies WorldRoad,
+    ];
+    const junction = findTrafficSignals(roads, 64, 'right');
+    expect(junction).toHaveLength(4);
+    const crossing = findCrossingSignals(roads, junction, 32, 'right');
+    expect(crossing.vehicleSignals).toHaveLength(0);
+    expect(crossing.pedestrianSignals).toHaveLength(0);
+  });
+
+  it('creates an instanced pedestrian signal batch that switches lenses and darkens when extinguished', () => {
+    const batch = createPedestrianSignals([{ x: 0, z: 6, y: 0.1, yaw: Math.PI, offsetSeconds: 0 }]);
+    const redGlow = batch.group.getObjectByName('world:pedestrian-signals:red-glow') as THREE.InstancedMesh;
+    const greenGlow = batch.group.getObjectByName('world:pedestrian-signals:green-glow') as THREE.InstancedMesh;
+    batch.setNight(1);
+    batch.update(1);
+    expect([redGlow.geometry.getAttribute('aLit').getX(0), greenGlow.geometry.getAttribute('aLit').getX(0)]).toEqual([1, 0]);
+    batch.update(CROSSING_VEHICLE_GREEN_SECONDS + CROSSING_VEHICLE_AMBER_SECONDS + CROSSING_ALL_RED_BEFORE_WALK + 1);
+    expect([redGlow.geometry.getAttribute('aLit').getX(0), greenGlow.geometry.getAttribute('aLit').getX(0)]).toEqual([0, 1]);
+    batch.setLit(0, false);
+    expect([redGlow.geometry.getAttribute('aLit').getX(0), greenGlow.geometry.getAttribute('aLit').getX(0)]).toEqual([0, 0]);
   });
 });
