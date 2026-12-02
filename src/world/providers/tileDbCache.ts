@@ -15,7 +15,7 @@ const VECTOR_STORE = 'vectorTiles';
 const ELEVATION_STORE = 'elevationTiles';
 
 export const VECTOR_TILE_DB_LIMIT = 256;
-export const ELEVATION_TILE_DB_LIMIT = 96;
+export const ELEVATION_TILE_DB_LIMIT = 192;
 
 interface TileRecord {
   id: string;

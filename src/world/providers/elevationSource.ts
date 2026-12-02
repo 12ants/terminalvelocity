@@ -14,14 +14,18 @@
  */
 import {
   ELEVATION_CELL_SIZE,
+  ELEVATION_INNER_REACH,
+  ELEVATION_INNER_TILE_ZOOM,
   ELEVATION_TILE_SIZE,
   ELEVATION_TILE_TEMPLATE,
   ELEVATION_TILE_ZOOM,
+  constrainInnerSeam,
   decodeTerrarium,
   elevationBoundsFor,
   elevationLattice,
   elevationTileId,
   elevationTileKeys,
+  innerElevationLattice,
   resampleElevationJob,
   type LocalBounds,
   type WorldElevation,
@@ -31,13 +35,15 @@ import type { ChunkKey, LngLat } from '@/world/types';
 import { getTileDbCache } from './tileDbCache';
 
 /**
- * Decoded tiles kept, at a megabyte each (512² floats). A radial snapshot needs nine to
- * twelve and the next one along shares most of them; two dozen also holds the bus
- * corridor's tiles alongside the world's.
+ * Decoded tiles kept, at a megabyte each (512² floats). Holds outer z13 tiles alongside
+ * nested inner z14/z15 tiles and bus corridor overlap without thrashing on restreams.
  */
-const TILE_CACHE_LIMIT = 24;
+const TILE_CACHE_LIMIT = 48;
 const cache = new Map<string, Float32Array>();
 const pending = new Map<string, Promise<Float32Array | null>>();
+/** Network 404 tile IDs remembered for this session so regions outside z14/z15 LiDAR
+ * coverage immediately fall back to parent z13 without repeated 404 round-trips. */
+const missingTiles = new Set<string>();
 
 /** Simultaneous elevation requests. Few and large, and never what the player is waiting on
  * ahead of the vector tiles, so they keep out of those tiles' way. */
@@ -49,9 +55,17 @@ export interface ElevationSourceDiagnostics {
   idbHits: number;
   networkFetches: number;
   failures: number;
+  parentFallbacks: number;
 }
 
-const diagnostics: ElevationSourceDiagnostics = { cacheHits: 0, localHits: 0, idbHits: 0, networkFetches: 0, failures: 0 };
+const diagnostics: ElevationSourceDiagnostics = {
+  cacheHits: 0,
+  localHits: 0,
+  idbHits: 0,
+  networkFetches: 0,
+  failures: 0,
+  parentFallbacks: 0,
+};
 
 export function getElevationSourceDiagnostics(): Readonly<ElevationSourceDiagnostics> {
   return { ...diagnostics };
@@ -61,6 +75,7 @@ export function getElevationSourceDiagnostics(): Readonly<ElevationSourceDiagnos
 export function resetElevationSource(): void {
   cache.clear();
   pending.clear();
+  missingTiles.clear();
   for (const key of Object.keys(diagnostics) as Array<keyof ElevationSourceDiagnostics>) diagnostics[key] = 0;
 }
 
@@ -95,6 +110,7 @@ async function decodeTile(blob: Blob): Promise<Float32Array> {
 
 async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Array | null> {
   const id = elevationTileId(key);
+  if (missingTiles.has(id)) return null;
   const tileDb = getTileDbCache();
   let response: Response | undefined;
   try {
@@ -120,6 +136,12 @@ async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Arr
     .replace('{x}', String(key.x))
     .replace('{y}', String(key.y));
   response = await fetch(url, { signal });
+  if (response.status === 404) {
+    // Mapterhorn serves z14-z16 only where high-res LiDAR exists; remember 404 so parent
+    // overzoom takes over immediately on later restreams.
+    if (key.z > ELEVATION_TILE_ZOOM) missingTiles.add(id);
+    return null;
+  }
   if (!response.ok) throw new Error(`Elevation tile ${id} failed (${response.status})`);
   const bytes = await response.arrayBuffer();
   void tileDb.putElevationTile(id, bytes.slice(0));
@@ -141,6 +163,7 @@ function tileFor(key: ChunkKey, signal: AbortSignal): Promise<Float32Array | nul
     cache.set(id, cached);
     return Promise.resolve(cached);
   }
+  if (missingTiles.has(id)) return Promise.resolve(null);
   let shared = pending.get(id);
   if (!shared) {
     const controller = new AbortController();
@@ -168,6 +191,49 @@ function tileFor(key: ChunkKey, signal: AbortSignal): Promise<Float32Array | nul
 }
 
 /**
+ * Fetches `key`, walking up parent tiles `(z - 1, x >> 1, y >> 1)` down to
+ * `ELEVATION_TILE_ZOOM` whenever a higher zoom is unavailable (404 / offline).
+ */
+async function tileWithFallback(
+  key: ChunkKey,
+  signal: AbortSignal,
+): Promise<{ key: ChunkKey; heights: Float32Array } | null> {
+  let current: ChunkKey = key;
+  while (current.z >= ELEVATION_TILE_ZOOM) {
+    const heights = await tileFor(current, signal);
+    if (heights) {
+      if (current.z < key.z) diagnostics.parentFallbacks += 1;
+      return { key: current, heights };
+    }
+    if (current.z <= ELEVATION_TILE_ZOOM) break;
+    current = { z: current.z - 1, x: current.x >> 1, y: current.y >> 1 };
+  }
+  return null;
+}
+
+/** Options controlling outer and optional nested inner elevation grid resolution. */
+export interface ElevationLoadOptions {
+  outerCellSize: number;
+  innerCellSize?: number;
+  innerZoom?: number;
+  innerReach?: number;
+  innerCenter?: { x: number; z: number };
+}
+
+function normalizeLoadOptions(
+  cellOrOptions: number | ElevationLoadOptions,
+  defaultInnerCenter?: { x: number; z: number },
+): ElevationLoadOptions {
+  if (typeof cellOrOptions === 'number') {
+    return { outerCellSize: cellOrOptions, innerCenter: defaultInnerCenter };
+  }
+  return {
+    ...cellOrOptions,
+    innerCenter: cellOrOptions.innerCenter ?? defaultInnerCenter,
+  };
+}
+
+/**
  * Starts loading the ground for the snapshot a provider is about to be asked for, so the
  * two load side by side, and returns a function that attaches it once the snapshot is in.
  *
@@ -181,14 +247,16 @@ export function startSnapshotElevation(
   radius: number,
   corridor: { from: LngLat; to: LngLat; padMeters: number } | undefined,
   signal: AbortSignal,
-  cellSize = ELEVATION_CELL_SIZE,
+  cellOrOptions: number | ElevationLoadOptions = ELEVATION_CELL_SIZE,
 ): <T extends { elevation?: WorldElevation }>(data: T) => Promise<T> {
+  const localCenter = lngLatToLocal(origin, center);
   const bounds = elevationBoundsFor(
-    lngLatToLocal(origin, center),
+    localCenter,
     radius,
     corridor ? { from: lngLatToLocal(origin, corridor.from), to: lngLatToLocal(origin, corridor.to), padMeters: corridor.padMeters } : undefined,
   );
-  const loading = loadWorldElevation(origin, bounds, signal, cellSize).catch(() => undefined);
+  const options = normalizeLoadOptions(cellOrOptions, localCenter);
+  const loading = loadWorldElevation(origin, bounds, signal, options).catch(() => undefined);
   return async (data) => {
     const elevation = await loading;
     if (signal.aborted) throw signal.reason;
@@ -201,33 +269,93 @@ const nextTask = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); 
 
 /**
  * The elevation grid over `bounds` (local metres around `origin`), or undefined when there
- * is none to be had. Rejects only when `signal` aborts.
+ * is none to be had. When `innerCellSize` is configured, also builds a nested high-res
+ * inner grid from `innerZoom` tiles (falling back to parent z13 tiles where unavailable)
+ * and constrains its perimeter conformally to the outer grid. Rejects only when `signal` aborts.
  */
 export async function loadWorldElevation(
   origin: LngLat,
   bounds: LocalBounds,
   signal: AbortSignal,
-  cellSize = ELEVATION_CELL_SIZE,
+  cellOrOptions: number | ElevationLoadOptions = ELEVATION_CELL_SIZE,
 ): Promise<WorldElevation | undefined> {
   if (!canDecodeElevation()) return undefined;
-  const lattice = elevationLattice(bounds, cellSize);
-  if (!lattice) return undefined;
-  const keys = elevationTileKeys(origin, lattice, ELEVATION_TILE_ZOOM);
+  const options = normalizeLoadOptions(cellOrOptions);
+  const outerLattice = elevationLattice(bounds, options.outerCellSize);
+  if (!outerLattice) return undefined;
+
+  const innerCenter = options.innerCenter ?? {
+    x: (bounds.minX + bounds.maxX) * 0.5,
+    z: (bounds.minZ + bounds.maxZ) * 0.5,
+  };
+  const innerReach = options.innerReach ?? ELEVATION_INNER_REACH;
+  const innerZoom = options.innerZoom ?? ELEVATION_INNER_TILE_ZOOM;
+  const innerLattice = options.innerCellSize && options.innerCellSize < options.outerCellSize
+    ? innerElevationLattice(
+      outerLattice,
+      {
+        minX: innerCenter.x - innerReach,
+        maxX: innerCenter.x + innerReach,
+        minZ: innerCenter.z - innerReach,
+        maxZ: innerCenter.z + innerReach,
+      },
+      options.innerCellSize,
+    )
+    : null;
+
+  const outerKeys = elevationTileKeys(origin, outerLattice, ELEVATION_TILE_ZOOM);
+  // Request tiles covering the widest smoothing apron we might need (z13 fallback uses apron 2).
+  const innerKeys = innerLattice ? elevationTileKeys(origin, innerLattice, innerZoom, 2) : [];
+  const allKeys = outerKeys.concat(innerKeys);
   const tiles = new Map<string, Float32Array | null>();
+  let innerBestZoom = ELEVATION_TILE_ZOOM;
   let next = 0;
   const worker = async () => {
-    while (next < keys.length) {
-      const key = keys[next];
+    while (next < allKeys.length) {
+      const index = next;
       next += 1;
-      tiles.set(elevationTileId(key), await tileFor(key, signal));
+      const key = allKeys[index];
+      const resolved = await tileWithFallback(key, signal);
+      if (resolved) {
+        tiles.set(elevationTileId(resolved.key), resolved.heights);
+        if (index >= outerKeys.length && resolved.key.z > innerBestZoom) {
+          innerBestZoom = resolved.key.z;
+        }
+      } else {
+        const id = elevationTileId(key);
+        if (!tiles.has(id)) tiles.set(id, null);
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_ELEVATION_FETCHES, keys.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_ELEVATION_FETCHES, allKeys.length) }, worker));
   if (![...tiles.values()].some(Boolean)) return undefined;
-  const job = resampleElevationJob(origin, lattice, tiles, ELEVATION_TILE_ZOOM);
-  for (let step = job.next(); ; step = job.next()) {
+
+  const outerJob = resampleElevationJob(origin, outerLattice, tiles, ELEVATION_TILE_ZOOM);
+  let outer: WorldElevation | null = null;
+  for (let step = outerJob.next(); ; step = outerJob.next()) {
     if (signal.aborted) throw signal.reason;
-    if (step.done) return step.value ?? undefined;
+    if (step.done) {
+      outer = step.value;
+      break;
+    }
     await nextTask();
   }
+  if (!outer) return undefined;
+  if (!innerLattice) return outer;
+
+  // Use the highest zoom actually loaded for the inner patch to choose smoothing passes so
+  // an offline/fallback z13 patch still removes 0.25m terracing while z14/z15 stay crisp.
+  const innerJob = resampleElevationJob(origin, innerLattice, tiles, innerZoom, innerBestZoom);
+  let inner: WorldElevation | null = null;
+  for (let step = innerJob.next(); ; step = innerJob.next()) {
+    if (signal.aborted) throw signal.reason;
+    if (step.done) {
+      inner = step.value;
+      break;
+    }
+    await nextTask();
+  }
+  if (!inner) return outer;
+  constrainInnerSeam(outer, inner);
+  return { ...outer, inner };
 }

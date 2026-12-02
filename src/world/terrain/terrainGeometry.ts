@@ -182,7 +182,7 @@ export function* buildDrapedParkGeometryJob(
   if (!parts) return new THREE.BufferGeometry();
   const inside = interiorCells(parts.topRing, sampler, within);
   const pieces: THREE.BufferGeometry[] = [];
-  if (inside) pieces.push(latticeCellsGeometry(inside, parts.topY, sampler));
+  if (inside) pieces.push(yield* latticeCellsGeometryJob(inside, parts.topY, sampler));
   yield;
   const top = soupGeometry(parts.top);
   pieces.push(yield* drapeOnLatticeJob(top, sampler, {
@@ -372,24 +372,40 @@ function segmentMeetsCell(au: number, av: number, bu: number, bv: number, column
   return clip(-du, au - column) && clip(du, column + 1 - au) && clip(-dv, av - row) && clip(dv, row + 1 - av) && t0 <= t1;
 }
 
+const LATTICE_CELLS_PER_SLICE = 2_000;
+
 /** The lattice's own triangles over a set of cells, at `relief` over the ground, sharing
  * every corner. Same attributes as the mound: position, uv in world metres, and the
- * ground's own leaning normal. */
-function latticeCellsGeometry(cells: CellSet, relief: number, sampler: ElevationSampler): THREE.BufferGeometry {
+ * ground's own leaning normal. Outer cells overlapping `sampler.inner` are emitted on
+ * `inner`'s sub-cells so park tops stay parallel to the nested ground mesh. */
+function* latticeCellsGeometryJob(
+  cells: CellSet,
+  relief: number,
+  sampler: ElevationSampler,
+): Generator<void, THREE.BufferGeometry, void> {
+  const inner = sampler.inner;
+  const ratio = inner ? Math.round(sampler.cellSize / inner.cellSize) : 1;
+  const hasInner = inner !== null && ratio >= 2;
+  const innerC0 = hasInner ? Math.round((inner.minX - sampler.minX) / sampler.cellSize) : 0;
+  const innerC1 = hasInner ? innerC0 + Math.round((inner.columns - 1) / ratio) : 0;
+  const innerR0 = hasInner ? Math.round((inner.minZ - sampler.minZ) / sampler.cellSize) : 0;
+  const innerR1 = hasInner ? innerR0 + Math.round((inner.rows - 1) / ratio) : 0;
+
   const node = new Map<number, number>();
   const positions: number[] = [];
   const uvs: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
   const slope = { x: 0, z: 0 };
-  const vertex = (column: number, row: number): number => {
-    const key = row * 1_048_576 + column;
+  const vertex = (fineCol: number, fineRow: number, fineCell: number): number => {
+    // Key in finest-grid integer coordinates so outer and inner corners on the seam share vertices.
+    const key = fineRow * 1_048_576 + fineCol;
     let index = node.get(key);
     if (index === undefined) {
       index = positions.length / 3;
-      const x = sampler.minX + column * sampler.cellSize;
-      const z = sampler.minZ + row * sampler.cellSize;
-      positions.push(x, sampler.nodeHeight(column, row) + relief, z);
+      const x = sampler.minX + fineCol * fineCell;
+      const z = sampler.minZ + fineRow * fineCell;
+      positions.push(x, sampler.heightAt(x, z) + relief, z);
       uvs.push(x, -z);
       sampler.gradientAt(x, z, slope);
       const length = Math.hypot(slope.x, 1, slope.z);
@@ -398,17 +414,41 @@ function latticeCellsGeometry(cells: CellSet, relief: number, sampler: Elevation
     }
     return index;
   };
+  const fineCell = sampler.cellSize / ratio;
+  let emitted = 0;
   for (let row = 0; row < cells.rows; row += 1) {
     for (let column = 0; column < cells.columns; column += 1) {
       if (cells.bits[row * cells.columns + column] !== 2) continue;
       const c = cells.column0 + column;
       const r = cells.row0 + row;
-      const a = vertex(c, r);
-      const b = vertex(c + 1, r);
-      const cc = vertex(c, r + 1);
-      const d = vertex(c + 1, r + 1);
-      // As groundMesh.ts winds them: split on the low-to-high diagonal, facing up.
-      indices.push(a, d, b, a, cc, d);
+      if (hasInner && c >= innerC0 && c < innerC1 && r >= innerR0 && r < innerR1) {
+        const baseC = c * ratio;
+        const baseR = r * ratio;
+        for (let dr = 0; dr < ratio; dr += 1) {
+          for (let dc = 0; dc < ratio; dc += 1) {
+            const a = vertex(baseC + dc, baseR + dr, fineCell);
+            const b = vertex(baseC + dc + 1, baseR + dr, fineCell);
+            const cc = vertex(baseC + dc, baseR + dr + 1, fineCell);
+            const d = vertex(baseC + dc + 1, baseR + dr + 1, fineCell);
+            indices.push(a, d, b, a, cc, d);
+            emitted += 1;
+          }
+        }
+      } else {
+        const fc = c * ratio;
+        const fr = r * ratio;
+        const a = vertex(fc, fr, fineCell);
+        const b = vertex(fc + ratio, fr, fineCell);
+        const cc = vertex(fc, fr + ratio, fineCell);
+        const d = vertex(fc + ratio, fr + ratio, fineCell);
+        // As groundMesh.ts winds them: split on the low-to-high diagonal, facing up.
+        indices.push(a, d, b, a, cc, d);
+        emitted += 1;
+      }
+      if (emitted >= LATTICE_CELLS_PER_SLICE) {
+        emitted = 0;
+        yield;
+      }
     }
   }
   const geometry = new THREE.BufferGeometry();

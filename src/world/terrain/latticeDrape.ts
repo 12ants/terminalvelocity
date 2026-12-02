@@ -141,6 +141,14 @@ export function* drapeOnLatticeJob(
   const inverse = 1 / cell;
   const lastCellColumn = sampler.columns - 2;
   const lastCellRow = sampler.rows - 2;
+  const inner = sampler.inner;
+  const innerRatio = inner ? Math.round(cell / inner.cellSize) : 1;
+  const hasInner = inner !== null && innerRatio >= 2;
+  const innerC0 = hasInner ? Math.round((inner.minX - sampler.minX) * inverse) : 0;
+  const innerC1 = hasInner ? innerC0 + Math.round((inner.columns - 1) / innerRatio) : 0;
+  const innerR0 = hasInner ? Math.round((inner.minZ - sampler.minZ) * inverse) : 0;
+  const innerR1 = hasInner ? innerR0 + Math.round((inner.rows - 1) / innerRatio) : 0;
+  const inInnerCell = (c: number, r: number) => hasInner && c >= innerC0 && c < innerC1 && r >= innerR0 && r < innerR1;
   // The kept box in cells, outward to whole cells.
   const keepC0 = options.within ? Math.floor((options.within.minX - sampler.minX) * inverse) : -Infinity;
   const keepC1 = options.within ? Math.ceil((options.within.maxX - sampler.minX) * inverse) - 1 : Infinity;
@@ -150,6 +158,9 @@ export function* drapeOnLatticeJob(
   const strip = new Float64Array(MAX_POLYGON * STRIDE);
   const scratchA = new Float64Array(MAX_POLYGON * STRIDE);
   const scratchB = new Float64Array(MAX_POLYGON * STRIDE);
+  const subStrip = new Float64Array(MAX_POLYGON * STRIDE);
+  const subA = new Float64Array(MAX_POLYGON * STRIDE);
+  const subB = new Float64Array(MAX_POLYGON * STRIDE);
   const piece = new Float64Array(MAX_POLYGON * STRIDE);
   const cuts: number[] = [];
   // The three source vertices of the triangle being cut.
@@ -303,12 +314,17 @@ export function* drapeOnLatticeJob(
     triangle[10] = u2; triangle[11] = v2; triangle[12] = 0; triangle[13] = 0; triangle[14] = 1;
   };
 
-  const pushCrossings = (start: number, delta: number, length: number) => {
+  const pushCrossings = (
+    start: number,
+    delta: number,
+    length: number,
+    filter?: (s: number) => boolean,
+  ) => {
     if (Math.abs(delta) < 1e-12) return;
     const end = start + delta * length;
     for (let line = Math.ceil(Math.min(start, end)); line <= Math.floor(Math.max(start, end)); line += 1) {
       const s = (line - start) / delta;
-      if (s > 1e-6 && s < length - 1e-6) cuts.push(s);
+      if (s > 1e-6 && s < length - 1e-6 && (!filter || filter(s))) cuts.push(s);
     }
   };
 
@@ -331,11 +347,38 @@ export function* drapeOnLatticeJob(
     pushCrossings(fromU, du, best);
     pushCrossings(fromV, dv, best);
     pushCrossings(fromU - fromV, du - dv, best);
+    if (hasInner) {
+      const minSegU = Math.min(fromU, toU);
+      const maxSegU = Math.max(fromU, toU);
+      const minSegV = Math.min(fromV, toV);
+      const maxSegV = Math.max(fromV, toV);
+      if (maxSegU >= innerC0 && minSegU <= innerC1 && maxSegV >= innerR0 && minSegV <= innerR1) {
+        const insideInner = (s: number) => {
+          const u = fromU + du * s;
+          const v = fromV + dv * s;
+          return u >= innerC0 - 1e-6 && u <= innerC1 + 1e-6 && v >= innerR0 - 1e-6 && v <= innerR1 + 1e-6;
+        };
+        pushCrossings((fromU - innerC0) * innerRatio, du * innerRatio, best, insideInner);
+        pushCrossings((fromV - innerR0) * innerRatio, dv * innerRatio, best, insideInner);
+        pushCrossings(
+          ((fromU - innerC0) - (fromV - innerR0)) * innerRatio,
+          (du - dv) * innerRatio,
+          best,
+          insideInner,
+        );
+      }
+    }
     if (cuts.length === 0) {
       emitWhole();
       return 3;
     }
     cuts.sort((a, b) => a - b);
+    // Deduplicate overlapping outer/inner crease crossings so zero-width slivers are skipped.
+    let uniqueCount = 1;
+    for (let k = 1; k < cuts.length; k += 1) {
+      if (cuts[k] - cuts[uniqueCount - 1] > 1e-6) cuts[uniqueCount++] = cuts[k];
+    }
+    cuts.length = uniqueCount;
     // Each corner's `u` slot holds its distance along the line, so the clip is 1D.
     loadTriangle(
       (u0 - fromU) * du + (v0 - fromV) * dv, 0,
@@ -402,10 +445,28 @@ export function* drapeOnLatticeJob(
       // One ground triangle holds it all: lift it as it is.
       if (!straddles && Math.floor(maxU) === c0 && Math.floor(maxV) === r0) {
         if (skipCell && skipCell(c0, r0)) continue;
-        const side0 = u0 - c0 >= v0 - r0;
-        if (side0 === (u1 - c0 >= v1 - r0) && side0 === (u2 - c0 >= v2 - r0)) {
-          emitWhole();
-          continue;
+        if (!inInnerCell(c0, r0)) {
+          const side0 = u0 - c0 >= v0 - r0;
+          if (side0 === (u1 - c0 >= v1 - r0) && side0 === (u2 - c0 >= v2 - r0)) {
+            emitWhole();
+            continue;
+          }
+        } else {
+          const iu0 = (u0 - c0) * innerRatio;
+          const iv0 = (v0 - r0) * innerRatio;
+          const iu1 = (u1 - c0) * innerRatio;
+          const iv1 = (v1 - r0) * innerRatio;
+          const iu2 = (u2 - c0) * innerRatio;
+          const iv2 = (v2 - r0) * innerRatio;
+          const sc0 = Math.floor(Math.min(iu0, iu1, iu2));
+          const sr0 = Math.floor(Math.min(iv0, iv1, iv2));
+          if (Math.floor(Math.max(iu0, iu1, iu2)) === sc0 && Math.floor(Math.max(iv0, iv1, iv2)) === sr0) {
+            const side0 = iu0 - sc0 >= iv0 - sr0;
+            if (side0 === (iu1 - sc0 >= iv1 - sr0) && side0 === (iu2 - sc0 >= iv2 - sr0)) {
+              emitWhole();
+              continue;
+            }
+          }
         }
       }
       const planArea = Math.abs((x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)) / 2;
@@ -436,9 +497,51 @@ export function* drapeOnLatticeJob(
           if (count === 0) continue;
           count = clipInto(scratchA, count, scratchB, -1, 0, column + 1);
           if (count < 3) continue;
-          // The cell's two ground triangles: below its diagonal (u - c >= v - r) and above.
-          work += emitPolygon(piece, clipInto(scratchB, count, piece, 1, -1, row - column), false);
-          work += emitPolygon(piece, clipInto(scratchB, count, piece, -1, 1, column - row), false);
+          if (!inInnerCell(column, row)) {
+            // The cell's two ground triangles: below its diagonal (u - c >= v - r) and above.
+            work += emitPolygon(piece, clipInto(scratchB, count, piece, 1, -1, row - column), false);
+            work += emitPolygon(piece, clipInto(scratchB, count, piece, -1, 1, column - row), false);
+          } else {
+            // Outer cell lies inside the nested inner grid: cut onto its ratio×ratio sub-cells
+            // and their diagonals so every triangle stays parallel to the inner ground mesh.
+            let minSubV = Infinity;
+            let maxSubV = -Infinity;
+            for (let at = 0; at < count; at += 1) {
+              const v = scratchB[at * STRIDE + 1];
+              if (v < minSubV) minSubV = v;
+              if (v > maxSubV) maxSubV = v;
+            }
+            const srFrom = Math.max(0, Math.floor((minSubV - row) * innerRatio));
+            const srTo = Math.min(innerRatio - 1, Math.floor((maxSubV - row) * innerRatio));
+            for (let sr = srFrom; sr <= srTo; sr += 1) {
+              const vLow = row + sr / innerRatio;
+              const vHigh = row + (sr + 1) / innerRatio;
+              let subCount = clipInto(scratchB, count, subA, 0, 1, -vLow);
+              if (subCount === 0) continue;
+              const subStripCount = clipInto(subA, subCount, subStrip, 0, -1, vHigh);
+              if (subStripCount < 3) continue;
+              let minSubU = Infinity;
+              let maxSubU = -Infinity;
+              for (let at = 0; at < subStripCount; at += 1) {
+                const u = subStrip[at * STRIDE];
+                if (u < minSubU) minSubU = u;
+                if (u > maxSubU) maxSubU = u;
+              }
+              const scFrom = Math.max(0, Math.floor((minSubU - column) * innerRatio));
+              const scTo = Math.min(innerRatio - 1, Math.floor((maxSubU - column) * innerRatio));
+              for (let sc = scFrom; sc <= scTo; sc += 1) {
+                work += 1;
+                const uLow = column + sc / innerRatio;
+                const uHigh = column + (sc + 1) / innerRatio;
+                subCount = clipInto(subStrip, subStripCount, subA, 1, 0, -uLow);
+                if (subCount === 0) continue;
+                subCount = clipInto(subA, subCount, subB, -1, 0, uHigh);
+                if (subCount < 3) continue;
+                work += emitPolygon(piece, clipInto(subB, subCount, piece, 1, -1, vLow - uLow), false);
+                work += emitPolygon(piece, clipInto(subB, subCount, piece, -1, 1, uLow - vLow), false);
+              }
+            }
+          }
         }
       }
     }
