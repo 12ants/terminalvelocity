@@ -104,6 +104,7 @@ describe('vector tile source', () => {
 
     expect(getTileSourceDiagnostics()).toEqual({
       cacheHits: 2,
+      idbHits: 0,
       networkFetches: 2,
       workerDecodes: 0,
       fallbackDecodes: 2,

@@ -56,7 +56,7 @@ export function roofVolumeFor(building: WorldBuilding, groundY: number): RoofVol
     halfLong: widthIsLong ? rect.halfWidth : rect.halfDepth,
     halfSpan,
     baseY: groundY + Math.max(building.height, 0.5),
-    height: PITCHED_EAVE_LIFT + pitchedRoofRise(halfSpan),
+    height: PITCHED_EAVE_LIFT + pitchedRoofRise(halfSpan, plan.shape, plan.spire === true),
   };
 }
 

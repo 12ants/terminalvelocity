@@ -207,6 +207,15 @@ const OBJECT_DEFINITIONS: readonly ObjectDefinition[] = [
   },
   { kinds: ['waste_basket'], propKind: 'small-furniture', colliders: () => smallFurnitureColliders(0.27, 0.89) },
   { kinds: ['flagpole', 'mast'], propKind: 'mast', colliders: () => mastColliders(8) },
+  { kinds: ['bollard'], propKind: 'small-furniture', colliders: () => smallFurnitureColliders(0.11, 0.9) },
+  { kinds: ['cycle_barrier', 'gate', 'lift_gate'], propKind: 'small-furniture', colliders: () => [collider(box(0.85, 0.46, 0.08), new THREE.Vector3(0, 0.46, 0))] },
+  { kinds: ['recycling'], propKind: 'small-furniture', colliders: () => [collider(box(1.25, 0.72, 0.62), new THREE.Vector3(0, 0.72, 0))] },
+  { kinds: ['information'], propKind: 'small-furniture', colliders: () => [collider(box(0.68, 0.98, 0.1), new THREE.Vector3(0, 0.98, 0))] },
+  { kinds: ['picnic_site', 'bbq'], propKind: 'bench', colliders: () => [collider(box(0.95, 0.4, 0.78), new THREE.Vector3(0, 0.4, 0))] },
+  { kinds: ['monument'], propKind: 'fountain', colliders: () => [collider(box(0.75, 1.7, 0.75), new THREE.Vector3(0, 1.7, 0))] },
+  { kinds: ['playground'], propKind: 'bus-stop', colliders: () => [collider(box(1.3, 0.95, 0.85), new THREE.Vector3(0, 0.95, 0))] },
+  { kinds: ['charging_station'], propKind: 'small-furniture', colliders: () => [collider(box(0.24, 0.72, 0.18), new THREE.Vector3(0, 0.72, 0))] },
+  { kinds: ['shelter'], propKind: 'bus-stop', colliders: () => [collider(box(1.5, 1.2, 1.1), new THREE.Vector3(0, 1.2, 0))] },
 ];
 
 export function mappedObjectProps(
@@ -236,6 +245,25 @@ export function mappedObjectProps(
     } : null));
   }
   return props;
+}
+
+/** Static collision frames for instanced parked sedans within PROP_REGISTRATION_RADIUS. */
+export function parkedCarProps(
+  group: THREE.Object3D,
+  cars: readonly { id: string; x: number; y: number; z: number; yaw: number }[],
+  anchorX: number,
+  anchorZ: number,
+): WorldProp[] {
+  return collectUniform(instancedChildren(group), cars, (car) => withinRadius(car, anchorX, anchorZ) ? {
+    id: `parked-car:${car.id}`,
+    kind: 'fountain',
+    x: car.x,
+    y: car.y,
+    z: car.z,
+    // createParkedCarInstances rotates local +X to (cos(yaw), sin(yaw)) via -car.yaw around +Y.
+    yaw: -car.yaw,
+    colliders: [collider(box(2.12, 0.72, 0.9), new THREE.Vector3(0, 0.72, 0))],
+  } : null);
 }
 
 /**

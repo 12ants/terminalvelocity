@@ -1,5 +1,5 @@
 import type { WorldBuilding } from '@/world/types';
-import type { RoofShape } from './roofShape';
+import { isWorshipBuilding, type RoofShape } from './roofShape';
 
 export interface RoofStyle {
   color: string;
@@ -13,6 +13,10 @@ export const RED_TILE = '#8E3B2E';
 export const BLACK_SHEET = '#2F3336';
 /** Grey concrete tile. */
 export const GREY_TILE = '#5A5F63';
+/** Patinated copper green on Stockholm churches and civic mansards. */
+export const COPPER_GREEN = '#5F8A78';
+/** Zinc / sheet-metal grey for barrel-vault halls and mansards. */
+export const ZINC_SHEET = '#626C74';
 
 /** Unmapped pitched roofs, by share. */
 const PITCHED_ROOF_SWATCHES: ReadonlyArray<{ color: string; share: number }> = [
@@ -30,7 +34,7 @@ const PITCHED_ROOF_SWATCHES: ReadonlyArray<{ color: string; share: number }> = [
 const ROOF_PIGMENTS: Readonly<Record<string, string>> = {
   red: RED_TILE, darkred: RED_TILE, firebrick: RED_TILE, maroon: RED_TILE, brick: RED_TILE, crimson: RED_TILE,
   black: BLACK_SHEET, grey: GREY_TILE, gray: GREY_TILE, darkgrey: GREY_TILE, darkgray: GREY_TILE,
-  brown: '#5E4436', green: '#5F8A78', cream: '#E3D6B4',
+  brown: '#5E4436', green: COPPER_GREEN, cream: '#E3D6B4',
 };
 
 /**
@@ -57,6 +61,7 @@ function pitchedRoofColor(material: string, variation: number): string {
   if (/metal|steel|tin|slate/.test(material)) return BLACK_SHEET;
   if (/tile|brick|clay/.test(material)) return RED_TILE;
   if (/concrete|eternit/.test(material)) return GREY_TILE;
+  if (/copper/.test(material)) return COPPER_GREEN;
   let remaining = variation;
   for (const swatch of PITCHED_ROOF_SWATCHES) {
     remaining -= swatch.share;
@@ -76,6 +81,20 @@ export function resolveRoofStyle(building: WorldBuilding, shape: RoofShape = 'fl
   const material = appearance?.roofMaterial ?? String(building.properties['roof:material'] ?? '').toLowerCase();
   const explicit = appearance?.roofColor === undefined ? undefined : roofColorFromTag(appearance.roofColor);
   const capLift = 0.035 + variation * 0.012;
+  if (shape === 'pyramidal' && !explicit) {
+    const color = isWorshipBuilding(building)
+      ? (variation < 0.7 ? COPPER_GREEN : BLACK_SHEET)
+      : pitchedRoofColor(material, variation);
+    return { color, roughness: color === COPPER_GREEN || color === BLACK_SHEET ? 0.58 : 0.84, capLift };
+  }
+  if (shape === 'mansard' && !explicit) {
+    const color = variation < 0.16 ? COPPER_GREEN : variation < 0.65 ? BLACK_SHEET : ZINC_SHEET;
+    return { color, roughness: 0.6, capLift };
+  }
+  if (shape === 'round' && !explicit) {
+    const color = material ? pitchedRoofColor(material, variation) : ZINC_SHEET;
+    return { color, roughness: 0.58, capLift };
+  }
   if (shape !== 'flat') {
     const color = explicit ?? pitchedRoofColor(material, variation);
     return { color, roughness: color === BLACK_SHEET ? 0.55 : 0.84 + variation * 0.08, capLift };

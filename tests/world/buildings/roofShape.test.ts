@@ -335,4 +335,45 @@ describe('pitched roof triangles', () => {
     expect(tone.r).toBeGreaterThan(0.2);
     expect(tone.g).toBeLessThan(tone.r);
   });
+
+  it('builds watertight skillion, mansard, pyramidal spire, and round barrel roofs', () => {
+    for (const shape of ['skillion', 'mansard', 'pyramidal', 'round'] as const) {
+      const plan = planRoof(house(`shape-${shape}`, rectangle(14, 10), 12, { appearance: { roofShape: shape } }));
+      expect(plan.shape).toBe(shape);
+      expect(plan.rect).not.toBeNull();
+      const data = buildPitchedRoofData({
+        ring: rectangle(14, 10),
+        rect: plan.rect!,
+        shape,
+        wallTop: 12,
+        roofColor: ROOF,
+        gableColor: GABLE,
+        spire: shape === 'pyramidal',
+      });
+      const triangles = trianglesOf(data);
+      expect(triangles.filter(isRoofSurface).length).toBeGreaterThan(0);
+      expect(triangles.filter(isCladding).length).toBeGreaterThan(0);
+      const centerHeight = roofHeightAbove(triangles, 0, 0);
+      expect(centerHeight).not.toBeNull();
+      expect(centerHeight!).toBeGreaterThan(12 + PITCHED_EAVE_LIFT);
+    }
+  });
+
+  it('infers pyramidal church spires, round hangar vaults, and mid-rise mansards deterministically', () => {
+    const church = house('church-tower', rectangle(12, 10), 16, { properties: { building: 'church' } });
+    const churchPlan = planRoof(church);
+    expect(churchPlan.shape).toBe('pyramidal');
+    expect(churchPlan.spire).toBe(true);
+
+    const hangar = house('sports-hall', rectangle(30, 18), 10, { properties: { building: 'sports_hall' } });
+    expect(inferRoofShape(hangar)).toBe('round');
+
+    let mansards = 0;
+    for (let index = 0; index < 80; index += 1) {
+      const block = house(`mansard-block-${index}`, rectangle(24, 12), 16);
+      if (inferRoofShape(block) === 'mansard') mansards += 1;
+    }
+    expect(mansards).toBeGreaterThan(5);
+    expect(mansards).toBeLessThan(40);
+  });
 });

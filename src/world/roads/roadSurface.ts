@@ -85,7 +85,7 @@ const PATH_CLOSE_RADIUS = 1;
  * is where neither the carriageway nor its sidewalk goes: the first metres of a hidden way
  * a street runs into (a building passage, a sunken road), so the street ends square at its
  * mouth rather than in a round end out over it (surfaceWays.ts' passageMouths). */
-export type SurfaceLayer = 'carriageway' | 'paved' | 'gravel' | 'cut' | 'mouth';
+export type SurfaceLayer = 'carriageway' | 'cobble' | 'paved' | 'gravel' | 'cut' | 'mouth';
 
 /** One way, or one stretch of one, as the planner sees it. */
 export interface SurfaceWay {
@@ -93,7 +93,7 @@ export interface SurfaceWay {
   halfWidth: number;
   layer: SurfaceLayer;
   /** How far a sidewalk reaches beyond each kerb, metres; 0 for none. Only read on a
-   * carriageway. */
+   * carriageway or cobble street. */
   pavement: number;
 }
 
@@ -111,6 +111,7 @@ export interface SurfaceArea {
 export interface SurfaceTile {
   box: Box;
   carriageway: Polygon[];
+  cobble: Polygon[];
   gravel: Polygon[];
 }
 
@@ -227,7 +228,8 @@ function simplified(points: readonly LocalPoint[]): readonly LocalPoint[] {
 /** How far outside a tile a stretch of way can still change what is inside it: its own
  * half-width and pavement, and the closing either side of both. */
 function reachOf(way: SurfaceWay): number {
-  return way.halfWidth + way.pavement + 2 * CLOSE_RADIUS + 1 + (way.layer === 'carriageway' ? ISLAND.extent : 0);
+  const isDriven = way.layer === 'carriageway' || way.layer === 'cobble';
+  return way.halfWidth + way.pavement + 2 * CLOSE_RADIUS + 1 + (isDriven ? ISLAND.extent : 0);
 }
 
 /**
@@ -341,7 +343,7 @@ function areasByTile(areas: readonly SurfaceArea[]): Map<string, { ix: number; i
  * Narrower than what makes it one of the tile's runs, which is everything that could
  * change the tile's outlines; a tile with nothing but that context in it is no tile. */
 function pavesInto(run: SurfaceWay, box: Box): boolean {
-  if (run.layer !== 'paved' && !(run.layer === 'carriageway' && run.pavement > 0)) return false;
+  if (run.layer !== 'paved' && !((run.layer === 'carriageway' || run.layer === 'cobble') && run.pavement > 0)) return false;
   const reach = run.halfWidth + run.pavement + CLOSE_RADIUS;
   for (let index = 0; index < run.points.length - 1; index += 1) {
     const a = run.points[index];
@@ -394,7 +396,11 @@ export function* planRoadSurfaceJob(
       // Back of the queue: the oldest entries are the first a Map hands out.
       cache!.tiles.delete(key);
     } else {
-      const closed = yield* closedSurfaceJob(ofLayer(runs, 'carriageway'), CLOSE_RADIUS, (run) => run.halfWidth);
+      const cobbleRuns = ofLayer(runs, 'cobble');
+      const drivenRuns = cobbleRuns.length
+        ? runs.filter((run) => run.layer === 'carriageway' || run.layer === 'cobble')
+        : ofLayer(runs, 'carriageway');
+      const closed = yield* closedSurfaceJob(drivenRuns, CLOSE_RADIUS, (run) => run.halfWidth);
       yield;
       let closedCarriageway = fillSmallHoles(cleanPaths(closed), ISLAND);
       const mouths = ofLayer(runs, 'mouth');
@@ -404,12 +410,16 @@ export function* planRoadSurfaceJob(
       }
       const carriageway = toPolygons(closedCarriageway, box);
       yield;
+      const cobble = cobbleRuns.length
+        ? toPolygons(yield* closedSurfaceJob(cobbleRuns, PATH_CLOSE_RADIUS, (run) => run.halfWidth), box)
+        : [];
+      if (cobbleRuns.length) yield;
       const gravel = toPolygons(yield* closedSurfaceJob(ofLayer(runs, 'gravel'), PATH_CLOSE_RADIUS, (run) => run.halfWidth), box);
-      tile = { box, carriageway, gravel, runs, areas, closedCarriageway, sidewalk: null, drops: null };
+      tile = { box, carriageway, cobble, gravel, runs, areas, closedCarriageway, sidewalk: null, drops: null };
       yield;
     }
     cache?.tiles.set(key, { signature, tile });
-    if (tile.carriageway.length || tile.gravel.length || areas.length || runs.some((run) => pavesInto(run, box))) {
+    if (tile.carriageway.length || tile.cobble.length || tile.gravel.length || areas.length || runs.some((run) => pavesInto(run, box))) {
       byKey.set(key, tile);
       tiles.push(tile);
     }
@@ -457,11 +467,11 @@ export function planTileSidewalk(tile: SurfaceTile): Polygon[] {
 export function* planTileSidewalkJob(tile: SurfaceTile): Generator<void, Polygon[], void> {
   const planned = tile as PlannedTile;
   if (planned.sidewalk) return planned.sidewalk;
-  const paving = planned.runs.filter((run) => run.layer === 'paved' || (run.layer === 'carriageway' && run.pavement > 0));
+  const paving = planned.runs.filter((run) => run.layer === 'paved' || ((run.layer === 'carriageway' || run.layer === 'cobble') && run.pavement > 0));
   const band = yield* closedSurfaceJob(
     paving,
     CLOSE_RADIUS,
-    (run) => run.halfWidth + (run.layer === 'carriageway' ? run.pavement : 0),
+    (run) => run.halfWidth + (run.layer === 'carriageway' || run.layer === 'cobble' ? run.pavement : 0),
     planned.areas,
   );
   yield;

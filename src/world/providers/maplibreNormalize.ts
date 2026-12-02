@@ -1,0 +1,615 @@
+/**
+ * Pure normalization from decoded MapLibre/OpenFreeMap vector-tile features into
+ * WorldData. Split out of maplibreProvider.ts so the decode Web Worker can run
+ * normalization off the main thread without pulling in fetch/cache/worker-client code.
+ */
+import {
+  lngLatToLocal,
+  pointInFootprint,
+  pointInRing,
+  ringBounds,
+  ringCentroid,
+  smoothPolyline,
+  withinLocalCorridor,
+  withinLocalRadius,
+} from '@/world/geo';
+import { baseRoadKind, isRenderedWay, rampWidth } from '@/world/roads/roadStyle';
+import type {
+  LngLat,
+  LocalPoint,
+  WaterwayKind,
+  WorldBuilding,
+  WorldData,
+  WorldPlaza,
+  WorldRailway,
+  WorldWaterway,
+} from '@/world/types';
+import { normalizeBuildingAppearance } from '@/world/normalizeAppearance';
+import { dropOverlappingBuildings, dropOverlappingBuildingsJob } from '@/world/buildings/buildingDuplicates';
+import { settleBuildingParts, settleBuildingPartsJob } from '@/world/buildings/buildingParts';
+import { normalizeRoadStructure } from '@/world/roads/roadElevationProfile';
+import { planPlaces, planPlacesJob } from '@/world/places/placeSites';
+import type { MapLibreFeature } from './vectorTileDecoder';
+
+function footprintKey(rings: LocalPoint[][], height: number, minHeight = 0): string {
+  const ring = rings[0] ?? [];
+  const centroid = ringCentroid(ring);
+  return [
+    ring.length,
+    height.toFixed(1),
+    minHeight.toFixed(1),
+    (Math.round(centroid.x * 2) / 2).toFixed(1),
+    (Math.round(centroid.z * 2) / 2).toFixed(1),
+  ].join(':');
+}
+
+const SEAM_COPY_RADIUS = 6;
+
+interface PlacedBuilding {
+  tile: string;
+  featureId: string;
+  height: number;
+  minHeight: number;
+  centroid: LocalPoint;
+}
+
+function isSeamCopy(
+  placed: PlacedBuilding,
+  candidate: PlacedBuilding,
+): boolean {
+  if (placed.tile === candidate.tile) return false;
+  if (placed.featureId !== candidate.featureId) return false;
+  if (Math.abs(placed.height - candidate.height) > 0.5) return false;
+  if (Math.abs(placed.minHeight - candidate.minHeight) > 0.5) return false;
+  return Math.hypot(placed.centroid.x - candidate.centroid.x, placed.centroid.z - candidate.centroid.z)
+    <= SEAM_COPY_RADIUS;
+}
+
+const widths: Record<string, number> = {
+  motorway: 11.6, trunk: 9, primary: 8.8, secondary: 8.4, tertiary: 8.2,
+  street: 8, service: 4.5, track: 3.5, path: 2, pier: 3,
+};
+
+const WATERWAY_WIDTHS: Readonly<Record<WaterwayKind, number>> = {
+  river: 10,
+  canal: 7,
+  stream: 2.8,
+  ditch: 1.6,
+  drain: 1.4,
+};
+
+const AREA_LAYERS = new Set(['water', 'landuse', 'landcover', 'park']);
+
+const AREA_KIND_ALIASES: Record<string, string> = {
+  national_park: 'park',
+  nature_reserve: 'wood',
+  wood: 'wood',
+  ice: 'ice',
+};
+
+const DESIGNATION_CLASSES = new Set(['protected_area']);
+
+const STOREFRONT_CLASSES = new Set([
+  'shop', 'grocery', 'clothing_store', 'department_store', 'alcohol_shop', 'bakery',
+  'books', 'butcher', 'florist', 'furniture', 'jewelry_store', 'optician', 'shoe',
+  'bar', 'beer', 'nightclub', 'restaurant', 'fast_food', 'cafe', 'ice_cream',
+  'cinema', 'theatre', 'pharmacy', 'hairdresser', 'marketplace', 'lodging',
+]);
+
+/** Outdoor OpenMapTiles POI classes/subclasses mapped into WorldData.objects for 3D props,
+ * sports pitch inference, parked cars, and landmark roof inference. */
+const OUTDOOR_POI_KINDS = new Set([
+  'bollard', 'cycle_barrier', 'gate', 'lift_gate',
+  'bicycle_parking', 'bicycle_rental', 'waste_basket', 'recycling',
+  'drinking_water', 'fountain', 'bench', 'information', 'post_box',
+  'charging_station', 'picnic_site', 'bbq', 'shelter',
+  'monument', 'artwork', 'statue', 'sculpture',
+  'playground', 'pitch', 'tennis', 'basketball', 'ice_rink', 'swimming_pool', 'table_tennis',
+  'place_of_worship', 'parking',
+]);
+
+export function isStorefrontPoi(props: Record<string, unknown>): boolean {
+  return STOREFRONT_CLASSES.has(String(props.class ?? '').toLowerCase())
+    || STOREFRONT_CLASSES.has(String(props.subclass ?? '').toLowerCase());
+}
+
+/** Resolves an outdoor POI's canonical WorldObject kind, or null for indoor/unmapped POIs. */
+export function resolveOutdoorPoiKind(props: Record<string, unknown>): string | null {
+  if (Number(props.indoor) === 1 || props.indoor === true || String(props.indoor ?? '').toLowerCase() === 'yes') {
+    return null;
+  }
+  const layer = Number(props.layer);
+  if (Number.isFinite(layer) && layer < 0) return null;
+  const sub = String(props.subclass ?? '').toLowerCase();
+  const cls = String(props.class ?? '').toLowerCase();
+  if (sub && OUTDOOR_POI_KINDS.has(sub)) return sub;
+  if (cls && OUTDOOR_POI_KINDS.has(cls)) {
+    // Avoid mapping post_office or underground parking via coarse class.
+    if (cls === 'parking' && sub && sub !== 'parking' && sub !== 'surface') return null;
+    return cls;
+  }
+  return null;
+}
+
+function areaKind(props: Record<string, unknown>, layer: string): string {
+  const raw = String(props.class ?? props.type ?? props.subclass ?? layer).toLowerCase();
+  return AREA_KIND_ALIASES[raw] ?? raw;
+}
+
+function areaCover(props: Record<string, unknown>, kind: string): string | undefined {
+  if (props.subclass === undefined || props.subclass === null) return undefined;
+  const cover = String(props.subclass).toLowerCase();
+  return cover && cover !== kind ? cover : undefined;
+}
+
+function waterwayKind(props: Record<string, unknown>): WaterwayKind {
+  const raw = String(props.class ?? props.subclass ?? 'stream').toLowerCase();
+  if (raw === 'river' || raw === 'canal' || raw === 'stream' || raw === 'ditch' || raw === 'drain') {
+    return raw;
+  }
+  return 'stream';
+}
+
+type Position = [number, number];
+
+function tileBounds(tile: string): { z: number; x: number; y: number; west: number; east: number; north: number; south: number } | null {
+  const match = /^(\d+)\/(\d+)\/(\d+)$/.exec(tile);
+  if (!match) return null;
+  const [z, x, y] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const scale = 2 ** z;
+  const latitudeOf = (row: number) => Math.atan(Math.sinh(Math.PI * (1 - (2 * row) / scale))) * 180 / Math.PI;
+  return { z, x, y, west: (x / scale) * 360 - 180, east: ((x + 1) / scale) * 360 - 180, north: latitudeOf(y), south: latitudeOf(y + 1) };
+}
+
+function clipToOwnTile(line: readonly Position[], tile: string | undefined, loaded: ReadonlySet<string>): Position[][] {
+  const bounds = tile ? tileBounds(tile) : null;
+  if (!bounds || line.length < 2) return [line as Position[]];
+  const { z, x, y } = bounds;
+  const west = loaded.has(`${z}/${x - 1}/${y}`) ? bounds.west : -Infinity;
+  const east = loaded.has(`${z}/${x + 1}/${y}`) ? bounds.east : Infinity;
+  const north = loaded.has(`${z}/${x}/${y - 1}`) ? bounds.north : Infinity;
+  const south = loaded.has(`${z}/${x}/${y + 1}`) ? bounds.south : -Infinity;
+  if (west === -Infinity && east === Infinity && north === Infinity && south === -Infinity) return [line as Position[]];
+  const pieces: Position[][] = [];
+  let piece: Position[] = [];
+  const close = () => {
+    if (piece.length >= 2) pieces.push(piece);
+    piece = [];
+  };
+  for (let index = 1; index < line.length; index += 1) {
+    const [ax, ay] = line[index - 1];
+    const [bx, by] = line[index];
+    let from = 0;
+    let to = 1;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const edges: Array<[number, number]> = [[-dx, ax - west], [dx, east - ax], [-dy, ay - south], [dy, north - ay]];
+    let inside = true;
+    for (const [p, q] of edges) {
+      if (p === 0) {
+        if (q < 0) inside = false;
+        continue;
+      }
+      const t = q / p;
+      if (p < 0) from = Math.max(from, t);
+      else to = Math.min(to, t);
+    }
+    if (!inside || from > to) {
+      close();
+      continue;
+    }
+    const at = (t: number): Position => [ax + dx * t, ay + dy * t];
+    if (from > 0 || !piece.length) {
+      close();
+      piece.push(from > 0 ? at(from) : line[index - 1]);
+    }
+    piece.push(to < 1 ? at(to) : line[index]);
+    if (to < 1) close();
+  }
+  close();
+  return pieces;
+}
+
+function clipRingToOwnTile(
+  ring: readonly Position[],
+  tile: string | undefined,
+  loaded: ReadonlySet<string>,
+): { ring: Position[]; cut: boolean[] } | null {
+  const bounds = tile ? tileBounds(tile) : null;
+  const open = { ring: ring as Position[], cut: ring.map(() => false) };
+  if (!bounds || ring.length < 3) return open;
+  const { z, x, y } = bounds;
+  const sides: Array<{ inside: (point: Position) => boolean; cross: (a: Position, b: Position) => Position }> = [];
+  const atLongitude = (lng: number) => (a: Position, b: Position): Position => [lng, a[1] + ((b[1] - a[1]) * (lng - a[0])) / (b[0] - a[0])];
+  const atLatitude = (lat: number) => (a: Position, b: Position): Position => [a[0] + ((b[0] - a[0]) * (lat - a[1])) / (b[1] - a[1]), lat];
+  if (loaded.has(`${z}/${x - 1}/${y}`)) sides.push({ inside: (p) => p[0] >= bounds.west, cross: atLongitude(bounds.west) });
+  if (loaded.has(`${z}/${x + 1}/${y}`)) sides.push({ inside: (p) => p[0] <= bounds.east, cross: atLongitude(bounds.east) });
+  if (loaded.has(`${z}/${x}/${y - 1}`)) sides.push({ inside: (p) => p[1] <= bounds.north, cross: atLatitude(bounds.north) });
+  if (loaded.has(`${z}/${x}/${y + 1}`)) sides.push({ inside: (p) => p[1] >= bounds.south, cross: atLatitude(bounds.south) });
+  if (!sides.length) return open;
+  const closed = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+  let points = closed ? ring.slice(0, -1) : ring.slice();
+  let ending = points.map(() => false);
+  let clipped = false;
+  for (const { inside, cross } of sides) {
+    if (points.every(inside)) continue;
+    clipped = true;
+    const next: Position[] = [];
+    const nextEnding: boolean[] = [];
+    for (let index = 0; index < points.length; index += 1) {
+      const from = points[index];
+      const to = points[(index + 1) % points.length];
+      const along = ending[(index + 1) % points.length];
+      if (inside(to)) {
+        if (!inside(from)) {
+          next.push(cross(from, to));
+          nextEnding.push(true);
+        }
+        next.push(to);
+        nextEnding.push(along);
+      } else if (inside(from)) {
+        next.push(cross(from, to));
+        nextEnding.push(along);
+      }
+    }
+    points = next;
+    ending = nextEnding;
+    if (points.length < 3) return null;
+  }
+  if (!clipped) return open;
+  const cut = points.map((_point, index) => ending[(index + 1) % points.length]);
+  return { ring: [...points, points[0]], cut: [...cut, false] };
+}
+
+const WATER_BEYOND_PROBE = 0.5;
+
+function markInnerWaterEdges(water: WorldData['water']): void {
+  const boxes = water.map((area) => ringBounds(area.rings[0] ?? []));
+  const contains = (area: WorldData['water'][number], x: number, z: number) => {
+    const point = { x, z };
+    return pointInRing(point, area.rings[0]) && !area.rings.slice(1).some((hole) => pointInRing(point, hole));
+  };
+  water.forEach((area, areaIndex) => area.rings.forEach((ring, ringIndex) => {
+    if (ring.length < 4) return;
+    let twiceArea = 0;
+    for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+      twiceArea += ring[previous].x * ring[index].z - ring[index].x * ring[previous].z;
+    }
+    const enclosing = twiceArea >= 0 ? 1 : -1;
+    const away = ringIndex === 0 ? -enclosing : enclosing;
+    for (let edge = 0; edge < ring.length - 1; edge += 1) {
+      if (area.seams?.[ringIndex]?.[edge]) continue;
+      const a = ring[edge];
+      const b = ring[edge + 1];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (length < 1e-6) continue;
+      const x = (a.x + b.x) / 2 - ((b.z - a.z) / length) * WATER_BEYOND_PROBE * away;
+      const z = (a.z + b.z) / 2 + ((b.x - a.x) / length) * WATER_BEYOND_PROBE * away;
+      const beyond = water.some((other, otherIndex) => {
+        const box = boxes[otherIndex];
+        return otherIndex !== areaIndex && x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ
+          && contains(other, x, z);
+      });
+      if (!beyond) continue;
+      const seams = (area.seams ??= area.rings.map(() => undefined));
+      (seams[ringIndex] ??= ring.map(() => false))[edge] = true;
+    }
+  }));
+}
+
+/**
+ * OpenMapTiles omits `building=church` from the `building` layer, carrying it only as a
+ * `place_of_worship` point in `poi`. Tagging the containing footprint lets roofShape.ts
+ * give churches pyramidal spires without needing a second spatial query during rendering.
+ */
+function annotateWorshipBuildings(buildings: WorldBuilding[], objects: WorldData['objects']): void {
+  const worshipPois = objects.filter((object) => object.kind === 'place_of_worship');
+  if (!worshipPois.length || !buildings.length) return;
+  const boxes = buildings.map((building) => ringBounds(building.rings[0] ?? []));
+  for (const poi of worshipPois) {
+    const { x, z } = poi.point;
+    for (let index = 0; index < buildings.length; index += 1) {
+      const box = boxes[index];
+      if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) continue;
+      const building = buildings[index];
+      if (!pointInFootprint(poi.point, building.rings)) continue;
+      const current = String(building.properties.building ?? building.properties.type ?? '').toLowerCase();
+      if (!/church|chapel|cathedral|place_of_worship/.test(current)) {
+        building.properties = { ...building.properties, building: 'church' };
+      }
+      break;
+    }
+  }
+}
+
+interface NormalizeAccumulator {
+  railways: WorldRailway[];
+  waterways: WorldWaterway[];
+  plazas: WorldPlaza[];
+  tiles: ReadonlySet<string>;
+  roads: WorldData['roads'];
+  buildings: WorldData['buildings'];
+  water: WorldData['water'];
+  parks: WorldData['parks'];
+  labels: WorldData['labels'];
+  objects: WorldData['objects'];
+  seen: Set<string>;
+  seenPois: Set<string>;
+  footprints: Set<string>;
+  placedBuildings: Map<string, PlacedBuilding[]>;
+}
+
+function createAccumulator(features: readonly MapLibreFeature[]): NormalizeAccumulator {
+  const tiles = new Set<string>();
+  for (const feature of features) if (feature.tile) tiles.add(feature.tile);
+  return {
+    tiles,
+    roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], objects: [], railways: [], plazas: [],
+    seen: new Set(), seenPois: new Set(), footprints: new Set(), placedBuildings: new Map(),
+  };
+}
+
+function finishAccumulator(
+  acc: NormalizeAccumulator,
+  buildings: WorldData['buildings'] = dropOverlappingBuildings(settleBuildingParts(acc.buildings)),
+): Omit<WorldData, 'source'> {
+  markInnerWaterEdges(acc.water);
+  annotateWorshipBuildings(buildings, acc.objects);
+  return {
+    roads: acc.roads, buildings, water: acc.water, parks: acc.parks,
+    labels: acc.labels.slice(0, 500), objects: acc.objects, railways: acc.railways,
+    ...(acc.waterways.length ? { waterways: acc.waterways } : {}),
+    ...(acc.plazas.length ? { plazas: acc.plazas } : {}),
+  };
+}
+
+const RAIL_CLASSES = new Set(['rail', 'transit']);
+const SQUARE_SUBCLASSES = new Set(['pedestrian', 'footway', 'path']);
+
+function isClosedLine(line: readonly Position[]): boolean {
+  if (line.length < 4) return false;
+  const [first, last] = [line[0], line[line.length - 1]];
+  return Math.abs(first[0] - last[0]) < 1e-9 && Math.abs(first[1] - last[1]) < 1e-9;
+}
+
+function plazaKind(props: Record<string, unknown>): WorldPlaza['kind'] | null {
+  if (String(props.class ?? '') !== 'path') return null;
+  const { structure, layer } = normalizeRoadStructure(props);
+  if (structure !== 'ground' || layer !== 0) return null;
+  const subclass = String(props.subclass ?? '');
+  if (subclass === 'platform') return 'platform';
+  return SQUARE_SUBCLASSES.has(subclass) ? 'square' : null;
+}
+
+function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, index: number, origin: LngLat): void {
+  const id = `maplibre:${feature.layer}:${feature.tile ?? ''}:${feature.id ?? index}`;
+  if (acc.seen.has(id)) return;
+  acc.seen.add(id);
+  const props = feature.properties;
+  if (feature.layer === 'transportation' && (feature.geometry.type === 'LineString' || feature.geometry.type === 'MultiLineString') && isRenderedWay(String(props.class ?? props.type ?? 'street'), props)) {
+    const kind = String(props.class ?? props.type ?? 'street');
+    const lines = feature.geometry.type === 'LineString' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    const { structure, layer } = normalizeRoadStructure(props);
+    const oneway = Number(props.oneway);
+    const sized = baseRoadKind(kind);
+    const ramp = Number(props.ramp) === 1 && sized !== 'path';
+    const steps = sized === 'path' && String(props.subclass ?? '') === 'steps';
+    const pedestrian = sized === 'path' && String(props.subclass ?? '') === 'pedestrian';
+    const platform = sized === 'path' && String(props.subclass ?? '') === 'platform';
+    const rawSurface = typeof props.surface === 'string' ? props.surface.trim().toLowerCase() : '';
+    const surface = rawSurface || undefined;
+    const width = ramp ? rampWidth(sized, widths[sized] ?? 6) : widths[sized] ?? 6;
+    const outlines = platform && structure === 'ground' && layer === 0
+      ? lines.filter((line) => isClosedLine(line))
+      : [];
+    outlines.forEach((line, lineIndex) => {
+      const piece = clipRingToOwnTile(line as Position[], feature.tile, acc.tiles);
+      if (piece) acc.plazas.push({ id: `${id}:ring:${lineIndex}`, kind: 'platform', rings: [piece.ring.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat }))] });
+    });
+    lines.filter((line) => !outlines.includes(line)).forEach((line, lineIndex) => clipToOwnTile(line, feature.tile, acc.tiles).forEach((piece, pieceIndex) => acc.roads.push({
+      id: pieceIndex ? `${id}:${lineIndex}:${pieceIndex}` : `${id}:${lineIndex}`,
+      kind,
+      width,
+      points: smoothPolyline(piece.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat }))),
+      structure,
+      layer,
+      ...(oneway === 1 || oneway === -1 ? { oneway } : {}),
+      ...(ramp ? { ramp } : {}),
+      ...(steps ? { steps } : {}),
+      ...(pedestrian ? { pedestrian } : {}),
+      ...(platform ? { platform } : {}),
+      ...(surface ? { surface } : {}),
+    })));
+    if (typeof props.name === 'string' && lines[0]?.length) {
+      const point = lines[0][Math.floor(lines[0].length / 2)];
+      acc.labels.push({ id: `${id}:label`, text: props.name, category: 'Road', detail: kind, point: lngLatToLocal(origin, { lng: point[0], lat: point[1] }) });
+    }
+  } else if (feature.layer === 'transportation' && (feature.geometry.type === 'Polygon' || feature.geometry.type === 'MultiPolygon')) {
+    const kind = plazaKind(props);
+    if (!kind) return;
+    const polygons = feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    polygons.forEach((polygon, polygonIndex) => {
+      const pieces = polygon.map((ring) => clipRingToOwnTile(ring as Position[], feature.tile, acc.tiles));
+      if (!pieces[0]) return;
+      const rings = pieces
+        .filter((piece): piece is NonNullable<typeof piece> => piece !== null)
+        .map((piece) => piece.ring.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat })));
+      acc.plazas.push({ id: `${id}:${polygonIndex}`, kind, rings });
+    });
+  } else if (feature.layer === 'transportation' && (feature.geometry.type === 'LineString' || feature.geometry.type === 'MultiLineString')
+    && RAIL_CLASSES.has(String(props.class ?? ''))) {
+    const kind = String(props.subclass ?? props.class);
+    const lines = feature.geometry.type === 'LineString' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    const { structure, layer } = normalizeRoadStructure(props);
+    const service = typeof props.service === 'string' ? props.service : undefined;
+    lines.forEach((line, lineIndex) => clipToOwnTile(line, feature.tile, acc.tiles).forEach((piece, pieceIndex) => acc.railways.push({
+      id: pieceIndex ? `${id}:${lineIndex}:${pieceIndex}` : `${id}:${lineIndex}`,
+      kind,
+      points: smoothPolyline(piece.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat }))),
+      structure,
+      layer,
+      ...(service ? { service } : {}),
+    })));
+  } else if (feature.layer === 'waterway' && (feature.geometry.type === 'LineString' || feature.geometry.type === 'MultiLineString')) {
+    // Skip underground culverts/tunnels so they do not paint water strips across dry terrain.
+    if (String(props.brunnel ?? '').toLowerCase() === 'tunnel') return;
+    const kind = waterwayKind(props);
+    const width = WATERWAY_WIDTHS[kind];
+    const intermittent = Number(props.intermittent) === 1 || props.intermittent === true;
+    const lines = feature.geometry.type === 'LineString' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    lines.forEach((line, lineIndex) => clipToOwnTile(line, feature.tile, acc.tiles).forEach((piece, pieceIndex) => acc.waterways.push({
+      id: pieceIndex ? `${id}:${lineIndex}:${pieceIndex}` : `${id}:${lineIndex}`,
+      kind,
+      width,
+      points: smoothPolyline(piece.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat }))),
+      ...(intermittent ? { intermittent: true } : {}),
+    })));
+  } else if (feature.layer === 'building' && (feature.geometry.type === 'Polygon' || feature.geometry.type === 'MultiPolygon')) {
+    const polygons = feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    const value = Number(props.height ?? props.render_height ?? 12);
+    const height = Number.isFinite(value) ? Math.max(3, Math.min(value, 350)) : 12;
+    const rawMinHeight = Number(props.min_height ?? props.render_min_height);
+    const minHeight = Number.isFinite(rawMinHeight) && rawMinHeight > 0 && rawMinHeight < height - 0.5
+      ? rawMinHeight
+      : undefined;
+    const featureId = String(feature.id ?? index);
+    polygons.forEach((polygon, polygonIndex) => {
+      const rings = polygon.map((ring) => ring.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat })));
+      const key = footprintKey(rings, height, minHeight ?? 0);
+      if (acc.footprints.has(key)) return;
+      const candidate: PlacedBuilding = {
+        tile: feature.tile ?? '',
+        featureId,
+        height,
+        minHeight: minHeight ?? 0,
+        centroid: ringCentroid(rings[0] ?? []),
+      };
+      const sameFeature = acc.placedBuildings.get(featureId);
+      if (sameFeature?.some((placed) => isSeamCopy(placed, candidate))) return;
+      acc.footprints.add(key);
+      if (sameFeature) sameFeature.push(candidate);
+      else acc.placedBuildings.set(featureId, [candidate]);
+      acc.buildings.push({
+        id: `${id}:${polygonIndex}`,
+        height,
+        ...(minHeight !== undefined ? { minHeight } : {}),
+        rings,
+        properties: {
+          ...props,
+          type: String(props.type ?? props.class ?? 'residential').toLowerCase(),
+          class: String(props.class ?? props.type ?? 'residential').toLowerCase(),
+        },
+        appearance: normalizeBuildingAppearance(props),
+      });
+    });
+  } else if (AREA_LAYERS.has(feature.layer) && (feature.geometry.type === 'Polygon' || feature.geometry.type === 'MultiPolygon')) {
+    if (feature.layer === 'park' && DESIGNATION_CLASSES.has(String(props.class ?? '').toLowerCase())) return;
+    const polygons = feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    polygons.forEach((polygon, polygonIndex) => {
+      const kind = areaKind(props, feature.layer);
+      const toLocal = (ring: readonly Position[]) => ring.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat }));
+      if (feature.layer !== 'water') {
+        const cover = areaCover(props, kind);
+        acc.parks.push({ id: `${id}:${polygonIndex}`, kind, ...(cover ? { cover } : {}), rings: polygon.map(toLocal) });
+        return;
+      }
+      const pieces = polygon.map((ring) => clipRingToOwnTile(ring as Position[], feature.tile, acc.tiles));
+      const outer = pieces[0];
+      if (!outer) return;
+      const kept = pieces.filter((piece): piece is NonNullable<typeof piece> => piece !== null);
+      const area: WorldData['water'][number] = { id: `${id}:${polygonIndex}`, kind, rings: kept.map((piece) => toLocal(piece.ring)) };
+      if (kept.some((piece) => piece.cut.includes(true))) area.seams = kept.map((piece) => (piece.cut.includes(true) ? piece.cut : undefined));
+      acc.water.push(area);
+    });
+  } else if (feature.layer === 'poi' && feature.geometry.type === 'Point') {
+    const point = lngLatToLocal(origin, { lng: feature.geometry.coordinates[0], lat: feature.geometry.coordinates[1] });
+    if (props.entrance || props.door) acc.objects.push({ id, kind: 'entrance', point, properties: props });
+    if (isStorefrontPoi(props)) acc.objects.push({ id: `${id}:storefront`, kind: 'storefront', point, properties: props });
+    if (String(props.subclass ?? '') === 'fuel') acc.objects.push({ id: `${id}:fuel`, kind: 'fuel', point, properties: props });
+    const outdoorKind = resolveOutdoorPoiKind(props);
+    if (outdoorKind) {
+      // Deduplicate buffered POIs duplicated across adjacent tile edges.
+      const poiKey = `${outdoorKind}:${Math.round(point.x * 2)}:${Math.round(point.z * 2)}`;
+      if (!acc.seenPois.has(poiKey)) {
+        acc.seenPois.add(poiKey);
+        acc.objects.push({ id: `${id}:${outdoorKind}`, kind: outdoorKind, point, properties: props });
+      }
+    }
+    if (typeof props.name === 'string') {
+      acc.labels.push({ id, text: props.name, category: 'POI', detail: String(props.class ?? props.subclass ?? 'place'), point });
+    }
+  }
+}
+
+export function normalizeMapLibreFeatures(features: MapLibreFeature[], origin: LngLat): Omit<WorldData, 'source'> {
+  const acc = createAccumulator(features);
+  features.forEach((feature, index) => absorbFeature(acc, feature, index, origin));
+  const finished = finishAccumulator(acc);
+  const { places, buildings } = planPlaces(finished);
+  return { ...finished, buildings, places };
+}
+
+const NORMALIZE_SLICE_BUDGET_MS = 6;
+
+function yieldToBrowser(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+const defaultNow = (): number =>
+  typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+export async function normalizeMapLibreFeaturesInSlices(
+  features: MapLibreFeature[],
+  origin: LngLat,
+  signal: AbortSignal,
+  now: () => number = defaultNow,
+): Promise<Omit<WorldData, 'source'>> {
+  const acc = createAccumulator(features);
+  let deadline = now() + NORMALIZE_SLICE_BUDGET_MS;
+  for (let index = 0; index < features.length; index += 1) {
+    absorbFeature(acc, features[index], index, origin);
+    if (now() < deadline) continue;
+    await yieldToBrowser();
+    if (signal.aborted) throw signal.reason;
+    deadline = now() + NORMALIZE_SLICE_BUDGET_MS;
+  }
+  const job = (function* () {
+    return yield* dropOverlappingBuildingsJob(yield* settleBuildingPartsJob(acc.buildings));
+  })();
+  let step = job.next();
+  while (!step.done) {
+    if (now() >= deadline) {
+      await yieldToBrowser();
+      if (signal.aborted) throw signal.reason;
+      deadline = now() + NORMALIZE_SLICE_BUDGET_MS;
+    }
+    step = job.next();
+  }
+  const finished = finishAccumulator(acc, step.value);
+  const plan = planPlacesJob(finished);
+  let planned = plan.next();
+  while (!planned.done) {
+    if (now() >= deadline) {
+      await yieldToBrowser();
+      if (signal.aborted) throw signal.reason;
+      deadline = now() + NORMALIZE_SLICE_BUDGET_MS;
+    }
+    planned = plan.next();
+  }
+  return { ...finished, buildings: planned.value.buildings, places: planned.value.places };
+}
+
+export interface BuildingClipArea {
+  center: LocalPoint;
+  corridor: { from: LocalPoint; to: LocalPoint } | null;
+  radiusMeters: number;
+}
+
+export function clipBuildingsToArea(buildings: WorldBuilding[], area: BuildingClipArea): WorldBuilding[] {
+  return buildings.filter((building) => {
+    const centroid = ringCentroid(building.rings[0] ?? []);
+    return area.corridor
+      ? withinLocalCorridor(centroid, area.corridor.from, area.corridor.to, area.radiusMeters)
+      : withinLocalRadius(centroid, area.center, area.radiusMeters);
+  });
+}

@@ -109,6 +109,8 @@ export interface SkylineBuilding {
   footing?: number;
   /** Wall top above the base. */
   height: number;
+  /** Height above baseY where an elevated part starts; absent or 0 means grounded. */
+  minHeight?: number;
   /** Linear working-space colours, as THREE.Color holds them. */
   wallColor: THREE.Color;
   roofColor: THREE.Color;
@@ -219,8 +221,10 @@ const frameFor = (wallColor: THREE.Color, out = new THREE.Color()) => out.copy(w
  * the generic grid as fit, and the building's one lit window where the facade would put
  * it (litWindowFor, by id).
  */
-export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'height' | 'wallColor' | 'id'>): SkylineWall[] {
+export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'height' | 'minHeight' | 'wallColor' | 'id'>): SkylineWall[] {
   const { ring, height, wallColor } = building;
+  const minHeight = building.minHeight && building.minHeight > 0 ? Math.min(building.minHeight, height - 0.5) : 0;
+  const spanHeight = Math.max(0.5, height - minHeight);
   const outwardSign = signedArea(ring) > 0 ? 1 : -1;
   const frameColor = frameFor(wallColor);
   const walls: SkylineWall[] = [];
@@ -229,7 +233,7 @@ export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'he
     const b = ring[(index + 1) % ring.length];
     const length = Math.hypot(b.x - a.x, b.z - a.z);
     if (length < 1e-3) continue;
-    const layout = solveFacadeLayout(length, height, GENERIC_PROFILE) ?? blankFacadeLayout(length);
+    const layout = solveFacadeLayout(length, spanHeight, GENERIC_PROFILE) ?? blankFacadeLayout(length);
     walls.push({
       start: a,
       end: b,
@@ -299,10 +303,17 @@ export function skylineWallsOf(record: NackaFacadeBuilding): SkylineWall[] {
 
 function addWalls(out: Buffers, building: SkylineBuilding): void {
   const { baseY, height } = building;
-  const bottom = Math.min(baseY, building.footing ?? baseY) - WALL_SINK;
+  const minHeight = building.minHeight && building.minHeight > 0 ? Math.min(building.minHeight, height - 0.5) : 0;
+  // Elevated parts (skybridges, overhangs) start cleanly at baseY + minHeight rather than
+  // sinking below ground.
+  const bottom = minHeight > 0
+    ? baseY + minHeight
+    : Math.min(baseY, building.footing ?? baseY) - WALL_SINK;
+  const wallOriginY = baseY + minHeight;
   const top = baseY + height;
   const lit = building.litColor ?? SKYLINE_LIT_COLOR;
-  for (const wall of building.walls ?? genericSkylineWalls(building)) {
+  const walls = minHeight > 0 ? genericSkylineWalls(building) : (building.walls ?? genericSkylineWalls(building));
+  for (const wall of walls) {
     const { start: a, end: b } = wall;
     const length = Math.hypot(b.x - a.x, b.z - a.z);
     if (length < 1e-3) continue;
@@ -315,12 +326,36 @@ function addWalls(out: Buffers, building: SkylineBuilding): void {
       [a.x, top, a.z, 0],
     ];
     const first = out.positions.length / 3;
-    for (const [x, y, z, along] of corners) pushVertex(out, x, y, z, nx, 0, nz, wall.wallColor, along, y - baseY, wall, lit, WALL);
+    for (const [x, y, z, along] of corners) pushVertex(out, x, y, z, nx, 0, nz, wall.wallColor, along, y - wallOriginY, wall, lit, WALL);
     // Wound so its front faces along the outward normal: corners 0, 1, 2 face
     // (b - a) x up, which is (-dz, 0, dx); flipped when the outward normal is the other way.
     const facesOut = (-(b.z - a.z)) * nx + (b.x - a.x) * nz > 0;
     const order = facesOut ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
     for (const corner of order) out.index.push(first + corner);
+  }
+}
+
+const soffitColor = new THREE.Color();
+
+/** Solid downward-facing underside cap for an elevated part so looking up under a
+ * skybridge or overhang never sees into hollow walls. */
+function addUndersideCap(out: Buffers, building: SkylineBuilding): void {
+  const minHeight = building.minHeight && building.minHeight > 0 ? Math.min(building.minHeight, building.height - 0.5) : 0;
+  if (!(minHeight > 0)) return;
+  const { ring, baseY, wallColor } = building;
+  const contour = ring.map((point) => new THREE.Vector2(point.x, point.z));
+  const triangles = THREE.ShapeUtils.triangulateShape(contour, []);
+  const y = baseY + minHeight;
+  soffitColor.copy(wallColor).multiplyScalar(0.62);
+  for (const [i0, i1, i2] of triangles) {
+    const p0 = ring[i0];
+    const p1 = ring[i1];
+    const p2 = ring[i2];
+    const upward = (p2.x - p0.x) * (p1.z - p0.z) - (p2.z - p0.z) * (p1.x - p0.x) > 0;
+    const corners = upward ? [p0, p2, p1] : [p0, p1, p2];
+    for (const point of corners) {
+      out.index.push(pushVertex(out, point.x, y, point.z, 0, -1, 0, soffitColor, 0, 0, null, SKYLINE_LIT_COLOR, ROOF));
+    }
   }
 }
 
@@ -379,6 +414,7 @@ export function buildSkylineGeometry(
     if (building.ring.length < 3 || !(building.height > 0)) return;
     const before = out.index.length;
     addWalls(out, building);
+    addUndersideCap(out, building);
     if (!roofs) {
       // Nothing.
     } else if (building.pitched) addPitchedRoof(out, building);

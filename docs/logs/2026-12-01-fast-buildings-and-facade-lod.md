@@ -1,7 +1,7 @@
 # Faster building rendering, eager skyline fill, and lower facade LOD
 
 Date: 2026-12-01
-Branch: `fix/fast-buildings-facade-lod` (open)
+Branch: `fix/fast-buildings-facade-lod` (merged to `main`)
 Worktree: none (in place)
 
 ## Scope

@@ -28,6 +28,7 @@ import {
 } from '@/world/terrain/elevation';
 import { lngLatToLocal } from '@/world/geo';
 import type { ChunkKey, LngLat } from '@/world/types';
+import { getTileDbCache } from './tileDbCache';
 
 /**
  * Decoded tiles kept, at a megabyte each (512² floats). A radial snapshot needs nine to
@@ -45,11 +46,12 @@ const MAX_CONCURRENT_ELEVATION_FETCHES = 4;
 export interface ElevationSourceDiagnostics {
   cacheHits: number;
   localHits: number;
+  idbHits: number;
   networkFetches: number;
   failures: number;
 }
 
-const diagnostics: ElevationSourceDiagnostics = { cacheHits: 0, localHits: 0, networkFetches: 0, failures: 0 };
+const diagnostics: ElevationSourceDiagnostics = { cacheHits: 0, localHits: 0, idbHits: 0, networkFetches: 0, failures: 0 };
 
 export function getElevationSourceDiagnostics(): Readonly<ElevationSourceDiagnostics> {
   return { ...diagnostics };
@@ -93,6 +95,7 @@ async function decodeTile(blob: Blob): Promise<Float32Array> {
 
 async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Array | null> {
   const id = elevationTileId(key);
+  const tileDb = getTileDbCache();
   let response: Response | undefined;
   try {
     response = await fetch(`/worldcache/elevation/${id}.webp`, { signal });
@@ -102,16 +105,25 @@ async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Arr
   } catch (error) {
     if (signal.aborted) throw error;
   }
-  if (!response || !response.ok) {
-    diagnostics.networkFetches += 1;
-    const url = ELEVATION_TILE_TEMPLATE
-      .replace('{z}', String(key.z))
-      .replace('{x}', String(key.x))
-      .replace('{y}', String(key.y));
-    response = await fetch(url, { signal });
-    if (!response.ok) throw new Error(`Elevation tile ${id} failed (${response.status})`);
+  if (response && response.ok) {
+    return decodeTile(await response.blob());
   }
-  return decodeTile(await response.blob());
+  const persisted = await tileDb.getElevationTile(id);
+  if (signal.aborted) throw signal.reason;
+  if (persisted) {
+    diagnostics.idbHits += 1;
+    return decodeTile(new Blob([persisted], { type: 'image/webp' }));
+  }
+  diagnostics.networkFetches += 1;
+  const url = ELEVATION_TILE_TEMPLATE
+    .replace('{z}', String(key.z))
+    .replace('{x}', String(key.x))
+    .replace('{y}', String(key.y));
+  response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`Elevation tile ${id} failed (${response.status})`);
+  const bytes = await response.arrayBuffer();
+  void tileDb.putElevationTile(id, bytes.slice(0));
+  return decodeTile(new Blob([bytes], { type: 'image/webp' }));
 }
 
 /**

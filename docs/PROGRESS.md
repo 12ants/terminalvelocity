@@ -1653,6 +1653,37 @@ storage. The dev state panel shows the story state only. The design records stay
   windows), and 3D secondary details cap awnings at 48 within 160 m. See
   [`logs/2026-12-01-fast-buildings-and-facade-lod.md`](logs/2026-12-01-fast-buildings-and-facade-lod.md).
 
+## OSM2World-style world richness and fast-loading pipeline (2026-12-01)
+
+- **Persistent caching and worker pool**: `vendor/sw.js` caches `/worldcache/{tiles,elevation,areas}/`
+  cache-first under `onana-worldcache-v1` (manifests stay network-first; `404`s never cached),
+  and `tileDbCache.ts` persists live OpenFreeMap `.pbf` and Mapterhorn `.webp` tiles in IndexedDB
+  (`idbHits` reported in source diagnostics). Pure normalization moved to `maplibreNormalize.ts`,
+  and `vectorTileDecodeClient.ts` now dispatches tile decode, normalization, and `/worldcache/areas/*.json`
+  parsing across a least-busy Web Worker pool (2 workers in browsers) with main-thread fallbacks.
+- **Material-grouped merged near roofs**: `buildBuildingsInto` merges near-tier roofs by cached
+  material key into `world:roof:<bucket>` meshes while preserving per-triangle World Inspector
+  picking and highlighting (`INSPECTION_USER_DATA_KEY`).
+- **Outdoor POIs and parked cars**: `maplibreNormalize.ts` extracts outdoor OpenFreeMap POIs
+  (skipping indoor ones, deduplicating across tile seams, and tagging `place_of_worship` building
+  footprints as churches). `osmProps.ts` renders instanced 3D props (bollards, barriers/gates,
+  recycling banks, info boards, picnic tables/BBQs, monuments, playgrounds, EV chargers, shelters)
+  and deterministic low-poly parked cars on `parking`/`garages` areas with aligned physics colliders
+  and `PavementOccupancy` footprints.
+- **Waterways and road surfaces**: Decodes the OpenFreeMap `waterway` layer (`river`, `canal`,
+  `stream`, `ditch`, `drain`, skipping tunnels) into `waterways.ts` terrain-draped ribbons sharing
+  `waterMaterial` (trimmed against mapped polygon water). Preserves `transportation.surface` so
+  cobbled streets render with a procedural granite sett shader (`world:road-surface:cobble`),
+  wooden walkways use timber planks (`pier`), and unpaved minor roads use gravel (`path`).
+- **Richer building geometry and sports pitches**: Retains valid elevated `minHeight` building
+  parts with pass-under colliders (`buildingColliders.ts`) and underside soffit caps
+  (`buildingSkyline.ts`); adds `skillion`, `mansard`, `pyramidal`/church spire, and `round` barrel
+  vault roofs (`roofShape.ts`, `roofStyle.ts`, `roofVolumes.ts`); adds instanced `withLodFade`
+  rooftop chimneys, HVAC units, skylights, and spire finials (`rooftopDetails.ts`); and adds
+  terrain-draped sports pitch markings and instanced soccer goals, tennis nets, and basketball
+  hoops (`sportsPitches.ts`). See
+  [`logs/2026-12-01-osm2world-world-and-fast-load.md`](logs/2026-12-01-osm2world-world-and-fast-load.md).
+
 ## Verification
 
 2052 Vitest tests across 176 files and 29 Playwright e2e specs, lint and `pnpm typecheck`

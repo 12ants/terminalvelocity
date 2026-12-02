@@ -41,7 +41,7 @@
 import type { WorldObject } from '@/world/types';
 import { TREE_CROWN_SHAPES, type TreeKind, type TreePlacement } from '@/world/terrain/vegetation';
 
-type OccupantKind = 'tree' | 'signal' | 'shelter' | 'lamp' | 'deck-lamp' | 'post_box' | 'billboard' | 'object';
+type OccupantKind = 'tree' | 'signal' | 'shelter' | 'lamp' | 'deck-lamp' | 'post_box' | 'billboard' | 'object' | 'parked-car';
 
 /** A tree's crown as drawn, in metres above the ground the tree stands on. */
 interface Crown {
@@ -336,6 +336,19 @@ const MAPPED_FOOTPRINTS: Readonly<Record<string, { radius: number; kind: Occupan
   sculpture: { radius: 0.5, kind: 'object', top: 1.8 },
   waste_basket: { radius: 0.27, kind: 'object', top: 0.9 },
   bicycle_parking: { radius: 0.4, kind: 'object', top: 0.7 },
+  bicycle_rental: { radius: 0.4, kind: 'object', top: 0.7 },
+  bollard: { radius: 0.14, kind: 'object', top: 0.9 },
+  cycle_barrier: { radius: 0.85, kind: 'object', top: 0.95 },
+  gate: { radius: 0.85, kind: 'object', top: 0.95 },
+  lift_gate: { radius: 0.85, kind: 'object', top: 0.95 },
+  recycling: { radius: 1.25, kind: 'object', top: 1.5 },
+  information: { radius: 0.7, kind: 'object', top: 2.0 },
+  picnic_site: { radius: 1.15, kind: 'object', top: 0.85 },
+  bbq: { radius: 1.15, kind: 'object', top: 0.85 },
+  monument: { radius: 0.95, kind: 'object', top: 3.4 },
+  playground: { radius: 1.8, kind: 'object', top: 1.9 },
+  charging_station: { radius: 0.35, kind: 'object', top: 1.5 },
+  shelter: { radius: 1.8, kind: 'object', top: 2.5 },
   flagpole: { radius: 0.1, kind: 'object', top: 8 },
   mast: { radius: 0.1, kind: 'object', top: 8 },
 };

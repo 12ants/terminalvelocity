@@ -29,4 +29,24 @@ describe('buildingColliderBodies orientation', () => {
     expect(localX.x).toBeCloseTo(Math.cos(spec.yaw), 5);
     expect(localX.z).toBeCloseTo(Math.sin(spec.yaw), 5);
   });
+
+  it('starts collider boxes at baseY + minHeight for elevated parts so vehicles pass underneath', () => {
+    const skybridge: WorldBuilding = {
+      id: 'skybridge',
+      height: 11,
+      minHeight: 7,
+      rings: [[
+        { x: 0, z: 0 },
+        { x: 12, z: 0 },
+        { x: 12, z: 4 },
+        { x: 0, z: 4 },
+      ]],
+      properties: {},
+    };
+    const descriptor = buildingColliderDescriptor(skybridge, []);
+    expect(descriptor?.boxes).toHaveLength(1);
+    const spec = descriptor!.boxes[0];
+    expect(spec.y - spec.halfHeight).toBeCloseTo(7, 5);
+    expect(spec.y + spec.halfHeight).toBeCloseTo(11, 5);
+  });
 });

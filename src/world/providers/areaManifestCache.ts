@@ -11,6 +11,7 @@
  * degrade to the caller falling back to the live provider, not to a broken load.
  */
 import type { LngLat, WorldData } from '@/world/types';
+import { vectorTileDecodeClient } from './vectorTileDecodeClient';
 
 interface AreaManifestEntry {
   key: string;
@@ -66,6 +67,10 @@ export async function lookupPrecomputedArea(
   try {
     const response = await fetch(`/worldcache/areas/${entry.file}`, { signal });
     if (!response.ok) return null;
+    if (typeof response.arrayBuffer === 'function') {
+      const bytes = await response.arrayBuffer();
+      return await vectorTileDecodeClient.parseAreaJson(bytes, signal);
+    }
     return await response.json() as WorldData;
   } catch {
     return null;

@@ -3,8 +3,12 @@
 First load, the tile and snapshot caches, Hills reloads. Part of the [backlog](README.md);
 anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
 
-- Persist the tile cache to IndexedDB so a reload of the same area is instant. A cheaper
-  first step: let `vendor/sw.js` answer `/worldcache/` cache-first under a versioned name.
+- ~~Persist the tile cache to IndexedDB so a reload of the same area is instant. A cheaper
+  first step: let `vendor/sw.js` answer `/worldcache/` cache-first under a versioned name.~~
+  Done 2026-12-01: `vendor/sw.js` serves `/worldcache/{tiles,elevation,areas}/` cache-first
+  under `onana-worldcache-v1` (with `manifest.json` network-first) and `tileDbCache.ts`
+  persists live OpenFreeMap vector tiles and Mapterhorn elevation tiles in IndexedDB
+  (`docs/logs/2026-12-01-osm2world-world-and-fast-load.md`).
 - Left from the 2026-11-08 load pass (details in
   [`performance/2026-11-08-load-and-frame-guide.md`](../performance/2026-11-08-load-and-frame-guide.md);
   the rest of it landed, see `docs/logs/2026-11-08-load-optimisations.md`):
@@ -15,7 +19,9 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
     and the blob (both off), and `horse.glb` has a loader of its own without the meshopt
     decoder, so it needs `gltfLoader()` first.
   - `renderer.compileAsync` for the warm-up, judged on a hardware capture only.
-  - The precomputed area is still parsed on the main thread (31-49 ms in Node here).
+  - ~~The precomputed area is still parsed on the main thread (31-49 ms in Node here).~~
+    Done 2026-12-01: `areaManifestCache.ts` parses `/worldcache/areas/*.json` in the
+    `vectorTileDecodeClient` worker pool via `parseAreaJson`.
   - Turning Hills up from 0 reloads the current place; streamed snapshots taken flat stay
     in the snapshot cache under their own key until evicted. So does switching quality
     between Performance (16 m ground grid) and Balanced or High (8 m) since 2026-11-29.

@@ -43,7 +43,7 @@ import {
   type EffectiveRenderQuality,
   type RenderOptions,
 } from '@/world/render/renderOptions';
-import { getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PAVED_FOOTWAY_KIND, PIER_KIND, ROAD_LANES, ROAD_PAINT_KIND, roadMeshRenderOrder, roadPaint, type RoadStyleKey } from '@/world/roads/roadStyle';
+import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PAVED_FOOTWAY_KIND, PIER_KIND, ROAD_LANES, ROAD_PAINT_KIND, roadMeshRenderOrder, roadPaint, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, type StreetLightBatch } from '@/world/props/streetLightMeshes';
@@ -99,13 +99,17 @@ import {
   mailboxProps,
   noSignProps,
   mappedObjectProps,
+  parkedCarProps,
   railingProps,
   streetLightProps,
   trafficSignalProps,
   treeProps,
 } from '@/world/props/registerWorldProps';
+import { appendOsmPropInstances, createParkedCarInstances, placeParkedCars } from '@/world/props/osmProps';
 import { pointInRing, pointSegmentDistanceSquared, ringBounds, ringCentroid } from './geo';
 import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/terrain/waterIndex';
+import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
+import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, carveUnderWaterJob, groundFineBounds } from '@/world/terrain/groundMesh';
@@ -181,6 +185,7 @@ import {
   type PitchedRoofData,
   type RoofShape,
 } from '@/world/buildings/roofShape';
+import { collectRooftopDetails, type RooftopBuildingInput, type RooftopPlacement } from '@/world/buildings/rooftopDetails';
 import {
   createShallowsMaterial,
   createShorelineFoamMaterial,
@@ -968,16 +973,52 @@ export function buildRoofGeometry(building: WorldBuilding): THREE.ShapeGeometry 
   return areaGeometry(building.rings[0] ?? [], building.height + resolveRoofStyle(building).capLift);
 }
 
-/** Wraps a pitched roof's cached triangles (see BuildingRoof) for one build. The arrays
- * are shared with the per-snapshot cache rather than copied: disposing the geometry on
- * the next rebuild frees only its GPU buffers, so that rebuild wraps the same arrays
- * again instead of recomputing them. */
-function pitchedRoofGeometry(data: PitchedRoofData): THREE.BufferGeometry {
+/** Builds a world-Y BufferGeometry for a pitched roof without mutating the cached
+ * PitchedRoofData positions array, so roofs can be merged by material across rebuilds. */
+function pitchedRoofGeometryAt(data: PitchedRoofData, baseY: number): THREE.BufferGeometry {
+  let positions: Float32Array;
+  if (baseY === 0) {
+    positions = data.positions;
+  } else {
+    positions = new Float32Array(data.positions.length);
+    for (let index = 0; index < data.positions.length; index += 3) {
+      positions[index] = data.positions[index];
+      positions[index + 1] = data.positions[index + 1] + baseY;
+      positions[index + 2] = data.positions[index + 2];
+    }
+  }
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
   return geometry;
+}
+
+function createRooftopDetailMesh(
+  name: string,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  placements: readonly RooftopPlacement[],
+  castShadow: boolean,
+): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geometry, material, placements.length);
+  mesh.name = name;
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = true;
+  const matrix = new THREE.Matrix4();
+  const quat = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  placements.forEach((item, index) => {
+    quat.setFromAxisAngle(up, -item.yaw);
+    pos.set(item.x, item.y, item.z);
+    scale.set(item.scaleX, item.scaleY, item.scaleZ);
+    matrix.compose(pos, quat, scale);
+    mesh.setMatrixAt(index, matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
 }
 
 
@@ -1502,6 +1543,7 @@ function createObjectInstances(data: WorldData, groundAt: (x: number, z: number)
     mesh.instanceMatrix.needsUpdate = true;
     group.add(mesh);
   }
+  appendOsmPropInstances(group, data.objects, data.source, groundAt);
   return group;
 }
 
@@ -2552,6 +2594,8 @@ interface StreetContext {
   /** What grows where, for the grass round the player (grassGround.ts); null with the
    * blades off. */
   grassGround: GrassGround | null;
+  /** Mapped sports pitches planned in the surfaces build, for street-layer equipment. */
+  pitches: readonly PlannedPitch[];
 }
 
 /** A street layer under construction, before it is swapped in for the live one. */
@@ -2644,15 +2688,28 @@ export function createThreeWorld(
   /** The near tier's edge, which its buildings dissolve into the skyline's across
    * (lodFade.ts): shared by reference by every material on either side. */
   const lodFade = createLodFadeUniforms();
-  /** Cached near-tier roof materials keyed by (pitched/flat, colour, roughness), and one
-   * shared plinth material: reused across visibility rebuilds like facadeMaterials so
-   * crossing a cell edge never allocates and compiles hundreds of MeshStandardMaterials. */
+  /** Cached near-tier roof materials keyed by (pitched/flat, colour, roughness), one
+   * shared plinth material, and shared rooftop-detail materials: reused across
+   * visibility rebuilds like facadeMaterials so crossing a cell edge never reallocates
+   * or recompiles MeshStandardMaterials. */
   const roofMaterials = new Map<string, THREE.MeshStandardMaterial>();
   const plinthMaterial = withLodFade(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), lodFade);
+  const rooftopMaterials = {
+    chimney: withLodFade(new THREE.MeshStandardMaterial({ color: 0x7d4b3c, roughness: 0.9 }), lodFade),
+    hvac: withLodFade(new THREE.MeshStandardMaterial({ color: 0x868c90, roughness: 0.65, metalness: 0.2 }), lodFade),
+    skylight: withLodFade(new THREE.MeshStandardMaterial({ color: 0x5c7382, roughness: 0.25, metalness: 0.35 }), lodFade),
+    finial: withLodFade(new THREE.MeshStandardMaterial({ color: 0x4f7665, roughness: 0.5, metalness: 0.4 }), lodFade),
+  };
   /** World-lifetime materials that disposeMeshesIn must never dispose per rebuild; cleared
    * once in clear() / dispose(). */
-  const sharedMaterials = new Set<THREE.Material>([plinthMaterial]);
-  const roofMaterialFor = (pitched: boolean, style: RoofStyle): THREE.MeshStandardMaterial => {
+  const sharedMaterials = new Set<THREE.Material>([
+    plinthMaterial,
+    rooftopMaterials.chimney,
+    rooftopMaterials.hvac,
+    rooftopMaterials.skylight,
+    rooftopMaterials.finial,
+  ]);
+  const roofMaterialEntryFor = (pitched: boolean, style: RoofStyle): { key: string; material: THREE.MeshStandardMaterial } => {
     // resolveRoofStyle jitters roughness continuously per building id; quantizing to 0.05
     // bounds the cache to a handful of shared materials instead of one per building.
     const roughness = Math.round(style.roughness * 20) / 20;
@@ -2668,7 +2725,7 @@ export function createThreeWorld(
       roofMaterials.set(key, material);
       sharedMaterials.add(material);
     }
-    return material;
+    return { key, material };
   };
   let facadeRenderer: NackaFacadeRenderer = createFacadeRenderer(root, { materials: facadeMaterials, lodFade });
   /** One lamp-pool uniform set for every ground and landuse material of every build,
@@ -2980,6 +3037,7 @@ export function createThreeWorld(
           wallTop: building.height,
           roofColor,
           gableColor: gableTone(new THREE.Color(wallColorOf(data, building)), roofColor),
+          ...(plan.spire ? { spire: true } : {}),
         });
       }
       roof = { shape: plan.shape, style, pitched };
@@ -3322,6 +3380,7 @@ export function createThreeWorld(
     for (const material of roofMaterials.values()) material.dispose();
     roofMaterials.clear();
     plinthMaterial.dispose();
+    for (const material of Object.values(rooftopMaterials)) material.dispose();
   };
 
   /** Tears down just the buildings layer and the facade renderer — leaves
@@ -3443,23 +3502,19 @@ export function createThreeWorld(
       (shops && streets && walks ? facadeRecordFor(data, building, shops, streets, walks) : null);
     const facadeRecords = useFacades ? new Map<string, NackaFacadeBuilding | null>() : null;
     if (facadeRecords) {
-      // The facade instance cap is spent here, whole buildings at a time and in the
-      // nearest-first order visibleBuildings arrives in. Left to the renderer it was
-      // spent in id order and ran out mid-building, so a building could keep one of
-      // its four walls — and since it still had a record it never got the box either,
-      // leaving a roof over nothing. A building that does not fit gets no record, which
-      // is exactly what sends it, and everything farther out, down the box path below.
       let wallBudget = effective.facadeInstances;
       let solved = 0;
       for (let index = 0; index < visibleBuildings.length; index += 1) {
         const building = visibleBuildings[index];
+        // Elevated parts (skybridges, overhangs) render via the near-skyline path so
+        // their walls start cleanly at baseY + minHeight with an underside soffit cap
+        // rather than drawing WALL_BASE_SINK below their floor.
+        if ((building.minHeight ?? 0) > 0) continue;
         const fresh = !cachedFacades.has(building.id);
         const facade = facadeFor(building);
         if (facade && facade.walls.length > wallBudget) break;
         wallBudget -= facade?.walls.length ?? 0;
         facadeRecords.set(building.id, facade);
-        // Only a record actually solved here costs anything worth handing the frame back
-        // for; a cached one is a map lookup.
         if (fresh && ++solved % FACADE_RECORD_CHUNK === 0) yield;
       }
     }
@@ -3468,9 +3523,15 @@ export function createThreeWorld(
       && (!useFacades || visibleBuildings.some((building) => !facadeRecords?.get(building.id)));
     const buildingsGroup = anyBoxFallback ? group('buildings') : null;
     const roofs = anyWalls ? group('roofs') : null;
-    /** The near buildings with no facade record (past the facade cap, or a footprint no
-     * facade solves), drawn as the skyline draws them, in one mesh. */
+    /** The near buildings with no facade record (past the facade cap, elevated parts, or a
+     * footprint no facade solves), drawn as the skyline draws them, in one mesh. */
     const fallbacks: WorldBuilding[] = [];
+    const roofBuckets = new Map<string, {
+      material: THREE.MeshStandardMaterial;
+      geometries: THREE.BufferGeometry[];
+      records: WorldInspectionRecord[];
+    }>();
+    const rooftopInputs: RooftopBuildingInput[] = [];
     if (anyWalls) {
       for (let index = 0; index < visibleBuildings.length; index += 1) {
         const building = visibleBuildings[index];
@@ -3481,31 +3542,114 @@ export function createThreeWorld(
         if (buildingsGroup && needsBoxFallback) fallbacks.push(building);
 
         const { shape: roofShape, style: roofStyle, pitched } = roofFor(building);
-        // A pitched roof carries its own colours per vertex (tile above, cladding on the
-        // gables), so its material is white and draws both faces: the underside of the
-        // eaves is the only side of them a pedestrian sees.
-        // Shared across rebuilds via roofMaterialFor so visibility updates do not allocate
-        // and compile hundreds of fresh materials on every cell crossing.
-        const roof = new THREE.Mesh(
-          pitched ? pitchedRoofGeometry(pitched) : buildRoofGeometry(building),
-          roofMaterialFor(!!pitched, roofStyle),
-        );
-        roof.position.y = baseY;
-        roof.name = `world:roof:${building.id}`;
-        roof.castShadow = true;
-        roof.receiveShadow = true;
-        roof.userData[INSPECTION_USER_DATA_KEY] = {
-          ...buildingRecord(building, data.source),
-          category: 'roof',
-          title: `Roof ${building.id}`,
-          properties: {
-            ...buildingRecord(building, data.source).properties,
-            roofStyle: building.appearance?.roofShape
-              ?? String(building.properties['roof:shape'] ?? 'unknown'),
+        const roofGeo = pitched
+          ? pitchedRoofGeometryAt(pitched, baseY)
+          : areaGeometry(building.rings[0] ?? [], baseY + building.height + roofStyle.capLift);
+        const faceCount = Math.floor((roofGeo.index ? roofGeo.index.count : roofGeo.getAttribute('position').count) / 3);
+        if (faceCount === 0) {
+          roofGeo.dispose();
+        } else {
+          const { key, material } = roofMaterialEntryFor(!!pitched, roofStyle);
+          const record: WorldInspectionRecord = {
+            ...buildingRecord(building, data.source),
+            category: 'roof',
+            title: `Roof ${building.id}`,
+            properties: {
+              ...buildingRecord(building, data.source).properties,
+              roofStyle: building.appearance?.roofShape
+                ?? String(building.properties['roof:shape'] ?? 'unknown'),
+              roofShape,
+            },
+          };
+          let bucket = roofBuckets.get(key);
+          if (!bucket) {
+            bucket = { material, geometries: [], records: [] };
+            roofBuckets.set(key, bucket);
+          }
+          bucket.geometries.push(roofGeo);
+          for (let face = 0; face < faceCount; face += 1) bucket.records.push(record);
+        }
+
+        if (effective.secondaryDetails) {
+          rooftopInputs.push({
+            building,
+            baseY,
             roofShape,
-          },
-        } satisfies WorldInspectionRecord;
-        roofs?.add(roof);
+            roofRise: pitched?.rise ?? 0,
+            capLift: roofStyle.capLift,
+          });
+        }
+      }
+      if (roofs && roofBuckets.size > 0) {
+        for (const [key, bucket] of roofBuckets) {
+          const merged = bucket.geometries.length === 1
+            ? bucket.geometries[0]
+            : yield* mergeGeometriesJob(bucket.geometries);
+          if (bucket.geometries.length > 1) {
+            for (const geo of bucket.geometries) geo.dispose();
+          }
+          if (!merged) continue;
+          const mesh = new THREE.Mesh(merged, bucket.material);
+          mesh.name = `world:roof:${key}`;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          mesh.userData[INSPECTION_USER_DATA_KEY] = bucket.records;
+          roofs.add(mesh);
+          yield;
+        }
+      }
+      if (effective.secondaryDetails && rooftopInputs.length > 0) {
+        yield;
+        const details = collectRooftopDetails(rooftopInputs, {
+          x: anchorX,
+          z: anchorZ,
+          radius: FACADE_DETAIL_RADIUS,
+        });
+        const detailCastShadow = effective.shadowTier !== 'performance';
+        if (
+          details.chimneys.length
+          || details.hvac.length
+          || details.skylights.length
+          || details.finials.length
+        ) {
+          const rooftopGroup = group('rooftop');
+          if (details.chimneys.length) {
+            rooftopGroup.add(createRooftopDetailMesh(
+              'world:rooftop:chimneys',
+              new THREE.BoxGeometry(1, 1, 1),
+              rooftopMaterials.chimney,
+              details.chimneys,
+              detailCastShadow,
+            ));
+          }
+          if (details.hvac.length) {
+            rooftopGroup.add(createRooftopDetailMesh(
+              'world:rooftop:hvac',
+              new THREE.BoxGeometry(1, 1, 1),
+              rooftopMaterials.hvac,
+              details.hvac,
+              detailCastShadow,
+            ));
+          }
+          if (details.skylights.length) {
+            rooftopGroup.add(createRooftopDetailMesh(
+              'world:rooftop:skylights',
+              new THREE.BoxGeometry(1, 1, 1),
+              rooftopMaterials.skylight,
+              details.skylights,
+              false,
+            ));
+          }
+          if (details.finials.length) {
+            rooftopGroup.add(createRooftopDetailMesh(
+              'world:rooftop:finials',
+              new THREE.ConeGeometry(0.14, 1, 5).translate(0, 0.5, 0),
+              rooftopMaterials.finial,
+              details.finials,
+              detailCastShadow,
+            ));
+          }
+        }
       }
     }
     if (buildingsGroup && fallbacks.length) {
@@ -3527,10 +3671,12 @@ export function createThreeWorld(
     }
     if (anyWalls && buildingTerrainIndexFor(data).elevation) {
       yield;
-      const plinths = buildPlinthGeometry(visibleBuildings.map((building) => ({
-        ring: building.rings[0] ?? [],
-        ...footprintGroundOf(data, building),
-      })));
+      const plinths = buildPlinthGeometry(visibleBuildings
+        .filter((building) => !(building.minHeight && building.minHeight > 0))
+        .map((building) => ({
+          ring: building.rings[0] ?? [],
+          ...footprintGroundOf(data, building),
+        })));
       if (plinths) {
         const mesh = new THREE.Mesh(plinths, plinthMaterial);
         mesh.name = 'world:building-plinths';
@@ -3603,13 +3749,16 @@ export function createThreeWorld(
    * the generic grid under the Simple one. */
   const skylineBuildingFor = (data: WorldData, building: WorldBuilding): SkylineBuilding => {
     const roof = roofOf(data, building);
-    const record = effective.matchedSkyline ? skylineRecordOf(data, building) : null;
+    const record = effective.matchedSkyline && !(building.minHeight && building.minHeight > 0)
+      ? skylineRecordOf(data, building)
+      : null;
     const litColor = record?.walls[0]?.profile.windowColor;
     return {
       ring: building.rings[0] ?? [],
       baseY: baseYOf(data, building),
       footing: footprintGroundOf(data, building).low,
       height: building.height,
+      ...(building.minHeight && building.minHeight > 0 ? { minHeight: building.minHeight } : {}),
       wallColor: new THREE.Color(wallColorOf(data, building)),
       roofColor: new THREE.Color(roof.style.color),
       capLift: roof.style.capLift,
@@ -4299,6 +4448,38 @@ export function createThreeWorld(
         }
         }
       }
+      const nearbyWaterways = (data.waterways ?? []).filter((way) => anyPointWithinDrawDistance(
+        way.points,
+        anchorX,
+        anchorZ,
+        Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.skylineDistance + ANCHOR_DRIFT),
+      ));
+      if (nearbyWaterways.length) {
+        yield;
+        const relief = terrainIndex();
+        let waterwayGeo = yield* buildWaterwaysGeometryJob(nearbyWaterways, {
+          heightAt: (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief),
+          water: data.water,
+        });
+        if (waterwayGeo && relief.elevation) {
+          const draped = yield* drapeOnLatticeJob(waterwayGeo, relief.elevation, {
+            absolute: false,
+            within: groundFineBounds(anchorX, anchorZ),
+          });
+          waterwayGeo.dispose();
+          waterwayGeo = draped;
+        }
+        if (waterwayGeo && waterwayGeo.getAttribute('position').count > 0) {
+          const mesh = new THREE.Mesh(waterwayGeo, waterMaterial);
+          mesh.name = 'world:waterways';
+          mesh.renderOrder = 2;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          waterGroup.add(mesh);
+        } else {
+          waterwayGeo?.dispose();
+        }
+      }
     }
     const roads = options.roads ? group('roads') : null;
     /** The ground roads as one surface (roadSurface.ts): what the street layer grows its
@@ -4557,7 +4738,7 @@ export function createThreeWorld(
         // (<2-point) road; mergeGeometries requires every input to share the same
         // attribute set, so a bare road like that has to be dropped rather than merged.
         if (geometry && (!geometry.index || geometry.index.count === 0)) { geometry.dispose(); continue; }
-        const styleKey = getRoadStyleKey(road.kind);
+        const styleKey = getRoadStyleKey(effectiveRoadKind(road));
         const elevated = profile ? isElevatedRoadProfile(profile, roadSurfaceElevation(road)) : false;
         // Only a road that is actually a structure is asked for a parapet, so the far
         // commoner at-grade road never pays for re-deriving its deck samples here. A
@@ -4615,7 +4796,7 @@ export function createThreeWorld(
         const sheet = deckSheets[index];
         // Drawn in a carriageway's style, not a footway's that joined it.
         const { road } = sheet.ways.find((way) => !way.footway) ?? sheet.ways[0];
-        const styleKey = getRoadStyleKey(road.kind);
+        const styleKey = getRoadStyleKey(effectiveRoadKind(road));
         const key = `${styleKey}:deck`;
         const bucket = byBucket.get(key);
         if (bucket) bucket.entries.push({ road, geometry: sheet.geometry });
@@ -4676,7 +4857,7 @@ export function createThreeWorld(
             category: 'road',
             title: road.kind.replaceAll('_', ' '),
             source: data.source,
-            properties: { kind: road.kind, width: road.width },
+            properties: { kind: road.kind, width: road.width, ...(road.surface ? { surface: road.surface } : {}) },
           };
           // One record per triangle, not per road: the merged mesh has no InstancedMesh
           // to index inspection hits by instanceId, so recordForIntersection falls back
@@ -4696,7 +4877,7 @@ export function createThreeWorld(
           ? yield* splitGeometryByTilesJob(merged, ROAD_TILES)
           : { pieces: [merged], triangles: null };
         if (split.pieces[0] !== merged) merged.dispose();
-        const material = getOrCreateRoadMaterial(entries[0].road.kind, staging.roadMaterials, elevated, bucket.tunnel === true);
+        const material = getOrCreateRoadMaterial(effectiveRoadKind(entries[0].road), staging.roadMaterials, elevated, bucket.tunnel === true);
         for (let piece = 0; piece < split.pieces.length; piece += 1) {
           const mesh = new THREE.Mesh(split.pieces[piece], material);
           // A ground road ribbon is a flat sliver a few centimeters above the ground it
@@ -4737,6 +4918,9 @@ export function createThreeWorld(
         },
         {
           name: 'carriageway', kind: 'residential', polygonsOf: (tile: SurfaceTile) => tile.carriageway, ground: groundFor(CARRIAGEWAY_BASE_ELEVATION),
+        },
+        {
+          name: 'cobble', kind: COBBLE_KIND, polygonsOf: (tile: SurfaceTile) => tile.cobble, ground: groundFor(CARRIAGEWAY_BASE_ELEVATION + 0.002),
         },
       ];
       const blocks = new Map<string, SurfaceTile[]>();
@@ -4931,6 +5115,43 @@ export function createThreeWorld(
         bare: (x, z) => (open?.contains(x, z) ?? false) || (onTrack?.(x, z) ?? false) || (pavements?.topAt(x, z) ?? null) !== null,
       });
     }
+    let pitches: PlannedPitch[] = [];
+    if (options.parks && nearbyParks.length) {
+      yield;
+      pitches = planSportsPitches(nearbyParks, data.objects);
+      if (pitches.length) {
+        const relief = terrainIndex();
+        let markingsGeo = buildPitchMarkingsGeometry(
+          pitches,
+          (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief),
+        );
+        if (markingsGeo && relief.elevation) {
+          const draped = yield* drapeOnLatticeJob(markingsGeo, relief.elevation, {
+            absolute: false,
+            within: fineBounds,
+          });
+          markingsGeo.dispose();
+          markingsGeo = draped;
+        }
+        if (markingsGeo && markingsGeo.getAttribute('position').count > 0) {
+          const material = new THREE.MeshStandardMaterial({
+            color: 0xf4f2ea,
+            roughness: 0.9,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          });
+          const mesh = new THREE.Mesh(markingsGeo, material);
+          mesh.name = 'world:pitch-markings:lines';
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          mesh.renderOrder = 39;
+          group('pitch-markings').add(mesh);
+        } else {
+          markingsGeo?.dispose();
+        }
+      }
+    }
     return {
       data,
       visibleRoads,
@@ -4951,6 +5172,7 @@ export function createThreeWorld(
       platforms: platformPlans,
       islands,
       grassGround,
+      pitches,
     };
   }
 
@@ -5325,6 +5547,35 @@ export function createThreeWorld(
       target.add(objectInstances);
       street.props.push(...mappedObjectProps(objectInstances, objects, atX, atZ, groundAt));
       street.objects = objects.length;
+      if (effective.secondaryDetails && (data.parks.length || nearObjects.length)) {
+        yield;
+        const parkedCars = placeParkedCars({
+          parks: data.parks,
+          objects: nearObjects,
+          roads: streetRoads(),
+          buildings: data.buildings,
+          water: data.water,
+          anchor: streetAnchor,
+          radius: effective.buildingDistance,
+          groundAt,
+          occupancy,
+        });
+        const carGroup = createParkedCarInstances(parkedCars);
+        if (carGroup) {
+          target.add(carGroup);
+          street.props.push(...parkedCarProps(carGroup, parkedCars, atX, atZ));
+        }
+      }
+      if (context.pitches.length) {
+        yield;
+        const pitchEquipment = createPitchEquipmentGroup(
+          context.pitches,
+          streetAnchor,
+          effective.buildingDistance,
+          groundAt,
+        );
+        if (pitchEquipment) target.add(pitchEquipment);
+      }
     }
     if (options.streetFurniture && (visibleRoads.length || data.objects.length)) {
       yield;

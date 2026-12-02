@@ -331,6 +331,7 @@ export function resolveBuildingDoors(
   context: Pick<FacadeRecordContext, 'buildings' | 'storefronts' | 'walkables' | 'groundAt' | 'baseY'>,
 ): BuildingDoor[] {
   if (!Number.isFinite(building.height) || building.height <= 0) return [];
+  if ((building.minHeight ?? 0) >= 1.5) return [];
   const raw = normalizeFootprint(building.rings[0]);
   if (!raw) return [];
   const footprint = describeFootprint(raw);

@@ -25,7 +25,7 @@ const snapshot: PerformanceCaptureSnapshot = {
   source: {
     featureCounts: null,
     tileSource: {
-      cacheHits: 0, networkFetches: 0, workerDecodes: 0, fallbackDecodes: 0, decodeFailures: 0,
+      cacheHits: 0, idbHits: 0, networkFetches: 0, workerDecodes: 0, fallbackDecodes: 0, decodeFailures: 0,
     },
   },
   renderOptions: { ...DEFAULT_RENDER_OPTIONS, terrain: { ...DEFAULT_RENDER_OPTIONS.terrain } },

@@ -63,8 +63,10 @@ narrow:
   SwiftShader, which compiles one program at a time.
 - **Draw calls at balanced quality** (1072 for 225 buildings, 3221 roads, 949 parks, before
   the skyline). Since 2026-11-01 the buildings past the near tier are one draw per 128 m
-  cell and the near tier is about half as many buildings; not yet re-measured. Ranked
-  last: most likely of the three to be a software-rendering artifact.
+  cell and the near tier is about half as many buildings; since 2026-12-01 near-tier roofs
+  are also merged by material key into one mesh per roof material bucket; not yet
+  re-measured on hardware. Ranked last: most likely of the three to be a software-rendering
+  artifact.
 - ~~**Street detail runs out ahead of a long drive.**~~ Done 2026-11-09: the street layer
   follows the player (`docs/logs/2026-11-09-street-layer-follows-player.md`), and keeps up
   at the car's boost since the same day's streaming pass

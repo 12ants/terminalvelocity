@@ -25,6 +25,9 @@ import {
   LAST_ROAD_RENDER_ORDER,
   UNPAINTED_WEAR,
   PAVEMENT_DECK_DEPTH_BIAS,
+  COBBLE_KIND,
+  effectiveRoadKind,
+  roadSurfaceOverride,
   ZEBRA_GAP,
   ZEBRA_STRIPE,
   type RoadStyleKey,
@@ -489,5 +492,32 @@ describe('PEDESTRIAN_STREET_KINDS', () => {
     for (const kind of ['motorway', 'trunk', 'primary', 'secondary', 'service', 'footway', 'path', 'cycleway']) {
       expect(PEDESTRIAN_STREET_KINDS.has(kind)).toBe(false);
     }
+  });
+});
+
+describe('road surface overrides', () => {
+  it('classifies cobblestone, wood, and unpaved surface tags cleanly', () => {
+    expect(roadSurfaceOverride('cobblestone')).toBe('cobble');
+    expect(roadSurfaceOverride('sett')).toBe('cobble');
+    expect(roadSurfaceOverride('wood')).toBe('wood');
+    expect(roadSurfaceOverride('gravel')).toBe('unpaved');
+    expect(roadSurfaceOverride('asphalt')).toBeNull();
+    expect(roadSurfaceOverride(undefined)).toBeNull();
+  });
+
+  it('routes cobbled minor streets to cobble, wooden walkways to pier, and unpaved minor roads to gravel', () => {
+    expect(effectiveRoadKind({ kind: 'residential', surface: 'cobblestone' })).toBe(COBBLE_KIND);
+    expect(effectiveRoadKind({ kind: 'primary', surface: 'cobblestone' })).toBe('primary');
+    expect(effectiveRoadKind({ kind: 'footway', surface: 'wood' })).toBe('pier');
+    expect(effectiveRoadKind({ kind: 'minor', surface: 'gravel' })).toBe('path');
+    expect(effectiveRoadKind({ kind: 'residential', surface: 'asphalt' })).toBe('residential');
+  });
+
+  it('activates the procedural cobblestone sett pattern on cobble road materials only', () => {
+    const cache = new Map<string, THREE.ShaderMaterial>();
+    expect(getRoadStyleKey(COBBLE_KIND)).toBe('cobble');
+    expect(getOrCreateRoadMaterial(COBBLE_KIND, cache).uniforms.uCobble.value).toBe(1);
+    expect(getOrCreateRoadMaterial('residential', cache).uniforms.uCobble.value).toBe(0);
+    expect(ROAD_FRAGMENT_SHADER).toContain('uCobble');
   });
 });

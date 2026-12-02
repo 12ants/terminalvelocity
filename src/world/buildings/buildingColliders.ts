@@ -101,16 +101,23 @@ export function buildingColliderDescriptor(
   const cover = coverFor(building);
   if (cover.boxes.length === 0) return null;
   const top = baseY + height;
+  const minHeight = typeof building.minHeight === 'number' && Number.isFinite(building.minHeight) && building.minHeight > 0
+    ? Math.min(building.minHeight, height - 0.5)
+    : 0;
+  // Grounded parts reach down to the lowest corner (where the plinth sits); elevated parts
+  // (skybridges, overhangs) start cleanly at baseY + minHeight so players and vehicles pass
+  // underneath them.
+  const bottom = minHeight > 0 ? baseY + minHeight : low;
   return {
     buildingId: building.id,
     kind: cover.kind,
     roof: roofVolumeFor(building, baseY),
     boxes: cover.boxes.map((plan) => ({
       position: plan.center,
-      y: (low + top) / 2,
+      y: (bottom + top) / 2,
       yaw: plan.yaw,
       halfWidth: plan.halfWidth,
-      halfHeight: (top - low) / 2,
+      halfHeight: Math.max(0.25, (top - bottom) / 2),
       halfDepth: plan.halfDepth,
     })),
   };

@@ -19,6 +19,7 @@
  *    load proceeds with the tiles that did arrive, and only a total wipeout is an error.
  */
 import type { ChunkKey } from '@/world/types';
+import { getTileDbCache } from './tileDbCache';
 import { vectorTileDecodeClient } from './vectorTileDecodeClient';
 import type { MapLibreFeature } from './vectorTileDecoder';
 
@@ -103,6 +104,7 @@ let cachedFeatures = 0;
 
 export interface TileSourceDiagnostics {
   cacheHits: number;
+  idbHits: number;
   networkFetches: number;
   workerDecodes: number;
   fallbackDecodes: number;
@@ -111,6 +113,7 @@ export interface TileSourceDiagnostics {
 
 const diagnostics: TileSourceDiagnostics = {
   cacheHits: 0,
+  idbHits: 0,
   networkFetches: 0,
   workerDecodes: 0,
   fallbackDecodes: 0,
@@ -246,40 +249,48 @@ export async function fetchTileFeatures(
       await acquireSlot(priority);
       try {
         // Committed tiles from scripts/prefetch-world.mjs are served at this path by
-        // Vite's publicDir (vendor/). A miss here — a dev who hasn't run the script, or a
-        // tile outside every shipped area's radius — falls through to the network exactly
-        // as if this branch didn't exist; the local path is never required to succeed.
+        // Vite's publicDir (vendor/). A miss here falls through to IndexedDB and then
+        // to the network; the local path is never required to succeed.
         const localUrl = `/worldcache/tiles/${key.z}/${key.x}/${key.y}.pbf`;
+        const tileDb = getTileDbCache();
         let response: Response | undefined;
         try {
           if (!localTiles || localTiles.has(id)) response = await fetch(localUrl, { signal });
         } catch (error) {
-          // An abort here is the caller withdrawing the whole request, same as the outer
-          // catch below distinguishes it — rethrow so it doesn't get mistaken for a local
-          // miss. Anything else (a service worker error, a blocked request, a proxy fault —
-          // not just a 404) is exactly as recoverable as a non-OK response, so it falls
-          // through to the network the same way.
           if (signal.aborted) throw error;
         }
-        if (!response || !response.ok) {
-          let template: string;
-          try {
-            template = await resolveTileTemplate();
-          } catch (error) {
-            templateError = error;
-            throw error;
+        let bytes: ArrayBuffer;
+        if (response && response.ok) {
+          bytes = await response.arrayBuffer();
+        } else {
+          const persisted = await tileDb.getVectorTile(id);
+          if (signal.aborted) throw signal.reason;
+          if (persisted) {
+            diagnostics.idbHits += 1;
+            bytes = persisted;
+          } else {
+            let template: string;
+            try {
+              template = await resolveTileTemplate();
+            } catch (error) {
+              templateError = error;
+              throw error;
+            }
+            const url = template
+              .replace('{z}', String(key.z))
+              .replace('{x}', String(key.x))
+              .replace('{y}', String(key.y));
+            diagnostics.networkFetches += 1;
+            response = await fetch(url, { signal });
+            if (!response.ok) throw new Error(`MapLibre vector request failed (${response.status})`);
+            bytes = await response.arrayBuffer();
+            // Copy before decode transfers ownership of `bytes` to the Web Worker.
+            void tileDb.putVectorTile(id, bytes.slice(0));
           }
-          const url = template
-            .replace('{z}', String(key.z))
-            .replace('{x}', String(key.x))
-            .replace('{y}', String(key.y));
-          diagnostics.networkFetches += 1;
-          response = await fetch(url, { signal });
-          if (!response.ok) throw new Error(`MapLibre vector request failed (${response.status})`);
         }
         let decoded;
         try {
-          decoded = await vectorTileDecodeClient.decode(key, await response.arrayBuffer());
+          decoded = await vectorTileDecodeClient.decode(key, bytes);
         } catch (error) {
           diagnostics.decodeFailures += 1;
           throw error;

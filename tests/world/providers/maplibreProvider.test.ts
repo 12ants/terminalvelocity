@@ -453,3 +453,95 @@ describe('places', () => {
     expect(data.buildings.find((building) => building.id === data.places![0].buildingId)?.place).toBe(data.places![0].id);
   });
 });
+
+describe('OSM2World tile extraction', () => {
+  const origin = { lng: 18.1, lat: 59.3 };
+  const metre = 1 / 111_320;
+  const lngMetre = metre / Math.cos((origin.lat * Math.PI) / 180);
+
+  it('extracts waterways and skips underground culvert tunnels', () => {
+    const data = normalizeMapLibreFeatures([
+      {
+        layer: 'waterway', id: 1, tile: '14/9000/4800',
+        properties: { class: 'canal', intermittent: 0 },
+        geometry: { type: 'LineString', coordinates: [[18.1, 59.3], [18.1006, 59.3]] },
+      },
+      {
+        layer: 'waterway', id: 2, tile: '14/9000/4800',
+        properties: { class: 'stream', brunnel: 'tunnel' },
+        geometry: { type: 'LineString', coordinates: [[18.1, 59.3002], [18.1006, 59.3002]] },
+      },
+      {
+        layer: 'waterway', id: 3, tile: '14/9000/4800',
+        properties: { class: 'stream', intermittent: 1 },
+        geometry: { type: 'LineString', coordinates: [[18.1, 59.3004], [18.1006, 59.3004]] },
+      },
+    ], origin);
+    expect(data.waterways).toHaveLength(2);
+    expect(data.waterways![0]).toMatchObject({ kind: 'canal', width: 7 });
+    expect(data.waterways![1]).toMatchObject({ kind: 'stream', intermittent: true });
+  });
+
+  it('preserves road surface tags and building min_height / render_min_height', () => {
+    const rect: [number, number][] = [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]]
+      .map(([x, z]) => [origin.lng + x * lngMetre, origin.lat + z * metre]);
+    const data = normalizeMapLibreFeatures([
+      {
+        layer: 'transportation', id: 1, tile: '14/9000/4800',
+        properties: { class: 'minor', surface: 'Cobblestone' },
+        geometry: { type: 'LineString', coordinates: [[18.1, 59.3], [18.1004, 59.3]] },
+      },
+      {
+        layer: 'building', id: 2, tile: '14/9000/4800',
+        properties: { render_height: 18, render_min_height: 6 },
+        geometry: { type: 'Polygon', coordinates: [rect] },
+      },
+      {
+        layer: 'building', id: 3, tile: '14/9000/4800',
+        properties: { render_height: 10, render_min_height: 12 },
+        geometry: { type: 'Polygon', coordinates: [rect.map(([lng, lat]) => [lng + 20 * lngMetre, lat])] },
+      },
+    ], origin);
+    expect(data.roads[0].surface).toBe('cobblestone');
+    expect(data.buildings.find((b) => b.id.includes(':2:'))?.minHeight).toBe(6);
+    // Invalid minHeight >= height is discarded.
+    expect(data.buildings.find((b) => b.id.includes(':3:'))?.minHeight).toBeUndefined();
+  });
+
+  it('extracts outdoor POIs, skips indoor ones, deduplicates across tile seams, and marks church footprints', () => {
+    const churchRing: [number, number][] = [[-8, -8], [8, -8], [8, 8], [-8, 8], [-8, -8]]
+      .map(([x, z]) => [origin.lng + x * lngMetre, origin.lat + z * metre]);
+    const data = normalizeMapLibreFeatures([
+      {
+        layer: 'building', id: 10, tile: '14/9000/4800',
+        properties: { render_height: 14 },
+        geometry: { type: 'Polygon', coordinates: [churchRing] },
+      },
+      {
+        layer: 'poi', id: 11, tile: '14/9000/4800',
+        properties: { class: 'place_of_worship', subclass: 'christian' },
+        geometry: { type: 'Point', coordinates: [origin.lng, origin.lat] },
+      },
+      {
+        layer: 'poi', id: 12, tile: '14/9000/4800',
+        properties: { class: 'barrier', subclass: 'bollard' },
+        geometry: { type: 'Point', coordinates: [origin.lng + 20 * lngMetre, origin.lat] },
+      },
+      // Duplicate bollard from neighbour tile buffer at same coordinates:
+      {
+        layer: 'poi', id: 12, tile: '14/9001/4800',
+        properties: { class: 'barrier', subclass: 'bollard' },
+        geometry: { type: 'Point', coordinates: [origin.lng + 20 * lngMetre, origin.lat] },
+      },
+      // Indoor POI must be ignored:
+      {
+        layer: 'poi', id: 13, tile: '14/9000/4800',
+        properties: { class: 'amenity', subclass: 'bench', indoor: 1 },
+        geometry: { type: 'Point', coordinates: [origin.lng + 25 * lngMetre, origin.lat] },
+      },
+    ], origin);
+    expect(data.objects.filter((o) => o.kind === 'bollard')).toHaveLength(1);
+    expect(data.objects.filter((o) => o.kind === 'bench')).toHaveLength(0);
+    expect(data.buildings[0].properties.building).toBe('church');
+  });
+});

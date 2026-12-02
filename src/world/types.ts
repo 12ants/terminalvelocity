@@ -59,6 +59,24 @@ export interface WorldRoad {
    * along it (platforms.ts' platformLineAreas). A closed one is read as the area it
    * outlines and is no road at all. */
   platform?: true;
+  /** OSM `surface` tag where the vector tile carries one (e.g. `cobblestone`, `sett`,
+   * `gravel`, `dirt`, `wood`). Absent means the class's default surface. */
+  surface?: string;
+}
+
+/**
+ * A linear waterway from OpenMapTiles' `waterway` layer (stream, canal, river, ditch,
+ * drain) drawn as a terrain-draped ribbon where no polygon water sheet already covers it.
+ */
+export type WaterwayKind = 'river' | 'canal' | 'stream' | 'ditch' | 'drain';
+
+export interface WorldWaterway {
+  id: string;
+  kind: WaterwayKind;
+  width: number;
+  points: LocalPoint[];
+  /** Present when the map marks the channel seasonal/intermittent. */
+  intermittent?: true;
 }
 
 /**
@@ -81,6 +99,9 @@ export interface WorldRailway {
 export interface WorldBuilding {
   id: string;
   height: number;
+  /** Height above ground where an elevated building part starts (OSM `min_height` /
+   * OpenMapTiles `render_min_height`), metres. Absent or 0 means grounded. */
+  minHeight?: number;
   rings: LocalPoint[][];
   properties: Record<string, unknown>;
   appearance?: WorldBuildingAppearance;
@@ -207,6 +228,8 @@ export interface WorldData {
   parks: WorldArea[];
   labels: WorldLabel[];
   objects: WorldObject[];
+  /** Linear waterways (WorldWaterway). Absent is none: every older fixture and cached area. */
+  waterways?: WorldWaterway[];
   /** Rail lines (WorldRailway). Absent is none: every older fixture and cached area. */
   railways?: WorldRailway[];
   /** The places that can be walked into (WorldPlace). Absent is none: every older fixture

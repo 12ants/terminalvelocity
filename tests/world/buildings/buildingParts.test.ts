@@ -30,17 +30,22 @@ describe('settleBuildingParts', () => {
     expect(ids(settleBuildingParts([outline, tower]))).toEqual(['outline', 'tower']);
   });
 
-  it('leaves out a walkway floating over the street, which would stand as a wall across it', () => {
+  it('retains a walkway floating over the street with minHeight intact, and drops degenerate thin slivers', () => {
     const west = box('west', -30, 0, 0, 20, 40);
     const east = box('east', 12, 0, 42, 20, 40);
     const walkway = box('walkway', 0, 8, 12, 12, 11, { render_min_height: 7 });
-    expect(ids(settleBuildingParts([west, east, walkway]))).toEqual(['west', 'east']);
+    const sliver = box('sliver', 0, 14, 12, 16, 7.5, { render_min_height: 7 });
+    const settled = settleBuildingParts([west, east, walkway, sliver]);
+    expect(ids(settled)).toEqual(['west', 'east', 'walkway']);
+    expect(settled.find((building) => building.id === 'walkway')?.minHeight).toBe(7);
   });
 
-  it('keeps a part floating over another building, which hides that it reaches the ground', () => {
+  it('keeps a part floating over another building with its minHeight preserved', () => {
     const podium = box('podium', 0, 0, 30, 30, 15);
     const upper = box('upper', 5, 5, 25, 25, 24, { render_min_height: 15 });
-    expect(ids(settleBuildingParts([podium, upper]))).toEqual(['podium', 'upper']);
+    const settled = settleBuildingParts([podium, upper]);
+    expect(ids(settled)).toEqual(['podium', 'upper']);
+    expect(settled.find((building) => building.id === 'upper')?.minHeight).toBe(15);
   });
 
   it('keeps a tower on stilts, and a part raised less than a storey', () => {

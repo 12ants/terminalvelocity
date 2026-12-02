@@ -20,7 +20,7 @@
  */
 import { MAJOR_PAVEMENT_WIDTH } from './pavements';
 import type { RoadElevationProfile } from './roadElevationProfile';
-import { getRoadFamily, PAVED_FOOTWAY_KIND, PIER_KIND } from './roadStyle';
+import { getRoadFamily, PAVED_FOOTWAY_KIND, PIER_KIND, roadSurfaceOverride } from './roadStyle';
 import { CLOSE_RADIUS, type SurfaceLayer, type SurfaceWay } from './roadSurface';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -63,7 +63,11 @@ export interface SurfaceWays {
 }
 
 export function surfaceLayerOf(road: WorldRoad): SurfaceLayer {
-  if (getRoadFamily(road.kind) !== 'path') return 'carriageway';
+  const family = getRoadFamily(road.kind);
+  const override = roadSurfaceOverride(road.surface);
+  if (override === 'cobble' && family !== 'major') return 'cobble';
+  if (override === 'unpaved' && family !== 'major') return 'gravel';
+  if (family !== 'path') return 'carriageway';
   return road.kind === PAVED_FOOTWAY_KIND ? 'paved' : 'gravel';
 }
 
@@ -278,9 +282,11 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
     sorted += 1;
     if (sorted % ROADS_PER_YIELD === 0) yield;
     if (road.points.length < 2 || !(road.width > 0)) continue;
-    if (road.kind === PIER_KIND || road.structure === 'bridge' || road.structure === 'tunnel') {
+    const woodPath = roadSurfaceOverride(road.surface) === 'wood' && getRoadFamily(road.kind) === 'path';
+    if (road.kind === PIER_KIND || woodPath || road.structure === 'bridge' || road.structure === 'tunnel') {
       ribbons.push(road);
-      if (road.kind !== PIER_KIND && surfaceLayerOf(road) === 'carriageway') {
+      const ribbonLayer = surfaceLayerOf(road);
+      if (road.kind !== PIER_KIND && !woodPath && (ribbonLayer === 'carriageway' || ribbonLayer === 'cobble')) {
         // A bridge's end at its abutment, a tunnel's at its portal: where a street meets it.
         const profile = context.profileOf(road);
         const samples = profile && profile.samples.length >= 2 ? profile.samples : null;
@@ -293,6 +299,7 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
       continue;
     }
     const layer = surfaceLayerOf(road);
+    const isCarriageway = layer === 'carriageway' || (layer === 'cobble' && getRoadFamily(road.kind) !== 'path');
     const halfWidth = road.width / 2;
     let runs: Array<readonly LocalPoint[]> = [road.points];
     const profile = context.profileOf(road);
@@ -302,7 +309,7 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
       if (leaves) {
         ribbons.push(road);
         runs = gradeRuns(profile, base);
-        if (layer === 'carriageway') {
+        if (isCarriageway) {
           for (const stretch of liftedStretches(profile, base)) {
             lifted.push({ road, points: stretch.points, raised: stretch.raised });
             cut(stretch.points, halfWidth, stretch.fromGround, stretch.toGround);
@@ -311,7 +318,7 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
       }
     }
     for (const points of runs) {
-      if (layer !== 'carriageway') {
+      if (!isCarriageway) {
         ways.push({ points, halfWidth, layer, pavement: 0 });
         continue;
       }

@@ -25,6 +25,7 @@ const TILE_LAYERS = [
   'transportation',
   'building',
   'water',
+  'waterway',
   'landuse',
   'landcover',
   'park',

@@ -172,18 +172,50 @@ export function getRoadFamily(kind: string): RoadFamily {
 }
 
 /** Paint tier — like RoadFamily, but splits motorway/trunk out of 'major' into their own
- * 'highway' look. See HIGHWAY_KINDS for why the RoadFamily itself stays merged. */
-export type RoadStyleKey = RoadFamily | 'highway' | 'pier' | 'paved' | 'paint';
+ * 'highway' look and adds cobblestone, pier, paved footway, and paint tiers. */
+export type RoadStyleKey = RoadFamily | 'highway' | 'pier' | 'paved' | 'cobble' | 'paint';
 
 /** OpenMapTiles' class for a pier, jetty or boardwalk — a timber deck over the water, not
  * a street. Painted as dark asphalt it read as a road laid on the lake. */
 export const PIER_KIND = 'pier';
 
+/** Street or square paved in granite setts / cobblestones (`surface=cobblestone|sett`). */
+export const COBBLE_KIND = 'cobble';
+
 /** Not a way at all: the kind road paint's strips are drawn as (roadMarkings.ts). */
 export const ROAD_PAINT_KIND = 'road_paint';
 
+const COBBLE_SURFACES = new Set(['cobblestone', 'sett', 'unhewn_cobblestone', 'paving_stones']);
+const WOOD_SURFACES = new Set(['wood', 'timber', 'woodchips']);
+const UNPAVED_SURFACES = new Set([
+  'gravel', 'fine_gravel', 'compacted', 'dirt', 'earth', 'ground', 'sand', 'unpaved',
+  'pebblestone', 'grass', 'mud',
+]);
+
+/** Classifies an OSM `surface` tag into a visual material override, or null for default. */
+export function roadSurfaceOverride(surface: string | undefined): 'cobble' | 'wood' | 'unpaved' | null {
+  if (!surface) return null;
+  const tag = surface.trim().toLowerCase();
+  if (COBBLE_SURFACES.has(tag)) return 'cobble';
+  if (WOOD_SURFACES.has(tag)) return 'wood';
+  if (UNPAVED_SURFACES.has(tag)) return 'unpaved';
+  return null;
+}
+
+/** Resolves the visual kind used to style a road after accounting for its OSM `surface` tag. */
+export function effectiveRoadKind(road: { kind: string; surface?: string }): string {
+  const override = roadSurfaceOverride(road.surface);
+  if (!override) return road.kind;
+  const family = getRoadFamily(road.kind);
+  if (override === 'wood' && family === 'path') return PIER_KIND;
+  if (override === 'unpaved' && family !== 'major') return 'path';
+  if (override === 'cobble' && family !== 'major') return COBBLE_KIND;
+  return road.kind;
+}
+
 export function getRoadStyleKey(kind: string): RoadStyleKey {
   if (kind === ROAD_PAINT_KIND) return 'paint';
+  if (kind === COBBLE_KIND) return 'cobble';
   if (HIGHWAY_KINDS.has(baseRoadKind(kind))) return 'highway';
   if (kind === PIER_KIND) return 'pier';
   if (kind === PAVED_FOOTWAY_KIND) return 'paved';
@@ -211,7 +243,7 @@ const ROAD_STYLE_RENDER_ORDER: Record<RoadStyleKey, number> = {
   // A pier between the two: over a footpath that runs onto it, under the quay street it
   // leaves from, without renumbering the classes.
   // A paved footway over the gravel path it meets, under everything else.
-  path: 40, paved: 40.25, pier: 40.5, minor: 41, major: 42, highway: 43,
+  path: 40, paved: 40.25, pier: 40.5, minor: 41, cobble: 41.5, major: 42, highway: 43,
   // Over every asphalt it is painted on, under the crossings' plates.
   paint: 43.25,
 };
@@ -314,6 +346,8 @@ interface RoadStyle {
   planks: boolean;
   /** Square concrete slabs (PAVING_SLAB) with their joints, the raised pavements' own. */
   slabs: boolean;
+  /** Granite cobblestone / sett masonry joints in world XZ. */
+  cobble: boolean;
 }
 
 /** The raised pavements' concrete slabs, square, metres (pavements.ts lays them too): a
@@ -328,7 +362,7 @@ const PIER_PLANK_GAP = 0.02;
 
 const ASPHALT: RoadStyle = {
   color: '#303336', edgeFade: false,
-  lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 1, planks: false, slabs: false,
+  lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 1, planks: false, slabs: false, cobble: false,
 };
 
 const ROAD_STYLES: Record<RoadStyleKey, RoadStyle> = {
@@ -337,14 +371,19 @@ const ROAD_STYLES: Record<RoadStyleKey, RoadStyle> = {
     // than the old neutral grey, which at full opacity was the residential landuse's own
     // colour and a path through a housing block vanished into it.
     color: '#a59b83', edgeFade: true,
-    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false, cobble: false,
   },
   // A footway in the built-up city: concrete paving, the raised pavements' own grey, so a
   // footway carries on from the pavement it leaves rather than turning to gravel at its
   // back edge. Paths keep the gravel out in the parks and the woods.
   paved: {
     color: '#8a877f', edgeFade: true,
-    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: true,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: true, cobble: false,
+  },
+  // Granite cobblestones / setts (`surface=cobblestone|sett|paving_stones`).
+  cobble: {
+    color: '#6e6b64', edgeFade: false,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false, cobble: true,
   },
   // One asphalt for everything driven on. The three keys stay, since the classes are still
   // told apart by them elsewhere, but they are one surface now (roadSurface.ts) and a slip
@@ -378,13 +417,13 @@ const ROAD_STYLES: Record<RoadStyleKey, RoadStyle> = {
   // (roadMarkings.ts), with none of asphalt's grain. Its edges are the shader's (uPaintLine).
   paint: {
     color: '#ece7d8', edgeFade: false,
-    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false, cobble: false,
   },
   // Weathered timber boards: opaque, unpainted, and with none of asphalt's grain, wheel
   // tracks or crown, which on a deck a few metres wide read as a street.
   pier: {
     color: '#8b7b66', edgeFade: false,
-    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: true, slabs: false,
+    lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: true, slabs: false, cobble: false,
   },
 };
 
@@ -546,6 +585,7 @@ export const ROAD_FRAGMENT_SHADER = `
   uniform float uAlphaClip;
   uniform float uPlanks;
   uniform float uSlabs;
+  uniform float uCobble;
   uniform float uPaintLine;
   uniform float uInTunnel;
   uniform vec3 uTunnelLight;
@@ -664,6 +704,7 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // where a paint strip's line runs, and it was point-sampled into shimmer.
     float sidePixel = fwidth(vRoadUV.y) * halfWidth;
     float alongPixel = fwidth(vRoadUV.x);
+    vec2 worldPixel = fwidth(vWorldPosition.xz);
 
     if (uPlanks > 0.5) {
       // Boards across the deck, each its own shade of weathered timber, with a dark gap
@@ -689,6 +730,26 @@ ${SCENE_LIGHTING_PARS_GLSL}
       vec2 toJoint = abs(fract(slabAt / ${PAVING_SLAB.toFixed(2)} + 0.5) - 0.5) * ${PAVING_SLAB.toFixed(2)};
       float joint = max(paintedLine(toJoint.x, 0.006, alongPixel), paintedLine(toJoint.y, 0.006, sidePixel));
       color *= 1.0 - 0.2 * joint * slabFade;
+    }
+
+    if (uCobble > 0.5) {
+      // Staggered granite setts in world XZ, fading cleanly with distance so cobbles never shimmer.
+      float cobbleFade = 1.0 - smoothstep(18.0, 58.0, vFogDepth);
+      if (cobbleFade > 0.001) {
+        vec2 settSize = vec2(0.22, 0.14);
+        float row = floor(vWorldPosition.z / settSize.y);
+        float stagger = mod(row, 2.0) * 0.5 * settSize.x;
+        vec2 gridPos = vec2(vWorldPosition.x + stagger, vWorldPosition.z);
+        vec2 cell = floor(gridPos / settSize);
+        float tone = (roadHash(cell + 13.7) - 0.5) * 0.22;
+        vec2 toEdge = abs(fract(gridPos / settSize + 0.5) - 0.5) * settSize;
+        float joint = max(
+          paintedLine(toEdge.x, 0.011, worldPixel.x),
+          paintedLine(toEdge.y, 0.011, worldPixel.y)
+        );
+        color *= 1.0 + tone * cobbleFade;
+        color *= 1.0 - 0.36 * joint * cobbleFade;
+      }
     }
 
     if (plate) {
@@ -815,6 +876,7 @@ export function getOrCreateRoadMaterial(
       uAlphaClip: { value: elevated && styleKey !== 'paint' ? 0.35 : 0 },
       uPlanks: { value: style.planks ? 1 : 0 },
       uSlabs: { value: style.slabs ? 1 : 0 },
+      uCobble: { value: style.cobble ? 1 : 0 },
       uPaintLine: { value: styleKey === 'paint' ? 1 : 0 },
       // A road in a tube is lit by the tube's lamps, the same at noon and midnight, like
       // the walls beside it (tunnelGeometry.ts) rather than by a sky it cannot see.

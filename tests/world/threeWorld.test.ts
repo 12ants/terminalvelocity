@@ -7,6 +7,7 @@ import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/ter
 import { buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { buildingColliderDescriptor } from '@/world/buildings/buildingColliders';
 import { buildFacadeRecord } from '@/world/buildings/facadeRecords';
+import { resolveRoofStyle } from '@/world/buildings/roofStyle';
 import type { WorldData } from '@/world/types';
 import { applyQualityPreset, DEFAULT_RENDER_OPTIONS } from '@/world/render/renderOptions';
 import { streamLeadMeters } from '@/world/streamPrediction';
@@ -107,6 +108,24 @@ describe('Three.js world geometry', () => {
       if (child.name.startsWith('nacka-facades:residential:stockholm-dusk:')) found = true;
     });
     return found;
+  };
+  const roofMeshes = (scene: THREE.Scene) =>
+    (scene.getObjectByName('world:roofs')?.children ?? []) as THREE.Mesh[];
+  const roofRecordsFor = (scene: THREE.Scene, id: string) => {
+    for (const mesh of roofMeshes(scene)) {
+      const records = (mesh.userData[INSPECTION_USER_DATA_KEY] ?? []) as Array<{ id: string; properties: Record<string, unknown> }>;
+      const matched = records.filter((record) => record.id === id);
+      if (matched.length > 0) return { mesh, records: matched };
+    }
+    return undefined;
+  };
+  const roofBuildingIds = (scene: THREE.Scene) => {
+    const ids = new Set<string>();
+    for (const mesh of roofMeshes(scene)) {
+      const records = (mesh.userData[INSPECTION_USER_DATA_KEY] ?? []) as Array<{ id: string }>;
+      for (const record of records) ids.add(record.id);
+    }
+    return ids;
   };
 
   describe('incremental rebuilds', () => {
@@ -1954,7 +1973,7 @@ describe('Three.js world geometry', () => {
     expect(scene.getObjectByName('world:roofs')?.children.length).toBeGreaterThan(0);
   });
 
-  it('creates exactly one named roof cap per visible building and no rooftop equipment', () => {
+  it('batches near roof caps by material while preserving per-building inspection records', () => {
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);
     const data = worldData('maplibre');
@@ -1972,8 +1991,10 @@ describe('Three.js world geometry', () => {
     world.replace(data);
 
     const roofs = scene.getObjectByName('world:roofs');
-    expect(roofs?.children).toHaveLength(data.buildings.length);
+    expect(roofs?.children.length).toBeGreaterThan(0);
+    expect(roofs?.children.length).toBeLessThan(data.buildings.length);
     expect(roofs?.children.every(child => child.name.startsWith('world:roof:'))).toBe(true);
+    expect(roofBuildingIds(scene)).toEqual(new Set(data.buildings.map((building) => building.id)));
   });
 
   describe('pitched roofs', () => {
@@ -1985,7 +2006,8 @@ describe('Three.js world geometry', () => {
       return data;
     }
 
-    const villaRoof = (scene: THREE.Scene) => scene.getObjectByName('world:roof:villa') as THREE.Mesh;
+    const villaRoof = (scene: THREE.Scene) => roofRecordsFor(scene, 'villa')!.mesh;
+    const villaRoofRecord = (scene: THREE.Scene) => roofRecordsFor(scene, 'villa')!.records[0];
 
     it('roofs a small house with a pitched roof that rises well above its walls and never into them', () => {
       for (const facades of [true, false]) {
@@ -2013,7 +2035,7 @@ describe('Three.js world geometry', () => {
         expect(material.side).toBe(THREE.DoubleSide);
         expect(material.color.getHex()).toBe(0xffffff);
         expect(roof.geometry.getAttribute('color')).toBeDefined();
-        expect(['gabled', 'hipped']).toContain(roof.userData[INSPECTION_USER_DATA_KEY].properties.roofShape);
+        expect(['gabled', 'hipped']).toContain(villaRoofRecord(scene).properties.roofShape);
       }
     });
 
@@ -2026,7 +2048,7 @@ describe('Three.js world geometry', () => {
       roof.geometry.computeBoundingBox();
       expect(roof.geometry.boundingBox!.max.y - roof.geometry.boundingBox!.min.y).toBeLessThan(1e-6);
       expect((roof.material as THREE.MeshStandardMaterial).vertexColors).toBe(false);
-      expect(roof.userData[INSPECTION_USER_DATA_KEY].properties.roofShape).toBe('flat');
+      expect(villaRoofRecord(scene).properties.roofShape).toBe('flat');
     });
 
     it('reuses a pitched roof\'s triangles when the same snapshot is rebuilt, and refits them for a new one', () => {
@@ -2071,9 +2093,13 @@ describe('Three.js world geometry', () => {
     // Drawn as the skyline draws it (no facades), its walls up from the same base.
     const mesh = scene.getObjectByName('world:buildings:fallback') as THREE.Mesh;
     mesh.geometry.computeBoundingBox();
-    const roof = scene.getObjectByName(`world:roof:${building.id}`) as THREE.Mesh;
+    const roof = roofRecordsFor(scene, building.id)!.mesh;
+    roof.geometry.computeBoundingBox();
     expect(mesh.geometry.boundingBox!.max.y).toBeCloseTo(expectedBaseY + building.height, 5);
-    expect(roof.position.y).toBeCloseTo(expectedBaseY, 5);
+    expect(roof.geometry.boundingBox!.min.y).toBeCloseTo(
+      expectedBaseY + building.height + resolveRoofStyle(building).capLift,
+      5,
+    );
 
     const descriptor = buildingColliderDescriptor(building, terrain);
     expect(descriptor?.boxes[0]?.y).toBeCloseTo(expectedBaseY + building.height / 2, 5);
@@ -2178,7 +2204,7 @@ describe('Three.js world geometry', () => {
     expect(hasFacade(scene)).toBe(true);
     // ...while the degenerate one gets a plain box fallback instead of nothing.
     expect(scene.getObjectByName('world:buildings')?.children.length).toBe(1);
-    expect(scene.getObjectByName('world:roofs')?.children.length).toBeGreaterThanOrEqual(2);
+    expect(roofBuildingIds(scene)).toEqual(new Set([data.buildings[0].id, 'degenerate']));
   });
 
   it('spends the facade cap on whole buildings nearest-first and boxes the rest, never a roof over missing walls', () => {
@@ -2211,7 +2237,8 @@ describe('Three.js world geometry', () => {
     const faceRecords = fallback.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
     expect(faceRecords).toHaveLength(fallback.geometry.getIndex()!.count / 3);
     expect(new Set(faceRecords.map((record) => record.id))).toEqual(new Set(['round-50']));
-    expect(scene.getObjectByName('world:roofs')?.children).toHaveLength(3);
+    expect(roofBuildingIds(scene)).toEqual(new Set(['round-10', 'round-30', 'round-50']));
+    expect(roofMeshes(scene).length).toBeLessThanOrEqual(3);
   });
 
   it('paints a building\'s box the same colour as its facade, so it keeps its colour across the LOD switch', () => {
@@ -3881,7 +3908,7 @@ describe('Three.js world geometry', () => {
     const worldOf = (...buildings: ReturnType<typeof block>[]): WorldData => ({
       source: 'maplibre', labels: [], objects: [], roads: [], water: [], parks: [], buildings,
     });
-    const roofOf = (scene: THREE.Scene, id: string) => scene.getObjectByName(`world:roof:${id}`);
+    const roofOf = (scene: THREE.Scene, id: string) => roofRecordsFor(scene, id)?.mesh;
     const skylineMeshes = (scene: THREE.Scene) =>
       (scene.getObjectByName('world:skyline')?.children ?? []) as THREE.Mesh[];
     /**
@@ -4131,7 +4158,7 @@ describe('Three.js world geometry', () => {
       expect(after.replacementCount).toBe(before.replacementCount);
     });
 
-    it('shares roof materials across buildings of the same style and keeps them across visibility rebuilds', () => {
+    it('shares roof materials and merges meshes across buildings of the same style, keeping materials across visibility rebuilds', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
       const a = { ...block('a', 10, 0, 12), properties: { building: 'apartments', 'roof:material': 'metal', 'roof:shape': 'flat' } };
@@ -4139,6 +4166,7 @@ describe('Three.js world geometry', () => {
       world.replace(worldOf(a, b, block('far', 400, 0, 12)));
       const roofA = roofOf(scene, 'a') as THREE.Mesh;
       const roofB = roofOf(scene, 'b') as THREE.Mesh;
+      expect(roofA).toBe(roofB);
       expect(roofA.material).toBe(roofB.material);
 
       // Move to trigger a buildings-layer rebuild, then back: the shared material is reused.
@@ -4196,11 +4224,11 @@ describe('Three.js world geometry', () => {
       world.setAnchor(100, 0);
       world.setRenderOptions({ ...TEST_RENDER_OPTIONS, retro: false });
       world.replace(edgeWorld());
-      expect(scene.getObjectByName('world:roof:near-edge')).toBeDefined();
+      expect(roofRecordsFor(scene, 'near-edge')).toBeDefined();
 
       world.setRenderBudgetScale(0.5);
       world.updateVisibleBuildings();
-      expect(scene.getObjectByName('world:roof:near-edge')).toBeUndefined();
+      expect(roofRecordsFor(scene, 'near-edge')).toBeUndefined();
       expect(scene.getObjectByName('world:skyline')?.children.some((child) => child.visible)).toBe(true);
     });
 
@@ -4212,11 +4240,11 @@ describe('Three.js world geometry', () => {
       world.replace(edgeWorld());
       world.setRenderBudgetScale(0.5);
       world.updateVisibleBuildings();
-      expect(scene.getObjectByName('world:roof:near-edge')).toBeUndefined();
+      expect(roofRecordsFor(scene, 'near-edge')).toBeUndefined();
 
       world.setRenderBudgetScale(1);
       world.updateVisibleBuildings();
-      expect(scene.getObjectByName('world:roof:near-edge')).toBeDefined();
+      expect(roofRecordsFor(scene, 'near-edge')).toBeDefined();
     });
 
     it('never rebuilds the world on the spot: the change waits for the next sliced check', () => {
@@ -4304,5 +4332,155 @@ describe('ways side by side', () => {
     for (const lamp of world.getProps().filter((prop) => prop.kind === 'street-light')) {
       expect(Math.abs(lamp.position.z)).toBeGreaterThan(4.5);
     }
+  });
+});
+
+describe('OSM2World world richness', () => {
+  it('renders elevated minHeight building parts with walls starting at minHeight, an underside soffit cap, and no plinth', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [{
+      id: 'skybridge',
+      height: 18,
+      minHeight: 7,
+      properties: { building: 'bridge' },
+      rings: [[{ x: 0, z: 0 }, { x: 14, z: 0 }, { x: 14, z: 6 }, { x: 0, z: 6 }]],
+    }];
+    world.replace(data);
+
+    const fallback = scene.getObjectByName('world:buildings:fallback') as THREE.Mesh;
+    expect(fallback).toBeDefined();
+    fallback.geometry.computeBoundingBox();
+    expect(fallback.geometry.boundingBox!.min.y).toBeCloseTo(7, 4);
+    expect(fallback.geometry.boundingBox!.max.y).toBeCloseTo(18, 4);
+
+    // Downward-facing underside soffit normal exists at y = minHeight.
+    const normals = fallback.geometry.getAttribute('normal');
+    let hasUnderside = false;
+    for (let index = 0; index < normals.count; index += 1) {
+      if (normals.getY(index) < -0.9) {
+        hasUnderside = true;
+        break;
+      }
+    }
+    expect(hasUnderside).toBe(true);
+    expect(doorstepMesh(scene)).toBeUndefined();
+  });
+
+  it('renders linear waterways in world:water sharing the water material', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [];
+    data.water = [{
+      id: 'pond',
+      kind: 'water',
+      rings: [[{ x: -40, z: -40 }, { x: -20, z: -40 }, { x: -20, z: -20 }, { x: -40, z: -20 }]],
+    }];
+    data.waterways = [{
+      id: 'canal-1',
+      kind: 'canal',
+      width: 10,
+      points: [{ x: -30, z: 10 }, { x: 30, z: 10 }],
+    }];
+    world.replace(data);
+
+    const waterwayMesh = scene.getObjectByName('world:waterways') as THREE.Mesh;
+    expect(waterwayMesh).toBeInstanceOf(THREE.Mesh);
+    const pondMesh = scene.getObjectByName('world:water-surface:pond') as THREE.Mesh;
+    expect(waterwayMesh.material).toBe(pondMesh.material);
+  });
+
+  it('renders cobblestone streets as their own cobbled road surface layer', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [];
+    data.roads = [
+      { id: 'old-town', kind: 'residential', surface: 'cobblestone', width: 7, points: [{ x: -40, z: 0 }, { x: 40, z: 0 }] },
+      { id: 'asphalt', kind: 'residential', width: 7, points: [{ x: -40, z: 25 }, { x: 40, z: 25 }] },
+    ];
+    world.replace(data);
+
+    const roads = (scene.getObjectByName('world:roads')?.children ?? []) as THREE.Mesh[];
+    const cobble = roads.filter((mesh) => mesh.name === 'world:road-surface:cobble');
+    const carriageway = roads.filter((mesh) => mesh.name === 'world:road-surface:carriageway');
+    expect(cobble.length).toBeGreaterThan(0);
+    expect(carriageway.length).toBeGreaterThan(0);
+    expect(cobble.some((mesh) => coversPoint(mesh.geometry, 1, 1))).toBe(true);
+    expect(carriageway.some((mesh) => coversPoint(mesh.geometry, 1, 26))).toBe(true);
+  });
+
+  it('draws sports pitch court markings and instanced goals/props', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [];
+    data.parks = [{
+      id: 'soccer-field',
+      kind: 'pitch',
+      rings: [[{ x: -45, z: -30 }, { x: 45, z: -30 }, { x: 45, z: 30 }, { x: -45, z: 30 }]],
+    }];
+    world.replace(data);
+
+    expect(scene.getObjectByName('world:pitch-markings:lines')).toBeInstanceOf(THREE.Mesh);
+    const pitchProps = scene.getObjectByName('world:pitch-props');
+    expect(pitchProps).toBeDefined();
+    expect(scene.getObjectByName('world:pitch-props:goals')).toBeInstanceOf(THREE.InstancedMesh);
+  });
+
+  it('renders instanced rooftop details when secondaryDetails is on and omits them when off', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [
+      {
+        id: 'office-block',
+        height: 18,
+        properties: { building: 'commercial', 'roof:shape': 'flat' },
+        rings: [[{ x: 0, z: 0 }, { x: 24, z: 0 }, { x: 24, z: 18 }, { x: 0, z: 18 }]],
+      },
+      {
+        id: 'parish-church',
+        height: 16,
+        properties: { building: 'church' },
+        rings: [[{ x: 35, z: 0 }, { x: 50, z: 0 }, { x: 50, z: 14 }, { x: 35, z: 14 }]],
+      },
+    ];
+    world.replace(data);
+
+    const rooftopGroup = scene.getObjectByName('world:rooftop');
+    expect(rooftopGroup).toBeDefined();
+    expect(scene.getObjectByName('world:rooftop:finials')).toBeInstanceOf(THREE.InstancedMesh);
+
+    world.setRenderOptions(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
+    expect(scene.getObjectByName('world:rooftop')).toBeUndefined();
+  });
+
+  it('renders outdoor OSM POI props and parked cars on mapped parking lots', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [];
+    data.parks = [{
+      id: 'lot-1',
+      kind: 'parking',
+      rings: [[{ x: -30, z: -20 }, { x: 30, z: -20 }, { x: 30, z: 20 }, { x: -30, z: 20 }]],
+    }];
+    data.objects = [
+      { id: 'bol-1', kind: 'bollard', point: { x: 40, z: 0 }, properties: {} },
+      { id: 'rec-1', kind: 'recycling', point: { x: 45, z: 0 }, properties: {} },
+      { id: 'mon-1', kind: 'monument', point: { x: 52, z: 0 }, properties: {} },
+    ];
+    world.replace(data);
+
+    expect(scene.getObjectByName('world:objects:bollard')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('world:objects:recycling')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('world:objects:monument')).toBeInstanceOf(THREE.InstancedMesh);
+    const parkedBodies = scene.getObjectByName('world:parked-cars:body') as THREE.InstancedMesh;
+    expect(parkedBodies).toBeInstanceOf(THREE.InstancedMesh);
+    expect(parkedBodies.count).toBeGreaterThan(0);
+    expect(world.getProps().some((prop) => prop.id.startsWith('parked-car:'))).toBe(true);
   });
 });
