@@ -32,6 +32,8 @@ const SHADOW_DENSITY = 0.8;
 
 /** One light that can be shaded: a point in the air over a pool on the ground. */
 export interface LightShadowSource {
+  /** Stable prop id matching the lamp or board that casts this light. */
+  id?: string;
   /** Where the light is. */
   x: number;
   z: number;
@@ -69,6 +71,7 @@ export function lampShadowSources(lamps: readonly LampPlacement[]): LightShadowS
   return lamps.map((lamp) => {
     const lens = lampLensPosition(lamp);
     return {
+      ...(lamp.id ? { id: lamp.id } : {}),
       x: lens.x,
       z: lens.z,
       lightY: lens.y,
@@ -82,6 +85,7 @@ export function lampShadowSources(lamps: readonly LampPlacement[]): LightShadowS
 /** A lit board shines both ways from the middle of its face. */
 export function signShadowSources(signs: readonly NoSignPlacement[]): LightShadowSource[] {
   return signs.map((sign) => ({
+    ...(sign.id ? { id: sign.id } : {}),
     x: sign.x,
     z: sign.z,
     lightY: (sign.y ?? 0) + NO_SIGN_LIGHT_HEIGHT,
@@ -151,12 +155,14 @@ export interface LightShadowBatch {
   /** Where the one thing that throws shadows stands now, or null for nothing. Cheap every
    * frame: it scans the lights once and draws the strongest few. */
   setCaster(caster: LightShadowCaster | null): void;
+  /** Stops a knocked-over lamp or board from casting fallback shadow decals. */
+  setDisabled(id: string): void;
 }
 
 export function createLightShadows(sources: readonly LightShadowSource[]): LightShadowBatch {
   const group = new THREE.Group();
   group.name = 'world:light-shadows';
-  if (!sources.length) return { group, setNight: () => {}, setCaster: () => {} };
+  if (!sources.length) return { group, setNight: () => {}, setCaster: () => {}, setDisabled: () => {} };
 
   // The unit quad runs 0..1 along +x from the caster's feet and lies on the ground, so a
   // decal is placed, turned and stretched like any other mesh.
@@ -188,10 +194,12 @@ export function createLightShadows(sources: readonly LightShadowSource[]): Light
 
   let strike = 0;
   let caster: LightShadowCaster | null = null;
+  const disabled = new Set<string>();
   const apply = () => {
     const found: LightShadow[] = [];
     if (caster && strike > 0.02) {
       for (const source of sources) {
+        if (source.id && disabled.has(source.id)) continue;
         if (Math.abs(source.poolX - caster.x) > source.radius || Math.abs(source.poolZ - caster.z) > source.radius) continue;
         const shadow = lightShadow(source, caster);
         if (shadow) found.push(shadow);
@@ -217,6 +225,11 @@ export function createLightShadows(sources: readonly LightShadowSource[]): Light
     },
     setCaster(next) {
       caster = next;
+      apply();
+    },
+    setDisabled(id) {
+      if (disabled.has(id)) return;
+      disabled.add(id);
       apply();
     },
   };

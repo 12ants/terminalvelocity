@@ -49,18 +49,29 @@ export const LAMP_HALO_RENDER_ORDER = LAST_ROAD_RENDER_ORDER + 1;
 const glslFloat = (value: number) => value.toFixed(4);
 
 const HALO_VERTEX_SHADER = `
+  attribute float aLit;
   uniform float uRadius;
   uniform float uMinScreen;
   varying vec2 vHaloUv;
   varying float vHaloFade;
   varying float vFogDepth;
+  varying float vLit;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
 
   void main() {
+    vLit = aLit;
     // Only the instance's position is used: the disc always faces the camera, whatever
-    // the post's yaw — or its tilt, once a knocked lamp is falling.
+    // the post's yaw — or its tilt, once a knocked lamp is falling. Because scale is ignored
+    // here, a knocked-over lamp turns off via aLit rather than zeroing its matrix.
+    if (aLit <= 0.001) {
+      vHaloUv = vec2(0.0);
+      vHaloFade = 0.0;
+      vFogDepth = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
     // Not "distance": that names a built-in, and some GLSL ES compilers refuse to let a
     // local hide one, which would leave every lamp without its halo on those drivers.
@@ -84,6 +95,7 @@ const HALO_FRAGMENT_SHADER = `
   varying vec2 vHaloUv;
   varying float vHaloFade;
   varying float vFogDepth;
+  varying float vLit;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
@@ -98,7 +110,7 @@ const HALO_FRAGMENT_SHADER = `
     // the neon signs do: blending an additive glow toward fog would make a far lamp shine
     // brighter through the haze, and its cut-off at the lamps' reach would show.
     float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor = vec4(uColor * (glow * uNight * vHaloFade * transmit), 1.0);
+    gl_FragColor = vec4(uColor * (glow * uNight * vHaloFade * transmit * vLit), 1.0);
 
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
@@ -136,7 +148,9 @@ export function createLampHaloMaterial(color: THREE.Color): THREE.ShaderMaterial
 
 /** A quad per lamp, written by the caller alongside the lens it surrounds. */
 export function createLampHaloMesh(count: number, color: THREE.Color): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), createLampHaloMaterial(color), count);
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1));
+  const mesh = new THREE.InstancedMesh(geometry, createLampHaloMaterial(color), count);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   // The quad is resized in the vertex shader, so its geometric bounds say nothing about
@@ -149,6 +163,17 @@ export function createLampHaloMesh(count: number, color: THREE.Color): THREE.Ins
   mesh.raycast = () => {};
   mesh.visible = false;
   return mesh;
+}
+
+/** Switches one halo instance on or off without disturbing its instanceMatrix. */
+export function setLampHaloInstanceLit(mesh: THREE.InstancedMesh, index: number, lit: boolean): void {
+  const attribute = mesh.geometry.getAttribute('aLit') as THREE.InstancedBufferAttribute | undefined;
+  if (!attribute || index < 0 || index >= attribute.count) return;
+  const value = lit ? 1 : 0;
+  if (attribute.getX(index) === value) return;
+  attribute.setX(index, value);
+  attribute.addUpdateRange(index, 1);
+  attribute.needsUpdate = true;
 }
 
 /** Drives a halo batch from the lamps' strike level (lampStrike in lampLightMap.ts): no

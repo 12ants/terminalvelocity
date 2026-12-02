@@ -3,7 +3,16 @@ import {
   normalizeTerrainSettings,
   type TerrainSettings,
 } from '@/world/terrain/terrain';
-import { COARSE_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import {
+  COARSE_ELEVATION_CELL_SIZE,
+  ELEVATION_CELL_SIZE,
+  ELEVATION_INNER_REACH,
+  ELEVATION_INNER_TILE_ZOOM,
+  ELEVATION_ULTRA_INNER_REACH,
+  ELEVATION_ULTRA_TILE_ZOOM,
+  FINE_ELEVATION_CELL_SIZE,
+  ULTRA_ELEVATION_CELL_SIZE,
+} from '@/world/terrain/elevation';
 import { DEFAULT_WORLD_GENERATION, normalizeWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 
 /** Which world surfaces to render and at what quality; persisted to localStorage between sessions. */
@@ -18,8 +27,8 @@ export type ShadowMode = 'off' | 'baked' | 'live';
 export type ShadowResolution = 'low' | 'medium' | 'high';
 /** A distance, as one of the tiers' own: near is Performance's, medium Balanced's, far High's. */
 export type ViewDistance = 'near' | 'medium' | 'far';
-/** The elevation grid the ground is cut on: 16m or 8m (groundCellSizeFor). */
-export type GroundDetail = 'coarse' | 'fine';
+/** The nested elevation grid the ground is cut on: 8/16m, 4/8m or 2/8m (groundGridSpecFor). */
+export type GroundDetail = 'coarse' | 'fine' | 'ultra';
 /** How the ground, the landuse and the pavements are lit: Lambert, or physically based with
  * the ground's patterns (terrain/surfacePattern.ts). */
 export type LightingModel = 'simple' | 'full';
@@ -123,7 +132,7 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
     drawDistance: 'far', detailDistance: 'far', facadeDistance: 'medium', distantBuildings: 'matched',
-    groundDetail: 'fine', lighting: 'full',
+    groundDetail: 'ultra', lighting: 'full',
     streetFurniture: true, propDensity: 'normal', resolution: 'dynamic',
   },
 };
@@ -173,7 +182,7 @@ const CHOICES = {
   detailDistance: ['near', 'medium', 'far'],
   facadeDistance: ['near', 'medium', 'far'],
   distantBuildings: ['simple', 'matched'],
-  groundDetail: ['coarse', 'fine'],
+  groundDetail: ['coarse', 'fine', 'ultra'],
   lighting: ['simple', 'full'],
   propDensity: ['sparse', 'normal', 'dense'],
   resolution: ['dynamic', 0.5, 0.75, 1],
@@ -290,15 +299,54 @@ const LAMP_LIGHT_TEXEL: Readonly<Record<Exclude<LampLightBake, 'off'>, number>> 
 /** Generated street furniture per metre of street, against the normal spacing. */
 const PROP_DENSITY: Readonly<Record<PropDensity, number>> = { sparse: 0.5, normal: 1, dense: 2 };
 
+/** Nested elevation grid specification for a snapshot: an outer z13 grid covering the full
+ * snapshot plus a finer inner grid around the anchor from higher-zoom tiles. */
+export interface GroundGridSpec {
+  outerCellSize: number;
+  innerCellSize: number;
+  innerZoom: number;
+  innerReach: number;
+}
+
 /**
- * The elevation grid a snapshot loaded under these options is cut on, in metres, or null for
- * the flat world (Hills 0), which ignores any grid. The grid belongs to the snapshot (its
- * sampler, the physics' ground and every draped layer read the same one), so a change of it
- * is a new load of the place, not a rebuild: see the runtime's applyRenderOptions.
+ * The nested elevation grid a snapshot loaded under these options is cut on, or null for
+ * the flat world (Hills 0), which ignores any grid.
+ */
+export function groundGridSpecFor(options: Pick<RenderOptions, 'groundDetail' | 'terrain'>): GroundGridSpec | null {
+  if (!(options.terrain.elevation > 0)) return null;
+  if (options.groundDetail === 'coarse') {
+    return {
+      outerCellSize: COARSE_ELEVATION_CELL_SIZE,
+      innerCellSize: ELEVATION_CELL_SIZE,
+      innerZoom: ELEVATION_INNER_TILE_ZOOM,
+      innerReach: ELEVATION_INNER_REACH,
+    };
+  }
+  if (options.groundDetail === 'ultra') {
+    return {
+      outerCellSize: ELEVATION_CELL_SIZE,
+      innerCellSize: ULTRA_ELEVATION_CELL_SIZE,
+      innerZoom: ELEVATION_ULTRA_TILE_ZOOM,
+      innerReach: ELEVATION_ULTRA_INNER_REACH,
+    };
+  }
+  return {
+    outerCellSize: ELEVATION_CELL_SIZE,
+    innerCellSize: FINE_ELEVATION_CELL_SIZE,
+    innerZoom: ELEVATION_INNER_TILE_ZOOM,
+    innerReach: ELEVATION_INNER_REACH,
+  };
+}
+
+/**
+ * The outer elevation grid a snapshot loaded under these options is cut on, in metres, or
+ * null for the flat world (Hills 0), which ignores any grid. The grid belongs to the
+ * snapshot (its sampler, the physics' ground and every draped layer read the same one), so
+ * a change of it is a new load of the place, not a rebuild: see the runtime's
+ * applyRenderOptions.
  */
 export function groundCellSizeFor(options: Pick<RenderOptions, 'groundDetail' | 'terrain'>): number | null {
-  if (!(options.terrain.elevation > 0)) return null;
-  return options.groundDetail === 'coarse' ? COARSE_ELEVATION_CELL_SIZE : ELEVATION_CELL_SIZE;
+  return groundGridSpecFor(options)?.outerCellSize ?? null;
 }
 
 /** How far the street detail reaches with the PS2 look on, at most, metres: the lamps,

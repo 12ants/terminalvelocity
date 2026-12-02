@@ -261,4 +261,19 @@ describe('createLampLightBinding', () => {
     expect(texture.colorSpace).toBe(THREE.NoColorSpace);
     expect(binding.rect.toArray()).toEqual([40, -20, 1 / rect.extent, 55]);
   });
+
+  it('extinguishes a knocked-over source in place without disturbing overlapping pools or coverageRadius', () => {
+    const rect = lampLightRect({ x: 0, z: 0 }, 80);
+    const a = warm(0, 0, { id: 'street-light:0.00:0.00', y: 12 });
+    const b = warm(10, 0, { id: 'street-light:10.00:0.00', y: 2 });
+    const map = splatLampLight([a, b], rect, 80);
+    const onlyB = splatLampLight([b], rect, 80);
+    const binding = createLampLightBinding(map);
+    expect(binding.extinguish('street-light:0.00:0.00')).toBe(true);
+    expect(binding.extinguish('street-light:0.00:0.00')).toBe(false);
+    // Remaining texels match a fresh splat of only the surviving lamp, including alpha height.
+    expect(Array.from(map.data)).toEqual(Array.from(onlyB.data));
+    expect(map.coverageRadius).toBe(80);
+    expect(binding.rect.w).toBe(80);
+  });
 });

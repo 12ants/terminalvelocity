@@ -58,6 +58,15 @@ describe('createLightShadows', () => {
     expect(visible(lights)).toBe(0);
   });
 
+  it('hides decals from a disabled source immediately', () => {
+    const lights = createLightShadows([{ ...lamp, id: 'street-light:0.00:0.00' }]);
+    lights.setCaster(body);
+    lights.setNight(1);
+    expect(visible(lights)).toBe(1);
+    lights.setDisabled('street-light:0.00:0.00');
+    expect(visible(lights)).toBe(0);
+  });
+
   it('is empty and harmless with no lights', () => {
     const lights = createLightShadows([]);
     lights.setCaster(body);

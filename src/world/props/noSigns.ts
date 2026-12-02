@@ -28,6 +28,8 @@ import {
 import type { WorldArea, WorldBuilding, WorldRoad } from '@/world/types';
 
 export interface NoSignPlacement {
+  /** Stable prop id matching registerWorldProps.ts, assigned when the street layer finalizes boards. */
+  id?: string;
   x: number;
   z: number;
   /** Height of the surface the post stands on — see BusStopPlacement's own `y`. */
@@ -197,10 +199,12 @@ const ATLAS_CELL_PX = { x: AD_CELL_WIDTH + AD_ATLAS_PADDING * 2, y: AD_CELL_HEIG
 const FACE_VERTEX_SHADER = `
   attribute vec3 aSignColor;
   attribute float aPoster;
+  attribute float aLit;
   varying vec2 vSignUv;
   varying vec3 vSignColor;
   varying float vPoster;
   varying float vFogDepth;
+  varying float vLit;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
@@ -209,6 +213,7 @@ const FACE_VERTEX_SHADER = `
     vSignUv = uv;
     vSignColor = aSignColor;
     vPoster = aPoster;
+    vLit = aLit;
     #include <begin_vertex>
     #include <project_vertex>
     vFogDepth = -mvPosition.z;
@@ -234,6 +239,7 @@ const FACE_FRAGMENT_SHADER = `
   varying vec3 vSignColor;
   varying float vPoster;
   varying float vFogDepth;
+  varying float vLit;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
@@ -289,10 +295,11 @@ const FACE_FRAGMENT_SHADER = `
     vec3 poster = texture2D(uPosters, atlasUv).rgb;
 
     // Lit from behind: a flat panel by day, well past white at its core by night, which
-    // tone mapping folds back into a saturated glow. A poster is pushed less hard than the
-    // bare colour was, so its pictures still read under the glow.
-    vec3 bare = vSignColor * mix(0.9 * uDaylight + 0.15, vec3(2.6), uNight);
-    vec3 printed = poster * mix(0.95 * uDaylight + 0.1, vec3(1.6), uNight);
+    // tone mapping folds back into a saturated glow. A knocked-over board zeroes vLit so
+    // its printed poster stays visible under ambient light with no backlight or emissive.
+    float night = uNight * vLit;
+    vec3 bare = vSignColor * mix(0.9 * uDaylight + 0.15, vec3(2.6), night);
+    vec3 printed = poster * mix(0.95 * uDaylight + 0.1, vec3(1.6), night);
     vec3 lit = mix(bare, printed, uPosterReady);
     vec3 frame = vec3(0.05, 0.05, 0.055) * uDaylight;
     vec3 color = mix(frame, lit, face);
@@ -300,7 +307,7 @@ const FACE_FRAGMENT_SHADER = `
     // The lit face loses energy into the fog rather than tinting toward it, as the neon
     // did: mixed toward the fog colour a distant board would glow brighter in the haze.
     float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    float emissive = face * (1.0 - ink) * uNight;
+    float emissive = face * (1.0 - ink) * night;
     vec3 surface = mix(fogColor, color * (1.0 - emissive), transmit);
     gl_FragColor = vec4(surface + color * emissive * transmit, 1.0);
 
@@ -312,9 +319,11 @@ const FACE_FRAGMENT_SHADER = `
 
 const GLOW_VERTEX_SHADER = `
   attribute vec3 aSignColor;
+  attribute float aLit;
   varying vec2 vGlowUv;
   varying vec3 vSignColor;
   varying float vFogDepth;
+  varying float vLit;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
@@ -322,6 +331,12 @@ const GLOW_VERTEX_SHADER = `
   void main() {
     vGlowUv = uv;
     vSignColor = aSignColor;
+    vLit = aLit;
+    if (aLit <= 0.001) {
+      vFogDepth = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     #include <begin_vertex>
     #include <project_vertex>
     vFogDepth = -mvPosition.z;
@@ -342,6 +357,7 @@ const GLOW_FRAGMENT_SHADER = `
   varying vec2 vGlowUv;
   varying vec3 vSignColor;
   varying float vFogDepth;
+  varying float vLit;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
@@ -359,7 +375,7 @@ const GLOW_FRAGMENT_SHADER = `
     vec2 edge = abs(vGlowUv - 0.5) * 2.0;
     glow *= 1.0 - smoothstep(0.75, 1.0, max(edge.x, edge.y));
     float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor = vec4(vSignColor * glow * 0.85 * uNight * transmit, 1.0);
+    gl_FragColor = vec4(vSignColor * glow * 0.85 * uNight * vLit * transmit, 1.0);
 
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
@@ -372,6 +388,8 @@ export interface NoSignBatch {
   group: THREE.Group;
   /** `nightFactor` (0..1) brings the faces and their glow up at dusk. */
   update(nightFactor: number): void;
+  /** Switches one board's backlight and surround glow on or off. */
+  setLit(index: number, lit: boolean): void;
 }
 
 /** Ambient the frame and the unlit face are shaded by at noon and at midnight. */
@@ -381,7 +399,7 @@ const DAYLIGHT_NIGHT = 0.25;
 export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   const group = new THREE.Group();
   group.name = 'world:no-signs';
-  if (!signs.length) return { group, update: () => {} };
+  if (!signs.length) return { group, update: () => {}, setLit: () => {} };
 
   const colors = new Float32Array(signs.length * 3);
   const color = new THREE.Color();
@@ -477,6 +495,8 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   const facePosters = new Float32Array(signs.length * 2);
   signs.forEach((sign, index) => facePosters.fill(sign.poster, index * 2, index * 2 + 2));
   faceGeometry.setAttribute('aPoster', new THREE.InstancedBufferAttribute(facePosters, 1));
+  const faceLit = new THREE.InstancedBufferAttribute(new Float32Array(signs.length * 2).fill(1), 1);
+  faceGeometry.setAttribute('aLit', faceLit);
   group.add(faces);
   // Shown as soon as the shared atlas is: at once after the first build, which loaded it.
   const cancelPosters = whenAdAtlasReady((texture) => {
@@ -487,6 +507,8 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
 
   const glowGeometry = new THREE.PlaneGeometry(1, 1);
   glowGeometry.setAttribute('aSignColor', new THREE.InstancedBufferAttribute(colors, 3));
+  const glowLit = new THREE.InstancedBufferAttribute(new Float32Array(signs.length).fill(1), 1);
+  glowGeometry.setAttribute('aLit', glowLit);
   const glowMaterial = new THREE.ShaderMaterial({
     vertexShader: GLOW_VERTEX_SHADER,
     fragmentShader: GLOW_FRAGMENT_SHADER,
@@ -517,6 +539,22 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
       glows.visible = night > 0.02;
       const level = DAYLIGHT_DAY + (DAYLIGHT_NIGHT - DAYLIGHT_DAY) * night;
       daylight.setRGB(level, level, level);
+    },
+    setLit(index: number, isLit: boolean) {
+      if (index < 0 || index >= signs.length) return;
+      const value = isLit ? 1 : 0;
+      const base = index * 2;
+      if (faceLit.getX(base) !== value || faceLit.getX(base + 1) !== value) {
+        faceLit.setX(base, value);
+        faceLit.setX(base + 1, value);
+        faceLit.addUpdateRange(base, 2);
+        faceLit.needsUpdate = true;
+      }
+      if (glowLit.getX(index) !== value) {
+        glowLit.setX(index, value);
+        glowLit.addUpdateRange(index, 1);
+        glowLit.needsUpdate = true;
+      }
     },
   };
 }

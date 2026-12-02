@@ -350,3 +350,13 @@ it('a fountain stops an ordinary car impact without becoming dynamic', () => {
   expect(layer.dislodgedCount()).toBe(0);
   expect(car.position.z).toBeLessThan(0);
 });
+
+it('notifies onBreak with prop id and kind when a lamp is knocked over', () => {
+  const world = createPhysicsWorld();
+  const broken: Array<[string, string]> = [];
+  const layer = createPropLayer(world, { onBreak: (id, kind) => broken.push([id, kind]) });
+  layer.setProps([piecedLamp('street-light:0.00:0.00', 0, 0).prop]);
+  layer.update(new THREE.Vector3());
+  crash(world, layer);
+  expect(broken).toEqual([['street-light:0.00:0.00', 'street-light']]);
+});

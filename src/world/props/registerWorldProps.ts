@@ -36,7 +36,7 @@ import type { MailboxPlacement } from './mailboxes';
 import type { NoSignPlacement } from './noSigns';
 import type { BusStopPlacement } from '@/world/roads/busStops';
 import type { TreePlacement } from '@/world/terrain/vegetation';
-import type { TrafficSignal } from '@/world/roads/trafficLights';
+import { PEDESTRIAN_SIGNAL_TOP, type PedestrianSignal, type TrafficSignal } from '@/world/roads/trafficLights';
 import type { WorldObject } from '@/world/types';
 import { withinLocalRadius } from '@/world/geo';
 import { objectYaw } from './streetFurniture';
@@ -49,7 +49,7 @@ export const PROP_REGISTRATION_RADIUS = 320;
 /** Anything with a place in the world. `y` is optional because most batches are planted
  * on the ground and never had one; a placement that carries it (a lamp on a bridge deck)
  * gets its collision frame at the height it is actually drawn at rather than at zero. */
-type Placed = { x: number; z: number; y?: number };
+type Placed = { id?: string; x: number; z: number; y?: number };
 
 function instancedChildren(group: THREE.Object3D): THREE.InstancedMesh[] {
   return group.children.filter((child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh);
@@ -67,7 +67,7 @@ function withinRadius(item: Placed, anchorX: number, anchorZ: number): boolean {
  * (propLayer.ts remembers poses by id). Two of a kind cannot stand on one spot, but a
  * mapped tree duplicated across a tile seam can: the later one takes a suffix.
  */
-function placedIds(kind: string) {
+export function placedIds(kind: string) {
   const seen = new Map<string, number>();
   return (item: Placed): string => {
     const id = `${kind}:${item.x.toFixed(2)}:${item.z.toFixed(2)}`;
@@ -126,7 +126,7 @@ function uniformProps<T extends Placed & { yaw: number }>(
   ): WorldProp[] => {
     const idOf = placedIds(kind);
     return collectUniform(instancedChildren(group), items, (item) => withinRadius(item, anchorX, anchorZ) ? {
-      id: idOf(item),
+      id: item.id ?? idOf(item),
       kind,
       x: item.x, y: item.y ?? 0, z: item.z, yaw: item.yaw,
       colliders: colliders(item),
@@ -141,6 +141,7 @@ export const streetLightProps = uniformProps<LampPlacement>('street-light',
   (lamp) => streetLightColliders(LAMP_SHAPES[lamp.style].poleHeight),
   (lamp) => streetLightPieces(lamp.style, lamp.facing - lamp.yaw));
 export const trafficSignalProps = uniformProps<TrafficSignal>('traffic-signal', () => trafficSignalColliders());
+export const pedestrianSignalProps = uniformProps<PedestrianSignal>('traffic-signal', () => trafficSignalColliders(PEDESTRIAN_SIGNAL_TOP));
 export const mailboxProps = uniformProps<MailboxPlacement>('mailbox', mailboxColliders);
 export const busStopProps = uniformProps<BusStopPlacement>('bus-stop', busStopColliders);
 export const noSignProps = uniformProps<NoSignPlacement>('no-sign', noSignColliders, noSignPieces);

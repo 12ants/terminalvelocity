@@ -21,7 +21,12 @@ import {
   simplifyPath,
 } from './busRouting';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
-import { findRouteSignalStops, findTrafficSignals, type RouteSignalStop } from '@/world/roads/trafficLights';
+import {
+  findCrossingSignals,
+  findRouteSignalStops,
+  findTrafficSignals,
+  type RouteSignalStop,
+} from '@/world/roads/trafficLights';
 import { inferDrivingSide } from '@/world/roads/drivingSide';
 import { lngLatToLocal } from '@/world/geo';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
@@ -84,7 +89,10 @@ export async function resolveBusRoute(
   // draw-distance-limited search (threeWorld.ts) — a ride crosses ground well beyond
   // what's ever on screen at once, and the two must agree on where a route actually
   // stops regardless of what happens to be rendered at the time.
-  const signalStops = findRouteSignalStops(path, findTrafficSignals(roads, ROUTE_SIGNAL_LIMIT, inferDrivingSide(roads) ?? 'right'));
+  const side = inferDrivingSide(roads) ?? 'right';
+  const junctionSignals = findTrafficSignals(roads, ROUTE_SIGNAL_LIMIT, side);
+  const crossingSignals = findCrossingSignals(roads, junctionSignals, ROUTE_SIGNAL_LIMIT, side);
+  const signalStops = findRouteSignalStops(path, junctionSignals.concat(crossingSignals.vehicleSignals));
   // ETA comes from the same accelerate/brake integration the ride itself runs, not
   // from length / cruise speed, so a corner-heavy route quotes honestly.
   return {

@@ -17,7 +17,7 @@
  */
 import * as THREE from 'three';
 import { createBody, type RigidBody } from './rigidBody';
-import { propHitColliders, propProfile } from '@/world/props/propProfiles';
+import { propHitColliders, propProfile, type PropKind } from '@/world/props/propProfiles';
 import { CATEGORY_ALL, CATEGORY_PROPS } from './types';
 import type { PhysicsWorld } from './world';
 import { applyPieceTransform, applyPropTransform, type PropPiece, type WorldProp } from '@/world/props/propRegistry';
@@ -29,6 +29,8 @@ interface PropLayerOptions {
   refreshDistance?: number;
   /** Ceiling on simultaneous prop bodies, nearest first. */
   maxBodies?: number;
+  /** Fired once when a standing prop is knocked loose, before pieces split. */
+  onBreak?: (propId: string, kind: PropKind) => void;
 }
 
 export interface PropLayer {
@@ -103,6 +105,8 @@ export function createPropLayer(world: PhysicsWorld, options: PropLayerOptions =
     const id = body.userData.propId;
     if (typeof id !== 'string') return;
     const entry = active.get(id);
+    const kind = entry?.prop.kind ?? (body.userData.propKind as PropKind | undefined);
+    if (kind) options.onBreak?.(id, kind);
     if (entry && entry.body === body && entry.prop.pieces?.some((piece) => !piece.stays)) {
       pendingSplits.push({ prop: entry.prop, body });
       return;

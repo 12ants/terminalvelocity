@@ -118,4 +118,18 @@ describe('road markings', () => {
     expect(takesMarkings({ ...main, structure: 'tunnel' })).toBe(false);
     expect(takesMarkings({ ...main, points: [{ x: 0, z: 0 }] })).toBe(false);
   });
+
+  it('paints transverse stop lines upstream of signalised crossings', () => {
+    const job = planRoadMarkingsJob([], {
+      surfaceAt: () => 0.1,
+      stopLines: [{ x: 40, z: 0, dirX: 1, dirZ: 0, acrossStart: 0.15, acrossEnd: 4.0 }],
+    });
+    let step = job.next();
+    while (!step.done) step = job.next();
+    const points = linePoints(step.value.ground);
+    expect(points.length).toBeGreaterThanOrEqual(3);
+    expect(Math.min(...points.map((point) => point.z))).toBeCloseTo(0.15, 2);
+    expect(Math.max(...points.map((point) => point.z))).toBeCloseTo(4.0, 2);
+    for (const point of points) expect(point.y).toBeGreaterThan(0.1);
+  });
 });

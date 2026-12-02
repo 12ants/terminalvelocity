@@ -2457,7 +2457,13 @@ function WorldScene({
       ),
     };
 
-    const propLayer = createPropLayer(physics);
+    const propLayer = createPropLayer(physics, {
+      onBreak: (propId, kind) => {
+        if (kind === 'street-light' || kind === 'no-sign' || kind === 'traffic-signal') {
+          worldRef.current?.extinguishProp(propId);
+        }
+      },
+    });
     propLayerRef.current = propLayer;
 
     // Combat (combat/): the enemies and the effects stand in the world, the weapon in the
