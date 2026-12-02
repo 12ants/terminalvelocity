@@ -21,6 +21,7 @@ and the four logs before it:
   ground storey, but no display glass. Real ones are rare; a 2.8m floor is a tagging
   artefact as often as not.
 - **Measure the facade shader on a real GPU.** It does more per pixel than before. Every
-  figure so far is SwiftShader. Since 2026-11-29 so does the skyline, which draws each
-  building's own windows, frames and shop band (Distant buildings: Matched), and both
-  discard pixels over the fade band between them (`lodFade.ts`).
+  figure so far is SwiftShader. Since 2026-11-29 so does the skyline under Matched, and
+  both discard pixels over the fade band between them (`lodFade.ts`). On 2026-12-01 the
+  facade shader added a 55 m distance LOD skipping fine procedural ornament and unlit-window
+  noise lookups, and Performance moved to Distant buildings Simple and Full facades Near.

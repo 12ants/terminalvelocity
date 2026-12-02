@@ -1633,6 +1633,26 @@ storage. The dev state panel shows the story state only. The design records stay
   still outruns the builder at 100 m/s and over. See
   [`logs/2026-11-29-facades-and-fast-driving.md`](logs/2026-11-29-facades-and-fast-driving.md).
 
+## Faster building rendering and lower facade LOD (2026-12-01)
+
+- Missing visible skyline cells now build ahead of surface and street jobs in `pump()`,
+  reading from the latest known snapshot (`queuedData ?? currentData`) and forcing at least
+  one missing cell per pump within 200 m (covering `buildingLayer`'s 140 m collider reach),
+  so newly entered areas show buildings within frames alongside their collision boxes rather
+  than waiting 4-8 s behind surfaces and street builds. Per-snapshot and per-terrain caches
+  use `WeakMap`s to avoid thrashing between queued and committed snapshots.
+- Overlapping in-flight near-tier `rebuildBuildingsJob` builds are allowed to finish instead
+  of cancelling on every 250 ms cell-boundary check. Near-tier roof and plinth materials are
+  cached and shared across rebuilds (also fixing a bug where `disposeMeshesIn` disposed the
+  shared `nearSkylineMaterial`).
+- Overall facade LOD is reduced: `FACADE_DISTANCE_SHARE` tightened to `0.2 / 0.32 / 0.5`,
+  `facadeInstances` lowered to `900 / 3,500 / 6,000`, `MAX_VISIBLE_BUILDINGS` lowered to
+  `600`, Performance defaults moved to `facadeDistance: 'near'` and
+  `distantBuildings: 'simple'` (`RENDER_OPTIONS_REVISION = 4`), `FACADE_FRAGMENT_SHADER`
+  distance-culls fine procedural ornament past 55 m (and skips noise lookups on unlit
+  windows), and 3D secondary details cap awnings at 48 within 160 m. See
+  [`logs/2026-12-01-fast-buildings-and-facade-lod.md`](logs/2026-12-01-fast-buildings-and-facade-lod.md).
+
 ## Verification
 
 2052 Vitest tests across 176 files and 29 Playwright e2e specs, lint and `pnpm typecheck`
