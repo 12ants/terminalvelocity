@@ -31,7 +31,7 @@ import {
 } from '@/game/camera/cameraSettings';
 import { rankNearbyPlaces, type NearbyItem } from './nearbyPlaces';
 import { accumulateFixedSteps } from './fixedTimestep';
-import { createGroundSpeed, WORLD_BUILD_BUDGET_MS, worldBuildBudgetMs } from './worldBuildBudget';
+import { createGroundSpeed, FAST_WORLD_BUILD_BUDGET_MS, WORLD_BUILD_BUDGET_MS, worldBuildBudgetMs } from './worldBuildBudget';
 import { createTransformHistory, presentInterpolated, recordTick, restoreSimulated } from './renderInterpolation';
 import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, WORLD_DATA_RADIUS } from './config';
 import { AT_HOME, ORIGIN_NAME, WORLD_ORIGIN } from './worldOrigin';
@@ -2913,6 +2913,7 @@ function WorldScene({
         placeGtaVehicle(ridden, local.x, groundHeightAt(local.x, local.z), local.z, bodyHeading(ridden.body));
         velocityRef.current = 0;
         boomOcclusionRef.current.limit = Infinity;
+        groundSpeedRef.current.reset(local.x, local.z);
         return true;
       }
       car.position.x = local.x;
@@ -2935,14 +2936,18 @@ function WorldScene({
         personVerticalRef.current.grounded = true;
         // Whatever bus it was standing in is not here any more.
         insideBusRef.current = false;
+        groundSpeedRef.current.reset(x, z);
       } else if (controlRef.current.mode === 'blob') {
         const x = local.x - Math.cos(blob.rotation.y) * CAR.alightSideOffset;
         const z = local.z + Math.sin(blob.rotation.y) * CAR.alightSideOffset;
+        groundSpeedRef.current.reset(x, z);
         const settled = settleOnSurface(x, z);
         blob.position.set(x, settled.y, z);
         blobSwimRef.current = { swimming: settled.swimming, vx: 0, vz: 0 };
         blobVerticalRef.current.verticalVelocity = 0;
         blobVerticalRef.current.grounded = true;
+      } else {
+        groundSpeedRef.current.reset(local.x, local.z);
       }
       velocityRef.current = 0;
       // The boom goes with the body (see followCamera), but a limit set by a wall at the
@@ -4483,7 +4488,13 @@ function WorldScene({
     const behindCurtain = !!pending && pending.status.mode === 'initial';
     // Behind the curtain the timer loop is doing the real work (see
     // CURTAIN_BUILD_BUDGET_MS); this frame only needs to observe where it got to.
-    const buildBudget = worldBuildBudgetMs(groundSpeedRef.current.speed());
+    const baseBudget = worldBuildBudgetMs(groundSpeedRef.current.speed());
+    // After a teleport or resume outside the committed street layer, the player stands
+    // without local pavements, lamps, or rail sleepers; lend the builder the fast-driving
+    // share until the new street layer swaps in (already excluded from renderBudget below).
+    const buildBudget = !behindCurtain && !world.streetLayerCoversAnchor()
+      ? Math.max(baseBudget, FAST_WORLD_BUILD_BUDGET_MS)
+      : baseBudget;
     const pumpStarted = performance.now();
     const building = behindCurtain ? world.isBuilding() : world.pump(buildBudget);
     // The share past the base budget that speed bought the builder, which the render budget

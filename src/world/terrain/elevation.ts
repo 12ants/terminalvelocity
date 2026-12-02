@@ -55,17 +55,23 @@ export const ELEVATION_CELL_SIZE = 8;
 export const COARSE_ELEVATION_CELL_SIZE = 16;
 
 /**
- * Half-width of the high-resolution inner elevation patch around the snapshot center, in
- * metres. Exceeds STREAM_RESTREAM_DISTANCE (520m) so the player does not walk out of the
- * inner tier before the next snapshot commits.
+ * Half-width of the Coarse (Performance) 8m inner elevation patch around the snapshot
+ * center, in metres: covers 2.3x Performance's 70m near-facade reach while keeping
+ * outer 16m draping fast under software WebGL.
  */
-export const ELEVATION_INNER_REACH = 560;
+export const ELEVATION_COARSE_INNER_REACH = 160;
 
 /**
- * Half-width of the 2m Ultra inner elevation patch around the snapshot center, in metres:
- * capped to keep vertex counts bounded (~200k vertices) and snapped to outer 8m cells.
+ * Half-width of the Fine (Balanced) 4m inner elevation patch around the snapshot center,
+ * in metres: snapped to outer 8m cells.
  */
-export const ELEVATION_ULTRA_INNER_REACH = 448;
+export const ELEVATION_INNER_REACH = 384;
+
+/**
+ * Half-width of the Ultra (High) 2m inner elevation patch around the snapshot center, in
+ * metres: capped to keep vertex counts bounded while giving 2m detail around the player.
+ */
+export const ELEVATION_ULTRA_INNER_REACH = 256;
 
 /** Smoothing passes of a [1 2 1] kernel over a z13 grid. Two take the 0.25m terraces of z13
  * out of a slope without rounding a real hillside off. */

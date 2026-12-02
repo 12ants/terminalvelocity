@@ -51,6 +51,9 @@ export function worldBuildBudgetMs(speed: number): number {
 export interface GroundSpeed {
   /** Where the anchor is now, `dtSeconds` after the last sample. Returns the speed. */
   sample(x: number, z: number, dtSeconds: number): number;
+  /** Re-seeds the anchor after a teleport so a single slow frame cannot read the jump as
+   * driving speed and trigger a spurious look-ahead restream. */
+  reset(x: number, z: number): void;
   speed(): number;
 }
 
@@ -80,6 +83,13 @@ export function createGroundSpeed(): GroundSpeed {
       if (instant > MAX_GROUND_SPEED) return speed;
       speed += (instant - speed) * (1 - Math.exp(-dtSeconds / GROUND_SPEED_TAU));
       return speed;
+    },
+    reset(x, z) {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+      started = true;
+      lastX = x;
+      lastZ = z;
+      speed = 0;
     },
     speed: () => speed,
   };

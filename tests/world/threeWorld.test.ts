@@ -4705,5 +4705,21 @@ describe('OSM2World world richness', () => {
       expect(distToDoor).toBeGreaterThan(0.9);
     }
   });
+
+  it('reports when the committed street layer covers the anchor and recovers after a street rebuild', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.roads = [{ id: 'long-st', kind: 'residential', width: 8, points: [{ x: -100, z: 0 }, { x: 900, z: 0 }] }];
+    world.replace(data);
+
+    expect(world.streetLayerCoversAnchor()).toBe(true);
+    // Teleport well beyond buildingDistance (500 m) into uncovered streets.
+    world.setAnchor(650, 0);
+    expect(world.streetLayerCoversAnchor()).toBe(false);
+
+    world.updateStreetDetail();
+    expect(world.streetLayerCoversAnchor()).toBe(true);
+  });
 });
 

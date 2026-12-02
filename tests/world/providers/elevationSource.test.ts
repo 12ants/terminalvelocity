@@ -124,4 +124,74 @@ describe('elevationSource parent-tile fallback and nested grids', () => {
     expect(sampler.heightAt(elevation!.inner!.minX, 0)).toBeCloseTo(10, 2);
     expect(sampler.heightAt(110, 0)).toBeCloseTo(10, 2);
   });
+
+  it('consults the elevation manifest to skip uncached local tiles and avoids z14 fetches when innerZoom is z13', async () => {
+    const pixels = new Map<string, Uint8ClampedArray>([['z13', makeTerrariumPixels(18)]]);
+    stubBrowserDecoder(pixels);
+
+    const localRequests: string[] = [];
+    const networkRequests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url === '/worldcache/elevation/manifest.json') {
+        // Advertise the shipped z13 tiles around Stockholm's origin (matching manifest.json).
+        return new Response(JSON.stringify({
+          tiles: ['13/4508/2409', '13/4509/2409', '13/4510/2409', '13/4508/2410', '13/4509/2410', '13/4510/2410'],
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.startsWith('/worldcache/elevation/')) {
+        localRequests.push(url);
+        return new Response('z13', { status: 200, headers: { 'content-type': 'image/webp' } });
+      }
+      networkRequests.push(url);
+      return new Response('z13', { status: 200, headers: { 'content-type': 'image/webp' } });
+    }));
+
+    const bounds = { minX: -128, maxX: 128, minZ: -128, maxZ: 128 };
+    const elevation = await loadWorldElevation(ORIGIN, bounds, new AbortController().signal, {
+      outerCellSize: 16,
+      innerCellSize: 8,
+      innerZoom: 13,
+      innerReach: 64,
+    });
+    expect(elevation?.inner?.cellSize).toBe(8);
+    expect(localRequests.length).toBeGreaterThan(0);
+    // Every z13 tile is served locally and no z14 or remote requests are issued.
+    expect(networkRequests).toEqual([]);
+    expect(getElevationSourceDiagnostics().localHits).toBe(localRequests.length);
+    expect(getElevationSourceDiagnostics().networkFetches).toBe(0);
+
+    // Requesting a tile not listed in the manifest skips the doomed local /worldcache fetch.
+    resetElevationSource();
+    localRequests.length = 0;
+    networkRequests.length = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url === '/worldcache/elevation/manifest.json') {
+        return new Response(JSON.stringify({ tiles: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.startsWith('/worldcache/elevation/')) {
+        localRequests.push(url);
+        return new Response('not found', { status: 404 });
+      }
+      networkRequests.push(url);
+      return new Response('z13', { status: 200, headers: { 'content-type': 'image/webp' } });
+    }));
+
+    const remote = await loadWorldElevation(ORIGIN, bounds, new AbortController().signal, {
+      outerCellSize: 16,
+      innerCellSize: 8,
+      innerZoom: 13,
+      innerReach: 64,
+    });
+    expect(remote?.inner?.cellSize).toBe(8);
+    expect(localRequests).toEqual([]);
+    expect(networkRequests.length).toBeGreaterThan(0);
+  });
 });

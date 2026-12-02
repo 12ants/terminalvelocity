@@ -124,7 +124,7 @@ describe('render options', () => {
     expect(groundGridSpecFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
       outerCellSize: 16,
       innerCellSize: 8,
-      innerZoom: 14,
+      innerZoom: 13,
     });
     expect(groundGridSpecFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
       outerCellSize: 8,

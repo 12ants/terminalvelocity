@@ -65,4 +65,16 @@ describe('createGroundSpeed', () => {
     expect(ground.sample(50, 0, 0)).toBe(0);
     expect(ground.sample(Number.NaN, 0, 1 / 60)).toBe(0);
   });
+
+  it('re-seeds the anchor on reset so a teleport over a slow frame is not read as driving speed', () => {
+    const ground = createGroundSpeed();
+    for (let frame = 0; frame <= 60; frame += 1) ground.sample(frame * 0.5, 0, 1 / 60);
+    expect(ground.speed()).toBeGreaterThan(20);
+
+    // Teleport 150 m sideways: on a 0.8 s software-WebGL frame that would be 187.5 m/s
+    // (under MAX_GROUND_SPEED) unless reset moves the last anchor with the teleport.
+    ground.reset(150, 0);
+    expect(ground.speed()).toBe(0);
+    expect(ground.sample(150, 0, 0.8)).toBe(0);
+  });
 });

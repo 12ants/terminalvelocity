@@ -892,10 +892,11 @@ function* buildRailDetailInto(
   context: RailGeometryContext,
   anchor: LocalPoint,
   reach: number,
+  maxRailReach = 650,
 ): Generator<void, void, void> {
   // Extend steel rails farther than dense sleepers so track iron stays continuous past
-  // Performance's short buildingDistance without multiplying sleeper instances.
-  const railReach = Math.max(reach * 1.5, 650);
+  // Performance's short buildingDistance without running past the fog's opaque depth.
+  const railReach = Math.min(Math.max(reach * 1.5, 500), Math.max(reach, maxRailReach));
   // Trams are drawn full-length by buildRailsInto in the surface pass (no ballast/sleepers),
   // so the detail pass only builds bedded lines' rails, sleepers, and level crossings.
   const near = lines.filter((rail) => hasBallastBed(rail.kind) && roadReaches(railAsRoad(rail), anchor, railReach));
@@ -2106,6 +2107,9 @@ export interface ThreeWorld {
    * starts without waiting for the next call.
    */
   updateStreetDetail(rebuild?: RebuildOptions): void;
+  /** Whether the committed street layer covers the current anchor: false right after a
+   * teleport outside the active street layer, until the new street layer swaps in. */
+  streetLayerCoversAnchor(): boolean;
   /**
    * 0..1 multiplier from a render budget (see renderBudget.ts) — scales the facade
    * instance cap and, down to three quarters, the near building distance under
@@ -2609,6 +2613,9 @@ interface StreetRailing {
 
 interface StreetContext {
   data: WorldData;
+  /** Center and draw reach of the surfaces build this street context belongs to. */
+  surfaceCenter: LocalPoint;
+  surfaceReach: number;
   /** The roads this build drew, which the street layer lines. */
   visibleRoads: WorldRoad[];
   terrainProfile: () => TerrainClearance[];
@@ -3253,6 +3260,32 @@ export function createThreeWorld(
    * (resolveBuildingDoors), so the walk leads to the door that is drawn. A footpath is
    * paved where repavePaths would pave a mapped one.
    */
+  const resolvedDoorCache = new WeakMap<TerrainIndex, Map<string, ReturnType<typeof resolveBuildingDoors>>>();
+  const resolvedDoorsFor = (
+    data: WorldData,
+    building: WorldBuilding,
+    shops: StorefrontMatch,
+    walks: WalkableIndex,
+  ) => {
+    const terrain = buildingTerrainIndexFor(data);
+    let cache = resolvedDoorCache.get(terrain);
+    if (!cache) {
+      cache = new Map();
+      resolvedDoorCache.set(terrain, cache);
+    }
+    let doors = cache.get(building.id);
+    if (!doors) {
+      doors = resolveBuildingDoors(building, {
+        buildings: data.buildings,
+        storefronts: shops.byBuilding.get(building.id),
+        walkables: walks,
+        ...facadeGroundFor(data, building),
+      });
+      cache.set(building.id, doors);
+    }
+    return doors;
+  };
+
   function* doorPavingFor(
     data: WorldData,
     ways: readonly SurfaceWay[],
@@ -3285,14 +3318,7 @@ export function createThreeWorld(
         }
         yield {
           ring: building.rings[0],
-          doors: shops && walks
-            ? resolveBuildingDoors(building, {
-              buildings: data.buildings,
-              storefronts: shops.byBuilding.get(building.id),
-              walkables: walks,
-              ...facadeGroundFor(data, building),
-            })
-            : [],
+          doors: shops && walks ? resolvedDoorsFor(data, building, shops, walks) : [],
         };
       }
     })();
@@ -4286,8 +4312,10 @@ export function createThreeWorld(
     // see MAX_BUILDING_DRAW_DISTANCE's doc comment for why — and are never
     // frustum-culled, only distance-culled, so they keep drawing far down a straight
     // road even when the camera pans away momentarily.
-    const nearbyParks = data.parks.filter((park) => anyPointWithinDrawDistance(park.rings[0] ?? [], anchorX, anchorZ, MAX_TERRAIN_DRAW_DISTANCE));
-    const nearbyWater = data.water.filter((water) => anyPointWithinDrawDistance(water.rings[0] ?? [], anchorX, anchorZ, MAX_TERRAIN_DRAW_DISTANCE));
+    const roadDrawReach = effectiveRoadDrawReach();
+    const terrainReach = Math.min(MAX_TERRAIN_DRAW_DISTANCE, roadDrawReach);
+    const nearbyParks = data.parks.filter((park) => anyPointWithinDrawDistance(park.rings[0] ?? [], anchorX, anchorZ, terrainReach));
+    const nearbyWater = data.water.filter((water) => anyPointWithinDrawDistance(water.rings[0] ?? [], anchorX, anchorZ, terrainReach));
     const buildAnchor = { x: anchorX, z: anchorZ };
     // A footpath is two metres of gravel: past the building distance it is under the fog
     // and a pixel or two wide, and it was more than half of every road this build drew,
@@ -4295,7 +4323,6 @@ export function createThreeWorld(
     // as the scattered trees do, which is as far as the player can get before the next
     // build, rather than as far as a motorway is worth seeing down. Dropped from every
     // stage, not only from drawing, so no junction is patched for an arm that is not there.
-    const roadDrawReach = effectiveRoadDrawReach();
     const pathReach = Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.buildingDistance + ANCHOR_DRIFT);
     const initialRoadIds = new Set<string>();
     for (const road of data.roads) {
@@ -4351,11 +4378,12 @@ export function createThreeWorld(
       for (const rail of data.railways) {
         if (roadReaches(railAsRoad(rail), buildAnchor, roadDrawReach)) initialRailIds.add(rail.id);
       }
+      const railChainReach = Math.min(RAIL_CHAIN_REACH_METERS, roadDrawReach + 800);
       nearbyRails = yield* extendConnectedRailChainsJob(
         data.railways,
         initialRailIds,
         buildAnchor,
-        RAIL_CHAIN_REACH_METERS,
+        railChainReach,
       );
     }
     staging.railways = nearbyRails;
@@ -4419,7 +4447,7 @@ export function createThreeWorld(
     const profileInputs = (() => {
       if (!options.roads) return [];
       const drawnIds = new Set(nearbyRoads.map((road) => road.id));
-      const profileReach = roadDrawReach + PROFILE_PAD_METERS;
+      const profileReach = roadDrawReach + Math.min(PROFILE_PAD_METERS, Math.round(roadDrawReach * 0.35));
       const extra: WorldRoad[] = [];
       for (const road of data.roads) {
         if (drawnIds.has(road.id) || getRoadFamily(road.kind) === 'path') continue;
@@ -5440,6 +5468,8 @@ export function createThreeWorld(
     }
     return {
       data,
+      surfaceCenter: buildAnchor,
+      surfaceReach: roadDrawReach,
       visibleRoads,
       terrainProfile,
       terrainIndex,
@@ -5474,7 +5504,16 @@ export function createThreeWorld(
     const { data, visibleRoads, terrainIndex } = context;
     const { target, anchor: streetAnchor } = street;
     const { x: atX, z: atZ } = streetAnchor;
-    if (context.rails) yield* buildRailDetailInto(target, context.rails.lines, context.rails.context, streetAnchor, effective.buildingDistance);
+    if (context.rails) {
+      yield* buildRailDetailInto(
+        target,
+        context.rails.lines,
+        context.rails.context,
+        streetAnchor,
+        effective.buildingDistance,
+        effective.skylineDistance + 120,
+      );
+    }
     const mappedTreesPlaced = context.mappedTrees;
     const scatteredTrees = context.scatteredTrees;
     // The lamps, signals, shelters, post boxes and furniture all walk the same roads, and
@@ -5586,12 +5625,7 @@ export function createThreeWorld(
             }
           }
         } else {
-          const doors = resolveBuildingDoors(building, {
-            buildings: data.buildings,
-            storefronts: doorShops.byBuilding.get(building.id),
-            walkables: doorWalks,
-            ...facadeGroundFor(data, building),
-          });
+          const doors = resolvedDoorsFor(data, building, doorShops, doorWalks);
           for (const door of doors) reserveDoor(door.x, door.z, door.outwardX, door.outwardZ, door.width);
         }
         if (++checked % 80 === 0) yield;
@@ -6114,13 +6148,15 @@ export function createThreeWorld(
    * behind: a player who turns round must not see them end.
    */
   /** Main-road and bridge draw reach from the build anchor: stays inside groundMesh's
-   * FINE_REACH (1600m) while clearing fog opaque depth plus restream drift. */
+   * FINE_REACH (1600m) while clearing fog opaque depth plus restream drift without draping
+   * fog-hidden kilometres on short-fog Performance preset. */
   const effectiveRoadDrawReach = (): number => {
     const fogDepth = fogOpaqueDepth(scene.fog as THREE.Fog | THREE.FogExp2 | null);
-    const wanted = Number.isFinite(fogDepth)
-      ? Math.ceil(fogDepth) + ANCHOR_DRIFT
-      : MAX_TERRAIN_DRAW_DISTANCE + 400;
-    return Math.min(1_600, Math.max(MAX_TERRAIN_DRAW_DISTANCE, wanted));
+    if (Number.isFinite(fogDepth)) {
+      const wanted = Math.max(effective.skylineDistance + ANCHOR_DRIFT + 200, Math.ceil(fogDepth) + ANCHOR_DRIFT);
+      return Math.min(1_600, wanted);
+    }
+    return MAX_TERRAIN_DRAW_DISTANCE;
   };
 
   const surfaceCentre = (): LocalPoint => {
@@ -6548,15 +6584,31 @@ export function createThreeWorld(
       // player's feet, and at a run it is a strip of texels a frame.
       const building = scheduler.isBusy() || queuedData !== null;
       grass.fill(Math.min(building ? GRASS_FILL_BUSY_MS : GRASS_FILL_MS, budget));
-      // Visible skyline cells with no mesh at all yet go ahead of surfaces and street
-      // detail (capped to half the budget / MISSING_SKYLINE_BUDGET_MS) so buildings in a
-      // newly entered area appear within frames instead of lagging behind their colliders.
-      const missingShare = Math.min(MISSING_SKYLINE_BUDGET_MS, Math.max(0, deadline - performance.now()) * 0.5);
+      // Reserve the scheduler's share up front when a build is active so a forced
+      // collider-reach skyline cell cannot overrun the deadline and starve an in-flight
+      // buildings or street job down to one slice per frame, while still letting missing
+      // skyline cells inside collider reach appear on the very same frame.
+      const skylineFraction = pendingStreet ? 0.25 : 0.5;
+      let busy = false;
+      if (scheduler.isBusy()) {
+        const schedulerShare = Math.max(0, deadline - performance.now()) * (1 - skylineFraction);
+        busy = scheduler.pump(schedulerShare);
+      }
+      const missingShare = Math.min(MISSING_SKYLINE_BUDGET_MS, Math.max(0, deadline - performance.now()));
       pumpMissingSkyline(performance.now() + missingShare);
-      let busy = scheduler.pump(Math.max(0, deadline - performance.now()));
-      // What was waiting for the scheduler: a streamed snapshot queued behind the last build,
-      // or a street layer that fell due while another layer was building.
-      if (!busy && (startQueued() || startStreetIfDue())) {
+      if (busy && performance.now() < deadline) {
+        busy = scheduler.pump(deadline - performance.now());
+      } else if (!busy && scheduler.isBusy()) {
+        busy = scheduler.pump(Math.max(0, deadline - performance.now()));
+      }
+      // What was waiting for the scheduler: if the player stepped/teleported outside the
+      // active street layer while still inside already-built surfaces, fill the fast local
+      // street layer (pavements, lamps, signals, rail sleepers) before starting a full
+      // queued surfaces rebuild.
+      const streetMissingWithinSurfaces = !streetShownNear()
+        && !!streetContext
+        && Math.hypot(anchorX - streetContext.surfaceCenter.x, anchorZ - streetContext.surfaceCenter.z) <= streetContext.surfaceReach;
+      if (!busy && ((streetMissingWithinSurfaces && startStreetIfDue()) || startQueued() || startStreetIfDue())) {
         busy = performance.now() < deadline ? scheduler.pump(deadline - performance.now()) : true;
       }
       // Remaining stale or hidden skyline cells build once the scheduler is idle.
@@ -6566,6 +6618,7 @@ export function createThreeWorld(
     isBuilding() {
       return scheduler.isBusy() || queuedData !== null;
     },
+    streetLayerCoversAnchor: () => streetShownNear(),
     revision: () => revision,
     buildProgress() {
       if (!scheduler.isBusy()) return 1;
