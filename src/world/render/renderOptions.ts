@@ -110,7 +110,7 @@ export type QualityPreset = Pick<RenderOptions,
 export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPreset>>> = {
   performance: {
     cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
-    drawDistance: 'near', detailDistance: 'near', facadeDistance: 'medium', distantBuildings: 'matched',
+    drawDistance: 'near', detailDistance: 'near', facadeDistance: 'near', distantBuildings: 'simple',
     groundDetail: 'coarse', lighting: 'simple',
     streetFurniture: true, propDensity: 'normal', resolution: 'dynamic',
   },
@@ -228,8 +228,11 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   Balanced stored since is a choice.
  * - Before 3: the landuse relief (Height differences) defaulted to Mapped (until
  *   2026-11-29), so a relief stored before then is read as off, today's default.
+ * - Before 4: Performance defaulted to Full facades Medium and Distant buildings Matched
+ *   (until 2026-12-01), so a Performance payload stored before then moves onto Near and
+ *   Simple.
  */
-export const RENDER_OPTIONS_REVISION = 3;
+export const RENDER_OPTIONS_REVISION = 4;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -245,6 +248,10 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     if (revision < 2 && options.quality === 'balanced') options = applyQualityPreset(options, DEFAULT_RENDER_OPTIONS.quality);
     if (revision < 3 && options.terrain.enabled) {
       options.terrain = { ...options.terrain, enabled: DEFAULT_GROUND.enabled };
+    }
+    if (revision < 4 && options.quality === 'performance') {
+      if (options.facadeDistance === 'medium') options.facadeDistance = QUALITY_PRESETS.performance.facadeDistance;
+      if (options.distantBuildings === 'matched') options.distantBuildings = QUALITY_PRESETS.performance.distantBuildings;
     }
     return options;
   } catch {
@@ -268,9 +275,9 @@ export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: Re
  * ground, landuse and roads in view are most of a frame's vertices, and each 100 m the fog
  * comes in drops a band of them out of every frame. */
 export const RENDER_QUALITY = {
-  performance: { pixelRatio: 1, facadeInstances: 1_400, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 300, treeInstances: 1_600 },
-  balanced: { pixelRatio: 1.5, facadeInstances: 6_000, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 630, treeInstances: 6_000 },
-  high: { pixelRatio: 2, facadeInstances: 10_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 975, treeInstances: 9_000 },
+  performance: { pixelRatio: 1, facadeInstances: 900, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 300, treeInstances: 1_600 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 3_500, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 630, treeInstances: 6_000 },
+  high: { pixelRatio: 2, facadeInstances: 6_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 975, treeInstances: 9_000 },
 } as const;
 
 /** The tier whose distance each ViewDistance is. */
@@ -311,9 +318,9 @@ const MIN_DISTANCE_SCALE = 0.75;
 
 /** Share of the building distance within which buildings are drawn in full, by the Full
  * facades option: facades, a roof each, shadows and doorsteps. Past it they are the
- * skyline, merged per cell. Medium, half, is what every tier drew before it was an option;
- * near is for a slower machine, now that the skyline is drawn as the facades are. */
-const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.3, medium: 0.5, far: 0.75 };
+ * skyline, merged per cell. Tightened so fewer blocks pay for full facades and per-roof
+ * draws while the skyline handles everything past the immediate neighbourhood. */
+const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.2, medium: 0.32, far: 0.5 };
 
 export interface EffectiveRenderQuality {
   pixelRatioCap: number;

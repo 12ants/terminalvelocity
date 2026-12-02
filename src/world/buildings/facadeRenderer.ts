@@ -64,7 +64,7 @@ const DEFAULT_MAX_INSTANCES = 10_000;
 const WALLS_PER_SLICE = 1_500;
 /** Awnings drawn at most, taken in the caller's (nearest-first) building order. Each is
  * one instance of one draw, but each also casts into the shadow map. */
-const MAX_AWNINGS = 96;
+const MAX_AWNINGS = 48;
 /** A doorstep is a metre or so across and is asked about at one point at a time. */
 const DOORSTEP_GRID_CELL = 4;
 const EMPTY_STATS: NackaFacadeRendererStats = {
@@ -81,6 +81,9 @@ export function createFacadeRenderer(
     materials?: Map<string, THREE.ShaderMaterial>;
     secondaryDetails?: boolean;
     detailCastShadow?: boolean;
+    /** When given, secondary 3D details (awnings, doorsteps, canopies, balconies) are
+     * emitted only for buildings whose centre lies within `radius` of `(x, z)`. */
+    detailAnchor?: { x: number; z: number; radius: number };
     /** The cross-fade to the skyline its facades dissolve into (lodFade.ts). */
     lodFade?: LodFadeUniforms;
   } = {},
@@ -233,20 +236,28 @@ export function createFacadeRenderer(
     // Structure, not detail: drawn whatever the detail, or a wall on a steep plot floats.
     addFoundations(accepted, group, meshes, doorstepMaterials, options.detailCastShadow !== false);
     if (options.secondaryDetails !== false) {
+      const detailAnchor = options.detailAnchor;
+      const detailed = detailAnchor
+        ? accepted.filter((building) => {
+          const dx = building.centerX - detailAnchor.x;
+          const dz = building.centerZ - detailAnchor.z;
+          return dx * dx + dz * dz <= detailAnchor.radius * detailAnchor.radius;
+        })
+        : accepted;
       yield;
-      addAwnings(accepted);
+      addAwnings(detailed);
       yield;
       addDoorsteps(
-        accepted,
+        detailed,
         group,
         meshes,
         doorstepMaterials,
         options.detailCastShadow !== false,
       );
       yield;
-      addBalconies(accepted, group, meshes, doorstepMaterials, options.detailCastShadow !== false);
+      addBalconies(detailed, group, meshes, doorstepMaterials, options.detailCastShadow !== false);
       const surfaces: DoorstepSurface[] = [];
-      for (const building of accepted) {
+      for (const building of detailed) {
         for (const wall of building.walls) if (wall.doorstep) surfaces.push(doorstepSurface(wall.doorstep, wall));
       }
       if (surfaces.length) {

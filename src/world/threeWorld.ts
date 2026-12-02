@@ -2286,7 +2286,11 @@ const STREET_MAX_LEAD_FRACTION = 0.6;
 /** Hard ceiling on buildings drawn at once, whatever the quality tier or how dense the
  * area is. Applied after a nearest-first sort, so the cap costs the farthest buildings
  * rather than an arbitrary slice of the source data. */
-const MAX_VISIBLE_BUILDINGS = 1_500;
+const MAX_VISIBLE_BUILDINGS = 600;
+/** Radius around the anchor within which 3D secondary facade details (awnings, doorsteps,
+ * canopies, balconies) are emitted when facadeDetails is on: wide enough to cover the
+ * player's cell and adjacent blocks without dressing the outer edge of a far near tier. */
+const FACADE_DETAIL_RADIUS = 160;
 
 /** Four heads per junction, so this is 40 signalised junctions in view at once — still
  * more than the densest part of central Stockholm puts inside the building draw
@@ -2422,6 +2426,14 @@ interface NearTier {
 const SKYLINE_RELEASE_MARGIN = 160;
 /** How far the anchor moves before the skyline's work list is drawn up again. */
 const SKYLINE_REPLAN_METERS = 16;
+/** Maximum milliseconds per pump spent filling missing visible skyline cells ahead of the
+ * main scheduler job, so newly entered areas show buildings within frames while surfaces
+ * or street detail are still building. */
+const MISSING_SKYLINE_BUDGET_MS = 3;
+/** Missing visible skyline cells within this distance (covering buildingLayer's 140m
+ * collider activation radius plus hysteresis) always build at least one cell per pump,
+ * even on a tight frame budget, so active collision boxes never stand in empty air. */
+const COLLIDER_PRIORITY_RADIUS = 200;
 
 /**
  * What a building looks like, as far as it depends on the building alone: never on the
@@ -2632,6 +2644,32 @@ export function createThreeWorld(
   /** The near tier's edge, which its buildings dissolve into the skyline's across
    * (lodFade.ts): shared by reference by every material on either side. */
   const lodFade = createLodFadeUniforms();
+  /** Cached near-tier roof materials keyed by (pitched/flat, colour, roughness), and one
+   * shared plinth material: reused across visibility rebuilds like facadeMaterials so
+   * crossing a cell edge never allocates and compiles hundreds of MeshStandardMaterials. */
+  const roofMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  const plinthMaterial = withLodFade(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), lodFade);
+  /** World-lifetime materials that disposeMeshesIn must never dispose per rebuild; cleared
+   * once in clear() / dispose(). */
+  const sharedMaterials = new Set<THREE.Material>([plinthMaterial]);
+  const roofMaterialFor = (pitched: boolean, style: RoofStyle): THREE.MeshStandardMaterial => {
+    // resolveRoofStyle jitters roughness continuously per building id; quantizing to 0.05
+    // bounds the cache to a handful of shared materials instead of one per building.
+    const roughness = Math.round(style.roughness * 20) / 20;
+    const key = pitched ? `pitched:${roughness}` : `flat:${style.color}:${roughness}`;
+    let material = roofMaterials.get(key);
+    if (!material) {
+      material = withLodFade(
+        pitched
+          ? new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness, side: THREE.DoubleSide })
+          : new THREE.MeshStandardMaterial({ color: new THREE.Color(style.color), roughness }),
+        lodFade,
+      );
+      roofMaterials.set(key, material);
+      sharedMaterials.add(material);
+    }
+    return material;
+  };
   let facadeRenderer: NackaFacadeRenderer = createFacadeRenderer(root, { materials: facadeMaterials, lodFade });
   /** One lamp-pool uniform set for every ground and landuse material of every build,
    * held by reference (see withLampPools), so pointing it at a new build's map reaches
@@ -2680,6 +2718,9 @@ export function createThreeWorld(
    * Without it, a rebuild that outlives one visibility check would be cancelled and
    * restarted by the next check for the very same set, forever. */
   let pendingNearKey: string | null = null;
+  /** The cells of that in-flight rebuild: moving across a cell edge while it overlaps
+   * lets it finish rather than discarding its work and starving the near tier. */
+  let pendingNearCells: ReadonlySet<number> | null = null;
   /** The committed surfaces build, which the street layer is rebuilt from as the player
    * moves; null before the first build. */
   let streetContext: StreetContext | null = null;
@@ -2739,12 +2780,16 @@ export function createThreeWorld(
   const skylineFadeMaterial = createSkylineMaterial(lodFade, 1);
   const nearSkylineMaterial = createSkylineMaterial(lodFade, -1);
   const skylineMaterials = [skylineMaterial, skylineFadeMaterial, nearSkylineMaterial];
+  for (const material of skylineMaterials) sharedMaterials.add(material);
   const skylineMeshes = new Map<number, SkylineEntry>();
   let skylineEpoch = 0;
-  /** Cells waiting to be built, nearest first; drawn up again when the anchor or the
-   * snapshot moves on (see planSkyline). */
+  /** Visible cells with no skyline mesh at all yet, nearest first: filled ahead of surface
+   * and street jobs so newly entered areas show buildings right away. */
+  let missingSkylineQueue: SkylineCell[] = [];
+  /** Remaining stale or hidden cells waiting to be rebuilt once the scheduler is idle. */
   let skylineQueue: SkylineCell[] = [];
   let skylinePlanned = false;
+  let skylinePlannedData: WorldData | null = null;
   let skylinePlanX = 0;
   let skylinePlanZ = 0;
   let skylineWarmed = false;
@@ -2795,21 +2840,21 @@ export function createThreeWorld(
   let estimatedSteps = 1;
   let inputCounts = emptyBuildCounts();
   let builtCounts = emptyBuildCounts();
-  /** Per-snapshot building geometry cache, rebuilt lazily whenever `currentData`
-   * changes identity. Recomputing every centroid and bounding sphere on each of the
-   * four visibility checks a second was pure repeated work: neither depends on the
-   * camera, the anchor or the render budget. */
-  let buildingMetrics: BuildingMetric[] = [];
-  let buildingMetricsById = new Map<string, BuildingMetric>();
-  let buildingMetricsSource: WorldData | null = null;
-
-  const buildingMetricsFor = (data: WorldData): BuildingMetric[] => {
-    if (buildingMetricsSource === data) return buildingMetrics;
-    buildingMetricsSource = data;
-    buildingMetrics = data.buildings.map((building) => ({ building, centroid: ringCentroid(building.rings[0] ?? []) }));
-    buildingMetricsById = new Map(buildingMetrics.map((metric) => [metric.building.id, metric]));
-    return buildingMetrics;
+  /** Per-snapshot building geometry cache, keyed by snapshot identity via WeakMap so an
+   * incoming queued snapshot eagerly building missing skyline cells never thrashes the
+   * committed snapshot's cache. */
+  const buildingMetricsCache = new WeakMap<WorldData, { list: BuildingMetric[]; byId: Map<string, BuildingMetric> }>();
+  const buildingMetricsEntryFor = (data: WorldData) => {
+    let entry = buildingMetricsCache.get(data);
+    if (!entry) {
+      const list = data.buildings.map((building) => ({ building, centroid: ringCentroid(building.rings[0] ?? []) }));
+      entry = { list, byId: new Map(list.map((metric) => [metric.building.id, metric])) };
+      buildingMetricsCache.set(data, entry);
+    }
+    return entry;
   };
+  const buildingMetricsFor = (data: WorldData): BuildingMetric[] => buildingMetricsEntryFor(data).list;
+  const buildingMetricsByIdFor = (data: WorldData): Map<string, BuildingMetric> => buildingMetricsEntryFor(data).byId;
 
   /** How built-up each part of the snapshot is (groundTone.ts), once per snapshot. */
   let densityGrid: DensityGrid | null = null;
@@ -2822,13 +2867,12 @@ export function createThreeWorld(
   };
 
   /** The snapshot's buildings by skyline cell, once per snapshot like the metrics. */
-  let skylineCells = new Map<number, SkylineCell>();
-  let skylineCellsSource: WorldData | null = null;
+  const skylineCellsCache = new WeakMap<WorldData, Map<number, SkylineCell>>();
 
   const skylineCellsFor = (data: WorldData): Map<number, SkylineCell> => {
-    if (skylineCellsSource === data) return skylineCells;
-    skylineCellsSource = data;
-    const cells = new Map<number, SkylineCell>();
+    let cells = skylineCellsCache.get(data);
+    if (cells) return cells;
+    cells = new Map<number, SkylineCell>();
     for (const metric of buildingMetricsFor(data)) {
       // A building housing a place is drawn by the place layer (game/places), as a shell
       // the player can walk into; drawn here too, its facades would stand round the shell.
@@ -2843,39 +2887,36 @@ export function createThreeWorld(
       cell.metrics.push(metric);
     }
     for (const cell of cells.values()) cell.signature = visibleFingerprint(cell.metrics.map((metric) => metric.building));
-    skylineCells = cells;
+    skylineCellsCache.set(data, cells);
     return cells;
   };
 
   /** Per-snapshot cache of how each building looks, filled lazily by id as buildings
    * come into view — see BuildingLooks. Reset with the snapshot it describes. */
-  let buildingLooks: BuildingLooks = { wallColors: new Map(), roofs: new Map() };
-  let buildingLooksSource: WorldData | null = null;
+  const buildingLooksCache = new WeakMap<WorldData, BuildingLooks>();
 
   const buildingLooksFor = (data: WorldData): BuildingLooks => {
-    if (buildingLooksSource === data) return buildingLooks;
-    buildingLooksSource = data;
-    buildingLooks = { wallColors: new Map(), roofs: new Map() };
-    return buildingLooks;
+    let looks = buildingLooksCache.get(data);
+    if (!looks) {
+      looks = { wallColors: new Map(), roofs: new Map() };
+      buildingLooksCache.set(data, looks);
+    }
+    return looks;
   };
 
   /** Ground elevation index buildings/roofs/facade walls are placed on — the same
    * `terrainClearanceFor` gate physics's `groundProfile` (nackaRuntime.tsx) samples for
    * `buildingColliderDescriptor`, so a building drawn on a landuse mound isn't sunk
-   * relative to its own physics collider. Cached by (data, options) identity the same way
-   * `buildingMetricsFor` above is: `buildBuildingsInto` can be re-entered several times a
-   * second from a pure visibility change (see updateVisibleBuildings) with neither the
-   * data nor the terrain settings having actually moved. */
-  let buildingTerrainIndex: TerrainIndex = buildTerrainIndex([]);
-  let buildingTerrainSource: WorldData | null = null;
-  let buildingTerrainOptions: RenderOptions | null = null;
+   * relative to its own physics collider. Cached per (data, options) via WeakMap so
+   * incoming queued snapshots and visibility rebuilds never recompute it. */
+  const buildingTerrainCache = new WeakMap<WorldData, { options: RenderOptions; index: TerrainIndex }>();
 
   const buildingTerrainIndexFor = (data: WorldData): TerrainIndex => {
-    if (buildingTerrainSource === data && buildingTerrainOptions === options) return buildingTerrainIndex;
-    buildingTerrainSource = data;
-    buildingTerrainOptions = options;
-    buildingTerrainIndex = buildGroundIndex(options.parks, data, options.terrain);
-    return buildingTerrainIndex;
+    const cached = buildingTerrainCache.get(data);
+    if (cached && cached.options === options) return cached.index;
+    const index = buildGroundIndex(options.parks, data, options.terrain);
+    buildingTerrainCache.set(data, { options, index });
+    return index;
   };
 
   /** Ground under a building, on the same profile buildingLayer.ts solves its physics
@@ -2888,19 +2929,18 @@ export function createThreeWorld(
    * footprintGround), per building for as long as the ground index it was read from: the
    * near tier asks again on every visibility change, and on a hill it is a dozen ground
    * queries a building rather than one. */
-  let footprintGrounds = new Map<string, { base: number; low: number }>();
-  let footprintGroundsIndex: TerrainIndex | null = null;
+  const footprintGroundsCache = new WeakMap<TerrainIndex, Map<string, { base: number; low: number }>>();
   const footprintGroundOf = (data: WorldData, building: WorldBuilding): { base: number; low: number } => {
     const index = buildingTerrainIndexFor(data);
-    if (footprintGroundsIndex !== index) {
-      footprintGroundsIndex = index;
-      footprintGrounds = new Map();
+    let grounds = footprintGroundsCache.get(index);
+    if (!grounds) {
+      grounds = new Map();
+      footprintGroundsCache.set(index, grounds);
     }
-    let ground = footprintGrounds.get(building.id);
+    let ground = grounds.get(building.id);
     if (!ground) {
-      buildingMetricsFor(data);
       const ring = building.rings[0] ?? [];
-      const centroid = buildingMetricsById.get(building.id)?.centroid ?? ringCentroid(ring);
+      const centroid = buildingMetricsByIdFor(data).get(building.id)?.centroid ?? ringCentroid(ring);
       // Without elevation the corners are not asked: a landuse mound under a building is
       // what the walls' own sink into the ground already covers.
       if (index.elevation) {
@@ -2909,7 +2949,7 @@ export function createThreeWorld(
         const base = terrainHeightAtIndexed(centroid, index);
         ground = { base, low: base };
       }
-      footprintGrounds.set(building.id, ground);
+      grounds.set(building.id, ground);
     }
     return ground;
   };
@@ -2957,14 +2997,15 @@ export function createThreeWorld(
    * was the largest single cost of that rebuild. Keyed by the terrain index, which is
    * itself per snapshot and per render options, so a record's baseY never goes stale.
    */
-  let facadeRecordCache = new Map<string, NackaFacadeBuilding | null>();
-  let facadeRecordTerrain: TerrainIndex | null = null;
+  const facadeRecordCache = new WeakMap<TerrainIndex, Map<string, NackaFacadeBuilding | null>>();
 
   const facadeRecordsFor = (terrain: TerrainIndex): Map<string, NackaFacadeBuilding | null> => {
-    if (facadeRecordTerrain === terrain) return facadeRecordCache;
-    facadeRecordTerrain = terrain;
-    facadeRecordCache = new Map();
-    return facadeRecordCache;
+    let cache = facadeRecordCache.get(terrain);
+    if (!cache) {
+      cache = new Map();
+      facadeRecordCache.set(terrain, cache);
+    }
+    return cache;
   };
 
   /**
@@ -2974,13 +3015,14 @@ export function createThreeWorld(
    * building the near tier has a full record of takes that one instead (skylineRecordOf).
    * Per snapshot, like the full ones.
    */
-  let skylineRecordCache = new Map<string, NackaFacadeBuilding | null>();
-  let skylineRecordTerrain: TerrainIndex | null = null;
+  const skylineRecordCache = new WeakMap<TerrainIndex, Map<string, NackaFacadeBuilding | null>>();
   const skylineRecordsFor = (terrain: TerrainIndex): Map<string, NackaFacadeBuilding | null> => {
-    if (skylineRecordTerrain === terrain) return skylineRecordCache;
-    skylineRecordTerrain = terrain;
-    skylineRecordCache = new Map();
-    return skylineRecordCache;
+    let cache = skylineRecordCache.get(terrain);
+    if (!cache) {
+      cache = new Map();
+      skylineRecordCache.set(terrain, cache);
+    }
+    return cache;
   };
   const skylineRecordOf = (data: WorldData, building: WorldBuilding): NackaFacadeBuilding | null => {
     const terrain = buildingTerrainIndexFor(data);
@@ -3129,8 +3171,7 @@ export function createThreeWorld(
    */
   const facadeGroundFor = (data: WorldData, building: WorldBuilding): { baseY: number; groundAt?: (x: number, z: number) => number } => {
     const terrain = buildingTerrainIndexFor(data);
-    buildingMetricsFor(data);
-    const centroid = buildingMetricsById.get(building.id)?.centroid ?? ringCentroid(building.rings[0] ?? []);
+    const centroid = buildingMetricsByIdFor(data).get(building.id)?.centroid ?? ringCentroid(building.rings[0] ?? []);
     const baseY = terrainHeightAtIndexed(centroid, terrain);
     // Without elevation the ground is the base, and the flat world is what it was.
     return terrain.elevation ? { baseY, groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrain) } : { baseY };
@@ -3221,7 +3262,9 @@ export function createThreeWorld(
       if (child instanceof THREE.InstancedMesh) child.dispose();
       child.geometry.dispose();
       const materials = Array.isArray(child.material) ? child.material : [child.material];
-      materials.forEach((material) => material.dispose());
+      materials.forEach((material) => {
+        if (!sharedMaterials.has(material)) material.dispose();
+      });
     });
   };
 
@@ -3276,6 +3319,9 @@ export function createThreeWorld(
     disposeRoot();
     for (const material of facadeMaterials.values()) material.dispose();
     facadeMaterials.clear();
+    for (const material of roofMaterials.values()) material.dispose();
+    roofMaterials.clear();
+    plinthMaterial.dispose();
   };
 
   /** Tears down just the buildings layer and the facade renderer — leaves
@@ -3331,9 +3377,9 @@ export function createThreeWorld(
    */
   const boardsChangedNearby = (before: ReadonlySet<string>, after: ReadonlySet<string>): boolean => {
     if (!currentData || !nearCells.size) return false;
-    buildingMetricsFor(currentData);
+    const byId = buildingMetricsByIdFor(currentData);
     const drawnInFull = (key: string) => {
-      const metric = buildingMetricsById.get(key.slice(0, key.lastIndexOf(':')));
+      const metric = byId.get(key.slice(0, key.lastIndexOf(':')));
       if (!metric) return false;
       const { cx, cz } = skylineCellOf(metric.centroid.x, metric.centroid.z);
       return nearCells.has(skylineCellKey(cx, cz));
@@ -3365,6 +3411,7 @@ export function createThreeWorld(
       materials: facadeMaterials,
       secondaryDetails: effective.secondaryDetails,
       detailCastShadow: effective.shadowTier !== 'performance',
+      detailAnchor: { x: anchorX, z: anchorZ, radius: FACADE_DETAIL_RADIUS },
       lodFade,
     });
 
@@ -3437,14 +3484,12 @@ export function createThreeWorld(
         // A pitched roof carries its own colours per vertex (tile above, cladding on the
         // gables), so its material is white and draws both faces: the underside of the
         // eaves is the only side of them a pedestrian sees.
-        // On the near side of the cross-fade to the skyline, which draws its own roof.
-        const roof = pitched
-          ? new THREE.Mesh(pitchedRoofGeometry(pitched), withLodFade(new THREE.MeshStandardMaterial({
-            color: 0xffffff, vertexColors: true, roughness: roofStyle.roughness, side: THREE.DoubleSide,
-          }), lodFade))
-          : new THREE.Mesh(buildRoofGeometry(building), withLodFade(new THREE.MeshStandardMaterial({
-            color: new THREE.Color(roofStyle.color), roughness: roofStyle.roughness,
-          }), lodFade));
+        // Shared across rebuilds via roofMaterialFor so visibility updates do not allocate
+        // and compile hundreds of fresh materials on every cell crossing.
+        const roof = new THREE.Mesh(
+          pitched ? pitchedRoofGeometry(pitched) : buildRoofGeometry(building),
+          roofMaterialFor(!!pitched, roofStyle),
+        );
         roof.position.y = baseY;
         roof.name = `world:roof:${building.id}`;
         roof.castShadow = true;
@@ -3487,7 +3532,7 @@ export function createThreeWorld(
         ...footprintGroundOf(data, building),
       })));
       if (plinths) {
-        const mesh = new THREE.Mesh(plinths, withLodFade(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), lodFade));
+        const mesh = new THREE.Mesh(plinths, plinthMaterial);
         mesh.name = 'world:building-plinths';
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -3518,7 +3563,10 @@ export function createThreeWorld(
     const radius = effective.nearBuildingDistance;
     if (!currentData || !(options.buildings || options.facades)) return { cells, key: '', buildings: [], x, z, radius };
     const enterSq = effective.nearBuildingDistance ** 2;
-    const keepSq = (effective.nearBuildingDistance + NEAR_RELEASE_MARGIN) ** 2;
+    // Cap hysteresis to a quarter of the near distance so a reduced render budget
+    // (which pulls nearBuildingDistance down to 75%) can actually release outer cells.
+    const releaseMargin = Math.min(NEAR_RELEASE_MARGIN, Math.round(effective.nearBuildingDistance * 0.25));
+    const keepSq = (effective.nearBuildingDistance + releaseMargin) ** 2;
     const candidates: Array<{ cell: SkylineCell; distanceSq: number }> = [];
     for (const cell of skylineCellsFor(currentData).values()) {
       const distanceSq = skylineCellDistanceSq(cell.cx, cell.cz, anchorX, anchorZ);
@@ -3665,70 +3713,136 @@ export function createThreeWorld(
     }
   };
 
+  /** Latest snapshot known to the world: a queued streamed snapshot before its full
+   * rebuild starts, else the current one. Missing skyline cells build from this right
+   * away so buildings in a newly entered area appear alongside their colliders. */
+  const latestSkylineData = (): WorldData | null => queuedData ?? currentData;
+
   /**
-   * Draws up the skyline's work list around the anchor: disposes cells that have gone
-   * out of range or out of the snapshot, and queues the ones in range that are missing
-   * or stale, the far tier's nearest first and the near tier's own after them (those are
-   * hidden until the player moves away from them).
+   * Draws up the skyline's work lists around the anchor: disposes cells that have gone
+   * out of range (or out of the committed snapshot once nothing newer is staged), and
+   * separates visible cells with no mesh at all yet (`missingSkylineQueue`, built ahead
+   * of surface/street jobs) from stale or hidden cells (`skylineQueue`, rebuilt once the
+   * scheduler is idle).
    */
   const planSkyline = () => {
+    const data = latestSkylineData();
     skylinePlanned = true;
+    skylinePlannedData = data;
     skylinePlanX = anchorX;
     skylinePlanZ = anchorZ;
+    missingSkylineQueue = [];
     skylineQueue = [];
-    if (!currentData || !skylineShown()) {
+    if (!data || !skylineShown()) {
       for (const key of [...skylineMeshes.keys()]) disposeSkylineEntry(key);
       return;
     }
-    const cells = skylineCellsFor(currentData);
+    const cells = skylineCellsFor(data);
     const enterSq = effective.skylineDistance ** 2;
     const keepSq = (effective.skylineDistance + SKYLINE_RELEASE_MARGIN) ** 2;
+    // While a streamed snapshot is queued or building surfaces ahead of the player, keep
+    // committed skyline cells behind them until the new snapshot actually swaps in.
+    const previewing = queuedData !== null || rebuildingAll;
     for (const [key, entry] of [...skylineMeshes]) {
-      if (!cells.has(key) || skylineCellDistanceSq(entry.cx, entry.cz, anchorX, anchorZ) > keepSq) {
+      const outOfRange = skylineCellDistanceSq(entry.cx, entry.cz, anchorX, anchorZ) > keepSq;
+      if (outOfRange || (!previewing && !cells.has(key))) {
         disposeSkylineEntry(key);
       }
     }
+    const missing: Array<{ cell: SkylineCell; distanceSq: number }> = [];
     const wanted: Array<{ cell: SkylineCell; rank: number }> = [];
     for (const cell of cells.values()) {
       const distanceSq = skylineCellDistanceSq(cell.cx, cell.cz, anchorX, anchorZ);
       if (distanceSq > enterSq || !skylineStale(cell)) continue;
+      const onEdge = nearCellOnEdge(cell.cx, cell.cz, nearLodX, nearLodZ, nearLodRadius);
+      const hidden = nearCells.has(cell.key) && !onEdge;
+      if (!hidden && !skylineMeshes.has(cell.key)) {
+        missing.push({ cell, distanceSq });
+        continue;
+      }
       // A near cell is hidden behind the near tier and built last; one on the fade's edge
       // is drawn, dissolving in, and is wanted as soon as a far one.
-      const hidden = nearCells.has(cell.key) && !nearCellOnEdge(cell.cx, cell.cz, nearLodX, nearLodZ, nearLodRadius);
       wanted.push({ cell, rank: hidden ? distanceSq + enterSq * 4 : distanceSq });
     }
+    missing.sort((a, b) => a.distanceSq - b.distanceSq);
     wanted.sort((a, b) => a.rank - b.rank);
+    missingSkylineQueue = missing.map(({ cell }) => cell);
     skylineQueue = wanted.map(({ cell }) => cell);
-    if (skylineQueue.length) note('build', () => `skyline: ${skylineQueue.length} cells to build round ${spot(anchorX, anchorZ)}`);
+    const total = missingSkylineQueue.length + skylineQueue.length;
+    if (total) note('build', () => `skyline: ${total} cells to build (${missingSkylineQueue.length} missing) round ${spot(anchorX, anchorZ)}`);
   };
 
   const skylineNeedsPlan = () => !skylinePlanned
+    || skylinePlannedData !== latestSkylineData()
     || Math.hypot(anchorX - skylinePlanX, anchorZ - skylinePlanZ) > SKYLINE_REPLAN_METERS;
 
-  /** Builds queued skyline cells until `deadline`, at least one. */
-  const pumpSkyline = (deadline: number, atLeastOne: boolean) => {
-    if (skylineNeedsPlan()) planSkyline();
-    const data = currentData;
-    if (!data) return;
-    const cells = skylineCellsFor(data);
+  const drainSkylineQueue = (
+    queue: SkylineCell[],
+    data: WorldData,
+    cells: Map<number, SkylineCell>,
+    deadline: number,
+    atLeastOne: boolean,
+  ): number => {
     let built = 0;
-    while (skylineQueue.length && (performance.now() < deadline || (atLeastOne && built === 0))) {
-      const cell = skylineQueue[0];
+    while (queue.length && (performance.now() < deadline || (atLeastOne && built === 0))) {
+      const cell = queue[0];
       // Queued against an older snapshot, or already built since: skip it.
       if (cells.get(cell.key) !== cell || !skylineStale(cell)) {
-        skylineQueue.shift();
+        queue.shift();
         continue;
       }
       // Its records solved first, as far as the deadline allows: the cell waits at the
       // front of the queue for the next call to finish them. One that must be built now is.
       const buildings = cell.metrics.map(({ building }) => building);
       if (!prepareSkylineRecords(data, buildings, atLeastOne && built === 0 ? Infinity : deadline)) break;
-      skylineQueue.shift();
+      queue.shift();
       buildSkylineCell(data, cell);
       built += 1;
     }
+    return built;
+  };
+
+  /**
+   * Builds visible skyline cells that have no mesh at all yet, ahead of surface/street
+   * build jobs so buildings in a newly entered area appear within frames alongside their
+   * physics colliders. Forces at least one cell when a missing cell lies inside
+   * COLLIDER_PRIORITY_RADIUS (covering buildingLayer's collider reach).
+   */
+  const pumpMissingSkyline = (deadline: number) => {
+    if (skylineNeedsPlan()) planSkyline();
+    if (!missingSkylineQueue.length) return;
+    const data = latestSkylineData();
+    if (!data) return;
+    const cells = skylineCellsFor(data);
+    while (missingSkylineQueue.length) {
+      const front = missingSkylineQueue[0];
+      if (cells.get(front.key) === front && skylineStale(front) && !skylineMeshes.has(front.key)) break;
+      missingSkylineQueue.shift();
+    }
+    if (!missingSkylineQueue.length) return;
+    const nearest = missingSkylineQueue[0];
+    const inColliderReach = skylineCellDistanceSq(nearest.cx, nearest.cz, anchorX, anchorZ) <= COLLIDER_PRIORITY_RADIUS ** 2;
+    if (!inColliderReach && performance.now() >= deadline) return;
+    const built = drainSkylineQueue(missingSkylineQueue, data, cells, deadline, inColliderReach);
     skylineBuiltSincePlan += built;
-    if (!skylineQueue.length && skylineBuiltSincePlan) {
+    if (!missingSkylineQueue.length && !skylineQueue.length && skylineBuiltSincePlan) {
+      note('build', () => `skyline: ${skylineBuiltSincePlan} cells built, ${skylineMeshes.size} standing`);
+      skylineBuiltSincePlan = 0;
+    }
+  };
+
+  /** Builds queued skyline cells until `deadline`, at least one. */
+  const pumpSkyline = (deadline: number, atLeastOne: boolean) => {
+    if (skylineNeedsPlan()) planSkyline();
+    const data = latestSkylineData();
+    if (!data) return;
+    const cells = skylineCellsFor(data);
+    let built = drainSkylineQueue(missingSkylineQueue, data, cells, deadline, atLeastOne);
+    if (!missingSkylineQueue.length) {
+      built += drainSkylineQueue(skylineQueue, data, cells, deadline, atLeastOne && built === 0);
+    }
+    skylineBuiltSincePlan += built;
+    if (!missingSkylineQueue.length && !skylineQueue.length && skylineBuiltSincePlan) {
       note('build', () => `skyline: ${skylineBuiltSincePlan} cells built, ${skylineMeshes.size} standing`);
       skylineBuiltSincePlan = 0;
     }
@@ -3737,7 +3851,7 @@ export function createThreeWorld(
   /** Builds every queued cell straight through: a blocking rebuild, and the tests. */
   const flushSkyline = () => {
     planSkyline();
-    while (skylineQueue.length) pumpSkyline(-Infinity, true);
+    while (missingSkylineQueue.length || skylineQueue.length) pumpSkyline(-Infinity, true);
   };
 
   /** The skyline meshes a layer without `next`'s cells will need on commit: built now, a
@@ -5601,6 +5715,9 @@ export function createThreeWorld(
       }
     }
     if (street || !streetContext) return;
+    // Hand the frame back once after swapping in the new world so the next pump can
+    // fill any missing skyline cells round the player before starting the street layer.
+    yield;
     // The new world's street layer, as the player moving on would have it rebuilt. From
     // here a newer snapshot cancels only this.
     const { at, from } = streetTarget();
@@ -5612,6 +5729,7 @@ export function createThreeWorld(
     if (!forceRebuild) return;
     const near = computeNearTier();
     pendingNearKey = near.key;
+    pendingNearCells = near.cells;
     // Taken up by this job (see updateVisibleBuildings).
     forceRebuild = false;
     yield* rebuildBuildingsJob(near, true);
@@ -5690,6 +5808,7 @@ export function createThreeWorld(
       note('build', () => `buildings layer swapped in: ${jobTiming()}; ${visible.length} buildings in ${near.cells.size} cells`);
     } finally {
       pendingNearKey = null;
+      pendingNearCells = null;
       if (!committed) {
         // Whatever replaces it clears this again if it is another buildings layer.
         if (forced) forceRebuild = true;
@@ -5751,6 +5870,9 @@ export function createThreeWorld(
       if (rebuild?.queue && rebuild.incremental && scheduler.isBusy()) {
         if (queuedData) note('build', () => 'a newer snapshot replaces the one queued, which never started');
         queuedData = data;
+        // Replan immediately so missing skyline cells in the newly entered area build
+        // right away alongside their physics colliders instead of waiting for the queue.
+        skylinePlanned = false;
         return;
       }
       queuedData = null;
@@ -5760,19 +5882,25 @@ export function createThreeWorld(
       if (!rebuild?.incremental) flushSkyline();
     },
     pump(budgetMs) {
-      const deadline = performance.now() + Math.max(0, budgetMs);
+      const budget = Math.max(0, budgetMs);
+      const now = performance.now();
+      const deadline = now + budget;
       // The grass first, and a small share: what it works out is the ground under the
       // player's feet, and at a run it is a strip of texels a frame.
       const building = scheduler.isBusy() || queuedData !== null;
-      grass.fill(Math.min(building ? GRASS_FILL_BUSY_MS : GRASS_FILL_MS, Math.max(0, budgetMs)));
+      grass.fill(Math.min(building ? GRASS_FILL_BUSY_MS : GRASS_FILL_MS, budget));
+      // Visible skyline cells with no mesh at all yet go ahead of surfaces and street
+      // detail (capped to half the budget / MISSING_SKYLINE_BUDGET_MS) so buildings in a
+      // newly entered area appear within frames instead of lagging behind their colliders.
+      const missingShare = Math.min(MISSING_SKYLINE_BUDGET_MS, Math.max(0, deadline - performance.now()) * 0.5);
+      pumpMissingSkyline(performance.now() + missingShare);
       let busy = scheduler.pump(Math.max(0, deadline - performance.now()));
       // What was waiting for the scheduler: a streamed snapshot queued behind the last build,
       // or a street layer that fell due while another layer was building.
       if (!busy && (startQueued() || startStreetIfDue())) {
         busy = performance.now() < deadline ? scheduler.pump(deadline - performance.now()) : true;
       }
-      // The skyline gets the frame only once everything else has finished with it: a
-      // streamed world or a near-tier swap is what the player is waiting for.
+      // Remaining stale or hidden skyline cells build once the scheduler is idle.
       if (!busy) pumpSkyline(deadline, true);
       return busy;
     },
@@ -5834,6 +5962,20 @@ export function createThreeWorld(
       if (rebuildingAll || pendingStreet) return;
       const near = computeNearTier();
       if (!forceRebuild && (near.key === lastNearKey || near.key === pendingNearKey)) return;
+      // Moving across a cell edge while a buildings rebuild is already in flight used to
+      // cancel and discard it every 250ms, starving both near facades and the skyline.
+      // Let an overlapping build finish and commit; still replace immediately on a
+      // budget/sign change or a far jump with no overlapping cells.
+      if (!forceRebuild && pendingNearCells && rebuild?.incremental) {
+        let overlaps = false;
+        for (const key of near.cells) {
+          if (pendingNearCells.has(key)) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (overlaps) return;
+      }
       note('build', () => `buildings layer started (${forceRebuild ? 'budget or signs changed' : 'near tier moved'}): `
         + `${near.buildings.length} buildings in ${near.cells.size} cells round ${spot(anchorX, anchorZ)}`
         + (pendingNearKey !== null ? ', replacing one in flight' : ''));
@@ -5846,6 +5988,7 @@ export function createThreeWorld(
       // checks, none was ever swapped in, and the street layer waiting on it never started.
       forceRebuild = false;
       pendingNearKey = near.key;
+      pendingNearCells = near.cells;
       if (!rebuild?.incremental) {
         scheduler.flush();
         flushSkyline();
@@ -5914,7 +6057,7 @@ export function createThreeWorld(
     },
     skylinePending() {
       if (skylineNeedsPlan()) planSkyline();
-      return skylineQueue.length;
+      return missingSkylineQueue.length + skylineQueue.length;
     },
     dispose() {
       queuedData = null;

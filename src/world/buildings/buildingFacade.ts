@@ -655,6 +655,11 @@ ${ORNAMENT_BIT_GLSL}
     // Detail finer than a few centimetres (glazing bars, balusters, joints) fades to the
     // tone it averages to before it is small enough on screen to alias.
     float fine = 1.0 - smoothstep(0.02, 0.05, max(pixelX, pixelY));
+    // Distance LOD: beyond close range, drop fine procedural ornament and interior noise
+    // fetches so mid-range facades stay light and match the skyline they dissolve into.
+    const float FACADE_DETAIL_LOD_DIST = 55.0;
+    bool closeDetail = vFogDepth < FACADE_DETAIL_LOD_DIST;
+    bool microDetail = closeDetail && fine > 0.01;
 
     // The ground along the wall over its base, 0 on flat ground: on a slope the hill stands
     // against the uphill end. The plinth rises with it, from nothing where the ground is at
@@ -672,13 +677,13 @@ ${ORNAMENT_BIT_GLSL}
     bool hasShop = shopScheme > 0 && groundTop > 0.0;
 
     // ---- Wall surface ---------------------------------------------------------------
-    if (hasBit(bits, B_CLADDING)) {
+    if (microDetail && hasBit(bits, B_CLADDING)) {
       // Board and batten: a raised batten every half metre with its shadow beside it.
       float batten = mod(xs, 0.5);
       albedo *= 1.0 + 0.1 * mix(0.12, bandMask(batten, 0.06, pixelX), fine);
       albedo *= 1.0 - 0.28 * mix(0.05, bandMask(batten - 0.06, 0.025, pixelX), fine);
     }
-    if (hasBit(bits, B_RUSTICATION) && y > plinthTop && y < groundTop - BELT_HALF) {
+    if (microDetail && hasBit(bits, B_RUSTICATION) && y > plinthTop && y < groundTop - BELT_HALF) {
       float courseY = y - plinthTop;
       float course = floor(courseY / 0.42);
       float bedJoint = bandMask(mod(courseY, 0.42), 0.035, pixelY);
@@ -694,7 +699,7 @@ ${ORNAMENT_BIT_GLSL}
     // ---- Corners ----------------------------------------------------------------------
     bool quoinStart = hasBit(bits, B_QUOIN_START);
     bool quoinEnd = hasBit(bits, B_QUOIN_END);
-    if ((quoinStart || quoinEnd) && y > plinthTop && y < corniceBottom) {
+    if (closeDetail && (quoinStart || quoinEnd) && y > plinthTop && y < corniceBottom) {
       float edge = (quoinStart && quoinEnd) ? min(xs, xe) : (quoinStart ? xs : xe);
       if (hasBit(bits, B_CORNER_BOARDS)) {
         albedo = mix(albedo, trim, 1.0 - above(edge, CORNER_BOARD, pixelX));
@@ -724,7 +729,7 @@ ${ORNAMENT_BIT_GLSL}
     float v = ry - cellY * sy - wh * 0.5;
     bool inColumns = cellX >= 0.0 && cellX < columns;
 
-    if (hasBit(bits, B_PILASTERS) && inColumns && y > max(groundTop, plinthTop) + BELT_HALF && y < corniceBottom) {
+    if (closeDetail && hasBit(bits, B_PILASTERS) && inColumns && y > max(groundTop, plinthTop) + BELT_HALF && y < corniceBottom) {
       // Between two columns, never outside the first or last.
       bool between = u > 0.0 ? cellX < columns - 1.0 : cellX > 0.0;
       if (between) {
@@ -746,7 +751,7 @@ ${ORNAMENT_BIT_GLSL}
       vec3 belt = mix(trim * 0.62, trim, smoothstep(0.22, 0.32, t));
       albedo = mix(albedo, belt, bandMask(y - (groundTop - BELT_HALF), BELT_HALF * 2.0, pixelY));
     }
-    if (hasBit(bits, B_BELT_FLOORS)) {
+    if (closeDetail && hasBit(bits, B_BELT_FLOORS)) {
       float floorY = y - (vGrid.y - BASE - SILL);
       float level = floor(floorY / sy + 0.5);
       if (level >= 1.0 && level < rows) {
@@ -759,7 +764,7 @@ ${ORNAMENT_BIT_GLSL}
       float t = (y - corniceBottom) / corniceHeight;
       float tPixel = pixelY / corniceHeight;
       vec3 cornice = mix(trim * 0.5, trim, above(t, 0.17, tPixel));
-      if (hasBit(bits, B_DENTILS)) {
+      if (microDetail && hasBit(bits, B_DENTILS)) {
         float dentil = bandMask(mod(xs, 0.24), 0.12, pixelX);
         float band = above(t, 0.24, tPixel) * (1.0 - above(t, 0.44, tPixel));
         cornice = mix(cornice, mix(trim * 0.62, trim * 1.04, mix(0.5, dentil, fine)), band);
@@ -807,15 +812,17 @@ ${ORNAMENT_BIT_GLSL}
         // out as the gaps between words. None where a neon sign hangs on the band: the
         // sign is the shop's name, and lettering beside it read as a second one.
         float letters = 0.0;
-        if (!hasBit(bits, B_SIGN_BOARD)) {
-          float textHalf = min(2.1, shopWidth * 0.32);
-          float lx = localX - (shopLeft + shopWidth * 0.5 - textHalf);
-          float ly = y - (fasciaBottom + fascia * 0.28);
-          letters = bandMask(lx, textHalf * 2.0, pixelX) * bandMask(ly, fascia * 0.44, pixelY)
-            * bandMask(mod(lx, 0.24), 0.16, pixelX)
-            // Over a third of the letters gone: signage nobody has fixed.
-            * step(0.38, noiseAt(vec2(lx / 0.24, float(signIndex) * 5.0 + vFacadeParams.x)));
-          letters = mix(0.35 * bandMask(lx, textHalf * 2.0, pixelX) * bandMask(ly, fascia * 0.44, pixelY), letters, fine);
+        if (closeDetail) {
+          if (!hasBit(bits, B_SIGN_BOARD)) {
+            float textHalf = min(2.1, shopWidth * 0.32);
+            float lx = localX - (shopLeft + shopWidth * 0.5 - textHalf);
+            float ly = y - (fasciaBottom + fascia * 0.28);
+            letters = bandMask(lx, textHalf * 2.0, pixelX) * bandMask(ly, fascia * 0.44, pixelY)
+              * bandMask(mod(lx, 0.24), 0.16, pixelX)
+              // Over a third of the letters gone: signage nobody has fixed.
+              * step(0.38, noiseAt(vec2(lx / 0.24, float(signIndex) * 5.0 + vFacadeParams.x)));
+            letters = mix(0.35 * bandMask(lx, textHalf * 2.0, pixelX) * bandMask(ly, fascia * 0.44, pixelY), letters, fine);
+          }
         }
         float fasciaMask = along * bandMask(y - fasciaBottom, fascia, pixelY);
         albedo = mix(albedo, mix(board, LETTERING, letters), fasciaMask);
@@ -830,7 +837,7 @@ ${ORNAMENT_BIT_GLSL}
         float glassHalf = shopScheme == 2 ? sx * 0.5 - 0.05 : bayHalf;
         float au = abs(u);
         float glass = (1.0 - above(au, glassHalf, pixelX)) * bandMask(y - riser, glassTop - riser, pixelY);
-        if (shopScheme == 3) {
+        if (closeDetail && shopScheme == 3) {
           // A round head: the arch springs a half-bay below the glass top.
           float spring = glassTop - glassHalf;
           float archDistance = length(vec2(u, max(y - spring, 0.0)));
@@ -853,31 +860,38 @@ ${ORNAMENT_BIT_GLSL}
           float frameW = 0.06;
           float pane = (1.0 - above(au, glassHalf - frameW, pixelX))
             * bandMask(y - riser - frameW, glassTop - riser - frameW * 2.0, pixelY);
-          float bars = 0.0;
-          if (shopScheme == 1) {
-            bars = max(bars, bandMask(y - (glassTop - 0.55), 0.06, pixelY));
-            if (glassHalf > 1.1) bars = max(bars, bandMask(u + 0.03, 0.06, pixelX));
-          }
-          if (shopScheme == 3) pane = glass * (1.0 - above(length(vec2(u, max(y - (glassTop - glassHalf), 0.0))), glassHalf - frameW, pixelX));
-          // Behind the glass: shelves of goods, from the shared noise, per bay.
-          float gy = y - riser;
-          float slot = floor((u + glassHalf) / 0.32);
-          float shelfRow = floor(gy / 0.55);
-          float goods = noiseAt(vec2(slot + cellX * 7.0 + vFacadeParams.x, shelfRow + 11.0));
-          float shelf = bandMask(mod(gy, 0.55), 0.04, pixelY) * step(gy, 1.7);
-          // Grey, half-empty shelves: most of a bay's slots hold nothing.
-          float stocked = step(0.62, goods);
-          vec3 interior = mix(vec3(0.34, 0.32, 0.29), vec3(0.27, 0.29, 0.3), goods) * (0.35 + 0.4 * goods * stocked);
-          interior = mix(interior, vec3(0.5, 0.5, 0.47), step(1.7, gy) * 0.35);
-          interior = mix(interior, vec3(0.08), shelf * fine);
           vec3 sky = mix(mix(baseWallColor * 0.12, vec3(0.08, 0.12, 0.16), 0.55), uSkyColor * 0.5, 0.35);
-          // Most bays dark, by day and nearly all of them at night: closed, or gone.
-          float shopLit = step(noiseAt(vec2(cellX + 23.0, vFacadeParams.x + 5.0)), mix(0.4, 0.1, uNightFactor));
-          vec3 glassColor = mix(mix(sky, GRIME, 0.3), interior * 0.4, 0.3);
-          albedo = mix(albedo, SHOP_FRAME, glass - pane);
-          albedo = mix(albedo, glassColor, pane);
-          albedo = mix(albedo, SHOP_FRAME, bars * pane);
-          emissive += SHOP_LIGHT * interior * SHOP_GLOW * glowScale * shopLit * pane * (1.0 - bars);
+          if (closeDetail) {
+            float bars = 0.0;
+            if (shopScheme == 1) {
+              bars = max(bars, bandMask(y - (glassTop - 0.55), 0.06, pixelY));
+              if (glassHalf > 1.1) bars = max(bars, bandMask(u + 0.03, 0.06, pixelX));
+            }
+            if (shopScheme == 3) pane = glass * (1.0 - above(length(vec2(u, max(y - (glassTop - glassHalf), 0.0))), glassHalf - frameW, pixelX));
+            // Behind the glass: shelves of goods, from the shared noise, per bay.
+            float gy = y - riser;
+            float slot = floor((u + glassHalf) / 0.32);
+            float shelfRow = floor(gy / 0.55);
+            float goods = noiseAt(vec2(slot + cellX * 7.0 + vFacadeParams.x, shelfRow + 11.0));
+            float shelf = bandMask(mod(gy, 0.55), 0.04, pixelY) * step(gy, 1.7);
+            // Grey, half-empty shelves: most of a bay's slots hold nothing.
+            float stocked = step(0.62, goods);
+            vec3 interior = mix(vec3(0.34, 0.32, 0.29), vec3(0.27, 0.29, 0.3), goods) * (0.35 + 0.4 * goods * stocked);
+            interior = mix(interior, vec3(0.5, 0.5, 0.47), step(1.7, gy) * 0.35);
+            interior = mix(interior, vec3(0.08), shelf * fine);
+            // Most bays dark, by day and nearly all of them at night: closed, or gone.
+            float shopLit = step(noiseAt(vec2(cellX + 23.0, vFacadeParams.x + 5.0)), mix(0.4, 0.1, uNightFactor));
+            vec3 glassColor = mix(mix(sky, GRIME, 0.3), interior * 0.4, 0.3);
+            albedo = mix(albedo, SHOP_FRAME, glass - pane);
+            albedo = mix(albedo, glassColor, pane);
+            albedo = mix(albedo, SHOP_FRAME, bars * pane);
+            emissive += SHOP_LIGHT * interior * SHOP_GLOW * glowScale * shopLit * pane * (1.0 - bars);
+          } else {
+            vec3 glassColor = mix(mix(sky, GRIME, 0.3), vec3(0.14), 0.3);
+            albedo = mix(albedo, SHOP_FRAME, glass - pane);
+            albedo = mix(albedo, glassColor, pane);
+            emissive += SHOP_LIGHT * 0.12 * SHOP_GLOW * glowScale * pane * uNightFactor;
+          }
         }
       }
     }
@@ -912,43 +926,45 @@ ${ORNAMENT_BIT_GLSL}
       if (!shopStorey && !cellOverlapsDoor && !buried) {
         float hw = ww * 0.5;
         float hh = wh * 0.5;
-        float surround = hasBit(bits, B_SURROUND) ? SURROUND : 0.0;
-        if (surround > 0.0) {
-          float outer = bandMask(u + hw + surround, ww + surround * 2.0, pixelX)
-            * bandMask(v + hh + surround, wh + surround * 2.0, pixelY);
-          albedo = mix(albedo, trim, outer);
-        }
-        float headTop = hh + surround;
-        if (hasBit(bits, B_LINTEL)) {
-          float capHalf = hw + surround + 0.08;
-          float cap = bandMask(u + capHalf, capHalf * 2.0, pixelX) * bandMask(v - headTop, LINTEL, pixelY);
-          float underside = 1.0 - above(v, headTop + 0.04, pixelY);
-          albedo = mix(albedo, mix(trim * 1.06, trim * 0.6, underside), cap);
-          headTop += LINTEL;
-          // A pediment over the first floor's windows only: the piano nobile.
-          if (hasBit(bits, B_PEDIMENT) && cellY > 0.5 && cellY < 1.5) {
-            float pedimentHalf = capHalf + 0.04;
-            float pv = v - headTop;
-            float rake = pv / PEDIMENT + abs(u) / pedimentHalf;
-            float rakePixel = pixelY / PEDIMENT + pixelX / pedimentHalf;
-            float inside = above(pv, 0.0, pixelY) * (1.0 - above(rake, 1.0, rakePixel));
-            float tympanum = above(pv, 0.07, pixelY) * (1.0 - above(rake, 0.74, rakePixel));
-            albedo = mix(albedo, trim * 1.04, inside);
-            albedo = mix(albedo, trim * 0.8, tympanum);
+        float surround = closeDetail && hasBit(bits, B_SURROUND) ? SURROUND : 0.0;
+        if (closeDetail) {
+          if (surround > 0.0) {
+            float outer = bandMask(u + hw + surround, ww + surround * 2.0, pixelX)
+              * bandMask(v + hh + surround, wh + surround * 2.0, pixelY);
+            albedo = mix(albedo, trim, outer);
           }
-        }
-        if (hasBit(bits, B_KEYSTONE) && surround > 0.0) {
-          float kv = v - (hh - 0.02);
-          float keyHalf = 0.07 + kv * 0.2;
-          float key = bandMask(kv, surround + 0.12, pixelY) * (1.0 - above(abs(u), keyHalf, pixelX));
-          albedo = mix(albedo, trim * 1.1, key);
-        }
-        if (hasBit(bits, B_SILL)) {
-          float ledgeHalf = hw + surround + 0.06;
-          float ledgeTop = -hh - surround;
-          float across = bandMask(u + ledgeHalf, ledgeHalf * 2.0, pixelX);
-          albedo = mix(albedo, albedo * 0.72, across * bandMask(v - (ledgeTop - SILL_LEDGE - 0.08), 0.08, pixelY));
-          albedo = mix(albedo, trim * 1.08, across * bandMask(v - (ledgeTop - SILL_LEDGE), SILL_LEDGE, pixelY));
+          float headTop = hh + surround;
+          if (hasBit(bits, B_LINTEL)) {
+            float capHalf = hw + surround + 0.08;
+            float cap = bandMask(u + capHalf, capHalf * 2.0, pixelX) * bandMask(v - headTop, LINTEL, pixelY);
+            float underside = 1.0 - above(v, headTop + 0.04, pixelY);
+            albedo = mix(albedo, mix(trim * 1.06, trim * 0.6, underside), cap);
+            headTop += LINTEL;
+            // A pediment over the first floor's windows only: the piano nobile.
+            if (hasBit(bits, B_PEDIMENT) && cellY > 0.5 && cellY < 1.5) {
+              float pedimentHalf = capHalf + 0.04;
+              float pv = v - headTop;
+              float rake = pv / PEDIMENT + abs(u) / pedimentHalf;
+              float rakePixel = pixelY / PEDIMENT + pixelX / pedimentHalf;
+              float inside = above(pv, 0.0, pixelY) * (1.0 - above(rake, 1.0, rakePixel));
+              float tympanum = above(pv, 0.07, pixelY) * (1.0 - above(rake, 0.74, rakePixel));
+              albedo = mix(albedo, trim * 1.04, inside);
+              albedo = mix(albedo, trim * 0.8, tympanum);
+            }
+          }
+          if (hasBit(bits, B_KEYSTONE) && surround > 0.0) {
+            float kv = v - (hh - 0.02);
+            float keyHalf = 0.07 + kv * 0.2;
+            float key = bandMask(kv, surround + 0.12, pixelY) * (1.0 - above(abs(u), keyHalf, pixelX));
+            albedo = mix(albedo, trim * 1.1, key);
+          }
+          if (hasBit(bits, B_SILL)) {
+            float ledgeHalf = hw + surround + 0.06;
+            float ledgeTop = -hh - surround;
+            float across = bandMask(u + ledgeHalf, ledgeHalf * 2.0, pixelX);
+            albedo = mix(albedo, albedo * 0.72, across * bandMask(v - (ledgeTop - SILL_LEDGE - 0.08), 0.08, pixelY));
+            albedo = mix(albedo, trim * 1.08, across * bandMask(v - (ledgeTop - SILL_LEDGE), SILL_LEDGE, pixelY));
+          }
         }
 
         float openingMask = bandMask(u + hw, ww, pixelX) * bandMask(v + hh, wh, pixelY);
@@ -960,31 +976,36 @@ ${ORNAMENT_BIT_GLSL}
           * bandMask(v + hh - frameWidth, wh - frameWidth * 2.0, pixelY);
         float frameMask = openingMask - paneMask;
         // A shallow reveal shadow along the head of a plain opening.
-        float headShadow = surround > 0.0 ? 0.0 : (1.0 - openingMask)
+        float headShadow = (!closeDetail || surround > 0.0) ? 0.0 : (1.0 - openingMask)
           * bandMask(u + hw, ww, pixelX)
           * bandMask(v - hh, 0.07, pixelY);
         float bars = 0.0;
-        if (hasBit(bits, B_GLAZING_MULLION)) bars = max(bars, bandMask(u + 0.025, 0.05, pixelX));
-        if (hasBit(bits, B_GLAZING_TRANSOM)) bars = max(bars, bandMask(v - (hh - wh * 0.32) + 0.025, 0.05, pixelY));
-        bars *= paneMask * fine;
+        if (microDetail) {
+          if (hasBit(bits, B_GLAZING_MULLION)) bars = max(bars, bandMask(u + 0.025, 0.05, pixelX));
+          if (hasBit(bits, B_GLAZING_TRANSOM)) bars = max(bars, bandMask(v - (hh - wh * 0.32) + 0.025, 0.05, pixelY));
+          bars *= paneMask * fine;
+        }
 
-        // One texel per integer cell step, offset by the wall's own whole-texel key
-        // (see windowNoiseKey; rounded because even a constant varying can arrive a
-        // hair off its value) and sampled at the texel centre, so NearestFilter never
-        // rounds onto a neighbour. RepeatWrapping tiles walls wider than the texture.
-        float noiseKey = floor(vFacadeParams.x + 0.5);
-        vec2 noiseCell = vec2(cellX, cellY)
-          + vec2(mod(noiseKey, ${NOISE_TEXTURE_SIZE.toFixed(1)}), floor(noiseKey / ${NOISE_TEXTURE_SIZE.toFixed(1)}))
-          + 0.5;
         // Only the one window facadeRecords chose, in the top row: aFacadeParams.z is its
         // column plus one, 0 on the nine walls in ten that have none lit.
         float lit = (vFacadeParams.z > 0.5 && abs(cellX - (vFacadeParams.z - 1.0)) < 0.5 && abs(cellY - (rows - 1.0)) < 0.5) ? 1.0 : 0.0;
-        // What is behind a lit pane, from a second texel unrelated to the first: a
-        // few rooms lit by a screen or an LED ceiling light, a few behind curtains.
-        // One flat colour for every lit window is what made a block read as a grid.
-        float roomVal = texture2D(uNoise, (noiseCell + vec2(17.0, 29.0)) / ${NOISE_TEXTURE_SIZE.toFixed(1)}).r;
-        vec3 litColor = mix(uWindowColor, vec3(0.78, 0.86, 1.0), step(0.82, roomVal) * uWindowVariety);
-        litColor *= 1.0 - step(roomVal, 0.12) * 0.4 * uWindowVariety;
+        vec3 litColor = uWindowColor;
+        if (lit > 0.5) {
+          // One texel per integer cell step, offset by the wall's own whole-texel key
+          // (see windowNoiseKey; rounded because even a constant varying can arrive a
+          // hair off its value) and sampled at the texel centre, so NearestFilter never
+          // rounds onto a neighbour. RepeatWrapping tiles walls wider than the texture.
+          float noiseKey = floor(vFacadeParams.x + 0.5);
+          vec2 noiseCell = vec2(cellX, cellY)
+            + vec2(mod(noiseKey, ${NOISE_TEXTURE_SIZE.toFixed(1)}), floor(noiseKey / ${NOISE_TEXTURE_SIZE.toFixed(1)}))
+            + 0.5;
+          // What is behind a lit pane, from a second texel unrelated to the first: a
+          // few rooms lit by a screen or an LED ceiling light, a few behind curtains.
+          // One flat colour for every lit window is what made a block read as a grid.
+          float roomVal = texture2D(uNoise, (noiseCell + vec2(17.0, 29.0)) / ${NOISE_TEXTURE_SIZE.toFixed(1)}).r;
+          litColor = mix(uWindowColor, vec3(0.78, 0.86, 1.0), step(0.82, roomVal) * uWindowVariety);
+          litColor *= 1.0 - step(roomVal, 0.12) * 0.4 * uWindowVariety;
+        }
         // Unlit glazing picks up a little of the sky it faces, so daytime windows
         // read as reflective glass rather than black holes punched in the wall.
         vec3 darkGlass = mix(
@@ -1002,7 +1023,7 @@ ${ORNAMENT_BIT_GLSL}
         emissive += litColor * uWindowGlow * glowScale * lit * (paneMask - bars);
 
         // French balconies: a low iron railing across the upper floors' windows.
-        if (hasBit(bits, B_RAILINGS) && cellY > 0.5) {
+        if (closeDetail && hasBit(bits, B_RAILINGS) && cellY > 0.5) {
           float railHalf = hw + 0.05;
           float rv = v + hh;
           float span = bandMask(u + railHalf, railHalf * 2.0, pixelX) * bandMask(rv + 0.02, 0.8, pixelY);
@@ -1018,10 +1039,13 @@ ${ORNAMENT_BIT_GLSL}
     // ---- Door assembly ------------------------------------------------------------------
     if (hasDoor && abs(dx) <= zoneHalf + 0.12 && y >= doorBottom - 0.02 && y <= zoneTop) {
       float adx = abs(dx);
+      bool onDoor = adx <= doorHalf && y >= doorBottom && y <= doorTop;
       // Whether anyone is home behind this door: the fanlight, the door's glass and its
       // lamp are lit for a few doors in a street at night, as the windows over them are,
       // not for every one of them.
-      float doorLit = step(noiseAt(vec2(floor(vDoorRect.x * 3.0) + 41.0, vFacadeParams.x + 9.0)), mix(0.3, 0.08, uNightFactor));
+      float doorLit = (closeDetail || (onDoor && vDoorGlass.x > 0.0))
+        ? step(noiseAt(vec2(floor(vDoorRect.x * 3.0) + 41.0, vFacadeParams.x + 9.0)), mix(0.3, 0.08, uNightFactor))
+        : 0.0;
       if (shopDoor) {
         // The shop door's own transom, up to the display glass.
         float transom = (1.0 - above(adx, doorHalf, pixelX)) * bandMask(y - doorTop, glassTop - doorTop, pixelY);
@@ -1029,7 +1053,7 @@ ${ORNAMENT_BIT_GLSL}
         albedo = mix(albedo, SHOP_FRAME, transom);
         albedo = mix(albedo, mix(SHOP_FRAME, uSkyColor * 0.4, 0.5), pane);
         emissive += SHOP_LIGHT * 0.25 * SHOP_GLOW * glowScale * pane;
-      } else {
+      } else if (closeDetail) {
         bool arched = hasBit(bits, B_ARCHED_PORTAL);
         float rise = max(y - doorTop, 0.0);
         float archDistance = length(vec2(dx, rise));
@@ -1064,7 +1088,6 @@ ${ORNAMENT_BIT_GLSL}
         }
       }
 
-      bool onDoor = adx <= doorHalf && y >= doorBottom && y <= doorTop;
       if (onDoor) {
         float styleShade = 0.82 + vDoorStyle.x * 0.045;
         // vDoorStyle.w is the door's own swatch in uDoorPalette (see doorSwatchIndex),
@@ -1073,15 +1096,17 @@ ${ORNAMENT_BIT_GLSL}
         vec3 doorColor = vDoorStyle.w < 0.0 ? uDoorColor : uDoorPalette[doorSwatch];
         albedo = doorColor * styleShade;
 
-        float doorLocalX = (dx + doorHalf) / max(vDoorRect.z, 0.001);
-        float panelLineDistance = abs(fract(doorLocalX * max(vDoorStyle.z, 1.0)) - 0.5);
-        if (panelLineDistance > 0.5 - vDoorStyle.y) {
-          albedo *= 0.55;
+        if (closeDetail) {
+          float doorLocalX = (dx + doorHalf) / max(vDoorRect.z, 0.001);
+          float panelLineDistance = abs(fract(doorLocalX * max(vDoorStyle.z, 1.0)) - 0.5);
+          if (panelLineDistance > 0.5 - vDoorStyle.y) {
+            albedo *= 0.55;
+          }
+          // A rail across the leaf at lock height and a kick plate, so a solid door reads
+          // as panelled joinery rather than a painted rectangle.
+          float doorY = y - doorBottom;
+          albedo *= 1.0 - 0.3 * max(bandMask(doorY - 0.98, 0.07, pixelY), bandMask(doorY, 0.14, pixelY)) * fine;
         }
-        // A rail across the leaf at lock height and a kick plate, so a solid door reads
-        // as panelled joinery rather than a painted rectangle.
-        float doorY = y - doorBottom;
-        albedo *= 1.0 - 0.3 * max(bandMask(doorY - 0.98, 0.07, pixelY), bandMask(doorY, 0.14, pixelY)) * fine;
 
         // A door's own glazed pane (see doorPlacement.ts's glassPaneForDoor) — sized and
         // vertically offset relative to the door rect, so it's always a sub-region of the

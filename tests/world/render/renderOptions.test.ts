@@ -100,9 +100,9 @@ describe('render options', () => {
     expect(at({ lighting: 'full' })).toMatchObject({ simpleLighting: false, surfacePatterns: true });
     expect(at({ lighting: 'simple' })).toMatchObject({ simpleLighting: true, surfacePatterns: false });
     expect(at({ propDensity: 'dense' }).propDensity).toBeGreaterThan(at({ propDensity: 'sparse' }).propDensity);
-    // Full facades: a share of the detail distance, half of it as every tier drew before.
+    // Full facades: a share of the detail distance, tightened to keep fewer blocks in full facades.
     const facades = (facadeDistance: 'near' | 'medium' | 'far') => at({ facadeDistance }).nearBuildingDistance;
-    expect(facades('medium')).toBe(Math.round(at({}).buildingDistance / 2));
+    expect(facades('medium')).toBe(Math.round(at({}).buildingDistance * 0.32));
     expect(facades('near')).toBeLessThan(facades('medium'));
     expect(facades('far')).toBeGreaterThan(facades('medium'));
     expect(at({ distantBuildings: 'matched' }).matchedSkyline).toBe(true);
@@ -194,11 +194,11 @@ describe('render options', () => {
       secondaryDetails: false,
     });
     expect(disabled.pixelRatioCap).toBe(1.5);
-    expect(low.facadeInstances).toBe(Math.round(6_000 * 0.35));
+    expect(low.facadeInstances).toBe(Math.round(3_500 * 0.35));
     // The distance stops at three quarters: below it the near buildings' edge came in to
     // a couple of blocks for little saved.
     expect(low.buildingDistance).toBe(Math.round(500 * 0.75));
-    expect(low.nearBuildingDistance).toBe(Math.round(low.buildingDistance / 2));
+    expect(low.nearBuildingDistance).toBe(Math.round(low.buildingDistance * 0.32));
     expect(low.secondaryDetails).toBe(false);
   });
 
@@ -367,6 +367,27 @@ describe('terrain settings', () => {
     expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).quality).toBe('balanced');
     // A Flat stamped by the Hills move's build was chosen then, and the new stamp keeps it.
     expect(loadRenderOptions(stored({ ...balancedThen, revision: 1, terrain: { ...balancedThen.terrain, elevation: 0 } })).terrain.elevation).toBe(0);
+  });
+
+  it('moves Performance facade defaults stored before revision 4 onto near and simple, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    const oldPerformance = { ...DEFAULT_RENDER_OPTIONS, facadeDistance: 'medium' as const, distantBuildings: 'matched' as const };
+    for (const revision of [undefined, 2, 3]) {
+      const moved = loadRenderOptions(stored({ ...oldPerformance, revision }));
+      expect(moved.facadeDistance).toBe('near');
+      expect(moved.distantBuildings).toBe('simple');
+    }
+    // An explicit non-default choice on Performance stays.
+    expect(loadRenderOptions(stored({ ...oldPerformance, facadeDistance: 'far', revision: 3 })).facadeDistance).toBe('far');
+    // Balanced keeps medium and matched.
+    const balanced = loadRenderOptions(stored({ ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'balanced'), revision: 3 }));
+    expect(balanced).toMatchObject({ facadeDistance: 'medium', distantBuildings: 'matched' });
+    // Saved under revision 4, medium and matched on Performance are deliberate choices and stay.
+    const setItem = vi.fn();
+    saveRenderOptions({ setItem }, oldPerformance);
+    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] })).toMatchObject({
+      facadeDistance: 'medium', distantBuildings: 'matched',
+    });
   });
 
   it('round-trips through storage', () => {
