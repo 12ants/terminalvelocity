@@ -19,8 +19,9 @@ narrow:
 - **Performance is the default tier since 2026-11-29** (16 m ground grid, Lambert ground,
   450 m sight line, no drawing under the loading curtain;
   [`logs/2026-11-29-performance-default.md`](../logs/2026-11-29-performance-default.md)).
-  Left from that pass: `perf:baseline`'s scenario names still say `initial-balanced` for
-  what is now not the default. The landuse is a mesh per tile and variant since the same
+  `perf:baseline`'s default scenario is now `initial-default` (was `initial-balanced`, which
+  measured a tier that is no longer the default); `initial-balanced` remains as an explicit
+  Balanced-tier scenario. The landuse is a mesh per tile and variant since the same
   day, without the surface patterns; with them (Balanced, High) it is still a draw call
   and a material per polygon, since each pattern's frame is the polygon's own uniform
   ([`logs/2026-11-29-facades-and-fast-driving.md`](../logs/2026-11-29-facades-and-fast-driving.md)).

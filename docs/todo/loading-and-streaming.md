@@ -3,6 +3,15 @@
 First load, the tile and snapshot caches, Hills reloads. Part of the [backlog](README.md);
 anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
 
+- **Houses are not the load-in bottleneck; surfaces are** (measured 2026-12-03,
+  `pnpm perf:build`, Nacka, flat world). A full build is ~8 s over ~4450 slices, of which
+  the near tier is 53 buildings and the skyline ~0.3 s; the rest is roads (889), parks
+  (477), water and ground. The first-load world swaps in only at commit, so reordering the
+  build cannot make houses appear sooner — the lever is cutting total build work, chiefly
+  the cross-snapshot surface reuse below. `buildBuildingsInto` was trimmed (one
+  `buildingRecord` per building instead of two, the memoized terrain index reused); the
+  fingerprint is unchanged (`453b6234`), so it is a tidy-up, not a speed-up.
+
 - Persist the tile cache to IndexedDB so a reload of the same area is instant. A cheaper
   first step: let `vendor/sw.js` answer `/worldcache/` cache-first under a versioned name.
 - Left from the 2026-11-08 load pass (details in

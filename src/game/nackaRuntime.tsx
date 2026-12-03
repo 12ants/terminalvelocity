@@ -300,8 +300,9 @@ import {
   createBoxmanAnimator, stepBoxmanAnimator, type BoxmanClip, type BoxmanMotion,
 } from '@/game/player/boxmanAnimation';
 import { chooseVehicleRemovalExit, chooseVehicleExit, createVehicleInteraction, nearestDriverEntrance, occupantWorldPose, requestVehicleExit, stepVehicleInteraction, vehiclePointVelocity, type VehicleInteraction } from '@/game/vehicles/gtaVehicleInteraction';
+import { freecamMove, integrateFreecamLook, seedFreecamLook } from '@/game/freecamFlight';
 import {
-  applyLookDelta, createLookState, LOOK, recentreLook, steerWalker, type LookState,
+  applyLookDelta, createLookState, recentreLook, steerWalker, type LookState,
 } from '@/game/player/lookControls';
 import { GTA_VEHICLES, MAX_GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { instantiateGtaVehicleScene } from '@/game/vehicles/gtaVehicleModel';
@@ -6149,8 +6150,9 @@ function WorldScene({
         // rotation channels, which the chase/orbit rigs set as a quaternion and
         // leave in whatever Euler order they please.
         const facing = state.camera.getWorldDirection(new THREE.Vector3());
-        freecamYawRef.current = Math.atan2(-facing.x, -facing.z);
-        freecamPitchRef.current = Math.asin(THREE.MathUtils.clamp(facing.y, -1, 1));
+        const seeded = seedFreecamLook(facing);
+        freecamYawRef.current = seeded.yaw;
+        freecamPitchRef.current = seeded.pitch;
       }
       // Integrated against the real frame time, not `dt`.
       //
@@ -6166,36 +6168,17 @@ function WorldScene({
       // is just far enough out to cover any frame a player would sit through.
       const lookDt = Math.min(rawDelta, FREECAM.maxLookStep);
       // The drag aims it too: the touch look pad is the only way to on a phone.
-      freecamYawRef.current += input.lookX * FREECAM.lookSpeed * lookDt - lookDx * LOOK.yawPerPixel;
-      freecamPitchRef.current = THREE.MathUtils.clamp(
-        freecamPitchRef.current + input.lookY * FREECAM.lookSpeed * lookDt - lookDy * LOOK.yawPerPixel,
-        -FREECAM.maxPitch,
-        FREECAM.maxPitch,
+      const look = integrateFreecamLook(
+        { yaw: freecamYawRef.current, pitch: freecamPitchRef.current },
+        { lookX: input.lookX, lookY: input.lookY, lookDx, lookDy, lookDt },
       );
-      // The camera looks down its own -Z, so this is that axis expressed from yaw/pitch.
-      // It used to be built without the negations, which pointed it exactly backwards:
-      // W flew away from whatever you had lined up in view, and S flew toward it.
-      const cosPitch = Math.cos(freecamPitchRef.current);
-      const flyForward = new THREE.Vector3(
-        -Math.sin(freecamYawRef.current) * cosPitch,
-        Math.sin(freecamPitchRef.current),
-        -Math.cos(freecamYawRef.current) * cosPitch,
-      );
-      const flyRight = new THREE.Vector3(
-        Math.cos(freecamYawRef.current),
-        0,
-        -Math.sin(freecamYawRef.current),
-      );
-      const move = new THREE.Vector3();
-      move.addScaledVector(flyForward, input.forward);
-      move.addScaledVector(flyRight, -input.turn);
-      // Vertical is its own axis rather than part of the normalized heading, so rising
-      // while flying forward does not slow the forward run to keep the total at one.
-      const vertical = input.vertical;
-      if (move.lengthSq() > 0) move.normalize();
-      move.y += vertical;
+      freecamYawRef.current = look.yaw;
+      freecamPitchRef.current = look.pitch;
+      const move = freecamMove(look, { forward: input.forward, turn: input.turn, vertical: input.vertical });
       const speed = (input.boost ? FREECAM.boostSpeed : FREECAM.speed) * dt;
-      freecamPositionRef.current.addScaledVector(move, speed);
+      freecamPositionRef.current.x += move.x * speed;
+      freecamPositionRef.current.y += move.y * speed;
+      freecamPositionRef.current.z += move.z * speed;
       state.camera.position.copy(freecamPositionRef.current);
       state.camera.rotation.order = 'YXZ';
       state.camera.rotation.set(freecamPitchRef.current, freecamYawRef.current, 0);

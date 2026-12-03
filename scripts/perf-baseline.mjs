@@ -11,6 +11,7 @@ const WORLD_READY_TIMEOUT_MS = 240_000;
 const STREAM_REPLACEMENT_TIMEOUT_MS = 300_000;
 
 const SCENARIOS = {
+  'initial-default': { quality: 'performance', waitForReplacement: false },
   'initial-balanced': { quality: 'balanced', waitForReplacement: false },
   'initial-performance': { quality: 'performance', waitForReplacement: false },
   'opening-bus-stream': { quality: 'balanced', waitForReplacement: true },
@@ -72,7 +73,7 @@ function parseOptions(argv) {
     outputDir: DEFAULT_OUTPUT_DIR,
     baseUrl: parseBaseUrl(DEFAULT_BASE_URL),
     viewport: DEFAULT_VIEWPORT,
-    scenarios: ['initial-balanced'],
+    scenarios: ['initial-default'],
     warmupSeconds: DEFAULT_WARMUP_SECONDS,
     durationSeconds: DEFAULT_DURATION_SECONDS,
     revision: 'local',

@@ -3454,12 +3454,13 @@ export function createThreeWorld(
         roof.name = `world:roof:${building.id}`;
         roof.castShadow = true;
         roof.receiveShadow = true;
+        const record = buildingRecord(building, data.source);
         roof.userData[INSPECTION_USER_DATA_KEY] = {
-          ...buildingRecord(building, data.source),
+          ...record,
           category: 'roof',
           title: `Roof ${building.id}`,
           properties: {
-            ...buildingRecord(building, data.source).properties,
+            ...record.properties,
             roofStyle: building.appearance?.roofShape
               ?? String(building.properties['roof:shape'] ?? 'unknown'),
             roofShape,
@@ -3485,7 +3486,7 @@ export function createThreeWorld(
         buildingsGroup.add(mesh);
       }
     }
-    if (anyWalls && buildingTerrainIndexFor(data).elevation) {
+    if (anyWalls && terrainIndex.elevation) {
       yield;
       const plinths = buildPlinthGeometry(visibleBuildings.map((building) => ({
         ring: building.rings[0] ?? [],

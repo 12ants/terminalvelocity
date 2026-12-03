@@ -9,6 +9,27 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 
 ## Repository
 
+- 2026-12-03: added the first tests for `world/orientedRect.ts` (the minimum-area oriented
+  rectangle behind building colliders): area, oriented rectangle, and containment. See
+  [`logs/2026-12-03-orientedrect-tests.md`](logs/2026-12-03-orientedrect-tests.md).
+- 2026-12-03: fixed a minute-carry bug in `formatClock` (the time-of-day readout printed
+  "23:00" for 23:59.64 instead of "00:00") and added the module's first test. See
+  [`logs/2026-12-03-formatclock-carry.md`](logs/2026-12-03-formatclock-carry.md).
+- 2026-12-03: measured where house load-in time goes (`pnpm perf:build`): a full build is
+  ~8 s, of which the near tier + skyline (the houses) are ~2-3% and surfaces the rest; the
+  first-load world swaps in only at commit, so the lever is total build work, not build
+  order. `buildBuildingsInto` was trimmed (one `buildingRecord` per building, memoized
+  terrain index reused), fingerprint unchanged. See
+  [`logs/2026-12-03-building-build-trim.md`](logs/2026-12-03-building-build-trim.md).
+- 2026-12-03: the freecam's flight maths moved out of `nackaRuntime.tsx`'s frame loop into
+  `game/freecamFlight.ts` (pure, unit-tested), the same pattern as `cameraRig.ts` /
+  `nearbyPlaces.ts`; the runtime keeps only the imperative shell. See
+  [`logs/2026-12-03-freecam-flight-extraction.md`](logs/2026-12-03-freecam-flight-extraction.md).
+- 2026-12-03: `perf:baseline`'s default scenario is `initial-default` (the Performance
+  tier, the default since 2026-11-29), with `initial-balanced` kept as an explicit
+  Balanced-tier scenario; the Playwright dev server now ignores `.worktrees/` so creating
+  a worktree mid-run no longer full-reloads the page under a spec. See
+  [`logs/2026-12-03-perf-scenario-and-worktree-watch.md`](logs/2026-12-03-perf-scenario-and-worktree-watch.md).
 - Split from nacka on 2026-10-28 without the Author Studio. `src/` is organized as
   `game/` (camera, vehicles, player, quests), `world/` (terrain, roads, buildings, props,
   render, providers, procedural) and `ui/`; world styling rules moved out of the game

@@ -17,8 +17,7 @@ test('boots in zen mode; Z reveals and re-hides HUD regions', async ({ page }) =
 });
 
 test('Escape closes the active overlay and restores focus', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
+  await gotoWorldReady(page);
   await page.keyboard.press('z');
   const trigger = page.getByRole('button', { name: 'World settings' });
   await trigger.evaluate((button: HTMLButtonElement) => {
@@ -33,8 +32,7 @@ test('Escape closes the active overlay and restores focus', async ({ page }) => 
 
 test('1024x768 keeps desktop actions reachable', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
-  await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
+  await gotoWorldReady(page);
   await page.keyboard.press('z');
   const actions = page.getByRole('navigation', { name: 'Game actions' });
   await expect(actions).toBeVisible();
