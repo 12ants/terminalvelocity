@@ -148,7 +148,9 @@ describe('getFacadeProfile', () => {
     const materialsMap = new Map<string, THREE.ShaderMaterial>();
     const mat1 = getOrCreateFacadeMaterial('default', profile, materialsMap);
     expect(mat1).toBeInstanceOf(THREE.ShaderMaterial);
-    expect(materialsMap.get('default')).toBe(mat1);
+    // The cache key carries the shading mode (see getOrCreateFacadeMaterial), so the
+    // default (smooth) material is stored under 'default:smooth'.
+    expect(materialsMap.get('default:smooth')).toBe(mat1);
 
     const mat2 = getOrCreateFacadeMaterial('default', profile, materialsMap);
     expect(mat2).toBe(mat1); // should return cached instance

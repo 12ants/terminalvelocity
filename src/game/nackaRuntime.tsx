@@ -57,6 +57,7 @@ import type { LngLat, LocalPoint, WorldData, WorldDataCorridor, WorldLabel, Worl
 import { roadElevationAtPoint } from '@/world/roads/roadElevationProfile';
 import { composeGroundHeight, isUnderTubeRoof } from '@/world/roads/tunnelGround';
 import { installTunnelDebugBridge } from '@/game/tunnelDebugBridge';
+import { installTrafficDebugBridge } from '@/game/trafficDebugBridge';
 import { regroundFeetY } from '@/game/player/reground';
 import { createTrainLayer, type TrainLayer } from '@/game/vehicles/trainLayer';
 import { createPlaceLayer, type PlaceLayer, type PlaceSpotTarget } from '@/game/places/placeLayer';
@@ -312,8 +313,13 @@ import {
   standingOccupant, stepCabinScript, walkCabin, type CabinOccupant,
 } from '@/game/vehicles/winnebagoCabin';
 import {
-  createGtaVehicle, gtaVehicleSpeed, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle, wreckGtaVehicle, type GtaVehicle,
+  createGtaVehicle, createTrafficVehicle, gtaVehicleSpeed, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle,
+  wreckGtaVehicle, type GtaVehicle,
 } from '@/game/vehicles/gtaVehicles';
+import {
+  instantiateTrafficScene, prepareTrafficScene, resolveTrafficCellSpot, trafficCellHasCar, trafficCellKey,
+  TRAFFIC_CELL_SIZE, TRAFFIC_MODELS, type TrafficSpot,
+} from '@/game/vehicles/trafficVehicles';
 import { createCrtTelevision, type CrtTelevision } from '@/game/crtTelevision/crtTelevision';
 import { crtTelevisionSpots, pickCrtSpot } from '@/game/crtTelevision/crtTelevisionPlacement';
 import {
@@ -724,7 +730,22 @@ const GTA_VEHICLE_LAYOUT: Record<GtaVehicleKind, {
   airplane: { side: 1.4, back: -2.6, reach: 4.4, spawnAhead: 8, buttonLift: 2.5 },
   // Parked far enough off that its four-metre nose is clear of the player.
   winnebago: { side: 2.2, back: 0, reach: 3.4, spawnAhead: 8, buttonLift: 3.2 },
+  // The ambient cars are never spawned by hand, so the spawn-ahead is unused; the reach and
+  // button height match a saloon's.
+  traffic: { side: 1.9, back: 0, reach: 3.4, spawnAhead: 6, buttonLift: 1.8 },
 };
+
+/**
+ * The ambient parked cars (trafficVehicles.ts): how many stand in the world at once, how
+ * near and far from the player they are kept, and how often one is added. Sparse by design:
+ * a handful of parked cars along the streets, streamed in and out as the player moves so the
+ * body count stays bounded.
+ */
+const TRAFFIC_TARGET = 7;
+const TRAFFIC_SPAWN_RADIUS = 170;
+const TRAFFIC_DESPAWN_RADIUS = 240;
+const TRAFFIC_MIN_PLAYER_DISTANCE = 18;
+const TRAFFIC_SPAWN_INTERVAL_MS = 900;
 
 /**
  * Getting into or out of the onana car as a sequence of boxman clips (vehicleMoves.ts),
@@ -1557,6 +1578,16 @@ function WorldScene({
   /** The gta11 vehicles spawned this session, oldest first, and the one the player is in.
    * Their poses are drawn between ticks like every other body's, one history apiece. */
   const gtaVehiclesRef = useRef<GtaVehicle[]>([]);
+  /** The ambient parked cars (trafficVehicles.ts), streamed along the roads. Kept apart from
+   * gtaVehiclesRef so the spawn cap and CLEAR VEHICLES never mistake one for a spawned car. */
+  const trafficVehiclesRef = useRef<GtaVehicle[]>([]);
+  /** Which ambient car stands in which seeded cell, so a cell is never filled twice. */
+  const trafficCellsRef = useRef(new Map<string, GtaVehicle>());
+  const lastTrafficSpawnRef = useRef(0);
+  const streamTrafficRef = useRef<(time: number, player: THREE.Vector3) => void>(() => {});
+  /** Every vehicle in the world, spawned and ambient alike. A stable callback so the frame
+   * loop and the effects can all read the one list. */
+  const allGtaVehicles = useCallback(() => [...gtaVehiclesRef.current, ...trafficVehiclesRef.current], []);
   const activeVehicleRef = useRef<GtaVehicle | null>(null);
   const vehicleInteractionRef = useRef<{ vehicle: GtaVehicle; state: VehicleInteraction; previousPosition: THREE.Vector3; previousRotation: THREE.Quaternion } | null>(null);
   const exitBlockedUntilRef = useRef(0);
@@ -2227,6 +2258,19 @@ function WorldScene({
         const found = trainsRef.current?.everywhere().find((placed) => placed.runId === runId && placed.train === train && placed.car === car);
         return found ? { runId, train, car, kind: found.kind, x: found.x, y: found.y, z: found.z, atStop: found.atStop, yaw: found.yaw } : null;
       },
+    });
+    const disposeTrafficDebugBridge = installTrafficDebugBridge({
+      count: () => trafficVehiclesRef.current.length,
+      list: () => trafficVehiclesRef.current.map((vehicle) => ({
+        id: vehicle.id,
+        model: vehicle.modelFile ?? '',
+        x: vehicle.body.position.x,
+        y: vehicle.body.position.y,
+        z: vehicle.body.position.z,
+        heading: bodyHeading(vehicle.body),
+        speed: vehicle.body.linearVelocity.length(),
+        wrecked: vehicle.wrecked,
+      })),
     });
     const disposePlaceDebugBridge = installPlaceDebugBridge({
       places: () => placesRef.current?.summary() ?? [],
@@ -3380,8 +3424,8 @@ function WorldScene({
       }
       // Already walking to a door, or getting in: a second E is the same request.
       if (approachRef.current || vehicleMoveRef.current) return;
-      // Whichever is nearest of the car and every spawned vehicle in reach of its own door.
-      const spawned = nearestGtaVehicleInReach(gtaVehiclesRef.current, person.position);
+      // Whichever is nearest of the car and every vehicle in reach of its own door.
+      const spawned = nearestGtaVehicleInReach(allGtaVehicles(), person.position);
       // Compared on the ground plane: while aboard the bus the pill's feet are a
       // saloon floor above the road, and a 3D distance would read that as further out.
       const toCar = carSpawnedRef.current
@@ -3764,7 +3808,7 @@ function WorldScene({
       crtSedanRef.current = sedan;
     };
 
-    /** Takes a spawned vehicle out of the scene and the physics world. */
+    /** Takes a vehicle out of the scene and the physics world, spawned or ambient. */
     const removeGtaVehicle = (vehicle: GtaVehicle) => {
       if (activeVehicleRef.current === vehicle && !finishVehicleExit(true)) return;
       scene.remove(vehicle.group);
@@ -3772,8 +3816,113 @@ function WorldScene({
       if (vehicle.gear) physics.removeVehicle(vehicle.gear);
       vehicleHistoriesRef.current.delete(vehicle);
       gtaVehiclesRef.current = gtaVehiclesRef.current.filter((entry) => entry !== vehicle);
+      trafficVehiclesRef.current = trafficVehiclesRef.current.filter((entry) => entry !== vehicle);
+      for (const [key, entry] of trafficCellsRef.current) {
+        if (entry === vehicle) trafficCellsRef.current.delete(key);
+      }
       if (crtSedanRef.current === vehicle) removeCrtTelevision();
     };
+
+    /**
+     * Loads one ambient car and stands it at a seeded cell's spot, added to the world and
+     * recorded against its cell. Returns false, leaving the interval to try again, when the
+     * spot turns out to be inside a building, a lamp or another body once the model's real
+     * footprint is known.
+     */
+    const spawnTrafficAt = async (spot: TrafficSpot, groundY: number, cellKey: string) => {
+      const model = TRAFFIC_MODELS[spot.modelIndex];
+      const object = await instantiateTrafficScene(model).catch((error: unknown) => {
+        console.error(`[nacka] traffic model ${model.file} failed to load`, error);
+        return null;
+      });
+      if (!object || disposedRef.current) return false;
+      const prepared = prepareTrafficScene(object, model.length);
+      // The car's world footprint at this heading, inset a little so a wing over a kerb is
+      // not enough to reject an otherwise clear spot.
+      const halfW = prepared.width * 0.5 * 0.8;
+      const halfL = prepared.length * 0.5 * 0.8;
+      const cos = Math.abs(Math.cos(spot.heading));
+      const sin = Math.abs(Math.sin(spot.heading));
+      const hx = halfW * cos + halfL * sin;
+      const hz = halfW * sin + halfL * cos;
+      const y0 = groundY;
+      const y1 = groundY + prepared.height;
+      const blocked = physics.bodies().some((body) => {
+        if (body === physics.ground) return false;
+        const aabb = body.aabb;
+        return aabb.max.x > spot.x - hx && aabb.min.x < spot.x + hx
+          && aabb.max.z > spot.z - hz && aabb.min.z < spot.z + hz
+          && aabb.max.y > y0 && aabb.min.y < y1;
+      });
+      if (blocked || disposedRef.current) return false;
+      vehicleCounterRef.current += 1;
+      const vehicle = createTrafficVehicle(
+        prepared.scene, `traffic-${vehicleCounterRef.current}`, prepared.metadata, prepared.visualWheels, model.file,
+      );
+      placeGtaVehicle(vehicle, spot.x, groundY, spot.z, spot.heading);
+      scene.add(vehicle.group);
+      physics.addBody(vehicle.body);
+      if (vehicle.gear) physics.addVehicle(vehicle.gear);
+      trafficVehiclesRef.current = [...trafficVehiclesRef.current, vehicle];
+      trafficCellsRef.current.set(cellKey, vehicle);
+      return true;
+    };
+
+    /**
+     * Keeps the streets sparsely parked, deterministically: drops ambient cars the player has
+     * left far behind and, at most once an interval, fills the nearest seeded cell round the
+     * player that has a car but is not yet filled. A cell's spot and model come from its
+     * coordinates alone (trafficVehicles.ts), so a street keeps the same cars however the
+     * player approaches it. Called from the frame loop's quarter-second tick.
+     */
+    const streamTraffic = (time: number, player: THREE.Vector3) => {
+      if (disposedRef.current || !drawWorldRef.current) return;
+      const data = currentDataRef.current;
+      if (!data || !data.roads.length) return;
+      for (const [key, vehicle] of [...trafficCellsRef.current]) {
+        if (vehicle === activeVehicleRef.current) continue;
+        const dx = vehicle.body.position.x - player.x;
+        const dz = vehicle.body.position.z - player.z;
+        if (dx * dx + dz * dz > TRAFFIC_DESPAWN_RADIUS * TRAFFIC_DESPAWN_RADIUS) {
+          removeGtaVehicle(vehicle);
+          trafficCellsRef.current.delete(key);
+        }
+      }
+      if (trafficCellsRef.current.size >= TRAFFIC_TARGET) return;
+      if (time - lastTrafficSpawnRef.current < TRAFFIC_SPAWN_INTERVAL_MS) return;
+      // The nearest cell round the player that is seeded with a car and not yet filled.
+      const cell = TRAFFIC_CELL_SIZE;
+      const c0x = Math.floor((player.x - TRAFFIC_SPAWN_RADIUS) / cell);
+      const c1x = Math.floor((player.x + TRAFFIC_SPAWN_RADIUS) / cell);
+      const c0z = Math.floor((player.z - TRAFFIC_SPAWN_RADIUS) / cell);
+      const c1z = Math.floor((player.z + TRAFFIC_SPAWN_RADIUS) / cell);
+      let bestKey: string | null = null;
+      let bestCx = 0;
+      let bestCz = 0;
+      let bestDistance = Number.POSITIVE_INFINITY;
+      for (let cx = c0x; cx <= c1x; cx += 1) {
+        for (let cz = c0z; cz <= c1z; cz += 1) {
+          const key = trafficCellKey(cx, cz);
+          if (trafficCellsRef.current.has(key) || !trafficCellHasCar(cx, cz)) continue;
+          const midX = (cx + 0.5) * cell;
+          const midZ = (cz + 0.5) * cell;
+          const distance = (midX - player.x) ** 2 + (midZ - player.z) ** 2;
+          if (distance > TRAFFIC_SPAWN_RADIUS * TRAFFIC_SPAWN_RADIUS || distance >= bestDistance) continue;
+          bestDistance = distance;
+          bestKey = key;
+          bestCx = cx;
+          bestCz = cz;
+        }
+      }
+      if (bestKey === null) return;
+      const spot = resolveTrafficCellSpot(data.roads, bestCx, bestCz, player, TRAFFIC_MIN_PLAYER_DISTANCE);
+      if (!spot) return;
+      const groundY = groundHeightAt(spot.x, spot.z);
+      if (!Number.isFinite(groundY) || waterSurfaceAt(spot.x, spot.z) !== null) return;
+      lastTrafficSpawnRef.current = time;
+      void spawnTrafficAt(spot, groundY, bestKey);
+    };
+    streamTrafficRef.current = streamTraffic;
 
     /**
      * Parks a gta11 vehicle in front of whatever the player is, facing the way they face,
@@ -3827,9 +3976,9 @@ function WorldScene({
     };
 
     const applyClearVehicles = (): number => {
-      const vehicles = [...gtaVehiclesRef.current];
+      const vehicles = allGtaVehicles();
       for (const vehicle of vehicles) removeGtaVehicle(vehicle);
-      return vehicles.length - gtaVehiclesRef.current.length;
+      return vehicles.length - allGtaVehicles().length;
     };
 
     const applyToggleBlobForm = () => {
@@ -4345,6 +4494,7 @@ function WorldScene({
       disposeBusRiderDebugBridge?.();
       disposeCombatDebugBridge?.();
       disposeTunnelDebugBridge?.();
+      disposeTrafficDebugBridge?.();
       disposePlaceDebugBridge?.();
       scene.remove(bus);
       // Whatever's left in the scene at this point (car, bus, pill, sky dome, sun/ambient —
@@ -4360,11 +4510,12 @@ function WorldScene({
         materials.forEach((material) => material.dispose());
       });
     };
-    // Mount-once: everything above reads the latest props via the *Ref mirrors. The three
-    // surface samplers are listed because they are used here, but each is a useCallback
-    // with nothing but stable dependencies of its own, so none ever re-runs this; `get` is
-    // the store's own reader, as stable as `scene` and `gl`; `savedPlaces` is state set once.
-  }, [scene, gl, get, groundHeightAt, surfaceUnderBody, footingAboveGround, savedPlaces]);
+    // Mount-once: everything above reads the latest props via the *Ref mirrors. The surface
+    // samplers and allGtaVehicles are listed because they are used here, but each is a
+    // useCallback with nothing but stable dependencies of its own, so none ever re-runs this;
+    // `get` is the store's own reader, as stable as `scene` and `gl`; `savedPlaces` is state
+    // set once.
+  }, [scene, gl, get, groundHeightAt, surfaceUnderBody, footingAboveGround, waterSurfaceAt, allGtaVehicles, savedPlaces]);
 
   /** The draw-between-ticks history of one spawned vehicle, made on first use. */
   const vehicleHistory = (vehicle: GtaVehicle): TransformHistory => {
@@ -4390,7 +4541,7 @@ function WorldScene({
     restoreSimulated(histories.person, personRef.current);
     restoreSimulated(histories.blob, blobRef.current);
     restoreSimulated(histories.horse, horseRef.current);
-    for (const vehicle of gtaVehiclesRef.current) restoreSimulated(vehicleHistory(vehicle), vehicle.group);
+    for (const vehicle of allGtaVehicles()) restoreSimulated(vehicleHistory(vehicle), vehicle.group);
     restoreSimulated(histories.crtTelevision, crtTelevisionRef.current?.group ?? null);
 
     // The shader warm-up starts here rather than with the load that asked for it: only
@@ -5525,7 +5676,7 @@ function WorldScene({
       }
 
       const ridden = control.mode === 'vehicle' && control.cameraMode !== 'freecam' && vehicleInteractionRef.current?.state.phase === 'driving' ? activeVehicleRef.current : null;
-      for (const vehicle of gtaVehiclesRef.current) {
+      for (const vehicle of allGtaVehicles()) {
         stepGtaVehicle(vehicle, vehicle === ridden ? gtaControls(input, vehicle.kind) : null, -physics.gravity.y, dt);
       }
 
@@ -5565,7 +5716,7 @@ function WorldScene({
 
       physics.step(dt);
 
-      for (const vehicle of gtaVehiclesRef.current) syncGtaVehicle(vehicle, dt);
+      for (const vehicle of allGtaVehicles()) syncGtaVehicle(vehicle, dt);
       crtTelevisionRef.current?.sync();
       if (control.mode === 'vehicle' && activeVehicleRef.current) velocityRef.current = gtaVehicleSpeed(activeVehicleRef.current);
 
@@ -5658,7 +5809,7 @@ function WorldScene({
     recordTick(histories.person, person);
     recordTick(histories.blob, blob);
     recordTick(histories.horse, horse);
-    for (const vehicle of gtaVehiclesRef.current) recordTick(vehicleHistory(vehicle), vehicle.group);
+    for (const vehicle of allGtaVehicles()) recordTick(vehicleHistory(vehicle), vehicle.group);
     recordTick(histories.crtTelevision, crtTelevisionRef.current?.group ?? null);
     } // end fixed-tick loop
     // Drawn the leftover fraction of a tick past the previous one, so a display faster than
@@ -5670,7 +5821,7 @@ function WorldScene({
     presentInterpolated(histories.person, person, tickFraction);
     presentInterpolated(histories.blob, blob, tickFraction);
     presentInterpolated(histories.horse, horse, tickFraction);
-    for (const vehicle of gtaVehiclesRef.current) presentInterpolated(vehicleHistory(vehicle), vehicle.group, tickFraction);
+    for (const vehicle of allGtaVehicles()) presentInterpolated(vehicleHistory(vehicle), vehicle.group, tickFraction);
     presentInterpolated(histories.crtTelevision, crtTelevisionRef.current?.group ?? null, tickFraction);
 
     const presentedInteraction = vehicleInteractionRef.current;
@@ -5936,7 +6087,7 @@ function WorldScene({
         const toCar = Math.hypot(person.position.x - car.position.x, person.position.z - car.position.z);
         const inReach = carSpawnedRef.current && toCar <= CAR_ENTER_RADIUS;
         // The same choice E makes: whichever is nearest.
-        const spawned = nearestGtaVehicleInReach(gtaVehiclesRef.current, person.position);
+        const spawned = nearestGtaVehicleInReach(allGtaVehicles(), person.position);
         if (spawned && (!inReach || spawned.distance < toCar)) {
           setHintRef.current(`E · ENTER ${GTA_VEHICLES[spawned.vehicle.kind].label.toUpperCase()}`);
           enterTarget = {
@@ -6053,7 +6204,7 @@ function WorldScene({
       if (lampLayerCountdownRef.current <= 0) {
         lampLayerCountdownRef.current = LAMP_LAYER_REFRESH_FRAMES;
         for (const body of [person, blob, horse, car, bus]) if (body) enableLampShadows(body);
-        for (const vehicle of gtaVehiclesRef.current) enableLampShadows(vehicle.group);
+        for (const vehicle of allGtaVehicles()) enableLampShadows(vehicle.group);
       }
     }
     // Same clock, same contract: the flame is a pure function of it, so a rebuild or a
@@ -6366,7 +6517,7 @@ function WorldScene({
     const casters = shadowCastersRef.current;
     casters.length = 0;
     casters.push(person, blob, horse, car, bus);
-    for (const vehicle of gtaVehiclesRef.current) casters.push(vehicle.group);
+    for (const vehicle of allGtaVehicles()) casters.push(vehicle.group);
     const castersMoved = shadowCastersMoved(shadowCasterTrackerRef.current, casters)
       || (person.visible && !!boxmanRef.current && boxmanAnimatorRef.current.clip !== 'idle');
     // Live shadows are drawn every frame, under whatever moves: the whole cost of the pass,
@@ -6564,6 +6715,8 @@ function WorldScene({
     if (Math.floor(time / 250) !== Math.floor((time - dt * 1000) / 250)) {
       const busModel = busModelRef.current;
       const currentData = currentDataRef.current;
+      // Keep the streets sparsely parked with ambient cars (trafficVehicles.ts).
+      streamTrafficRef.current(time, active.position);
       if (bus && busModel && isBusShown(busModel) && currentData && time - lastBusDisplayAtRef.current >= 250) {
         lastBusDisplayAtRef.current = time;
 

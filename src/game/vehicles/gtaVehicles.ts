@@ -20,6 +20,7 @@ import { createSedanState, SEDAN_TUNE, stepSedan, type SedanState, type SedanTun
 import { createDoorState, stepDoor, type DoorState } from './gtaVehicleDoors';
 import { GTA_VEHICLE_SCALE, GTA_VEHICLES, type GtaVehicleKind } from './gtaVehicleCatalog';
 import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
+import type { VisualWheel } from './trafficVehicles';
 import { prepareWinnebagoScene, stepCamperParts, type CamperState } from './winnebagoModel';
 import {
   createFlightState, NO_CONTROLS, stepAirplane, stepHelicopter, type FlightState, type GtaVehicleControls,
@@ -48,6 +49,10 @@ const GEAR: Partial<Record<GtaVehicleKind, GearSetup>> = {
   // that standing on its springs the hubs are exactly where the model has them and the
   // body sits at the model's own ride height.
   winnebago: { radius: 0.46, rest: 0.5, travel: 0.26, grip: 1.5, mount: 0.5 - REST_SAG },
+  // The ambient cars' wheels are synthesized from the model's bounding box (they carry no
+  // wheel nodes of their own), so the gear is a generic saloon's: the radius only sets the
+  // ride height, since the wheel nodes drawn are empty pivots.
+  traffic: { radius: 0.34, rest: 0.35, travel: 0.22, grip: 1.6, mount: STRUT_MOUNT },
 };
 
 /** The brake a parked sedan sits on, N: enough to hold it on any slope this world has. */
@@ -94,6 +99,11 @@ export interface GtaVehicle {
   surfaces: { aileron: number; elevator: number; rudder: number };
   /** The Winnebago's steering wheel and doors; null for everything else. */
   camper: CamperState | null;
+  /** The ambient cars' own wheel nodes, spun and steered from the nearest physics wheel.
+   * Empty for the gta11 vehicles, whose wheels are the pivots above. */
+  visualWheels: VisualWheel[];
+  /** The model file an ambient car was drawn from; null for the gta11 vehicles. */
+  modelFile: string | null;
   /** Shot to pieces (combat/health.ts): drawn burnt out, and no longer boarded. */
   wrecked: boolean;
 }
@@ -125,8 +135,7 @@ function gearSpec(
 
 /** Builds a vehicle around a fresh scene from instantiateGtaVehicleScene. */
 export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id: string): GtaVehicle {
-  const definition = GTA_VEHICLES[kind];
-  const scale = definition.scale;
+  const scale = GTA_VEHICLES[kind].scale;
   let metadata: GtaVehicleMetadata;
   let camper: CamperState | null = null;
   if (kind === 'winnebago') {
@@ -137,7 +146,29 @@ export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id
     metadata = readGtaVehicleMetadata(scene, scale);
     scene.scale.setScalar(scale);
   }
+  return buildGtaVehicle(kind, scene, id, metadata, camper);
+}
 
+/**
+ * An ambient parked car around a scene already normalized to metres by
+ * prepareTrafficScene: its collider, wheels and driver's seat are synthesized from the
+ * model's bounding box rather than read off markers, so it drives through the same sedan
+ * transmission and is boarded through the same seat interaction as any other car.
+ */
+export function createTrafficVehicle(
+  scene: THREE.Object3D, id: string, metadata: GtaVehicleMetadata, visualWheels: VisualWheel[] = [],
+  modelFile: string | null = null,
+): GtaVehicle {
+  return buildGtaVehicle('traffic', scene, id, metadata, null, visualWheels, modelFile);
+}
+
+/** Builds the group, rigid body and gear around a scene and its metadata, in metres. */
+function buildGtaVehicle(
+  kind: GtaVehicleKind, scene: THREE.Object3D, id: string, metadata: GtaVehicleMetadata,
+  camper: CamperState | null, visualWheels: VisualWheel[] = [], modelFile: string | null = null,
+): GtaVehicle {
+  const definition = GTA_VEHICLES[kind];
+  const scale = definition.scale;
   const group = new THREE.Group();
   group.name = `gta-vehicle:${kind}`;
   group.add(scene);
@@ -208,6 +239,8 @@ export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id
     restHeight,
     surfaces: { aileron: 0, elevator: 0, rudder: 0 },
     camper,
+    visualWheels,
+    modelFile,
     wrecked: false,
   };
 }
@@ -304,6 +337,21 @@ export function syncGtaVehicle(vehicle: GtaVehicle, dt: number): void {
       pivot.position.set(wheel.spec.connection.x, wheel.spec.connection.y - wheel.suspensionLength, wheel.spec.connection.z);
       pivot.quaternion.setFromAxisAngle(_up.set(0, 1, 0), wheel.steer)
         .multiply(_roll.setFromAxisAngle(_right.set(1, 0, 0), wheel.roll));
+    }
+    // The ambient cars' own wheel nodes: the nearest physics wheel's roll and steer, about
+    // the axle the model actually has.
+    for (const visual of vehicle.visualWheels) {
+      let best: number = -1;
+      let bestDistance = Number.POSITIVE_INFINITY;
+      for (let index = 0; index < gear.wheels.length; index += 1) {
+        const distance = gear.wheels[index].spec.connection.distanceToSquared(visual.bodyHub);
+        if (distance < bestDistance) { bestDistance = distance; best = index; }
+      }
+      const wheel = best >= 0 ? gear.wheels[best] : null;
+      const steer = visual.steered && wheel ? wheel.steer : 0;
+      const roll = wheel ? wheel.roll : 0;
+      visual.pivot.quaternion.setFromAxisAngle(_up.set(0, 1, 0), steer)
+        .multiply(_roll.setFromAxisAngle(visual.axis, roll));
     }
   }
   const { metadata, flight, surfaces } = vehicle;

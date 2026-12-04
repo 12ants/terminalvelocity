@@ -114,6 +114,11 @@ export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
     targetUp: 1.3, chaseBack: 20, chaseUp: 9,
     cinematicBack: 26, cinematicSide: 11, cinematicUp: 6,
   },
+  // The ambient parked cars are ordinary saloons; framed like the sedan.
+  traffic: {
+    ...VEHICLE_RIG,
+    targetUp: 0.4, chaseUp: 7.6, cinematicUp: 5,
+  },
 };
 
 /** The signed equivalent of `radians` in (-pi, pi]. */

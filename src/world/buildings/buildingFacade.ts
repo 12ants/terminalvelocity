@@ -512,6 +512,8 @@ export const FACADE_FRAGMENT_SHADER = `
   uniform float uWindowGlow;
   // 0..1: how much lit windows vary in colour from room to room — see windowVariety.
   uniform float uWindowVariety;
+  // 1 when the material is drawn cel-shaded (toon lighting), 0 for smooth.
+  uniform float uCelShaded;
   // A small pre-baked tileable noise texture — see getSharedNoiseTexture — sampled
   // instead of computing a per-pixel sin/fract pseudo-random value.
   uniform sampler2D uNoise;

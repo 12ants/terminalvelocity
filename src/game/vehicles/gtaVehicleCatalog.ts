@@ -9,7 +9,9 @@
  */
 
 export const GTA_VEHICLE_KINDS = ['sedan', 'helicopter', 'airplane', 'winnebago'] as const;
-export type GtaVehicleKind = typeof GTA_VEHICLE_KINDS[number];
+/** The four the spawn menu lists by hand, plus 'traffic': the ambient parked cars drawn
+ * from the model library (trafficVehicles.ts) and streamed along the roads. */
+export type GtaVehicleKind = typeof GTA_VEHICLE_KINDS[number] | 'traffic';
 
 /**
  * Sketchbook units to metres. Its character is 1.03 units tall and the boxman stands
@@ -39,6 +41,10 @@ export const GTA_VEHICLES: Record<GtaVehicleKind, GtaVehicleDefinition> = {
   // A loaded Chieftain is about five tonnes. Its scene arrives in metres already
   // (winnebagoModel.ts), so nothing is left to scale.
   winnebago: { kind: 'winnebago', label: 'Winnebago', mass: 5000, handling: 'car', scale: 1 },
+  // The ambient parked cars: an ordinary saloon's mass, driven through the same sedan
+  // transmission. Their scenes are normalized to metres by trafficVehicles.ts, so the
+  // scale is 1. Not in GTA_VEHICLE_KINDS, so the spawn menu never lists it.
+  traffic: { kind: 'traffic', label: 'Parked car', mass: 1200, handling: 'car', scale: 1 },
 };
 
 /** How many spawned vehicles stand in the world at once. A spawn past this removes the

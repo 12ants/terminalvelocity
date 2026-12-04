@@ -14,6 +14,11 @@ a `logs/` entry.
   canvas, so it cannot simply be on).
 - Spawned vehicles are not saved across a reload.
 
+## Ambient parked cars
+
+- Ambient cars are seeded deterministically per 80 m cell, so no persistence is needed; a
+  street refills with the same cars after a reload.
+
 ## Winnebago
 
 - Walking the cabin while it moves. Needs someone, or something, at the wheel.

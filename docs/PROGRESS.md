@@ -59,6 +59,17 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 
 ## Player and vehicles from gta11
 
+- The plain models in `assets/models/vehicles` now appear as ambient parked cars, sparsely
+  streamed along the roads (2026-12-03). They carry no Sketchbook markers, so
+  `trafficVehicles.ts` synthesizes a box hull, a four-wheel layout and a driver's seat from
+  each model's bounding box, normalized to metres; a `'traffic'` kind reuses the gta11
+  rigid body, sedan transmission and seat interaction, so they are drivable like any other
+  car. They live apart from the hand-spawned vehicles and stream in and out within 240 m of
+  the player (target 7), seeded deterministically per 80 m cell so a street keeps the same
+  cars, each stood only where its footprint is clear of buildings, lamps and other bodies;
+  the two models that carry their own wheel nodes (DeLorean, Shenmue) spin and steer them. See
+  [`logs/2026-12-03-ambient-traffic-vehicles.md`](logs/2026-12-03-ambient-traffic-vehicles.md).
+
 - Imported sedan, helicopter and airplane now use authored driver entrances and timed
   entry/exit clips, visible seated drivers, swinging doors and safe exits that inherit
   vehicle momentum. The sedan has five automatic gears, spring steering and a rear-wheel

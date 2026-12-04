@@ -43,6 +43,7 @@ budget protects. Working agreements and the command reference are in
 | `docs/specs/`, `docs/plans/` | Designs agreed before a larger piece of work, and the step-by-step plans that carried them out. Dated, and left as written. |
 | `docs/performance/` | Measured guides and baselines: what to change for speed, and the numbers behind it. |
 | `docs/story/` | Story and content material for the game. Premise, notes, suggestions. |
+| `docs/suggestions/` | Proposals from a read of the codebase (architecture, testing, performance, code health), each with evidence and a priority. Indexed in [`suggestions/README.md`](suggestions/README.md). |
 | `docs/screenshot-city.png` | The README's screenshot; refresh it with `node scripts/capture-screenshots.mjs docs city`. |
 
 ## The one-paragraph architecture

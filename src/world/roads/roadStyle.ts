@@ -549,6 +549,7 @@ export const ROAD_FRAGMENT_SHADER = `
   uniform float uPaintLine;
   uniform float uInTunnel;
   uniform vec3 uTunnelLight;
+  uniform float uCelShaded;
   // Declared directly (not via the <fog_pars_fragment> chunk) — the chunk's
   // conditionally-declared uniforms were being dropped from this program's
   // active-uniform list, which crashes WebGLRenderer's per-frame fog refresh.

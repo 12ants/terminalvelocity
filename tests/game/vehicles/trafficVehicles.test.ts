@@ -1,0 +1,173 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import { gltfLoader } from '@/game/gltfLoaders';
+import {
+  prepareTrafficScene, resolveTrafficCellSpot, trafficCellHasCar, trafficHash, TRAFFIC_MODELS,
+} from '@/game/vehicles/trafficVehicles';
+import { createTrafficVehicle, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle } from '@/game/vehicles/gtaVehicles';
+import { createPhysicsWorld } from '@/physics/world';
+import type { GtaVehicleControls } from '@/game/vehicles/gtaFlight';
+import type { WorldRoad } from '@/world/types';
+
+/** A plain box standing in for a model: no wheel, seat or collision markers, exactly the
+ * case prepareTrafficScene exists for. */
+function boxScene(x: number, y: number, z: number): THREE.Scene {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.Mesh(new THREE.BoxGeometry(x, y, z), new THREE.MeshBasicMaterial()));
+  return scene;
+}
+
+const DRIVE: GtaVehicleControls = { forward: 1, turn: 0, boost: false, brake: false, climb: 0 };
+
+/** The two models that carry their own wheel nodes, parsed in Node (textures fail fast, as
+ * in gtaVehicles.test.ts; only geometry and node names are read). */
+const WHEEL_MODELS = [
+  { file: 'car_dmc_delorean_1981.glb', length: 4.2 },
+  { file: 'car_shenmue.glb', length: 4.5 },
+];
+const parsedWheels = new Map<string, THREE.Object3D>();
+
+beforeAll(async () => {
+  vi.spyOn(THREE.ImageLoader.prototype, 'load').mockImplementation(function (_url, _onLoad, _onProgress, onError) {
+    queueMicrotask(() => onError?.(new Error('no images in tests')));
+    return document.createElement('img');
+  });
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  for (const model of WHEEL_MODELS) {
+    const bytes = readFileSync(resolve(process.cwd(), 'src/assets/models/vehicles', model.file));
+    const buffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buffer).set(bytes);
+    const scene = await new Promise<THREE.Object3D>((resolveScene, reject) => {
+      gltfLoader().parse(buffer, '', (gltf) => resolveScene(gltf.scene), reject);
+    });
+    parsedWheels.set(model.file, scene);
+  }
+  error.mockRestore();
+  warn.mockRestore();
+});
+
+describe('prepareTrafficScene', () => {
+  it('synthesizes a full drivable metadata set from the bounding box', () => {
+    const prepared = prepareTrafficScene(boxScene(1.8, 1.4, 4.4), 4.4);
+    expect(prepared.length).toBeCloseTo(4.4, 1);
+    expect(prepared.width).toBeCloseTo(1.8, 1);
+    expect(prepared.metadata.colliders).toHaveLength(1);
+    expect(prepared.metadata.wheels).toHaveLength(4);
+    expect(prepared.metadata.wheels.filter((wheel) => wheel.steered)).toHaveLength(2);
+    expect(prepared.metadata.seats).toHaveLength(1);
+    expect(prepared.metadata.seats[0].driver).toBe(true);
+    expect(prepared.metadata.seats[0].entrances).toHaveLength(1);
+    // The hull bottom is below the origin, so the car rests on the ground rather than floating.
+    expect(prepared.metadata.hullBottom).toBeLessThan(0);
+  });
+
+  it('turns a model authored longer in x so its length runs along z', () => {
+    const prepared = prepareTrafficScene(boxScene(4.4, 1.4, 1.8), 4.4);
+    expect(prepared.length).toBeCloseTo(4.4, 1);
+    expect(prepared.width).toBeCloseTo(1.8, 1);
+  });
+
+  it('scales a model authored at another size to its real length', () => {
+    const prepared = prepareTrafficScene(boxScene(0.9, 0.7, 2.2), 4.4);
+    expect(prepared.length).toBeCloseTo(4.4, 1);
+    expect(prepared.width).toBeCloseTo(1.8, 1);
+  });
+
+  it('wraps a model wheel node in a pivot that leaves it exactly where it was', () => {
+    const scene = boxScene(1.8, 1.4, 4.4);
+    const wheel = new THREE.Group();
+    wheel.name = 'wheel1';
+    const hub = new THREE.Vector3(0.9, 0.3, 1.3);
+    wheel.position.copy(hub);
+    wheel.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.6, 0.6), new THREE.MeshBasicMaterial()));
+    scene.add(wheel);
+
+    const prepared = prepareTrafficScene(scene, 4.4);
+    expect(prepared.visualWheels).toHaveLength(1);
+    const visual = prepared.visualWheels[0];
+    expect(visual.steered).toBe(true);
+    // The tyre is drawn at the hub still, and the pivot sits at the hub under the scene root.
+    const centre = new THREE.Box3().setFromObject(visual.pivot).getCenter(new THREE.Vector3());
+    expect(centre.distanceTo(hub)).toBeLessThan(1e-6);
+    expect(visual.pivot.parent).toBe(scene);
+  });
+});
+
+describe('createTrafficVehicle', () => {
+  it('drives forward under throttle through the sedan transmission', () => {
+    const world = createPhysicsWorld();
+    world.setGroundHeight(() => 0);
+    const prepared = prepareTrafficScene(boxScene(1.8, 1.4, 4.4), 4.4);
+    const vehicle = createTrafficVehicle(prepared.scene, 'traffic-test', prepared.metadata);
+    world.addBody(vehicle.body);
+    if (vehicle.gear) world.addVehicle(vehicle.gear);
+    placeGtaVehicle(vehicle, 0, 0, 0, 0);
+    const startZ = vehicle.body.position.z;
+    for (let tick = 0; tick < 120; tick += 1) {
+      stepGtaVehicle(vehicle, DRIVE, 9.81, 1 / 60);
+      world.step(1 / 60);
+      syncGtaVehicle(vehicle, 1 / 60);
+    }
+    expect(vehicle.body.position.z).toBeGreaterThan(startZ + 1);
+  });
+});
+
+describe('TRAFFIC_MODELS', () => {
+  it('lists only real files with a positive length', () => {
+    expect(TRAFFIC_MODELS.length).toBeGreaterThan(0);
+    for (const model of TRAFFIC_MODELS) {
+      expect(model.file.endsWith('.glb')).toBe(true);
+      expect(model.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('deterministic seeding', () => {
+  const road: WorldRoad = {
+    id: 'r1', kind: 'residential', points: [{ x: 0, z: -40 }, { x: 0, z: 40 }], width: 6,
+    structure: 'ground',
+  };
+
+  it('hashes a cell stably and differently for different cells', () => {
+    expect(trafficHash(3, 7, 1)).toBe(trafficHash(3, 7, 1));
+    expect(trafficHash(3, 7, 1)).not.toBe(trafficHash(4, 7, 1));
+    expect(trafficCellHasCar(3, 7)).toBe(trafficCellHasCar(3, 7));
+  });
+
+  it('resolves the same spot and model for a cell every time', () => {
+    const player = { x: 1000, z: 1000 };
+    const first = resolveTrafficCellSpot([road], 0, 0, player, 18);
+    const second = resolveTrafficCellSpot([road], 0, 0, player, 18);
+    expect(first).not.toBeNull();
+    expect(second).toEqual(first);
+    expect(first!.modelIndex).toBeGreaterThanOrEqual(0);
+    expect(first!.modelIndex).toBeLessThan(TRAFFIC_MODELS.length);
+  });
+
+  it('gives a cell with no drivable road no spot', () => {
+    expect(resolveTrafficCellSpot([road], 5, 5, { x: 1000, z: 1000 }, 18)).toBeNull();
+  });
+
+  it('refuses a spot that falls too near the player', () => {
+    const spot = resolveTrafficCellSpot([road], 0, 0, { x: 1000, z: 1000 }, 18)!;
+    expect(resolveTrafficCellSpot([road], 0, 0, { x: spot.x, z: spot.z }, 18)).toBeNull();
+  });
+});
+
+describe('visual wheels on the real models', () => {
+  for (const model of WHEEL_MODELS) {
+    it(`lifts all four of ${model.file}'s wheels without moving them`, () => {
+      const prepared = prepareTrafficScene(parsedWheels.get(model.file)!.clone(true), model.length);
+      expect(prepared.visualWheels).toHaveLength(4);
+      expect(prepared.visualWheels.filter((wheel) => wheel.steered)).toHaveLength(2);
+      for (const visual of prepared.visualWheels) {
+        // The wheel is still drawn at its hub: the pivot's geometry centres on the body-frame hub.
+        const centre = new THREE.Box3().setFromObject(visual.pivot).getCenter(new THREE.Vector3());
+        expect(centre.distanceTo(visual.bodyHub)).toBeLessThan(1e-4);
+      }
+    });
+  }
+});
