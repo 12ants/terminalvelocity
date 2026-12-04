@@ -87,27 +87,13 @@ pnpm perf:drive           # simulated drive: does the world keep up at a speed (
 pnpm perf:baseline        # frame-time capture against a running `pnpm dev`
 pnpm prefetch:world       # refresh vendor/worldcache (offline vector and elevation tiles)
 pnpm release:preview      # build and upload a preview version to Cloudflare
-pnpm release              # build and deploy to https://onana.12ants.workers.dev
+pnpm release              # build and deploy to https://terminal-velocity.12ants.workers.dev
 ```
 
 Vite and Vitest strip types without checking them, so a stale test fixture compiles and
 runs; only `pnpm typecheck` catches it. `scripts/recent.sh` lists recently touched files.
 The other helper scripts, and notes on running headless browsers, are in
 [`docs/README.md`](docs/README.md#helper-scripts).
-
-## Deploying
-
-The game is served by a Cloudflare Worker named `onana` that has no code of its own,
-only static assets: the build in `dist/`. [`wrangler.jsonc`](wrangler.jsonc) is its whole
-configuration, and wrangler is a pinned dev dependency, so `pnpm exec wrangler` is the
-version this file was written against. It is not a Cloudflare Pages project: wrangler 4
-hands `wrangler pages ...` commands to Workers now.
-
-**Merging to `main` deploys.** The Worker is connected to this repository through
-Cloudflare Workers Builds, which builds every push (the `Workers Builds: onana` check on
-a PR) and deploys `main` to production. Its build and deploy commands live in the
-Cloudflare dashboard (Worker > Settings > Builds), not in the repo. The scripts below are
-the manual path, for a deploy from a workstation or a preview of local changes.
 
 - `pnpm build:release` runs `prefetch-world --offline --emit world` (precomputed
   `WorldData` for the shipped areas, from the committed tiles, into
@@ -120,14 +106,10 @@ the manual path, for a deploy from a workstation or a preview of local changes.
   the build instead of offering to add one. Keep the block; it holds only the logs
   setting, since the Worker has no bindings for a Preview to point elsewhere.
 - `pnpm release:preview` builds and uploads a new version without sending it any
-  traffic, and prints its preview URL (`https://<version>-onana.12ants.workers.dev`).
+  traffic, and prints its preview URL (`https://<version>-terminal-velocity.12ants.workers.dev`).
   Use it to check a branch on the real hosting.
 - `pnpm release` deploys it to everyone. Do it from `main`, if at all: Workers Builds
   does the same on every push there.
-
-Credentials: `pnpm exec wrangler login` once on a workstation, or `CLOUDFLARE_API_TOKEN`
-(with Workers Scripts edit) and `CLOUDFLARE_ACCOUNT_ID` in the environment for CI and agents.
-`pnpm doctor` says which one it found.
 
 `assets.not_found_handling` is `404-page` (`vendor/404.html`), deliberately not
 single-page-application: the game has no client routes, and SPA fallback answers a tile

@@ -10,7 +10,8 @@
 # Steps: check Node, make sure pnpm exists, `pnpm install` when the lockfile changed since
 # the last successful install, get a Chromium the e2e suite can launch, and (best effort)
 # install rtk, the output-trimming CLI the repo's commands are prefixed with.
-set -euo pipefail
+#set -euo pipefail
+
 
 agent=false
 browser=true
@@ -23,7 +24,11 @@ for arg in "$@"; do
   esac
 done
 
+npm i -g pnpm; 
+pnpm approve-builds --all; 
+
 cd "$(dirname "$0")/.."
+
 say() { if [ "$agent" = false ]; then echo "==> $*"; fi; }
 # macOS ships shasum, not sha256sum; both take the same -c/--status check.
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }

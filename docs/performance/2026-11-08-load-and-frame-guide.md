@@ -97,7 +97,7 @@ these. The first three already exist.
 | What | Command | Measures |
 | --- | --- | --- |
 | World build in Node | `pnpm perf:build -- --location "<name>" --runs 3` | provider load and the sliced build from the committed tiles, the slice histogram, and a **fingerprint** of everything built. A speed-up that is meant to change nothing must leave the fingerprint alone. Flat world only (Node cannot decode WebP). |
-| Frame time in a browser | `pnpm dev`, then `pnpm perf:baseline` (`--hardware` on a real GPU) | named capture scenarios: `initial-balanced`, `initial-performance`, `opening-bus-stream` |
+| Frame time in a browser | `pnpm dev`, then `pnpm perf:baseline` (`--hardware` on a real GPU) | named capture scenarios: `initial-default` (the Performance tier, the default since 2026-11-29), `initial-balanced`, `opening-bus-stream` |
 | In-game capture | `?perfCapture=1`, or the dev Perf panel | the same capture pipeline, by hand |
 | Bytes on the wire | `curl -s -o /dev/null -w '%{size_download}\n' -H 'Accept-Encoding: br' <url>` | what a visitor actually downloads, per asset |
 | Response headers | `curl -sI <url>` | `cache-control`, `content-type`, `content-encoding` |

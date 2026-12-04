@@ -4204,6 +4204,28 @@ describe('Three.js world geometry', () => {
       expect(skylineCovers(scene, 600, 0)).toBe(false);
     });
 
+    it('draws the cells a streamed snapshot brings in before its world build commits, not just its colliders', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      // A world already on screen, so the next snapshot arrives under it.
+      world.replace(worldOf());
+
+      world.replace(worldOf(block('incoming', 100)), { incremental: true });
+      // The cover pass is the first thing the new job does; the surfaces and the buildings
+      // layer are still ahead of it, so the colliders are live with no facade behind them.
+      let pumped = 0;
+      while (!skylineCovers(scene, 100, 0) && pumped < 20) {
+        expect(world.pump(0)).toBe(true);
+        pumped += 1;
+      }
+      expect(skylineCovers(scene, 100, 0)).toBe(true);
+      expect(roofOf(scene, 'incoming')).toBeUndefined();
+
+      while (world.pump(0)) { /* until the layer is committed */ }
+      expect(roofOf(scene, 'incoming')).toBeDefined();
+      expect(skylineCovers(scene, 100, 0)).toBe(false);
+    });
+
     it('keeps a built skyline cell across a snapshot with the same buildings in it, and redoes it where they changed', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);

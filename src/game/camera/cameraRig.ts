@@ -89,7 +89,7 @@ export const HORSE_RIG: CameraRig = {
 
 /**
  * The gta11 vehicles (gtaVehicles.ts). Their origin is the body's, about a metre up inside
- * the hull rather than on the road like the onana car's, so every height here is measured
+ * the hull rather than on the road like the terminal-velocity car's, so every height here is measured
  * from there.
  */
 export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
@@ -113,6 +113,11 @@ export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
     ...VEHICLE_RIG,
     targetUp: 1.3, chaseBack: 20, chaseUp: 9,
     cinematicBack: 26, cinematicSide: 11, cinematicUp: 6,
+  },
+  // The ambient parked cars are ordinary saloons; framed like the sedan.
+  traffic: {
+    ...VEHICLE_RIG,
+    targetUp: 0.4, chaseUp: 7.6, cinematicUp: 5,
   },
 };
 

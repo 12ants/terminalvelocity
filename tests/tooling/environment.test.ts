@@ -50,7 +50,7 @@ describe('browser lookup', () => {
   }
 
   it('lists every installed headless shell, newest first, across roots', () => {
-    const root = mkdtempSync(join(tmpdir(), 'onana-browsers-'));
+    const root = mkdtempSync(join(tmpdir(), 'terminal-velocity-browsers-'));
     dir = root;
     const first = join(root, 'a');
     const second = join(root, 'b');

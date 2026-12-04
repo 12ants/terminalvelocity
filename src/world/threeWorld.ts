@@ -2799,7 +2799,7 @@ export function createThreeWorld(
     }
     return { key, material };
   };
-  let facadeRenderer: NackaFacadeRenderer = createFacadeRenderer(root, { materials: facadeMaterials, lodFade });
+  let facadeRenderer: NackaFacadeRenderer = createFacadeRenderer(root, { materials: facadeMaterials, lodFade, celShaded: effective.celShaded });
   /** One lamp-pool uniform set for every ground and landuse material of every build,
    * held by reference (see withLampPools), so pointing it at a new build's map reaches
    * them all at once. */
@@ -3625,6 +3625,7 @@ export function createThreeWorld(
       detailCastShadow: effective.shadowTier !== 'performance',
       detailAnchor: { x: detailX, z: detailZ, radius: FACADE_DETAIL_RADIUS },
       lodFade,
+      celShaded: effective.celShaded,
     });
 
   function* buildBuildingsInto(
@@ -3837,7 +3838,7 @@ export function createThreeWorld(
         buildingsGroup.add(mesh);
       }
     }
-    if (anyWalls && buildingTerrainIndexFor(data).elevation) {
+    if (anyWalls && terrainIndex.elevation) {
       yield;
       const plinths = buildPlinthGeometry(visibleBuildings
         .filter((building) => !(building.minHeight && building.minHeight > 0))
@@ -4263,6 +4264,32 @@ export function createThreeWorld(
     planSkyline();
     while (missingSkylineQueue.length || skylineQueue.length) pumpSkyline(-Infinity, true);
   };
+
+  /**
+   * Covers the incoming near tier with its skyline before the world's own build begins.
+   * A streamed snapshot's colliders go live the moment its data arrives, while the world
+   * root on screen is still the last snapshot's: the area the new one brings in had no
+   * geometry at all until its full rebuild committed, so for seconds the player met walls
+   * with no buildings. Built with the light records; ensureSkylineFor and the per-cell
+   * context count redo the fade edge once the buildings layer has solved the full ones.
+   * The first load has nothing on screen to cover, and the curtain up, so it is skipped.
+   */
+  function* coverSkylineFor(data: WorldData, next: NearTier): BuildJob {
+    if (!skylineShown() || revision === 0) return;
+    const cells = skylineCellsFor(data);
+    const reachSq = (effective.skylineDistance + SKYLINE_RELEASE_MARGIN) ** 2;
+    for (const key of next.cells) {
+      // The committed layer already draws this one, and hides its skyline.
+      if (nearCells.has(key)) continue;
+      const cell = cells.get(key);
+      if (!cell || !skylineStale(cell)) continue;
+      if (skylineCellDistanceSq(cell.cx, cell.cz, next.x, next.z) > reachSq) continue;
+      const buildings = cell.metrics.map(({ building }) => building);
+      while (!prepareSkylineRecords(data, buildings, performance.now() + SKYLINE_RECORD_SLICE_MS)) yield;
+      yield;
+      buildSkylineCell(data, cell);
+    }
+  }
 
   /** The skyline meshes a layer without `next`'s cells will need on commit: built now, a
    * slice each, so a cell leaving the near tier is never left blank while it waits for
@@ -5174,7 +5201,7 @@ export function createThreeWorld(
           ? yield* splitGeometryByTilesJob(merged, ROAD_TILES)
           : { pieces: [merged], triangles: null };
         if (split.pieces[0] !== merged) merged.dispose();
-        const material = getOrCreateRoadMaterial(effectiveRoadKind(entries[0].road), staging.roadMaterials, elevated, bucket.tunnel === true);
+        const material = getOrCreateRoadMaterial(effectiveRoadKind(entries[0].road), staging.roadMaterials, elevated, bucket.tunnel === true, effective.celShaded);
         for (let piece = 0; piece < split.pieces.length; piece += 1) {
           const mesh = new THREE.Mesh(split.pieces[piece], material);
           // A ground road ribbon is a flat sliver a few centimeters above the ground it
@@ -5252,7 +5279,7 @@ export function createThreeWorld(
               continue;
             }
           }
-          const mesh = new THREE.Mesh(geometry, getOrCreateRoadMaterial(layer.kind, staging.roadMaterials, false));
+          const mesh = new THREE.Mesh(geometry, getOrCreateRoadMaterial(layer.kind, staging.roadMaterials, false, false, effective.celShaded));
           mesh.name = `world:road-surface:${layer.name}`;
           // Flat on the ground, like the ribbons it replaced: it can cast only onto itself.
           mesh.castShadow = false;
@@ -5318,7 +5345,7 @@ export function createThreeWorld(
             continue;
           }
         }
-        const mesh = new THREE.Mesh(geometry, getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated));
+        const mesh = new THREE.Mesh(geometry, getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, false, effective.celShaded));
         mesh.name = elevated ? 'world:road-paint:raised' : 'world:road-paint';
         mesh.castShadow = false;
         mesh.receiveShadow = true;
@@ -6307,6 +6334,10 @@ export function createThreeWorld(
     let committed = false;
     const version = effectiveVersion;
     try {
+      // Before the surfaces, and the seconds they take: this snapshot's colliders are
+      // already live, so the cells it brings in get their buildings on screen now rather
+      // than when the full build commits.
+      yield* coverSkylineFor(data, computeNearTier());
       const context = yield* buildSurfacesInto(staging, data);
       // Asked now, not when the job began: the player has been moving the whole time the
       // surfaces took.

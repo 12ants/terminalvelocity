@@ -156,7 +156,9 @@ describe('street furniture placement at snapshot scale', () => {
     const lights = generateStreetLights(roads, buildings);
     const elapsedMs = performance.now() - started;
     expect(lights.length).toBeGreaterThan(0);
-    expect(elapsedMs).toBeLessThan(2_000);
+    // A coarse guard against an O(roads x candidates) rescan, not a precise budget: a
+    // slower host (or a busy CI box) needs headroom, while a rescan would take far longer.
+    expect(elapsedMs).toBeLessThan(3_000);
   });
 
   it('agrees with the unindexed scan on every candidate point', () => {

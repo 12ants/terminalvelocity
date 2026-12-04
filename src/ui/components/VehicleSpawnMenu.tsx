@@ -8,6 +8,8 @@ const HOW_TO: Record<GtaVehicleKind, string> = {
   helicopter: 'Space up, X down, W/S lean, A/D turn, Shift dash',
   airplane: 'Shift throttle, W/S pitch, A/D roll, Space brake',
   winnebago: 'E at its side door to step in, E at the wheel to drive',
+  // Ambient cars are never spawned by hand, so this line is only here to satisfy the record.
+  traffic: 'WASD drive, Shift boost, Space brake',
 };
 
 /**

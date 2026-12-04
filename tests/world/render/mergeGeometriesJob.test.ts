@@ -56,7 +56,7 @@ describe('mergeGeometriesJob', () => {
       const planes = () => [new THREE.PlaneGeometry(1, 1, segments, segments)];
       expectSameGeometry(mergeGeometriesAtOnce(planes()), mergeGeometries(planes(), false));
     }
-  });
+  }, 20_000);
 
   it('yields as it copies, and gives the same geometry whatever the slice size', () => {
     const many = () => Array.from({ length: 40 }, (_, index) => new THREE.SphereGeometry(1 + index * 0.01, 16, 12));

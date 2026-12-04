@@ -34,7 +34,7 @@ budget protects. Working agreements and the command reference are in
 | `tests/` | Vitest unit/component tests, mirroring `src/`. |
 | `e2e/` | Playwright end-to-end specs. |
 | `scripts/` | Dev helpers (see [Helper scripts](#helper-scripts)). `scripts/lib/` holds the prefetch and environment logic the tests cover. |
-| `wrangler.jsonc`, `vendor/404.html` | The Cloudflare deployment: a static-assets Worker named `onana`. See "Deploying" in [`AGENTS.md`](../AGENTS.md#deploying). |
+| `wrangler.jsonc`, `vendor/404.html` | The Cloudflare deployment: a static-assets Worker named `terminal-velocity`. See "Deploying" in [`AGENTS.md`](../AGENTS.md#deploying). |
 | `.claude/hooks/session-start.sh` | Runs `scripts/bootstrap.sh --agent` at the start of a Claude Code cloud session. |
 | `vendor/worldcache/` | Offline vector tiles and Mapterhorn elevation tiles (`elevation/`), served as Vite's `publicDir`; refresh with `pnpm prefetch:world`. |
 | `docs/PROGRESS.md` | What exists, by area, each entry linking the log that built it. |
@@ -43,6 +43,7 @@ budget protects. Working agreements and the command reference are in
 | `docs/specs/`, `docs/plans/` | Designs agreed before a larger piece of work, and the step-by-step plans that carried them out. Dated, and left as written. |
 | `docs/performance/` | Measured guides and baselines: what to change for speed, and the numbers behind it. |
 | `docs/story/` | Story and content material for the game. Premise, notes, suggestions. |
+| `docs/suggestions/` | Proposals from a read of the codebase (architecture, testing, performance, code health), each with evidence and a priority. Indexed in [`suggestions/README.md`](suggestions/README.md). |
 | `docs/screenshot-city.png` | The README's screenshot; refresh it with `node scripts/capture-screenshots.mjs docs city`. |
 
 ## The one-paragraph architecture

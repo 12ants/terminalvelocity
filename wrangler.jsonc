@@ -1,5 +1,5 @@
-// The game's Cloudflare deployment: a Worker named `onana` that only serves the static
-// build in dist/ (no Worker code), at https://onana.12ants.workers.dev.
+// The game's Cloudflare deployment: a Worker named `terminal-velocity` that only serves the static
+// build in dist/ (no Worker code), at https://terminal-velocity.12ants.workers.dev.
 //
 // Workers Builds (connected to the GitHub repo) builds every push and deploys `main` with
 // this file. By hand:
@@ -9,7 +9,7 @@
 // See AGENTS.md ("Deploying").
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "onana",
+  "name": "terminal-velocity",
   "compatibility_date": "2026-10-23",
   // wrangler builds before every deploy and version upload, so the config does not depend
   // on a build step configured anywhere else. Without it, Workers Builds' upload found no

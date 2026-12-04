@@ -15,6 +15,11 @@ export default defineConfig({
     port: 3000,
     host: '0.0.0.0',
     allowedHosts: true,
+    watch: {
+      // Worktrees live under .worktrees/ (see AGENTS.md). Without this, creating one
+      // mid-run full-reloads the page under whatever Playwright spec is running.
+      ignored: ['**/.worktrees/**'],
+    },
     forwardConsole: {
       unhandledErrors: true,
       logLevels: ['info', 'warn', 'error'],

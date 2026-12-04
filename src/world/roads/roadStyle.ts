@@ -589,6 +589,7 @@ export const ROAD_FRAGMENT_SHADER = `
   uniform float uPaintLine;
   uniform float uInTunnel;
   uniform vec3 uTunnelLight;
+  uniform float uCelShaded;
   // Declared directly (not via the <fog_pars_fragment> chunk) — the chunk's
   // conditionally-declared uniforms were being dropped from this program's
   // active-uniform list, which crashes WebGLRenderer's per-frame fog refresh.
@@ -768,7 +769,12 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // Cross-fall: tilt the normal toward the crown, away from whichever kerb this
     // fragment is nearer. See ROAD_CAMBER.
     vec3 cambered = normalize(vWorldNormal - vRoadSide * (vRoadUV.y * uCamber));
-    color = uInTunnel > 0.5 ? color * uTunnelLight : shadeSurface(color, cambered, getShadowMask(), vViewPosition);
+    vec3 litColor = uInTunnel > 0.5
+      ? color * uTunnelLight
+      : (uCelShaded > 0.5
+          ? shadeSurfaceCel(color, cambered, getShadowMask(), vViewPosition)
+          : shadeSurface(color, cambered, getShadowMask(), vViewPosition));
+    color = litColor;
 
     // Asphalt is a rough dielectric: nearly matte head-on, but it picks the sky up at a
     // grazing angle, which is why a road ahead of you always looks paler and slightly wet
@@ -837,10 +843,12 @@ export function getOrCreateRoadMaterial(
   materialsMap: Map<string, THREE.ShaderMaterial>,
   elevated = false,
   tunnel = false,
+  celShaded = false,
 ): THREE.ShaderMaterial {
   const styleKey = getRoadStyleKey(kind);
   const cacheKey = elevated ? `${styleKey}:deck` : tunnel ? `${styleKey}:tunnel` : styleKey;
-  const cached = materialsMap.get(cacheKey);
+  const fullCacheKey = `${cacheKey}:${celShaded ? 'cel' : 'smooth'}`;
+  const cached = materialsMap.get(fullCacheKey);
   if (cached) return cached;
 
   const style = ROAD_STYLES[styleKey];
@@ -882,6 +890,7 @@ export function getOrCreateRoadMaterial(
       // the walls beside it (tunnelGeometry.ts) rather than by a sky it cannot see.
       uInTunnel: { value: tunnel ? 1 : 0 },
       uTunnelLight: { value: new THREE.Color().setRGB(...TUNNEL_ROAD_LIGHT) },
+      uCelShaded: { value: celShaded ? 1 : 0 },
     }]),
     /**
      * Every family blends now, and none of them writes depth — except the deck variant,
@@ -911,6 +920,6 @@ export function getOrCreateRoadMaterial(
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  materialsMap.set(cacheKey, material);
+  materialsMap.set(fullCacheKey, material);
   return material;
 }

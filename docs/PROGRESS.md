@@ -9,6 +9,27 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 
 ## Repository
 
+- 2026-12-03: added the first tests for `world/orientedRect.ts` (the minimum-area oriented
+  rectangle behind building colliders): area, oriented rectangle, and containment. See
+  [`logs/2026-12-03-orientedrect-tests.md`](logs/2026-12-03-orientedrect-tests.md).
+- 2026-12-03: fixed a minute-carry bug in `formatClock` (the time-of-day readout printed
+  "23:00" for 23:59.64 instead of "00:00") and added the module's first test. See
+  [`logs/2026-12-03-formatclock-carry.md`](logs/2026-12-03-formatclock-carry.md).
+- 2026-12-03: measured where house load-in time goes (`pnpm perf:build`): a full build is
+  ~8 s, of which the near tier + skyline (the houses) are ~2-3% and surfaces the rest; the
+  first-load world swaps in only at commit, so the lever is total build work, not build
+  order. `buildBuildingsInto` was trimmed (one `buildingRecord` per building, memoized
+  terrain index reused), fingerprint unchanged. See
+  [`logs/2026-12-03-building-build-trim.md`](logs/2026-12-03-building-build-trim.md).
+- 2026-12-03: the freecam's flight maths moved out of `nackaRuntime.tsx`'s frame loop into
+  `game/freecamFlight.ts` (pure, unit-tested), the same pattern as `cameraRig.ts` /
+  `nearbyPlaces.ts`; the runtime keeps only the imperative shell. See
+  [`logs/2026-12-03-freecam-flight-extraction.md`](logs/2026-12-03-freecam-flight-extraction.md).
+- 2026-12-03: `perf:baseline`'s default scenario is `initial-default` (the Performance
+  tier, the default since 2026-11-29), with `initial-balanced` kept as an explicit
+  Balanced-tier scenario; the Playwright dev server now ignores `.worktrees/` so creating
+  a worktree mid-run no longer full-reloads the page under a spec. See
+  [`logs/2026-12-03-perf-scenario-and-worktree-watch.md`](logs/2026-12-03-perf-scenario-and-worktree-watch.md).
 - Split from nacka on 2026-10-28 without the Author Studio. `src/` is organized as
   `game/` (camera, vehicles, player, quests), `world/` (terrain, roads, buildings, props,
   render, providers, procedural) and `ui/`; world styling rules moved out of the game
@@ -37,6 +58,17 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   [`logs/2026-11-01-bootstrap-doctor-and-cloudflare.md`](logs/2026-11-01-bootstrap-doctor-and-cloudflare.md).
 
 ## Player and vehicles from gta11
+
+- The plain models in `assets/models/vehicles` now appear as ambient parked cars, sparsely
+  streamed along the roads (2026-12-03). They carry no Sketchbook markers, so
+  `trafficVehicles.ts` synthesizes a box hull, a four-wheel layout and a driver's seat from
+  each model's bounding box, normalized to metres; a `'traffic'` kind reuses the gta11
+  rigid body, sedan transmission and seat interaction, so they are drivable like any other
+  car. They live apart from the hand-spawned vehicles and stream in and out within 240 m of
+  the player (target 7), seeded deterministically per 80 m cell so a street keeps the same
+  cars, each stood only where its footprint is clear of buildings, lamps and other bodies;
+  the two models that carry their own wheel nodes (DeLorean, Shenmue) spin and steer them. See
+  [`logs/2026-12-03-ambient-traffic-vehicles.md`](logs/2026-12-03-ambient-traffic-vehicles.md).
 
 - Imported sedan, helicopter and airplane now use authored driver entrances and timed
   entry/exit clips, visible seated drivers, swinging doors and safe exits that inherit
@@ -1692,6 +1724,21 @@ storage. The dev state panel shows the story state only. The design records stay
 - **Longer roads, bridges, and train tracks**: `structureReach.ts` closes connected bridge chains (plus ground abutments, up to `BRIDGE_CHAIN_EXTENSION_METERS` 600 m past draw reach) and connected railway corridors (up to `RAIL_CHAIN_REACH_METERS` 2,200 m) with a wider profiling pad and stable bridge-chain datums (`roadDatum.ts`). Trams render full-length rails in the surface pass, bedded lines extend steel rails past sleepers (`railReach`), and `trainNetwork.ts` chains tracks across the loaded snapshot without clipping runs at `buildingDistance`.
 - **Reachable building and place doors**: doorsteps now build on every quality tier (including Performance), add parallel-to-facade dog-leg flights for steep drops or tight kerbs (`doorstep.ts`), cut plinth skirts down to downhill door thresholds (`plinths.ts`), avoid shadowed high treads in `doorstepSurfaceAt` and elevated road decks in `walkableIndex.ts`, reserve doorway/stoop zones in `PavementOccupancy`, and add exterior concrete steps and walkable treads to enterable `WorldPlace` buildings on sloped ground (`placeMesh.ts`, `placeLayer.ts`).
 - **Matched building LODs across the dither crossfade**: `Simple` and `Matched` skylines now share `solveBaseFacadeGrid` (`facadeRecords.ts`, `buildingSkyline.ts`) so window rows, bays, lit-window tint, doors, ground slopes, plinths, cornices, and shopfronts align across the 24 m fade band. Near-edge cells upgrade once full facade context exists, `nearLodRadius` clamps on `MAX_VISIBLE_BUILDINGS` truncation, `lodFade.ts` phase-shifts its Bayer matrix against the retro pass and supports instanced attachments (`withLodFade`), `buildingFacade.ts` subtracts `WALL_OUTWARD_STANDOFF` and fades fine ornament smoothly inside the fade band, and flat/pitched skyline roofs close wall-top slits and gable undersides. See [`logs/2026-12-02-world-and-rendering-pass.md`](logs/2026-12-02-world-and-rendering-pass.md).
+
+## Synthetic monitoring (2026-12-02)
+
+- One Checkly Playwright Check Suite monitors the opening smoke flow
+  (`e2e/app-smoke.spec.ts`) every 30 minutes from `eu-west-1`, alerting
+  `leonljunghorn@gmail.com` on failure and recovery. It runs against the deployed game at
+  `https://onana.12ants.workers.dev`; local Playwright runs still start Vite and use
+  `127.0.0.1:7790`. See
+  [`logs/2026-12-02-checkly-playwright-monitoring.md`](logs/2026-12-02-checkly-playwright-monitoring.md).
+- The suite is selected by a new `checkly` Playwright project, so the rest of the e2e
+  suite is unchanged. Checkly 9.5.0 is pinned: 10.x bundles an `oxc-parser` native binary
+  that needs AVX2 and crashes on this machine.
+- Recorded run passed in 114s and the project deployed; check
+  `d45126ae-319d-471e-b022-47d90187725b` has the email channel subscribed. A local
+  `npx checkly deploy` on 9.5 asks for `--force` before it applies.
 
 ## Verification
 

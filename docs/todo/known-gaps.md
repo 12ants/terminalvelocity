@@ -7,12 +7,13 @@ a `logs/` entry.
 - **`nackaRuntime.tsx` is still the largest file in the project.** The frame loop mixes
   bus autopilot, on-foot movement, car physics, camera rigs, the inspector raycast, the
   render budget and the streaming state machine. Camera placement per rig/mode
-  (`cameraRig.ts`), the nearby-places ranking (`nearbyPlaces.ts`) and the blob's 'blobby'
-  input scheme (`blobControls.ts`) are now extracted, pure, and tested. Still inline in the
-  frame loop, each needing its own plan: the active-body/rig selection, the freecam flight
-  math, the bus-cockpit-seat placement, and the position/quaternion easing itself (all
-  imperative — they read/write React refs or mutate `state.camera` in place, unlike the
-  three extracted pieces).
+  (`cameraRig.ts`), the nearby-places ranking (`nearbyPlaces.ts`), the blob's 'blobby'
+  input scheme (`blobControls.ts`), the freecam flight maths (`freecamFlight.ts`, since
+  2026-12-03) and the camera easing (`followCamera.ts`'s `stepFollowCamera`/
+  `orientFollowCamera`, `cameraBlend.ts`'s `stepCameraBlend`) are extracted, pure, and
+  tested. What is still inline is the imperative orchestration that calls them and mutates
+  `state.camera` in place — the active-body/rig selection and the bus-cockpit-seat
+  placement — which is not pure and needs a different shape of change.
 - **`pnpm test:e2e` cannot run in the Claude-on-the-web sandbox**, for two reasons stacked
   on each other, both now diagnosed (see
   `docs/logs/2026-09-03-bridge-decks-railings-and-deck-lighting.md`): Playwright's pinned

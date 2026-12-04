@@ -350,9 +350,9 @@ ${LAMP_LIGHT_PARS_GLSL}
   vec3 shadeSurface(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition) {
     return shadeSurfaceWith(albedo, worldNormal, shadowMask, viewPosition, uSunResponse);
   }
-  /** shadeSurface with the sun's response given per fragment rather than per material: the
-   * skyline draws walls (side-lit, as the facades) and roofs (as the MeshStandardMaterial
-   * roofs) in one draw. */
+/** shadeSurface with the sun's response given per fragment rather than per material: the
+ * skyline draws walls (side-lit, as the facades) and roofs (as the MeshStandardMaterial
+ * roofs) in one draw. */
   vec3 shadeSurfaceWith(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition, float sunResponse) {
     vec3 normal = normalize(worldNormal);
     // uNightFill and the lamp pools stand in for street lighting (see
@@ -372,5 +372,24 @@ ${LAMP_LIGHT_PARS_GLSL}
     // sits on are lit by the same two lights at the same intensities, so dropping it
     // here would make the road render roughly pi times brighter than its own verge.
     return albedo * (ambient + direct + dynamic) * RECIPROCAL_PI;
+  }
+
+  /** Cell-shaded (toon) version of shadeSurface: quantizes the NdotL into discrete bands
+   * for a stylized look. Uses 4 bands: shadow, dark, mid, bright. */
+  vec3 shadeSurfaceCelWith(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition, float sunResponse) {
+    vec3 normal = normalize(worldNormal);
+    vec3 ambient = mix(uGroundColor, uSkyColor, normal.y * 0.5 + 0.5) * uAmbientIntensity
+      + nightStreetLight(viewPosition, normal);
+    float ndl = max(dot(normal, normalize(uSunDirection)), 0.0);
+    // Quantize NdotL into 4 bands for cel shading
+    float ndlCel = step(0.2, ndl) + step(0.5, ndl) + step(0.8, ndl); // 0, 1, 2, or 3
+    float ndlSmooth = ndlCel / 3.0;
+    vec3 direct = uSunColor * uSunIntensity * ndlSmooth * shadowMask * sunResponse;
+    vec3 dynamic = dynamicLightsContribution(normal, viewPosition) * sunResponse;
+    return albedo * (ambient + direct + dynamic) * RECIPROCAL_PI;
+  }
+
+  vec3 shadeSurfaceCel(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition) {
+    return shadeSurfaceCelWith(albedo, worldNormal, shadowMask, viewPosition, uSunResponse);
   }
 `;

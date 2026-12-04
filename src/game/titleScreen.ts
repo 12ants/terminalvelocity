@@ -4,7 +4,7 @@
  * screen it was chosen from. In session storage, so it never outlives the tab, and taken
  * (read and removed) on the first read, so a later reload shows the title again.
  */
-const STRAIGHT_TO_INTRO_KEY = 'onana:straight-to-intro';
+const STRAIGHT_TO_INTRO_KEY = 'terminal-velocity:straight-to-intro';
 
 export function markStraightToIntro(storage: Pick<Storage, 'setItem'>): void {
   try {
