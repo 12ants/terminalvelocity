@@ -84,10 +84,10 @@ describe('user settings', () => {
   });
 
   it('keeps a known character and falls back to the boxman for one this build lacks', () => {
-    expect(DEFAULT_USER_SETTINGS.character).toBe('boxman');
+    expect(DEFAULT_USER_SETTINGS.character).toBe('diver');
     expect(normalizeUserSettings({ character: 'diver' }).character).toBe('diver');
-    expect(normalizeUserSettings({ character: 'astronaut' }).character).toBe('boxman');
-    expect(normalizeUserSettings({ character: 7 }).character).toBe('boxman');
+    expect(normalizeUserSettings({ character: 'astronaut' }).character).toBe('diver');
+    expect(normalizeUserSettings({ character: 7 }).character).toBe('diver');
   });
 
   it('wraps a stored clock back into 0-24 rather than passing it through', () => {

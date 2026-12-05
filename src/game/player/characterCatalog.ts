@@ -15,7 +15,7 @@ export const CHARACTER_IDS = ['boxman', 'diver', 'ps1-character', 'old-man', 'pl
 
 export type CharacterId = (typeof CHARACTER_IDS)[number];
 
-export const DEFAULT_CHARACTER: CharacterId = 'boxman';
+export const DEFAULT_CHARACTER: CharacterId = 'diver';
 
 export interface CharacterEntry {
   /** As the menu lists it. */

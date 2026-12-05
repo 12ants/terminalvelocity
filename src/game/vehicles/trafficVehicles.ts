@@ -144,6 +144,46 @@ export function resolveTrafficCellSpot(
 
 const templates = new Map<string, Promise<GLTF>>();
 
+/**
+ * The library's models come from several sources and three of their material choices draw
+ * wrong in this world. Fixed once per template, so every copy shares the result:
+ * - Unlit (KHR_materials_unlit) bodies ignore the sun, the shadow map and the night, so
+ *   they glow flat at dusk beside every lit car: drawn Lambert, with the same map.
+ * - A body exported with alpha BLEND (the Sharan) is sorted as glass and drawn see-through
+ *   from most angles: cut out with an alpha test instead, writing depth like a solid.
+ * - KHR_materials_pbrSpecularGlossiness is no longer read by three.js, so its colour is
+ *   lost and the body draws white (the Shenmue car): its diffuse factor is the colour.
+ */
+export function fixTrafficMaterial(
+  material: THREE.Material, fixed: Map<THREE.Material, THREE.Material> = new Map(),
+): THREE.Material {
+  const known = fixed.get(material);
+  if (known) return known;
+  let result: THREE.Material = material;
+  if (material instanceof THREE.MeshBasicMaterial) {
+    const lit = new THREE.MeshLambertMaterial({
+      name: material.name, color: material.color, map: material.map, side: material.side,
+      transparent: material.transparent, alphaTest: material.alphaTest, opacity: material.opacity,
+      vertexColors: material.vertexColors,
+    });
+    material.dispose();
+    result = lit;
+  }
+  const specGloss = (material.userData.gltfExtensions as Record<string, { diffuseFactor?: number[] }> | undefined)
+    ?.KHR_materials_pbrSpecularGlossiness;
+  if (specGloss?.diffuseFactor && 'color' in result && result.color instanceof THREE.Color) {
+    const [r, g, b] = specGloss.diffuseFactor;
+    result.color.setRGB(r, g, b, THREE.SRGBColorSpace);
+  }
+  if (result.transparent && result.opacity >= 0.99) {
+    result.transparent = false;
+    result.alphaTest = Math.max(result.alphaTest, 0.5);
+    result.depthWrite = true;
+  }
+  fixed.set(material, result);
+  return result;
+}
+
 /** The decoded GLB for a model file, fetched once per session however many are spawned. */
 function loadTemplate(file: string): Promise<GLTF> {
   let pending = templates.get(file);
@@ -151,10 +191,14 @@ function loadTemplate(file: string): Promise<GLTF> {
     const url = urls[`../../assets/models/vehicles/${file}`];
     if (!url) return Promise.reject(new Error(`traffic model not bundled: ${file}`));
     pending = gltfLoader().loadAsync(url).then((gltf) => {
+      const fixed = new Map<THREE.Material, THREE.Material>();
       gltf.scene.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         object.castShadow = true;
         object.receiveShadow = true;
+        object.material = Array.isArray(object.material)
+          ? object.material.map((material) => fixTrafficMaterial(material, fixed))
+          : fixTrafficMaterial(object.material, fixed);
       });
       return gltf;
     });
@@ -193,6 +237,12 @@ export interface VisualWheel {
   bodyHub: THREE.Vector3;
   steered: boolean;
 }
+
+/** How far the seated walker's head rises over the seat, metres: measured on the diver (the
+ * default body, every body is scaled to the same 1.75 m) in the driving pose, 1.0 m. */
+export const SEATED_HEAD_HEIGHT = 1.0;
+/** Clearance kept between that head and the roof. */
+export const SEATED_HEADROOM = 0.06;
 
 const _box = new THREE.Box3();
 const _size = new THREE.Vector3();
@@ -248,7 +298,14 @@ export function prepareTrafficScene(root: THREE.Object3D, targetLength: number):
 
   // The driver sits on the car's left (+x is left of forward in this world), with an
   // entrance just outside that side. No door: these models carry no animated one.
-  const seatY = _center.y + height * 0.1;
+  // The seat sits as high as it can with the walker's head under the roof: these models
+  // are closed shells at real size, a hatchback 1.4 m tall, and a seat at the middle of the
+  // box put the seated rider's head 0.4 m through it. Kept between a fifth and a third of
+  // the height, so a bus's driver does not sit on its roofline nor a coupé's in the road.
+  const top = _box.max.y;
+  const seatY = THREE.MathUtils.clamp(
+    top - SEATED_HEAD_HEIGHT - SEATED_HEADROOM, bottom + height * 0.2, bottom + height * 0.34,
+  );
   const seatZ = _center.z + length * 0.02;
   const identity = new THREE.Quaternion();
   const seat = {

@@ -52,6 +52,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Player and vehicles from gta11
 
+- **The diver is the default body** (2026-12-05). The ambient parked cars seat the walker
+  under their roof (the seat was 0.42 m too high in a hatchback, measured) and draw their
+  unlit, see-through and spec-gloss bodies as lit solid paint
+  (`logs/2026-12-05-reveal-fade-balanced-default-diver.md`).
 - The plain models in `assets/models/vehicles` now appear as ambient parked cars, sparsely
   streamed along the roads (2026-12-03). They carry no Sketchbook markers, so
   `trafficVehicles.ts` synthesizes a box hull, a four-wheel layout and a driver's seat from
@@ -601,6 +605,12 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Rendering
 
+- **Buildings, roads and props fade in where they first appear** (2026-12-05,
+  `revealFade.ts`): a per-cell, per-kind map of first-seen times dissolves each in over
+  0.7 s by dither; rebuilds of what is on screen draw whole.
+- **Balanced is the default tier again** (2026-12-05): full lighting, baked sun shadows and
+  lamp light, on the coarse 16 m ground grid (Balanced's own since then); an untouched
+  stored Performance moves onto it (revision 5).
 - **A loading world shows from its ground on** (2026-12-05, `RebuildOptions.preview`): a
   first load, a teleport or a reload goes into the scene once its ground is built and fills
   in over it, behind the curtain (drawn back to its bar) and the title (its backdrop sheer),

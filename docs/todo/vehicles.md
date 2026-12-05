@@ -16,6 +16,10 @@ a `logs/` entry.
 
 ## Ambient parked cars
 
+- **The car-park box cars are not drivable.** The `world:parked-cars` instances
+  (`osmProps.ts`) are static props; swapping one for a GLB traffic car on E would make
+  them so. Open whether that is wanted (2026-12-05).
+- The parked-car models' front and back are still guessed from the bounding box.
 - Ambient cars are seeded deterministically per 80 m cell, so no persistence is needed; a
   street refills with the same cars after a reload.
 

@@ -138,7 +138,7 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
   balanced: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
     drawDistance: 'medium', detailDistance: 'medium', facadeDistance: 'medium', distantBuildings: 'matched',
-    groundDetail: 'fine', lighting: 'full',
+    groundDetail: 'coarse', lighting: 'full',
     streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
   },
   high: {
@@ -168,10 +168,13 @@ export function matchesQualityPreset(options: RenderOptions): boolean {
  * stays the relief's own settings for when it is on. */
 const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: false };
 
+/** Balanced, the default since 2026-12-05: full lighting, the baked sun shadow map and the
+ * baked lamp light, on the coarse 16 m ground grid (Balanced's own since then; the 8 m grid
+ * quadrupled the ground's triangles for a difference hard to see from a car). */
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
-  quality: 'performance', ground: true, parks: true, water: true,
+  quality: 'balanced', ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, streetLights: true,
-  ...QUALITY_PRESETS.performance,
+  ...QUALITY_PRESETS.balanced,
   grass: false, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
   terrain: { ...DEFAULT_GROUND },
@@ -252,8 +255,11 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  * - Before 4: Performance defaulted to Full facades Medium and Distant buildings Matched
  *   (until 2026-12-01), so a Performance payload stored before then moves onto Near and
  *   Simple.
+ * - Before 5: quality defaulted to Performance (2026-11-29 to 2026-12-05), so a Performance
+ *   payload that still matches its tier is read as Balanced, today's default, with full
+ *   lighting and shadows. A Performance changed in any option is the player's own.
  */
-export const RENDER_OPTIONS_REVISION = 4;
+export const RENDER_OPTIONS_REVISION = 5;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -266,13 +272,16 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     if (revision < 1 && options.terrain.elevation === 0) {
       options.terrain = { ...options.terrain, elevation: DEFAULT_TERRAIN_SETTINGS.elevation };
     }
-    if (revision < 2 && options.quality === 'balanced') options = applyQualityPreset(options, DEFAULT_RENDER_OPTIONS.quality);
+    if (revision < 2 && options.quality === 'balanced') options = applyQualityPreset(options, 'performance');
     if (revision < 3 && options.terrain.enabled) {
       options.terrain = { ...options.terrain, enabled: DEFAULT_GROUND.enabled };
     }
     if (revision < 4 && options.quality === 'performance') {
       if (options.facadeDistance === 'medium') options.facadeDistance = QUALITY_PRESETS.performance.facadeDistance;
       if (options.distantBuildings === 'matched') options.distantBuildings = QUALITY_PRESETS.performance.distantBuildings;
+    }
+    if (revision < 5 && options.quality === 'performance' && matchesQualityPreset(options)) {
+      options = applyQualityPreset(options, DEFAULT_RENDER_OPTIONS.quality);
     }
     return options;
   } catch {

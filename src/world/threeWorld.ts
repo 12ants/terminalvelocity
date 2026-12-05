@@ -113,6 +113,7 @@ import {
   treeProps,
 } from '@/world/props/registerWorldProps';
 import { createParkedCarInstances, placeParkedCars } from '@/world/props/osmProps';
+import { createRevealFade } from '@/world/render/revealFade';
 import { pointInRing, ringBounds, ringCentroid } from './geo';
 import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/terrain/waterIndex';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
@@ -1362,6 +1363,8 @@ export function createThreeWorld(
   /** The deck sheets, kept across snapshots the same way (bridgeDecks.ts). */
   const deckSheetCache = createDeckSheetCache();
   const scheduler = createBuildScheduler();
+  /** Buildings, roads and props dissolve in where they first appear (revealFade.ts). */
+  const revealFade = createRevealFade();
   /** Set while a *full* rebuild is staged. Visibility checks stand down for its
    * duration: the layer they would rebuild is about to be replaced wholesale anyway,
    * and starting one would cancel the full rebuild it is a subset of. */
@@ -4702,6 +4705,8 @@ export function createThreeWorld(
    * a few milliseconds of program lookups even when every program already exists. */
   function* warmShadersJob(objects: readonly THREE.Object3D[]): BuildJob {
     for (const object of objects) {
+      // Patched before it is warmed, so the program warmed is the one that will draw it.
+      revealFade.prepare(object);
       if (!shaderWarmup) return;
       yield;
       shaderWarmup(object);
@@ -4905,6 +4910,7 @@ export function createThreeWorld(
           root.removeFromParent();
         }
         scene.add(staging.target);
+        revealFade.reveal(staging.target);
         previewStaging = staging;
         refreshSceneLighting();
         note('build', () => `ground in after ${scheduler.stepsRun()} slices: the rest fills in over it`);
@@ -4988,6 +4994,7 @@ export function createThreeWorld(
       // was when they were created.
       for (const object of groundAnchored) object.position.set(anchorX, object.position.y, anchorZ);
       scene.add(root);
+      revealFade.reveal(root);
       previewStaging = null;
       outOfSight = null;
       lastNearKey = near.key;
@@ -5056,6 +5063,7 @@ export function createThreeWorld(
       const boards = signBoards;
       disposeStreetLayer();
       root.add(street.target);
+      revealFade.reveal(street.target);
       adoptStreet(street);
       // Its pavements are what the grass keeps off.
       grass.refresh();
@@ -5102,6 +5110,7 @@ export function createThreeWorld(
       disposeBuildingsLayer();
       facadeRenderer = renderer;
       root.add(layer);
+      revealFade.reveal(layer);
       lastNearKey = near.key;
       lastDetailAnchorX = near.x;
       lastDetailAnchorZ = near.z;
@@ -5341,6 +5350,7 @@ export function createThreeWorld(
     },
     setAnimationTime(seconds) {
       animationTime = seconds;
+      revealFade.setTime(seconds);
       refreshAnimation();
     },
     setShadowCaster(caster) {
@@ -5400,6 +5410,7 @@ export function createThreeWorld(
       return missingSkylineQueue.length + skylineQueue.length;
     },
     dispose() {
+      revealFade.dispose();
       queuedData = null;
       brokenLightIds.clear();
       scheduler.cancel();

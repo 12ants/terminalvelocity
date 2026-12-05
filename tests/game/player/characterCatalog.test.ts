@@ -36,7 +36,7 @@ function skeletonOf(gltf: GltfJson) {
 describe('characterCatalog', () => {
   it('lists the boxman first and as the default, each id once, each with a label', () => {
     expect(CHARACTER_IDS[0]).toBe('boxman');
-    expect(DEFAULT_CHARACTER).toBe('boxman');
+    expect(DEFAULT_CHARACTER).toBe('diver');
     expect(new Set(CHARACTER_IDS).size).toBe(CHARACTER_IDS.length);
     for (const id of CHARACTER_IDS) expect(CHARACTERS[id].label).not.toBe('');
   });

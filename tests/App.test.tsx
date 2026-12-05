@@ -804,10 +804,10 @@ describe('App', () => {
     }
 
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({
-      // Performance, the default, has them off.
-      cinematicMaterials: true,
+      // Balanced, the default, has them on.
+      cinematicMaterials: false,
       streetLights: false,
-      facadeDetails: true,
+      facadeDetails: false,
     }));
   });
 
@@ -817,12 +817,13 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
     const quality = screen.getByRole('group', { name: 'Render quality' });
     const pressed = (name: string) => within(quality).getByRole('button', { name }).getAttribute('aria-pressed');
-    expect(pressed('Performance')).toBe('true');
+    expect(pressed('Balanced')).toBe('true');
     expect(pressed('Custom')).toBe('false');
     const pick = (group: string, choice: string) => fireEvent.click(
       within(screen.getByRole('group', { name: group })).getByRole('button', { name: choice }),
     );
     // Shadow detail is only there while there are shadows to draw.
+    pick('Shadows', 'Off');
     expect(screen.queryByRole('group', { name: 'Shadow detail' })).not.toBeInTheDocument();
     pick('Shadows', 'Live');
     pick('Shadow detail', 'High');
@@ -836,23 +837,23 @@ describe('App', () => {
     pick('Props', 'Dense');
     pick('Resolution', '75%');
     const chosen = {
-      quality: 'performance', shadows: 'live', shadowResolution: 'high', lampLight: 'low', lighting: 'full',
+      quality: 'balanced', shadows: 'live', shadowResolution: 'high', lampLight: 'low', lighting: 'full',
       drawDistance: 'far', detailDistance: 'medium', facadeDistance: 'near', distantBuildings: 'simple',
       groundDetail: 'fine', streetFurniture: true, propDensity: 'dense', resolution: 0.75,
     };
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining(chosen));
     expect(JSON.parse(localStorage.getItem(RENDER_OPTIONS_STORAGE_KEY) ?? '{}')).toMatchObject(chosen);
-    expect(pressed('Performance')).toBe('false');
+    expect(pressed('Balanced')).toBe('false');
     expect(pressed('Custom')).toBe('true');
 
     pick('Props', 'None');
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({ streetFurniture: false }));
 
-    fireEvent.click(within(quality).getByRole('button', { name: 'Balanced' }));
+    fireEvent.click(within(quality).getByRole('button', { name: 'Performance' }));
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({
-      quality: 'balanced', ...QUALITY_PRESETS.balanced,
+      quality: 'performance', ...QUALITY_PRESETS.performance,
     }));
-    expect(pressed('Balanced')).toBe('true');
+    expect(pressed('Performance')).toBe('true');
     expect(pressed('Custom')).toBe('false');
   });
 

@@ -2364,6 +2364,49 @@ function WorldScene({
         speed: vehicle.body.linearVelocity.length(),
         wrecked: vehicle.wrecked,
       })),
+      board: (id) => {
+        const vehicle = trafficVehiclesRef.current.find((candidate) => candidate.id === id);
+        const entrance = vehicle?.metadata.seats.find((seat) => seat.driver)?.entrances[0];
+        const person = personRef.current;
+        if (!vehicle || !entrance || !person || controlRef.current.mode !== 'foot') return false;
+        const door = occupantWorldPose(vehicle.body, entrance.position, entrance.quaternion).position;
+        const settled = settleOnSurface(door.x, door.z);
+        person.position.set(door.x, settled.y, door.z);
+        if (personBodyRef.current) personBodyRef.current.position.copy(person.position);
+        previousPersonPointRef.current.copy(person.position);
+        applyToggleVehicle();
+        return (controlRef.current.mode as PlayerMode) === 'vehicle';
+      },
+      riderFit: () => {
+        const current = vehicleInteractionRef.current;
+        const person = personRef.current;
+        if (!current || !person || current.vehicle.kind !== 'traffic') return null;
+        const { vehicle } = current;
+        vehicle.group.updateMatrixWorld(true);
+        person.updateMatrixWorld(true);
+        // Both measured in the car's frame, so a car parked on a slope still compares
+        // head height with roof height rather than with world height.
+        const toCar = new THREE.Matrix4().copy(vehicle.group.matrixWorld).invert();
+        // Vertex by vertex, in the car's frame: a world box carried into a turned car's frame
+        // grows by the turn, and a skinned mesh's own box is its standing bind pose.
+        const vertex = new THREE.Vector3();
+        const boxInCar = (root: THREE.Object3D) => {
+          const out = new THREE.Box3();
+          root.traverse((node) => {
+            if (!(node instanceof THREE.Mesh) || !node.visible) return;
+            const toCarFromMesh = new THREE.Matrix4().multiplyMatrices(toCar, node.matrixWorld);
+            const count = node.geometry.attributes.position?.count ?? 0;
+            for (let i = 0; i < count; i++) out.expandByPoint(node.getVertexPosition(i, vertex).applyMatrix4(toCarFromMesh));
+          });
+          return out;
+        };
+        const carBox = vehicle.group.children[0] ? boxInCar(vehicle.group.children[0]) : new THREE.Box3();
+        const riderBox = boxInCar(person);
+        return {
+          model: vehicle.modelFile ?? '', headY: riderBox.max.y, feetY: riderBox.min.y,
+          roofY: carBox.max.y, floorY: carBox.min.y, seatY: current.state.seat.position.y, phase: current.state.phase,
+        };
+      },
     });
     const disposePlaceDebugBridge = installPlaceDebugBridge({
       places: () => placesRef.current?.summary() ?? [],

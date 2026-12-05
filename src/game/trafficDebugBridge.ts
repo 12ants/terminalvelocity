@@ -22,10 +22,32 @@ export interface TerminalVelocityTrafficCar {
   wrecked: boolean;
 }
 
+/** Where the seated rider's head is against the car's roof, both in metres up the car's
+ * own frame: the check that a walker fits inside a car whose seat was synthesized from its
+ * bounding box rather than authored. */
+export interface TerminalVelocityRiderFit {
+  model: string;
+  /** Top of the rider's posed, skinned mesh. */
+  headY: number;
+  /** Top of the car's body. */
+  roofY: number;
+  /** Bottom of the car (its wheels). */
+  floorY: number;
+  /** The rider's lowest point, for a rider sunk through the floor. */
+  feetY: number;
+  /** The seat the rider is posed on. */
+  seatY: number;
+  phase: string;
+}
+
 export interface TerminalVelocityTrafficBridge {
   schemaVersion: 1;
   count(): number;
   list(): TerminalVelocityTrafficCar[];
+  /** Stands the player at the car's door and gets in, as E would. False if it could not. */
+  board(id: string): boolean;
+  /** The rider against the car they are in, or null when not in a parked car. */
+  riderFit(): TerminalVelocityRiderFit | null;
 }
 
 declare global {
@@ -39,6 +61,8 @@ interface InstallTrafficDebugBridgeOptions {
   search?: string;
   count: TerminalVelocityTrafficBridge['count'];
   list: TerminalVelocityTrafficBridge['list'];
+  board?: TerminalVelocityTrafficBridge['board'];
+  riderFit?: TerminalVelocityTrafficBridge['riderFit'];
 }
 
 /** Installs the bridge under ?dev=1 and returns what removes it, or null without. */
@@ -47,12 +71,16 @@ export function installTrafficDebugBridge({
   search = target.location.search,
   count,
   list,
+  board = () => false,
+  riderFit = () => null,
 }: InstallTrafficDebugBridgeOptions): (() => void) | null {
   if (!isDevModeRequested(search)) return null;
   const bridge: TerminalVelocityTrafficBridge = {
     schemaVersion: 1,
     count: () => count(),
     list: () => list(),
+    board: (id) => board(id),
+    riderFit: () => riderFit(),
   };
   target.__TERMINALVELOCITY_TRAFFIC__ = bridge;
   return () => {

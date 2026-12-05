@@ -113,7 +113,7 @@ describe('render options', () => {
     expect(resolveEffectiveRenderQuality({ ...base, resolution: 0.5 }, 0.35).pixelRatioCap).toBe(RENDER_QUALITY.performance.pixelRatio * 0.5);
     expect(resolveEffectiveRenderQuality({ ...base, resolution: 'dynamic' }, 0.5).pixelRatioCap).toBe(RENDER_QUALITY.performance.pixelRatio * 0.5);
     expect(normalizeRenderOptions({ resolution: 0.6, shadows: 'always', propDensity: 'dense' })).toMatchObject({
-      resolution: 'dynamic', shadows: 'off', propDensity: 'dense',
+      resolution: 'dynamic', shadows: DEFAULT_RENDER_OPTIONS.shadows, propDensity: 'dense',
     });
   });
 
@@ -159,10 +159,7 @@ describe('render options', () => {
       expect(effective.streetLightInstances).toBeGreaterThanOrEqual(0);
     }
 
-    const performance = resolveEffectiveRenderQuality({
-      ...DEFAULT_RENDER_OPTIONS,
-      quality: 'performance',
-    }, 1);
+    const performance = resolveEffectiveRenderQuality(applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'performance'), 1);
     expect(performance).toMatchObject({
       shadows: false,
       secondaryDetails: false,
@@ -371,14 +368,15 @@ describe('terrain settings', () => {
     expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain.elevation).toBe(0);
   });
 
-  it('moves a Balanced stored while Balanced was the default onto Performance, once', () => {
+  it('moves a Balanced stored while Balanced was the default onto the default of each day since, once', () => {
     const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
-    expect(DEFAULT_RENDER_OPTIONS.quality).toBe('performance');
     const balancedThen = { ...DEFAULT_RENDER_OPTIONS, quality: 'balanced', water: false };
-    // Unstamped, and stamped by the build that stamped the Hills move: both before the switch.
+    // Unstamped, and stamped by the build that stamped the Hills move: both before the switch
+    // to Performance, which is itself before the switch back to Balanced (revision 5).
     for (const revision of [undefined, 1]) {
       const moved = loadRenderOptions(stored({ ...balancedThen, revision }));
-      expect(moved.quality).toBe('performance');
+      expect(moved.quality).toBe('balanced');
+      expect(moved).toMatchObject(QUALITY_PRESETS.balanced);
       expect(moved.water).toBe(false);
     }
     // High was never the default, so it was picked, and stays.
@@ -391,9 +389,30 @@ describe('terrain settings', () => {
     expect(loadRenderOptions(stored({ ...balancedThen, revision: 1, terrain: { ...balancedThen.terrain, elevation: 0 } })).terrain.elevation).toBe(0);
   });
 
+  it('moves an untouched Performance stored while it was the default onto Balanced, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    expect(DEFAULT_RENDER_OPTIONS.quality).toBe('balanced');
+    expect(DEFAULT_RENDER_OPTIONS).toMatchObject({ lighting: 'full', shadows: 'baked', groundDetail: 'coarse' });
+    const performanceThen = { ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'performance'), water: false };
+    for (const revision of [undefined, 3, 4]) {
+      const moved = loadRenderOptions(stored({ ...performanceThen, revision }));
+      expect(moved).toMatchObject({ quality: 'balanced', lighting: 'full', shadows: 'baked', water: false });
+    }
+    // A Performance the player changed is theirs, and stays.
+    expect(loadRenderOptions(stored({ ...performanceThen, shadows: 'live', revision: 4 })).quality).toBe('performance');
+    // Performance picked since is saved with the new stamp, and stays.
+    const setItem = vi.fn();
+    saveRenderOptions({ setItem }, performanceThen);
+    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).quality).toBe('performance');
+  });
+
   it('moves Performance facade defaults stored before revision 4 onto near and simple, once', () => {
     const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
-    const oldPerformance = { ...DEFAULT_RENDER_OPTIONS, facadeDistance: 'medium' as const, distantBuildings: 'matched' as const };
+    // Live shadows make it a customised Performance, which revision 5 leaves on Performance.
+    const oldPerformance = {
+      ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'performance'), shadows: 'live' as const,
+      facadeDistance: 'medium' as const, distantBuildings: 'matched' as const,
+    };
     for (const revision of [undefined, 2, 3]) {
       const moved = loadRenderOptions(stored({ ...oldPerformance, revision }));
       expect(moved.facadeDistance).toBe('near');

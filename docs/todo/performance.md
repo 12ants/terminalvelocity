@@ -25,6 +25,8 @@ narrow:
   day, without the surface patterns; with them (every tier by default since 2026-12-05,
   "Ground patterns" off is the merged path) it is still a draw call
   and a material per polygon, since each pattern's frame is the polygon's own uniform.
+- **Balanced is the default since 2026-12-05** (shadow map, lamp light, full lighting, on
+  the coarse grid). Check what `perf:baseline`'s `initial-default` scenario now measures, and re-baseline.
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
   frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
   ranked until this exists.

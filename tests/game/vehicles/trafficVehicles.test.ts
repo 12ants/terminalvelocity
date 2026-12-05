@@ -4,7 +4,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
 import {
-  prepareTrafficScene, resolveTrafficCellSpot, trafficCellHasCar, trafficHash, TRAFFIC_MODELS,
+  fixTrafficMaterial, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
+  TRAFFIC_MODELS,
 } from '@/game/vehicles/trafficVehicles';
 import { createTrafficVehicle, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle } from '@/game/vehicles/gtaVehicles';
 import { createPhysicsWorld } from '@/physics/world';
@@ -62,6 +63,37 @@ describe('prepareTrafficScene', () => {
     expect(prepared.metadata.seats[0].entrances).toHaveLength(1);
     // The hull bottom is below the origin, so the car rests on the ground rather than floating.
     expect(prepared.metadata.hullBottom).toBeLessThan(0);
+  });
+
+  it('seats the walker low enough that a seated head clears a hatchback roof', () => {
+    // The Golf as drawn: 4.0 m long, 1.45 m tall. The seat at mid-box put the seated
+    // diver's head 0.42 m through the roof (measured in the running game).
+    const prepared = prepareTrafficScene(boxScene(1.95, 1.45, 4.0), 4.0);
+    const seat = prepared.metadata.seats[0].position;
+    const roof = prepared.metadata.hullBottom + prepared.height;
+    expect(seat.y + SEATED_HEAD_HEIGHT).toBeLessThan(roof);
+    expect(seat.y).toBeGreaterThan(prepared.metadata.hullBottom);
+  });
+
+  it('keeps a bus driver low rather than just under its tall roof', () => {
+    const prepared = prepareTrafficScene(boxScene(2.5, 3.3, 11), 11);
+    const seat = prepared.metadata.seats[0].position;
+    expect(seat.y - prepared.metadata.hullBottom).toBeLessThanOrEqual(prepared.height * 0.34 + 1e-6);
+  });
+
+  it('draws unlit, see-through and spec-gloss bodies as solid lit paint', () => {
+    const unlit = fixTrafficMaterial(new THREE.MeshBasicMaterial({ color: 0xff0000 }));
+    expect(unlit).toBeInstanceOf(THREE.MeshLambertMaterial);
+    const glassy = fixTrafficMaterial(new THREE.MeshStandardMaterial({ transparent: true }));
+    expect(glassy.transparent).toBe(false);
+    expect(glassy.alphaTest).toBe(0.5);
+    const window = fixTrafficMaterial(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4 }));
+    expect(window.transparent).toBe(true);
+    const specGloss = new THREE.MeshStandardMaterial();
+    specGloss.userData.gltfExtensions = { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [0, 0, 1, 1] } };
+    const painted = fixTrafficMaterial(specGloss) as THREE.MeshStandardMaterial;
+    expect(painted.color.b).toBeCloseTo(1);
+    expect(painted.color.r).toBeCloseTo(0);
   });
 
   it('turns a model authored longer in x so its length runs along z', () => {
