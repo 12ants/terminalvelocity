@@ -9,6 +9,8 @@
  *                that once the curtain is gone (see .opening-veil), rather than through
  *                the curtain while the verse is still on it.
  *               With `quiet` (the title screen is up) it is an empty hidden element instead.
+ *               Once the world's ground is in (`groundShown`) it draws back to the bar
+ *               alone, at the foot of the screen, over the world filling in.
  * - `streaming` — nothing at all. The world on screen stays fully playable while the
  *                next slice builds, and a bar narrating it ("Streaming world ahead of
  *                camera") was a status of world generation over a game that had nothing
@@ -83,6 +85,26 @@ export function WorldLoading({
 
   if (status.mode !== 'initial') return null;
   if (quiet) return <div className="world-curtain is-quiet" aria-hidden="true" />;
+
+  // The ground is in and the rest is filling in over it: the curtain draws back to the bar,
+  // so the world is seen building itself up rather than appearing all at once at the end.
+  if (status.groundShown) {
+    return (
+      <div className="world-curtain is-filling">
+        <div className="world-curtain-backdrop" style={{ opacity: 0 }} aria-hidden="true" />
+        <section
+          className="world-loading-progress"
+          role="status"
+          aria-label="Loading world"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+        >
+          <progress value={percent} max={100}>{percent}%</progress>
+        </section>
+      </div>
+    );
+  }
 
   // Only the last slice of progress fades the backdrop, so the reveal reads as the
   // curtain finishing rather than as translucent the whole way through.

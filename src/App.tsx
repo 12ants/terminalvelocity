@@ -1259,7 +1259,7 @@ export default function App() {
           edges for as long as it holds, and lifts with the hand-over to the cabin. Both are
           always mounted, so each fades rather than vanishing; neither takes a pointer. */}
       <div
-        className={worldShown || onTitle ? 'opening-veil is-lifted' : 'opening-veil'}
+        className={worldShown || onTitle || status.groundShown ? 'opening-veil is-lifted' : 'opening-veil'}
         data-testid="opening-veil"
         aria-hidden="true"
       />
@@ -1299,10 +1299,11 @@ export default function App() {
       {/* The title screen is the app's first sight, with no loading screen in front of it
           (WorldLoading's quiet curtain): it says the city is still loading itself. */}
       <WorldLoading status={status} quiet={onTitle} onRetry={() => runtimeRef.current?.retryWorldLoad()} />
-      {/* A plain dark ground under the title and its map, over the canvas: nothing of the
-          world, and no player standing in it, shows behind the first menu. */}
+      {/* A dark ground under the title and its map, over the canvas: dark until the world's
+          own ground is in, then sheer, so the city is seen building itself up behind the menu
+          and stays there, dimmed, once it has. */}
       <div
-        className={`title-backdrop${onTitle ? '' : ' is-gone'}${activeOverlay ? ' is-under-panel' : ''}`}
+        className={`title-backdrop${onTitle ? '' : ' is-gone'}${status.groundShown || worldShown || status.phase === 'ready' ? ' is-sheer' : ''}${activeOverlay ? ' is-under-panel' : ''}`}
         data-testid="title-backdrop"
         aria-hidden="true"
       />

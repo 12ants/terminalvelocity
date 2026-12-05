@@ -160,6 +160,62 @@ describe('Three.js world geometry', () => {
       expect(scene.getObjectByName('world:maplibre')).toBeUndefined();
     });
 
+    it('shows a previewed world from its ground on, the old one out of sight meanwhile', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(worldData('open'));
+      const before = scene.getObjectByName('world:open');
+      world.replace(busyWorld(), { incremental: true, preview: true });
+      expect(world.previewing()).toBe(false);
+
+      let guard = 0;
+      while (!world.previewing() && world.pump(0) && guard < 10_000) guard += 1;
+      // The ground is in, and nothing has been laid over it yet.
+      expect(world.previewing()).toBe(true);
+      expect(world.isBuilding()).toBe(true);
+      const staged = scene.getObjectByName('world:maplibre');
+      expect(staged?.getObjectByName('world:ground')).toBeDefined();
+      expect(staged?.getObjectByName('world:roads')?.children ?? []).toHaveLength(0);
+      expect(before?.parent).toBeNull();
+      expect(worldRoots(scene)).toEqual([staged]);
+
+      while (world.pump(0) && guard < 10_000) guard += 1;
+      // The roads went in over it, and the build is the world.
+      expect(world.previewing()).toBe(false);
+      expect(scene.getObjectByName('world:maplibre')).toBe(staged);
+      expect(staged?.getObjectByName('world:roads')?.children.length).toBeGreaterThan(0);
+      expect(worldRoots(scene)).toEqual([staged]);
+    });
+
+    it('puts the old world back when a previewed build is abandoned', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(worldData('open'));
+      const before = scene.getObjectByName('world:open');
+      world.replace(busyWorld(), { incremental: true, preview: true });
+      let guard = 0;
+      while (!world.previewing() && world.pump(0) && guard < 10_000) guard += 1;
+      expect(before?.parent).toBeNull();
+
+      // A newer snapshot cancels it: until that one has its ground, the old world stands.
+      world.replace(worldData('next'), { incremental: true });
+      expect(world.previewing()).toBe(false);
+      expect(scene.getObjectByName('world:maplibre')).toBeUndefined();
+      expect(before?.parent).toBe(scene);
+    });
+
+    it('never previews a streamed world', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(worldData('open'));
+      world.replace(busyWorld(), { incremental: true, queue: true, preview: true });
+      let guard = 0;
+      while (world.pump(0) && guard < 10_000) {
+        expect(world.previewing()).toBe(false);
+        guard += 1;
+      }
+    });
+
     it('swaps the new world in once pumping completes it', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);

@@ -345,6 +345,10 @@ export interface RuntimeStatus {
   progress: number;
   message: string;
   retryable: boolean;
+  /** A load nobody plays in yet whose ground is already in the scene, with the rest of the
+   * world filling in over it (ThreeWorld.previewing): what is over the canvas can let it
+   * show through. Never set once the load is `ready`. */
+  groundShown?: boolean;
 }
 
 export interface NackaRuntime {
@@ -1135,6 +1139,13 @@ const FRAME_PRIME_BUDGET_MS = 1;
  * Per-frame updates would re-render the HUD sixty times a second to move a bar by
  * fractions of a percent. */
 const BUILD_PROGRESS_INTERVAL_MS = 120;
+/**
+ * Milliseconds between the frames drawn of a world filling in over its ground under the
+ * curtain or the title. A frame drawn there is the build's time (drawWorldRef), and every
+ * frame drawn took the build down to a third of its pace under software rendering; four a
+ * second shows it growing for a few percent of the main thread.
+ */
+const PREVIEW_FRAME_INTERVAL_MS = 250;
 /** Share of the loading bar given to fetching and decoding; the rest is the build.
  * Roughly how the two split in practice on a cold start. */
 const FETCH_PROGRESS_SHARE = 0.4;
@@ -1983,6 +1994,9 @@ function WorldScene({
   const drawWorldRef = useRef(true);
   const worldReadyRef = useRef(false);
   const lastBuildProgressAtRef = useRef(0);
+  /** Whether the load under the curtain has its ground in the scene (RuntimeStatus.groundShown). */
+  const groundShownRef = useRef(false);
+  const lastPreviewFrameAtRef = useRef(0);
   /**
    * The opening ride runs exactly once per runtime, whatever happens to it: 'pending'
    * until the first world is on screen, 'running' while the route is being resolved,
@@ -2736,6 +2750,7 @@ function WorldScene({
       lastLoadRef.current = { source, center, streaming, corridor };
       worldReadyRef.current = false;
       drawWorldRef.current = streaming;
+      groundShownRef.current = false;
       activeControllerRef.current?.abort();
       callbacksRef.current.onStatus({
         source,
@@ -2807,7 +2822,9 @@ function WorldScene({
         // A streamed snapshot waits for the build in flight rather than cancelling it: a
         // driver fast enough asks for the next before the last has been built, and each
         // cancelled one was all of its work thrown away (RebuildOptions.queue).
-        world.replace(data, { incremental: true, queue: streaming });
+        // A first load, a teleport or a reload goes in a layer at a time over its ground
+        // (RebuildOptions.preview); a streamed world swaps in whole, under the one played in.
+        world.replace(data, { incremental: true, queue: streaming, preview: !streaming });
         labelsRef.current = data.labels;
         pendingReadyRef.current = {
           request,
@@ -4662,15 +4679,20 @@ function WorldScene({
 
     // Held back until the world it describes is actually on screen, which under an
     // incremental rebuild is several frames after the data arrived.
-    if (building && behindCurtain && time - lastBuildProgressAtRef.current >= BUILD_PROGRESS_INTERVAL_MS) {
+    const groundShown = building && behindCurtain && world.previewing();
+    if (groundShown && !groundShownRef.current && firstLoadMarksRef.current === 'loading') markLoadStage('ground');
+    if (building && behindCurtain && (groundShown !== groundShownRef.current
+      || time - lastBuildProgressAtRef.current >= BUILD_PROGRESS_INTERVAL_MS)) {
       lastBuildProgressAtRef.current = time;
       callbacksRef.current.onStatus({
         ...pending!.status,
         phase: 'loading',
         progress: FETCH_PROGRESS_SHARE + (1 - FETCH_PROGRESS_SHARE) * world.buildProgress(),
         message: 'Assembling streets, water and rooftops',
+        groundShown,
       });
     }
+    groundShownRef.current = groundShown;
     if (!building && pending && pending.request === generationRef.current) {
       pendingReadyRef.current = null;
       drawWorldRef.current = true;
@@ -4688,7 +4710,9 @@ function WorldScene({
     }
     // The conversation with the driver holds the rider still as an open panel does: WASD
     // mean nothing to it, and would otherwise walk the rider away mid-sentence.
-    const input = control.inputPaused || driverDialogueOpenRef.current ? {
+    // Nor does a world still filling in over its ground under the curtain: its bridge decks
+    // are not in the physics ground until it commits, and the curtain may have let it show.
+    const input = control.inputPaused || driverDialogueOpenRef.current || behindCurtain ? {
       forward: 0,
       turn: 0,
       boost: false,
@@ -6941,7 +6965,14 @@ function WorldScene({
   // priority hands the drawing over from R3F, which draws by itself only while no callback
   // has one; this one draws what R3F drew, unless a world is loading under the curtain.
   useFrame((state) => {
-    if (disposedRef.current || !drawWorldRef.current) return;
+    if (disposedRef.current) return;
+    if (!drawWorldRef.current) {
+      // A world filling in over its ground is drawn, but sparingly (PREVIEW_FRAME_INTERVAL_MS).
+      if (!groundShownRef.current) return;
+      const now = performance.now();
+      if (now - lastPreviewFrameAtRef.current < PREVIEW_FRAME_INTERVAL_MS) return;
+      lastPreviewFrameAtRef.current = now;
+    }
     programPrimerRef.current?.pump(FRAME_PRIME_BUDGET_MS, false);
     state.gl.render(state.scene, state.camera);
   }, 1);
