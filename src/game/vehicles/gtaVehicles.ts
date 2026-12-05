@@ -20,7 +20,7 @@ import { createSedanState, SEDAN_TUNE, stepSedan, type SedanState, type SedanTun
 import { createDoorState, stepDoor, type DoorState } from './gtaVehicleDoors';
 import { GTA_VEHICLE_SCALE, GTA_VEHICLES, type GtaVehicleKind } from './gtaVehicleCatalog';
 import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
-import type { VisualWheel } from './trafficVehicles';
+import { TRAFFIC_WHEEL_RADIUS, type VisualWheel } from './trafficVehicles';
 import { prepareWinnebagoScene, stepCamperParts, type CamperState } from './winnebagoModel';
 import {
   createFlightState, NO_CONTROLS, stepAirplane, stepHelicopter, type FlightState, type GtaVehicleControls,
@@ -49,10 +49,12 @@ const GEAR: Partial<Record<GtaVehicleKind, GearSetup>> = {
   // that standing on its springs the hubs are exactly where the model has them and the
   // body sits at the model's own ride height.
   winnebago: { radius: 0.46, rest: 0.5, travel: 0.26, grip: 1.5, mount: 0.5 - REST_SAG },
-  // The ambient cars' wheels are synthesized from the model's bounding box (they carry no
-  // wheel nodes of their own), so the gear is a generic saloon's: the radius only sets the
-  // ride height, since the wheel nodes drawn are empty pivots.
-  traffic: { radius: 0.34, rest: 0.35, travel: 0.22, grip: 1.6, mount: STRUT_MOUNT },
+  // The library models' wheels are synthesized from the model's bounding box (most carry
+  // no wheel nodes of their own), so the gear is a generic saloon's, mounted as the
+  // Winnebago's is: at rest the hub is where prepareTrafficScene put it, a tyre's radius
+  // over the model's floor. With the sedan's mount a tall model's hubs stood that much
+  // higher than the springs could reach, and a bus rested on its hull.
+  traffic: { radius: TRAFFIC_WHEEL_RADIUS, rest: 0.35, travel: 0.22, grip: 1.6, mount: 0.35 - REST_SAG },
 };
 
 /** The brake a parked sedan sits on, N: enough to hold it on any slope this world has. */

@@ -725,7 +725,7 @@ describe('App', () => {
     const menu = screen.getByRole('navigation', { name: 'Game menu' });
     fireEvent.click(within(menu).getByRole('button', { name: 'Vehicles' }));
     fireEvent.click(within(menu).getByRole('button', { name: 'Helicopter' }));
-    expect(runtime.spawnVehicle).toHaveBeenCalledWith('helicopter');
+    expect(runtime.spawnVehicle).toHaveBeenCalledWith('helicopter', undefined);
     // Spawning closes the menu.
     expect(screen.queryByRole('navigation', { name: 'Game menu' })).not.toBeInTheDocument();
 
@@ -1182,7 +1182,7 @@ describe('App', () => {
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Game actions' })).getByRole('button', { name: 'Spawn a vehicle' }));
     const menu = screen.getByRole('dialog', { name: 'Spawn a vehicle' });
     fireEvent.click(within(menu).getByRole('button', { name: 'Spawn Helicopter' }));
-    expect(runtime.spawnVehicle).toHaveBeenCalledWith('helicopter');
+    expect(runtime.spawnVehicle).toHaveBeenCalledWith('helicopter', undefined);
     expect(screen.queryByRole('dialog', { name: 'Spawn a vehicle' })).not.toBeInTheDocument();
     await act(async () => {});
     expect(hudNotice()).toBeNull();

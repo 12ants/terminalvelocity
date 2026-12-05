@@ -20,6 +20,7 @@ function setup(options: {
   rounds?: Partial<Record<WeaponKind, number>>;
   room?: boolean;
   hitPeer?: CombatWorld['hitPeer'];
+  hitPeerVehicle?: CombatWorld['hitPeerVehicle'];
 } = {}) {
   const physics = createPhysicsWorld();
   const vehicles = options.vehicles ?? [];
@@ -42,6 +43,7 @@ function setup(options: {
       return true;
     },
     hitPeer: options.hitPeer,
+    hitPeerVehicle: options.hitPeerVehicle,
     take: (stacks) => {
       if (options.room === false) return false;
       pockets.push(...stacks);
@@ -129,6 +131,21 @@ describe('other players', () => {
     combat.selectWeapon('crowbar');
     run(DT * 2, { trigger: true });
     expect(hitPeer).toHaveBeenCalledWith('p1', WEAPONS.crowbar.damage, 'crowbar');
+  });
+
+  it('hits a player\'s car as their vehicle, never as the people in it', () => {
+    const hitPeer = vi.fn();
+    const hitPeerVehicle = vi.fn();
+    const { physics, combat, run } = setup({ hitPeer, hitPeerVehicle });
+    const body = peerWalker(physics, 'p1', 6);
+    delete body.userData.peerId;
+    body.userData.peerVehicle = 'p1';
+    combat.selectWeapon('pistol');
+    run(DT * 2, { trigger: true });
+    expect(hitPeer).not.toHaveBeenCalled();
+    expect(hitPeerVehicle).toHaveBeenCalledWith('p1', WEAPONS.pistol.damage, 'pistol');
+    // A stand-in carried to where the car is drawn: a shove there would be overwritten.
+    expect(Math.hypot(body.linearVelocity.x, body.linearVelocity.z)).toBe(0);
   });
 
   it('takes a hit another player landed off health at the next tick, and says so', () => {
@@ -226,6 +243,28 @@ describe('guns', () => {
     expect(wreck).toHaveBeenCalledTimes(1);
     expect(sedan.wrecked).toBe(true);
     expect(body.linearVelocity.y).toBeGreaterThan(1);
+  });
+
+  it('wrecks a vehicle from a crash out of the same health gunfire wears down', () => {
+    const body = createBody({
+      id: 'vehicle:sedan', mass: 1250, colliders: [collider(box(0.9, 0.7, 2.1), new THREE.Vector3(0, 0.7, 0))],
+      position: new THREE.Vector3(0, 0, 10),
+    });
+    const sedan: CombatVehicle = { id: 'gta-sedan-1', kind: 'sedan', body, wrecked: false };
+    const { combat, wreck, run } = setup({ vehicles: [sedan] });
+    combat.selectWeapon('pistol');
+    run(DT * 2, { trigger: true });
+    expect(sedan.wrecked).toBe(false);
+    expect(combat.damageVehicle(sedan, VEHICLE_HEALTH.sedan - WEAPONS.pistol.damage - 1)).toBe(false);
+    expect(combat.damageVehicle(sedan, 1)).toBe(true);
+    expect(wreck).toHaveBeenCalledTimes(1);
+    expect(combat.damageVehicle(sedan, 50)).toBe(false);
+    // Heard with the next tick, which comes after the crash.
+    const result = combat.tick({
+      now: 99, dt: DT, position: new THREE.Vector3(), aimYaw: 0, aimPitch: 0, walkerBody: null,
+      onFoot: true, armed: false, trigger: false, enemiesOn: false, random: () => 0.5,
+    });
+    expect(result.sounds).toContain('wreck');
   });
 
   it('does nothing holstered, or unarmed', () => {

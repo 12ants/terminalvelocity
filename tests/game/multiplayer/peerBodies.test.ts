@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createPeerBodies } from '@/game/multiplayer/peerBodies';
 import type { PeerSolid } from '@/game/multiplayer/remoteAvatars';
-import { CATEGORY_TRAINS } from '@/physics/types';
+import { CATEGORY_ALL, CATEGORY_CAR, CATEGORY_TRAINS, categoriesInteract } from '@/physics/types';
 import { createPhysicsWorld } from '@/physics/world';
 
 const solid = (over: Partial<PeerSolid> = {}): PeerSolid => ({
@@ -38,10 +38,21 @@ describe('peerBodies', () => {
     peers.update([solid({ walker: false, w: 1.8, hgt: 1.4, len: 4.2 })], 1 / 60);
     const car = peers.bodies()[0];
     expect(car.userData.peerId).toBeUndefined();
+    // A shot at it is a shot at the vehicle, which its owner's page takes off its health.
+    expect(car.userData.peerVehicle).toBe('p1');
     peers.update([solid({ walker: false, w: 2.55, hgt: 3.2, len: 12 })], 1 / 60);
     expect(peers.bodies()).toHaveLength(1);
     expect(peers.bodies()[0]).not.toBe(car);
     expect(physics.bodies()).not.toContain(car);
+  });
+
+  it('lets a car pass through a walker, whose own page reckons the run-over, but not a car', () => {
+    const peers = createPeerBodies(createPhysicsWorld());
+    peers.update([solid(), solid({ id: 'p2', peer: 'p2', walker: false, w: 1.8, hgt: 1.4, len: 4.2 })], 1 / 60);
+    const [walker, car] = peers.bodies();
+    const myCar = { category: CATEGORY_CAR, mask: CATEGORY_ALL };
+    expect(categoriesInteract(walker.userData, myCar)).toBe(false);
+    expect(categoriesInteract(car.userData, myCar)).toBe(true);
   });
 
   it('keeps a peer’s walker and its parked vehicle apart', () => {

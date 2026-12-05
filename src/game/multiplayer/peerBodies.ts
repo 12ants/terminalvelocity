@@ -11,7 +11,9 @@
  */
 import * as THREE from 'three';
 import { createBody, updateBodyDerived, type RigidBody } from '@/physics/rigidBody';
-import { box, CATEGORY_ALL, CATEGORY_BUILDINGS, CATEGORY_TRAINS, collider } from '@/physics/types';
+import {
+  box, CATEGORY_ALL, CATEGORY_BUILDINGS, CATEGORY_BUS, CATEGORY_CAR, CATEGORY_TRAINS, collider,
+} from '@/physics/types';
 import type { PhysicsWorld } from '@/physics/world';
 import type { PeerSolid } from './remoteAvatars';
 
@@ -26,6 +28,15 @@ const TELEPORT = 10;
 const MASS_VEHICLE = 1_500;
 const MASS_WALKER = 80;
 const MASS_HEAVY = 12_000;
+
+/** What a carried body meets. Not buildings, as the bus and the trains: a carried body
+ * fighting a wall's static frame is what destabilised the solver. */
+const VEHICLE_MASK = CATEGORY_ALL & ~CATEGORY_BUILDINGS;
+/** A walker is not met by vehicles either. A car that hit one as a body would stop dead
+ * against eighty kilograms that cannot be moved (the pose is overwritten each frame) and
+ * take a wall's crash damage; instead it passes, and the walker's own page, where they
+ * are a real body in the car's way, reckons the run-over (walkerStrikes.ts). */
+const WALKER_MASK = VEHICLE_MASK & ~CATEGORY_CAR & ~CATEGORY_BUS & ~CATEGORY_TRAINS;
 
 interface Held {
   body: RigidBody;
@@ -83,12 +94,10 @@ export function createPeerBodies(physics: PhysicsWorld): PeerBodies {
               kind: 'peer',
               carried: true,
               category: CATEGORY_TRAINS,
-              // Not buildings, as the bus and the trains: a carried body fighting a wall's
-              // static frame is what destabilised the solver.
-              mask: CATEGORY_ALL & ~CATEGORY_BUILDINGS,
-              // Only a walker takes a shot to the body: a vehicle is an obstacle, so a driver
-              // cannot be hurt by someone it has no way to shoot back at.
-              ...(solid.walker ? { peerId: solid.peer } : {}),
+              mask: solid.walker ? WALKER_MASK : VEHICLE_MASK,
+              // A shot at a walker hurts them; one at a vehicle, driven or parked, hurts the
+              // vehicle on its owner's page, never the people inside.
+              ...(solid.walker ? { peerId: solid.peer } : { peerVehicle: solid.peer }),
             },
           });
           physics.addBody(body);

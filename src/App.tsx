@@ -1223,8 +1223,10 @@ export default function App() {
    * mirror of the mode, which the runtime keeps exact (the ride holds the player for
    * precisely the stretch the mode reads 'bus').
    */
-  const refuse = useCallback((action: 'move' | 'random' | 'car' | 'vehicle') => {
+  const refuse = useCallback((action: 'move' | 'random' | 'car' | 'vehicle' | 'horse') => {
     if (modeRef.current === 'bus') notify('GET OFF THE BUS FIRST');
+    else if (action === 'horse' && modeRef.current === 'horse') notify('ALREADY ON THE HORSE');
+    else if (action === 'horse' && status.phase === 'ready') notify('THE HORSE CANNOT COME HERE NOW');
     else if (action === 'vehicle' && status.phase === 'ready') notify('THAT VEHICLE WOULD NOT LOAD');
     else if (action === 'car' && modeRef.current === 'car') notify('ALREADY IN THE CAR');
     else if (action === 'random' && status.phase === 'ready') notify('NO OPEN PLACE IN REACH');
@@ -1254,13 +1256,21 @@ export default function App() {
     closeOverlay();
     notify(removed ? `${removed} VEHICLE${removed === 1 ? '' : 'S'} REMOVED` : 'NOTHING TO REMOVE');
   }, [closeOverlay, notify]);
-  const spawnVehicle = useCallback((kind: GtaVehicleKind) => {
+  const spawnVehicle = useCallback((kind: GtaVehicleKind, modelIndex?: number) => {
     const runtime = runtimeRef.current;
     if (!runtime) return;
     closeOverlay();
-    void runtime.spawnVehicle(kind).then((spawned) => {
+    void runtime.spawnVehicle(kind, modelIndex).then((spawned) => {
       if (!spawned) refuse('vehicle');
       else if (isDevModeEnabled()) pushLog('info', 'vehicles', `${GTA_VEHICLES[kind].label} spawned`);
+    });
+  }, [closeOverlay, refuse]);
+  const summonHorse = useCallback(() => {
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+    closeOverlay();
+    void runtime.summonHorse().then((summoned) => {
+      if (!summoned) refuse('horse');
     });
   }, [closeOverlay, refuse]);
   const spawnRandomPlace = useCallback(() => {
@@ -1903,6 +1913,7 @@ export default function App() {
             closeOverlay();
             spawnCar();
           }}
+          onSpawnHorse={summonHorse}
           onSpawnVehicle={spawnVehicle}
           onClear={clearVehicles}
           onClose={closeOverlay}
@@ -2007,6 +2018,8 @@ export default function App() {
           onRandomPlace={() => { closeOverlay(); spawnRandomPlace(); }}
           onSpawnCar={() => { closeOverlay(); spawnCar(); }}
           onSpawnVehicle={spawnVehicle}
+          onSpawnHorse={summonHorse}
+          onOpenGarage={() => toggleOverlay('vehicles')}
           onClearVehicles={clearVehicles}
           onToggleBlobForm={() => { closeOverlay(); runtimeRef.current?.toggleBlobForm(); }}
           blobControlScheme={blobControlScheme}

@@ -9,7 +9,7 @@ import { Apinator } from '@apinator/client';
 import type { LocalPoint } from '@/world/types';
 import {
   CHAT_EVENT, channelNameFor, cleanChat, encodeState, parseChatPayload, parseStatePayload, STATE_EVENT,
-  MAX_HIT_DAMAGE, type ChatPayload, type Hit, type PeerInfo, type PeerState, type SeatClaim,
+  MAX_HIT_DAMAGE, vehicleTarget, type ChatPayload, type Hit, type PeerInfo, type PeerState, type SeatClaim,
 } from './protocol';
 import { SnapshotBuffer } from './snapshotBuffer';
 
@@ -49,6 +49,8 @@ export interface IncomingHit {
   name: string;
   damage: number;
   weapon: string;
+  /** On this page's vehicle, driven or parked, rather than its player. */
+  vehicle: boolean;
 }
 
 export interface ChatMessage {
@@ -229,13 +231,15 @@ export class MultiplayerClient {
     this.pendingHits = [];
   }
 
-  /** Tells `targetId` they were hit, on the next state frame. False when there is nobody
-   * of that id to hit, or the page is not in the room. */
-  sendHit(targetId: string, damage: number, weapon: string): boolean {
+  /** Tells `targetId` they were hit, or with `onVehicle` that their vehicle was, on the next
+   * state frame. False when there is nobody of that id to hit, or the page is not in the room. */
+  sendHit(targetId: string, damage: number, weapon: string, onVehicle = false): boolean {
     if (!this.joined || !this.peers.has(targetId) || !(damage > 0)) return false;
     if (this.pendingHits.length >= MAX_PENDING_HITS) this.pendingHits.shift();
     this.hitCount += 1;
-    this.pendingHits.push({ t: targetId, a: Math.min(damage, MAX_HIT_DAMAGE), w: weapon, n: this.hitCount });
+    this.pendingHits.push({
+      t: onVehicle ? vehicleTarget(targetId) : targetId, a: Math.min(damage, MAX_HIT_DAMAGE), w: weapon, n: this.hitCount,
+    });
     return true;
   }
 
@@ -376,7 +380,8 @@ export class MultiplayerClient {
   }
 
   private receiveHit(peer: RemotePeer, hit: Hit, now: number): void {
-    if (hit.t !== this.options.userId) return;
+    const vehicle = hit.t === vehicleTarget(this.options.userId);
+    if (hit.t !== this.options.userId && !vehicle) return;
     const ledger = this.hitLedger.get(peer.id) ?? { n: -1, windowStart: now, spent: 0 };
     this.hitLedger.set(peer.id, ledger);
     // Numbers only go up: a frame that is repeated, or replayed, applies nothing twice.
@@ -389,6 +394,6 @@ export class MultiplayerClient {
     const allowed = Math.min(Math.min(hit.a, MAX_HIT_DAMAGE), HIT_BUDGET_PER_SECOND - ledger.spent);
     if (allowed <= 0) return;
     ledger.spent += allowed;
-    this.options.onHit?.({ from: peer.id, name: peer.name, damage: allowed, weapon: hit.w });
+    this.options.onHit?.({ from: peer.id, name: peer.name, damage: allowed, weapon: hit.w, vehicle });
   }
 }

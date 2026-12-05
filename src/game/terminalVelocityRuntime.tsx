@@ -56,6 +56,11 @@ import { localToLngLat, lngLatToLocal } from '@/world/geo';
 import { MultiplayerClient, type ChatMessage, type MultiplayerSession, type MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import type { ParkedVehicle, PeerState, SeatClaim } from '@/game/multiplayer/protocol';
 import { createPeerBodies, type PeerBodies } from '@/game/multiplayer/peerBodies';
+import type { IncomingHit } from '@/game/multiplayer/multiplayerClient';
+import {
+  CRASH, crashOccupantHurt, crashVehicleDamage, createCooldowns, impactShare,
+} from '@/game/combat/crashDamage';
+import { createWalkerStrikes } from '@/game/combat/walkerStrikes';
 import { bodyTilt, driverSeat, trafficVariant, vehicleCapacity } from '@/game/multiplayer/localRide';
 import { seatWorldPosition, type LocalSeating, type RideBoard, type RidePose } from '@/game/multiplayer/remoteAvatars';
 import { freeSeat, seatPosition, seatStatus } from '@/game/multiplayer/vehicleSeats';
@@ -435,12 +440,16 @@ export interface TerminalVelocityRuntime {
    */
   tipLastSpawnedModel(): RemoteModel | null;
   /**
-   * Loads one of gta11's vehicles and parks it in front of the player, ready to get into
+   * Loads one of gta11's vehicles, or with kind 'traffic' the library model at
+   * `modelIndex` in TRAFFIC_MODELS, and parks it in front of the player, ready to get into
    * with E. Resolves to whether one was parked: false mid bus ride, before the scene
    * exists, or if the GLB failed to load. Several can stand at once, up to
    * MAX_GTA_VEHICLES; past that the oldest one nobody is in goes.
    */
-  spawnVehicle(kind: GtaVehicleKind): Promise<boolean>;
+  spawnVehicle(kind: GtaVehicleKind, modelIndex?: number): Promise<boolean>;
+  /** Brings the horse to stand beside the player, loading it the first time: there is one,
+   * recalled rather than duplicated. False mid bus or train ride, or already mounted. */
+  summonHorse(): Promise<boolean>;
   /** Removes every spawned vehicle, putting the player out of theirs first, and returns
    * how many went. */
   clearVehicles(): number;
@@ -786,8 +795,9 @@ const GTA_VEHICLE_LAYOUT: Record<GtaVehicleKind, {
   airplane: { side: 1.4, back: -2.6, reach: 4.4, spawnAhead: 8, buttonLift: 2.5 },
   // Parked far enough off that its four-metre nose is clear of the player.
   winnebago: { side: 2.2, back: 0, reach: 3.4, spawnAhead: 8, buttonLift: 3.2 },
-  // The ambient cars are never spawned by hand, so the spawn-ahead is unused; the reach and
-  // button height match a saloon's.
+  // The library models, ambient or spawned from the garage. The spawn-ahead is a floor:
+  // a longer model is parked further off (applySpawnVehicle). Reach and button height are
+  // a saloon's.
   traffic: { side: 1.9, back: 0, reach: 3.4, spawnAhead: 6, buttonLift: 1.8 },
 };
 
@@ -879,6 +889,22 @@ function aimPitchFromLook(pitchDeg: number): number {
 function walkerCanFight(cameraMode: CameraMode, balled: boolean, swimming: boolean, climbing: boolean, scripted: boolean): boolean {
   return cameraMode !== 'freecam' && !balled && !swimming && !climbing && !scripted;
 }
+
+/** A seat in another player's vehicle the walker could take: whose, which, and where the
+ * vehicle stands. */
+interface PeerSeatOffer {
+  owner: string;
+  seat: number;
+  name: string;
+  distance: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Where the touch RIDE button floats: over a peer's vehicle, which has no Object3D of its
+ * own on this page that the runtime holds. */
+const _peerSeatAnchor = new THREE.Object3D();
 
 function wrapAngle(radians: number): number {
   return Math.atan2(Math.sin(radians), Math.cos(radians));
@@ -1063,7 +1089,7 @@ interface RuntimeControl {
   /** The seat this page rides in as a passenger of someone else's vehicle. */
   seat: SeatClaim | null;
   /** Hits other players landed on this one, not yet taken off its health. */
-  incomingHits: Array<{ name: string; damage: number }>;
+  incomingHits: IncomingHit[];
   /** What the avatars seat peers in this page's own vehicle by (see RemotePlayersLayer). */
   seating: LocalSeating | null;
   /** The avatars' board: driven vehicles, seats and what is solid. Null outside a scene. */
@@ -1146,7 +1172,8 @@ interface SceneApi {
   applyTipLastSpawnedModel(): RemoteModel | null;
   applyToggleBlobForm(): void;
   applyCharacter(id: CharacterId): void;
-  applySpawnVehicle(kind: GtaVehicleKind): Promise<boolean>;
+  applySpawnVehicle(kind: GtaVehicleKind, modelIndex?: number): Promise<boolean>;
+  applySummonHorse(): Promise<boolean>;
   applyClearVehicles(): number;
   retryWorldLoad(): void;
   startPerformanceCapture(): void;
@@ -1684,6 +1711,12 @@ function WorldScene({
    * of the scene's setup, reached from the frame. */
   const leaveSeatRef = useRef<(line: string | null) => void>(() => {});
   const carrySeatedPersonRef = useRef<(motion: BoxmanMotion) => void>(() => {});
+  /** What collisions did this step: crash damage, a run-over, a wreck to scramble out of.
+   * Run after each physics step, at that step's time on the simulation clock. */
+  const applyCollisionsRef = useRef<(now: number) => void>(() => {});
+  /** The free seat in another player's vehicle within reach of the walker, if any: what E
+   * would board, and so what the prompt and the touch button offer. */
+  const nearestPeerSeatRef = useRef<() => PeerSeatOffer | null>(() => null);
   /** The places to walk into round the player (placeLayer.ts). */
   const placesRef = useRef<PlaceLayer | null>(null);
   /** What E does in a place where the walker stands this frame, as the prompt says. */
@@ -1762,6 +1795,8 @@ function WorldScene({
   /** The horse's own gait/turn state (see horseBody.ts) — physics-free, driven directly
    * by rider input while mounted and left standing still otherwise. */
   const horseStateRef = useRef<HorseState>(createHorseState(0, 0));
+  /** The horse model's one load, shared by the startup load and a summon. */
+  const horseLoadRef = useRef<ReturnType<typeof loadHorseModel> | null>(null);
   /** True while the pill is aboard the bus: it stands on the saloon floor and the
    * shell is solid to it except through the open doorway. */
   const insideBusRef = useRef(false);
@@ -2324,7 +2359,7 @@ function WorldScene({
     if (HORSE_ENABLED) {
       scene.add(horse);
       if (isDevModeEnabled()) pushLog('info', 'load', 'horse model: fetching');
-      loadHorseModel().then((model) => {
+      (horseLoadRef.current = loadHorseModel()).then((model) => {
         if (disposedRef.current) return;
         horse.add(model.group);
         horseModelRef.current = model;
@@ -2739,7 +2774,8 @@ function WorldScene({
       canSpawnAt: (x, z) => surfaceUnderBody(x, z).waterY === null,
       vehicles: () => gtaVehiclesRef.current,
       wreck: (target) => {
-        const vehicle = gtaVehiclesRef.current.find((entry) => entry === target);
+        // Any of them: a crash or another player's shot can wreck an ambient car too.
+        const vehicle = allGtaVehicles().find((entry) => entry === target);
         if (vehicle) wreckGtaVehicle(vehicle);
       },
       hasWeapon: (kind) => countOf(inventoryRef.current, WEAPON_ITEM[kind]) > 0,
@@ -2757,6 +2793,7 @@ function WorldScene({
       },
       take: takeItems,
       hitPeer: (peerId, damage, weapon) => { controlRef.current.multiplayer?.sendHit(peerId, damage, weapon); },
+      hitPeerVehicle: (peerId, damage, weapon) => { controlRef.current.multiplayer?.sendHit(peerId, damage, weapon, true); },
     });
     combatRef.current = combat;
     scene.add(combat.models.group);
@@ -3710,7 +3747,7 @@ function WorldScene({
     const nearestPeerSeat = () => {
       const board = controlRef.current.board;
       if (!board || !controlRef.current.multiplayer) return null;
-      let best: { owner: string; seat: number; name: string; distance: number } | null = null;
+      let best: PeerSeatOffer | null = null;
       for (const ride of board.rides.values()) {
         if (ride.owner === controlRef.current.multiplayer.selfId) continue;
         const distance = Math.hypot(ride.x - person.position.x, ride.z - person.position.z);
@@ -3718,10 +3755,14 @@ function WorldScene({
         if (distance > PEER_SEAT_REACH || Math.abs(ride.y - person.position.y) > 4) continue;
         const seat = freeSeat(ride.owner, ride.capacity, board.seats);
         if (seat === null) continue;
-        if (!best || distance < best.distance) best = { owner: ride.owner, seat, name: ride.name, distance };
+        if (!best || distance < best.distance) {
+          best = { owner: ride.owner, seat, name: ride.name, distance, x: ride.x, y: ride.y, z: ride.z };
+        }
       }
       return best;
     };
+
+    nearestPeerSeatRef.current = nearestPeerSeat;
 
     /** Sits the walker in a seat of someone else's vehicle. It rides with the vehicle from
      * here (carrySeatedPerson), out of the physics world so its own body is not a second
@@ -4258,11 +4299,19 @@ function WorldScene({
      * standing on the ground there. A new vehicle each time, unlike the car: they are
      * separate bodies, and several can stand at once.
      */
-    const applySpawnVehicle = async (kind: GtaVehicleKind): Promise<boolean> => {
+    const applySpawnVehicle = async (kind: GtaVehicleKind, modelIndex = 0): Promise<boolean> => {
       if (!canRelocateWorld(busLifecycleRef.current)) return false;
       if (controlRef.current.mode === 'bus') return false;
-      const sceneObject = await instantiateGtaVehicleScene(kind).catch((error: unknown) => {
-        console.error(`[terminalvelocity] ${kind} model failed to load`, error);
+      // A library model is built the way an ambient car is (its metadata synthesized from the
+      // model's bounds), then parked and kept like any hand-spawned vehicle, so the traffic
+      // stream never takes it away behind the player.
+      const libraryModel = kind === 'traffic' ? TRAFFIC_MODELS[modelIndex] : null;
+      if (kind === 'traffic' && !libraryModel) return false;
+      const load = libraryModel
+        ? instantiateTrafficScene(libraryModel).then((object) => prepareTrafficScene(object, libraryModel.length))
+        : instantiateGtaVehicleScene(kind);
+      const sceneObject = await load.catch((error: unknown) => {
+        console.error(`[terminalvelocity] ${libraryModel?.file ?? kind} model failed to load`, error);
         return null;
       });
       if (!sceneObject || disposedRef.current) return false;
@@ -4281,12 +4330,21 @@ function WorldScene({
             : mode === 'horse' ? horseStateRef.current.heading
               : personHeadingRef.current + lookRef.current.yaw;
       const { forward } = basis(heading);
-      const ahead = GTA_VEHICLE_LAYOUT[kind].spawnAhead;
+      // A bus is eleven metres long: parked at a saloon's distance its tail would be on top
+      // of the player.
+      const ahead = libraryModel
+        ? Math.max(GTA_VEHICLE_LAYOUT.traffic.spawnAhead, libraryModel.length * 0.5 + 3.5)
+        : GTA_VEHICLE_LAYOUT[kind].spawnAhead;
       const x = anchor.position.x + forward.x * ahead;
       const z = anchor.position.z + forward.z * ahead;
 
       vehicleCounterRef.current += 1;
-      const vehicle = createGtaVehicle(kind, sceneObject, `gta-${kind}-${vehicleCounterRef.current}`);
+      const vehicle = libraryModel && 'metadata' in sceneObject
+        ? createTrafficVehicle(
+          sceneObject.scene, `gta-traffic-${vehicleCounterRef.current}`, sceneObject.metadata,
+          sceneObject.visualWheels, libraryModel.file,
+        )
+        : createGtaVehicle(kind, sceneObject as THREE.Object3D, `gta-${kind}-${vehicleCounterRef.current}`);
       placeGtaVehicle(vehicle, x, groundHeightAt(x, z, anchor.position.y + 1), z, heading);
       scene.add(vehicle.group);
       physics.addBody(vehicle.body);
@@ -4300,8 +4358,134 @@ function WorldScene({
         if (!oldest) break;
         removeGtaVehicle(oldest);
       }
-      pushLog('info', 'vehicles', `spawned ${GTA_VEHICLES[kind].label.toLowerCase()}`);
+      pushLog('info', 'vehicles', `spawned ${(libraryModel?.label ?? GTA_VEHICLES[kind].label).toLowerCase()}`);
       return true;
+    };
+
+    /**
+     * Brings the one horse to stand beside the player, loading it the first time. Like the
+     * car, recalled rather than duplicated: the horse systems drive a single animal.
+     */
+    const applySummonHorse = async (): Promise<boolean> => {
+      if (!canRelocateWorld(busLifecycleRef.current)) return false;
+      const horse = horseRef.current;
+      if (!horse) return false;
+      if (!horseReadyRef.current) {
+        if (!horse.parent) scene.add(horse);
+        const model = await (horseLoadRef.current ??= loadHorseModel()).catch((error: unknown) => {
+          console.error('[terminalvelocity] horse model failed to load', error);
+          horseLoadRef.current = null;
+          return null;
+        });
+        if (!model || disposedRef.current) return false;
+        if (!horseReadyRef.current) {
+          horse.add(model.group);
+          horseModelRef.current = model;
+          horseReadyRef.current = true;
+        }
+      }
+      // Asked after the wait: the player may have mounted, or boarded something, meanwhile.
+      const mode = controlRef.current.mode as PlayerMode;
+      if (mode === 'horse' || mode === 'bus' || mode === 'train' || controlRef.current.seat) return false;
+      const ridden = mode === 'vehicle' ? activeVehicleRef.current : null;
+      const rider = ridden ? ridden.group : mode === 'blob' ? blob : mode === 'car' ? car : person;
+      const heading = ridden ? bodyHeading(ridden.body)
+        : mode === 'blob' ? blobHeadingRef.current
+          : mode === 'car' ? car.rotation.y
+            : personHeadingRef.current;
+      const { right } = basis(heading);
+      // Beside rather than ahead, as the car is: a horse put in front of a walker is mounted
+      // by the next step forward, before the player meant to.
+      const offset = ridden || mode === 'car' ? 3.2 : CAR.alightSideOffset;
+      const x = rider.position.x + right.x * offset;
+      const z = rider.position.z + right.z * offset;
+      const y = groundHeightAt(x, z, rider.position.y + 0.3);
+      horseStateRef.current = { mode: 'idle', gait: 'stand', x, z, y, heading };
+      horse.position.set(x, y, z);
+      horse.rotation.y = heading;
+      pushLog('info', 'vehicles', 'horse summoned');
+      return true;
+    };
+
+    // Crashes (combat/crashDamage.ts). Each impact the step reports is shared between the two
+    // bodies by mass, and the worst a vehicle of this page's took in the step is what it is
+    // charged for. Only this page's own vehicles: a peer's car is reckoned on its own page,
+    // from the stand-in of this page's car meeting it there.
+    const crashPeaks = new Map<GtaVehicle, number>();
+    const crashCooldowns = createCooldowns();
+    const walkerStrikes = createWalkerStrikes();
+    /** The vehicle whose wreck has already hurt the player, so it is charged for once. */
+    let wreckCharged: GtaVehicle | null = null;
+    const vehicleOfBody = (body: RigidBody): GtaVehicle | null => {
+      if (!String(body.userData.kind ?? '').startsWith('gta-')) return null;
+      return allGtaVehicles().find((vehicle) => vehicle.body === body) ?? null;
+    };
+    const noteCrash = (self: RigidBody, other: RigidBody, speed: number) => {
+      const vehicle = vehicleOfBody(self);
+      if (!vehicle || vehicle.wrecked) return;
+      // A lamp post or a sign that snaps off is anchored (static) until the hit tears it
+      // loose, but what the car feels is its mass, not a wall's.
+      const breakaway = other.invMass === 0 && typeof other.userData.anchorImpulse === 'number'
+        && typeof other.userData.mass === 'number' && other.userData.mass > 0;
+      const otherInvMass = breakaway ? 1 / (other.userData.mass as number) : other.invMass;
+      const deltaV = speed * impactShare(self.invMass, otherInvMass);
+      if (deltaV > (crashPeaks.get(vehicle) ?? 0)) crashPeaks.set(vehicle, deltaV);
+    };
+    physics.onImpact(({ a, b, speed }) => {
+      noteCrash(a, b, speed);
+      noteCrash(b, a, speed);
+    });
+    /** Passes harm on to whoever rides in this page's vehicle: they are on their own pages,
+     * where the crash never happened, so they hear of it as a hit. */
+    const hurtPassengers = (damage: number, cause: 'crash' | 'wreck') => {
+      const multiplayer = controlRef.current.multiplayer;
+      const self = multiplayer?.selfId;
+      const seats = controlRef.current.board?.seats;
+      if (!multiplayer || !self || !seats || !(damage > 0)) return;
+      for (const claim of seats.values()) {
+        if (claim.owner === self && claim.id !== self) multiplayer.sendHit(claim.id, damage, cause);
+      }
+    };
+    applyCollisionsRef.current = (now) => {
+      const control = controlRef.current;
+      const active = control.mode === 'vehicle' ? activeVehicleRef.current : null;
+      for (const [vehicle, deltaV] of crashPeaks) {
+        const damage = crashVehicleDamage(deltaV);
+        if (damage <= 0 || !crashCooldowns.take(vehicle.id, now, CRASH.cooldown)) continue;
+        combat.damageVehicle(vehicle, damage);
+        if (vehicle !== active || vehicleInteractionRef.current?.state.phase !== 'driving') continue;
+        const hurt = crashOccupantHurt(deltaV);
+        if (hurt > 0) {
+          combat.receive(hurt);
+          hurtPassengers(hurt, 'crash');
+        }
+      }
+      crashPeaks.clear();
+
+      // Wrecked with the player in it: they are hurt once, and put out as soon as there is
+      // room beside it. Their passengers' seats go with the driver.
+      if (active?.wrecked) {
+        if (wreckCharged !== active) {
+          wreckCharged = active;
+          combat.receive(CRASH.wreckHurt);
+          hurtPassengers(CRASH.wreckHurt, 'wreck');
+          sayRef.current('Wrecked. Get out!');
+        }
+        finishVehicleExit(true);
+      }
+
+      // Run over: on foot, out in the world, and not someone's passenger.
+      if (control.mode !== 'foot' || control.seat || insideBusRef.current) return;
+      const strikes = walkerStrikes.check(person.position, physics.bodies(), now, personBodyRef.current);
+      for (const strike of strikes) {
+        combat.receive(strike.damage);
+        // Thrown along the way the vehicle was going, the way a box is (combat's runOver).
+        exitMomentumRef.current.set(strike.body.linearVelocity.x, 0, strike.body.linearVelocity.z).multiplyScalar(0.5);
+        personVerticalRef.current = { verticalVelocity: 3.5, grounded: false };
+        const owner = strike.body.userData.peerVehicle;
+        const name = typeof owner === 'string' ? control.board?.rides.get(owner)?.name : null;
+        sayRef.current(name ? `${name} ran you over.` : 'Run over.');
+      }
     };
 
     const applyClearVehicles = (): number => {
@@ -4746,7 +4930,7 @@ function WorldScene({
       applySource, applyRenderOptions, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
       applyStartBusRide, applyStopBusRide, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
-      applySpawnVehicle, applyClearVehicles, retryWorldLoad,
+      applySpawnVehicle, applySummonHorse, applyClearVehicles, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
     });
 
@@ -6048,8 +6232,19 @@ function WorldScene({
       const combat = combatRef.current;
       if (combat) {
         for (const hit of control.incomingHits) {
+          if (hit.vehicle) {
+            // Theirs to aim at was the vehicle as they saw it: the one being driven, or the
+            // one left standing since.
+            const target = (control.mode === 'vehicle' ? activeVehicleRef.current : null) ?? lastDrivenRef.current;
+            if (target && combat.damageVehicle(target, hit.damage)) sayRef.current(`${hit.name} wrecked your ride.`);
+            continue;
+          }
           combat.receive(hit.damage);
-          sayRef.current(`${hit.name} hit you.`);
+          sayRef.current(
+            hit.weapon === 'wreck' ? `${hit.name}'s ride is wrecked.`
+              : hit.weapon === 'crash' ? `Thrown about in ${hit.name}'s crash.`
+                : `${hit.name} hit you.`,
+          );
         }
         control.incomingHits.length = 0;
         const standing = onFoot && !insideBusRef.current && !vehicleInteractionRef.current && !camperCabinRef.current;
@@ -6073,6 +6268,7 @@ function WorldScene({
       }
 
       physics.step(dt);
+      applyCollisionsRef.current((simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt);
 
       for (const vehicle of allGtaVehicles()) syncGtaVehicle(vehicle, dt);
       crtTelevisionRef.current?.sync();
@@ -6416,6 +6612,9 @@ function WorldScene({
     } else if (control.mode === 'train') {
       const stop = riddenCars[0]?.atStop;
       setHintRef.current(stop ? `E · GET OFF AT ${stop.toUpperCase()}` : 'RIDING THE TRAIN');
+    } else if (control.seat) {
+      setHintRef.current('E · GET OUT');
+      enterTarget = { object: person, label: 'EXIT', lift: ENTER_BUTTON_LIFT.car };
     } else if (currentlyOnFoot) {
       // Who, if anyone, is close enough to talk to. Recomputed every frame but only
       // pushed to the HUD on a change, the same way the enter-the-car prompt is.
@@ -6447,7 +6646,12 @@ function WorldScene({
         const inReach = carSpawnedRef.current && toCar <= CAR_ENTER_RADIUS;
         // The same choice E makes: whichever is nearest.
         const spawned = nearestGtaVehicleInReach(allGtaVehicles(), person.position);
-        if (spawned && (!inReach || spawned.distance < toCar)) {
+        const peerRide = nearestPeerSeatRef.current();
+        if (peerRide && peerRide.distance < Math.min(spawned?.distance ?? Number.POSITIVE_INFINITY, carSpawnedRef.current ? toCar : Number.POSITIVE_INFINITY)) {
+          setHintRef.current(`E · RIDE WITH ${peerRide.name.toUpperCase()}`);
+          _peerSeatAnchor.position.set(peerRide.x, peerRide.y, peerRide.z);
+          enterTarget = { object: _peerSeatAnchor, label: 'RIDE', lift: ENTER_BUTTON_LIFT.car };
+        } else if (spawned && (!inReach || spawned.distance < toCar)) {
           setHintRef.current(`E · ENTER ${GTA_VEHICLES[spawned.vehicle.kind].label.toUpperCase()}`);
           enterTarget = {
             object: spawned.vehicle.group, label: 'ENTER', lift: GTA_VEHICLE_LAYOUT[spawned.vehicle.kind].buttonLift,
@@ -7633,8 +7837,11 @@ export function createTerminalVelocityRuntime({
     toggleBlobForm() {
       sceneApi?.applyToggleBlobForm();
     },
-    spawnVehicle(kind) {
-      return sceneApi?.applySpawnVehicle(kind) ?? Promise.resolve(false);
+    spawnVehicle(kind, modelIndex) {
+      return sceneApi?.applySpawnVehicle(kind, modelIndex) ?? Promise.resolve(false);
+    },
+    summonHorse() {
+      return sceneApi?.applySummonHorse() ?? Promise.resolve(false);
     },
     clearVehicles() {
       return sceneApi?.applyClearVehicles() ?? 0;
@@ -7728,7 +7935,7 @@ export function createTerminalVelocityRuntime({
         onHit: (hit) => {
           if (control.multiplayer !== client) return;
           // Taken at the next combat tick, where health lives on the simulation's clock.
-          control.incomingHits.push({ name: hit.name, damage: hit.damage });
+          control.incomingHits.push(hit);
         },
         onStatus: (status) => {
           // A client replaced since is still closing its socket; what it says is stale.
