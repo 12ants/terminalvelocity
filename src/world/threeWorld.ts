@@ -9,7 +9,7 @@
  * roads) plus matching `polygonOffset` so near-coplanar layers don't z-fight.
  */
 import * as THREE from 'three';
-import { generateStreetFurniture, objectYaw } from '@/world/props/streetFurniture';
+import { generateStreetFurniture } from '@/world/props/streetFurniture';
 import { buildFacadeRecord, resolveBuildingDoors, resolveBuildingWallColor, type NackaFacadeBuilding } from '@/world/buildings/facadeRecords';
 import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
@@ -45,11 +45,10 @@ import {
   type EffectiveRenderQuality,
   type RenderOptions,
 } from '@/world/render/renderOptions';
-import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PAVED_FOOTWAY_KIND, PIER_KIND, ROAD_LANES, ROAD_PAINT_KIND, roadMeshRenderOrder, roadPaint, type RoadStyleKey } from '@/world/roads/roadStyle';
+import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, roadMeshRenderOrder, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, type StreetLightBatch } from '@/world/props/streetLightMeshes';
-import { roadRibbonFrames, roadEndpointExtension, extendRoadEndpoints, ribbonQuadCut } from '@/world/roads/roadRibbon';
 import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from '@/world/roads/bridgeColliders';
 import {
   createRailingMaterial,
@@ -63,13 +62,6 @@ import {
 import { createRailingBatches } from '@/world/roads/railingMeshes';
 import {
   generateBusStops,
-  SHELTER_BENCH_DEPTH,
-  SHELTER_BENCH_LENGTH,
-  SHELTER_BENCH_Z,
-  SHELTER_DEPTH,
-  SHELTER_SEAT_HEIGHT,
-  SHELTER_WALL_TOP,
-  SHELTER_WIDTH,
   type BusStopPlacement,
 } from '@/world/roads/busStops';
 import { generateMailboxes, MAILBOX_FOOTPRINT, MAILBOX_TOP, mappedMailboxes, type MailboxPlacement } from '@/world/props/mailboxes';
@@ -96,7 +88,7 @@ import {
 } from '@/world/props/lightShadows';
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
 import { placeDoorway } from '@/world/places/placeLayout';
-import { mappedTrees, scatterTrees, TREE_CROWN_SHAPES, type TreePlacement } from '@/world/terrain/vegetation';
+import { mappedTrees, scatterTrees, type TreePlacement } from '@/world/terrain/vegetation';
 import type { GrassGround } from '@/world/terrain/grassField';
 import { buildGrassGroundJob } from '@/world/terrain/grassGround';
 import { createGrassLayer } from '@/world/terrain/grassTufts';
@@ -120,8 +112,8 @@ import {
   trafficSignalProps,
   treeProps,
 } from '@/world/props/registerWorldProps';
-import { appendOsmPropInstances, createParkedCarInstances, placeParkedCars } from '@/world/props/osmProps';
-import { pointInRing, pointSegmentDistanceSquared, ringBounds, ringCentroid } from './geo';
+import { createParkedCarInstances, placeParkedCars } from '@/world/props/osmProps';
+import { pointInRing, ringBounds, ringCentroid } from './geo';
 import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/terrain/waterIndex';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
 import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
@@ -129,7 +121,6 @@ import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, carveUnderWaterJob, groundFineBounds } from '@/world/terrain/groundMesh';
 import { splitGeometryByTilesJob } from '@/world/render/splitGeometryJob';
-import { createSpatialGrid } from '@/world/spatialGrid';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
 import { createRailCorridorTest, hasBallastBed, railAsRoad } from '@/world/rails/railStyle';
 import { buildRailGeometryJob, createRailMaterial, createSleeperMesh, RAIL_DECK_THICKNESS, type RailGeometryContext } from '@/world/rails/railGeometry';
@@ -155,8 +146,6 @@ import {
   buildTerrainIndex,
   DEFAULT_TERRAIN_SETTINGS,
   footprintGround,
-  insetRing,
-  stableNumber,
   terrainBreaksAlongSegment,
   terrainSignatureInBox,
   terrainClearanceFor,
@@ -172,7 +161,6 @@ import {
   attachRoadSurfaces,
   buildRoadElevationProfilesJob,
   BRIDGE_DECK_THICKNESS,
-  drapeRoadPolyline,
   isElevatedRoadProfile,
   prepareRoadElevationQueriesJob,
   roadElevationAtPoint,
@@ -192,12 +180,10 @@ import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/t
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
 import {
   lawnInTown,
-  SURFACE_LAWN_ATTRIBUTE,
   surfaceFrameFor,
   surfaceInTown,
   surfacePatternFor,
   stillSurface,
-  withGroundSurface,
   withSurfacePattern,
 } from '@/world/terrain/surfacePattern';
 import { resolveRoofStyle, type RoofStyle } from '@/world/buildings/roofStyle';
@@ -208,7 +194,7 @@ import {
   type PitchedRoofData,
   type RoofShape,
 } from '@/world/buildings/roofShape';
-import { collectRooftopDetails, type RooftopBuildingInput, type RooftopPlacement } from '@/world/buildings/rooftopDetails';
+import { collectRooftopDetails, type RooftopBuildingInput } from '@/world/buildings/rooftopDetails';
 import {
   createShallowsMaterial,
   createShorelineFoamMaterial,
@@ -216,7 +202,6 @@ import {
   GROUND_DITHERING,
   groundSurfaceMaterial,
   landuseMaterialOptions,
-  type GroundSurfaceMaterial,
   setWaterAnimationTime,
   setWaterSky,
 } from '@/world/render/worldMaterials';
@@ -244,6 +229,59 @@ import {
   sanitizeInspectionProperties,
   type WorldInspectionRecord,
 } from './inspection';
+import {
+  atGradeCarriagewayTestJob,
+  buildRoadGeometry,
+  deckThicknessProfile,
+  roadDeckSamples,
+  roadRenderOrder,
+  roadSurfaceElevation,
+} from '@/world/build/geometry/roadGeometry';
+import { PAVED_PATH_MIN_DENSITY, repavePaths } from '@/world/build/geometry/repave';
+import {
+  areaGeometry,
+  createRooftopDetailMesh,
+  pitchedRoofGeometryAt,
+} from '@/world/build/geometry/buildingGeometry';
+import {
+  buildShallowsGeometry,
+  buildShorelineGeometry,
+  SHORELINE_WIDTH,
+  standOnGround,
+} from '@/world/build/geometry/shoreGeometry';
+import {
+  anyPointWithinDrawDistance,
+  groundMaterial,
+  groundPlaneGeometry,
+  landuseColor,
+  MAX_TERRAIN_DRAW_DISTANCE,
+  tonedGroundPlaneGeometry,
+  withinDrawDistance,
+} from '@/world/build/geometry/groundGeometry';
+import {
+  ANCHOR_DRIFT,
+  createBusStopInstances,
+  createMailboxInstances,
+  createObjectInstances,
+  createTreeInstances,
+  GRASS_FILL_BUSY_MS,
+  GRASS_FILL_MS,
+  TREES_PER_YIELD,
+  type BusStopBatch,
+} from '@/world/build/geometry/instanceMeshes';
+
+export {
+  atGradeCarriagewayTest,
+  atGradeCarriagewayTestJob,
+  buildRoadGeometry,
+  roadDeckSamples,
+  roadRenderOrder,
+  roadSurfaceElevation,
+} from '@/world/build/geometry/roadGeometry';
+export { PAVED_PATH_MIN_DENSITY, PEDESTRIAN_STREET_WIDTH, repavePaths } from '@/world/build/geometry/repave';
+export { buildBuildingGeometry, buildRoofGeometry } from '@/world/build/geometry/buildingGeometry';
+export { buildShallowsGeometry, buildShorelineGeometry } from '@/world/build/geometry/shoreGeometry';
+export { MAX_BUILDING_DRAW_DISTANCE, MAX_TERRAIN_DRAW_DISTANCE } from '@/world/build/geometry/groundGeometry';
 
 /**
  * Everything about where a road's surface actually is, in one value: the polyline extended
@@ -261,385 +299,6 @@ import {
  * zero for the overwhelming majority of roads and only grows where grade separation reached
  * them. A road following the bank of a wood is on the ground, not a metre up on a deck.
  */
-interface RoadDeckSamples {
-  points: LocalPoint[];
-  elevations: number[];
-  baseElevation: number;
-  lifts: number[];
-  /** How much higher each point's `+offset` kerb stands than its `-offset` one, with the
-   * elevation at the centre between them — see RoadElevationSample.tilt. */
-  tilts: number[];
-}
-
-export function roadDeckSamples(
-  road: WorldRoad,
-  terrain: TerrainClearance[] = [],
-  profile?: RoadElevationProfile,
-  terrainIndex?: TerrainIndex,
-): RoadDeckSamples {
-  const baseElevation = roadSurfaceElevation(road);
-  if (profile && profile.samples.length >= 2) {
-    // The profile's own vertices, not the road's: the profile builder drapes them over the
-    // terrain (adding vertices where the bank bends), and physics builds its surface from
-    // exactly these, so drawing through any other set would part the two again.
-    const samples = profile.samples;
-    const last = samples.length - 1;
-    // extendRoadEndpoints adds one stub at each end, so extended index i is sample i-1,
-    // and both stubs carry their end's height flat — the same thing physics does.
-    const sampleAt = (index: number) => samples[Math.max(0, Math.min(last, index - 1))];
-    const points = extendRoadEndpoints(samples.map((sample) => sample.point), road.width, undefined, profile.stubs);
-    const elevations = points.map((_, index) => sampleAt(index).height);
-    const lifts = points.map((_, index) => {
-      const sample = sampleAt(index);
-      return sample.height - (sample.grade ?? baseElevation);
-    });
-    const tilts = points.map((_, index) => sampleAt(index).tilt ?? 0);
-    return { points, elevations, baseElevation, lifts, tilts };
-  }
-  const extended = extendRoadEndpoints(road.points, road.width);
-  const level = extended.map(() => 0);
-  if (extended.length < 2) {
-    return { points: extended, elevations: extended.map(() => baseElevation), baseElevation, lifts: level, tilts: level };
-  }
-  const draped = drapeRoadPolyline(extended, road.width, baseElevation, terrainIndex ?? buildTerrainIndex(terrain));
-  return {
-    points: draped.points,
-    elevations: draped.elevations,
-    baseElevation,
-    lifts: draped.points.map(() => 0),
-    tilts: draped.tilts,
-  };
-}
-
-/**
- * Builds one continuous ribbon for the whole polyline instead of stitching
- * independent quads per segment — each interior point gets a *mitered* normal
- * (the bisector of its two adjacent segment normals, stretched to keep the
- * road's true width across the bend) so consecutive segments share exact edge
- * vertices and the road reads as one cohesive line instead of a chain of
- * slightly gapped/overlapping slabs at every corner.
- *
- * Also emits `aRoadUV`: x is distance along the road in meters (for dash
- * phase), y is -1..1 across the width (for the lane markings and edge fade), and z ramps
- * 0..1 across the endpoint extension so the shader can dissolve each tip (see below) —
- * except where the tip is up on a deck, which has an approach ramp to hand over to
- * rather than ground to dissolve against.
- *
- * `terrain` (see computeTerrainClearance) lets a road follow whichever park/landuse
- * mound it happens to pass through instead of being buried inside it — see the doc
- * comment on computeTerrainClearance for why that's needed at all, and
- * roadElevationProfile.ts's drapeRoadPolyline for how the ribbon is laid over it.
- *
- * Each end is extended slightly past its own mapped endpoint (see extendRoadEndpoints)
- * so two roads meant to meet at a shared junction node visually overlap there instead
- * of leaving a hairline gap from tiny coordinate mismatches between the source ways.
- *
- * `profile`, when given, is this road's own `RoadElevationProfile` (see
- * roadElevationProfile.ts) — the same sampled heights physics reads through
- * `roadElevationAtPoint`/`sampleRoadElevation`, so a bridge deck or tunnel dig renders
- * exactly where a vehicle driving it will actually be grounded. Omitted, the road is
- * draped over the terrain directly, which is what every ordinary road gets.
- */
-export function buildRoadGeometry(
-  road: WorldRoad,
-  terrain: TerrainClearance[] = [],
-  profile?: RoadElevationProfile,
-  // Optional pre-built spatial index (see terrain.ts's buildTerrainIndex) over the same
-  // `terrain` array. A caller building geometry for many roads against one terrain
-  // profile — the normal world-build case — builds this once and passes it through
-  // rather than paying to rebuild it on every road. Falls back to indexing `terrain`
-  // itself so a caller that only has the plain array (tests, the World Editor preview)
-  // still gets a spatial index rather than the old per-point linear scan.
-  terrainIndex?: TerrainIndex,
-): THREE.BufferGeometry {
-  const deck = roadDeckSamples(road, terrain, profile, terrainIndex);
-  const geometry = new THREE.BufferGeometry();
-  if (deck.points.length < 2) return geometry;
-  // Each end's stub, as extendRoadEndpoints laid it.
-  const stubOf = (atStart: boolean) => (atStart ? profile?.stubs?.start : profile?.stubs?.end) ?? roadEndpointExtension(road.width);
-  const { points, elevations, lifts, tilts } = deck;
-
-  // The tip fade spans exactly the stub extendRoadEndpoints added — the mapped endpoint
-  // is still a vertex of its own, which is what pins the channel to 1 there — so the road
-  // is fully opaque everywhere it was actually surveyed and only the overlap it grew for
-  // junction coverage dissolves.
-  const startCap = stubOf(true);
-  const endCap = stubOf(false);
-  const totalLength = polylineLength(points);
-  const frames = roadRibbonFrames(points, road.width);
-  const halfWidth = road.width / 2;
-  const positions: number[] = [];
-  const roadUVs: number[] = [];
-  const roadSides: number[] = [];
-  let arcLength = 0;
-
-  for (let index = 0; index < points.length; index += 1) {
-    const curr = points[index];
-    const y = elevations[index];
-    const halfTilt = tilts[index] / 2;
-    const { normalX: nx, normalZ: nz, offsetX: offX, offsetZ: offZ } = frames[index];
-
-    positions.push(curr.x + offX, y + halfTilt, curr.z + offZ, curr.x - offX, y - halfTilt, curr.z - offZ);
-    // Unit across-direction in x/z (miter scale deliberately left off — this is a
-    // direction, not an offset), so the shader can tilt the surface normal toward the
-    // crown (see ROAD_CAMBER). y is the road's half-width, which the lane markings are
-    // laid out in metres against: a merged bucket holds roads of every width, and a
-    // direction has no use for its y.
-    roadSides.push(nx, halfWidth, nz, nx, halfWidth, nz);
-    const fromStart = startCap > 0 ? Math.min(1, arcLength / startCap) : 1;
-    const fromEnd = endCap > 0 ? Math.min(1, (totalLength - arcLength) / endCap) : 1;
-    const groundedFade = Math.min(fromStart, fromEnd);
-    // A tip standing off the ground has nothing to dissolve into. The dissolve is there
-    // to hide the rectangular lip a ribbon otherwise ends on against the ground it lies
-    // on; a deck's end hands over to the approach ramp that carries it back down (see
-    // roadElevationProfile.ts's propagateRampsAcrossJunctions), so fading it only makes
-    // the deck — walls, underside and end cap, which all inherit this channel — go
-    // see-through exactly where the two meet.
-    const lifted = Math.min(1, Math.max(0, lifts[index] / ROAD_DECK_LIFT));
-    const endFade = groundedFade + (1 - groundedFade) * lifted;
-    roadUVs.push(arcLength, 1, endFade, arcLength, -1, endFade);
-    if (index < points.length - 1) {
-      const next = points[index + 1];
-      arcLength += Math.hypot(next.x - curr.x, next.z - curr.z);
-    }
-  }
-
-  const indices: number[] = [];
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const a = index * 2;
-    const cut = ribbonQuadCut(positions[a * 3 + 1], positions[a * 3 + 4], positions[a * 3 + 7], positions[a * 3 + 10]);
-    for (const corner of cut) indices.push(a + corner);
-  }
-
-  // Elevated decks get real vertical thickness: an underside ribbon plus side and end
-  // walls, so the deck reads as a solid slab from below/the side instead of an infinitely
-  // thin plane. Ordinary and tunnel roads are left as the single top ribbon — a tunnel's
-  // "underside" is whatever terrain it was cut into, not open air, so there is nothing to
-  // read as flat there.
-  const thickness = deckThicknessProfile(road, lifts);
-  if (thickness) extrudeDeckUnderside(points, positions, roadUVs, roadSides, indices, thickness);
-
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('aRoadUV', new THREE.Float32BufferAttribute(roadUVs, 3));
-  geometry.setAttribute('aRoadSide', new THREE.Float32BufferAttribute(roadSides, 3));
-  // A carriageway's ribbon is the one asphalt, unpainted, like the surface it climbs out of
-  // (roadSurfaceMesh.ts): its lines are strips of their own. A path or a pier keeps its own.
-  const paint = roadPaint(positions.length / 3, getRoadFamily(road.kind) === 'path' || road.kind === PIER_KIND ? 1 : 0, ROAD_LANES.style);
-  geometry.setAttribute('aRoadPaint', new THREE.Float32BufferAttribute(paint, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/**
- * Per-point slab thickness for a road, or `null` for the overwhelming majority that are
- * plain ribbons on the ground.
- *
- * Two things get a slab, and they have to be one continuous one or the bridge visibly
- * stops being a bridge partway along itself:
- *
- * - A road tagged `bridge` is a deck over its whole tagged span, at full thickness, on the
- *   tag alone. It is the span someone surveyed as a structure.
- * - A road the elevation profile *lifted* — an approach ramp, which OSM does not tag at all
- *   (see roadElevationProfile.ts's propagateRampsAcrossJunctions) — is a deck for as long
- *   as it is genuinely in the air. Before this, the ramp carrying a deck back to street
- *   level was drawn as a bare ribbon, so a viaduct ended in a paper streamer hanging off
- *   the end cap of its own slab.
- *
- * The ramp's thickness tapers with its lift, reaching zero exactly where the ramp reaches
- * grade, so the slab closes itself off into the ground instead of ending on a step. A
- * tagged bridge does not taper: it is a structure end to end, and its own approaches are
- * the neighbouring ways that ramp.
- */
-function deckThicknessProfile(road: WorldRoad, lifts: number[]): number[] | null {
-  if (road.structure === 'bridge') return lifts.map(() => BRIDGE_DECK_THICKNESS);
-  let anyThickness = false;
-  const thickness = lifts.map((lift) => {
-    const value = BRIDGE_DECK_THICKNESS * Math.min(1, Math.max(0, lift / ROAD_DECK_LIFT));
-    if (value > DECK_THICKNESS_EPSILON) anyThickness = true;
-    return value;
-  });
-  return anyThickness ? thickness : null;
-}
-
-/** Below this (1mm) a slab has no visible depth at all, so its walls and caps are not
- * worth the triangles — the thickness taper's own "this is back at grade" test. */
-const DECK_THICKNESS_EPSILON = 1e-3;
-
-/**
- * Appends an underside ribbon (offset each point's own `thickness` below the top one
- * already written into `positions`) plus the side and end walls joining the two, turning a
- * flat ribbon into a closed slab. A per-point thickness rather than a single depth is what
- * lets an approach ramp's slab taper into the ground — see `deckThicknessProfile`. `positions`/`roadUVs`/`roadSides`/`indices` are the same arrays
- * buildRoadGeometry's top-ribbon loop just filled — the top ribbon's per-point pairs are
- * at buffer indices `[index*2, index*2+1]` (left, right), which this reads to place every
- * vertex it adds.
- *
- * **Every face group gets its own copies of the vertices it needs** rather than sharing
- * the top ribbon's. `computeVertexNormals` averages the faces meeting at a vertex, and a
- * road ribbon is only two vertices wide — so when the walls hung off the top ribbon's own
- * vertices, *every* vertex of the deck surface was a wall corner too. The deck's normal
- * came out tilted outward (measurably: 0.16 in x against a flat road's clean 0,1,0) and,
- * because the two ends contribute differently, tilted by different amounts on its two
- * sides, so a deck was lit as a shallow lopsided roof instead of as a flat carriageway.
- * The walls had the mirror-image problem: each picked up the deck's up-normal and took
- * direct sun as if it were a floor. Copies cost 8N+8 vertices per deck against 4N, on the
- * ~2% of roads that are bridges, and every face group ends up with the normal it actually
- * has.
- *
- * `aRoadUV`/`aRoadSide` values are duplicated from the corresponding top vertex: the
- * underside and edges don't need the top surface's own camber shading, only attribute
- * buffers the same length as `position` so the shared road material doesn't choke on a
- * mismatched vertex count.
- */
-function extrudeDeckUnderside(
-  points: LocalPoint[],
-  positions: number[],
-  roadUVs: number[],
-  roadSides: number[],
-  indices: number[],
-  thickness: number[],
-): void {
-  const count = points.length;
-  /** Copies top-ribbon vertex `source`, optionally dropped to the underside by that
-   * *point's* own thickness, and returns the new vertex's own index. All three attribute
-   * arrays are 3-component, so one offset indexes every one of them. */
-  const copyVertex = (source: number, toUnderside: boolean): number => {
-    const at = source * 3;
-    const index = positions.length / 3;
-    // Two top vertices per point (left, right), so the point a buffer vertex belongs to
-    // is its own index halved — which is what pairs it with its entry in `thickness`.
-    const drop = toUnderside ? thickness[source >> 1] : 0;
-    positions.push(positions[at], positions[at + 1] - drop, positions[at + 2]);
-    roadUVs.push(roadUVs[at], roadUVs[at + 1], roadUVs[at + 2]);
-    roadSides.push(roadSides[at], roadSides[at + 1], roadSides[at + 2]);
-    return index;
-  };
-
-  // Underside: its own pairs, wound the opposite way from the top so its normal faces down.
-  const underside: number[] = [];
-  for (let index = 0; index < count; index += 1) {
-    underside.push(copyVertex(index * 2, true), copyVertex(index * 2 + 1, true));
-  }
-  for (let index = 0; index < count - 1; index += 1) {
-    const a = underside[index * 2], b = underside[index * 2 + 1];
-    const c = underside[(index + 1) * 2], d = underside[(index + 1) * 2 + 1];
-    indices.push(a, b, d, a, d, c);
-  }
-
-  // Side walls: the left edge (…*2) and the right edge (…*2+1), each a strip running the
-  // length of the deck with its own top and bottom copies.
-  for (const side of [0, 1]) {
-    const wall: number[] = [];
-    for (let index = 0; index < count; index += 1) {
-      wall.push(copyVertex(index * 2 + side, false), copyVertex(index * 2 + side, true));
-    }
-    for (let index = 0; index < count - 1; index += 1) {
-      const topA = wall[index * 2], botA = wall[index * 2 + 1];
-      const topB = wall[(index + 1) * 2], botB = wall[(index + 1) * 2 + 1];
-      if (side === 0) indices.push(topA, botA, topB, topB, botA, botB);
-      else indices.push(topA, topB, botA, topB, botB, botA);
-    }
-  }
-
-  // End caps, so the extrusion doesn't read as hollow from directly off either tip. A tip
-  // the taper has already brought back to grade has no hollow to close — the slab is zero
-  // deep there — so it is skipped rather than emitted as four coincident vertices.
-  const capQuad = (point: number, flip: boolean) => {
-    if (thickness[point] <= DECK_THICKNESS_EPSILON) return;
-    const top0 = copyVertex(point * 2, false), top1 = copyVertex(point * 2 + 1, false);
-    const bot0 = copyVertex(point * 2, true), bot1 = copyVertex(point * 2 + 1, true);
-    if (flip) indices.push(top0, top1, bot1, top0, bot1, bot0);
-    else indices.push(top0, bot1, top1, top0, bot0, bot1);
-  };
-  capQuad(0, true);
-  capQuad(count - 1, false);
-}
-
-const ROAD_LAYER: Record<string, number> = {
-  path: 0, footway: 0, [PAVED_FOOTWAY_KIND]: 0, service: 1, residential: 2, street: 2,
-  tertiary: 3, secondary: 4, primary: 5, trunk: 6, motorway: 7,
-};
-
-/** Vertical gap between two consecutive road classes. Wide enough to survive the
- * logarithmic depth buffer's precision at the distances roads are actually seen from
- * (roughly a millimeter at 100m), small enough that a motorway crossing a footpath
- * still reads as one road surface rather than a ramp. */
-const ROAD_CLASS_STEP = 0.006;
-
-/**
- * Stable, class-ordered road elevation: a bigger road always sits above a smaller one it
- * crosses, so intersections resolve by class instead of by whichever way happened to be
- * nearer the camera that frame.
- *
- * Deliberately *not* jittered per road id. The old version added up to 1.7mm of per-id
- * noise to separate same-class roads, which is below the depth buffer's resolution at any
- * real viewing distance — it never separated anything, it only made the layering harder to
- * reason about. Same-class overlaps are now resolved by draw order instead
- * (see roadRenderOrder), which is exact rather than approximate.
- */
-export function roadSurfaceElevation(road: WorldRoad): number {
-  return ROAD_BASE_ELEVATION + (ROAD_LAYER[road.kind] ?? 2) * ROAD_CLASS_STEP;
-}
-
-/** Number of distinct draw slots reserved per road class — see roadRenderOrder. */
-const ROAD_ORDER_SLOTS = 64;
-
-/**
- * A deterministic per-road draw slot, which is what actually kills same-class
- * intersection flicker.
- *
- * Two roads of the same class are exactly coplanar where they cross, so the depth test
- * alone cannot separate them: whichever draws second wins that pixel. Three sorts opaque
- * objects sharing a material by distance from the camera, so the winner flipped as the
- * camera moved — the shimmering seam at every junction. Pinning each road to its own
- * renderOrder makes that ordering camera-independent: one of the two roads consistently
- * covers the overlap, exactly like a real resurfaced junction, and nothing flickers.
- *
- * Classes are kept in separate bands so draw order agrees with roadSurfaceElevation
- * rather than fighting it.
- */
-export function roadRenderOrder(road: WorldRoad): number {
-  let hash = 0;
-  for (const character of road.id) hash = (Math.imul(hash, 31) + character.charCodeAt(0)) | 0;
-  return (ROAD_LAYER[road.kind] ?? 2) * ROAD_ORDER_SLOTS + (Math.abs(hash) % ROAD_ORDER_SLOTS);
-}
-
-/** The built-up density (groundTone.ts) over which a footway is paved rather than gravel:
- * the raised pavements' own, so where the streets have pavements the footways off them are
- * paved, as the suburbs' asphalt footways and cycle paths are. At twice it, every footway
- * in Nacka stayed gravel. Woods and fields are under it and keep their gravel. */
-export const PAVED_PATH_MIN_DENSITY = PAVEMENT_MIN_DENSITY;
-/** Classes a footway can be paved from. A track or a bridleway is dirt wherever it runs,
- * and steps are drawn as steps. */
-const PAVEABLE_PATH_KINDS = new Set(['path', 'footway', 'pedestrian', 'cycleway', 'corridor']);
-/** A pedestrian street's paving, paved: Västerlånggatan is five to seven metres between its
- * facades, Drottninggatan twelve and more. Drawn at the map's two metres it was a footpath
- * down a strip of bare ground between the shopfronts. What lies past a facade is under its
- * wall, and the pavement runs on to one standing a few metres further (doorPaving.ts). */
-export const PEDESTRIAN_STREET_WIDTH = 7;
-
-/**
- * `roads` with each footway that runs mostly through built-up ground (at least half its
- * vertices over PAVED_PATH_MIN_DENSITY) given PAVED_FOOTWAY_KIND: drawn as concrete paving,
- * as a city footway is, rather than the park path's gravel. It kept the gravel right up to
- * the raised pavement it ran into, a beige stripe ending at a grey kerb in the middle of
- * the city. The same objects for everything else, and per road rather than per stretch:
- * a ribbon is one style from end to end.
- */
-export function repavePaths(roads: readonly WorldRoad[], density: DensityGrid | null): WorldRoad[] {
-  if (!density) return roads.slice();
-  return roads.map((road) => {
-    if (!PAVEABLE_PATH_KINDS.has(road.kind) || road.points.length < 2) return road;
-    let dense = 0;
-    for (const point of road.points) if (densityAt(density, point.x, point.z) >= PAVED_PATH_MIN_DENSITY) dense += 1;
-    if (dense * 2 < road.points.length) return road;
-    // Only on the ground: on a bridge or in a tunnel a pedestrian way is its structure's width.
-    const street = road.pedestrian && (road.structure ?? 'ground') === 'ground' && (road.layer ?? 0) === 0;
-    return { ...road, kind: PAVED_FOOTWAY_KIND, ...(street ? { width: Math.max(road.width, PEDESTRIAN_STREET_WIDTH) } : {}) };
-  });
-}
-
 /**
  * What the profile builder needs to stand piers on a deck over the water (see its
  * `waterDeck` option): which roads are piers, and the surface of the water under a point —
@@ -700,137 +359,9 @@ interface RoadMeshBucket {
   entries: { road: WorldRoad; geometry: THREE.BufferGeometry }[];
 }
 
-/** A street's vertex this near one of a dug way's is the node the two meet at: the profile
- * builder's own junction snap (tunnelPlan.ts' END_SNAP). */
-const JUNCTION_NODE = 0.75;
-/** A street within reach of a dug way and this near parallel to it (25 degrees) runs
- * alongside it: one crossing over it crosses at an angle. */
-const ALONGSIDE_COS = Math.cos((25 * Math.PI) / 180);
-
 /** How far round a tunnel's cutting nothing is placed: the occupancy test asks a post's
  * centre alone, and one centred on the cutting's rim stood half over the wall's top. */
 const CUTTING_KEEP_OUT = 0.6;
-
-/**
- * Whether a carriageway at grade covers (x, z): a street crossing a tunnel's cutting, which
- * is roofed there so the street is not left over a hole (tunnelPlan.ts). Only the roads near
- * the tunnels are filed: the test is asked along the cuttings alone, and a grid over every
- * road in range for that would cost more than all the asking.
- *
- * Asked for a way, a street that meets that way at a node of the map, or runs alongside it,
- * is not over it: the junction the dug road climbs out to, or the other carriageway of the
- * same road, which is drawn overlapping it. Counted as cover, a dig a few decimetres deep
- * beside its own other carriageway was roofed with a tube, and the roof stood five metres
- * over the street (at Slussen, four portals at once). A street crossing over shares no node
- * with the road under it and crosses it at an angle.
- */
-export function atGradeCarriagewayTest(
-  roads: readonly WorldRoad[],
-  profiles: Map<string, RoadElevationProfile>,
-  ways: readonly TunnelWayInput[],
-): (x: number, z: number, wayId?: string) => boolean {
-  const job = atGradeCarriagewayTestJob(roads, profiles, ways);
-  let step = job.next();
-  while (!step.done) step = job.next();
-  return step.value;
-}
-
-/** Dug ways whose meeting and alongside streets are found between two yields of
- * atGradeCarriagewayTestJob: round Sergels torg all 300 at once took 27 ms. */
-const COVER_WAYS_PER_YIELD = 24;
-
-/** `atGradeCarriagewayTest` in slices. */
-export function* atGradeCarriagewayTestJob(
-  roads: readonly WorldRoad[],
-  profiles: Map<string, RoadElevationProfile>,
-  ways: readonly TunnelWayInput[],
-): Generator<void, (x: number, z: number, wayId?: string) => boolean, void> {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const way of ways) {
-    for (const sample of way.profile.samples) {
-      minX = Math.min(minX, sample.point.x);
-      maxX = Math.max(maxX, sample.point.x);
-      minZ = Math.min(minZ, sample.point.z);
-      maxZ = Math.max(maxZ, sample.point.z);
-    }
-  }
-  const pad = MAX_ROAD_HALF_WIDTH * 2;
-  const segments: Array<{ ax: number; az: number; bx: number; bz: number; half: number; road: string }> = [];
-  const vertices: Array<{ x: number; z: number; road: string }> = [];
-  for (const road of roads) {
-    if (road.points.length < 2 || getRoadFamily(road.kind) === 'path') continue;
-    if (road.structure === 'tunnel' || road.structure === 'bridge' || profiles.get(road.id)?.tunnel) continue;
-    for (let index = 1; index < road.points.length; index += 1) {
-      const a = road.points[index - 1];
-      const b = road.points[index];
-      if (Math.max(a.x, b.x) < minX - pad || Math.min(a.x, b.x) > maxX + pad) continue;
-      if (Math.max(a.z, b.z) < minZ - pad || Math.min(a.z, b.z) > maxZ + pad) continue;
-      segments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, half: road.width / 2, road: road.id });
-      vertices.push({ x: a.x, z: a.z, road: road.id }, { x: b.x, z: b.z, road: road.id });
-    }
-  }
-  if (!segments.length) return () => false;
-  yield;
-  const grid = createSpatialGrid(segments, (segment) => ({
-    minX: Math.min(segment.ax, segment.bx) - segment.half,
-    maxX: Math.max(segment.ax, segment.bx) + segment.half,
-    minZ: Math.min(segment.az, segment.bz) - segment.half,
-    maxZ: Math.max(segment.az, segment.bz) + segment.half,
-  }), { cellMeters: 16 });
-  // The streets each dug way meets at a node (a vertex of theirs on one of its own), and
-  // those running alongside it within reach.
-  const vertexGrid = createSpatialGrid(vertices, (vertex) => ({
-    minX: vertex.x - JUNCTION_NODE, maxX: vertex.x + JUNCTION_NODE, minZ: vertex.z - JUNCTION_NODE, maxZ: vertex.z + JUNCTION_NODE,
-  }), { cellMeters: 16 });
-  const met = new Map<string, Set<string>>();
-  const probe = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
-  for (let wayIndex = 0; wayIndex < ways.length; wayIndex += 1) {
-    if (wayIndex > 0 && wayIndex % COVER_WAYS_PER_YIELD === 0) yield;
-    const way = ways[wayIndex];
-    const meets = new Set<string>();
-    const samples = way.profile.samples;
-    samples.forEach((sample, index) => {
-      probe.minX = probe.maxX = sample.point.x;
-      probe.minZ = probe.maxZ = sample.point.z;
-      vertexGrid.forEachNear(probe, (vertex) => {
-        if (Math.hypot(vertex.x - sample.point.x, vertex.z - sample.point.z) <= JUNCTION_NODE) meets.add(vertex.road);
-      });
-      const other = samples[index + 1] ?? samples[index - 1];
-      if (!other) return;
-      const wx = other.point.x - sample.point.x;
-      const wz = other.point.z - sample.point.z;
-      const wayLength = Math.hypot(wx, wz);
-      if (wayLength < 1e-6) return;
-      grid.forEachNear(probe, (segment) => {
-        if (meets.has(segment.road)) return;
-        const dx = segment.bx - segment.ax;
-        const dz = segment.bz - segment.az;
-        const length = Math.hypot(dx, dz);
-        if (length < 1e-6 || Math.abs(dx * wx + dz * wz) / (length * wayLength) < ALONGSIDE_COS) return;
-        const t = Math.min(1, Math.max(0, ((sample.point.x - segment.ax) * dx + (sample.point.z - segment.az) * dz) / (length * length)));
-        if (Math.hypot(segment.ax + dx * t - sample.point.x, segment.az + dz * t - sample.point.z) <= segment.half + way.width / 2) meets.add(segment.road);
-      });
-    });
-    if (meets.size) met.set(way.id, meets);
-  }
-  const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
-  return (x, z, wayId) => {
-    box.minX = box.maxX = x;
-    box.minZ = box.maxZ = z;
-    const meets = wayId === undefined ? undefined : met.get(wayId);
-    return grid.anyNear(box, (segment) => {
-      if (meets?.has(segment.road)) return false;
-      const dx = segment.bx - segment.ax;
-      const dz = segment.bz - segment.az;
-      const lengthSq = dx * dx + dz * dz;
-      const t = lengthSq > 1e-12 ? Math.min(1, Math.max(0, ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSq)) : 0;
-      return Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z) <= segment.half;
-    });
-  };
-}
 
 /** A build's tunnels as meshes in `target`, and their walls, ceilings and portals as
  * colliders on the bridge layer, which the chase camera's boom casts against too. */
@@ -989,1012 +520,6 @@ function* buildRailsInto(
     piers.push(...placed);
   }
   if (piers.length) target.add(createBridgePierMeshes(piers, true));
-}
-
-function polylineLength(points: LocalPoint[]): number {
-  let total = 0;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    total += Math.hypot(points[index + 1].x - points[index].x, points[index + 1].z - points[index].z);
-  }
-  return total;
-}
-
-export function buildBuildingGeometry(building: WorldBuilding): THREE.ExtrudeGeometry {
-  const points = building.rings[0] ?? [];
-  const shape = new THREE.Shape();
-  points.forEach((point, index) => {
-    if (index === 0) shape.moveTo(point.x, -point.z);
-    else shape.lineTo(point.x, -point.z);
-  });
-  shape.closePath();
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: Math.max(3, building.height), bevelEnabled: false });
-  geometry.rotateX(-Math.PI / 2);
-  return geometry;
-}
-
-export function buildRoofGeometry(building: WorldBuilding): THREE.ShapeGeometry {
-  return areaGeometry(building.rings[0] ?? [], building.height + resolveRoofStyle(building).capLift);
-}
-
-/** Builds a world-Y BufferGeometry for a pitched roof without mutating the cached
- * PitchedRoofData positions array, so roofs can be merged by material across rebuilds. */
-function pitchedRoofGeometryAt(data: PitchedRoofData, baseY: number): THREE.BufferGeometry {
-  let positions: Float32Array;
-  if (baseY === 0) {
-    positions = data.positions;
-  } else {
-    positions = new Float32Array(data.positions.length);
-    for (let index = 0; index < data.positions.length; index += 3) {
-      positions[index] = data.positions[index];
-      positions[index + 1] = data.positions[index + 1] + baseY;
-      positions[index + 2] = data.positions[index + 2];
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
-  return geometry;
-}
-
-function createRooftopDetailMesh(
-  name: string,
-  geometry: THREE.BufferGeometry,
-  material: THREE.Material,
-  placements: readonly RooftopPlacement[],
-  castShadow: boolean,
-): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geometry, material, placements.length);
-  mesh.name = name;
-  mesh.castShadow = castShadow;
-  mesh.receiveShadow = true;
-  const matrix = new THREE.Matrix4();
-  const quat = new THREE.Quaternion();
-  const pos = new THREE.Vector3();
-  const scale = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
-  placements.forEach((item, index) => {
-    quat.setFromAxisAngle(up, -item.yaw);
-    pos.set(item.x, item.y, item.z);
-    scale.set(item.scaleX, item.scaleY, item.scaleZ);
-    matrix.compose(pos, quat, scale);
-    mesh.setMatrixAt(index, matrix);
-  });
-  mesh.instanceMatrix.needsUpdate = true;
-  return mesh;
-}
-
-
-/** `holes` are cut out of the face — the islands in a water polygon, which the water
- * index already treats as land. ShapeGeometry sorts out each ring's winding itself. */
-function areaGeometry(
-  ring: Array<{ x: number; z: number }>,
-  y: number,
-  holes: readonly (readonly LocalPoint[])[] = [],
-): THREE.ShapeGeometry {
-  const shape = new THREE.Shape();
-  ring.forEach((point, index) => index === 0 ? shape.moveTo(point.x, -point.z) : shape.lineTo(point.x, -point.z));
-  shape.closePath();
-  for (const hole of holes) {
-    if (hole.length < 3) continue;
-    const path = new THREE.Path();
-    hole.forEach((point, index) => index === 0 ? path.moveTo(point.x, -point.z) : path.lineTo(point.x, -point.z));
-    path.closePath();
-    shape.holes.push(path);
-  }
-  const geometry = new THREE.ShapeGeometry(shape);
-  geometry.rotateX(-Math.PI / 2);
-  geometry.translate(0, y, 0);
-  return geometry;
-}
-
-/**
- * A ring of quads running inward from a polygon's own boundary, with a colour and an
- * opacity at each edge of the band — and the same running outward from each of its holes,
- * which in a water polygon are islands with a shore of their own. Both water bands are
- * this shape; the only differences are how far they reach and what they fade between.
- *
- * **The width is clamped to what the polygon can actually hold.** `insetRing` miters each
- * corner inward but has no notion of the ring running out of interior, so an inset wider
- * than the polygon's own half-width folds the inner ring inside-out — the band then draws
- * back over itself, and on the shallows band (which reaches 7m in, not 1.6m) that is the
- * difference between a shelving beach and a bright crease down the middle of every stream.
- * Bounding-box half-extent is the cheap bound: it is an over-estimate of the true inradius,
- * so the 0.85 factor covers the gap for anything but a pathological spiral. An island's
- * band is bounded the same way by the island (outward, its own concave bays fold instead),
- * and by the water between it and the outer shore, so a band round an island just off the
- * mainland stops short of painting shallows up the beach opposite.
- *
- * **No band crosses an island.** The sheet is cut round them, so a band drawn over one
- * paints a stripe of wash or foam on dry land. An island's band stops short of its
- * neighbours as it does of the outer shore. The outer band narrows only along the stretch
- * of shore an island lies off, never as a whole: a bay holds hundreds of islands, and the
- * one islet a few metres off some beach would otherwise take the shallows off all of it.
- */
-function buildShoreBands(
-  ring: LocalPoint[],
-  holes: readonly LocalPoint[][],
-  y: number,
-  width: number,
-  shore: { color: THREE.Color; alpha: number },
-  open: { color: THREE.Color; alpha: number },
-  // WorldArea.seams of the polygon `ring` and `holes` are the rings of, in that order.
-  seams?: WorldArea['seams'],
-): THREE.BufferGeometry | null {
-  if (ring.length < 3) return null;
-  const limit = width / 0.85;
-  /** How near an island comes to each edge of the outer ring, edge `i` ending at vertex `i`,
-   * where one comes within reach of the band at all. */
-  const outerClearance = holes.length > 0 ? new Float64Array(ring.length).fill(Infinity) : null;
-  const holeBounds = holes.map((hole) => ringBounds(hole));
-  /** Each band's ring and its signed inset: positive runs into the polygon, negative out of a hole. */
-  const bands: Array<{ edge: LocalPoint[]; offset: number; clearance?: Float64Array | null; seam?: readonly boolean[] }> = [];
-  const effective = Math.min(width, holdableWidth(ring));
-  if (effective > 0.05) bands.push({ edge: ring, offset: effective, clearance: outerClearance, seam: seams?.[0] });
-  for (let index = 0; index < holes.length; index += 1) {
-    const hole = holes[index];
-    if (hole.length < 3) continue;
-    let clearance = clearanceToRing(hole, ring, limit, outerClearance);
-    const box = holeBounds[index];
-    for (let other = 0; other < holes.length; other += 1) {
-      const near = holeBounds[other];
-      if (other === index || holes[other].length < 3) continue;
-      // On the boxes first: a bay holds hundreds of islands, and walking every pair of them
-      // edge by edge would be the square of that inside one slice of the build.
-      if (near.minX - limit > box.maxX || near.maxX + limit < box.minX) continue;
-      if (near.minZ - limit > box.maxZ || near.maxZ + limit < box.minZ) continue;
-      clearance = Math.min(clearance, clearanceToRing(hole, holes[other], limit));
-    }
-    const reach = Math.min(width, holdableWidth(hole), clearance * 0.85);
-    if (reach > 0.05) bands.push({ edge: hole, offset: -reach, seam: seams?.[index + 1] });
-  }
-  if (bands.length === 0) return null;
-
-  let vertexCount = 0;
-  for (const { edge } of bands) vertexCount += edge.length * 2;
-  const positions = new Float32Array(vertexCount * 3);
-  // Four components, not three: the shallows band fades to fully transparent at its inner
-  // edge rather than to another colour, which is the only way a 7m band can end without
-  // drawing a seam across open water. Alpha 1 throughout leaves a band exactly as it was.
-  const colors = new Float32Array(vertexCount * 4);
-  const indices: number[] = [];
-  let written = 0;
-  const writeVertex = (point: LocalPoint, tint: { color: THREE.Color; alpha: number }) => {
-    positions[written * 3] = point.x;
-    positions[written * 3 + 1] = y;
-    positions[written * 3 + 2] = point.z;
-    colors[written * 4] = tint.color.r;
-    colors[written * 4 + 1] = tint.color.g;
-    colors[written * 4 + 2] = tint.color.b;
-    colors[written * 4 + 3] = tint.alpha;
-    written += 1;
-  };
-  for (const { edge, offset, clearance, seam } of bands) {
-    const count = edge.length;
-    const first = written;
-    // The same winding-aware inset used for the mounds (terrain.ts's insetRing), rather
-    // than a bespoke step toward the centroid — that degenerates on concave rings, where
-    // "toward the centroid" is not the same direction as "into the water" at a reflex vertex.
-    for (const point of edge) writeVertex(point, shore);
-    const inner = insetRing(edge, offset);
-    if (seam) endBandsOnSeams(edge, inner, seam);
-    for (let index = 0; index < count; index += 1) {
-      const from = edge[index];
-      const to = inner[index];
-      // A vertex ends one edge and starts the next, so it is drawn back toward its shore
-      // point until it lies no further from it than an island lies from either edge; then
-      // both quads it is a corner of keep within that distance of their own edges. That is
-      // the distance it moves, not the offset: a sharp corner's miter throws it up to four
-      // offsets out, past the ends of its edges and at whatever lies there.
-      const reach = Math.hypot(to.x - from.x, to.z - from.z);
-      const allowed = clearance ? Math.min(clearance[index], clearance[(index + 1) % count]) * 0.85 : reach;
-      if (allowed >= reach) {
-        writeVertex(to, open);
-        continue;
-      }
-      const t = Math.max(0, allowed) / reach;
-      writeVertex({ x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t }, open);
-    }
-    for (let index = 0; index < count; index += 1) {
-      // Water goes on past a seam: no shore, so no band (WorldArea.seams).
-      if (seam?.[index]) continue;
-      const next = (index + 1) % count;
-      // Quad between this edge's shore pair and its open-water pair, as two triangles.
-      // Winding is drawn both ways by the DoubleSide material this pairs with, since the
-      // source ring's own winding isn't guaranteed either.
-      indices.push(first + index, first + count + index, first + count + next, first + index, first + count + next, first + next);
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/**
- * Moves each inset corner where a shore meets a seam onto the seam (buildShoreBands), the
- * shore's band reaching its full width in along it. The miter went in along the bisector of
- * the two edges, so at a shore crossing a tile seam square on, each copy's shallows stopped
- * a band's width short of the seam, and the shore had a 14m gap in its wash at every seam.
- */
-function endBandsOnSeams(edge: readonly LocalPoint[], inner: LocalPoint[], seam: readonly boolean[]): void {
-  const count = edge.length;
-  // The nearest vertex not where this one is: a ring repeats its first point as its last.
-  const distinct = (index: number, step: 1 | -1) => {
-    for (let offset = 1; offset < count; offset += 1) {
-      const candidate = (index + step * offset + count) % count;
-      if (edge[candidate].x !== edge[index].x || edge[candidate].z !== edge[index].z) return candidate;
-    }
-    return index;
-  };
-  for (let index = 0; index < count; index += 1) {
-    const before = distinct(index, -1);
-    const after = distinct(index, 1);
-    const seamBefore = seam[before] ?? false;
-    const seamAfter = seam[(after - 1 + count) % count] ?? false;
-    if (seamBefore === seamAfter) continue;
-    const corner = edge[index];
-    const along = edge[seamAfter ? after : before];
-    const shoreward = edge[seamAfter ? before : after];
-    const seamLength = Math.hypot(along.x - corner.x, along.z - corner.z);
-    const shoreLength = Math.hypot(shoreward.x - corner.x, shoreward.z - corner.z);
-    if (seamLength < 1e-6 || shoreLength < 1e-6) continue;
-    const sx = (along.x - corner.x) / seamLength;
-    const sz = (along.z - corner.z) / seamLength;
-    // The shore's normal toward the band, which the miter already went in along.
-    let nx = -(shoreward.z - corner.z) / shoreLength;
-    let nz = (shoreward.x - corner.x) / shoreLength;
-    const dx = inner[index].x - corner.x;
-    const dz = inner[index].z - corner.z;
-    if (dx * nx + dz * nz < 0) {
-      nx = -nx;
-      nz = -nz;
-    }
-    const depth = dx * nx + dz * nz;
-    const slant = sx * nx + sz * nz;
-    // A seam running nearly along the shore: the miter's corner is as good as any.
-    if (depth <= 0 || slant < 0.2) continue;
-    const reach = Math.min(depth / slant, seamLength);
-    inner[index] = { x: corner.x + sx * reach, z: corner.z + sz * reach };
-  }
-}
-
-/** How far a band can run from this ring before folding through itself — see buildShoreBands. */
-function holdableWidth(edge: readonly LocalPoint[]): number {
-  const bounds = ringBounds(edge);
-  return Math.min(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) / 2 * 0.85;
-}
-
-/**
- * The least distance between the rings `from` and `to`, or `limit` when that is nearer.
- * Only the edges of `to` that come within `limit` of `from`'s box can be nearer, so those
- * are found in one pass first: a lake's shore runs to hundreds of vertices, and asking all
- * of them about every vertex of every island in it was most of the water build.
- *
- * Measured from both rings' vertices, not just `from`'s: where two rings come nearest can
- * be a corner of either against the side of the other, and a skerry's point a metre off an
- * island's long side is nowhere near any corner of the island.
- *
- * `byEdge` also keeps the answer per edge of `to` (edge `i` ending at vertex `i`), lowered
- * wherever `from` comes within `limit` and nearer than what it already holds.
- */
-function clearanceToRing(
-  from: readonly LocalPoint[],
-  to: readonly LocalPoint[],
-  limit: number,
-  byEdge?: Float64Array | null,
-): number {
-  const box = ringBounds(from);
-  const near: number[] = [];
-  for (let index = 0, previous = to.length - 1; index < to.length; previous = index, index += 1) {
-    const a = to[previous];
-    const b = to[index];
-    if (Math.min(a.x, b.x) - limit > box.maxX || Math.max(a.x, b.x) + limit < box.minX) continue;
-    if (Math.min(a.z, b.z) - limit > box.maxZ || Math.max(a.z, b.z) + limit < box.minZ) continue;
-    near.push(index);
-  }
-  let best = limit;
-  for (const edge of near) {
-    const a = to[edge === 0 ? to.length - 1 : edge - 1];
-    const b = to[edge];
-    let squared = limit * limit;
-    for (let index = 0, previous = from.length - 1; index < from.length; previous = index, index += 1) {
-      const p = from[previous];
-      const q = from[index];
-      // Two segments that do not cross are nearest at an end of one or the other, and
-      // every vertex of `from` is the `q` of some edge.
-      squared = Math.min(
-        squared,
-        pointSegmentDistanceSquared(q.x, q.z, a, b),
-        pointSegmentDistanceSquared(a.x, a.z, p, q),
-        pointSegmentDistanceSquared(b.x, b.z, p, q),
-      );
-    }
-    const nearest = Math.sqrt(squared);
-    if (nearest < best) best = nearest;
-    if (byEdge && nearest < limit && nearest < byEdge[edge]) byEdge[edge] = nearest;
-  }
-  return best;
-}
-
-/**
- * Stands a batch of street furniture on the surface under each item.
- *
- * Every batch but the lamps was planted at `y = 0` regardless of what was underneath, so a
- * shelter beside a landuse mound stood knee-deep in the bank and a post box on a raised
- * verge was buried to the slot. `y = 0` is the *base* ground plane, not the ground.
- *
- * A post-step rather than something the generators do themselves, which is the opposite of
- * how the lamps handle it — deliberately. A lamp's height changes its *horizontal*
- * placement too (a deck lamp moves inboard of the kerb and skips the pavement-occupancy
- * check), so it has to be decided during generation. Nothing here works that way: where a
- * shelter goes is a question about roads and footprints, and how high it stands is a
- * question about the ground, and keeping the two apart leaves three generators that are
- * still purely about the map.
- *
- * **Road decks are deliberately not consulted.** The obvious way to add them is a point
- * query against the elevation profiles, and that is wrong: a point query answers with the
- * *highest* deck covering a point, so a shelter on the street running under a viaduct
- * would be hoisted onto the viaduct. Doing it properly needs each placement to carry the
- * road and the distance along it that it came from, the way `LampSurface.deckHeightAlong`
- * is keyed — which none of these three generators track today.
- */
-function standOnGround<T extends { x: number; z: number }>(
-  items: T[],
-  heightAt: (x: number, z: number) => number,
-): Array<T & { y: number }> {
-  return items.map((item) => ({ ...item, y: heightAt(item.x, item.z) }));
-}
-
-/** How wide the foam band reaches in from a water polygon's own boundary, in meters. */
-const SHORELINE_WIDTH = 1.6;
-/** Foam is near-white at the true shoreline, fading to the water's own tint at the
- * band's inner edge so it blends into the plain surface mesh underneath rather than
- * needing its own alpha channel. */
-const SHORELINE_FOAM_COLOR = new THREE.Color(0xeaf6f5);
-const SHORELINE_WATER_COLOR = new THREE.Color(0x2d7186);
-
-/**
- * A band of foam-to-water-tint vertex colour running just inside a water polygon's own
- * boundary, and out from the shore of each island in it — replaces the hard edge a flat,
- * uniformly-tinted surface reads as where it meets land. Always offset into the water,
- * never out over land: the rings alone are the shoreline, so a band on their other side
- * would draw foam on top of the ground/park mesh instead of the water it belongs to.
- * Returns null for a ring too small to form a polygon at all.
- */
-export function buildShorelineGeometry(
-  ring: LocalPoint[],
-  y: number,
-  width = SHORELINE_WIDTH,
-  holes: readonly LocalPoint[][] = [],
-  seams?: WorldArea['seams'],
-): THREE.BufferGeometry | null {
-  return buildShoreBands(
-    ring, holes, y, width,
-    { color: SHORELINE_FOAM_COLOR, alpha: 1 },
-    { color: SHORELINE_WATER_COLOR, alpha: 1 },
-    seams,
-  );
-}
-
-/**
- * The shallows: a wash of pale bottom-colour running in from the shore, fading to nothing
- * exactly where the water stops being wadeable.
- *
- * This is what makes the depth model *visible*. `waterIndex.ts` shelves the bed from
- * nothing at the boundary to `WATER_OPEN_DEPTH` over `WATER_SHELF_WIDTH`, and everything
- * that moves reads that — but nothing drew it, so a bay was one uniform blue slab right up
- * to the beach and the only cue that the water got deeper was the player suddenly
- * swimming. The band uses the same shelf width on purpose: where the wash ends is where
- * you can no longer stand.
- *
- * Drawn *over* the surface rather than under it, which is the wrong way round physically
- * and the right way round here. This water is nearly opaque looking down (see the
- * view-angle tint), so a band underneath it would barely show through; a pale tint at low
- * alpha on top blends to almost exactly what shallow water over a light bottom looks like,
- * without the lake bed geometry this flat world has nowhere to put.
- */
-const SHALLOWS_COLOR = new THREE.Color(0x9fb8a8);
-const SHALLOWS_ALPHA = 0.5;
-
-export function buildShallowsGeometry(
-  ring: LocalPoint[],
-  y: number,
-  width = WATER_SHELF_WIDTH,
-  holes: readonly LocalPoint[][] = [],
-  seams?: WorldArea['seams'],
-): THREE.BufferGeometry | null {
-  return buildShoreBands(
-    ring, holes, y, width,
-    { color: SHALLOWS_COLOR, alpha: SHALLOWS_ALPHA },
-    // Fades out entirely rather than into the water's tint: the band's inner edge is in
-    // open water, where any colour at all would read as a seam ringing the polygon.
-    { color: SHALLOWS_COLOR, alpha: 0 },
-    seams,
-  );
-}
-
-/**
- * The furthest any tier draws its street detail and near buildings from (the balanced
- * tier's buildingDistance). Buildings are drawn in full only within half of it (the
- * near tier); past that they are the merged skyline (buildingSkyline.ts), out to the
- * tier's skylineDistance, which is what lets them reach as far as the roads do without
- * a draw call or two per building.
- */
-export const MAX_BUILDING_DRAW_DISTANCE = 500;
-export const MAX_TERRAIN_DRAW_DISTANCE = 1_200;
-
-function withinDrawDistance(point: LocalPoint, anchorX: number, anchorZ: number, maxDistance: number): boolean {
-  const dx = point.x - anchorX;
-  const dz = point.z - anchorZ;
-  return dx * dx + dz * dz <= maxDistance * maxDistance;
-}
-
-/** True if any point of a road/area's geometry falls within maxDistance — a polyline or
- * polygon can span the cutoff, so (unlike a building) checking a single point isn't
- * enough to avoid clipping something that's still partly in range. */
-function anyPointWithinDrawDistance(points: readonly LocalPoint[], anchorX: number, anchorZ: number, maxDistance: number): boolean {
-  return points.some((point) => withinDrawDistance(point, anchorX, anchorZ, maxDistance));
-}
-
-/**
- * A single untessellated quad spanning tens of kilometers (as ground/water fallback
- * previously were) breaks the logarithmic depth buffer: depth is written per-vertex
- * then interpolated *linearly* across a huge triangle, which doesn't match the log
- * curve and shows up as dense horizontal banding/z-fighting stripes. The camera's far
- * plane (2500) and fog already hide anything past a few thousand units, so the plane
- * only needs to reach just beyond that — segmented finely enough that each triangle's
- * depth range stays small and the linear-interpolation error stays sub-pixel.
- */
-const GROUND_PLANE_SIZE = 6_000;
-const GROUND_PLANE_SEGMENTS = 96;
-
-function groundPlaneGeometry(): THREE.PlaneGeometry {
-  return new THREE.PlaneGeometry(GROUND_PLANE_SIZE, GROUND_PLANE_SIZE, GROUND_PLANE_SEGMENTS, GROUND_PLANE_SEGMENTS);
-}
-
-/** The ground plane, coloured per vertex by how built-up the ground under it is
- * (groundTone.ts), and as sparing with its lawns (surfacePattern.ts). The plane is laid
- * flat by a -90 degree turn about x, so its local y runs along world -z. */
-function tonedGroundPlaneGeometry(density: DensityGrid | null, anchorX: number, anchorZ: number): THREE.PlaneGeometry {
-  const geometry = groundPlaneGeometry();
-  const positions = geometry.getAttribute('position');
-  const colors = new Float32Array(positions.count * 3);
-  const lawns = new Float32Array(positions.count);
-  const color = new THREE.Color();
-  for (let index = 0; index < positions.count; index += 1) {
-    const builtUp = densityAt(density, anchorX + positions.getX(index), anchorZ - positions.getY(index));
-    groundToneFor(builtUp, color);
-    colors[index * 3] = color.r;
-    colors[index * 3 + 1] = color.g;
-    colors[index * 3 + 2] = color.b;
-    lawns[index] = lawnInTown(cityShare(builtUp));
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute(SURFACE_LAWN_ATTRIBUTE, new THREE.BufferAttribute(lawns, 1));
-  return geometry;
-}
-
-/** The bare ground's material: white, so the vertex colours are its tone. The lamps light
- * the verge as well as the road: without their pools here, a pool would stop dead at the
- * kerb, as if painted onto the asphalt. */
-function groundMaterial(
-  lampPoolUniforms: ReturnType<typeof createLampLightUniforms>,
-  surfacePatterns: boolean,
-  simpleLighting: boolean,
-): GroundSurfaceMaterial {
-  const parameters = { color: 0xffffff, vertexColors: true, roughness: 1, dithering: GROUND_DITHERING };
-  // The patterns are physically shaded only; no tier draws them with simple lighting.
-  if (surfacePatterns) return withGroundSurface(withLampPools(new THREE.MeshStandardMaterial(parameters), lampPoolUniforms));
-  return withLampPools(groundSurfaceMaterial(parameters, simpleLighting), lampPoolUniforms);
-}
-
-/**
- * One entry per landuse/leisure/landcover class the data sources actually emit — the
- * OpenMapTiles `landcover` and `landuse` layers and OSM's `landuse`/`leisure` tags,
- * which between them cover far more ground types than the handful this used to know
- * about — and per OSM tag under a class (WorldArea.cover), which is looked up first: a
- * `grass` is a park, a meadow, scrub or a flowerbed. Anything unrecognised falls back to a
- * neutral green; the point of naming this many is that a beach, a farm field, a rail yard
- * and a sports pitch stop all being the same shade of grass.
- */
-const LANDUSE_COLORS: Record<string, number> = {
-  park: 0x66905a, garden: 0x64885d, grass: 0x6f9363, meadow: 0x739363, grassland: 0x76935f,
-  flowerbed: 0x5d8650, shrubbery: 0x587048,
-  forest: 0x3d6648, wood: 0x416b4b, scrub: 0x5b7449, heath: 0x7f8355,
-  recreation_ground: 0x66865c, village_green: 0x6c9060, dog_park: 0x6a8b5e,
-  cemetery: 0x647662, grave_yard: 0x647662, allotments: 0x71865e,
-  orchard: 0x5f8449, vineyard: 0x6d854a, farmland: 0x9d9a5e, farmyard: 0x94886a,
-  pitch: 0x4f8158, track: 0x8a6a4f, golf_course: 0x5d8a55, playground: 0x7c8a63,
-  stadium: 0x6f7f68, sports_centre: 0x6f7f68,
-  wetland: 0x5c7360, marsh: 0x5c7360, sand: 0xc4b489, beach: 0xc9bb92,
-  bare_rock: 0x8d8b83, rock: 0x8d8b83, scree: 0x8b8880, quarry: 0x8b8175, brownfield: 0x8a8472,
-  bog: 0x5c7360, swamp: 0x5c7360,
-  // `suburb` and `neighbourhood` are districts, not a cover; drawn the neutral green, they
-  // laid a lawn over whole suburbs. What is in one is mostly houses and their gardens.
-  residential: 0x9b9b86, suburb: 0x9b9b86, neighbourhood: 0x9b9b86, quarter: 0x9b9b86,
-  commercial: 0x958b80, retail: 0x9d8b80,
-  industrial: 0x88847d, railway: 0x777873, military: 0x87866d,
-  school: 0x9a9a83, kindergarten: 0x9a9a83, university: 0x9a9a83, college: 0x9a9a83,
-  education: 0x9a9a83, hospital: 0xa19790,
-  cemetery_wall: 0x647662, ice: 0xd8e4e8, glacier: 0xd8e4e8,
-};
-
-const NEUTRAL_LANDUSE_COLOR = 0x78906a;
-
-/** Small deterministic shade drift per polygon. Real OSM data blankets whole
- * neighbourhoods in a single landuse class, and without this those read as one
- * enormous flat sheet of colour with polygon seams the only thing breaking it up. */
-const LANDUSE_TINT_RANGE = 0.055;
-
-function landuseColor(area: WorldArea): THREE.Color {
-  const base = (area.cover !== undefined ? LANDUSE_COLORS[area.cover] : undefined) ?? LANDUSE_COLORS[area.kind] ?? NEUTRAL_LANDUSE_COLOR;
-  const color = new THREE.Color(base);
-  const drift = (stableNumber(area.id) - 0.5) * 2 * LANDUSE_TINT_RANGE;
-  return color.offsetHSL(drift * 0.35, drift * 0.6, drift);
-}
-
-function createObjectInstances(data: WorldData, groundAt: (x: number, z: number) => number): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'world:street-furniture';
-  // `post_box` is deliberately absent: mapped boxes are built by createMailboxInstances
-  // alongside the generated ones, so a surveyed box and a generated one on the next
-  // street are the same object rather than a detailed model beside a mustard slab.
-  const definitions = [
-    { kinds: ['bench'], geometry: new THREE.BoxGeometry(1.8, 0.18, 0.48), color: 0x76563b, y: 0.62 },
-    { kinds: ['bench'], part: 'legs', geometry: new THREE.BoxGeometry(1.4, 0.53, 0.32), color: 0x343c3a, y: 0.265 },
-    { kinds: ['bench'], part: 'back', geometry: new THREE.BoxGeometry(1.8, 0.4, 0.1).translate(0, 0, -0.22), color: 0x76563b, y: 0.88 },
-    { kinds: ['waste_basket'], part: 'lid', geometry: new THREE.CylinderGeometry(0.27, 0.27, 0.09, 10), color: 0x202d29, y: 0.845 },
-    { kinds: ['fountain', 'drinking_water'], part: 'water', geometry: new THREE.CylinderGeometry(0.97, 0.97, 0.025, 24), color: 0x66bad0, y: 0.565 },
-    { kinds: ['fountain', 'drinking_water'], part: 'jet', geometry: new THREE.CylinderGeometry(0.035, 0.09, 0.9, 8), color: 0xa5e4ed, y: 1.02 },
-    { kinds: ['street_lamp'], geometry: new THREE.CylinderGeometry(0.06, 0.1, 4.2, 6), color: 0x32383a, y: 2.1 },
-    { kinds: ['artwork', 'statue', 'sculpture'], geometry: new THREE.CylinderGeometry(0.35, 0.5, 1.8, 8), color: 0x817b6d, y: 0.9 },
-    { kinds: ['waste_basket'], geometry: new THREE.CylinderGeometry(0.24, 0.19, 0.8, 8), color: 0x3f4c46, y: 0.4 },
-    { kinds: ['bicycle_parking'], geometry: new THREE.TorusGeometry(0.34, 0.035, 5, 10, Math.PI), color: 0x6d737a, y: 0.36 },
-    { kinds: ['fountain', 'drinking_water'], geometry: new THREE.CylinderGeometry(1.1, 1.25, 0.55, 12), color: 0x8d8b83, y: 0.28 },
-    { kinds: ['flagpole', 'mast'], geometry: new THREE.CylinderGeometry(0.05, 0.08, 8, 6), color: 0xc9ccce, y: 4 },
-  ] as const;
-  for (const definition of definitions) {
-    const objects = data.objects.filter(object => definition.kinds.includes(object.kind as never));
-    if (!objects.length) {
-      definition.geometry.dispose();
-      continue;
-    }
-    const material = new THREE.MeshStandardMaterial({ color: definition.color, roughness: 0.85 });
-    const mesh = new THREE.InstancedMesh(definition.geometry, material, objects.length);
-    mesh.name = `world:objects:${definition.kinds[0]}${'part' in definition ? ':' + definition.part : ''}`;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    const matrix = new THREE.Matrix4();
-    objects.forEach((object, index) => {
-      // Turned by the object's own yaw: a generated bench faces its street, and the
-      // collision frame mappedObjectProps registers reads the same value.
-      matrix.makeRotationY(objectYaw(object));
-      matrix.setPosition(object.point.x, groundAt(object.point.x, object.point.z) + definition.y, object.point.z);
-      mesh.setMatrixAt(index, matrix);
-    });
-    mesh.userData[INSPECTION_USER_DATA_KEY] = objects.map((object) => ({
-      id: object.id,
-      category: 'object',
-      title: object.kind.replaceAll('_', ' '),
-      source: data.source,
-      properties: sanitizeInspectionProperties({ kind: object.kind, ...object.properties }),
-    } satisfies WorldInspectionRecord));
-    mesh.instanceMatrix.needsUpdate = true;
-    group.add(mesh);
-  }
-  appendOsmPropInstances(group, data.objects, data.source, groundAt);
-  return group;
-}
-
-/**
- * How far the player can get from the anchor a surface build was made around before the
- * next streamed snapshot replaces it — the runtime restreams at 520m (`STREAM_RESTREAM_
- * DISTANCE` in nackaRuntime.tsx). Buildings are re-chosen around the moving anchor four
- * times a second and the street layer is built again round it as it goes, but the trees,
- * footpaths, junctions and the fills between carriageways are built with the surfaces, so
- * anything of theirs clipped to the building distance alone ran out ahead of a player who
- * had driven most of that way.
- */
-const ANCHOR_DRIFT = 520;
-/** What of a frame the grass round the player is given to work out its field: a
- * millisecond while nothing is building, which keeps up with a car, and a fifth of one while
- * something is, which keeps up with a runner. A texel is about 5 µs. Given its millisecond
- * out of a build's four, it held up the street layer a slow machine was waiting on by a
- * quarter (54 s against 70 under SwiftShader at the rail spot of e2e/tunnels.spec.ts). */
-const GRASS_FILL_MS = 1;
-const GRASS_FILL_BUSY_MS = 0.2;
-
-/** Trees added to the pavement-occupancy index, or asked whether they stand clear of it,
- * between two yields: about a millisecond's worth of either. */
-const TREES_PER_YIELD = 1_500;
-
-/** Hard cap on procedurally-placed lamps per world snapshot, independent of how dense
- * the underlying road network is — keeps a downtown grid from spawning thousands of
- * instances just because LAMP_SPACING packs them tightly along many short ways. */
-
-/** Foliage palette endpoints, mixed per instance by a tree's own `tint` so a stand
- * reads as many trees rather than one repeated model. Conifers stay dark and blue-green,
- * broadleaves range from spring yellow-green to deep summer green. */
-const NEEDLELEAF_FOLIAGE = [0x24402f, 0x35583a] as const;
-const BROADLEAF_FOLIAGE = [0x4d7238, 0x6e8f42] as const;
-const TRUNK_COLOR = 0x4a3a2c;
-
-/**
- * Two crown silhouettes and one trunk, each an InstancedMesh with per-instance colour —
- * four draw calls for a whole forest. Crowns are deliberately low-poly: at the densities
- * generateTrees produces, a tree is a few pixels of silhouette for all but the nearest
- * dozen, and the shape is what reads, not the tessellation.
- */
-function createTreeInstances(trees: TreePlacement[]): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'world:trees';
-  if (!trees.length) return group;
-
-  const needleleaf = trees.filter((tree) => tree.kind === 'needleleaf');
-  const broadleaf = trees.filter((tree) => tree.kind === 'broadleaf');
-
-  // Both crown geometries are built as a unit shape with its base (cone) or centre
-  // (sphere) at the origin, so one instance matrix can carry position, size and yaw.
-  const coneGeometry = new THREE.ConeGeometry(1, 1, 7);
-  coneGeometry.translate(0, 0.5, 0);
-  const sphereGeometry = new THREE.SphereGeometry(1, 7, 5);
-  const trunkGeometry = new THREE.CylinderGeometry(1, 1.25, 1, 5);
-  trunkGeometry.translate(0, 0.5, 0);
-
-  const matrix = new THREE.Matrix4();
-  const color = new THREE.Color();
-  const from = new THREE.Color();
-  const to = new THREE.Color();
-
-  const addCrowns = (
-    name: string,
-    geometry: THREE.BufferGeometry,
-    batch: TreePlacement[],
-    palette: readonly [number, number],
-    /** Fraction of total height the crown's own vertical extent occupies. */
-    crownHeight: number,
-    /** Height fraction the crown is centred at (spheres) or starts at (cones). */
-    baseAt: number,
-  ) => {
-    if (!batch.length) {
-      geometry.dispose();
-      return;
-    }
-    const mesh = new THREE.InstancedMesh(
-      geometry,
-      new THREE.MeshStandardMaterial({ roughness: 0.92, flatShading: true }),
-      batch.length,
-    );
-    mesh.name = `world:trees:${name}`;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    from.setHex(palette[0]);
-    to.setHex(palette[1]);
-    batch.forEach((tree, index) => {
-      matrix.makeRotationY(tree.yaw);
-      matrix.scale(new THREE.Vector3(tree.radius, tree.height * crownHeight, tree.radius));
-      matrix.setPosition(tree.x, tree.y + tree.height * baseAt, tree.z);
-      mesh.setMatrixAt(index, matrix);
-      mesh.setColorAt(index, color.copy(from).lerp(to, tree.tint));
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    group.add(mesh);
-  };
-
-  addCrowns('needleleaf', coneGeometry, needleleaf, NEEDLELEAF_FOLIAGE,
-    TREE_CROWN_SHAPES.needleleaf.extent, TREE_CROWN_SHAPES.needleleaf.base);
-  addCrowns('broadleaf', sphereGeometry, broadleaf, BROADLEAF_FOLIAGE,
-    TREE_CROWN_SHAPES.broadleaf.extent, TREE_CROWN_SHAPES.broadleaf.base);
-
-  const trunks = new THREE.InstancedMesh(
-    trunkGeometry,
-    new THREE.MeshStandardMaterial({ color: TRUNK_COLOR, roughness: 0.95 }),
-    trees.length,
-  );
-  trunks.name = 'world:trees:trunks';
-  trunks.castShadow = true;
-  trunks.receiveShadow = true;
-  trees.forEach((tree, index) => {
-    // A conifer's cone comes most of the way down, so only a stub shows; a broadleaf
-    // crown floats and needs a real trunk under it.
-    const trunkTop = tree.height * (tree.kind === 'needleleaf' ? 0.2 : 0.62);
-    const trunkRadius = Math.max(0.06, tree.radius * 0.09);
-    matrix.makeRotationY(tree.yaw);
-    matrix.scale(new THREE.Vector3(trunkRadius, trunkTop, trunkRadius));
-    matrix.setPosition(tree.x, tree.y, tree.z);
-    trunks.setMatrixAt(index, matrix);
-  });
-  trunks.instanceMatrix.needsUpdate = true;
-  group.add(trunks);
-
-  return group;
-}
-
-/** A built bus-shelter batch, plus the one call that switches its tubes on. */
-interface BusStopBatch {
-  group: THREE.Group;
-  /** 0 by day, 1 at full night. */
-  setNight(nightFactor: number): void;
-}
-
-/** Shelter dimensions are busStops.ts's SHELTER_*, shared with the collision frame. The
- * roof is a half-cylinder of radius DEPTH/2, so the arch springs exactly from the tops of
- * the side walls. */
-const SHELTER_BAR_RADIUS = 0.055;
-
-/** Fluorescent tube colour off and on. Off it is the dead grey-green of unlit phosphor,
- * which is what keeps a shelter from reading as lit at noon; on it is the cool,
- * slightly green-cast white that gives a real bus stop its clinical night look. */
-const TUBE_DARK = 0x8a9088;
-const TUBE_LIT = 0xf3fff2;
-
-/**
- * Glass-walled shelters: three glazed panels held between metal corner bars, an arched
- * roof over them, a wooden bench inside, and a baked fluorescent tube under the apex.
- *
- * Every part is one InstancedMesh across the whole batch, so a district's worth of
- * shelters costs seven draw calls rather than seven per shelter. Parts that repeat
- * within a shelter (corner bars, side panels, bench legs) take several instances each,
- * with their local offset rotated into place by the shelter's own yaw.
- */
-function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch {
-  const group = new THREE.Group();
-  group.name = 'world:bus-stops';
-  if (!stops.length) return { group, setNight: () => {} };
-
-  const halfWidth = SHELTER_WIDTH / 2;
-  const halfDepth = SHELTER_DEPTH / 2;
-  const arch = halfDepth;
-
-  const matrix = new THREE.Matrix4();
-  const local = new THREE.Matrix4();
-  const rotation = new THREE.Matrix4();
-  /** Places one part instance: `local` is its offset/orientation inside the shelter,
-   * which the shelter's yaw and world position then carry into the scene. */
-  const place = (mesh: THREE.InstancedMesh, index: number, stop: BusStopPlacement, part: THREE.Matrix4) => {
-    rotation.makeRotationY(stop.yaw);
-    matrix.multiplyMatrices(rotation, part);
-    // elements[13] is the part's own height inside the shelter; the shelter's own base is
-    // whatever surface it was stood on (see standOnGround), and was previously always 0.
-    matrix.setPosition(
-      stop.x + matrix.elements[12],
-      (stop.y ?? 0) + matrix.elements[13],
-      stop.z + matrix.elements[14],
-    );
-    mesh.setMatrixAt(index, matrix);
-  };
-
-  const addPart = (
-    name: string,
-    geometry: THREE.BufferGeometry,
-    material: THREE.Material,
-    perStop: number,
-    offsets: (stop: BusStopPlacement, slot: number) => THREE.Matrix4,
-    shadows = true,
-  ) => {
-    const mesh = new THREE.InstancedMesh(geometry, material, stops.length * perStop);
-    mesh.name = `world:bus-stops:${name}`;
-    mesh.castShadow = shadows;
-    mesh.receiveShadow = shadows;
-    stops.forEach((stop, stopIndex) => {
-      for (let slot = 0; slot < perStop; slot += 1) {
-        place(mesh, stopIndex * perStop + slot, stop, offsets(stop, slot));
-      }
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    group.add(mesh);
-    return mesh;
-  };
-
-  const metal = new THREE.MeshStandardMaterial({ color: 0x585e62, roughness: 0.38, metalness: 0.8 });
-  // Transparent, not MeshPhysicalMaterial with transmission: transmission is a second
-  // render pass of everything behind the panel, and at these counts that is a whole
-  // extra pass over the city per shelter. A cheap tinted alpha plus a strong specular
-  // is what reads as glass at driving speed anyway.
-  const glass = new THREE.MeshStandardMaterial({
-    color: 0xa8c4cc,
-    roughness: 0.06,
-    metalness: 0.1,
-    transparent: true,
-    opacity: 0.24,
-    side: THREE.DoubleSide,
-    // Glass in front of glass sorted wrongly against itself far more often than it
-    // showed anything worth the sorting: the panels are a hint of a surface, and
-    // writing depth would also punch the bench and the tube behind them out of the
-    // frame.
-    depthWrite: false,
-  });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5a39, roughness: 0.82 });
-  const roofMaterial = new THREE.MeshStandardMaterial({
-    color: 0x9aa2a6,
-    roughness: 0.45,
-    metalness: 0.55,
-    side: THREE.DoubleSide,
-  });
-  const tubeMaterial = new THREE.MeshBasicMaterial({ color: TUBE_DARK });
-
-  // Four corner bars, running the full height and carrying the roof.
-  const barGeometry = new THREE.CylinderGeometry(SHELTER_BAR_RADIUS, SHELTER_BAR_RADIUS, SHELTER_WALL_TOP, 8);
-  barGeometry.translate(0, SHELTER_WALL_TOP / 2, 0);
-  const barSlots = [
-    [-halfWidth, -halfDepth], [halfWidth, -halfDepth],
-    [-halfWidth, halfDepth], [halfWidth, halfDepth],
-  ] as const;
-  addPart('bars', barGeometry, metal, 4, (_stop, slot) => {
-    const [x, z] = barSlots[slot];
-    return local.makeTranslation(x, 0, z);
-  });
-
-  // Glazing sits just inside the bars so the bars read as holding it, and stops short
-  // of the ground and the roof the way a real panel sits in its frame.
-  const glassHeight = SHELTER_WALL_TOP - 0.3;
-  const glassY = 0.18 + glassHeight / 2;
-  const backGlass = new THREE.BoxGeometry(SHELTER_WIDTH - SHELTER_BAR_RADIUS * 2, glassHeight, 0.03);
-  addPart('glass-back', backGlass, glass, 1, () => local.makeTranslation(0, glassY, -halfDepth), false);
-
-  const sideGlass = new THREE.BoxGeometry(SHELTER_DEPTH - SHELTER_BAR_RADIUS * 2, glassHeight, 0.03);
-  addPart('glass-sides', sideGlass, glass, 2, (_stop, slot) => {
-    local.makeRotationY(Math.PI / 2);
-    local.setPosition(slot === 0 ? -halfWidth : halfWidth, glassY, 0);
-    return local;
-  }, false);
-
-  // Half-cylinder shell, axis along the kerb. Theta 0..PI keeps the shell on the +X side
-  // of the cylinder's own cross-section, and rotating +90 degrees about Z lays the
-  // cylinder's axis onto X while turning that +X radius into +Y — so the arc springs
-  // from the wall tops and its apex points up. (Rotating -90 instead hangs the same
-  // shell downwards as a trough, which is what it did first.) Open-ended keeps the two
-  // end caps out of the silhouette: an arched roof is a sheet, not a solid.
-  const roofGeometry = new THREE.CylinderGeometry(arch, arch, SHELTER_WIDTH + 0.24, 14, 1, true, 0, Math.PI);
-  roofGeometry.rotateZ(Math.PI / 2);
-  roofGeometry.translate(0, SHELTER_WALL_TOP, 0);
-  addPart('roof', roofGeometry, roofMaterial, 1, () => local.makeTranslation(0, 0, 0));
-
-  // Baked light, not a real one: a point light per shelter would blow the dynamic-light
-  // budget the same way per-lamp lights do. The tube is unlit geometry whose colour is
-  // driven from the time of day — see setNight.
-  const tubeGeometry = new THREE.BoxGeometry(SHELTER_WIDTH * 0.62, 0.07, 0.1);
-  // Slung below the apex rather than pressed into it: at the crown the arch itself hides
-  // the tube from anyone standing at the kerb, which is the one place it has to be seen.
-  addPart('tube', tubeGeometry, tubeMaterial, 1, () => local.makeTranslation(0, SHELTER_WALL_TOP + arch * 0.3, 0), false);
-
-  // Bench: a wooden slab on two metal legs, set against the back wall so it faces out
-  // through the open side.
-  const seatZ = SHELTER_BENCH_Z;
-  const seatGeometry = new THREE.BoxGeometry(SHELTER_BENCH_LENGTH, 0.08, SHELTER_BENCH_DEPTH);
-  addPart('bench-seat', seatGeometry, wood, 1, () => local.makeTranslation(0, SHELTER_SEAT_HEIGHT, seatZ));
-  const backrestGeometry = new THREE.BoxGeometry(SHELTER_BENCH_LENGTH, 0.16, 0.05);
-  addPart('bench-back', backrestGeometry, wood, 1, () => local.makeTranslation(0, 0.78, seatZ - 0.2));
-  const legGeometry = new THREE.BoxGeometry(0.05, 0.46, 0.34);
-  legGeometry.translate(0, 0.23, 0);
-  addPart('bench-legs', legGeometry, metal, 2, (_stop, slot) =>
-    local.makeTranslation(slot === 0 ? -SHELTER_WIDTH * 0.28 : SHELTER_WIDTH * 0.28, 0, seatZ));
-
-  const records = stops.map((stop, index) => ({
-    id: `runtime:bus-stop:${index}:${stop.x.toFixed(2)}:${stop.z.toFixed(2)}`,
-    category: 'object',
-    title: 'Bus stop',
-    source: 'runtime',
-    properties: { kind: 'bus_stop' },
-  } satisfies WorldInspectionRecord));
-  // One record per shelter, but the parts carry different instance counts, so each mesh
-  // maps its own instance index back onto the shelter it belongs to.
-  for (const child of group.children) {
-    if (!(child instanceof THREE.InstancedMesh)) continue;
-    const perStop = child.count / stops.length;
-    child.userData[INSPECTION_USER_DATA_KEY] = Array.from(
-      { length: child.count },
-      (_value, index) => records[Math.floor(index / perStop)],
-    );
-  }
-
-  const dark = new THREE.Color(TUBE_DARK);
-  const lit = new THREE.Color(TUBE_LIT);
-  return {
-    group,
-    setNight(nightFactor: number) {
-      // Same curve as the street lamps, so a shelter and the post beside it come on
-      // together instead of drifting apart across dusk.
-      const level = Math.min(1, Math.max(0, nightFactor) * 1.8);
-      tubeMaterial.color.copy(dark).lerp(lit, level);
-    },
-  };
-}
-
-/** Post box dimensions, in meters: local +Z is the slot side, facing the pavement. */
-const MAILBOX_WIDTH = 0.5;
-const MAILBOX_DEPTH = 0.34;
-const MAILBOX_BODY_HEIGHT = 0.62;
-/** Height of the underside of the body — a posting slot has to be reachable standing up,
- * not crouching, so the box hangs high on its post. */
-const MAILBOX_BODY_BASE = 0.82;
-
-/**
- * Swedish street post boxes: a yellow body with a rounded lid and a dark posting slot,
- * on a single grey post, with a small collection-times plate on the front.
- *
- * Five InstancedMeshes for the whole batch, same discipline as the shelters — a
- * district's boxes cost five draw calls, not five each.
- */
-function createMailboxInstances(boxes: MailboxPlacement[]): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'world:mailboxes';
-  if (!boxes.length) return group;
-
-  const matrix = new THREE.Matrix4();
-  const local = new THREE.Matrix4();
-  const rotation = new THREE.Matrix4();
-  const addPart = (
-    name: string,
-    geometry: THREE.BufferGeometry,
-    material: THREE.Material,
-    offset: () => THREE.Matrix4,
-  ) => {
-    const mesh = new THREE.InstancedMesh(geometry, material, boxes.length);
-    mesh.name = `world:mailboxes:${name}`;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    boxes.forEach((box, index) => {
-      rotation.makeRotationY(box.yaw);
-      matrix.multiplyMatrices(rotation, offset());
-      matrix.setPosition(box.x + matrix.elements[12], (box.y ?? 0) + matrix.elements[13], box.z + matrix.elements[14]);
-      mesh.setMatrixAt(index, matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    group.add(mesh);
-    return mesh;
-  };
-
-  // Posten yellow, matte: a post box is painted steel that has stood outdoors for years,
-  // so the roughness is high and there is no metalness left to speak of.
-  const yellow = new THREE.MeshStandardMaterial({ color: 0xf2c218, roughness: 0.62, metalness: 0.05 });
-  const metal = new THREE.MeshStandardMaterial({ color: 0x50555a, roughness: 0.5, metalness: 0.6 });
-  const slotMaterial = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.9 });
-
-  const postGeometry = new THREE.CylinderGeometry(0.045, 0.05, MAILBOX_BODY_BASE, 8);
-  postGeometry.translate(0, MAILBOX_BODY_BASE / 2, 0);
-  addPart('post', postGeometry, metal, () => local.makeTranslation(0, 0, 0));
-
-  const bodyGeometry = new THREE.BoxGeometry(MAILBOX_WIDTH, MAILBOX_BODY_HEIGHT, MAILBOX_DEPTH);
-  addPart('body', bodyGeometry, yellow, () =>
-    local.makeTranslation(0, MAILBOX_BODY_BASE + MAILBOX_BODY_HEIGHT / 2, 0));
-
-  // Half-cylinder lid, axis across the box, so rain runs off the front. Same rotateZ
-  // trick as the shelter roof: theta 0..PI on +X, rotated onto +Y.
-  const lidGeometry = new THREE.CylinderGeometry(
-    MAILBOX_DEPTH / 2, MAILBOX_DEPTH / 2, MAILBOX_WIDTH, 12, 1, false, 0, Math.PI);
-  lidGeometry.rotateZ(Math.PI / 2);
-  addPart('lid', lidGeometry, yellow, () =>
-    local.makeTranslation(0, MAILBOX_BODY_BASE + MAILBOX_BODY_HEIGHT, 0));
-
-  // Slot and plate stand a millimetre proud of the front face rather than flush with it:
-  // coplanar faces z-fight, and at this size the offset is invisible.
-  const slotGeometry = new THREE.BoxGeometry(MAILBOX_WIDTH * 0.66, 0.045, 0.012);
-  addPart('slot', slotGeometry, slotMaterial, () =>
-    local.makeTranslation(0, MAILBOX_BODY_BASE + MAILBOX_BODY_HEIGHT * 0.74, MAILBOX_DEPTH / 2 + 0.001));
-
-  const plateGeometry = new THREE.BoxGeometry(MAILBOX_WIDTH * 0.5, 0.14, 0.01);
-  addPart('plate', plateGeometry, metal, () =>
-    local.makeTranslation(0, MAILBOX_BODY_BASE + MAILBOX_BODY_HEIGHT * 0.3, MAILBOX_DEPTH / 2 + 0.001));
-
-  const records = boxes.map((box, index) => ({
-    id: `runtime:mailbox:${index}:${box.x.toFixed(2)}:${box.z.toFixed(2)}`,
-    category: 'object',
-    title: 'Post box',
-    source: 'runtime',
-    properties: { kind: 'post_box' },
-  } satisfies WorldInspectionRecord));
-  // One instance per box in every part, so the instance index *is* the box index.
-  for (const child of group.children) {
-    if (!(child instanceof THREE.InstancedMesh)) continue;
-    child.userData[INSPECTION_USER_DATA_KEY] = records;
-  }
-  return group;
 }
 
 /** Conservative bounding sphere around a building's whole extruded volume (footprint

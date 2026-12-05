@@ -9,6 +9,13 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 
 ## Repository
 
+- 2026-12-05: phase 1 of the `threeWorld.ts` decomposition (branch
+  `refactor/decompose-threeworld`): the exported geometry builders moved into
+  `world/build/geometry/` (`roadGeometry`, `repave`, `buildingGeometry`, `shoreGeometry`,
+  `groundGeometry`, `instanceMeshes`), re-exported from `threeWorld.ts` so no consumer
+  changed; `threeWorld.ts` 6,857 → 5,382 lines, `perf:build` fingerprints unchanged. The
+  `createThreeWorld` monolith and its shared state remain for phases 2–7. See
+  [`logs/2026-12-05-decompose-threeworld-phase1.md`](logs/2026-12-05-decompose-threeworld-phase1.md).
 - 2026-12-03: added the first tests for `world/orientedRect.ts` (the minimum-area oriented
   rectangle behind building colliders): area, oriented rectangle, and containment. See
   [`logs/2026-12-03-orientedrect-tests.md`](logs/2026-12-03-orientedrect-tests.md).
