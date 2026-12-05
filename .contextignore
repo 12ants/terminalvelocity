@@ -1,0 +1,5 @@
+# Binary and generated data: never worth reading as text
+vendor/worldcache/
+src/assets/models/
+*.glb
+*.pbf
