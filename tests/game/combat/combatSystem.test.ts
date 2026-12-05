@@ -6,7 +6,7 @@ import { hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, VEHICLE_HEALTH } from '@/game/c
 import { WEAPONS, type WeaponKind } from '@/game/combat/weapons';
 import type { ItemStack } from '@/game/inventory/inventory';
 import { createBody } from '@/physics/rigidBody';
-import { box, collider, CATEGORY_BUILDINGS, CATEGORY_CAR, CATEGORY_PROPS } from '@/physics/types';
+import { box, collider, CATEGORY_BUILDINGS, CATEGORY_CAR, CATEGORY_PROPS, CATEGORY_TRAINS } from '@/physics/types';
 import { createPhysicsWorld, type PhysicsWorld } from '@/physics/world';
 
 const DT = 1 / 60;
@@ -19,6 +19,7 @@ function setup(options: {
   carried?: Set<WeaponKind>;
   rounds?: Partial<Record<WeaponKind, number>>;
   room?: boolean;
+  hitPeer?: CombatWorld['hitPeer'];
 } = {}) {
   const physics = createPhysicsWorld();
   const vehicles = options.vehicles ?? [];
@@ -40,6 +41,7 @@ function setup(options: {
       rounds[kind] = (rounds[kind] ?? 0) - 1;
       return true;
     },
+    hitPeer: options.hitPeer,
     take: (stacks) => {
       if (options.room === false) return false;
       pockets.push(...stacks);
@@ -84,6 +86,67 @@ function postBox(physics: PhysicsWorld, z: number) {
   physics.addBody(body);
   return body;
 }
+
+/** Another player on foot, as peerBodies.ts makes one: carried, in the trains' category. */
+function peerWalker(physics: PhysicsWorld, id: string, z: number) {
+  const body = createBody({
+    id: `peer:${id}`,
+    colliders: [collider(box(0.3, 0.7, 0.3), new THREE.Vector3(0, 0.7, 0))],
+    position: new THREE.Vector3(0, 0.3, z),
+    userData: { kind: 'peer', carried: true, category: CATEGORY_TRAINS, peerId: id },
+  });
+  physics.addBody(body);
+  return body;
+}
+
+describe('other players', () => {
+  it('reports a pistol shot at a player as one hit, though its body is carried', () => {
+    const hitPeer = vi.fn();
+    const { physics, combat, run } = setup({ hitPeer });
+    peerWalker(physics, 'p1', 6);
+    combat.selectWeapon('pistol');
+    run(DT * 2, { trigger: true });
+    expect(hitPeer).toHaveBeenCalledTimes(1);
+    expect(hitPeer).toHaveBeenCalledWith('p1', WEAPONS.pistol.damage, 'pistol');
+  });
+
+  it('sums a shotgun blast into one hit rather than a hit a pellet', () => {
+    const hitPeer = vi.fn();
+    const { physics, combat, run } = setup({ hitPeer });
+    peerWalker(physics, 'p1', 3);
+    combat.selectWeapon('shotgun');
+    run(DT * 2, { trigger: true });
+    expect(hitPeer).toHaveBeenCalledTimes(1);
+    const [, damage] = hitPeer.mock.calls[0];
+    expect(damage).toBeGreaterThan(WEAPONS.shotgun.damage);
+    expect(damage).toBeLessThanOrEqual(WEAPONS.shotgun.damage * 8);
+  });
+
+  it('lands a crowbar swing on a player in reach', () => {
+    const hitPeer = vi.fn();
+    const { physics, combat, run } = setup({ hitPeer });
+    peerWalker(physics, 'p1', 1.2);
+    combat.selectWeapon('crowbar');
+    run(DT * 2, { trigger: true });
+    expect(hitPeer).toHaveBeenCalledWith('p1', WEAPONS.crowbar.damage, 'crowbar');
+  });
+
+  it('takes a hit another player landed off health at the next tick, and says so', () => {
+    const { combat, run } = setup();
+    combat.receive(30);
+    expect(combat.health.hp).toBe(PLAYER_HEALTH.max);
+    run(DT);
+    expect(combat.health.hp).toBe(PLAYER_HEALTH.max - 30);
+  });
+
+  it('knocks the walker down at zero as any other damage does', () => {
+    const { combat, run } = setup();
+    combat.receive(PLAYER_HEALTH.max + 5);
+    run(DT);
+    expect(combat.health.downs).toBe(1);
+    expect(combat.health.hp).toBe(PLAYER_HEALTH.max);
+  });
+});
 
 describe('guns', () => {
   it('wears a post box down and knocks it loose at the last hit, away from the walker', () => {

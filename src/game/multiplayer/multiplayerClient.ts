@@ -167,6 +167,11 @@ export class MultiplayerClient {
   private readonly apinator: ApinatorLike | null;
   private channel: ChannelLike | null = null;
 
+  /** This page's own player id, the one peers address seats and hits to. */
+  get selfId(): string {
+    return this.options.userId;
+  }
+
   constructor(private readonly options: MultiplayerClientOptions) {
     this.now = options.now ?? (() => performance.now());
     let apinator: ApinatorLike | null = null;
