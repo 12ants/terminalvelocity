@@ -43,7 +43,10 @@ const SESSION: MultiplayerSession = {
 };
 const STATE: PeerState = { lng: 18.1, lat: 59.3, y: 12, h: 0.5, m: 'foot', k: null };
 
-function setup(onChat?: (message: { id: string; name: string; text: string }) => void) {
+function setup(
+  onChat?: (message: { id: string; name: string; text: string }) => void,
+  onHit?: (hit: { from: string; name: string; damage: number; weapon: string }) => void,
+) {
   const apinator = new FakeApinator();
   const statuses: MultiplayerStatus[] = [];
   let now = 0;
@@ -52,6 +55,7 @@ function setup(onChat?: (message: { id: string; name: string; text: string }) =>
     toLocal: (lng, lat) => ({ x: lng * 10, z: lat * 10 }),
     onStatus: (status) => statuses.push(status),
     onChat,
+    onHit,
     createApinator: () => apinator,
     now: () => now,
   });
@@ -204,5 +208,61 @@ describe('MultiplayerClient', () => {
     const peer = client.peers.get('bo000001')!;
     expect(peer).toMatchObject({ lng: 18.1, lat: 59.3, mode: 'vehicle', kind: 'sedan' });
     expect(peer.buffer.latest).toMatchObject({ m: 'vehicle', k: 'sedan' });
+  });
+
+  describe('hits and vehicles', () => {
+    const wire = (s: Record<string, unknown>) => ({ u: 'bo000001', s: { lng: 18.1, lat: 59.3, y: 1, h: 0, m: 'foot', k: null, ...s } });
+
+    it('applies a hit meant for this player, once, and none meant for anyone else', () => {
+      const hits: Array<{ damage: number; name: string }> = [];
+      const { channel, join } = setup(undefined, (hit) => hits.push(hit));
+      join([{ user_id: 'bo000001', user_info: { name: 'Bo' } }]);
+      const hit = { t: 'me123456', a: 25, w: 'pistol', n: 1 };
+      channel.emit('client-state', wire({ x: [hit, { ...hit, t: 'cy000002', n: 2 }] }));
+      channel.emit('client-state', wire({ x: [hit] }));
+      expect(hits).toEqual([{ from: 'bo000001', name: 'Bo', damage: 25, weapon: 'pistol' }]);
+    });
+
+    it('caps what one sender can do to this player in a second', () => {
+      const hits: number[] = [];
+      const { channel, join } = setup(undefined, (hit) => hits.push(hit.damage));
+      join([{ user_id: 'bo000001' }]);
+      for (let n = 1; n <= 6; n++) channel.emit('client-state', wire({ x: [{ t: 'me123456', a: 90, w: 'shotgun', n }] }));
+      expect(hits.reduce((sum, damage) => sum + damage, 0)).toBeLessThanOrEqual(150);
+    });
+
+    it('sends a landed hit on the next frame whatever else is unchanged, and only once', () => {
+      const { client, channel, advance, join } = setup();
+      join([{ user_id: 'bo000001' }]);
+      client.update(STATE);
+      advance(SEND_INTERVAL_MS);
+      expect(client.sendHit('bo000001', 25, 'pistol')).toBe(true);
+      client.update(STATE);
+      const sent = channel.triggered.filter((t) => t.event === 'client-state');
+      expect(sent).toHaveLength(2);
+      expect((sent[1].data as { s: { x: unknown[] } }).s.x).toEqual([{ t: 'bo000001', a: 25, w: 'pistol', n: 1 }]);
+      advance(SEND_INTERVAL_MS);
+      client.update(STATE);
+      expect(channel.triggered.filter((t) => t.event === 'client-state')).toHaveLength(2);
+    });
+
+    it('will not hit someone who is not in the room', () => {
+      const { client, join } = setup();
+      join([]);
+      expect(client.sendHit('ghost', 25, 'pistol')).toBe(false);
+    });
+
+    it('keeps a peer’s vehicle after it gets out, and the seat it rides in', () => {
+      const { client, channel, join } = setup();
+      join([{ user_id: 'bo000001' }]);
+      const parked = { k: 'sedan', v: null, lng: 18.2, lat: 59.4, y: 3, h: 1, p: 0.1, l: 0 };
+      channel.emit('client-state', wire({ c: parked }));
+      const peer = client.peers.get('bo000001')!;
+      expect(peer.parkedKind).toBe('sedan');
+      expect(peer.parked.latest).toMatchObject({ x: 182, z: 594, y: 3, h: 1, p: 0.1 });
+      channel.emit('client-state', wire({ s: { o: 'cy000002', i: 2 } }));
+      expect(peer.seat).toEqual({ o: 'cy000002', i: 2 });
+      expect(peer.parkedKind).toBeNull();
+    });
   });
 });

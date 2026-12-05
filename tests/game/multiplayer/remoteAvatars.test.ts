@@ -8,7 +8,10 @@ import type { BoxmanModel } from '@/game/player/boxmanModel';
 function peer(id: string, mode = 'foot', kind: string | null = null): RemotePeer {
   const buffer = new SnapshotBuffer();
   buffer.push({ t: 0, x: 10, y: 2, z: -5, h: 1 });
-  return { id, name: `P${id}`, mode, kind, lng: null, lat: null, buffer };
+  return {
+    id, name: `P${id}`, mode, kind, lng: null, lat: null, buffer,
+    variant: null, parked: new SnapshotBuffer(), parkedKind: null, parkedVariant: null, seat: null,
+  };
 }
 
 /** No GLB in a unit test: the body never loads and the pill stays. */
