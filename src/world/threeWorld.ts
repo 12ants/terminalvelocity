@@ -3163,10 +3163,10 @@ export function createThreeWorld(
           for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record);
           continue;
         }
-        // The patterns are physically shaded only; no tier draws them with simple lighting.
+        const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
         const material = effective.surfacePatterns
-          ? withSurfacePattern(withLampPools(new THREE.MeshStandardMaterial(landuse), lampPoolUniforms), surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame)
-          : withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
+          ? withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame)
+          : lit;
         for (const piece of pieces) {
           const mesh = new THREE.Mesh(piece, material);
           // Nothing here casts: every landuse kind now rises by well under a metre (see

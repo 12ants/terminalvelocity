@@ -89,9 +89,8 @@ export function groundMaterial(
   simpleLighting: boolean,
 ): GroundSurfaceMaterial {
   const parameters = { color: 0xffffff, vertexColors: true, roughness: 1, dithering: GROUND_DITHERING };
-  // The patterns are physically shaded only; no tier draws them with simple lighting.
-  if (surfacePatterns) return withGroundSurface(withLampPools(new THREE.MeshStandardMaterial(parameters), lampPoolUniforms));
-  return withLampPools(groundSurfaceMaterial(parameters, simpleLighting), lampPoolUniforms);
+  const material = withLampPools(groundSurfaceMaterial(parameters, simpleLighting), lampPoolUniforms);
+  return surfacePatterns ? withGroundSurface(material) : material;
 }
 
 /**

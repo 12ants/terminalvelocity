@@ -146,13 +146,14 @@ const QUALITIES: Array<{ value: RenderQuality; label: string }> = [
 // game log, per-surface toggles and the terrain sliders are developer tools and only
 // render in dev mode (see devMode.ts).
 const QUALITY_OPTIONS: Array<{
-  key: keyof Pick<RenderOptions, 'retro' | 'cinematicMaterials' | 'streetLights' | 'facadeDetails' | 'grass'>;
+  key: keyof Pick<RenderOptions, 'retro' | 'cinematicMaterials' | 'streetLights' | 'facadeDetails' | 'groundPatterns' | 'grass'>;
   label: string;
 }> = [
   { key: 'retro', label: 'PS2 look' },
   { key: 'cinematicMaterials', label: 'Cinematic materials' },
   { key: 'streetLights', label: 'Street lights' },
   { key: 'facadeDetails', label: 'Facade details' },
+  { key: 'groundPatterns', label: 'Ground patterns' },
   // Switched off for now (GRASS_AVAILABLE): no switch for what cannot be had.
   ...(GRASS_AVAILABLE ? [{ key: 'grass' as const, label: 'Grass' }] : []),
 ];
