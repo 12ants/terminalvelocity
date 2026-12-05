@@ -44,6 +44,8 @@ const PATHS = {
   // A speech bubble: talking to someone.
   talk: 'M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8 10.5h.01M12 10.5h.01M16 10.5h.01',
   player: 'M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 20a7 7 0 0 1 14 0',
+  // Two people, one behind the other: the multiplayer room.
+  players: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M15.5 5.2a3 3 0 0 1 0 5.6M17 14.3A6 6 0 0 1 21 20',
   // A helicopter side on: the rotor, its mast, the cabin and the skids.
   helicopter: 'M3 5h18M12 5v3M6.5 13a5.5 4.5 0 0 1 11 0 5.5 4.5 0 0 1-11 0zM17.5 12H21M8 20h8M10 17.5V20M14 17.5V20',
   backpack: 'M7 8V6a5 5 0 0 1 10 0v2M5 8h14a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1zM9 13h6',

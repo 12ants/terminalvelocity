@@ -50,6 +50,16 @@ detail lives in `logs/`; this is the standing summary.
   a SessionStart hook runs the bootstrap in Claude Code cloud sessions and points e2e at the
   container's own Chromium when Playwright's pinned revision is missing.
 
+## Multiplayer (2026-12-05)
+
+- Rooms of up to 32 players who see each other: a `?room=` link or the game menu's
+  Multiplayer section joins one, the address bar keeps it as the invite link, and the HUD
+  says who joins and leaves. Peers are drawn as the boxman on foot and a tinted box of the
+  vehicle's size otherwise, with a name tag, interpolated 220 ms behind. A Node `ws` relay
+  (`server/relay.mjs`, `pnpm mp:server`) passes states on; it is not deployed yet. See
+  [`multiplayer.md`](multiplayer.md) and
+  [`logs/2026-12-05-multiplayer-rooms.md`](logs/2026-12-05-multiplayer-rooms.md).
+
 ## Player and vehicles from gta11
 
 - **The diver is the default body** (2026-12-05). The ambient parked cars seat the walker

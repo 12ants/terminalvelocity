@@ -75,6 +75,7 @@ downloading another. Locally, the hook does nothing.
 
 ```bash
 pnpm dev                  # dev server on http://127.0.0.1:3000
+pnpm mp:server            # multiplayer relay on ws://0.0.0.0:3001 (docs/multiplayer.md)
 pnpm check                # lint + typecheck + Vitest, the fast gate
 pnpm test                 # Vitest unit/component tests
 pnpm test:watch           # Vitest in watch mode
@@ -136,6 +137,7 @@ src/
     quests/              bonfire camp, phone, phone pickup
     combat/              enemies, weapons, health and damage to props and vehicles
     places/              the abandoned stations, shops and diners round the player, played in
+    multiplayer/         the room: relay client, interpolation, remote avatars (docs/multiplayer.md)
   world/                 WorldData model, geo, threeWorld, buildScheduler, previewWorld
     providers/           vector tile fetch/decode (worker) and interpretation
     procedural/          deterministic rule resolver, sample world, presets
@@ -152,6 +154,7 @@ src/
   story/                 story schema, engine, runtime, and the JSON projects
   performance/           frame metrics and the performance capture bridge
   assets/models/         GLB assets
+server/                  the multiplayer relay (relay.mjs), a Node WebSocket server
 tests/                   Vitest, mirroring src/
 e2e/                     Playwright specs
 scripts/                 bootstrap and doctor, world prefetch, benchmarks, screenshots;
