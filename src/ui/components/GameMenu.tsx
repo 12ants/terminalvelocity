@@ -36,6 +36,10 @@ interface GameMenuProps {
   onRandomPlace: () => void;
   onSpawnCar: () => void;
   onSpawnVehicle: (kind: GtaVehicleKind) => void;
+  /** Brings the horse. Optional so a menu without one simply leaves the row out. */
+  onSpawnHorse?: () => void;
+  /** Opens the garage, which lists every vehicle, the library's cars and buses too. */
+  onOpenGarage?: () => void;
   onClearVehicles: () => void;
   onToggleBlobForm: () => void;
   blobControlScheme: BlobControlScheme;
@@ -135,6 +139,8 @@ export function GameMenu(props: GameMenuProps) {
           {GTA_VEHICLE_KINDS.map((kind) => (
             <Item key={kind} label={GTA_VEHICLES[kind].label} onClick={() => props.onSpawnVehicle(kind)} />
           ))}
+          {props.onSpawnHorse && <Item label="Horse" onClick={props.onSpawnHorse} />}
+          {props.onOpenGarage && <Item label="All vehicles…" onClick={props.onOpenGarage} />}
           <Item icon="close" label="Remove spawned" onClick={props.onClearVehicles} />
         </>
       ))}

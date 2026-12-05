@@ -1,5 +1,7 @@
 import { useRef } from 'react';
+import { seatCapacity } from '@/game/multiplayer/vehicleSeats';
 import { GTA_VEHICLE_KINDS, GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
+import { libraryModelNames, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 
 /** What each vehicle is flown or driven with, as the menu tells it before you get in. */
@@ -8,23 +10,27 @@ const HOW_TO: Record<GtaVehicleKind, string> = {
   helicopter: 'Space up, X down, W/S lean, A/D turn, Shift dash',
   airplane: 'Shift throttle, W/S pitch, A/D roll, Space brake',
   winnebago: 'E at its side door to step in, E at the wheel to drive',
-  // Ambient cars are never spawned by hand, so this line is only here to satisfy the record.
   traffic: 'WASD drive, Shift boost, Space brake',
 };
 
+const LIBRARY_NAMES = libraryModelNames();
+
 /**
- * The vehicle spawn menu: the game's own car, which is recalled rather than duplicated, and
- * gta11's vehicles, any number of which can be parked. Each spawn lands in front of the
- * player; E gets in.
+ * The vehicle spawn menu: the game's own car and the horse, which are recalled rather than
+ * duplicated, gta11's vehicles, and every model in the vehicle library (the cars, motorhomes
+ * and buses that otherwise only stand parked along the streets), any number of which can be
+ * parked. Each spawn lands in front of the player; E gets in.
  */
 export function VehicleSpawnMenu({
   onSpawnCar,
+  onSpawnHorse,
   onSpawnVehicle,
   onClear,
   onClose,
 }: {
   onSpawnCar: () => void;
-  onSpawnVehicle: (kind: GtaVehicleKind) => void;
+  onSpawnHorse: () => void;
+  onSpawnVehicle: (kind: GtaVehicleKind, modelIndex?: number) => void;
   onClear: () => void;
   onClose: () => void;
 }) {
@@ -42,10 +48,22 @@ export function VehicleSpawnMenu({
           <span>Car<small>WASD drive, Shift boost</small></span>
           <button type="button" aria-label="Spawn Car" onClick={onSpawnCar}>Spawn</button>
         </div>
+        <div className="render-option">
+          <span>Horse<small>E to mount, WASD ride, Shift gallop</small></span>
+          <button type="button" aria-label="Spawn Horse" onClick={onSpawnHorse}>Spawn</button>
+        </div>
         {GTA_VEHICLE_KINDS.map((kind) => (
           <div className="render-option" key={kind}>
             <span>{GTA_VEHICLES[kind].label}<small>{HOW_TO[kind]}</small></span>
             <button type="button" aria-label={`Spawn ${GTA_VEHICLES[kind].label}`} onClick={() => onSpawnVehicle(kind)}>
+              Spawn
+            </button>
+          </div>
+        ))}
+        {TRAFFIC_MODELS.map((model, index) => (
+          <div className="render-option" key={model.file}>
+            <span>{LIBRARY_NAMES[index]}<small>{HOW_TO.traffic} · {seatCapacity('traffic', model.length)} seats</small></span>
+            <button type="button" aria-label={`Spawn ${LIBRARY_NAMES[index]}`} onClick={() => onSpawnVehicle('traffic', index)}>
               Spawn
             </button>
           </div>

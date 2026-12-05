@@ -67,6 +67,18 @@ detail lives in `logs/`; this is the standing summary.
   helicopters, airplanes and winnebagos drawn as their real models; a peer's ride changes
   when its position arrives. See
   [`logs/2026-12-05-road-trip.md`](logs/2026-12-05-road-trip.md).
+- Shared vehicles (2026-12-05): up to a vehicle's capacity (sedan 4, scattered cars by
+  length) ride as one driver and passengers; peers are solid to each other's cars and
+  walkers; the existing weapons hurt other players (applied by the victim's page); a peer's
+  vehicle stays in the world when they get out, and its hull is no longer drawn. See
+  [`logs/2026-12-05-shared-vehicles.md`](logs/2026-12-05-shared-vehicles.md).
+- Crashes and run-overs (2026-12-05): hard impacts cost a vehicle health by the closing
+  speed shared by mass, and hurt the people in it; a vehicle that meets a walker hurts them
+  on the walker's own page; shots at a peer's car hurt that car; a wreck hurts and ejects
+  its driver and passengers. Boarding a peer's free seat has its own prompt and touch
+  button. The garage now spawns all 15 library models (buses and motorhomes, which now
+  drive) and the horse. See
+  [`logs/2026-12-05-crashes-and-garage.md`](logs/2026-12-05-crashes-and-garage.md).
 
 ## Player and vehicles from gta11
 

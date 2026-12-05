@@ -4,11 +4,12 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
 import {
-  fixTrafficMaterial, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
+  fixTrafficMaterial, libraryModelNames, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
   TRAFFIC_MODELS,
 } from '@/game/vehicles/trafficVehicles';
 import { createTrafficVehicle, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle } from '@/game/vehicles/gtaVehicles';
 import { createPhysicsWorld } from '@/physics/world';
+import { crashVehicleDamage } from '@/game/combat/crashDamage';
 import type { GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 import type { WorldRoad } from '@/world/types';
 
@@ -102,6 +103,16 @@ describe('prepareTrafficScene', () => {
     expect(prepared.width).toBeCloseTo(1.8, 1);
   });
 
+  it('centres a model authored off its own origin over the body\'s', () => {
+    const scene = boxScene(1.8, 2.2, 5.4);
+    scene.children[0].position.z = 2.7;
+    const prepared = prepareTrafficScene(scene, 5.4);
+    const centre = new THREE.Box3().setFromObject(prepared.scene).getCenter(new THREE.Vector3());
+    expect(Math.abs(centre.z)).toBeLessThan(1e-6);
+    const [front, , rear] = prepared.metadata.wheels;
+    expect(front.position.z + rear.position.z).toBeCloseTo(0);
+  });
+
   it('scales a model authored at another size to its real length', () => {
     const prepared = prepareTrafficScene(boxScene(0.9, 0.7, 2.2), 4.4);
     expect(prepared.length).toBeCloseTo(4.4, 1);
@@ -121,9 +132,10 @@ describe('prepareTrafficScene', () => {
     expect(prepared.visualWheels).toHaveLength(1);
     const visual = prepared.visualWheels[0];
     expect(visual.steered).toBe(true);
-    // The tyre is drawn at the hub still, and the pivot sits at the hub under the scene root.
+    // The tyre is drawn at the hub still, on the model, and the pivot sits at the hub under
+    // the scene root. The model as a whole is moved to centre it over the body's origin.
     const centre = new THREE.Box3().setFromObject(visual.pivot).getCenter(new THREE.Vector3());
-    expect(centre.distanceTo(hub)).toBeLessThan(1e-6);
+    expect(centre.distanceTo(hub.clone().add(scene.position))).toBeLessThan(1e-6);
     expect(visual.pivot.parent).toBe(scene);
   });
 });
@@ -144,6 +156,61 @@ describe('createTrafficVehicle', () => {
       syncGtaVehicle(vehicle, 1 / 60);
     }
     expect(vehicle.body.position.z).toBeGreaterThan(startZ + 1);
+  });
+});
+
+describe('every library model, as the garage spawns it', () => {
+  const parsed = new Map<string, THREE.Object3D>();
+  beforeAll(async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const model of TRAFFIC_MODELS) {
+      const bytes = readFileSync(resolve(process.cwd(), 'src/assets/models/vehicles', model.file));
+      const buffer = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(buffer).set(bytes);
+      parsed.set(model.file, await new Promise<THREE.Object3D>((resolveScene, reject) => {
+        gltfLoader().parse(buffer, '', (gltf) => resolveScene(gltf.scene), reject);
+      }));
+    }
+    error.mockRestore();
+    warn.mockRestore();
+  });
+
+  for (const [index, model] of TRAFFIC_MODELS.entries()) {
+    it(`drives ${model.file} off under throttle, upright, and hard on the brakes without a crash`, () => {
+      const world = createPhysicsWorld();
+      world.setGroundHeight(() => 0);
+      const impacts: number[] = [];
+      world.onImpact((impact) => impacts.push(crashVehicleDamage(impact.speed)));
+      const prepared = prepareTrafficScene(parsed.get(model.file)!.clone(true), model.length);
+      const vehicle = createTrafficVehicle(prepared.scene, `garage-${index}`, prepared.metadata, prepared.visualWheels, model.file);
+      world.addBody(vehicle.body);
+      if (vehicle.gear) world.addVehicle(vehicle.gear);
+      placeGtaVehicle(vehicle, 0, 0, 0, 0);
+      const startZ = vehicle.body.position.z;
+      const run = (controls: GtaVehicleControls, ticks: number) => {
+        for (let tick = 0; tick < ticks; tick += 1) {
+          stepGtaVehicle(vehicle, controls, 9.81, 1 / 60);
+          world.step(1 / 60);
+          syncGtaVehicle(vehicle, 1 / 60);
+        }
+      };
+      run({ ...DRIVE, boost: true }, 180);
+      expect(vehicle.body.position.z).toBeGreaterThan(startZ + 3);
+      run({ forward: 0, turn: 0, boost: false, brake: true, climb: 0 }, 180);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(vehicle.body.quaternion);
+      expect(up.y).toBeGreaterThan(0.9);
+      // Accelerating and braking on open ground meet nothing: no crash, no damage.
+      expect(impacts.filter((damage) => damage > 0)).toEqual([]);
+      expect(vehicle.metadata.seats.some((seat) => seat.driver)).toBe(true);
+    });
+  }
+
+  it('names each one apart in the garage', () => {
+    const names = libraryModelNames();
+    expect(names).toHaveLength(TRAFFIC_MODELS.length);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toContain('SL bus II');
   });
 });
 

@@ -59,7 +59,10 @@ export interface SeatClaim {
 }
 
 /** One landed shot or swing: `t` the player hit, `a` the damage in health points, `w` the
- * weapon, `n` a count that only goes up so a resent frame is not applied twice. */
+ * weapon, `n` a count that only goes up so a resent frame is not applied twice. A `t` of a
+ * player's id with VEHICLE_TARGET after it is their vehicle, driven or parked, rather than
+ * them. A suffix and not a field of its own: a build from before it reads only `t`, and
+ * would have taken a hit on the car as a hit on the driver; this way its id check drops it. */
 export interface Hit {
   t: string;
   a: number;
@@ -103,10 +106,19 @@ function isFiniteNumber(value: unknown): value is number {
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
 const WEAPON_PATTERN = /^[a-z]{1,12}$/;
+const TARGET_PATTERN = /^[A-Za-z0-9_-]{1,40}(:v)?$/;
+
+/** What follows a player's id in a hit's `t` when the hit is on their vehicle. */
+export const VEHICLE_TARGET = ':v';
+
+/** The `t` of a hit on the vehicle of player `id`. */
+export function vehicleTarget(id: string): string {
+  return `${id}${VEHICLE_TARGET}`;
+}
 /** The most a single hit may claim, health points: a shotgun blast's eight pellets at
  * point-blank. Anyone in the room can send a hit, so the victim never takes more. */
 export const MAX_HIT_DAMAGE = 90;
-const MAX_HITS_PER_STATE = 4;
+export const MAX_HITS_PER_STATE = 4;
 
 function parseParked(value: unknown): ParkedVehicle | null {
   if (!value || typeof value !== 'object') return null;
@@ -136,7 +148,7 @@ function parseHits(value: unknown): Hit[] {
   for (const entry of value.slice(0, MAX_HITS_PER_STATE)) {
     if (!entry || typeof entry !== 'object') continue;
     const { t, a, w, n } = entry as Record<string, unknown>;
-    if (typeof t !== 'string' || !ID_PATTERN.test(t) || typeof w !== 'string' || !WEAPON_PATTERN.test(w)) continue;
+    if (typeof t !== 'string' || !TARGET_PATTERN.test(t) || typeof w !== 'string' || !WEAPON_PATTERN.test(w)) continue;
     if (!isFiniteNumber(a) || a <= 0 || !isFiniteNumber(n) || !Number.isInteger(n) || n < 0) continue;
     hits.push({ t, a: Math.min(a, MAX_HIT_DAMAGE), w, n });
   }

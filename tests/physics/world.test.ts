@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { createPhysicsWorld, PROP_STRIKE_MIN_SPEED, type PhysicsWorld, type PropStrike } from '@/physics/world';
+import {
+  createPhysicsWorld, IMPACT_MIN_SPEED, PROP_STRIKE_MIN_SPEED, type BodyImpact, type PhysicsWorld, type PropStrike,
+} from '@/physics/world';
 import { createBody } from '@/physics/rigidBody';
 import { box, collider, sphere } from '@/physics/types';
 
@@ -454,5 +456,57 @@ describe('sloped ground', () => {
     expect(hit).not.toBeNull();
     expect(hit!.normal.x).toBeLessThan(-0.15);
     expect(hit!.normal.y).toBeGreaterThan(0.9);
+  });
+});
+
+describe('impacts', () => {
+  function impactsOf(world: PhysicsWorld): BodyImpact[] {
+    const impacts: BodyImpact[] = [];
+    world.onImpact((impact) => impacts.push({ ...impact }));
+    return impacts;
+  }
+
+  function wall() {
+    return createBody({
+      id: 'wall',
+      type: 'static',
+      colliders: [collider(box(3, 2, 0.3), new THREE.Vector3(0, 2, 0))],
+      position: new THREE.Vector3(0, 0, 0.3),
+    });
+  }
+
+  it('reports a car driven into a wall at about the speed it hit at', () => {
+    const world = createPhysicsWorld();
+    const impacts = impactsOf(world);
+    world.addBody(wall());
+    world.addBody(striker(20));
+    settle(world, 0.3);
+    const worst = Math.max(...impacts.map((impact) => impact.speed));
+    expect(worst).toBeGreaterThan(17);
+    expect(worst).toBeLessThan(21);
+    expect(impacts.every((impact) => [impact.a.id, impact.b.id].sort().join() === 'car,wall')).toBe(true);
+  });
+
+  it('reports nothing for a creep into the wall', () => {
+    const world = createPhysicsWorld();
+    const impacts = impactsOf(world);
+    world.addBody(wall());
+    world.addBody(striker(IMPACT_MIN_SPEED * 0.5));
+    settle(world, 2);
+    expect(impacts).toHaveLength(0);
+  });
+
+  it('never reports the ground: a drop is a landing, not a crash', () => {
+    const world = createPhysicsWorld();
+    const impacts = impactsOf(world);
+    const crate = createBody({
+      id: 'crate',
+      mass: 1250,
+      colliders: [collider(box(1, 0.6, 2))],
+      position: new THREE.Vector3(0, 8, 0),
+    });
+    world.addBody(crate);
+    settle(world, 2);
+    expect(impacts).toHaveLength(0);
   });
 });

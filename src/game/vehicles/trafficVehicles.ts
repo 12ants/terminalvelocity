@@ -45,6 +45,24 @@ export const TRAFFIC_MODELS: readonly TrafficModel[] = [
   { file: 'bus_sl_red.glb', label: 'SL bus', length: 11.0 },
 ];
 
+/**
+ * A name for each library model as the garage lists it: its label, with a numeral after a
+ * label already used, since two authors' Carinas (and two motorhomes, two buses) would
+ * otherwise be two buttons of the same name.
+ */
+export function libraryModelNames(models: readonly TrafficModel[] = TRAFFIC_MODELS): string[] {
+  const seen = new Map<string, number>();
+  return models.map((model) => {
+    const count = (seen.get(model.label) ?? 0) + 1;
+    seen.set(model.label, count);
+    return count === 1 ? model.label : `${model.label} ${toRoman(count)}`;
+  });
+}
+
+function toRoman(value: number): string {
+  return ['', 'I', 'II', 'III', 'IV', 'V'][value] ?? String(value);
+}
+
 const urls = import.meta.glob<string>('../../assets/models/vehicles/*.glb', {
   eager: true, query: '?url', import: 'default',
 });
@@ -238,6 +256,12 @@ export interface VisualWheel {
   steered: boolean;
 }
 
+/** The tyre radius of every library model's synthesized gear, metres: a saloon's, which
+ * gtaVehicles.ts gives the traffic gear too. */
+export const TRAFFIC_WHEEL_RADIUS = 0.34;
+/** The least gap under a library model's hull, metres: about a saloon's sill. */
+const HULL_CLEARANCE = 0.18;
+
 /** How far the seated walker's head rises over the seat, metres: measured on the diver (the
  * default body, every body is scaled to the same 1.75 m) in the driving pose, 1.0 m. */
 export const SEATED_HEAD_HEIGHT = 1.0;
@@ -268,6 +292,14 @@ export function prepareTrafficScene(root: THREE.Object3D, targetLength: number):
   root.scale.multiplyScalar(scale);
   root.updateMatrixWorld(true);
   _box.setFromObject(root);
+  _box.getCenter(_center);
+  // Centred over the body's origin, which is its centre of mass: the motorhomes were
+  // authored with the origin at the back bumper, and with the mass there one sat back on
+  // its tail and could not be driven.
+  root.position.x -= _center.x;
+  root.position.z -= _center.z;
+  root.updateMatrixWorld(true);
+  _box.setFromObject(root);
   _box.getSize(_size);
   _box.getCenter(_center);
 
@@ -277,15 +309,20 @@ export function prepareTrafficScene(root: THREE.Object3D, targetLength: number):
   const bottom = _box.min.y;
 
   // One box hull, inset a little so the drawn bodywork is what shows and the collider does
-  // not snag on a mirror or a wing.
+  // not snag on a mirror or a wing. Its floor is kept a sill's height off the road: a hull
+  // reaching nearly to the tyres' contact patch settled onto the ground once the springs
+  // took the weight of a tall body, and a motorhome or a bus sat on its belly going nowhere.
+  const hullBottom = bottom + Math.max(height * 0.05, HULL_CLEARANCE);
+  const hullTop = _box.max.y - height * 0.05;
   const colliders = [collider(
-    box(width * 0.5 * 0.86, height * 0.5 * 0.9, length * 0.5 * 0.94),
-    _center.clone(),
+    box(width * 0.5 * 0.86, (hullTop - hullBottom) / 2, length * 0.5 * 0.94),
+    new THREE.Vector3(_center.x, (hullTop + hullBottom) / 2, _center.z),
   )];
 
-  // A generic four-wheel layout on the bounding box; the front axle steers.
-  const wheelRadius = THREE.MathUtils.clamp(height * 0.16, 0.28, 0.52);
-  const hubY = bottom + wheelRadius;
+  // A generic four-wheel layout on the bounding box; the front axle steers. The hubs are a
+  // tyre's radius off the model's floor, and the gear (gtaVehicles.ts) holds a hub where it
+  // is at rest, so every model stands on the road at its own floor, however tall.
+  const hubY = bottom + TRAFFIC_WHEEL_RADIUS;
   const track = width * 0.42;
   const frontAxle = _center.z + length * 0.3;
   const rearAxle = _center.z - length * 0.3;

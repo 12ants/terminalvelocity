@@ -55,6 +55,19 @@ export interface PropStrike {
   broke: boolean;
 }
 
+/** Two bodies meeting: what crash damage is reckoned from (crashDamage.ts). Ground
+ * contacts are not impacts: a landing is the suspension's business. */
+export interface BodyImpact {
+  a: RigidBody;
+  b: RigidBody;
+  /** Closing speed along the contact normal at the start of the step, m/s. */
+  speed: number;
+}
+
+/** Closing speed under which two bodies meeting is not reported as an impact: resting
+ * contact and the solver's own settling are well under it. */
+export const IMPACT_MIN_SPEED = 3;
+
 /** Closing speed under which hitting a prop is a bump, not a crash: a walker's stride and
  * a car creeping into a bollard throw up nothing. */
 export const PROP_STRIKE_MIN_SPEED = 3;
@@ -113,6 +126,10 @@ export interface PhysicsWorld {
    * `userData.propKind`) and a dynamic body closing on it at PROP_STRIKE_MIN_SPEED or more:
    * once per step a hit lasts, so a consumer wanting one puff per crash rations them. */
   onPropStrike(listener: (strike: PropStrike) => void): void;
+  /** Called for each contact this step between two bodies, neither of them the ground,
+   * closing at IMPACT_MIN_SPEED or more, before the solver has pushed them apart. Once per
+   * step a hit lasts, as onPropStrike is. */
+  onImpact(listener: (impact: BodyImpact) => void): void;
   /**
    * Tears a breakaway prop loose without a strike to do it: a weapon that has worn it
    * down. Goes through the same promotion and the same listeners as an impact, so the
@@ -185,6 +202,7 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
   const vehicles: RaycastVehicle[] = [];
   const dislodgeListeners: Array<(body: RigidBody) => void> = [];
   const strikeListeners: Array<(strike: PropStrike) => void> = [];
+  const impactListeners: Array<(impact: BodyImpact) => void> = [];
   let staticsDirty = true;
   let solved: Manifold[] = [];
   let previousImpulses = new Map<string, number>();
@@ -362,6 +380,18 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
     return promoted;
   };
 
+  /** Tells the impact listeners of every body-to-body contact closing fast enough to count.
+   * Run before the ground's manifolds join the list, so a landing is never among them. */
+  const reportImpacts = (manifolds: Manifold[]): void => {
+    for (const manifold of manifolds) {
+      // The normal runs a to b, so the two close when a gains on b along it.
+      const speed = _impactRelative.copy(manifold.a.linearVelocity).sub(manifold.b.linearVelocity).dot(manifold.normal);
+      if (speed < IMPACT_MIN_SPEED) continue;
+      const impact: BodyImpact = { a: manifold.a, b: manifold.b, speed };
+      for (const listener of impactListeners) listener(impact);
+    }
+  };
+
   /**
    * How far a body's AABB reaches from its own centre along `direction` — the standard
    * axis-aligned support distance. Used to turn a ray cast from a body's centre into one
@@ -470,6 +500,9 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
     onPropStrike(listener) {
       strikeListeners.push(listener);
     },
+    onImpact(listener) {
+      impactListeners.push(listener);
+    },
     dislodge(body) {
       const anchorImpulse = body.userData.anchorImpulse;
       const mass = body.userData.mass;
@@ -537,6 +570,7 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
         if (swept) manifolds.push(swept);
       }
       if (dislodgeStruckProps(manifolds)) staticsDirty = true;
+      if (impactListeners.length) reportImpacts(manifolds);
 
       for (const body of dynamics) {
         if (body.sleeping) continue;
@@ -577,3 +611,4 @@ const _normal = new THREE.Vector3();
 const _centre = new THREE.Vector3();
 const _sweepDirection = new THREE.Vector3();
 const _strikeNormal = new THREE.Vector3();
+const _impactRelative = new THREE.Vector3();

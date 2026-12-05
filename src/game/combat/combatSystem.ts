@@ -67,6 +67,12 @@ export interface CombatWorld {
   spendRound(kind: WeaponKind): boolean;
   /** Puts what was picked up in the walker's pockets, all of it or none. */
   take(stacks: readonly ItemStack[]): boolean;
+  /** Another player was hit: `damage` is the whole of one shot or swing, its pellets summed.
+   * Absent where there is no room to be in. */
+  hitPeer?(peerId: string, damage: number, weapon: WeaponKind): void;
+  /** The same for the vehicle another player drives or left parked: its owner's page
+   * takes it off that vehicle's hit points. */
+  hitPeerVehicle?(peerId: string, damage: number, weapon: WeaponKind): void;
 }
 
 /** Ammunition a box left where it died, to be walked over. */
@@ -147,6 +153,13 @@ export interface CombatSystem {
   cycleWeapon(): void;
   /** Gives back health, up to the maximum. */
   heal(points: number): void;
+  /** Damage another player landed on this one, taken at the next tick: health recovers on
+   * the simulation's clock, so the hit has to be stamped by it, not the wall clock's. */
+  receive(damage: number): void;
+  /** Takes hit points off a vehicle that was not shot from here: a crash, or a hit another
+   * player landed on this page's vehicle. The same pool gunfire draws on, so a dented car
+   * goes up sooner. Whether this wrecked it. */
+  damageVehicle(vehicle: CombatVehicle, damage: number): boolean;
   /** Ammunition lying where boxes died. */
   pickups(): readonly CombatPickup[];
   tick(input: CombatTickInput): CombatTickResult;
@@ -236,6 +249,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   probe.type = 'dynamic';
   const contacts: Manifold[] = [];
   const heard = new Set<CombatSound>();
+  const pendingSounds = new Set<CombatSound>();
   /** An enemy hit, heard as a kill if it was one. */
   const pickups: CombatPickup[] = [];
   /** The tick's random source, for what a box drops: the tick's input carries it. */
@@ -364,6 +378,20 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   const hitBody = (body: RigidBody, point: THREE.Vector3, dir: THREE.Vector3, damage: number, push: number, now: number) => {
     const userData = body.userData;
     const category = bodyCategory(userData);
+    // Another player, checked ahead of the carried bodies below: a peer is carried too, and
+    // would be swallowed there as a wall.
+    if (typeof userData.peerId === 'string') {
+      models.addPuff(point, PUFF_ENEMY, now);
+      peerDamage.set(userData.peerId, (peerDamage.get(userData.peerId) ?? 0) + damage);
+      return;
+    }
+    // Another player's vehicle: the hit is theirs to take off it, so nothing is shoved here,
+    // where the body is only a stand-in carried to where they are drawn.
+    if (typeof userData.peerVehicle === 'string') {
+      models.addPuff(point, PUFF_PROP, now);
+      peerVehicleDamage.set(userData.peerVehicle, (peerVehicleDamage.get(userData.peerVehicle) ?? 0) + damage);
+      return;
+    }
     // The bus and the trains are carried along paths of their own, and the walker's own
     // body is never shot: neither takes a shove, which their pose would overwrite.
     if (body === world.physics.ground || userData.carried || category === CATEGORY_BUS || category === CATEGORY_TRAINS) {
@@ -413,6 +441,18 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     if (body.type === 'dynamic') shove(body, point, dir, push);
   };
 
+  /** What one shot or swing did to each player, summed over its pellets: eight shotgun
+   * pellets are one hit on the wire, not eight. */
+  const peerDamage = new Map<string, number>();
+  let incoming = 0;
+  const peerVehicleDamage = new Map<string, number>();
+  const flushPeerHits = (kind: WeaponKind) => {
+    for (const [peerId, damage] of peerDamage) world.hitPeer?.(peerId, damage, kind);
+    peerDamage.clear();
+    for (const [peerId, damage] of peerVehicleDamage) world.hitPeerVehicle?.(peerId, damage, kind);
+    peerVehicleDamage.clear();
+  };
+
   const shove = (body: RigidBody, point: THREE.Vector3, dir: THREE.Vector3, push: number) => {
     if (body.invMass === 0) return;
     impulse.copy(dir).multiplyScalar(Math.min(push, body.mass * PUSH_SPEED_CAP));
@@ -421,6 +461,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
 
   /** Whether a hit on this body does something: a prop, a vehicle, or something loose. */
   const isTarget = (body: RigidBody) => {
+    if (typeof body.userData.peerId === 'string' || typeof body.userData.peerVehicle === 'string') return true;
     if (body === world.physics.ground || body.userData.carried) return false;
     const category = bodyCategory(body.userData);
     if (category === CATEGORY_BUILDINGS || category === CATEGORY_BUS || category === CATEGORY_TRAINS) return false;
@@ -569,12 +610,38 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       health.hp = Math.min(health.max, health.hp + points);
     },
     pickups: () => pickups,
+    receive(damage) {
+      if (damage > 0) incoming += damage;
+    },
+    damageVehicle(vehicle, damage) {
+      if (vehicle.wrecked || !(damage > 0)) return false;
+      if (ledger.hit(vehicle.id, VEHICLE_HEALTH[vehicle.kind], damage) !== 'destroyed') return false;
+      world.wreck(vehicle);
+      // Heard with the next tick's sounds: this lands between ticks, after the last one's
+      // were handed over.
+      pendingSounds.add('wreck');
+      impulse.set(0, vehicle.body.mass * WRECK_LIFT, 0);
+      applyImpulse(vehicle.body, impulse, vehicle.body.position);
+      return true;
+    },
 
     tick(input) {
       const { now, dt } = input;
       let downed = false;
       let dry = false;
       heard.clear();
+      for (const sound of pendingSounds) heard.add(sound);
+      pendingSounds.clear();
+      if (incoming > 0) {
+        if (hurtPlayer(health, incoming, now)) {
+          downed = true;
+          heard.add('down');
+          clearEnemies(director, now, PLAYER_HEALTH.downedPause);
+        } else {
+          heard.add('hurt');
+        }
+        incoming = 0;
+      }
       random = input.random;
       // A weapon put down from the inventory is out of the hand before it can be used.
       if (weapon.drawn && !world.hasWeapon(weapon.drawn)) weapon.drawn = null;
@@ -619,6 +686,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
           if (world.spendRound(kind)) {
             heard.add(kind === 'shotgun' ? 'shotgun' : 'pistol');
             fireGun(spec, kind, input);
+            flushPeerHits(kind);
           } else {
             dry = true;
             weapon.lastAttackAt = lastAttackAt;
@@ -626,6 +694,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
           }
         } else {
           swing(spec, input);
+          flushPeerHits(kind);
         }
       }
       const { picked, noRoom } = pickups.length > 0 ? collect(input) : { picked: NOTHING_PICKED, noRoom: false };

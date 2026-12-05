@@ -110,9 +110,21 @@ export function peerColor(id: string): THREE.Color {
   return new THREE.Color().setHSL((hash * 0.618034) % 1, 0.7, 0.55);
 }
 
-function rideBoxFor(mode: string, kind: string | null): [number, number, number] | null {
+function rideBoxFor(mode: string, kind: string | null, variant: number | null = null): [number, number, number] | null {
   if (FOOT_MODES.has(mode)) return null;
+  // A library model is as long as its entry says: a spawned bus is no saloon-sized box,
+  // which other pages would run into only in its middle.
+  if (mode === 'vehicle' && kind === 'traffic') return libraryBox(variant);
   return (mode === 'vehicle' && kind ? RIDE_BOXES[kind] : RIDE_BOXES[mode]) ?? RIDE_BOXES.car;
+}
+
+/** A box the size of library model `variant`: its length, with a bus's or a motorhome's
+ * width and height once it is long enough to be one. */
+function libraryBox(variant: number | null): [number, number, number] {
+  const length = TRAFFIC_MODELS[variant ?? 0]?.length ?? RIDE_BOXES.traffic[2];
+  if (length >= 8) return [RIDE_BOXES.bus[0], RIDE_BOXES.bus[1], length];
+  if (length >= 5) return [2, 2.4, length];
+  return [RIDE_BOXES.traffic[0], RIDE_BOXES.traffic[1], length];
 }
 
 function createLabel(name: string, color: THREE.Color): THREE.Sprite {
@@ -166,11 +178,40 @@ export interface LocalSeating {
   seat: SeatClaim | null;
 }
 
-/** What the runtime reads back each frame: every driven vehicle and who holds which seat. */
+/** Something of a peer's the local world is solid by this frame, as drawn: a driven or parked
+ * vehicle, or a walker. A box of `w` x `hgt` x `len` metres on the ground at (x, y, z). */
+export interface PeerSolid {
+  /** The peer's id, with `:parked` for the vehicle it left. */
+  id: string;
+  /** The peer's id on its own: whom a shot at this solid hits. */
+  peer: string;
+  walker: boolean;
+  x: number; y: number; z: number;
+  h: number; p: number; l: number;
+  w: number; hgt: number; len: number;
+}
+
+/** What the runtime reads back each frame: every driven vehicle, who holds which seat, and
+ * what is solid. */
 export interface RideBoard {
   rides: Map<string, RidePose>;
   seats: Map<string, SeatClaimOf>;
+  solids: PeerSolid[];
 }
+
+/** Where seat `index` of a ride is in the world, which is where its sitter is drawn. The
+ * runtime seats the local player by the same call, so every page agrees on the seat. */
+export function seatWorldPosition(ride: RidePose, index: number, out: { x: number; y: number; z: number }) {
+  EULER.set(ride.p, ride.h, ride.l, 'YXZ');
+  const seat = seatPosition(ride.driver, index);
+  OFFSET.set(seat.x, seat.y, seat.z).applyEuler(EULER);
+  out.x = ride.x + OFFSET.x;
+  out.y = ride.y + OFFSET.y;
+  out.z = ride.z + OFFSET.z;
+  return out;
+}
+
+const WALKER_BOX: [number, number, number] = [0.6, 1.7, 0.6];
 
 /** A vehicle drawn for an avatar: the loaded model, or a box for the kinds with none. */
 interface Slot {
@@ -214,7 +255,7 @@ function modelKey(kind: string, variant: number | null): string {
 export class RemoteAvatars {
   readonly group = new THREE.Group();
   /** Rewritten every update: what the runtime boards from and collides with. */
-  readonly board: RideBoard = { rides: new Map(), seats: new Map() };
+  readonly board: RideBoard = { rides: new Map(), seats: new Map(), solids: [] };
   private readonly avatars = new Map<string, Avatar>();
   private readonly sample: Omit<Snapshot, 't'> = { x: 0, y: 0, z: 0, h: 0 };
 
@@ -234,8 +275,9 @@ export class RemoteAvatars {
     for (const [id, avatar] of this.avatars) {
       if (!peers.has(id)) this.remove(avatar);
     }
-    const { rides, seats } = this.board;
+    const { rides, seats, solids } = this.board;
     rides.clear();
+    solids.length = 0;
     if (local?.ride) rides.set(local.id, local.ride);
     const passengers: Array<{ avatar: Avatar; peer: RemotePeer }> = [];
     for (const peer of peers.values()) {
@@ -380,7 +422,7 @@ export class RemoteAvatars {
   private fillSlot(
     avatar: Avatar, slot: Slot, mode: string, kind: string | null, variant: number | null, pitch: number, roll: number,
   ): LoadedVehicle | null {
-    const box = rideBoxFor(mode, kind);
+    const box = rideBoxFor(mode, kind, variant);
     const modelKind = mode === 'vehicle' && kind && MODEL_KINDS.has(kind) ? kind : null;
     const model = modelKind ? this.modelFor(avatar, slot, modelKind, variant) : null;
     const key = !box ? null : modelKind ? (model ? `model:${modelKey(modelKind, variant)}` : 'loading') : box.join('x');
@@ -416,6 +458,8 @@ export class RemoteAvatars {
     avatar.parkRoot.position.set(x, y, z);
     avatar.parkRoot.rotation.set(0, h, 0);
     this.fillSlot(avatar, avatar.park, 'vehicle', peer.parkedKind, peer.parkedVariant, p, l);
+    const [w, hgt, len] = rideBoxFor('vehicle', peer.parkedKind, peer.parkedVariant) ?? RIDE_BOXES.car;
+    this.board.solids.push({ id: `${avatar.id}:parked`, peer: avatar.id, walker: false, x, y, z, h, p, l, w, hgt, len });
   }
 
   private readonly parkSample: Omit<Snapshot, 't'> = { x: 0, y: 0, z: 0, h: 0 };
@@ -430,7 +474,7 @@ export class RemoteAvatars {
     const mode = fromPassenger ? 'foot' : this.sample.m ?? peer.mode;
     const kind = this.sample.m === undefined ? peer.kind : this.sample.k ?? null;
     const variant = this.sample.m === undefined ? peer.variant : this.sample.v ?? null;
-    const box = rideBoxFor(mode, kind);
+    const box = rideBoxFor(mode, kind, variant);
     const model = this.fillSlot(avatar, avatar.drive, mode, kind, variant, this.sample.p ?? 0, this.sample.l ?? 0);
     if (model && box) {
       this.board.rides.set(avatar.id, {
@@ -439,6 +483,12 @@ export class RemoteAvatars {
       });
     }
     const onFoot = box === null;
+    const [w, hgt, len] = box ?? WALKER_BOX;
+    // A passenger whose seat is not standing is drawn here as a walker, but is in a car on its own
+    // page: a solid there would be a box inside the driver's real vehicle.
+    if (!peer.seat) this.board.solids.push({
+      id: avatar.id, peer: avatar.id, walker: onFoot, x, y, z, h: this.sample.h, p: this.sample.p ?? 0, l: this.sample.l ?? 0, w, hgt, len,
+    });
     // A driver in a modelled vehicle sits in it, at the wheel; in a box there is nobody to see.
     const seated = !onFoot && !!model;
     avatar.pill.visible = onFoot && !avatar.boxman;
@@ -469,10 +519,7 @@ export class RemoteAvatars {
 
   /** A passenger, sat in seat `index` of `ride`'s vehicle as it is drawn this frame. */
   private placeSeated(avatar: Avatar, ride: RidePose, index: number, dt: number): void {
-    EULER.set(ride.p, ride.h, ride.l, 'YXZ');
-    const seat = seatPosition(ride.driver, index);
-    OFFSET.set(seat.x, seat.y, seat.z).applyEuler(EULER);
-    avatar.root.position.set(ride.x + OFFSET.x, ride.y + OFFSET.y, ride.z + OFFSET.z);
+    seatWorldPosition(ride, index, avatar.root.position);
     avatar.root.rotation.set(ride.p, ride.h, ride.l, 'YXZ');
     this.clearSlot(avatar.drive);
     avatar.pill.visible = !avatar.boxman;

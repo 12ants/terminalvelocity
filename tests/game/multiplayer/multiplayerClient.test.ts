@@ -45,7 +45,7 @@ const STATE: PeerState = { lng: 18.1, lat: 59.3, y: 12, h: 0.5, m: 'foot', k: nu
 
 function setup(
   onChat?: (message: { id: string; name: string; text: string }) => void,
-  onHit?: (hit: { from: string; name: string; damage: number; weapon: string }) => void,
+  onHit?: (hit: { from: string; name: string; damage: number; weapon: string; vehicle: boolean }) => void,
 ) {
   const apinator = new FakeApinator();
   const statuses: MultiplayerStatus[] = [];
@@ -220,7 +220,32 @@ describe('MultiplayerClient', () => {
       const hit = { t: 'me123456', a: 25, w: 'pistol', n: 1 };
       channel.emit('client-state', wire({ x: [hit, { ...hit, t: 'cy000002', n: 2 }] }));
       channel.emit('client-state', wire({ x: [hit] }));
-      expect(hits).toEqual([{ from: 'bo000001', name: 'Bo', damage: 25, weapon: 'pistol' }]);
+      expect(hits).toEqual([{ from: 'bo000001', name: 'Bo', damage: 25, weapon: 'pistol', vehicle: false }]);
+    });
+
+    it('tells a hit on this player\'s vehicle from one on the player, and ignores one on another\'s', () => {
+      const hits: Array<{ damage: number; vehicle: boolean }> = [];
+      const { channel, join } = setup(undefined, (hit) => hits.push(hit));
+      join([{ user_id: 'bo000001', user_info: { name: 'Bo' } }]);
+      channel.emit('client-state', wire({
+        x: [{ t: 'me123456:v', a: 40, w: 'shotgun', n: 1 }, { t: 'cy000002:v', a: 40, w: 'shotgun', n: 2 }],
+      }));
+      expect(hits).toEqual([expect.objectContaining({ damage: 40, vehicle: true })]);
+    });
+
+    it('addresses a hit on a vehicle so a build that knows only players drops it', () => {
+      const { client, channel, advance, join } = setup();
+      join([{ user_id: 'bo000001' }]);
+      client.update(STATE);
+      advance(SEND_INTERVAL_MS);
+      expect(client.sendHit('bo000001', 30, 'pistol', true)).toBe(true);
+      client.update(STATE);
+      const sent = channel.triggered.filter((t) => t.event === 'client-state');
+      const [hit] = (sent[1].data as { s: { x: Array<{ t: string }> } }).s.x;
+      expect(hit.t).toBe('bo000001:v');
+      // What an older page compares a hit's target with: its own id, exactly.
+      expect(hit.t).not.toBe('bo000001');
+      expect(/^[A-Za-z0-9_-]{1,40}$/.test(hit.t)).toBe(false);
     });
 
     it('caps what one sender can do to this player in a second', () => {
@@ -244,6 +269,23 @@ describe('MultiplayerClient', () => {
       advance(SEND_INTERVAL_MS);
       client.update(STATE);
       expect(channel.triggered.filter((t) => t.event === 'client-state')).toHaveLength(2);
+    });
+
+    it('sends no more hits to a frame than a receiver reads, and the rest with the next', () => {
+      const { client, channel, advance, join } = setup();
+      join([{ user_id: 'bo000001' }]);
+      client.update(STATE);
+      for (let i = 0; i < 7; i++) expect(client.sendHit('bo000001', 10, 'wreck')).toBe(true);
+      const sentHits = () => channel.triggered
+        .filter((t) => t.event === 'client-state')
+        .map((t) => (t.data as { s: { x?: Array<{ n: number }> } }).s.x ?? []);
+      for (let frame = 0; frame < 4; frame++) {
+        advance(SEND_INTERVAL_MS);
+        client.update(STATE);
+      }
+      const frames = sentHits().filter((hits) => hits.length > 0);
+      expect(frames.map((hits) => hits.length)).toEqual([4, 3]);
+      expect(frames.flat().map((hit) => hit.n)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     });
 
     it('will not hit someone who is not in the room', () => {
