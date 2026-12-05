@@ -12,6 +12,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 
 import { TELEPORT_LOCATIONS } from '@/game/config';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
+import { peerColor } from '@/game/multiplayer/remoteAvatars';
 
 /** OpenFreeMap's minimal (Positron-derived) style — light, low-detail basemap
  * good enough for "click to teleport", no token required. */
@@ -28,16 +29,20 @@ interface OverMapProps {
   /** A choice drawn over the presets, such as how to start there: its heading, options and
    * the one picked. The map's own click or preset button still does the choosing. */
   choice?: { label: string; options: ReadonlyArray<{ id: string; label: string }>; value: string; onChange: (id: string) => void };
+  /** The other players in a multiplayer room, as a named marker each in the colour their
+   * name tag has in the world. Read once at open, like the first view. */
+  friends?: ReadonlyArray<{ id: string; name: string; lng: number; lat: number }>;
   onSelect: (lng: number, lat: number) => void;
   onClose: () => void;
 }
 
 export function OverMap({
-  initialLng, initialLat, initialZoom = 13, showMarker = true, choice, onSelect, onClose,
+  initialLng, initialLat, initialZoom = 13, showMarker = true, choice, friends, onSelect, onClose,
 }: OverMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const onSelectRef = useRef(onSelect);
+  const friendsRef = useRef(friends);
   const startPosition = useRef({ lng: initialLng, lat: initialLat, zoom: initialZoom, marker: showMarker });
   useDialogFocus(dialogRef, onClose);
 
@@ -58,6 +63,16 @@ export function OverMap({
     const currentMarker = new maplibregl.Marker({ color: '#ffffff' })
       .setLngLat([startPosition.current.lng, startPosition.current.lat]);
     if (startPosition.current.marker) currentMarker.addTo(map);
+    const friendMarkers = (friendsRef.current ?? []).map((friend) => {
+      const marker = new maplibregl.Marker({ color: `#${peerColor(friend.id).getHexString()}` })
+        .setLngLat([friend.lng, friend.lat])
+        .setPopup(new maplibregl.Popup({ closeButton: false, offset: 24 }).setText(friend.name))
+        .addTo(map);
+      // Opens the name rather than teleporting: a click on the map is a teleport.
+      marker.getElement().addEventListener('click', (event) => event.stopPropagation());
+      marker.togglePopup();
+      return marker;
+    });
 
     map.on('click', (event) => {
       onSelectRef.current(event.lngLat.lng, event.lngLat.lat);
@@ -69,6 +84,7 @@ export function OverMap({
     return () => {
       window.clearTimeout(resizeTimer);
       currentMarker.remove();
+      friendMarkers.forEach((marker) => marker.remove());
       map.remove();
     };
   }, []);

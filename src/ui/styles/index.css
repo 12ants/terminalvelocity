@@ -751,6 +751,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .multiplayer-panel { display: grid; gap: 2px; }
 .multiplayer-field { display: grid; gap: 3px; margin: 4px 9px; color: var(--game-ui-muted); font: 700 9px/1.4 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
 .multiplayer-field input { min-height: 30px; padding: 4px 8px; border: 1px solid var(--game-ui-border); border-radius: 6px; background: rgba(0,0,0,.35); color: #fff; font: 600 13px/1.2 system-ui, sans-serif; letter-spacing: normal; text-transform: none; }
+.start-field { display: grid; gap: 3px; margin: 2px 0; color: var(--game-ui-muted); font: 700 9px/1.4 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
+.start-field input { min-height: 34px; padding: 4px 10px; border: 1px solid var(--game-ui-border); border-radius: 6px; background: rgba(0,0,0,.45); color: #fff; font: 600 14px/1.2 system-ui, sans-serif; letter-spacing: normal; text-transform: none; }
+.multiplayer-chat { margin: 0 9px 4px; padding: 0; list-style: none; max-height: 140px; overflow-y: auto; color: #fff; font: 500 12px/1.5 system-ui, sans-serif; }
+.multiplayer-chat strong { color: var(--game-ui-muted); font-weight: 700; }
+.multiplayer-peer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.multiplayer-peer button { padding: 2px 8px; border: 1px solid var(--game-ui-border); border-radius: 6px; background: transparent; color: #fff; font: 600 11px/1.4 system-ui, sans-serif; cursor: pointer; }
 .multiplayer-room { color: #fff; letter-spacing: .06em; }
 .multiplayer-peers { margin: 0 9px 4px; padding: 0; list-style: none; color: #fff; font: 600 12px/1.6 system-ui, sans-serif; }
 .multiplayer-panel .game-menu-item:disabled { opacity: .45; cursor: default; }

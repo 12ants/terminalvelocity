@@ -14,6 +14,31 @@ import type { RemotePeer } from './multiplayerClient';
 import type { Snapshot } from './snapshotBuffer';
 import type { RemotePlayerSnapshot } from './multiplayerDebugBridge';
 
+/** The vehicles with a real model a peer can show. The rest (bus, train, horse, the
+ * walking-pace car) are boxes: their models come with the local player's physics. */
+const MODEL_KINDS = new Set(['sedan', 'helicopter', 'airplane', 'winnebago']);
+
+/** A vehicle's scene in metres with its origin where the local player's body is, or null
+ * for a kind with no model here. The materials are the template's, shared with every other
+ * copy, so a peer's ride must never dispose them. Imported on demand: the loaders pull in
+ * the vehicle catalog and are not needed until a peer actually drives one. */
+async function loadVehicleScene(kind: string): Promise<THREE.Object3D | null> {
+  if (!MODEL_KINDS.has(kind)) return null;
+  const [{ instantiateGtaVehicleScene }, { GTA_VEHICLES }] = await Promise.all([
+    import('@/game/vehicles/gtaVehicleModel'),
+    import('@/game/vehicles/gtaVehicleCatalog'),
+  ]);
+  const scene = await instantiateGtaVehicleScene(kind as 'sedan');
+  if (kind === 'winnebago') {
+    const { prepareWinnebagoScene } = await import('@/game/vehicles/winnebagoModel');
+    return prepareWinnebagoScene(scene).scene;
+  }
+  scene.scale.setScalar(GTA_VEHICLES[kind as 'sedan'].scale);
+  const holder = new THREE.Group();
+  holder.add(scene);
+  return holder;
+}
+
 /** Box size (width, height, length), metres, of what a peer rides, by PlayerMode and,
  * in mode 'vehicle', by kind. */
 const RIDE_BOXES: Record<string, [number, number, number]> = {
@@ -85,8 +110,12 @@ interface Avatar {
   /** The placeholder pill, swapped for the boxman once it loads. */
   pill: THREE.Mesh;
   boxman: BoxmanModel | null;
-  ride: THREE.Mesh | null;
+  ride: THREE.Object3D | null;
+  /** Whether `ride` is a box this avatar made (and must dispose), not a shared model. */
+  rideOwned: boolean;
   rideKey: string | null;
+  /** Vehicle models by kind, once loaded (null: none for it, or it failed). */
+  models: Map<string, THREE.Object3D | null>;
   /** Last drawn spot, for the walker's pace. */
   lastX: number;
   lastZ: number;
@@ -101,7 +130,10 @@ export class RemoteAvatars {
   private readonly avatars = new Map<string, Avatar>();
   private readonly sample: Omit<Snapshot, 't'> = { x: 0, y: 0, z: 0, h: 0 };
 
-  constructor(private readonly loadBody: () => Promise<BoxmanModel> = () => loadBoxmanModel()) {
+  constructor(
+    private readonly loadBody: () => Promise<BoxmanModel> = () => loadBoxmanModel(),
+    private readonly loadVehicle: (kind: string) => Promise<THREE.Object3D | null> = loadVehicleScene,
+  ) {
     this.group.name = 'remote-players';
   }
 
@@ -149,7 +181,7 @@ export class RemoteAvatars {
     root.add(label);
     this.group.add(root);
     const avatar: Avatar = {
-      id: peer.id, root, label, name: peer.name, color, pill, boxman: null, ride: null, rideKey: null,
+      id: peer.id, root, label, name: peer.name, color, pill, boxman: null, ride: null, rideOwned: false, rideKey: null, models: new Map(),
       lastX: NaN, lastZ: NaN, disposed: false,
     };
     this.avatars.set(peer.id, avatar);
@@ -183,8 +215,22 @@ export class RemoteAvatars {
     avatar.label.material.map?.dispose();
     avatar.label.material.dispose();
     (avatar.pill.material as THREE.Material).dispose();
-    if (avatar.ride) (avatar.ride.material as THREE.Material).dispose();
+    if (avatar.ride && avatar.rideOwned) ((avatar.ride as THREE.Mesh).material as THREE.Material).dispose();
     avatar.boxman?.dispose();
+  }
+
+  /** Starts loading a peer's vehicle model once; the box stands in until it arrives. */
+  private requestModel(avatar: Avatar, kind: string): void {
+    avatar.models.set(kind, null);
+    this.loadVehicle(kind).then((model) => {
+      if (avatar.disposed || !model) return;
+      model.traverse((node) => {
+        if ((node as THREE.Mesh).isMesh) node.castShadow = true;
+      });
+      avatar.models.set(kind, model);
+    }, () => {
+      // The box stays: a peer drawn as one is still a peer you can see.
+    });
   }
 
   private place(avatar: Avatar, peer: RemotePeer, dt: number): void {
@@ -192,20 +238,32 @@ export class RemoteAvatars {
     avatar.root.position.set(x, y, z);
     avatar.root.rotation.set(0, h, 0);
 
-    const box = rideBoxFor(peer.mode, peer.kind);
-    const rideKey = box ? box.join('x') : null;
+    // The mode that goes with the position drawn, not the latest one received: the avatar
+    // changes ride when the peer gets there, not 300 ms before.
+    const mode = this.sample.m ?? peer.mode;
+    const kind = this.sample.m === undefined ? peer.kind : this.sample.k ?? null;
+    const box = rideBoxFor(mode, kind);
+    const modelKind = mode === 'vehicle' && kind && MODEL_KINDS.has(kind) ? kind : null;
+    if (modelKind && !avatar.models.has(modelKind)) this.requestModel(avatar, modelKind);
+    const model = modelKind ? avatar.models.get(modelKind) ?? null : null;
+    const rideKey = box ? (model ? `model:${modelKind}` : box.join('x')) : null;
     if (rideKey !== avatar.rideKey) {
       if (avatar.ride) {
         avatar.root.remove(avatar.ride);
-        (avatar.ride.material as THREE.Material).dispose();
+        if (avatar.rideOwned) ((avatar.ride as THREE.Mesh).material as THREE.Material).dispose();
         avatar.ride = null;
+        avatar.rideOwned = false;
       }
-      if (box) {
+      if (box && model) {
+        avatar.root.add(model);
+        avatar.ride = model;
+      } else if (box) {
         const ride = new THREE.Mesh(BOX_GEOMETRY, new THREE.MeshStandardMaterial({ color: avatar.color, roughness: 0.4, metalness: 0.2 }));
         ride.scale.set(box[0], box[1], box[2]);
         ride.castShadow = true;
         avatar.root.add(ride);
         avatar.ride = ride;
+        avatar.rideOwned = true;
       }
       avatar.rideKey = rideKey;
     }

@@ -42,6 +42,9 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
       onCreate: vi.fn(),
       onLeave: vi.fn(),
       onCopyLink: vi.fn(async () => true),
+      chat: [],
+      onSendChat: vi.fn(() => true),
+      onGoTo: vi.fn(),
     },
     ...overrides,
   };
@@ -90,6 +93,8 @@ describe('GameMenu multiplayer', () => {
 
   it('shows who is in the room and leaves it', () => {
     const onLeave = vi.fn();
+    const onSendChat = vi.fn(() => true);
+    const onGoTo = vi.fn();
     renderMenu({
       multiplayer: {
         room: 'abc123',
@@ -99,6 +104,9 @@ describe('GameMenu multiplayer', () => {
         onCreate: vi.fn(),
         onLeave,
         onCopyLink: vi.fn(async () => true),
+        chat: [{ id: 'u2', name: 'Bo', text: 'ready when you are', at: 1 }],
+        onSendChat,
+        onGoTo,
       },
     });
     // The heading counts the player too.
@@ -106,7 +114,15 @@ describe('GameMenu multiplayer', () => {
     expect(within(heading).getByLabelText('3 in the room')).toBeInTheDocument();
     fireEvent.click(heading);
     expect(screen.getByText('2 other players')).toBeInTheDocument();
-    expect(screen.getByText('Bo')).toBeInTheDocument();
+    expect(screen.getAllByText('Bo').length).toBeGreaterThan(0);
+    expect(screen.getByText('ready when you are')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to Bo' }));
+    expect(onGoTo).toHaveBeenCalledWith('u2');
+    const chat = screen.getByLabelText('Chat message');
+    fireEvent.change(chat, { target: { value: 'on my way' } });
+    fireEvent.submit(chat.closest('form') as HTMLFormElement);
+    expect(onSendChat).toHaveBeenCalledWith('on my way');
+    expect(chat).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
     expect(onLeave).toHaveBeenCalled();
   });

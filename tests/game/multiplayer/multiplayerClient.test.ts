@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MultiplayerClient, SEND_INTERVAL_MS, type ApinatorLike, type ChannelLike, type MultiplayerSession, type MultiplayerStatus,
 } from '@/game/multiplayer/multiplayerClient';
@@ -43,7 +43,7 @@ const SESSION: MultiplayerSession = {
 };
 const STATE: PeerState = { lng: 18.1, lat: 59.3, y: 12, h: 0.5, m: 'foot', k: null };
 
-function setup() {
+function setup(onChat?: (message: { id: string; name: string; text: string }) => void) {
   const apinator = new FakeApinator();
   const statuses: MultiplayerStatus[] = [];
   let now = 0;
@@ -51,6 +51,7 @@ function setup() {
     ...SESSION,
     toLocal: (lng, lat) => ({ x: lng * 10, z: lat * 10 }),
     onStatus: (status) => statuses.push(status),
+    onChat,
     createApinator: () => apinator,
     now: () => now,
   });
@@ -174,5 +175,34 @@ describe('MultiplayerClient', () => {
     apinator.emit('state_change', { previous: 'connected', current: 'disconnected' });
     expect(apinator.disconnected).toBe(1);
     expect(statuses).toHaveLength(count);
+  });
+
+  it('carries chat both ways: only from people in the room, cleaned, and not faster than once a second', () => {
+    const onChat = vi.fn();
+    const { client, channel, join, advance } = setup(onChat);
+    expect(client.sendChat('too early')).toBe(false);
+    join([{ user_id: 'bo000001', user_info: { name: 'Bo' } }]);
+    expect(client.sendChat('  hello \n there  ')).toBe(true);
+    expect(channel.triggered.at(-1)).toEqual({ event: 'client-chat', data: { u: 'me123456', t: 'hello there' } });
+    advance(500);
+    expect(client.sendChat('again')).toBe(false);
+    advance(600);
+    expect(client.sendChat('   ')).toBe(false);
+    expect(client.sendChat('again')).toBe(true);
+
+    channel.emit('client-chat', { u: 'bo000001', t: 'left at the bridge' });
+    channel.emit('client-chat', { u: 'stranger', t: 'spam' });
+    channel.emit('client-chat', { u: 'bo000001', t: 42 });
+    expect(onChat).toHaveBeenCalledTimes(1);
+    expect(onChat).toHaveBeenCalledWith(expect.objectContaining({ id: 'bo000001', name: 'Bo', text: 'left at the bridge' }));
+  });
+
+  it('keeps where each peer last was, for the map, and the mode in the snapshot', () => {
+    const { client, channel, join } = setup();
+    join([{ user_id: 'bo000001', user_info: { name: 'Bo' } }]);
+    channel.emit('client-state', { u: 'bo000001', s: { ...STATE, m: 'vehicle', k: 'sedan' } });
+    const peer = client.peers.get('bo000001')!;
+    expect(peer).toMatchObject({ lng: 18.1, lat: 59.3, mode: 'vehicle', kind: 'sedan' });
+    expect(peer.buffer.latest).toMatchObject({ m: 'vehicle', k: 'sedan' });
   });
 });

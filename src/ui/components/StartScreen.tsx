@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { SaveSlots } from './SaveSlots';
 import type { SavedGame } from '@/game/saveGame';
+import { normalizeRoom } from '@/game/multiplayer/protocol';
+import { cleanName } from '@/game/multiplayer/multiplayerConfig';
 
 
 const titleCase = (label: string) => label.charAt(0) + label.slice(1).toLowerCase();
@@ -13,7 +15,7 @@ function BackButton({ label = 'BACK', onClick }: { label?: string; onClick: () =
   );
 }
 
-type TitleView = 'main' | 'load';
+type TitleView = 'main' | 'load' | 'multiplayer';
 
 interface TitleScreenProps {
   /** Whether the world the game starts in is up. NEW GAME and the MAP starts wait for it;
@@ -31,6 +33,12 @@ interface TitleScreenProps {
   /** Opens the map, on Stockholm, to pick any place to start at. */
   onPickOnMap: () => void;
   onSettings: (trigger: HTMLElement) => void;
+  /** MULTIPLAYER's road trip: a room (null for a new one) and the name to go by. The game
+   * starts at the wheel of a car, with the room joined. */
+  onRoadTrip: (room: string | null, name: string) => void;
+  /** The saved name, and the room an invite link in the address bar asks for, if any. */
+  playerName: string;
+  inviteRoom: string | null;
 }
 
 /**
@@ -47,8 +55,12 @@ interface TitleScreenProps {
  */
 export function TitleScreen({
   ready, hasProgress, onStartIntro, onStartOver, saveSlots, onLoadGame, onPickOnMap, onSettings,
+  onRoadTrip, playerName, inviteRoom,
 }: TitleScreenProps) {
-  const [view, setView] = useState<TitleView>('main');
+  const [view, setView] = useState<TitleView>(inviteRoom ? 'multiplayer' : 'main');
+  const [draftName, setDraftName] = useState(playerName);
+  const [draftRoom, setDraftRoom] = useState(inviteRoom ?? '');
+  const roomCode = normalizeRoom(draftRoom);
   const loading = ready ? null : (
     <div className="start-loading-bar" role="progressbar" aria-label="Loading the city"><span /></div>
   );
@@ -61,6 +73,55 @@ export function TitleScreen({
         <SaveSlots slots={saveSlots} onLoad={onLoadGame} />
         <BackButton onClick={() => setView('main')} />
       </nav>
+    );
+  }
+
+  if (view === 'multiplayer') {
+    const name = cleanName(draftName);
+    return (
+      <>
+      <nav className="start-screen is-title" aria-label="Multiplayer">
+        <p className="start-screen-heading">ROAD TRIP</p>
+        <label className="start-field">
+          <span>Your name</span>
+          <input value={draftName} maxLength={20} placeholder="Guest" autoComplete="nickname"
+            onChange={(event) => setDraftName(event.target.value)} />
+        </label>
+        <label className="start-field">
+          <span>Room code</span>
+          <input value={draftRoom} maxLength={32} placeholder="from a friend, or leave empty" autoCapitalize="none"
+            spellCheck={false} onChange={(event) => setDraftRoom(event.target.value)} />
+        </label>
+        <button
+          type="button"
+          className="start-choice is-primary"
+          aria-label="Join road trip"
+          disabled={!ready || !roomCode}
+          onClick={(event) => {
+            event.currentTarget.blur();
+            onRoadTrip(roomCode, name);
+          }}
+        >
+          <span className="start-choice-label">JOIN ROAD TRIP</span>
+          <span className="start-choice-detail">{roomCode ? `get in and meet the others in ${roomCode}` : 'enter a room code first'}</span>
+        </button>
+        <button
+          type="button"
+          className="start-choice"
+          aria-label="Host road trip"
+          disabled={!ready}
+          onClick={(event) => {
+            event.currentTarget.blur();
+            onRoadTrip(null, name);
+          }}
+        >
+          <span className="start-choice-label">HOST A NEW ROAD TRIP</span>
+          <span className="start-choice-detail">get a room code to share with friends</span>
+        </button>
+        <BackButton onClick={() => setView('main')} />
+      </nav>
+      {loading}
+      </>
     );
   }
 
@@ -98,6 +159,10 @@ export function TitleScreen({
       }}>
         <span className="start-choice-label">MAP</span>
         <span className="start-choice-detail">start anywhere: walk, drive or fly</span>
+      </button>
+      <button type="button" className="start-choice" aria-label="Multiplayer" onClick={() => setView('multiplayer')}>
+        <span className="start-choice-label">MULTIPLAYER</span>
+        <span className="start-choice-detail">{inviteRoom ? `join the road trip in ${inviteRoom}` : 'take a road trip with friends'}</span>
       </button>
       <button
         type="button"

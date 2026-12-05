@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
+import type { ChatMessage, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import { normalizeRoom } from '@/game/multiplayer/protocol';
 import { cleanName } from '@/game/multiplayer/multiplayerConfig';
 
@@ -29,6 +29,12 @@ interface MultiplayerPanelProps {
   onLeave: () => void;
   /** Copies the room's link; resolves to whether it was copied. */
   onCopyLink: () => Promise<boolean>;
+  /** The last lines said in the room, oldest first, this player's own included. */
+  chat: ReadonlyArray<ChatMessage>;
+  /** Says a line; false when it was not sent (too soon, or not joined yet). */
+  onSendChat: (text: string) => boolean;
+  /** Teleports to a player in the room. */
+  onGoTo: (id: string) => void;
 }
 
 /**
@@ -36,10 +42,13 @@ interface MultiplayerPanelProps {
  * room. Joining is a room code or a `?room=` link; there is no lobby to browse, so a room
  * is only found by being told its code.
  */
-export function MultiplayerPanel({ room, status, name, onJoin, onCreate, onLeave, onCopyLink }: MultiplayerPanelProps) {
+export function MultiplayerPanel({
+  room, status, name, onJoin, onCreate, onLeave, onCopyLink, chat, onSendChat, onGoTo,
+}: MultiplayerPanelProps) {
   const [draftName, setDraftName] = useState(name);
   const [draftRoom, setDraftRoom] = useState('');
   const [copied, setCopied] = useState<boolean | null>(null);
+  const [draftChat, setDraftChat] = useState('');
   const roomCode = normalizeRoom(draftRoom);
 
   if (room) {
@@ -55,9 +64,36 @@ export function MultiplayerPanel({ room, status, name, onJoin, onCreate, onLeave
         </div>
         {peers.length > 0 ? (
           <ul className="multiplayer-peers" aria-labelledby="multiplayer-peers">
-            {peers.map((peer) => <li key={peer.id}>{peer.name}</li>)}
+            {peers.map((peer) => (
+              <li key={peer.id} className="multiplayer-peer">
+                <span>{peer.name}</span>
+                <button type="button" aria-label={`Go to ${peer.name}`} onClick={() => onGoTo(peer.id)}>Go to</button>
+              </li>
+            ))}
           </ul>
         ) : null}
+        <div className="game-menu-subheading" id="multiplayer-chat">Chat</div>
+        <ul className="multiplayer-chat" aria-labelledby="multiplayer-chat" aria-live="polite">
+          {chat.length === 0 ? <li>No messages yet</li> : chat.map((line, index) => (
+            <li key={`${line.at}-${index}`}><strong>{line.name}</strong> {line.text}</li>
+          ))}
+        </ul>
+        <form
+          className="multiplayer-field"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (draftChat.trim() && onSendChat(draftChat)) setDraftChat('');
+          }}
+        >
+          <input
+            value={draftChat}
+            maxLength={140}
+            placeholder="Say something"
+            aria-label="Chat message"
+            autoComplete="off"
+            onChange={(event) => setDraftChat(event.target.value)}
+          />
+        </form>
         <button
           type="button"
           className="game-menu-item"

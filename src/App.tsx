@@ -86,7 +86,7 @@ import terminalVelocityOpeningProject from '@/story/projects/terminalvelocity-op
 import type { StoryProject } from '@/story/types';
 import { CAMP_LOCATION } from '@/game/quests/bonfireCamp';
 import { GameMenu } from '@/ui/components/GameMenu';
-import type { MultiplayerSession, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
+import type { ChatMessage, MultiplayerSession, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import {
   apinatorConfig, randomRoomCode, randomUserId, readPlayerName, roomFromSearch, withRoom, writePlayerName,
 } from '@/game/multiplayer/multiplayerConfig';
@@ -432,6 +432,15 @@ export default function App() {
   const [multiplayerRoom, setMultiplayerRoom] = useState<string | null>(() => roomFromSearch(window.location.search));
   const [playerName, setPlayerName] = useState(() => readPlayerName(localStorage));
   const [multiplayerStatus, setMultiplayerStatus] = useState<MultiplayerStatus | null>(null);
+  /** The room's last lines of chat, oldest first, this player's own included. */
+  const [chatLog, setChatLog] = useState<ChatMessage[]>([]);
+  /** The other players when the map was opened: markers are placed once at open, like the
+   * map's first view. */
+  const [mapFriends, setMapFriends] = useState<Array<{ id: string; name: string; lng: number; lat: number }>>([]);
+  const receiveChat = useCallback((message: ChatMessage) => {
+    setChatLog((log) => [...log.slice(-49), message]);
+    notify(`${message.name}: ${message.text}`);
+  }, [notify]);
   const [userId] = useState(() => randomUserId());
   const multiplayerSession: MultiplayerSession | null = useMemo(() => (multiplayerRoom
     ? { ...apinatorConfig(import.meta.env), room: multiplayerRoom, name: playerName || 'Guest', userId }
@@ -675,6 +684,7 @@ export default function App() {
       onInspection: setInspectionHit,
       onCombat: setCombat,
       onMultiplayer: announceMultiplayer,
+      onChat: receiveChat,
       onInventory: (next) => {
         setInventory(next);
         inventoryProgressRef.current = next;
@@ -715,7 +725,7 @@ export default function App() {
       runtime.dispose();
       runtimeRef.current = null;
     };
-  }, [recordStoryFlags, updateSettings, initialStaminaSave, initialPlaces, initialInventory, announceOpeningHold, announceMultiplayer]);
+  }, [recordStoryFlags, updateSettings, initialStaminaSave, initialPlaces, initialInventory, announceOpeningHold, announceMultiplayer, receiveChat]);
 
   useEffect(() => {
     multiplayerSessionRef.current = multiplayerSession;
@@ -1117,6 +1127,20 @@ export default function App() {
     return true;
   }, [jumpFar]);
 
+  /**
+   * MULTIPLAYER's road trip: joins `room` (a new code for null) and starts at the wheel of a
+   * sedan at the start, with no intro. Everyone starts at the same spot, so a room is
+   * together from the first frame; each rides their own car. The room's code is the invite.
+   */
+  const startRoadTrip = useCallback((room: string | null, name: string) => {
+    const code = room ?? randomRoomCode();
+    if (!startAt(null, 'drive')) return;
+    setPlayerName(name);
+    writePlayerName(localStorage, name);
+    setMultiplayerRoom(code);
+    notify(room ? `ROAD TRIP ${code.toUpperCase()}` : `ROAD TRIP ${code.toUpperCase()}: SHARE THE LINK FROM THE MENU`);
+  }, [notify, startAt]);
+
   // Swaps the blob's input scheme between this project's usual direct WASD mapping and
   // blobby's camera-relative drag-to-move (see playerInput.ts's BlobControlScheme).
   // Persisted like the camera mode, and — like chooseCamera above — one path shared by
@@ -1167,6 +1191,7 @@ export default function App() {
     }
   }, [openOverlay]);
   const openMap = useCallback((trigger?: HTMLElement | null) => {
+    setMapFriends(runtimeRef.current?.getMultiplayerPeers() ?? []);
     setMapStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
     openOverlay('map', trigger);
   }, [openOverlay]);
@@ -1205,6 +1230,21 @@ export default function App() {
     else if (action === 'random' && status.phase === 'ready') notify('NO OPEN PLACE IN REACH');
     else notify('THE WORLD IS STILL LOADING');
   }, [notify, status.phase]);
+  /** The multiplayer menu's GO TO: beside a player in the room, by the map's own rules. A
+   * place too far for this page's frame reloads onto it; the room follows through the URL. */
+  const goToPlayer = useCallback((id: string) => {
+    const target = runtimeRef.current?.getMultiplayerPeers().find((peer) => peer.id === id);
+    if (!target) {
+      notify('THEY ARE NOT SHOWING ON THE MAP YET');
+      return;
+    }
+    if (modeRef.current === 'bus') refuse('move');
+    else if (isFarFrom(WORLD_ORIGIN, target)) {
+      if (jumpFar(target, modeRef.current === 'vehicle' ? vehicleKind : null)) return;
+    } else if (!runtimeRef.current?.teleportTo(target.lng, target.lat)) refuse('move');
+    else notify(`WENT TO ${target.name.toUpperCase()}`);
+    closeOverlay();
+  }, [closeOverlay, jumpFar, notify, refuse, vehicleKind]);
   const spawnCar = useCallback(() => {
     const runtime = runtimeRef.current;
     if (runtime && !runtime.spawnCar()) refuse('car');
@@ -1416,6 +1456,9 @@ export default function App() {
           onLoadGame={loadGame}
           onPickOnMap={() => setTitleMapOpen(true)}
           onSettings={(trigger) => openOverlay('world', trigger)}
+          onRoadTrip={startRoadTrip}
+          playerName={playerName}
+          inviteRoom={roomFromSearch(window.location.search)}
         />
       ) : null}
 
@@ -1893,6 +1936,7 @@ export default function App() {
           <OverMap
             initialLng={mapStart.lng}
             initialLat={mapStart.lat}
+            friends={mapFriends}
             onSelect={(lng, lat) => {
               const runtime = runtimeRef.current;
               if (isFarFrom(WORLD_ORIGIN, { lng, lat })) {
@@ -1995,7 +2039,17 @@ export default function App() {
               writePlayerName(localStorage, name);
               setMultiplayerRoom(randomRoomCode());
             },
-            onLeave: () => setMultiplayerRoom(null),
+            onLeave: () => {
+              setMultiplayerRoom(null);
+              setChatLog([]);
+            },
+            chat: chatLog,
+            onSendChat: (text) => {
+              const sent = runtimeRef.current?.sendChat(text) ?? false;
+              if (sent) setChatLog((log) => [...log.slice(-49), { id: 'self', name: playerName || 'You', text: text.trim(), at: Date.now() }]);
+              return sent;
+            },
+            onGoTo: goToPlayer,
             onCopyLink: async () => {
               try {
                 await navigator.clipboard.writeText(withRoom(window.location.href, multiplayerRoom));

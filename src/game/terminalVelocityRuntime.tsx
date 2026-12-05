@@ -53,7 +53,7 @@ import {
   terrainHeightAtXZIndexed,
 } from '@/world/terrain/terrain';
 import { localToLngLat, lngLatToLocal } from '@/world/geo';
-import { MultiplayerClient, type MultiplayerSession, type MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
+import { MultiplayerClient, type ChatMessage, type MultiplayerSession, type MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import type { PeerState } from '@/game/multiplayer/protocol';
 import { RemotePlayersLayer } from '@/game/multiplayer/RemotePlayersLayer';
 import type { LngLat, LocalPoint, WorldData, WorldDataCorridor, WorldLabel, WorldRoad, WorldSource } from '@/world/types';
@@ -494,6 +494,12 @@ export interface TerminalVelocityRuntime {
   /** Joins a multiplayer room over Apinator, leaving any room already in;
    * null leaves. Progress and who else is there come back through onMultiplayer. */
   setMultiplayer(session: MultiplayerSession | null): void;
+  /** Says a line to the room; false when it was not sent (no room, not joined yet, empty,
+   * or too soon after the last line). */
+  sendChat(text: string): boolean;
+  /** Everyone else in the room and where they last said they were, for the map and for
+   * going to them. Empty outside a room. */
+  getMultiplayerPeers(): Array<{ id: string; name: string; lng: number; lat: number }>;
   /** A number key: draws that weapon, or puts it away if it is the one in hand. */
   selectWeapon(kind: WeaponKind): void;
   /** The touch button: holstered, crowbar, pistol, shotgun, holstered. */
@@ -582,6 +588,8 @@ interface RuntimeOptions {
   /** The multiplayer room's connection and who is in it (setMultiplayer), on every change;
    * null once the page has left the room. Never per state update: those go to the scene. */
   onMultiplayer?: (status: MultiplayerStatus | null) => void;
+  /** A line another player said in the room. */
+  onChat?: (message: ChatMessage) => void;
   /** The player changed a place (placeSave.ts): its door, its lights, a spot searched, its
    * find taken. Once per press of E there. App keeps and writes the save. */
   onPlaceMemory?: (id: string, memory: PlaceMemory) => void;
@@ -7249,7 +7257,7 @@ function TerminalVelocityScene({
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
   onStamina, onPickup, onVehicleKind, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
-  onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, onMultiplayer,
+  onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
   const control: RuntimeControl = {
     deferOpeningRide: deferOpeningRide === true,
@@ -7502,6 +7510,9 @@ export function createTerminalVelocityRuntime({
       control.multiplayer = new MultiplayerClient({
         ...session,
         toLocal: (lng, lat) => lngLatToLocal(WORLD_ORIGIN, { lng, lat }),
+        onChat: (message) => {
+          if (control.multiplayer === client) onChat?.(message);
+        },
         onStatus: (status) => {
           // A client replaced since is still closing its socket; what it says is stale.
           if (control.multiplayer === client) onMultiplayer?.(status);
@@ -7510,6 +7521,10 @@ export function createTerminalVelocityRuntime({
       const client = control.multiplayer;
       onMultiplayer?.(client.status());
     },
+    sendChat: (text) => control.multiplayer?.sendChat(text) ?? false,
+    getMultiplayerPeers: () => [...(control.multiplayer?.peers.values() ?? [])].flatMap((peer) => (
+      peer.lng === null || peer.lat === null ? [] : [{ id: peer.id, name: peer.name, lng: peer.lng, lat: peer.lat }]
+    )),
     useItem(slot) {
       control.inventoryRequests.push({ action: 'use', slot });
     },

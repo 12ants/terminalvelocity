@@ -18,6 +18,10 @@ export interface Snapshot {
   y: number;
   z: number;
   h: number;
+  /** PlayerMode and vehicle kind as of this state. Optional so a sample from before they
+   * were carried still reads; the reader keeps what it had. */
+  m?: string;
+  k?: string | null;
 }
 
 /** Two send intervals (125 ms) and a bit: one late event still finds a sample past the moment. */
@@ -82,6 +86,10 @@ export class SnapshotBuffer {
         out.y = lerp(a.y, b.y, f);
         out.z = lerp(a.z, b.z, f);
         out.h = wrapAngle(a.h + wrapAngle(b.h - a.h) * f);
+        // A mode is a step, not a blend: it changes when the position that goes with it
+        // is reached, so a box never appears before the peer is at the car.
+        out.m = a.m;
+        out.k = a.k;
         return true;
       }
     }
@@ -94,6 +102,8 @@ export class SnapshotBuffer {
     out.y = b.y + (b.y - a.y) * f;
     out.z = b.z + (b.z - a.z) * f;
     out.h = b.h;
+    out.m = b.m;
+    out.k = b.k;
     return true;
   }
 }
@@ -103,4 +113,6 @@ function copy(from: Snapshot, out: Omit<Snapshot, 't'>): void {
   out.y = from.y;
   out.z = from.z;
   out.h = from.h;
+  out.m = from.m;
+  out.k = from.k;
 }

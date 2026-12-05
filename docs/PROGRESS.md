@@ -61,6 +61,12 @@ detail lives in `logs/`; this is the standing summary.
   first slice on a self-hosted Node relay was replaced by this the same day. See
   [`multiplayer.md`](multiplayer.md) and
   [`logs/2026-12-05-multiplayer-rooms.md`](logs/2026-12-05-multiplayer-rooms.md).
+- Road trip (2026-12-05): the title screen's MULTIPLAYER hosts or joins a room and starts
+  at the wheel of a sedan at the start; chat in the game menu with incoming lines as HUD
+  notices; GO TO a player; players as named markers on the teleport map; sedans,
+  helicopters, airplanes and winnebagos drawn as their real models; a peer's ride changes
+  when its position arrives. See
+  [`logs/2026-12-05-road-trip.md`](logs/2026-12-05-road-trip.md).
 
 ## Player and vehicles from gta11
 
