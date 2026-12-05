@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { WorldLoading } from '@/ui/components/WorldLoading';
 import { LOADING_VERSES } from '@/game/loadingPoetry';
-import type { RuntimeStatus } from '@/game/nackaRuntime';
+import type { RuntimeStatus } from '@/game/terminalVelocityRuntime';
 
 const status = (patch: Partial<RuntimeStatus> = {}): RuntimeStatus => ({
   source: 'maplibre',

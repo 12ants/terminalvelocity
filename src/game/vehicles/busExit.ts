@@ -9,7 +9,7 @@ import { BUS_DOOR_BACK_Z, BUS_DOOR_FRONT_Z, BUS_DOOR_SIDE_X, BUS_FLOOR_Y } from 
 import type { BusPhase } from './busLifecycle';
 import type { CameraMode } from '@/game/camera/cameraModes';
 import type { OpeningHold } from '@/game/camera/openingCinematic';
-import type { PlayerMode } from '@/game/nackaRuntime';
+import type { PlayerMode } from '@/game/terminalVelocityRuntime';
 
 /**
  * How far past either end of the doorway, along the saloon, the rider can be for the

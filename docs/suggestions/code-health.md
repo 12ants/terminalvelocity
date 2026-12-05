@@ -16,7 +16,7 @@ invites an accidental `npm install` to "fix" it and desyncs the two.
 
 ## P0 — Add a minimal CI gate
 
-**Evidence.** There is no `.github/` directory; deployment runs through Workers Builds, but
+**Evidence.** There is no `.github/` directory; Vercel deploys every push, but
 nothing runs `pnpm check` on a pull request.
 
 **Suggestion.** Add a `.github/workflows/check.yml` that runs `pnpm check` (lint +
@@ -29,7 +29,7 @@ runner or on demand.
 
 ## P1 — Resolve the dead `GET_UP_BUTTON_ENABLED` flag
 
-**Evidence.** `src/game/nackaRuntime.tsx:701` sets `GET_UP_BUTTON_ENABLED = false`, and it
+**Evidence.** `src/game/terminalVelocityRuntime.tsx:701` sets `GET_UP_BUTTON_ENABLED = false`, and it
 gates two call sites (lines 3376 and 6651). The "get up" button is therefore unreachable.
 
 **Suggestion.** Either wire it to a setting and test it, or delete the flag and the two
@@ -62,8 +62,8 @@ one-line config change.
 
 ## P2 — Make the debug bridges discoverable
 
-**Evidence.** `?dev=1` installs `window.__NACKA_TUNNELS__`, `__NACKA_TRAFFIC__`,
-`__NACKA_PERFORMANCE__`, the bus rider bridge and the place bridge, each in its own module.
+**Evidence.** `?dev=1` installs `window.__TERMINALVELOCITY_TUNNELS__`, `__TERMINALVELOCITY_TRAFFIC__`,
+`__TERMINALVELOCITY_PERFORMANCE__`, the bus rider bridge and the place bridge, each in its own module.
 
 **Suggestion.** Add one line to `docs/README.md` listing the dev bridges and what each
 exposes, so a new test author finds them without grepping. The pattern is already consistent;

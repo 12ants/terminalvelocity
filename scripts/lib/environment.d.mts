@@ -11,9 +11,3 @@ export function playwrightBrowserRoots(
 ): string[];
 
 export function findHeadlessShells(roots: readonly string[], platform: string): { revision: number; path: string }[];
-
-export function wranglerConfigPaths(
-  env: Record<string, string | undefined>,
-  home: string,
-  platform: string,
-): string[];

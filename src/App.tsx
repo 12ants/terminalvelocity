@@ -1,12 +1,11 @@
 /**
- * Root UI shell for the Nacka preview: hosts the Three.js canvas (owned by
- * nackaRuntime) and the HUD chrome around it (speed readout, world/camera
+ * Root UI shell for the Terminal Velocity game: hosts the Three.js canvas (owned by
+ * terminalVelocityRuntime) and the HUD chrome around it (speed readout, world/camera
  * settings panel, nearby-places box, teleport overlay, dev performance/log panels).
  * This component owns no rendering itself — it only reflects/drives runtime state.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SpeedInsights } from '@vercel/speed-insights/react';
-import { createNackaRuntime, type CameraMode, type InspectionHit, type NearbyItem, type NackaRuntime, type PlayerMode, type RuntimeStatus } from '@/game/nackaRuntime';
+import { createTerminalVelocityRuntime, type CameraMode, type InspectionHit, type NearbyItem, type TerminalVelocityRuntime, type PlayerMode, type RuntimeStatus } from '@/game/terminalVelocityRuntime';
 import type { WorldSource } from '@/world/types';
 import { applyQualityPreset, GRASS_AVAILABLE, loadRenderOptions, matchesQualityPreset, saveRenderOptions, type RenderOptions, type RenderQuality } from '@/world/render/renderOptions';
 import { advanceTimeOfDay } from '@/world/render/timeOfDay';
@@ -83,7 +82,7 @@ import {
   stepStoryEngine,
   type QuestLogEntry,
 } from '@/story/storyEngine';
-import nackaOpeningProject from '@/story/projects/nacka-opening.json';
+import terminalVelocityOpeningProject from '@/story/projects/terminalvelocity-opening.json';
 import type { StoryProject } from '@/story/types';
 import { CAMP_LOCATION } from '@/game/quests/bonfireCamp';
 import { GameMenu } from '@/ui/components/GameMenu';
@@ -92,7 +91,7 @@ import { VehicleSpawnMenu } from '@/ui/components/VehicleSpawnMenu';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 import { installPerformanceBridge } from '@/performance/installPerformanceBridge';
-import { resetNackaProgress, resetNackaStorage } from '@/game/resetGame';
+import { resetTerminalVelocityProgress, resetTerminalVelocityStorage } from '@/game/resetGame';
 import {
   clearResume, loadSaveSlots, prepareLoad, readResume, writeResume, writeSaveSlot, type SavedGame,
 } from '@/game/saveGame';
@@ -158,7 +157,7 @@ const QUALITY_OPTIONS: Array<{
   // Switched off for now (GRASS_AVAILABLE): no switch for what cannot be had.
   ...(GRASS_AVAILABLE ? [{ key: 'grass' as const, label: 'Grass' }] : []),
 ];
-// The story projects evaluated live by item 11's engine. Just nacka-opening for now —
+// The story projects evaluated live by item 11's engine. Just terminalvelocity-opening for now —
 // a second authored project (e.g. item 15's stable quest) would simply join this array.
 /** How long a load's resume waits for the opening ride to be leavable: a few seconds, far
  * past the frame or two it takes, and short of leaving a player looking at a film with no
@@ -166,8 +165,8 @@ const QUALITY_OPTIONS: Array<{
 const RESUME_TRIES = 20;
 const RESUME_RETRY_MS = 250;
 
-const STORY_PROJECTS: readonly StoryProject[] = [nackaOpeningProject as unknown as StoryProject];
-// Where 'ryssbergen-camp', the one authored place nacka-opening uses, actually is in
+const STORY_PROJECTS: readonly StoryProject[] = [terminalVelocityOpeningProject as unknown as StoryProject];
+// Where 'ryssbergen-camp', the one authored place terminalvelocity-opening uses, actually is in
 // local space — resolved once since WORLD_ORIGIN/CAMP_LOCATION never move at runtime.
 // Left out while the camp is switched off, so its beat has nowhere to fire.
 const STORY_PLACES: Readonly<Record<string, LocalPoint>> = CAMP_ENABLED
@@ -177,7 +176,7 @@ const resolveStoryPlace = (placeId: string): LocalPoint | null => STORY_PLACES[p
 
 export default function App() {
   const hostRef = useRef<HTMLDivElement>(null);
-  const runtimeRef = useRef<NackaRuntime | null>(null);
+  const runtimeRef = useRef<TerminalVelocityRuntime | null>(null);
   /** The ENTER button the runtime floats over a vehicle in reach — see setEnterButton. */
   const enterButtonRef = useRef<HTMLButtonElement | null>(null);
   /** The game menu's button in the top-right corner, where focus goes back to when an
@@ -282,7 +281,7 @@ export default function App() {
   const [storyFlags, setStoryFlags] = useState<string[]>(() => [...initialStoryEngine.runtime.flags]);
   /** Flags set by something the player did rather than by a beat's trigger. On the engine's
    * own runtime, unlike the monkey-cage reveal's, so a beat can require them and they are
-   * saved with the rest of the story. Each is declared in nacka-opening.json. */
+   * saved with the rest of the story. Each is declared in terminalvelocity-opening.json. */
   const recordStoryFlags = useCallback((flags: readonly string[]) => {
     for (const flag of flags) setFlag(storyEngineRef.current.runtime, flag);
     setStoryFlags([...storyEngineRef.current.runtime.flags]);
@@ -592,7 +591,7 @@ export default function App() {
   useEffect(() => {
     if (!hostRef.current) return;
     const performanceBridge = installPerformanceBridge();
-    const runtime = createNackaRuntime({
+    const runtime = createTerminalVelocityRuntime({
       host: hostRef.current,
       onStatus: (status) => {
         setStatus(status);
@@ -792,7 +791,7 @@ export default function App() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const confirmReset = useCallback(() => {
     resettingRef.current = true;
-    const { failed } = resetNackaStorage(localStorage);
+    const { failed } = resetTerminalVelocityStorage(localStorage);
     if (failed.length > 0) {
       // Persistence is best-effort elsewhere in this app; surfacing a failed deletion
       // here is the one place the backlog asks for it to be reported rather than
@@ -817,7 +816,7 @@ export default function App() {
    * guard as the full reset so a throttled write cannot put the save straight back. */
   const startNewGame = useCallback(() => {
     resettingRef.current = true;
-    const { failed } = resetNackaProgress(localStorage);
+    const { failed } = resetTerminalVelocityProgress(localStorage);
     if (failed.length > 0) {
       window.alert(`Could not start a new game: ${failed.join(', ')}`);
       resettingRef.current = false;
@@ -1206,7 +1205,7 @@ export default function App() {
   const onTitle = titleOpen && !resume;
 
   return (
-    <main className={cameraMode === 'cinematic' ? 'nacka-shell is-cinematic' : 'nacka-shell'}>
+    <main className={cameraMode === 'cinematic' ? 'terminalvelocity-shell is-cinematic' : 'terminalvelocity-shell'}>
       <div
         ref={hostRef}
         data-testid="three-world"
@@ -1962,7 +1961,6 @@ export default function App() {
         />
       ) : null}
 
-      <SpeedInsights />
     </main>
   );
 }

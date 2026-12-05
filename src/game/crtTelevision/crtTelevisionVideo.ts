@@ -77,7 +77,7 @@ export function createCrtVideo(
       start();
     })
     .catch((error: unknown) => {
-      if (!disposed) console.warn('[nacka] the CRT clip failed to load; the screen stays dark', error);
+      if (!disposed) console.warn('[terminalvelocity] the CRT clip failed to load; the screen stays dark', error);
     });
 
   return {

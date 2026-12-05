@@ -12,7 +12,7 @@
 // their own world load, but the tile cache is in-process only, so that cost is the same
 // either way, and a failure is now isolated and re-runnable on its own.
 //
-// Requires the dev server: `pnpm dev` (http://127.0.0.1:7777).
+// Requires the dev server: `pnpm dev` (http://127.0.0.1:3000).
 //
 // Usage:
 //   node scripts/capture-screenshots.mjs [outputDir] [name...]
@@ -22,7 +22,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
-const url = process.env.NACKA_URL ?? 'http://127.0.0.1:7777';
+const url = process.env.TERMINALVELOCITY_URL ?? 'http://127.0.0.1:3000';
 const [outputDir = '.', ...only] = process.argv.slice(2);
 
 /**

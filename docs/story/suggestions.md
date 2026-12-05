@@ -6,7 +6,7 @@ would hang on, because the premise notes are already ahead of the engine and the
 question now is which beat is nearest to being playable.
 
 This is opinion. The agreed structure for this folder is the scaffold design in
-[`../superpowers/specs/2026-08-01-story-structure-scaffold-design.md`](../superpowers/specs/2026-08-01-story-structure-scaffold-design.md);
+`../superpowers/specs/2026-08-01-story-structure-scaffold-design.md`;
 these suggestions are meant to fill it, not to replace it. Engineering suggestions are in
 [`../2026-08-01-suggestions.md`](../2026-08-01-suggestions.md).
 

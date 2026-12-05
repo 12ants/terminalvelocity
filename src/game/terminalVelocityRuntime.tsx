@@ -1,15 +1,15 @@
 /**
- * Owns the Nacka preview's react-three-fiber scene, camera, and car-driving loop.
+ * Owns the Terminal Velocity game's react-three-fiber scene, camera, and car-driving loop.
  * Streams MapLibre live tile data into threeWorld as the camera moves, independent of
  * any physics engine — the car here is simple
  * kinematic integration (velocity/heading), not Rapier.
  *
- * `createNackaRuntime` keeps the exact same imperative API it had before this file
+ * `createTerminalVelocityRuntime` keeps the exact same imperative API it had before this file
  * became R3F-based (App.tsx and its test mock both depend on that): it mounts a
  * private React root (via ReactDOM.createRoot) into `host`, rendering a <Canvas>-based
  * scene tree, and bridges the imperative setSource/setRenderOptions/setCameraMode/
  * setTimeOfDay/teleportTo calls into it. `<Canvas>` creates its
- * WebGL context asynchronously relative to createNackaRuntime returning, so those
+ * WebGL context asynchronously relative to createTerminalVelocityRuntime returning, so those
  * setters always write into a plain mutable `control` object first (read fresh every
  * frame by useFrame, exactly like this file's pre-R3F closure variables) — once the
  * scene is actually ready it replays `control`'s current values, so nothing is lost
@@ -255,7 +255,7 @@ import {
   resolveCampPoint, speak, type CampSeat, type CampVoiceState,
 } from '@/game/quests/bonfireCamp';
 import { createBonfireCamp, type BonfireCampModel } from '@/game/quests/bonfireModel';
-import { installBusRiderDebugBridge, type NackaBusRiderSnapshot } from '@/game/vehicles/busRiderDebugBridge';
+import { installBusRiderDebugBridge, type TerminalVelocityBusRiderSnapshot } from '@/game/vehicles/busRiderDebugBridge';
 import { isDevModeEnabled } from './devMode';
 import { isSystemLogging, logSystem, pushLog, setSystemLogging, type SystemLogCategory } from './gameLogger';
 import {
@@ -352,7 +352,7 @@ export interface RuntimeStatus {
   groundShown?: boolean;
 }
 
-export interface NackaRuntime {
+export interface TerminalVelocityRuntime {
   setSource(source: WorldSource): void;
   setRenderOptions(options: RenderOptions): void;
   setCameraMode(mode: CameraMode): void;
@@ -375,7 +375,7 @@ export interface NackaRuntime {
   teleportTo(lng: number, lat: number): boolean;
   spawnRandomPlace(): boolean;
   /** Can silently do nothing: the scene is created a microtask after
-   * createNackaRuntime returns (see this file's top comment), so a confirm that beats
+   * createTerminalVelocityRuntime returns (see this file's top comment), so a confirm that beats
    * scene readiness has nothing to start on, and an empty path is rejected outright.
    * Neither case is a problem for callers, because a ride that does not begin
    * announces no onMode/onCameraMode and so leaves the HUD exactly as it was. */
@@ -759,7 +759,7 @@ const TRAFFIC_MIN_PLAYER_DISTANCE = 18;
 const TRAFFIC_SPAWN_INTERVAL_MS = 900;
 
 /**
- * Getting into or out of the onana car as a sequence of boxman clips (vehicleMoves.ts),
+ * Getting into or out of the game's own car as a sequence of boxman clips (vehicleMoves.ts),
  * framed on the car. The gta11 vehicles have their own, driven by the seat, entrance and
  * door markers in their GLBs (gtaVehicleInteraction.ts).
  */
@@ -789,12 +789,12 @@ interface FootScriptTick {
 }
 const NO_FOOT_SCRIPT: FootScriptTick = { pace: 0, hold: false, clip: null };
 
-/** The onana car's footprint and the spot by its driver's door a walker gets in from:
+/** The game's own car's footprint and the spot by its driver's door a walker gets in from:
  * beside the front seat, half a metre off the side, rather than at the 2.4m the pill is
  * set down at on the way out, which would leave it vanishing from a stride away. */
 const CAR_FOOTPRINT: BoxFootprint = { halfWidth: 1.05, halfLength: 2.25 };
 const CAR_DOOR_STAND = { x: 1.6, z: 0.3 } as const;
-/** The onana car's driver's seat, in its frame. */
+/** The game's own car's driver's seat, in its frame. */
 const CAR_SEAT = { x: 0.42, z: 0.2 } as const;
 /** How fast the walker turns onto the next leg of a walk to a door, rad/s: brisker than
  * the steering keys, since it is lining up a few strides rather than driving a course. */
@@ -983,7 +983,7 @@ const SHADOW_CAMERA_NEAR = Math.max(1, SUN_DISTANCE - SHADOW_CAMERA_HALF_DEPTH);
 const SHADOW_CAMERA_FAR = SUN_DISTANCE + SHADOW_CAMERA_HALF_DEPTH;
 
 /**
- * Plain mutable state shared between the imperative NackaRuntime API (called from
+ * Plain mutable state shared between the imperative TerminalVelocityRuntime API (called from
  * App.tsx, outside React) and the R3F scene tree mounted inside it. Deliberately not
  * React state for these fields — they're read fresh every frame inside useFrame,
  * exactly like the plain closure variables this file used before it was R3F-based, so
@@ -1054,8 +1054,8 @@ interface RuntimeControl {
 }
 
 /**
- * Imperative operations WorldScene exposes back to createNackaRuntime once the R3F
- * Canvas/scene actually exist. Each NackaRuntime setter always writes into `control`
+ * Imperative operations WorldScene exposes back to createTerminalVelocityRuntime once the R3F
+ * Canvas/scene actually exist. Each TerminalVelocityRuntime setter always writes into `control`
  * first regardless of whether this is available yet; once it becomes available,
  * whatever's currently in `control` is replayed once — see this file's top comment.
  */
@@ -2181,7 +2181,7 @@ function WorldScene({
         if (record?.properties) record.properties.kind = id;
         if (isDevModeEnabled()) pushLog('info', 'load', `${id} model ready`);
       }).catch((error: unknown) => {
-        console.error(`[nacka] ${id} model failed to load`, error);
+        console.error(`[terminalvelocity] ${id} model failed to load`, error);
         // Left wanting it, a second choice of the same body would be ignored for good.
         if (load === characterLoad) characterWanted = characterShown;
       });
@@ -2233,7 +2233,7 @@ function WorldScene({
         blobReadyRef.current = true;
         if (isDevModeEnabled()) pushLog('info', 'load', 'blob character model ready');
       }).catch((error: unknown) => {
-        console.error('[nacka] blob character model failed to load', error);
+        console.error('[terminalvelocity] blob character model failed to load', error);
       });
     }
 
@@ -2255,7 +2255,7 @@ function WorldScene({
         horseReadyRef.current = true;
         if (isDevModeEnabled()) pushLog('info', 'load', 'horse model ready');
       }).catch((error: unknown) => {
-        console.error('[nacka] horse model failed to load', error);
+        console.error('[terminalvelocity] horse model failed to load', error);
       });
     }
 
@@ -2375,7 +2375,7 @@ function WorldScene({
       stamina: () => ({ current: staminaRef.current.current, max: staminaRef.current.max }),
     });
     const disposeBusRiderDebugBridge = installBusRiderDebugBridge({
-      read: (): NackaBusRiderSnapshot | null => {
+      read: (): TerminalVelocityBusRiderSnapshot | null => {
         const bus = busRef.current;
         const activePerson = personRef.current;
         if (!bus || !activePerson) return null;
@@ -3939,7 +3939,7 @@ function WorldScene({
     const spawnTrafficAt = async (spot: TrafficSpot, groundY: number, cellKey: string) => {
       const model = TRAFFIC_MODELS[spot.modelIndex];
       const object = await instantiateTrafficScene(model).catch((error: unknown) => {
-        console.error(`[nacka] traffic model ${model.file} failed to load`, error);
+        console.error(`[terminalvelocity] traffic model ${model.file} failed to load`, error);
         return null;
       });
       if (!object || disposedRef.current) return false;
@@ -4040,7 +4040,7 @@ function WorldScene({
       if (!canRelocateWorld(busLifecycleRef.current)) return false;
       if (controlRef.current.mode === 'bus') return false;
       const sceneObject = await instantiateGtaVehicleScene(kind).catch((error: unknown) => {
-        console.error(`[nacka] ${kind} model failed to load`, error);
+        console.error(`[terminalvelocity] ${kind} model failed to load`, error);
         return null;
       });
       if (!sceneObject || disposedRef.current) return false;
@@ -4139,7 +4139,7 @@ function WorldScene({
       // per-vertex floor still applies), but that clipping must not pass silently — see
       // backlog item 2's "no silent corner clipping is accepted".
       if (profile.infeasible.length) {
-        console.warn(`[nacka bus] ${describeInfeasibility(profile.infeasible)}`);
+        console.warn(`[terminalvelocity bus] ${describeInfeasibility(profile.infeasible)}`);
       }
       busProfileRef.current = profile;
       busTraveledRef.current = 0;
@@ -4438,7 +4438,7 @@ function WorldScene({
           // Silent by design (see beginOpeningRide's docstring), but a warning still belongs
           // here so a routing regression shows up in the console instead of only as "the
           // opening starts on foot".
-          console.warn(`[nacka bus] opening ride route unavailable: ${route.reason}`);
+          console.warn(`[terminalvelocity bus] opening ride route unavailable: ${route.reason}`);
           standAtStart();
         }
         callbacksRef.current.onStatus(readyStatus);
@@ -4465,7 +4465,7 @@ function WorldScene({
         openingRidePhaseRef.current = 'done';
         if (disposedRef.current || openingRideController.signal.aborted) return;
         if (route.ok) applyStartBusRide(route.path, route.signalStops, true);
-        else console.warn(`[nacka bus] opening ride route unavailable: ${route.reason}`);
+        else console.warn(`[terminalvelocity bus] opening ride route unavailable: ${route.reason}`);
       });
       return true;
     };
@@ -7114,14 +7114,14 @@ function WorldScene({
  * `{enabled: false, type: PCFSoftShadowMap}` when the prop is omitted) via an internal
  * effect that runs on *every* Canvas re-render, with no dependency array. An
  * imperative one-time mutation would keep getting silently overwritten back to that
- * default the next time anything causes NackaScene to re-render — this constant,
+ * default the next time anything causes TerminalVelocityScene to re-render — this constant,
  * passed through reactive `shadows` state (see shadowsEnabled below), is instead the
  * single source of truth R3F itself keeps reapplying, so every reapplication is a
  * harmless no-op instead of a regression.
  */
 const SHADOW_CONFIG = { type: WORLD_SHADOW_MAP_TYPE };
 
-function NackaScene({
+function TerminalVelocityScene({
   control,
   callbacks,
   onReady,
@@ -7173,11 +7173,11 @@ function NackaScene({
   );
 }
 
-export function createNackaRuntime({
+export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
   onStamina, onPickup, onVehicleKind, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
   onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide,
-}: RuntimeOptions): NackaRuntime {
+}: RuntimeOptions): TerminalVelocityRuntime {
   const control: RuntimeControl = {
     deferOpeningRide: deferOpeningRide === true,
     source: 'maplibre',
@@ -7229,7 +7229,7 @@ export function createNackaRuntime({
   // Both creation and disposal are deferred by one microtask, not just disposal —
   // under StrictMode's dev-only double-invoke (mount → cleanup → mount, all
   // synchronous within one flush), a synchronous createRoot(host) here plus a
-  // deferred-only unmount() would let the *second* createNackaRuntime call's
+  // deferred-only unmount() would let the *second* createTerminalVelocityRuntime call's
   // createRoot(host) run before the first instance's deferred unmount had executed —
   // two roots on the same container, which React rejects ("You are calling
   // ReactDOMClient.createRoot() on a container that has already been passed to
@@ -7240,7 +7240,7 @@ export function createNackaRuntime({
   queueMicrotask(() => {
     reactRoot = createRoot(host);
     reactRoot.render(
-      <NackaScene
+      <TerminalVelocityScene
         control={control}
         callbacks={callbacks}
         onReady={(api) => {

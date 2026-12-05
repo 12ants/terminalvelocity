@@ -9,7 +9,7 @@ The gaps are in E2E reliability, coverage visibility, and the hardware the numbe
 
 - `e2e/street-follow.spec.ts:22` — `.world-curtain` never reaches 0 within
   `WORLD_READY_TIMEOUT` (240 s).
-- `e2e/tunnels.spec.ts:56` — `window.__NACKA_TUNNELS__.track().sleepers` stays 0 for 60 s.
+- `e2e/tunnels.spec.ts:56` — `window.__TERMINALVELOCITY_TUNNELS__.track().sleepers` stays 0 for 60 s.
 
 Both are "world not ready in time" waits under software WebGL, not logic failures, but a
 gate that is red on `main` teaches people to ignore it.
@@ -50,7 +50,7 @@ one can be entered and driven.
 
 **Suggestion.** Extend the spec (or add one) to walk to the nearest car, press E, assert the
 mode becomes `driving`, drive a few metres, and exit. The dev bridge
-(`window.__NACKA_TRAFFIC__`) already exposes the list; add a `nearest()` helper if needed.
+(`window.__TERMINALVELOCITY_TRAFFIC__`) already exposes the list; add a `nearest()` helper if needed.
 
 **Effort.** M. **Risk.** Medium (software-WebGL timing); keep it `@lean` and generous.
 

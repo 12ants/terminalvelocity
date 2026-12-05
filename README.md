@@ -1,4 +1,7 @@
-A game in development, built with AI assistance: a Three.js open-world driving and walking game generated from OpenStreetMap data. Split from the 
+# Terminal Velocity
+
+A game in development, built with AI assistance: a Three.js open-world driving and walking
+game in a Stockholm generated from OpenStreetMap data.
 
 One Three.js scene renders everything: ground, water, parks, roads, buildings with
 procedural facades, street furniture, vegetation, lighting, signalised junctions, vehicles
@@ -55,8 +58,15 @@ pnpm test:all   # check + Playwright end-to-end, the full gate
 ```
 
 `pnpm test:e2e` starts its own dev server. To use a different Chromium, set
-`NACKA_E2E_CHROMIUM` (and optionally `NACKA_E2E_CHROMIUM_ARGS`); `pnpm doctor` suggests it
+`TERMINALVELOCITY_E2E_CHROMIUM` (and optionally `TERMINALVELOCITY_E2E_CHROMIUM_ARGS`); `pnpm doctor` suggests it
 when the pinned browser is missing. Full command list: [`AGENTS.md`](AGENTS.md#quick-reference).
+
+## Deploy
+
+Vercel builds and hosts the game from this repository: pushes to `main` go to production,
+other branches and pull requests get preview deployments. The configuration is
+[`vercel.json`](vercel.json) (build command `pnpm run build:release`, output `dist/`, cache
+headers, no SPA rewrite); see "Deploying" in [`AGENTS.md`](AGENTS.md#deploying).
 
 ## Working with AI agents
 

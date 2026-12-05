@@ -1,7 +1,7 @@
 /**
  * Depth bias that survives the logarithmic depth buffer.
  *
- * The scene runs with `logarithmicDepthBuffer: true` (see the Canvas in nackaRuntime),
+ * The scene runs with `logarithmicDepthBuffer: true` (see the Canvas in terminalVelocityRuntime),
  * which is what keeps ground, landuse and roads apart at a kilometre with a 0.1m near
  * plane. The catch is that three.js implements it by having *every* fragment shader write
  * `gl_FragDepth`:

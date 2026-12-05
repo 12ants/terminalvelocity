@@ -1,9 +1,9 @@
-# Onana
+# Terminal Velocity
 
 A game in development, built with AI assistance: a Three.js open-world driving, riding
 and walking game in a Stockholm generated from OpenStreetMap vector tiles. One
 `WebGLRenderer` scene renders the whole world; React is a DOM overlay that renders no 3D.
-Split from the `nacka` repo on 2026-10-28 without its Author Studio.
+Deployed on Vercel from this repository (`vercel.json`).
 
 [`AGENTS.md`](AGENTS.md) is the long form of everything below, including the source
 layout, and is worth reading in full before a first change.
@@ -22,7 +22,7 @@ is what exists, [`docs/todo/`](docs/todo/README.md) is what does not, a file per
 
 ## Working agreements
 
-- **Use pnpm.** `npm` and `yarn` are rejected by a `preinstall` guard.
+- **Use pnpm.** `pnpm-lock.yaml` is the one lockfile; do not add an npm or yarn one.
 - **Branch or worktree before you work.**
 - **Run `pnpm check` and `pnpm test:lean` before claiming something is done**, and report
   the counts. `pnpm check` is lint, type-check and Vitest, the fast loop; `test:lean` adds
@@ -41,12 +41,13 @@ is what exists, [`docs/todo/`](docs/todo/README.md) is what does not, a file per
   failure mode a constant or a guard exists to prevent, not what the line does.
 
 Cloud sessions are set up by a SessionStart hook (`scripts/bootstrap.sh --agent`). If
-something is missing, `rtk pnpm doctor` says what and how to fix it. Deploys go to
-Cloudflare through `wrangler.jsonc`; see "Deploying" in AGENTS.md before running one.
+something is missing, `rtk pnpm doctor` says what and how to fix it. Deploys are Vercel's:
+every push to `main` goes to production, every other branch gets a preview; see
+"Deploying" in AGENTS.md.
 
 ```bash
 rtk pnpm doctor      # what is missing, and how to fix it
-rtk pnpm dev         # dev server on http://127.0.0.1:7777
+rtk pnpm dev         # dev server on http://127.0.0.1:3000
 rtk pnpm check       # lint + typecheck + Vitest, the fast gate
 rtk pnpm test        # Vitest unit/component tests only
 rtk pnpm typecheck   # tsc --noEmit over src/, tests/ and e2e/

@@ -40,7 +40,7 @@ function createRuntime(): PerformanceBridgeRuntime {
 }
 
 afterEach(() => {
-  delete window.__NACKA_PERFORMANCE__;
+  delete window.__TERMINALVELOCITY_PERFORMANCE__;
 });
 
 describe('installPerformanceBridge', () => {
@@ -52,12 +52,12 @@ describe('installPerformanceBridge', () => {
 
   it('leaves normal page loads without a global or sampler', () => {
     expect(installPerformanceBridge({ target: window, search: '' })).toBeNull();
-    expect(window.__NACKA_PERFORMANCE__).toBeUndefined();
+    expect(window.__TERMINALVELOCITY_PERFORMANCE__).toBeUndefined();
   });
 
   it('rejects calls before runtime readiness with a stable code', async () => {
     const installation = installPerformanceBridge({ target: window, search: '?perfCapture=1' });
-    const bridge = window.__NACKA_PERFORMANCE__;
+    const bridge = window.__TERMINALVELOCITY_PERFORMANCE__;
     expect(installation).not.toBeNull();
     expect(bridge?.schemaVersion).toBe(PERFORMANCE_BRIDGE_SCHEMA_VERSION);
 
@@ -68,7 +68,7 @@ describe('installPerformanceBridge', () => {
 
   it('wraps the runtime capture API after ready and removes its global on cleanup', async () => {
     const installation = installPerformanceBridge({ target: window, search: '?perfCapture=1' });
-    const bridge = window.__NACKA_PERFORMANCE__;
+    const bridge = window.__TERMINALVELOCITY_PERFORMANCE__;
     const runtime = createRuntime();
     if (!installation || !bridge) throw new Error('bridge should be installed');
 
@@ -82,6 +82,6 @@ describe('installPerformanceBridge', () => {
     expect(runtime.stopPerformanceCapture).toHaveBeenCalledOnce();
 
     installation.dispose();
-    expect(window.__NACKA_PERFORMANCE__).toBeUndefined();
+    expect(window.__TERMINALVELOCITY_PERFORMANCE__).toBeUndefined();
   });
 });

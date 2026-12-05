@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from 'react';
-import type { NackaRuntime } from '@/game/nackaRuntime';
+import type { TerminalVelocityRuntime } from '@/game/terminalVelocityRuntime';
 import type { PerformanceCaptureSnapshot } from '@/performance/performanceCapture';
 
 const POLL_MS = 500;
@@ -12,7 +12,7 @@ function fpsClass(fps: number): string {
 
 /**
  * Replaces the old r3f-perf overlay. Rather than sample anything itself, it
- * drives the capture pipeline nackaRuntime.tsx already ships for ?perfCapture=1
+ * drives the capture pipeline terminalVelocityRuntime.tsx already ships for ?perfCapture=1
  * automation (see performanceCapture.ts) — start on mount, poll a snapshot,
  * stop on unmount — so this is a pure reader of already-tested infrastructure.
  */
@@ -20,13 +20,13 @@ export function DevPerfPanel({
   runtimeRef,
   onClose,
 }: {
-  runtimeRef: RefObject<NackaRuntime | null>;
+  runtimeRef: RefObject<TerminalVelocityRuntime | null>;
   onClose: () => void;
 }) {
   const [snapshot, setSnapshot] = useState<PerformanceCaptureSnapshot | null>(null);
 
   useEffect(() => {
-    let captureRuntime: NackaRuntime | null = null;
+    let captureRuntime: TerminalVelocityRuntime | null = null;
     const tryStart = () => {
       if (captureRuntime || !runtimeRef.current) return;
       captureRuntime = runtimeRef.current;

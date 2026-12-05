@@ -6,7 +6,7 @@
  * impulse that only shows up next tick.
  *
  * Deliberately not routed through `PhysicsWorld.step`'s own broadphase/solver: the pill
- * is a positionally-driven body (see `carryDrivenBody` in nackaRuntime.tsx) whose pose
+ * is a positionally-driven body (see `carryDrivenBody` in terminalVelocityRuntime.tsx) whose pose
  * is overwritten from the model every tick, so any velocity-based correction the solver
  * made would be discarded before it ever reached the model. This resolves the *desired*
  * position against the world before the model commits to it instead.

@@ -25,7 +25,7 @@ import { WINDOW_SILL_HEIGHT, type FacadeLayout } from './facadeLayout';
 import type { FacadeOrnament, OrnamentStyle } from './facadeOrnament';
 import type { FacadeProfile } from './buildingFacade';
 import type { FacadeDoorRecord } from './doorPlacement';
-import type { NackaFacadeBuilding, NackaFacadeWall } from './facadeRecords';
+import type { TerminalVelocityFacadeBuilding, TerminalVelocityFacadeWall } from './facadeRecords';
 import { WALL_OUTWARD_STANDOFF } from './facadeQuad';
 import { withLodFade, type LodFadeUniforms } from '@/world/render/lodFade';
 import { parsedColor } from '@/world/render/parsedColor';
@@ -217,7 +217,7 @@ export function resolveBalconies(input: {
 }
 
 interface BalconyPlacement {
-  wall: NackaFacadeWall;
+  wall: TerminalVelocityFacadeWall;
   kind: BalconyKind;
   centerX: number;
   /** Floor level above the wall's base. */
@@ -227,7 +227,7 @@ interface BalconyPlacement {
 }
 
 /** Every balcony of `buildings`, in building order, at most `limit`. */
-export function collectBalconies(buildings: readonly NackaFacadeBuilding[], limit = MAX_BALCONIES): BalconyPlacement[] {
+export function collectBalconies(buildings: readonly TerminalVelocityFacadeBuilding[], limit = MAX_BALCONIES): BalconyPlacement[] {
   const placements: BalconyPlacement[] = [];
   for (const building of buildings) {
     for (const wall of building.walls) {
@@ -297,7 +297,7 @@ function railingGeometry(): THREE.BufferGeometry {
  * the solid parapets, one for the iron railings. Colours are per instance.
  */
 export function addBalconies(
-  buildings: readonly NackaFacadeBuilding[],
+  buildings: readonly TerminalVelocityFacadeBuilding[],
   group: THREE.Group,
   meshes: THREE.InstancedMesh[],
   materials: Map<string, THREE.MeshStandardMaterial>,
@@ -327,7 +327,7 @@ export function addBalconies(
     color: (placement: BalconyPlacement) => string;
   }> = [
     {
-      name: 'nacka-facades:balcony-slabs',
+      name: 'terminalvelocity-facades:balcony-slabs',
       geometry: slabGeometry(),
       material: materialFor('balcony-slab', 0.92),
       items: placements,
@@ -338,7 +338,7 @@ export function addBalconies(
       color: (placement) => SLAB_COLORS[placement.kind],
     },
     {
-      name: 'nacka-facades:balcony-parapets',
+      name: 'terminalvelocity-facades:balcony-parapets',
       geometry: parapetGeometry(),
       material: materialFor('balcony-parapet', 0.8),
       items: solid,
@@ -349,7 +349,7 @@ export function addBalconies(
       color: (placement) => BALCONY_PALETTE[placement.kind][placement.swatch],
     },
     {
-      name: 'nacka-facades:balcony-railings',
+      name: 'terminalvelocity-facades:balcony-railings',
       geometry: railingGeometry(),
       material: materialFor('balcony-railing', 0.55, 0.4),
       items: iron,

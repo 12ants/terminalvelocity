@@ -174,9 +174,9 @@ export function loadStoryEngine(serialized: SerializedStoryEngine): StoryEngineS
 }
 
 /** localStorage key the engine's snapshot lives under — registered with
- * `NACKA_STORAGE_KEYS` in resetGame.ts so "reset all settings" clears quest progress
- * along with everything else Nacka owns. */
-export const STORY_ENGINE_STORAGE_KEY = 'nacka.story.v1';
+ * `TERMINALVELOCITY_STORAGE_KEYS` in resetGame.ts so "reset all settings" clears quest progress
+ * along with everything else the game owns. */
+export const STORY_ENGINE_STORAGE_KEY = 'terminalvelocity.story.v1';
 
 /** Reads a previously-saved snapshot, or a fresh engine if there is none or it is
  * corrupt — a broken save should start the story over, not crash the app. */

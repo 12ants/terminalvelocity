@@ -9,7 +9,7 @@
  */
 import type { LocalPoint } from '@/world/types';
 import { doorZone, ornamentUnit, shopfrontLevels, SIGN_PALETTE, solveShopfrontBays } from './facadeOrnament';
-import type { NackaFacadeWall } from './facadeRecords';
+import type { TerminalVelocityFacadeWall } from './facadeRecords';
 
 export interface AwningRecord {
   /** Centre along the wall from its start. */
@@ -48,7 +48,7 @@ export type FrontageClear = (centerX: number, width: number, depth: number) => b
  * a store without one. Each takes the deepest of the full and the shallow depth that
  * `clear` allows, and none where neither is clear.
  */
-export function resolveAwnings(buildingId: string, wall: NackaFacadeWall, clear?: FrontageClear): AwningRecord[] {
+export function resolveAwnings(buildingId: string, wall: TerminalVelocityFacadeWall, clear?: FrontageClear): AwningRecord[] {
   const shopfront = wall.ornament?.shopfront;
   const hasDoorAwning = wall.door !== undefined && wall.family === 'store';
   if (!shopfront?.awnings && !hasDoorAwning) return [];
@@ -82,7 +82,7 @@ export function resolveAwnings(buildingId: string, wall: NackaFacadeWall, clear?
 /** The plan of a strip standing out of `wall`, for asking whether it is clear of
  * something on the ground. */
 export function frontageStrip(
-  wall: Pick<NackaFacadeWall, 'centerX' | 'centerZ' | 'width' | 'yaw' | 'outwardX' | 'outwardZ'>,
+  wall: Pick<TerminalVelocityFacadeWall, 'centerX' | 'centerZ' | 'width' | 'yaw' | 'outwardX' | 'outwardZ'>,
   centerX: number,
   width: number,
   depth: number,

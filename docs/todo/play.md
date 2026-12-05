@@ -95,7 +95,7 @@ a `logs/` entry.
   state. A car in the water also sinks straight down from where it stopped rather than
   floating and drifting first — buoyancy would have to reach the physics layer.
 - The car's drowning sequence cannot be reached by playing: car mode is off
-  (`CAR_ENABLED = false` in `nackaRuntime.tsx`). It is wired and tested and takes effect
+  (`CAR_ENABLED = false` in `terminalVelocityRuntime.tsx`). It is wired and tested and takes effect
   the moment the car is put back in the scene.
 - ~~The terrain relief is derived from landuse kinds, not from any elevation model.~~ Real
   topography now lies under it (elevation.ts); the relief stays as the landuse's texture.
@@ -114,7 +114,7 @@ a `logs/` entry.
   knew (`OBJECT_DEFINITIONS` mirrors its definition list, including kind ordering, linked
   only by a formatted mesh name). Having the builders return their own index map would
   delete both that table and the tree special case.
-- `carryDrivenBody` in `nackaRuntime` is a kinematic body type implemented against engine
+- `carryDrivenBody` in `terminalVelocityRuntime` is a kinematic body type implemented against engine
   internals, including parking a hidden bus at y=-1000 because bodies cannot be disabled.
   It belongs in `physics/rigidBody.ts` as a real body type.
 - Backlog item 15's stable/tranquilizer/horse landed only as pure, unit-tested logic:
@@ -162,7 +162,7 @@ a `logs/` entry.
 
 Since 2026-11-17 a game can start or be teleported anywhere on the globe, played from an
 origin of its own (`game/worldOrigin.ts`,
-[`logs/2026-11-17-spawn-anywhere.md`](../logs/2026-11-17-spawn-anywhere.md)). What that
+`logs/2026-11-17-spawn-anywhere.md`). What that
 left undone:
 
 - The map has no search. A place is found by zooming out and panning to it; a geocoder
@@ -186,8 +186,7 @@ left undone:
   local frame wrap across it, `elevation.ts`'s `tileRange` may not.
 - `e2e/far-start.spec.ts` is not tagged `@lean`: it fetches Paris from openfreemap, and the
   lean slice runs offline from the shipped tiles.
-- Surveyed in twenty places on 2026-11-28
-  ([`logs/2026-11-28-world-anywhere.md`](../logs/2026-11-28-world-anywhere.md)); what that
+- Surveyed in twenty places on 2026-11-28; what that
   left as it was:
   - ~~**Which side of the road traffic keeps to is not known.**~~ Done 2026-11-28: read
     off the snapshot's dual carriageways (`drivingSide.ts`; right at all five right-hand

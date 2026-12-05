@@ -3,7 +3,7 @@
 The abandoned filling stations, shops and diners off the map (`world/places/`,
 `game/places/`, 2026-11-26). Part of the [backlog](README.md); anything finished moves to
 [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry. Why each was left is in
-[`logs/2026-11-26-abandoned-places.md`](../logs/2026-11-26-abandoned-places.md).
+`logs/2026-11-26-abandoned-places.md`.
 
 - What a player did in a place is saved by its id (`placeSave.ts`, 2026-11-27). A place
   whose id moves between sessions (a tile seam's copy of its building, a metre off) is met

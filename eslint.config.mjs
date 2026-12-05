@@ -67,7 +67,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['src/game/nackaRuntime.tsx'],
+    files: ['src/game/terminalVelocityRuntime.tsx'],
     rules: {
       // react-three-fiber's whole integration model is mutating hook-returned
       // THREE.js objects (scene/gl/camera from useThree/useFrame) and this file's
@@ -77,7 +77,7 @@ export default defineConfig(
       // meant to catch in an otherwise-pure component. Scoped to this file, the
       // project's one deep R3F integration point, rather than disabled globally.
       'react-hooks/immutability': 'off',
-      // This file's primary export is createNackaRuntime, an imperative factory —
+      // This file's primary export is createTerminalVelocityRuntime, an imperative factory —
       // it is not a component consumed/fast-refreshed like a normal page/feature
       // component, so the single-export-type constraint doesn't apply here.
       'react-refresh/only-export-components': 'off',

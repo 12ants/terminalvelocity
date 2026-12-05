@@ -80,7 +80,7 @@ export function createObjectInstances(data: WorldData, groundAt: (x: number, z: 
 /**
  * How far the player can get from the anchor a surface build was made around before the
  * next streamed snapshot replaces it — the runtime restreams at 520m (`STREAM_RESTREAM_
- * DISTANCE` in nackaRuntime.tsx). Buildings are re-chosen around the moving anchor four
+ * DISTANCE` in terminalVelocityRuntime.tsx). Buildings are re-chosen around the moving anchor four
  * times a second and the street layer is built again round it as it goes, but the trees,
  * footpaths, junctions and the fills between carriageways are built with the surfaces, so
  * anything of theirs clipped to the building distance alone ran out ahead of a player who

@@ -1,5 +1,5 @@
 /**
- * window.__NACKA_PLACES__: the places of the current snapshot and what E would do where the
+ * window.__TERMINALVELOCITY_PLACES__: the places of the current snapshot and what E would do where the
  * walker stands, for the Playwright check that a filling station is built, walked into and
  * played in (e2e/places.spec.ts).
  *
@@ -8,7 +8,7 @@
 import { isDevModeRequested } from '@/game/devMode';
 import type { PlaceSummary } from './placeLayer';
 
-export interface NackaPlaceBridge {
+export interface TerminalVelocityPlaceBridge {
   schemaVersion: 1;
   /** The snapshot's places, nearest the player first. */
   places(): PlaceSummary[];
@@ -22,17 +22,17 @@ export interface NackaPlaceBridge {
 
 declare global {
   interface Window {
-    __NACKA_PLACES__?: NackaPlaceBridge;
+    __TERMINALVELOCITY_PLACES__?: TerminalVelocityPlaceBridge;
   }
 }
 
 interface InstallPlaceDebugBridgeOptions {
-  target?: Window & { __NACKA_PLACES__?: NackaPlaceBridge };
+  target?: Window & { __TERMINALVELOCITY_PLACES__?: TerminalVelocityPlaceBridge };
   search?: string;
-  places: NackaPlaceBridge['places'];
-  prompt: NackaPlaceBridge['prompt'];
-  inside: NackaPlaceBridge['inside'];
-  stamina: NackaPlaceBridge['stamina'];
+  places: TerminalVelocityPlaceBridge['places'];
+  prompt: TerminalVelocityPlaceBridge['prompt'];
+  inside: TerminalVelocityPlaceBridge['inside'];
+  stamina: TerminalVelocityPlaceBridge['stamina'];
 }
 
 /** Installs the bridge under ?dev=1 and returns what removes it, or null without. */
@@ -45,15 +45,15 @@ export function installPlaceDebugBridge({
   stamina,
 }: InstallPlaceDebugBridgeOptions): (() => void) | null {
   if (!isDevModeRequested(search)) return null;
-  const bridge: NackaPlaceBridge = {
+  const bridge: TerminalVelocityPlaceBridge = {
     schemaVersion: 1,
     places: () => places(),
     prompt: () => prompt(),
     inside: () => inside(),
     stamina: () => stamina(),
   };
-  target.__NACKA_PLACES__ = bridge;
+  target.__TERMINALVELOCITY_PLACES__ = bridge;
   return () => {
-    if (target.__NACKA_PLACES__ === bridge) delete target.__NACKA_PLACES__;
+    if (target.__TERMINALVELOCITY_PLACES__ === bridge) delete target.__TERMINALVELOCITY_PLACES__;
   };
 }

@@ -1,16 +1,16 @@
 /**
  * Opt-in debug surface for the bus ride and the rider walking inside it, so a Playwright
  * spec can prove the pill actually moves under player input while the bus is in transit,
- * without pixel comparison. A typed, schema-versioned window.__NACKA_*__ global installed
+ * without pixel comparison. A typed, schema-versioned window.__TERMINALVELOCITY_*__ global installed
  * only when a URL flag is present, like the performance bridge, and deliberately separate
  * from it: this is bus/rider state, not a performance metric. Gated by the existing ?dev=1
  * flag (devMode.ts).
  */
 import { isDevModeRequested } from '@/game/devMode';
 import type { BusPhase } from './busLifecycle';
-import type { PlayerMode } from '@/game/nackaRuntime';
+import type { PlayerMode } from '@/game/terminalVelocityRuntime';
 
-export interface NackaBusRiderSnapshot {
+export interface TerminalVelocityBusRiderSnapshot {
   phase: BusPhase;
   mode: PlayerMode;
   /** Bus body pose, world space. */
@@ -67,13 +67,13 @@ export interface NackaBusRiderSnapshot {
   };
 }
 
-interface NackaBusRiderBridge {
+interface TerminalVelocityBusRiderBridge {
   readonly schemaVersion: 1;
-  get(): NackaBusRiderSnapshot | null;
+  get(): TerminalVelocityBusRiderSnapshot | null;
   /**
    * Test-only control: boards a bus ride along whatever road is already loaded in the
    * current world, bypassing the opening ride's own cross-town corridor fetch and
-   * pathfinding (see nackaRuntime.tsx's debugBoardBusRef). Returns true if a ride was
+   * pathfinding (see terminalVelocityRuntime.tsx's debugBoardBusRef). Returns true if a ride was
    * actually started. A normal player has no way to reach this — it is only reachable
    * through this ?dev=1-gated bridge.
    */
@@ -104,7 +104,7 @@ interface NackaBusRiderBridge {
 
 declare global {
   interface Window {
-    __NACKA_BUS_RIDER__?: NackaBusRiderBridge;
+    __TERMINALVELOCITY_BUS_RIDER__?: TerminalVelocityBusRiderBridge;
   }
 }
 
@@ -113,23 +113,23 @@ function isBusRiderDebugRequested(search: string): boolean {
 }
 
 interface InstallBusRiderDebugBridgeOptions {
-  target?: Window & { __NACKA_BUS_RIDER__?: NackaBusRiderBridge };
+  target?: Window & { __TERMINALVELOCITY_BUS_RIDER__?: TerminalVelocityBusRiderBridge };
   search?: string;
   /** Reads the current frame's bus/rider state. Injected rather than imported so this
    * module has no dependency on the runtime's own refs. */
-  read: () => NackaBusRiderSnapshot | null;
-  /** Attempts to start a bus ride for testing. See NackaBusRiderBridge.board. */
+  read: () => TerminalVelocityBusRiderSnapshot | null;
+  /** Attempts to start a bus ride for testing. See TerminalVelocityBusRiderBridge.board. */
   board: () => boolean;
-  /** See NackaBusRiderBridge.teleport. */
+  /** See TerminalVelocityBusRiderBridge.teleport. */
   teleport: (lng: number, lat: number) => void;
-  /** See NackaBusRiderBridge.standUp. */
+  /** See TerminalVelocityBusRiderBridge.standUp. */
   standUp: () => boolean;
-  /** See NackaBusRiderBridge.sendBusAway. */
+  /** See TerminalVelocityBusRiderBridge.sendBusAway. */
   sendBusAway: () => boolean;
 }
 
 /**
- * Installs window.__NACKA_BUS_RIDER__ when ?dev=1 is present, or does nothing and
+ * Installs window.__TERMINALVELOCITY_BUS_RIDER__ when ?dev=1 is present, or does nothing and
  * returns null otherwise — a normal player never receives the global. Returns a dispose
  * function that removes it, or null when nothing was installed.
  */
@@ -144,7 +144,7 @@ export function installBusRiderDebugBridge({
 }: InstallBusRiderDebugBridgeOptions): (() => void) | null {
   if (!isBusRiderDebugRequested(search)) return null;
 
-  const bridge: NackaBusRiderBridge = {
+  const bridge: TerminalVelocityBusRiderBridge = {
     schemaVersion: 1,
     get: () => read(),
     board: () => board(),
@@ -152,9 +152,9 @@ export function installBusRiderDebugBridge({
     standUp: () => standUp(),
     sendBusAway: () => sendBusAway(),
   };
-  target.__NACKA_BUS_RIDER__ = bridge;
+  target.__TERMINALVELOCITY_BUS_RIDER__ = bridge;
 
   return () => {
-    if (target.__NACKA_BUS_RIDER__ === bridge) delete target.__NACKA_BUS_RIDER__;
+    if (target.__TERMINALVELOCITY_BUS_RIDER__ === bridge) delete target.__TERMINALVELOCITY_BUS_RIDER__;
   };
 }

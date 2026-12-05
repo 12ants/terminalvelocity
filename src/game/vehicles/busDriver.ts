@@ -10,7 +10,7 @@ import type { BusPhase } from './busLifecycle';
 import type { CameraMode } from '@/game/camera/cameraModes';
 import { ridingHint, type OpeningHold } from '@/game/camera/openingCinematic';
 import { BUS_DOOR_HINT } from './busExit';
-import type { PlayerMode } from '@/game/nackaRuntime';
+import type { PlayerMode } from '@/game/terminalVelocityRuntime';
 
 export const DRIVER_TALK_HINT = 'E · TALK TO DRIVER';
 

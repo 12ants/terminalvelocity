@@ -28,28 +28,30 @@
 //   --seconds  stop after this long even if not there (default: the whole way)
 //   --budget   a fixed builder budget instead of the runtime's, by speed
 //   --offline  no network: tiles not shipped are missing, ground not shipped is flat
-//   --legacy   stream as nackaRuntime did before 2026-11-29's fast-driving pass (420 m
+//   --legacy   stream as terminalVelocityRuntime did before 2026-11-29's fast-driving pass (420 m
 //              ahead, preload 520 m ahead only while no world builds), to compare
 //   --accel    metres a second squared from standstill up to --speed (default 15; 0 starts
 //              at full speed on a first world built round the player standing still)
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
 
-// Not a dependency of its own: it comes with wrangler's miniflare, and a native module
-// added for one benchmark is a heavy install for everyone else.
-function loadSharp() {
-  const wrangler = createRequire(import.meta.url).resolve('wrangler/package.json');
-  const miniflare = createRequire(wrangler).resolve('miniflare/package.json');
-  return createRequire(miniflare)('sharp');
+// Not a dependency of its own: a native module added for one benchmark is a heavy install
+// for everyone else. Add it for a run with `pnpm add -D sharp` (and drop it afterwards).
+async function loadSharp() {
+  try {
+    return (await import('sharp')).default;
+  } catch {
+    console.error('bench-world-stream needs sharp to decode elevation tiles: pnpm add -D sharp');
+    process.exit(1);
+  }
 }
-const sharp = loadSharp();
+const sharp = await loadSharp();
 
 const FRAME_MS = 1000 / 60;
 const VISIBILITY_CHECK_MS = 250;
 const STREAM_CHECK_MS = 1000;
-/** nackaRuntime's STREAM_RESTREAM_DISTANCE, its look-ahead and PRELOAD_MIN_SPEED. */
+/** terminalVelocityRuntime's STREAM_RESTREAM_DISTANCE, its look-ahead and PRELOAD_MIN_SPEED. */
 const RESTREAM_METERS = 520;
 const AHEAD_METERS = 420;
 const PRELOAD_MIN_SPEED = 2;
@@ -298,7 +300,7 @@ async function main() {
       }
       if (now - streamCheckAt > STREAM_CHECK_MS) {
         streamCheckAt = now;
-        // As nackaRuntime streams: round a point further ahead the faster the player goes,
+        // As terminalVelocityRuntime streams: round a point further ahead the faster the player goes,
         // the preload aimed at the next restream's centre and running while a world builds.
         const ahead = AHEAD_METERS + streamLeadMeters(speed);
         const focus = { x: player.x + direction.x * ahead, z: player.z + direction.z * ahead };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUS_CORRIDOR_PAD_METERS, worldCacheKey } from '@/game/nackaRuntime';
+import { BUS_CORRIDOR_PAD_METERS, worldCacheKey } from '@/game/terminalVelocityRuntime';
 import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, START_LOCATION, WORLD_DATA_RADIUS } from '@/game/config';
 
 // Mirrors worldCacheKey's own grid, not a plain decimal round — a raw `.toFixed(3)`

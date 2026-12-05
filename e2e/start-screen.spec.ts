@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { WORLD_READY_TIMEOUT } from './worldReady';
 
-const snapshot = (page: Page) => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get() ?? null);
+const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get() ?? null);
 
 /** Up to the title screen, once the world behind it is up: nothing plays behind it, and
  * the player stands on foot at the start until a choice is made. */
@@ -54,7 +54,7 @@ test('MAP walks the player off from a preset place, with no intro', async ({ pag
   expect((await snapshot(page))?.person.x ?? 0).toBeLessThan(-2_000);
   expect((await snapshot(page))?.phase).toBe('hidden');
   await expect(page.getByRole('button', { name: /wake up/i })).toHaveCount(0);
-  await expect(page.locator('main.nacka-shell')).not.toHaveClass(/is-cinematic/);
+  await expect(page.locator('main.terminalvelocity-shell')).not.toHaveClass(/is-cinematic/);
 });
 
 test('MAP puts the player in a sedan of their own with DRIVE', async ({ page }) => {

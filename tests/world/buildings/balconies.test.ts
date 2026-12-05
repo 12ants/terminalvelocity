@@ -9,7 +9,7 @@ import {
   collectBalconies,
   MAX_BALCONIES,
 } from '@/world/buildings/balconies';
-import { buildFacadeRecord, type NackaFacadeBuilding } from '@/world/buildings/facadeRecords';
+import { buildFacadeRecord, type TerminalVelocityFacadeBuilding } from '@/world/buildings/facadeRecords';
 import { createFacadeRenderer } from '@/world/buildings/facadeRenderer';
 import type { WorldBuilding } from '@/world/types';
 
@@ -26,8 +26,8 @@ function block(id: string, length: number, depth: number, levels: number, proper
 const water: never[] = [];
 
 /** Records for a run of ids, so the period and pattern rolls are all exercised. */
-function sweep(make: (id: string) => WorldBuilding, count = 120): NackaFacadeBuilding[] {
-  const records: NackaFacadeBuilding[] = [];
+function sweep(make: (id: string) => WorldBuilding, count = 120): TerminalVelocityFacadeBuilding[] {
+  const records: TerminalVelocityFacadeBuilding[] = [];
   for (let index = 0; index < count; index += 1) {
     const building = make(`way/${7000 + index}`);
     const record = buildFacadeRecord(building, { buildings: [building], water, balconies: true });
@@ -138,9 +138,9 @@ describe('balcony draws', () => {
     const renderer = createFacadeRenderer(group);
     renderer.replace(records);
     const mesh = (name: string) => group.children.find((child) => child.name === name) as THREE.InstancedMesh | undefined;
-    const slabs = mesh('nacka-facades:balcony-slabs')!;
-    const parapets = mesh('nacka-facades:balcony-parapets')!;
-    const railings = mesh('nacka-facades:balcony-railings')!;
+    const slabs = mesh('terminalvelocity-facades:balcony-slabs')!;
+    const parapets = mesh('terminalvelocity-facades:balcony-parapets')!;
+    const railings = mesh('terminalvelocity-facades:balcony-railings')!;
     expect(slabs.count).toBe(placements.length);
     expect(parapets.count + railings.count).toBe(placements.length);
 
@@ -169,7 +169,7 @@ describe('balcony draws', () => {
     const group = new THREE.Group();
     const renderer = createFacadeRenderer(group, { secondaryDetails: false });
     renderer.replace(slabBlocks());
-    expect(group.children.some((child) => child.name.startsWith('nacka-facades:balcony'))).toBe(false);
+    expect(group.children.some((child) => child.name.startsWith('terminalvelocity-facades:balcony'))).toBe(false);
     renderer.dispose();
   });
 });

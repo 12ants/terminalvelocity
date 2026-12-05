@@ -247,7 +247,7 @@ export function computeTerrainClearance(
 
 /**
  * The `parks` toggle gate around `computeTerrainClearance`, pulled out so every caller
- * building a ground profile — the physics collider terrain in nackaRuntime.tsx, roads and
+ * building a ground profile — the physics collider terrain in terminalVelocityRuntime.tsx, roads and
  * trees in threeWorld.ts, building placement in threeWorld.ts — shares the exact same
  * "landuse off means no ground" rule instead of three independent copies of the ternary
  * drifting apart. A ground the player cannot see is worse than no ground at all: with

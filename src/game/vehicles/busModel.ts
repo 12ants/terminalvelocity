@@ -139,7 +139,7 @@ export function resolveAgainstBusInterior(localX: number, localZ: number, radius
  * position. This must run every tick the bus is occupied — including while it is
  * actually driving or braking — or the pill silently stops tracking the bus body during
  * the one phase riding matters most. See the `if (riding)` (not `else if`) comment at
- * its call site in nackaRuntime.tsx.
+ * its call site in terminalVelocityRuntime.tsx.
  */
 export function computeRiderWorldPosition(
   busPosition: { x: number; z: number },
@@ -1542,7 +1542,7 @@ export function setBusSteer(model: BusModel, angle: number): void {
  * there is nothing that would make them turn at different rates.
  *
  * `radians` is the wheel's absolute roll, not a delta — the caller accumulates
- * `distance / BUS_WHEEL_RADIUS` itself (see nackaRuntime.tsx), the same way busTraveledRef
+ * `distance / BUS_WHEEL_RADIUS` itself (see terminalVelocityRuntime.tsx), the same way busTraveledRef
  * accumulates distance along the route.
  */
 export function setBusWheelRoll(model: BusModel, radians: number): void {

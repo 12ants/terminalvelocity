@@ -5,27 +5,25 @@ finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
 
 ## Night, pavements and relief, next steps
 
-From [`logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`](../logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md):
+From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
 
 - **Wheels step up a kerb.** The raised pavement is footing for walkers only; cars and the
   bus drive through its 10 cm kerb.
 - **Dropped kerbs at crossings.** Done 2026-11-07 where a path reaches the kerb and at every
-  pavement end ([`logs/2026-11-07-paths-into-pavements.md`](../logs/2026-11-07-paths-into-pavements.md)),
+  pavement end,
   open again from 2026-11-16 (the sidewalk grown from the road surface had one kerb height
   everywhere), and done again 2026-11-27 where a path's centreline crosses the kerb line
-  (`roads/kerbDrops.ts`, [`logs/2026-11-27-squares-streets-platforms.md`](../logs/2026-11-27-squares-streets-platforms.md)). Still none: tactile paving behind a
+  (`roads/kerbDrops.ts`, `logs/2026-11-27-squares-streets-platforms.md`). Still none: tactile paving behind a
   drop (the shader has the band, but the surface's top carries world coordinates where it
   reads distance behind the kerb), and a lowered kerb across a driveway, which cuts the
   sidewalk instead.
 - ~~**Sidewalks on bridge decks**~~ Done 2026-11-17: the inner 1.6 m of a street's sheet,
-  a kerb over it, from the line the ground's sidewalk now stops on
-  ([`logs/2026-11-17-road-surface-follow-ups.md`](../logs/2026-11-17-road-surface-follow-ups.md)).
+  a kerb over it, from the line the ground's sidewalk now stops on.
 - ~~**Keep sidewalks off water and out of buildings**~~ (2026-11-16). Measured and left
-  alone 2026-11-17: water is noise and the paving in footprints is under the walls
-  ([`logs/2026-11-17-road-surface-follow-ups.md`](../logs/2026-11-17-road-surface-follow-ups.md)).
+  alone 2026-11-17: water is noise and the paving in footprints is under the walls.
 - ~~**Paved footways in the city.**~~ Done (2026-11-07), per way by built-up density
   (`repavePaths`). Per stretch is still open, for a path that runs from town into a wood.
-- **Pavements, paths and bridges, left over** (from [`logs/2026-11-07-pavements-paths-bridges.md`](../logs/2026-11-07-pavements-paths-bridges.md)):
+- **Pavements, paths and bridges, left over** (from `logs/2026-11-07-pavements-paths-bridges.md`):
   match the `paved` footway's grey to the pavement's on a real GPU; a throat from a street
   pavement's end into a mapped footway deck. The deck sidewalk items went with the deck
   sidewalk (above).
@@ -44,7 +42,7 @@ From [`logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`](../logs/
 
 ## Crashable street follow-ups (2026-11-28)
 
-From [`logs/2026-11-28-crashable-street.md`](../logs/2026-11-28-crashable-street.md):
+From `logs/2026-11-28-crashable-street.md`:
 
 - **Islands at big junctions**, not only where the map's footpath crosses a street, and a
   keep-right bollard on an island's nose.
@@ -59,8 +57,7 @@ From [`logs/2026-11-28-crashable-street.md`](../logs/2026-11-28-crashable-street
 - ~~The "no" boards have no colliders: a walker or a car passes through the pillars. They are
   not props in `propRegistry.ts`, so they cannot be knocked over either.~~ Done 2026-12-02:
   `noSignProps` registers colliders and base/screen debris pieces, and knocking a board down
-  turns off its glowing faces, real light, shadow decal, and baked pool
-  ([`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)).
+  turns off its glowing faces, real light, shadow decal, and baked pool.
 - Mid-block zebra crossings on major roads now carry paired vehicle and pedestrian traffic
   signals with stop lines and bus obedience (2026-12-02); signals on quiet residential
   streets stay unsignalised by design.

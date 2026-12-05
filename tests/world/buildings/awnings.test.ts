@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { AWNING_DEPTH, AWNING_SHALLOW_DEPTH, frontageStrip } from '@/world/buildings/awnings';
-import { buildFacadeRecord, type NackaFacadeBuilding } from '@/world/buildings/facadeRecords';
+import { buildFacadeRecord, type TerminalVelocityFacadeBuilding } from '@/world/buildings/facadeRecords';
 import { buildCarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import type { WorldBuilding, WorldRoad } from '@/world/types';
 
@@ -20,8 +20,8 @@ function streetsAround(kerb: number): WorldRoad[] {
 
 /** Shops (for awnings) and blocks of flats of every period (for canopies), solved
  * against the streets given, or none. */
-function sweep(kerb: number | null): NackaFacadeBuilding[] {
-  const records: NackaFacadeBuilding[] = [];
+function sweep(kerb: number | null): TerminalVelocityFacadeBuilding[] {
+  const records: TerminalVelocityFacadeBuilding[] = [];
   for (let index = 0; index < 60; index += 1) {
     for (const properties of [{ shop: 'bakery' }, { building: 'apartments', 'building:architecture': index % 2 ? 'modern' : 'functionalism' }]) {
       const building: WorldBuilding = { id: `frontage-${index}-${Object.keys(properties)[0]}`, height: 15, properties, rings: [RING] };
@@ -36,8 +36,8 @@ function sweep(kerb: number | null): NackaFacadeBuilding[] {
   return records;
 }
 
-const awningsOf = (records: NackaFacadeBuilding[]) => records.flatMap((record) => record.walls.flatMap((wall) => wall.awnings ?? []));
-const canopiesOf = (records: NackaFacadeBuilding[]) => records.flatMap((record) => record.walls
+const awningsOf = (records: TerminalVelocityFacadeBuilding[]) => records.flatMap((record) => record.walls.flatMap((wall) => wall.awnings ?? []));
+const canopiesOf = (records: TerminalVelocityFacadeBuilding[]) => records.flatMap((record) => record.walls
   .filter((wall) => wall.doorOrnament?.canopyY !== undefined)
   .map((wall) => ({ depth: wall.doorOrnament!.canopyDepth!, stoop: wall.doorstep?.depth ?? 0 })));
 

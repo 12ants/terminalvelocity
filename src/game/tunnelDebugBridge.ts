@@ -1,5 +1,5 @@
 /**
- * window.__NACKA_TUNNELS__: the built tunnels and the ground physics stands on in them, and
+ * window.__TERMINALVELOCITY_TUNNELS__: the built tunnels and the ground physics stands on in them, and
  * the track drawn round the player, for the Playwright checks that the real map's tunnels
  * are built and walkable and its rail lines drawn (e2e/tunnels.spec.ts).
  *
@@ -7,7 +7,7 @@
  */
 import { isDevModeRequested } from '@/game/devMode';
 
-export interface NackaTunnelTube {
+export interface TerminalVelocityTunnelTube {
   roadId: string;
   /** The middle of a tube run: its road's centreline, at the road's height. */
   x: number;
@@ -21,7 +21,7 @@ export interface NackaTunnelTube {
 
 /** A tunnel's end: a portal (its mouth) or an end wall, at the middle of its floor. `across`
  * is the unit vector across the road there. */
-export interface NackaTunnelEnd {
+export interface TerminalVelocityTunnelEnd {
   kind: 'portal' | 'end-wall';
   x: number;
   y: number;
@@ -31,7 +31,7 @@ export interface NackaTunnelEnd {
 
 /** The track in the scene: vertices of the bed and of the rails, how many sleepers, and how
  * far the nearest rail vertex is from the player. */
-export interface NackaTrack {
+export interface TerminalVelocityTrack {
   bed: number;
   rails: number;
   sleepers: number;
@@ -40,7 +40,7 @@ export interface NackaTrack {
 
 /** The trains: how many cars are drawn round the player, how many run on the whole built
  * network, and the first of those, to watch it move. */
-export interface NackaTrainCar {
+export interface TerminalVelocityTrainCar {
   runId: string;
   train: number;
   car: number;
@@ -54,33 +54,33 @@ export interface NackaTrainCar {
   yaw: number;
 }
 
-export interface NackaTrains {
+export interface TerminalVelocityTrains {
   shown: number;
   all: number;
   /** Of `all`, the cars standing at a station. */
   stopped: number;
   /** A moving car, if any moves. */
-  first: NackaTrainCar | null;
+  first: TerminalVelocityTrainCar | null;
   /** A car of a train standing at a station, to board, if any stands. */
-  standing: NackaTrainCar | null;
+  standing: TerminalVelocityTrainCar | null;
   /** The ridden train's last car, where the rider is carried, while riding. */
-  ridden: NackaTrainCar | null;
+  ridden: TerminalVelocityTrainCar | null;
   /** The physics bodies on cars near the player (trainBodies.ts). */
   bodies: number;
 }
 
-export interface NackaTunnelBridge {
+export interface TerminalVelocityTunnelBridge {
   schemaVersion: 1;
-  tubes(): NackaTunnelTube[];
-  ends(): NackaTunnelEnd[];
+  tubes(): TerminalVelocityTunnelTube[];
+  ends(): TerminalVelocityTunnelEnd[];
   /** The physics ground at (x, z) for a body asking from `maxHeight`. */
   groundAt(x: number, z: number, maxHeight: number): number;
   /** The terrain model alone at (x, z): what the ground is with no road dug into it. */
   terrainAt(x: number, z: number): number;
-  track(): NackaTrack;
-  trains(): NackaTrains;
+  track(): TerminalVelocityTrack;
+  trains(): TerminalVelocityTrains;
   /** One car by who it is, wherever it now is, or null once it has left the built network. */
-  trainCar(runId: string, train: number, car: number): NackaTrainCar | null;
+  trainCar(runId: string, train: number, car: number): TerminalVelocityTrainCar | null;
   /** Stands the walker at (x, z) on the ground under `y`, facing `heading`, so a screenshot
    * can be taken from inside a tube the free camera cannot be steered into. False when the
    * player is not on foot. */
@@ -96,23 +96,23 @@ export interface NackaTunnelBridge {
 
 declare global {
   interface Window {
-    __NACKA_TUNNELS__?: NackaTunnelBridge;
+    __TERMINALVELOCITY_TUNNELS__?: TerminalVelocityTunnelBridge;
   }
 }
 
 interface InstallTunnelDebugBridgeOptions {
-  target?: Window & { __NACKA_TUNNELS__?: NackaTunnelBridge };
+  target?: Window & { __TERMINALVELOCITY_TUNNELS__?: TerminalVelocityTunnelBridge };
   search?: string;
-  tubes: NackaTunnelBridge['tubes'];
-  ends: NackaTunnelBridge['ends'];
-  groundAt: NackaTunnelBridge['groundAt'];
-  terrainAt: NackaTunnelBridge['terrainAt'];
-  track: NackaTunnelBridge['track'];
-  trains: NackaTunnelBridge['trains'];
-  trainCar: NackaTunnelBridge['trainCar'];
-  standIn: NackaTunnelBridge['standIn'];
-  lookFrom: NackaTunnelBridge['lookFrom'];
-  drawn: NackaTunnelBridge['drawn'];
+  tubes: TerminalVelocityTunnelBridge['tubes'];
+  ends: TerminalVelocityTunnelBridge['ends'];
+  groundAt: TerminalVelocityTunnelBridge['groundAt'];
+  terrainAt: TerminalVelocityTunnelBridge['terrainAt'];
+  track: TerminalVelocityTunnelBridge['track'];
+  trains: TerminalVelocityTunnelBridge['trains'];
+  trainCar: TerminalVelocityTunnelBridge['trainCar'];
+  standIn: TerminalVelocityTunnelBridge['standIn'];
+  lookFrom: TerminalVelocityTunnelBridge['lookFrom'];
+  drawn: TerminalVelocityTunnelBridge['drawn'];
 }
 
 /** Installs the bridge under ?dev=1 and returns what removes it, or null without. */
@@ -131,7 +131,7 @@ export function installTunnelDebugBridge({
   drawn,
 }: InstallTunnelDebugBridgeOptions): (() => void) | null {
   if (!isDevModeRequested(search)) return null;
-  const bridge: NackaTunnelBridge = {
+  const bridge: TerminalVelocityTunnelBridge = {
     schemaVersion: 1,
     tubes: () => tubes(),
     ends: () => ends(),
@@ -144,8 +144,8 @@ export function installTunnelDebugBridge({
     lookFrom: (x, y, z, yaw, pitch) => lookFrom(x, y, z, yaw, pitch),
     drawn: (name) => drawn(name),
   };
-  target.__NACKA_TUNNELS__ = bridge;
+  target.__TERMINALVELOCITY_TUNNELS__ = bridge;
   return () => {
-    if (target.__NACKA_TUNNELS__ === bridge) delete target.__NACKA_TUNNELS__;
+    if (target.__TERMINALVELOCITY_TUNNELS__ === bridge) delete target.__TERMINALVELOCITY_TUNNELS__;
   };
 }

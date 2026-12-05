@@ -13,7 +13,7 @@ test('draws the PS2 look in 448 lines and keeps it there', async ({ page }) => {
   // WebGL to hide a ratio that R3F threw away on the next Canvas render (the shadow toggle
   // that follows the first resize is one), and on a fast machine it never rescales at all.
   await page.addInitScript(() => {
-    localStorage.setItem('nacka:render-options', JSON.stringify({ dynamicResolution: false }));
+    localStorage.setItem('terminalvelocity:render-options', JSON.stringify({ dynamicResolution: false }));
   });
   await page.setViewportSize({ width: 1280, height: 720 });
   await gotoWorldReady(page, '/');

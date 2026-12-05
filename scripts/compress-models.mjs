@@ -3,7 +3,7 @@
  * Recompresses a GLB for the wire: what made the boxman 757 KB to 318 KB and the gta
  * vehicles about a fifth of their size (docs/logs/2026-11-29-performance-default.md).
  *
- * GLBs are not compressed in transit (Cloudflare does not compress model/gltf-binary), so
+ * GLBs are not compressed in transit (hosts commonly do not compress model/gltf-binary), so
  * the file is what a player downloads. Every step leaves the node tree exactly as it was,
  * because the game reads it: the vehicles' seats, entrances and colliders are empty nodes
  * found by name and extras, and a collider's size is its node's scale

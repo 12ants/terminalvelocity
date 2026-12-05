@@ -3,16 +3,14 @@
 Open work, split by topic on 2026-11-09 from what was `docs/TODO.md` (logs before that
 date still name it). The files are listed roughly in the order their work is worth
 doing; within each, items keep the order they had. Anything finished moves to
-[`PROGRESS.md`](../PROGRESS.md) and gets a [`logs/`](../logs/) entry; a done item is
+[`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry; a done item is
 struck through where it stands until the file is next tidied.
 
-> Carried over from the nacka repository when this repository was split from it as snacka
-> (2026-10-28). Links to logs, specs, plans and guides not present here refer to nacka,
-> where that history lives; onana's own logs start in [`logs/`](../logs/).
+> History before 2026-12-05 is in the git history, not in `logs/`.
 
 | File | What is in it |
 | --- | --- |
-| [Hosting](hosting.md) | Workers Builds, production deploys, the osmik.se domain. |
+| [Hosting](hosting.md) | Vercel project setup and the osmik.se domain. |
 | [Performance](performance.md) | Frame time, build slices, draw calls, shadows, measurement gaps. |
 | [Loading and streaming](loading-and-streaming.md) | First load, the tile and snapshot caches, Hills reloads. |
 | [Known gaps](known-gaps.md) | Structural debts: the runtime file, the e2e sandbox, heuristics. |

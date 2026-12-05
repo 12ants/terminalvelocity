@@ -42,7 +42,7 @@ interface Climb {
 }
 
 /**
- * Walks north (+z) with forward + jump held for `seconds`, the way nackaRuntime's walker
+ * Walks north (+z) with forward + jump held for `seconds`, the way terminalVelocityRuntime's walker
  * blocks do a tick: the attempt gated on stamina, the move resolved against the world, the
  * climb or the ground, then stamina stepped on whether it climbed.
  */

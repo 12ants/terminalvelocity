@@ -2,7 +2,7 @@
  * The ball either on-foot body curls into while crouch is held: when it may, how it moves
  * for one tick, how it spins, and how the pill or blob shrinks into it.
  *
- * Shared by the pill's and the blob's movement blocks in nackaRuntime, which used to grow
+ * Shared by the pill's and the blob's movement blocks in terminalVelocityRuntime, which used to grow
  * one near-copy of every on-foot feature each. Here it is written once, against the three
  * questions it has to ask the world (BallWorld), so it runs in a test against a physics
  * world with nothing else of the game in it.

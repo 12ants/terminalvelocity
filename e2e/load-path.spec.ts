@@ -20,18 +20,18 @@ test('the first load stands on the shipped ground, fetches no blob and no tile i
   expect(requests.filter((url) => /mapterhorn/.test(url))).toEqual([]);
   // The shipped tiles are read without waiting on openfreemap's TileJSON.
   expect(requests.filter((url) => /openfreemap\.org\/planet/.test(url))).toEqual([]);
-  expect(await page.evaluate(() => performance.getEntriesByName('terminal-velocity:load', 'measure').length)).toBe(1);
+  expect(await page.evaluate(() => performance.getEntriesByName('terminalvelocity:load', 'measure').length)).toBe(1);
 });
 
 test('a load at Hills 0 fetches no ground, and turning Hills up brings it back under the player', async ({ page }) => {
   test.setTimeout(420_000);
   const requests = recordRequests(page);
   await page.addInitScript(() => {
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
     // Flat, chosen (stamped, so not moved onto the default): only on the first load, as
     // turning Hills up loads the place again under the options it saved.
-    if (!localStorage.getItem('nacka:render-options')) {
-      localStorage.setItem('nacka:render-options', JSON.stringify({ revision: 1, terrain: { elevation: 0 } }));
+    if (!localStorage.getItem('terminalvelocity:render-options')) {
+      localStorage.setItem('terminalvelocity:render-options', JSON.stringify({ revision: 1, terrain: { elevation: 0 } }));
     }
   });
   // On foot at the start through MAP, not on the opening bus, so the feet stay where the
@@ -40,7 +40,7 @@ test('a load at Hills 0 fetches no ground, and turning Hills up brings it back u
   await page.getByRole('button', { name: 'Map' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Nacka' }).click();
   await expect(page.getByRole('navigation', { name: 'Title' })).toHaveCount(0);
-  const feetY = () => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!.ball.feetY);
+  const feetY = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!.ball.feetY);
   // The flat world: feet on the landuse relief's few centimetres, and its elevation grid
   // ignored, so nothing to fetch or resample.
   await expect.poll(feetY, { timeout: 60_000 }).toBeLessThan(2);

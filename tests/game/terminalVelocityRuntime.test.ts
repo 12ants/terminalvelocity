@@ -7,7 +7,7 @@ const rootMock = vi.hoisted(() => {
 
 vi.mock('react-dom/client', () => ({ createRoot: rootMock.createRoot }));
 
-import { createNackaRuntime, groundCellFor, groundGridFor, resolveWorldData, snapshotCacheKey, worldCacheKey } from '@/game/nackaRuntime';
+import { createTerminalVelocityRuntime, groundCellFor, groundGridFor, resolveWorldData, snapshotCacheKey, worldCacheKey } from '@/game/terminalVelocityRuntime';
 import { COARSE_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { resetAreaManifestCache } from '@/world/providers/areaManifestCache';
 import { START_LOCATION } from '@/game/config';
@@ -42,12 +42,12 @@ function createSceneApi() {
 
 function renderedSceneReady(): SceneReady {
   const element = rootMock.render.mock.calls.at(-1)?.[0] as { props: { onReady: SceneReady } } | undefined;
-  if (!element) throw new Error('NackaScene was not rendered');
+  if (!element) throw new Error('TerminalVelocityScene was not rendered');
   return element.props.onReady;
 }
 
 function createRuntime() {
-  return createNackaRuntime({
+  return createTerminalVelocityRuntime({
     host: document.createElement('div'),
     onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(), onNearby: vi.fn(),
     onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
@@ -137,7 +137,7 @@ describe('runtime performance capture readiness', () => {
     rootMock.createRoot.mockClear();
   });
 
-  it('replays an immediate capture start through createNackaRuntime once the scene API is ready', async () => {
+  it('replays an immediate capture start through createTerminalVelocityRuntime once the scene API is ready', async () => {
     const runtime = createRuntime();
     runtime.startPerformanceCapture();
 
@@ -167,7 +167,7 @@ describe('runtime performance capture readiness', () => {
     const onPickup = vi.fn();
     const onCombat = vi.fn();
     const onInventory = vi.fn();
-    const runtime = createNackaRuntime({
+    const runtime = createTerminalVelocityRuntime({
       host: document.createElement('div'),
       onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(), onNearby: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
@@ -198,7 +198,7 @@ describe('runtime performance capture readiness', () => {
 
   it('hands the scene the inventory to start from', async () => {
     const initialInventory = [{ item: 'crowbar' as const, count: 1 }, ...Array(11).fill(null)];
-    const runtime = createNackaRuntime({
+    const runtime = createTerminalVelocityRuntime({
       host: document.createElement('div'),
       onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(), onNearby: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
@@ -238,14 +238,14 @@ describe('runtime performance capture readiness', () => {
       onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
       onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onInventory: vi.fn(),
     };
-    const saved = createNackaRuntime({ ...base, initialStamina });
+    const saved = createTerminalVelocityRuntime({ ...base, initialStamina });
     await Promise.resolve();
     const element = rootMock.render.mock.calls.at(-1)?.[0] as { props: { control: { initialStamina: unknown } } };
     expect(element.props.control.initialStamina).toBe(initialStamina);
     saved.dispose();
     await Promise.resolve();
 
-    const fresh = createNackaRuntime(base);
+    const fresh = createTerminalVelocityRuntime(base);
     await Promise.resolve();
     const freshElement = rootMock.render.mock.calls.at(-1)?.[0] as { props: { control: { initialStamina: unknown } } };
     expect(freshElement.props.control.initialStamina).toBeNull();

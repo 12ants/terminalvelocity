@@ -7,7 +7,6 @@ import {
   parsePackageManager,
   playwrightBrowserRoots,
   satisfiesRange,
-  wranglerConfigPaths,
 } from '../../scripts/lib/environment.mjs';
 
 describe('satisfiesRange', () => {
@@ -50,7 +49,7 @@ describe('browser lookup', () => {
   }
 
   it('lists every installed headless shell, newest first, across roots', () => {
-    const root = mkdtempSync(join(tmpdir(), 'terminal-velocity-browsers-'));
+    const root = mkdtempSync(join(tmpdir(), 'terminalvelocity-browsers-'));
     dir = root;
     const first = join(root, 'a');
     const second = join(root, 'b');
@@ -70,14 +69,5 @@ describe('browser lookup', () => {
     // 0 is Playwright's "inside node_modules", not a directory.
     expect(playwrightBrowserRoots({ PLAYWRIGHT_BROWSERS_PATH: '0' }, '/home/u', 'darwin'))
       .toEqual([join('/home/u', 'Library', 'Caches', 'ms-playwright')]);
-  });
-});
-
-describe('wranglerConfigPaths', () => {
-  it("finds wrangler login's token file per platform", () => {
-    expect(wranglerConfigPaths({}, '/home/u', 'linux')[0]).toBe(join('/home/u', '.config', '.wrangler', 'config', 'default.toml'));
-    expect(wranglerConfigPaths({}, '/Users/u', 'darwin')[0])
-      .toBe(join('/Users/u', 'Library', 'Preferences', '.wrangler', 'config', 'default.toml'));
-    expect(wranglerConfigPaths({ WRANGLER_HOME: '/w' }, '/home/u', 'linux')[0]).toBe(join('/w', 'config', 'default.toml'));
   });
 });

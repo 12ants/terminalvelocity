@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { CameraMode, PlayerMode } from '@/game/nackaRuntime';
+import type { CameraMode, PlayerMode } from '@/game/terminalVelocityRuntime';
 import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import { CAMERA_LABELS, CAMERA_MODES } from '@/game/camera/cameraModes';
 import type { BlobControlScheme } from '@/game/player/playerInput';

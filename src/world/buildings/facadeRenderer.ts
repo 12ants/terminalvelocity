@@ -1,5 +1,5 @@
 /**
- * Groups NackaFacadeWall records by shared material/profile and instances each
+ * Groups TerminalVelocityFacadeWall records by shared material/profile and instances each
  * group as one THREE.InstancedMesh, so a whole city of facades costs only a
  * handful of draw calls instead of one mesh per wall.
  */
@@ -22,7 +22,7 @@ import {
 import { doorSwatchIndex } from './doorStyle';
 import { ORNAMENT_BITS, packOrnament, SIGN_PALETTE } from './facadeOrnament';
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
-import type { NackaFacadeBuilding, NackaFacadeWall } from './facadeRecords';
+import type { TerminalVelocityFacadeBuilding, TerminalVelocityFacadeWall } from './facadeRecords';
 import { fasciaKey } from './storefrontFrontage';
 import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
 import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
@@ -31,32 +31,32 @@ import { parsedColor } from '@/world/render/parsedColor';
 
 export { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP };
 
-interface NackaFacadeRendererStats {
+interface TerminalVelocityFacadeRendererStats {
   buildings: number;
   walls: number;
   batches: number;
   droppedWalls: number;
 }
 
-export interface NackaFacadeRenderer {
+export interface TerminalVelocityFacadeRenderer {
   /** `buildings` in priority order: if they exceed the instance cap, the ones at the
    * end are dropped whole. `signBoards` are the shop bands a neon sign hangs on, by
    * fasciaKey; those are drawn unlettered. */
-  replace(buildings: NackaFacadeBuilding[], signBoards?: ReadonlySet<string>): void;
+  replace(buildings: TerminalVelocityFacadeBuilding[], signBoards?: ReadonlySet<string>): void;
   /** `replace`, yielding between batches for a sliced build (buildScheduler). Only for a
    * renderer whose group is not on screen yet: a half-filled set of batches is not a
    * drawable state, which is why threeWorld stages a fresh renderer per rebuild. */
-  replaceJob(buildings: NackaFacadeBuilding[], signBoards?: ReadonlySet<string>): Generator<void, void, void>;
+  replaceJob(buildings: TerminalVelocityFacadeBuilding[], signBoards?: ReadonlySet<string>): Generator<void, void, void>;
   /** World height of the tread of a doorstep this renderer drew under (x, z), the
    * highest where two meet, or null where there is none. */
   doorstepTreadAt(x: number, z: number): number | null;
-  getStats(): NackaFacadeRendererStats;
+  getStats(): TerminalVelocityFacadeRendererStats;
   dispose(): void;
 }
 
 interface FacadeBatch {
-  profile: NackaFacadeWall['profile'];
-  walls: NackaFacadeWall[];
+  profile: TerminalVelocityFacadeWall['profile'];
+  walls: TerminalVelocityFacadeWall[];
 }
 
 const DEFAULT_MAX_INSTANCES = 10_000;
@@ -67,7 +67,7 @@ const WALLS_PER_SLICE = 1_500;
 const MAX_AWNINGS = 48;
 /** A doorstep is a metre or so across and is asked about at one point at a time. */
 const DOORSTEP_GRID_CELL = 4;
-const EMPTY_STATS: NackaFacadeRendererStats = {
+const EMPTY_STATS: TerminalVelocityFacadeRendererStats = {
   buildings: 0,
   walls: 0,
   batches: 0,
@@ -89,7 +89,7 @@ export function createFacadeRenderer(
     /** Whether to use cell-shaded (toon) lighting. */
     celShaded?: boolean;
   } = {},
-): NackaFacadeRenderer {
+): TerminalVelocityFacadeRenderer {
   const maxInstances = Math.max(0, Math.floor(options.maxInstances ?? DEFAULT_MAX_INSTANCES));
   // A materials cache passed in from the caller (threeWorld.ts) is externally owned
   // and long-lived across many renderer instances — never disposed here, only ever by
@@ -144,7 +144,7 @@ export function createFacadeRenderer(
    * scales to a whole city regardless of source. Windows, door glass, and shopfronts all
    * keep their own emissive glow from the shader instead.
    */
-  const addAwnings = (buildings: NackaFacadeBuilding[]): void => {
+  const addAwnings = (buildings: TerminalVelocityFacadeBuilding[]): void => {
     const awnings = collectAwnings(buildings).slice(0, MAX_AWNINGS);
     if (awnings.length === 0) return;
     if (!awningMaterial) {
@@ -159,7 +159,7 @@ export function createFacadeRenderer(
       if (options.lodFade) withLodFade(awningMaterial, options.lodFade);
     }
     const mesh = new THREE.InstancedMesh(awningGeometry(), awningMaterial, awnings.length);
-    mesh.name = 'nacka-facades:store-awnings';
+    mesh.name = 'terminalvelocity-facades:store-awnings';
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     const matrix = new THREE.Matrix4();
@@ -189,21 +189,21 @@ export function createFacadeRenderer(
   };
 
   function* replaceJob(
-    buildings: NackaFacadeBuilding[],
+    buildings: TerminalVelocityFacadeBuilding[],
     signBoards?: ReadonlySet<string>,
   ): Generator<void, void, void> {
     if (disposed) throw new Error('Cannot replace a disposed facade renderer');
     clear();
 
     const batches = new Map<string, FacadeBatch>();
-    const accepted: NackaFacadeBuilding[] = [];
+    const accepted: TerminalVelocityFacadeBuilding[] = [];
     let acceptedWalls = 0;
     let droppedWalls = 0;
     // Whole buildings or nothing, in the caller's order — threeWorld passes them
     // nearest-first and has already fitted them to this cap, so this is only a safety
     // net. A cap that cut in mid-building drew a roof over one or two walls, and the
     // caller, seeing a record, never gave that building its box instead.
-    const signed = new Set<NackaFacadeWall>();
+    const signed = new Set<TerminalVelocityFacadeWall>();
     for (const building of buildings) {
       if (acceptedWalls + building.walls.length > maxInstances) {
         droppedWalls += building.walls.length;
@@ -327,7 +327,7 @@ function createBatchMesh(
   profileKey: string,
   batch: FacadeBatch,
   materials: Map<string, THREE.ShaderMaterial>,
-  signed: ReadonlySet<NackaFacadeWall>,
+  signed: ReadonlySet<TerminalVelocityFacadeWall>,
   lodFade?: LodFadeUniforms,
   celShaded?: boolean,
 ): THREE.InstancedMesh {
@@ -349,7 +349,7 @@ function createBatchMesh(
   const material = getOrCreateFacadeMaterial(profileKey, batch.profile, materials, lodFade, celShaded ?? false);
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.userData[INSPECTION_USER_DATA_KEY] = batch.walls.map((wall) => wall.inspection);
-  mesh.name = `nacka-facades:${profileKey}`;
+  mesh.name = `terminalvelocity-facades:${profileKey}`;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
@@ -454,7 +454,7 @@ function createBatchMesh(
   return mesh;
 }
 
-function doorStyleIndex(kind: NonNullable<NackaFacadeWall['door']>['style']['kind'] | undefined): number {
+function doorStyleIndex(kind: NonNullable<TerminalVelocityFacadeWall['door']>['style']['kind'] | undefined): number {
   switch (kind) {
     case 'glazed': return 1;
     case 'double': return 2;
@@ -488,14 +488,14 @@ const FOUNDATION_DEPTH = 0.5;
 
 /**
  * The foundations of the walls a slope falls away from further than the drawn wall reaches
- * (WALL_BASE_SINK, NackaFacadeWall.footing): a plain stone face from just behind the wall's
+ * (WALL_BASE_SINK, TerminalVelocityFacadeWall.footing): a plain stone face from just behind the wall's
  * own bottom down into the ground at the lowest it falls along the wall. Without it a
  * building on a steep plot stood on nothing on its downhill side, the hill seen under it.
  * A separate draw rather than a deeper wall: the facade shader's local frame is anchored
  * WALL_BASE_SINK under the base, and its attributes have no slot left to move it.
  */
 function addFoundations(
-  buildings: NackaFacadeBuilding[],
+  buildings: TerminalVelocityFacadeBuilding[],
   group: THREE.Group,
   meshes: THREE.Object3D[],
   materials: Map<string, THREE.MeshStandardMaterial>,
@@ -511,7 +511,7 @@ function addFoundations(
     materials.set('foundation', material);
   }
   const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, walls.length);
-  mesh.name = 'nacka-facades:foundations';
+  mesh.name = 'terminalvelocity-facades:foundations';
   mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
   mesh.userData[INSPECTION_USER_DATA_KEY] = walls.map((wall) => wall.inspection);
@@ -543,7 +543,7 @@ function addFoundations(
 }
 
 function buildingWithinAnchor(
-  building: NackaFacadeBuilding,
+  building: TerminalVelocityFacadeBuilding,
   anchor: { x: number; z: number; radius: number },
 ): boolean {
   if (!building.walls.length) {
@@ -571,7 +571,7 @@ function buildingWithinAnchor(
 const DOORSTEP_SKIRT_SINK = 0.3;
 
 function addDoorsteps(
-  buildings: NackaFacadeBuilding[],
+  buildings: TerminalVelocityFacadeBuilding[],
   group: THREE.Group,
   meshes: THREE.InstancedMesh[],
   materials: Map<string, THREE.MeshStandardMaterial>,
@@ -588,9 +588,9 @@ function addDoorsteps(
     }
     return material;
   };
-  const byKind = new Map<string, NackaFacadeWall[]>();
-  const dogLegLandings: NackaFacadeWall[] = [];
-  const dogLegFlights = new Map<number, NackaFacadeWall[]>();
+  const byKind = new Map<string, TerminalVelocityFacadeWall[]>();
+  const dogLegLandings: TerminalVelocityFacadeWall[] = [];
+  const dogLegFlights = new Map<number, TerminalVelocityFacadeWall[]>();
   const skirtBoxes: Array<{
     centerX: number;
     centerZ: number;
@@ -603,7 +603,7 @@ function addDoorsteps(
     topY: number;
     height: number;
   }> = [];
-  const canopies: NackaFacadeWall[] = [];
+  const canopies: TerminalVelocityFacadeWall[] = [];
   for (const wall of buildings.flatMap(building => building.walls)) {
     if (includeOrnament && wall.door && wall.doorOrnament?.canopyY !== undefined) canopies.push(wall);
     const doorstep = wall.doorstep;
@@ -659,7 +659,7 @@ function addDoorsteps(
     const kind = walls[0].doorstep!.kind;
     const geometry = kind === 'stair' ? stoopGeometry(steps) : new THREE.BoxGeometry(1, 1, 1);
     const mesh = new THREE.InstancedMesh(geometry, materialFor(kind, DOORSTEP_COLORS[kind]), walls.length);
-    mesh.name = `nacka-facades:doorsteps:${key}`;
+    mesh.name = `terminalvelocity-facades:doorsteps:${key}`;
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     mesh.userData[INSPECTION_USER_DATA_KEY] = walls.map(wall => wall.inspection);
@@ -683,7 +683,7 @@ function addDoorsteps(
     // A handrail down each side of a stoop: unscaled, since a rail is as thick on a
     // wide stoop as on a narrow one.
     const rails = new THREE.InstancedMesh(stoopRailGeometry(steps), materialFor('stoop-rail', STOOP_RAIL_COLOR), walls.length * 2);
-    rails.name = `nacka-facades:stoop-rails:${steps}`;
+    rails.name = `terminalvelocity-facades:stoop-rails:${steps}`;
     rails.castShadow = castShadow;
     rails.receiveShadow = true;
     walls.forEach((wall, index) => {
@@ -715,7 +715,7 @@ function addDoorsteps(
       materialFor('stair', DOORSTEP_COLORS.stair),
       dogLegLandings.length,
     );
-    landingMesh.name = 'nacka-facades:doorsteps:dogleg-landing';
+    landingMesh.name = 'terminalvelocity-facades:doorsteps:dogleg-landing';
     landingMesh.castShadow = castShadow;
     landingMesh.receiveShadow = true;
     landingMesh.userData[INSPECTION_USER_DATA_KEY] = dogLegLandings.map(wall => wall.inspection);
@@ -741,7 +741,7 @@ function addDoorsteps(
       materialFor('stair', DOORSTEP_COLORS.stair),
       walls.length,
     );
-    mesh.name = `nacka-facades:doorsteps:dogleg-flight-${flightSteps}`;
+    mesh.name = `terminalvelocity-facades:doorsteps:dogleg-flight-${flightSteps}`;
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     mesh.userData[INSPECTION_USER_DATA_KEY] = walls.map(wall => wall.inspection);
@@ -774,7 +774,7 @@ function addDoorsteps(
       materialFor('stair', DOORSTEP_COLORS.stair),
       skirtBoxes.length,
     );
-    skirtMesh.name = 'nacka-facades:doorstep-skirts';
+    skirtMesh.name = 'terminalvelocity-facades:doorstep-skirts';
     skirtMesh.castShadow = castShadow;
     skirtMesh.receiveShadow = true;
     skirtBoxes.forEach((skirt, index) => {
@@ -793,7 +793,7 @@ function addDoorsteps(
 
   if (canopies.length > 0) {
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), materialFor('canopy', CANOPY_COLOR), canopies.length);
-    mesh.name = 'nacka-facades:door-canopies';
+    mesh.name = 'terminalvelocity-facades:door-canopies';
     mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     canopies.forEach((wall, index) => {
@@ -893,14 +893,14 @@ function stoopRailGeometry(steps: number): THREE.BufferGeometry {
 }
 
 interface Awning extends AwningRecord {
-  wall: NackaFacadeWall;
+  wall: TerminalVelocityFacadeWall;
 }
 
 /**
  * Every awning the records hang (awnings.ts), with the wall each hangs on. Solved with
  * the record, once per snapshot: this only gathers them.
  */
-export function collectAwnings(buildings: NackaFacadeBuilding[]): Awning[] {
+export function collectAwnings(buildings: TerminalVelocityFacadeBuilding[]): Awning[] {
   const awnings: Awning[] = [];
   for (const building of buildings) {
     for (const wall of building.walls) {

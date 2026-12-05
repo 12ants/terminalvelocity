@@ -67,7 +67,7 @@ export function TitleScreen({
   return (
     <>
     <nav className="start-screen is-title" aria-label="Title">
-      {/* The ONANA title is switched off for now. */}
+      {/* The TERMINAL VELOCITY title is switched off for now. */}
       <button
         type="button"
         className="start-choice is-primary"

@@ -4,7 +4,7 @@ Structural debts: the runtime file, the e2e sandbox, heuristics. Part of the
 [backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
 a `logs/` entry.
 
-- **`nackaRuntime.tsx` is still the largest file in the project.** The frame loop mixes
+- **`terminalVelocityRuntime.tsx` is still the largest file in the project.** The frame loop mixes
   bus autopilot, on-foot movement, car physics, camera rigs, the inspector raycast, the
   render budget and the streaming state machine. Camera placement per rig/mode
   (`cameraRig.ts`), the nearby-places ranking (`nearbyPlaces.ts`), the blob's 'blobby'
@@ -18,15 +18,15 @@ a `logs/` entry.
   on each other, both now diagnosed (see
   `docs/logs/2026-09-03-bridge-decks-railings-and-deck-lighting.md`): Playwright's pinned
   Chromium revision is absent (the machine ships 1194, Playwright wants 1234) — covered by
-  the existing `NACKA_E2E_CHROMIUM` escape hatch — and the browser has no route to
+  the existing `TERMINALVELOCITY_E2E_CHROMIUM` escape hatch — and the browser has no route to
   `tiles.openfreemap.org`, so the world never loads. Pointing Chromium at the sandbox's
-  HTTP proxy via `NACKA_E2E_CHROMIUM_ARGS` clears the fetch errors but the curtain still
+  HTTP proxy via `TERMINALVELOCITY_E2E_CHROMIUM_ARGS` clears the fetch errors but the curtain still
   does not lift inside `WORLD_READY_TIMEOUT` under software WebGL. Verified identical on a
   pre-change commit, so it is the host, not any one change. Whether the remaining gap is
   the timeout or something else about the proxied tile path is not yet established.
   **Update 2026-10-10:** in a later sandbox the full suite ran and passed (19/19, 5.1 min)
-  with `NACKA_E2E_CHROMIUM=/opt/pw-browsers/chromium` and
-  `NACKA_E2E_CHROMIUM_ARGS="--proxy-server=$HTTPS_PROXY"`, so the gap depends on the
+  with `TERMINALVELOCITY_E2E_CHROMIUM=/opt/pw-browsers/chromium` and
+  `TERMINALVELOCITY_E2E_CHROMIUM_ARGS="--proxy-server=$HTTPS_PROXY"`, so the gap depends on the
   sandbox, not on the suite.
 - **The HUD startup race is fixed:** `hud-mobile.spec.ts` and `world-surfaces.spec.ts`
   now wait for the HUD visibility button before pressing `z`. All affected browser

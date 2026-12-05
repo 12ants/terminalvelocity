@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { gotoWorldReady } from './worldReady';
 
-const snapshot = (page: Page) => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get() ?? null);
+const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get() ?? null);
 
 /** Items placed around the player, once there are some. */
 async function placedItems(page: Page): Promise<number[]> {
@@ -47,7 +47,7 @@ test('a saved stamina maximum and collected items survive a reload', async ({ pa
   expect(after.filter((key) => before.includes(key))).toEqual([]);
 
   // And a corrupt save is a fresh start, not a broken game.
-  await page.evaluate(() => localStorage.setItem('nacka.stamina.v1', '{"max":'));
+  await page.evaluate(() => localStorage.setItem('terminalvelocity.stamina.v1', '{"max":'));
   await gotoWorldReady(page, '/?dev=1', { start: false });
   await expect.poll(async () => (await snapshot(page))?.ball.staminaMax ?? null, { timeout: 60_000 }).toBe(100);
 });

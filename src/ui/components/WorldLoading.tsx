@@ -23,7 +23,7 @@
  * loading step, not four lines of verse every nine seconds.
  */
 import { useEffect, useState } from 'react';
-import type { RuntimeStatus } from '@/game/nackaRuntime';
+import type { RuntimeStatus } from '@/game/terminalVelocityRuntime';
 import { pickLoadingVerse } from '@/game/loadingPoetry';
 
 /** How long one verse stays up. Long enough to read four lines twice, short enough

@@ -3,7 +3,7 @@
  * is carried across a rebuild of the runs.
  *
  * A train is boarded and left only while it stands at a station. The rider is carried with
- * it, and the camera follows it (nackaRuntime's 'train' mode).
+ * it, and the camera follows it (terminalVelocityRuntime's 'train' mode).
  *
  * The world rebuilds round a moving player, and the runs are joined again from the new
  * rails, each keyed to the way nearest the world origin. Ridden away from there, a run's

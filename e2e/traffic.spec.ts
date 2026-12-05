@@ -17,18 +17,18 @@ test('spawns ambient parked cars along the roads round the start @lean', async (
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 480, height: 360 });
   await page.addInitScript(({ place }) => {
-    localStorage.setItem('nacka.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true }));
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
   }, { place: { lng: START_LOCATION.lng, lat: START_LOCATION.lat } });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
-  const count = () => page.evaluate(() => window.__NACKA_TRAFFIC__?.count() ?? 0);
+  const count = () => page.evaluate(() => window.__TERMINALVELOCITY_TRAFFIC__?.count() ?? 0);
   await expect.poll(count, { timeout: 120_000 }).toBeGreaterThan(0);
 
   // One evaluate, so the count and the list describe the same instant.
   const snapshot = await page.evaluate(() => ({
-    count: window.__NACKA_TRAFFIC__!.count(),
-    cars: window.__NACKA_TRAFFIC__!.list(),
+    count: window.__TERMINALVELOCITY_TRAFFIC__!.count(),
+    cars: window.__TERMINALVELOCITY_TRAFFIC__!.list(),
   }));
   expect(snapshot.cars).toHaveLength(snapshot.count);
   for (const car of snapshot.cars) {

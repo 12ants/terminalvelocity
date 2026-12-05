@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "nacka-opening",
+  "id": "terminalvelocity-opening",
   "flags": [
     "opening:read-first-message",
     "opening:left-bus",

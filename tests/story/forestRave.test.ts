@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import nackaOpening from '@/story/projects/nacka-opening.json';
+import terminalVelocityOpening from '@/story/projects/terminalvelocity-opening.json';
 import { validateStoryProject } from '@/story/validateStoryProject';
 import { createStoryEngine, stepStoryEngine } from '@/story/storyEngine';
 import { CAMP_LOCATION } from '@/game/quests/bonfireCamp';
@@ -10,32 +10,32 @@ import { lngLatToLocal } from '@/world/geo';
 import type { StoryProject } from '@/story/types';
 
 describe('forest rave mission (backlog item 11)', () => {
-  it('is a well-formed authored beat on the nacka-opening project', () => {
-    const result = validateStoryProject(nackaOpening);
+  it('is a well-formed authored beat on the terminalvelocity-opening project', () => {
+    const result = validateStoryProject(terminalVelocityOpening);
     expect(result.errors).toEqual([]);
   });
 
   it('is keyed on the forest-rave phone message id from phone.ts, not on body text', () => {
-    const project = nackaOpening as unknown as StoryProject;
+    const project = terminalVelocityOpening as unknown as StoryProject;
     const beat = project.beats.find((b) => b.id === 'forest-rave-invite')!;
     expect(beat.trigger).toEqual({ kind: 'phone-message', messageId: FOREST_RAVE_MESSAGE_ID });
   });
 
   it('receiving the forest rave text unlocks the mission and logs it in the quest log', () => {
-    const project = nackaOpening as unknown as StoryProject;
+    const project = terminalVelocityOpening as unknown as StoryProject;
     const state = createStoryEngine();
     const { unlocked } = stepStoryEngine(state, [project], { at: 100, phoneMessageIds: [FOREST_RAVE_MESSAGE_ID] });
 
     expect(unlocked).toHaveLength(1);
     expect(unlocked[0].beat.id).toBe('forest-rave-invite');
     expect(state.questLog).toContainEqual(expect.objectContaining({
-      projectId: 'nacka-opening',
+      projectId: 'terminalvelocity-opening',
       beatId: 'forest-rave-invite',
     }));
   });
 
   it('resolves to the authored bonfire location: the ryssbergen-camp place is the camp the game already draws', () => {
-    const project = nackaOpening as unknown as StoryProject;
+    const project = terminalVelocityOpening as unknown as StoryProject;
     const bonfirePlace = project.places.find((place) => place.id === 'ryssbergen-camp');
     expect(bonfirePlace).toBeDefined();
 

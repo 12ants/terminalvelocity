@@ -72,7 +72,7 @@ async function loadProductionModules(offline) {
     const geo = await server.ssrLoadModule('/src/world/geo.ts');
     const elevation = await server.ssrLoadModule('/src/world/terrain/elevation.ts');
     const provider = await server.ssrLoadModule('/src/world/providers/maplibreProvider.ts');
-    const runtime = await server.ssrLoadModule('/src/game/nackaRuntime.tsx');
+    const runtime = await server.ssrLoadModule('/src/game/terminalVelocityRuntime.tsx');
     return {
       config, geo, elevation, provider, runtime,
       async close() {
@@ -111,14 +111,14 @@ function buildTileRegionDescriptors({ config }) {
 
 /**
  * Slugs of tile regions that are also reachable as a precomputed WorldData area, keyed to
- * match what nackaRuntime.tsx's loadWorld actually requests on initial load
+ * match what terminalVelocityRuntime.tsx's loadWorld actually requests on initial load
  * (worldCacheKey('maplibre', START_LOCATION)).
  *
  * Every TELEPORT_LOCATIONS entry and the opening-ride corridor still get their tiles
  * fetched and committed (see buildTileRegionDescriptors and acquireTiles, keyed by tile
  * coordinate, not by area) because the runtime's local-tile-first hook
  * (vectorTileSource.ts) benefits from any committed tile regardless of area. But
- * nackaRuntime.tsx's other loadWorld call sites never request a *precomputed-area* key
+ * terminalVelocityRuntime.tsx's other loadWorld call sites never request a *precomputed-area* key
  * other than this one: teleporting loads through the same START_LOCATION-anchored path
  * (the origin hazard rule pins every load to START_LOCATION as origin, not as center —
  * this is a separate point), the streaming discs are centered on a camera-ahead predicted

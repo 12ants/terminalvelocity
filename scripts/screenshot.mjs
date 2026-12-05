@@ -1,4 +1,4 @@
-// Headless screenshot of the running Nacka app.
+// Headless screenshot of the running Terminal Velocity app.
 // Uses Playwright's bundled Chromium with software WebGL (swiftshader) so the
 // Three.js canvas renders without a GPU — matching the e2e config.
 //
@@ -11,11 +11,11 @@
 //   outfile      default: screenshot-<timestamp>.png
 //   ms-to-wait   default: 8000 (let the world stream in and the scene settle)
 //
-// Requires the dev server running: `pnpm dev` (http://127.0.0.1:7777).
+// Requires the dev server running: `pnpm dev` (http://127.0.0.1:3000).
 import { writeFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 
-const url = process.env.NACKA_URL ?? 'http://127.0.0.1:7777';
+const url = process.env.TERMINALVELOCITY_URL ?? 'http://127.0.0.1:3000';
 const out = process.argv[2] ?? `screenshot-${Date.now()}.png`;
 const waitMs = Number(process.argv[3] ?? 8000);
 

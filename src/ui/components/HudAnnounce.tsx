@@ -1,4 +1,4 @@
-import type { NearbyItem } from '@/game/nackaRuntime';
+import type { NearbyItem } from '@/game/terminalVelocityRuntime';
 import { useTransient } from '@/ui/hooks/useTransient';
 
 /**

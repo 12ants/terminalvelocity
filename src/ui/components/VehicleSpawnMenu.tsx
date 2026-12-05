@@ -13,7 +13,7 @@ const HOW_TO: Record<GtaVehicleKind, string> = {
 };
 
 /**
- * The vehicle spawn menu: the onana car, which is recalled rather than duplicated, and
+ * The vehicle spawn menu: the game's own car, which is recalled rather than duplicated, and
  * gta11's vehicles, any number of which can be parked. Each spawn lands in front of the
  * player; E gets in.
  */

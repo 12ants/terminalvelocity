@@ -1,5 +1,5 @@
 /**
- * window.__NACKA_COMBAT__: the fight's state and a way to put an enemy in front of the
+ * window.__TERMINALVELOCITY_COMBAT__: the fight's state and a way to put an enemy in front of the
  * walker, for the Playwright check that a weapon kills one (e2e/combat.spec.ts). Spawning
  * is otherwise on a ring 24-40 m out, which under software WebGL is a minute of walk.
  *
@@ -10,7 +10,7 @@ import type { CombatReading } from './combatSystem';
 import type { Inventory } from '@/game/inventory/inventory';
 import type { ItemId } from '@/game/inventory/items';
 
-export interface NackaCombatSnapshot extends CombatReading {
+export interface TerminalVelocityCombatSnapshot extends CombatReading {
   /** Each enemy still up, and how far it is from the walker. */
   enemyList: Array<{ id: number; x: number; z: number; hp: number; distance: number }>;
   /** Attacks made so far, with any weapon. */
@@ -19,9 +19,9 @@ export interface NackaCombatSnapshot extends CombatReading {
   lastHit: { what: string | null; distance: number; pitch: number } | null;
 }
 
-export interface NackaCombatBridge {
+export interface TerminalVelocityCombatBridge {
   schemaVersion: 1;
-  get(): NackaCombatSnapshot | null;
+  get(): TerminalVelocityCombatSnapshot | null;
   /** Puts an enemy `distance` metres ahead of the walker. False when not on foot. */
   spawnAhead(distance: number): boolean;
   /** Puts items in the inventory, as a find would: false when they do not fit. */
@@ -32,17 +32,17 @@ export interface NackaCombatBridge {
 
 declare global {
   interface Window {
-    __NACKA_COMBAT__?: NackaCombatBridge;
+    __TERMINALVELOCITY_COMBAT__?: TerminalVelocityCombatBridge;
   }
 }
 
 interface InstallCombatDebugBridgeOptions {
-  target?: Window & { __NACKA_COMBAT__?: NackaCombatBridge };
+  target?: Window & { __TERMINALVELOCITY_COMBAT__?: TerminalVelocityCombatBridge };
   search?: string;
-  get: NackaCombatBridge['get'];
-  spawnAhead: NackaCombatBridge['spawnAhead'];
-  give: NackaCombatBridge['give'];
-  inventory: NackaCombatBridge['inventory'];
+  get: TerminalVelocityCombatBridge['get'];
+  spawnAhead: TerminalVelocityCombatBridge['spawnAhead'];
+  give: TerminalVelocityCombatBridge['give'];
+  inventory: TerminalVelocityCombatBridge['inventory'];
 }
 
 /** Installs the bridge under ?dev=1 and returns what removes it, or null without. */
@@ -55,15 +55,15 @@ export function installCombatDebugBridge({
   inventory,
 }: InstallCombatDebugBridgeOptions): (() => void) | null {
   if (!isDevModeRequested(search)) return null;
-  const bridge: NackaCombatBridge = {
+  const bridge: TerminalVelocityCombatBridge = {
     schemaVersion: 1,
     get: () => get(),
     spawnAhead: (distance) => spawnAhead(distance),
     give: (item, count) => give(item, count),
     inventory: () => inventory(),
   };
-  target.__NACKA_COMBAT__ = bridge;
+  target.__TERMINALVELOCITY_COMBAT__ = bridge;
   return () => {
-    if (target.__NACKA_COMBAT__ === bridge) delete target.__NACKA_COMBAT__;
+    if (target.__TERMINALVELOCITY_COMBAT__ === bridge) delete target.__TERMINALVELOCITY_COMBAT__;
   };
 }

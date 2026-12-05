@@ -56,7 +56,7 @@ export function keyboardToInput(keys: ReadonlySet<string>, freecam: boolean): Pl
 
 /**
  * Which input scheme drives the blob character. 'direct' is this project's usual
- * tank-style scheme (see the on-foot/blob movement block in nackaRuntime.tsx): WASD maps
+ * tank-style scheme (see the on-foot/blob movement block in terminalVelocityRuntime.tsx): WASD maps
  * straight onto forward/turn, and a held drag stands in for the same two axes. 'blobby'
  * is the alternate scheme ported from the blobby prototype's CharacterController.jsx (nacka repo, docs/misc/blobby/):
  * held-pointer movement is read relative to camera-centre, the character's own facing

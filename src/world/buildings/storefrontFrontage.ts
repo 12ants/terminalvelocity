@@ -12,7 +12,7 @@
  * none.
  */
 import { shopfrontLevels } from './facadeOrnament';
-import type { NackaFacadeBuilding } from './facadeRecords';
+import type { TerminalVelocityFacadeBuilding } from './facadeRecords';
 import { pointInRing, pointSegmentDistanceSquared } from '@/world/geo';
 import { forEachBuildingNear } from '@/world/roads/roadClearance';
 import type { LocalPoint, WorldBuilding, WorldObject } from '@/world/types';
@@ -153,7 +153,7 @@ const FASCIA_END_CLEARANCE = 0.5;
  * from the wall's ends far enough to keep a sign of `width` whole on it.
  */
 export function shopfrontFasciaSlot(
-  facade: NackaFacadeBuilding,
+  facade: TerminalVelocityFacadeBuilding,
   point: LocalPoint,
   width: number,
 ): FasciaSlot | null {

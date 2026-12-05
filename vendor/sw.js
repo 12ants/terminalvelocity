@@ -1,5 +1,5 @@
 /*
- * The service worker that makes Onana installable and lets an installed copy open
+ * The service worker that makes Terminal Velocity installable and lets an installed copy open
  * without a network. Deliberately small:
  *
  * - Hashed build output under /assets/ never changes behind its name, so it is served
@@ -14,8 +14,8 @@
  *
  * Bump SHELL_CACHE or WORLD_CACHE to drop stale responses on activation.
  */
-const SHELL_CACHE = 'onana-shell-v2';
-const WORLD_CACHE = 'onana-worldcache-v1';
+const SHELL_CACHE = 'terminalvelocity-shell-v2';
+const WORLD_CACHE = 'terminalvelocity-worldcache-v1';
 const KEEP_CACHES = new Set([SHELL_CACHE, WORLD_CACHE]);
 const SHELL = ['/', '/manifest.webmanifest', '/favicon.ico', '/icon-192.png', '/icon-512.png'];
 

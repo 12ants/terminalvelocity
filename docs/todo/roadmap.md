@@ -6,8 +6,7 @@ a `logs/` entry.
 
 ## Accepted game-systems roadmap
 
-- **Ten requested improvement areas now have a dependency-ordered specification.** See
-  [`specs/2026-08-04-game-systems-roadmap.md`](../specs/2026-08-04-game-systems-roadmap.md)
+- **Ten requested improvement areas now have a dependency-ordered specification.**
   for the durable backlog system, performance baselining, richer OSM semantics, hidden
   roads, bridges/underpasses, shared terrain and water, sinking/swimming, building
   collision frames, the longer six-wheel bus, and reset/restart.

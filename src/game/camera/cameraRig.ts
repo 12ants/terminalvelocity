@@ -1,7 +1,7 @@
 /**
  * Where the camera goes, for each camera mode and each thing it can be following.
  *
- * Pulled out of nackaRuntime's frame loop because it is pure: given what the camera is
+ * Pulled out of terminalVelocityRuntime's frame loop because it is pure: given what the camera is
  * following and which mode it is in, the answer is a position and a look target, with no
  * reference to the scene, the clock, or React. That makes every rig testable without a
  * WebGL context, and leaves the frame loop with only the part that genuinely belongs to
@@ -89,7 +89,7 @@ export const HORSE_RIG: CameraRig = {
 
 /**
  * The gta11 vehicles (gtaVehicles.ts). Their origin is the body's, about a metre up inside
- * the hull rather than on the road like the terminal-velocity car's, so every height here is measured
+ * the hull rather than on the road like the game's own car's, so every height here is measured
  * from there.
  */
 export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
@@ -134,7 +134,7 @@ export function wrapAngle(radians: number): number {
 type CameraSubjectKind = 'rider' | 'bus' | 'person' | 'blob' | 'horse' | 'car' | 'vehicle' | 'train';
 
 export interface CameraSubjectInput {
-  /** What the player currently is (nackaRuntime's PlayerMode). */
+  /** What the player currently is (terminalVelocityRuntime's PlayerMode). */
   mode: 'car' | 'bus' | 'foot' | 'blob' | 'horse' | 'vehicle' | 'train';
   busPhase: BusPhase;
   /** Whether a bus model exists at all; a ride cannot be followed without one. */

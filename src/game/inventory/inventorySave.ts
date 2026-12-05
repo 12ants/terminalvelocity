@@ -10,9 +10,9 @@
 import { ITEMS, isItemId } from './items';
 import { INVENTORY_SLOTS, newGameInventory, type Inventory, type ItemStack } from './inventory';
 
-/** Registered with NACKA_STORAGE_KEYS and NACKA_PROGRESS_STORAGE_KEYS in resetGame.ts:
+/** Registered with TERMINALVELOCITY_STORAGE_KEYS and TERMINALVELOCITY_PROGRESS_STORAGE_KEYS in resetGame.ts:
  * Reset and NEW GAME both clear it. */
-export const INVENTORY_SAVE_STORAGE_KEY = 'nacka.inventory.v1';
+export const INVENTORY_SAVE_STORAGE_KEY = 'terminalvelocity.inventory.v1';
 
 function normalizeStack(raw: unknown): ItemStack | null {
   if (typeof raw !== 'object' || raw === null) return null;

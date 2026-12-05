@@ -72,7 +72,7 @@ fi
 
 # 4. A browser for Playwright. An agent's container usually ships a Chromium of another
 # revision than the one this repo's Playwright pins; the doctor then exports
-# NACKA_E2E_CHROMIUM for the session instead of downloading one.
+# TERMINALVELOCITY_E2E_CHROMIUM for the session instead of downloading one.
 env_file=""
 if [ "$agent" = true ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then env_file="$CLAUDE_ENV_FILE"; fi
 if [ "$browser" = true ]; then
@@ -101,7 +101,7 @@ if [ -x "$rtk_dir/rtk" ] && ! command -v rtk >/dev/null 2>&1; then
   if [ -n "$env_file" ]; then echo "export PATH=\"$rtk_dir:\$PATH\"" >> "$env_file"; fi
 fi
 
-# 6. Report. Advisory items (rtk, Cloudflare credentials) never fail the bootstrap.
+# 6. Report. Advisory items (rtk, tiles) never fail the bootstrap.
 if [ "$agent" = true ]; then
   # --export-to again: the variable the browser step exported reaches later commands in the
   # session, not this process.

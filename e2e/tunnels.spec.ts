@@ -19,25 +19,25 @@ test('builds the tunnels round the start and stands a body in one on its road @l
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 480, height: 360 });
   await page.addInitScript(({ place }) => {
-    localStorage.setItem('nacka.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true }));
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
   }, { place: { lng: START_LOCATION.lng, lat: START_LOCATION.lat } });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
-  const tubes = () => page.evaluate(() => window.__NACKA_TUNNELS__?.tubes() ?? []);
+  const tubes = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__?.tubes() ?? []);
   await expect.poll(async () => (await tubes()).length, { timeout: 60_000 }).toBeGreaterThan(0);
 
   const [tube] = await tubes();
   expect(tube.terrain - tube.y).toBeGreaterThan(TUNNEL_DEPTH - 1);
-  const inside = await page.evaluate(({ x, y, z }) => window.__NACKA_TUNNELS__!.groundAt(x, z, y + 1), tube);
+  const inside = await page.evaluate(({ x, y, z }) => window.__TERMINALVELOCITY_TUNNELS__!.groundAt(x, z, y + 1), tube);
   expect(Math.abs(inside - tube.y)).toBeLessThan(0.5);
-  const onTop = await page.evaluate(({ x, z }) => window.__NACKA_TUNNELS__!.groundAt(x, z, Number.POSITIVE_INFINITY), tube);
+  const onTop = await page.evaluate(({ x, z }) => window.__TERMINALVELOCITY_TUNNELS__!.groundAt(x, z, Number.POSITIVE_INFINITY), tube);
   expect(Math.abs(onTop - tube.terrain)).toBeLessThan(0.5);
 
   // A walker stood in the tube stays on its road while the world restreams round it: it
   // was settled from above everything then, and lifted onto the hill over the tube.
-  expect(await page.evaluate((t) => window.__NACKA_TUNNELS__!.standIn(t.x, t.y, t.z, t.heading), tube)).toBe(true);
-  const feet = () => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get()?.ball.feetY ?? Number.NaN);
+  expect(await page.evaluate((t) => window.__TERMINALVELOCITY_TUNNELS__!.standIn(t.x, t.y, t.z, t.heading), tube)).toBe(true);
+  const feet = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.ball.feetY ?? Number.NaN);
   expect(Math.abs((await feet()) - tube.y)).toBeLessThan(0.5);
   await page.waitForTimeout(12_000);
   expect(Math.abs((await feet()) - tube.y)).toBeLessThan(0.5);
@@ -57,12 +57,12 @@ test('draws the rails and sleepers of the track the player stands by, and runs t
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 480, height: 360 });
   await page.addInitScript(({ place }) => {
-    localStorage.setItem('nacka.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true }));
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
   }, { place: { lng: 18.177676, lat: 59.305737 } });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
-  const track = () => page.evaluate(() => window.__NACKA_TUNNELS__!.track());
+  const track = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__!.track());
   await expect.poll(async () => (await track()).sleepers, { timeout: 60_000 }).toBeGreaterThan(0);
   const drawn = await track();
   expect(drawn.bed).toBeGreaterThan(0);
@@ -70,7 +70,7 @@ test('draws the rails and sleepers of the track the player stands by, and runs t
   expect(drawn.nearestRail).toBeLessThan(15);
 
   // Trains run on it: on the lines the world built, standing on their rail heads, and moving.
-  const trains = () => page.evaluate(() => window.__NACKA_TUNNELS__!.trains());
+  const trains = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__!.trains());
   await expect.poll(async () => (await trains()).all, { timeout: 30_000 }).toBeGreaterThan(0);
   // Followed while moving: the trains keep the clock, so where the first one is depends on
   // how long the world took to come up, and it may be standing at a station then.
@@ -80,10 +80,10 @@ test('draws the rails and sleepers of the track the player stands by, and runs t
     return first?.atStop;
   }, { timeout: 90_000 }).toBeNull();
   const before = first!;
-  const under = await page.evaluate((car) => window.__NACKA_TUNNELS__!.groundAt(car.x, car.z, car.y), before);
+  const under = await page.evaluate((car) => window.__TERMINALVELOCITY_TUNNELS__!.groundAt(car.x, car.z, car.y), before);
   expect(Math.abs(before.y - railHeadLift(before.kind) - under)).toBeLessThan(0.3);
   await page.waitForTimeout(2_000);
-  const after = await page.evaluate((car) => window.__NACKA_TUNNELS__!.trainCar(car.runId, car.train, car.car), before);
+  const after = await page.evaluate((car) => window.__TERMINALVELOCITY_TUNNELS__!.trainCar(car.runId, car.train, car.car), before);
   expect(after).not.toBeNull();
   // It may have braked into a station since, but it was moving when sampled.
   expect(Math.hypot(after!.x - before.x, after!.z - before.z)).toBeGreaterThan(0.1);
@@ -96,8 +96,8 @@ test('draws the rails and sleepers of the track the player stands by, and runs t
  * can pass before E lands, so a stop that ends first is tried again with the next train.
  */
 async function boardAStandingTrain(page: Page): Promise<void> {
-  const trains = () => page.evaluate(() => window.__NACKA_TUNNELS__!.trains());
-  const mode = () => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get()?.mode);
+  const trains = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__!.trains());
+  const mode = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.mode);
   const deadline = Date.now() + 180_000;
   while (Date.now() < deadline) {
     const standing = (await trains()).standing;
@@ -108,7 +108,7 @@ async function boardAStandingTrain(page: Page): Promise<void> {
     // Beside it, square to its side, facing it.
     const side = { x: Math.cos(standing.yaw), z: -Math.sin(standing.yaw) };
     const at = { x: standing.x + side.x * 2.6, z: standing.z + side.z * 2.6 };
-    await page.evaluate(({ x, y, z, heading }) => window.__NACKA_TUNNELS__!.standIn(x, y + 1.5, z, heading), {
+    await page.evaluate(({ x, y, z, heading }) => window.__TERMINALVELOCITY_TUNNELS__!.standIn(x, y + 1.5, z, heading), {
       ...at, y: standing.y, heading: Math.atan2(-side.x, -side.z),
     });
     await page.waitForTimeout(500);
@@ -127,17 +127,17 @@ test('boards a train standing at a station, rides it, and stays aboard while it 
   test.setTimeout(360_000);
   await page.setViewportSize({ width: 480, height: 360 });
   await page.addInitScript(({ place }) => {
-    localStorage.setItem('nacka.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true }));
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
   }, { place: { lng: 18.177676, lat: 59.305737 } });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
   await boardAStandingTrain(page);
-  const ridden = () => page.evaluate(() => window.__NACKA_TUNNELS__!.trains().ridden);
+  const ridden = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__!.trains().ridden);
   const boarded = (await ridden())!;
   expect(boarded).not.toBeNull();
   // Solid: the cars round the rider have bodies to meet (trainBodies.ts).
-  await expect.poll(() => page.evaluate(() => window.__NACKA_TUNNELS__!.trains().bodies), { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__!.trains().bodies), { timeout: 10_000 }).toBeGreaterThan(0);
   // Carried away from the station with it.
   await expect.poll(async () => {
     const now = await ridden();
@@ -146,20 +146,20 @@ test('boards a train standing at a station, rides it, and stays aboard while it 
   // No getting off between stations.
   await page.keyboard.press('e');
   await page.waitForTimeout(500);
-  expect(await page.evaluate(() => window.__NACKA_BUS_RIDER__?.get()?.mode)).toBe('train');
+  expect(await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.mode)).toBe('train');
 });
 
 test('gets off a ridden train at its next station, beside it', async ({ page }) => {
   test.setTimeout(900_000);
   await page.setViewportSize({ width: 480, height: 360 });
   await page.addInitScript(({ place }) => {
-    localStorage.setItem('nacka.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true }));
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
   }, { place: { lng: 18.177676, lat: 59.305737 } });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
-  const ridden = () => page.evaluate(() => window.__NACKA_TUNNELS__!.trains().ridden);
-  const mode = () => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get()?.mode);
+  const ridden = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__!.trains().ridden);
+  const mode = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.mode);
   // A ride whose track ends at a switch onto the other track sets its rider down there
   // (trainRide.ts): board again until one reaches another station.
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -173,7 +173,7 @@ test('gets off a ridden train at its next station, beside it', async ({ page }) 
     expect(stoppedAt.atStop).not.toBe(boardedAt);
     await page.keyboard.press('e');
     await expect.poll(mode, { timeout: 5_000 }).toBe('foot');
-    const person = await page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!.person);
+    const person = await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!.person);
     expect(Math.hypot(person.x - stoppedAt.x, person.z - stoppedAt.z)).toBeLessThan(8);
     return;
   }

@@ -90,7 +90,7 @@ export function BusOverMap({ initialLng, initialLat, onGo, onClose }: BusOverMap
   useDialogFocus(dialogRef, onClose);
 
   // Read fresh inside the mount-only map click handler, which would otherwise close
-  // over the first render's values — same latest-value ref pattern nackaRuntime and
+  // over the first render's values — same latest-value ref pattern terminalVelocityRuntime and
   // App.tsx already use for mount-once listeners. Every setState below writes its
   // ref on the same line.
   const destinationRef = useRef<LngLat | null>(null);

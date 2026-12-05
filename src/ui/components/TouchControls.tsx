@@ -1,5 +1,5 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type PointerEventHandler, type ReactNode } from 'react';
-import type { CameraMode, PlayerMode } from '@/game/nackaRuntime';
+import type { CameraMode, PlayerMode } from '@/game/terminalVelocityRuntime';
 import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import type { BlobControlScheme, PlayerInputState } from '@/game/player/playerInput';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
@@ -11,7 +11,7 @@ import './touch-controls.css';
  * dragged to look around, and a block of round buttons bottom right.
  *
  * Only the buttons that do something now are shown, worded for what the player is, since
- * onana's bodies want different things of the same thumb: RUN is a car's boost and an
+ * the game's bodies want different things of the same thumb: RUN is a car's boost and an
  * airplane's throttle, USE a walker's ball and a car's brake, JUMP a helicopter's climb.
  * The interact button comes up only while E would do something, named by the runtime's
  * own prompt (ENTER, LISTEN, MOUNT, TALK). Everything that is not a control held in the

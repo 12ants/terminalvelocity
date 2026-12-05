@@ -30,7 +30,7 @@ afterEach(() => {
 
 describe('the stamina save', () => {
   it('is versioned in the key, like the story engine\'s', () => {
-    expect(STAMINA_SAVE_STORAGE_KEY).toBe('nacka.stamina.v1');
+    expect(STAMINA_SAVE_STORAGE_KEY).toBe('terminalvelocity.stamina.v1');
   });
 
   it('round-trips the maximum and the collected ids', () => {

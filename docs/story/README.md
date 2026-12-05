@@ -1,6 +1,6 @@
-## nacka - story
+## Terminal Velocity - story
 --------
-this folder is the development folder for the story elements of the game "nacka"
+this folder is the development folder for the story elements of Terminal Velocity
 put ideas, etc here, to be worked on 
 --------
 [suggestions.md](suggestions.md) - suggestions for this material, written against what

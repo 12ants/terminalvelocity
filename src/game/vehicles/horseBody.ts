@@ -2,7 +2,7 @@
  * The horse: a third controllable body alongside the car and the on-foot player, built
  * as a genuinely separate control mode rather than a second `carryDrivenBody`.
  *
- * `carryDrivenBody` (see nackaRuntime.tsx) exists for bodies whose *pose is computed
+ * `carryDrivenBody` (see terminalVelocityRuntime.tsx) exists for bodies whose *pose is computed
  * elsewhere* — a route, a walk controller — and only overwrites a physics body's pose so
  * props feel its momentum; it is explicitly flagged in docs/todo/play.md as a kinematic-body
  * workaround against engine internals. The horse is the opposite shape of problem: its
@@ -10,7 +10,7 @@
  * forward here in plain math, with the ground read back from `terrainHeightAt` every
  * step so it neither hovers above nor sinks into sloped terrain. Nothing here touches a
  * `RigidBody` or the physics broadphase — mounting is a mode transition (see the car's
- * enter/exit-vehicle proximity check in nackaRuntime.tsx, `PlayerMode`), not a physics
+ * enter/exit-vehicle proximity check in terminalVelocityRuntime.tsx, `PlayerMode`), not a physics
  * takeover, matching the pattern the car and bus already use for whose input drives what.
  *
  * Pure and WebGL-free by construction: `terrainHeightAt` is injected, so this module has
@@ -32,7 +32,7 @@ export const GAIT_SPEED_MPS: Record<HorseGait, number> = HORSE.gaitSpeedMps;
 const TURN_RATE_RAD_PER_S = HORSE.turnRateRadPerS;
 
 /** How close the player must be to mount, in metres — the same order of magnitude as the
- * car's enter-prompt proximity in nackaRuntime.tsx. */
+ * car's enter-prompt proximity in terminalVelocityRuntime.tsx. */
 export const MOUNT_RANGE_METERS = HORSE.mountRangeMeters;
 
 export interface HorseState {
@@ -108,7 +108,7 @@ export function stepHorse(
 
   const heading = state.heading + input.turn * TURN_RATE_RAD_PER_S * dt;
   const speed = GAIT_SPEED_MPS[input.gait];
-  // forward = (sin(heading), 0, cos(heading)) — same convention nackaRuntime's bus/car
+  // forward = (sin(heading), 0, cos(heading)) — same convention terminalVelocityRuntime's bus/car
   // heading math uses (see BUS_HEADING_TAU callers), so a horse and a car agree on what
   // heading 0 faces.
   const wantedX = state.x + Math.sin(heading) * speed * dt;

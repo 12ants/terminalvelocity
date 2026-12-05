@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three';
 import { generateStreetFurniture } from '@/world/props/streetFurniture';
-import { buildFacadeRecord, resolveBuildingDoors, resolveBuildingWallColor, type NackaFacadeBuilding } from '@/world/buildings/facadeRecords';
+import { buildFacadeRecord, resolveBuildingDoors, resolveBuildingWallColor, type TerminalVelocityFacadeBuilding } from '@/world/buildings/facadeRecords';
 import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
@@ -23,7 +23,7 @@ import { passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
-import { createFacadeRenderer, type NackaFacadeRenderer } from '@/world/buildings/facadeRenderer';
+import { createFacadeRenderer, type TerminalVelocityFacadeRenderer } from '@/world/buildings/facadeRenderer';
 import {
   buildSkylineGeometry,
   createSkylineMaterial,
@@ -725,7 +725,7 @@ export interface ThreeWorld {
   /**
    * The committed build's `RoadElevationProfile` per road id — see backlog item 8. This
    * is the single source both the rendered deck geometry (buildRoadGeometry) and the
-   * physics ground-height callback (`nackaRuntime.tsx`) read, so a car never straddles a
+   * physics ground-height callback (`terminalVelocityRuntime.tsx`) read, so a car never straddles a
    * gap between "where the deck is drawn" and "where the ground thinks it is standing".
    * Empty before the first roads-on build.
    */
@@ -1338,7 +1338,7 @@ export function createThreeWorld(
     }
     return { key, material };
   };
-  let facadeRenderer: NackaFacadeRenderer = createFacadeRenderer(root, { materials: facadeMaterials, lodFade, celShaded: effective.celShaded });
+  let facadeRenderer: TerminalVelocityFacadeRenderer = createFacadeRenderer(root, { materials: facadeMaterials, lodFade, celShaded: effective.celShaded });
   /** One lamp-pool uniform set for every ground and landuse material of every build,
    * held by reference (see withLampPools), so pointing it at a new build's map reaches
    * them all at once. */
@@ -1510,7 +1510,7 @@ export function createThreeWorld(
   let waterMaterials: THREE.Material[] = [];
   /** The committed build's own RoadElevationProfile per road id — the same map
    * buildRoadGeometry sampled to place the rendered deck, so physics's ground-height
-   * callback (see nackaRuntime.tsx) reads identical heights rather than a second,
+   * callback (see terminalVelocityRuntime.tsx) reads identical heights rather than a second,
    * independently-derived copy. Empty until the first surfaces build with roads on. */
   let roadElevationProfiles: Map<string, RoadElevationProfile> = new Map();
   /** Last time setAnimationTime was given, replayed into a freshly committed world so
@@ -1588,7 +1588,7 @@ export function createThreeWorld(
   };
 
   /** Ground elevation index buildings/roofs/facade walls are placed on — the same
-   * `terrainClearanceFor` gate physics's `groundProfile` (nackaRuntime.tsx) samples for
+   * `terrainClearanceFor` gate physics's `groundProfile` (terminalVelocityRuntime.tsx) samples for
    * `buildingColliderDescriptor`, so a building drawn on a landuse mound isn't sunk
    * relative to its own physics collider. Cached per (data, options) via WeakMap so
    * incoming queued snapshots and visibility rebuilds never recompute it. */
@@ -1603,7 +1603,7 @@ export function createThreeWorld(
   };
 
   /** Ground under a building, on the same profile buildingLayer.ts solves its physics
-   * collider against (see nackaRuntime.tsx's groundProfile): every visual piece of it,
+   * collider against (see terminalVelocityRuntime.tsx's groundProfile): every visual piece of it,
    * in either tier, is placed on this same baseY, so a building drawn on a landuse mound
    * isn't sunk relative to its own collider, which does sample the mound. */
   const baseYOf = (data: WorldData, building: WorldBuilding): number => footprintGroundOf(data, building).base;
@@ -1681,9 +1681,9 @@ export function createThreeWorld(
    * was the largest single cost of that rebuild. Keyed by the terrain index, which is
    * itself per snapshot and per render options, so a record's baseY never goes stale.
    */
-  const facadeRecordCache = new WeakMap<TerrainIndex, Map<string, NackaFacadeBuilding | null>>();
+  const facadeRecordCache = new WeakMap<TerrainIndex, Map<string, TerminalVelocityFacadeBuilding | null>>();
 
-  const facadeRecordsFor = (terrain: TerrainIndex): Map<string, NackaFacadeBuilding | null> => {
+  const facadeRecordsFor = (terrain: TerrainIndex): Map<string, TerminalVelocityFacadeBuilding | null> => {
     let cache = facadeRecordCache.get(terrain);
     if (!cache) {
       cache = new Map();
@@ -1699,8 +1699,8 @@ export function createThreeWorld(
    * building the near tier has a full record of takes that one instead (skylineRecordOf).
    * Per snapshot, like the full ones.
    */
-  const skylineRecordCache = new WeakMap<TerrainIndex, Map<string, NackaFacadeBuilding | null>>();
-  const skylineRecordsFor = (terrain: TerrainIndex): Map<string, NackaFacadeBuilding | null> => {
+  const skylineRecordCache = new WeakMap<TerrainIndex, Map<string, TerminalVelocityFacadeBuilding | null>>();
+  const skylineRecordsFor = (terrain: TerrainIndex): Map<string, TerminalVelocityFacadeBuilding | null> => {
     let cache = skylineRecordCache.get(terrain);
     if (!cache) {
       cache = new Map();
@@ -1708,7 +1708,7 @@ export function createThreeWorld(
     }
     return cache;
   };
-  const skylineRecordOf = (data: WorldData, building: WorldBuilding): NackaFacadeBuilding | null => {
+  const skylineRecordOf = (data: WorldData, building: WorldBuilding): TerminalVelocityFacadeBuilding | null => {
     const terrain = buildingTerrainIndexFor(data);
     const full = facadeRecordsFor(terrain).get(building.id);
     if (full) return full;
@@ -1902,7 +1902,7 @@ export function createThreeWorld(
     shops: StorefrontMatch,
     streets: CarriagewayIndex,
     walks: WalkableIndex,
-  ): NackaFacadeBuilding | null => {
+  ): TerminalVelocityFacadeBuilding | null => {
     const terrain = buildingTerrainIndexFor(data);
     const cache = facadeRecordsFor(terrain);
     let facade = cache.get(building.id);
@@ -2173,7 +2173,7 @@ export function createThreeWorld(
   /** Quality tier bounds how many facade wall instances actually get GPU time; the
    * render budget then pulls further inward from that under sustained frame drops
    * (never past it — scale 1 reproduces the tier's own cap exactly). */
-  const createBuildingsRenderer = (layer: THREE.Group, detailX = anchorX, detailZ = anchorZ): NackaFacadeRenderer =>
+  const createBuildingsRenderer = (layer: THREE.Group, detailX = anchorX, detailZ = anchorZ): TerminalVelocityFacadeRenderer =>
     createFacadeRenderer(layer, {
       maxInstances: effective.facadeInstances,
       materials: facadeMaterials,
@@ -2186,7 +2186,7 @@ export function createThreeWorld(
 
   function* buildBuildingsInto(
     layer: THREE.Group,
-    renderer: NackaFacadeRenderer,
+    renderer: TerminalVelocityFacadeRenderer,
     visibleBuildings: WorldBuilding[],
     boards: ReadonlySet<string>,
     profiles: ReadonlyMap<string, RoadElevationProfile> = roadElevationProfiles,
@@ -2210,9 +2210,9 @@ export function createThreeWorld(
     const shops = useFacades ? yield* storefrontMatchFor(data) : null;
     const streets = useFacades ? yield* carriagewaysFor(data) : null;
     const walks = useFacades ? yield* walkablesFor(data, profiles) : null;
-    const facadeFor = (building: WorldBuilding): NackaFacadeBuilding | null =>
+    const facadeFor = (building: WorldBuilding): TerminalVelocityFacadeBuilding | null =>
       (shops && streets && walks ? facadeRecordFor(data, building, shops, streets, walks) : null);
-    const facadeRecords = useFacades ? new Map<string, NackaFacadeBuilding | null>() : null;
+    const facadeRecords = useFacades ? new Map<string, TerminalVelocityFacadeBuilding | null>() : null;
     if (facadeRecords) {
       let wallBudget = effective.facadeInstances;
       let solved = 0;
@@ -2438,7 +2438,7 @@ export function createThreeWorld(
       yield;
       const facades = visibleBuildings
         .map((building) => facadeRecords?.get(building.id))
-        .filter((value): value is NackaFacadeBuilding => value != null);
+        .filter((value): value is TerminalVelocityFacadeBuilding => value != null);
       // Sliced: the renderer is a fresh one on a staged layer, so its half-filled batches
       // are never drawn.
       yield* renderer.replaceJob(facades, boards);
@@ -4886,7 +4886,7 @@ export function createThreeWorld(
       railways: [],
     };
     staging.target.name = `world:${data.source}`;
-    let renderer: NackaFacadeRenderer | null = null;
+    let renderer: TerminalVelocityFacadeRenderer | null = null;
     let street: StreetBuild | null = null;
     let committed = false;
     /** The world on screen, while a previewed build stands in for it. */

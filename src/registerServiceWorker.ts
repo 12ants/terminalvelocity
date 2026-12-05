@@ -8,7 +8,7 @@ export function registerServiceWorker(): void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch((error: unknown) => {
-      console.warn('[terminal-velocity] service worker registration failed', error);
+      console.warn('[terminalvelocity] service worker registration failed', error);
     });
   });
 }

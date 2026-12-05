@@ -48,7 +48,7 @@ a `logs/` entry.
 - Neon signs carry no lettering. The shader draws a rhythm of strokes, which reads from a
   vehicle but not from the pavement — the shop's name is in the POI and unused. Real
   lettering needs a build-time text-to-texture atlas plus new per-instance shader
-  attributes to keep the single-draw-call design (`nacka/neonSigns.ts`) — scoped as a
+  attributes to keep the single-draw-call design (`neonSigns.ts`) — scoped as a
   standalone feature, not attempted yet.
 - Roads still pop in at the terrain draw distance when driving fast on a straight.
   Checked the fog math (2026-08-03): at `MAX_TERRAIN_DRAW_DISTANCE` (2200m), fog opacity
@@ -65,8 +65,7 @@ a `logs/` entry.
   them, with its own cost.
 - The road surface (`roads/roadSurface.ts`, `roadSurfaceMesh.ts`, `roadMarkings.ts`,
   `sidewalks.ts`, `bridgeDecks.ts`, 2026-11-16) replaced the junction patches
-  (`roadJunctions.ts`) and the fills between ways (`roadCorridors.ts`). See
-  [`logs/2026-11-16-unified-road-surface.md`](../logs/2026-11-16-unified-road-surface.md).
+  (`roadJunctions.ts`) and the fills between ways (`roadCorridors.ts`).
   Open from it:
   - **A first build is about 0.5 s slower** than before the surface (1.9-2.1 s against
     1.4-1.7 s at the start location, measured side by side on 2026-11-17), all of it
@@ -74,7 +73,7 @@ a `logs/` entry.
     unions and the closing are most of it. Deck sheets are planned again every build: kept
     across snapshots like the tiles, a streamed rebuild would skip them. The worst slices
     are back near what they were (2026-11-17,
-    [`logs/2026-11-17-road-surface-follow-ups.md`](../logs/2026-11-17-road-surface-follow-ups.md));
+    `logs/2026-11-17-road-surface-follow-ups.md`);
     the 4 ms left on a streamed rebuild's worst is single clipper calls.
   - ~~**Sidewalks go where their width takes them**: under a building's corner, out over
     water.~~ Measured 2026-11-17 and left alone: at most 23 m² in water and 0.3-3% in
@@ -93,7 +92,7 @@ a `logs/` entry.
     830 m west of the start (about -700, -230): a tangle of railing loops with no deck
     visible under them. On `main` as well as after 2026-11-17.
   - **Lamps on a deck stand 0.7 m in from their carriageway's edge**, which is the street's
-    own deck sidewalk, or since 2026-11-28 out on a joined footway's ([`logs/2026-11-28-footways-on-bridge-decks.md`](../logs/2026-11-28-footways-on-bridge-decks.md)).
+    own deck sidewalk, or since 2026-11-28 out on a joined footway's.
     Where a sheet's outline lies well outside the way the lamp is planted along (a wide
     gore, a slip road beside), the lamp can still stand in a lane of the sheet.
   - **A dead end is a round end**, not a turning circle, and still ignores OSM's
@@ -101,7 +100,7 @@ a `logs/` entry.
   - **No line down a median.** Opposite carriageways within 5 m are one surface with each
     one's own centre and edge lines stopped where the other covers them, so a divided road
     reads as one wide road with lanes.
-  - **Squares and platforms** (2026-11-27, [`logs/2026-11-27-squares-streets-platforms.md`](../logs/2026-11-27-squares-streets-platforms.md)): the map's
+  - **Squares and platforms** (2026-11-27, `logs/2026-11-27-squares-streets-platforms.md`): the map's
     pedestrian areas are paved with the sidewalk and its platforms raised by their track.
     Still dropped: bridge outlines (`class=bridge`, 140 on the tiles), pier areas (127), and
     any square on a layer or a structure.
@@ -111,7 +110,7 @@ a `logs/` entry.
     it, and ends square on the kerb.
   - **Tunnels, cuttings and footbridges are still ribbons** of their own, overlapping at
     their ends as before. Carriageways on decks are joined into sheets, and since
-    2026-11-28 so is a footway deck beside a street's, as its sidewalk ([`logs/2026-11-28-footways-on-bridge-decks.md`](../logs/2026-11-28-footways-on-bridge-decks.md));
+    2026-11-28 so is a footway deck beside a street's, as its sidewalk;
     a footbridge on its own is not.
   - **The inspector reads the ground surface as one record**, not a road at a time.
   - **A few triangles under a bank.** 58 of 125,000 points sampled over 700 m round the
@@ -128,11 +127,10 @@ a `logs/` entry.
     heights, as they did before.
   - ~~**A hidden way on a lower layer lifts the street over it.**~~ Done 2026-11-28: a
     crossing with one asks nothing of either side (`isHiddenGround`), so neither a street
-    over a station's passage nor two passages stacked under each other are lifted
-    ([`logs/2026-11-28-world-anywhere.md`](../logs/2026-11-28-world-anywhere.md)).
+    over a station's passage nor two passages stacked under each other are lifted.
   - **A tunnel approach dips into the junction it climbs out to**: at Slussen's portal the
     dig is 0.6 m down at the junction node, and the streets meeting there dip with it.
-- Ground surface patterns (2026-11-28, [`logs/2026-11-28-ground-surface-patterns.md`](../logs/2026-11-28-ground-surface-patterns.md)).
+- Ground surface patterns (2026-11-28, `logs/2026-11-28-ground-surface-patterns.md`).
   Open from it:
   - **`suburb`, `neighbourhood` and `quarter` landuse is still drawn**, in the residential
     colour. Like the protected areas the provider drops, it says where a district is, not what
@@ -142,8 +140,8 @@ a `logs/` entry.
   - **Stripes and plots follow a smallest enclosing rectangle**, arbitrary for an L-shaped
     golf course; allotment plots are a grid, not the mapped plots.
   - **Trees go by class, not cover**: scrub could have bushes, a meadow taller tufts.
-- Grass blades and wind (2026-11-29, [`logs/2026-11-29-grass-blades-and-wind.md`](../logs/2026-11-29-grass-blades-and-wind.md);
-  a setting off by default since [`logs/2026-11-29-grass-off-by-default.md`](../logs/2026-11-29-grass-off-by-default.md)).
+- Grass blades and wind (2026-11-29, `logs/2026-11-29-grass-blades-and-wind.md`;
+  a setting off by default since `logs/2026-11-29-grass-off-by-default.md`).
   Open from it:
   - **Nothing parts the grass**: a body walking through a meadow could push the blades
     aside; the player's position is already one of its uniforms.

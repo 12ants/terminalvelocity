@@ -1,5 +1,5 @@
 /**
- * window.__NACKA_TRAFFIC__: the ambient parked cars (trafficVehicles.ts) drawn round the
+ * window.__TERMINALVELOCITY_TRAFFIC__: the ambient parked cars (trafficVehicles.ts) drawn round the
  * player, for the Playwright check that the model library actually spawns cars along the
  * roads and that they are real, drivable bodies (e2e/traffic.spec.ts).
  *
@@ -8,7 +8,7 @@
  */
 import { isDevModeRequested } from '@/game/devMode';
 
-export interface NackaTrafficCar {
+export interface TerminalVelocityTrafficCar {
   id: string;
   /** The model file it was drawn from. */
   model: string;
@@ -22,23 +22,23 @@ export interface NackaTrafficCar {
   wrecked: boolean;
 }
 
-export interface NackaTrafficBridge {
+export interface TerminalVelocityTrafficBridge {
   schemaVersion: 1;
   count(): number;
-  list(): NackaTrafficCar[];
+  list(): TerminalVelocityTrafficCar[];
 }
 
 declare global {
   interface Window {
-    __NACKA_TRAFFIC__?: NackaTrafficBridge;
+    __TERMINALVELOCITY_TRAFFIC__?: TerminalVelocityTrafficBridge;
   }
 }
 
 interface InstallTrafficDebugBridgeOptions {
-  target?: Window & { __NACKA_TRAFFIC__?: NackaTrafficBridge };
+  target?: Window & { __TERMINALVELOCITY_TRAFFIC__?: TerminalVelocityTrafficBridge };
   search?: string;
-  count: NackaTrafficBridge['count'];
-  list: NackaTrafficBridge['list'];
+  count: TerminalVelocityTrafficBridge['count'];
+  list: TerminalVelocityTrafficBridge['list'];
 }
 
 /** Installs the bridge under ?dev=1 and returns what removes it, or null without. */
@@ -49,13 +49,13 @@ export function installTrafficDebugBridge({
   list,
 }: InstallTrafficDebugBridgeOptions): (() => void) | null {
   if (!isDevModeRequested(search)) return null;
-  const bridge: NackaTrafficBridge = {
+  const bridge: TerminalVelocityTrafficBridge = {
     schemaVersion: 1,
     count: () => count(),
     list: () => list(),
   };
-  target.__NACKA_TRAFFIC__ = bridge;
+  target.__TERMINALVELOCITY_TRAFFIC__ = bridge;
   return () => {
-    if (target.__NACKA_TRAFFIC__ === bridge) delete target.__NACKA_TRAFFIC__;
+    if (target.__TERMINALVELOCITY_TRAFFIC__ === bridge) delete target.__TERMINALVELOCITY_TRAFFIC__;
   };
 }

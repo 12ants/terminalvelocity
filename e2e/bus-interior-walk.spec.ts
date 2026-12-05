@@ -21,7 +21,7 @@ test('the rider walks freely inside the moving bus', async ({ page }) => {
   // the slow stand-up is over. Before the driving check below, which has to be the last thing
   // before the walk, or the bus could pull up at a stop in between. A session whose opening
   // never boarded has no seat to get out of.
-  const seatNow = () => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get()?.seat ?? 'none');
+  const seatNow = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.seat ?? 'none');
   if ((await seatNow()) !== 'none') {
     // Its key rather than a click: the button rides on the swaying rider every frame, so
     // it is never still long enough for Playwright to call it stable.
@@ -35,27 +35,27 @@ test('the rider walks freely inside the moving bus', async ({ page }) => {
   // The opening ride can already be underway. The debug board action only starts a
   // hidden bus, so repeatedly calling it while aboard can never return true.
   await expect.poll(async () => page.evaluate(() => {
-    const bridge = window.__NACKA_BUS_RIDER__;
+    const bridge = window.__TERMINALVELOCITY_BUS_RIDER__;
     const state = bridge?.get();
     if (state?.mode === 'bus' && state.phase === 'driving') return true;
     if (state?.phase === 'hidden') bridge?.board();
     return false;
   }), { timeout: 60_000 }).toBe(true);
 
-  const before = await page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+  const before = await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
   expect(before.phase).toBe('driving');
   expect(before.mode).toBe('bus');
 
   // Walk forward inside the cabin. The bus itself is on autopilot (traveling === true
   // drives it, not player input) — this is purely the rider's own movement, the same W
-  // key used on foot (nackaRuntime's keyboard handler + the `riding` branch of the fixed
+  // key used on foot (terminalVelocityRuntime's keyboard handler + the `riding` branch of the fixed
   // step loop).
   await page.keyboard.down('w');
   try {
     // Wait for simulated movement, since two wall-clock seconds under software WebGL
     // can contain only a handful of physics ticks.
     await expect.poll(async () => page.evaluate((start) => {
-      const state = window.__NACKA_BUS_RIDER__!.get()!;
+      const state = window.__TERMINALVELOCITY_BUS_RIDER__!.get()!;
       return Math.hypot(state.riderLocal.x - start.riderLocal.x, state.riderLocal.z - start.riderLocal.z) > 0.3
         && Math.hypot(state.bus.x - start.bus.x, state.bus.z - start.bus.z) > 0.05;
     }, before), { timeout: 30_000 }).toBe(true);
@@ -63,7 +63,7 @@ test('the rider walks freely inside the moving bus', async ({ page }) => {
     await page.keyboard.up('w');
   }
 
-  const after = await page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+  const after = await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
   expect(after.phase === 'driving' || after.phase === 'braking').toBe(true);
 
   // The rider's position within the bus cabin (bus-local coordinates, what
@@ -80,7 +80,7 @@ test('the rider walks freely inside the moving bus', async ({ page }) => {
   expect(Math.abs(after.riderLocal.z)).toBeLessThanOrEqual(BUS_INTERIOR_HALF_LENGTH + 1e-6);
 
   // The bus itself must also have actually moved (it is on autopilot the whole time,
-  // 'traveling' in nackaRuntime's fixed-step loop) — confirms this is a bus mid-route,
+  // 'traveling' in terminalVelocityRuntime's fixed-step loop) — confirms this is a bus mid-route,
   // not a stationary prop, and that the rider's walk above happened on a moving vehicle
   // rather than a parked one. The threshold is deliberately small: the bus boards at a
   // dead stop and only has the short walking window to accelerate in, below cruise

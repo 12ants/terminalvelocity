@@ -3,14 +3,13 @@
 The enemies and the weapons (`src/game/combat/`, 2026-11-27). Part of the
 [backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
 a `logs/` entry. Built in
-[`logs/2026-11-27-enemies-and-weapons.md`](../logs/2026-11-27-enemies-and-weapons.md).
+`logs/2026-11-27-enemies-and-weapons.md`.
 
 - **No pathfinding.** A box heads straight for the walker and walks along a wall it is
   stopped by, turning back at a corner. That gets round a building but not out of a closed
   courtyard. A navigation grid from the building footprints would do it.
 - ~~Boxes pass through vehicles, and a car cannot run one over.~~ Done 2026-11-27: vehicles
-  block them, and a car, the bus or a train going faster than 4 m/s kills one it is in
-  ([`logs/2026-11-27-combat-sound-and-run-overs.md`](../logs/2026-11-27-combat-sound-and-run-overs.md)).
+  block them, and a car, the bus or a train going faster than 4 m/s kills one it is in.
   Still open: they pass over anything lower than the controller's step (a bench, a kerb),
   since their height is the ground's, not the obstacle's.
 - **In a vehicle, enemies still chase but neither spawn nor hurt.** Getting into a car is
@@ -35,15 +34,14 @@ a `logs/` entry. Built in
   browser (`game/audio/combatSounds.ts`), with a Sound effects switch. Not placed in space:
   a box killed by a train down the street sounds as close as one at the walker's feet.
 - ~~No ammunition, reloading or pickups.~~ Done 2026-11-27 with the inventory: guns are
-  found in places and fed rounds, a shot spends one, and boxes drop ammunition
-  ([`logs/2026-11-27-inventory.md`](../logs/2026-11-27-inventory.md)). Still no reloading:
+  found in places and fed rounds, a shot spends one, and boxes drop ammunition. Still no reloading:
   a gun fires straight from what is carried.
 - **Nothing combat does is saved.**
   - The damage ledger is per session: a lamp shot twice and reloaded needs three shots
     again.
   - Props knocked over stay down only for the session, as with a car.
 - **Not every vehicle can be hurt.**
-  - The onana car is shoved by shots but takes no damage; only the spawned gta vehicles
+  - The game's own car is shoved by shots but takes no damage; only the spawned gta vehicles
     have hit points.
   - The bus and trains are immune, as carried bodies.
 - ~~Shader compiles on first sight.~~ Not so: the start-up warm-up's `renderer.compile`

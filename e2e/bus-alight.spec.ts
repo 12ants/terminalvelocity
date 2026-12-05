@@ -11,7 +11,7 @@ test('getting off the bus walks to the kerb without jumping back', async ({ page
   test.setTimeout(480_000);
   await gotoWorldReady(page, '/?dev=1');
   await expect.poll(async () => page.evaluate(() => {
-    const bridge = window.__NACKA_BUS_RIDER__;
+    const bridge = window.__TERMINALVELOCITY_BUS_RIDER__;
     const state = bridge?.get();
     if (state?.mode === 'bus' && state.phase === 'driving') return true;
     if (state?.phase === 'hidden') bridge?.board();
@@ -23,14 +23,14 @@ test('getting off the bus walks to the kerb without jumping back', async ({ page
     const trail: Array<{ x: number; z: number; mode: string }> = [];
     (window as unknown as { __alightTrail: typeof trail }).__alightTrail = trail;
     const record = () => {
-      const state = window.__NACKA_BUS_RIDER__?.get();
+      const state = window.__TERMINALVELOCITY_BUS_RIDER__?.get();
       if (state) trail.push({ x: state.person.x, z: state.person.z, mode: state.mode });
       requestAnimationFrame(record);
     };
     record();
   });
   await page.keyboard.press('b');
-  await expect.poll(async () => (await page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!)).mode, { timeout: 300_000 })
+  await expect.poll(async () => (await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!)).mode, { timeout: 300_000 })
     .toBe('foot');
   // A few frames on foot, for the hand-over itself to be in the trail.
   await expect.poll(async () => page.evaluate(() => (window as unknown as { __alightTrail: Array<{ mode: string }> })

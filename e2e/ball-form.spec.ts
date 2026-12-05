@@ -8,7 +8,7 @@ import { gotoWorldReady } from './worldReady';
  * does its bounds, so the spec checks the runtime against the number rather than with it. */
 const WALK_SPEED = 3.1;
 
-const snapshot = (page: Page) => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
 const meter = (page: Page) => page.getByRole('meter', { name: 'Stamina' });
 
 // The ball is switched off in gameplayConfig; X does nothing, so this spec would only
@@ -22,7 +22,7 @@ test('X curls the pill into a ball that rolls faster than it walks, with the met
   // Off the opening bus the way a player gets off it: B, then the bus pulls in and lets
   // the rider down on foot. The debug board only starts a bus when none is out.
   await expect.poll(async () => page.evaluate(() => {
-    const bridge = window.__NACKA_BUS_RIDER__;
+    const bridge = window.__TERMINALVELOCITY_BUS_RIDER__;
     const state = bridge?.get();
     if (state?.mode === 'bus' && state.phase === 'driving') return true;
     if (state?.phase === 'hidden') bridge?.board();

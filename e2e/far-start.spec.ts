@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { WORLD_READY_TIMEOUT } from './worldReady';
 
-const snapshot = (page: Page) => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get() ?? null);
+const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get() ?? null);
 
 /** The origin the page is playing from, read off the module the game itself imported. */
 const playedFrom = (page: Page) => page.evaluate(async () => {
@@ -24,7 +24,7 @@ test('a far place is played from an origin of its own, and the map in play goes 
   await page.addInitScript((place) => {
     if (sessionStorage.getItem('e2e:far-start')) return;
     sessionStorage.setItem('e2e:far-start', '1');
-    localStorage.setItem('nacka.resume.v1', JSON.stringify({ place, timeOfDay: 13, vehicle: 'sedan' }));
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 13, vehicle: 'sedan' }));
   }, PARIS);
   await page.goto('/?dev=1');
   await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: WORLD_READY_TIMEOUT });

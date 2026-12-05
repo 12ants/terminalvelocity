@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
 import { isDevModeEnabled } from '@/game/devMode';
 import { clearLog } from '@/game/gameLogger';
-import { createNackaRuntime } from '@/game/nackaRuntime';
+import { createTerminalVelocityRuntime } from '@/game/terminalVelocityRuntime';
 import { BALL, PLAYER_FORMS } from '@/game/gameplayConfig';
 import { START_LOCATION } from '@/game/config';
 import maplibregl from 'maplibre-gl';
@@ -25,7 +25,7 @@ import { STORY_ENGINE_STORAGE_KEY } from '@/story/storyEngine';
 type PlayerMode = 'car' | 'bus' | 'foot' | 'vehicle';
 type CameraMode = 'chase' | 'cinematic' | 'freecam';
 
-// Captures what App passed to createNackaRuntime, so a test can drive the callbacks
+// Captures what App passed to createTerminalVelocityRuntime, so a test can drive the callbacks
 // the way the real runtime does — notably onMode, which the runtime fires on its own
 // when a bus reaches the end of its path.
 const captured: {
@@ -140,8 +140,8 @@ const runtime = {
 const combatSounds = { play: vi.fn(), setEnabled: vi.fn(), unlock: vi.fn(), dispose: vi.fn() };
 vi.mock('@/game/audio/combatSounds', () => ({ createCombatSounds: () => combatSounds }));
 
-vi.mock('@/game/nackaRuntime', () => ({
-  createNackaRuntime: vi.fn((options: {
+vi.mock('@/game/terminalVelocityRuntime', () => ({
+  createTerminalVelocityRuntime: vi.fn((options: {
     onMode: (mode: PlayerMode) => void;
     onCameraMode: (mode: CameraMode) => void;
     onHint: (hint: string | null) => void;
@@ -322,18 +322,18 @@ beforeEach(() => {
   for (const key of Object.keys(mapHandlers)) delete mapHandlers[key];
 });
 
-describe('Nacka', () => {
+describe('App', () => {
   it('installs the capture bridge only for its opt-in query and removes it on unmount', () => {
     const previousUrl = window.location.href;
     window.history.replaceState({}, '', '?perfCapture=1');
     try {
       const app = render(<App />);
-      expect(window.__NACKA_PERFORMANCE__).toBeDefined();
+      expect(window.__TERMINALVELOCITY_PERFORMANCE__).toBeDefined();
       app.unmount();
-      expect(window.__NACKA_PERFORMANCE__).toBeUndefined();
+      expect(window.__TERMINALVELOCITY_PERFORMANCE__).toBeUndefined();
     } finally {
       window.history.replaceState({}, '', previousUrl);
-      delete window.__NACKA_PERFORMANCE__;
+      delete window.__TERMINALVELOCITY_PERFORMANCE__;
     }
   });
 
@@ -560,7 +560,7 @@ describe('Nacka', () => {
     expect(localStorage.getItem(STAMINA_SAVE_STORAGE_KEY)).toBeNull();
     expect(JSON.parse(localStorage.getItem(USER_SETTINGS_STORAGE_KEY) ?? '{}').showSmsToast).toBe(true);
     // The reload it makes goes straight to the intro: the player chose the bus already.
-    expect(sessionStorage.getItem('terminal-velocity:straight-to-intro')).toBe('1');
+    expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBe('1');
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
   });
 
@@ -923,7 +923,7 @@ describe('Nacka', () => {
       expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({
         terrain: { enabled: false, scale: 3, slope: 12, reach: 'all', elevation: 1 },
       }));
-      expect(JSON.parse(localStorage.getItem('nacka:render-options') ?? '{}').terrain)
+      expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options') ?? '{}').terrain)
         .toEqual({ enabled: false, scale: 3, slope: 12, reach: 'all', elevation: 1 });
     } finally {
       window.history.replaceState({}, '', previousUrl);
@@ -998,7 +998,7 @@ describe('Nacka', () => {
     // The settings save on a delay, and leaving the page is what flushes one still pending.
     const saved = () => {
       fireEvent(window, new Event('pagehide'));
-      return JSON.parse(localStorage.getItem('nacka:user-settings')!).devMode;
+      return JSON.parse(localStorage.getItem('terminalvelocity:user-settings')!).devMode;
     };
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -1019,11 +1019,11 @@ describe('Nacka', () => {
     expect(screen.queryByRole('button', { name: 'Developer tools' })).not.toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: 'Game log' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Game log' })).not.toBeInTheDocument();
-    expect(vi.mocked(createNackaRuntime)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(createTerminalVelocityRuntime)).toHaveBeenCalledTimes(1);
   });
 
   it('opens in dev mode next time when it was left on', () => {
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
     render(<App />);
     revealHud();
     expect(screen.getByRole('button', { name: 'Developer tools' })).toBeInTheDocument();
@@ -1275,7 +1275,7 @@ describe('Nacka', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
     expect(localStorage.getItem(INVENTORY_SAVE_STORAGE_KEY)).toBeNull();
-    expect(sessionStorage.getItem('terminal-velocity:straight-to-intro')).toBe('1');
+    expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBe('1');
   });
 
   it('counts what a new game starts with as nothing to erase', () => {
@@ -1283,7 +1283,7 @@ describe('Nacka', () => {
     showTitle();
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
-    expect(sessionStorage.getItem('onana:straight-to-intro')).toBeNull();
+    expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBeNull();
   });
 
   it('plays what the fight makes heard, unlocked by a press, and not once switched off', () => {
@@ -1805,7 +1805,7 @@ describe('Nacka', () => {
 
   it('records leaving the bus, which the bonfire beat waits on', () => {
     render(<App />);
-    const saved = () => (JSON.parse(localStorage.getItem('nacka.story.v1') ?? '{"flags":[]}') as { flags: string[] }).flags;
+    const saved = () => (JSON.parse(localStorage.getItem('terminalvelocity.story.v1') ?? '{"flags":[]}') as { flags: string[] }).flags;
     act(() => { captured.onMode?.('foot'); });
     expect(saved()).not.toContain('opening:left-bus');
     act(() => { captured.onMode?.('bus'); });
@@ -1816,7 +1816,7 @@ describe('Nacka', () => {
   it('records the talk and the answer in the saved story', () => {
     render(<App />);
     talkToDriver();
-    const saved = () => (JSON.parse(localStorage.getItem('nacka.story.v1') ?? '{"flags":[]}') as { flags: string[] }).flags;
+    const saved = () => (JSON.parse(localStorage.getItem('terminalvelocity.story.v1') ?? '{"flags":[]}') as { flags: string[] }).flags;
     expect(saved()).toContain('opening:asked-driver');
     pressKey('n');
     expect(saved()).toContain('opening:told-driver-no');
@@ -2133,7 +2133,7 @@ describe('Nacka', () => {
       // settings to sit still for 400ms never happened at all.
       fireEvent.keyDown(window, { key: 'c' });
       act(() => { vi.advanceTimersByTime(1_000); });
-      const saved = JSON.parse(localStorage.getItem('nacka:user-settings') ?? '{}') as { cameraMode?: string };
+      const saved = JSON.parse(localStorage.getItem('terminalvelocity:user-settings') ?? '{}') as { cameraMode?: string };
       expect(saved.cameraMode).toBe('cinematic');
     } finally {
       vi.useRealTimers();

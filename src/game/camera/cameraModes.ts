@@ -1,5 +1,5 @@
 /**
- * The camera vocabulary, kept out of nackaRuntime so the HUD and the settings store can
+ * The camera vocabulary, kept out of terminalVelocityRuntime so the HUD and the settings store can
  * both name a mode without importing the whole Three.js runtime.
  *
  * The order here is the order C cycles through: the chase boom behind whatever the player

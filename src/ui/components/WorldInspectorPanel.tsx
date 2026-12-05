@@ -1,4 +1,4 @@
-import type { InspectionHit } from '@/game/nackaRuntime';
+import type { InspectionHit } from '@/game/terminalVelocityRuntime';
 
 export function WorldInspectorPanel({
   hit,

@@ -12,7 +12,7 @@ for (const [kind, label] of [['sedan', 'Sedan'], ['helicopter', 'Helicopter'], [
     test.setTimeout(480_000);
     await page.goto('/?dev=1');
     await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: 240_000 });
-    const snapshot = () => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+    const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
     // The opening ride can board after the curtain lifts; until it is started, B is
     // swallowed by the film.
     await startFromOpening(page);
@@ -22,12 +22,12 @@ for (const [kind, label] of [['sedan', 'Sedan'], ['helicopter', 'Helicopter'], [
       // Set down beside the bus, the sedan would be spawned with its driver's door against
       // the bus's flank, and the exit rightly refused as blocked. Let the bus pull away,
       // gone once it starts to: its 80m drive is minutes of wall clock under software WebGL.
-      await page.evaluate(() => window.__NACKA_BUS_RIDER__!.sendBusAway());
+      await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.sendBusAway());
       await expect.poll(async () => (await snapshot()).phase, { timeout: 180_000 }).toBe('hidden');
     }
     // Keep the sedan at the initial origin to guard against a hidden bus collider.
     const staging = localToLngLat(START_LOCATION, { x: 32, z: 32 });
-    if (kind !== 'sedan') await page.evaluate(({ lng, lat }) => window.__NACKA_BUS_RIDER__!.teleport(lng, lat), staging);
+    if (kind !== 'sedan') await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), staging);
     await page.keyboard.press('n');
     await page.getByRole('button', { name: `Spawn ${label}`, exact: true }).click();
     await expect.poll(async () => (await snapshot()).vehicles?.some((vehicle) => vehicle.kind === kind), { timeout: 30_000 }).toBe(true);
@@ -39,7 +39,7 @@ for (const [kind, label] of [['sedan', 'Sedan'], ['helicopter', 'Helicopter'], [
       x: x + Math.cos(before.person.heading) * CAR.alightSideOffset,
       z: z - Math.sin(before.person.heading) * CAR.alightSideOffset,
     });
-    await page.evaluate(({ lng, lat }) => window.__NACKA_BUS_RIDER__!.teleport(lng, lat), location);
+    await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), location);
     await page.keyboard.press('e');
     await expect.poll(async () => (await snapshot()).interaction?.phase !== undefined, { timeout: 10_000 }).toBe(true);
     // Repeated input during boarding cannot start an exit.
@@ -60,7 +60,7 @@ for (const [kind, label] of [['sedan', 'Sedan'], ['helicopter', 'Helicopter'], [
 test('removing a vehicle during boarding releases the walker', async ({ page }) => {
   await page.goto('/?dev=1');
   await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: 240_000 });
-  const snapshot = () => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+  const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
   await startFromOpening(page);
   if ((await snapshot()).mode === 'bus') {
     await page.keyboard.press('b');
@@ -75,7 +75,7 @@ test('removing a vehicle during boarding releases the walker', async ({ page }) 
     x: x + Math.cos(before.person.heading) * CAR.alightSideOffset,
     z: z - Math.sin(before.person.heading) * CAR.alightSideOffset,
   });
-  await page.evaluate(({ lng, lat }) => window.__NACKA_BUS_RIDER__!.teleport(lng, lat), location);
+  await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), location);
   await page.keyboard.press('e');
   await expect.poll(async () => (await snapshot()).interaction !== null).toBe(true);
   await page.keyboard.press('n');

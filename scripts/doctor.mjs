@@ -1,18 +1,18 @@
 #!/usr/bin/env node
-// Checks that this checkout can run, test and deploy, and says what to do about anything
+// Checks that this checkout can run and test, and says what to do about anything
 // that cannot. Changes nothing unless --export-to is given (see the browser check).
 //
 // Usage: node scripts/doctor.mjs [--check name,name] [--export-to <path>] [--quiet]
 //   (or `pnpm doctor`)
 //
-//   --check     run only these checks: node, pnpm, deps, browser, tiles, rtk, wrangler
+//   --check     run only these checks: node, pnpm, deps, browser, tiles, rtk
 //   --export-to  when Playwright's pinned Chromium is missing but another revision is
-//               installed, append `export NACKA_E2E_CHROMIUM=...` here instead of failing
+//               installed, append `export TERMINALVELOCITY_E2E_CHROMIUM=...` here instead of failing
 //               (bootstrap.sh passes Claude Code's $CLAUDE_ENV_FILE). Not --env-file:
 //               Node takes that flag for itself, even after the script name
 //   --quiet     print only what needs attention
 //
-// Exits 1 when a required check fails. rtk, wrangler and tiles are advisory.
+// Exits 1 when a required check fails. rtk and tiles are advisory.
 //
 // Node built-ins only, apart from the browser check's lazy Playwright import: this runs
 // before `pnpm install` on a fresh checkout.
@@ -26,12 +26,11 @@ import {
   parsePackageManager,
   playwrightBrowserRoots,
   satisfiesRange,
-  wranglerConfigPaths,
 } from './lib/environment.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const CHECKS = ['node', 'pnpm', 'deps', 'browser', 'tiles', 'rtk', 'wrangler'];
+const CHECKS = ['node', 'pnpm', 'deps', 'browser', 'tiles', 'rtk'];
 
 function parseArgs(argv) {
   const options = { checks: CHECKS, envFile: null, quiet: false };
@@ -116,13 +115,13 @@ async function checkBrowser(options) {
   } catch {
     return fail('Playwright is not installed', '`pnpm install` first');
   }
-  const configured = process.env.NACKA_E2E_CHROMIUM;
+  const configured = process.env.TERMINALVELOCITY_E2E_CHROMIUM;
   if (configured) {
     try {
       await launches(configured);
-      return ok(`NACKA_E2E_CHROMIUM=${configured}`);
+      return ok(`TERMINALVELOCITY_E2E_CHROMIUM=${configured}`);
     } catch (error) {
-      return fail(`NACKA_E2E_CHROMIUM=${configured} does not launch: ${String(error.message).split('\n')[0]}`,
+      return fail(`TERMINALVELOCITY_E2E_CHROMIUM=${configured} does not launch: ${String(error.message).split('\n')[0]}`,
         'unset it, or point it at a working chrome-headless-shell');
     }
   }
@@ -141,12 +140,12 @@ async function checkBrowser(options) {
     } catch {
       continue;
     }
-    const line = `export NACKA_E2E_CHROMIUM=${shell.path}`;
+    const line = `export TERMINALVELOCITY_E2E_CHROMIUM=${shell.path}`;
     if (options.envFile) {
       const existing = existsSync(options.envFile) ? readFileSync(options.envFile, 'utf8') : '';
       if (!existing.includes(line)) appendFileSync(options.envFile, `${line}\n`);
-      process.env.NACKA_E2E_CHROMIUM = shell.path;
-      return ok(`pinned revision ${pinned ?? '?'} is missing; e2e uses installed revision ${shell.revision} (NACKA_E2E_CHROMIUM)`);
+      process.env.TERMINALVELOCITY_E2E_CHROMIUM = shell.path;
+      return ok(`pinned revision ${pinned ?? '?'} is missing; e2e uses installed revision ${shell.revision} (TERMINALVELOCITY_E2E_CHROMIUM)`);
     }
     return fail(`pinned revision ${pinned ?? '?'} is missing; revision ${shell.revision} is installed`,
       `\`pnpm exec playwright install chromium\`, or \`${line}\``);
@@ -171,26 +170,11 @@ function checkRtk() {
   }
 }
 
-function checkWrangler() {
-  if (process.env.CLOUDFLARE_API_TOKEN) {
-    return process.env.CLOUDFLARE_ACCOUNT_ID
-      ? ok('CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are set')
-      : warn('CLOUDFLARE_API_TOKEN is set, CLOUDFLARE_ACCOUNT_ID is not',
-        'set CLOUDFLARE_ACCOUNT_ID if the token can see more than one account');
-  }
-  const loggedIn = wranglerConfigPaths(process.env, homedir(), process.platform)
-    .some((path) => existsSync(path) && /oauth_token\s*=/.test(readFileSync(path, 'utf8')));
-  return loggedIn
-    ? ok('logged in with `wrangler login`')
-    : warn('no Cloudflare credentials (only needed to deploy)',
-      '`pnpm exec wrangler login`, or set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID');
-}
-
 const RUNNERS = {
   node: checkNode, pnpm: checkPnpm, deps: checkDeps, browser: checkBrowser,
-  tiles: checkTiles, rtk: checkRtk, wrangler: checkWrangler,
+  tiles: checkTiles, rtk: checkRtk,
 };
-const ADVISORY = new Set(['tiles', 'rtk', 'wrangler']);
+const ADVISORY = new Set(['tiles', 'rtk']);
 const MARK = { ok: '✓', warn: '!', fail: '✗' };
 
 async function main() {
@@ -216,8 +200,8 @@ async function main() {
     lines.push(`  ${MARK[result.status]} ${name.padEnd(9)}${result.detail}`);
     if (result.fix) lines.push(`  ${' '.repeat(11)}fix: ${result.fix}`);
   }
-  if (!options.quiet || lines.length) console.log(['onana doctor', ...lines].join('\n'));
-  else console.log(`onana doctor: ${options.checks.join(', ')} ok`);
+  if (!options.quiet || lines.length) console.log(['terminalvelocity doctor', ...lines].join('\n'));
+  else console.log(`terminalvelocity doctor: ${options.checks.join(', ')} ok`);
   return failed ? 1 : 0;
 }
 

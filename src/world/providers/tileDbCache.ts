@@ -9,7 +9,7 @@
  * fail a world load.
  */
 
-const DB_NAME = 'onana-tile-cache';
+const DB_NAME = 'terminalvelocity-tile-cache';
 const DB_VERSION = 1;
 const VECTOR_STORE = 'vectorTiles';
 const ELEVATION_STORE = 'elevationTiles';

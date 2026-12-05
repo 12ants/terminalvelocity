@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { gotoWorldReady } from './worldReady';
 
-const SHOT = process.env.NACKA_E2E_SHOT;
+const SHOT = process.env.TERMINALVELOCITY_E2E_SHOT;
 
 /**
  * On foot beside a car, an ENTER button floats over it, and clicking it gets in. The
@@ -14,7 +14,7 @@ test('an ENTER button floats over a car in reach, and clicking it gets in', asyn
   // minutes of wall clock under software WebGL.
   test.setTimeout(720_000);
   await gotoWorldReady(page, '/?dev=1');
-  const snapshot = () => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+  const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
 
   // Off the opening bus: B asks it to pull in, and the walk to the kerb ends on foot.
   await expect.poll(async () => (await snapshot()).mode, { timeout: 120_000 }).toBe('bus');

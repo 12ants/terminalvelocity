@@ -1,6 +1,6 @@
 /**
  * The pill's and the blob's jump-climb (forward + jump at a marked surface: a building
- * edge, a tree trunk), written once for both walker blocks in nackaRuntime.
+ * edge, a tree trunk), written once for both walker blocks in terminalVelocityRuntime.
  *
  * It spends the same stamina as the ball (stamina.ts), on the same terms: starting needs
  * the threshold, carrying on needs something left, and running dry drops the climber. It

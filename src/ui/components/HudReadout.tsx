@@ -1,4 +1,4 @@
-import type { RuntimeStatus } from '@/game/nackaRuntime';
+import type { RuntimeStatus } from '@/game/terminalVelocityRuntime';
 
 /**
  * The one permanently visible piece of HUD: speed, frame rate, and a single coloured dot

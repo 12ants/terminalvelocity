@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 
-const DEFAULT_BASE_URL = 'http://127.0.0.1:7777';
+const DEFAULT_BASE_URL = 'http://127.0.0.1:3000';
 const DEFAULT_OUTPUT_DIR = 'performance-baseline';
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const DEFAULT_WARMUP_SECONDS = 15;
@@ -197,11 +197,11 @@ async function writeJson(path, value) {
 
 async function waitForWorldReady(page) {
   await page.waitForFunction(
-    () => Boolean(window.__NACKA_PERFORMANCE__),
+    () => Boolean(window.__TERMINALVELOCITY_PERFORMANCE__),
     undefined,
     { timeout: WORLD_READY_TIMEOUT_MS },
   );
-  await page.evaluate(async () => window.__NACKA_PERFORMANCE__?.ready);
+  await page.evaluate(async () => window.__TERMINALVELOCITY_PERFORMANCE__?.ready);
   const state = await page.waitForFunction(() => {
     if (!document.querySelector('.world-curtain')) return 'ready';
     return document.querySelector('.world-load-error') ? 'error' : null;
@@ -211,7 +211,7 @@ async function waitForWorldReady(page) {
 
 async function waitForStreamReplacement(page, initialReplacementCount) {
   await page.waitForFunction(async (count) => {
-    const snapshot = await window.__NACKA_PERFORMANCE__?.snapshot();
+    const snapshot = await window.__TERMINALVELOCITY_PERFORMANCE__?.snapshot();
     return (snapshot?.build?.replacementCount ?? 0) > count;
   }, initialReplacementCount, { timeout: STREAM_REPLACEMENT_TIMEOUT_MS, polling: 500 });
 }
@@ -230,13 +230,13 @@ async function runScenario(browser, options, scenarioId, outputDir) {
     context = await browser.newContext({ viewport: options.viewport });
     page = await context.newPage();
     await page.addInitScript(({ quality }) => {
-      localStorage.setItem('nacka:render-options', JSON.stringify({ quality }));
+      localStorage.setItem('terminalvelocity:render-options', JSON.stringify({ quality }));
     }, { quality: definition.quality });
     await page.goto(captureUrl(options.baseUrl), { waitUntil: 'domcontentloaded', timeout: WORLD_READY_TIMEOUT_MS });
     await waitForWorldReady(page);
 
     if (definition.waitForReplacement) {
-      const initial = await page.evaluate(() => window.__NACKA_PERFORMANCE__?.snapshot());
+      const initial = await page.evaluate(() => window.__TERMINALVELOCITY_PERFORMANCE__?.snapshot());
       await waitForStreamReplacement(page, initial?.build?.replacementCount ?? 0);
     }
 
@@ -245,9 +245,9 @@ async function runScenario(browser, options, scenarioId, outputDir) {
     // exclude: the first measured baseline had a 27.5-second frame in it, and a p95 that
     // described a world still finishing its opening build rather than steady state.
     await page.waitForTimeout(options.warmupSeconds * 1000);
-    await page.evaluate(() => window.__NACKA_PERFORMANCE__?.start());
+    await page.evaluate(() => window.__TERMINALVELOCITY_PERFORMANCE__?.start());
     await page.waitForTimeout(options.durationSeconds * 1000);
-    const capture = await page.evaluate(() => window.__NACKA_PERFORMANCE__?.stop());
+    const capture = await page.evaluate(() => window.__TERMINALVELOCITY_PERFORMANCE__?.stop());
     if (!capture) throw new Error('Performance bridge returned no capture snapshot');
     const devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     const environment = {

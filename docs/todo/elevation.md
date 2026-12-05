@@ -5,23 +5,20 @@ The Mapterhorn ground and what still assumes a flat world. Part of the
 a `logs/` entry.
 
 - ~~**Facades on a slope draw their uphill windows and doors into the hill**~~, and
-  doorsteps on the downhill side need more than a three-riser stoop: done 2026-11-18
-  ([`logs/2026-11-18-door-paths-stage-three.md`](../logs/2026-11-18-door-paths-stage-three.md)).
+  doorsteps on the downhill side need more than a three-riser stoop: done 2026-11-18.
   Walls on plots steeper than 4 m stand on a foundation since 2026-11-19, and mapped
-  `steps` are flights since 2026-11-20
-  ([`logs/2026-11-20-mapped-steps.md`](../logs/2026-11-20-mapped-steps.md)).
+  `steps` are flights since 2026-11-20.
 - **Flights are only as steep as the ground model**: on 2026-12-02 `Ground detail` moved to
   nested multi-resolution grids (8/16 m z13 on Coarse, 4/8 m z14 on Fine, 2/8 m z15 on Ultra,
   with conformal outer seams and parent-tile fallback; see
-  [`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)).
+  `logs/2026-12-02-world-and-rendering-pass.md`).
   Where LiDAR z14/z15 tiles exist, Fine and Ultra resolve steeper banks; Coarse stays on
   shipped z13 tiles offline.
 
-From [`logs/2026-11-07-real-elevation-and-title-screen.md`](../logs/2026-11-07-real-elevation-and-title-screen.md):
+From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 
 - ~~**Turn it on by default again**~~ Done 2026-11-28, asked for before it was cheaper: Hills
-  defaults to Real, and a Flat stored while Flat was the default is moved onto it once
-  ([`logs/2026-11-28-hills-by-default.md`](../logs/2026-11-28-hills-by-default.md)). It still
+  defaults to Real, and a Flat stored while Flat was the default is moved onto it once. It still
   draws at about two thirds of the flat world's frame rate under software WebGL, below.
 - **Measure it on a GPU.** A hilly build writes about three times the vertices of a flat one
   (landuse 0.66M, roads 0.42M, ground 0.18M at Nacka) and takes 1.6s of build against 0.8s.

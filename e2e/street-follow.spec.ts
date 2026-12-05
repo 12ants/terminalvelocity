@@ -25,12 +25,12 @@ test('logs the world build, and builds the street round the player once they hav
   // is what makes the street rebuild below take seconds rather than over a minute.
   await page.setViewportSize({ width: 480, height: 360 });
   await page.addInitScript(({ place }) => {
-    localStorage.setItem('nacka.resume.v1', JSON.stringify({ place, timeOfDay: 22 }));
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true, showDevLog: true, verboseSystemLog: true }));
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 22 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true, showDevLog: true, verboseSystemLog: true }));
   }, { place: { lng: START_LOCATION.lng, lat: START_LOCATION.lat } });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
-  const snapshot = () => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+  const snapshot = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
   await expect.poll(async () => (await snapshot()).mode, { timeout: 30_000 }).toBe('foot');
 
   await page.keyboard.press('z');
@@ -46,7 +46,7 @@ test('logs the world build, and builds the street round the player once they hav
     x: person.x + Math.cos(person.heading) * MOVE_METERS,
     z: person.z - Math.sin(person.heading) * MOVE_METERS,
   });
-  await page.evaluate(({ lng, lat }) => window.__NACKA_BUS_RIDER__!.teleport(lng, lat), target);
+  await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), target);
 
   await expect(log.getByText(/street layer started: player \d+ m from where the last was asked for/).first())
     .toBeVisible({ timeout: 30_000 });

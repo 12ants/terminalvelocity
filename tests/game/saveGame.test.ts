@@ -30,8 +30,8 @@ function game(overrides: Partial<SavedGame> = {}): SavedGame {
     timeOfDay: 17.5,
     story: {
       flags: ['opening:left-bus'],
-      fired: ['nacka-opening:wake'],
-      questLog: [{ projectId: 'nacka-opening', beatId: 'wake', title: 'Wake up', at: 3 }],
+      fired: ['terminalvelocity-opening:wake'],
+      questLog: [{ projectId: 'terminalvelocity-opening', beatId: 'wake', title: 'Wake up', at: 3 }],
     },
     stamina: { max: BALL.stamina.base + 25, collected: [4, 9], ...scope },
     places: { origin: scope.origin, places: { 'place:fuel:-21:-304': { door: 1, power: false, searched: ['fridge'], found: true } } },
@@ -115,7 +115,7 @@ describe('loading a slot', () => {
     delete older.places;
     const slot = normalizeSavedGame(JSON.parse(JSON.stringify(older)), scope);
     expect(slot?.places).toEqual({ origin: scope.origin, places: {} });
-    const storage = memoryStorage({ 'nacka.places.v1': JSON.stringify(game().places) });
+    const storage = memoryStorage({ 'terminalvelocity.places.v1': JSON.stringify(game().places) });
     prepareLoad(storage, scope, slot!);
     expect(loadPlaceSave(storage, placeSaveScope(scope.origin))).toEqual({});
   });

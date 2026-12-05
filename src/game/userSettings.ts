@@ -72,7 +72,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   verboseSystemLog: false,
 };
 
-export const USER_SETTINGS_STORAGE_KEY = 'nacka:user-settings';
+export const USER_SETTINGS_STORAGE_KEY = 'terminalvelocity:user-settings';
 
 export function normalizeUserSettings(raw: unknown): UserSettings {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_USER_SETTINGS };

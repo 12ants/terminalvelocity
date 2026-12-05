@@ -18,7 +18,7 @@
 html, body, #root { width: 100%; height: 100dvh; margin: 0; overflow: hidden; }
 button { font: inherit; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--game-ui-accent); outline-offset: 2px; }
-.nacka-shell { position: relative; width: 100%; height: 100%; background: #000; }
+.terminalvelocity-shell { position: relative; width: 100%; height: 100%; background: #000; }
 .three-world, .three-world canvas { display: block; width: 100%; height: 100%; }
 /* Every drag on the view is the game's: without this a touch on the canvas is the
    browser's to pan or zoom the page with, and the drag is cancelled under the thumb. */

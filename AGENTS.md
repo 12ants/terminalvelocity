@@ -1,11 +1,10 @@
 # AGENTS.md
 
-Guidance for AI coding agents working in the Onana repository.
+Guidance for AI coding agents working in the Terminal Velocity repository.
 
-Onana is a game in development, built with AI assistance: a Three.js open-world driving,
-riding and walking game set in a procedurally dressed Stockholm generated from
-OpenStreetMap vector tiles. It was split from the `nacka` repository on 2026-10-28,
-keeping the world generation and the game and dropping the Author Studio.
+Terminal Velocity (`terminalvelocity`) is a game in development, built with AI
+assistance: a Three.js open-world driving, riding and walking game set in a procedurally
+dressed Stockholm generated from OpenStreetMap vector tiles. It is deployed on Vercel.
 
 This file is the canonical home of the working agreements and commands. Read
 [`docs/README.md`](docs/README.md) next for the project map, the data-flow diagram and the
@@ -28,8 +27,8 @@ big to read whole. It is a snapshot, so regenerate it rather than trust it after
 
 ## Working agreements
 
-- **Use pnpm.** This project is pnpm-only; `npm` and `yarn` are rejected by a
-  `preinstall` guard. Run all scripts as `pnpm <script>`.
+- **Use pnpm.** This project is pnpm-only (`pnpm-lock.yaml` is the one lockfile, and
+  Vercel installs with it). Run all scripts as `pnpm <script>`.
 - **Branch or worktree before you work.** Feature branch, or `git worktree add` under
   `.worktrees/`, and merge back deliberately.
 - **Write a session log.** After any nontrivial change, add an entry to `docs/logs/`
@@ -63,19 +62,19 @@ pnpm doctor               # what is missing, and the command that fixes it
 `pnpm install` only when `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml` changed
 since its last good install, and makes sure Playwright has a Chromium it can launch.
 `pnpm doctor` changes nothing; it checks Node, pnpm, deps, the browser, the committed tile
-cache, rtk and Cloudflare credentials, and exits 1 only on the first four.
+cache and rtk, and exits 1 only on the first four.
 
 **Claude Code cloud sessions run this for you.** `.claude/hooks/session-start.sh` is a
 SessionStart hook that runs `scripts/bootstrap.sh --agent` when `CLAUDE_CODE_REMOTE` is
 set. Those containers usually ship a Chromium of another revision than the one this
 repo's Playwright pins, which makes every e2e spec fail at launch; the hook then exports
-`NACKA_E2E_CHROMIUM` for the session, pointing at the installed one, rather than
+`TERMINALVELOCITY_E2E_CHROMIUM` for the session, pointing at the installed one, rather than
 downloading another. Locally, the hook does nothing.
 
 ## Quick reference
 
 ```bash
-pnpm dev                  # dev server on http://127.0.0.1:7777
+pnpm dev                  # dev server on http://127.0.0.1:3000
 pnpm check                # lint + typecheck + Vitest, the fast gate
 pnpm test                 # Vitest unit/component tests
 pnpm test:watch           # Vitest in watch mode
@@ -90,8 +89,7 @@ pnpm perf:build           # headless world-build benchmark from the shipped tile
 pnpm perf:drive           # simulated drive: does the world keep up at a speed (--speed m/s)
 pnpm perf:baseline        # frame-time capture against a running `pnpm dev`
 pnpm prefetch:world       # refresh vendor/worldcache (offline vector and elevation tiles)
-pnpm release:preview      # build and upload a preview version to Cloudflare
-pnpm release              # build and deploy to https://terminal-velocity.12ants.workers.dev
+pnpm build:release        # what Vercel builds: precomputed start areas, then vite build
 ```
 
 Vite and Vitest strip types without checking them, so a stale test fixture compiles and
@@ -99,26 +97,29 @@ runs; only `pnpm typecheck` catches it. `scripts/recent.sh` lists recently touch
 The other helper scripts, and notes on running headless browsers, are in
 [`docs/README.md`](docs/README.md#helper-scripts).
 
-- `pnpm build:release` runs `prefetch-world --offline --emit world` (precomputed
-  `WorldData` for the shipped areas, from the committed tiles, into
-  `vendor/worldcache/areas/`, git-ignored) and then `vite build`. `wrangler.jsonc`'s
-  `build.command` runs it before every `wrangler deploy` and `wrangler versions upload`,
-  wherever they run. So no build step has to be configured in the dashboard, and a
-  stale `dist/` is never uploaded.
-- Non-production branch builds create a Worker Preview with `npx wrangler preview`,
-  which refuses to run without a `previews` block in `wrangler.jsonc` and, in CI, fails
-  the build instead of offering to add one. Keep the block; it holds only the logs
-  setting, since the Worker has no bindings for a Preview to point elsewhere.
-- `pnpm release:preview` builds and uploads a new version without sending it any
-  traffic, and prints its preview URL (`https://<version>-terminal-velocity.12ants.workers.dev`).
-  Use it to check a branch on the real hosting.
-- `pnpm release` deploys it to everyone. Do it from `main`, if at all: Workers Builds
-  does the same on every push there.
+## Deploying
 
-`assets.not_found_handling` is `404-page` (`vendor/404.html`), deliberately not
-single-page-application: the game has no client routes, and SPA fallback answers a tile
-missing from `/worldcache/` with `index.html` and a 200, which the tile loader then tries
-to decode instead of fetching the tile from the network.
+Vercel deploys the game as a static site from the GitHub repository: every push to `main`
+is a production deployment, every other branch and pull request a preview deployment with
+its own URL. Nothing is deployed by hand, and no credentials are needed locally.
+[`vercel.json`](vercel.json) holds the whole configuration:
+
+- `buildCommand` is `pnpm run build:release`: `prefetch-world --offline --emit world`
+  (precomputed `WorldData` for the shipped areas, from the committed tiles, into
+  `vendor/worldcache/areas/`, git-ignored) and then `vite build` into `dist/`. Run it
+  locally to check what Vercel will build.
+- `headers` keep the hashed `/assets/` immutable for a year and the committed tiles
+  under `/worldcache/` for a day (only `pnpm prefetch:world` changes them). Vector tiles
+  are sent as `application/x-protobuf`. `/worldcache/areas/` is left revalidating: it is
+  rebuilt from the code on every deploy.
+- **No rewrites, deliberately.** The game has no client routes. A single-page-app
+  fallback would answer a tile missing from `/worldcache/` with `index.html` and a 200,
+  which the tile loader then tries to decode instead of fetching the tile from the
+  network. Without a rewrite Vercel serves `vendor/404.html` (copied to `dist/404.html`)
+  with a 404.
+
+No Vercel analytics or Speed Insights and no external monitoring (Checkly was dropped) are
+wired in.
 
 ## Layout
 
@@ -126,7 +127,7 @@ to decode instead of fetching the tile from the network.
 src/
   main.tsx, App.tsx      entry point and the DOM/HUD shell (renders no 3D)
   ui/                    components/, hooks/, styles/ - React overlays and HUD
-  game/                  nackaRuntime.tsx (canvas, loop, streaming), config, input, settings
+  game/                  terminalVelocityRuntime.tsx (canvas, loop, streaming), config, input, settings
     camera/              camera modes, rigs, the cinematic director
     vehicles/            bus (model, routing, driver, lifecycle), car, horse, and the
                          spawnable sedan, helicopter and airplane (gta*.ts)
@@ -163,7 +164,7 @@ vendor/worldcache/       offline vector tiles and Mapterhorn elevation tiles, se
 
 One Three.js scene (`src/world/threeWorld.ts`) renders everything. It is not a
 Mapbox/MapLibre custom layer and does not run inside a map's render loop — it is a plain
-`WebGLRenderer` owned by `src/game/nackaRuntime.tsx`, which also owns the camera, the
+`WebGLRenderer` owned by `src/game/terminalVelocityRuntime.tsx`, which also owns the camera, the
 car/bus/player simulation (through `src/physics/`, the in-house engine), and
 the render loop. React (`src/App.tsx`) is a DOM overlay; it renders no 3D.
 
@@ -231,7 +232,7 @@ preview grid in `src/world/previewWorld.ts`.
   dependency array. Imperative `gl.shadowMap` mutations get silently reverted; drive it
   through the reactive `shadows` prop instead.
 - **The runtime's setters can be called before the scene exists.** `<Canvas>` mounts a
-  microtask after `createNackaRuntime` returns, so every setter writes into the mutable
+  microtask after `createTerminalVelocityRuntime` returns, so every setter writes into the mutable
   `control` object first and the scene replays it on ready.
 
 ## Testing notes
@@ -239,7 +240,7 @@ preview grid in `src/world/previewWorld.ts`.
 - `tests/` mirrors `src/`, and `pnpm typecheck` covers it, so fixtures must match the
   current types. Pure logic (routing, styling, geo, scheduling, facades) is
   unit tested without a WebGL context — keep new logic extractable that way.
-- `tests/App.test.tsx` mocks `nackaRuntime` wholesale and drives its callbacks, so App
+- `tests/App.test.tsx` mocks `terminalVelocityRuntime` wholesale and drives its callbacks, so App
   tests never need a canvas.
 - Playwright runs with software WebGL (swiftshader) and is slow. Its three projects exist
   only to isolate specs that are unstable when run together. Tag a spec `@lean` to put it

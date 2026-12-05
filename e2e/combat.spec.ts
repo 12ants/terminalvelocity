@@ -16,13 +16,13 @@ test('the pistol, given and loaded, kills an enemy, and the HUD and the inventor
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 480, height: 360 });
   await page.addInitScript(({ place }) => {
-    localStorage.setItem('nacka.resume.v1', JSON.stringify({ place, timeOfDay: 13 }));
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ enemies: true }));
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 13 }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ enemies: true }));
   }, { place: { lng: START_LOCATION.lng, lat: START_LOCATION.lat } });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
-  const rider = () => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
-  const combat = () => page.evaluate(() => window.__NACKA_COMBAT__!.get()!);
+  const rider = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
+  const combat = () => page.evaluate(() => window.__TERMINALVELOCITY_COMBAT__!.get()!);
   await expect.poll(async () => (await rider()).mode, { timeout: 30_000 }).toBe('foot');
 
   await page.keyboard.press('2');
@@ -30,7 +30,7 @@ test('the pistol, given and loaded, kills an enemy, and the HUD and the inventor
   await expect(page.getByRole('meter', { name: 'Health' })).toBeVisible();
   await expect(page.getByText('PISTOL 100', { exact: true })).toBeVisible();
 
-  expect(await page.evaluate(() => window.__NACKA_COMBAT__!.spawnAhead(6))).toBe(true);
+  expect(await page.evaluate(() => window.__TERMINALVELOCITY_COMBAT__!.spawnAhead(6))).toBe(true);
   await page.keyboard.down('r');
   try {
     // Three pistol hits at 0.28 s a shot is under a second of game time, which under

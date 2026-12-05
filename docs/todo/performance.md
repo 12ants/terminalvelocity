@@ -6,7 +6,7 @@ a `logs/` entry.
 
 Ranked, with sizes measured on the live deployment, in
 [`performance/2026-11-08-load-and-frame-guide.md`](../performance/2026-11-08-load-and-frame-guide.md).
-The `performance/*` files linked below were not carried over in the split from `nacka`;
+The `performance/*` files linked below were not carried over from an earlier repository;
 their figures survive only as quoted here and in `PROGRESS.md` and `docs/logs/`.
 
 The evidence slice is done — see
@@ -18,14 +18,13 @@ narrow:
 
 - **Performance is the default tier since 2026-11-29** (16 m ground grid, Lambert ground,
   450 m sight line, no drawing under the loading curtain;
-  [`logs/2026-11-29-performance-default.md`](../logs/2026-11-29-performance-default.md)).
+  `logs/2026-11-29-performance-default.md`).
   `perf:baseline`'s default scenario is now `initial-default` (was `initial-balanced`, which
   measured a tier that is no longer the default); `initial-balanced` remains as an explicit
   Balanced-tier scenario. The landuse is a mesh per tile and variant since the same
   day, without the surface patterns; with them (every tier by default since 2026-12-05,
   "Ground patterns" off is the merged path) it is still a draw call
-  and a material per polygon, since each pattern's frame is the polygon's own uniform
-  ([`logs/2026-11-29-facades-and-fast-driving.md`](../logs/2026-11-29-facades-and-fast-driving.md)).
+  and a material per polygon, since each pattern's frame is the polygon's own uniform.
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
   frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
   ranked until this exists.
@@ -51,13 +50,13 @@ narrow:
   149 ms to 28 ms (`docs/logs/2026-11-01-improvements-round.md`). Still one slice each:
   `orderRoadDrawing` for the largest bucket (11-25 ms), the water loop's cold first run
   (~68 ms, warm ~25 ms), `indexRoads` (11-12 ms measured here), and the deck quad
-  index's grid filing (5-20 ms in nacka's measurement).
+  index's grid filing (5-20 ms in the earlier measurement).
 - **A small sidewalk cut can still take about 110 ms** (`polygonOps.ts`'s
   `partitionPolygons`): Clipper's strictly-simple pass, which splits outlines pinched where
   two contours cross, is quadratic in the pieces, and neighbouring landuse patches that share
   stretches of edge make many (central Sydney: 90 by 128 m, 18 curves, 39 shared edges; 9 ms
   without the pass). Since 2026-11-28 a big partition is cut into 96 m cells and doubled
-  contours are dropped ([`logs/2026-11-28-world-anywhere.md`](../logs/2026-11-28-world-anywhere.md)),
+  contours are dropped,
   but cells do not help one this small, and 398 of 1,145 pieces in a deck at Sergels torg are
   pinched, so running the pass only when needed saves nothing. Splitting pinches ourselves
   would.
@@ -108,8 +107,7 @@ narrow:
   they're cached per building id and gated behind a 25m refresh-distance check, a different
   cost profile from the per-query hot paths the index was built for. Revisit only if a
   measurement shows it matters.
-- **Two 2026-12-05 costs measured only under SwiftShader**
-  ([`logs/2026-12-05-ground-first-slopes-patterns.md`](../logs/2026-12-05-ground-first-slopes-patterns.md)):
+- **Two 2026-12-05 costs measured only under SwiftShader**:
   the curtained preview's frames (paced to 12% of the main thread, +4-5 s on a Nacka load
   there) and the surface patterns on Performance, a landuse mesh a polygon again (about 480
   draws at Nacka). Check both on a hardware capture.

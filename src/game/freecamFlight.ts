@@ -4,7 +4,7 @@
  * input into a direction to fly along.
  *
  * Everything here is pure arithmetic on plain numbers, so the frame loop only has to feed
- * it this frame's input and read the result back. It was lifted out of `nackaRuntime`'s
+ * it this frame's input and read the result back. It was lifted out of `terminalVelocityRuntime`'s
  * useFrame (see the freecam block there) to shrink that file and to pin the flight maths
  * under test: the direction a key flies is easy to get backwards, and a unit test is the
  * only thing that catches it without a browser.

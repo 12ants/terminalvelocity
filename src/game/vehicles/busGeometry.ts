@@ -228,7 +228,7 @@ export function laneShift(side: DrivingSide, offset: number): number {
 /**
  * Offsets a sampled road point sideways by `laneOffset` along the local perpendicular of
  * `heading`, giving one axle's position on its own side of the carriageway. Pure version
- * of the offset nackaRuntime applies to keep an 11m bus from straddling both lanes of the
+ * of the offset terminalVelocityRuntime applies to keep an 11m bus from straddling both lanes of the
  * road it is routed down.
  */
 export function offsetAlongHeading(

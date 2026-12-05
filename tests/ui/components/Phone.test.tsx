@@ -160,7 +160,7 @@ describe('phone', () => {
 
 describe('phone notes (backlog item 11 quest log)', () => {
   const QUEST_LOG: QuestLogEntry[] = [
-    { projectId: 'nacka-opening', beatId: 'forest-rave-invite', title: 'Forest rave', description: 'Go to the fire.', at: 42 },
+    { projectId: 'terminalvelocity-opening', beatId: 'forest-rave-invite', title: 'Forest rave', description: 'Go to the fire.', at: 42 },
   ];
 
   it('says so when the quest log is empty', () => {

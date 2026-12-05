@@ -20,7 +20,7 @@
  */
 import * as THREE from 'three';
 
-import type { NackaFacadeBuilding } from './facadeRecords';
+import type { TerminalVelocityFacadeBuilding } from './facadeRecords';
 import { fasciaKey, matchStorefronts, shopfrontFasciaSlot, type StorefrontMatch } from './storefrontFrontage';
 import { keepNearest } from '@/world/placementBudget';
 import type { LocalPoint, WorldBuilding, WorldObject } from '@/world/types';
@@ -181,7 +181,7 @@ interface NeonSignContext {
    * passes the snapshot's one match, which its facades were dressed from. */
   storefronts?: StorefrontMatch;
   /** The facade a building is drawn with, or null. A sign then hangs on its shopfront. */
-  facadeFor?: (building: WorldBuilding) => NackaFacadeBuilding | null;
+  facadeFor?: (building: WorldBuilding) => TerminalVelocityFacadeBuilding | null;
 }
 
 /**
@@ -224,7 +224,7 @@ export function* generateNeonSignsJob(
     const seed = hash01(shop.id);
     const color = NEON_COLORS[Math.floor(seed * NEON_COLORS.length) % NEON_COLORS.length];
 
-    let facade: NackaFacadeBuilding | null = null;
+    let facade: TerminalVelocityFacadeBuilding | null = null;
     if (context.facadeFor) {
       facade = context.facadeFor(building);
       if (++lookups % FACADE_LOOKUPS_PER_YIELD === 0) yield;

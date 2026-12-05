@@ -64,7 +64,7 @@ function worldData(source: string): WorldData {
 function doorstepMesh(scene: THREE.Scene): THREE.Object3D | undefined {
   let found: THREE.Object3D | undefined;
   scene.traverse((child) => {
-    if (!found && child.name.startsWith('nacka-facades:doorsteps:')) found = child;
+    if (!found && child.name.startsWith('terminalvelocity-facades:doorsteps:')) found = child;
   });
   return found;
 }
@@ -105,7 +105,7 @@ describe('Three.js world geometry', () => {
   const hasFacade = (scene: THREE.Scene) => {
     let found = false;
     scene.traverse(child => {
-      if (child.name.startsWith('nacka-facades:residential:stockholm-dusk:')) found = true;
+      if (child.name.startsWith('terminalvelocity-facades:residential:stockholm-dusk:')) found = true;
     });
     return found;
   };
@@ -545,7 +545,7 @@ describe('Three.js world geometry', () => {
       const materialOf = () => {
         let material: THREE.Material | undefined;
         scene.traverse((child) => {
-          if (child instanceof THREE.Mesh && child.name.startsWith('nacka-facades:')) {
+          if (child instanceof THREE.Mesh && child.name.startsWith('terminalvelocity-facades:')) {
             material ??= child.material as THREE.Material;
           }
         });
@@ -2297,7 +2297,7 @@ describe('Three.js world geometry', () => {
 
     const facadeOwners = new Map<string, number>();
     scene.traverse((child) => {
-      if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('nacka-facades:residential')) return;
+      if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('terminalvelocity-facades:residential')) return;
       const records = child.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
       for (const record of records.slice(0, child.count)) facadeOwners.set(record.id, (facadeOwners.get(record.id) ?? 0) + 1);
     });
@@ -2318,7 +2318,7 @@ describe('Three.js world geometry', () => {
       world.replace(data);
       let color: THREE.Color | null = null;
       scene.traverse((child) => {
-        if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('nacka-facades:residential')) return;
+        if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('terminalvelocity-facades:residential')) return;
         const attribute = child.geometry.getAttribute('aFacadeColor');
         color = new THREE.Color(attribute.getX(0), attribute.getY(0), attribute.getZ(0));
       });
@@ -2438,7 +2438,7 @@ describe('Three.js world geometry', () => {
 
     let facade: THREE.Mesh | undefined;
     scene.traverse((child) => {
-      if (child instanceof THREE.Mesh && child.name.startsWith('nacka-facades:')) facade ??= child;
+      if (child instanceof THREE.Mesh && child.name.startsWith('terminalvelocity-facades:')) facade ??= child;
     });
     expect(facade).toBeDefined();
     expect((facade!.material as THREE.ShaderMaterial).uniforms.uNightFactor.value).toBe(1);
@@ -2865,7 +2865,7 @@ describe('Three.js world geometry', () => {
     const signBoards = (scene: THREE.Scene) => {
       let count = 0;
       scene.traverse((child) => {
-        if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('nacka-facades:')) return;
+        if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('terminalvelocity-facades:')) return;
         const attribute = child.geometry.getAttribute('aOrnament');
         if (!attribute) return;
         for (let index = 0; index < child.count; index += 1) {
@@ -2940,7 +2940,7 @@ describe('Three.js world geometry', () => {
     // while decorative details (rooftops, awnings, canopies) are omitted.
     expect(doorstepMesh(scene)).toBeDefined();
     expect(scene.getObjectByName('world:rooftop')).toBeUndefined();
-    expect(scene.getObjectByName('nacka-facades:door-canopies')).toBeUndefined();
+    expect(scene.getObjectByName('terminalvelocity-facades:door-canopies')).toBeUndefined();
   });
 
   it('draws a foam shoreline band alongside every water surface', () => {
@@ -3118,7 +3118,7 @@ describe('Three.js world geometry', () => {
       let found: unknown = null;
       scene.traverse((object) => {
         const records = object.userData[INSPECTION_USER_DATA_KEY];
-        if (!found && object.name.startsWith('nacka-facades:') && Array.isArray(records)) {
+        if (!found && object.name.startsWith('terminalvelocity-facades:') && Array.isArray(records)) {
           found = records.find((record: { id: string }) => record.id === 'east') ?? null;
         }
       });
@@ -3972,7 +3972,7 @@ describe('Three.js world geometry', () => {
       const signBoards = (scene: THREE.Scene) => {
         let count = 0;
         scene.traverse((child) => {
-          if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('nacka-facades:')) return;
+          if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('terminalvelocity-facades:')) return;
           const attribute = child.geometry.getAttribute('aOrnament');
           if (!attribute) return;
           for (let index = 0; index < child.count; index += 1) {
@@ -4058,7 +4058,7 @@ describe('Three.js world geometry', () => {
       expect(roofMaterial.customProgramCacheKey()).toContain('lodFade');
       const facades: THREE.ShaderMaterial[] = [];
       scene.traverse((child) => {
-        if (child instanceof THREE.InstancedMesh && child.material instanceof THREE.ShaderMaterial && child.name.startsWith('nacka-facades:')) facades.push(child.material);
+        if (child instanceof THREE.InstancedMesh && child.material instanceof THREE.ShaderMaterial && child.name.startsWith('terminalvelocity-facades:')) facades.push(child.material);
       });
       expect(facades.length).toBeGreaterThan(0);
       const lod = facades[0].uniforms;
@@ -4139,7 +4139,7 @@ describe('Three.js world geometry', () => {
 
       const facadeIds = new Set<string>();
       scene.traverse((child) => {
-        if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('nacka-facades:residential')) return;
+        if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('terminalvelocity-facades:residential')) return;
         const records = child.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
         for (const record of records.slice(0, child.count)) facadeIds.add(record.id);
       });
@@ -4164,7 +4164,7 @@ describe('Three.js world geometry', () => {
 
       let lodRadius = Infinity;
       scene.traverse((child) => {
-        if (child instanceof THREE.InstancedMesh && child.material instanceof THREE.ShaderMaterial && child.name.startsWith('nacka-facades:')) {
+        if (child instanceof THREE.InstancedMesh && child.material instanceof THREE.ShaderMaterial && child.name.startsWith('terminalvelocity-facades:')) {
           lodRadius = child.material.uniforms.uLodRadius.value;
         }
       });
@@ -4331,7 +4331,7 @@ describe('Three.js world geometry', () => {
       world.replace(initial);
 
       // Start an incremental rebuild so the scheduler is busy, then enter a new area
-      // 1,200m east and queue the new snapshot (just like streaming in nackaRuntime).
+      // 1,200m east and queue the new snapshot (just like streaming in terminalVelocityRuntime).
       world.replace(initial, { incremental: true, queue: true });
       expect(world.isBuilding()).toBe(true);
 

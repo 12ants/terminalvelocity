@@ -63,7 +63,7 @@ import type { WalkableIndex } from '@/world/roads/walkableIndex';
 import type { LocalPoint, WorldArea, WorldBuilding } from '@/world/types';
 import type { WorldInspectionRecord } from '@/world/inspection';
 
-export interface NackaFacadeWall {
+export interface TerminalVelocityFacadeWall {
   centerX: number;
   centerY: number;
   centerZ: number;
@@ -109,11 +109,11 @@ export interface NackaFacadeWall {
   inspection?: WorldInspectionRecord;
 }
 
-export interface NackaFacadeBuilding {
+export interface TerminalVelocityFacadeBuilding {
   id: string;
   centerX: number;
   centerZ: number;
-  walls: NackaFacadeWall[];
+  walls: TerminalVelocityFacadeWall[];
   doorOutcome: DoorOutcome;
 }
 
@@ -602,7 +602,7 @@ export function solveBaseFacadeGrid(
 export function buildFacadeRecord(
   building: WorldBuilding,
   context?: FacadeRecordContext,
-): NackaFacadeBuilding | null {
+): TerminalVelocityFacadeBuilding | null {
   const baseY = context?.baseY ?? 0;
   const mappedShops = context?.storefronts ?? [];
   const base = solveBaseFacadeGrid(building, mappedShops.length > 0);
@@ -809,7 +809,7 @@ export function buildFacadeRecord(
   // What stands out over the pavement — a door's canopy, a shop's awnings — is kept off
   // the street as a stoop is: overhead, but under the bus's roof.
   const streets = context?.carriageways;
-  const clearOf = (wall: NackaFacadeWall): FrontageClear | undefined => (streets
+  const clearOf = (wall: TerminalVelocityFacadeWall): FrontageClear | undefined => (streets
     ? (centerX, width, depth) => !streets.reaches(frontageStrip(wall, centerX, width, depth))
     : undefined);
   for (const wall of walls) {
@@ -842,7 +842,7 @@ export const LIT_WINDOW_BUILDING_SHARE = 0.1;
  * in ten that are dark. Stable per building id, so a rebuild never moves the light. */
 export function litWindowFor(
   buildingId: string,
-  walls: readonly Pick<NackaFacadeWall, 'shared' | 'layout'>[],
+  walls: readonly Pick<TerminalVelocityFacadeWall, 'shared' | 'layout'>[],
 ): { wallIndex: number; column: number } | null {
   if (ornamentUnit(`${buildingId}:lit-window`) >= LIT_WINDOW_BUILDING_SHARE) return null;
   const candidates = walls.flatMap((wall, wallIndex) => (
@@ -914,7 +914,7 @@ function shopDoorCenter(wall: DoorWall, shop: LocalPoint): number | null {
   return snapDoorCenter(along, wall.width, wall.sidePadding);
 }
 
-function wallEnds(wall: NackaFacadeWall): { start: LocalPoint; end: LocalPoint } {
+function wallEnds(wall: TerminalVelocityFacadeWall): { start: LocalPoint; end: LocalPoint } {
   const halfX = Math.cos(wall.yaw) * wall.width / 2;
   const halfZ = Math.sin(wall.yaw) * wall.width / 2;
   return {
@@ -1013,7 +1013,7 @@ function createWall(
   resolved: ReturnType<typeof resolveFacadeProfile>,
   layout: FacadeLayout,
   baseY: number,
-): NackaFacadeWall {
+): TerminalVelocityFacadeWall {
   const dx = edge.end.x - edge.start.x;
   const dz = edge.end.z - edge.start.z;
   const edgeCenter = { x: (edge.start.x + edge.end.x) / 2, z: (edge.start.z + edge.end.z) / 2 };

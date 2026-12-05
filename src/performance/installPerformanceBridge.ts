@@ -3,14 +3,14 @@ import type { PerformanceCaptureSnapshot } from './performanceCapture';
 /** Add `?perfCapture=1` to install the browser-only capture automation bridge. */
 const PERFORMANCE_CAPTURE_QUERY_PARAMETER = 'perfCapture';
 export const PERFORMANCE_BRIDGE_SCHEMA_VERSION = 1;
-export const PERFORMANCE_BRIDGE_NOT_READY = 'NACKA_PERFORMANCE_NOT_READY';
+export const PERFORMANCE_BRIDGE_NOT_READY = 'TERMINALVELOCITY_PERFORMANCE_NOT_READY';
 
 interface PerformanceBridgeStartOptions {
   /** Reserved for capture controls added to the runtime API in a later schema version. */
   readonly reserved?: never;
 }
 
-interface NackaPerformanceBridge {
+interface TerminalVelocityPerformanceBridge {
   readonly schemaVersion: typeof PERFORMANCE_BRIDGE_SCHEMA_VERSION;
   readonly ready: Promise<void>;
   start(options?: PerformanceBridgeStartOptions): Promise<void>;
@@ -36,7 +36,7 @@ interface InstallPerformanceBridgeOptions {
 
 declare global {
   interface Window {
-    __NACKA_PERFORMANCE__?: NackaPerformanceBridge;
+    __TERMINALVELOCITY_PERFORMANCE__?: TerminalVelocityPerformanceBridge;
   }
 }
 
@@ -70,7 +70,7 @@ export function installPerformanceBridge({
     if (!runtime) throw bridgeError();
     return runtime;
   };
-  const bridge: NackaPerformanceBridge = {
+  const bridge: TerminalVelocityPerformanceBridge = {
     schemaVersion: PERFORMANCE_BRIDGE_SCHEMA_VERSION,
     ready,
     // `options` is part of the published signature but carries nothing yet; a caller may
@@ -86,7 +86,7 @@ export function installPerformanceBridge({
     },
   };
 
-  target.__NACKA_PERFORMANCE__ = bridge;
+  target.__TERMINALVELOCITY_PERFORMANCE__ = bridge;
 
   return {
     setRuntime(nextRuntime) {
@@ -96,7 +96,7 @@ export function installPerformanceBridge({
     },
     dispose() {
       runtime = null;
-      if (target.__NACKA_PERFORMANCE__ === bridge) delete target.__NACKA_PERFORMANCE__;
+      if (target.__TERMINALVELOCITY_PERFORMANCE__ === bridge) delete target.__TERMINALVELOCITY_PERFORMANCE__;
     },
   };
 }

@@ -1,7 +1,7 @@
 /**
  * Suspension for the bus, which is not a free body: it follows a routed path, so its
  * position and heading are decided by the route rather than by physics (see the chassis
- * comment in nackaRuntime). What is *not* decided by the route is how it sits on its
+ * comment in terminalVelocityRuntime). What is *not* decided by the route is how it sits on its
  * springs, and that is what this does.
  *
  * Six wheels, four corners. Each corner probes the ground under it, and the body is

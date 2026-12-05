@@ -3,7 +3,7 @@
 What the drivable road tunnels (2026-11-17) leave open, and the rail project that comes
 next. Part of the [backlog](README.md); anything finished moves to
 [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry. Design:
-[`superpowers/specs/2026-11-17-drivable-road-tunnels-design.md`](../superpowers/specs/2026-11-17-drivable-road-tunnels-design.md).
+`superpowers/specs/2026-11-17-drivable-road-tunnels-design.md`.
 
 ## Rails: done 2026-11-18, and what is left
 
@@ -18,7 +18,7 @@ next. Part of the [backlog](README.md); anything finished moves to
       the end of their run there and vanish, and a ride on one ends there. Sharing a single
       track both ways needs a timetable that plans where trains pass.
     - ~~**Platforms**~~: done 2026-11-27 for the map's platforms on the ground: raised by
-      the track along them, solid, and a rider steps off onto one ([`logs/2026-11-27-squares-streets-platforms.md`](../logs/2026-11-27-squares-streets-platforms.md)).
+      the track along them, solid, and a rider steps off onto one.
       Still on the ground beside the track: below a viaduct at a station on one, and over a
       station in a tunnel, whose platforms are on another layer or in it and not built.
     - **Inside a car**: the rider is hidden and the camera on the train outside.
@@ -45,8 +45,7 @@ next. Part of the [backlog](README.md); anything finished moves to
 - **Stations, overhead wires, signals, level-crossing barriers**: none. Platforms on the
   ground are built (2026-11-27), and since 2026-11-28 those mapped as lines beside a track
   too; none has stairs or a ramp up its end, so a walker climbs onto one.
-- **Past the steel-rail reach a bedded line is a flat strip of stones**: since 2026-12-02
-  ([`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)),
+- **Past the steel-rail reach a bedded line is a flat strip of stones**: since 2026-12-02,
   connected bridge chains and railway corridors are closed across tile splits
   (`structureReach.ts`), trams render full-length rails in the surface pass, bedded steel
   rails extend past sleepers (`railReach`), and `trainNetwork.ts` builds unbroken runs
@@ -73,7 +72,7 @@ next. Part of the [backlog](README.md); anything finished moves to
   stands over a cutting less than `TUNNEL_HEADROOM + TUNNEL_ROOF` deep, the plan roofs it
   anyway, and the roof stands above the ground there. Since 2026-11-28 a street meeting the
   dug road at a node or running alongside it, or over a dig under a metre, is no cover
-  ([`logs/2026-11-28-footways-on-bridge-decks.md`](../logs/2026-11-28-footways-on-bridge-decks.md)
+  (`logs/2026-11-28-footways-on-bridge-decks.md`
   section 6): at Slussen 103 roof points over the ground became 17, at Sergels torg 111
   became 63. Left: streets whose surface reaches over an approach 1-5 m down without
   crossing its centreline. Digging approaches deeper under crossing streets was tried and

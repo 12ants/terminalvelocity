@@ -1,7 +1,7 @@
 /**
  * User Timing marks for the first world's load, so each stage of it can be read off the
  * browser's performance timeline (DevTools' Performance panel, or
- * `performance.getEntriesByName('terminal-velocity:load')` from a script) rather than guessed at from
+ * `performance.getEntriesByName('terminalvelocity:load')` from a script) rather than guessed at from
  * byte counts. Only the first, curtained load is marked: streams replace the world every
  * few seconds, and marking each would grow the timeline for the whole session.
  */
@@ -11,8 +11,8 @@
  * filling in over it; `built` is the whole world on screen behind the curtain. */
 export type LoadStage = 'start' | 'data' | 'ground' | 'built' | 'warmup-start' | 'warmup-done';
 
-export const LOAD_MARK_PREFIX = 'terminal-velocity:load:';
-export const LOAD_MEASURE = 'terminal-velocity:load';
+export const LOAD_MARK_PREFIX = 'terminalvelocity:load:';
+export const LOAD_MEASURE = 'terminalvelocity:load';
 
 /** Timing is a diagnostic: a missing or refusing Performance API never fails a load. */
 export function markLoadStage(stage: LoadStage): void {

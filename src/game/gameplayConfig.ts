@@ -4,7 +4,7 @@
  * These are the numbers a developer plausibly wants to nudge for feel or balance —
  * character speeds, camera easing, physics timing, offsets. Values that are structural
  * or derived (world-generation/location config, persisted user prefs, fallback labels,
- * one-off geometry constants) stay where they were defined; see nackaRuntime.tsx,
+ * one-off geometry constants) stay where they were defined; see terminalVelocityRuntime.tsx,
  * config.ts and userSettings.ts.
  *
  * This is a pure relocation of existing module-level constants: grouped here for
@@ -136,7 +136,7 @@ export const FREECAM = {
   /**
    * Longest frame the look integration will honour, in seconds. Aiming is integrated
    * against the real frame time rather than the physics-capped `dt` (see the freecam block
-   * in nackaRuntime's useFrame), so this is the only thing standing between a multi-second
+   * in terminalVelocityRuntime's useFrame), so this is the only thing standing between a multi-second
    * stall and the view spinning through a full revolution on the frame after it. Generous
    * enough that any frame a player would actually sit through is honoured in full.
    */
@@ -144,7 +144,7 @@ export const FREECAM = {
 } as const;
 
 /** Shadow-map "baking": how stale the frustum is allowed to get before the shadow pass
- * re-renders. See the shadow-recentre block in nackaRuntime's useFrame. */
+ * re-renders. See the shadow-recentre block in terminalVelocityRuntime's useFrame. */
 export const SHADOW = {
   /** How far the (texel-snapped) shadow-frustum target has to drift from its last
    * committed position, in metres, before the shadow map is forced to re-render. Below
@@ -264,12 +264,12 @@ export const HORSE = {
    * does not pivot in place, so turn rate is deliberately modest next to the car's. */
   turnRateRadPerS: 1.4,
   /** How close the player must be to mount, in metres — the same order of magnitude as
-   * the car's enter-prompt proximity in nackaRuntime.tsx. Measured from the horse's middle,
+   * the car's enter-prompt proximity in terminalVelocityRuntime.tsx. Measured from the horse's middle,
    * and far enough that MOUNT comes up as a walker arrives at the horse rather than once
    * they are pressed against it. */
   mountRangeMeters: 4,
   /** Where the horse is tied up relative to the bus stop, same convention as
-   * CAR.pickupForward/pickupSide (see beginAutomaticAlight in nackaRuntime.tsx) — a
+   * CAR.pickupForward/pickupSide (see beginAutomaticAlight in terminalVelocityRuntime.tsx) — a
    * different spot from the car's so the two don't overlap once the car is re-enabled. */
   pickupForward: 14,
   pickupSide: -5,

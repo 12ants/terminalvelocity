@@ -4,7 +4,7 @@ import { localToLngLat } from '../src/world/geo';
 import { CAR } from '../src/game/gameplayConfig';
 import { startFromOpening } from './worldReady';
 
-const snapshot = (page: Page) => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
 const camper = async (page: Page) => (await snapshot(page)).vehicles!.find((vehicle) => vehicle.kind === 'winnebago')!;
 
 /** Holds `key` until `done` says so. Under software WebGL a second of game time is many
@@ -42,7 +42,7 @@ test('the Winnebago is stepped into, walked, driven and stepped out of', async (
   const spots = [{ x: 32, z: 32 }, { x: 32, z: 70 }, { x: 70, z: 32 }, { x: -10, z: 70 }, { x: 70, z: -10 }];
   let parkedLevel = false;
   for (const spot of spots) {
-    await page.evaluate(({ lng, lat }) => window.__NACKA_BUS_RIDER__!.teleport(lng, lat), localToLngLat(START_LOCATION, spot));
+    await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), localToLngLat(START_LOCATION, spot));
     await page.keyboard.press('n');
     await page.getByRole('button', { name: 'Spawn Winnebago', exact: true }).click();
     await expect.poll(async () => (await snapshot(page)).vehicles?.some((vehicle) => vehicle.kind === 'winnebago'), { timeout: 30_000 }).toBe(true);
@@ -66,7 +66,7 @@ test('the Winnebago is stepped into, walked, driven and stepped out of', async (
     x: doorX + Math.cos(before.person.heading) * CAR.alightSideOffset,
     z: doorZ - Math.sin(before.person.heading) * CAR.alightSideOffset,
   });
-  await page.evaluate(({ lng, lat }) => window.__NACKA_BUS_RIDER__!.teleport(lng, lat), beside);
+  await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), beside);
 
   // In through the door, which opens for it and shuts behind.
   await page.keyboard.press('e');

@@ -2,8 +2,8 @@
 
 What the player carries (`src/game/inventory/`, 2026-11-27). Part of the
 [backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
-a `logs/` entry. Built in [`logs/2026-11-27-inventory.md`](../logs/2026-11-27-inventory.md)
-from [`superpowers/specs/2026-11-27-inventory-design.md`](../superpowers/specs/2026-11-27-inventory-design.md).
+a `logs/` entry. Built in `logs/2026-11-27-inventory.md`
+from `superpowers/specs/2026-11-27-inventory-design.md`.
 
 - **No GPS.** The `key` kind exists for one, but nothing hands it out, and the bonfire's
   phone-for-GPS trade is unbuilt. When it is, the phone stays a story flag: the trade

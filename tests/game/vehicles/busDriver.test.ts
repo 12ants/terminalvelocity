@@ -9,7 +9,7 @@ import {
 import { CHARACTER, MOVEMENT, SIMULATION } from '@/game/gameplayConfig';
 import { RIDING_HINT } from '@/game/camera/openingCinematic';
 
-/** Where a ride boards the rider (nackaRuntime's BUS_SEAT_OFFSET). */
+/** Where a ride boards the rider (terminalVelocityRuntime's BUS_SEAT_OFFSET). */
 const BOARDING_SEAT = { x: 0.88, z: -4.35 };
 
 /** The runtime's riding step, tick by tick, straight ahead along a bus-local heading. */

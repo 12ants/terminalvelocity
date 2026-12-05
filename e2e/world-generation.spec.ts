@@ -14,7 +14,7 @@ test('the world settings choose how many buildings and which roads the world is 
   // Each choice rebuilds the world, synchronously, under software WebGL.
   test.setTimeout(420_000);
   await page.addInitScript(() => {
-    localStorage.setItem('nacka:user-settings', JSON.stringify({ devMode: true, showDevPerf: true }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true, showDevPerf: true }));
   });
   // On foot at the start through MAP, not on the opening bus: the ride carries the player
   // on, the world is streamed again around them, and the counts this compares move with it.

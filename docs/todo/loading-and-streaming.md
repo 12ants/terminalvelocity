@@ -6,7 +6,7 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
 - ~~Persist the tile cache to IndexedDB so a reload of the same area is instant. A cheaper
   first step: let `vendor/sw.js` answer `/worldcache/` cache-first under a versioned name.~~
   Done 2026-12-01: `vendor/sw.js` serves `/worldcache/{tiles,elevation,areas}/` cache-first
-  under `onana-worldcache-v1` (with `manifest.json` network-first) and `tileDbCache.ts`
+  under `terminalvelocity-worldcache-v1` (with `manifest.json` network-first) and `tileDbCache.ts`
   persists live OpenFreeMap vector tiles and Mapterhorn elevation tiles in IndexedDB
   (`docs/logs/2026-12-01-osm2world-world-and-fast-load.md`).
 
@@ -15,7 +15,7 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
   the near tier is 53 buildings and the skyline ~0.3 s; the rest is roads (889), parks
   (477), water and ground. Since 2026-12-05 a curtained load goes into the scene from its
   ground on and fills in over it (`RebuildOptions.preview`,
-  [`logs/2026-12-05-ground-first-slopes-patterns.md`](../logs/2026-12-05-ground-first-slopes-patterns.md)),
+  `logs/2026-12-05-ground-first-slopes-patterns.md`),
   so build order now decides what shows first; the houses come after the surfaces, and the
   lever for them is still cutting total build work, chiefly
   the cross-snapshot surface reuse below. `buildBuildingsInto` was trimmed (one
@@ -45,7 +45,7 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
   megabytes a frame), but under the curtain no frame is drawn for that to ride on. Both
   need a hardware capture to judge.
 - **The dense city outruns the builder at 100 m/s and over** (2026-11-29,
-  [`logs/2026-11-29-facades-and-fast-driving.md`](../logs/2026-11-29-facades-and-fast-driving.md)).
+  `logs/2026-11-29-facades-and-fast-driving.md`).
   A streamed world there is 5-6 s of building, and the roads' end comes into sight in
   about half the frames from Slussen to Odenplan (`pnpm perf:stream -- --speed 100 --from
   18.0717,59.3195 --to 18.0490,59.3428`). Every snapshot builds all its surfaces again

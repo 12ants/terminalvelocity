@@ -61,7 +61,7 @@ describe('createFacadeRenderer', () => {
     const mesh = facadeMeshes[0];
     expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
     expect(mesh.count).toBe(8);
-    expect(mesh.name).toMatch(/^nacka-facades:residential:stockholm-dusk:[012]$/);
+    expect(mesh.name).toMatch(/^terminalvelocity-facades:residential:stockholm-dusk:[012]$/);
     for (const attribute of [
       'aWallShape',
       'aGrid',
@@ -130,7 +130,7 @@ describe('createFacadeRenderer', () => {
 
     const swatches: number[] = [];
     for (const child of group.children) {
-      if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('nacka-facades:residential')) continue;
+      if (!(child instanceof THREE.InstancedMesh) || !child.name.startsWith('terminalvelocity-facades:residential')) continue;
       const doorStyle = child.geometry.getAttribute('aDoorStyle');
       const facadeParams = child.geometry.getAttribute('aFacadeParams');
       for (let index = 0; index < child.count; index += 1) {
@@ -169,7 +169,7 @@ describe('createFacadeRenderer', () => {
     const facadeMeshes = wallBatches(group);
     expect(facadeMeshes).toHaveLength(expected.size);
     for (const mesh of facadeMeshes) {
-      const colors = expected.get(mesh.name.replace('nacka-facades:', ''));
+      const colors = expected.get(mesh.name.replace('terminalvelocity-facades:', ''));
       expect(colors).toBeDefined();
       expect(mesh.material.uniforms.uWindowColor.value.getHexString()).toBe(new THREE.Color(colors![0]).getHexString());
       expect(mesh.material.uniforms.uDoorColor.value.getHexString()).toBe(new THREE.Color(colors![1]).getHexString());
@@ -246,7 +246,7 @@ describe('createFacadeRenderer', () => {
 
     renderer.replace([storeRecord, facadeBuilding('plain', 30)]);
 
-    const awnings = group.getObjectByName('nacka-facades:store-awnings');
+    const awnings = group.getObjectByName('terminalvelocity-facades:store-awnings');
     expect(awnings).toBeInstanceOf(THREE.InstancedMesh);
     // Windows, door glass, and store fronts glow via shader emissive only — no real
     // THREE.Light anywhere in the facade renderer's output (perf: every active light
@@ -255,7 +255,7 @@ describe('createFacadeRenderer', () => {
     expect(group.children.some(child => child instanceof THREE.Light)).toBe(false);
 
     renderer.replace([facadeBuilding('plain-only', 60)]);
-    expect(group.getObjectByName('nacka-facades:store-awnings')).toBeUndefined();
+    expect(group.getObjectByName('terminalvelocity-facades:store-awnings')).toBeUndefined();
   });
 
   it('stands bodies on the doorsteps it drew, and on none it did not', () => {
@@ -289,8 +289,8 @@ describe('createFacadeRenderer', () => {
     const plain = createFacadeRenderer(plainGroup, { secondaryDetails: false });
     plain.replace([record]);
     expect(plain.doorstepTreadAt(atLanding.x, atLanding.z)).toBeCloseTo(tread, 9);
-    expect(plainGroup.getObjectByName('nacka-facades:door-canopies')).toBeUndefined();
-    expect(plainGroup.getObjectByName('nacka-facades:store-awnings')).toBeUndefined();
+    expect(plainGroup.getObjectByName('terminalvelocity-facades:door-canopies')).toBeUndefined();
+    expect(plainGroup.getObjectByName('terminalvelocity-facades:store-awnings')).toBeUndefined();
     plain.dispose();
   });
 
@@ -319,10 +319,10 @@ describe('createFacadeRenderer', () => {
       detailAnchor: { x: 0, z: 4, radius: 40 },
     });
     renderer.replace([record]);
-    expect(group.getObjectByName('nacka-facades:doorsteps:dogleg-landing')).toBeInstanceOf(THREE.InstancedMesh);
-    expect(group.getObjectByName(`nacka-facades:doorsteps:dogleg-flight-${doorWall.doorstep!.dogLeg!.flightSteps}`))
+    expect(group.getObjectByName('terminalvelocity-facades:doorsteps:dogleg-landing')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(group.getObjectByName(`terminalvelocity-facades:doorsteps:dogleg-flight-${doorWall.doorstep!.dogLeg!.flightSteps}`))
       .toBeInstanceOf(THREE.InstancedMesh);
-    expect(group.getObjectByName('nacka-facades:doorstep-skirts')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(group.getObjectByName('terminalvelocity-facades:doorstep-skirts')).toBeInstanceOf(THREE.InstancedMesh);
     // Landing and parallel flight are both walkable via doorstepTreadAt.
     const landingTread = renderer.doorstepTreadAt(doorWall.doorstep!.center.x, doorWall.doorstep!.center.z);
     const flightTread = renderer.doorstepTreadAt(doorWall.doorstep!.dogLeg!.center.x, doorWall.doorstep!.dogLeg!.center.z);
@@ -393,7 +393,7 @@ describe('createFacadeRenderer', () => {
     if (!shop) throw new Error('Expected a shop with bay awnings among the fixtures');
     renderer.replace([shop]);
 
-    const awnings = group.getObjectByName('nacka-facades:store-awnings') as THREE.InstancedMesh;
+    const awnings = group.getObjectByName('terminalvelocity-facades:store-awnings') as THREE.InstancedMesh;
     const expected = collectAwnings([shop]);
     expect(awnings.count).toBe(expected.length);
     // Bays plus the door's own.
@@ -414,7 +414,7 @@ describe('createFacadeRenderer', () => {
     building.walls[3].footing = -6;
     renderer.replace([building, facadeBuilding('flat', 20)]);
 
-    const foundations = group.getObjectByName('nacka-facades:foundations') as THREE.InstancedMesh;
+    const foundations = group.getObjectByName('terminalvelocity-facades:foundations') as THREE.InstancedMesh;
     expect(foundations.count).toBe(1);
     const matrix = new THREE.Matrix4();
     foundations.getMatrixAt(0, matrix);
@@ -430,7 +430,7 @@ describe('createFacadeRenderer', () => {
     expect(foundations.instanceColor).not.toBeNull();
 
     renderer.replace([facadeBuilding('flat', 20)]);
-    expect(group.getObjectByName('nacka-facades:foundations')).toBeUndefined();
+    expect(group.getObjectByName('terminalvelocity-facades:foundations')).toBeUndefined();
   });
 
   it('draws a stoop as one instance of its own staircase, with a handrail down each side', () => {
@@ -449,8 +449,8 @@ describe('createFacadeRenderer', () => {
     expect(stoops.length).toBeGreaterThan(0);
     for (const steps of [2, 3]) {
       const count = stoops.filter(wall => wall.doorstep!.steps === steps).length;
-      const mesh = group.getObjectByName(`nacka-facades:doorsteps:stair-${steps}`) as THREE.InstancedMesh | undefined;
-      const rails = group.getObjectByName(`nacka-facades:stoop-rails:${steps}`) as THREE.InstancedMesh | undefined;
+      const mesh = group.getObjectByName(`terminalvelocity-facades:doorsteps:stair-${steps}`) as THREE.InstancedMesh | undefined;
+      const rails = group.getObjectByName(`terminalvelocity-facades:stoop-rails:${steps}`) as THREE.InstancedMesh | undefined;
       expect(mesh?.count ?? 0).toBe(count);
       expect(rails?.count ?? 0).toBe(count * 2);
       if (!mesh) continue;
@@ -462,7 +462,7 @@ describe('createFacadeRenderer', () => {
       expect(box.max.toArray().map(value => Number(value.toFixed(6)))).toEqual([0.5, 0.5, 0.5]);
     }
     const canopies = villas.flatMap(({ record }) => record.walls).filter(wall => wall.doorOrnament?.canopyY !== undefined);
-    expect((group.getObjectByName('nacka-facades:door-canopies') as THREE.InstancedMesh | undefined)?.count ?? 0)
+    expect((group.getObjectByName('terminalvelocity-facades:door-canopies') as THREE.InstancedMesh | undefined)?.count ?? 0)
       .toBe(canopies.length);
     renderer.dispose();
   });
@@ -513,7 +513,7 @@ describe('createFacadeRenderer', () => {
     });
     // A dropped building leaves nothing else behind either — no doorstep for walls that
     // were never drawn.
-    const doorsteps = group.children.filter(child => child.name.startsWith('nacka-facades:doorsteps:'));
+    const doorsteps = group.children.filter(child => child.name.startsWith('terminalvelocity-facades:doorsteps:'));
     expect(doorsteps.reduce((sum, child) => sum + (child as THREE.InstancedMesh).count, 0))
       .toBe(nearest.walls.filter(wall => wall.doorstep).length);
     expect(nearest.walls.filter(wall => wall.doorstep).length).toBe(1);

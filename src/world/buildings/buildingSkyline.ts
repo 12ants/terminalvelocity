@@ -37,7 +37,7 @@ import {
 import { DOOR_PALETTE, doorSwatchIndex } from './doorStyle';
 import { blankFacadeLayout, solveFacadeLayout, type FacadeLayout } from './facadeLayout';
 import { ORNAMENT_BITS, ORNAMENT_METRICS, packOrnament, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
-import { litWindowFor, solveBaseFacadeGrid, type NackaFacadeBuilding } from './facadeRecords';
+import { litWindowFor, solveBaseFacadeGrid, type TerminalVelocityFacadeBuilding } from './facadeRecords';
 
 /** Side of a skyline cell, metres. Small enough that the near tier's edge (whole cells
  * at a time) is not a visible square, large enough that a cell is a worthwhile batch:
@@ -358,7 +358,7 @@ export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'he
   return walls;
 }
 
-function doorStyleIndexFor(kind: NonNullable<NackaFacadeBuilding['walls'][number]['door']>['style']['kind']): number {
+function doorStyleIndexFor(kind: NonNullable<TerminalVelocityFacadeBuilding['walls'][number]['door']>['style']['kind']): number {
   switch (kind) {
     case 'glazed': return 1;
     case 'double': return 2;
@@ -373,7 +373,7 @@ function doorStyleIndexFor(kind: NonNullable<NackaFacadeBuilding['walls'][number
  * frames, lit window, door, ground slope, plinth, cornice, and shopfront it draws. A
  * party wall is blank, as it is up close.
  */
-export function skylineWallsOf(record: NackaFacadeBuilding): SkylineWall[] {
+export function skylineWallsOf(record: TerminalVelocityFacadeBuilding): SkylineWall[] {
   return record.walls.map((wall) => {
     const dx = Math.cos(wall.yaw) * wall.width / 2;
     const dz = Math.sin(wall.yaw) * wall.width / 2;

@@ -17,8 +17,8 @@
  */
 import type { LngLat } from '@/world/types';
 
-/** Registered with NACKA_STORAGE_KEYS in resetGame.ts, so Reset clears it. */
-export const PLACE_SAVE_STORAGE_KEY = 'nacka.places.v1';
+/** Registered with TERMINALVELOCITY_STORAGE_KEYS in resetGame.ts, so Reset clears it. */
+export const PLACE_SAVE_STORAGE_KEY = 'terminalvelocity.places.v1';
 
 /** Most places kept. Far more than a player walks into, and a ceiling on what a corrupt
  * or hostile save can make the game hold. */

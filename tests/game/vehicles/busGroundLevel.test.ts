@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-// nackaRuntime mounts React on import; the runtime tests stub the same module for the
+// terminalVelocityRuntime mounts React on import; the runtime tests stub the same module for the
 // same reason. Only a constant is read here, but the import has to survive regardless.
 vi.mock('react-dom/client', () => ({ createRoot: vi.fn(() => ({ render: vi.fn(), unmount: vi.fn() })) }));
 
-import { BUS_SUSPENSION_STEP_REACH } from '@/game/nackaRuntime';
+import { BUS_SUSPENSION_STEP_REACH } from '@/game/terminalVelocityRuntime';
 import {
   buildRoadElevationProfiles,
   roadElevationAtPoint,

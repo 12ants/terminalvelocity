@@ -25,7 +25,7 @@ export interface SedanTune {
   drag: number;
 }
 
-/** GTA's five ratios and 0.2s torque cut, scaled to Onana's 1250kg chassis. */
+/** GTA's five ratios and 0.2s torque cut, scaled to Terminal Velocity's 1250kg chassis. */
 export const SEDAN_TUNE: SedanTune = {
   tops: [0, 6, 11, 16, 21, 26],
   engine: 14_000,

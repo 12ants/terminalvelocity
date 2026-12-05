@@ -1,7 +1,7 @@
 /**
  * The player's car, and the lights on it that actually do something.
  *
- * Split out of nackaRuntime for the same reason busModel.ts is: the geometry is inert
+ * Split out of terminalVelocityRuntime for the same reason busModel.ts is: the geometry is inert
  * setup, and the small amount of per-frame state it has (which lamps are lit, how
  * brightly) reads far better as a couple of named functions than as more lines inside an
  * 1800-line frame loop.

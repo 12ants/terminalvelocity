@@ -27,11 +27,11 @@ import { normalizePlaceSave, placeSaveScope, savePlaceSave, type StoredPlaceSave
 import { normalizeInventory, saveInventory } from '@/game/inventory/inventorySave';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 
-/** Registered with NACKA_STORAGE_KEYS in resetGame.ts. NEW GAME keeps it: a slot is what
+/** Registered with TERMINALVELOCITY_STORAGE_KEYS in resetGame.ts. NEW GAME keeps it: a slot is what
  * a player saved to come back to, and starting over is no reason to lose it. */
-export const SAVE_SLOTS_STORAGE_KEY = 'nacka.saves.v1';
+export const SAVE_SLOTS_STORAGE_KEY = 'terminalvelocity.saves.v1';
 /** The place to resume at after a load's reload. Read and removed at startup. */
-export const RESUME_STORAGE_KEY = 'nacka.resume.v1';
+export const RESUME_STORAGE_KEY = 'terminalvelocity.resume.v1';
 
 export const SAVE_SLOT_COUNT = 3;
 

@@ -17,7 +17,7 @@ describe('createShaderWarmup', () => {
     for (const name of [
       'world:roads', 'world:railings:blocks', 'world:railings:beams', 'world:parks', 'world:water', 'world:buildings-layer', 'world:roofs',
     ]) expect(names, name).toContain(name);
-    expect([...names].some((name) => name.startsWith('nacka-facades:'))).toBe(true);
+    expect([...names].some((name) => name.startsWith('terminalvelocity-facades:'))).toBe(true);
     warmup.dispose();
   });
 

@@ -178,7 +178,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   world: { ...DEFAULT_WORLD_GENERATION },
 };
 
-export const RENDER_OPTIONS_STORAGE_KEY = 'nacka:render-options';
+export const RENDER_OPTIONS_STORAGE_KEY = 'terminalvelocity:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
 const SURFACES = ['ground', 'parks', 'water', 'roads', 'buildings', 'facades', 'streetFurniture'] as const;
 const FLAGS = ['physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'debugShowHiddenRoads', 'celShaded'] as const;
@@ -516,7 +516,7 @@ export function fogDensityFor(skylineDistance: number, retro = false): number {
 
 /**
  * `radius` is in shadow-map texels: under PCFShadowMap (see SHADOW_CONFIG in
- * nackaRuntime) it scales a 5-tap Vogel disk whose rotation is dithered per pixel, so
+ * terminalVelocityRuntime) it scales a 5-tap Vogel disk whose rotation is dithered per pixel, so
  * it buys penumbra width without the banding a fixed-kernel blur produces. Kept at a
  * roughly constant *world* penumbra across tiers. Texel size is `extent * 2 / mapSize`,
  * which is not monotonic in tier — `high` widens the frustum over the same 4096 map

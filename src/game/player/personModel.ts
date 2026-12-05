@@ -1,6 +1,6 @@
 /**
  * The player's on-foot avatar: a capsule, deliberately abstract, in the same primitive
- * style as the car and bus. Split out of nackaRuntime for the same reason carModel and
+ * style as the car and bus. Split out of terminalVelocityRuntime for the same reason carModel and
  * busModel were — the geometry is inert setup, and the dimensions below are read by the
  * camera rigs and the alight/boarding code as well as by the mesh itself.
  *

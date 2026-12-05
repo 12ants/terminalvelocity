@@ -35,9 +35,9 @@ shelters and the bonfire.
 - Modify `docs/story/sidequests.md`
 - Later implementation will likely touch:
   - `src/game/quests/phone.ts`
-  - `src/nacka/openingRideContent.ts`
-  - `src/nacka/journal.ts`
-  - `src/nacka/authoredPlaces.ts`
+  - `openingRideContent.ts` (planned)
+  - `journal.ts` (planned)
+  - `authoredPlaces.ts` (planned)
 
 ## Implementation steps
 

@@ -8,7 +8,7 @@
  * an offset from that yaw (`characterRotationTarget`), and the direction actually walked
  * is the sum of the two.
  *
- * It lives here rather than inline in `nackaRuntime.tsx`'s frame loop because that is
+ * It lives here rather than inline in `terminalVelocityRuntime.tsx`'s frame loop because that is
  * where the rest of the loop is heading (`cameraRig.ts` and `nearbyPlaces.ts` went the
  * same way) and because control feel is the kind of thing worth pinning with tests: every
  * deviation from the prototype below is deliberate, and a test names each one. The loop

@@ -10,7 +10,7 @@
  */
 
 /** Milliseconds per frame the builder gets at walking and city driving speeds: the slack a
- * 60fps frame has left once the scene itself is drawn (see nackaRuntime). */
+ * 60fps frame has left once the scene itself is drawn (see terminalVelocityRuntime). */
 export const WORLD_BUILD_BUDGET_MS = 4;
 /** What it gets at 60 m/s: two and a half times the world built per second, about two
  * thirds of a 60fps frame's 16.7ms left to draw it. */

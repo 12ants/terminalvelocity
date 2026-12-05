@@ -4,7 +4,7 @@
  * until the GET UP button that comes up on them is pressed; and then a slow climb out of
  * the seat into the aisle.
  *
- * Every other ride starts the rider standing in the aisle (nackaRuntime's BUS_SEAT_OFFSET),
+ * Every other ride starts the rider standing in the aisle (terminalVelocityRuntime's BUS_SEAT_OFFSET),
  * and so did this one: the film cut in to a passenger already on their feet in the middle
  * of the bus, which is not someone who has just woken up.
  *

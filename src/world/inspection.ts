@@ -1,6 +1,6 @@
 import type { WorldSource } from './types';
 
-export const INSPECTION_USER_DATA_KEY = 'nackaInspection';
+export const INSPECTION_USER_DATA_KEY = 'terminalVelocityInspection';
 
 export interface WorldInspectionRecord {
   id: string;

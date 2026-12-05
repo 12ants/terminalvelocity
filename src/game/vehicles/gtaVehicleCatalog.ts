@@ -33,7 +33,7 @@ interface GtaVehicleDefinition {
 }
 
 export const GTA_VEHICLES: Record<GtaVehicleKind, GtaVehicleDefinition> = {
-  // The terminal-velocity car's own mass, because the sedan is driven through the same
+  // The terminalvelocity car's own mass, because the sedan is driven through the same
   // applyCarControls, whose drag and forces are sized for it.
   sedan: { kind: 'sedan', label: 'Sedan', mass: 1250, handling: 'car', scale: GTA_VEHICLE_SCALE },
   helicopter: { kind: 'helicopter', label: 'Helicopter', mass: 1400, handling: 'helicopter', scale: GTA_VEHICLE_SCALE },

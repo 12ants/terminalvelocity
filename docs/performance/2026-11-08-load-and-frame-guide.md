@@ -1,13 +1,17 @@
-# Making Onana load faster and run smoother
+# Making Terminal Velocity load faster and run smoother
 
 Date: 2026-11-08. Each item says what the evidence is, whether it was **measured** (a number taken on 2026-11-08 from
-the live deployment at `onana.12ants.workers.dev`, the committed files, or a run in this
+the live deployment of the time, then a Cloudflare static-assets Worker, the committed files, or a run in this
 repository) or **inferred** (read from the code, not timed), what to change, and how to
 show the change worked.
 
 The durable backlog stays in [`../todo/performance.md`](../todo/performance.md) and
 [`../todo/loading-and-streaming.md`](../todo/loading-and-streaming.md). This guide ranks
 what is there against what was found here and does not repeat its detail.
+
+Hosting has since moved to Vercel (see "Deploying" in [`AGENTS.md`](../../AGENTS.md#deploying)):
+the Cloudflare cache and compression figures below describe the old host and are worth
+re-measuring on a Vercel deployment.
 
 Two caveats that hold for everything below:
 
@@ -18,9 +22,8 @@ Two caveats that hold for everything below:
   been run on a real GPU. Network and byte counts do not have this problem.
 - **The `docs/performance/*` files that the performance backlog links** (`2026-08-04-baseline.md`,
   `2026-08-05-terrain-spatial-index.md`, `2026-09-04-road-elevation-slicing.md`,
-  `2026-10-25-load-time.md`) were not carried over when this repository was split from
-  `nacka`. The links are dead; the numbers they quote survive only in `todo/performance.md`,
-  `PROGRESS.md` and `docs/logs/`.
+  `2026-10-25-load-time.md`) were not carried over from an earlier repository. The links are dead; the numbers they
+  quote survive only in `todo/performance.md`, `PROGRESS.md` and the git history.
 
 ## What has been done (2026-11-08)
 
@@ -29,7 +32,7 @@ The first round of Part 1 landed the same day, on `ccr-fe14f423-bgraj4`
 
 | Item | Status |
 | --- | --- |
-| Load-stage marks | done: `onana:load:*` marks and an `onana:load` measure (`src/performance/loadMarks.ts`) |
+| Load-stage marks | done: `terminalvelocity:load:*` marks and an `terminalvelocity:load` measure (`src/performance/loadMarks.ts`) |
 | 1. Cache headers | done: `vendor/_headers`; to confirm with `curl -sI` on the deployment |
 | 2. Blob at startup | done |
 | 3. Shrink the GLBs | **not done**: needs glTF-Transform or gltfpack, which this session could not fetch, and a visual check |
@@ -68,7 +71,7 @@ GET /                                   index.html (network-first in the service
   /assets/vendor-three-*.js  780 KB raw   201 KB br
   /assets/vendor-react-*.js  190 KB raw    59 KB br
   /assets/index-*.css         54 KB raw    12 KB br
-App mounts: the title screen shows, and createNackaRuntime starts behind it
+App mounts: the title screen shows, and createTerminalVelocityRuntime starts behind it
   shader warm-up world compiled (gl.compile, synchronous, one slice per timer tick)
   boxman.glb                 757 KB, sent uncompressed
   blobCharacter.glb          310 KB, sent uncompressed  (blob form is switched off)
@@ -157,7 +160,7 @@ tile a walk touches each cost a revalidation round trip.
 
 ### 2. Do not load the blob at startup (inferred from code, sizes measured)
 
-`nackaRuntime.tsx:1783` calls `loadBlobModel()` on every mount, but the blob form is
+`terminalVelocityRuntime.tsx:1783` calls `loadBlobModel()` on every mount, but the blob form is
 switched off (`PLAYER_FORMS.blob === false`, `gameplayConfig.ts:68`). It is the only
 Draco-compressed asset loaded at mount, so it alone pulls the Draco wrapper and decoder
 WASM too. About 400 KB on the wire (310 KB GLB uncompressed, 12 KB + 83 KB brotli for the
@@ -260,7 +263,7 @@ all.
 
 ### 7. Skip elevation when Hills is 0 (inferred from code)
 
-`resolveWorldData` (`nackaRuntime.tsx:1013`) starts `startSnapshotElevation` on every load
+`resolveWorldData` (`terminalVelocityRuntime.tsx:1013`) starts `startSnapshotElevation` on every load
 and the snapshot waits for it, then resamples it on the main thread in timer slices,
 although the Hills setting (`TerrainSettings.elevation`) defaults to 0 and a 0 world
 ignores the grid. The fetch runs alongside the map data, so the waste is mostly the
@@ -275,7 +278,7 @@ precomputed area.
 ### 8. Link shaders without blocking the page (inferred; needs a hardware capture)
 
 The warm-up world and every staged layer are compiled with `gl.compile`
-(`nackaRuntime.tsx:1924`, `:3586`), which links synchronously. three r185 has
+(`terminalVelocityRuntime.tsx:1924`, `:3586`), which links synchronously. three r185 has
 `renderer.compileAsync(scene, camera, targetScene)` (`WebGLRenderer.js:1487`), which uses
 `KHR_parallel_shader_compile` where the GPU offers it, so the title screen keeps
 animating while programs link. Under SwiftShader it will look no better (it compiles one

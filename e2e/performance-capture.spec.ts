@@ -4,7 +4,7 @@ import { WORLD_READY_TIMEOUT } from './worldReady';
 /**
  * The contract the capture harness depends on, checked in a real browser.
  *
- * `scripts/perf-baseline.mjs` drives the app entirely through `window.__NACKA_PERFORMANCE__`,
+ * `scripts/perf-baseline.mjs` drives the app entirely through `window.__TERMINALVELOCITY_PERFORMANCE__`,
  * so every field it reads is asserted here — a rename inside the runtime that left the
  * unit tests green would otherwise surface only as an empty JSON report at the end of a
  * thirty-second measurement run.
@@ -22,10 +22,10 @@ const FIRST_SAMPLE_TIMEOUT = 120_000;
 async function gotoCaptureReady(page: Page): Promise<void> {
   await page.goto('/?perfCapture=1');
   await expect(page.locator('canvas')).toBeVisible();
-  await page.waitForFunction(() => Boolean(window.__NACKA_PERFORMANCE__), undefined, {
+  await page.waitForFunction(() => Boolean(window.__TERMINALVELOCITY_PERFORMANCE__), undefined, {
     timeout: WORLD_READY_TIMEOUT,
   });
-  await page.evaluate(() => window.__NACKA_PERFORMANCE__?.ready);
+  await page.evaluate(() => window.__TERMINALVELOCITY_PERFORMANCE__?.ready);
   await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: WORLD_READY_TIMEOUT });
 }
 
@@ -40,16 +40,16 @@ test('exposes the opt-in performance bridge and its capture schema @lean', async
   });
   await gotoCaptureReady(page);
 
-  expect(await page.evaluate(() => window.__NACKA_PERFORMANCE__?.schemaVersion)).toBe(1);
+  expect(await page.evaluate(() => window.__TERMINALVELOCITY_PERFORMANCE__?.schemaVersion)).toBe(1);
 
-  await page.evaluate(() => window.__NACKA_PERFORMANCE__?.start());
+  await page.evaluate(() => window.__TERMINALVELOCITY_PERFORMANCE__?.start());
   // A rendered frame populates the sample set and the renderer/build counters together,
   // so this one condition gates every assertion below.
   await page.waitForFunction(async () => {
-    const snapshot = await window.__NACKA_PERFORMANCE__?.snapshot();
+    const snapshot = await window.__TERMINALVELOCITY_PERFORMANCE__?.snapshot();
     return Boolean(snapshot?.frame.samples.length && snapshot.renderer && snapshot.build);
   }, undefined, { timeout: FIRST_SAMPLE_TIMEOUT, polling: 500 });
-  const capture = await page.evaluate(() => window.__NACKA_PERFORMANCE__?.stop());
+  const capture = await page.evaluate(() => window.__TERMINALVELOCITY_PERFORMANCE__?.stop());
   expect(capture).toBeTruthy();
   if (!capture) return;
 
@@ -97,5 +97,5 @@ test('exposes the opt-in performance bridge and its capture schema @lean', async
 test('installs no global without the query parameter', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('canvas')).toBeVisible();
-  expect(await page.evaluate(() => '__NACKA_PERFORMANCE__' in window)).toBe(false);
+  expect(await page.evaluate(() => '__TERMINALVELOCITY_PERFORMANCE__' in window)).toBe(false);
 });

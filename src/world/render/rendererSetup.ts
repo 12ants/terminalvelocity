@@ -24,7 +24,7 @@ installRetroToneMapping();
 export const WORLD_EXPOSURE = 1.05;
 
 /**
- * PCFShadowMap — see SHADOW_CONFIG in nackaRuntime.tsx for why it is not VSM, and why the
+ * PCFShadowMap — see SHADOW_CONFIG in terminalVelocityRuntime.tsx for why it is not VSM, and why the
  * game hands it to R3F's `shadows` prop rather than setting it here. PCFSoftShadowMap is
  * deprecated in this three.js and silently remapped, with a console warning.
  */

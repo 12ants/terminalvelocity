@@ -8,7 +8,7 @@ import { gotoWorldReady, leaveTitleForIntro } from './worldReady';
  */
 const savedCameraMode = (page: Page) => page.evaluate(() => {
   try {
-    return (JSON.parse(localStorage.getItem('nacka:user-settings') ?? 'null') as { cameraMode?: string } | null)
+    return (JSON.parse(localStorage.getItem('terminalvelocity:user-settings') ?? 'null') as { cameraMode?: string } | null)
       ?.cameraMode ?? null;
   } catch {
     return null;
@@ -20,7 +20,7 @@ const savedCameraMode = (page: Page) => page.evaluate(() => {
  * rather than from the visible pill, and the mode from the shell's cinematic class and the
  * saved settings rather than from the control strip.
  */
-const shell = (page: Page) => page.locator('main.nacka-shell');
+const shell = (page: Page) => page.locator('main.terminalvelocity-shell');
 const hint = (page: Page, text: string) => page.getByText(text, { exact: true });
 
 async function expectHandedToChase(page: Page): Promise<void> {
@@ -29,7 +29,7 @@ async function expectHandedToChase(page: Page): Promise<void> {
   // Awake in the seat, or already up (the rider gets up by themselves after the camera is
   // in), but never still asleep.
   await expect.poll(
-    () => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get()?.seat ?? 'none'),
+    () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.seat ?? 'none'),
     { timeout: 40_000 },
   ).not.toBe('seated');
 }
@@ -46,7 +46,7 @@ test('NEW GAME holds the film on the bus until WAKE UP is pressed, then the ride
   await expect(page.getByRole('navigation', { name: 'How to play' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /wake up/i })).toBeVisible({ timeout: 90_000 });
   // Asleep until it is pressed.
-  expect(await page.evaluate(() => window.__NACKA_BUS_RIDER__?.get()?.seat)).toBe('seated');
+  expect(await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.seat)).toBe('seated');
   await page.getByRole('button', { name: /wake up/i }).click();
   await expect(page.getByRole('button', { name: /wake up/i })).toHaveCount(0);
 
@@ -54,7 +54,7 @@ test('NEW GAME holds the film on the bus until WAKE UP is pressed, then the ride
   await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
   // The camera is in and a beat later the rider stands up on their own, and the game is theirs.
   await expect.poll(
-    () => page.evaluate(() => window.__NACKA_BUS_RIDER__?.get()?.seat ?? 'none'),
+    () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.seat ?? 'none'),
     { timeout: 420_000, intervals: [1_000] },
   ).toBe('none');
 

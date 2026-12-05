@@ -5,7 +5,7 @@
  * The runtime hands it the walker's pose and the trigger once a fixed tick (`tick`) and
  * the clock once a frame (`draw`), and reads back what happened. Everything combat needs
  * of the world arrives through `CombatWorld`, so this file holds the rules of hitting
- * things and nackaRuntime holds only the wiring.
+ * things and terminalVelocityRuntime holds only the wiring.
  *
  * What a hit does depends on what it lands on:
  * - an enemy loses health and is shoved along the shot;

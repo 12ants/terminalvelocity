@@ -15,7 +15,7 @@ import { lngLatToLocal } from '@/world/geo';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
 import { resetTileSource } from '@/world/providers/vectorTileSource';
 import type { WorldData } from '@/world/types';
-import openingProject from '@/story/projects/nacka-opening.json';
+import openingProject from '@/story/projects/terminalvelocity-opening.json';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';

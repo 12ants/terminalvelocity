@@ -25,7 +25,7 @@ a place to start, with the evidence that motivated it, an effort guess, and a pr
 
 ## Cross-cutting themes
 
-1. **Decompose the two orchestrators before adding more to them.** `nackaRuntime.tsx`
+1. **Decompose the two orchestrators before adding more to them.** `terminalVelocityRuntime.tsx`
    (7,295 lines) and `threeWorld.ts` (6,003 lines) are the top structural debt; most new
    features land in one of them. See `architecture.md`.
 2. **Measure on a real GPU.** Every frame-time figure in the repo is SwiftShader; the

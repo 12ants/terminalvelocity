@@ -4,16 +4,16 @@ Boarding the car, the boxman's clips, shadow redraws and the HUD notice. Part of
 [backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
 a `logs/` entry.
 
-- The walk to the onana car's door (`approachPath.ts`) knows only the car's own box. A
+- The walk to the game's own car's door (`approachPath.ts`) knows only the car's own box. A
   lamp post, a bollard or a parked second car in the way is walked into until the 3.5 s
   give-up puts the player in anyway. Mounting the horse is still instant.
-- Two boarding systems: the onana car's (`vehicleMoves.ts`, with the walk to the door and
+- Two boarding systems: the game's own car's (`vehicleMoves.ts`, with the walk to the door and
   the bail-out roll) and the gta11 vehicles' (`gtaVehicleInteraction.ts`, from their GLB
   markers, with doors that swing and the driver seen in the seat). They grew up in
   parallel on 2026-10-31. The car could move onto the second once it has seat and
   entrance markers of its own, and the walk to the door and the roll could be offered to
   the gta11 vehicles.
-- Bailing out of the onana car at speed rolls the boxman clear, but the car stops dead
+- Bailing out of the game's own car at speed rolls the boxman clear, but the car stops dead
   where it was left: a car nobody drives is pinned to its model (`syncCarBodyFromGroup`).
   It should coast on and come to rest on its own.
 - The boxman's passenger clips (`sitting`, `sitting_shift_*`, `close_door_sitting_*`) are

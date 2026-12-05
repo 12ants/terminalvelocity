@@ -301,7 +301,7 @@ export function advanceMysteriousSchedule(
  * reveal, but simpler — a single message rather than a build-up sequence, since the
  * point here is the trigger (a phone-message beat resolving to the authored bonfire
  * location) rather than another multi-part hook. Its id is what
- * `story/projects/nacka-opening.json`'s `forest-rave-invite` beat matches on.
+ * `story/projects/terminalvelocity-opening.json`'s `forest-rave-invite` beat matches on.
  */
 export const FOREST_RAVE_MESSAGE_ID = 'forest-rave-invite';
 /** Off for now: the invite is never sent, so its beat never unlocks. The bonfire itself

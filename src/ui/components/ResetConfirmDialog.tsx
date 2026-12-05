@@ -18,7 +18,7 @@ export function ResetConfirmDialog({
       </div>
       <p>
         This clears render quality, camera and sky preferences, story progress, and the
-        stamina items collected, then reloads the game with default settings. It does not touch anything outside Nacka's
+        stamina items collected, then reloads the game with default settings. It does not touch anything outside Terminal Velocity's
         own settings.
       </p>
       <div className="reset-confirm-actions">

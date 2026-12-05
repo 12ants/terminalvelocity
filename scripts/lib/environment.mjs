@@ -61,7 +61,7 @@ export function playwrightBrowserRoots(env, home, platform) {
  * Every Chromium headless shell under `roots`, newest revision first. A machine that ships
  * its own browsers usually ships a different revision from the one this repo's Playwright
  * pins, and Playwright then refuses to launch at all; any of these can stand in for it
- * through NACKA_E2E_CHROMIUM (playwright.config.ts).
+ * through TERMINALVELOCITY_E2E_CHROMIUM (playwright.config.ts).
  */
 export function findHeadlessShells(roots, platform) {
   const binaries = HEADLESS_SHELL_BINARIES[platform] ?? [];
@@ -85,13 +85,3 @@ export function findHeadlessShells(roots, platform) {
   return found.sort((a, b) => b.revision - a.revision);
 }
 
-/** Where `wrangler login` stores its OAuth token. */
-export function wranglerConfigPaths(env, home, platform) {
-  const paths = [];
-  if (env.WRANGLER_HOME) paths.push(join(env.WRANGLER_HOME, 'config', 'default.toml'));
-  if (platform === 'darwin') paths.push(join(home, 'Library', 'Preferences', '.wrangler', 'config', 'default.toml'));
-  else if (platform === 'win32') paths.push(join(env.APPDATA ?? join(home, 'AppData', 'Roaming'), 'xdg.config', '.wrangler', 'config', 'default.toml'));
-  else paths.push(join(env.XDG_CONFIG_HOME ?? join(home, '.config'), '.wrangler', 'config', 'default.toml'));
-  paths.push(join(home, '.wrangler', 'config', 'default.toml'));
-  return paths;
-}

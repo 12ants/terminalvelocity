@@ -1,68 +1,54 @@
 # Progress
 
 What exists today, grouped by area. Newest work first within each group. Session-level
-detail lives in [`logs/`](logs/); this is the standing summary.
+detail lives in `logs/`; this is the standing summary.
 
-> Carried over from the nacka repository when this repository was split from it as snacka (2026-10-28).
-> Links to logs, specs, plans and guides not present here refer to nacka, where that
-> history lives; onana's own logs start in [`logs/`](logs/).
+> Development history before 2026-12-05 (session logs, specs and plans) lives in the
+> git history; this file keeps the standing summary.
 
 ## Repository
 
+- 2026-12-05: the repository became `12ants/terminalvelocity` and the game is called
+  Terminal Velocity (`terminalvelocity` in every machine-readable name: package, storage
+  keys, service worker caches, User Timing marks, debug globals, `TERMINALVELOCITY_E2E_*`
+  env vars) after earlier names (nacka, snacka, onana, hello, terminal-velocity). Hosting
+  moved from a Cloudflare static-assets Worker to Vercel (`vercel.json`); wrangler, the
+  Checkly monitor, Vercel Speed Insights, the npm lockfile, unused GLB models and the
+  historical session logs, specs and plans were removed.
 - 2026-12-05: phase 1 of the `threeWorld.ts` decomposition (branch
   `refactor/decompose-threeworld`): the exported geometry builders moved into
   `world/build/geometry/` (`roadGeometry`, `repave`, `buildingGeometry`, `shoreGeometry`,
   `groundGeometry`, `instanceMeshes`), re-exported from `threeWorld.ts` so no consumer
   changed; `threeWorld.ts` 6,857 → 5,382 lines, `perf:build` fingerprints unchanged. The
-  `createThreeWorld` monolith and its shared state remain for phases 2–7. See
-  [`logs/2026-12-05-decompose-threeworld-phase1.md`](logs/2026-12-05-decompose-threeworld-phase1.md).
+  `createThreeWorld` monolith and its shared state remain for phases 2–7.
 - 2026-12-03: added the first tests for `world/orientedRect.ts` (the minimum-area oriented
-  rectangle behind building colliders): area, oriented rectangle, and containment. See
-  [`logs/2026-12-03-orientedrect-tests.md`](logs/2026-12-03-orientedrect-tests.md).
+  rectangle behind building colliders): area, oriented rectangle, and containment.
 - 2026-12-03: fixed a minute-carry bug in `formatClock` (the time-of-day readout printed
-  "23:00" for 23:59.64 instead of "00:00") and added the module's first test. See
-  [`logs/2026-12-03-formatclock-carry.md`](logs/2026-12-03-formatclock-carry.md).
+  "23:00" for 23:59.64 instead of "00:00") and added the module's first test.
 - 2026-12-03: measured where house load-in time goes (`pnpm perf:build`): a full build is
   ~8 s, of which the near tier + skyline (the houses) are ~2-3% and surfaces the rest; the
   first-load world swaps in only at commit, so the lever is total build work, not build
   order. `buildBuildingsInto` was trimmed (one `buildingRecord` per building, memoized
-  terrain index reused), fingerprint unchanged. See
-  [`logs/2026-12-03-building-build-trim.md`](logs/2026-12-03-building-build-trim.md).
-- 2026-12-03: the freecam's flight maths moved out of `nackaRuntime.tsx`'s frame loop into
+  terrain index reused), fingerprint unchanged.
+- 2026-12-03: the freecam's flight maths moved out of `terminalVelocityRuntime.tsx`'s frame loop into
   `game/freecamFlight.ts` (pure, unit-tested), the same pattern as `cameraRig.ts` /
-  `nearbyPlaces.ts`; the runtime keeps only the imperative shell. See
-  [`logs/2026-12-03-freecam-flight-extraction.md`](logs/2026-12-03-freecam-flight-extraction.md).
+  `nearbyPlaces.ts`; the runtime keeps only the imperative shell.
 - 2026-12-03: `perf:baseline`'s default scenario is `initial-default` (the Performance
   tier, the default since 2026-11-29), with `initial-balanced` kept as an explicit
   Balanced-tier scenario; the Playwright dev server now ignores `.worktrees/` so creating
-  a worktree mid-run no longer full-reloads the page under a spec. See
-  [`logs/2026-12-03-perf-scenario-and-worktree-watch.md`](logs/2026-12-03-perf-scenario-and-worktree-watch.md).
-- Split from nacka on 2026-10-28 without the Author Studio. `src/` is organized as
-  `game/` (camera, vehicles, player, quests), `world/` (terrain, roads, buildings, props,
-  render, providers, procedural) and `ui/`; world styling rules moved out of the game
-  folder so the scene builder no longer depends on it. See
-  [`logs/2026-10-28-split-from-nacka.md`](logs/2026-10-28-split-from-nacka.md).
-- 2026-11-06: renamed from snacka to onana everywhere but the session logs and the GitHub
-  repository (the Worker, the package, the app's title and manifest, the service worker's
-  cache, which a returning player's browser drops and refills once, and the docs). The
-  finished gta vehicle implementation plan is gone; its design spec stays. See
-  [`logs/2026-11-06-start-screen-and-rename.md`](logs/2026-11-06-start-screen-and-rename.md).
+  a worktree mid-run no longer full-reloads the page under a spec.
+- 2026-10-28: started from the world generation and game of an earlier repository,
+  without its Author Studio. `src/` is organized as `game/` (camera, vehicles, player,
+  quests), `world/` (terrain, roads, buildings, props, render, providers, procedural) and
+  `ui/`; world styling rules moved out of the game folder so the scene builder no longer
+  depends on it.
 - 2026-11-01: `pnpm typecheck` covers `tests/` and `e2e/` as well as `src/` (52 type errors in
   stale fixtures fixed), `pnpm check` is the fast gate both `test:lean` and `test:all` build on,
   the browser helper scripts default to the dev server's port, and the dead Overpass
   normalizer is gone. AGENTS.md is the one home of the commands and working agreements.
-  See [`logs/2026-11-01-simplify-dev-and-docs.md`](logs/2026-11-01-simplify-dev-and-docs.md).
 - 2026-11-01: `scripts/bootstrap.sh` sets up a fresh checkout and `pnpm doctor` checks one;
   a SessionStart hook runs the bootstrap in Claude Code cloud sessions and points e2e at the
-  container's own Chromium when Playwright's pinned revision is missing. The Cloudflare
-  deployment (a static-assets Worker, `onana`, deployed from `main` by Workers Builds) is
-  now described by a committed `wrangler.jsonc` with wrangler pinned, and
-  `pnpm release` / `release:preview` replace a
-  `deploy` script that targeted a Pages project that does not exist, and unknown paths
-  answer 404 instead of `index.html`. Merged and deployed by Workers Builds at 14:53 UTC
-  (version `69edb656`): on the live site, the area manifest is JSON, a missing tile
-  returns 404, and a cached tile returns 200. See
-  [`logs/2026-11-01-bootstrap-doctor-and-cloudflare.md`](logs/2026-11-01-bootstrap-doctor-and-cloudflare.md).
+  container's own Chromium when Playwright's pinned revision is missing.
 
 ## Player and vehicles from gta11
 
@@ -74,27 +60,24 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   car. They live apart from the hand-spawned vehicles and stream in and out within 240 m of
   the player (target 7), seeded deterministically per 80 m cell so a street keeps the same
   cars, each stood only where its footprint is clear of buildings, lamps and other bodies;
-  the two models that carry their own wheel nodes (DeLorean, Shenmue) spin and steer them. See
-  [`logs/2026-12-03-ambient-traffic-vehicles.md`](logs/2026-12-03-ambient-traffic-vehicles.md).
+  the two models that carry their own wheel nodes (DeLorean, Shenmue) spin and steer them.
 
 - Imported sedan, helicopter and airplane now use authored driver entrances and timed
   entry/exit clips, visible seated drivers, swinging doors and safe exits that inherit
   vehicle momentum. The sedan has five automatic gears, spring steering and a rear-wheel
-  handbrake. See [`logs/2026-10-31-gta-vehicle-integration.md`](logs/2026-10-31-gta-vehicle-integration.md).
+  handbrake.
 
 - A 1973 Winnebago Chieftain is the fourth spawnable vehicle (2026-11-11). E at its side
   door steps the player in on foot; the cabin is walked, with its interior doors opening
   at the walker, and drawn cut away so the camera sees in; E behind the driver's seat sits
   down and drives; E at the wheel, at a stand, gets up again. Its steering wheel and doors
   are posed from the model's own clip, track by track (`winnebagoClipParts.ts`), and it
-  drives on the sedan's transmission with its own tune. See
-  [`logs/2026-11-11-winnebago.md`](logs/2026-11-11-winnebago.md).
+  drives on the sedan's transmission with its own tune.
 
 - A small low-poly CRT television stands beside the newest sedan (2026-11-29), on its
   passenger side, playing a clip muted on repeat behind a scanline screen shader. One TV,
   moved to each sedan spawned (DRIVE start or the vehicle menu), removed with it. A dynamic
-  body a shot knocks about; the sedan and the walker pass over a set this small. See
-  [`logs/2026-11-29-sedan-crt-tv.md`](logs/2026-11-29-sedan-crt-tv.md).
+  body a shot knocks about; the sedan and the walker pass over a set this small.
 
 - The boxman (gta11's character) is the default on-foot body, animated from its own clips
   over this game's walk physics. Since 2026-10-29 (later the same day) A/D turn it and W/S
@@ -103,8 +86,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   toward it (`lookControls.ts`). gta11's own camera-relative walk is retired. gta11's sedan, helicopter and airplane can be
   spawned (N, VEHICLES, touch SPAWN) as real bodies in the physics world, built from the
   collision and wheel metadata in their GLBs; the aircraft fly by `gtaFlight.ts`. The
-  touch controls are gta11's layout. See
-  [`logs/2026-10-29-gta11-boxman-and-vehicles.md`](logs/2026-10-29-gta11-boxman-and-vehicles.md).
+  touch controls are gta11's layout.
 - The boxman plays the rest of its 34 clips the way gta1111's Sketchbook states do
   (2026-10-31, `stepBoxmanAnimator`):
   - setting off (`start_forward`) and pulling up (`stop`)
@@ -113,19 +95,17 @@ detail lives in [`logs/`](logs/); this is the standing summary.
     hard landing (under -8 m/s, about a 1.6 m drop)
   - walking backwards, as the stride played in reverse; the GLB has no back-walk loop
 
-  Getting into the onana car opens the door and sits down after the walk to it. Getting
+  Getting into the game's own car opens the door and sits down after the walk to it. Getting
   out stands up and shuts the door, or rolls clear (`drop_running_roll`) above 3 m/s
   (`vehicleMoves.ts`). The gta11 vehicles board through their own interaction instead
-  (entry above); its clips play through the same animator. See
-  [`logs/2026-10-31-boxman-moves-and-shadows.md`](logs/2026-10-31-boxman-moves-and-shadows.md).
+  (entry above); its clips play through the same animator.
 - Six more bodies for the walker, chosen under Game menu › Player › Character and kept in
   user settings (2026-12-05): Diver, Hoodie, Old man, Leather jacket, Janitor, T-shirt,
   from `src/assets/models/player`. Each is baked onto the boxman's own fourteen-bone
   skeleton with all 34 of its clips (`scripts/rig-characters.mjs`, tuned per model in
   `scripts/lib/characterRigs.mjs`), so the boxman's loader and animator drive all of them
   unchanged. The swap is live, keeps the stride, and the old body stays on until the new
-  one has loaded. See
-  [`logs/2026-12-05-character-chooser.md`](logs/2026-12-05-character-chooser.md).
+  one has loaded.
 
 ## Procedural generation
 
@@ -158,7 +138,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   snap eased every change of ground, a slope's included, and trailed a steady slope by its
   rate times the time constant (a run down a 20% hill floated ~0.3 m). A slope's change is
   now ridden exactly; only the bob and real steps are eased. A resting sphere no longer sits
-  r(1 − cos θ) into a slope. See [`logs/2026-12-05-ground-first-slopes-patterns.md`](logs/2026-12-05-ground-first-slopes-patterns.md).
+  r(1 − cos θ) into a slope.
 - The physics world is the in-house engine again (`physics/world.ts`), on 2026-11-06:
   cannon-es, the default from 2026-10-29, is removed with its adapter and dependency.
   The in-house engine steps everything: its own integrator, contacts and solver, the
@@ -210,14 +190,14 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   Nacka drops WAKE UP, since the bus only runs from there, and WALK, DRIVE and FLY leave
   the bus and teleport there before any vehicle is parked) and, only when there is saved
   progress, NEW GAME (behind a confirm: erases the story and stamina saves,
-  `resetNackaProgress`, keeps every setting and the save slots, and reloads), and, once a
+  `resetTerminalVelocityProgress`, keeps every setting and the save slots, and reloads), and, once a
   save slot holds a game, LOAD GAME, nothing else (2026-11-06,
   `docs/logs/2026-11-06-start-menu-location-and-new-game.md`).
   Save and load (`game/saveGame.ts`, `ui/components/SaveSlots.tsx`, 2026-11-06): three
   slots under the game menu's "Save & load", each holding where the player is, the time of
   day, the story engine's state and the stamina save. Loading (from the menu or the start
   screen) writes the slot back as the running story and stamina saves, leaves the place
-  under `nacka.resume.v1`, and reloads; the next start skips the start screen, leaves the
+  under `terminalvelocity.resume.v1`, and reloads; the next start skips the start screen, leaves the
   bus and teleports there on foot (`docs/logs/2026-11-06-save-and-load.md`). The film is shot on wider lenses than the director's own
   (`OPENING_SHOT_FOV`, 52 to 68 degrees); fullscreen is its own choice and does not start the game. There is no
   text prompt over the film; every other game key, C included, and any click is
@@ -273,13 +253,13 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   - Bridge railings are fewer: none on culverts, and a ramp's from 1.2 m. They come in two
     looks per bridge, a concrete parapet or a motorway guardrail, and each 3 m section breaks
     off at about 25 km/h.
-  - See [`logs/2026-11-28-crashable-street.md`](logs/2026-11-28-crashable-street.md).
+  -
 - **The map's flights of steps are steps on a hill** (2026-11-20, `roads/stairways.ts`;
   only with real elevation). A way tagged steps (`WorldRoad.steps`, from the tiles'
   `subclass=steps`, its kind still `path`) is laid on the ground as stone treads: a riser
   of exactly 0.16 m where the ground rises past the tread before, a landing where it does
   not. Stood on like a doorstep. 81 flights and 796 treads round five places on the
-  shipped tiles. See [`logs/2026-11-20-mapped-steps.md`](logs/2026-11-20-mapped-steps.md).
+  shipped tiles.
 - **On a slope, doors, stoops and windows meet the ground** (2026-11-18, stage three of
   [`todo/door-paths.md`](todo/door-paths.md); only with real elevation, the flat world
   is unchanged). The building's floor stays where it was:
@@ -293,12 +273,11 @@ detail lives in [`logs/`](logs/); this is the standing summary.
     the door lower in its wall.
   - A wall the ground falls further from than the facade is drawn down (4 m) stands on a
     plain stone foundation down to the ground (2026-11-19, 86 of 4 086 walls measured; see
-    [`logs/2026-11-19-wall-foundations.md`](logs/2026-11-19-wall-foundations.md)).
+    `logs/2026-11-19-wall-foundations.md`).
 
   On the shipped tiles round five places: doors with the sill under the ground went from
   142 of 721 to 1, doors with nothing down to the ground from 302 to 10, and half-buried
-  windows from 1 514 to 2. See
-  [`logs/2026-11-18-door-paths-stage-three.md`](logs/2026-11-18-door-paths-stage-three.md).
+  windows from 1 514 to 2.
 - **Doors face the street, and the pavement or a path reaches them** (2026-11-17, stages one
   and two of [`todo/door-paths.md`](todo/door-paths.md)):
   - A door the map does not place goes in the wall the street is reached from
@@ -312,14 +291,11 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 
   On the shipped tiles round five places, doors standing on something to walk on went
   from 141 of 720 to 685 of 721; most of the rest open onto enclosed courtyards. Mapped
-  driveways stay dropped. See
-  [`logs/2026-11-17-door-paths-stage-one.md`](logs/2026-11-17-door-paths-stage-one.md) and
-  [`logs/2026-11-17-door-paths-stage-two.md`](logs/2026-11-17-door-paths-stage-two.md).
+  driveways stay dropped.
 - The lit "no" boards (2026-11-09) are physics props a car at about 30 km/h knocks over, and
   share the four real lamp lights: the nearest lamps or boards get them, a board's in its
   own colour, three times as strong, from the face the player is in front of, so the
-  boxman and the vehicles are lit by it and throw its shadow. See
-  [`logs/2026-11-09-no-boards-hitbox-and-light.md`](logs/2026-11-09-no-boards-hitbox-and-light.md).
+  boxman and the vehicles are lit by it and throw its shadow.
 - The street detail follows the player (2026-11-09): pavements, lamps and their baked light
   pools, signals, shelters, furniture, post boxes, signs, neon, trees, bridge railings and
   piers are one street layer (`threeWorld.ts`'s `buildStreetInto`, `world:street`), rebuilt
@@ -327,28 +303,27 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   round a point 100 m ahead of them, and dropped behind them with the layer it replaces. It
   used to be built once per snapshot and run out a few hundred metres into a long drive.
   Generated props are named by position, so a knocked-over one stays down across rebuilds.
-  See [`logs/2026-11-09-street-layer-follows-player.md`](logs/2026-11-09-street-layer-follows-player.md).
 - Real lamp light (2026-11-07, `props/lampLightRig.ts`): the four lamps nearest the player
   carry shadow-casting spot lights over their baked pools, shading only the bodies that move
   (player, bus, cars), so the bus and the player throw shadows at night, on the road too.
   Streets are lit every 30 m (was 45 m) and the lamp caps are higher. Raised pavements
   (`roads/pavements.ts`, since 2026-11-16 grown from the road surface by
-  `roads/sidewalks.ts`; see Rendering): along built-up streets, stood on by walkers and the furniture. See [`logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`](logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md).
-  Since 2026-11-07 ([`logs/2026-11-07-continuous-pavements.md`](logs/2026-11-07-continuous-pavements.md))
+  `roads/sidewalks.ts`; see Rendering): along built-up streets, stood on by walkers and the furniture.
+  Since 2026-11-07
   each side is one continuous strip of cross-sections along the mitered kerb line, carried
   round bends where the map splits a street into ways. It narrows past obstacles, runs up
   to a facade, and steps out round a junction's rounded corner at full width. It keeps off
   junction patches and the fills between ways as well as other carriageways. A 10 cm
   granite kerb with a chamfer over the road at every station, paving falling to 4 cm over
   the ground behind, faint procedural slab and kerb-stone joints. Built in slices.
-  Paths carry on into them ([`logs/2026-11-07-paths-into-pavements.md`](logs/2026-11-07-paths-into-pavements.md)):
+  Paths carry on into them:
   a path across a pavement goes under it, with a dropped kerb and tactile paving where it
   reaches the street. A footway beside the street is taken into the pavement. Every
   pavement end ramps down to the road. Paths that stop a few metres short of a street are
   carried on to it (`roads/pathLinks.ts`). Footways where the streets have pavements are
   drawn in a paved grey (`repavePaths`, the `paved` road style); in woods and fields they
   stay gravel.
-  Since 2026-11-07 ([`logs/2026-11-07-pavements-paths-bridges.md`](logs/2026-11-07-pavements-paths-bridges.md)):
+  Since 2026-11-07:
   a path leaving a pavement's back edge gets the paving run on 1.2m along it, rounded into
   the edge either side, and a footway turning away is followed back round a fillet. Paved
   footways draw the pavement's slabs. Until 2026-11-16, street bridges got a 1.6m sidewalk inside each edge
@@ -417,7 +392,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   origin, shredded by float32 steps, with no world loaded round it; it now stands in
   Shibuya. The local frame wraps across the date line, the opening ride is not planned away
   from home, and the stamina collection stays home's (away, a session keeps the maximum and
-  writes nothing back). See [`logs/2026-11-17-spawn-anywhere.md`](logs/2026-11-17-spawn-anywhere.md).
+  writes nothing back).
 - Built anywhere (2026-11-28): twenty places surveyed, from Midtown and Central to Lagos and
   Taveuni on the date line, built in Node from the live tiles and seen in the browser. A
   way that ends on another meets it there rather than crossing it (`CROSSING_END_TOUCH`):
@@ -434,8 +409,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   side traffic keeps to is read off the dual carriageways, and the bus and the signal heads
   keep to it: right at home, where both had been on the left. A
   partition too big for one slice is cut in 96 m cells. The noon sun stands
-  higher nearer the equator and in the north south of it (`sunPathFor`). See
-  [`logs/2026-11-28-world-anywhere.md`](logs/2026-11-28-world-anywhere.md).
+  higher nearer the equator and in the north south of it (`sunPathFor`).
 - The game starts in Nacka (18.176857, 59.309383), 3.25 km along the previous opening
   route, 6.2 km from Gamla Stan instead of 8.9 km (2026-10-29). The ride from there is
   that route's tail, 1.8 km to Ryssbergen South, on tiles already shipped. See
@@ -490,20 +464,20 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 - `performanceMetrics.ts` provides framework-free, bounded frame sampling and a JSON-safe
   report schema. It records nearest-rank frame-time/FPS summaries, long-frame counts, and
   render-budget scale bounds; raw samples are included only for explicit debug output.
-- Runtime capture is opt-in through `NackaRuntime`'s explicit debug API. It copies post-render
+- Runtime capture is opt-in through `TerminalVelocityRuntime`'s explicit debug API. It copies post-render
   WebGL counters, current render options, source feature counts, tile-source cache/network/decode
   diagnostics, and world-build diagnostics without retaining mutable renderer or scene objects.
   Renderer/vendor identity uses the privacy-gated debug extension when available and is otherwise
   labelled unavailable; backend classification stays explicit harness metadata rather than a guess.
 - Browser automation can opt in with `?perfCapture=1`. That installs the typed,
-  schema-versioned `window.__NACKA_PERFORMANCE__` capture bridge only for the current app mount;
+  schema-versioned `window.__TERMINALVELOCITY_PERFORMANCE__` capture bridge only for the current app mount;
   normal loads create neither the global nor a sampler.
 - `pnpm perf:baseline` runs named fresh-context Playwright captures with the normal SwiftShader
   flags by default, writes per-scenario JSON plus a comparison table, and documents the separate
   hardware-mode and cache-comparison boundaries in `docs/performance/README.md`.
 - `e2e/performance-capture.spec.ts` pins the bridge contract in a real browser (tagged `@lean`)
   and asserts a plain load installs no global. It exists because the capture script reaches the
-  app only through `window.__NACKA_PERFORMANCE__`, so nothing else would catch a rename.
+  app only through `window.__TERMINALVELOCITY_PERFORMANCE__`, so nothing else would catch a rename.
 - A reproducible baseline exists: [`performance/2026-08-04-baseline.md`](performance/2026-08-04-baseline.md).
   It records three scenarios plus a repeat, and is explicit that its frame times measure
   SwiftShader rather than the game — p50 moved 10.8x between two runs of the same scenario while
@@ -515,7 +489,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   ("spatial indexes for terrain and collisions" — the terrain half; see
   [`performance/2026-08-05-terrain-spatial-index.md`](performance/2026-08-05-terrain-spatial-index.md)).
   `terrainHeightAtXZ` was a linear scan of every landuse/park polygon, called from the physics
-  ground callback and bus/on-foot probes every tick (`nackaRuntime.tsx`) and from every road-point
+  ground callback and bus/on-foot probes every tick (`terminalVelocityRuntime.tsx`) and from every road-point
   and tree/object placement during a world build (`threeWorld.ts`); both now read a memoized 40m
   grid index instead. Measured directly against the real functions (not a reimplementation): 10.7x
   faster over 50,000 queries against a 961-polygon set, with identical output to the linear scan.
@@ -554,9 +528,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   buildings on a slope stand on a plinth down to their lowest corner. A HILLS setting
   (Flat, Gentle, Real, Steep) scales it; Flat is the old world exactly. Real is the default
   (since 2026-11-28; it was Flat from 2026-11-07, while the hilly world drew slower under
-  software WebGL), and a Flat stored in those weeks is moved onto it once. See
-  [`logs/2026-11-07-real-elevation-and-title-screen.md`](logs/2026-11-07-real-elevation-and-title-screen.md)
-  and [`logs/2026-11-28-hills-by-default.md`](logs/2026-11-28-hills-by-default.md).
+  software WebGL), and a Flat stored in those weeks is moved onto it once.
 - One provider normalizes into a `WorldData` model: live MapLibre/OpenFreeMap vector
   tiles. A second, bundled-Overpass-snapshot source existed as dead code (no snapshot
   was ever committed) and has been removed — see `docs/logs/`.
@@ -574,7 +546,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   (`WorldArea.seams`): no shallows, no foam and no shelving bed along it. Landuse copies
   are left whole on purpose: the terrain takes the tallest polygon under a point, so two
   overlapping copies of a park stand as one, where cut ones would each bank down to the
-  seam. See [`logs/2026-10-29-water-across-seams.md`](logs/2026-10-29-water-across-seams.md).
+  seam.
 - Road widths per class live in one table in `maplibreProvider.ts` (a mirrored copy in the
   Overpass normalizer went with it on 2026-11-01).
   The major classes were tightened on 2026-10-25 from 18/16/14/12/10m to
@@ -615,7 +587,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   ahead of the camera to fetching the next leg of the already-known path as a corridor —
   a leg at a time, `BUS_CORRIDOR_LOOKAHEAD_METERS` (2400m) ahead once
   `BUS_CORRIDOR_RESTREAM_METERS` (1200m) has passed since the last leg
-  (`nextRideCorridorLeg`, `nackaRuntime.tsx`). Free-roam movement (on foot, driving,
+  (`nextRideCorridorLeg`, `terminalVelocityRuntime.tsx`). Free-roam movement (on foot, driving,
   freecam) still uses the point-ahead disc prediction, which has no known route to follow.
 - Seam handling: a building carried whole by two neighbouring tiles renders once, whether
   the copies are identical or one of them is clipped at the tile edge.
@@ -634,13 +606,12 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   in over it, behind the curtain (drawn back to its bar) and the title (its backdrop sheer),
   paced by its draw cost; input is held until the commit, and a streamed world still swaps
   in whole. The ground is up ~18 s before the rest at Nacka under SwiftShader, for ~4-5 s
-  more load there. See [`logs/2026-12-05-ground-first-slopes-patterns.md`](logs/2026-12-05-ground-first-slopes-patterns.md).
+  more load there.
 - **Surface patterns on every tier by default** (2026-12-05): they run on the Lambert ground
-  too, and follow a "Ground patterns" setting instead of the lighting. See [`logs/2026-12-05-ground-first-slopes-patterns.md`](logs/2026-12-05-ground-first-slopes-patterns.md).
+  too, and follow a "Ground patterns" setting instead of the lighting.
 - **Grass blades round the player, in a wind that changes** (2026-11-29,
   `terrain/grassTufts.ts`, `render/wind.ts`). A setting ("Grass"), off by default, and with it
-  off nothing of the grass or its wind is built or drawn
-  ([`logs/2026-11-29-grass-off-by-default.md`](logs/2026-11-29-grass-off-by-default.md)).
+  off nothing of the grass or its wind is built or drawn.
   Single-triangle blades within about 17 m, in two rings, placed and bent on the GPU from a
   48 m grid the CPU keeps up to date a strip at a time as the player moves (`grassField.ts`),
   and not drawn at all with no grass round the player or a camera far from it: how tall and
@@ -649,7 +620,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   patches in the yards), none on roads, paving, buildings or water, in the ground's own
   colour under them. One wind for the world, wandering and gusting as a pure function of the
   clock; past the blades its gusts roll across a meadow's colour. Never at the performance
-  tier. See [`logs/2026-11-29-grass-blades-and-wind.md`](logs/2026-11-29-grass-blades-and-wind.md).
+  tier.
 - **The ground and its landuse have patches, stripes, plots and flowers** (2026-11-28,
   `terrain/surfacePattern.ts`). A world-space tint in the shader the ground and every landuse
   polygon share, per kind and per OSM tag under the class (`WorldArea.cover`: a `grass` is a
@@ -658,8 +629,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   allotment plots with bare soil, flowers in beds and meadows, and lawn in the yards and the
   bare ground of the suburbs, thinning toward the city. Shows under the PS2 look, from a 128²
   noise tile; off at the performance tier. Bare rock, kindergartens and district outlines
-  are no longer drawn as lawn. See
-  [`logs/2026-11-28-ground-surface-patterns.md`](logs/2026-11-28-ground-surface-patterns.md).
+  are no longer drawn as lawn.
 - **A bridge's footway is one deck with its street** (2026-11-28, `roads/bridgeDecks.ts`'s
   `footwayDeckWays`). A footway or cycle track mapped as its own bridge within 3 m of a
   street deck's kerb, at its height, is gathered into the street's sheet: one deck, the
@@ -674,8 +644,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   over the street at Slussen's tunnel mouths is gone. A way tagged `indoor` (a station's
   concourse, a mall's walkways) is no road: drawn across squares, and under them lifting the
   streets to clear it, Odengatan nearly 10 m over Odenplan and Vasagatan 6 m over
-  T-Centralen. See
-  [`logs/2026-11-28-footways-on-bridge-decks.md`](logs/2026-11-28-footways-on-bridge-decks.md).
+  T-Centralen.
 - **Squares, pedestrian streets, platforms and lowered kerbs** (2026-11-27). The tiles' `transportation`
   polygons were all dropped; the pedestrian and footway areas and the platforms on the
   ground are now `WorldData.plazas`.
@@ -692,9 +661,8 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   - The kerb drops to 2 cm where a footway's centreline crosses it, over the path's width
     and 0.3 m either side, ramping back up over 0.8 m (`roads/kerbDrops.ts`): the paving's
     outline gets a corner at each drop's sides and ramp feet.
-  - Dev bridge: `__NACKA_TUNNELS__.lookFrom(x, y, z, yaw, pitch)` puts the camera anywhere
+  - Dev bridge: `__TERMINALVELOCITY_TUNNELS__.lookFrom(x, y, z, yaw, pitch)` puts the camera anywhere
     and `drawn(name)` says whether a mesh is built, for screenshot surveys.
-  See [`logs/2026-11-27-squares-streets-platforms.md`](logs/2026-11-27-squares-streets-platforms.md).
 - **The roads are one surface** (2026-11-16, `roads/roadSurface.ts`). The ways on the
   ground are widened, joined per 128 m tile with `clipper-lib` and closed by 2.5 m: every
   inside corner rounded, every gap under 5 m paved, small traffic islands filled, a
@@ -722,15 +690,14 @@ detail lives in [`logs/`](logs/); this is the standing summary.
     the start location 2.44 s (was 1.73 s); a streamed rebuild's street layer 1.03 s (was
     1.98 s).
   - Gone and not rebuilt: deck sidewalks, dropped kerbs and tactile paving, lowered kerbs
-    across driveways, turning circles, the median's double line. See
-    [`logs/2026-11-16-unified-road-surface.md`](logs/2026-11-16-unified-road-surface.md)
+    across driveways, turning circles, the median's double line.
     and [`todo/rendering.md`](todo/rendering.md).
   - 2026-11-17: contours of banks the carriageway never meets are left out of its
     partition (`curvesThatCut`, 7% off a first build), and every step of the road build
     that ran whole between two yields is sliced: the sidewalks, their geometry and walking
     index, a tile's triangles and closing, a sheet's outline and railing. The worst
     slices of a street and a streamed rebuild are back near what they were before the
-    surface. See [`logs/2026-11-17-road-surface-follow-ups.md`](logs/2026-11-17-road-surface-follow-ups.md).
+    surface.
   - 2026-11-17: the ground's sidewalk ends square where its street leaves the ground (a
     `cut` surface layer at each ramp foot, bridge head and tunnel portal) instead of
     ringing across the road. A street's deck sheet has a 1.6 m sidewalk inside each
@@ -743,7 +710,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   richness, period mixing and dark trim; one lit window, top floor, in one building in ten;
   the ground plane and built landuse grey with building density (`terrain/groundTone.ts`).
   Height differences are a player setting (World: Height differences, Slopes, Rising
-  ground). See [`logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`](logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md).
+  ground).
 
 - Buildings reach as far as the roads do (2026-11-01, `buildingSkyline.ts`). Past the near
   tier (200 m with the PS2 look, 250 m balanced) every building is part of the skyline:
@@ -758,8 +725,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   Snapshots keep buildings 1300 m round their centre (was 560 m, which left 140 m behind a
   player who had just restreamed), and building colliders keep their bodies across a new
   snapshot instead of all being dropped and re-added. Tree caps went up by about 70% and
-  the scatter reaches as far as the skyline. See
-  [`logs/2026-11-01-skyline-and-steady-streaming.md`](logs/2026-11-01-skyline-and-steady-streaming.md).
+  the scatter reaches as far as the skyline.
 - Superseded 2026-11-16 by the one road surface (top of this section). Ways that run
   side by side are drawn as the one road they make (2026-10-29,
   `roadCorridors.ts`). A pavement beside its street, a footway beside a cycle track and
@@ -773,44 +739,40 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   street paints its lanes across its width with no centre line. Side-by-side tagged
   bridges of one layer are lifted together, so one crossing's clearance no longer stands
   one carriageway 2.6m above the other. A street carrying straight on into a narrower one
-  is drawn in to it over a taper. See
-  [`logs/2026-10-29-roads-merge-side-by-side.md`](logs/2026-10-29-roads-merge-side-by-side.md).
+  is drawn in to it over a taper.
   Since the same day's second round, a fill stops at a fork's paved nose and leaves a gap
   where a street crosses the median, and a one-way way that runs over another going the
   same way, a slip road merging, fades its markings out over the stretch and draws under
-  it (`RoadMerge`). See
-  [`logs/2026-10-29-roads-junction-clusters-ramps-merges.md`](logs/2026-10-29-roads-junction-clusters-ramps-merges.md).
+  it (`RoadMerge`).
   Where a road's two carriageways overlap instead, a strip over the band they share is
   drawn over both. It covers each one's inner edge line, grime and lanes there and paints
   the double line down its middle; on a bridge it is a top surface just over the decks.
-  See [`logs/2026-10-29-divided-roads-overlap.md`](logs/2026-10-29-divided-roads-overlap.md).
   Two decks going the same way get a plain one where they overlap, a slip road joining a
   carriageway on a structure (2026-10-31, see
-  [`logs/2026-10-31-same-way-deck-bands.md`](logs/2026-10-31-same-way-deck-bands.md)).
+  `logs/2026-10-31-same-way-deck-bands.md`).
 - Where a ramp carries on into the next way up off the ground, no ledge stands across the
   road at the joint, drawn or under the wheels. Each way's stub there is cut to what the
   bend between the two needs (2026-10-31, `RoadElevationProfile.stubs`, see
-  [`logs/2026-10-31-joined-deck-stubs.md`](logs/2026-10-31-joined-deck-stubs.md)).
+  `logs/2026-10-31-joined-deck-stubs.md`).
 - A grass gore whose sharp point runs under a motorway lane no longer shows through it:
   the drape takes a cross-section where the point's ridge tops out, and the drawn bank
   insets a sharp corner by its exact miter where that fits between its sides (2026-10-31,
-  see [`logs/2026-10-31-gore-tip-under-lane.md`](logs/2026-10-31-gore-tip-under-lane.md)).
+  see `logs/2026-10-31-gore-tip-under-lane.md`).
 - A pavement's deck lying level on its carriageway's no longer flickers through it: the
   carriageway's deck wins the depth test, as the road is drawn over the path on the
   ground (2026-10-30, `PAVEMENT_DECK_DEPTH_BIAS`, see
-  [`logs/2026-10-30-bridge-pavement-flicker.md`](logs/2026-10-30-bridge-pavement-flicker.md)).
+  `logs/2026-10-30-bridge-pavement-flicker.md`).
 - Superseded 2026-11-16 (one asphalt for every class). A road ending in a compound
   junction in another asphalt's grey, a motorway ramp's
   lighter one at the start, takes the junction's over the 15m before its mouth, and the
   crossings and fills on it with it (2026-10-31, `RoadShade`, the third component of
   `aRoadPaint`). Before, it stopped in a straight line across the road where the
-  junction's paving began. See
-  [`logs/2026-10-31-junction-shade-ramps.md`](logs/2026-10-31-junction-shade-ramps.md).
+  junction's paving began.
 - **Zebra crossings** (`roadCrossings.ts`, 2026-10-29): where a footpath's centreline
   crosses a primary, secondary or tertiary street's at grade, at 60 degrees or squarer,
   half-metre stripes run across the street from kerb to kerb, 3m wide. They are drawn
   after every ground road and junction. Before, a pavement stopped at one kerb and began
-  again at the other. See [`logs/2026-10-29-zebra-crossings.md`](logs/2026-10-29-zebra-crossings.md).
+  again at the other.
 - Buildings draw one window row per storey with modules by building kind, per-wall lit
   window patterns, each door in its own colour, Stockholm wall colours (read from the
   tiles' `colour` or a weighted swatch) and gabled or hipped roofs on villas. A pill or blob
@@ -835,8 +797,6 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   - a square or arched fanlight;
   - a cap and a lamp that lights at night;
   - or a canopy.
-
-  See [`logs/2026-10-31-facade-ornament-shopfronts-stoops.md`](logs/2026-10-31-facade-ornament-shopfronts-stoops.md).
 - **Shops stand where the map has them** (`storefrontFrontage.ts`, 2026-11-01). Each
   storefront POI is matched to the building it fronts, inside a footprint first. That
   building is flats over a shop. The wall nearest the shop gets the shopfront and a shop
@@ -848,23 +808,19 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   parapets on post-war blocks, light funkis balconies, and iron railings on the stone
   city's first floors. Never over the ground storey, the entrance's stack or a
   neighbour. Three instanced draws.
-  See [`logs/2026-11-01-mapped-shops-party-walls-balconies.md`](logs/2026-11-01-mapped-shops-party-walls-balconies.md).
 - **Shops fit 3m ground storeys.** The shop's sign band slims from 0.55m to 0.36m in a
   storey under about 3.05m, down to 2.85m, so a mapped shop in a building whose
   `building:levels` makes 3m floors gets its display windows. Awnings are cut shallower
   where a full one would hang below 2.25m. A sign band with a neon sign on it carries no
-  painted lettering. See
-  [`logs/2026-11-01-low-shop-storeys-and-signed-bands.md`](logs/2026-11-01-low-shop-storeys-and-signed-bands.md).
+  painted lettering.
 - **On foot, doorsteps and stoops are stood on**, tread by tread, instead of walked
   through. The pill, the blob and the ball all ask threeWorld's `doorstepSurfaceAt`. It
   answers for the doorsteps the current build drew, and it is not a collider, so
-  vehicles and the camera are unaffected. See
-  [`logs/2026-11-01-walking-up-stoops.md`](logs/2026-11-01-walking-up-stoops.md).
+  vehicles and the camera are unaffected.
 - **Doorsteps keep off the carriageway.** A stoop that would stand on a street the bus
   drives falls back to a single step, and in a lane that reaches the wall, to none. A
   per-snapshot index (`roads/carriagewayIndex.ts`) files only the carriageways beside
-  buildings, in slices of under 2.5ms. See
-  [`logs/2026-11-01-stoops-off-the-carriageway.md`](logs/2026-11-01-stoops-off-the-carriageway.md).
+  buildings, in slices of under 2.5ms.
 - **Awnings and door canopies keep off the street too**, cut to 0.6m or left off where a
   full one would reach over a carriageway. Awnings are solved once per facade record
   (`buildings/awnings.ts`) rather than on every buildings rebuild.
@@ -872,8 +828,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   slice at Sergels Torg 149ms to 28ms, `render/mergeGeometriesJob.ts`); the scene's light
   count no longer changes at dusk, dawn or the car's first spawn, so nothing recompiles
   every lit program; and the bridge collider refresh costs about 0.2ms instead of 3 to
-  30ms. Ways under construction are drawn as their class and never routed over. See
-  [`logs/2026-11-01-improvements-round.md`](logs/2026-11-01-improvements-round.md).
+  30ms. Ways under construction are drawn as their class and never routed over.
 - The sun rises east, peaks south at 48 degrees and sets west, drawn as a disc with a
   golden-hour glow. The moon is the key light at night. Water reflects the hour's sky. The
   sky dome centres on the drawing camera, and the shadow frustum leads along the camera's
@@ -892,10 +847,10 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   `docs/logs/2026-10-17-bridge-piers-and-grade-separation.md`. See `docs/logs/2026-10-13-cinematic-world-and-camera-pass.md`.
 - The opening camera made one slow, continuous move from the standard top-down framing to the standard cinematic bus framing (retired 2026-10-21 for the held cinematic opening above). The pill's automatic bus exit also begins at its actual cabin position instead of snapping back to the authored seat before walking out. See `docs/logs/2026-08-13-opening-camera-and-bus-exit.md`.
 - The time-of-day curve now lingers longer near sunrise and sunset, while the two below-horizon sky stops and the warm street-lamp fill are slightly brighter for better night visibility. See `docs/logs/2026-08-13-brighter-night-longer-twilight.md`.
-- One `WebGLRenderer` owned by `nackaRuntime`, not a map custom layer. Ground, water,
+- One `WebGLRenderer` owned by `terminalVelocityRuntime`, not a map custom layer. Ground, water,
   parks/landuse, roads, buildings, procedural facades, street furniture, vegetation,
   street lighting, traffic signals and shopfront neon all come from `threeWorld.ts`.
-- Signalised junctions are found in the road network itself (`nacka/trafficLights.ts`) —
+- Signalised junctions are found in the road network itself (`trafficLights.ts`) —
   no source data marks them — and cycle green/amber/red as a pure function of one clock,
   so nothing is ticked and a junction off screen is never out of step. The bus obeys
   them: `resolveBusRoute` (`busCorridor.ts`) finds every signal its own fetched corridor
@@ -946,14 +901,13 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   parts, on the street-furniture toggle, and inspectable as "Post box". Individually
   mapped `amenity=post_box` nodes join the same batch (facing taken from the nearest
   road) instead of the crude generic prop they used to get.
-- A bonfire camp (`nacka/bonfireCamp.ts` + `bonfireModel.ts`) stands at an authored point
+- A bonfire camp (`bonfireCamp.ts` + `bonfireModel.ts`) stands at an authored point
   in Ryssbergen: five seated pills, a stone-ringed fire, and the first thing in the world
   that talks back. Walk within 6m and `E · LISTEN` surfaces one line from that pill's own
   wrapping sequence. Its fire is the second real light in the world after the phone torch,
   gated on the night factor and flickering as a pure function of the clock. Switched off
   since 2026-11-09 (`CAMP_ENABLED` in `features.ts`): not built, no LISTEN, and the
-  "Listen at the bonfire" beat has no place to fire at
-  ([`logs/2026-11-09-camp-off-and-no-ghost-car.md`](logs/2026-11-09-camp-off-and-no-ghost-car.md)).
+  "Listen at the bonfire" beat has no place to fire at.
 - Builds are sliced across frames by `buildScheduler.ts` and staged off-scene, so the
   world on screen is never half torn down and no frame blocks. This now includes the very
   first build, which reports real progress to the loading curtain (`buildProgress()`).
@@ -1205,7 +1159,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 - The forest rave invite is switched off for now (`FOREST_RAVE_ENABLED`); the bonfire camp
   still stands.
 - The game opens on a bus ride: Saltsjöbadsleden to Ryssbergen South, routed at startup
-  from live road data (`OPENING_RIDE` in `nacka/config.ts`), watched on the cinematic camera
+  from live road data (`OPENING_RIDE` in `config.ts`), watched on the cinematic camera
   until the first press. Press **B** to get off anywhere along it.
 - Walk up the aisle to the driver and **E · TALK TO DRIVER** opens a conversation: "hey
   kid, / this is the last bus. / this is a sketchy neighborhood. / are you sure you want
@@ -1223,7 +1177,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   (hashed, deterministic, on roofs inside footprints, never in water), each add 25 to the
   maximum (cap 250) and refill it. The maximum and the collected crystals are saved across
   a reload, scoped to the origin the item ids are measured from (`staminaSave.ts`,
-  `nacka.stamina.v1`, throttled, flushed on pagehide). The pill's and blob's jump-climb is
+  `terminalvelocity.stamina.v1`, throttled, flushed on pagehide). The pill's and blob's jump-climb is
   held at the face of a marked surface and paid for in the same stamina
   (`walkerClimb.ts`). The meter shows in zen mode. Flat roofs now hold a standing pill or
   blob (`resolveCharacterSupport`). See `docs/logs/2026-10-24-ball-and-stamina.md` and
@@ -1243,7 +1197,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   first slow walk that day). It steps down
   only through the door, and the camera that takes over comes to rest outside, behind
   the player on the kerb.
-- E on foot by the onana car walks to its driver's door first (`approachPath.ts`,
+- E on foot by the game's own car walks to its driver's door first (`approachPath.ts`,
   2026-10-31), round the bonnet or the boot when the door is on the far side, and gets
   in there; a jog past 3 m, given up after 3.5 s. Any steering takes the body back. The
   gta11 vehicles are boarded from within reach of their driver's entrance instead
@@ -1296,7 +1250,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   hint and the touch camera button whenever it changes; a world inspector that raycasts
   the rendered scene; a teleport overmap; a live bus route planner.
 - Camera placement per rig/mode (`cameraRig.ts`) and the nearby-places HUD ranking
-  (`nearbyPlaces.ts`) are pure, tested functions extracted out of `nackaRuntime.tsx`'s
+  (`nearbyPlaces.ts`) are pure, tested functions extracted out of `terminalVelocityRuntime.tsx`'s
   frame loop — the rest of that loop (bus autopilot, on-foot movement, car physics, the
   inspector raycast, the render budget, the streaming state machine) is still one file.
 - Bus/car/person movement and bus-lifecycle timing (`advanceBusLifecycle`) run on a fixed
@@ -1317,22 +1271,19 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   offered only from inside its walls, which the longer reach would otherwise carry through.
   ENTER, MOUNT, GET OFF and TALK are no longer hidden when their object leaves the view:
   the button is held at the screen's edge on the object's side, from behind the camera
-  too, with its arrow pointing there (`game/floatingButtonPlacement.ts`). See
-  [`logs/2026-11-29-interaction-reach-and-pinned-prompts.md`](logs/2026-11-29-interaction-reach-and-pinned-prompts.md).
+  too, with its arrow pointing there (`game/floatingButtonPlacement.ts`).
 - A verbose system log for developers (2026-11-09): dev tools' "Verbose system logs" switch
   puts every world load, build (full, buildings, street, skyline), render-budget and shader
   step and the main gameplay changes into the LOG panel, which filters by subject and can
   be paused. `e2e/street-follow.spec.ts` (`@lean`, about a minute and a half) checks it and
-  the street layer following the player in a browser. See
-  [`logs/2026-11-09-system-log-and-fast-e2e.md`](logs/2026-11-09-system-log-and-fast-e2e.md).
+  the street layer following the player in a browser.
 - The title screen (2026-11-07, `TitleScreen`) is NEW GAME, LOAD GAME, MAP and SETTINGS.
   Only NEW GAME plays the bus intro: the runtime holds the opening ride back
   (`deferOpeningRide`) and boards it on `startOpeningRide`, so behind the title the player
   waits on foot at the start. NEW GAME asks nothing, not even over saved progress (which it
   erases, keeping settings and save slots), and nothing is pressed over the intro: the
   rider wakes 4 s into the film. LOAD GAME goes to a save's place with its progress; MAP starts
-  at a preset place or one picked on the map, walking, driving or flying. See
-  [`logs/2026-11-07-real-elevation-and-title-screen.md`](logs/2026-11-07-real-elevation-and-title-screen.md).
+  at a preset place or one picked on the map, walking, driving or flying.
 
 - Prompts to press a key are buttons now (`ui/hintPrompt.ts`, 2026-11-01): a runtime hint
   that names a key (E · TALK TO DRIVER, E · LISTEN, E · DISMOUNT, PRESS B TO GET OFF) is
@@ -1346,7 +1297,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   pieces, faded in and out. On for the opening film (from the first press, the browser's
   rule) and aboard any bus, off with the step down, and between rides the Music switch at
   the top of the game menu or M.
-- Loading curtain with rotating original verse (`nacka/loadingPoetry.ts`), the current
+- Loading curtain with rotating original verse (`loadingPoetry.ts`), the current
   build step and a real progress bar. Streaming updates draw nothing (2026-10-31): the
   world stays playable behind them, and the step is still announced to screen readers.
 - Installable web app (2026-10-31): `vendor/manifest.webmanifest` (fullscreen display),
@@ -1411,7 +1362,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   and interaction triggers plus flag and dialogue effects. Validation rejects duplicate
   ids, unknown references, invalid progress, blank dialogue, and conflicting phone/GPS
   outcomes before imported or edited data is trusted.
-- `src/story/projects/nacka-opening.json` transcribes the accepted opening premise and
+- `src/story/projects/terminalvelocity-opening.json` transcribes the accepted opening premise and
   existing bonfire dialogue. Runtime story consumption is intentionally separate work.
 - `src/story/storyRuntime.ts` (item 15): a minimal flag store, added because item 11's
   runtime does not exist yet (only the authoring/validation schema above does). Holds a
@@ -1449,8 +1400,8 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   model; the horse's pose *is* the state, driven by player gait/turn input and
   terrain-followed via an injected `terrainHeightAt`-shaped function every step). Mount
   range and the mount/dismount transition mirror the car's enter/exit-vehicle proximity
-  pattern in `nackaRuntime.tsx` without sharing its implementation.
-- Not done: wiring any of the above into `nackaRuntime.tsx`'s render loop/scene graph
+  pattern in `terminalVelocityRuntime.tsx` without sharing its implementation.
+- Not done: wiring any of the above into `terminalVelocityRuntime.tsx`'s render loop/scene graph
   (spawning the stable mesh, rendering/controlling the horse model, adding a `PlayerMode`
   for riding, hooking the story beats to real player proximity). That file is a ~2400-line
   single frame loop already carrying the car/bus/on-foot modes; the risk of a blind
@@ -1462,7 +1413,7 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 
 The dog companion (`dogCompanion.ts`, `dogModel.ts`, `dogTrust.ts`, `dogDebugBridge.ts`,
 `e2e/dog-companion.spec.ts`) was removed from the game and its tests on request, to keep
-the work on roads, bridges, sidewalks and terrain. Its trust key `nacka.dog.v1` moved to
+the work on roads, bridges, sidewalks and terrain. Its trust key `terminalvelocity.dog.v1` moved to
 `resetGame.ts`'s legacy keys, so a reset still clears it from a returning player's
 storage. The dev state panel shows the story state only. The design records stay in
 `docs/superpowers/` for anyone bringing it back. See
@@ -1523,15 +1474,15 @@ storage. The dev state panel shows the story state only. The design records stay
 - The precomputed start area (`nacka.json`) is built with the runtime's
   `WORLD_DATA_RADIUS`: it had shipped with 319 of the 1 661 buildings dev builds there,
   under a key that said otherwise. Written compact, 12.2 MB became 5.8 MB.
-- `vendor/_headers` caches the hashed build for a year and gives vector tiles a type
-  Cloudflare compresses.
+- The hashed build is cached for a year and vector tiles are sent as
+  `application/x-protobuf` (now the `headers` in `vercel.json`).
 - The blob model and the Draco decoder load only when the blob form is on.
 - Committed tiles load without waiting on openfreemap's TileJSON; the tile manifest is
   written from the tiles on disk and is what decides whether a tile is asked for locally.
 - At Hills 0 (the default until 2026-11-28) a load fetches and resamples no elevation;
   turning Hills up reloads the place with its ground.
 - react-three-fiber has its own vendor chunk (the main chunk is 748 KB, was 903 KB).
-- The first load's stages are User Timing marks (`onana:load:*`).
+- The first load's stages are User Timing marks (`terminalvelocity:load:*`).
 - A cold production load fetched 10.0 MB before the curtain lifted, against 18.1 MB
   before. See `docs/performance/2026-11-08-load-and-frame-guide.md` and
   `docs/logs/2026-11-08-load-optimisations.md`.
@@ -1551,8 +1502,7 @@ storage. The dev state panel shows the story state only. The design records stay
   scheduler is free.
 - `pnpm perf:drive` simulates a drive at a speed in Node: at 150 m/s a snapshot goes in
   1.1 s after it is asked for (was 3.3 s) and the street layer never falls out of reach
-  (was 56% of frames). See
-  [`logs/2026-11-09-world-keeps-up-at-speed.md`](logs/2026-11-09-world-keeps-up-at-speed.md).
+  (was 56% of frames).
 
 ## Road tunnels (2026-11-17)
 
@@ -1568,11 +1518,9 @@ storage. The dev state panel shows the story state only. The design records stay
 - The physics ground in a tunnel is the road for a body under the terrain and the hill for
   one over it (`roads/tunnelGround.ts`); walls and ceilings are bridge-layer colliders, which
   keep the chase camera in the tube. The bus still routes round tunnels.
-- On the shipped map: 24 to 46 portals per snapshot, 1.5 to 7 km of tube. See
-  [`logs/2026-11-17-drivable-road-tunnels.md`](logs/2026-11-17-drivable-road-tunnels.md);
+- On the shipped map: 24 to 46 portals per snapshot, 1.5 to 7 km of tube.
   open items in [`todo/tunnels-and-rails.md`](todo/tunnels-and-rails.md). Rails come next.
-- Looked at in a browser 2026-11-19, inside a tube and at the mouths with Hills on Real
-  ([`logs/2026-11-19-tunnels-and-rails-by-eye.md`](logs/2026-11-19-tunnels-and-rails-by-eye.md)):
+- Looked at in a browser 2026-11-19, inside a tube and at the mouths with Hills on Real:
   - a walker in a tube stays on its road when the world restreams;
   - the tube's road is lit like an open road at noon, and its lights run along the road;
   - out of a hillside mouth the approach comes back to grade in world heights;
@@ -1588,14 +1536,13 @@ storage. The dev state panel shows the story state only. The design records stay
   bridge is lifted over the street it crosses and stands on a deck with piers that can be
   walked across, a road bridge clears a line, and a rail tunnel is dug and opened at its
   mouth by the tunnel planner, closed just inside by a dark wall. No lamp, post or tree
-  stands on the track. See [`logs/2026-11-18-rails.md`](logs/2026-11-18-rails.md).
+  stands on the track.
 - Trains run on the lines round the player (2026-11-20): pendeltåg-like sets, tunnelbana
   sets, light rail, Roslagsbanan and trams, each on its rail heads, keeping left on the
   main lines and right on the tunnelbana and trams, placed from the game clock alone
   (`game/vehicles/train*.ts`). They stop at the mapped stations, and a standing train can be
   boarded with E and left with E at a later station, the camera on the train. The cars near
-  the player are solid to cars, props and the walker
-  ([`logs/2026-11-20-trains.md`](logs/2026-11-20-trains.md)).
+  the player are solid to cars, props and the walker.
 
 ## Places to walk into (2026-11-26)
 
@@ -1611,8 +1558,7 @@ storage. The dev state panel shows the story state only. The design records stay
   find a place refills stamina. The roof is cut away over a player inside
   (`game/places/`). Speech lines now show in zen mode, since each answers a press. How
   each place was left is saved across reloads, in save slots, and erased by NEW GAME
-  (`placeSave.ts`, 2026-11-27). See
-  [`logs/2026-11-26-abandoned-places.md`](logs/2026-11-26-abandoned-places.md).
+  (`placeSave.ts`, 2026-11-27).
 
 ## Inventory (2026-11-27)
 
@@ -1626,8 +1572,7 @@ storage. The dev state panel shows the story state only. The design records stay
 - **Ammunition is spent.** A shot spends a round, an empty gun clicks, and the combat HUD
   shows what is left.
 - The phone shows as a key item. The inventory is saved across reloads, away from home
-  too, and in save slots; NEW GAME resets it
-  ([`logs/2026-11-27-inventory.md`](logs/2026-11-27-inventory.md)).
+  too, and in save slots; NEW GAME resets it.
 
 ## Combat (2026-11-27)
 
@@ -1643,11 +1588,10 @@ storage. The dev state panel shows the story state only. The design records stay
   dislodge a car crash uses, so it stays down where it fell. A spawned vehicle is wrecked:
   burnt out, thrown, and no longer boarded. A health bar, the weapon and the tally show
   while there is a fight (`game/combat/`,
-  [`logs/2026-11-27-enemies-and-weapons.md`](logs/2026-11-27-enemies-and-weapons.md)).
+  `logs/2026-11-27-enemies-and-weapons.md`).
 - The fight is heard, from sounds made in the browser (`game/audio/combatSounds.ts`, with
   a Sound effects switch), and vehicles take part: a parked one blocks the boxes, and a
-  car, the bus or a train going faster than a walk runs one over
-  ([`logs/2026-11-27-combat-sound-and-run-overs.md`](logs/2026-11-27-combat-sound-and-run-overs.md)).
+  car, the bus or a train going faster than a walk runs one over.
 
 ## Performance by default (2026-11-29)
 
@@ -1662,15 +1606,13 @@ storage. The dev state panel shows the story state only. The design records stay
 - The boxman and the gta vehicles are meshopt and WebP (`scripts/compress-models.mjs`): 2.3 MB
   to 0.6 MB, the boxman, loaded at start, 757 KB to 318 KB.
 - Headless, under SwiftShader, on the defaults: a frame went from 2.1 million triangles at 0.5-0.6 fps to 0.53 million at about 2.3 fps,
-  and the curtain lifted at 8-12 s instead of 22-26 s. See
-  [`logs/2026-11-29-performance-default.md`](logs/2026-11-29-performance-default.md).
+  and the curtain lifted at 8-12 s instead of 22-26 s.
 - The quality tiers are presets over graphics options of their own (Settings > Graphics):
   Lighting, Lamp light, Shadows (off, baked, live) and their detail, Draw and Detail distance,
   Ground detail, Props (street furniture density) and Resolution. Changing one shows Custom.
 - The landuse relief (Height differences) is off by default, over the real ground; a relief
   stored under the old default is moved off once. The grass is switched off for now
-  (`GRASS_AVAILABLE`), its setting hidden. See
-  [`logs/2026-11-29-graphics-options.md`](logs/2026-11-29-graphics-options.md).
+  (`GRASS_AVAILABLE`), its setting hidden.
 
 ## Distant buildings and fast driving (2026-11-29)
 
@@ -1690,8 +1632,7 @@ storage. The dev state panel shows the story state only. The design records stay
 - On a straight drive from Nacka to Sergels torg in real time over real ground
   (`pnpm perf:stream`), the end of the roads was in sight in 5% of frames at 150 m/s
   (was 49%), 0-1% at 100 m/s (was 34%) and none at 60 m/s (was 7%). The dense city centre
-  still outruns the builder at 100 m/s and over. See
-  [`logs/2026-11-29-facades-and-fast-driving.md`](logs/2026-11-29-facades-and-fast-driving.md).
+  still outruns the builder at 100 m/s and over.
 
 ## Faster building rendering and lower facade LOD (2026-12-01)
 
@@ -1710,13 +1651,12 @@ storage. The dev state panel shows the story state only. The design records stay
   `600`, Performance defaults moved to `facadeDistance: 'near'` and
   `distantBuildings: 'simple'` (`RENDER_OPTIONS_REVISION = 4`), `FACADE_FRAGMENT_SHADER`
   distance-culls fine procedural ornament past 55 m (and skips noise lookups on unlit
-  windows), and 3D secondary details cap awnings at 48 within 160 m. See
-  [`logs/2026-12-01-fast-buildings-and-facade-lod.md`](logs/2026-12-01-fast-buildings-and-facade-lod.md).
+  windows), and 3D secondary details cap awnings at 48 within 160 m.
 
 ## OSM2World-style world richness and fast-loading pipeline (2026-12-01)
 
 - **Persistent caching and worker pool**: `vendor/sw.js` caches `/worldcache/{tiles,elevation,areas}/`
-  cache-first under `onana-worldcache-v1` (manifests stay network-first; `404`s never cached),
+  cache-first under `terminalvelocity-worldcache-v1` (manifests stay network-first; `404`s never cached),
   and `tileDbCache.ts` persists live OpenFreeMap `.pbf` and Mapterhorn `.webp` tiles in IndexedDB
   (`idbHits` reported in source diagnostics). Pure normalization moved to `maplibreNormalize.ts`,
   and `vectorTileDecodeClient.ts` now dispatches tile decode, normalization, and `/worldcache/areas/*.json`
@@ -1741,8 +1681,7 @@ storage. The dev state panel shows the story state only. The design records stay
   vault roofs (`roofShape.ts`, `roofStyle.ts`, `roofVolumes.ts`); adds instanced `withLodFade`
   rooftop chimneys, HVAC units, skylights, and spire finials (`rooftopDetails.ts`); and adds
   terrain-draped sports pitch markings and instanced soccer goals, tennis nets, and basketball
-  hoops (`sportsPitches.ts`). See
-  [`logs/2026-12-01-osm2world-world-and-fast-load.md`](logs/2026-12-01-osm2world-world-and-fast-load.md).
+  hoops (`sportsPitches.ts`).
 
 ## World and rendering pass (2026-12-02)
 
@@ -1751,22 +1690,8 @@ storage. The dev state panel shows the story state only. The design records stay
 - **Higher-resolution nested terrain elevation**: `WorldElevation` adds a conformal nested inner patch (`elevation.ts`, `groundMesh.ts`, `latticeDrape.ts`, `terrainGeometry.ts`) stitched edge-for-edge to the outer grid with zero T-junctions. `elevationSource.ts` fetches z14/z15 Mapterhorn tiles with session-cached parent-tile fallback to z13 and consults `/worldcache/elevation/manifest.json` before probing local tiles. `Ground detail` offers Coarse (8/16 m, z13 offline default), Fine (4/8 m, z14), and Ultra (2/8 m, z15).
 - **Longer roads, bridges, and train tracks**: `structureReach.ts` closes connected bridge chains (plus ground abutments, up to `BRIDGE_CHAIN_EXTENSION_METERS` 600 m past draw reach) and connected railway corridors (up to `RAIL_CHAIN_REACH_METERS` 2,200 m) with a wider profiling pad and stable bridge-chain datums (`roadDatum.ts`). Trams render full-length rails in the surface pass, bedded lines extend steel rails past sleepers (`railReach`), and `trainNetwork.ts` chains tracks across the loaded snapshot without clipping runs at `buildingDistance`.
 - **Reachable building and place doors**: doorsteps now build on every quality tier (including Performance), add parallel-to-facade dog-leg flights for steep drops or tight kerbs (`doorstep.ts`), cut plinth skirts down to downhill door thresholds (`plinths.ts`), avoid shadowed high treads in `doorstepSurfaceAt` and elevated road decks in `walkableIndex.ts`, reserve doorway/stoop zones in `PavementOccupancy`, and add exterior concrete steps and walkable treads to enterable `WorldPlace` buildings on sloped ground (`placeMesh.ts`, `placeLayer.ts`).
-- **Matched building LODs across the dither crossfade**: `Simple` and `Matched` skylines now share `solveBaseFacadeGrid` (`facadeRecords.ts`, `buildingSkyline.ts`) so window rows, bays, lit-window tint, doors, ground slopes, plinths, cornices, and shopfronts align across the 24 m fade band. Near-edge cells upgrade once full facade context exists, `nearLodRadius` clamps on `MAX_VISIBLE_BUILDINGS` truncation, `lodFade.ts` phase-shifts its Bayer matrix against the retro pass and supports instanced attachments (`withLodFade`), `buildingFacade.ts` subtracts `WALL_OUTWARD_STANDOFF` and fades fine ornament smoothly inside the fade band, and flat/pitched skyline roofs close wall-top slits and gable undersides. See [`logs/2026-12-02-world-and-rendering-pass.md`](logs/2026-12-02-world-and-rendering-pass.md).
+- **Matched building LODs across the dither crossfade**: `Simple` and `Matched` skylines now share `solveBaseFacadeGrid` (`facadeRecords.ts`, `buildingSkyline.ts`) so window rows, bays, lit-window tint, doors, ground slopes, plinths, cornices, and shopfronts align across the 24 m fade band. Near-edge cells upgrade once full facade context exists, `nearLodRadius` clamps on `MAX_VISIBLE_BUILDINGS` truncation, `lodFade.ts` phase-shifts its Bayer matrix against the retro pass and supports instanced attachments (`withLodFade`), `buildingFacade.ts` subtracts `WALL_OUTWARD_STANDOFF` and fades fine ornament smoothly inside the fade band, and flat/pitched skyline roofs close wall-top slits and gable undersides.
 
-## Synthetic monitoring (2026-12-02)
-
-- One Checkly Playwright Check Suite monitors the opening smoke flow
-  (`e2e/app-smoke.spec.ts`) every 30 minutes from `eu-west-1`, alerting
-  `leonljunghorn@gmail.com` on failure and recovery. It runs against the deployed game at
-  `https://onana.12ants.workers.dev`; local Playwright runs still start Vite and use
-  `127.0.0.1:7790`. See
-  [`logs/2026-12-02-checkly-playwright-monitoring.md`](logs/2026-12-02-checkly-playwright-monitoring.md).
-- The suite is selected by a new `checkly` Playwright project, so the rest of the e2e
-  suite is unchanged. Checkly 9.5.0 is pinned: 10.x bundles an `oxc-parser` native binary
-  that needs AVX2 and crashes on this machine.
-- Recorded run passed in 114s and the project deployed; check
-  `d45126ae-319d-471e-b022-47d90187725b` has the email channel subscribed. A local
-  `npx checkly deploy` on 9.5 asks for `--force` before it applies.
 
 ## Verification
 

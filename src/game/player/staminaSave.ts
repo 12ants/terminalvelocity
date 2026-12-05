@@ -25,8 +25,8 @@ import { BALL } from '@/game/gameplayConfig';
 import { ITEM_CELL_METERS } from './staminaItems';
 import type { LngLat } from '@/world/types';
 
-/** Registered with NACKA_STORAGE_KEYS in resetGame.ts, so Reset clears it. */
-export const STAMINA_SAVE_STORAGE_KEY = 'nacka.stamina.v1';
+/** Registered with TERMINALVELOCITY_STORAGE_KEYS in resetGame.ts, so Reset clears it. */
+export const STAMINA_SAVE_STORAGE_KEY = 'terminalvelocity.stamina.v1';
 
 /** Most collected ids kept. Far more squares than a player crosses in a long session (an
  * item every 48 m square at most), and a ceiling on what a corrupt or hostile save can

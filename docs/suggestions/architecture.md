@@ -4,11 +4,11 @@ The codebase has clean layering (`world/` never depends on `game/`, `ui/` talks 
 runtime's imperative API, one provider normalized into `WorldData`). The debt is
 concentration: two files hold most of the orchestration.
 
-## P0 — Decompose `src/game/nackaRuntime.tsx` (7,295 lines)
+## P0 — Decompose `src/game/terminalVelocityRuntime.tsx` (7,295 lines)
 
 **Evidence.** The frame loop mixes bus autopilot, on-foot movement, car physics, camera rig
 selection, the inspector raycast, the render budget and the streaming state machine
-(`src/game/nackaRuntime.tsx`, the `useFrame` body around lines 5600–6750). Pure pieces are
+(`src/game/terminalVelocityRuntime.tsx`, the `useFrame` body around lines 5600–6750). Pure pieces are
 already extracted (`cameraRig.ts`, `nearbyPlaces.ts`, `blobControls.ts`, `freecamFlight.ts`,
 `followCamera.ts`, `cameraBlend.ts`); what remains inline is the imperative orchestration.
 

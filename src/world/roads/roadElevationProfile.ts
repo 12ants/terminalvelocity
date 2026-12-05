@@ -2,7 +2,7 @@
  * The one `RoadElevationProfile` builder: sampled per-road heights derived from
  * normalized `structure`/`layer` semantics, crossing resolution, and terrain
  * clearance, with slope-limited approach ramps. Rendering (`threeWorld.ts`) and
- * physics (`nackaRuntime.tsx`'s ground-height callback) both read the same profile
+ * physics (`terminalVelocityRuntime.tsx`'s ground-height callback) both read the same profile
  * instead of keeping independent copies — see backlog item 8.
  *
  * `layer` is ordering evidence, not a height in meters (backlog item 8's own framing):
@@ -2060,7 +2060,7 @@ const _queryBox = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
  * Where two profiled roads both cover the point (a deck crossing over a lower road), the
  * highest surface at or below `maxHeight` wins. Movement supplies its current
  * support height plus a small step allowance so an overhead deck cannot become ground. This is what feeds the shared ground-height callback physics uses (see
- * `nackaRuntime.tsx`), so a car on a bridge deck is grounded on the deck, not on the
+ * `terminalVelocityRuntime.tsx`), so a car on a bridge deck is grounded on the deck, not on the
  * terrain far beneath it.
  *
  * Reads the profile map alone, not a parallel road list. A profile already carries every

@@ -12,7 +12,7 @@ const LINES = [
   'are you sure you want to get off here?',
 ];
 
-const snapshot = (page: Page) => page.evaluate(() => window.__NACKA_BUS_RIDER__!.get()!);
+const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!);
 const dialogue = (page: Page) => page.getByRole('dialog', { name: 'Driver' });
 
 /**
@@ -33,7 +33,7 @@ async function walkUpToTheDriver(page: Page): Promise<void> {
   // The opening ride is usually already under way; the debug board only starts a bus when
   // none is out, so calling it while aboard can never board twice.
   await expect.poll(async () => page.evaluate(() => {
-    const bridge = window.__NACKA_BUS_RIDER__;
+    const bridge = window.__TERMINALVELOCITY_BUS_RIDER__;
     const state = bridge?.get();
     if (state?.mode === 'bus' && state.phase === 'driving') return true;
     if (state?.phase === 'hidden') bridge?.board();
@@ -41,7 +41,7 @@ async function walkUpToTheDriver(page: Page): Promise<void> {
   }), { timeout: 60_000 }).toBe(true);
   // Straight up out of the opening's seat: this spec is about the driver, not getting up
   // (bus-interior-walk.spec.ts presses GET UP), which takes minutes under software WebGL.
-  await page.evaluate(() => window.__NACKA_BUS_RIDER__?.standUp());
+  await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.standUp());
   await expect(page.getByText(TALK, { exact: true })).toHaveCount(0);
 
   // Held straight ahead from the boarding seat, W walks the rider to the head of the

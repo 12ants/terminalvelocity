@@ -670,7 +670,7 @@ describe('computeRiderWorldPosition', () => {
     // This is the regression this test exists for: computeRiderWorldPosition captures
     // the "position = bus position + rotated local offset" math that must run on
     // every occupied tick (see the `if (riding)`, not `else if`, comment at its call
-    // site in nackaRuntime.tsx). If that were ever chained back onto `else if
+    // site in terminalVelocityRuntime.tsx). If that were ever chained back onto `else if
     // (riding)` after `if (traveling)`, the rider's position would freeze while the
     // bus is actually driving or braking even though this function itself still
     // computes correctly — so this test pins the pure math a caller-side regression

@@ -11,7 +11,7 @@ budget protects. Working agreements and the command reference are in
 | --- | --- |
 | `src/main.tsx`, `src/App.tsx` | Entry point and the DOM/HUD shell. Owns no 3D. |
 | `src/ui/components/`, `src/ui/hooks/`, `src/ui/styles/` | React overlays (loading curtain, teleport map, bus planner, inspector, phone, touch controls), small UI hooks, HUD CSS. |
-| `src/game/` | The runtime (`nackaRuntime.tsx`: canvas, loop, world streaming), config, input, settings, reset, spawn. |
+| `src/game/` | The runtime (`terminalVelocityRuntime.tsx`: canvas, loop, world streaming), config, input, settings, reset, spawn. |
 | `src/game/camera/` | Camera modes, rigs, follow camera, the cinematic director and opening. |
 | `src/game/vehicles/` | The bus (model, routing over drawn roads, driver, lifecycle, suspension), car, horse, and the spawnable sedan, helicopter and airplane (`gta*.ts`). |
 | `src/game/player/` | The pill (the code's name for the walker, drawn as the boxman), ball and blob forms, climbing, swimming, stamina and its save. |
@@ -34,7 +34,7 @@ budget protects. Working agreements and the command reference are in
 | `tests/` | Vitest unit/component tests, mirroring `src/`. |
 | `e2e/` | Playwright end-to-end specs. |
 | `scripts/` | Dev helpers (see [Helper scripts](#helper-scripts)). `scripts/lib/` holds the prefetch and environment logic the tests cover. |
-| `wrangler.jsonc`, `vendor/404.html` | The Cloudflare deployment: a static-assets Worker named `terminal-velocity`. See "Deploying" in [`AGENTS.md`](../AGENTS.md#deploying). |
+| `vercel.json`, `vendor/404.html` | The Vercel deployment: a static Vite build with cache headers and no SPA rewrite. See "Deploying" in [`AGENTS.md`](../AGENTS.md#deploying). |
 | `.claude/hooks/session-start.sh` | Runs `scripts/bootstrap.sh --agent` at the start of a Claude Code cloud session. |
 | `vendor/worldcache/` | Offline vector tiles and Mapterhorn elevation tiles (`elevation/`), served as Vite's `publicDir`; refresh with `pnpm prefetch:world`. |
 | `docs/PROGRESS.md` | What exists, by area, each entry linking the log that built it. |
@@ -48,9 +48,9 @@ budget protects. Working agreements and the command reference are in
 
 ## The one-paragraph architecture
 
-`src/game/nackaRuntime.tsx` owns a react-three-fiber `<Canvas>` and everything inside
+`src/game/terminalVelocityRuntime.tsx` owns a react-three-fiber `<Canvas>` and everything inside
 it: the camera, the car/bus/player kinematics, the render loop, and the world-streaming
-state machine. It exposes a plain imperative object (`NackaRuntime`) to `App.tsx`, which
+state machine. It exposes a plain imperative object (`TerminalVelocityRuntime`) to `App.tsx`, which
 is a DOM overlay and renders no 3D at all. Under the runtime,
 `src/world/threeWorld.ts` turns one `WorldData` snapshot into a scene graph. Data
 arrives from a `WorldDataProvider` and is normalized into `WorldData`
@@ -137,8 +137,8 @@ Four separate budgets, each with its own knob:
   frame by frame in Node: whether the world and the street layer keep up at that speed, and
   what the builder costs the frames. No browser needed.
 
-The screenshot scripts and the baseline default to `http://127.0.0.1:7777`, where
-`pnpm dev` serves; set `NACKA_URL` (or `--base-url` for the baseline) to point them
+The screenshot scripts and the baseline default to `http://127.0.0.1:3000`, where
+`pnpm dev` serves; set `TERMINALVELOCITY_URL` (or `--base-url` for the baseline) to point them
 elsewhere.
 
 Anything driving a headless browser (the screenshot scripts, `pnpm test:e2e`) runs with

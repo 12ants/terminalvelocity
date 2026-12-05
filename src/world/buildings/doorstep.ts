@@ -1,5 +1,5 @@
 import type { FacadeDoorRecord } from './doorPlacement';
-import type { NackaFacadeWall } from './facadeRecords';
+import type { TerminalVelocityFacadeWall } from './facadeRecords';
 import type { LocalPoint, WorldArea, WorldBuilding } from '@/world/types';
 import { boundsOfPoints, boundsOverlap, memoizedSpatialGrid, type Bounds } from '@/world/spatialGrid';
 import { pointInRing, segmentsCross } from '@/world/geo';
@@ -213,7 +213,7 @@ export function doorstepTreadAt(surface: DoorstepSurface, x: number, z: number):
 }
 
 export interface ResolveDoorstepInput {
-  wall: NackaFacadeWall;
+  wall: TerminalVelocityFacadeWall;
   door: FacadeDoorRecord;
   building: WorldBuilding;
   allBuildings: WorldBuilding[];

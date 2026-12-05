@@ -3,11 +3,10 @@
 Every door should connect to the road network. Part of the [backlog](README.md);
 anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
 Planned 2026-11-17. Stages one (door choice, wider pavements) and two (footpaths) were
-built the same day ([`logs/2026-11-17-door-paths-stage-one.md`](../logs/2026-11-17-door-paths-stage-one.md),
-[`logs/2026-11-17-door-paths-stage-two.md`](../logs/2026-11-17-door-paths-stage-two.md)):
+built the same day (`logs/2026-11-17-door-paths-stage-one.md`,
+`logs/2026-11-17-door-paths-stage-two.md`):
 `roads/walkableIndex.ts`, `roads/doorPaving.ts`. "Where it stands" below is the state
-before them. Stage three (stairs, the windows' ground line) followed on 2026-11-18
-([`logs/2026-11-18-door-paths-stage-three.md`](../logs/2026-11-18-door-paths-stage-three.md)).
+before them. Stage three (stairs, the windows' ground line) followed on 2026-11-18.
 What is left is in "Order" below.
 
 ## Where it stands
@@ -132,20 +131,17 @@ as the fallback if per-wall culling leaves too much blank wall on steep sites.
    (2026-11-17, the user's choice). The shipped tiles carry 132 driveways over 90 tiles,
    and keeping them means the provider and `WorldRoad` changing for what a generated path
    already does.
-3. ~~Stairs and the windows' ground line~~: done 2026-11-18
-   ([`logs/2026-11-18-door-paths-stage-three.md`](../logs/2026-11-18-door-paths-stage-three.md)),
+3. ~~Stairs and the windows' ground line~~: done 2026-11-18,
    with the floor kept at the centroid's ground, the doors and stoops adapting, and
    straight stoops up to 12 risers. Left over:
    - ~~dog-leg flights for drops of more than 13 risers (the door is set lower instead)~~:
-     done 2026-12-02 ([`logs/2026-12-02-world-and-rendering-pass.md`](../logs/2026-12-02-world-and-rendering-pass.md)),
+     done 2026-12-02,
      with parallel-to-facade dog-leg flights, doorsteps emitted on Performance too, plinth
      cutouts at downhill doors, doorway prop keep-out, and exterior steps on enterable
      `WorldPlace` buildings;
-   - ~~mapped `steps` ways as real stairs~~: done 2026-11-20, on real elevation only
-     ([`logs/2026-11-20-mapped-steps.md`](../logs/2026-11-20-mapped-steps.md));
+   - ~~mapped `steps` ways as real stairs~~: done 2026-11-20, on real elevation only;
    - ~~facades on plots steeper than `WALL_BASE_SINK` (4 m)~~: done 2026-11-19, a stone
-     foundation down to the ground under each
-     ([`logs/2026-11-19-wall-foundations.md`](../logs/2026-11-19-wall-foundations.md)).
+     foundation down to the ground under each.
 4. Doors that open onto enclosed courtyards (stage two's leftover).
 
 ## Costs to watch
