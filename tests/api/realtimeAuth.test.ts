@@ -16,6 +16,10 @@ describe('realtime auth', () => {
     });
   });
 
+  it('signs the socket ids Apinator really issues', () => {
+    expect(post({ socket_id: 'node-eu-apinator-dp-eu-1.1144505', channel_name: 'presence-tv-a' }).status).toBe(200);
+  });
+
   it('reads a form-encoded or text body as well', () => {
     expect(post('socket_id=1.2&channel_name=presence-tv-a').status).toBe(200);
     expect(post(JSON.stringify({ socket_id: '1.2', channel_name: 'presence-tv-a' })).status).toBe(200);
@@ -34,7 +38,7 @@ describe('realtime auth', () => {
   });
 
   it('refuses a bad socket, a bad user, and anything but POST', () => {
-    expect(post({ socket_id: 'x', channel_name: 'presence-tv-a' }).status).toBe(400);
+    expect(post({ socket_id: 'a b;', channel_name: 'presence-tv-a' }).status).toBe(400);
     expect(post({ socket_id: '1.2', channel_name: 'presence-tv-a' }, '/x?uid=!!').status).toBe(400);
     expect(authorize({ method: 'GET', url: '/x' }, signer).status).toBe(405);
   });

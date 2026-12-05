@@ -3,9 +3,10 @@
 What the multiplayer slice ([`../multiplayer.md`](../multiplayer.md), 2026-12-05) left out.
 Ordered roughly by what a room of friends would ask for first.
 
-- **Set the secret and try it.** `APINATOR_APP_ID` and `APINATOR_SECRET` in Vercel (and
-  `.env.local`). The transport was checked only as far as connecting with the public key;
-  a presence join, and so everything past it, has not run against the real service.
+- **Set the secret in Vercel.** `APINATOR_APP_ID` and `APINATOR_SECRET` (and
+  `APINATOR_KEY`, `APINATOR_CLUSTER`) in the project's environment variables, then
+  redeploy; until then the deployed game cannot join a room. The join, state exchange and
+  leave were run against the real service locally on 2026-12-05.
 - **Check Apinator's client-event rate limit and the plan's limits.** Sending is 8 a
   second on the assumption of the usual 10; if the service allows more, raising it and
   shortening the interpolation delay (`INTERPOLATION_DELAY_MS`) tightens movement.

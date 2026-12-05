@@ -17,3 +17,7 @@ dist/
 vendor/worldcache/areas/
 .remember/
 *.tsbuildinfo
+
+# Local secrets (APINATOR_SECRET for the multiplayer auth endpoint)
+.env.local
+.env.*.local

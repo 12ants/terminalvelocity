@@ -10,6 +10,8 @@
 import { Apinator } from '@apinator/server';
 
 const ROOM_CHANNEL = /^presence-tv-[a-z0-9-]{1,32}$/;
+/** Apinator's ids look like `node-eu-apinator-dp-eu-1.1144505`: not Pusher's bare digits. */
+const SOCKET_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const USER_ID = /^[a-z0-9]{6,32}$/;
 const MAX_NAME_LENGTH = 20;
 
@@ -49,7 +51,7 @@ function fieldsOf(body: unknown): Record<string, unknown> {
 export function authorize(request: AuthRequest, signer: Signer): { status: number; body: unknown } {
   if (request.method !== 'POST') return { status: 405, body: { error: 'POST only' } };
   const { socket_id: socketId, channel_name: channel } = fieldsOf(request.body);
-  if (typeof socketId !== 'string' || !/^[\d.]+$/.test(socketId)) return { status: 400, body: { error: 'bad socket' } };
+  if (typeof socketId !== 'string' || !SOCKET_ID.test(socketId)) return { status: 400, body: { error: 'bad socket' } };
   if (typeof channel !== 'string' || !ROOM_CHANNEL.test(channel)) return { status: 403, body: { error: 'not a room' } };
   const query = new URL(request.url ?? '/', 'http://localhost').searchParams;
   const userId = query.get('uid') ?? '';

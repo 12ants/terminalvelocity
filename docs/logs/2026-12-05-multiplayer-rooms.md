@@ -103,5 +103,16 @@ call using the app's secret, so "just the app key" cannot carry player state. Th
 
 Verification: `pnpm typecheck` and `pnpm lint` clean; new unit tests for the client (against
 a fake Apinator), the protocol, config and the auth handler. A probe connected to
-Apinator's eu cluster with the public app key and subscribed to a public channel. **A
-presence join has not been run: the app secret is not in the repository.**
+Apinator's eu cluster with the public app key and subscribed to a public channel.
+
+## Update: run against the real service
+
+With the app's credentials passed as environment variables to `pnpm dev` (never written to
+a file; `.gitignore` now covers `.env.local` for anyone who does), two SDK clients joined a
+room through `api/realtime/auth.ts`: both saw each other as members, 12 state events sent
+at 8 a second all arrived, and the leave was announced. Two browsers running the game did
+the same: the menu read "Connected, 1 other player" and the peer stood at the right spot.
+
+That found a bug the unit tests could not: the auth handler only accepted all-digit socket
+ids (Pusher's format), but Apinator's look like `node-eu-apinator-dp-eu-1.1144505`, so
+every join was refused with a 400. Fixed, with a test on a real id.
