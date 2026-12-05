@@ -9,6 +9,8 @@ import type { HudRegion, HudVisibility } from '@/ui/hooks/useHudVisibility';
 import { Icon, type IconName } from '@/ui/components/Icon';
 import { SaveSlots } from '@/ui/components/SaveSlots';
 import type { SavedGame } from '@/game/saveGame';
+import type { MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
+import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
 
 /** Each HUD region named for what is in it. */
 const REGIONS: Array<{ key: HudRegion; label: string }> = [
@@ -18,7 +20,7 @@ const REGIONS: Array<{ key: HudRegion; label: string }> = [
   { key: 'controls', label: 'Controls' },
 ];
 
-type Section = 'travel' | 'vehicles' | 'camera' | 'player' | 'screen' | 'saves' | 'restart';
+type Section = 'travel' | 'vehicles' | 'camera' | 'player' | 'multiplayer' | 'screen' | 'saves' | 'restart';
 
 interface GameMenuProps {
   visibility: HudVisibility;
@@ -57,6 +59,16 @@ interface GameMenuProps {
   onDevTools?: () => void;
   onRestart: () => void;
   onClose: () => void;
+  /** The multiplayer room this page is in, its state, and the panel's actions. */
+  multiplayer: {
+    room: string | null;
+    status: MultiplayerStatus | null;
+    name: string;
+    onJoin: (room: string, name: string) => void;
+    onCreate: (name: string) => void;
+    onLeave: () => void;
+    onCopyLink: () => Promise<boolean>;
+  };
 }
 
 /** A row that does one thing. */
@@ -160,6 +172,10 @@ export function GameMenu(props: GameMenuProps) {
           </div>
         </>
       ), props.phoneUnread && props.onPhone ? <span className="hud-badge">{props.phoneUnread}</span> : undefined)}
+      {section('multiplayer', 'players', 'Multiplayer', <MultiplayerPanel {...props.multiplayer} />,
+        props.multiplayer.room && props.multiplayer.status?.connection === 'connected'
+          ? <span className="hud-badge" aria-label={`${props.multiplayer.status.peers.length + 1} in the room`}>{props.multiplayer.status.peers.length + 1}</span>
+          : undefined)}
       {section('screen', 'eye', 'Show on screen', (
         <>
           {REGIONS.map(({ key, label }) => (

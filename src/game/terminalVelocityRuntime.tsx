@@ -53,6 +53,9 @@ import {
   terrainHeightAtXZIndexed,
 } from '@/world/terrain/terrain';
 import { localToLngLat, lngLatToLocal } from '@/world/geo';
+import { MultiplayerClient, type MultiplayerSession, type MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
+import type { PeerState } from '@/game/multiplayer/protocol';
+import { RemotePlayersLayer } from '@/game/multiplayer/RemotePlayersLayer';
 import type { LngLat, LocalPoint, WorldData, WorldDataCorridor, WorldLabel, WorldRoad, WorldSource } from '@/world/types';
 import { roadElevationAtPoint } from '@/world/roads/roadElevationProfile';
 import { composeGroundHeight, isUnderTubeRoof } from '@/world/roads/tunnelGround';
@@ -488,6 +491,9 @@ export interface TerminalVelocityRuntime {
    * and swapped in, and what the player is doing. Off by default, and nothing is formatted
    * while it is. */
   setSystemLog(on: boolean): void;
+  /** Joins a multiplayer room on a relay (server/relay.mjs), leaving any room already in;
+   * null leaves. Progress and who else is there come back through onMultiplayer. */
+  setMultiplayer(session: MultiplayerSession | null): void;
   /** A number key: draws that weapon, or puts it away if it is the one in hand. */
   selectWeapon(kind: WeaponKind): void;
   /** The touch button: holstered, crowbar, pistol, shotgun, holstered. */
@@ -573,6 +579,9 @@ interface RuntimeOptions {
   onInventory: (inventory: Inventory) => void;
   /** What a previous session carried (inventorySave.ts). Absent, the new-game inventory. */
   initialInventory?: Inventory;
+  /** The multiplayer room's connection and who is in it (setMultiplayer), on every change;
+   * null once the page has left the room. Never per state update: those go to the scene. */
+  onMultiplayer?: (status: MultiplayerStatus | null) => void;
   /** The player changed a place (placeSave.ts): its door, its lights, a spot searched, its
    * find taken. Once per press of E there. App keeps and writes the save. */
   onPlaceMemory?: (id: string, memory: PlaceMemory) => void;
@@ -591,6 +600,12 @@ interface RuntimeOptions {
 
 export type { CameraMode } from '@/game/camera/cameraModes';
 export type { NearbyItem } from './nearbyPlaces';
+
+/** The player's body as the room sees it. */
+function localPeerState(control: RuntimeControl): PeerState {
+  const { lng, lat } = localToLngLat(WORLD_ORIGIN, control.position);
+  return { lng, lat, y: control.height, h: control.heading, m: control.mode, k: control.vehicleKind };
+}
 
 function createCar(): CarModel {
   const model = createCarModel();
@@ -1002,9 +1017,17 @@ interface RuntimeControl {
   /** Local-meter position of whichever body the player currently is — car, pill, or
    * bus. Written once per frame alongside `speed`; `getPlayerLngLat` reads it. */
   position: LocalPoint;
+  /** Height of the body's origin and its heading, written with `position`, for the
+   * multiplayer layer to send. */
+  height: number;
+  heading: number;
+  /** The spawned vehicle's kind while in mode 'vehicle'. */
+  vehicleKind: GtaVehicleKind | null;
   /** What the player currently is. App.tsx keeps its own mirror of this rather than
    * reading it: every transition is announced through onMode, so there is no polling. */
   mode: PlayerMode;
+  /** The room this page is in, or null; see setMultiplayer. */
+  multiplayer: MultiplayerClient | null;
   inspectorEnabled: boolean;
   /** Whether the phone's torch is lit. */
   flashlight: boolean;
@@ -6871,6 +6894,9 @@ function WorldScene({
     control.speed = (currentlyRiding ? busSpeedRef.current : Math.abs(velocityRef.current)) * 3.6;
     control.position.x = active.position.x;
     control.position.z = active.position.z;
+    control.height = active.position.y;
+    control.heading = cameraSubject.heading;
+    control.vehicleKind = control.mode === 'vehicle' ? activeVehicleRef.current?.kind ?? null : null;
 
     // Exponentially smoothed so the readout settles on what the frame rate actually is
     // instead of chasing the jitter of any single frame.
@@ -7211,6 +7237,10 @@ function TerminalVelocityScene({
           setCanvasDpr={setCanvasDpr}
           onReady={onReady}
         />
+        <RemotePlayersLayer
+          getClient={() => control.multiplayer}
+          getLocalState={() => localPeerState(control)}
+        />
       </Canvas>
     </>
   );
@@ -7219,7 +7249,7 @@ function TerminalVelocityScene({
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
   onStamina, onPickup, onVehicleKind, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
-  onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide,
+  onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, onMultiplayer,
 }: RuntimeOptions): TerminalVelocityRuntime {
   const control: RuntimeControl = {
     deferOpeningRide: deferOpeningRide === true,
@@ -7232,7 +7262,11 @@ export function createTerminalVelocityRuntime({
     // The world origin until the first frame writes a real one, which puts an early
     // caller at WORLD_ORIGIN rather than nowhere — see getPlayerLngLat.
     position: { x: 0, z: 0 },
+    height: 0,
+    heading: 0,
+    vehicleKind: null,
     mode: 'car',
+    multiplayer: null,
     inspectorEnabled: false,
     flashlight: false,
     enterButton: null,
@@ -7456,6 +7490,26 @@ export function createTerminalVelocityRuntime({
     setEnemies(on) {
       control.enemies = on;
     },
+    setMultiplayer(session) {
+      const current = control.multiplayer;
+      if (current && session && current.matches(session)) return;
+      current?.stop();
+      control.multiplayer = null;
+      if (!session) {
+        if (current) onMultiplayer?.(null);
+        return;
+      }
+      control.multiplayer = new MultiplayerClient({
+        ...session,
+        toLocal: (lng, lat) => lngLatToLocal(WORLD_ORIGIN, { lng, lat }),
+        onStatus: (status) => {
+          // A client replaced since is still closing its socket; what it says is stale.
+          if (control.multiplayer === client) onMultiplayer?.(status);
+        },
+      });
+      const client = control.multiplayer;
+      onMultiplayer?.(client.status());
+    },
     useItem(slot) {
       control.inventoryRequests.push({ action: 'use', slot });
     },
@@ -7473,6 +7527,8 @@ export function createTerminalVelocityRuntime({
       }
     },
     dispose() {
+      control.multiplayer?.stop();
+      control.multiplayer = null;
       // Deferred rather than synchronous — see the comment above createRoot(). This
       // also fixes "Attempted to synchronously unmount a root while React was
       // already rendering" (calling unmount() synchronously here fires while the

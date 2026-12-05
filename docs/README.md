@@ -34,6 +34,7 @@ budget protects. Working agreements and the command reference are in
 | `tests/` | Vitest unit/component tests, mirroring `src/`. |
 | `e2e/` | Playwright end-to-end specs. |
 | `scripts/` | Dev helpers (see [Helper scripts](#helper-scripts)). `scripts/lib/` holds the prefetch and environment logic the tests cover. |
+| `server/` | The multiplayer relay (`relay.mjs`), a Node WebSocket server deployed apart from the game. See [`multiplayer.md`](multiplayer.md). |
 | `vercel.json`, `vendor/404.html` | The Vercel deployment: a static Vite build with cache headers and no SPA rewrite. See "Deploying" in [`AGENTS.md`](../AGENTS.md#deploying). |
 | `.claude/hooks/session-start.sh` | Runs `scripts/bootstrap.sh --agent` at the start of a Claude Code cloud session. |
 | `vendor/worldcache/` | Offline vector tiles and Mapterhorn elevation tiles (`elevation/`), served as Vite's `publicDir`; refresh with `pnpm prefetch:world`. |

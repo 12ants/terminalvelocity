@@ -48,6 +48,7 @@ every push to `main` goes to production, every other branch gets a preview; see
 ```bash
 rtk pnpm doctor      # what is missing, and how to fix it
 rtk pnpm dev         # dev server on http://127.0.0.1:3000
+rtk pnpm mp:server   # multiplayer relay on ws://0.0.0.0:3001 (docs/multiplayer.md)
 rtk pnpm check       # lint + typecheck + Vitest, the fast gate
 rtk pnpm test        # Vitest unit/component tests only
 rtk pnpm typecheck   # tsc --noEmit over src/, tests/ and e2e/

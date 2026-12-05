@@ -86,6 +86,10 @@ import terminalVelocityOpeningProject from '@/story/projects/terminalvelocity-op
 import type { StoryProject } from '@/story/types';
 import { CAMP_LOCATION } from '@/game/quests/bonfireCamp';
 import { GameMenu } from '@/ui/components/GameMenu';
+import type { MultiplayerSession, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
+import {
+  randomRoomCode, readPlayerName, relayUrl, roomFromSearch, withRoom, writePlayerName,
+} from '@/game/multiplayer/multiplayerConfig';
 import { TouchControls } from '@/ui/components/TouchControls';
 import { VehicleSpawnMenu } from '@/ui/components/VehicleSpawnMenu';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
@@ -424,6 +428,33 @@ export default function App() {
     noticeSeqRef.current += 1;
     setNotice({ text, id: noticeSeqRef.current });
   }, []);
+  /** The multiplayer room: from a `?room=` link at load, or the menu's join. */
+  const [multiplayerRoom, setMultiplayerRoom] = useState<string | null>(() => roomFromSearch(window.location.search));
+  const [playerName, setPlayerName] = useState(() => readPlayerName(localStorage));
+  const [multiplayerStatus, setMultiplayerStatus] = useState<MultiplayerStatus | null>(null);
+  const multiplayerSession: MultiplayerSession | null = useMemo(() => (multiplayerRoom
+    ? { url: relayUrl(import.meta.env.VITE_MULTIPLAYER_URL, window.location), room: multiplayerRoom, name: playerName || 'Guest' }
+    : null), [multiplayerRoom, playerName]);
+  /** Read by the runtime's mount effect, which can run again and make a new runtime: the
+   * room has to follow the player onto it. */
+  const multiplayerSessionRef = useRef(multiplayerSession);
+  /** Who was in the room at the last status, to announce arrivals and departures. */
+  const knownPeersRef = useRef<Map<number, string> | null>(null);
+  const announceMultiplayer = useCallback((next: MultiplayerStatus | null) => {
+    setMultiplayerStatus(next);
+    if (!next || next.connection !== 'connected') {
+      knownPeersRef.current = null;
+      return;
+    }
+    const known = knownPeersRef.current;
+    const current = new Map(next.peers.map((peer) => [peer.id, peer.name]));
+    // The first status after connecting lists who was already there: not news.
+    if (known) {
+      for (const [id, name] of current) if (!known.has(id)) notify(`${name} joined`);
+      for (const [id, name] of known) if (!current.has(id)) notify(`${name} left`);
+    }
+    knownPeersRef.current = current;
+  }, [notify]);
   /** The ball's stamina as the runtime last pushed it (only on a change the meter can
    * show), and the last item picked up: a new object per item, which is what lets the
    * announcement repeat (see StaminaHud). */
@@ -642,6 +673,7 @@ export default function App() {
       onPhoneFound: () => recordStoryFlags([PHONE_FOUND_FLAG]),
       onInspection: setInspectionHit,
       onCombat: setCombat,
+      onMultiplayer: announceMultiplayer,
       onInventory: (next) => {
         setInventory(next);
         inventoryProgressRef.current = next;
@@ -676,12 +708,21 @@ export default function App() {
     // boxman swapped out a moment later.
     runtime.setCharacter(startupSettingsRef.current.character);
     runtime.setSource(startupSourceRef.current);
+    runtime.setMultiplayer(multiplayerSessionRef.current);
     return () => {
       performanceBridge?.dispose();
       runtime.dispose();
       runtimeRef.current = null;
     };
-  }, [recordStoryFlags, updateSettings, initialStaminaSave, initialPlaces, initialInventory, announceOpeningHold]);
+  }, [recordStoryFlags, updateSettings, initialStaminaSave, initialPlaces, initialInventory, announceOpeningHold, announceMultiplayer]);
+
+  useEffect(() => {
+    multiplayerSessionRef.current = multiplayerSession;
+    runtimeRef.current?.setMultiplayer(multiplayerSession);
+    // The address bar carries the room, so it is the invite link and a reload rejoins.
+    const href = withRoom(window.location.href, multiplayerSession?.room ?? null);
+    if (href !== window.location.href) window.history.replaceState(window.history.state, '', href);
+  }, [multiplayerSession]);
 
   // After the runtime is made, so its first run reaches it; never outside dev mode.
   useEffect(() => { runtimeRef.current?.setSystemLog(devMode && verboseSystemLog); }, [devMode, verboseSystemLog]);
@@ -1939,6 +1980,30 @@ export default function App() {
           onDevTools={devMode ? () => openOverlay('dev', menuButtonRef.current) : undefined}
           onRestart={() => window.location.reload()}
           onClose={closeOverlay}
+          multiplayer={{
+            room: multiplayerRoom,
+            status: multiplayerStatus,
+            name: playerName,
+            onJoin: (room, name) => {
+              setPlayerName(name);
+              writePlayerName(localStorage, name);
+              setMultiplayerRoom(room);
+            },
+            onCreate: (name) => {
+              setPlayerName(name);
+              writePlayerName(localStorage, name);
+              setMultiplayerRoom(randomRoomCode());
+            },
+            onLeave: () => setMultiplayerRoom(null),
+            onCopyLink: async () => {
+              try {
+                await navigator.clipboard.writeText(withRoom(window.location.href, multiplayerRoom));
+                return true;
+              } catch {
+                return false;
+              }
+            },
+          }}
         />
       ) : null}
 

@@ -34,6 +34,15 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
     onSettings: vi.fn(),
     onRestart: vi.fn(),
     onClose: vi.fn(),
+    multiplayer: {
+      room: null,
+      status: null,
+      name: '',
+      onJoin: vi.fn(),
+      onCreate: vi.fn(),
+      onLeave: vi.fn(),
+      onCopyLink: vi.fn(async () => true),
+    },
     ...overrides,
   };
   render(<GameMenu {...props} />);
@@ -57,5 +66,48 @@ describe('GameMenu character choice', () => {
     fireEvent.click(screen.getByRole('button', { name: /Player/ }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Character' })).getByRole('button', { name: 'Janitor' }));
     expect(props.onCharacter).toHaveBeenCalledWith('janitor');
+  });
+});
+
+describe('GameMenu multiplayer', () => {
+  it('joins the room typed in, under the name typed in', () => {
+    const props = renderMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Multiplayer/ }));
+    const join = screen.getByRole('button', { name: 'Join room' });
+    expect(join).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: '  Ada  ' } });
+    fireEvent.change(screen.getByLabelText('Room code'), { target: { value: 'Friday-Night' } });
+    fireEvent.click(join);
+    expect(props.multiplayer.onJoin).toHaveBeenCalledWith('friday-night', 'Ada');
+  });
+
+  it('creates a room without a code', () => {
+    const props = renderMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Multiplayer/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create a new room' }));
+    expect(props.multiplayer.onCreate).toHaveBeenCalledWith('');
+  });
+
+  it('shows who is in the room and leaves it', () => {
+    const onLeave = vi.fn();
+    renderMenu({
+      multiplayer: {
+        room: 'abc123',
+        status: { connection: 'connected', room: 'abc123', peers: [{ id: 2, name: 'Bo' }, { id: 3, name: 'Cy' }], error: null },
+        name: 'Ada',
+        onJoin: vi.fn(),
+        onCreate: vi.fn(),
+        onLeave,
+        onCopyLink: vi.fn(async () => true),
+      },
+    });
+    // The heading counts the player too.
+    const heading = screen.getByRole('button', { name: /Multiplayer/ });
+    expect(within(heading).getByLabelText('3 in the room')).toBeInTheDocument();
+    fireEvent.click(heading);
+    expect(screen.getByText('2 other players')).toBeInTheDocument();
+    expect(screen.getByText('Bo')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
+    expect(onLeave).toHaveBeenCalled();
   });
 });

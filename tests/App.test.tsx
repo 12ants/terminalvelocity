@@ -21,6 +21,7 @@ import {
   loadSaveSlots, readResume, RESUME_STORAGE_KEY, writeSaveSlot, type SavedGame,
 } from '@/game/saveGame';
 import { STORY_ENGINE_STORAGE_KEY } from '@/story/storyEngine';
+import type { MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 
 type PlayerMode = 'car' | 'bus' | 'foot' | 'vehicle';
 type CameraMode = 'chase' | 'cinematic' | 'freecam';
@@ -51,6 +52,7 @@ const captured: {
   onCombat?: (reading: CombatReading) => void;
   onCombatSound?: (sound: CombatSound) => void;
   onInventory?: (inventory: Inventory) => void;
+  onMultiplayer?: (status: MultiplayerStatus | null) => void;
   initialInventory?: Inventory;
   initialStamina?: { max: number; collected: readonly number[] };
   onArea?: (area: string) => void;
@@ -122,6 +124,7 @@ const runtime = {
   cycleWeapon: vi.fn(),
   setTrigger: vi.fn(),
   setEnemies: vi.fn(),
+  setMultiplayer: vi.fn(),
   useItem: vi.fn(),
   dropItem: vi.fn(),
   toggleBlobForm: vi.fn(),
@@ -155,6 +158,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onCombat: NonNullable<typeof captured.onCombat>;
     onCombatSound: NonNullable<typeof captured.onCombatSound>;
     onInventory: NonNullable<typeof captured.onInventory>;
+    onMultiplayer?: (status: MultiplayerStatus | null) => void;
     initialInventory?: Inventory;
     initialStamina?: { max: number; collected: readonly number[] };
     deferOpeningRide?: boolean;
@@ -179,6 +183,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     captured.onCombat = options.onCombat;
     captured.onCombatSound = options.onCombatSound;
     captured.onInventory = options.onInventory;
+    captured.onMultiplayer = options.onMultiplayer;
     captured.initialInventory = options.initialInventory;
     captured.initialStamina = options.initialStamina;
     captured.onArea = options.onArea;
@@ -2338,5 +2343,31 @@ describe('App', () => {
       expect(runtime.boardNewVehicle).toHaveBeenCalledWith('helicopter');
       expect(runtime.teleportTo.mock.invocationCallOrder[0]).toBeLessThan(runtime.boardNewVehicle.mock.invocationCallOrder[0]);
     });
+  });
+});
+
+describe('App multiplayer', () => {
+  it('joins the room a ?room= link names, and announces who comes and goes', () => {
+    const previousUrl = window.location.href;
+    window.history.replaceState({}, '', '?room=Abc-1');
+    try {
+      render(<App />);
+      expect(runtime.setMultiplayer).toHaveBeenLastCalledWith(expect.objectContaining({ room: 'abc-1', name: 'Guest' }));
+      const status = (peers: MultiplayerStatus['peers']): MultiplayerStatus => ({ connection: 'connected', room: 'abc-1', peers, error: null });
+      // Who was already there is not news.
+      act(() => captured.onMultiplayer?.(status([{ id: 1, name: 'Bo' }])));
+      expect(hudNotice()).toBeNull();
+      act(() => captured.onMultiplayer?.(status([{ id: 1, name: 'Bo' }, { id: 2, name: 'Cy' }])));
+      expect(hudNotice()).toHaveTextContent('Cy joined');
+      act(() => captured.onMultiplayer?.(status([{ id: 2, name: 'Cy' }])));
+      expect(hudNotice()).toHaveTextContent('Bo left');
+    } finally {
+      window.history.replaceState({}, '', previousUrl);
+    }
+  });
+
+  it('stays out of multiplayer without a room', () => {
+    render(<App />);
+    expect(runtime.setMultiplayer).toHaveBeenLastCalledWith(null);
   });
 });
