@@ -9,7 +9,7 @@ import type { HudRegion, HudVisibility } from '@/ui/hooks/useHudVisibility';
 import { Icon, type IconName } from '@/ui/components/Icon';
 import { SaveSlots } from '@/ui/components/SaveSlots';
 import type { SavedGame } from '@/game/saveGame';
-import type { MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
+import type { ChatMessage, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
 
 /** Each HUD region named for what is in it. */
@@ -68,6 +68,9 @@ interface GameMenuProps {
     onCreate: (name: string) => void;
     onLeave: () => void;
     onCopyLink: () => Promise<boolean>;
+    chat: ReadonlyArray<ChatMessage>;
+    onSendChat: (text: string) => boolean;
+    onGoTo: (id: string) => void;
   };
 }
 

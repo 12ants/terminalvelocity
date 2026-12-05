@@ -12,16 +12,17 @@ Ordered roughly by what a room of friends would ask for first.
   shortening the interpolation delay (`INTERPOLATION_DELAY_MS`) tightens movement.
 - **An end-to-end spec.** The first slice's two-browser spec ran against its own relay and
   went with it. A new one needs the secret in CI, or a fake service.
-- **Vehicle models for remote players.** A peer in a car, bus or helicopter is a tinted
-  box of its size. The real models need their loaders split from the local player's
-  physics bodies.
+- **Remaining vehicle models for remote players.** Sedans, helicopters, airplanes and
+  winnebagos are drawn as their models (static: no spinning rotors, wheels, doors). The
+  walking-pace car, bus, train and horse are still tinted boxes.
 - **Character choice and pose.** A remote walker is always the default boxman, with idle,
   run and sprint picked from its speed: not the character the player chose, and no jump,
   climb, swim, ball or blob form.
-- **Mode switches lead the position.** A peer's mode is applied as it arrives, while its
-  position is drawn 300 ms late, so a box can appear a moment before they reach the car.
-  Carry the mode in each snapshot.
 - **Collisions between players.** Remote bodies are not in the physics world.
-- **Chat**, and a way to find a friend: a marker on the map, or teleport to them.
+- **Chat and finding friends.** Done in the menu and the map's markers. Open: a chat box
+  that is usable while driving (it lives in the game menu, with the game paused), friend
+  markers that move while the map is open, and a marker on the minimap or compass.
+- **A shared car.** Everyone starts together but rides their own car; seats in one
+  vehicle need an authority rule for its physics.
 - **Shared world state.** Time of day, traffic, enemies, places and quests are each
   player's own. Any of these needs an authority rule first.

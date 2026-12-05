@@ -8,8 +8,8 @@
 import { Apinator } from '@apinator/client';
 import type { LocalPoint } from '@/world/types';
 import {
-  channelNameFor, encodeState, parseStatePayload, STATE_EVENT,
-  type PeerInfo, type PeerState,
+  CHAT_EVENT, channelNameFor, cleanChat, encodeState, parseChatPayload, parseStatePayload, STATE_EVENT,
+  type ChatPayload, type PeerInfo, type PeerState,
 } from './protocol';
 import { SnapshotBuffer } from './snapshotBuffer';
 
@@ -27,7 +27,20 @@ export interface MultiplayerStatus {
 export interface RemotePeer extends PeerInfo {
   mode: string;
   kind: string | null;
+  /** Where they last said they were, or null before the first state: what the map and
+   * teleport use, undelayed. */
+  lng: number | null;
+  lat: number | null;
   buffer: SnapshotBuffer;
+}
+
+export interface ChatMessage {
+  /** Who said it; 'self' for this page's own lines. */
+  id: string;
+  name: string;
+  text: string;
+  /** Local wall-clock ms. */
+  at: number;
 }
 
 /** Which Apinator app, which room, and who to be there. */
@@ -68,6 +81,8 @@ export interface MultiplayerClientOptions extends MultiplayerSession {
   /** lng/lat into this page's local metres (lngLatToLocal with WORLD_ORIGIN). */
   toLocal: (lng: number, lat: number) => LocalPoint;
   onStatus: (status: MultiplayerStatus) => void;
+  /** A line from someone else in the room. */
+  onChat?: (message: ChatMessage) => void;
   createApinator?: (session: MultiplayerSession) => ApinatorLike;
   now?: () => number;
 }
@@ -78,6 +93,9 @@ export interface MultiplayerClientOptions extends MultiplayerSession {
  * it. SnapshotBuffer's delay is sized to this interval.
  */
 export const SEND_INTERVAL_MS = 125;
+/** Chat is not a stream: a line a second keeps a held key from using up the connection's
+ * client-event budget that movement shares. */
+const CHAT_INTERVAL_MS = 1000;
 /** A player standing still is resent this often anyway, so a peer who joins, or whose
  * event was dropped, does not wait for them to move. */
 const IDLE_RESEND_MS = 1000;
@@ -104,6 +122,7 @@ export class MultiplayerClient {
   private joined = false;
   private lastSentAt = -Infinity;
   private lastSent: PeerState | null = null;
+  private lastChatAt = -Infinity;
   private readonly now: () => number;
   private readonly apinator: ApinatorLike | null;
   private channel: ChannelLike | null = null;
@@ -160,6 +179,23 @@ export class MultiplayerClient {
     }
     this.lastSent = payload.s;
     this.lastSentAt = now;
+  }
+
+  /** Says a line to the room. False when it was not sent: not joined, empty, or too soon
+   * after the last one. */
+  sendChat(text: string): boolean {
+    const clean = cleanChat(text);
+    if (!clean || !this.joined || !this.channel) return false;
+    const now = this.now();
+    if (now - this.lastChatAt < CHAT_INTERVAL_MS) return false;
+    const payload: ChatPayload = { u: this.options.userId, t: clean };
+    try {
+      this.channel.trigger(CHAT_EVENT, payload);
+    } catch {
+      return false;
+    }
+    this.lastChatAt = now;
+    return true;
   }
 
   stop(): void {
@@ -222,6 +258,11 @@ export class MultiplayerClient {
       const id = (member as { user_id?: unknown } | null)?.user_id;
       if (typeof id === 'string' && this.peers.delete(id)) this.emit();
     });
+    channel.bind(CHAT_EVENT, (data) => {
+      const message = parseChatPayload(data);
+      const peer = message ? this.peers.get(message.id) : undefined;
+      if (message && peer) this.options.onChat?.({ id: peer.id, name: peer.name, text: message.text, at: Date.now() });
+    });
     channel.bind(STATE_EVENT, (data) => {
       const message = parseStatePayload(data);
       if (message) this.applyState(message.id, message.state);
@@ -240,7 +281,7 @@ export class MultiplayerClient {
     if (typeof id !== 'string' || id === this.options.userId || this.peers.has(id)) return false;
     const name = member?.user_info?.name;
     this.peers.set(id, {
-      id, name: typeof name === 'string' && name ? name : 'Guest', mode: 'foot', kind: null, buffer: new SnapshotBuffer(),
+      id, name: typeof name === 'string' && name ? name : 'Guest', mode: 'foot', kind: null, lng: null, lat: null, buffer: new SnapshotBuffer(),
     });
     return true;
   }
@@ -253,6 +294,8 @@ export class MultiplayerClient {
     const local = this.options.toLocal(state.lng, state.lat);
     peer.mode = state.m;
     peer.kind = state.k;
-    peer.buffer.push({ t: this.now(), x: local.x, y: state.y, z: local.z, h: state.h });
+    peer.lng = state.lng;
+    peer.lat = state.lat;
+    peer.buffer.push({ t: this.now(), x: local.x, y: state.y, z: local.z, h: state.h, m: state.m, k: state.k });
   }
 }

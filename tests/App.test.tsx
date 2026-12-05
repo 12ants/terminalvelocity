@@ -3,7 +3,7 @@ import type { CombatReading } from '@/game/combat/combatSystem';
 import type { CombatSound } from '@/game/audio/combatSounds';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { INVENTORY_SAVE_STORAGE_KEY, loadInventory, saveInventory } from '@/game/inventory/inventorySave';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
 import { isDevModeEnabled } from '@/game/devMode';
 import { clearLog } from '@/game/gameLogger';
@@ -53,6 +53,7 @@ const captured: {
   onCombatSound?: (sound: CombatSound) => void;
   onInventory?: (inventory: Inventory) => void;
   onMultiplayer?: (status: MultiplayerStatus | null) => void;
+  onChat?: (message: { id: string; name: string; text: string; at: number }) => void;
   initialInventory?: Inventory;
   initialStamina?: { max: number; collected: readonly number[] };
   onArea?: (area: string) => void;
@@ -125,6 +126,8 @@ const runtime = {
   setTrigger: vi.fn(),
   setEnemies: vi.fn(),
   setMultiplayer: vi.fn(),
+  sendChat: vi.fn(() => true),
+  getMultiplayerPeers: vi.fn(() => []),
   useItem: vi.fn(),
   dropItem: vi.fn(),
   toggleBlobForm: vi.fn(),
@@ -159,6 +162,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onCombatSound: NonNullable<typeof captured.onCombatSound>;
     onInventory: NonNullable<typeof captured.onInventory>;
     onMultiplayer?: (status: MultiplayerStatus | null) => void;
+    onChat?: typeof captured.onChat;
     initialInventory?: Inventory;
     initialStamina?: { max: number; collected: readonly number[] };
     deferOpeningRide?: boolean;
@@ -184,6 +188,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     captured.onCombatSound = options.onCombatSound;
     captured.onInventory = options.onInventory;
     captured.onMultiplayer = options.onMultiplayer;
+    captured.onChat = options.onChat;
     captured.initialInventory = options.initialInventory;
     captured.initialStamina = options.initialStamina;
     captured.onArea = options.onArea;
@@ -360,7 +365,7 @@ describe('App', () => {
     showWorld();
     const title = screen.getByRole('navigation', { name: 'Title' });
     const shown = within(title).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
-    expect(shown).toEqual(['New game', 'Load game', 'Map', 'Settings']);
+    expect(shown).toEqual(['New game', 'Load game', 'Map', 'Multiplayer', 'Settings']);
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
     fireEvent.click(within(title).getByRole('button', { name: 'New game' }));
     expect(runtime.startOpeningRide).toHaveBeenCalledTimes(1);
@@ -2361,6 +2366,47 @@ describe('App multiplayer', () => {
       expect(hudNotice()).toHaveTextContent('Cy joined');
       act(() => captured.onMultiplayer?.(status([{ id: 'u2', name: 'Cy' }])));
       expect(hudNotice()).toHaveTextContent('Bo left');
+    } finally {
+      window.history.replaceState({}, '', previousUrl);
+    }
+  });
+
+  // A road trip puts its room in the address bar, which the next test would read as an invite.
+  afterEach(() => window.history.replaceState({}, '', '/'));
+
+  it('starts a road trip from the title: a new room, at the wheel of a sedan', async () => {
+    showTitle();
+    render(<App />);
+    showWorld();
+    fireEvent.click(screen.getByRole('button', { name: 'Multiplayer' }));
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ada' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Host road trip' }));
+    await waitFor(() => expect(runtime.boardNewVehicle).toHaveBeenCalledWith('sedan'));
+    const session = runtime.setMultiplayer.mock.calls.at(-1)?.[0] as { room: string; name: string };
+    expect(session.name).toBe('Ada');
+    expect(session.room).toMatch(/^[a-z0-9]{6}$/);
+    expect(hudNotice()).toHaveTextContent(`ROAD TRIP ${session.room.toUpperCase()}`);
+  });
+
+  it('joins the room whose code was typed, and waits for a valid one', async () => {
+    showTitle();
+    render(<App />);
+    showWorld();
+    fireEvent.click(screen.getByRole('button', { name: 'Multiplayer' }));
+    expect(screen.getByRole('button', { name: 'Join road trip' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Room code'), { target: { value: 'Pals-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join road trip' }));
+    await waitFor(() => expect(runtime.boardNewVehicle).toHaveBeenCalledWith('sedan'));
+    expect(runtime.setMultiplayer).toHaveBeenLastCalledWith(expect.objectContaining({ room: 'pals-1' }));
+  });
+
+  it('shows what the room says as a notice', () => {
+    const previousUrl = window.location.href;
+    window.history.replaceState({}, '', '?room=abc-1');
+    try {
+      render(<App />);
+      act(() => captured.onChat?.({ id: 'u1', name: 'Bo', text: 'turn left at the bridge', at: 1 }));
+      expect(hudNotice()).toHaveTextContent('Bo: turn left at the bridge');
     } finally {
       window.history.replaceState({}, '', previousUrl);
     }

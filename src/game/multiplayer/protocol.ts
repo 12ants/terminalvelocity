@@ -34,6 +34,8 @@ export interface PeerInfo {
 
 /** Client events must start with `client-` or Apinator refuses them. */
 export const STATE_EVENT = 'client-state';
+export const CHAT_EVENT = 'client-chat';
+export const MAX_CHAT_LENGTH = 140;
 const CHANNEL_PREFIX = 'presence-tv-';
 const ROOM_PATTERN = /^[a-z0-9-]{1,32}$/;
 export const MAX_NAME_LENGTH = 20;
@@ -97,4 +99,27 @@ export function encodeState(userId: string, state: PeerState): StatePayload {
       k: state.k,
     },
   };
+}
+
+/** What a chat event carries: the sender's id (a label, as in StatePayload) and the line. */
+export interface ChatPayload {
+  u: string;
+  t: string;
+}
+
+/** One line of chat with control characters and runs of whitespace taken out, cut to
+ * MAX_CHAT_LENGTH; null when nothing is left. Applied on both ends: anyone in the room can
+ * send an event, and the text ends up in the HUD. */
+export function cleanChat(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  // eslint-disable-next-line no-control-regex
+  const text = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_CHAT_LENGTH);
+  return text || null;
+}
+
+export function parseChatPayload(value: unknown): { id: string; text: string } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { u, t } = value as Record<string, unknown>;
+  const text = cleanChat(t);
+  return typeof u === 'string' && text ? { id: u, text } : null;
 }
