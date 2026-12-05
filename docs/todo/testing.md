@@ -46,3 +46,8 @@ moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
   wait is wall clock, so a machine slowed by the specs before it can run out of time.
   Either the wait is measured in game time, as `ball-form.spec.ts` measures its roll, or
   the spec waits on the street layer's build being done.
+
+- **`e2e/winnebago.spec.ts` fails at line 86.** The walk down the cabin corridor (`w` held
+  until the walker's local z is under -0.4) never gets there. Seen three times on
+  2026-12-05, including at 386455c before the crash-damage work, so it predates it. The
+  last hint shown was `E · STEP OUT`.

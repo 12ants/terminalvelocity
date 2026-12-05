@@ -1,7 +1,7 @@
 # Crashes hurt, cars run people over, shots hurt cars, and every vehicle is in the garage
 
 Date: 2026-12-05
-Branch: `ccr-ea5d1029-dxo953` (open, PR #7)
+Branch: `ccr-ea5d1029-dxo953` (merged to `main` in PR #7)
 Worktree: none (in place)
 
 ## Scope
@@ -137,10 +137,18 @@ All of these are in [`../todo/multiplayer.md`](../todo/multiplayer.md).
 ## Verification
 
 ```
-pnpm check                 # VERIFY
-pnpm test:lean             # VERIFY (TERMINALVELOCITY_E2E_CHROMIUM=/opt/pw-browsers/chromium)
-single specs               # VERIFY
+pnpm check      # lint and types clean; 307 files, 3619 passed, 3 skipped
+                # (at 707b820; the follow-up commit adds 2 tests, and its multiplayer,
+                #  combat and vehicle files pass: 67 + 7 + 399)
+pnpm test:lean  # 9 passed, 1 failed: app-smoke timed out waiting for the opening film
+                # to lift (worldReady.ts:70); passed on its own rerun
+e2e, one at a time (TERMINALVELOCITY_E2E_CHROMIUM=/opt/pw-browsers/chromium):
+  app-smoke, gta-vehicle-interaction (4), vehicle-enter   # passed
+  winnebago       # failed at winnebago.spec.ts:86 (the walk down the cabin corridor),
+                  # twice; fails identically at 386455c, before this work
 ```
+
+Not run: the rest of the full suite (most of an hour; not asked for).
 
 `rtk` is not installed in this container, so commands ran bare.
 
