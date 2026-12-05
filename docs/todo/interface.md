@@ -24,3 +24,7 @@ a `logs/` entry.
   `?perfCapture=1`.
 - The HUD notice's reasons are App's reading of its mode mirror, not the runtime's own: a new
   refusal reason in the runtime has to be taught to `refuse` in `App.tsx`.
+- **The title screen has no camera of its own.** Since 2026-12-05 its backdrop is sheer once
+  the world's ground is in, so the city shows behind the menu; the camera there is the
+  player's at the start, pitched down at the meadow, so what shows is mostly patterned
+  ground. A framed view (the skyline, the water) would make it worth seeing.
