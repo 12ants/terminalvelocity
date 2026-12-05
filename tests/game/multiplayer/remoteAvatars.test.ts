@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RemotePeer } from '@/game/multiplayer/multiplayerClient';
-import { peerColor, RemoteAvatars } from '@/game/multiplayer/remoteAvatars';
+import { peerColor, RemoteAvatars, type LoadedVehicle } from '@/game/multiplayer/remoteAvatars';
 import { INTERPOLATION_DELAY_MS, SnapshotBuffer } from '@/game/multiplayer/snapshotBuffer';
 import type { BoxmanModel } from '@/game/player/boxmanModel';
 
@@ -38,35 +38,97 @@ describe('RemoteAvatars', () => {
     expect(avatars.group.children[0].rotation.y).toBe(1);
   });
 
-  it('puts a box of the vehicle the peer rides under them', () => {
+  const loaded = (): LoadedVehicle => ({ scene: new THREE.Group(), driver: { x: 0.4, y: 0.7, z: 0.2 }, length: 4.2 });
+  const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
+
+  it('draws nothing solid for a vehicle with a model, not even while it loads', () => {
     const avatars = new RemoteAvatars(noBody, noVehicle);
     avatars.update(new Map([['p1', peer('p1', 'vehicle', 'helicopter')]]), 0, 0);
+    const solids = avatars.group.children[0].children.filter((child) => child instanceof THREE.Mesh && child.visible && child.scale.z > 2);
+    expect(solids).toHaveLength(0);
+  });
+
+  it('still shows a box for a ride with no model to load', () => {
+    const avatars = new RemoteAvatars(noBody, noVehicle);
+    avatars.update(new Map([['p1', peer('p1', 'bus')]]), 0, 0);
     const boxes = avatars.group.children[0].children.filter((child) => child instanceof THREE.Mesh && child.visible);
     expect(boxes).toHaveLength(1);
     expect(boxes[0].scale.z).toBeGreaterThan(5);
   });
 
-  it('swaps the box for the vehicle model once it has loaded', async () => {
-    const model = new THREE.Group();
+  it('shows the vehicle model once it has loaded', async () => {
+    const model = loaded();
     const avatars = new RemoteAvatars(noBody, () => Promise.resolve(model));
     const peers = new Map([['p1', peer('p1', 'vehicle', 'sedan')]]);
     avatars.update(peers, 0, 0);
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     avatars.update(peers, 0, 0);
-    const root = avatars.group.children[0];
-    expect(root.children).toContain(model);
-    expect(root.children.filter((child) => child instanceof THREE.Mesh && child.visible && child.scale.z > 2)).toHaveLength(0);
+    expect(avatars.group.children[0].children).toContain(model.scene);
+    expect(avatars.board.rides.get('p1')).toMatchObject({ kind: 'sedan', capacity: 4 });
     expect(() => avatars.dispose()).not.toThrow();
+  });
+
+  it('asks for the ambient car model the peer is in', () => {
+    const asked: Array<[string, number | null]> = [];
+    const avatars = new RemoteAvatars(noBody, (kind, variant) => { asked.push([kind, variant]); return Promise.resolve(null); });
+    avatars.update(new Map([['p1', { ...peer('p1', 'vehicle', 'traffic'), variant: 3 }]]), 0, 0);
+    expect(asked).toEqual([['traffic', 3]]);
+  });
+
+  it('leaves the vehicle standing where it was left when the peer is on foot', async () => {
+    const model = loaded();
+    const avatars = new RemoteAvatars(noBody, () => Promise.resolve(model));
+    const walker = peer('p1');
+    walker.parkedKind = 'sedan';
+    walker.parked.push({ t: 0, x: 40, y: 1, z: 2, h: 0.5, p: 0, l: 0 });
+    const peers = new Map([['p1', walker]]);
+    avatars.update(peers, 0, 0);
+    await settle();
+    avatars.update(peers, 0, 0);
+    const parkRoot = avatars.group.children[1];
+    expect(parkRoot.visible).toBe(true);
+    expect(parkRoot.position.x).toBe(40);
+    expect(parkRoot.children).toContain(model.scene);
+    walker.parkedKind = null;
+    avatars.update(peers, 0, 0);
+    expect(parkRoot.visible).toBe(false);
+  });
+
+  it('seats a passenger in the driver’s vehicle as it is drawn, not where the passenger last said it was', async () => {
+    const avatars = new RemoteAvatars(noBody, () => Promise.resolve(loaded()));
+    const driver = peer('drv', 'vehicle', 'sedan');
+    const rider = peer('rdr');
+    rider.buffer = new SnapshotBuffer();
+    rider.buffer.push({ t: 0, x: 500, y: 0, z: 500, h: 0 });
+    rider.seat = { o: 'drv', i: 1 };
+    const peers = new Map([['drv', driver], ['rdr', rider]]);
+    avatars.update(peers, 0, 0);
+    await settle();
+    avatars.update(peers, 0, 0);
+    const seated = avatars.group.children.find((child) => child.name === 'remote-player-rdr')!;
+    // Driver at (10, 2, -5) heading 1; seat 1 is the mirror of x = 0.4 at z = 0.2.
+    const seatX = -0.4;
+    const seatZ = 0.2;
+    expect(seated.position.x).toBeCloseTo(10 + seatX * Math.cos(1) + seatZ * Math.sin(1));
+    expect(seated.position.z).toBeCloseTo(-5 - seatX * Math.sin(1) + seatZ * Math.cos(1));
+    expect(avatars.board.seats.get('rdr')).toMatchObject({ owner: 'drv', seat: 1 });
+  });
+
+  it('draws a passenger where it says it is when the vehicle it claimed is not being driven', () => {
+    const avatars = new RemoteAvatars(noBody, noVehicle);
+    const rider = peer('rdr');
+    rider.seat = { o: 'ghost', i: 1 };
+    avatars.update(new Map([['rdr', rider]]), 0, 0);
+    expect(avatars.snapshot()[0]).toMatchObject({ x: 10, z: -5 });
   });
 
   it('changes ride when the drawn position reaches the car, not when the state arrives', () => {
     const avatars = new RemoteAvatars(noBody, noVehicle);
     const buffer = new SnapshotBuffer();
     buffer.push({ t: 1000, x: 0, y: 0, z: 0, h: 0, m: 'foot', k: null });
-    buffer.push({ t: 1100, x: 1, y: 0, z: 0, h: 0, m: 'vehicle', k: 'airplane' });
+    buffer.push({ t: 1100, x: 1, y: 0, z: 0, h: 0, m: 'bus', k: null });
     // The latest state says vehicle, but the moment drawn is still between the two.
-    const arrived: RemotePeer = { ...peer('p1', 'vehicle', 'airplane'), buffer };
+    const arrived: RemotePeer = { ...peer('p1', 'bus'), buffer };
     avatars.update(new Map([['p1', arrived]]), 1050 + INTERPOLATION_DELAY_MS, 0);
     expect(avatars.group.children[0].children.some((child) => child instanceof THREE.Mesh && child.scale.z > 5)).toBe(false);
     avatars.update(new Map([['p1', arrived]]), 1110 + INTERPOLATION_DELAY_MS, 0);
@@ -80,7 +142,7 @@ describe('RemoteAvatars', () => {
     expect(avatars.snapshot().map((p) => p.visible)).toEqual([true, false]);
     avatars.update(new Map([['p2', silent]]), 0, 0);
     expect(avatars.count).toBe(1);
-    expect(avatars.group.children).toHaveLength(1);
+    expect(avatars.group.children).toHaveLength(2); // the peer, and the roots its parked vehicle would stand in
   });
 
   it('tells neighbouring peers apart by colour', () => {

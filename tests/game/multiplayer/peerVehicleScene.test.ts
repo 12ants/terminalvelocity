@@ -25,7 +25,7 @@ describe("a peer's vehicle model", () => {
   it('hides the physics hull, so no solid box shows inside the car', async () => {
     const model = await loadVehicleScene('sedan');
     expect(model).not.toBeNull();
-    const hull = model!.getObjectByName('hull')!;
+    const hull = model!.scene.getObjectByName('hull')!;
     expect(hull.visible).toBe(false);
   });
 });
