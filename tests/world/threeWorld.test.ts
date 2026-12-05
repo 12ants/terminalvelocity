@@ -315,7 +315,7 @@ describe('Three.js world geometry', () => {
       world.dispose();
     });
 
-    it('lays a pattern over the ground and each landuse polygon by its cover, and none at the performance tier', () => {
+    it('lays a pattern over the ground and each landuse polygon by its cover, at every tier, and none with Ground patterns off', () => {
       const square = (x: number, z: number, size: number) => [[{ x, z }, { x: x + size, z }, { x: x + size, z: z + size }, { x, z: z + size }]];
       const data = worldData('maplibre');
       data.parks.push(
@@ -324,10 +324,10 @@ describe('Three.js world geometry', () => {
         // Longer along z: its stripes step along z.
         { id: 'pitch', kind: 'pitch', rings: [[{ x: 120, z: 0 }, { x: 160, z: 0 }, { x: 160, z: 100 }, { x: 120, z: 100 }]] },
       );
-      const build = (quality: 'balanced' | 'performance', retro = TEST_RENDER_OPTIONS.retro) => {
+      const build = (quality: 'balanced' | 'performance', retro = TEST_RENDER_OPTIONS.retro, groundPatterns = true) => {
         const scene = new THREE.Scene();
         const world = createThreeWorld(scene);
-        world.setRenderOptions({ ...applyQualityPreset(TEST_RENDER_OPTIONS, quality), retro });
+        world.setRenderOptions({ ...applyQualityPreset(TEST_RENDER_OPTIONS, quality), retro, groundPatterns });
         world.replace(data);
         const ground = scene.getObjectByName('world:ground')?.children[0] as THREE.Mesh;
         const meshes = (scene.getObjectByName('world:parks')?.children ?? []) as THREE.Mesh[];
@@ -371,7 +371,18 @@ describe('Three.js world geometry', () => {
       expect(groundMaterial).toBeInstanceOf(THREE.MeshStandardMaterial);
       for (const material of parks.values()) expect(material).toBeInstanceOf(THREE.MeshStandardMaterial);
 
-      const performance = build('performance');
+      // Performance, the default tier, lays them too, on the Lambert ground: a polygon each.
+      const patterned = build('performance');
+      expect(patterned.ground.material).toBeInstanceOf(THREE.MeshLambertMaterial);
+      expect((patterned.ground.material as THREE.Material).customProgramCacheKey()).toBe('lampPools|surface');
+      expect(patterned.parks.size).toBe(3);
+      for (const material of patterned.parks.values()) {
+        expect(material).toBeInstanceOf(THREE.MeshLambertMaterial);
+        expect(material.userData[SURFACE_UNIFORMS_KEY]).toBeDefined();
+      }
+      patterned.world.dispose();
+
+      const performance = build('performance', TEST_RENDER_OPTIONS.retro, false);
       expect((performance.ground.material as THREE.Material).customProgramCacheKey()).not.toContain('|surface');
       for (const material of performance.parks.values()) expect(material.userData[SURFACE_UNIFORMS_KEY]).toBeUndefined();
       // Simple lighting: Lambert, with the same colours and the lamps' pools still on it.
@@ -392,7 +403,7 @@ describe('Three.js world geometry', () => {
       }
       performance.world.dispose();
       // Without it the pitch's map is flatter than the verge's and the meadow's: two.
-      const mapped = build('performance', false);
+      const mapped = build('performance', false, false);
       expect(mapped.meshes.map((mesh) => (mesh.material as THREE.MeshLambertMaterial).normalScale.x).sort()).toEqual([0.65, 1]);
       expect(new Set(mapped.meshes.flatMap((mesh) => (mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }[]).map((record) => record.id))))
         .toEqual(new Set(['meadow', 'verge', 'pitch']));
