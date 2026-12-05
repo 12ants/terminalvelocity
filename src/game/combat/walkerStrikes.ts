@@ -70,14 +70,17 @@ export function createWalkerStrikes(): WalkerStrikes {
         if (!aabbsOverlap(probe, body)) continue;
         contacts.length = 0;
         collideBodies(probe, body, contacts);
-        if (!contacts.some((manifold) => manifold.points.some((point) => point.penetration > 0))) continue;
-        // How fast it was coming at the walker, not how fast it was going: a bus sliding
-        // past with a shoulder against them is a brush, not a hit.
-        toward.set(feet.x - body.position.x, 0, feet.z - body.position.z);
-        const distance = toward.length();
-        const speed = distance > 1e-3
-          ? Math.max(0, (velocity.x * toward.x + velocity.z * toward.z) / distance)
-          : Math.hypot(velocity.x, velocity.z);
+        // How fast it was coming at the walker, not how fast it was going: a bus or a train
+        // sliding past with a flank against them is a brush, not a hit. Along the contact
+        // normal (probe toward the vehicle), which is the flank's for a brush and the nose's
+        // for a hit; measured from the vehicle's centre instead, a walker beside a train's
+        // nose was ten metres ahead of it and read as struck head-on.
+        let speed = 0;
+        for (const manifold of contacts) {
+          if (!manifold.points.some((point) => point.penetration > 0)) continue;
+          const normal = manifold.a === probe ? manifold.normal : toward.copy(manifold.normal).negate();
+          speed = Math.max(speed, -(velocity.x * normal.x + velocity.y * normal.y + velocity.z * normal.z));
+        }
         const damage = strikeDamage(speed);
         if (damage <= 0) continue;
         if (!cooldowns.take(body.id, now, STRIKE.cooldown)) continue;

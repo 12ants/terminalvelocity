@@ -110,9 +110,21 @@ export function peerColor(id: string): THREE.Color {
   return new THREE.Color().setHSL((hash * 0.618034) % 1, 0.7, 0.55);
 }
 
-function rideBoxFor(mode: string, kind: string | null): [number, number, number] | null {
+function rideBoxFor(mode: string, kind: string | null, variant: number | null = null): [number, number, number] | null {
   if (FOOT_MODES.has(mode)) return null;
+  // A library model is as long as its entry says: a spawned bus is no saloon-sized box,
+  // which other pages would run into only in its middle.
+  if (mode === 'vehicle' && kind === 'traffic') return libraryBox(variant);
   return (mode === 'vehicle' && kind ? RIDE_BOXES[kind] : RIDE_BOXES[mode]) ?? RIDE_BOXES.car;
+}
+
+/** A box the size of library model `variant`: its length, with a bus's or a motorhome's
+ * width and height once it is long enough to be one. */
+function libraryBox(variant: number | null): [number, number, number] {
+  const length = TRAFFIC_MODELS[variant ?? 0]?.length ?? RIDE_BOXES.traffic[2];
+  if (length >= 8) return [RIDE_BOXES.bus[0], RIDE_BOXES.bus[1], length];
+  if (length >= 5) return [2, 2.4, length];
+  return [RIDE_BOXES.traffic[0], RIDE_BOXES.traffic[1], length];
 }
 
 function createLabel(name: string, color: THREE.Color): THREE.Sprite {
@@ -410,7 +422,7 @@ export class RemoteAvatars {
   private fillSlot(
     avatar: Avatar, slot: Slot, mode: string, kind: string | null, variant: number | null, pitch: number, roll: number,
   ): LoadedVehicle | null {
-    const box = rideBoxFor(mode, kind);
+    const box = rideBoxFor(mode, kind, variant);
     const modelKind = mode === 'vehicle' && kind && MODEL_KINDS.has(kind) ? kind : null;
     const model = modelKind ? this.modelFor(avatar, slot, modelKind, variant) : null;
     const key = !box ? null : modelKind ? (model ? `model:${modelKey(modelKind, variant)}` : 'loading') : box.join('x');
@@ -446,7 +458,7 @@ export class RemoteAvatars {
     avatar.parkRoot.position.set(x, y, z);
     avatar.parkRoot.rotation.set(0, h, 0);
     this.fillSlot(avatar, avatar.park, 'vehicle', peer.parkedKind, peer.parkedVariant, p, l);
-    const [w, hgt, len] = rideBoxFor('vehicle', peer.parkedKind) ?? RIDE_BOXES.car;
+    const [w, hgt, len] = rideBoxFor('vehicle', peer.parkedKind, peer.parkedVariant) ?? RIDE_BOXES.car;
     this.board.solids.push({ id: `${avatar.id}:parked`, peer: avatar.id, walker: false, x, y, z, h, p, l, w, hgt, len });
   }
 
@@ -462,7 +474,7 @@ export class RemoteAvatars {
     const mode = fromPassenger ? 'foot' : this.sample.m ?? peer.mode;
     const kind = this.sample.m === undefined ? peer.kind : this.sample.k ?? null;
     const variant = this.sample.m === undefined ? peer.variant : this.sample.v ?? null;
-    const box = rideBoxFor(mode, kind);
+    const box = rideBoxFor(mode, kind, variant);
     const model = this.fillSlot(avatar, avatar.drive, mode, kind, variant, this.sample.p ?? 0, this.sample.l ?? 0);
     if (model && box) {
       this.board.rides.set(avatar.id, {

@@ -18,13 +18,21 @@ Ordered roughly by what a room of friends would ask for first.
 - **Character choice and pose.** A remote walker is always the default boxman, with idle,
   run and sprint picked from its speed: not the character the player chose, and no jump,
   climb, swim, ball or blob form.
-- **Passenger polish.** Boarding is E near a driven vehicle (there is no on-screen prompt
-  for it yet), and a passenger cannot fire from the seat. Doors do not open and the seated
-  body does not lean with the vehicle's tilt.
+- **Passenger polish.** A passenger cannot fire from the seat. Doors do not open and the
+  seated body does not lean with the vehicle's tilt. Only a driven vehicle can be boarded: a
+  peer's parked one cannot be taken, by seat or by wheel.
+- **A wreck vanishes for the others.** A wrecked vehicle is no longer sent as `c`, so other
+  pages stop drawing it; a burnt-out look for peers needs a flag in the state.
+- **Damage gaps.** The game's own Car takes no crash damage (it is not a gta vehicle). The
+  ambient parked cars cannot be shot from this page, though crashes and peers' shots do
+  wear them. A landing on a static deck or roof counts as an impact, where terrain does not.
+- **Mixed builds in a room.** The library models are centred on their footprint since
+  2026-12-05; a page from before draws a peer's motorhome 2.7 m off where it is.
 - **A driven scattered car is two cars on other pages.** The traffic is seeded per page, so
   the car a peer drives still stands parked on yours beside the drawn one.
 - **No real-room test of any of the vehicle work.** The Apinator secret is not in the
-  container; the state, hit and seat code is unit-tested against a fake service only.
+  container; the state, hit, seat, crash and run-over code is unit-tested against a fake
+  service and a bare physics world only.
 - **A hit that lands while its victim is not looking.** Hits ride the shooter's next state
   frame; a dropped frame drops them.
 - **Chat and finding friends.** Done in the menu and the map's markers. Open: a chat box

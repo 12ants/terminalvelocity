@@ -9,7 +9,7 @@ import { Apinator } from '@apinator/client';
 import type { LocalPoint } from '@/world/types';
 import {
   CHAT_EVENT, channelNameFor, cleanChat, encodeState, parseChatPayload, parseStatePayload, STATE_EVENT,
-  MAX_HIT_DAMAGE, vehicleTarget, type ChatPayload, type Hit, type PeerInfo, type PeerState, type SeatClaim,
+  MAX_HIT_DAMAGE, MAX_HITS_PER_STATE, vehicleTarget, type ChatPayload, type Hit, type PeerInfo, type PeerState, type SeatClaim,
 } from './protocol';
 import { SnapshotBuffer } from './snapshotBuffer';
 
@@ -125,8 +125,9 @@ const IDLE_RESEND_MS = 1000;
  * its frames claim: a shotgun at point-blank twice over. Anyone in the room can send. */
 const HIT_BUDGET_PER_SECOND = 150;
 /** Hits waiting to go out are dropped past this many: a player shooting faster than the
- * state frames leave has nothing more to say that the ones queued do not. */
-const MAX_PENDING_HITS = 8;
+ * state frames leave has nothing more to say that the ones queued do not. Room for a wreck
+ * and the crash that did it to reach every seat of a bus. */
+const MAX_PENDING_HITS = 24;
 
 function sameParked(a: PeerState['c'], b: PeerState['c']): boolean {
   if (!a || !b) return !a && !b;
@@ -215,7 +216,11 @@ export class MultiplayerClient {
     if (!this.joined || !this.channel) return;
     const now = this.now();
     if (now - this.lastSentAt < SEND_INTERVAL_MS) return;
-    const sending = this.pendingHits.length ? { ...state, x: this.pendingHits } : state;
+    // No more hits to a frame than a receiver reads from one (MAX_HITS_PER_STATE); the rest
+    // go with the frames after. A wreck tells each of a bus's passengers at once, and they
+    // were all sent in the one frame, of which every page read the first four.
+    const batch = this.pendingHits.slice(0, MAX_HITS_PER_STATE);
+    const sending = batch.length ? { ...state, x: batch } : state;
     const payload = encodeState(this.options.userId, sending);
     if (this.lastSent && sameState(this.lastSent, payload.s) && now - this.lastSentAt < IDLE_RESEND_MS) return;
     try {
@@ -228,7 +233,7 @@ export class MultiplayerClient {
     // Without the hits: they went out once, and are not part of what "unchanged" means.
     this.lastSent = { ...payload.s, x: undefined };
     this.lastSentAt = now;
-    this.pendingHits = [];
+    this.pendingHits = this.pendingHits.slice(batch.length);
   }
 
   /** Tells `targetId` they were hit, or with `onVehicle` that their vehicle was, on the next

@@ -4414,6 +4414,7 @@ function WorldScene({
     const crashPeaks = new Map<GtaVehicle, number>();
     const crashCooldowns = createCooldowns();
     const walkerStrikes = createWalkerStrikes();
+    const strikeMovers: RigidBody[] = [];
     /** The vehicle whose wreck has already hurt the player, so it is charged for once. */
     let wreckCharged: GtaVehicle | null = null;
     const vehicleOfBody = (body: RigidBody): GtaVehicle | null => {
@@ -4476,7 +4477,14 @@ function WorldScene({
 
       // Run over: on foot, out in the world, and not someone's passenger.
       if (control.mode !== 'foot' || control.seat || insideBusRef.current) return;
-      const strikes = walkerStrikes.check(person.position, physics.bodies(), now, personBodyRef.current);
+      // Only what moves on its own: every building and prop in the world, every step, for
+      // a handful of vehicles, is the cost combat's runOver already learned to avoid.
+      strikeMovers.length = 0;
+      for (const vehicle of allGtaVehicles()) strikeMovers.push(vehicle.body);
+      for (const body of peerBodiesRef.current?.bodies() ?? []) strikeMovers.push(body);
+      for (const body of trainBodiesRef.current?.bodies() ?? []) strikeMovers.push(body);
+      if (busBodyRef.current) strikeMovers.push(busBodyRef.current);
+      const strikes = walkerStrikes.check(person.position, strikeMovers, now, personBodyRef.current);
       for (const strike of strikes) {
         combat.receive(strike.damage);
         // Thrown along the way the vehicle was going, the way a box is (combat's runOver).

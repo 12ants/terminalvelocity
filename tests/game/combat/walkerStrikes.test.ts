@@ -41,6 +41,19 @@ describe('walker strikes', () => {
     expect(createWalkerStrikes().check(feet, [car(1.4, 0, 0, 20)], 0)).toHaveLength(0);
   });
 
+  it('does not count a long train going by a walker beside its nose', () => {
+    const train = createBody({
+      id: 'train',
+      mass: 40000,
+      colliders: [collider(box(1.5, 1.9, 10), new THREE.Vector3(0, 1.9, 0))],
+      // Its flank 0.3 m off the walker's side, its nose just level with them.
+      position: new THREE.Vector3(1.8, 0, -9.5),
+      userData: { category: CATEGORY_TRAINS, carried: true },
+    });
+    train.linearVelocity.set(0, 0, 15);
+    expect(createWalkerStrikes().check(feet, [train], 0)).toHaveLength(0);
+  });
+
   it('ignores a car out of reach, and another walker', () => {
     const strikes = createWalkerStrikes();
     expect(strikes.check(feet, [car(0, -8, 0, 20)], 0)).toHaveLength(0);

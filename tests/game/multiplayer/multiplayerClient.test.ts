@@ -271,6 +271,23 @@ describe('MultiplayerClient', () => {
       expect(channel.triggered.filter((t) => t.event === 'client-state')).toHaveLength(2);
     });
 
+    it('sends no more hits to a frame than a receiver reads, and the rest with the next', () => {
+      const { client, channel, advance, join } = setup();
+      join([{ user_id: 'bo000001' }]);
+      client.update(STATE);
+      for (let i = 0; i < 7; i++) expect(client.sendHit('bo000001', 10, 'wreck')).toBe(true);
+      const sentHits = () => channel.triggered
+        .filter((t) => t.event === 'client-state')
+        .map((t) => (t.data as { s: { x?: Array<{ n: number }> } }).s.x ?? []);
+      for (let frame = 0; frame < 4; frame++) {
+        advance(SEND_INTERVAL_MS);
+        client.update(STATE);
+      }
+      const frames = sentHits().filter((hits) => hits.length > 0);
+      expect(frames.map((hits) => hits.length)).toEqual([4, 3]);
+      expect(frames.flat().map((hit) => hit.n)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    });
+
     it('will not hit someone who is not in the room', () => {
       const { client, join } = setup();
       join([]);

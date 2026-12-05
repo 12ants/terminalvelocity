@@ -8,8 +8,8 @@
  * player summons it (CAR on the HUD), and the simulation keeps its model either way. */
 export const CAR_ENABLED = false;
 
-/** Whether a horse is placed and loaded at all. Off: the horse systems stay available
- * without one standing anywhere in the world. */
+/** Whether the world opens with a horse standing in it. Off: it is loaded and stood beside
+ * the player only once they summon it (the garage's Horse), as the car is. */
 export const HORSE_ENABLED = false;
 
 /** Whether the bonfire camp in the woods is built: the fire, the pills round it and their

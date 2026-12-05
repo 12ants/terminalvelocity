@@ -118,7 +118,7 @@ export function vehicleTarget(id: string): string {
 /** The most a single hit may claim, health points: a shotgun blast's eight pellets at
  * point-blank. Anyone in the room can send a hit, so the victim never takes more. */
 export const MAX_HIT_DAMAGE = 90;
-const MAX_HITS_PER_STATE = 4;
+export const MAX_HITS_PER_STATE = 4;
 
 function parseParked(value: unknown): ParkedVehicle | null {
   if (!value || typeof value !== 'object') return null;
