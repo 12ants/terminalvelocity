@@ -31,7 +31,7 @@ struck through where it stands until the file is next tidied.
 | [Camera](camera.md) | Camera rigs, the opening film and sightlines, with a few items filed beside them. |
 | [Interface](interface.md) | Boarding the car, the boxman's clips, shadow redraws and the HUD notice. |
 | [Testing](testing.md) | Test coverage and the e2e harness. |
-| [Multiplayer](multiplayer.md) | Hosting the relay, remote vehicle models and poses, collisions, chat, shared state. |
+| [Multiplayer](multiplayer.md) | Setting the Apinator secret, remote vehicle models and poses, collisions, chat, shared state. |
 | [Roadmap and proposals](roadmap.md) | The accepted game-systems roadmap and proposals awaiting review. |
 
 Where an item belongs to two topics it lives in one and the other links to it. New work

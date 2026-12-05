@@ -1,14 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cleanName, randomRoomCode, readPlayerName, relayUrl, roomFromSearch, withRoom, writePlayerName,
+  apinatorConfig, cleanName, randomRoomCode, randomUserId, readPlayerName, roomFromSearch, withRoom, writePlayerName,
 } from '@/game/multiplayer/multiplayerConfig';
-import { encodeState, normalizeRoom, parseServerMessage } from '@/game/multiplayer/protocol';
+import {
+  channelNameFor, encodeState, normalizeRoom, parseState, parseStatePayload, roomOfChannel,
+} from '@/game/multiplayer/protocol';
 
 describe('multiplayer config', () => {
-  it('uses the configured relay, else one on the page host', () => {
-    expect(relayUrl('wss://relay.example/', { protocol: 'https:', hostname: 'game.example' })).toBe('wss://relay.example/');
-    expect(relayUrl(undefined, { protocol: 'http:', hostname: '192.168.1.5' })).toBe('ws://192.168.1.5:3001');
-    expect(relayUrl('  ', { protocol: 'https:', hostname: 'game.example' })).toBe('wss://game.example:3001');
+  it('uses the shipped Apinator app, unless the build names another', () => {
+    expect(apinatorConfig({})).toEqual({
+      appKey: 'app_8ab6511499723ba27537e1adf63b181d4d4bfc3a', cluster: 'eu', authEndpoint: '/api/realtime/auth',
+    });
+    expect(apinatorConfig({ VITE_APINATOR_APP_KEY: ' app_x ', VITE_APINATOR_CLUSTER: 'us' })).toMatchObject({ appKey: 'app_x', cluster: 'us' });
+  });
+
+  it('makes a user id the signing endpoint accepts', () => {
+    for (let i = 0; i < 20; i++) expect(randomUserId()).toMatch(/^[a-z0-9]{12}$/);
   });
 
   it('reads a room from the link, and only one the relay would accept', () => {
@@ -38,23 +45,26 @@ describe('multiplayer config', () => {
 });
 
 describe('multiplayer protocol', () => {
-  it('rounds a state to what is worth sending', () => {
-    expect(encodeState({ lng: 18.123456789, lat: 59.987654321, y: 1.23456, h: 0.123456, m: 'foot', k: null })).toEqual({
-      t: 'state', s: { lng: 18.1234568, lat: 59.9876543, y: 1.23, h: 0.123, m: 'foot', k: null },
+  it('rounds a state to what is worth sending, and tags it with the sender', () => {
+    expect(encodeState('u1', { lng: 18.123456789, lat: 59.987654321, y: 1.23456, h: 0.123456, m: 'foot', k: null })).toEqual({
+      u: 'u1', s: { lng: 18.1234568, lat: 59.9876543, y: 1.23, h: 0.123, m: 'foot', k: null },
     });
   });
 
-  it('rejects what is not a message', () => {
-    expect(parseServerMessage('not json')).toBeNull();
-    expect(parseServerMessage('{"t":"nope"}')).toBeNull();
-    expect(parseServerMessage('{"t":"join","id":"1","name":"x"}')).toBeNull();
-    expect(parseServerMessage('{"t":"leave","id":2}')).toEqual({ t: 'leave', id: 2 });
+  it('names a room channel and reads the room back', () => {
+    expect(channelNameFor('abc-1')).toBe('presence-tv-abc-1');
+    expect(roomOfChannel('presence-tv-abc-1')).toBe('abc-1');
+    expect(roomOfChannel('presence-other')).toBeNull();
   });
 
-  it('drops a malformed peer from a welcome rather than the whole welcome', () => {
-    const message = parseServerMessage(JSON.stringify({
-      t: 'welcome', v: 1, id: 1, room: 'r', peers: [{ id: 2, name: 'Bo', s: null }, { id: 'x' }],
-    }));
-    expect(message).toEqual({ t: 'welcome', v: 1, id: 1, room: 'r', peers: [{ id: 2, name: 'Bo', s: null }] });
+  it('rejects what is not a state', () => {
+    const ok = { lng: 18, lat: 59, y: 3, h: 1, m: 'foot', k: null };
+    expect(parseState(ok)).toEqual(ok);
+    expect(parseState({ ...ok, lat: 91 })).toBeNull();
+    expect(parseState({ ...ok, y: Number.NaN })).toBeNull();
+    expect(parseState({ ...ok, m: '<script>' })).toBeNull();
+    expect(parseState({ ...ok, k: undefined })).toEqual(ok);
+    expect(parseStatePayload({ u: 5, s: ok })).toBeNull();
+    expect(parseStatePayload({ u: 'a', s: ok })).toEqual({ id: 'a', state: ok });
   });
 });

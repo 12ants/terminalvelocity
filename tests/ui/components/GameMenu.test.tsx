@@ -93,7 +93,7 @@ describe('GameMenu multiplayer', () => {
     renderMenu({
       multiplayer: {
         room: 'abc123',
-        status: { connection: 'connected', room: 'abc123', peers: [{ id: 2, name: 'Bo' }, { id: 3, name: 'Cy' }], error: null },
+        status: { connection: 'connected', room: 'abc123', peers: [{ id: 'u2', name: 'Bo' }, { id: 'u3', name: 'Cy' }], error: null },
         name: 'Ada',
         onJoin: vi.fn(),
         onCreate: vi.fn(),

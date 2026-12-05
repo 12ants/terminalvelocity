@@ -1,15 +1,45 @@
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { buildDefine } from './build-meta.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+/**
+ * Serves api/realtime/auth.ts under `vite`, where Vercel's functions do not run, so
+ * multiplayer can be tried locally. The secret comes from .env.local (APINATOR_APP_ID,
+ * APINATOR_SECRET); without them the endpoint answers 503 and says what is missing.
+ */
+function realtimeAuthDev(): Plugin {
+  return {
+    name: 'terminalvelocity:realtime-auth-dev',
+    configureServer(server) {
+      for (const [key, value] of Object.entries(loadEnv(server.config.mode, process.cwd(), ''))) {
+        if (key.startsWith('APINATOR_') && process.env[key] === undefined) process.env[key] = value;
+      }
+      server.middlewares.use('/api/realtime/auth', (req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          void server.ssrLoadModule('/api/realtime/auth.ts').then(({ default: handler }) => {
+            const reply = {
+              status(code: number) { res.statusCode = code; return reply; },
+              setHeader(name: string, value: string) { res.setHeader(name, value); },
+              json(body: unknown) { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); },
+            };
+            handler({ method: req.method, url: req.url, body: Buffer.concat(chunks).toString('utf8') }, reply);
+          });
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
   define: buildDefine(),
-  plugins: [react()],
+  plugins: [react(), realtimeAuthDev()],
   publicDir: 'vendor',
   server: {
     port: 3000,

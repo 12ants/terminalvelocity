@@ -20,8 +20,8 @@ export interface Snapshot {
   h: number;
 }
 
-/** Two send intervals and a bit: one late packet still finds a sample past the moment. */
-export const INTERPOLATION_DELAY_MS = 220;
+/** Two send intervals (125 ms) and a bit: one late event still finds a sample past the moment. */
+export const INTERPOLATION_DELAY_MS = 300;
 /** Past the newest sample a peer coasts on its last velocity for this long, then stops.
  * Longer, and a peer whose tab went into the background glides off through a building. */
 const MAX_EXTRAPOLATION_MS = 250;

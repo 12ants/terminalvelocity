@@ -1,15 +1,16 @@
 /**
- * The relay's wire format, client side. The relay (server/relay.mjs) holds the other half;
- * a change here is a change there, and PROTOCOL_VERSION goes up with it.
+ * What players say to each other over Apinator (src/game/multiplayer/multiplayerClient.ts).
+ *
+ * A room is one presence channel, `presence-tv-<room>`: Apinator tracks who is in it, and
+ * every player's state goes out as a `client-state` client event, which only private and
+ * presence channels may send.
  *
  * Positions travel as lng/lat, not local metres: every page measures from its own
  * WORLD_ORIGIN (worldOrigin.ts), and two players in the same room can have booted onto
  * different ones.
  */
 
-export const PROTOCOL_VERSION = 1;
-
-/** One player's body as the others need it to draw them. Short keys: this goes out ten
+/** One player's body as the others need it to draw them. Short keys: this goes out several
  * times a second to every peer in the room. */
 export interface PeerState {
   lng: number;
@@ -26,89 +27,67 @@ export interface PeerState {
 }
 
 export interface PeerInfo {
-  id: number;
+  /** The presence member's user id: random per page load, so a reload is a new player. */
+  id: string;
   name: string;
 }
 
-export type ClientMessage =
-  | { t: 'hello'; v: number; room: string; name: string }
-  | { t: 'state'; s: PeerState };
-
-export type ServerMessage =
-  | { t: 'welcome'; v: number; id: number; room: string; peers: Array<PeerInfo & { s: PeerState | null }> }
-  | { t: 'join'; id: number; name: string }
-  | { t: 'leave'; id: number }
-  | { t: 'state'; id: number; s: PeerState }
-  | { t: 'error'; code: string };
-
+/** Client events must start with `client-` or Apinator refuses them. */
+export const STATE_EVENT = 'client-state';
+const CHANNEL_PREFIX = 'presence-tv-';
 const ROOM_PATTERN = /^[a-z0-9-]{1,32}$/;
+export const MAX_NAME_LENGTH = 20;
 
-/** The room code as the relay will accept it, or null. Same rule as the relay's. */
+/** The room code as the signing endpoint will accept it, or null. */
 export function normalizeRoom(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
   const room = value.trim().toLowerCase();
   return ROOM_PATTERN.test(room) ? room : null;
 }
 
+export function channelNameFor(room: string): string {
+  return `${CHANNEL_PREFIX}${room}`;
+}
+
+/** The room a channel name stands for, or null for a channel that is not one of ours. */
+export function roomOfChannel(channel: string): string | null {
+  return channel.startsWith(CHANNEL_PREFIX) ? normalizeRoom(channel.slice(CHANNEL_PREFIX.length)) : null;
+}
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function parseState(value: unknown): PeerState | null {
+/** A state off the wire, checked: anyone in the room can send one, and a malformed number
+ * would otherwise end up as a NaN in a matrix in the scene. */
+export function parseState(value: unknown): PeerState | null {
   if (!value || typeof value !== 'object') return null;
   const { lng, lat, y, h, m, k } = value as Record<string, unknown>;
-  if (!isFiniteNumber(lng) || !isFiniteNumber(lat) || !isFiniteNumber(y) || !isFiniteNumber(h)) return null;
-  if (typeof m !== 'string') return null;
+  if (!isFiniteNumber(lng) || Math.abs(lng) > 180 || !isFiniteNumber(lat) || Math.abs(lat) > 90) return null;
+  if (!isFiniteNumber(y) || Math.abs(y) > 20_000 || !isFiniteNumber(h) || Math.abs(h) > 10) return null;
+  if (typeof m !== 'string' || !/^[a-z]{1,12}$/.test(m)) return null;
+  if (k != null && (typeof k !== 'string' || !/^[a-z]{1,12}$/.test(k))) return null;
   return { lng, lat, y, h, m, k: typeof k === 'string' ? k : null };
 }
 
-function parsePeer(value: unknown): (PeerInfo & { s: PeerState | null }) | null {
-  if (!value || typeof value !== 'object') return null;
-  const { id, name, s } = value as Record<string, unknown>;
-  if (!isFiniteNumber(id) || typeof name !== 'string') return null;
-  return { id, name, s: s == null ? null : parseState(s) };
+/** The payload of a state event: the sender's id rides along because the SDK hands a
+ * handler only the data, not who sent it. It is a label, not a credential. */
+export interface StatePayload {
+  u: string;
+  s: PeerState;
 }
 
-/**
- * A relay message, checked: the relay sanitises what it passes on, but a relay is a server
- * somebody else may run, and a malformed number would otherwise end up as a NaN in a
- * matrix in the scene.
- */
-export function parseServerMessage(text: string): ServerMessage | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (!raw || typeof raw !== 'object') return null;
-  const message = raw as Record<string, unknown>;
-  switch (message.t) {
-    case 'welcome': {
-      if (!isFiniteNumber(message.id) || typeof message.room !== 'string' || !Array.isArray(message.peers)) return null;
-      const peers = message.peers.map(parsePeer).filter((peer) => peer !== null);
-      return { t: 'welcome', v: isFiniteNumber(message.v) ? message.v : 0, id: message.id, room: message.room, peers };
-    }
-    case 'join':
-      return isFiniteNumber(message.id) && typeof message.name === 'string'
-        ? { t: 'join', id: message.id, name: message.name } : null;
-    case 'leave':
-      return isFiniteNumber(message.id) ? { t: 'leave', id: message.id } : null;
-    case 'state': {
-      const s = parseState(message.s);
-      return isFiniteNumber(message.id) && s ? { t: 'state', id: message.id, s } : null;
-    }
-    case 'error':
-      return typeof message.code === 'string' ? { t: 'error', code: message.code } : null;
-    default:
-      return null;
-  }
+export function parseStatePayload(value: unknown): { id: string; state: PeerState } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { u, s } = value as Record<string, unknown>;
+  const state = parseState(s);
+  return typeof u === 'string' && state ? { id: u, state } : null;
 }
 
 /** Rounded to what is worth sending: 1e-7 degrees is about a centimetre. */
-export function encodeState(state: PeerState): ClientMessage {
+export function encodeState(userId: string, state: PeerState): StatePayload {
   return {
-    t: 'state',
+    u: userId,
     s: {
       lng: Math.round(state.lng * 1e7) / 1e7,
       lat: Math.round(state.lat * 1e7) / 1e7,

@@ -491,7 +491,7 @@ export interface TerminalVelocityRuntime {
    * and swapped in, and what the player is doing. Off by default, and nothing is formatted
    * while it is. */
   setSystemLog(on: boolean): void;
-  /** Joins a multiplayer room on a relay (server/relay.mjs), leaving any room already in;
+  /** Joins a multiplayer room over Apinator, leaving any room already in;
    * null leaves. Progress and who else is there come back through onMultiplayer. */
   setMultiplayer(session: MultiplayerSession | null): void;
   /** A number key: draws that weapon, or puts it away if it is the one in hand. */
