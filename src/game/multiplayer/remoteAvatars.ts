@@ -22,9 +22,9 @@ const MODEL_KINDS = new Set(['sedan', 'helicopter', 'airplane', 'winnebago']);
  * for a kind with no model here. The materials are the template's, shared with every other
  * copy, so a peer's ride must never dispose them. Imported on demand: the loaders pull in
  * the vehicle catalog and are not needed until a peer actually drives one. */
-async function loadVehicleScene(kind: string): Promise<THREE.Object3D | null> {
+export async function loadVehicleScene(kind: string): Promise<THREE.Object3D | null> {
   if (!MODEL_KINDS.has(kind)) return null;
-  const [{ instantiateGtaVehicleScene }, { GTA_VEHICLES }] = await Promise.all([
+  const [{ instantiateGtaVehicleScene, readGtaVehicleMetadata }, { GTA_VEHICLES }] = await Promise.all([
     import('@/game/vehicles/gtaVehicleModel'),
     import('@/game/vehicles/gtaVehicleCatalog'),
   ]);
@@ -33,7 +33,12 @@ async function loadVehicleScene(kind: string): Promise<THREE.Object3D | null> {
     const { prepareWinnebagoScene } = await import('@/game/vehicles/winnebagoModel');
     return prepareWinnebagoScene(scene).scene;
   }
-  scene.scale.setScalar(GTA_VEHICLES[kind as 'sedan'].scale);
+  const scale = GTA_VEHICLES[kind as 'sedan'].scale;
+  // The GLB carries its physics hull as opaque boxes and spheres in the scene. The local
+  // vehicle hides them as it reads its metadata; a peer's copy skipped that read, so the
+  // hull showed as a solid block inside the car. Unparented and untransformed, as it needs.
+  readGtaVehicleMetadata(scene, scale);
+  scene.scale.setScalar(scale);
   const holder = new THREE.Group();
   holder.add(scene);
   return holder;
