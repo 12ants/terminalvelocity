@@ -41,6 +41,33 @@ The runtime's side is `TerminalVelocityRuntime.setMultiplayer(session | null)` a
 Positions go over the wire as lng/lat, never local metres: every page measures from its
 own `WORLD_ORIGIN`, and two players in one room can have booted onto different ones.
 
+## Sharing a vehicle, bumping into each other, shooting each other
+
+Everything below rides the one `client-state` frame, so the 8-a-second budget does not grow.
+
+- **Seats.** One player drives; the others sit in seats numbered from 1, a pair to a row behind
+  the driver (`vehicleSeats.ts`). Capacity follows the vehicle: sedan 4, winnebago 6,
+  helicopter 4, airplane 2, and the scattered cars by length (under 5 m 4, under 9 m 6,
+  longer 10). A passenger walks up to a driven vehicle and presses E; the claim is `s: {o, i}`
+  (driver's id, seat) on its own state. Nobody decides a contested seat: every page applies
+  the same rule to the same claims, lowest id wins, and the loser steps out.
+  A passenger is seated at the seat's world position of the vehicle **as drawn**
+  (`seatWorldPosition`), the same call on every page, and gets out when the driver does.
+- **The vehicle outlives the driver.** `c` is the vehicle last driven, standing where it was
+  left, so a peer who gets out leaves the car in the world for everyone.
+- **Tilt and model.** `p`/`l` are pitch and roll, `v` the scattered car's model (index into
+  `TRAFFIC_MODELS`). The physics hull of a model is hidden when it is drawn for a peer.
+- **Collisions.** Each page owns its own car and body. It gives the peers it draws a carried
+  physics body (`peerBodies.ts`, as `trainBodies.ts` does for trains): its car, its walker
+  and its props meet them as they meet a wall of their weight. A page only ever feels what
+  it can see.
+- **Friendly fire.** The shooter's page finds a peer with the same ray the weapons use and
+  sends the damage in `x: [{t, a, w, n}]` on its next state; a shotgun blast is one hit.
+  The **victim's** page applies it (`combat.receive`), after checking it is addressed to
+  it, has a new sequence number, is at most 90 and within a per-sender budget of 150 HP a
+  second. Only a walker can be hit: a vehicle is an obstacle, so a driver is never hurt by
+  someone it has no way to shoot back at.
+
 ## Setting it up
 
 The app key (`app_8ab6…`, cluster `eu`) is public and is the default in

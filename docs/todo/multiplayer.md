@@ -18,11 +18,17 @@ Ordered roughly by what a room of friends would ask for first.
 - **Character choice and pose.** A remote walker is always the default boxman, with idle,
   run and sprint picked from its speed: not the character the player chose, and no jump,
   climb, swim, ball or blob form.
-- **Collisions between players.** Remote bodies are not in the physics world.
+- **Passenger polish.** Boarding is E near a driven vehicle (there is no on-screen prompt
+  for it yet), and a passenger cannot fire from the seat. Doors do not open and the seated
+  body does not lean with the vehicle's tilt.
+- **A driven scattered car is two cars on other pages.** The traffic is seeded per page, so
+  the car a peer drives still stands parked on yours beside the drawn one.
+- **No real-room test of any of the vehicle work.** The Apinator secret is not in the
+  container; the state, hit and seat code is unit-tested against a fake service only.
+- **A hit that lands while its victim is not looking.** Hits ride the shooter's next state
+  frame; a dropped frame drops them.
 - **Chat and finding friends.** Done in the menu and the map's markers. Open: a chat box
   that is usable while driving (it lives in the game menu, with the game paused), friend
   markers that move while the map is open, and a marker on the minimap or compass.
-- **A shared car.** Everyone starts together but rides their own car; seats in one
-  vehicle need an authority rule for its physics.
 - **Shared world state.** Time of day, traffic, enemies, places and quests are each
   player's own. Any of these needs an authority rule first.
