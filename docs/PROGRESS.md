@@ -52,11 +52,13 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Multiplayer (2026-12-05)
 
-- Rooms of up to 32 players who see each other: a `?room=` link or the game menu's
-  Multiplayer section joins one, the address bar keeps it as the invite link, and the HUD
-  says who joins and leaves. Peers are drawn as the boxman on foot and a tinted box of the
-  vehicle's size otherwise, with a name tag, interpolated 220 ms behind. A Node `ws` relay
-  (`server/relay.mjs`, `pnpm mp:server`) passes states on; it is not deployed yet. See
+- Rooms of players who see each other: a `?room=` link or the game menu's Multiplayer
+  section joins one, the address bar keeps it as the invite link, and the HUD says who
+  joins and leaves. Peers are drawn as the boxman on foot and a tinted box of the
+  vehicle's size otherwise, with a name tag, interpolated 300 ms behind. Transport is
+  Apinator (a presence channel per room, `client-state` client events); joins are signed
+  by `api/realtime/auth.ts`, which needs `APINATOR_APP_ID` and `APINATOR_SECRET` set. A
+  first slice on a self-hosted Node relay was replaced by this the same day. See
   [`multiplayer.md`](multiplayer.md) and
   [`logs/2026-12-05-multiplayer-rooms.md`](logs/2026-12-05-multiplayer-rooms.md).
 

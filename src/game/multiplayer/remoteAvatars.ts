@@ -35,8 +35,10 @@ const LABEL_LIFT = 0.45;
 
 /** A colour per peer, spread round the wheel by the golden angle so neighbours in join
  * order never look alike. */
-export function peerColor(id: number): THREE.Color {
-  return new THREE.Color().setHSL((id * 0.618034) % 1, 0.7, 0.55);
+export function peerColor(id: string): THREE.Color {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return new THREE.Color().setHSL((hash * 0.618034) % 1, 0.7, 0.55);
 }
 
 function rideBoxFor(mode: string, kind: string | null): [number, number, number] | null {
@@ -75,7 +77,7 @@ function createLabel(name: string, color: THREE.Color): THREE.Sprite {
 }
 
 interface Avatar {
-  id: number;
+  id: string;
   root: THREE.Group;
   label: THREE.Sprite;
   name: string;
@@ -96,7 +98,7 @@ const BOX_GEOMETRY = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 
 export class RemoteAvatars {
   readonly group = new THREE.Group();
-  private readonly avatars = new Map<number, Avatar>();
+  private readonly avatars = new Map<string, Avatar>();
   private readonly sample: Omit<Snapshot, 't'> = { x: 0, y: 0, z: 0, h: 0 };
 
   constructor(private readonly loadBody: () => Promise<BoxmanModel> = () => loadBoxmanModel()) {
@@ -108,7 +110,7 @@ export class RemoteAvatars {
   }
 
   /** Brings the scene in line with `peers` and draws each at local time `now`. */
-  update(peers: ReadonlyMap<number, RemotePeer>, now: number, dt: number): void {
+  update(peers: ReadonlyMap<string, RemotePeer>, now: number, dt: number): void {
     for (const [id, avatar] of this.avatars) {
       if (!peers.has(id)) this.remove(avatar);
     }

@@ -1,24 +1,36 @@
 /**
- * Where the relay is, which room to join, and what to be called: the page's half of a
+ * Which Apinator app to use, which room to join, and what to be called: the page's half of a
  * multiplayer session, read from the URL, the build and localStorage.
  */
 import { normalizeRoom } from './protocol';
 
-/** The port `pnpm mp:server` listens on unless PORT says otherwise. */
-export const DEV_RELAY_PORT = 3001;
 const NAME_KEY = 'terminalvelocity.multiplayer.name';
 const MAX_NAME_LENGTH = 20;
 
 /**
- * The relay's URL: the build's VITE_MULTIPLAYER_URL if it was given one, otherwise a relay
- * on the page's own host at DEV_RELAY_PORT, which is where `pnpm mp:server` is during
- * development (and lets a phone on the LAN join a dev server by its address). A production
- * build without the variable would try that too and fail to connect, which the HUD says.
+ * An Apinator app key is the public half of its credentials (it ships in every page that
+ * connects), so it lives here as a default, with the build's `VITE_APINATOR_APP_KEY` taking
+ * over for another app. The secret never appears in the client: it signs room joins on the
+ * server, in api/realtime/auth.ts.
  */
-export function relayUrl(configured: string | undefined, location: Pick<Location, 'protocol' | 'hostname'>): string {
-  if (configured && configured.trim()) return configured.trim();
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${location.hostname || '127.0.0.1'}:${DEV_RELAY_PORT}`;
+export const DEFAULT_APINATOR_APP_KEY = 'app_8ab6511499723ba27537e1adf63b181d4d4bfc3a';
+export const DEFAULT_APINATOR_CLUSTER = 'eu';
+export const AUTH_ENDPOINT = '/api/realtime/auth';
+
+export function apinatorConfig(env: { VITE_APINATOR_APP_KEY?: string; VITE_APINATOR_CLUSTER?: string }) {
+  return {
+    appKey: env.VITE_APINATOR_APP_KEY?.trim() || DEFAULT_APINATOR_APP_KEY,
+    cluster: env.VITE_APINATOR_CLUSTER?.trim() || DEFAULT_APINATOR_CLUSTER,
+    authEndpoint: AUTH_ENDPOINT,
+  };
+}
+
+/** A player id for this page load. Not stored: a reload is a new player, and two tabs of
+ * one browser must not be the same one. */
+export function randomUserId(random: () => number = Math.random): string {
+  let id = '';
+  for (let i = 0; i < 12; i++) id += Math.floor(random() * 36).toString(36);
+  return id;
 }
 
 /** The room a `?room=` link asks for, or null. */

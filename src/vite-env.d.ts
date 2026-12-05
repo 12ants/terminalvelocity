@@ -4,7 +4,8 @@
 declare const __BUILD_TIME__: string;
 
 interface ImportMetaEnv {
-  /** The multiplayer relay's WebSocket URL (server/relay.mjs). Unset, the page looks for
-   * one on its own host at port 3001: see multiplayerConfig.relayUrl. */
-  readonly VITE_MULTIPLAYER_URL?: string;
+  /** The Apinator app key and cluster multiplayer connects to; see multiplayerConfig.ts
+   * for the defaults. Public values: the secret is server-side only. */
+  readonly VITE_APINATOR_APP_KEY?: string;
+  readonly VITE_APINATOR_CLUSTER?: string;
 }

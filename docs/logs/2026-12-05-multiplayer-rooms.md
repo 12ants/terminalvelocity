@@ -74,7 +74,7 @@ few unreadable pixels under the retro look's 448 lines; 0.085 reads at any range
 ```
 pnpm check                                  # lint clean, typecheck clean, 300 files, 3530 tests (3 skipped)
 playwright test e2e/multiplayer.spec.ts     # 1 passed (1.9 min)
-pnpm test:lean                              # check as above, then 10 @lean specs passed (8.0 min)
+pnpm test:lean                              # check (300 files, 3532 tests) then 10 @lean specs passed (8.6 min)
 ```
 
 Looked at in the browser: two pages in one room, Bo's view shows Ada's boxman 7 m ahead
@@ -83,3 +83,25 @@ with her name tag (screenshots taken locally, not committed).
 ## Follow-ups
 
 In [`todo/multiplayer.md`](../todo/multiplayer.md).
+
+## Update: moved onto Apinator (same day)
+
+Asked to use Apinator instead of hosting a relay. Its client SDK only lets clients
+trigger events on private and presence channels, and those need a server-signed auth
+call using the app's secret, so "just the app key" cannot carry player state. The result:
+
+- A room is the presence channel `presence-tv-<room>`; presence replaces the relay's
+  welcome/join/leave and carries names. State is the `client-state` event, with the
+  sender's id in the payload because the SDK's handlers get only the data.
+- `api/realtime/auth.ts` (Vercel function, mounted by `vite.config.ts` under `pnpm dev`)
+  signs joins, only for `presence-tv-` rooms, with the id and name from the auth URL's
+  query (the SDK posts only the socket and channel). The secret is never in the page.
+- The Node relay, `ws`, the relay tests and the two-browser spec were deleted. Peer ids
+  are now strings (presence user ids, random per page load).
+- Send rate 10 Hz to 8 Hz and the interpolation delay 220 to 300 ms: the service's
+  client-event limit is undocumented, so this stays under the usual 10 a second.
+
+Verification: `pnpm typecheck` and `pnpm lint` clean; new unit tests for the client (against
+a fake Apinator), the protocol, config and the auth handler. A probe connected to
+Apinator's eu cluster with the public app key and subscribed to a public channel. **A
+presence join has not been run: the app secret is not in the repository.**

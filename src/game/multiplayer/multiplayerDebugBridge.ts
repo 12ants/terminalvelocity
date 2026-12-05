@@ -9,7 +9,7 @@ import { isDevModeRequested } from '@/game/devMode';
 import type { LocalPoint } from '@/world/types';
 
 export interface RemotePlayerSnapshot {
-  id: number;
+  id: string;
   name: string;
   visible: boolean;
   x: number;

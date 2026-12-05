@@ -2352,14 +2352,14 @@ describe('App multiplayer', () => {
     window.history.replaceState({}, '', '?room=Abc-1');
     try {
       render(<App />);
-      expect(runtime.setMultiplayer).toHaveBeenLastCalledWith(expect.objectContaining({ room: 'abc-1', name: 'Guest' }));
+      expect(runtime.setMultiplayer).toHaveBeenLastCalledWith(expect.objectContaining({ room: 'abc-1', name: 'Guest', cluster: 'eu', authEndpoint: '/api/realtime/auth' }));
       const status = (peers: MultiplayerStatus['peers']): MultiplayerStatus => ({ connection: 'connected', room: 'abc-1', peers, error: null });
       // Who was already there is not news.
-      act(() => captured.onMultiplayer?.(status([{ id: 1, name: 'Bo' }])));
+      act(() => captured.onMultiplayer?.(status([{ id: 'u1', name: 'Bo' }])));
       expect(hudNotice()).toBeNull();
-      act(() => captured.onMultiplayer?.(status([{ id: 1, name: 'Bo' }, { id: 2, name: 'Cy' }])));
+      act(() => captured.onMultiplayer?.(status([{ id: 'u1', name: 'Bo' }, { id: 'u2', name: 'Cy' }])));
       expect(hudNotice()).toHaveTextContent('Cy joined');
-      act(() => captured.onMultiplayer?.(status([{ id: 2, name: 'Cy' }])));
+      act(() => captured.onMultiplayer?.(status([{ id: 'u2', name: 'Cy' }])));
       expect(hudNotice()).toHaveTextContent('Bo left');
     } finally {
       window.history.replaceState({}, '', previousUrl);

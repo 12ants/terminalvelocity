@@ -1,5 +1,5 @@
 /**
- * The room in the scene: sends the player's state to the relay and draws everyone else.
+ * The room in the scene: sends the player's state to the room and draws everyone else.
  *
  * Its own component under the Canvas, beside WorldScene rather than inside its frame
  * callback, so multiplayer adds one small frame callback and nothing to the world's. It
@@ -15,7 +15,7 @@ import { installMultiplayerDebugBridge } from './multiplayerDebugBridge';
 import { lngLatToLocal } from '@/world/geo';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
 
-const NO_PEERS: ReadonlyMap<number, RemotePeer> = new Map();
+const NO_PEERS: ReadonlyMap<string, RemotePeer> = new Map();
 
 export function RemotePlayersLayer({
   getClient,

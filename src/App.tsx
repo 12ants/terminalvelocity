@@ -88,7 +88,7 @@ import { CAMP_LOCATION } from '@/game/quests/bonfireCamp';
 import { GameMenu } from '@/ui/components/GameMenu';
 import type { MultiplayerSession, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import {
-  randomRoomCode, readPlayerName, relayUrl, roomFromSearch, withRoom, writePlayerName,
+  apinatorConfig, randomRoomCode, randomUserId, readPlayerName, roomFromSearch, withRoom, writePlayerName,
 } from '@/game/multiplayer/multiplayerConfig';
 import { TouchControls } from '@/ui/components/TouchControls';
 import { VehicleSpawnMenu } from '@/ui/components/VehicleSpawnMenu';
@@ -432,14 +432,15 @@ export default function App() {
   const [multiplayerRoom, setMultiplayerRoom] = useState<string | null>(() => roomFromSearch(window.location.search));
   const [playerName, setPlayerName] = useState(() => readPlayerName(localStorage));
   const [multiplayerStatus, setMultiplayerStatus] = useState<MultiplayerStatus | null>(null);
+  const [userId] = useState(() => randomUserId());
   const multiplayerSession: MultiplayerSession | null = useMemo(() => (multiplayerRoom
-    ? { url: relayUrl(import.meta.env.VITE_MULTIPLAYER_URL, window.location), room: multiplayerRoom, name: playerName || 'Guest' }
-    : null), [multiplayerRoom, playerName]);
+    ? { ...apinatorConfig(import.meta.env), room: multiplayerRoom, name: playerName || 'Guest', userId }
+    : null), [multiplayerRoom, playerName, userId]);
   /** Read by the runtime's mount effect, which can run again and make a new runtime: the
    * room has to follow the player onto it. */
   const multiplayerSessionRef = useRef(multiplayerSession);
   /** Who was in the room at the last status, to announce arrivals and departures. */
-  const knownPeersRef = useRef<Map<number, string> | null>(null);
+  const knownPeersRef = useRef<Map<string, string> | null>(null);
   const announceMultiplayer = useCallback((next: MultiplayerStatus | null) => {
     setMultiplayerStatus(next);
     if (!next || next.connection !== 'connected') {

@@ -11,10 +11,12 @@ const CONNECTION_LABELS: Record<MultiplayerStatus['connection'], string> = {
 };
 
 const ERROR_LABELS: Record<string, string> = {
-  version: 'The server runs another version of the game.',
-  'room-full': 'That room is full.',
-  'bad-room': 'That is not a room code.',
-  'bad-url': 'The server address is not valid.',
+  'auth-refused': 'The server refused this room code.',
+  'auth-failed': 'Could not reach the sign-in for rooms. Is multiplayer set up on this server?',
+  'bad-key': 'The Apinator app key is not valid.',
+  'bad-config': 'Multiplayer is not configured.',
+  unavailable: 'Cannot reach the multiplayer service.',
+  refused: 'The multiplayer service turned this connection away.',
 };
 
 interface MultiplayerPanelProps {
