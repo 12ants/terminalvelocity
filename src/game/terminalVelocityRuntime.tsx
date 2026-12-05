@@ -58,7 +58,7 @@ import type { ParkedVehicle, PeerState, SeatClaim } from '@/game/multiplayer/pro
 import { createPeerBodies, type PeerBodies } from '@/game/multiplayer/peerBodies';
 import { bodyTilt, driverSeat, trafficVariant, vehicleCapacity } from '@/game/multiplayer/localRide';
 import { seatWorldPosition, type LocalSeating, type RideBoard, type RidePose } from '@/game/multiplayer/remoteAvatars';
-import { freeSeat, seatPosition } from '@/game/multiplayer/vehicleSeats';
+import { freeSeat, seatPosition, seatStatus } from '@/game/multiplayer/vehicleSeats';
 import { RemotePlayersLayer } from '@/game/multiplayer/RemotePlayersLayer';
 import type { LngLat, LocalPoint, WorldData, WorldDataCorridor, WorldLabel, WorldRoad, WorldSource } from '@/world/types';
 import { roadElevationAtPoint } from '@/world/roads/roadElevationProfile';
@@ -3780,11 +3780,13 @@ function WorldScene({
       if (!claim) return;
       const self = control.multiplayer?.selfId;
       const ride = control.board?.rides.get(claim.o);
-      const held = self ? control.board?.seats.get(self) : undefined;
-      if (!self || !ride || !held || held.owner !== claim.o || held.seat !== claim.i) {
-        leaveSeat(ride || !self ? 'That seat is taken.' : 'The ride is over.');
+      const status = self && control.board ? seatStatus(self, claim, !!ride, control.board.seats) : 'gone';
+      if (status === 'gone' || status === 'lost') {
+        leaveSeat(status === 'lost' ? 'That seat is taken.' : 'The ride is over.');
         return;
       }
+      // Pending: the board does not list the claim yet. Keep the seat, where the ride puts it.
+      if (!ride) return;
       seatWorldPosition(ride, claim.i, person.position);
       person.rotation.set(0, ride.h, 0);
       personHeadingRef.current = ride.h;
@@ -5095,6 +5097,10 @@ function WorldScene({
     // (bounded) of them this real frame is owed — see SIMULATION.fixedDt. `dt` here
     // shadows the outer per-frame delta for the rest of this block only; camera, HUD and
     // every other visual-only concern below this loop keeps using the real one.
+    // Other players, as drawn this frame, once per frame with the frame's own delta: the avatars
+    // move once per frame, so a pose set every tick would read as no movement on all but the
+    // first, and a tick's delta would overstate the speed.
+    if (fixedStepsThisFrame.steps > 0) peerBodiesRef.current?.update(control.board?.solids ?? [], dt);
     for (let fixedStep = 0; fixedStep < fixedStepsThisFrame.steps; fixedStep += 1) {
     const dt = SIMULATION.fixedDt;
     const phaseAtFrameStart = busLifecycleRef.current.phase;
@@ -6037,10 +6043,6 @@ function WorldScene({
         const around = playerBody(control.mode, bus).position;
         trainBodies.update(trainLayer.placeNear(tickTime, around.x, around.z, TRAIN_BODY_REACH), around, dt);
       }
-
-      // Other players, as drawn this frame, once per frame: the avatars move per frame, and
-      // a pose set every tick would read as no movement on all but the first.
-      if (fixedStep === 0) peerBodiesRef.current?.update(control.board?.solids ?? [], dt);
 
       // The fight, before the step: a prop shot loose this tick falls in this tick's step.
       const combat = combatRef.current;

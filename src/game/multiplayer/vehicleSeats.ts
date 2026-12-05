@@ -88,3 +88,22 @@ export function freeSeat(
   }
   return null;
 }
+
+/** What a passenger's own page should do with its seat this frame. The board is built by a
+ * layer that runs after the frame that sat the passenger down, so a board that does not
+ * list the claim yet is no reason to get out: only a ride that is gone, or someone else
+ * standing on the seat, is. */
+export function seatStatus(
+  self: string,
+  claim: { o: string; i: number },
+  rideDriven: boolean,
+  standing: ReadonlyMap<string, SeatClaimOf>,
+): 'sit' | 'pending' | 'lost' | 'gone' {
+  if (!rideDriven) return 'gone';
+  const held = standing.get(self);
+  if (held && held.owner === claim.o && held.seat === claim.i) return 'sit';
+  for (const other of standing.values()) {
+    if (other.id !== self && other.owner === claim.o && other.seat === claim.i) return 'lost';
+  }
+  return 'pending';
+}

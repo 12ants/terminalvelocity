@@ -122,6 +122,15 @@ describe('RemoteAvatars', () => {
     expect(avatars.snapshot()[0]).toMatchObject({ x: 10, z: -5 });
   });
 
+  it('gives a walker a solid, but not a passenger whose seat is not standing', () => {
+    const avatars = new RemoteAvatars(noBody, noVehicle);
+    const walker = peer('p1');
+    const rider = peer('p2');
+    rider.seat = { o: 'ghost', i: 1 };
+    avatars.update(new Map([['p1', walker], ['p2', rider]]), 0, 0);
+    expect(avatars.board.solids.map((solid) => [solid.id, solid.walker])).toEqual([['p1', true]]);
+  });
+
   it('changes ride when the drawn position reaches the car, not when the state arrives', () => {
     const avatars = new RemoteAvatars(noBody, noVehicle);
     const buffer = new SnapshotBuffer();

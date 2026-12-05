@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { freeSeat, seatCapacity, seatPosition, standingClaims } from '@/game/multiplayer/vehicleSeats';
+import { freeSeat, seatCapacity, seatPosition, seatStatus, standingClaims } from '@/game/multiplayer/vehicleSeats';
 
 describe('seatCapacity', () => {
   it('sizes the seats to the vehicle', () => {
@@ -57,5 +57,19 @@ describe('freeSeat', () => {
     const full = standingClaims([1, 2, 3].map((seat) => ({ id: `p${seat}`, owner: 'd', seat })), () => 4);
     expect(freeSeat('d', 4, full)).toBeNull();
     expect(freeSeat('other', 4, full)).toBe(1);
+  });
+});
+
+describe('seatStatus', () => {
+  const standing = (...claims: Array<[string, string, number]>) => new Map(claims.map(([id, owner, seat]) => [id, { id, owner, seat }]));
+  it('sits while the board holds the claim', () => {
+    expect(seatStatus('me', { o: 'drv', i: 1 }, true, standing(['me', 'drv', 1]))).toBe('sit');
+  });
+  it('waits, rather than getting out, while the board has not heard of the claim yet', () => {
+    expect(seatStatus('me', { o: 'drv', i: 1 }, true, standing())).toBe('pending');
+  });
+  it('loses the seat to someone else standing on it, and with the ride', () => {
+    expect(seatStatus('me', { o: 'drv', i: 1 }, true, standing(['you', 'drv', 1]))).toBe('lost');
+    expect(seatStatus('me', { o: 'drv', i: 1 }, false, standing(['me', 'drv', 1]))).toBe('gone');
   });
 });

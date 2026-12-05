@@ -472,7 +472,9 @@ export class RemoteAvatars {
     }
     const onFoot = box === null;
     const [w, hgt, len] = box ?? WALKER_BOX;
-    this.board.solids.push({
+    // A passenger whose seat is not standing is drawn here as a walker, but is in a car on its own
+    // page: a solid there would be a box inside the driver's real vehicle.
+    if (!peer.seat) this.board.solids.push({
       id: avatar.id, peer: avatar.id, walker: onFoot, x, y, z, h: this.sample.h, p: this.sample.p ?? 0, l: this.sample.l ?? 0, w, hgt, len,
     });
     // A driver in a modelled vehicle sits in it, at the wheel; in a box there is nobody to see.
