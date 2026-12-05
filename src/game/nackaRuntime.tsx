@@ -1141,11 +1141,18 @@ const FRAME_PRIME_BUDGET_MS = 1;
 const BUILD_PROGRESS_INTERVAL_MS = 120;
 /**
  * Milliseconds between the frames drawn of a world filling in over its ground under the
- * curtain or the title. A frame drawn there is the build's time (drawWorldRef), and every
- * frame drawn took the build down to a third of its pace under software rendering; four a
- * second shows it growing for a few percent of the main thread.
+ * curtain or the title, at the least. A frame drawn there is the build's time
+ * (drawWorldRef): every frame drawn took the build down to a third of its pace under
+ * software rendering. Four a second shows it growing on a GPU for next to nothing.
  */
 const PREVIEW_FRAME_INTERVAL_MS = 250;
+/**
+ * And never more of the main thread than this share: the wait after a preview frame is
+ * its own draw time over the share. Under software rendering a frame of the whole world is
+ * a few hundred milliseconds, and four of them a second added 64% to a load (measured
+ * 2026-12-05, Nacka, SwiftShader); there it backs off to a frame every second or two.
+ */
+const PREVIEW_DRAW_SHARE = 0.12;
 /** Share of the loading bar given to fetching and decoding; the rest is the build.
  * Roughly how the two split in practice on a cold start. */
 const FETCH_PROGRESS_SHARE = 0.4;
@@ -1997,6 +2004,8 @@ function WorldScene({
   /** Whether the load under the curtain has its ground in the scene (RuntimeStatus.groundShown). */
   const groundShownRef = useRef(false);
   const lastPreviewFrameAtRef = useRef(0);
+  /** The wait before the next preview frame (PREVIEW_DRAW_SHARE). */
+  const previewFrameGapRef = useRef(PREVIEW_FRAME_INTERVAL_MS);
   /**
    * The opening ride runs exactly once per runtime, whatever happens to it: 'pending'
    * until the first world is on screen, 'running' while the route is being resolved,
@@ -6970,8 +6979,12 @@ function WorldScene({
       // A world filling in over its ground is drawn, but sparingly (PREVIEW_FRAME_INTERVAL_MS).
       if (!groundShownRef.current) return;
       const now = performance.now();
-      if (now - lastPreviewFrameAtRef.current < PREVIEW_FRAME_INTERVAL_MS) return;
-      lastPreviewFrameAtRef.current = now;
+      if (now - lastPreviewFrameAtRef.current < previewFrameGapRef.current) return;
+      state.gl.render(state.scene, state.camera);
+      const end = performance.now();
+      lastPreviewFrameAtRef.current = end;
+      previewFrameGapRef.current = Math.max(PREVIEW_FRAME_INTERVAL_MS, (end - now) / PREVIEW_DRAW_SHARE);
+      return;
     }
     programPrimerRef.current?.pump(FRAME_PRIME_BUDGET_MS, false);
     state.gl.render(state.scene, state.camera);
