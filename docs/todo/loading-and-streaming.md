@@ -13,8 +13,11 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
 - **Houses are not the load-in bottleneck; surfaces are** (measured 2026-12-03,
   `pnpm perf:build`, Nacka, flat world). A full build is ~8 s over ~4450 slices, of which
   the near tier is 53 buildings and the skyline ~0.3 s; the rest is roads (889), parks
-  (477), water and ground. The first-load world swaps in only at commit, so reordering the
-  build cannot make houses appear sooner — the lever is cutting total build work, chiefly
+  (477), water and ground. Since 2026-12-05 a curtained load goes into the scene from its
+  ground on and fills in over it (`RebuildOptions.preview`,
+  [`logs/2026-12-05-ground-first-slopes-patterns.md`](../logs/2026-12-05-ground-first-slopes-patterns.md)),
+  so build order now decides what shows first; the houses come after the surfaces, and the
+  lever for them is still cutting total build work, chiefly
   the cross-snapshot surface reuse below. `buildBuildingsInto` was trimmed (one
   `buildingRecord` per building instead of two, the memoized terrain index reused); the
   fingerprint is unchanged (`453b6234`), so it is a tidy-up, not a speed-up.

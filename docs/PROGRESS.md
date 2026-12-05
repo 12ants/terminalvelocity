@@ -146,6 +146,11 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   and rule ids are never reused.
 ## Physics
 
+- **The walker keeps to slopes** (2026-12-05, `game/player/groundFollow.ts`): its ground
+  snap eased every change of ground, a slope's included, and trailed a steady slope by its
+  rate times the time constant (a run down a 20% hill floated ~0.3 m). A slope's change is
+  now ridden exactly; only the bob and real steps are eased. A resting sphere no longer sits
+  r(1 − cos θ) into a slope. See [`logs/2026-12-05-ground-first-slopes-patterns.md`](logs/2026-12-05-ground-first-slopes-patterns.md).
 - The physics world is the in-house engine again (`physics/world.ts`), on 2026-11-06:
   cannon-es, the default from 2026-10-29, is removed with its adapter and dependency.
   The in-house engine steps everything: its own integrator, contacts and solver, the
@@ -616,6 +621,14 @@ detail lives in [`logs/`](logs/); this is the standing summary.
 
 ## Rendering
 
+- **A loading world shows from its ground on** (2026-12-05, `RebuildOptions.preview`): a
+  first load, a teleport or a reload goes into the scene once its ground is built and fills
+  in over it, behind the curtain (drawn back to its bar) and the title (its backdrop sheer),
+  paced by its draw cost; input is held until the commit, and a streamed world still swaps
+  in whole. The ground is up ~18 s before the rest at Nacka under SwiftShader, for ~4-5 s
+  more load there. See [`logs/2026-12-05-ground-first-slopes-patterns.md`](logs/2026-12-05-ground-first-slopes-patterns.md).
+- **Surface patterns on every tier by default** (2026-12-05): they run on the Lambert ground
+  too, and follow a "Ground patterns" setting instead of the lighting. See [`logs/2026-12-05-ground-first-slopes-patterns.md`](logs/2026-12-05-ground-first-slopes-patterns.md).
 - **Grass blades round the player, in a wind that changes** (2026-11-29,
   `terrain/grassTufts.ts`, `render/wind.ts`). A setting ("Grass"), off by default, and with it
   off nothing of the grass or its wind is built or drawn

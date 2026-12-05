@@ -167,6 +167,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   letter-spacing: 0.08em;
 }
 .world-loading-progress progress { width: min(420px, calc(100vw - 48px)); accent-color: #f3c96b; }
+/* The bar alone at the foot of the screen, over a world filling in over its ground. */
+.world-curtain.is-filling {
+  align-content: end;
+  padding-bottom: max(48px, calc(env(safe-area-inset-bottom) + 32px));
+  pointer-events: none;
+}
 .world-load-error button { min-height: 44px; }
 .loading-build {
   position: absolute;
@@ -1013,6 +1019,11 @@ button:focus-visible,
   opacity: 0;
   visibility: hidden;
   transition: opacity 2.4s ease, visibility 0s linear 2.4s;
+}
+/* Sheer once the world's ground is in behind it: the menu over the city building itself. */
+.title-backdrop.is-sheer {
+  background: rgba(0, 0, 0, .45);
+  transition: background 2.4s ease;
 }
 /* Settings opened from the title are panels (z 27): the ground stays under them. */
 .title-backdrop.is-under-panel { z-index: 26; }

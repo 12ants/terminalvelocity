@@ -99,7 +99,8 @@ describe('render options', () => {
     expect(at({ drawDistance: 'far' }).skylineDistance).toBe(RENDER_QUALITY.high.skylineDistance);
     expect(at({ detailDistance: 'far' }).buildingDistance).toBe(RENDER_QUALITY.high.buildingDistance);
     expect(at({ lighting: 'full' })).toMatchObject({ simpleLighting: false, surfacePatterns: true });
-    expect(at({ lighting: 'simple' })).toMatchObject({ simpleLighting: true, surfacePatterns: false });
+    expect(at({ lighting: 'simple' })).toMatchObject({ simpleLighting: true, surfacePatterns: true });
+    expect(at({ groundPatterns: false }).surfacePatterns).toBe(false);
     expect(at({ propDensity: 'dense' }).propDensity).toBeGreaterThan(at({ propDensity: 'sparse' }).propDensity);
     // Full facades: a share of the detail distance, tightened to keep fewer blocks in full facades.
     const facades = (facadeDistance: 'near' | 'medium' | 'far') => at({ facadeDistance }).nearBuildingDistance;
@@ -166,18 +167,21 @@ describe('render options', () => {
       shadows: false,
       secondaryDetails: false,
       cinematicMaterials: false,
-      surfacePatterns: false,
+      surfacePatterns: true,
       grassBlades: false,
     });
   });
 
-  it('lays the surface patterns at every tier but performance, whatever the frame budget', () => {
-    for (const quality of ['balanced', 'high'] as const) {
+  it('lays the surface patterns at every tier by default, whatever the frame budget, until switched off', () => {
+    expect(DEFAULT_RENDER_OPTIONS.groundPatterns).toBe(true);
+    for (const quality of ['performance', 'balanced', 'high'] as const) {
       for (const scale of [0, 1]) {
         expect(resolveEffectiveRenderQuality(tier(quality), scale).surfacePatterns).toBe(true);
+        expect(resolveEffectiveRenderQuality({ ...tier(quality), groundPatterns: false }, scale).surfacePatterns).toBe(false);
       }
     }
-    expect(resolveEffectiveRenderQuality(tier('performance'), 1).surfacePatterns).toBe(false);
+    expect(normalizeRenderOptions({ groundPatterns: false }).groundPatterns).toBe(false);
+    expect(normalizeRenderOptions({}).groundPatterns).toBe(true);
   });
 
   it('grows grass only when asked for, which it is not by default, and never at the performance tier', () => {

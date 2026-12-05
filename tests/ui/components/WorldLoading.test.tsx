@@ -43,6 +43,17 @@ describe('WorldLoading', () => {
     expect(badge?.textContent).not.toMatch(/^[0-9a-f]{7}\b/);
   });
 
+  it('draws back to the bar alone once the ground is in, so the world shows filling in', () => {
+    const { rerender } = render(<WorldLoading status={status()} onRetry={() => {}} />);
+    expect(document.querySelector('.loading-verse')).not.toBeNull();
+
+    rerender(<WorldLoading status={status({ groundShown: true, progress: 0.6 })} onRetry={() => {}} />);
+    expect(document.querySelector('.world-curtain.is-filling')).not.toBeNull();
+    expect(document.querySelector('.loading-verse')).toBeNull();
+    expect(document.querySelector<HTMLElement>('.world-curtain-backdrop')?.style.opacity).toBe('0');
+    expect(screen.getByRole('status', { name: 'Loading world' })).toHaveAttribute('aria-valuenow', '60');
+  });
+
   it('keeps the backdrop opaque through most of the load, then fades it near completion', () => {
     const { rerender } = render(<WorldLoading status={status({ progress: 0.4 })} onRetry={() => {}} />);
     const backdrop = () => document.querySelector<HTMLElement>('.world-curtain-backdrop');

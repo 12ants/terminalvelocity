@@ -543,6 +543,14 @@ interface RebuildOptions {
    * for it. A first load or a teleport wants the old place gone, and cancels as before.
    */
   queue?: boolean;
+  /**
+   * A load nobody can play in yet (under the loading curtain or the title): the staged
+   * world goes into the scene the moment its ground is built and fills in on top of it,
+   * rather than the whole of it appearing at the commit. The world it replaces is taken out
+   * of sight then, and put back if the build is abandoned. Never for a streamed world: one
+   * staged under the world being played in would show two grounds through each other.
+   */
+  preview?: boolean;
 }
 
 /** Counts carried by a world snapshot and the subset that the renderer actually built. */
@@ -580,6 +588,9 @@ export interface ThreeWorld {
   pump(budgetMs: number): boolean;
   /** True while an incremental rebuild is staged but not yet swapped in. */
   isBuilding(): boolean;
+  /** True while a previewed build (RebuildOptions.preview) stands in the scene ahead of
+   * its commit: its ground is in, and the rest of it is filling in over it. */
+  previewing(): boolean;
   /** Counts every build swapped in, the world's or the buildings layer's alone: what is
    * on screen changed exactly when this did. A staged build changes nothing until then,
    * so the runtime re-renders its baked shadow map on this rather than on isBuilding. */
@@ -1107,6 +1118,9 @@ interface SurfaceBuild {
   /** The flights of steps this build drew (stairways.ts), to stand on: null on flat
    * ground or with none in range. */
   stairs: StairFooting | null;
+  /** Run once the ground is built, with nothing over it yet: a previewed build goes into
+   * the scene here (RebuildOptions.preview). */
+  groundIn?: () => BuildJob;
 }
 
 /**
@@ -1413,6 +1427,9 @@ export function createThreeWorld(
     + `${street.pavements ? 'pavements' : 'no pavements'}, ${street.signBoards.size} neon fascias`;
   let forceRebuild = false;
   let revision = 0;
+  /** A previewed build in the scene ahead of its commit (RebuildOptions.preview): its
+   * materials are lit and clocked along with the committed world's until it is one. */
+  let previewStaging: SurfaceBuild | null = null;
   /** The cells the committed buildings layer draws in full. Their skyline meshes are
    * hidden, so no building is ever drawn twice, and shown again the moment a layer
    * without them is committed, so none is ever missing. */
@@ -1912,6 +1929,17 @@ export function createThreeWorld(
     return facade;
   };
 
+  /** The lighting refreshSceneLighting gives the committed build, for a previewed one's
+   * materials: asked again as the preview fills in, since each layer mints its own. */
+  const lightPreview = () => {
+    if (!previewStaging) return;
+    for (const material of previewStaging.roadMaterials.values()) {
+      applyLampLight(material.uniforms, lampLight);
+      if (sceneLighting) applySceneLighting(material, sceneLighting);
+    }
+    if (sceneLighting) for (const material of previewStaging.waterMaterials) setWaterSky(material, sceneLighting);
+  };
+
   /** Re-applies the cached lighting to every custom material currently alive. Called
    * after any rebuild, since a rebuild can mint materials that never saw the last
    * setSceneLighting call. */
@@ -1923,9 +1951,11 @@ export function createThreeWorld(
     for (const material of roadMaterials.values()) applyLampLight(material.uniforms, lampLight);
     for (const material of skylineMaterials) applyLampLight(material.uniforms, lampLight);
     applyLampLight(lampPoolUniforms, lampLight);
+    lightPreview();
     if (!sceneLighting) return;
     for (const material of facadeMaterials.values()) applySceneLighting(material, sceneLighting);
     for (const material of roadMaterials.values()) applySceneLighting(material, sceneLighting);
+
     for (const material of skylineMaterials) applySceneLighting(material, sceneLighting);
     setLampPoolNight(lampPoolUniforms, sceneLighting.nightFactor);
     // Water reflects the sky the dome is drawing, so it has to change when the sky does.
@@ -1949,6 +1979,7 @@ export function createThreeWorld(
     setWindTime(animationTime);
     // One uniform write per material, and there is one pair of them for the whole build.
     for (const material of waterMaterials) setWaterAnimationTime(material, animationTime);
+    for (const material of previewStaging?.waterMaterials ?? []) setWaterAnimationTime(material, animationTime);
   };
 
   const disposeMeshesIn = (object: THREE.Object3D) => {
@@ -3119,6 +3150,7 @@ export function createThreeWorld(
       // than the anchor drifts before the next build lays another.
       if (planeGeometry === toned) anchored.push(ground);
     }
+    if (staging.groundIn) yield* staging.groundIn();
 
     const parks = options.parks ? group('parks') : null;
     if (parks) {
@@ -3163,10 +3195,10 @@ export function createThreeWorld(
           for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record);
           continue;
         }
-        // The patterns are physically shaded only; no tier draws them with simple lighting.
+        const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
         const material = effective.surfacePatterns
-          ? withSurfacePattern(withLampPools(new THREE.MeshStandardMaterial(landuse), lampPoolUniforms), surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame)
-          : withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
+          ? withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame)
+          : lit;
         for (const piece of pieces) {
           const mesh = new THREE.Mesh(piece, material);
           // Nothing here casts: every landuse kind now rises by well under a metre (see
@@ -4838,7 +4870,7 @@ export function createThreeWorld(
     }
   }
 
-  function* rebuildAllJob(data: WorldData, streamed: boolean): BuildJob {
+  function* rebuildAllJob(data: WorldData, streamed: boolean, preview: boolean): BuildJob {
     const staging: SurfaceBuild = {
       target: new THREE.Group(),
       anchored: [],
@@ -4857,7 +4889,27 @@ export function createThreeWorld(
     let renderer: NackaFacadeRenderer | null = null;
     let street: StreetBuild | null = null;
     let committed = false;
+    /** The world on screen, while a previewed build stands in for it. */
+    let outOfSight: THREE.Object3D | null = null;
     const version = effectiveVersion;
+    if (preview && !streamed) {
+      staging.groundIn = function* () {
+        // Compiled and uploaded before it is drawn: otherwise the first frame of the preview
+        // is every ground program's compile and all of the ground's buffers at once, which
+        // under software rendering is seconds of a frozen loading screen.
+        yield* warmShadersJob([...staging.target.children]);
+        yield* uploadStagedJob(staging.target);
+        for (const object of staging.anchored) object.position.set(anchorX, object.position.y, anchorZ);
+        if (root.parent) {
+          outOfSight = root;
+          root.removeFromParent();
+        }
+        scene.add(staging.target);
+        previewStaging = staging;
+        refreshSceneLighting();
+        note('build', () => `ground in after ${scheduler.stepsRun()} slices: the rest fills in over it`);
+      };
+    }
     try {
       // Before the surfaces, and the seconds they take: this snapshot's colliders are
       // already live, so the cells it brings in get their buildings on screen now rather
@@ -4936,6 +4988,8 @@ export function createThreeWorld(
       // was when they were created.
       for (const object of groundAnchored) object.position.set(anchorX, object.position.y, anchorZ);
       scene.add(root);
+      previewStaging = null;
+      outOfSight = null;
       lastNearKey = near.key;
       lastDetailAnchorX = near.x;
       lastDetailAnchorZ = near.z;
@@ -4954,6 +5008,11 @@ export function createThreeWorld(
       rebuildingAll = false;
       if (!committed) {
         note('build', () => `full rebuild abandoned after ${scheduler.stepsRun()} slices`);
+        if (previewStaging === staging) {
+          previewStaging = null;
+          staging.target.removeFromParent();
+          if (outOfSight) scene.add(outOfSight);
+        }
         renderer?.dispose();
         disposeMeshesIn(staging.target);
         street?.lampLight?.texture.dispose();
@@ -5078,7 +5137,7 @@ export function createThreeWorld(
     inputCounts = inputBuildCounts(data);
     // Flags are raised *after* start, because start cancels whatever was in flight and
     // that job's own cleanup runs synchronously inside the call.
-    scheduler.start(rebuildAllJob(data, rebuild?.queue === true));
+    scheduler.start(rebuildAllJob(data, rebuild?.queue === true, rebuild?.preview === true));
     rebuildingAll = true;
     if (!rebuild?.incremental) scheduler.flush();
   };
@@ -5169,11 +5228,14 @@ export function createThreeWorld(
       }
       // Remaining stale or hidden skyline cells build once the scheduler is idle.
       if (!busy) pumpSkyline(deadline, true);
+      // The layers a preview has gained this pump came with materials of their own.
+      lightPreview();
       return busy;
     },
     isBuilding() {
       return scheduler.isBusy() || queuedData !== null;
     },
+    previewing: () => previewStaging !== null,
     streetLayerCoversAnchor: () => streetShownNear(),
     revision: () => revision,
     buildProgress() {

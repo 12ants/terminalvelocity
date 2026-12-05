@@ -558,11 +558,11 @@ const SURFACE_FRAGMENT = /* glsl */ `
 `;
 
 /**
- * Lays `surface` over a MeshStandardMaterial's colour (and its vertex colours, where it
+ * Lays `surface` over a standard or Lambert material's colour (and its vertex colours, where it
  * has them), after whatever it already does before compiling: chained, so it goes on over
  * withLampPools. The pattern is uniforms, so every polygon's material shares one program.
  */
-export function withSurfacePattern<T extends THREE.MeshStandardMaterial>(
+export function withSurfacePattern<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(
   material: T,
   surface: SurfacePattern,
   frame: SurfaceFrame | null = null,
@@ -586,10 +586,10 @@ export function withSurfacePattern<T extends THREE.MeshStandardMaterial>(
 }
 
 /**
- * The bare ground's pattern (GROUND_PATTERN) over a MeshStandardMaterial, its lawn scaled
+ * The bare ground's pattern (GROUND_PATTERN) over a standard or Lambert material, its lawn scaled
  * per vertex by the geometry's SURFACE_LAWN_ATTRIBUTE. A geometry without one grows none.
  */
-export function withGroundSurface<T extends THREE.MeshStandardMaterial>(material: T): T {
+export function withGroundSurface<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
   withSurfacePattern(material, GROUND_PATTERN);
   material.defines = { ...material.defines, SURFACE_LAWN_ATTRIBUTE: '' };
   return material;

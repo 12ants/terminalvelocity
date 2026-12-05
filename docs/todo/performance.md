@@ -22,7 +22,8 @@ narrow:
   `perf:baseline`'s default scenario is now `initial-default` (was `initial-balanced`, which
   measured a tier that is no longer the default); `initial-balanced` remains as an explicit
   Balanced-tier scenario. The landuse is a mesh per tile and variant since the same
-  day, without the surface patterns; with them (Balanced, High) it is still a draw call
+  day, without the surface patterns; with them (every tier by default since 2026-12-05,
+  "Ground patterns" off is the merged path) it is still a draw call
   and a material per polygon, since each pattern's frame is the polygon's own uniform
   ([`logs/2026-11-29-facades-and-fast-driving.md`](../logs/2026-11-29-facades-and-fast-driving.md)).
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
@@ -107,3 +108,8 @@ narrow:
   they're cached per building id and gated behind a 25m refresh-distance check, a different
   cost profile from the per-query hot paths the index was built for. Revisit only if a
   measurement shows it matters.
+- **Two 2026-12-05 costs measured only under SwiftShader**
+  ([`logs/2026-12-05-ground-first-slopes-patterns.md`](../logs/2026-12-05-ground-first-slopes-patterns.md)):
+  the curtained preview's frames (paced to 12% of the main thread, +4-5 s on a Nacka load
+  there) and the surface patterns on Performance, a landuse mesh a polygon again (about 480
+  draws at Nacka). Check both on a hardware capture.

@@ -7,9 +7,9 @@
  */
 
 /** In the order they happen. `data` is the snapshot resolved (precomputed area or tiles,
- * with its ground when Hills asks for it); `built` is the world on screen behind the
- * curtain. */
-export type LoadStage = 'start' | 'data' | 'built' | 'warmup-start' | 'warmup-done';
+ * with its ground when Hills asks for it); `ground` is its ground in the scene, with the rest
+ * filling in over it; `built` is the whole world on screen behind the curtain. */
+export type LoadStage = 'start' | 'data' | 'ground' | 'built' | 'warmup-start' | 'warmup-done';
 
 export const LOAD_MARK_PREFIX = 'terminal-velocity:load:';
 export const LOAD_MEASURE = 'terminal-velocity:load';

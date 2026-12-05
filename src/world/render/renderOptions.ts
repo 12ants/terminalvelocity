@@ -80,6 +80,11 @@ export interface RenderOptions {
    * (terrain/grassTufts.ts). Switched off for now (GRASS_AVAILABLE): no setting shows it and
    * a stored one is read as off. */
   grass: boolean;
+  /** The patches, stripes and plots over the bare ground and the landuse
+   * (terrain/surfacePattern.ts). On by default, on every tier: without them a lawn, a field
+   * and a forest floor are flat sheets of one colour. Off is the cheap path, where the
+   * landuse is merged into a mesh a tile, since each pattern's frame is its polygon's own. */
+  groundPatterns: boolean;
 /** The PS2 look (retroLook.ts): a 448-line frame upscaled with hard pixels, 16-bit
  * colour, the smallest shadow map, and a shorter, foggier draw distance. On by default,
  * because it is also the cheapest way to draw the world. */
@@ -167,7 +172,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   quality: 'performance', ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, streetLights: true,
   ...QUALITY_PRESETS.performance,
-  grass: false, retro: true, physicsWireframe: false, celShaded: false,
+  grass: false, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
   terrain: { ...DEFAULT_GROUND },
   world: { ...DEFAULT_WORLD_GENERATION },
@@ -176,7 +181,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
 export const RENDER_OPTIONS_STORAGE_KEY = 'nacka:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
 const SURFACES = ['ground', 'parks', 'water', 'roads', 'buildings', 'facades', 'streetFurniture'] as const;
-const FLAGS = ['physicsWireframe', 'grass', 'retro', 'streetLights', 'debugShowHiddenRoads', 'celShaded'] as const;
+const FLAGS = ['physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'debugShowHiddenRoads', 'celShaded'] as const;
 /** Flags a tier sets. Before the tiers were presets they were on in a stored payload while
  * the tier ignored them (Performance drew neither), so a payload from then reads them as
  * the tier's and the player's together. */
@@ -459,9 +464,10 @@ export function resolveEffectiveRenderQuality(
     cinematicMaterials: options.cinematicMaterials,
     lampLightTexel: options.lampLight === 'off' ? 0 : LAMP_LIGHT_TEXEL[options.lampLight],
     // Not scaled by the budget: the ground and the landuse are built once a snapshot, and a
-    // budget change rebuilds only the buildings. The patterns are physically shaded, so they
-    // go with simple lighting: under SwiftShader they cost a suburb's view a few percent.
-    surfacePatterns: full,
+    // budget change rebuilds only the buildings. Not tied to the lighting either: the pattern
+    // only tints the diffuse colour, which the Lambert ground has as well, and with it off
+    // the default tier drew every lawn as one flat colour.
+    surfacePatterns: options.groundPatterns,
     // Not scaled by the budget either: two draws whose cost is their vertices, a fixed
     // count, and a frame budget dipping would only make the grass round the player blink.
     grassBlades: options.grass && full,
