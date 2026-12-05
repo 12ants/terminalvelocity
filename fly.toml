@@ -1,10 +1,10 @@
-# fly.toml app configuration file generated for terminalvelocity on 2026-12-05T16:05:33Z
+# fly.toml app configuration file generated for terminalv on 2026-12-05T18:12:51Z
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
 
-app = 'terminalvelocity'
-primary_region = 'fra'
+app = 'terminalv'
+primary_region = 'iad'
 
 [build]
 [http_service]
