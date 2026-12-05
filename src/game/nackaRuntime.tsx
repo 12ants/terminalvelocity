@@ -58,6 +58,7 @@ import { roadElevationAtPoint } from '@/world/roads/roadElevationProfile';
 import { composeGroundHeight, isUnderTubeRoof } from '@/world/roads/tunnelGround';
 import { installTunnelDebugBridge } from '@/game/tunnelDebugBridge';
 import { installTrafficDebugBridge } from '@/game/trafficDebugBridge';
+import { groundedFeetY } from '@/game/player/groundFollow';
 import { regroundFeetY } from '@/game/player/reground';
 import { createTrainLayer, type TrainLayer } from '@/game/vehicles/trainLayer';
 import { createPlaceLayer, type PlaceLayer, type PlaceSpotTarget } from '@/game/places/placeLayer';
@@ -1466,6 +1467,9 @@ function WorldScene({
   /** Jump/gravity/climb state for the on-foot pill — see gameplayConfig.CHARACTER and
    * the vertical-motion block in the fixed-tick loop. */
   const personVerticalRef = useRef({ verticalVelocity: 0, grounded: true });
+  /** The ground under the walker's last grounded tick (groundFollow.ts), null after a jump,
+   * a climb or a swim. */
+  const personGroundYRef = useRef<number | null>(null);
   const blobRef = useRef<THREE.Group | null>(null);
   const blobHeadingRef = useRef(0);
   /** 'blobby' scheme only (see BLOBBY in gameplayConfig.ts and playerInput.ts's
@@ -5213,13 +5217,13 @@ function WorldScene({
             personVertical.verticalVelocity = CHARACTER.jumpVelocity;
             personVertical.grounded = false;
           } else {
-            const targetY = groundY + bob;
-            // Fast upward snap keeps sprinting up multi-step stoops and stairways inside
-            // DOORSTEP_STEP_REACH (0.60m), while downward movement stays smoothly eased.
-            const snapTau = targetY > person.position.y ? CHARACTER.groundSnapTau * 0.15 : CHARACTER.groundSnapTau;
-            person.position.y = THREE.MathUtils.lerp(person.position.y, targetY, 1 - Math.exp(-dt / snapTau));
+            person.position.y = groundedFeetY(person.position.y, groundY + bob, groundY,
+              personGroundYRef.current, stroke.speed * dt, dt, CHARACTER.groundSnapTau);
           }
         }
+        // Only a grounded tick's ground is one the next can ride a slope on from.
+        personGroundYRef.current = personVertical.grounded && personClimbTop === null && !stroke.swimming && !input.jump
+          ? groundY : null;
         if (!personVertical.grounded && personClimbTop === null && !stroke.swimming) {
           personVertical.verticalVelocity -= CHARACTER.gravity * dt;
           person.position.y += personVertical.verticalVelocity * dt;

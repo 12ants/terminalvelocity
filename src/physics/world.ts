@@ -318,9 +318,13 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
         }
       } else {
         const centre = colliderCentre(item, body.position, body.quaternion, _centre);
-        const depth = groundHeightAt(centre.x, centre.z, centre.y - item.shape.radius + GROUND_SURFACE_REACH) - (centre.y - item.shape.radius);
+        const reach = centre.y - item.shape.radius + GROUND_SURFACE_REACH;
+        const normal = groundNormalAt(centre.x, centre.z, reach);
+        // A sphere clears a slope when its centre is a radius off the surface along the
+        // normal, which is radius / normal.y over the ground straight below it, not one
+        // radius: measured to its lowest point, it rested that much sunk into every bank.
+        const depth = groundHeightAt(centre.x, centre.z, reach) - (centre.y - item.shape.radius / Math.max(normal.y, 0.5));
         if (depth < -GROUND_CONTACT_SLOP) continue;
-        const normal = groundNormalAt(centre.x, centre.z, centre.y - item.shape.radius + GROUND_SURFACE_REACH);
         normalSum.add(normal);
         // A sphere touches a slope at the point one radius along the surface normal, not
         // straight down — on a bank the difference is where the friction is applied.

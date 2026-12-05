@@ -441,10 +441,10 @@ describe('sloped ground', () => {
     world.addBody(ball);
     settle(world, 3);
     const ground = world.groundHeightAt(ball.position.x, ball.position.z);
-    // A sphere on a 1-in-5 slope sits a little under a radius above the height directly
-    // below it, because it touches along the surface normal rather than straight down.
-    expect(ball.position.y - ground).toBeGreaterThan(0.4);
-    expect(ball.position.y - ground).toBeLessThan(0.55);
+    // A sphere on a 1-in-5 slope touches along the surface normal, so its centre is a
+    // radius off the surface that way: radius / cos(slope) over the ground below it.
+    const clear = 0.5 * Math.hypot(1, 0.2);
+    expect(Math.abs(ball.position.y - ground - clear)).toBeLessThan(0.006);
   });
 
   it('reports a ground normal that leans with the surface', () => {
