@@ -8,16 +8,18 @@
  * The asset is authored at Sketchbook's scale, where the character is about a metre tall.
  * It is measured on load and scaled to BOXMAN_HEIGHT rather than by a constant, so a
  * re-export at another scale still stands 1.75m with its feet on the group's origin.
+ *
+ * The other characters (characterCatalog.ts) are baked onto this same skeleton with these
+ * same clips, so the loader takes any of their URLs and nothing below tells them apart.
  */
 import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
+import { CHARACTERS, DEFAULT_CHARACTER } from './characterCatalog';
 import { boxmanClipLoops, boxmanFadeSeconds, type BoxmanClip } from './boxmanAnimation';
 
 export const BOXMAN_HEIGHT = 1.75;
 /** Half his width across the shoulders, for the shadow a lit board throws (noSigns.ts). */
 export const BOXMAN_SHADOW_RADIUS = 0.3;
-
-const MODEL_URL = new URL('../../assets/models/gta/boxman.glb', import.meta.url).href;
 
 export interface BoxmanModel {
   /** Feet on its origin, facing +z. Parented under the walker's own group. */
@@ -33,9 +35,9 @@ export interface BoxmanModel {
   dispose(): void;
 }
 
-export function loadBoxmanModel(): Promise<BoxmanModel> {
+export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url): Promise<BoxmanModel> {
   return new Promise((resolve, reject) => {
-    gltfLoader().load(MODEL_URL, (gltf) => {
+    gltfLoader().load(url, (gltf) => {
       const character = gltf.scene;
       const materials = new Set<THREE.Material>();
       character.traverse((object) => {
@@ -102,7 +104,14 @@ export function loadBoxmanModel(): Promise<BoxmanModel> {
           character.traverse((object) => {
             if (object instanceof THREE.Mesh) object.geometry.dispose();
           });
-          for (const material of materials) material.dispose();
+          // The textures too, now that a body can be swapped for another (characterCatalog.ts):
+          // a material's dispose leaves its maps on the GPU.
+          for (const material of materials) {
+            for (const value of Object.values(material)) {
+              if (value instanceof THREE.Texture) value.dispose();
+            }
+            material.dispose();
+          }
         },
       });
     }, undefined, (error) => {

@@ -16,3 +16,21 @@ a `logs/` entry.
 - Neither on-foot form collides with a parked bus from outside; the cockpit eye stays at
   standing height while curled up; the pill can stand up under a ceiling the ball rolled
   under.
+
+# Characters
+
+The walker's selectable bodies (`characterCatalog.ts`, baked by `scripts/rig-characters.mjs`).
+See `docs/logs/2026-12-05-character-chooser.md`.
+
+- Every body is scaled to the boxman's 1.75 m, so the old man is as tall as the diver. A
+  per-character height would need the seat, door and GET UP offsets (sized to the boxman)
+  to follow it.
+- The hands are mittens: the boxman's skeleton has no hand or finger bones, so a body's
+  hands turn only with its forearm. A grip on the wheel or a weapon is the forearm's angle.
+- The janitor and the T-shirt man have no usable rig of their own, so their joints were
+  placed by hand from renders and their weights are geometric. They bend a little less
+  cleanly at the shoulder and hip than the four rigged bodies.
+- No preview: the menu lists names. A turntable of each body would want an offscreen
+  render.
+- No e2e covers the swap in the running game; the unit tests check the baked files' bones
+  and clips and the menu, and the bodies were checked by render.

@@ -83,6 +83,13 @@ describe('user settings', () => {
     expect(normalizeUserSettings({ blobControlScheme: 'blobby' }).blobControlScheme).toBe('blobby');
   });
 
+  it('keeps a known character and falls back to the boxman for one this build lacks', () => {
+    expect(DEFAULT_USER_SETTINGS.character).toBe('boxman');
+    expect(normalizeUserSettings({ character: 'diver' }).character).toBe('diver');
+    expect(normalizeUserSettings({ character: 'astronaut' }).character).toBe('boxman');
+    expect(normalizeUserSettings({ character: 7 }).character).toBe('boxman');
+  });
+
   it('wraps a stored clock back into 0-24 rather than passing it through', () => {
     expect(normalizeUserSettings({ timeOfDay: 26 }).timeOfDay).toBe(2);
     expect(normalizeUserSettings({ timeOfDay: -3 }).timeOfDay).toBe(21);

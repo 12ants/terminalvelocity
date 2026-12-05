@@ -118,6 +118,14 @@ detail lives in [`logs/`](logs/); this is the standing summary.
   (`vehicleMoves.ts`). The gta11 vehicles board through their own interaction instead
   (entry above); its clips play through the same animator. See
   [`logs/2026-10-31-boxman-moves-and-shadows.md`](logs/2026-10-31-boxman-moves-and-shadows.md).
+- Six more bodies for the walker, chosen under Game menu › Player › Character and kept in
+  user settings (2026-12-05): Diver, Hoodie, Old man, Leather jacket, Janitor, T-shirt,
+  from `src/assets/models/player`. Each is baked onto the boxman's own fourteen-bone
+  skeleton with all 34 of its clips (`scripts/rig-characters.mjs`, tuned per model in
+  `scripts/lib/characterRigs.mjs`), so the boxman's loader and animator drive all of them
+  unchanged. The swap is live, keeps the stride, and the old body stays on until the new
+  one has loaded. See
+  [`logs/2026-12-05-character-chooser.md`](logs/2026-12-05-character-chooser.md).
 
 ## Procedural generation
 

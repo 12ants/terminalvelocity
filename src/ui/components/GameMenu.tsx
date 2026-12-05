@@ -3,6 +3,7 @@ import type { CameraMode, PlayerMode } from '@/game/nackaRuntime';
 import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import { CAMERA_LABELS, CAMERA_MODES } from '@/game/camera/cameraModes';
 import type { BlobControlScheme } from '@/game/player/playerInput';
+import { CHARACTER_IDS, CHARACTERS, type CharacterId } from '@/game/player/characterCatalog';
 import { GTA_VEHICLE_KINDS, GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import type { HudRegion, HudVisibility } from '@/ui/hooks/useHudVisibility';
 import { Icon, type IconName } from '@/ui/components/Icon';
@@ -37,6 +38,9 @@ interface GameMenuProps {
   onToggleBlobForm: () => void;
   blobControlScheme: BlobControlScheme;
   onToggleBlobControlScheme: () => void;
+  /** The body the walker wears (characterCatalog.ts), and its choice. */
+  character: CharacterId;
+  onCharacter: (character: CharacterId) => void;
   inspectorEnabled: boolean;
   onInspector: () => void;
   /** Absent until the phone has been found. */
@@ -148,6 +152,12 @@ export function GameMenu(props: GameMenuProps) {
             />
           ) : null}
           <Item icon="inspect" label="Inspect world" pressed={props.inspectorEnabled} onClick={props.onInspector} hint={<kbd>O</kbd>} />
+          <div className="game-menu-subheading" id="game-menu-character">Character</div>
+          <div role="group" aria-labelledby="game-menu-character">
+            {CHARACTER_IDS.map((id) => (
+              <Item key={id} label={CHARACTERS[id].label} pressed={props.character === id} onClick={() => props.onCharacter(id)} />
+            ))}
+          </div>
         </>
       ), props.phoneUnread && props.onPhone ? <span className="hud-badge">{props.phoneUnread}</span> : undefined)}
       {section('screen', 'eye', 'Show on screen', (

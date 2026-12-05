@@ -110,6 +110,7 @@ import { CombatHud } from '@/ui/components/CombatHud';
 import type { CombatReading } from '@/game/combat/combatSystem';
 import { WEAPON_ORDER } from '@/game/combat/weapons';
 import type { StaminaPickup, StaminaReading } from '@/game/player/stamina';
+import type { CharacterId } from '@/game/player/characterCatalog';
 import {
   createSaveThrottle, loadStaminaSave, saveStaminaSave, staminaForSession, staminaSaveScope, type SaveThrottle,
 } from '@/game/player/staminaSave';
@@ -672,6 +673,9 @@ export default function App() {
     // fires on mount too, but the runtime has to open on the framing the player saved
     // rather than on the defaults for a frame.
     runtime.setCameraSettings(startupSettingsRef.current.camera);
+    // Before the scene mounts, so the saved body is the first one loaded rather than a
+    // boxman swapped out a moment later.
+    runtime.setCharacter(startupSettingsRef.current.character);
     runtime.setSource(startupSourceRef.current);
     return () => {
       performanceBridge?.dispose();
@@ -893,6 +897,8 @@ export default function App() {
   useEffect(() => { runtimeRef.current?.setCameraMode(cameraMode); }, [cameraMode]);
   useEffect(() => { runtimeRef.current?.setCameraSettings(camera); }, [camera]);
   useEffect(() => { runtimeRef.current?.setBlobControlScheme(blobControlScheme); }, [blobControlScheme]);
+  useEffect(() => { runtimeRef.current?.setCharacter(settings.character); }, [settings.character]);
+  const chooseCharacter = useCallback((character: CharacterId) => updateSettings({ character }), [updateSettings]);
   useEffect(() => { runtimeRef.current?.setEnemies(settings.enemies); }, [settings.enemies]);
   const toggleEnemies = useCallback(() => {
     setSettings((current) => ({ ...current, enemies: !current.enemies }));
@@ -1920,6 +1926,8 @@ export default function App() {
           onToggleBlobForm={() => { closeOverlay(); runtimeRef.current?.toggleBlobForm(); }}
           blobControlScheme={blobControlScheme}
           onToggleBlobControlScheme={toggleBlobControlScheme}
+          character={settings.character}
+          onCharacter={chooseCharacter}
           inspectorEnabled={inspectorEnabled}
           onInspector={() => setInspectorEnabled((enabled) => !enabled)}
           onPhone={hasPhone ? () => { closeOverlay(); setPhoneOpen((open) => !open); } : undefined}

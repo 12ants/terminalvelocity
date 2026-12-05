@@ -72,6 +72,7 @@ const runtime = {
   setCameraSettings: vi.fn(),
   setTimeOfDay: vi.fn(),
   setBlobControlScheme: vi.fn(),
+  setCharacter: vi.fn(),
   startPerformanceCapture: vi.fn(),
   snapshotPerformanceCapture: vi.fn(() => null),
   stopPerformanceCapture: vi.fn(() => null),
@@ -2179,6 +2180,14 @@ describe('Nacka', () => {
     expect(runtime.setCameraSettings).toHaveBeenCalledWith(
       expect.objectContaining({ distance: 1.6, fov: 70 }),
     );
+  });
+
+  it('puts the walker in the body the player saved, from the start', () => {
+    localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify({ character: 'janitor' }));
+    render(<App />);
+    // Before the scene loads a body, not after: otherwise the boxman is loaded only to be
+    // swapped straight out.
+    expect(runtime.setCharacter).toHaveBeenCalledWith('janitor');
   });
 
   it('offers a reset that is disabled until a dial has actually been moved', () => {

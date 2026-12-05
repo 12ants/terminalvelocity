@@ -14,6 +14,7 @@
  */
 import { isCameraMode, type CameraMode } from '@/game/camera/cameraModes';
 import { DEFAULT_CAMERA_SETTINGS, normalizeCameraSettings, type CameraSettings } from '@/game/camera/cameraSettings';
+import { DEFAULT_CHARACTER, isCharacterId, type CharacterId } from '@/game/player/characterCatalog';
 import { isBlobControlScheme, type BlobControlScheme } from '@/game/player/playerInput';
 import { DEFAULT_TIME_OF_DAY } from '@/world/render/timeOfDay';
 
@@ -27,6 +28,9 @@ export interface UserSettings {
    * preference, same as cameraMode, so a player who prefers blobby's click-to-move
    * doesn't have to reselect it every session. */
   blobControlScheme: BlobControlScheme;
+  /** Which body the walker wears (characterCatalog.ts). A character dropped from the
+   * catalog since it was saved falls back to the boxman rather than to nothing. */
+  character: CharacterId;
   timeOfDay: number;
   /** Run the clock on its own (see timeOfDayPace) instead of holding still. */
   autoTimeOfDay: boolean;
@@ -54,6 +58,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   cameraMode: 'chase',
   camera: { ...DEFAULT_CAMERA_SETTINGS },
   blobControlScheme: 'direct',
+  character: DEFAULT_CHARACTER,
   timeOfDay: DEFAULT_TIME_OF_DAY,
   autoTimeOfDay: true,
   showNearby: true,
@@ -78,6 +83,7 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
   // `camera` at all, and normalizeCameraSettings answers that with the defaults.
   settings.camera = normalizeCameraSettings(input.camera);
   if (isBlobControlScheme(input.blobControlScheme)) settings.blobControlScheme = input.blobControlScheme;
+  if (isCharacterId(input.character)) settings.character = input.character;
   if (typeof input.timeOfDay === 'number' && Number.isFinite(input.timeOfDay)) {
     settings.timeOfDay = ((input.timeOfDay % 24) + 24) % 24;
   }

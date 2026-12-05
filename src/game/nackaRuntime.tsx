@@ -300,6 +300,7 @@ import {
 import { BALL, BUS, CAMERA, CAR, CHARACTER, FREECAM, HORSE, MOVEMENT, PERSON_FADE, PLAYER_FORMS, SHADOW, SIMULATION } from './gameplayConfig';
 import { isVehicleExitClear } from '@/game/vehicles/gtaVehicleExit';
 import { BOXMAN_HEIGHT, BOXMAN_SHADOW_RADIUS, loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
+import { CHARACTERS, DEFAULT_CHARACTER, type CharacterId } from '@/game/player/characterCatalog';
 import {
   createBoxmanAnimator, stepBoxmanAnimator, type BoxmanClip, type BoxmanMotion,
 } from '@/game/player/boxmanAnimation';
@@ -453,6 +454,9 @@ export interface NackaRuntime {
    * Takes effect on the next tick; harmless to call in any mode, including outside
    * 'blob' — it only ever affects the blob movement block. */
   setBlobControlScheme(scheme: BlobControlScheme): void;
+  /** Which body the walker wears (characterCatalog.ts). The current one stays on until the
+   * new one has loaded, and the stride carries on across the swap. */
+  setCharacter(id: CharacterId): void;
   /** The phone's torch: one spotlight that follows the camera. Off by default and off
    * whenever the phone is shut, so it costs nothing until it is asked for. */
   setFlashlight(on: boolean): void;
@@ -1023,6 +1027,9 @@ interface RuntimeControl {
   /** Which input scheme drives the blob (see playerInput.ts). Read fresh every tick by
    * the blob movement block, same plain-mutable-field pattern as every other control. */
   blobControlScheme: BlobControlScheme;
+  /** See setCharacter. Read once when the scene mounts; a change after that is applied
+   * through SceneApi.applyCharacter. */
+  character: CharacterId;
   input: ReturnType<typeof createPlayerInputController>;
   /** Look drag not yet spent, pixels; see addLookDelta. Summed between frames and taken
    * whole by the next one, so a fast drag between two slow frames is not lost. */
@@ -1070,6 +1077,7 @@ interface SceneApi {
   applyClearSpawnedModels(): number;
   applyTipLastSpawnedModel(): RemoteModel | null;
   applyToggleBlobForm(): void;
+  applyCharacter(id: CharacterId): void;
   applySpawnVehicle(kind: GtaVehicleKind): Promise<boolean>;
   applyClearVehicles(): number;
   retryWorldLoad(): void;
@@ -2132,25 +2140,53 @@ function WorldScene({
     scene.add(person);
     // The boxman grows into the pill's figure group, so curling up into the ball shrinks it
     // just as it shrank the capsule. The capsule and its visor go once it is in: the pill
-    // was only ever the stand-in.
-    loadBoxmanModel().then((model) => {
-      if (disposedRef.current) {
-        model.dispose();
-        return;
-      }
-      for (const child of personFigure.children) child.visible = false;
-      personFigure.add(model.group);
-      boxmanRef.current = model;
-      // Fades in with the walker's next appearance, from the opacity the walker has now.
-      for (const material of model.materials) {
-        material.transparent = personFadeRef.current < 1;
-        material.opacity = personFadeRef.current;
-        material.needsUpdate = true;
-      }
-      if (isDevModeEnabled()) pushLog('info', 'load', 'boxman model ready');
-    }).catch((error: unknown) => {
-      console.error('[nacka] boxman model failed to load', error);
-    });
+    // was only ever the stand-in. Any other character (characterCatalog.ts) grows in the same
+    // way, since every one of them is the boxman's skeleton under another skin.
+    let characterLoad = 0;
+    let characterShown: CharacterId | null = null;
+    let characterWanted: CharacterId | null = null;
+    const applyCharacter = (id: CharacterId) => {
+      if (id === characterWanted) return;
+      characterWanted = id;
+      // Numbered, so a slow load overtaken by a later choice is thrown away when it lands
+      // rather than swapping in a body the player has already moved past.
+      const load = ++characterLoad;
+      loadBoxmanModel(CHARACTERS[id].url).then((model) => {
+        if (disposedRef.current || load !== characterLoad) {
+          model.dispose();
+          return;
+        }
+        for (const child of personFigure.children) child.visible = false;
+        // The old body comes off only now that the new one is here: the walker is never
+        // without one, and the swap is a single frame.
+        const previous = boxmanRef.current;
+        if (previous) {
+          personFigure.remove(previous.group);
+          previous.dispose();
+        }
+        personFigure.add(model.group);
+        boxmanRef.current = model;
+        characterShown = id;
+        // The stride picks up where the old body left it: the animator's state is the
+        // walker's, not the model's, so the next frame plays the same clip on the new one.
+        const pose = boxmanAnimatorRef.current;
+        model.play(pose.clip, 1);
+        // Fades in with the walker's next appearance, from the opacity the walker has now.
+        for (const material of model.materials) {
+          material.transparent = personFadeRef.current < 1;
+          material.opacity = personFadeRef.current;
+          material.needsUpdate = true;
+        }
+        const record = person.userData[INSPECTION_USER_DATA_KEY] as WorldInspectionRecord | undefined;
+        if (record?.properties) record.properties.kind = id;
+        if (isDevModeEnabled()) pushLog('info', 'load', `${id} model ready`);
+      }).catch((error: unknown) => {
+        console.error(`[nacka] ${id} model failed to load`, error);
+        // Left wanting it, a second choice of the same body would be ignored for good.
+        if (load === characterLoad) characterWanted = characterShown;
+      });
+    };
+    applyCharacter(controlRef.current.character);
 
     // The blob's GLB decodes asynchronously (see blobModel.ts), so the group it will be
     // parented into is added to the scene empty and hidden now, and the character mesh
@@ -4487,7 +4523,7 @@ function WorldScene({
     onReadyRef.current({
       applySource, applyRenderOptions, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
       applyStartBusRide, applyStopBusRide, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
-      applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm,
+      applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applyClearVehicles, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
     });
@@ -7167,6 +7203,7 @@ export function createNackaRuntime({
     inspectorPending: false,
     blobPointer: null,
     blobControlScheme: 'direct',
+    character: DEFAULT_CHARACTER,
     input: createPlayerInputController(),
     lookDelta: { x: 0, y: 0 },
     inputPaused: false,
@@ -7317,6 +7354,10 @@ export function createNackaRuntime({
     },
     setBlobControlScheme(scheme) {
       control.blobControlScheme = scheme;
+    },
+    setCharacter(id) {
+      control.character = id;
+      sceneApi?.applyCharacter(id);
     },
     setFlashlight(on) {
       control.flashlight = on;

@@ -741,6 +741,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .game-menu-nested { margin: 0 0 4px 16px; padding-left: 4px; border-left: 1px solid var(--game-ui-border); }
 .game-menu-nested .game-menu-item { min-height: 32px; font-weight: 600; }
 .game-menu-switch input { width: 34px; height: 18px; margin: 0; accent-color: #7fe09b; cursor: pointer; }
+/* A label over a run of choices inside a section (Player's characters): not a button, so
+   it reads as a caption rather than one more thing to press. */
+.game-menu-subheading { margin: 8px 9px 2px; color: var(--game-ui-muted); font: 700 9px/1.4 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
 .game-menu-note { margin: 4px 9px 6px; color: var(--game-ui-muted); font: 600 9px/1.4 ui-monospace, monospace; }
 .game-menu-note kbd { padding: 1px 4px; border: 1px solid rgba(255,255,255,.2); color: #fff; }
 .game-menu .hud-badge { margin: 0; }
