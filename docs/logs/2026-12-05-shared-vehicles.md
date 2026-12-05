@@ -48,4 +48,11 @@ car a peer drives is still parked on other pages, and nothing was run against a 
 
 ## Verification
 
-Filled in below from the final run.
+```
+pnpm check      # lint, typecheck clean; 304 files, 3574 tests passed, 3 skipped
+pnpm test:lean  # 10 @lean specs passed (7.7m), with TERMINALVELOCITY_E2E_CHROMIUM=/opt/pw-browsers/chromium
+```
+
+No spec touches the runtime's seat code, and nothing ran against a real Apinator room (no
+secret in the container). Boarding, seat carry and hit delivery are covered by their pure
+parts (`seatStatus`, `standingClaims`, `receiveHit`, `peerBodies`, combat) only.
