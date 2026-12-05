@@ -9,7 +9,7 @@ import { Apinator } from '@apinator/client';
 import type { LocalPoint } from '@/world/types';
 import {
   CHAT_EVENT, channelNameFor, cleanChat, encodeState, parseChatPayload, parseStatePayload, STATE_EVENT,
-  type ChatPayload, type PeerInfo, type PeerState,
+  MAX_HIT_DAMAGE, type ChatPayload, type Hit, type PeerInfo, type PeerState, type SeatClaim,
 } from './protocol';
 import { SnapshotBuffer } from './snapshotBuffer';
 
@@ -32,6 +32,23 @@ export interface RemotePeer extends PeerInfo {
   lng: number | null;
   lat: number | null;
   buffer: SnapshotBuffer;
+  /** Which ambient-car model a 'traffic' ride is, from the last state. */
+  variant: number | null;
+  /** Their vehicle standing without them in it, drawn from its own buffer; `parkedKind`
+   * is null when they have none out (or are in it, when the body buffer is the vehicle). */
+  parked: SnapshotBuffer;
+  parkedKind: string | null;
+  parkedVariant: number | null;
+  /** The seat they ride in someone else's vehicle, or null. */
+  seat: SeatClaim | null;
+}
+
+/** A hit another player landed on this page's player, already checked. */
+export interface IncomingHit {
+  from: string;
+  name: string;
+  damage: number;
+  weapon: string;
 }
 
 export interface ChatMessage {
@@ -83,6 +100,8 @@ export interface MultiplayerClientOptions extends MultiplayerSession {
   onStatus: (status: MultiplayerStatus) => void;
   /** A line from someone else in the room. */
   onChat?: (message: ChatMessage) => void;
+  /** A hit another player says they landed on this one. */
+  onHit?: (hit: IncomingHit) => void;
   createApinator?: (session: MultiplayerSession) => ApinatorLike;
   now?: () => number;
 }
@@ -100,8 +119,25 @@ const CHAT_INTERVAL_MS = 1000;
  * event was dropped, does not wait for them to move. */
 const IDLE_RESEND_MS = 1000;
 
+/** Most health points one sender can take off this page's player in a second, whatever
+ * its frames claim: a shotgun at point-blank twice over. Anyone in the room can send. */
+const HIT_BUDGET_PER_SECOND = 150;
+/** Hits waiting to go out are dropped past this many: a player shooting faster than the
+ * state frames leave has nothing more to say that the ones queued do not. */
+const MAX_PENDING_HITS = 8;
+
+function sameParked(a: PeerState['c'], b: PeerState['c']): boolean {
+  if (!a || !b) return !a && !b;
+  return a.k === b.k && a.v === b.v && a.lng === b.lng && a.lat === b.lat && a.y === b.y && a.h === b.h
+    && a.p === b.p && a.l === b.l;
+}
+
 function sameState(a: PeerState, b: PeerState): boolean {
-  return a.lng === b.lng && a.lat === b.lat && a.y === b.y && a.h === b.h && a.m === b.m && a.k === b.k;
+  // A hit is an event: it is never "the same as last time".
+  if (a.x?.length || b.x?.length) return false;
+  return a.lng === b.lng && a.lat === b.lat && a.y === b.y && a.h === b.h && a.m === b.m && a.k === b.k
+    && a.p === b.p && a.l === b.l && a.v === b.v && sameParked(a.c, b.c)
+    && a.s?.o === b.s?.o && a.s?.i === b.s?.i;
 }
 
 function defaultCreate(session: MultiplayerSession): ApinatorLike {
@@ -123,6 +159,10 @@ export class MultiplayerClient {
   private lastSentAt = -Infinity;
   private lastSent: PeerState | null = null;
   private lastChatAt = -Infinity;
+  private pendingHits: Hit[] = [];
+  private hitCount = 0;
+  /** Per sender: the last hit number applied, and the damage taken this second. */
+  private readonly hitLedger = new Map<string, { n: number; windowStart: number; spent: number }>();
   private readonly now: () => number;
   private readonly apinator: ApinatorLike | null;
   private channel: ChannelLike | null = null;
@@ -168,7 +208,8 @@ export class MultiplayerClient {
     if (!this.joined || !this.channel) return;
     const now = this.now();
     if (now - this.lastSentAt < SEND_INTERVAL_MS) return;
-    const payload = encodeState(this.options.userId, state);
+    const sending = this.pendingHits.length ? { ...state, x: this.pendingHits } : state;
+    const payload = encodeState(this.options.userId, sending);
     if (this.lastSent && sameState(this.lastSent, payload.s) && now - this.lastSentAt < IDLE_RESEND_MS) return;
     try {
       this.channel.trigger(STATE_EVENT, payload);
@@ -177,8 +218,20 @@ export class MultiplayerClient {
       // settling, the socket mid-reconnect): the next send is a fraction of a second off.
       return;
     }
-    this.lastSent = payload.s;
+    // Without the hits: they went out once, and are not part of what "unchanged" means.
+    this.lastSent = { ...payload.s, x: undefined };
     this.lastSentAt = now;
+    this.pendingHits = [];
+  }
+
+  /** Tells `targetId` they were hit, on the next state frame. False when there is nobody
+   * of that id to hit, or the page is not in the room. */
+  sendHit(targetId: string, damage: number, weapon: string): boolean {
+    if (!this.joined || !this.peers.has(targetId) || !(damage > 0)) return false;
+    if (this.pendingHits.length >= MAX_PENDING_HITS) this.pendingHits.shift();
+    this.hitCount += 1;
+    this.pendingHits.push({ t: targetId, a: Math.min(damage, MAX_HIT_DAMAGE), w: weapon, n: this.hitCount });
+    return true;
   }
 
   /** Says a line to the room. False when it was not sent: not joined, empty, or too soon
@@ -207,6 +260,7 @@ export class MultiplayerClient {
       // Already closed.
     }
     this.peers.clear();
+    this.hitLedger.clear();
   }
 
   private emit(): void {
@@ -282,6 +336,7 @@ export class MultiplayerClient {
     const name = member?.user_info?.name;
     this.peers.set(id, {
       id, name: typeof name === 'string' && name ? name : 'Guest', mode: 'foot', kind: null, lng: null, lat: null, buffer: new SnapshotBuffer(),
+      variant: null, parked: new SnapshotBuffer(), parkedKind: null, parkedVariant: null, seat: null,
     });
     return true;
   }
@@ -296,6 +351,39 @@ export class MultiplayerClient {
     peer.kind = state.k;
     peer.lng = state.lng;
     peer.lat = state.lat;
-    peer.buffer.push({ t: this.now(), x: local.x, y: state.y, z: local.z, h: state.h, m: state.m, k: state.k });
+    peer.variant = state.v ?? null;
+    peer.seat = state.s ?? null;
+    const t = this.now();
+    peer.buffer.push({
+      t, x: local.x, y: state.y, z: local.z, h: state.h, m: state.m, k: state.k, p: state.p ?? 0, l: state.l ?? 0, v: state.v ?? null,
+    });
+    if (state.c) {
+      const parked = this.options.toLocal(state.c.lng, state.c.lat);
+      if (peer.parkedKind !== state.c.k || peer.parkedVariant !== state.c.v) peer.parked = new SnapshotBuffer();
+      peer.parkedKind = state.c.k;
+      peer.parkedVariant = state.c.v;
+      peer.parked.push({ t, x: parked.x, y: state.c.y, z: parked.z, h: state.c.h, p: state.c.p, l: state.c.l });
+    } else {
+      peer.parkedKind = null;
+      peer.parkedVariant = null;
+    }
+    for (const hit of state.x ?? []) this.receiveHit(peer, hit, t);
+  }
+
+  private receiveHit(peer: RemotePeer, hit: Hit, now: number): void {
+    if (hit.t !== this.options.userId) return;
+    const ledger = this.hitLedger.get(peer.id) ?? { n: -1, windowStart: now, spent: 0 };
+    this.hitLedger.set(peer.id, ledger);
+    // Numbers only go up: a frame that is repeated, or replayed, applies nothing twice.
+    if (hit.n <= ledger.n) return;
+    ledger.n = hit.n;
+    if (now - ledger.windowStart >= 1000) {
+      ledger.windowStart = now;
+      ledger.spent = 0;
+    }
+    const allowed = Math.min(Math.min(hit.a, MAX_HIT_DAMAGE), HIT_BUDGET_PER_SECOND - ledger.spent);
+    if (allowed <= 0) return;
+    ledger.spent += allowed;
+    this.options.onHit?.({ from: peer.id, name: peer.name, damage: allowed, weapon: hit.w });
   }
 }

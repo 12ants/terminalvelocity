@@ -22,6 +22,11 @@ export interface Snapshot {
    * were carried still reads; the reader keeps what it had. */
   m?: string;
   k?: string | null;
+  /** Pitch and roll of the vehicle, radians; blended like the heading. */
+  p?: number;
+  l?: number;
+  /** Which ambient-car model a 'traffic' ride is: a step, like the mode. */
+  v?: number | null;
 }
 
 /** Two send intervals (125 ms) and a bit: one late event still finds a sample past the moment. */
@@ -90,6 +95,9 @@ export class SnapshotBuffer {
         // is reached, so a box never appears before the peer is at the car.
         out.m = a.m;
         out.k = a.k;
+        out.v = a.v;
+        out.p = lerp(a.p ?? 0, b.p ?? 0, f);
+        out.l = lerp(a.l ?? 0, b.l ?? 0, f);
         return true;
       }
     }
@@ -104,6 +112,9 @@ export class SnapshotBuffer {
     out.h = b.h;
     out.m = b.m;
     out.k = b.k;
+    out.v = b.v;
+    out.p = b.p ?? 0;
+    out.l = b.l ?? 0;
     return true;
   }
 }
@@ -115,4 +126,7 @@ function copy(from: Snapshot, out: Omit<Snapshot, 't'>): void {
   out.h = from.h;
   out.m = from.m;
   out.k = from.k;
+  out.v = from.v;
+  out.p = from.p ?? 0;
+  out.l = from.l ?? 0;
 }

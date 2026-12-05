@@ -1,42 +1,86 @@
 /**
- * The other players in the room, drawn: the boxman on foot, a plain box in whatever they
- * are riding, and their name over them.
+ * The other players in the room, drawn: the boxman on foot, their real vehicle when they
+ * drive one, their name over them, and their vehicle left standing when they get out.
  *
- * Deliberately not the real vehicle models. Those come with physics bodies, collision
- * hulls and per-kind loaders the local player owns; a remote player only needs to be seen,
- * and a tinted box in the vehicle's footprint reads as "someone driving" from any distance
- * the city lets you see them at. Remote bodies are not in the physics world, so nothing
- * collides with them.
+ * A vehicle is its own thing here, not a part of its driver: it is drawn from the driver's
+ * body while they are in it, from the state's `c` (their parked vehicle) when they are not,
+ * and it carries passengers, each drawn seated in it from the seat they claimed. The
+ * solid placeholder boxes a vehicle used to be drawn as are gone for everything that has a
+ * model: until the model loads nothing is drawn, rather than a block that never matched.
+ * Only the bus, the train and the horse (no model a peer can load) still show a box.
  */
 import * as THREE from 'three';
 import { loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
+import { instantiateTrafficScene, prepareTrafficScene, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
 import type { RemotePeer } from './multiplayerClient';
+import type { SeatClaim } from './protocol';
 import type { Snapshot } from './snapshotBuffer';
 import type { RemotePlayerSnapshot } from './multiplayerDebugBridge';
+import { seatCapacity, seatPosition, standingClaims, type SeatClaimOf, type SeatPoint } from './vehicleSeats';
 
 /** The vehicles with a real model a peer can show. The rest (bus, train, horse, the
  * walking-pace car) are boxes: their models come with the local player's physics. */
-const MODEL_KINDS = new Set(['sedan', 'helicopter', 'airplane', 'winnebago']);
+const MODEL_KINDS = new Set(['sedan', 'helicopter', 'airplane', 'winnebago', 'traffic']);
 
-/** A vehicle's scene in metres with its origin where the local player's body is, or null
- * for a kind with no model here. The materials are the template's, shared with every other
- * copy, so a peer's ride must never dispose them. Imported on demand: the loaders pull in
- * the vehicle catalog and are not needed until a peer actually drives one. */
-async function loadVehicleScene(kind: string): Promise<THREE.Object3D | null> {
+/** A vehicle's scene in metres with its origin where the local player's body is, and where
+ * its driver sits in that frame. */
+export interface LoadedVehicle {
+  scene: THREE.Object3D;
+  driver: SeatPoint;
+  /** Metres, for sizing the seats of an ambient car. */
+  length: number;
+}
+
+const FALLBACK_DRIVER: SeatPoint = { x: 0.4, y: 0.7, z: 0.2 };
+
+function driverOf(metadata: { seats: Array<{ driver: boolean; position: THREE.Vector3 }> }): SeatPoint {
+  const seat = metadata.seats.find((candidate) => candidate.driver) ?? metadata.seats[0];
+  return seat ? { x: seat.position.x, y: seat.position.y, z: seat.position.z } : FALLBACK_DRIVER;
+}
+
+/** The length of the ambient car a `traffic` ride's `variant` names, for its seat count. */
+function trafficLength(variant: number | null): number {
+  return TRAFFIC_MODELS[variant ?? 0]?.length ?? 4.2;
+}
+
+/** How many people the vehicle a ride shows carries. */
+export function rideCapacity(kind: string | null, variant: number | null): number {
+  return seatCapacity(kind, kind === 'traffic' ? trafficLength(variant) : undefined);
+}
+
+/** The scene for a vehicle kind (and, for the ambient cars, which model), or null for a
+ * kind with no model here. The materials are the template's, shared with every other copy,
+ * so a peer's ride must never dispose them. Imported on demand: the loaders pull in the
+ * vehicle catalog and are not needed until a peer actually drives one. */
+export async function loadVehicleScene(kind: string, variant: number | null = null): Promise<LoadedVehicle | null> {
   if (!MODEL_KINDS.has(kind)) return null;
-  const [{ instantiateGtaVehicleScene }, { GTA_VEHICLES }] = await Promise.all([
+  if (kind === 'traffic') {
+    const model = TRAFFIC_MODELS[variant ?? 0];
+    if (!model) return null;
+    const prepared = prepareTrafficScene(await instantiateTrafficScene(model), model.length);
+    const holder = new THREE.Group();
+    holder.add(prepared.scene);
+    return { scene: holder, driver: driverOf(prepared.metadata), length: model.length };
+  }
+  const [{ instantiateGtaVehicleScene, readGtaVehicleMetadata }, { GTA_VEHICLES }] = await Promise.all([
     import('@/game/vehicles/gtaVehicleModel'),
     import('@/game/vehicles/gtaVehicleCatalog'),
   ]);
   const scene = await instantiateGtaVehicleScene(kind as 'sedan');
   if (kind === 'winnebago') {
     const { prepareWinnebagoScene } = await import('@/game/vehicles/winnebagoModel');
-    return prepareWinnebagoScene(scene).scene;
+    const prepared = prepareWinnebagoScene(scene);
+    return { scene: prepared.scene, driver: driverOf(prepared.metadata), length: 7.9 };
   }
-  scene.scale.setScalar(GTA_VEHICLES[kind as 'sedan'].scale);
+  const scale = GTA_VEHICLES[kind as 'sedan'].scale;
+  // The GLB carries its physics hull as opaque boxes and spheres in the scene. The local
+  // vehicle hides them as it reads its metadata; a peer's copy skipped that read, so the
+  // hull showed as a solid block inside the car. Unparented and untransformed, as it needs.
+  const metadata = readGtaVehicleMetadata(scene, scale);
+  scene.scale.setScalar(scale);
   const holder = new THREE.Group();
   holder.add(scene);
-  return holder;
+  return { scene: holder, driver: driverOf(metadata), length: 4.2 };
 }
 
 /** Box size (width, height, length), metres, of what a peer rides, by PlayerMode and,
@@ -101,6 +145,41 @@ function createLabel(name: string, color: THREE.Color): THREE.Sprite {
   return sprite;
 }
 
+/** Where a vehicle someone drives is this frame, as far as seats are concerned. */
+export interface RidePose {
+  /** The driver's id. */
+  owner: string;
+  name: string;
+  kind: string;
+  variant: number | null;
+  x: number; y: number; z: number;
+  h: number; p: number; l: number;
+  driver: SeatPoint;
+  capacity: number;
+}
+
+/** The part of this page's own player the avatars need: who is on the page, the vehicle it
+ * drives (so peers riding in it can be drawn in it) and the seat it rides in. */
+export interface LocalSeating {
+  id: string;
+  ride: RidePose | null;
+  seat: SeatClaim | null;
+}
+
+/** What the runtime reads back each frame: every driven vehicle and who holds which seat. */
+export interface RideBoard {
+  rides: Map<string, RidePose>;
+  seats: Map<string, SeatClaimOf>;
+}
+
+/** A vehicle drawn for an avatar: the loaded model, or a box for the kinds with none. */
+interface Slot {
+  parent: THREE.Object3D;
+  node: THREE.Object3D | null;
+  key: string | null;
+  boxOwned: boolean;
+}
+
 interface Avatar {
   id: string;
   root: THREE.Group;
@@ -110,12 +189,13 @@ interface Avatar {
   /** The placeholder pill, swapped for the boxman once it loads. */
   pill: THREE.Mesh;
   boxman: BoxmanModel | null;
-  ride: THREE.Object3D | null;
-  /** Whether `ride` is a box this avatar made (and must dispose), not a shared model. */
-  rideOwned: boolean;
-  rideKey: string | null;
-  /** Vehicle models by kind, once loaded (null: none for it, or it failed). */
-  models: Map<string, THREE.Object3D | null>;
+  /** The vehicle the body is in; a child of `root`, so it moves with the sample. */
+  drive: Slot;
+  /** The vehicle left standing; its own root, at its own pose. */
+  park: Slot;
+  parkRoot: THREE.Group;
+  /** Vehicle models by `kind#variant`, once loaded (null: none for it, or it failed). */
+  models: Map<string, LoadedVehicle | null>;
   /** Last drawn spot, for the walker's pace. */
   lastX: number;
   lastZ: number;
@@ -124,15 +204,23 @@ interface Avatar {
 
 const PILL_GEOMETRY = new THREE.CapsuleGeometry(0.3, 1.15, 4, 10).translate(0, 0.875, 0);
 const BOX_GEOMETRY = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+const EULER = new THREE.Euler(0, 0, 0, 'YXZ');
+const OFFSET = new THREE.Vector3();
+
+function modelKey(kind: string, variant: number | null): string {
+  return kind === 'traffic' ? `traffic#${variant ?? 0}` : kind;
+}
 
 export class RemoteAvatars {
   readonly group = new THREE.Group();
+  /** Rewritten every update: what the runtime boards from and collides with. */
+  readonly board: RideBoard = { rides: new Map(), seats: new Map() };
   private readonly avatars = new Map<string, Avatar>();
   private readonly sample: Omit<Snapshot, 't'> = { x: 0, y: 0, z: 0, h: 0 };
 
   constructor(
     private readonly loadBody: () => Promise<BoxmanModel> = () => loadBoxmanModel(),
-    private readonly loadVehicle: (kind: string) => Promise<THREE.Object3D | null> = loadVehicleScene,
+    private readonly loadVehicle: (kind: string, variant: number | null) => Promise<LoadedVehicle | null> = loadVehicleScene,
   ) {
     this.group.name = 'remote-players';
   }
@@ -142,19 +230,51 @@ export class RemoteAvatars {
   }
 
   /** Brings the scene in line with `peers` and draws each at local time `now`. */
-  update(peers: ReadonlyMap<string, RemotePeer>, now: number, dt: number): void {
+  update(peers: ReadonlyMap<string, RemotePeer>, now: number, dt: number, local: LocalSeating | null = null): void {
     for (const [id, avatar] of this.avatars) {
       if (!peers.has(id)) this.remove(avatar);
     }
+    const { rides, seats } = this.board;
+    rides.clear();
+    if (local?.ride) rides.set(local.id, local.ride);
+    const passengers: Array<{ avatar: Avatar; peer: RemotePeer }> = [];
     for (const peer of peers.values()) {
       const avatar = this.avatars.get(peer.id) ?? this.add(peer);
       if (avatar.name !== peer.name) this.rename(avatar, peer.name);
-      if (!peer.buffer.sampleAt(now, this.sample)) {
+      const sampled = peer.buffer.sampleAt(now, this.sample);
+      if (!sampled) {
         avatar.root.visible = false;
+        avatar.parkRoot.visible = false;
         continue;
       }
       avatar.root.visible = true;
+      this.drawParked(avatar, peer, now);
+      if (peer.seat) {
+        passengers.push({ avatar, peer });
+        continue;
+      }
       this.place(avatar, peer, dt);
+    }
+
+    // Who holds which seat, the same on every page (vehicleSeats.standingClaims). A claim
+    // on a vehicle nobody is driving stands for nothing: its passenger is drawn where its
+    // own state puts it, which is where it got out.
+    const claims: SeatClaimOf[] = [];
+    for (const { peer } of passengers) if (peer.seat) claims.push({ id: peer.id, owner: peer.seat.o, seat: peer.seat.i });
+    if (local?.seat) claims.push({ id: local.id, owner: local.seat.o, seat: local.seat.i });
+    const standing = standingClaims(claims, (owner) => rides.get(owner)?.capacity ?? 1);
+    seats.clear();
+    for (const [id, claim] of standing) seats.set(id, claim);
+
+    for (const { avatar, peer } of passengers) {
+      const claim = standing.get(peer.id);
+      const ride = claim ? rides.get(claim.owner) : undefined;
+      if (claim && ride) this.placeSeated(avatar, ride, claim.seat, dt);
+      else {
+        // The shared sample is the last peer's by now: this one's own again.
+        peer.buffer.sampleAt(now, this.sample);
+        this.place(avatar, peer, dt, true);
+      }
     }
   }
 
@@ -179,9 +299,15 @@ export class RemoteAvatars {
     root.add(pill);
     const label = createLabel(peer.name, color);
     root.add(label);
-    this.group.add(root);
+    const parkRoot = new THREE.Group();
+    parkRoot.name = `remote-vehicle-${peer.id}`;
+    parkRoot.visible = false;
+    this.group.add(root, parkRoot);
     const avatar: Avatar = {
-      id: peer.id, root, label, name: peer.name, color, pill, boxman: null, ride: null, rideOwned: false, rideKey: null, models: new Map(),
+      id: peer.id, root, label, name: peer.name, color, pill, boxman: null,
+      drive: { parent: root, node: null, key: null, boxOwned: false },
+      park: { parent: parkRoot, node: null, key: null, boxOwned: false },
+      parkRoot, models: new Map(),
       lastX: NaN, lastZ: NaN, disposed: false,
     };
     this.avatars.set(peer.id, avatar);
@@ -212,64 +338,122 @@ export class RemoteAvatars {
     avatar.disposed = true;
     this.avatars.delete(avatar.id);
     avatar.root.removeFromParent();
+    avatar.parkRoot.removeFromParent();
     avatar.label.material.map?.dispose();
     avatar.label.material.dispose();
     (avatar.pill.material as THREE.Material).dispose();
-    if (avatar.ride && avatar.rideOwned) ((avatar.ride as THREE.Mesh).material as THREE.Material).dispose();
+    for (const slot of [avatar.drive, avatar.park]) this.clearSlot(slot);
     avatar.boxman?.dispose();
   }
 
-  /** Starts loading a peer's vehicle model once; the box stands in until it arrives. */
-  private requestModel(avatar: Avatar, kind: string): void {
-    avatar.models.set(kind, null);
-    this.loadVehicle(kind).then((model) => {
+  /** Starts loading a vehicle model once per avatar; nothing is drawn until it arrives. */
+  private modelFor(avatar: Avatar, slot: Slot, kind: string, variant: number | null): LoadedVehicle | null {
+    // Per slot: one scene can be under one parent, and a vehicle can be in both slots for
+    // the moment a driver gets out.
+    const key = `${slot === avatar.drive ? 'drive' : 'park'}:${modelKey(kind, variant)}`;
+    if (avatar.models.has(key)) return avatar.models.get(key) ?? null;
+    avatar.models.set(key, null);
+    this.loadVehicle(kind, variant).then((model) => {
       if (avatar.disposed || !model) return;
-      model.traverse((node) => {
+      model.scene.traverse((node) => {
         if ((node as THREE.Mesh).isMesh) node.castShadow = true;
       });
-      avatar.models.set(kind, model);
+      avatar.models.set(key, model);
     }, () => {
-      // The box stays: a peer drawn as one is still a peer you can see.
+      // Nothing is drawn: a peer whose vehicle will not load is still a peer you can see.
     });
+    return null;
   }
 
-  private place(avatar: Avatar, peer: RemotePeer, dt: number): void {
+  private clearSlot(slot: Slot): void {
+    if (slot.node) {
+      slot.node.removeFromParent();
+      if (slot.boxOwned) ((slot.node as THREE.Mesh).material as THREE.Material).dispose();
+    }
+    slot.node = null;
+    slot.key = null;
+    slot.boxOwned = false;
+  }
+
+  /** Puts `kind` in `slot` and tips it by `pitch`/`roll`: the model once loaded, nothing
+   * while it loads, a box for a ride with no model at all. Returns the model, if any. */
+  private fillSlot(
+    avatar: Avatar, slot: Slot, mode: string, kind: string | null, variant: number | null, pitch: number, roll: number,
+  ): LoadedVehicle | null {
+    const box = rideBoxFor(mode, kind);
+    const modelKind = mode === 'vehicle' && kind && MODEL_KINDS.has(kind) ? kind : null;
+    const model = modelKind ? this.modelFor(avatar, slot, modelKind, variant) : null;
+    const key = !box ? null : modelKind ? (model ? `model:${modelKey(modelKind, variant)}` : 'loading') : box.join('x');
+    if (key !== slot.key) {
+      this.clearSlot(slot);
+      if (model) {
+        slot.parent.add(model.scene);
+        slot.node = model.scene;
+      } else if (box && !modelKind) {
+        const ride = new THREE.Mesh(BOX_GEOMETRY, new THREE.MeshStandardMaterial({ color: avatar.color, roughness: 0.4, metalness: 0.2 }));
+        ride.scale.set(box[0], box[1], box[2]);
+        ride.castShadow = true;
+        slot.parent.add(ride);
+        slot.node = ride;
+        slot.boxOwned = true;
+      }
+      slot.key = key;
+    }
+    // Under the yaw of the parent: the pose is yaw, then pitch, then roll (YXZ).
+    slot.node?.rotation.set(pitch, 0, roll);
+    return model;
+  }
+
+  /** Their vehicle, standing where they left it. */
+  private drawParked(avatar: Avatar, peer: RemotePeer, now: number): void {
+    if (!peer.parkedKind || !peer.parked.sampleAt(now, this.parkSample)) {
+      avatar.parkRoot.visible = false;
+      this.clearSlot(avatar.park);
+      return;
+    }
+    const { x, y, z, h, p = 0, l = 0 } = this.parkSample;
+    avatar.parkRoot.visible = true;
+    avatar.parkRoot.position.set(x, y, z);
+    avatar.parkRoot.rotation.set(0, h, 0);
+    this.fillSlot(avatar, avatar.park, 'vehicle', peer.parkedKind, peer.parkedVariant, p, l);
+  }
+
+  private readonly parkSample: Omit<Snapshot, 't'> = { x: 0, y: 0, z: 0, h: 0 };
+
+  private place(avatar: Avatar, peer: RemotePeer, dt: number, fromPassenger = false): void {
     const { x, y, z, h } = this.sample;
     avatar.root.position.set(x, y, z);
     avatar.root.rotation.set(0, h, 0);
 
     // The mode that goes with the position drawn, not the latest one received: the avatar
     // changes ride when the peer gets there, not 300 ms before.
-    const mode = this.sample.m ?? peer.mode;
+    const mode = fromPassenger ? 'foot' : this.sample.m ?? peer.mode;
     const kind = this.sample.m === undefined ? peer.kind : this.sample.k ?? null;
+    const variant = this.sample.m === undefined ? peer.variant : this.sample.v ?? null;
     const box = rideBoxFor(mode, kind);
-    const modelKind = mode === 'vehicle' && kind && MODEL_KINDS.has(kind) ? kind : null;
-    if (modelKind && !avatar.models.has(modelKind)) this.requestModel(avatar, modelKind);
-    const model = modelKind ? avatar.models.get(modelKind) ?? null : null;
-    const rideKey = box ? (model ? `model:${modelKind}` : box.join('x')) : null;
-    if (rideKey !== avatar.rideKey) {
-      if (avatar.ride) {
-        avatar.root.remove(avatar.ride);
-        if (avatar.rideOwned) ((avatar.ride as THREE.Mesh).material as THREE.Material).dispose();
-        avatar.ride = null;
-        avatar.rideOwned = false;
-      }
-      if (box && model) {
-        avatar.root.add(model);
-        avatar.ride = model;
-      } else if (box) {
-        const ride = new THREE.Mesh(BOX_GEOMETRY, new THREE.MeshStandardMaterial({ color: avatar.color, roughness: 0.4, metalness: 0.2 }));
-        ride.scale.set(box[0], box[1], box[2]);
-        ride.castShadow = true;
-        avatar.root.add(ride);
-        avatar.ride = ride;
-        avatar.rideOwned = true;
-      }
-      avatar.rideKey = rideKey;
+    const model = this.fillSlot(avatar, avatar.drive, mode, kind, variant, this.sample.p ?? 0, this.sample.l ?? 0);
+    if (model && box) {
+      this.board.rides.set(avatar.id, {
+        owner: avatar.id, name: avatar.name, kind: kind!, variant, x, y, z, h,
+        p: this.sample.p ?? 0, l: this.sample.l ?? 0, driver: model.driver, capacity: rideCapacity(kind, variant),
+      });
     }
     const onFoot = box === null;
+    // A driver in a modelled vehicle sits in it, at the wheel; in a box there is nobody to see.
+    const seated = !onFoot && !!model;
     avatar.pill.visible = onFoot && !avatar.boxman;
-    if (avatar.boxman) avatar.boxman.group.visible = onFoot;
+    if (avatar.boxman) {
+      avatar.boxman.group.visible = onFoot || seated;
+      avatar.boxman.group.position.set(0, 0, 0);
+      if (seated) {
+        avatar.boxman.group.position.set(model!.driver.x, model!.driver.y, model!.driver.z);
+        avatar.boxman.group.rotation.set(this.sample.p ?? 0, 0, this.sample.l ?? 0);
+        avatar.boxman.play('driving', 1);
+        avatar.boxman.update(dt);
+      } else {
+        avatar.boxman.group.rotation.set(0, 0, 0);
+      }
+    }
     avatar.label.position.y = (box ? box[1] : 1.75) + LABEL_LIFT;
 
     if (avatar.boxman && onFoot) {
@@ -281,5 +465,26 @@ export class RemoteAvatars {
     }
     avatar.lastX = x;
     avatar.lastZ = z;
+  }
+
+  /** A passenger, sat in seat `index` of `ride`'s vehicle as it is drawn this frame. */
+  private placeSeated(avatar: Avatar, ride: RidePose, index: number, dt: number): void {
+    EULER.set(ride.p, ride.h, ride.l, 'YXZ');
+    const seat = seatPosition(ride.driver, index);
+    OFFSET.set(seat.x, seat.y, seat.z).applyEuler(EULER);
+    avatar.root.position.set(ride.x + OFFSET.x, ride.y + OFFSET.y, ride.z + OFFSET.z);
+    avatar.root.rotation.set(ride.p, ride.h, ride.l, 'YXZ');
+    this.clearSlot(avatar.drive);
+    avatar.pill.visible = !avatar.boxman;
+    if (avatar.boxman) {
+      avatar.boxman.group.visible = true;
+      avatar.boxman.group.position.set(0, 0, 0);
+      avatar.boxman.group.rotation.set(0, 0, 0);
+      avatar.boxman.play('sitting', 1);
+      avatar.boxman.update(dt);
+    }
+    avatar.label.position.y = 1.75 + LABEL_LIFT;
+    avatar.lastX = NaN;
+    avatar.lastZ = NaN;
   }
 }
