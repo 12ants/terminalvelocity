@@ -30,6 +30,7 @@ import {
   type LocalBounds,
   type WorldElevation,
 } from '@/world/terrain/elevation';
+import { gradeElevationUnderRoadsJob, type GradedRoad } from '@/world/terrain/roadGrading';
 import { lngLatToLocal } from '@/world/geo';
 import type { ChunkKey, LngLat } from '@/world/types';
 import { getTileDbCache } from './tileDbCache';
@@ -278,7 +279,7 @@ export function startSnapshotElevation(
   corridor: { from: LngLat; to: LngLat; padMeters: number } | undefined,
   signal: AbortSignal,
   cellOrOptions: number | ElevationLoadOptions = ELEVATION_CELL_SIZE,
-): <T extends { elevation?: WorldElevation }>(data: T) => Promise<T> {
+): <T extends { elevation?: WorldElevation; roads?: readonly GradedRoad[] }>(data: T) => Promise<T> {
   const localCenter = lngLatToLocal(origin, center);
   const bounds = elevationBoundsFor(
     localCenter,
@@ -290,8 +291,22 @@ export function startSnapshotElevation(
   return async (data) => {
     const elevation = await loading;
     if (signal.aborted) throw signal.reason;
-    return elevation ? { ...data, elevation } : data;
+    if (!elevation) return data;
+    // Graded here, where the roads and the ground first meet: every reader of the snapshot's
+    // ground, the renderer and the physics alike, then stands on the one surface.
+    const graded = data.roads?.length
+      ? await runSliced(gradeElevationUnderRoadsJob(elevation, data.roads), signal)
+      : elevation;
+    return { ...data, elevation: graded };
   };
+}
+
+async function runSliced<V>(job: Generator<void, V, void>, signal: AbortSignal): Promise<V> {
+  for (let step = job.next(); ; step = job.next()) {
+    if (signal.aborted) throw signal.reason;
+    if (step.done) return step.value;
+    await nextTask();
+  }
 }
 
 /** Hands the frame back between slices of the resample, which runs on the main thread. */

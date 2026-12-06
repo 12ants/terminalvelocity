@@ -70,6 +70,15 @@ const SPECIES: Record<string, Species> = {
 export const MAX_TREE_DENSITY_SCALE = 2;
 
 /**
+ * What the table's densities are thinned by, for every kind. The real counts per hectare
+ * read as a wall from the ground and put the most instances into every shadow pass; a
+ * third fewer still reads as the same wood, and the scatter, the instance buffers and the
+ * shadow casters all shrink with it. Taken off `share` rather than the table, so the
+ * scatter grid (GRID_SPACING) and the minimum gap between two trunks do not move.
+ */
+export const TREE_DENSITY_FACTOR = 0.65;
+
+/**
  * Each crown's vertical place in its tree, as fractions of the tree's height: a conifer's
  * cone from `base` up through `extent`, a broadleaf's ellipsoid centred at `base` and
  * reaching `extent` above and below it. One table for the renderer that draws them and the
@@ -376,7 +385,7 @@ export function* scatterTrees(
     const bounds = boundsOfPoints(ring);
     if (!bounds || !(bounds.maxX > bounds.minX) || !(bounds.maxZ > bounds.minZ)) return [];
     if (!intersectsFocus(bounds, focus)) return [];
-    return [{ area, species, bounds, share: Math.min(1, (species.density * scale) / GRID_DENSITY) }];
+    return [{ area, species, bounds, share: Math.min(1, (species.density * scale * TREE_DENSITY_FACTOR) / GRID_DENSITY) }];
   });
   // Densest first, so where two kinds overlap the cell takes the denser one's species — a
   // wood inside a park is a wood. Ties by id, never by input order.

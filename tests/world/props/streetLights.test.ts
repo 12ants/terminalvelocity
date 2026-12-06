@@ -42,7 +42,7 @@ describe('generateStreetLights', () => {
     };
     const lights = generateStreetLights([road], [], { spacing: STREET_LAMP_SPACING });
     expect(STREET_LAMP_SPACING).toBeLessThan(LAMP_SPACING);
-    expect(lights.map((lamp) => Math.round(lamp.x))).toEqual([0, 20, 40, 60, 80, 100, 120]);
+    expect(lights.map((lamp) => Math.round(lamp.x))).toEqual([0, 30, 60, 90, 120]);
   });
 
   it('faces every post toward the carriageway it stands beside, verge or deck', () => {

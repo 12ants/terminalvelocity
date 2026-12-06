@@ -1514,7 +1514,7 @@ describe('Three.js world geometry', () => {
     const cones = instances('world:trees:needleleaf');
     const spheres = instances('world:trees:broadleaf');
     const trunks = instances('world:trees:trunks');
-    expect(cones.length + spheres.length).toBeGreaterThan(150);
+    expect(cones.length + spheres.length).toBeGreaterThan(100);
     for (const lamp of lamps) {
       const top = lamp.y + column;
       const apart = (tree: { x: number; z: number }) => Math.hypot(tree.x - lamp.x, tree.z - lamp.z);
@@ -1640,15 +1640,15 @@ describe('Three.js world geometry', () => {
     const world = createThreeWorld(scene);
     const data = worldData('maplibre');
     data.buildings = [];
-    // The north-south street's eleventh post stands at (-5.4, -40). The east-west street
+    // The north-south street's seventh post stands at (-5.4, -60). The east-west street
     // runs west from 35m east of that x, 6.5m north of that z, its bins' first spacing and
     // setback, so its first bin is due on the post: the furniture stage sees the lamps
     // only through the index they were committed to. Westward, so the north-south street
     // is walked first and keeps its post: walked from the west, the east-west street's
-    // third post (every 20m) came down beside it and crowded it out.
+    // third post (every 30m) came down beside it and crowded it out.
     data.roads.push(
       { id: 'ns', kind: 'residential', width: 8, points: [{ x: 0, z: -240 }, { x: 0, z: 240 }] },
-      { id: 'ew', kind: 'residential', width: 8, points: [{ x: 29.6, z: -33.5 }, { x: -200, z: -33.5 }] },
+      { id: 'ew', kind: 'residential', width: 8, points: [{ x: 29.6, z: -53.5 }, { x: -200, z: -53.5 }] },
     );
     world.replace(data);
     let guard = 0;
@@ -1657,7 +1657,7 @@ describe('Three.js world geometry', () => {
     const props = world.getProps();
     const lamps = props.filter((prop) => prop.kind === 'street-light').map((prop) => prop.position);
     const furniture = props.filter((prop) => prop.kind === 'small-furniture' || prop.kind === 'bench').map((prop) => prop.position);
-    expect(lamps.some((lamp) => Math.hypot(lamp.x + 5.4, lamp.z + 40) < 0.01)).toBe(true);
+    expect(lamps.some((lamp) => Math.hypot(lamp.x + 5.4, lamp.z + 60) < 0.01)).toBe(true);
     expect(furniture.length).toBeGreaterThan(0);
     for (const item of furniture) {
       // A bin's 0.3m, the post's base, and the gap between them.

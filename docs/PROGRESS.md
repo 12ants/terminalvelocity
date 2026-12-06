@@ -8,6 +8,9 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-06: the ground is graded level under streets (`terrain/roadGrading.ts`), trees
+  thinned to 0.65x and street lights set 30 m apart
+  ([log](logs/2026-12-06-road-grading-and-density.md)).
 - 2026-12-05: the repository became `12ants/terminalvelocity` and the game is called
   Terminal Velocity (`terminalvelocity` in every machine-readable name: package, storage
   keys, service worker caches, User Timing marks, debug globals, `TERMINALVELOCITY_E2E_*`
