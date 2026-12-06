@@ -52,7 +52,7 @@ export default defineConfig({
     },
     forwardConsole: {
       unhandledErrors: true,
-      logLevels: ['info', 'warn', 'error'],
+      logLevels: ['error'],
     },
   },
   resolve: {
