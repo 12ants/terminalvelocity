@@ -70,7 +70,7 @@ try {
   await page.waitForSelector('.world-curtain', { state: 'detached', timeout: 600_000 });
   // The curtain lifts before the ground around the player has streamed in (the first
   // frames are the player in empty sky), so give the tiles and the camera time to settle.
-  await page.waitForTimeout(120_000);
+  await page.waitForTimeout(12_000);
   // C cycles chase -> cinematic -> freecam; pressed only now, so a freecam does not
   // start from a world that is still empty.
   for (let i = 0; i < shot.cameraPresses; i += 1) await page.keyboard.press('c');
