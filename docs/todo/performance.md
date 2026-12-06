@@ -16,7 +16,7 @@ The evidence slice is done — see
 ground-height query now has a spatial index (10.7x faster, measured; see
 [`performance/2026-08-05-terrain-spatial-index.md`](../performance/2026-08-05-terrain-spatial-index.md)
 and `docs/logs/2026-08-05-terrain-spatial-index.md`). In priority order, and deliberately
-narrow:
+narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](../performance/2026-12-06-optimization-suggestions.md)):
 
 - **Performance is the default tier since 2026-11-29** (16 m ground grid, Lambert ground,
   450 m sight line, no drawing under the loading curtain;
