@@ -52,6 +52,10 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   replacements inside a 30-second capture, every capture ending mid-build. Measured in
   counts, not milliseconds, so it is real regardless of renderer. Check replacement count
   against distance travelled from the streaming anchor before changing anything.
+  Partly addressed 2026-12-06 (`logs/2026-12-06-restream-hysteresis.md`): turning or
+  lapping a block no longer restreams (laps of a 200 m block, 20 replacements to 1 in the
+  Node model); a straight drive restreams as often as before, so at boost speed this is
+  still ~5 s. Carrying per-way results across snapshots is what is left.
 - **Build slices overrun the frame budget 4-11x** (worst 72ms, 186ms, 112ms). The
   scheduler cannot interrupt a slice, so some generator steps are simply too coarse.
   `buildScheduler.ts` now reports a per-slice duration histogram
