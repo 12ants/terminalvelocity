@@ -89,3 +89,12 @@ work here, [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is built and
 Map data © OpenStreetMap contributors, served under OpenFreeMap's terms. Ground elevation
 © [Mapterhorn](https://mapterhorn.com/attribution) and the open terrain models it is built
 from (in Sweden, Lantmäteriet's). All rendered geometry is generated locally from them.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Gamla Stan on foot, chase camera, noon](docs/sc1.jpg) | ![Sergels Torg in a sedan, chase camera, dusk](docs/sc2.jpg) |
+| ![Djurgården in a helicopter, cinematic camera, morning](docs/sc3.jpg) | ![Sickla in a Winnebago, freecam, night](docs/sc4.jpg) |
+
+Regenerate them with [`scripts/screenshots.sh`](scripts/screenshots.sh) (800×600, software WebGL, a few minutes per shot).
