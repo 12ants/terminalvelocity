@@ -8,6 +8,13 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-06: ran every performance harness on a low-end CPU and compared against
+  2026-12-01: the world build is ~27% slower than five days ago, central Stockholm builds
+  in twice the start area's time, and the main chunk is 1,263 KB
+  ([report](performance/2026-12-06-benchmark-run.md),
+  [log](logs/2026-12-06-benchmark-run.md)). Fixed two harness bugs: `perf:baseline`'s
+  Performance captures measured Balanced, and `perf:build --quality` did not apply the
+  tier's preset.
 - 2026-12-06: the ground is graded level under streets (`terrain/roadGrading.ts`), trees
   thinned to 0.65x and street lights set 30 m apart
   ([log](logs/2026-12-06-road-grading-and-density.md)).
