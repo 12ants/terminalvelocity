@@ -1768,3 +1768,6 @@ the full suite surfaced (a devMode-gated test gap and a lazy-import timeout; see
   no longer switches it. Aboard, the touch bar has no action buttons: TALK floats on the
   driver (`setTalkButton`) as GET OFF floats on the door. The look drag pans the camera
   aboard the bus too.
+- (2026-12-06) Restream hysteresis (`src/game/streamRestream.ts`): the world is streamed
+  afresh only once the player has moved 300 m from where the last restream was decided (or
+  is 700 m from its centre), so turning round or lapping a block no longer replaces it.
