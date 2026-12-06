@@ -4827,6 +4827,13 @@ function WorldScene({
     const beginOpeningRide = (readyStatus: RuntimeStatus): boolean => {
       if (openingRidePhaseRef.current !== 'pending') return false;
       if (readyStatus.mode !== 'initial') return false;
+      if (controlRef.current.multiplayer) {
+        // A room is a shared street: nobody else sees the scripted bus, so it would only
+        // carry the player away from the friends they came to meet.
+        openingRidePhaseRef.current = 'done';
+        standAtStart();
+        return false;
+      }
       if (controlRef.current.deferOpeningRide) {
         // The title screen's world: the player on foot at the start, until NEW GAME boards
         // the ride or another choice takes them somewhere else. The curtain goes now.
@@ -4874,6 +4881,11 @@ function WorldScene({
      * wherever the title left them, which is the start: the route was planned from there. */
     const applyStartOpeningRide = (): boolean => {
       if (openingRidePhaseRef.current !== 'deferred') return false;
+      if (controlRef.current.multiplayer) {
+        // NEW GAME still starts, on foot where the title left the player (see beginOpeningRide).
+        openingRidePhaseRef.current = 'done';
+        return true;
+      }
       openingRidePhaseRef.current = 'running';
       void openingRoute.then((route) => {
         openingRidePhaseRef.current = 'done';
