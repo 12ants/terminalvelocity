@@ -53,3 +53,6 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   their centre; on a steep street their downhill edge floats.
 - **The far ground past 1.6km is coarse** (64m cells) and water there is still ground
   coloured, as the flat plane always was.
+
+- **Road grading is unmeasured**: `terrain/roadGrading.ts` (2026-12-06) has unit tests only. Look
+  at it with Hills on Real, check its cost on a Nacka load, and tune the swath on the 16 m grid.
