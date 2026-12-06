@@ -51,6 +51,12 @@ assume `initial-balanced` is the default. Update the `--help` text.
 
 **Effort.** S. **Risk.** Low.
 
+**Status (2026-12-06).** Done the other way round: `initial-default` now stores no render
+options and so measures whatever the default is (Balanced since 2026-12-05), `--help` says
+so, and a capture whose applied tier differs from the one asked for fails. The tier it
+asked for had been migrated away all along; see
+[the benchmark run](../performance/2026-12-06-benchmark-run.md#harness-fixes-this-branch).
+
 ## P2 — Add a frame-time assertion to `perf:drive`
 
 **Evidence.** `pnpm perf:drive` simulates a drive frame by frame and reports whether the

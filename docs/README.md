@@ -88,6 +88,9 @@ Two things about this pipeline are easy to break and worth stating plainly:
 [`performance/2026-11-08-load-and-frame-guide.md`](performance/2026-11-08-load-and-frame-guide.md)
 is the ranked guide to making the game load faster and run smoother: what a first visit
 downloads, how to measure each stage, and what to change first.
+[`performance/2026-12-06-benchmark-run.md`](performance/2026-12-06-benchmark-run.md) is
+the latest numbers from every harness (build per location and tier, drive, stream,
+bundle, browser), on a low-end CPU, with a comparison against 2026-12-01.
 
 Four separate budgets, each with its own knob:
 

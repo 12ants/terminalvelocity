@@ -50,6 +50,11 @@ function parseOptions(argv) {
     else throw new Error(`Unknown option ${option}`);
   }
   if (!(options.runs >= 1)) throw new Error('--runs must be at least 1');
+  // Checked here because an unknown tier would otherwise build the default world under the
+  // name given, as `--quality` silently did for every tier before 2026-12-06.
+  if (!['performance', 'balanced', 'high'].includes(options.quality)) {
+    throw new Error('--quality must be performance, balanced or high');
+  }
   return options;
 }
 
@@ -110,7 +115,7 @@ async function main() {
     const geo = await server.ssrLoadModule('/src/world/geo.ts');
     const { createMapLibreProvider } = await server.ssrLoadModule('/src/world/providers/maplibreProvider.ts');
     const { createThreeWorld } = await server.ssrLoadModule('/src/world/threeWorld.ts');
-    const { DEFAULT_RENDER_OPTIONS } = await server.ssrLoadModule('/src/world/render/renderOptions.ts');
+    const { DEFAULT_RENDER_OPTIONS, applyQualityPreset } = await server.ssrLoadModule('/src/world/render/renderOptions.ts');
     const THREE = await server.ssrLoadModule('three');
 
     const location = options.location
@@ -131,7 +136,10 @@ async function main() {
     for (let run = 1; run <= options.runs; run += 1) {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.setRenderOptions({ ...DEFAULT_RENDER_OPTIONS, quality: options.quality, retro: options.retro });
+      // The tier's whole preset, as pressing it in the menu sets it. Setting only `quality`
+      // left every distance and density at Balanced's, so the tiers built nearly the same
+      // world and looked to cost the same.
+      world.setRenderOptions({ ...applyQualityPreset({ ...DEFAULT_RENDER_OPTIONS }, options.quality), retro: options.retro });
       world.setAnchor(anchor.x, anchor.z);
       const started = performance.now();
       world.replace(data, { incremental: true });

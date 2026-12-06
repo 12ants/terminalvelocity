@@ -6,7 +6,9 @@ a `logs/` entry.
 
 Ranked, with sizes measured on the live deployment, in
 [`performance/2026-11-08-load-and-frame-guide.md`](../performance/2026-11-08-load-and-frame-guide.md).
-The `performance/*` files linked below were not carried over from an earlier repository;
+The latest full benchmark run, with what it found, is
+[`performance/2026-12-06-benchmark-run.md`](../performance/2026-12-06-benchmark-run.md).
+The older `performance/*` files linked below were not carried over from an earlier repository;
 their figures survive only as quoted here and in `PROGRESS.md` and `docs/logs/`.
 
 The evidence slice is done — see
@@ -26,7 +28,23 @@ narrow:
   "Ground patterns" off is the merged path) it is still a draw call
   and a material per polygon, since each pattern's frame is the polygon's own uniform.
 - **Balanced is the default since 2026-12-05** (shadow map, lamp light, full lighting, on
-  the coarse grid). Check what `perf:baseline`'s `initial-default` scenario now measures, and re-baseline.
+  the coarse grid). Since 2026-12-06 `initial-default` stores no options and measures the
+  real default; before that every `perf:baseline` Performance capture measured Balanced
+  (unstamped options were migrated), and `perf:build --quality` set only the tier field,
+  not its preset. Both fixed; re-baseline on a GPU.
+- **The build got ~27% slower between 2026-12-01 and 2026-12-06** (Nacka warm 8.3 s to
+  10.4-10.9 s on one machine; objects loaded 540 to 2,057, built roads 889 to 932;
+  `perf:drive` at 150 m/s 7.7 s to 11.6 s request-to-swap). Profile both revisions and
+  find what the 2026-12-02 reach/detail commits added
+  ([benchmark run](../performance/2026-12-06-benchmark-run.md), sections 1-2).
+- **Central Stockholm has the worst single slices**: a streamed rebuild at Sergels Torg
+  430-578 ms, Gamla Stan 15-22 slices of 100-250 ms a build (2026-12-06, Node).
+- **Retro off has a 1.4-1.7 s slice** when a snapshot streams in at Nacka
+  (`perf:build -- --no-retro`, both runs, 2026-12-06), and the street layer goes in 2.3-2.6 s
+  after the world instead of 0.3-0.4 s.
+- **The main chunk is 1,263 KB again** (748 KB after the 2026-11-08 split), and three
+  dynamic imports in `multiplayer/remoteAvatars.ts` split nothing because the same modules
+  are imported statically.
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
   frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
   ranked until this exists.

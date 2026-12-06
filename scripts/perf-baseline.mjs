@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from '@playwright/test';
 
@@ -10,8 +10,11 @@ const DEFAULT_DURATION_SECONDS = 30;
 const WORLD_READY_TIMEOUT_MS = 240_000;
 const STREAM_REPLACEMENT_TIMEOUT_MS = 300_000;
 
+/** `quality: null` stores no render options, so the scenario measures whatever the app's
+ * default is that day rather than a tier named here that the default has since moved off
+ * (Performance from 2026-11-29 to 2026-12-05, Balanced since). */
 const SCENARIOS = {
-  'initial-default': { quality: 'performance', waitForReplacement: false },
+  'initial-default': { quality: null, waitForReplacement: false },
   'initial-balanced': { quality: 'balanced', waitForReplacement: false },
   'initial-performance': { quality: 'performance', waitForReplacement: false },
   'opening-bus-stream': { quality: 'balanced', waitForReplacement: true },
@@ -25,11 +28,27 @@ Options:
   --base-url <url>          Running app URL (default: ${DEFAULT_BASE_URL})
   --viewport <width>x<height>  Browser viewport (default: ${DEFAULT_VIEWPORT.width}x${DEFAULT_VIEWPORT.height})
   --scenario <name[,name]>  Scenario(s): ${Object.keys(SCENARIOS).join(', ')}
+                            (initial-default stores nothing and gets the app's default
+                            tier; the others store the tier their name says)
   --warmup <seconds>        Ready-world warm-up window (default: ${DEFAULT_WARMUP_SECONDS})
   --duration <seconds>      Capture window (default: ${DEFAULT_DURATION_SECONDS})
   --revision <label>        Revision written into reports (default: local)
   --hardware                Launch without the default SwiftShader flags
   --help                    Show this help`;
+}
+
+/**
+ * The revision `saveRenderOptions` stamps on stored options. Options stored without one are
+ * read as written under the oldest defaults and migrated (`loadRenderOptions`), and the
+ * revision-5 migration turns an untouched Performance into Balanced: until 2026-12-06 every
+ * Performance capture here measured Balanced. Read from the source rather than copied, so
+ * the next revision cannot bring that back unnoticed.
+ */
+async function renderOptionsRevision() {
+  const source = await readFile(new URL('../src/world/render/renderOptions.ts', import.meta.url), 'utf8');
+  const match = /export const RENDER_OPTIONS_REVISION = (\d+);/.exec(source);
+  if (!match) throw new Error('RENDER_OPTIONS_REVISION not found in src/world/render/renderOptions.ts');
+  return Number(match[1]);
 }
 
 function requireValue(argv, index, option) {
@@ -229,9 +248,11 @@ async function runScenario(browser, options, scenarioId, outputDir) {
   try {
     context = await browser.newContext({ viewport: options.viewport });
     page = await context.newPage();
-    await page.addInitScript(({ quality }) => {
-      localStorage.setItem('terminalvelocity:render-options', JSON.stringify({ quality }));
-    }, { quality: definition.quality });
+    if (definition.quality) {
+      await page.addInitScript(({ quality, revision }) => {
+        localStorage.setItem('terminalvelocity:render-options', JSON.stringify({ quality, revision }));
+      }, { quality: definition.quality, revision: options.renderOptionsRevision });
+    }
     await page.goto(captureUrl(options.baseUrl), { waitUntil: 'domcontentloaded', timeout: WORLD_READY_TIMEOUT_MS });
     await waitForWorldReady(page);
 
@@ -249,11 +270,16 @@ async function runScenario(browser, options, scenarioId, outputDir) {
     await page.waitForTimeout(options.durationSeconds * 1000);
     const capture = await page.evaluate(() => window.__TERMINALVELOCITY_PERFORMANCE__?.stop());
     if (!capture) throw new Error('Performance bridge returned no capture snapshot');
+    // A report labelled with one tier and measured on another is worse than no report.
+    const appliedQuality = capture.renderOptions?.quality ?? null;
+    if (definition.quality && appliedQuality !== definition.quality) {
+      throw new Error(`Asked for the ${definition.quality} tier, but the app applied ${appliedQuality}`);
+    }
     const devicePixelRatio = await page.evaluate(() => window.devicePixelRatio);
     const environment = {
       ...capture.frame.environment,
       scenarioId,
-      qualityTier: definition.quality,
+      qualityTier: appliedQuality,
       viewport: options.viewport,
       devicePixelRatio,
       rendererKind: options.rendererKind,
@@ -266,7 +292,7 @@ async function runScenario(browser, options, scenarioId, outputDir) {
       status: 'complete',
       startedAt,
       completedAt: new Date().toISOString(),
-      scenario: { id: scenarioId, quality: definition.quality },
+      scenario: { id: scenarioId, quality: appliedQuality },
       environment,
       frame: summarizeFrames(capture.frame.samples),
       capture,
@@ -282,7 +308,7 @@ async function runScenario(browser, options, scenarioId, outputDir) {
       status: 'failed',
       startedAt,
       completedAt: new Date().toISOString(),
-      scenario: { id: scenarioId, quality: definition.quality },
+      scenario: { id: scenarioId, quality: definition.quality ?? 'default' },
       run: { baseUrl: options.baseUrl.toString(), rendererKind: options.rendererKind },
       error: errorRecord(error),
       screenshot: screenshotPath,
@@ -302,6 +328,7 @@ async function main() {
     console.log(usage());
     return;
   }
+  options.renderOptionsRevision = await renderOptionsRevision();
   const outputDir = resolve(options.outputDir);
   await mkdir(outputDir, { recursive: true });
   const launchOptions = options.rendererKind === 'software'
