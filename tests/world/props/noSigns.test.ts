@@ -138,6 +138,25 @@ describe('createNoSigns', () => {
     expect(Array.from(glow.geometry.getAttribute('aLit').array)).toEqual([0, 1]);
   });
 
+  it('attaches matching flicker attributes to both faces and glow, and advances uTime via setTime', () => {
+    const batch = createNoSigns([
+      { x: 0, z: 0, yaw: 0, color: AD_POSTERS[0].color, poster: 0, seed: 0.2 },
+      { x: 50, z: 0, yaw: 0, color: AD_POSTERS[1].color, poster: 1, seed: 0.7 },
+    ]);
+    const faces = batch.group.getObjectByName('world:no-signs:faces') as THREE.InstancedMesh;
+    const glow = batch.group.getObjectByName('world:no-signs:glow') as THREE.InstancedMesh;
+    const faceFlicker = faces.geometry.getAttribute('aFlicker');
+    const glowFlicker = glow.geometry.getAttribute('aFlicker');
+    expect(faceFlicker.count).toBe(4);
+    expect(glowFlicker.count).toBe(2);
+    // Both faces of board 0 share its glow's exact seed and fault tier.
+    expect([faceFlicker.getX(0), faceFlicker.getY(0)]).toEqual([glowFlicker.getX(0), glowFlicker.getY(0)]);
+    expect([faceFlicker.getX(1), faceFlicker.getY(1)]).toEqual([glowFlicker.getX(0), glowFlicker.getY(0)]);
+    batch.setTime(12.5);
+    expect((faces.material as THREE.ShaderMaterial).uniforms.uTime.value).toBe(12.5);
+    expect((glow.material as THREE.ShaderMaterial).uniforms.uTime.value).toBe(12.5);
+  });
+
   it('throws each board\'s own colour onto the ground round it', () => {
     const sources = noSignSpillSources(signs);
     expect(sources).toHaveLength(signs.length);

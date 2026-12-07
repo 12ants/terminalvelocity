@@ -23,6 +23,7 @@ import {
   type BusStopPlacement,
 } from '@/world/roads/busStops';
 import type { MailboxPlacement } from '@/world/props/mailboxes';
+import { flickerSpecForPosition, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
 
 export function createObjectInstances(data: WorldData, groundAt: (x: number, z: number) => number): THREE.Group {
   const group = new THREE.Group();
@@ -203,6 +204,8 @@ export interface BusStopBatch {
   group: THREE.Group;
   /** 0 by day, 1 at full night. */
   setNight(nightFactor: number): void;
+  /** Advances the flicker clock for every shelter's fluorescent tube. */
+  setTime(timeSeconds: number): void;
 }
 
 /** Shelter dimensions are busStops.ts's SHELTER_*, shared with the collision frame. The
@@ -228,7 +231,7 @@ const TUBE_LIT = 0xf3fff2;
 export function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch {
   const group = new THREE.Group();
   group.name = 'world:bus-stops';
-  if (!stops.length) return { group, setNight: () => {} };
+  if (!stops.length) return { group, setNight: () => {}, setTime: () => {} };
 
   const halfWidth = SHELTER_WIDTH / 2;
   const halfDepth = SHELTER_DEPTH / 2;
@@ -299,7 +302,20 @@ export function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch 
     metalness: 0.55,
     side: THREE.DoubleSide,
   });
+  const dark = new THREE.Color(TUBE_DARK);
+  const timeUniform = { value: 0 };
   const tubeMaterial = new THREE.MeshBasicMaterial({ color: TUBE_DARK });
+  tubeMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uTubeDark = { value: dark };
+    shader.uniforms.uTime = timeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aFlicker;\nvarying vec2 vFlicker;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlicker = aFlicker;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform vec3 uTubeDark;\nuniform float uTime;\nvarying vec2 vFlicker;\n${GLSL_LIGHT_FLICKER}`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat tubeFlicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);\ndiffuseColor.rgb = mix(uTubeDark, diffuseColor.rgb, tubeFlicker);');
+  };
+  tubeMaterial.customProgramCacheKey = () => 'bus-shelter-tube-flicker';
 
   // Four corner bars, running the full height and carrying the roof.
   const barGeometry = new THREE.CylinderGeometry(SHELTER_BAR_RADIUS, SHELTER_BAR_RADIUS, SHELTER_WALL_TOP, 8);
@@ -342,6 +358,8 @@ export function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch 
   // budget the same way per-lamp lights do. The tube is unlit geometry whose colour is
   // driven from the time of day — see setNight.
   const tubeGeometry = new THREE.BoxGeometry(SHELTER_WIDTH * 0.62, 0.07, 0.1);
+  const tubeFlickerSpecs = stops.map((stop) => flickerSpecForPosition(stop.x, stop.z, 'bus_shelter'));
+  tubeGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(packFlickerAttributes(tubeFlickerSpecs), 2));
   // Slung below the apex rather than pressed into it: at the crown the arch itself hides
   // the tube from anyone standing at the kerb, which is the one place it has to be seen.
   addPart('tube', tubeGeometry, tubeMaterial, 1, () => local.makeTranslation(0, SHELTER_WALL_TOP + arch * 0.3, 0), false);
@@ -376,7 +394,6 @@ export function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch 
     );
   }
 
-  const dark = new THREE.Color(TUBE_DARK);
   const lit = new THREE.Color(TUBE_LIT);
   return {
     group,
@@ -385,6 +402,9 @@ export function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch 
       // together instead of drifting apart across dusk.
       const level = Math.min(1, Math.max(0, nightFactor) * 1.8);
       tubeMaterial.color.copy(dark).lerp(lit, level);
+    },
+    setTime(timeSeconds: number) {
+      timeUniform.value = timeSeconds;
     },
   };
 }

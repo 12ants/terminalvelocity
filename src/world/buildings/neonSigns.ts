@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import type { TerminalVelocityFacadeBuilding } from './facadeRecords';
 import { fasciaKey, matchStorefronts, shopfrontFasciaSlot, type StorefrontMatch } from './storefrontFrontage';
 import { keepNearest } from '@/world/placementBudget';
+import { flickerSpecForSeed, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
 import type { LocalPoint, WorldBuilding, WorldObject } from '@/world/types';
 
 export interface NeonSignPlacement {
@@ -313,10 +314,12 @@ const SHADER_DEFINES = `
 const NEON_VERTEX_SHADER = `
   attribute vec3 aNeonColor;
   attribute float aSeed;
+  attribute vec2 aFlicker;
   varying vec2 vNeonUv;
   varying vec3 vNeonColor;
   varying float vSeed;
   varying float vFogDepth;
+  varying vec2 vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
@@ -325,6 +328,7 @@ const NEON_VERTEX_SHADER = `
     vNeonUv = uv;
     vNeonColor = aNeonColor;
     vSeed = aSeed;
+    vFlicker = aFlicker;
     #include <begin_vertex>
     #include <project_vertex>
     vFogDepth = -mvPosition.z;
@@ -349,9 +353,11 @@ const NEON_FRAGMENT_SHADER = `
   varying vec3 vNeonColor;
   varying float vSeed;
   varying float vFogDepth;
+  varying vec2 vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
+  ${GLSL_LIGHT_FLICKER}
 
   /** Signed distance to a rounded rectangle, negative inside. */
   float roundedBox(vec2 point, vec2 halfSize, float radius) {
@@ -382,12 +388,7 @@ const NEON_FRAGMENT_SHADER = `
     // The halo the tube throws onto its own backing plate.
     float halo = exp(-abs(border) * 2.6) * 0.4;
 
-    // A quarter of the signs have a failing tube. Two beats at once (a fast buzz under a
-    // slow sag) so it reads as a fault rather than a sine wave.
-    float faulty = step(0.75, fract(vSeed * 7.3));
-    float buzz = 0.72 + 0.28 * sin(uTime * (26.0 + vSeed * 30.0));
-    float sag = 0.75 + 0.25 * sin(uTime * 2.3 + vSeed * 6.0);
-    float flicker = mix(1.0, buzz * sag, faulty);
+    float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
 
     float energy = (tube + glyphs * 0.85 + halo) * flicker * mix(0.3, 1.0, uNight);
 
@@ -432,6 +433,7 @@ export function createNeonSigns(signs: NeonSignPlacement[]): NeonSignBatch {
   const faceGeometry = new THREE.PlaneGeometry(1, 1);
   const colors = new Float32Array(signs.length * 3);
   const seeds = new Float32Array(signs.length);
+  const flickerSpecs = signs.map((sign) => flickerSpecForSeed(sign.seed, 'neon_sign'));
   const color = new THREE.Color();
   signs.forEach((sign, index) => {
     color.setHex(sign.color);
@@ -442,6 +444,7 @@ export function createNeonSigns(signs: NeonSignPlacement[]): NeonSignBatch {
   });
   faceGeometry.setAttribute('aNeonColor', new THREE.InstancedBufferAttribute(colors, 3));
   faceGeometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+  faceGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(packFlickerAttributes(flickerSpecs), 2));
 
   const material = new THREE.ShaderMaterial({
     vertexShader: SHADER_DEFINES + NEON_VERTEX_SHADER,

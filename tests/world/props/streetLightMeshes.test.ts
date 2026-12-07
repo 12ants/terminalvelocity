@@ -165,4 +165,15 @@ describe('createStreetLightInstances', () => {
     expect(Array.from(bulbs.geometry.getAttribute('aLit').array)).toEqual([1, 0, 1]);
     expect(Array.from(halos.geometry.getAttribute('aLit').array)).toEqual([1, 0, 1]);
   });
+
+  it('gives each lamp bulb and halo matching flicker attributes and advances halo uTime via setTime', () => {
+    const batch = createStreetLightInstances(lamps, true);
+    const bulbs = part(batch.group, 'bulbs');
+    const halos = part(batch.group, 'halos');
+    expect(Array.from(bulbs.geometry.getAttribute('aFlicker').array)).toEqual(
+      Array.from(halos.geometry.getAttribute('aFlicker').array),
+    );
+    batch.setTime(7.25);
+    expect((halos.material as THREE.ShaderMaterial).uniforms.uTime.value).toBe(7.25);
+  });
 });

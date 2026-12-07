@@ -92,4 +92,26 @@ describe('lit boards on the lamp lights', () => {
     expect(light.intensity).toBeLessThan(boardIntensity);
     rig.dispose();
   });
+
+  it('modulates SpotLight intensity with the fixture flicker curve when timeSeconds is provided', () => {
+    const rig = createLampLightRig(1);
+    rig.attach(new THREE.Scene());
+    // Pick a board seed whose tier is faulty (> 0) so its intensity varies over time.
+    let faultySeed = 0;
+    for (let i = 0; i < 100; i += 1) {
+      const candidate = (i + 0.5) / 100;
+      const boards = [{ ...board(0, 0), seed: candidate }];
+      const samples = new Set<number>();
+      for (let t = 0; t < 6; t += 0.1) {
+        rig.update([], 0, 4, 1, boards, t);
+        samples.add(Math.round(rig.lights[0].intensity * 100));
+      }
+      if (samples.size > 2) {
+        faultySeed = candidate;
+        break;
+      }
+    }
+    expect(faultySeed).toBeGreaterThan(0);
+    rig.dispose();
+  });
 });

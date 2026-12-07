@@ -12,17 +12,20 @@
 import * as THREE from 'three';
 
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
-import { createLampHaloMesh, setLampHaloInstanceLit, setLampHaloLevel } from './lampHalos';
+import { createLampHaloMesh, setLampHaloInstanceLit, setLampHaloLevel, setLampHaloTime } from './lampHalos';
 import { lampStrike } from './lampLightMap';
 import { LAMP_SHAPES, lampLensPosition, type LampPlacement, type LampStyle } from './streetLights';
+import { flickerSpecForPosition, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
 import { box, collider } from '@/physics/types';
 import type { PropPieceSpec } from './propRegistry';
 
-/** A built lamp-post batch, plus the calls that switch the lamps on or extinguish a broken one. */
+/** A built lamp-post batch, plus the calls that switch the lamps on, advance flicker, or extinguish a broken one. */
 export interface StreetLightBatch {
   group: THREE.Group;
   /** 0 by day, 1 at full night. */
   setNight(nightFactor: number): void;
+  /** Advances the flicker clock for every lamp lens and halo in the batch. */
+  setTime(timeSeconds: number): void;
   /** Switches one lamp instance (lens and halo) on or off. */
   setLit(index: number, lit: boolean): void;
 }
@@ -106,7 +109,7 @@ function partMesh(
 export function createStreetLightInstances(lights: readonly LampPlacement[], halos: boolean): StreetLightBatch {
   const group = new THREE.Group();
   group.name = 'world:street-lights';
-  if (!lights.length) return { group, setNight: () => {}, setLit: () => {} };
+  if (!lights.length) return { group, setNight: () => {}, setTime: () => {}, setLit: () => {} };
   const count = lights.length;
 
   const baseGeometry = new THREE.CylinderGeometry(BASE_RADIUS * 0.9, BASE_RADIUS, 1, 8);
@@ -132,26 +135,34 @@ export function createStreetLightInstances(lights: readonly LampPlacement[], hal
 
   const heads = partMesh('world:street-lights:heads', new THREE.BoxGeometry(1, 1, 1), metal, count, true);
 
+  // Per-lamp brokenness tier and rhythm seed derived from world coordinates, shared with
+  // the halo batch and LampLightRig so lens, halo, and real SpotLight flicker in lockstep.
+  const flickerSpecs = lights.map((lamp) => flickerSpecForPosition(lamp.x, lamp.z, 'street_light'));
+  const flickerData = packFlickerAttributes(flickerSpecs);
+
   // A plain MeshBasicMaterial lens is unlit by the scene, which is what a lamp lens
   // wants — cheap and legible from a moving car, unlike a real point light per post
   // (hundreds of those would blow the dynamic-light budget). Its colour is driven from
   // the time of day instead, and per-instance `aLit` switches a knocked-over post back to
   // dark glass without touching any other lamp or recompiling the material.
   const dark = new THREE.Color(BULB_DARK);
+  const timeUniform = { value: 0 };
   const bulbMaterial = new THREE.MeshBasicMaterial({ color: BULB_DARK });
   bulbMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uBulbDark = { value: dark };
+    shader.uniforms.uTime = timeUniform;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aLit;\nvarying float vLit;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;');
+      .replace('#include <common>', '#include <common>\nattribute float aLit;\nattribute vec2 aFlicker;\nvarying float vLit;\nvarying vec2 vFlicker;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvFlicker = aFlicker;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uBulbDark;\nvarying float vLit;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(uBulbDark, diffuseColor.rgb, vLit);');
+      .replace('#include <common>', `#include <common>\nuniform vec3 uBulbDark;\nuniform float uTime;\nvarying float vLit;\nvarying vec2 vFlicker;\n${GLSL_LIGHT_FLICKER}`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat lampFlicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);\ndiffuseColor.rgb = mix(uBulbDark, diffuseColor.rgb, vLit * lampFlicker);');
   };
-  bulbMaterial.customProgramCacheKey = () => 'street-light-bulb-lit';
+  bulbMaterial.customProgramCacheKey = () => 'street-light-bulb-lit-v2';
   const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 8, 6);
   const bulbLit = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1);
   bulbGeometry.setAttribute('aLit', bulbLit);
+  bulbGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(flickerData, 2));
   // Never a shadow caster: it is the light source, so casting put a hard blob under every
   // post at a low sun.
   const bulbs = partMesh('world:street-lights:bulbs', bulbGeometry, bulbMaterial, count, false);
@@ -160,7 +171,7 @@ export function createStreetLightInstances(lights: readonly LampPlacement[], hal
   // purpose: the prop registry treats every InstancedMesh in this group as one part per
   // lamp (registerWorldProps.ts), so a knocked-over post carries its halo down with it
   // instead of leaving the glow hanging in the air where the lens used to be.
-  const haloMesh = halos ? createLampHaloMesh(count, new THREE.Color(BULB_LIT).multiplyScalar(HALO_GAIN)) : null;
+  const haloMesh = halos ? createLampHaloMesh(count, new THREE.Color(BULB_LIT).multiplyScalar(HALO_GAIN), new Float32Array(flickerData)) : null;
   if (haloMesh) haloMesh.name = 'world:street-lights:halos';
 
   const matrix = new THREE.Matrix4();
@@ -233,6 +244,10 @@ export function createStreetLightInstances(lights: readonly LampPlacement[], hal
       const level = lampStrike(nightFactor);
       bulbMaterial.color.copy(dark).lerp(lit, level);
       if (haloMesh) setLampHaloLevel(haloMesh, level);
+    },
+    setTime(timeSeconds: number) {
+      timeUniform.value = timeSeconds;
+      if (haloMesh) setLampHaloTime(haloMesh, timeSeconds);
     },
     setLit(index: number, isLit: boolean) {
       if (index < 0 || index >= count) return;

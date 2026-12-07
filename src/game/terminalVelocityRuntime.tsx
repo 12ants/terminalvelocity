@@ -6821,7 +6821,7 @@ function WorldScene({
       ? { x: shadowBody.position.x, z: shadowBody.position.z, y: shadowBody.position.y, ...shadowSpec }
       : null);
     if (lampRig) {
-      if (lampRig.update(world.getStreetLamps(), active.position.x, active.position.z, nightFactorRef.current, world.getNoSignBoards())) {
+      if (lampRig.update(world.getStreetLamps(), active.position.x, active.position.z, nightFactorRef.current, world.getNoSignBoards(), state.clock.elapsedTime)) {
         shadowNeedsUpdateRef.current = true;
       }
       lampLayerCountdownRef.current -= 1;
