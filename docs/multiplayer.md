@@ -13,9 +13,10 @@ no game server to run. (The first slice had its own Node relay; it was dropped f
 
 The title screen's MULTIPLAYER (`StartScreen.tsx`) asks for a name and a room code. JOIN
 ROAD TRIP joins that room; HOST A NEW ROAD TRIP makes a code. Either then starts as MAP's
-DRIVE does (`App.startRoadTrip` over `startAt(null, 'drive')`): a sedan at the start, no
-intro. Everyone starts at the same spot, each in their own car, and drives wherever. An
-invite link (`?room=`) opens the title on this screen with the code filled in. The host's
+WALK does (`App.startRoadTrip` over `startAt(null, 'foot')`): on foot at the start, no
+intro and no sedan spawned. Everyone starts at the same spot and can grab a parked car or
+spawn a vehicle from the garage. An invite link (`?room=`) opens the title on this screen
+with the code filled in. The host's
 HUD says the code; the game menu's Multiplayer section copies the link, chats, and has GO
 TO for each player. The teleport map shows the other players as named markers (placed when
 it opens).

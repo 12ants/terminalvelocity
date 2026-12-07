@@ -34,7 +34,7 @@ interface TitleScreenProps {
   onPickOnMap: () => void;
   onSettings: (trigger: HTMLElement) => void;
   /** MULTIPLAYER's road trip: a room (null for a new one) and the name to go by. The game
-   * starts at the wheel of a car, with the room joined. */
+   * starts on foot at the start, with the room joined. */
   onRoadTrip: (room: string | null, name: string) => void;
   /** The saved name, and the room an invite link in the address bar asks for, if any. */
   playerName: string;
