@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-07: tunnel portals are a frame (headwall and jambs) the tube's and the
+  cutting's walls end behind, stopped short of a slip road at the mouth; tube ceilings
+  tilt with the road's cross-fall; the tube's light is toned down and never white
+  ([log](logs/2026-12-07-tunnel-portal-seams.md)).
 - 2026-12-06: Mapbox 3D landmark models (`mapbox.mapbox-3dbuildings-v1-meshopt` z14 GLB
   tiles) stream over the loaded environment via `/api/mapbox/landmarks` (with optional
   `VITE_MAPBOX_ACCESS_TOKEN` fallback), snap to terrain, suppress overlapping procedural

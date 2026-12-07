@@ -72,6 +72,58 @@ describe('planTunnels', () => {
     expect(result.ends.map((end) => Math.round(end.centre.z)).sort((a, b) => a - b)).toEqual([0, 200]);
   });
 
+  it('frames each portal wide enough to cover the wall it meets, up to the ground over it', () => {
+    // A cutting wider than the tube: its walls stand outside the tube's, and the frame has
+    // to reach them or the sky shows down the gap between the two.
+    const wide = way('south', [[0, -150], [0, 0]], { width: 12 });
+    const hill: TunnelPlanContext = { groundAt: (x) => 3 + x * 0.1, coveredAt: () => false };
+    const { plan: result } = plan([wide, tube, north], hill);
+    const tubeFrame = WIDTH / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS;
+    for (const end of result.ends) {
+      expect(end.kind).toBe('portal');
+      for (const frame of end.frameHalfWidths!) expect(frame).toBeGreaterThanOrEqual(tubeFrame - 1e-9);
+      for (const at of [0, 1]) {
+        expect(end.edgeCeilings![at]).toBeCloseTo(end.ceiling, 6);
+        expect(end.edgeTops![at]).toBeGreaterThanOrEqual(end.edgeCeilings![at]);
+      }
+      // The ground slopes up across the road, so one side's frame stands taller.
+      expect(Math.abs(end.edgeTops![1] - end.edgeTops![0])).toBeGreaterThan(0.5);
+    }
+    const southEnd = result.ends.find((end) => Math.abs(end.centre.z) < 0.01)!;
+    const northEnd = result.ends.find((end) => Math.abs(end.centre.z - 200) < 0.01)!;
+    for (const frame of southEnd.frameHalfWidths!) expect(frame).toBeCloseTo(12 / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS, 6);
+    for (const frame of northEnd.frameHalfWidths!) expect(frame).toBeCloseTo(tubeFrame, 6);
+  });
+
+  it('stops a portal\'s frame at a slip road splitting off at its mouth', () => {
+    const wide = way('south', [[0, -150], [0, 0]], { width: 12 });
+    // Toward +x, which is the portal's -1 side: across points along -x for a tube running +z.
+    const slip = way('slip', [[0, 0], [9, -20], [9, -150]]);
+    const { plan: result } = plan([wide, tube, north, slip]);
+    const end = result.ends.find((entry) => entry.roadId === 'tube' && Math.abs(entry.centre.z) < 0.01)!;
+    expect(end.across.x).toBeCloseTo(-1, 6);
+    const [minus, plus] = end.frameHalfWidths!;
+    // No jamb into the slip road; the far side still reaches the wide cutting's wall.
+    expect(minus).toBeCloseTo(end.halfWidth, 6);
+    expect(plus).toBeCloseTo(12 / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS, 6);
+  });
+
+  it('tilts the ceiling with the road\'s cross-fall so it meets both wall tops', () => {
+    const { ways } = tunnelWays([south, tube, north]);
+    const tubeWay = ways.find((entry) => entry.id === 'tube')!;
+    // A metre of cross-fall: each kerb half a metre off the centreline.
+    for (const sample of tubeWay.profile.samples) (sample as { tilt?: number }).tilt = 1;
+    const result = planTunnels(ways, flat);
+    const ceiling = result.ceilings.find((entry) => entry.roadId === 'tube')!;
+    const [minus, plus] = ceiling.edgeHeights!;
+    for (let index = 0; index < ceiling.heights.length; index += 1) {
+      expect(plus[index] - minus[index]).toBeCloseTo(1, 6);
+      expect((plus[index] + minus[index]) / 2).toBeCloseTo(ceiling.heights[index], 6);
+    }
+    const end = result.ends.find((entry) => entry.roadId === 'tube' && entry.kind === 'portal')!;
+    expect(end.edgeCeilings![1] - end.edgeCeilings![0]).toBeCloseTo(1, 6);
+  });
+
   it('closes a dead end', () => {
     const { plan: result } = plan([south, tube]);
     const far = result.ends.find((end) => Math.abs(end.centre.z - 200) < 0.01);

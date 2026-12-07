@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildRoadElevationProfiles } from '@/world/roads/roadElevationProfile';
-import { planTunnels, TUNNEL_HEADROOM, TUNNEL_SHOULDER } from '@/world/roads/tunnelPlan';
+import { planTunnels, TUNNEL_HEADROOM, TUNNEL_SHOULDER, TUNNEL_WALL_THICKNESS } from '@/world/roads/tunnelPlan';
 import { buildTunnelGeometry, tubeLight, createTunnelLights, createTunnelMaterial } from '@/world/roads/tunnelGeometry';
 import { getOrCreateRoadMaterial } from '@/world/roads/roadStyle';
 import { takesMarkings } from '@/world/roads/roadMarkings';
@@ -59,6 +59,45 @@ describe('buildTunnelGeometry', () => {
     expect(walls.max.x).toBeCloseTo(WIDTH / 2 + TUNNEL_SHOULDER, 3);
     expect(walls.min.x).toBeCloseTo(-(WIDTH / 2 + TUNNEL_SHOULDER), 3);
     expect(box(geometry.ceilings!).max.y).toBeCloseTo(-6 + TUNNEL_HEADROOM, 2);
+  });
+
+  it('frames each portal past its walls, from under the floor to a lintel under the ceiling', () => {
+    const plan = fixture();
+    const portals = buildTunnelGeometry(plan).portals!;
+    const bounds = box(portals);
+    const frame = WIDTH / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS;
+    expect(bounds.max.x).toBeCloseTo(frame, 3);
+    expect(bounds.min.x).toBeCloseTo(-frame, 3);
+    const end = plan.ends[0];
+    expect(bounds.min.y).toBeCloseTo(end.floor - 0.2, 3);
+    // Nothing of the frame hangs into the opening below the lintel, where the road runs.
+    const position = portals.getAttribute('position');
+    for (let at = 0; at < position.count; at += 1) {
+      if (Math.abs(position.getX(at)) < WIDTH / 2 + TUNNEL_SHOULDER - 1e-6) {
+        expect(position.getY(at)).toBeGreaterThanOrEqual(end.ceiling - 0.3 - 1e-6);
+      }
+    }
+  });
+
+  it('tilts the ceiling with the road\'s cross-fall', () => {
+    const profiles = buildRoadElevationProfiles(roads, [], { drivableTunnel: (road) => road.structure === 'tunnel' });
+    for (const sample of profiles.get('tube')!.samples) (sample as { tilt?: number }).tilt = 1;
+    const ways = [...profiles.values()].filter((profile) => profile.tunnel).map((profile) => ({ id: profile.roadId, width: profile.width, profile }));
+    const ceilings = buildTunnelGeometry(planTunnels(ways, { groundAt: () => 0, coveredAt: () => false })).ceilings!;
+    const position = ceilings.getAttribute('position');
+    const wall = WIDTH / 2 + TUNNEL_SHOULDER;
+    const heightsAt = (x: number) => {
+      const heights = new Set<number>();
+      for (let at = 0; at < position.count; at += 1) {
+        if (Math.abs(position.getX(at) - x) < 1e-3 && position.getZ(at) > 1 && position.getZ(at) < 199) heights.add(Math.round(position.getY(at) * 1000) / 1000);
+      }
+      return [...heights];
+    };
+    // The two edges a metre apart in height, each where its own wall top is.
+    const [left, right] = [heightsAt(-wall), heightsAt(wall)];
+    expect(left.length).toBeGreaterThan(0);
+    expect(right.length).toBeGreaterThan(0);
+    expect(Math.abs(Math.max(...left) - Math.max(...right))).toBeCloseTo(1, 2);
   });
 
   it('floors the shoulders from under the road\'s edge to the wall, just under the road', () => {
@@ -135,10 +174,12 @@ describe('buildTunnelGeometry', () => {
     };
     const lit = tubeLight(plan);
     // Under a fitting against half way between two.
-    expect(lit(5, 4, 100)).toBeGreaterThan(lit(5, 4, 106) + 0.1);
+    expect(lit(5, 4, 100)).toBeGreaterThan(lit(5, 4, 106) + 0.05);
     // Toward the mouth, against deep inside with no fitting near.
-    expect(lit(5, 4, 5)).toBeGreaterThan(lit(5, 4, 60) + 0.2);
+    expect(lit(5, 4, 5)).toBeGreaterThan(lit(5, 4, 60) + 0.1);
     expect(lit(5, 4, 300)).toBeGreaterThan(0.5);
+    // Never much past the surface's own colour: lit to twice it, the cream walls were white.
+    for (const z of [0, 2, 5, 100, 112]) expect(lit(5, 4, z)).toBeLessThanOrEqual(1.05);
   });
 
   it('faces the walls and ceiling inward', () => {
