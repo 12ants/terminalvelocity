@@ -104,8 +104,8 @@ white anywhere, and it is a little lighter between the fittings.
 ## Verification
 
 ```
-pnpm check      # see the PR / final report for the counts
-pnpm test:lean  #
+pnpm check      # lint and tsc clean; Vitest 313 files, 3671 passed, 3 skipped
+pnpm test:lean  # check as above, then the @lean Playwright slice: 10 passed (9.2m)
 ```
 
 Unit tests added:
