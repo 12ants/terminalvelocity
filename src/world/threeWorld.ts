@@ -363,6 +363,9 @@ interface RoadMeshBucket {
 /** How far round a tunnel's cutting nothing is placed: the occupancy test asks a post's
  * centre alone, and one centred on the cutting's rim stood half over the wall's top. */
 const CUTTING_KEEP_OUT = 0.6;
+/** A railing foot this close in height to a tunnel's floor under it is down in the tunnel:
+ * a deck crossing over the cutting stands a headroom higher. */
+const RAILING_DUG_BAND = 1.5;
 
 /** A build's tunnels as meshes in `target`, and their walls, ceilings and portals as
  * colliders on the bridge layer, which the chase camera's boom casts against too. */
@@ -3617,6 +3620,15 @@ export function createThreeWorld(
         isClear: (x, z, radius) => !isPointOnAnyRoad(x, z, under, radius, road)
           && !isInsideAnyBuilding(x, z, data.buildings),
       });
+      // Down in a tunnel's cutting or tube, at its road's own level: a deck passing over the
+      // cutting is a storey up and keeps its railing.
+      const footprints = staging.tunnelFootprints;
+      const railingDug = footprints
+        ? (x: number, y: number, z: number) => {
+          const spot = footprints.at(x, z);
+          return spot !== null && Math.abs(y - spot.floor) < RAILING_DUG_BAND;
+        }
+        : undefined;
       for (let index = 0; index < ribbons.length; index += 1) {
         const road = ribbons[index];
         if (index % ROAD_CHUNK === ROAD_CHUNK - 1) yield;
@@ -3642,7 +3654,7 @@ export function createThreeWorld(
           // a third of a dense build's railing work, for colliders nothing could touch.
           const railing = !sheeted && roadReaches(road, buildAnchor, pathReach)
             ? roadRailingSections(
-              road, samples.points, samples.elevations, samples.lifts, roadElevationProfiles, samples.tilts,
+              road, samples.points, samples.elevations, samples.lifts, roadElevationProfiles, samples.tilts, railingDug,
             )
             : [];
           const thickness = deckThicknessProfile(road, samples.lifts);

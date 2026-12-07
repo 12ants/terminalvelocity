@@ -382,7 +382,8 @@ function sectionsOf(samples: readonly RailPoint[], across: (a: RailPoint, b: Rai
  * A bridge's railing along a road's own two edges, as sections: the same walk as
  * buildRoadRailingGeometry (the inset, mitered edge, the deck's cross-fall, the lift fade,
  * the openings where another deck joins), at SECTION_LENGTH. Empty where the road never
- * stands high enough off its own baseline to need one.
+ * stands high enough off its own baseline to need one. `dug` says where a foot stands down
+ * in a tunnel, between its walls: no section is drawn there.
  */
 export function roadRailingSections(
   road: WorldRoad,
@@ -391,6 +392,7 @@ export function roadRailingSections(
   lifts: readonly number[],
   profiles?: Map<string, RoadElevationProfile>,
   tilts?: readonly number[],
+  dug?: (x: number, y: number, z: number) => boolean,
 ): RailingSection[] {
   if (points.length < 2 || road.width <= 2 * RAILING_INSET) return [];
   const effectiveLifts = railsWholeSpan(road) ? lifts.map((lift) => Math.max(lift, RAILING_FULL_LIFT)) : lifts;
@@ -399,6 +401,10 @@ export function roadRailingSections(
     ? roadElevationAtPoint(x, z, profiles, RAILING_JUNCTION_MARGIN, y + 0.3, y - 0.3, road.id) !== null
     : false;
   const crossesJunction = (a: RailPoint, b: RailPoint) => {
+    // A way tagged as a bridge whose road dips into a tunnel's cutting or tube, as the
+    // ramps down into one under a rebuilt interchange are mapped, is railed for its whole
+    // span: underground that railing stood in the carriageway of the junction it meets.
+    if (dug && (dug(a.x, a.y, a.z) || dug(b.x, b.y, b.z))) return true;
     if (!profiles) return false;
     // Its interior too, so a narrow path between two ends still gets an opening.
     const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.2));

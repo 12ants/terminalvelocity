@@ -182,6 +182,41 @@ describe('buildTunnelGeometry', () => {
     for (const z of [0, 2, 5, 100, 112]) expect(lit(5, 4, z)).toBeLessThanOrEqual(1.05);
   });
 
+  it('draws a junction\'s roof once: the later of two ceilings at one height gives way under the other', () => {
+    const ceiling = (roadId: string, points: Array<[number, number]>, y: number) => ({
+      roadId, points: points.map(([x, z]) => ({ x, z })), heights: points.map(() => y), halfWidth: 5,
+    });
+    const plan = {
+      runs: [], cuttings: [], tubes: [], walls: [], floors: [], ends: [], lights: [],
+      ceilings: [
+        ceiling('main', [[0, 0], [0, 50], [0, 100]], 5),
+        // Merging into it: from 3 m off its centreline, inside its roof, out to the side.
+        ceiling('slip', [[3, 50], [3, 70], [30, 100]], 5.1),
+        // Running on from its end, and a ramp a storey under it.
+        ceiling('next', [[0, 100], [0, 150]], 5),
+        ceiling('under', [[-20, 40], [0, 40], [20, 40]], -1),
+      ],
+    };
+    const position = buildTunnelGeometry(plan).ceilings!.getAttribute('position');
+    const heights = new Map<string, number[]>();
+    for (let vertex = 0; vertex < position.count; vertex += 1) {
+      const key = `${position.getX(vertex).toFixed(2)},${position.getZ(vertex).toFixed(2)}`;
+      heights.set(key, [...(heights.get(key) ?? []), +position.getY(vertex).toFixed(3)]);
+    }
+    const at = (x: number, z: number) => [...new Set(heights.get(`${x.toFixed(2)},${z.toFixed(2)}`))].sort();
+    // Where the slip road starts, its centre and its edge inside the main road's roof give
+    // way, and its far edge, out past that roof, keeps its height.
+    expect(at(3, 50)).toEqual([5.02]);
+    expect(at(-2, 50)).toEqual([5.02]);
+    expect(at(8, 50)).toEqual([5.1]);
+    // The main road keeps its height, and so does the road meeting its end.
+    expect(at(0, 50)).toEqual([5]);
+    expect(at(0, 100)).toEqual([5]);
+    expect(at(0, 150)).toEqual([5]);
+    // A ceiling a storey under it is not the same roof.
+    expect(at(0, 40)).toEqual([-1]);
+  });
+
   it('faces the walls and ceiling inward', () => {
     const geometry = buildTunnelGeometry(fixture());
     for (const { normal, centre } of faceNormals(geometry.tubeWalls!)) {

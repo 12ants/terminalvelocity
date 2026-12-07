@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-07: underground junctions: a cutting's wall under another way's tube is that
+  tube's wall, in its light; where two tubes' ceilings overlap, one gives way under the
+  other; a bridge-tagged road's railing stops where it dips into a tunnel
+  ([log](logs/2026-12-07-underground-junctions.md)).
 - 2026-12-07: tunnel portals are a frame (headwall and jambs) the tube's and the
   cutting's walls end behind, stopped short of a slip road at the mouth; tube ceilings
   tilt with the road's cross-fall; the tube's light is toned down and never white
