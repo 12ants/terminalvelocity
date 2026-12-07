@@ -78,17 +78,21 @@ next. Part of the [backlog](README.md); anything finished moves to
   crossing its centreline. Digging approaches deeper under crossing streets was tried and
   made the rail approaches worse.
 - **Underground junctions**: where two tubes meet, their ceilings overlap at one height
-  and may flicker; the walls open correctly.
+  and may flicker; the walls open correctly. Where a cutting runs on under another way's
+  tube ceiling, its walls are lit by the sun (they are not tube walls) and read white
+  inside the junction; a railing stands inside one such junction (seen 2026-12-07 at
+  -6160, -1235, Slussen).
 - **On real ground a body stands 5 to 16 cm over the drawn road in a dug approach**
   (measured at a hillside portal): physics reads the profile straight between its points,
   and the drawn road is cut onto the elevation grid and follows its bends. This comes from
   how any raised or dug road is drawn over real ground, not from tunnels.
 - **A tube under water is measured from the water's surface**, not the lake bed: 2 tunnel
   pieces on the shipped map touch water.
-- **Structure seams** (looked at 2026-12-06, left): a tunnel's, a cutting's and a footbridge's
-  ribbons overlap a little where they end on each other, and two ramps side by side each draw
-  their own railing, a pair of parallel rails a metre apart. The tube itself is lit since
-  then (bands at each fitting, a brighter entrance zone: `tubeLight` in `tunnelGeometry.ts`).
+- **Structure seams** (fixed 2026-12-07, [log](../logs/2026-12-07-tunnel-portal-seams.md)):
+  a portal is a frame the tube's and the cutting's walls end behind, a tube's ceiling
+  tilts with the road's cross-fall, and the tube's light stops short of white. The
+  "parallel railings" on ramps were the two sides of footbridges, and are correct. Left:
+  overlapping ceilings and a railing inside underground junctions (above).
 - **Road paint in a tube is lit by the sun**, unlike the road under it.
 - **End walls**: 25 to 34 per central snapshot, mostly ramps into car parks not mapped
   under a building, and tunnels whose far end is outside the build's range.
