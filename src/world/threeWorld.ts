@@ -1128,6 +1128,9 @@ interface SurfaceBuild {
   /** Run once the ground is built, with nothing over it yet: a previewed build goes into
    * the scene here (RebuildOptions.preview). */
   groundIn?: () => BuildJob;
+  /** Optional post-commit generator that streams outer-ring landuse polygons into the live
+   * scene nearest-first after the playable core has committed. */
+  outerParksJob?: () => Generator<void, void, void>;
 }
 
 /**
@@ -1327,6 +1330,62 @@ export function createThreeWorld(
     rooftopMaterials.skylight,
     rooftopMaterials.finial,
   ]);
+  /** Cached landuse geometries reused across streamed snapshots; disposeMeshesIn skips
+   * them and only cache eviction or world.dispose() frees their GPU buffers. */
+  const sharedGeometries = new Set<THREE.BufferGeometry>();
+  const MAX_CACHED_LANDUSE = 900;
+  const landuseGeometryCache = new Map<string, THREE.BufferGeometry[]>();
+  const getCachedLanduse = (key: string): THREE.BufferGeometry[] | undefined => {
+    const hit = landuseGeometryCache.get(key);
+    if (!hit) return undefined;
+    // Refresh LRU order.
+    landuseGeometryCache.delete(key);
+    landuseGeometryCache.set(key, hit);
+    return hit;
+  };
+  const putCachedLanduse = (key: string, pieces: THREE.BufferGeometry[]): void => {
+    if (landuseGeometryCache.has(key)) return;
+    for (const piece of pieces) sharedGeometries.add(piece);
+    landuseGeometryCache.set(key, pieces);
+    if (landuseGeometryCache.size > MAX_CACHED_LANDUSE) {
+      const oldestKey = landuseGeometryCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        const evicted = landuseGeometryCache.get(oldestKey);
+        landuseGeometryCache.delete(oldestKey);
+        if (evicted) {
+          for (const piece of evicted) {
+            sharedGeometries.delete(piece);
+            piece.dispose();
+          }
+        }
+      }
+    }
+  };
+  const clearLanduseCache = (): void => {
+    for (const pieces of landuseGeometryCache.values()) {
+      for (const piece of pieces) {
+        sharedGeometries.delete(piece);
+        piece.dispose();
+      }
+    }
+    landuseGeometryCache.clear();
+  };
+  /** Post-commit incremental builder for outer-ring (>320 m) landuse polygons so the
+   * playable core commits and lifts the loading curtain without waiting on far parks. */
+  let outerParksJob: Generator<void, void, void> | null = null;
+  const cancelOuterParks = (): void => {
+    outerParksJob?.return();
+    outerParksJob = null;
+  };
+  const pumpOuterParks = (deadline: number): void => {
+    while (outerParksJob && performance.now() < deadline) {
+      const step = outerParksJob.next();
+      if (step.done) {
+        outerParksJob = null;
+        break;
+      }
+    }
+  };
   const roofMaterialEntryFor = (pitched: boolean, style: RoofStyle): { key: string; material: THREE.MeshStandardMaterial } => {
     // resolveRoofStyle jitters roughness continuously per building id; quantizing to 0.05
     // bounds the cache to a handful of shared materials instead of one per building.
@@ -2005,7 +2064,7 @@ export function createThreeWorld(
       // geometry and material. Rebuilds are frequent enough now (every stream, every
       // visibility change) that leaking those adds up.
       if (child instanceof THREE.InstancedMesh) child.dispose();
-      child.geometry.dispose();
+      if (!sharedGeometries.has(child.geometry)) child.geometry.dispose();
       const materials = Array.isArray(child.material) ? child.material : [child.material];
       materials.forEach((material) => {
         if (!sharedMaterials.has(material)) material.dispose();
@@ -2019,6 +2078,7 @@ export function createThreeWorld(
    * facade shader on each streamed world — one of the two things that made streaming
    * freeze the game. Only the final dispose() below clears them. */
   const disposeRoot = () => {
+    cancelOuterParks();
     facadeRenderer.dispose();
     disposeMeshesIn(root);
     root.removeFromParent();
@@ -2052,6 +2112,7 @@ export function createThreeWorld(
    * own street layer replaces it. Null when there is none.
    */
   const disposeRootKeepingStreet = (): THREE.Object3D | null => {
+    cancelOuterParks();
     const street = root.children.find((child) => child.name === STREET_LAYER) ?? null;
     street?.removeFromParent();
     facadeRenderer.dispose();
@@ -2901,7 +2962,11 @@ export function createThreeWorld(
    * so the lamps and pavements can follow the player between snapshots without the roads
    * under them being built again.
    */
-  function* buildSurfacesInto(staging: SurfaceBuild, data: WorldData): Generator<void, StreetContext, void> {
+  function* buildSurfacesInto(
+    staging: SurfaceBuild,
+    data: WorldData,
+    deferOuterParks = false,
+  ): Generator<void, StreetContext, void> {
     // One point for every part of the build, fixed as it begins. Each part read the live
     // anchor as it came to it, so for a fast player the landuse, the ground under it and
     // the roads were each cut round a different place along the way.
@@ -2914,7 +2979,13 @@ export function createThreeWorld(
     // road even when the camera pans away momentarily.
     const roadDrawReach = effectiveRoadDrawReach();
     const terrainReach = Math.min(MAX_TERRAIN_DRAW_DISTANCE, roadDrawReach);
-    const nearbyParks = data.parks.filter((park) => anyPointWithinDrawDistance(park.rings[0] ?? [], anchorX, anchorZ, terrainReach));
+    const nearbyParks = data.parks
+      .filter((park) => anyPointWithinDrawDistance(park.rings[0] ?? [], anchorX, anchorZ, terrainReach))
+      .sort((a, b) => {
+        const ca = a.rings[0]?.length ? ringCentroid(a.rings[0]) : { x: anchorX, z: anchorZ };
+        const cb = b.rings[0]?.length ? ringCentroid(b.rings[0]) : { x: anchorX, z: anchorZ };
+        return ((ca.x - anchorX) ** 2 + (ca.z - anchorZ) ** 2) - ((cb.x - anchorX) ** 2 + (cb.z - anchorZ) ** 2);
+      });
     const nearbyWater = data.water.filter((water) => anyPointWithinDrawDistance(water.rings[0] ?? [], anchorX, anchorZ, terrainReach));
     const buildAnchor = { x: anchorX, z: anchorZ };
     // A footpath is two metres of gravel: past the building distance it is under the fog
@@ -3178,58 +3249,119 @@ export function createThreeWorld(
       // and tone are a polygon's own uniforms and keep a mesh a polygon.
       const landuseBuckets = effective.surfacePatterns ? null : new Map<string, LanduseBucket>();
       const landuseVariants = new Map<string, THREE.Material>();
-      for (let index = 0; index < nearbyParks.length; index += 1) {
-        const whole = nearbyParks[index];
-        if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
+      const terrainKey = `${options.terrain.enabled ? 1 : 0}:${options.terrain.scale}:${options.terrain.slope}:${options.terrain.reach}`;
+      const activeSampler = landSampler ?? groundSampler;
+      const elevationKey = activeSampler
+        ? `${activeSampler.minX}:${activeSampler.minZ}:${activeSampler.cellSize}:${activeSampler.scale}:${activeSampler.columns}x${activeSampler.rows}`
+        : 'flat';
+      const parkFineBounds = groundSampler ? groundFineBounds(anchorX, anchorZ) : undefined;
+      const parkInFineBounds = (ring: readonly LocalPoint[]): boolean => {
+        if (!parkFineBounds) return true;
+        for (const p of ring) {
+          if (p.x < parkFineBounds.minX || p.x > parkFineBounds.maxX || p.z < parkFineBounds.minZ || p.z > parkFineBounds.maxZ) {
+            return false;
+          }
+        }
+        return true;
+      };
+      const buildOneParkJob = function* (
+        whole: WorldArea,
+        targetFogCulled: FogCullEntry[],
+        revealLive: boolean,
+      ): Generator<void, void, void> {
         // Gusts roll across a meadow only with the grass blowing in them.
         const surface = effective.grassBlades ? surfacePatternFor(whole.kind, whole.cover) : stillSurface(surfacePatternFor(whole.kind, whole.cover));
         const surfaceFrame = effective.surfacePatterns ? surfaceFrameFor(whole.rings[0] ?? [], surface) : null;
         // What is left of it outside the cuttings; itself, where none crosses it.
-        for (const park of cuts ? subtractCutsFromArea(whole, cuts) : [whole]) {
-        const ring = park.rings[0] ?? [];
-        const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
-        // Built over flat ground, then cut onto the elevation grid's triangles and lifted
-        // by them (latticeDrape.ts): the mound stays exactly its relief over the ground mesh
-        // under it however large the polygon.
-        const parkGeometry = groundSampler
-          ? yield* buildDrapedParkGeometryJob(park, options.terrain, landSampler ?? groundSampler, groundFineBounds(anchorX, anchorZ))
-          : buildParkGeometry(park, options.terrain);
-        // A large polygon cut on the grid is tens of thousands of triangles across most of
-        // a kilometre; in tiles, the part out of view is culled (splitGeometryJob.ts).
-        const pieces = groundSampler ? (yield* splitGeometryByTilesJob(parkGeometry, LANDUSE_TILES)).pieces : [parkGeometry];
-        if (pieces[0] !== parkGeometry) parkGeometry.dispose();
-        const builtUp = densityAt(density, centre.x, centre.z);
-        const tone = toneLanduse(park.kind, landuseColor(park), builtUp);
-        const landuse = { color: tone, ...landuseMaterialOptions(park.kind, effective.retro) };
-        const record = areaRecord(whole, data.source, 'area');
-        if (landuseBuckets) {
-          const variant = landuse.normalMap ? `grass:${landuse.normalScale?.x ?? 1}` : 'plain';
-          let material = landuseVariants.get(variant);
-          if (!material) {
-            material = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
-            landuseVariants.set(variant, material);
+        const cutPieces = cuts ? subtractCutsFromArea(whole, cuts) : [whole];
+        const untouchedByCuts = cutPieces.length === 1 && cutPieces[0] === whole;
+        for (const park of cutPieces) {
+          const ring = park.rings[0] ?? [];
+          const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
+          const cacheKey = !landuseBuckets && untouchedByCuts && parkInFineBounds(ring)
+            ? `${park.id}|${terrainKey}|${elevationKey}`
+            : null;
+          let pieces = cacheKey ? getCachedLanduse(cacheKey) : undefined;
+          if (!pieces) {
+            // Built over flat ground, then cut onto the elevation grid's triangles and lifted
+            // by them (latticeDrape.ts): the mound stays exactly its relief over the ground mesh
+            // under it however large the polygon.
+            const parkGeometry = groundSampler
+              ? yield* buildDrapedParkGeometryJob(park, options.terrain, activeSampler!, parkFineBounds)
+              : buildParkGeometry(park, options.terrain);
+            // A large polygon cut on the grid is tens of thousands of triangles across most of
+            // a kilometre; in tiles, the part out of view is culled (splitGeometryJob.ts).
+            pieces = groundSampler ? (yield* splitGeometryByTilesJob(parkGeometry, LANDUSE_TILES)).pieces : [parkGeometry];
+            if (pieces[0] !== parkGeometry) parkGeometry.dispose();
+            if (cacheKey) putCachedLanduse(cacheKey, pieces);
           }
-          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record);
-          continue;
+          const builtUp = densityAt(density, centre.x, centre.z);
+          const tone = toneLanduse(park.kind, landuseColor(park), builtUp);
+          const landuse = { color: tone, ...landuseMaterialOptions(park.kind, effective.retro) };
+          const record = areaRecord(whole, data.source, 'area');
+          if (landuseBuckets) {
+            const variant = landuse.normalMap ? `grass:${landuse.normalScale?.x ?? 1}` : 'plain';
+            let material = landuseVariants.get(variant);
+            if (!material) {
+              material = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
+              landuseVariants.set(variant, material);
+            }
+            for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record);
+            continue;
+          }
+          const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
+          const edgeGround = groundToneFor(builtUp, new THREE.Color());
+          const material = effective.surfacePatterns
+            ? withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame, edgeGround)
+            : lit;
+          for (const piece of pieces) {
+            const mesh = new THREE.Mesh(piece, material);
+            // Nothing here casts: every landuse kind now rises by well under a metre (see
+            // the terrain height bands), and a shadow from a bank that low is a dark rim
+            // tracing every polygon edge in the world — including the residential/commercial
+            // blankets that cover whole street grids. The trees standing on it still cast.
+            mesh.castShadow = false;
+            mesh.receiveShadow = true;
+            mesh.userData[INSPECTION_USER_DATA_KEY] = record;
+            if (revealLive) {
+              revealFade.prepare(mesh);
+              revealFade.reveal(mesh);
+            }
+            parks.add(mesh);
+            if (groundSampler) targetFogCulled.push(fogCullEntry(mesh));
+          }
         }
-        const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
-        const edgeGround = groundToneFor(builtUp, new THREE.Color());
-        const material = effective.surfacePatterns
-          ? withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame, edgeGround)
-          : lit;
-        for (const piece of pieces) {
-          const mesh = new THREE.Mesh(piece, material);
-          // Nothing here casts: every landuse kind now rises by well under a metre (see
-          // the terrain height bands), and a shadow from a bank that low is a dark rim
-          // tracing every polygon edge in the world — including the residential/commercial
-          // blankets that cover whole street grids. The trees standing on it still cast.
-          mesh.castShadow = false;
-          mesh.receiveShadow = true;
-          mesh.userData[INSPECTION_USER_DATA_KEY] = record;
-          parks.add(mesh);
-          if (groundSampler) staging.fogCulled.push(fogCullEntry(mesh));
+      };
+
+      // Two-ring incremental load: on incremental builds with surface patterns, build
+      // landuse within 320 m of the player before commit so the playable core lifts the
+      // curtain quickly, then stream outer polygons nearest-first during live play.
+      const INNER_PARK_RADIUS = 320;
+      const innerParks: WorldArea[] = [];
+      const outerParks: WorldArea[] = [];
+      if (deferOuterParks && effective.surfacePatterns) {
+        for (const park of nearbyParks) {
+          if (anyPointWithinDrawDistance(park.rings[0] ?? [], anchorX, anchorZ, INNER_PARK_RADIUS)) {
+            innerParks.push(park);
+          } else {
+            outerParks.push(park);
+          }
         }
-        }
+      } else {
+        innerParks.push(...nearbyParks);
+      }
+
+      for (let index = 0; index < innerParks.length; index += 1) {
+        if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
+        yield* buildOneParkJob(innerParks[index], staging.fogCulled, false);
+      }
+      if (outerParks.length > 0) {
+        staging.outerParksJob = function* () {
+          for (let index = 0; index < outerParks.length; index += 1) {
+            yield* buildOneParkJob(outerParks[index], fogCulled, true);
+            if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
+          }
+        };
       }
       for (const [key, bucket] of landuseBuckets ?? []) {
         // Sliced: a tile of draped landuse is tens of thousands of triangles.
@@ -4900,7 +5032,7 @@ export function createThreeWorld(
     }
   }
 
-  function* rebuildAllJob(data: WorldData, streamed: boolean, preview: boolean): BuildJob {
+  function* rebuildAllJob(data: WorldData, streamed: boolean, preview: boolean, incremental = false): BuildJob {
     const staging: SurfaceBuild = {
       target: new THREE.Group(),
       anchored: [],
@@ -4946,7 +5078,7 @@ export function createThreeWorld(
       // already live, so the cells it brings in get their buildings on screen now rather
       // than when the full build commits.
       yield* coverSkylineFor(data, computeNearTier());
-      const context = yield* buildSurfacesInto(staging, data);
+      const context = yield* buildSurfacesInto(staging, data, incremental);
       // Asked now, not when the job began: the player has been moving the whole time the
       // surfaces took.
       // A streamed world goes in under whatever street layer is up, near or not: at speed
@@ -5020,6 +5152,7 @@ export function createThreeWorld(
       for (const object of groundAnchored) object.position.set(anchorX, object.position.y, anchorZ);
       scene.add(root);
       revealFade.reveal(root);
+      outerParksJob = staging.outerParksJob ? staging.outerParksJob() : null;
       previewStaging = null;
       outOfSight = null;
       lastNearKey = near.key;
@@ -5171,7 +5304,7 @@ export function createThreeWorld(
     inputCounts = inputBuildCounts(data);
     // Flags are raised *after* start, because start cancels whatever was in flight and
     // that job's own cleanup runs synchronously inside the call.
-    scheduler.start(rebuildAllJob(data, rebuild?.queue === true, rebuild?.preview === true));
+    scheduler.start(rebuildAllJob(data, rebuild?.queue === true, rebuild?.preview === true, rebuild?.incremental === true));
     rebuildingAll = true;
     if (!rebuild?.incremental) scheduler.flush();
   };
@@ -5260,8 +5393,12 @@ export function createThreeWorld(
       if (!busy && ((streetMissingWithinSurfaces && startStreetIfDue()) || startQueued() || startStreetIfDue())) {
         busy = performance.now() < deadline ? scheduler.pump(deadline - performance.now()) : true;
       }
-      // Remaining stale or hidden skyline cells build once the scheduler is idle.
-      if (!busy) pumpSkyline(deadline, true);
+      // Stream deferred outer-ring landuse polygons and remaining skyline cells once the
+      // scheduler is idle, staying strictly within the frame budget.
+      if (!busy) {
+        pumpOuterParks(deadline);
+        pumpSkyline(deadline, true);
+      }
       // The layers a preview has gained this pump came with materials of their own.
       lightPreview();
       return busy;
@@ -5453,6 +5590,7 @@ export function createThreeWorld(
       return missingSkylineQueue.length + skylineQueue.length;
     },
     dispose() {
+      cancelOuterParks();
       revealFade.dispose();
       queuedData = null;
       brokenLightIds.clear();
@@ -5460,6 +5598,7 @@ export function createThreeWorld(
       scene.onBeforeRender = previousBeforeRender;
       fogCulled = [];
       clear();
+      clearLanduseCache();
       for (const key of [...skylineMeshes.keys()]) disposeSkylineEntry(key);
       skylineGroup.removeFromParent();
       for (const material of skylineMaterials) material.dispose();

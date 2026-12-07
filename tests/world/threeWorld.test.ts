@@ -4810,5 +4810,45 @@ describe('OSM2World world richness', () => {
     world.updateStreetDetail();
     expect(world.streetLayerCoversAnchor()).toBe(true);
   });
+
+  it('commits inner landuse before outer parks on incremental builds and caches geometry across restreams', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.parks = [
+      {
+        id: 'near-park',
+        kind: 'park',
+        rings: [[{ x: 20, z: 20 }, { x: 60, z: 20 }, { x: 60, z: 60 }, { x: 20, z: 60 }]],
+      },
+      {
+        id: 'far-park',
+        kind: 'wood',
+        rings: [[{ x: 450, z: 20 }, { x: 520, z: 20 }, { x: 520, z: 90 }, { x: 450, z: 90 }]],
+      },
+    ];
+
+    world.replace(data, { incremental: true });
+    // Pump with 0 ms slack so the commit tick has no leftover idle budget to also drain
+    // the deferred outer ring on the same frame.
+    while (world.pump(0)) { /* pump until playable core commits */ }
+    const parksGroup = scene.getObjectByName('world:parks');
+    expect(parksGroup).toBeDefined();
+    // Near park committed immediately; far park (>320 m) deferred to post-commit pumps.
+    expect(parksGroup!.children.length).toBe(1);
+    const nearGeom = (parksGroup!.children[0] as THREE.Mesh).geometry;
+
+    // One idle pump streams the deferred outer park into the live parks group.
+    world.pump(50);
+    expect(parksGroup!.children.length).toBe(2);
+
+    // Restreaming the same snapshot reuses the cached landuse geometry instance.
+    world.replace(data, { incremental: true, queue: true });
+    while (world.pump(12)) { /* pump restream */ }
+    const restreamParks = scene.getObjectByName('world:parks');
+    expect((restreamParks!.children[0] as THREE.Mesh).geometry).toBe(nearGeom);
+
+    world.dispose();
+  });
 });
 

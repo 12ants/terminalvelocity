@@ -8,6 +8,12 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-07: incremental world loading (phase 1): landuse polygons sort nearest-first,
+  incremental builds commit after the inner 320 m playable ring while streaming outer-ring
+  polygons in via `revealFade` during idle frame budget, and a bounded LRU geometry cache
+  reuses unchanged landuse geometry across streamed snapshots; Nacka cold build dropped
+  7878 ms to 6865 ms (-13%) and warm worst slice 69.6 ms to 36.3 ms
+  ([log](logs/2026-12-07-incremental-world-loading.md)).
 - 2026-12-07: muted Nordic palette and environment blending: harmonized landuse, ground,
   sky, water, roof and facade swatches; unified and softened building basement/plinth
   contrast across facades, skyline, foundations and slope plinths with ground-contact AO;
