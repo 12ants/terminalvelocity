@@ -2374,14 +2374,15 @@ describe('App multiplayer', () => {
   // A road trip puts its room in the address bar, which the next test would read as an invite.
   afterEach(() => window.history.replaceState({}, '', '/'));
 
-  it('starts a road trip from the title: a new room, at the wheel of a sedan', async () => {
+  it('starts a road trip from the title: a new room, on foot with no sedan', async () => {
     showTitle();
     render(<App />);
     showWorld();
     fireEvent.click(screen.getByRole('button', { name: 'Multiplayer' }));
     fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'Ada' } });
     fireEvent.click(screen.getByRole('button', { name: 'Host road trip' }));
-    await waitFor(() => expect(runtime.boardNewVehicle).toHaveBeenCalledWith('sedan'));
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Multiplayer' })).not.toBeInTheDocument());
+    expect(runtime.boardNewVehicle).not.toHaveBeenCalled();
     const session = runtime.setMultiplayer.mock.calls.at(-1)?.[0] as { room: string; name: string };
     expect(session.name).toBe('Ada');
     expect(session.room).toMatch(/^[a-z0-9]{6}$/);
@@ -2396,8 +2397,8 @@ describe('App multiplayer', () => {
     expect(screen.getByRole('button', { name: 'Join road trip' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Room code'), { target: { value: 'Pals-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Join road trip' }));
-    await waitFor(() => expect(runtime.boardNewVehicle).toHaveBeenCalledWith('sedan'));
-    expect(runtime.setMultiplayer).toHaveBeenLastCalledWith(expect.objectContaining({ room: 'pals-1' }));
+    await waitFor(() => expect(runtime.setMultiplayer).toHaveBeenLastCalledWith(expect.objectContaining({ room: 'pals-1' })));
+    expect(runtime.boardNewVehicle).not.toHaveBeenCalled();
   });
 
   it('shows what the room says as a notice', () => {

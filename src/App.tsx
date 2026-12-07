@@ -1128,13 +1128,13 @@ export default function App() {
   }, [jumpFar]);
 
   /**
-   * MULTIPLAYER's road trip: joins `room` (a new code for null) and starts at the wheel of a
-   * sedan at the start, with no intro. Everyone starts at the same spot, so a room is
-   * together from the first frame; each rides their own car. The room's code is the invite.
+   * MULTIPLAYER's road trip: joins `room` (a new code for null) and starts on foot at the
+   * start, with no intro and no sedan spawned. Everyone starts at the same spot, so a room is
+   * together from the first frame. The room's code is the invite.
    */
   const startRoadTrip = useCallback((room: string | null, name: string) => {
     const code = room ?? randomRoomCode();
-    if (!startAt(null, 'drive')) return;
+    if (!startAt(null, 'foot')) return;
     setPlayerName(name);
     writePlayerName(localStorage, name);
     setMultiplayerRoom(code);
