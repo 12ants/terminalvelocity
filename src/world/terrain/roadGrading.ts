@@ -42,15 +42,38 @@ interface GradingTier {
   cells: number;
   minMeters: number;
   maxShift: number;
+  /** Whether a node between two of the tier's streets takes the nearer one's height rather
+   * than an even share of both: see NEAREST_POWER. */
+  nearestWins: boolean;
 }
 const TIERS: readonly GradingTier[] = [
-  // Motorways and trunk roads.
-  { cells: 6, minMeters: 80, maxShift: 6 },
+  // Motorways and trunk roads. The two carriageways of a divided road are one tier and lie
+  // a few metres apart: an even share keeps the strip between them a plane joining both.
+  { cells: 6, minMeters: 80, maxShift: 6, nearestWins: false },
   // Primary and secondary roads.
-  { cells: 4, minMeters: 36, maxShift: 5 },
+  { cells: 4, minMeters: 36, maxShift: 5, nearestWins: false },
   // Everything else graded.
-  { cells: 3, minMeters: 12, maxShift: 4 },
+  { cells: 3, minMeters: 12, maxShift: 4, nearestWins: true },
 ];
+/** The most a node inside a street's flat band (FLAT_CELLS) is moved, whatever its tier
+ * allows further out. On a 16 m grid the node either side of a residential street on a
+ * Södermalm hillside is 6 m above or below it; held to the tier's 4 m it left the street
+ * leaning a quarter across its width. The tier's own limit still holds in the blend, which
+ * is what keeps a cliff beside a street from being drawn out into a ramp. */
+const FLAT_MAX_SHIFT = 8;
+/** How sharply a node between two streets of a tier with `nearestWins` goes with the
+ * nearer: each street's share is divided by its distance past its edge (plus
+ * NEAREST_SOFTEN cells) to this power. An even share tilted both streets of a pair a block
+ * apart on different levels toward each other, each across its own width, where the nodes
+ * between them could have held each one level and made the slope between them a bank. */
+const NEAREST_POWER = 4;
+const NEAREST_SOFTEN = 0.25;
+/** Times each tier is profiled and graded. Each street is smoothed along its own line, so
+ * two that cross read different heights for the one junction and the nodes there split the
+ * difference, leaving both tilted into it. Profiled a second time on the ground the first
+ * left, each reads the junction's compromise and smooths into it. A third pass measured
+ * little more for half again the time. */
+const PASSES_PER_TIER = 2;
 /** Ends of two ways within this of each other are one node, for joining a road's ways. */
 const JOIN_SNAP = 0.05;
 /** Two ways meeting end to end are one road only if it turns by less than this there:
@@ -243,8 +266,9 @@ function* gradeGridJob(
   profiles: readonly Profile[],
   original: Float32Array,
   claimed: Float32Array,
-  maxShift: number,
+  tier: GradingTier,
 ): Generator<void, number, void> {
+  const { maxShift, nearestWins } = tier;
   const { columns, rows, cellSize } = grid;
   const nodes = columns * rows;
   const sumWeight = new Float32Array(nodes);
@@ -283,11 +307,18 @@ function* gradeGridJob(
       yield;
     }
     touched.length = 0;
-    for (let sample = 0; sample + 1 < street.x.length; sample += 1) {
+    // The profile is sampled at half the finest grid's cell; a coarser grid walks it about a
+    // cell at a time. Each step visits every node in reach of it, so at the fine step a node
+    // of the 16 m grid was measured some fifteen times over per street for the one answer.
+    const last = street.x.length - 1;
+    const spacing = Math.hypot(street.x[1] - street.x[0], street.z[1] - street.z[0]);
+    const stride = spacing > 0 ? Math.max(1, Math.floor(cellSize / spacing)) : 1;
+    for (let sample = 0; sample < last; sample += stride) {
+      const next = Math.min(last, sample + stride);
       const ax = street.x[sample];
       const az = street.z[sample];
-      const bx = street.x[sample + 1];
-      const bz = street.z[sample + 1];
+      const bx = street.x[next];
+      const bz = street.z[next];
       const dx = bx - ax;
       const dz = bz - az;
       const lengthSquared = dx * dx + dz * dz;
@@ -305,7 +336,9 @@ function* gradeGridJob(
           const distance = Math.hypot(nodeX - (ax + dx * t), nodeZ - (az + dz * t));
           if (distance >= reach) continue;
           const node = row * columns + column;
-          const target = street.height[sample] + (street.height[sample + 1] - street.height[sample]) * t;
+          const along = sample + (next - sample) * t;
+          const below = Math.min(last - 1, Math.floor(along));
+          const target = street.height[below] + (street.height[below + 1] - street.height[below]) * (along - below);
           if (stamp[node] !== road) {
             stamp[node] = road;
             nearest[node] = distance;
@@ -318,12 +351,14 @@ function* gradeGridJob(
         }
       }
     }
+    const soften = NEAREST_SOFTEN * cellSize;
     for (const node of touched) {
       const distance = nearest[node];
       const weight = distance <= full ? 1 : smoothstep(1 - (distance - full) / fade);
       if (!(weight > 0)) continue;
-      sumWeight[node] += weight;
-      sumTarget[node] += weight * nearestHeight[node];
+      const share = nearestWins ? weight / (Math.max(0, distance - halfWidth) + soften) ** NEAREST_POWER : weight;
+      sumWeight[node] += share;
+      sumTarget[node] += share * nearestHeight[node];
       if (weight > peakWeight[node]) peakWeight[node] = weight;
     }
   }
@@ -331,10 +366,15 @@ function* gradeGridJob(
   for (let node = 0; node < nodes; node += 1) {
     if (!(sumWeight[node] > 0)) continue;
     const current = grid.heights[node];
-    // What a higher tier set is its own: a side street's shoulder does not tilt a motorway's.
+    // What a higher tier set flat is its own: a side street's shoulder does not tilt a
+    // motorway's. Its blend is only ground eased back to nature, and a side street running
+    // beside the motorway on that bank levels it under itself; claimed, it was left lying
+    // across the bank.
     const shift = (sumTarget[node] / sumWeight[node] - current) * peakWeight[node] * (1 - claimed[node]);
-    if (peakWeight[node] > claimed[node]) claimed[node] = peakWeight[node];
-    const graded = original[node] + Math.max(-maxShift, Math.min(maxShift, current + shift - original[node]));
+    const flat = peakWeight[node] >= 1;
+    if (flat) claimed[node] = 1;
+    const limit = flat ? Math.max(maxShift, FLAT_MAX_SHIFT) : maxShift;
+    const graded = original[node] + Math.max(-limit, Math.min(limit, current + shift - original[node]));
     if (Math.abs(graded - current) < 1e-4) continue;
     grid.heights[node] = graded;
     moved += 1;
@@ -370,23 +410,40 @@ export function* gradeElevationUnderRoadsJob(
   for (let tier = 0; tier < TIERS.length; tier += 1) {
     const members = streets.filter((road) => tierOf(road) === tier);
     if (!members.length) continue;
-    const { cells, minMeters, maxShift } = TIERS[tier];
-    const window = Math.max(minMeters, cells * outer.cellSize);
-    const profiles: Profile[] = [];
-    let sampled = 0;
-    for (const line of joinedLines(members)) {
-      if (line.points.length < 2) continue;
-      const street = resampleStreet(line.points, step, ground, window);
-      if (!street) continue;
-      profiles.push({ street, halfWidth: Math.max(MIN_WIDTH, line.width) / 2 });
-      sampled += street.x.length;
-      if (sampled >= SAMPLES_PER_SLICE) {
-        sampled = 0;
-        yield;
+    const window = Math.max(TIERS[tier].minMeters, TIERS[tier].cells * outer.cellSize);
+    const lines = joinedLines(members);
+    // Each pass grades from where the tier found the ground, reading its profiles off what
+    // the pass before left.
+    const before = grids.map((grid) => grid.heights.slice());
+    const claimsBefore = claims.map((claim) => claim.slice());
+    let reading = ground;
+    for (let pass = 0; pass < PASSES_PER_TIER; pass += 1) {
+      if (pass > 0) {
+        // The grids are graded in place and the profiles read through them, so the ground
+        // the last pass left is held still while this one's profiles are taken.
+        const left = grids.map((grid) => ({ ...grid, heights: grid.heights.slice() }));
+        reading = new ElevationSampler(left.length > 1 ? { ...left[0], inner: left[1] } : left[0], 1);
+        for (let at = 0; at < grids.length; at += 1) {
+          grids[at].heights.set(before[at]);
+          claims[at].set(claimsBefore[at]);
+        }
       }
-    }
-    for (let at = 0; at < grids.length; at += 1) {
-      moved += yield* gradeGridJob(grids[at], profiles, originals[at], claims[at], maxShift);
+      const profiles: Profile[] = [];
+      let sampled = 0;
+      for (const line of lines) {
+        if (line.points.length < 2) continue;
+        const street = resampleStreet(line.points, step, reading, window);
+        if (!street) continue;
+        profiles.push({ street, halfWidth: Math.max(MIN_WIDTH, line.width) / 2 });
+        sampled += street.x.length;
+        if (sampled >= SAMPLES_PER_SLICE) {
+          sampled = 0;
+          yield;
+        }
+      }
+      for (let at = 0; at < grids.length; at += 1) {
+        moved += yield* gradeGridJob(grids[at], profiles, originals[at], claims[at], TIERS[tier]);
+      }
     }
   }
   if (!moved) return elevation;
