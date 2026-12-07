@@ -1989,6 +1989,9 @@ export function createThreeWorld(
     trafficLights?.update(animationTime);
     pedestrianSignals?.update(animationTime);
     neonSigns?.update(animationTime, sceneLighting?.nightFactor ?? 0);
+    streetLights?.setTime(animationTime);
+    busStops?.setTime(animationTime);
+    noSigns?.setTime(animationTime);
     setWindTime(animationTime);
     // One uniform write per material, and there is one pair of them for the whole build.
     for (const material of waterMaterials) setWaterAnimationTime(material, animationTime);

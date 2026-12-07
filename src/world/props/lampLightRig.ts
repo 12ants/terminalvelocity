@@ -32,6 +32,7 @@ import * as THREE from 'three';
 import { LAMP_POOL_REACH } from './lampLightMap';
 import { NO_SIGN_LIGHT_HEIGHT, NO_SIGN_SHAPE, type NoSignPlacement } from './noSigns';
 import { lampLensPosition, type LampPlacement } from './streetLights';
+import { evaluateLightFlicker, flickerSpecForPosition, flickerSpecForSeed } from '@/world/render/lightFlicker';
 
 /** The layer the lamp lights' shadow cameras draw. Bodies that move enable it beside the
  * default layer, so the main camera still sees them and the lamps shade only them. */
@@ -112,13 +113,15 @@ export interface LampLightRig {
   attach(parent: THREE.Object3D): void;
   /** Moves the lights onto the lamps and lit boards nearest (x, z). True if any light moved
    * to another lamp or board, or to a board's other face, which the baked shadow map needs
-   * to be redrawn for. */
+   * to be redrawn for. When `timeSeconds` is given, each light's intensity follows its
+   * fixture's flicker curve in lockstep with its mesh and halo. */
   update(
     lamps: readonly LampPlacement[],
     x: number,
     z: number,
     nightFactor: number,
     boards?: readonly NoSignPlacement[],
+    timeSeconds?: number,
   ): boolean;
   /** Shadows on or off with the render quality. A change recompiles, like the sun's. */
   setShadows(enabled: boolean): void;
@@ -179,14 +182,24 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
     attach(parent) {
       for (const light of lights) parent.add(light, light.target);
     },
-    update(lamps, x, z, nightFactor, boards = []) {
+    update(lamps, x, z, nightFactor, boards = [], timeSeconds) {
       const picks = nightFactor > 0 ? selectLights([lamps, boards], x, z, lights.length) : [];
       let moved = false;
       lights.forEach((light, slot) => {
         const pick = picks[slot];
         const lamp = pick?.group === 0 ? lamps[pick.index] : null;
         const board = pick?.group === 1 ? boards[pick.index] : null;
-        light.intensity = pick ? (board ? BOARD_LIGHT_INTENSITY : LAMP_LIGHT_INTENSITY) * nightFactor * pick.weight : 0;
+        let flicker = 1;
+        if (timeSeconds !== undefined) {
+          if (lamp) {
+            const spec = flickerSpecForPosition(lamp.x, lamp.z, 'street_light');
+            flicker = evaluateLightFlicker(timeSeconds, spec.seed, spec.tier);
+          } else if (board) {
+            const spec = flickerSpecForSeed(board.seed, 'ad_sign');
+            flicker = evaluateLightFlicker(timeSeconds, spec.seed, spec.tier);
+          }
+        }
+        light.intensity = pick ? (board ? BOARD_LIGHT_INTENSITY : LAMP_LIGHT_INTENSITY) * nightFactor * pick.weight * flicker : 0;
         // A board lights the side the player is on: crossing in front of it to its back
         // turns its light round.
         const side = board

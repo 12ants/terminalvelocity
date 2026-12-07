@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 
 import { LAST_ROAD_RENDER_ORDER } from '@/world/roads/roadStyle';
+import { GLSL_LIGHT_FLICKER } from '@/world/render/lightFlicker';
 
 /** World radius of a halo, in meters — a glow a couple of lens widths across. */
 export const LAMP_HALO_RADIUS = 0.9;
@@ -50,18 +51,21 @@ const glslFloat = (value: number) => value.toFixed(4);
 
 const HALO_VERTEX_SHADER = `
   attribute float aLit;
+  attribute vec2 aFlicker;
   uniform float uRadius;
   uniform float uMinScreen;
   varying vec2 vHaloUv;
   varying float vHaloFade;
   varying float vFogDepth;
   varying float vLit;
+  varying vec2 vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
 
   void main() {
     vLit = aLit;
+    vFlicker = aFlicker;
     // Only the instance's position is used: the disc always faces the camera, whatever
     // the post's yaw — or its tilt, once a knocked lamp is falling. Because scale is ignored
     // here, a knocked-over lamp turns off via aLit rather than zeroing its matrix.
@@ -90,15 +94,18 @@ const HALO_VERTEX_SHADER = `
 const HALO_FRAGMENT_SHADER = `
   uniform vec3 uColor;
   uniform float uNight;
+  uniform float uTime;
   uniform float fogDensity;
   uniform vec3 fogColor;
   varying vec2 vHaloUv;
   varying float vHaloFade;
   varying float vFogDepth;
   varying float vLit;
+  varying vec2 vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
+  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     float r2 = dot(vHaloUv, vHaloUv);
@@ -106,11 +113,12 @@ const HALO_FRAGMENT_SHADER = `
     // through night air; the last factor takes it to exactly zero at the quad's edge so
     // the square never shows.
     float glow = (exp(-r2 * 6.0) * 0.45 + exp(-r2 * 40.0)) * max(1.0 - r2, 0.0);
+    float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
     // Fog takes energy away with distance instead of mixing toward the fog colour, as
     // the neon signs do: blending an additive glow toward fog would make a far lamp shine
     // brighter through the haze, and its cut-off at the lamps' reach would show.
     float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor = vec4(uColor * (glow * uNight * vHaloFade * transmit * vLit), 1.0);
+    gl_FragColor = vec4(uColor * (glow * uNight * vHaloFade * transmit * vLit * flicker), 1.0);
 
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
@@ -130,6 +138,7 @@ export function createLampHaloMaterial(color: THREE.Color): THREE.ShaderMaterial
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
       uColor: { value: color.clone() },
       uNight: { value: 0 },
+      uTime: { value: 0 },
       uRadius: { value: LAMP_HALO_RADIUS },
       uMinScreen: { value: LAMP_HALO_MIN_SCREEN },
     }]),
@@ -147,9 +156,14 @@ export function createLampHaloMaterial(color: THREE.Color): THREE.ShaderMaterial
 }
 
 /** A quad per lamp, written by the caller alongside the lens it surrounds. */
-export function createLampHaloMesh(count: number, color: THREE.Color): THREE.InstancedMesh {
+export function createLampHaloMesh(
+  count: number,
+  color: THREE.Color,
+  flickerData?: Float32Array,
+): THREE.InstancedMesh {
   const geometry = new THREE.PlaneGeometry(1, 1);
   geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1));
+  geometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(flickerData ?? new Float32Array(count * 2), 2));
   const mesh = new THREE.InstancedMesh(geometry, createLampHaloMaterial(color), count);
   mesh.castShadow = false;
   mesh.receiveShadow = false;
@@ -182,4 +196,10 @@ export function setLampHaloLevel(mesh: THREE.InstancedMesh, level: number): void
   const material = mesh.material as THREE.ShaderMaterial;
   material.uniforms.uNight.value = level;
   mesh.visible = level > 0;
+}
+
+/** Advances the flicker clock for every halo in the batch. */
+export function setLampHaloTime(mesh: THREE.InstancedMesh, timeSeconds: number): void {
+  const material = mesh.material as THREE.ShaderMaterial;
+  material.uniforms.uTime.value = timeSeconds;
 }

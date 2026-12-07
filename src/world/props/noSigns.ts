@@ -25,6 +25,7 @@ import { PavementOccupancy } from './pavementOccupancy';
 import {
   AD_ATLAS_COLUMNS, AD_ATLAS_PADDING, AD_ATLAS_ROWS, AD_CELL_HEIGHT, AD_CELL_WIDTH, AD_POSTERS, whenAdAtlasReady,
 } from './adPosters';
+import { flickerSpecForSeed, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
 import type { WorldArea, WorldBuilding, WorldRoad } from '@/world/types';
 
 export interface NoSignPlacement {
@@ -200,11 +201,13 @@ const FACE_VERTEX_SHADER = `
   attribute vec3 aSignColor;
   attribute float aPoster;
   attribute float aLit;
+  attribute vec2 aFlicker;
   varying vec2 vSignUv;
   varying vec3 vSignColor;
   varying float vPoster;
   varying float vFogDepth;
   varying float vLit;
+  varying vec2 vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
@@ -214,6 +217,7 @@ const FACE_VERTEX_SHADER = `
     vSignColor = aSignColor;
     vPoster = aPoster;
     vLit = aLit;
+    vFlicker = aFlicker;
     #include <begin_vertex>
     #include <project_vertex>
     vFogDepth = -mvPosition.z;
@@ -229,6 +233,7 @@ const FACE_VERTEX_SHADER = `
  */
 const FACE_FRAGMENT_SHADER = `
   uniform float uNight;
+  uniform float uTime;
   uniform vec3 uDaylight;
   uniform float fogDensity;
   uniform vec3 fogColor;
@@ -240,9 +245,11 @@ const FACE_FRAGMENT_SHADER = `
   varying float vPoster;
   varying float vFogDepth;
   varying float vLit;
+  varying vec2 vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
+  ${GLSL_LIGHT_FLICKER}
 
   float signBox(vec2 p, vec2 halfSize) {
     vec2 d = abs(p) - halfSize;
@@ -296,8 +303,10 @@ const FACE_FRAGMENT_SHADER = `
 
     // Lit from behind: a flat panel by day, well past white at its core by night, which
     // tone mapping folds back into a saturated glow. A knocked-over board zeroes vLit so
-    // its printed poster stays visible under ambient light with no backlight or emissive.
-    float night = uNight * vLit;
+    // its printed poster stays visible under ambient light with no backlight or emissive;
+    // a semi-broken backlight flickers the same way.
+    float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
+    float night = uNight * vLit * flicker;
     vec3 bare = vSignColor * mix(0.9 * uDaylight + 0.15, vec3(2.6), night);
     vec3 printed = poster * mix(0.95 * uDaylight + 0.1, vec3(1.6), night);
     vec3 lit = mix(bare, printed, uPosterReady);
@@ -320,10 +329,12 @@ const FACE_FRAGMENT_SHADER = `
 const GLOW_VERTEX_SHADER = `
   attribute vec3 aSignColor;
   attribute float aLit;
+  attribute vec2 aFlicker;
   varying vec2 vGlowUv;
   varying vec3 vSignColor;
   varying float vFogDepth;
   varying float vLit;
+  varying vec2 vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
@@ -332,6 +343,7 @@ const GLOW_VERTEX_SHADER = `
     vGlowUv = uv;
     vSignColor = aSignColor;
     vLit = aLit;
+    vFlicker = aFlicker;
     if (aLit <= 0.001) {
       vFogDepth = 0.0;
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -352,15 +364,18 @@ const GLOW_SPREAD = 0.6;
  * quad in its own plane could only fight it for depth. */
 const GLOW_FRAGMENT_SHADER = `
   uniform float uNight;
+  uniform float uTime;
   uniform float fogDensity;
 
   varying vec2 vGlowUv;
   varying vec3 vSignColor;
   varying float vFogDepth;
   varying float vLit;
+  varying vec2 vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
+  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     const float ASPECT = ${glslFloat(NO_SIGN_WIDTH / NO_SIGN_HEIGHT)};
@@ -374,8 +389,9 @@ const GLOW_FRAGMENT_SHADER = `
     // Faded out to the quad's own edge, so its rim never shows.
     vec2 edge = abs(vGlowUv - 0.5) * 2.0;
     glow *= 1.0 - smoothstep(0.75, 1.0, max(edge.x, edge.y));
+    float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
     float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor = vec4(vSignColor * glow * 0.85 * uNight * vLit * transmit, 1.0);
+    gl_FragColor = vec4(vSignColor * glow * 0.85 * uNight * vLit * flicker * transmit, 1.0);
 
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
@@ -383,11 +399,13 @@ const GLOW_FRAGMENT_SHADER = `
   }
 `;
 
-/** A built batch of boards plus their drive by the hour. */
+/** A built batch of boards plus their drive by the hour and flicker clock. */
 export interface NoSignBatch {
   group: THREE.Group;
   /** `nightFactor` (0..1) brings the faces and their glow up at dusk. */
   update(nightFactor: number): void;
+  /** Advances the flicker clock for every board's faces and surround glow. */
+  setTime(timeSeconds: number): void;
   /** Switches one board's backlight and surround glow on or off. */
   setLit(index: number, lit: boolean): void;
 }
@@ -399,7 +417,7 @@ const DAYLIGHT_NIGHT = 0.25;
 export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   const group = new THREE.Group();
   group.name = 'world:no-signs';
-  if (!signs.length) return { group, update: () => {}, setLit: () => {} };
+  if (!signs.length) return { group, update: () => {}, setTime: () => {}, setLit: () => {} };
 
   const colors = new Float32Array(signs.length * 3);
   const color = new THREE.Color();
@@ -454,6 +472,8 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   frames.receiveShadow = true;
   place(frames, NO_SIGN_BOTTOM + frameHeight / 2, new THREE.Vector3(frameWidth * 0.995, frameHeight * 0.995, FRAME_DEPTH));
 
+  const flickerSpecs = signs.map((sign) => flickerSpecForSeed(sign.seed, 'ad_sign'));
+
   const fog = THREE.UniformsLib.fog;
   const faceGeometry = new THREE.PlaneGeometry(1, 1);
   const faceMaterial = new THREE.ShaderMaterial({
@@ -461,6 +481,7 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
     fragmentShader: FACE_FRAGMENT_SHADER,
     uniforms: THREE.UniformsUtils.merge([fog, {
       uNight: { value: 0 },
+      uTime: { value: 0 },
       uDaylight: { value: new THREE.Color(DAYLIGHT_DAY, DAYLIGHT_DAY, DAYLIGHT_DAY) },
       uPosters: { value: null },
       uPosterReady: { value: 0 },
@@ -497,6 +518,7 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   faceGeometry.setAttribute('aPoster', new THREE.InstancedBufferAttribute(facePosters, 1));
   const faceLit = new THREE.InstancedBufferAttribute(new Float32Array(signs.length * 2).fill(1), 1);
   faceGeometry.setAttribute('aLit', faceLit);
+  faceGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(packFlickerAttributes(flickerSpecs, 2), 2));
   group.add(faces);
   // Shown as soon as the shared atlas is: at once after the first build, which loaded it.
   const cancelPosters = whenAdAtlasReady((texture) => {
@@ -509,10 +531,11 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   glowGeometry.setAttribute('aSignColor', new THREE.InstancedBufferAttribute(colors, 3));
   const glowLit = new THREE.InstancedBufferAttribute(new Float32Array(signs.length).fill(1), 1);
   glowGeometry.setAttribute('aLit', glowLit);
+  glowGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(packFlickerAttributes(flickerSpecs, 1), 2));
   const glowMaterial = new THREE.ShaderMaterial({
     vertexShader: GLOW_VERTEX_SHADER,
     fragmentShader: GLOW_FRAGMENT_SHADER,
-    uniforms: THREE.UniformsUtils.merge([fog, { uNight: { value: 0 } }]),
+    uniforms: THREE.UniformsUtils.merge([fog, { uNight: { value: 0 }, uTime: { value: 0 } }]),
     side: THREE.DoubleSide,
     transparent: true,
     depthWrite: false,
@@ -539,6 +562,10 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
       glows.visible = night > 0.02;
       const level = DAYLIGHT_DAY + (DAYLIGHT_NIGHT - DAYLIGHT_DAY) * night;
       daylight.setRGB(level, level, level);
+    },
+    setTime(timeSeconds: number) {
+      faceMaterial.uniforms.uTime.value = timeSeconds;
+      glowMaterial.uniforms.uTime.value = timeSeconds;
     },
     setLit(index: number, isLit: boolean) {
       if (index < 0 || index >= signs.length) return;
