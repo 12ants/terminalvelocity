@@ -8,6 +8,11 @@
  * wherever the shadow map stopped, and the hemisphere ambient made the walls brighter at
  * noon than at midnight, when a real tunnel is lit the same at both. The portal and the
  * cutting are in the open air and are lit like everything else out there.
+ *
+ * Its own light is baked into the tube's vertices (`tubeLight`): a pool under each fitting
+ * and a brighter entrance zone inside each portal, as a road tunnel is lit to let eyes
+ * coming in out of daylight adjust. Lit evenly it read as a painted box; a vertex every two
+ * metres along the walls is enough to draw a pool twelve metres apart.
  */
 import * as THREE from 'three';
 import { buildLineRailingGeometryJob, type RailingLinePoint } from './bridgeRailings';
@@ -24,6 +29,26 @@ const FLOOR_UNDER_ROAD = 0.3;
 const DIRT_SHADE = 0.72;
 const LIGHT_SIZE = new THREE.Vector3(0.5, 0.08, 1.4);
 const WALLS_PER_YIELD = 16;
+
+/** The tube's own light, as a shade multiplying its colour: what is left between two
+ * fittings, what one adds right under it, and the reach of its pool along the road and
+ * across it (the spreads of a gaussian, metres). A fitting lights a band across the whole
+ * tube, walls and roof, rather than a spot round itself: from the middle of the road a
+ * round pool was too far from either wall to show on it. Bands twelve metres apart at this
+ * reach overlap into a ripple rather than stripes on a dark wall. */
+const TUBE_AMBIENT = 0.6;
+const LIGHT_GAIN = 0.6;
+const LIGHT_ALONG = 3.2;
+const LIGHT_ACROSS = 12;
+/** The entrance zone: how much brighter the tube is at a portal's mouth, fading out over
+ * this many metres in. */
+const ENTRANCE_GAIN = 0.45;
+const ENTRANCE_DEPTH = 40;
+/** Cell of the grid the fittings are looked up in, metres: past a cell either side a
+ * fitting adds nothing that shows. */
+const LIGHT_CELL = 16;
+/** Vertices lit between two yields: a central snapshot's tubes have tens of thousands. */
+const LIT_PER_YIELD = 2_000;
 
 export interface TunnelGeometry {
   tubeWalls: THREE.BufferGeometry | null;
@@ -49,6 +74,20 @@ class Builder {
       this.positions.push(corners[slot].x, corners[slot].y, corners[slot].z);
       const shade = shades[slot];
       this.colors.push(shade, shade, shade);
+    }
+  }
+
+  /** Every vertex's shade multiplied by `shade` at its position, LIT_PER_YIELD at a time. */
+  *lightJob(shade: (x: number, y: number, z: number) => number): Generator<void, void, void> {
+    for (let at = 0, lit = 0; at < this.positions.length; at += 3, lit += 1) {
+      if (lit === LIT_PER_YIELD) {
+        lit = 0;
+        yield;
+      }
+      const factor = shade(this.positions[at], this.positions[at + 1], this.positions[at + 2]);
+      this.colors[at] *= factor;
+      this.colors[at + 1] *= factor;
+      this.colors[at + 2] *= factor;
     }
   }
 
@@ -101,6 +140,89 @@ function addWall(builder: Builder, wall: TunnelWallLine): void {
   }
 }
 
+/**
+ * The tube's light at a point, as a shade: the ambient, a pool round each fitting, and the
+ * entrance zone inside each portal. Only a tube's inside asks: a cutting is in daylight.
+ */
+export function tubeLight(plan: Pick<TunnelPlan, 'lights' | 'ends'>): (x: number, y: number, z: number) => number {
+  // The fittings on a grid keyed by an integer cell over their own extent, asked of every
+  // vertex of every tube: a string key per cell looked at was most of a 40 ms slice.
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const light of plan.lights) {
+    minX = Math.min(minX, light.x);
+    minZ = Math.min(minZ, light.z);
+    maxX = Math.max(maxX, light.x);
+    maxZ = Math.max(maxZ, light.z);
+  }
+  const columns = plan.lights.length ? Math.floor((maxX - minX) / LIGHT_CELL) + 1 : 0;
+  const rows = plan.lights.length ? Math.floor((maxZ - minZ) / LIGHT_CELL) + 1 : 0;
+  const cells = new Map<number, number[]>();
+  for (let at = 0; at < plan.lights.length; at += 1) {
+    const light = plan.lights[at];
+    const key = Math.floor((light.z - minZ) / LIGHT_CELL) * columns + Math.floor((light.x - minX) / LIGHT_CELL);
+    const cell = cells.get(key);
+    if (cell) cell.push(at);
+    else cells.set(key, [at]);
+  }
+  // The portals on a grid of their own, over their own extent, a cell the entrance zone's
+  // depth: a central snapshot has a few hundred, and each vertex looked at every one.
+  const portals = plan.ends.filter((end) => end.kind === 'portal');
+  let portalMinX = Infinity, portalMinZ = Infinity, portalMaxX = -Infinity, portalMaxZ = -Infinity;
+  for (const portal of portals) {
+    portalMinX = Math.min(portalMinX, portal.centre.x);
+    portalMinZ = Math.min(portalMinZ, portal.centre.z);
+    portalMaxX = Math.max(portalMaxX, portal.centre.x);
+    portalMaxZ = Math.max(portalMaxZ, portal.centre.z);
+  }
+  const portalColumns = portals.length ? Math.floor((portalMaxX - portalMinX) / ENTRANCE_DEPTH) + 1 : 0;
+  const portalRows = portals.length ? Math.floor((portalMaxZ - portalMinZ) / ENTRANCE_DEPTH) + 1 : 0;
+  const portalCells = new Map<number, typeof portals>();
+  for (const portal of portals) {
+    const key = Math.floor((portal.centre.z - portalMinZ) / ENTRANCE_DEPTH) * portalColumns + Math.floor((portal.centre.x - portalMinX) / ENTRANCE_DEPTH);
+    const cell = portalCells.get(key);
+    if (cell) cell.push(portal);
+    else portalCells.set(key, [portal]);
+  }
+  const spreadAlong = 2 * LIGHT_ALONG * LIGHT_ALONG;
+  const spreadAcross = 2 * LIGHT_ACROSS * LIGHT_ACROSS;
+  return (x, y, z) => {
+    let shade = TUBE_AMBIENT;
+    const column = Math.floor((x - minX) / LIGHT_CELL);
+    const row = Math.floor((z - minZ) / LIGHT_CELL);
+    for (let r = Math.max(0, row - 1); r <= Math.min(rows - 1, row + 1); r += 1) {
+      for (let c = Math.max(0, column - 1); c <= Math.min(columns - 1, column + 1); c += 1) {
+        const cell = cells.get(r * columns + c);
+        if (!cell) continue;
+        for (const at of cell) {
+          const light = plan.lights[at];
+          const ox = x - light.x, oz = z - light.z;
+          // Along the road is +z turned by the fitting's heading.
+          const along = ox * Math.sin(light.heading) + oz * Math.cos(light.heading);
+          const falloff = (along * along) / spreadAlong;
+          // Past three spreads a fitting adds under a thousandth: no exp for it.
+          if (falloff > 9) continue;
+          const across = ox * Math.cos(light.heading) - oz * Math.sin(light.heading);
+          shade += LIGHT_GAIN * Math.exp(-falloff - (across * across + (light.y - y) ** 2) / spreadAcross);
+        }
+      }
+    }
+    let entrance = 0;
+    const portalColumn = Math.floor((x - portalMinX) / ENTRANCE_DEPTH);
+    const portalRow = Math.floor((z - portalMinZ) / ENTRANCE_DEPTH);
+    for (let r = Math.max(0, portalRow - 1); r <= Math.min(portalRows - 1, portalRow + 1); r += 1) {
+      for (let c = Math.max(0, portalColumn - 1); c <= Math.min(portalColumns - 1, portalColumn + 1); c += 1) {
+        const cell = portalCells.get(r * portalColumns + c);
+        if (!cell) continue;
+        for (const portal of cell) {
+          const distance = Math.hypot(portal.centre.x - x, portal.centre.z - z);
+          if (distance < ENTRANCE_DEPTH) entrance = Math.max(entrance, 1 - distance / ENTRANCE_DEPTH);
+        }
+      }
+    }
+    return shade + ENTRANCE_GAIN * entrance * entrance;
+  };
+}
+
 export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, TunnelGeometry, void> {
   const tube = new Builder();
   const cutting = new Builder();
@@ -132,12 +254,19 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       const acrossZ = ((b.x - a.x) / length) * ceiling.halfWidth;
       const ya = ceiling.heights[index - 1];
       const yb = ceiling.heights[index];
-      // Seen from below: the -1 edge, then the +1 edge, running back.
+      // Seen from below: the -1 edge, then the +1 edge, running back. In two halves, so
+      // the line of fittings down its middle has vertices to light.
       ceilings.quad(
         new THREE.Vector3(a.x + acrossX, ya, a.z + acrossZ),
+        new THREE.Vector3(a.x, ya, a.z),
+        new THREE.Vector3(b.x, yb, b.z),
+        new THREE.Vector3(b.x + acrossX, yb, b.z + acrossZ),
+      );
+      ceilings.quad(
+        new THREE.Vector3(a.x, ya, a.z),
         new THREE.Vector3(a.x - acrossX, ya, a.z - acrossZ),
         new THREE.Vector3(b.x - acrossX, yb, b.z - acrossZ),
-        new THREE.Vector3(b.x + acrossX, yb, b.z + acrossZ),
+        new THREE.Vector3(b.x, yb, b.z),
       );
     }
   }
@@ -184,6 +313,13 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       portals.quad(at(left, end.ceiling), at(right, end.ceiling), at(right, end.top), at(left, end.top));
     }
   }
+
+  yield;
+  const lit = tubeLight(plan);
+  yield* tube.lightJob(lit);
+  yield* ceilings.lightJob(lit);
+  yield* tubeFloors.lightJob(lit);
+  yield;
 
   // Each geometry's normals in a slice of its own, and the parapets in the railing's own
   // slices: built in one go with the rest, the cuttings round central Sydney's road tunnels took a
@@ -232,9 +368,9 @@ export function createTunnelMaterial(kind: TunnelMaterialKind): THREE.Material {
     case 'wall':
       return new THREE.MeshBasicMaterial({ color: TUNNEL_WALL_COLOR, vertexColors: true });
     case 'ceiling':
-      return new THREE.MeshBasicMaterial({ color: TUNNEL_CEILING_COLOR });
+      return new THREE.MeshBasicMaterial({ color: TUNNEL_CEILING_COLOR, vertexColors: true });
     case 'floor':
-      return new THREE.MeshBasicMaterial({ color: TUNNEL_FLOOR_COLOR });
+      return new THREE.MeshBasicMaterial({ color: TUNNEL_FLOOR_COLOR, vertexColors: true });
     case 'cutting-floor':
       return new THREE.MeshStandardMaterial({ color: TUNNEL_FLOOR_COLOR, roughness: 0.95 });
     case 'end':

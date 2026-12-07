@@ -14,27 +14,53 @@
  * corners so set is a plane that tilts along the street and not across it, wherever the
  * street cuts the lattice. A street is level across its width because of that, not because
  * of a flat strip the lattice could only draw where a node happens to fall.
+ *
+ * How far along a street its height is smoothed goes by its class. A motorway is built on
+ * long vertical curves and a residential street on whatever the block was, so a motorway
+ * that took every hummock of the terrain model at a residential street's window read as a
+ * road laid over a quilt. The classes are graded in turn, highest first, each reading the
+ * ground the ones before it left, so a slip road or a side street runs into the main road
+ * at the height the main road was given; and the ground one class has claimed the next
+ * leaves alone. OSM splits a road into a way at every change of lanes or limit, and a way's
+ * smoothing ends on the raw ground at its ends, so the ways of one road meeting end to end
+ * are smoothed as one.
  */
 import type { LocalPoint, WorldRoad } from '@/world/types';
-import { getRoadFamily } from '@/world/roads/roadStyle';
+import { getRoadFamily, getRoadStyleKey } from '@/world/roads/roadStyle';
 import { constrainInnerSeam, ElevationSampler, type ElevationGrid, type WorldElevation } from './elevation';
 
 /** The part of a road that grading reads. */
 export type GradedRoad = Pick<WorldRoad, 'kind' | 'width' | 'points' | 'structure' | 'pedestrian'>;
 
-/** Metres of the smoothing window either side of a point, per grid cell: long enough that a
- * bump in the model is not a bump in the street, short enough that a street still climbs the
- * hill it is on. */
-const SMOOTHING_CELLS = 3;
-const MIN_SMOOTHING_METERS = 12;
+/** The classes graded in turn, highest first: metres of the smoothing window either side of
+ * a point, per grid cell and at least, and the most a node is moved. Long enough that a bump
+ * in the model is not a bump in the road, short enough that it still climbs the hill it is
+ * on; a residential street's 3 cells is what it was graded at alone. The farthest a node
+ * moves is what keeps a street mapped along the top of a cliff from levelling the cliff;
+ * a motorway's longer curve cuts and fills a little deeper. */
+interface GradingTier {
+  cells: number;
+  minMeters: number;
+  maxShift: number;
+}
+const TIERS: readonly GradingTier[] = [
+  // Motorways and trunk roads.
+  { cells: 6, minMeters: 80, maxShift: 6 },
+  // Primary and secondary roads.
+  { cells: 4, minMeters: 36, maxShift: 5 },
+  // Everything else graded.
+  { cells: 3, minMeters: 12, maxShift: 4 },
+];
+/** Ends of two ways within this of each other are one node, for joining a road's ways. */
+const JOIN_SNAP = 0.05;
+/** Two ways meeting end to end are one road only if it turns by less than this there:
+ * past it the pair is a junction's corner, a slip road leaving, not one carriageway. */
+const MAX_JOIN_TURN = Math.PI / 3;
 /** Cells beyond a street's edge that are set to the street's height outright. A triangle
  * that touches the street has its corners up to a cell and a half out. */
 const FLAT_CELLS = 0.75;
 /** Cells over which the graded ground eases back to the natural one. */
 const BLEND_CELLS = 1.25;
-/** The most a node is moved, metres: a street mapped along the top of a cliff must not
- * level the cliff. */
-const MAX_SHIFT = 4;
 /** Narrowest a street is graded as. The tiles carry widths of a single lane for service
  * roads, whose shoulders still want leveling. */
 const MIN_WIDTH = 5;
@@ -51,6 +77,89 @@ export function isGradedRoad(road: GradedRoad): boolean {
 }
 
 const smoothstep = (t: number) => t * t * (3 - 2 * t);
+
+/** Which of TIERS a street is graded in. */
+function tierOf(road: GradedRoad): number {
+  if (getRoadStyleKey(road.kind) === 'highway') return 0;
+  if (getRoadFamily(road.kind) === 'major') return 1;
+  return 2;
+}
+
+/** A road as grading reads it: the line of one or more ways joined end to end, and the
+ * widest of them. */
+interface GradedLine {
+  points: LocalPoint[];
+  width: number;
+}
+
+/**
+ * The roads' ways joined end to end where two of them, and only two, end at one node, and
+ * carry on there without turning a corner. A loop comes back as one line, open where it
+ * was entered.
+ */
+export function joinedLines(roads: readonly GradedRoad[]): GradedLine[] {
+  const keyOf = (point: LocalPoint) => `${Math.round(point.x / JOIN_SNAP)},${Math.round(point.z / JOIN_SNAP)}`;
+  const ends = new Map<string, number[]>();
+  for (let road = 0; road < roads.length; road += 1) {
+    const { points } = roads[road];
+    for (const [end, point] of [[0, points[0]], [1, points[points.length - 1]]] as const) {
+      const key = keyOf(point);
+      const list = ends.get(key);
+      if (list) list.push(road * 2 + end);
+      else ends.set(key, [road * 2 + end]);
+    }
+  }
+  /** The heading leaving a way's end into the way: from its first point, or back from its last. */
+  const heading = (road: number, end: number) => {
+    const { points } = roads[road];
+    const [from, to] = end === 0 ? [points[0], points[1]] : [points[points.length - 1], points[points.length - 2]];
+    return Math.atan2(to.z - from.z, to.x - from.x);
+  };
+  // Per way end, the other way end it is joined to, or -1.
+  const partner = new Int32Array(roads.length * 2).fill(-1);
+  for (const list of ends.values()) {
+    if (list.length !== 2) continue;
+    const [first, second] = list;
+    const a = first >> 1, b = second >> 1;
+    if (a === b) continue;
+    // Leaving the node along one and along the other: a straight run leaves both ways at
+    // half a turn apart.
+    let turn = Math.abs(heading(a, first & 1) - heading(b, second & 1));
+    if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    if (Math.PI - turn > MAX_JOIN_TURN) continue;
+    partner[first] = second;
+    partner[second] = first;
+  }
+  const used = new Uint8Array(roads.length);
+  const lines: GradedLine[] = [];
+  const walk = (start: number, entry: number) => {
+    // From way `start`, entered at its end `entry`, along the chain to its far end.
+    const points: LocalPoint[] = [];
+    let width = 0;
+    let road = start;
+    let end = entry;
+    while (road >= 0 && !used[road]) {
+      used[road] = 1;
+      const way = roads[road].points;
+      const ordered = end === 0 ? way : [...way].reverse();
+      for (let at = points.length ? 1 : 0; at < ordered.length; at += 1) points.push(ordered[at]);
+      width = Math.max(width, roads[road].width);
+      const next = partner[road * 2 + (1 - end)];
+      if (next < 0) break;
+      road = next >> 1;
+      end = next & 1;
+    }
+    lines.push({ points, width });
+  };
+  // From every end that is not joined on, then whatever is left, which is loops.
+  for (let road = 0; road < roads.length; road += 1) {
+    if (used[road]) continue;
+    if (partner[road * 2] < 0) walk(road, 0);
+    else if (partner[road * 2 + 1] < 0) walk(road, 1);
+  }
+  for (let road = 0; road < roads.length; road += 1) if (!used[road]) walk(road, 0);
+  return lines;
+}
 
 interface Resampled {
   x: Float64Array;
@@ -94,7 +203,19 @@ function resampleStreet(
     raw[sample] = ground.heightAt(x[sample], z[sample]);
     prefix[sample + 1] = prefix[sample] + raw[sample];
   }
-  const radius = Math.max(1, Math.round(window / spacing));
+  // Two passes of a box, which is a tent: a box alone turns the gradient at its window's
+  // edges, a crease in the road every window either side of each bump. Each box is narrower
+  // by root two so the two spread a bump as far as the one did.
+  const radius = Math.max(1, Math.round(window / Math.SQRT2 / spacing));
+  const once = boxed(raw, prefix, radius);
+  const again = new Float64Array(count + 1);
+  for (let sample = 0; sample < count; sample += 1) again[sample + 1] = again[sample] + once[sample];
+  return { x, z, height: boxed(once, again, radius) };
+}
+
+/** `values` averaged over `radius` either side, from their running sum `prefix`. */
+function boxed(values: Float64Array, prefix: Float64Array, radius: number): Float64Array {
+  const count = values.length;
   const height = new Float64Array(count);
   for (let sample = 0; sample < count; sample += 1) {
     // Shrunk to what is left at an end rather than padded, so a street ends on the ground
@@ -102,17 +223,27 @@ function resampleStreet(
     const reach = Math.min(radius, sample, count - 1 - sample);
     height[sample] = (prefix[sample + reach + 1] - prefix[sample - reach]) / (2 * reach + 1);
   }
-  return { x, z, height };
+  return height;
+}
+
+/** A road's line resampled and smoothed, with how wide it is graded. */
+interface Profile {
+  street: Resampled;
+  halfWidth: number;
 }
 
 /**
- * One grid's nodes graded under the streets that reach it. The heights are written into
- * `grid.heights`, which the caller owns a copy of; `ground` reads the grid as it was.
+ * One grid's nodes graded under one tier's profiles. The heights are written into
+ * `grid.heights`, which the caller owns a copy of; `original` is the grid before any tier,
+ * which no node moves further from than the tier allows. `claimed` is, per node, how fully
+ * a higher tier already set it, and is raised by this one's.
  */
 function* gradeGridJob(
   grid: ElevationGrid,
-  roads: readonly GradedRoad[],
-  ground: ElevationSampler,
+  profiles: readonly Profile[],
+  original: Float32Array,
+  claimed: Float32Array,
+  maxShift: number,
 ): Generator<void, number, void> {
   const { columns, rows, cellSize } = grid;
   const nodes = columns * rows;
@@ -125,15 +256,13 @@ function* gradeGridJob(
   const nearest = new Float32Array(nodes);
   const nearestHeight = new Float64Array(nodes);
   const touched: number[] = [];
-  const window = Math.max(MIN_SMOOTHING_METERS, SMOOTHING_CELLS * cellSize);
   const maxX = grid.minX + (columns - 1) * cellSize;
   const maxZ = grid.minZ + (rows - 1) * cellSize;
   let moved = 0;
   let walked = 0;
 
-  for (let road = 0; road < roads.length; road += 1) {
-    const way = roads[road];
-    const halfWidth = Math.max(MIN_WIDTH, way.width) / 2;
+  for (let road = 0; road < profiles.length; road += 1) {
+    const { street, halfWidth } = profiles[road];
     const full = halfWidth + FLAT_CELLS * cellSize;
     const fade = BLEND_CELLS * cellSize;
     const reach = full + fade;
@@ -141,15 +270,13 @@ function* gradeGridJob(
     let maxPointX = -Infinity;
     let minZ = Infinity;
     let maxPointZ = -Infinity;
-    for (const point of way.points) {
-      if (point.x < minX) minX = point.x;
-      if (point.x > maxPointX) maxPointX = point.x;
-      if (point.z < minZ) minZ = point.z;
-      if (point.z > maxPointZ) maxPointZ = point.z;
+    for (let at = 0; at < street.x.length; at += 1) {
+      if (street.x[at] < minX) minX = street.x[at];
+      if (street.x[at] > maxPointX) maxPointX = street.x[at];
+      if (street.z[at] < minZ) minZ = street.z[at];
+      if (street.z[at] > maxPointZ) maxPointZ = street.z[at];
     }
     if (maxPointX + reach < grid.minX || minX - reach > maxX || maxPointZ + reach < grid.minZ || minZ - reach > maxZ) continue;
-    const street = resampleStreet(way.points, Math.max(1, cellSize / 2), ground, window);
-    if (!street) continue;
     walked += street.x.length;
     if (walked >= SAMPLES_PER_SLICE) {
       walked = 0;
@@ -201,13 +328,15 @@ function* gradeGridJob(
     }
   }
 
-  const original = grid.heights.slice();
   for (let node = 0; node < nodes; node += 1) {
     if (!(sumWeight[node] > 0)) continue;
-    const shift = (sumTarget[node] / sumWeight[node] - original[node]) * peakWeight[node];
-    const limited = Math.max(-MAX_SHIFT, Math.min(MAX_SHIFT, shift));
-    if (Math.abs(limited) < 1e-4) continue;
-    grid.heights[node] = original[node] + limited;
+    const current = grid.heights[node];
+    // What a higher tier set is its own: a side street's shoulder does not tilt a motorway's.
+    const shift = (sumTarget[node] / sumWeight[node] - current) * peakWeight[node] * (1 - claimed[node]);
+    if (peakWeight[node] > claimed[node]) claimed[node] = peakWeight[node];
+    const graded = original[node] + Math.max(-maxShift, Math.min(maxShift, current + shift - original[node]));
+    if (Math.abs(graded - current) < 1e-4) continue;
+    grid.heights[node] = graded;
     moved += 1;
   }
   return moved;
@@ -217,8 +346,9 @@ const withHeights = (grid: ElevationGrid): ElevationGrid => ({ ...grid, heights:
 
 /**
  * The elevation with the ground bent to fit under `roads`, or the very same object when
- * no street reaches it. Both tiers are graded, then the inner one's seam is put back on the
- * outer's edges so the two stay watertight.
+ * no street reaches it. Each tier's roads are profiled on the ground the tiers before left,
+ * and graded into both grid tiers; then the inner one's seam is put back on the outer's
+ * edges so the two stay watertight.
  */
 export function* gradeElevationUnderRoadsJob(
   elevation: WorldElevation,
@@ -227,14 +357,39 @@ export function* gradeElevationUnderRoadsJob(
   const streets = roads.filter(isGradedRoad);
   if (streets.length === 0) return elevation;
   const outer = withHeights(elevation);
-  const movedOuter = yield* gradeGridJob(outer, streets, new ElevationSampler(elevation, 1));
-  let inner: ElevationGrid | undefined;
-  let movedInner = 0;
-  if (elevation.inner) {
-    inner = withHeights(elevation.inner);
-    movedInner = yield* gradeGridJob(inner, streets, new ElevationSampler(elevation.inner, 1));
+  const inner = elevation.inner ? withHeights(elevation.inner) : undefined;
+  const grids = inner ? [outer, inner] : [outer];
+  const originals = grids.map((grid) => grid.heights.slice());
+  const claims = grids.map((grid) => new Float32Array(grid.heights.length));
+  // Read through the grids being graded: each tier's profiles are all taken before it
+  // writes, so a tier reads what the ones before it left.
+  const ground = new ElevationSampler(inner ? { ...outer, inner } : outer, 1);
+  const finest = Math.min(...grids.map((grid) => grid.cellSize));
+  const step = Math.max(1, finest / 2);
+  let moved = 0;
+  for (let tier = 0; tier < TIERS.length; tier += 1) {
+    const members = streets.filter((road) => tierOf(road) === tier);
+    if (!members.length) continue;
+    const { cells, minMeters, maxShift } = TIERS[tier];
+    const window = Math.max(minMeters, cells * outer.cellSize);
+    const profiles: Profile[] = [];
+    let sampled = 0;
+    for (const line of joinedLines(members)) {
+      if (line.points.length < 2) continue;
+      const street = resampleStreet(line.points, step, ground, window);
+      if (!street) continue;
+      profiles.push({ street, halfWidth: Math.max(MIN_WIDTH, line.width) / 2 });
+      sampled += street.x.length;
+      if (sampled >= SAMPLES_PER_SLICE) {
+        sampled = 0;
+        yield;
+      }
+    }
+    for (let at = 0; at < grids.length; at += 1) {
+      moved += yield* gradeGridJob(grids[at], profiles, originals[at], claims[at], maxShift);
+    }
   }
-  if (!movedOuter && !movedInner) return elevation;
+  if (!moved) return elevation;
   if (inner) constrainInnerSeam(outer, inner);
   return inner ? { ...outer, inner } : outer;
 }

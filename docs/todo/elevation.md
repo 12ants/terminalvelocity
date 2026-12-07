@@ -56,3 +56,6 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 
 - **Road grading is unmeasured**: `terrain/roadGrading.ts` (2026-12-06) has unit tests only. Look
   at it with Hills on Real, check its cost on a Nacka load, and tune the swath on the 16 m grid.
+  Since the later 2026-12-06 change it grades in three classes (motorway/trunk on an 80 m
+  window, moving ground up to 6 m; primary/secondary 36 m; the rest 12 m) and joins a road's
+  ways end to end first; how far the motorway class cuts into real hillsides is unlooked at.

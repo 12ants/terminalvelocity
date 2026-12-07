@@ -85,6 +85,10 @@ next. Part of the [backlog](README.md); anything finished moves to
   how any raised or dug road is drawn over real ground, not from tunnels.
 - **A tube under water is measured from the water's surface**, not the lake bed: 2 tunnel
   pieces on the shipped map touch water.
+- **Structure seams** (looked at 2026-12-06, left): a tunnel's, a cutting's and a footbridge's
+  ribbons overlap a little where they end on each other, and two ramps side by side each draw
+  their own railing, a pair of parallel rails a metre apart. The tube itself is lit since
+  then (bands at each fitting, a brighter entrance zone: `tubeLight` in `tunnelGeometry.ts`).
 - **Road paint in a tube is lit by the sun**, unlike the road under it.
 - **End walls**: 25 to 34 per central snapshot, mostly ramps into car parks not mapped
   under a building, and tunnels whose far end is outside the build's range.

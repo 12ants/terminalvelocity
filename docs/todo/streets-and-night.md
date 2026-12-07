@@ -13,10 +13,9 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   pavement end,
   open again from 2026-11-16 (the sidewalk grown from the road surface had one kerb height
   everywhere), and done again 2026-11-27 where a path's centreline crosses the kerb line
-  (`roads/kerbDrops.ts`, `logs/2026-11-27-squares-streets-platforms.md`). Still none: tactile paving behind a
-  drop (the shader has the band, but the surface's top carries world coordinates where it
-  reads distance behind the kerb), and a lowered kerb across a driveway, which cuts the
-  sidewalk instead.
+  (`roads/kerbDrops.ts`, `logs/2026-11-27-squares-streets-platforms.md`). Tactile paving behind a
+  drop shows since 2026-12-06, when the surface's top began carrying its distance behind the
+  kerb. Still none: a lowered kerb across a driveway, which cuts the sidewalk instead.
 - ~~**Sidewalks on bridge decks**~~ Done 2026-11-17: the inner 1.6 m of a street's sheet,
   a kerb over it, from the line the ground's sidewalk now stops on.
 - ~~**Keep sidewalks off water and out of buildings**~~ (2026-11-16). Measured and left

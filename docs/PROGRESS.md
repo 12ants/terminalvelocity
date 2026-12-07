@@ -15,6 +15,11 @@ detail lives in `logs/`; this is the standing summary.
   [log](logs/2026-12-06-benchmark-run.md)). Fixed two harness bugs: `perf:baseline`'s
   Performance captures measured Balanced, and `perf:build --quality` did not apply the
   tier's preset.
+- 2026-12-06: kerbs are a bevelled granite stone 2 cm proud of the paving, a ground
+  pavement's back edge sinks under the grass, motorways and main roads are graded on
+  longer windows than side streets (and a road's ways as one line), tunnels have lit bands
+  and a brighter entrance zone, and bridge decks' sides and undersides are concrete
+  ([log](logs/2026-12-06-kerb-stones-sunken-pavements-highway-grading.md)).
 - 2026-12-06: the ground is graded level under streets (`terrain/roadGrading.ts`), trees
   thinned to 0.65x and street lights set 30 m apart
   ([log](logs/2026-12-06-road-grading-and-density.md)).
