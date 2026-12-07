@@ -1,7 +1,7 @@
 # Streets level across on hills, tunnels kept under them, the load measured
 
 Date: 2026-12-07
-Branch: `claude/awesome-cannon-hrbifw` (open)
+Branch: `claude/roads-level-tunnels-179662449325307` (open; continues `claude/awesome-cannon-hrbifw`)
 Worktree: none (in place)
 
 ## Scope
@@ -130,8 +130,8 @@ are in `docs/todo/loading-and-streaming.md`.
 ## Verification
 
 ```
-pnpm check      # lint clean, typecheck clean, 313 files, 3676 passed, 3 skipped
-pnpm test:lean  # see the PR description for the counts
+pnpm check      # lint clean, typecheck clean, 314 files, 3685 passed, 3 skipped (rebased on main with #18)
+pnpm test:lean  # the same Vitest counts, then 10 @lean specs passed (10.1 min)
 ```
 
 Plus dumps of the built world at Södermalm and Nacka, before and after, with the
