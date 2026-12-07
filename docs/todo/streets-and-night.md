@@ -26,6 +26,11 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   match the `paved` footway's grey to the pavement's on a real GPU; a throat from a street
   pavement's end into a mapped footway deck. The deck sidewalk items went with the deck
   sidewalk (above).
+- **Bridge deck sheets crumple where carriageways disagree** (seen 2026-12-07 at the
+  Västerbron north end, about -8338, 22, -1402): `bridgeDecks.ts` blends 282748372 and
+  497784952 into one sheet, and their grade kinks (0.06 to 0.09) fall at different
+  points. Near (-8241, 13, -1087) two deck pieces overlap 0.5 m apart and the parapets
+  are broken up. Blend per carriageway or smooth the kinks first.
 - **`vehicle-enter.spec.ts` fails** (seen 2026-11-08): after clicking ENTER beside the
   spawned car the player stays on foot. It fails the same way at 440ac84, so it predates
   the 2026-11-07 title and pavement work; bisect further back.

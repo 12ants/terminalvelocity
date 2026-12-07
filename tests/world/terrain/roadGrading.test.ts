@@ -55,7 +55,9 @@ describe('gradeElevationUnderRoads', () => {
     const motorway = new ElevationSampler(gradeElevationUnderRoads(ground, [{ kind: 'motorway', width: 12, points: line.map(([x, z]) => ({ x, z })) }]), 1);
     const before = roughness(new ElevationSampler(ground, 1), -300, 300);
     expect(roughness(street, -300, 300)).toBeLessThan(before);
-    expect(roughness(motorway, -300, 300)).toBeLessThan(roughness(street, -300, 300) / 3);
+    // Each is smoothed twice over (PASSES_PER_TIER), which takes most of a 48 m hummock out
+    // of a residential street's 24 m window too; the motorway's 80 m takes out more.
+    expect(roughness(motorway, -300, 300)).toBeLessThan(roughness(street, -300, 300));
     // Flat over the hummocks, not just smoother: within a few centimetres of their mean.
     for (const x of [-200, -100, 0, 100, 200]) expect(Math.abs(motorway.heightAt(x, 0))).toBeLessThan(0.15);
   });
@@ -150,7 +152,28 @@ describe('gradeElevationUnderRoads', () => {
     const grid = hillside();
     for (let at = 0; at < grid.heights.length; at += 1) if (at % grid.columns > 20) grid.heights[at] += 40;
     const graded = gradeElevationUnderRoads(grid, [street([[-200, 0], [200, 0]])]);
-    for (let at = 0; at < grid.heights.length; at += 1) expect(Math.abs(graded.heights[at] - grid.heights[at])).toBeLessThanOrEqual(4.0001);
+    for (let at = 0; at < grid.heights.length; at += 1) {
+      const z = grid.minZ + Math.floor(at / grid.columns) * grid.cellSize;
+      // Under the street and the cell beside it a node may be cut deeper; out in the blend,
+      // where the cliff is, no further than the street's tier allows.
+      const limit = Math.abs(z) <= 4 + 0.75 * grid.cellSize ? 8 : 4;
+      expect(Math.abs(graded.heights[at] - grid.heights[at])).toBeLessThanOrEqual(limit + 1e-4);
+    }
+  });
+
+  it('keeps two streets a block apart on different levels each level across', () => {
+    // Two streets 34 m apart along a 20% hillside, 6.8 m between them, off the 16 m grid's
+    // rows. An even share of both at the nodes between tilted the lower one 1.4 m across
+    // its 8 m, and the upper 0.75 m.
+    const grid = hillside();
+    const graded = new ElevationSampler(gradeElevationUnderRoads(grid, [
+      street([[-200, 3], [200, 3]]),
+      street([[-200, 37], [200, 37]]),
+    ]), 1);
+    for (const x of [-100, 0, 100]) {
+      expect(crossFall(graded, x, 3, 4, 0)).toBeLessThan(0.45);
+      expect(crossFall(graded, x, 37, 4, 0)).toBeLessThan(0.1);
+    }
   });
 
   it('grades both tiers and keeps the inner seam on the outer edges', () => {

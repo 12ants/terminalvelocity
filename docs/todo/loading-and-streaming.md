@@ -37,6 +37,13 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
   - Turning Hills up from 0 reloads the current place; streamed snapshots taken flat stay
     in the snapshot cache under their own key until evicted. So does switching quality
     between Performance (16 m ground grid) and Balanced or High (8 m) since 2026-11-29.
+- **Load timeline, 2026-12-07** (Nacka, SwiftShader, warm; `terminalvelocity:load:*`
+  marks): data 2.1 s, ground 2.6 s, built 7.8 s, curtain gone about 11.3 s. In Node,
+  `buildSurfacesInto` is 6.4 s of a 15.3 s profile, Clipper 1.5 s self, GC 2.9 s. No safe
+  quick win: the cost is clipping and allocation over many surface jobs. Next: surface
+  planning and Clipper in a Web Worker; per-tile surface outlines cached across
+  snapshots; fewer short-lived arrays in the surface jobs
+  ([log](../logs/2026-12-07-roads-level-tunnels-load.md)).
 - **The first frame of the first world is still one long frame** (about 4 s under
   SwiftShader, 2026-11-29): the GPU side uploads 23 MB of buffers and, under SwiftShader,
   compiles its draw routines on the first draw. Program links and uniform lookups are

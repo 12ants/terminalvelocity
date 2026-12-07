@@ -1006,6 +1006,22 @@ describe('drivable tunnels', () => {
     }
   });
 
+  it('keeps a tube under a hill that rises far over the line between its portals', () => {
+    // Portals on a plain at 10 m, a hill 30 m higher between them. The tube's datum is the
+    // line between its portals, and 30 m under the hill the tube already lies deeper than
+    // TUNNEL_DEPTH there: not dug by its datum's measure, it was laid at grade, on the hill.
+    // Its vertices 220 m apart, as a mapped motorway tunnel's are: the dig at each portal,
+    // eased back at the road grade, no longer reached the middle one.
+    const long = way('tube', [[0, 0], [0, 220], [0, 440]], { structure: 'tunnel' });
+    const beyond = way('north', [[0, 440], [0, 590]]);
+    const hill = samplerOf((_x, z) => 10 + (z > 30 && z < 410 ? 30 : 0));
+    const terrainIndex = buildTerrainIndex([], undefined, hill);
+    const profiles = buildRoadElevationProfiles([south, long, beyond], [], { ...drivable, terrainIndex });
+    for (const sample of profiles.get('tube')!.samples.filter((point) => point.point.z > 40 && point.point.z < 400)) {
+      expect(sample.height).toBeLessThan(hill.heightAt(sample.point.x, sample.point.z) - TUNNEL_DEPTH);
+    }
+  });
+
   it('digs the approach over real ground only from a drivable tunnel', () => {
     const plateau = samplerOf(() => 20);
     const terrainIndex = buildTerrainIndex([], undefined, plateau);

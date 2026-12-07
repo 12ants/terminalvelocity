@@ -97,6 +97,12 @@ next. Part of the [backlog](README.md); anything finished moves to
   tilts with the road's cross-fall, and the tube's light stops short of white. The
   "parallel railings" on ramps were the two sides of footbridges, and are correct. The
   underground junctions it left are fixed (above).
+- ~~**A tube under a hill laid on the hilltop**~~ Fixed 2026-12-07
+  ([log](../logs/2026-12-07-roads-level-tunnels-load.md)): a tube under ground higher than
+  the line between its portals was draped onto the hill, its walls along a street.
+- **Slussen** (seen 2026-12-07): one 16 m cell rises about 2 to 12 m; portal headwalls
+  stand over the ground there (57883492: ceiling 10.1 m, ground 7.9 to 9.5 m); six
+  portals within 50 m at different floor heights.
 - **Road paint in a tube is lit by the sun**, unlike the road under it.
 - **End walls**: 25 to 34 per central snapshot, mostly ramps into car parks not mapped
   under a building, and tunnels whose far end is outside the build's range.

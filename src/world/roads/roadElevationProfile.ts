@@ -1474,9 +1474,16 @@ export function* buildRoadElevationProfilesJob(
     // Into the world's own heights on the way to the drape, which lays the road over the
     // real ground as well as the relief.
     const datum = datumOf.get(roadId)!;
+    // What a dug road is dug from is the ground over it, not its datum. A tunnel's datum is
+    // the line between its portals, and under a hill that line runs well below the ground:
+    // a tube left on it was not dug by its datum's measure, so the drape laid it at grade,
+    // on top of the hill, and the tube's walls and roof stood up along a street there.
+    const ground = dugAllowed && terrainIndex.elevation ? terrainIndex.elevation : null;
     const draped = drapeRoadPolyline(road.points, road.width, baseElevationOf(road), terrainIndex, {
       heights: final.map((height, position) => height + datum[position]),
-      baselines: base.map((height, position) => height + datum[position]),
+      baselines: base.map((height, position) => height + (ground
+        ? Math.max(datum[position], ground.heightAt(road.points[position].x, road.points[position].z))
+        : datum[position])),
     }, { elevationBreaks: true });
     sinceYield += Math.max(road.points.length, draped.points.length);
     profiles.set(roadId, {
