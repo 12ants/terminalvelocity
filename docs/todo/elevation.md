@@ -54,8 +54,9 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 - **The far ground past 1.6km is coarse** (64m cells) and water there is still ground
   coloured, as the flat plane always was.
 
-- **Road grading is unmeasured**: `terrain/roadGrading.ts` (2026-12-06) has unit tests only. Look
-  at it with Hills on Real, check its cost on a Nacka load, and tune the swath on the 16 m grid.
-  Since the later 2026-12-06 change it grades in three classes (motorway/trunk on an 80 m
-  window, moving ground up to 6 m; primary/secondary 36 m; the rest 12 m) and joins a road's
-  ways end to end first; how far the motorway class cuts into real hillsides is unlooked at.
+- **Road grading, measured 2026-12-07** ([log](../logs/2026-12-07-roads-level-tunnels-load.md)):
+  minor-street samples with a cross-fall over 6% are 7.8% at Södermalm and 5.7% at Nacka
+  (1.9% on the 8 m inner grid). What is left is mostly the 16 m grid: a two-lane street is
+  narrower than a cell. Grading costs 125 ms at Nacka and 274 ms at Södermalm. Still
+  unlooked at: how far the motorway class cuts into real hillsides, and whether major roads
+  should also take the nearest-wins share where they run parallel.
