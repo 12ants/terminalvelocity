@@ -1,0 +1,574 @@
+/**
+ * Pure geometry, coordinate conversion, color decoding, footprint extraction and overlap
+ * suppression for Mapbox 3D Buildings (landmarks) GLB tiles.
+ *
+ * Mapbox's `mapbox.mapbox-3dbuildings-v1-meshopt` tiles publish z14 glTF binaries in
+ * Z-up tile space: X in [0..8192) west-to-east, Y in [0..8192) north-to-south, Z in
+ * meters up. Each building node carries a 4x4 transform into that tile space, and sibling
+ * footprint nodes tagged with `extras["mapbox:footprint:id"]` carry planar triangle meshes
+ * outlining the building on the ground.
+ *
+ * Everything here is pure Three.js / math with no DOM or WebGL dependency so it can be
+ * unit-tested directly under Vitest.
+ */
+import * as THREE from 'three';
+import {
+  lngLatToLocal,
+  pointInRing,
+  ringBounds,
+  ringCentroid,
+  segmentsCross,
+} from '@/world/geo';
+import type { ChunkKey, LngLat, LocalPoint, WorldBuilding } from '@/world/types';
+
+export const LANDMARK_TILE_ZOOM = 14;
+export const LANDMARK_TILE_EXTENT = 8192;
+
+const RAD_TO_DEG = 180 / Math.PI;
+
+export interface LandmarkRecord {
+  /** Stable identifier: `${tileKey}:${landmarkId}`. */
+  id: string;
+  tileKey: string;
+  /** Building anchor in local world meters (from the node's tile-space translation). */
+  anchor: LocalPoint;
+  /** Planar footprint rings in local world meters (outer + any holes/parts). */
+  footprints: LocalPoint[][];
+  /** Lowest and highest local Y (meters) of the transformed mesh before terrain snapping. */
+  minY: number;
+  maxY: number;
+  /** Ready-to-mount Three.js group with vertices baked into local world meters at base Y=0. */
+  group: THREE.Group;
+}
+
+/** Converts a point `(tx, ty)` in `[0..8192]` within Web Mercator tile `tile` to WGS84. */
+export function tileExtentToLngLat(tile: ChunkKey, tx: number, ty: number): LngLat {
+  const scale = 2 ** tile.z;
+  const u = tx / LANDMARK_TILE_EXTENT;
+  const v = ty / LANDMARK_TILE_EXTENT;
+  const lng = ((tile.x + u) / scale) * 360 - 180;
+  const n = Math.PI * (1 - (2 * (tile.y + v)) / scale);
+  const lat = Math.atan(Math.sinh(n)) * RAD_TO_DEG;
+  return { lng, lat };
+}
+
+/** Converts a point `(tx, ty)` in `[0..8192]` within `tile` to local world meters around `origin`. */
+export function tileExtentToLocal(
+  tile: ChunkKey,
+  tx: number,
+  ty: number,
+  origin: LngLat,
+): LocalPoint {
+  return lngLatToLocal(origin, tileExtentToLngLat(tile, tx, ty));
+}
+
+/**
+ * Unpacks Mapbox's `_FEATURE_ID_RGBA4444` attribute (32-bit packed value per vertex where
+ * the lower 16 bits hold RGBA4444 color and the upper 16 bits hold part ID) into a linear-RGB
+ * Float32Array suitable for Three.js `BufferGeometry.setAttribute('color', ...)`.
+ */
+export function decodeFeatureIdRgba4444(
+  attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+): Float32Array {
+  const count = attribute.count;
+  const out = new Float32Array(count * 3);
+  const scratch = new THREE.Color();
+
+  const array = attribute.array;
+  const bytesPerElement = array.BYTES_PER_ELEMENT;
+  const view = new DataView(array.buffer, array.byteOffset, array.byteLength);
+  const strideElements = attribute instanceof THREE.InterleavedBufferAttribute
+    ? attribute.data.stride
+    : attribute.itemSize;
+  const offsetElements = attribute instanceof THREE.InterleavedBufferAttribute
+    ? attribute.offset
+    : 0;
+
+  for (let i = 0; i < count; i += 1) {
+    const byteOffset = (i * strideElements + offsetElements) * bytesPerElement;
+    if (byteOffset + 4 > view.byteLength) break;
+    const intValue = view.getUint32(byteOffset, true);
+    const packed = intValue & 0xffff;
+    const r = (((packed & 0xf000) | ((packed & 0xf000) >> 4)) >> 8) / 255;
+    const g = (((packed & 0x0f00) | ((packed & 0x0f00) >> 4)) >> 4) / 255;
+    const b = ((packed & 0x00f0) | ((packed & 0x00f0) >> 4)) / 255;
+    scratch.setRGB(r, g, b, THREE.SRGBColorSpace);
+    out[i * 3] = scratch.r;
+    out[i * 3 + 1] = scratch.g;
+    out[i * 3 + 2] = scratch.b;
+  }
+
+  return out;
+}
+
+/**
+ * Flips triangle winding of a BufferGeometry in-place. Used when the combined transform
+ * from glTF mesh space to Three.js world space has a negative determinant (mirroring),
+ * which would otherwise invert front/back face culling.
+ */
+function flipTriangleWinding(geometry: THREE.BufferGeometry): void {
+  const index = geometry.getIndex();
+  if (index) {
+    const arr = index.array;
+    for (let i = 0; i + 2 < arr.length; i += 3) {
+      const tmp = arr[i + 1];
+      (arr as Uint16Array | Uint32Array)[i + 1] = arr[i + 2];
+      (arr as Uint16Array | Uint32Array)[i + 2] = tmp;
+    }
+    index.needsUpdate = true;
+    return;
+  }
+  // Non-indexed: swap vertices i+1 and i+2 across every attribute.
+  const position = geometry.getAttribute('position');
+  if (!position) return;
+  for (const attr of Object.values(geometry.attributes)) {
+    const itemSize = attr.itemSize;
+    for (let i = 0; i + 2 < attr.count; i += 3) {
+      for (let c = 0; c < itemSize; c += 1) {
+        const a = attr.getComponent(i + 1, c);
+        const b = attr.getComponent(i + 2, c);
+        attr.setComponent(i + 1, c, b);
+        attr.setComponent(i + 2, c, a);
+      }
+    }
+    attr.needsUpdate = true;
+  }
+}
+
+export interface TransformedGeometryStats {
+  minY: number;
+  maxY: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  decodedVertexColors: boolean;
+}
+
+/**
+ * Bakes a landmark mesh's geometry from glTF mesh-local space through `tileMatrix` (into
+ * Mapbox Z-up tile space) directly into Terminal Velocity's local meter frame around
+ * `origin` (+x east, +y up, +z south). Also decodes `_feature_id_rgba4444` into vertex
+ * colors when present and fixes triangle winding if the linear map reflects handedness.
+ */
+export function transformLandmarkGeometry(
+  geometry: THREE.BufferGeometry,
+  tileMatrix: THREE.Matrix4,
+  tile: ChunkKey,
+  origin: LngLat,
+): TransformedGeometryStats {
+  const position = geometry.getAttribute('position');
+  if (!position || position.count === 0) {
+    return {
+      minY: 0, maxY: 0, minX: 0, maxX: 0, minZ: 0, maxZ: 0,
+      decodedVertexColors: false,
+    };
+  }
+
+  // Linearize meters-per-tile-unit at tile center for the normal matrix and handedness check.
+  const nw = tileExtentToLocal(tile, 0, 0, origin);
+  const se = tileExtentToLocal(tile, LANDMARK_TILE_EXTENT, LANDMARK_TILE_EXTENT, origin);
+  const dxDtx = (se.x - nw.x) / LANDMARK_TILE_EXTENT;
+  const dzDty = (se.z - nw.z) / LANDMARK_TILE_EXTENT;
+
+  const m = tileMatrix.elements;
+  // Combined 3x3 linear Jacobian from mesh-local (vx, vy, vz) -> world (wx, wy, wz):
+  //   wx = dxDtx * (m0*vx + m4*vy + m8*vz)
+  //   wy =         (m2*vx + m6*vy + m10*vz)
+  //   wz = dzDty * (m1*vx + m5*vy + m9*vz)
+  const jacobian = new THREE.Matrix3().set(
+    dxDtx * m[0], dxDtx * m[4], dxDtx * m[8],
+    m[2],         m[6],         m[10],
+    dzDty * m[1], dzDty * m[5], dzDty * m[9],
+  );
+  const det = jacobian.determinant();
+  const normalMatrix = new THREE.Matrix3();
+  const hasInvertibleJacobian = Math.abs(det) > 1e-12;
+  if (hasInvertibleJacobian) {
+    normalMatrix.copy(jacobian).invert().transpose();
+  }
+
+  const outPositions = new Float32Array(position.count * 3);
+  const v = new THREE.Vector3();
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  for (let i = 0; i < position.count; i += 1) {
+    v.fromBufferAttribute(position, i).applyMatrix4(tileMatrix);
+    const local = tileExtentToLocal(tile, v.x, v.y, origin);
+    const wx = local.x;
+    const wy = v.z;
+    const wz = local.z;
+    outPositions[i * 3] = wx;
+    outPositions[i * 3 + 1] = wy;
+    outPositions[i * 3 + 2] = wz;
+    if (wx < minX) minX = wx;
+    if (wx > maxX) maxX = wx;
+    if (wy < minY) minY = wy;
+    if (wy > maxY) maxY = wy;
+    if (wz < minZ) minZ = wz;
+    if (wz > maxZ) maxZ = wz;
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(outPositions, 3));
+
+  const normal = geometry.getAttribute('normal');
+  if (normal && normal.count === position.count && hasInvertibleJacobian) {
+    const outNormals = new Float32Array(normal.count * 3);
+    const n = new THREE.Vector3();
+    for (let i = 0; i < normal.count; i += 1) {
+      n.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
+      outNormals[i * 3] = n.x;
+      outNormals[i * 3 + 1] = n.y;
+      outNormals[i * 3 + 2] = n.z;
+    }
+    geometry.setAttribute('normal', new THREE.BufferAttribute(outNormals, 3));
+  }
+
+  if (det < 0) {
+    flipTriangleWinding(geometry);
+  }
+
+  let decodedVertexColors = false;
+  const featureIdAttr = geometry.getAttribute('_feature_id_rgba4444');
+  if (featureIdAttr && !geometry.getAttribute('color')) {
+    const colors = decodeFeatureIdRgba4444(featureIdAttr);
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    decodedVertexColors = true;
+  }
+
+  if (!normal) {
+    geometry.computeVertexNormals();
+  }
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  return { minX, maxX, minY, maxY, minZ, maxZ, decodedVertexColors };
+}
+
+/**
+ * Extracts closed 2D boundary rings (in XZ) from a planar triangulated footprint mesh.
+ * Internal shared edges appear once in each direction (a->b and b->a) and cancel out;
+ * the surviving directed edges form the outer boundary and any holes.
+ */
+export function extractBoundaryRings(geometry: THREE.BufferGeometry): LocalPoint[][] {
+  const position = geometry.getAttribute('position');
+  if (!position || position.count < 3) return [];
+
+  // Quantize to 1 cm so vertices duplicated across triangles merge cleanly.
+  const keyOf = (x: number, z: number) => `${Math.round(x * 100)},${Math.round(z * 100)}`;
+  const pointByKey = new Map<string, LocalPoint>();
+  const vertKeys: string[] = new Array(position.count);
+  for (let i = 0; i < position.count; i += 1) {
+    const x = position.getX(i);
+    const z = position.getZ(i);
+    const k = keyOf(x, z);
+    vertKeys[i] = k;
+    if (!pointByKey.has(k)) pointByKey.set(k, { x, z });
+  }
+
+  const directedCount = new Map<string, number>();
+  const addEdge = (a: string, b: string) => {
+    if (a === b) return;
+    const edgeKey = `${a}|${b}`;
+    directedCount.set(edgeKey, (directedCount.get(edgeKey) ?? 0) + 1);
+  };
+
+  const index = geometry.getIndex();
+  const triCount = index ? Math.floor(index.count / 3) : Math.floor(position.count / 3);
+  for (let t = 0; t < triCount; t += 1) {
+    const i0 = index ? index.getX(t * 3) : t * 3;
+    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    const k0 = vertKeys[i0];
+    const k1 = vertKeys[i1];
+    const k2 = vertKeys[i2];
+    addEdge(k0, k1);
+    addEdge(k1, k2);
+    addEdge(k2, k0);
+  }
+
+  // Keep only directed edges whose reverse is absent (boundary edges).
+  const outgoing = new Map<string, string[]>();
+  for (const [edgeKey, count] of directedCount) {
+    const sep = edgeKey.indexOf('|');
+    const a = edgeKey.slice(0, sep);
+    const b = edgeKey.slice(sep + 1);
+    const revCount = directedCount.get(`${b}|${a}`) ?? 0;
+    if (count > revCount) {
+      let list = outgoing.get(a);
+      if (!list) {
+        list = [];
+        outgoing.set(a, list);
+      }
+      for (let c = 0; c < count - revCount; c += 1) list.push(b);
+    }
+  }
+
+  const rings: LocalPoint[][] = [];
+  for (const start of outgoing.keys()) {
+    while ((outgoing.get(start)?.length ?? 0) > 0) {
+      const ring: LocalPoint[] = [];
+      let current = start;
+      let guard = 0;
+      const maxSteps = directedCount.size + 1;
+      while (guard < maxSteps) {
+        guard += 1;
+        const nextList = outgoing.get(current);
+        if (!nextList || nextList.length === 0) break;
+        const next = nextList.pop()!;
+        const pt = pointByKey.get(current);
+        if (pt) ring.push(pt);
+        current = next;
+        if (current === start) break;
+      }
+      if (ring.length >= 3) rings.push(ring);
+    }
+  }
+
+  return rings;
+}
+
+function getFootprintId(node: THREE.Object3D): string | null {
+  const id = node.userData?.['mapbox:footprint:id'];
+  return typeof id === 'string' && id.length > 0 ? id : null;
+}
+
+function getBuildingId(node: THREE.Object3D): string | null {
+  const id = node.userData?.id;
+  if (typeof id === 'string' && id.length > 0) return id;
+  if (typeof id === 'number' && Number.isFinite(id)) return String(id);
+  return null;
+}
+
+function isFootprintNode(node: THREE.Object3D): boolean {
+  return getFootprintId(node) !== null;
+}
+
+function configureLandmarkMaterial(
+  material: THREE.Material,
+  useVertexColors: boolean,
+): THREE.Material {
+  if (material instanceof THREE.MeshStandardMaterial) {
+    const next = material.clone();
+    if (useVertexColors) next.vertexColors = true;
+    next.side = THREE.FrontSide;
+    return next;
+  }
+  const next = material.clone();
+  if (useVertexColors && 'vertexColors' in next) {
+    (next as THREE.MeshLambertMaterial).vertexColors = true;
+  }
+  return next;
+}
+
+/**
+ * Walks a loaded Mapbox landmark glTF scene, extracts footprints and transforms every
+ * visible building into its own `LandmarkRecord` ready to snap to terrain and mount.
+ */
+export function parseLandmarkScene(
+  scene: THREE.Object3D,
+  tile: ChunkKey,
+  origin: LngLat,
+): LandmarkRecord[] {
+  scene.updateMatrixWorld(true);
+  const tileKey = `${tile.z}/${tile.x}/${tile.y}`;
+  const footprintsById = new Map<string, LocalPoint[][]>();
+
+  // Pass 1: extract footprint rings from any node tagged with mapbox:footprint:id.
+  scene.traverse((node) => {
+    const fpId = getFootprintId(node);
+    if (!fpId) return;
+    node.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || !(child.geometry instanceof THREE.BufferGeometry)) return;
+      const cloned = child.geometry.clone();
+      transformLandmarkGeometry(cloned, child.matrixWorld, tile, origin);
+      const rings = extractBoundaryRings(cloned);
+      cloned.dispose();
+      if (rings.length === 0) return;
+      let list = footprintsById.get(fpId);
+      if (!list) {
+        list = [];
+        footprintsById.set(fpId, list);
+      }
+      list.push(...rings);
+    });
+  });
+
+  // Pass 2: build one LandmarkRecord per non-footprint root child of the glTF scene.
+  const roots = scene.children.length > 0 ? scene.children : [scene];
+  const records: LandmarkRecord[] = [];
+  let anonymousIndex = 0;
+
+  for (const root of roots) {
+    if (isFootprintNode(root)) continue;
+    const meshes: THREE.Mesh[] = [];
+    const visit = (node: THREE.Object3D) => {
+      if (isFootprintNode(node)) return;
+      if (node instanceof THREE.Mesh && node.geometry instanceof THREE.BufferGeometry) {
+        meshes.push(node);
+      }
+      for (const child of node.children) visit(child);
+    };
+    visit(root);
+    if (meshes.length === 0) continue;
+
+    const landmarkId = (getBuildingId(root) ?? root.name) || `landmark-${anonymousIndex++}`;
+    const group = new THREE.Group();
+    group.name = `mapbox-landmark:${landmarkId}`;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+
+    for (const srcMesh of meshes) {
+      const geometry = srcMesh.geometry.clone();
+      const stats = transformLandmarkGeometry(geometry, srcMesh.matrixWorld, tile, origin);
+      if (stats.minX < minX) minX = stats.minX;
+      if (stats.maxX > maxX) maxX = stats.maxX;
+      if (stats.minY < minY) minY = stats.minY;
+      if (stats.maxY > maxY) maxY = stats.maxY;
+      if (stats.minZ < minZ) minZ = stats.minZ;
+      if (stats.maxZ > maxZ) maxZ = stats.maxZ;
+
+      const srcMat = srcMesh.material;
+      const material = Array.isArray(srcMat)
+        ? srcMat.map((m) => configureLandmarkMaterial(m, stats.decodedVertexColors))
+        : configureLandmarkMaterial(srcMat, stats.decodedVertexColors);
+
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+
+    if (!Number.isFinite(minX)) continue;
+
+    // Anchor from root's tile-space matrix translation (matches Mapbox's anchor convention),
+    // falling back to XZ center if the root had no translation.
+    const m = root.matrixWorld.elements;
+    const hasTranslation = Math.abs(m[12]) > 1e-6 || Math.abs(m[13]) > 1e-6;
+    const anchor = hasTranslation
+      ? tileExtentToLocal(tile, m[12], m[13], origin)
+      : { x: (minX + maxX) * 0.5, z: (minZ + maxZ) * 0.5 };
+
+    const footprints = footprintsById.get(landmarkId) ?? [
+      [
+        { x: minX, z: minZ },
+        { x: maxX, z: minZ },
+        { x: maxX, z: maxZ },
+        { x: minX, z: maxZ },
+      ],
+    ];
+
+    records.push({
+      id: `${tileKey}:${landmarkId}`,
+      tileKey,
+      anchor,
+      footprints,
+      minY,
+      maxY,
+      group,
+    });
+  }
+
+  return records;
+}
+
+/** True when two simple 2D rings in XZ overlap (either contains a vertex/centroid of the
+ * other, or any pair of their edges crosses). */
+export function ringsOverlap(a: readonly LocalPoint[], b: readonly LocalPoint[]): boolean {
+  if (a.length < 3 || b.length < 3) return false;
+  const ba = ringBounds(a);
+  const bb = ringBounds(b);
+  if (ba.maxX < bb.minX || bb.maxX < ba.minX || ba.maxZ < bb.minZ || bb.maxZ < ba.minZ) {
+    return false;
+  }
+  const aRing = a as LocalPoint[];
+  const bRing = b as LocalPoint[];
+  if (pointInRing(ringCentroid(aRing), bRing) || pointInRing(ringCentroid(bRing), aRing)) {
+    return true;
+  }
+  for (const pt of aRing) if (pointInRing(pt, bRing)) return true;
+  for (const pt of bRing) if (pointInRing(pt, aRing)) return true;
+  for (let i = 0; i < aRing.length; i += 1) {
+    const a1 = aRing[i];
+    const a2 = aRing[(i + 1) % aRing.length];
+    for (let j = 0; j < bRing.length; j += 1) {
+      const b1 = bRing[j];
+      const b2 = bRing[(j + 1) % bRing.length];
+      if (segmentsCross(a1, a2, b1, b2)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns the IDs of all OSM `WorldBuilding`s whose outer footprint overlaps any loaded
+ * Mapbox landmark footprint. Used to suppress procedural buildings visually and in physics
+ * where a detailed landmark stands in their place.
+ */
+export function findSuppressedBuildingIds(
+  buildings: readonly WorldBuilding[],
+  landmarkFootprints: readonly LocalPoint[][],
+): Set<string> {
+  const suppressed = new Set<string>();
+  if (buildings.length === 0 || landmarkFootprints.length === 0) return suppressed;
+
+  const fpWithBounds = landmarkFootprints
+    .filter((ring) => ring.length >= 3)
+    .map((ring) => ({ ring, bounds: ringBounds(ring) }));
+  if (fpWithBounds.length === 0) return suppressed;
+
+  for (const building of buildings) {
+    const outer = building.rings[0];
+    if (!outer || outer.length < 3) continue;
+    const bBounds = ringBounds(outer);
+    for (const fp of fpWithBounds) {
+      if (
+        bBounds.maxX < fp.bounds.minX
+        || fp.bounds.maxX < bBounds.minX
+        || bBounds.maxZ < fp.bounds.minZ
+        || fp.bounds.maxZ < bBounds.minZ
+      ) {
+        continue;
+      }
+      if (ringsOverlap(outer, fp.ring)) {
+        suppressed.add(building.id);
+        break;
+      }
+    }
+  }
+
+  return suppressed;
+}
+
+/**
+ * Turns loaded landmarks into synthetic `WorldBuilding` records so `buildingLayer`
+ * generates solid colliders matching each landmark's footprint and height.
+ */
+export function landmarkColliderBuildings(
+  landmarks: readonly Pick<LandmarkRecord, 'id' | 'footprints' | 'minY' | 'maxY'>[],
+): WorldBuilding[] {
+  const result: WorldBuilding[] = [];
+  for (const landmark of landmarks) {
+    const height = Math.max(1, landmark.maxY - Math.min(0, landmark.minY));
+    for (let i = 0; i < landmark.footprints.length; i += 1) {
+      const ring = landmark.footprints[i];
+      if (ring.length < 3) continue;
+      result.push({
+        id: `mapbox-landmark:${landmark.id}:${i}`,
+        height,
+        rings: [ring],
+        properties: { landmark: true },
+      });
+    }
+  }
+  return result;
+}

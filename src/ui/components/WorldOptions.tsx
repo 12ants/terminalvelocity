@@ -38,6 +38,9 @@ const REACHES: Choice<TerrainReach>[] = [
 const TREES: Choice<number>[] = [
   { value: 0, label: 'None' }, { value: 0.5, label: 'Few' }, { value: 1, label: 'Normal' }, { value: 1.6, label: 'Lush' },
 ];
+const LANDMARKS: Choice<'off' | 'on'>[] = [
+  { value: 'off', label: 'Off' }, { value: 'on', label: 'On' },
+];
 
 /**
  * How much of the map the world is generated from, and how (worldGeneration.ts). Every
@@ -61,6 +64,13 @@ export function WorldOptions({ renderOptions, onUpdate }: {
     <div className="world-options">
       <ChoiceRow label="Buildings" hint="how many stand; the smallest go first" choices={BUILDINGS} value={world.buildings} onPick={(buildings) => set({ buildings })} />
       <ChoiceRow label="Building height" hint="against the mapped heights" choices={BUILDING_HEIGHTS} value={world.buildingHeight} onPick={(buildingHeight) => set({ buildingHeight })} />
+      <ChoiceRow
+        label="3D landmarks"
+        hint="detailed landmark models from Mapbox"
+        choices={LANDMARKS}
+        value={renderOptions.landmarks ? 'on' : 'off'}
+        onPick={(choice) => onUpdate({ ...renderOptions, landmarks: choice === 'on' })}
+      />
       <ChoiceRow label="Roads" hint="main roads, all but footpaths, or every way" choices={ROADS} value={world.roads} onPick={(roads) => set({ roads })} />
       <ChoiceRow label="Road width" hint="against each road's class" choices={ROAD_WIDTHS} value={world.roadWidth} onPick={(roadWidth) => set({ roadWidth })} />
       <ChoiceRow label="Trees" hint="in parks and woods" choices={TREES} value={world.trees} onPick={(trees) => set({ trees })} />

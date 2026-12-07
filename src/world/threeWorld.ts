@@ -614,6 +614,9 @@ export interface ThreeWorld {
    * incremental build — which an editor changing options on a live world wants, since a
    * blocking rebuild of a full snapshot is seconds of frozen page. */
   setRenderOptions(options: RenderOptions, rebuild?: RebuildOptions): void;
+  /** Hides procedural OSM buildings (near facades and distant skyline) whose ids are in
+   * `ids`, used when detailed Mapbox 3D landmark models stand in their place. */
+  setSuppressedBuildings(ids: ReadonlySet<string>): void;
   /** Recenters the ground/water fallback planes under (x, z) each frame — they're
    * sized just past the camera's far plane/fog, not the whole world, so they must
    * track the camera or the ground disappears once it drives away from the origin. */
@@ -1552,6 +1555,10 @@ export function createThreeWorld(
     return densityGrid;
   };
 
+  /** Procedural building ids hidden because a detailed Mapbox 3D landmark stands in their
+   * place. Updated asynchronously as landmark tiles stream in or toggle off. */
+  let suppressedBuildingIds = new Set<string>();
+
   /** The snapshot's buildings by skyline cell, once per snapshot like the metrics. */
   const skylineCellsCache = new WeakMap<WorldData, Map<number, SkylineCell>>();
 
@@ -1562,7 +1569,7 @@ export function createThreeWorld(
     for (const metric of buildingMetricsFor(data)) {
       // A building housing a place is drawn by the place layer (game/places), as a shell
       // the player can walk into; drawn here too, its facades would stand round the shell.
-      if (metric.building.place) continue;
+      if (metric.building.place || suppressedBuildingIds.has(metric.building.id)) continue;
       const { cx, cz } = skylineCellOf(metric.centroid.x, metric.centroid.z);
       const key = skylineCellKey(cx, cz);
       let cell = cells.get(key);
@@ -5282,6 +5289,24 @@ export function createThreeWorld(
       }
       if (currentData) startRebuildAll(currentData, rebuild, 'render options changed');
       if (!rebuild?.incremental) flushSkyline();
+    },
+    setSuppressedBuildings(ids) {
+      if (ids.size === suppressedBuildingIds.size) {
+        let same = true;
+        for (const id of ids) {
+          if (!suppressedBuildingIds.has(id)) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return;
+      }
+      suppressedBuildingIds = new Set(ids);
+      if (currentData) skylineCellsCache.delete(currentData);
+      if (queuedData) skylineCellsCache.delete(queuedData);
+      skylineEpoch += 1;
+      skylinePlanned = false;
+      forceRebuild = true;
     },
     setAnchor(x, z) {
       anchorX = x;

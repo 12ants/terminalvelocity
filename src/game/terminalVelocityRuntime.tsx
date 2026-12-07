@@ -45,6 +45,8 @@ import { cancelSoon, scheduleSoon } from '@/performance/scheduleSoon';
 import { startSnapshotElevation } from '@/world/providers/elevationSource';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
+import { createLandmarkLayer, type LandmarkLayer } from '@/world/landmarks/landmarkLayer';
+import { findSuppressedBuildingIds, landmarkColliderBuildings } from '@/world/landmarks/landmarkGeometry';
 import { createShaderWarmup, type ShaderWarmup } from '@/world/render/shaderWarmup';
 import {
   buildTerrainIndex,
@@ -1482,6 +1484,7 @@ function WorldScene({
    * can drive the car's lamps without recomputing the sky. */
   const nightFactorRef = useRef(0);
   const worldRef = useRef<ThreeWorld | null>(null);
+  const landmarkLayerRef = useRef<LandmarkLayer | null>(null);
   /** The rigid-body simulation everything physical in this scene lives in. */
   const physicsRef = useRef<PhysicsWorld | null>(null);
   const carVehicleRef = useRef<RaycastVehicle | null>(null);
@@ -2635,6 +2638,28 @@ function WorldScene({
 
     const world = createThreeWorld(scene);
     worldRef.current = world;
+    const syncLandmarkSuppression = (triggerWorldRebuild = true) => {
+      const data = currentDataRef.current;
+      const landmarks = landmarkLayerRef.current;
+      if (!data || !landmarks) return;
+      const footprints = landmarks.activeFootprints();
+      const suppressed = findSuppressedBuildingIds(data.buildings, footprints);
+      world.setSuppressedBuildings(suppressed);
+      const active = landmarks.activeLandmarks();
+      const colliderBuildings = active.length > 0
+        ? [
+            ...data.buildings.filter((b) => !suppressed.has(b.id)),
+            ...landmarkColliderBuildings(active),
+          ]
+        : data.buildings;
+      buildingLayerRef.current?.setWorld(colliderBuildings, terrainIndexRef.current);
+      if (triggerWorldRebuild) world.updateVisibleBuildings({ incremental: true });
+    };
+    const landmarkLayer = createLandmarkLayer(scene, {
+      onChange: () => syncLandmarkSuppression(true),
+    });
+    landmarkLayer.setEnabled(controlRef.current.renderOptions.landmarks && controlRef.current.renderOptions.buildings);
+    landmarkLayerRef.current = landmarkLayer;
     const shaderWarmupState = shaderWarmupRef.current;
     // Against the live scene's lights and fog, which is what decides the programs the
     // staged world will be drawn with once it is swapped in.
@@ -3019,7 +3044,9 @@ function WorldScene({
         waterIndexRef.current = buildWaterIndex(data.water, terrainIndexRef.current);
         // Collision uses the full building set, not whatever threeWorld currently has
         // instanced (rendering visibility must not control collision — backlog item 4).
-        buildingLayerRef.current?.setWorld(data.buildings, terrainIndexRef.current);
+        landmarkLayer.setTerrain(terrainIndexRef.current);
+        landmarkLayer.setArea(center, WORLD_DATA_RADIUS.buildings, WORLD_ORIGIN);
+        syncLandmarkSuppression(false);
         sys('game', () => `physics: building colliders from ${data.buildings.length} buildings; world build handed off`);
         placeCampRef.current(data);
         // Every rebuild is sliced now, the first one included: it is the one most worth
@@ -3120,9 +3147,14 @@ function WorldScene({
         // Building base elevations are sampled from this same profile; a stale one would
         // leave colliders floating above or buried under whichever relief setting just
         // changed.
-        buildingLayerRef.current?.setWorld(currentData.buildings, terrainIndexRef.current);
+        landmarkLayer.setTerrain(terrainIndexRef.current);
+        landmarkLayer.setEnabled(options.landmarks && options.buildings);
+        syncLandmarkSuppression(false);
+      } else {
+        landmarkLayer.setEnabled(options.landmarks && options.buildings);
       }
       const quality = resolveEffectiveRenderQuality(options, renderBudgetRef.current.getScale());
+      landmarkLayer.setShadows(quality.shadows);
       applyResolutionRef.current(quality);
       // Renderer-level shadowMap.enabled goes through React state (setShadowsEnabled →
       // <Canvas shadows={...}>), not a direct gl.shadowMap.enabled mutation — see the
@@ -4978,6 +5010,8 @@ function WorldScene({
       boxmanRef.current = null;
       lampRigRef.current?.dispose();
       lampRigRef.current = null;
+      landmarkLayer.dispose();
+      landmarkLayerRef.current = null;
       world.dispose();
       combat.dispose();
       combatRef.current = null;

@@ -37,9 +37,39 @@ function realtimeAuthDev(): Plugin {
   };
 }
 
+/**
+ * Serves api/mapbox/landmarks.ts under `vite`, where Vercel's functions do not run, so
+ * Mapbox 3D landmarks can be proxied locally with a token in .env.local
+ * (MAPBOX_ACCESS_TOKEN, MAPBOX_TOKEN, or MAPBOX).
+ */
+function mapboxLandmarksDev(): Plugin {
+  return {
+    name: 'terminalvelocity:mapbox-landmarks-dev',
+    configureServer(server) {
+      for (const [key, value] of Object.entries(loadEnv(server.config.mode, process.cwd(), ''))) {
+        if ((key === 'MAPBOX' || key.startsWith('MAPBOX_')) && process.env[key] === undefined) {
+          process.env[key] = value;
+        }
+      }
+      server.middlewares.use('/api/mapbox/landmarks', (req, res) => {
+        void server.ssrLoadModule('/api/mapbox/landmarks.ts').then(({ default: handler }) => {
+          const reply = {
+            status(code: number) { res.statusCode = code; return reply; },
+            setHeader(name: string, value: string) { res.setHeader(name, value); },
+            json(body: unknown) { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); },
+            send(body: Buffer | string) { res.end(body); },
+            end() { res.end(); },
+          };
+          void handler({ method: req.method, url: req.url }, reply);
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
   define: buildDefine(),
-  plugins: [react(), realtimeAuthDev()],
+  plugins: [react(), realtimeAuthDev(), mapboxLandmarksDev()],
   publicDir: 'vendor',
   server: {
     port: 3000,
