@@ -103,28 +103,28 @@ export function groundMaterial(
  * and a sports pitch stop all being the same shade of grass.
  */
 const LANDUSE_COLORS: Record<string, number> = {
-  park: 0x66905a, garden: 0x64885d, grass: 0x6f9363, meadow: 0x739363, grassland: 0x76935f,
-  flowerbed: 0x5d8650, shrubbery: 0x587048,
-  forest: 0x3d6648, wood: 0x416b4b, scrub: 0x5b7449, heath: 0x7f8355,
-  recreation_ground: 0x66865c, village_green: 0x6c9060, dog_park: 0x6a8b5e,
-  cemetery: 0x647662, grave_yard: 0x647662, allotments: 0x71865e,
-  orchard: 0x5f8449, vineyard: 0x6d854a, farmland: 0x9d9a5e, farmyard: 0x94886a,
-  pitch: 0x4f8158, track: 0x8a6a4f, golf_course: 0x5d8a55, playground: 0x7c8a63,
-  stadium: 0x6f7f68, sports_centre: 0x6f7f68,
-  wetland: 0x5c7360, marsh: 0x5c7360, sand: 0xc4b489, beach: 0xc9bb92,
-  bare_rock: 0x8d8b83, rock: 0x8d8b83, scree: 0x8b8880, quarry: 0x8b8175, brownfield: 0x8a8472,
-  bog: 0x5c7360, swamp: 0x5c7360,
+  park: 0x677a5e, garden: 0x65775d, grass: 0x6d7d62, meadow: 0x727e62, grassland: 0x758062,
+  flowerbed: 0x617357, shrubbery: 0x596850,
+  forest: 0x455949, wood: 0x495e4d, scrub: 0x5c6a52, heath: 0x76785e,
+  recreation_ground: 0x67775f, village_green: 0x6b7c61, dog_park: 0x697960,
+  cemetery: 0x626e60, grave_yard: 0x626e60, allotments: 0x6f7961,
+  orchard: 0x627355, vineyard: 0x6c7756, farmland: 0x8d8968, farmyard: 0x867e6b,
+  pitch: 0x567159, track: 0x7d6857, golf_course: 0x61775a, playground: 0x787e69,
+  stadium: 0x6d7568, sports_centre: 0x6d7568,
+  wetland: 0x5b6a5f, marsh: 0x5b6a5f, sand: 0xb1a68c, beach: 0xb5ab92,
+  bare_rock: 0x82807a, rock: 0x82807a, scree: 0x807e78, quarry: 0x817a72, brownfield: 0x807c70,
+  bog: 0x5b6a5f, swamp: 0x5b6a5f,
   // `suburb` and `neighbourhood` are districts, not a cover; drawn the neutral green, they
   // laid a lawn over whole suburbs. What is in one is mostly houses and their gardens.
-  residential: 0x9b9b86, suburb: 0x9b9b86, neighbourhood: 0x9b9b86, quarter: 0x9b9b86,
-  commercial: 0x958b80, retail: 0x9d8b80,
-  industrial: 0x88847d, railway: 0x777873, military: 0x87866d,
-  school: 0x9a9a83, kindergarten: 0x9a9a83, university: 0x9a9a83, college: 0x9a9a83,
-  education: 0x9a9a83, hospital: 0xa19790,
-  cemetery_wall: 0x647662, ice: 0xd8e4e8, glacier: 0xd8e4e8,
+  residential: 0x8a8a7c, suburb: 0x8a8a7c, neighbourhood: 0x8a8a7c, quarter: 0x8a8a7c,
+  commercial: 0x867f78, retail: 0x8b7f78,
+  industrial: 0x7d7a75, railway: 0x70716d, military: 0x7d7d6c,
+  school: 0x89897b, kindergarten: 0x89897b, university: 0x89897b, college: 0x89897b,
+  education: 0x89897b, hospital: 0x8e8782,
+  cemetery_wall: 0x626e60, ice: 0xc9d3d7, glacier: 0xc9d3d7,
 };
 
-const NEUTRAL_LANDUSE_COLOR = 0x78906a;
+const NEUTRAL_LANDUSE_COLOR = 0x727f69;
 
 /** Small deterministic shade drift per polygon. Real OSM data blankets whole
  * neighbourhoods in a single landuse class, and without this those read as one

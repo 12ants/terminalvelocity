@@ -223,4 +223,14 @@ describe('vegetation', () => {
     expect(yields).toBeGreaterThan(20);
     expect(step.value.length).toBeGreaterThan(1_000);
   });
+
+  it('tapers forest edge trees shorter than deep interior trees', () => {
+    const trees = generateTrees([square('forest-ecotone', 'forest', 80)]);
+    const edge = trees.filter((tree) => Math.max(Math.abs(tree.x), Math.abs(tree.z)) > 70);
+    const interior = trees.filter((tree) => Math.max(Math.abs(tree.x), Math.abs(tree.z)) < 50);
+    expect(edge.length).toBeGreaterThan(10);
+    expect(interior.length).toBeGreaterThan(20);
+    const mean = (list: typeof trees) => list.reduce((sum, tree) => sum + tree.height, 0) / list.length;
+    expect(mean(edge)).toBeLessThan(mean(interior) * 0.85);
+  });
 });

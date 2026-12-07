@@ -3,6 +3,7 @@
  * threeWorld.ts unchanged (see docs/plans/2026-12-05-decompose-threeworld.md).
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { WorldData } from '@/world/types';
 import { objectYaw } from '@/world/props/streetFurniture';
 import { appendOsmPropInstances } from '@/world/props/osmProps';
@@ -101,17 +102,83 @@ export const GRASS_FILL_BUSY_MS = 0.2;
 export const TREES_PER_YIELD = 1_500;
 
 /** Foliage palette endpoints, mixed per instance by a tree's own `tint` so a stand
- * reads as many trees rather than one repeated model. Conifers stay dark and blue-green,
- * broadleaves range from spring yellow-green to deep summer green. */
-const NEEDLELEAF_FOLIAGE = [0x24402f, 0x35583a] as const;
-const BROADLEAF_FOLIAGE = [0x4d7238, 0x6e8f42] as const;
-const TRUNK_COLOR = 0x4a3a2c;
+ * reads as many trees rather than one repeated model. Muted Nordic spruce/pine and
+ * dusty birch/alder/olive greens that sit naturally inside the overcast landscape. */
+const NEEDLELEAF_FOLIAGE = [0x263a2e, 0x374c3b] as const;
+const BROADLEAF_FOLIAGE = [0x475c3c, 0x627349] as const;
+const TRUNK_COLOR = 0x4b4036;
+
+/** Bakes a vertical canopy AO gradient into a crown's vertex colors (darker underside,
+ * slightly brighter crown top) and optionally recomputes outward-biased smooth normals
+ * so low-poly foliage shades softly without faceted polygon creases. */
+function finalizeCrownGeometry(
+  parts: THREE.BufferGeometry[],
+  minY: number,
+  maxY: number,
+  outwardNormals: boolean,
+): THREE.BufferGeometry {
+  const nonIndexed = parts.map((part) => {
+    const geom = part.index ? part.toNonIndexed() : part;
+    if (geom !== part) part.dispose();
+    // Strip UVs so all merged parts share identical attributes.
+    if (geom.getAttribute('uv')) geom.deleteAttribute('uv');
+    return geom;
+  });
+  const merged = mergeGeometries(nonIndexed, false)!;
+  for (const part of nonIndexed) part.dispose();
+  const pos = merged.getAttribute('position');
+  const norm = merged.getAttribute('normal');
+  const colors = new Float32Array(pos.count * 3);
+  const span = Math.max(1e-4, maxY - minY);
+  const centerY = (minY + maxY) * 0.45;
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const t = Math.min(1, Math.max(0, (y - minY) / span));
+    // Darker shaded interior/underside (0.62) rising to sun-lit crown top (1.06).
+    const ao = 0.62 + t * 0.44;
+    colors[i * 3] = ao;
+    colors[i * 3 + 1] = ao;
+    colors[i * 3 + 2] = ao;
+    if (outwardNormals && norm) {
+      const dy = y - centerY;
+      const len = Math.hypot(x, dy, z) || 1;
+      norm.setXYZ(i, x / len, dy / len, z / len);
+    }
+  }
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  if (outwardNormals && norm) norm.needsUpdate = true;
+  return merged;
+}
+
+/** Two-tier Nordic conifer crown (~28 triangles): unit base radius, spanning y in [0, 1]. */
+function buildConiferCrownGeometry(): THREE.BufferGeometry {
+  const lower = new THREE.ConeGeometry(1.0, 0.62, 7, 1, true);
+  lower.translate(0, 0.31, 0);
+  const upper = new THREE.ConeGeometry(0.72, 0.56, 7, 1, true);
+  upper.rotateY(0.45);
+  upper.translate(0, 0.72, 0);
+  return finalizeCrownGeometry([lower, upper], 0, 1, false);
+}
+
+/** Three-lobe irregular broadleaf crown cluster (60 triangles, fewer than the old 70-tri
+ * sphere) with outward spherical normals so foliage reads organically instead of faceted. */
+function buildBroadleafCrownGeometry(): THREE.BufferGeometry {
+  const top = new THREE.IcosahedronGeometry(0.76, 0);
+  top.translate(0.04, 0.22, -0.04);
+  const left = new THREE.IcosahedronGeometry(0.62, 0);
+  left.translate(-0.42, -0.14, 0.26);
+  const right = new THREE.IcosahedronGeometry(0.60, 0);
+  right.translate(0.40, -0.18, -0.22);
+  return finalizeCrownGeometry([top, left, right], -0.82, 0.98, true);
+}
 
 /**
  * Two crown silhouettes and one trunk, each an InstancedMesh with per-instance colour —
- * four draw calls for a whole forest. Crowns are deliberately low-poly: at the densities
- * generateTrees produces, a tree is a few pixels of silhouette for all but the nearest
- * dozen, and the shape is what reads, not the tessellation.
+ * three draw calls for a whole forest. Crowns stay ultra-low-poly (~28-60 tris) so the
+ * shadow pass and main pass vertex budgets remain flat, while baked vertical canopy AO
+ * and outward normals give natural volume.
  */
 export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
   const group = new THREE.Group();
@@ -121,11 +188,8 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
   const needleleaf = trees.filter((tree) => tree.kind === 'needleleaf');
   const broadleaf = trees.filter((tree) => tree.kind === 'broadleaf');
 
-  // Both crown geometries are built as a unit shape with its base (cone) or centre
-  // (sphere) at the origin, so one instance matrix can carry position, size and yaw.
-  const coneGeometry = new THREE.ConeGeometry(1, 1, 7);
-  coneGeometry.translate(0, 0.5, 0);
-  const sphereGeometry = new THREE.SphereGeometry(1, 7, 5);
+  const coneGeometry = buildConiferCrownGeometry();
+  const sphereGeometry = buildBroadleafCrownGeometry();
   const trunkGeometry = new THREE.CylinderGeometry(1, 1.25, 1, 5);
   trunkGeometry.translate(0, 0.5, 0);
 
@@ -143,6 +207,7 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     crownHeight: number,
     /** Height fraction the crown is centred at (spheres) or starts at (cones). */
     baseAt: number,
+    flatShading: boolean,
   ) => {
     if (!batch.length) {
       geometry.dispose();
@@ -150,7 +215,7 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     }
     const mesh = new THREE.InstancedMesh(
       geometry,
-      new THREE.MeshStandardMaterial({ roughness: 0.92, flatShading: true }),
+      new THREE.MeshStandardMaterial({ roughness: 0.94, vertexColors: true, flatShading }),
       batch.length,
     );
     mesh.name = `world:trees:${name}`;
@@ -171,9 +236,9 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
   };
 
   addCrowns('needleleaf', coneGeometry, needleleaf, NEEDLELEAF_FOLIAGE,
-    TREE_CROWN_SHAPES.needleleaf.extent, TREE_CROWN_SHAPES.needleleaf.base);
+    TREE_CROWN_SHAPES.needleleaf.extent, TREE_CROWN_SHAPES.needleleaf.base, true);
   addCrowns('broadleaf', sphereGeometry, broadleaf, BROADLEAF_FOLIAGE,
-    TREE_CROWN_SHAPES.broadleaf.extent, TREE_CROWN_SHAPES.broadleaf.base);
+    TREE_CROWN_SHAPES.broadleaf.extent, TREE_CROWN_SHAPES.broadleaf.base, false);
 
   const trunks = new THREE.InstancedMesh(
     trunkGeometry,

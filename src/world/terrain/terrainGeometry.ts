@@ -25,7 +25,18 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ElevationSampler } from './elevation';
 import { drapeOnLatticeJob } from './latticeDrape';
+import { SURFACE_EDGE_ATTRIBUTE } from './surfacePattern';
 import type { LocalPoint, WorldArea } from '@/world/types';
+
+/** Landuse kinds that keep a crisp architectural/marked boundary instead of feathering
+ * into the surrounding ground. */
+const CRISP_EDGE_KINDS: ReadonlySet<string> = new Set([
+  'pitch', 'track', 'stadium', 'sports_centre', 'playground', 'flowerbed',
+]);
+
+/** Transition skirt width in metres for soft-edged landuse polygons when terrain relief is
+ * off (one single band, so zero extra triangles compared to the existing low-bank skirt). */
+const SOFT_EDGE_WIDTH = 4.5;
 
 /**
  * How many bands the bank is cut into.
@@ -70,8 +81,10 @@ export function buildParkGeometry(
   if (!parts) return geometry;
   const positions = [...parts.top.positions, ...parts.banks.positions];
   const uvs = [...parts.top.uvs, ...parts.banks.uvs];
+  const edges = [...parts.top.edges, ...parts.banks.edges];
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute(SURFACE_EDGE_ATTRIBUTE, new THREE.Float32BufferAttribute(edges, 1));
   geometry.computeVertexNormals();
   return geometry;
 }
@@ -79,6 +92,7 @@ export function buildParkGeometry(
 interface TriangleSoup {
   positions: number[];
   uvs: number[];
+  edges: number[];
 }
 
 /** The mound as two triangle soups, its flat top and its banks, over flat ground. */
@@ -90,18 +104,25 @@ function parkGeometryParts(
   const ring = park.rings[0] ?? [];
   if (ring.length < 3) return null;
   const height = areaTerrainHeight(park, settings);
-  const ramp = terrainRampWidth(ring, height, settings);
+  const softEdge = !CRISP_EDGE_KINDS.has(park.cover ?? park.kind);
+  // With relief off, widen the single-band inset on soft-edged landuse so the edge shader
+  // has a 3-4.5 m transition zone without adding extra bands or changing relief physics.
+  const baseRamp = terrainRampWidth(ring, height, settings);
+  const ramp = !settings.enabled && settings.slope > 0 && softEdge
+    ? Math.max(baseRamp, terrainRampWidth(ring, 1, { ...settings, slope: SOFT_EDGE_WIDTH }))
+    : baseRamp;
 
   // Contour lines up the bank: the outline itself at ground level, then one ring per band
   // inset by its share of the ramp and lifted to the height the profile gives there. With
   // no ramp there is one step and every ring coincides, which is the old vertical prism.
-  const bands = ramp > 0 && !(lowBanks && height <= LOW_BANK_HEIGHT) ? SKIRT_BANDS : 1;
-  const contours: Array<{ ring: LocalPoint[]; y: number }> = [];
+  const bands = ramp > 0 && !(lowBanks && height <= LOW_BANK_HEIGHT) && settings.enabled ? SKIRT_BANDS : 1;
+  const contours: Array<{ ring: LocalPoint[]; y: number; edge: number }> = [];
   for (let band = 0; band <= bands; band += 1) {
     const fraction = band / bands;
     contours.push({
       ring: fraction > 0 && ramp > 0 ? insetRing(ring, ramp * fraction) : ring,
       y: height * terrainRampProfile(fraction),
+      edge: softEdge && ramp > 0 ? fraction : 1,
     });
   }
 
@@ -110,13 +131,14 @@ function parkGeometryParts(
   // by the ring's own winding; the cap is not, because ShapeUtils.triangulateShape
   // normalises the contour it is given and always hands back an upward-facing fan.
   const skirtFacesOut = ringWinding(ring) === -1;
-  const top: TriangleSoup = { positions: [], uvs: [] };
-  const banks: TriangleSoup = { positions: [], uvs: [] };
+  const top: TriangleSoup = { positions: [], uvs: [], edges: [] };
+  const banks: TriangleSoup = { positions: [], uvs: [], edges: [] };
   // UVs in world metres, matching what ExtrudeGeometry's own generator produced for the
   // top face — the grass normal map is tiled against them.
-  const emit = (soup: TriangleSoup, point: LocalPoint, y: number) => {
+  const emit = (soup: TriangleSoup, point: LocalPoint, y: number, edge: number) => {
     soup.positions.push(point.x, y, point.z);
     soup.uvs.push(point.x, -point.z);
+    soup.edges.push(edge);
   };
 
   const cap = contours[contours.length - 1];
@@ -125,7 +147,7 @@ function parkGeometryParts(
     [],
   );
   for (const face of faces) {
-    for (const index of face) emit(top, cap.ring[index], cap.y);
+    for (const index of face) emit(top, cap.ring[index], cap.y, 1);
   }
 
   for (let band = 0; band < bands; band += 1) {
@@ -134,19 +156,19 @@ function parkGeometryParts(
     for (let index = 0; index < ring.length; index += 1) {
       const next = (index + 1) % ring.length;
       if (skirtFacesOut) {
-        emit(banks, lower.ring[index], lower.y);
-        emit(banks, lower.ring[next], lower.y);
-        emit(banks, upper.ring[next], upper.y);
-        emit(banks, lower.ring[index], lower.y);
-        emit(banks, upper.ring[next], upper.y);
-        emit(banks, upper.ring[index], upper.y);
+        emit(banks, lower.ring[index], lower.y, lower.edge);
+        emit(banks, lower.ring[next], lower.y, lower.edge);
+        emit(banks, upper.ring[next], upper.y, upper.edge);
+        emit(banks, lower.ring[index], lower.y, lower.edge);
+        emit(banks, upper.ring[next], upper.y, upper.edge);
+        emit(banks, upper.ring[index], upper.y, upper.edge);
       } else {
-        emit(banks, lower.ring[index], lower.y);
-        emit(banks, upper.ring[next], upper.y);
-        emit(banks, lower.ring[next], lower.y);
-        emit(banks, lower.ring[index], lower.y);
-        emit(banks, upper.ring[index], upper.y);
-        emit(banks, upper.ring[next], upper.y);
+        emit(banks, lower.ring[index], lower.y, lower.edge);
+        emit(banks, upper.ring[next], upper.y, upper.edge);
+        emit(banks, lower.ring[next], lower.y, lower.edge);
+        emit(banks, lower.ring[index], lower.y, lower.edge);
+        emit(banks, upper.ring[index], upper.y, upper.edge);
+        emit(banks, upper.ring[next], upper.y, upper.edge);
       }
     }
   }
@@ -157,6 +179,7 @@ function soupGeometry(soup: TriangleSoup): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(soup.positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(soup.uvs, 2));
+  geometry.setAttribute(SURFACE_EDGE_ATTRIBUTE, new THREE.Float32BufferAttribute(soup.edges, 1));
   geometry.computeVertexNormals();
   return geometry;
 }
@@ -217,6 +240,7 @@ function quadGeometry(soup: TriangleSoup): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
   const normals: number[] = [];
+  const edges: number[] = [];
   const indices: number[] = [];
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
@@ -244,6 +268,7 @@ function quadGeometry(soup: TriangleSoup): THREE.BufferGeometry {
         positions.push(soup.positions[at], soup.positions[at + 1], soup.positions[at + 2]);
         uvs.push(soup.uvs[(at / 3) * 2], soup.uvs[(at / 3) * 2 + 1]);
         normals.push(normal.x, normal.y, normal.z);
+        edges.push(soup.edges[at / 3]);
       }
       indices.push(index);
     }
@@ -252,6 +277,7 @@ function quadGeometry(soup: TriangleSoup): THREE.BufferGeometry {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute(SURFACE_EDGE_ATTRIBUTE, new THREE.Float32BufferAttribute(edges, 1));
   geometry.setIndex(indices);
   return geometry;
 }
@@ -455,6 +481,7 @@ function* latticeCellsGeometryJob(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute(SURFACE_EDGE_ATTRIBUTE, new THREE.BufferAttribute(new Float32Array(positions.length / 3).fill(1), 1));
   geometry.setIndex(indices);
   return geometry;
 }

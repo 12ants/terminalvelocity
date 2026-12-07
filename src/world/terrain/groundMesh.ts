@@ -237,6 +237,7 @@ export function* buildElevatedGroundJob(
 
   const color = new THREE.Color();
   const heights = new Float32Array(fineVerts);
+  const wetVerts = new Uint8Array(fineVerts);
   const fineVertSlice = sliceRows(fineColumns, VERTICES_PER_SLICE);
 
   for (let row = 0; row < fineRows; row += 1) {
@@ -246,14 +247,18 @@ export function* buildElevatedGroundJob(
       const x = sampler.minX + (fineC0 + column) * cell;
       let y = sampler.nodeHeight(fineC0 + column, fineR0 + row);
       const water = options.waterAt(x, z);
-      if (water) y = Math.min(y, water.surface - water.depth - BED_CLEARANCE);
       const vertex = row * fineColumns + column;
+      if (water) {
+        y = Math.min(y, water.surface - water.depth - BED_CLEARANCE);
+        wetVerts[vertex] = 1;
+      }
       heights[vertex] = y;
       const at = vertex * 3;
       positions[at] = x;
       positions[at + 1] = y;
       positions[at + 2] = z;
       options.toneAt(x, z, color);
+      if (water) color.multiplyScalar(0.68);
       colors[at] = color.r;
       colors[at + 1] = color.g;
       colors[at + 2] = color.b;
@@ -288,24 +293,36 @@ export function* buildElevatedGroundJob(
   yield;
 
   // Normals from the carved heights, by central difference, so a shore shades as the slope
-  // it is drawn as.
+  // it is drawn as. Dry vertices immediately bordering water also pick up a subtle damp
+  // bank darkening so water meets land organically.
   const fineNormSlice = sliceRows(fineColumns, INDICES_PER_SLICE);
   for (let row = 0; row < fineRows; row += 1) {
     if (row > 0 && row % fineNormSlice === 0) yield;
     for (let column = 0; column < fineColumns; column += 1) {
-      const left = heights[row * fineColumns + Math.max(0, column - 1)];
-      const right = heights[row * fineColumns + Math.min(fineColumns - 1, column + 1)];
-      const up = heights[Math.max(0, row - 1) * fineColumns + column];
-      const down = heights[Math.min(fineRows - 1, row + 1) * fineColumns + column];
+      const leftIdx = row * fineColumns + Math.max(0, column - 1);
+      const rightIdx = row * fineColumns + Math.min(fineColumns - 1, column + 1);
+      const upIdx = Math.max(0, row - 1) * fineColumns + column;
+      const downIdx = Math.min(fineRows - 1, row + 1) * fineColumns + column;
+      const left = heights[leftIdx];
+      const right = heights[rightIdx];
+      const up = heights[upIdx];
+      const down = heights[downIdx];
       const spanX = (Math.min(fineColumns - 1, column + 1) - Math.max(0, column - 1)) * cell || cell;
       const spanZ = (Math.min(fineRows - 1, row + 1) - Math.max(0, row - 1)) * cell || cell;
       const nx = -(right - left) / spanX;
       const nz = -(down - up) / spanZ;
       const length = Math.hypot(nx, 1, nz);
-      const at = (row * fineColumns + column) * 3;
+      const vertex = row * fineColumns + column;
+      const at = vertex * 3;
       normals[at] = nx / length;
       normals[at + 1] = 1 / length;
       normals[at + 2] = nz / length;
+      if (!wetVerts[vertex] && heights[vertex] < 2.2
+        && (wetVerts[leftIdx] || wetVerts[rightIdx] || wetVerts[upIdx] || wetVerts[downIdx])) {
+        colors[at] *= 0.86;
+        colors[at + 1] *= 0.87;
+        colors[at + 2] *= 0.85;
+      }
     }
   }
 

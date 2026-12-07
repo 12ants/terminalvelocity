@@ -114,4 +114,27 @@ describe('buildParkGeometry', () => {
     expect(buildParkGeometry({ id: 'sliver', kind: 'wood', rings: [[{ x: 0, z: 0 }, { x: 1, z: 0 }]] })
       .getAttribute('position')).toBeUndefined();
   });
+
+  it('writes a 0..1 surfaceEdge fade on soft landuse and keeps crisp pitches at 1', () => {
+    const flatSettings: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: false };
+    const soft = buildParkGeometry(wood('soft-wood', 100), flatSettings);
+    const softEdge = soft.getAttribute('surfaceEdge');
+    expect(softEdge).toBeDefined();
+    let minEdge = Infinity;
+    let maxEdge = -Infinity;
+    for (let i = 0; i < softEdge.count; i += 1) {
+      const v = softEdge.getX(i);
+      if (v < minEdge) minEdge = v;
+      if (v > maxEdge) maxEdge = v;
+    }
+    expect(minEdge).toBe(0);
+    expect(maxEdge).toBe(1);
+
+    const pitch = buildParkGeometry({ id: 'pitch-1', kind: 'pitch', rings: [square(100)] }, flatSettings);
+    const pitchEdge = pitch.getAttribute('surfaceEdge');
+    expect(pitchEdge).toBeDefined();
+    for (let i = 0; i < pitchEdge.count; i += 1) {
+      expect(pitchEdge.getX(i)).toBe(1);
+    }
+  });
 });

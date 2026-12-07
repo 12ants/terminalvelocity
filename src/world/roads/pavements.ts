@@ -135,9 +135,13 @@ const PAVING_FRAGMENT = /* glsl */ `
     pavingTint = uPavingColor * tone * (1.0 - 0.2 * joint);
     // Weathering in patches tens of metres across: one street's slabs newer than the next
     // block's, where every pavement in the city had been the one same grey.
-    pavingTint *= 0.94 + pavingNoise(vPaveWorld / ${WEATHER_PATCH.toFixed(1)}) * 0.12;
+    float weather = pavingNoise(vPaveWorld / ${WEATHER_PATCH.toFixed(1)});
+    pavingTint *= 0.94 + weather * 0.12;
     // Grit washed against the kerb stone, as on the road side of it.
     pavingTint *= 1.0 - 0.07 * (1.0 - smoothstep(0.0, ${KERB_GRIME.toFixed(2)}, behind));
+    // Subtle organic moss/earth tint along the far back edge where slabs meet grass verges.
+    float backVerge = smoothstep(2.4, 4.2, behind) * (0.4 + 0.6 * weather);
+    pavingTint = mix(pavingTint, pavingTint * vec3(0.86, 0.91, 0.80), backVerge * 0.35);
     // Tactile warning paving where a path meets the street: a light band of studs right
     // behind the kerb stone, the studs fading to the band's flat tone with distance.
     float tactile = smoothstep(0.9, 0.98, vPaveTactile) * step(0.0, behind) * step(behind, ${TACTILE_DEPTH.toFixed(2)});

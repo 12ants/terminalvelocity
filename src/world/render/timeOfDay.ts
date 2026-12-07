@@ -140,9 +140,9 @@ interface SkyStop {
 const SKY_STOPS: SkyStop[] = [
   { elevation: -1, sunColor: 0x2b3a67, sunIntensity: 0.1, background: 0x050a18, zenith: 0x010412, ambientSky: 0xa4b5d2, ambientGround: 0x748198, ambientIntensity: 0.9 },
   { elevation: -0.15, sunColor: 0x35406b, sunIntensity: 0.3, background: 0x112342, zenith: 0x09132b, ambientSky: 0xa8bad2, ambientGround: 0x788498, ambientIntensity: 0.95 },
-  { elevation: 0, sunColor: 0xff7a4d, sunIntensity: 1.5, background: 0xd97a4d, zenith: 0x3a5f85, ambientSky: 0xffb37a, ambientGround: 0x3a2a22, ambientIntensity: 0.7 },
-  { elevation: 0.35, sunColor: 0xffe2ad, sunIntensity: 2.3, background: 0x9db9c6, zenith: 0x4a80b5, ambientSky: 0xcfe6ef, ambientGround: 0x3c4636, ambientIntensity: 0.95 },
-  { elevation: 1, sunColor: 0xfff0cf, sunIntensity: 2.6, background: 0x91aeb7, zenith: 0x2f7fb8, ambientSky: 0xd9f0ff, ambientGround: 0x49513e, ambientIntensity: 1.1 },
+  { elevation: 0, sunColor: 0xe68860, sunIntensity: 1.45, background: 0xc28162, zenith: 0x45627d, ambientSky: 0xe3b490, ambientGround: 0x382d27, ambientIntensity: 0.62 },
+  { elevation: 0.35, sunColor: 0xf2dfc0, sunIntensity: 2.25, background: 0xa2b3bc, zenith: 0x5b7f9e, ambientSky: 0xc9dae2, ambientGround: 0x3a4036, ambientIntensity: 0.84 },
+  { elevation: 1, sunColor: 0xf7ecd7, sunIntensity: 2.55, background: 0x99aab2, zenith: 0x4b7c9e, ambientSky: 0xd0e1ea, ambientGround: 0x43483d, ambientIntensity: 0.94 },
 ];
 
 /** How far below the horizon the sun needs to sink before the sky is fully "night" —

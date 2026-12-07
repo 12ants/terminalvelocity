@@ -18,11 +18,13 @@
 //   node scripts/capture-screenshots.mjs [outputDir] [name...]
 //   node scripts/capture-screenshots.mjs .                 # all four
 //   node scripts/capture-screenshots.mjs . street loading   # just those
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
 const url = process.env.TERMINALVELOCITY_URL ?? 'http://127.0.0.1:3000';
+const browserPath = process.env.TERMINALVELOCITY_E2E_CHROMIUM;
+const extraArgs = process.env.TERMINALVELOCITY_E2E_CHROMIUM_ARGS?.split(' ').filter(Boolean) ?? [];
 const [outputDir = '.', ...only] = process.argv.slice(2);
 
 /**
@@ -85,7 +87,8 @@ const playing = (page) => page.evaluate(() => !document.querySelector('.world-cu
 
 async function capture(shot) {
   const browser = await chromium.launch({
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+    ...(browserPath ? { executablePath: browserPath } : {}),
+    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...extraArgs],
   });
   try {
     // 720p: plenty for the README, and small enough that a software-WebGL run fits
@@ -106,6 +109,7 @@ async function capture(shot) {
     await shot.run(page);
     const cdp = await page.context().newCDPSession(page);
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    mkdirSync(outputDir, { recursive: true });
     const path = join(outputDir, `screenshot-${shot.name}.png`);
     writeFileSync(path, Buffer.from(data, 'base64'));
     console.log(`Saved ${path}`);

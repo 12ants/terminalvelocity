@@ -169,6 +169,11 @@ export const GROUND_PATTERN: SurfacePattern = pattern(0.14, 0.4, 0.08, 0.08, { l
  * the vertex, since one ground mesh runs from the suburbs into the stone city. */
 export const SURFACE_LAWN_ATTRIBUTE = 'surfaceLawn';
 
+/** Per-vertex 0..1 edge factor on landuse polygons (terrainGeometry.ts): 0 on the outer
+ * outline, 1 on the interior cap, perturbed in the shader by the broad world-space noise
+ * so landuse borders dissolve into the surrounding ground tone. */
+export const SURFACE_EDGE_ATTRIBUTE = 'surfaceEdge';
+
 /** Where a pattern's stripes and plots are laid from: the polygon's own lines. */
 export interface SurfaceFrame {
   /** Unit vector the stripes step along, x and z. */
@@ -211,9 +216,14 @@ export interface SurfaceUniforms {
   uSurfaceLawn: THREE.IUniform<number>;
   uSurfaceSway: THREE.IUniform<number>;
   uSurfaceNoise: THREE.IUniform<THREE.Texture>;
+  uSurfaceEdgeColor: THREE.IUniform<THREE.Color>;
 }
 
-export function surfaceUniforms(surface: SurfacePattern, frame: SurfaceFrame | null = null): SurfaceUniforms {
+export function surfaceUniforms(
+  surface: SurfacePattern,
+  frame: SurfaceFrame | null = null,
+  edgeColor: THREE.Color | null = null,
+): SurfaceUniforms {
   // Stripes and plots need a frame to be laid in; without one they are left off.
   const stripes = frame ? surface.stripes : undefined;
   const plots = frame ? surface.plots : undefined;
@@ -229,6 +239,7 @@ export function surfaceUniforms(surface: SurfacePattern, frame: SurfaceFrame | n
     uSurfaceLawn: { value: surface.lawn },
     uSurfaceSway: { value: surface.sway },
     uSurfaceNoise: { value: getSurfaceNoise() },
+    uSurfaceEdgeColor: { value: edgeColor ? edgeColor.clone() : new THREE.Color(0x7e8375) },
   };
 }
 
@@ -412,21 +423,21 @@ export function surfaceColorAt(surface: SurfacePattern, lawn: number, at: Surfac
 
 /** How a dry patch and a damp one shift the colour under them, linear. Multiplied, so a
  * dry lawn yellows toward straw and a dry yard toward dust, each from its own colour. */
-const DRY_TINT = [1.22, 1.06, 0.72] as const;
-const DAMP_TINT = [0.7, 0.78, 0.8] as const;
+const DRY_TINT = [1.15, 1.04, 0.80] as const;
+const DAMP_TINT = [0.74, 0.80, 0.82] as const;
 
 const linear = (hex: number): string => {
   const color = new THREE.Color(hex);
   return `vec3(${color.r.toFixed(4)}, ${color.g.toFixed(4)}, ${color.b.toFixed(4)})`;
 };
 /** The grass a yard's lawn patches go to, sRGB: a little duller than a park's. */
-const LAWN_HEX = 0x6e8c5c;
+const LAWN_HEX = 0x67795d;
 const LAWN_COLOR = new THREE.Color(LAWN_HEX);
 const LAWN = linear(LAWN_HEX);
 /** Turned-over soil in a bare allotment plot, sRGB. */
-const SOIL = linear(0x5e4c39);
-/** Buttercups, daisies, cranesbill and campion: what flowers a Stockholm lawn or bed. */
-const FLOWERS = [linear(0xe8c22a), linear(0xeeeee6), linear(0x9a62c4), linear(0xd2433a)] as const;
+const SOIL = linear(0x5a4c3e);
+/** Buttercups, daisies, cranesbill and campion: muted to sit inside the Nordic palette. */
+const FLOWERS = [linear(0xc9b04e), linear(0xdad8cf), linear(0x886b9e), linear(0xb05850)] as const;
 
 /** How much lighter a meadow is under a gust of one standard deviation in a full wind. */
 const GUST_SHEEN = 0.05;
@@ -441,12 +452,19 @@ varying vec2 vSurfaceWorld;
 attribute float ${SURFACE_LAWN_ATTRIBUTE};
 varying float vSurfaceLawn;
 #endif
+#ifdef SURFACE_EDGE_ATTRIBUTE
+attribute float ${SURFACE_EDGE_ATTRIBUTE};
+varying float vSurfaceEdge;
+#endif
 `;
 
 const SURFACE_VERTEX = /* glsl */ `
 vSurfaceWorld = (modelMatrix * vec4(transformed, 1.0)).xz;
 #ifdef SURFACE_LAWN_ATTRIBUTE
 vSurfaceLawn = ${SURFACE_LAWN_ATTRIBUTE};
+#endif
+#ifdef SURFACE_EDGE_ATTRIBUTE
+vSurfaceEdge = ${SURFACE_EDGE_ATTRIBUTE};
 #endif
 `;
 
@@ -459,8 +477,12 @@ uniform vec3 uSurfacePlots;
 uniform float uSurfaceLawn;
 uniform float uSurfaceSway;
 uniform sampler2D uSurfaceNoise;
+uniform vec3 uSurfaceEdgeColor;
 #ifdef SURFACE_LAWN_ATTRIBUTE
 varying float vSurfaceLawn;
+#endif
+#ifdef SURFACE_EDGE_ATTRIBUTE
+varying float vSurfaceEdge;
 #endif
 ${windGlsl(SURFACE_NOISE_SPREAD)}// For the plots and the flowers, which want one random number per cell. No sin(): its
 // argument here is a world coordinate kilometres out, where some GPUs lose enough precision
@@ -497,12 +519,19 @@ const SURFACE_FRAGMENT = /* glsl */ `
   float plotFade = surfaceVisible(metresPerPixel * max(uSurfacePlots.x, uSurfacePlots.y) * 3.0);
 
   float spread = (broad - 0.5) * ${glslFloat(1 / BROAD_SPREAD)};
+  // Soften landuse polygon boundaries into the surrounding ground tone using the broad
+  // world-space noise already fetched above (zero extra texture taps, stays opaque).
+  vec3 baseSurface = diffuseColor.rgb;
+  #ifdef SURFACE_EDGE_ATTRIBUTE
+  float edgeMask = smoothstep(0.05, 0.95, vSurfaceEdge + clamp(spread, -1.5, 1.5) * 0.26);
+  baseSurface = mix(uSurfaceEdgeColor, baseSurface, edgeMask);
+  #endif
   // The lawn goes in first, so the patches, the dry and the damp go over it as over the rest.
   float lawn = uSurfaceLawn;
   #ifdef SURFACE_LAWN_ATTRIBUTE
   lawn *= vSurfaceLawn;
   #endif
-  vec3 surfaceColor = mix(diffuseColor.rgb, ${LAWN}, lawn * (1.0 - smoothstep(-0.5, 0.4, spread)));
+  vec3 surfaceColor = mix(baseSurface, ${LAWN}, lawn * (1.0 - smoothstep(-0.5, 0.4, spread)));
   vec3 surfaceTint = vec3(1.0 + clamp(spread, -2.0, 2.0) * 0.5 * uSurfaceTone.x);
   surfaceTint *= mix(vec3(1.0), ${vec3(DRY_TINT)}, uSurfaceTone.y * smoothstep(0.3, 1.5, spread));
   surfaceTint *= mix(vec3(1.0), ${vec3(DAMP_TINT)}, uSurfaceTone.z * (1.0 - smoothstep(-1.5, -0.3, spread)));
@@ -566,10 +595,11 @@ export function withSurfacePattern<T extends THREE.MeshStandardMaterial | THREE.
   material: T,
   surface: SurfacePattern,
   frame: SurfaceFrame | null = null,
+  edgeColor: THREE.Color | null = null,
 ): T {
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
-  const uniforms = surfaceUniforms(surface, frame);
+  const uniforms = surfaceUniforms(surface, frame, edgeColor);
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);
     Object.assign(shader.uniforms, uniforms, getWindUniforms());
@@ -580,7 +610,8 @@ export function withSurfacePattern<T extends THREE.MeshStandardMaterial | THREE.
       .replace('#include <common>', `#include <common>\n${SURFACE_FRAGMENT_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${SURFACE_FRAGMENT}`);
   };
-  material.customProgramCacheKey = () => `${key()}|surface`;
+  material.customProgramCacheKey = () => `${key()}|surface${edgeColor ? ':edge' : ''}`;
+  if (edgeColor) material.defines = { ...material.defines, SURFACE_EDGE_ATTRIBUTE: '' };
   material.userData[SURFACE_UNIFORMS_KEY] = uniforms;
   return material;
 }

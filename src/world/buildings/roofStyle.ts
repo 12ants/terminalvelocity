@@ -7,16 +7,16 @@ export interface RoofStyle {
   capLift: number;
 }
 
-/** Red tile, clay or concrete: the roof on most Swedish houses. */
-export const RED_TILE = '#8E3B2E';
+/** Red tile, clay or concrete: the roof on most Swedish houses, slightly weathered. */
+export const RED_TILE = '#7E453A';
 /** Black or anthracite sheet steel, the other common villa roof. */
-export const BLACK_SHEET = '#2F3336';
+export const BLACK_SHEET = '#323639';
 /** Grey concrete tile. */
-export const GREY_TILE = '#5A5F63';
+export const GREY_TILE = '#5B5F62';
 /** Patinated copper green on Stockholm churches and civic mansards. */
-export const COPPER_GREEN = '#5F8A78';
+export const COPPER_GREEN = '#607E71';
 /** Zinc / sheet-metal grey for barrel-vault halls and mansards. */
-export const ZINC_SHEET = '#626C74';
+export const ZINC_SHEET = '#636B71';
 
 /** Unmapped pitched roofs, by share. */
 const PITCHED_ROOF_SWATCHES: ReadonlyArray<{ color: string; share: number }> = [

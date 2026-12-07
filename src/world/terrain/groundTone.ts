@@ -121,9 +121,9 @@ export function densityAt(grid: DensityGrid | null, x: number, z: number): numbe
 
 /** Open country, the suburbs' verge (what the whole plane used to be), and the city's
  * worn paving and packed gravel. */
-const OPEN_GROUND = new THREE.Color(0x7e9168);
-const SUBURB_GROUND = new THREE.Color(0x8b927d);
-const CITY_GROUND = new THREE.Color(0x7b7b77);
+const OPEN_GROUND = new THREE.Color(0x707c64);
+const SUBURB_GROUND = new THREE.Color(0x7e8375);
+const CITY_GROUND = new THREE.Color(0x737370);
 
 const smoothstep = (edge0: number, edge1: number, value: number) => {
   const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));

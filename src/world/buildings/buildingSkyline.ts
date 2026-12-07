@@ -27,6 +27,13 @@ import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, type LodFadeUniforms } from 
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 import {
+  PLINTH_CAP_LIFT,
+  PLINTH_CAP_MIX,
+  PLINTH_DARKEN,
+  PLINTH_STONE_HEX,
+  PLINTH_STONE_MIX,
+} from './facadePalette';
+import {
   FACADE_SUN_RESPONSE,
   GROUND_PLINTH_HEIGHT,
   ROOM_VARIETY_GLSL,
@@ -684,7 +691,7 @@ ${SCENE_LIGHTING_PARS_GLSL}
   const float GROUND_CLEARANCE = ${glsl(WINDOW_GROUND_CLEARANCE)};
   const float GROUND_PLINTH = ${glsl(GROUND_PLINTH_HEIGHT)};
   const vec3 TRIM_STONE = ${glslColor('#E6DECB')};
-  const vec3 PLINTH_STONE = ${glslColor('#6E6A65')};
+  const vec3 PLINTH_STONE = ${glslColor(PLINTH_STONE_HEX)};
   const vec3 SHOP_FRAME = ${glslColor('#2A2622')};
   const vec3 SHOP_LIGHT = ${glslColor('#C6D2C4')};
   const vec3 GRIME = ${glslColor('#2B2925')};
@@ -753,10 +760,12 @@ ${SCENE_LIGHTING_PARS_GLSL}
       float corniceHeight = vSkyGround.w;
       float corniceBottom = wallTop - corniceHeight;
       if (plinthTop > 0.0) {
-        vec3 plinth = mix(wall, PLINTH_STONE, 0.65) * 0.85;
-        plinth = mix(plinth, mix(wall, PLINTH_STONE, 0.5) * 1.08, above(y, plinthTop - 0.06, pixelY));
+        vec3 plinth = min(mix(wall, PLINTH_STONE, ${glsl(PLINTH_STONE_MIX)}), wall) * ${glsl(PLINTH_DARKEN)};
+        vec3 plinthCap = min(mix(wall, PLINTH_STONE, ${glsl(PLINTH_CAP_MIX)}), wall) * ${glsl(PLINTH_CAP_LIFT)};
+        plinth = mix(plinth, plinthCap, above(y, plinthTop - 0.06, pixelY));
         albedo = mix(albedo, plinth, 1.0 - above(y, plinthTop, pixelY));
       }
+      albedo *= mix(0.90, 1.0, smoothstep(0.0, 1.4, max(y - groundHere, 0.0)));
       if (corniceHeight > 0.0) {
         float t = (y - corniceBottom) / corniceHeight;
         float tPixel = pixelY / corniceHeight;

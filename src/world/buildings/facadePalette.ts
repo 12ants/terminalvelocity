@@ -26,10 +26,10 @@ export const FACADE_PALETTES: Record<FacadeColorScheme, FacadePalette> = {
   'high-contrast': { residential: '#737373', commercial: '#806A54', office: '#3F607A', industrial: '#6B624D', store: '#B5502E', litWindow: '#FFF59D', doorAccent: '#E69F00', pavement: '#B5B5B5' },
 };
 
-/** Falu red: the iron-oxide paint on most of Sweden's wooden houses. */
-export const FALU_RED = '#853A2D';
-/** Ochre plaster, Stockholm's commonest stone-city colour. */
-export const OCHRE = '#C8A35C';
+/** Falu red: the iron-oxide paint on most of Sweden's wooden houses, weathered slightly. */
+export const FALU_RED = '#7E453B';
+/** Ochre plaster, Stockholm's commonest stone-city colour, muted for overcast Nordic light. */
+export const OCHRE = '#B89E6A';
 
 /**
  * What the CSS colour names in mapped data mean on a Stockholm wall. The tiles say
@@ -41,8 +41,8 @@ export const OCHRE = '#C8A35C';
 export const FACADE_PIGMENTS: Readonly<Record<string, string>> = {
   yellow: OCHRE, gold: OCHRE,
   red: FALU_RED, firebrick: FALU_RED, darkred: FALU_RED, maroon: FALU_RED, crimson: FALU_RED,
-  brown: '#7A5644', green: '#6E8467', blue: '#5D7891', black: '#3B3B3B', white: '#D4CFC2',
-  beige: '#CDB99A', lightyellow: '#DDCD9C', brick: '#9A5B45', cream: '#E3D6B4',
+  brown: '#755A4B', green: '#6D7D67', blue: '#617688', black: '#3D3E3E', white: '#C9C5BB',
+  beige: '#C1B39B', lightyellow: '#CEBF9B', brick: '#8E5E4D', cream: '#D2C8AE',
 };
 
 interface WallSwatch {
@@ -61,11 +61,11 @@ const STOCKHOLM_WALL_SWATCHES: ReadonlyArray<{ maxHeight: number; swatches: read
     maxHeight: 9,
     swatches: [
       { color: FALU_RED, weight: 0.35 },
-      { color: '#D4CFC2', weight: 0.17 },
-      { color: '#E0D3B0', weight: 0.13 },
+      { color: '#C9C5BB', weight: 0.17 },
+      { color: '#D0C6AC', weight: 0.13 },
       { color: OCHRE, weight: 0.2 },
-      { color: '#B4B8AE', weight: 0.08 },
-      { color: '#A9B79F', weight: 0.07 },
+      { color: '#ACB0A8', weight: 0.08 },
+      { color: '#A0AB99', weight: 0.07 },
     ],
   },
   // Stone-city and mid-century blocks: ochre, salmon, beige, light plaster, brick.
@@ -73,23 +73,23 @@ const STOCKHOLM_WALL_SWATCHES: ReadonlyArray<{ maxHeight: number; swatches: read
     maxHeight: 30,
     swatches: [
       { color: OCHRE, weight: 0.2 },
-      { color: '#D6C58F', weight: 0.08 },
-      { color: '#D39A7E', weight: 0.17 },
-      { color: '#CDB99A', weight: 0.17 },
-      { color: '#BEB9AF', weight: 0.15 },
-      { color: '#9A5B45', weight: 0.13 },
-      { color: '#B86E4F', weight: 0.1 },
+      { color: '#C4B78E', weight: 0.08 },
+      { color: '#BE9682', weight: 0.17 },
+      { color: '#C1B39B', weight: 0.17 },
+      { color: '#B4B0A8', weight: 0.15 },
+      { color: '#8E5E4D', weight: 0.13 },
+      { color: '#A56E56', weight: 0.1 },
     ],
   },
   // Towers: concrete and brick.
   {
     maxHeight: Infinity,
     swatches: [
-      { color: '#9C9A94', weight: 0.3 },
-      { color: '#B5B2AA', weight: 0.2 },
-      { color: '#7D7B76', weight: 0.15 },
-      { color: '#8A4F3C', weight: 0.2 },
-      { color: '#A0705A', weight: 0.15 },
+      { color: '#94928D', weight: 0.3 },
+      { color: '#AAA7A0', weight: 0.2 },
+      { color: '#787672', weight: 0.15 },
+      { color: '#835748', weight: 0.2 },
+      { color: '#947060', weight: 0.15 },
     ],
   },
 ];
@@ -151,3 +151,27 @@ export function resolveFacadeColors(
     doorColor: palette.doorAccent,
   };
 }
+
+/** Shared weathered stone tint and subtle darkening for building plinths, foundations,
+ * and basement bands across facades, skyline, and slope plinths. Kept close to each
+ * wall's own tone so basements ground the building without cutting a stark horizontal
+ * stripe across pale plaster or lightening dark facades into a grey skirt. */
+export const PLINTH_STONE_HEX = '#736F6A';
+export const PLINTH_STONE_MIX = 0.28;
+export const PLINTH_DARKEN = 0.92;
+export const PLINTH_CAP_MIX = 0.20;
+export const PLINTH_CAP_LIFT = 1.02;
+
+const PLINTH_STONE_COLOR = new THREE.Color(PLINTH_STONE_HEX);
+
+/** Computes a wall's plinth/foundation colour in linear space, matching the facade and
+ * skyline shaders: blends softly toward weathered stone without ever brightening dark
+ * walls above their own albedo. */
+export function plinthColorForWall(wallColor: THREE.Color, target = new THREE.Color()): THREE.Color {
+  target.copy(wallColor).lerp(PLINTH_STONE_COLOR, PLINTH_STONE_MIX);
+  target.r = Math.min(target.r, wallColor.r) * PLINTH_DARKEN;
+  target.g = Math.min(target.g, wallColor.g) * PLINTH_DARKEN;
+  target.b = Math.min(target.b, wallColor.b) * PLINTH_DARKEN;
+  return target;
+}
+

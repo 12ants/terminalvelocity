@@ -8,6 +8,14 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-07: muted Nordic palette and environment blending: harmonized landuse, ground,
+  sky, water, roof and facade swatches; unified and softened building basement/plinth
+  contrast across facades, skyline, foundations and slope plinths with ground-contact AO;
+  feathered soft landuse borders into surrounding ground tone using existing world-space
+  noise, added sidewalk back-edge moss blend and damp shoreline banks, upgraded instanced
+  tree crowns with baked vertical AO and O(1) forest-edge ecotones, and expanded
+  `scripts/screenshot.mjs` with place, hour, render-option and curtain-wait flags
+  ([log](logs/2026-12-07-visual-realism-blending.md)).
 - 2026-12-07: streets stay level across on hills: the grading gives a minor street the nodes
   nearest it rather than averaging two streets a block apart, frees the flat core to move
   8 m, and grades each class twice; minor-street samples tilted over 6% fell from 11.3% to

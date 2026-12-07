@@ -172,9 +172,9 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
   // bias applied after construction is what keeps a lake sheet off the ground plane a
   // few centimetres beneath it. See depthBias.ts.
   const material = new THREE.MeshStandardMaterial({
-    color: 0x2d7186,
-    roughness: 0.18,
-    metalness: 0.18,
+    color: 0x2a5564,
+    roughness: 0.2,
+    metalness: 0.16,
     transparent: true,
     opacity: 0.9,
     depthWrite: false,
@@ -198,8 +198,8 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
   // A daylight sky until the first lighting update, so a material that renders before
   // one still reads as water.
   const sky: WaterSkyUniforms = {
-    uWaterHorizon: { value: new THREE.Color(0x91aeb7) },
-    uWaterZenith: { value: new THREE.Color(0x2f7fb8) },
+    uWaterHorizon: { value: new THREE.Color(0x99aab2) },
+    uWaterZenith: { value: new THREE.Color(0x4b7c9e) },
   };
   material.userData[WATER_SKY_KEY] = sky;
   // Not applyLogDepthBias: that helper *assigns* onBeforeCompile, and this material needs

@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -5,6 +6,7 @@ import {
   FALU_RED,
   OCHRE,
   pickStockholmWallSwatch,
+  plinthColorForWall,
   classifyFacadeArea,
   resolveFacadeColors,
   stableFacadeVariant,
@@ -72,5 +74,20 @@ describe('facade palettes', () => {
     expect(blocks.size).toBeGreaterThanOrEqual(5);
     expect(towers.size).toBeGreaterThanOrEqual(4);
     expect(pickStockholmWallSwatch(Number.NaN, Number.NaN)).toMatch(/^#[0-9A-F]{6}$/);
+  });
+
+  it('keeps plinth colours softly grounded without stark contrast on light or dark walls', () => {
+    const paleWall = new THREE.Color('#D0C6AC');
+    const palePlinth = plinthColorForWall(paleWall);
+    // Slightly darker than the pale wall, but never crushed into a dark grey stripe.
+    expect(palePlinth.r).toBeLessThan(paleWall.r);
+    expect(palePlinth.r).toBeGreaterThan(paleWall.r * 0.65);
+
+    const darkWall = new THREE.Color('#1f2530');
+    const darkPlinth = plinthColorForWall(darkWall);
+    // Never brightens a dark facade into a lighter grey skirt.
+    expect(darkPlinth.r).toBeLessThanOrEqual(darkWall.r);
+    expect(darkPlinth.g).toBeLessThanOrEqual(darkWall.g);
+    expect(darkPlinth.b).toBeLessThanOrEqual(darkWall.b);
   });
 });

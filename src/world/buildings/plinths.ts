@@ -10,7 +10,9 @@
  */
 import * as THREE from 'three';
 import { insetRing } from '@/world/terrain/terrain';
+import { parsedColor } from '@/world/render/parsedColor';
 import type { LocalPoint } from '@/world/types';
+import { PLINTH_STONE_HEX, plinthColorForWall } from './facadePalette';
 
 /** A plinth is only worth drawing where the slope opens a gap wider than the walls' own
  * sink into the ground. */
@@ -37,9 +39,13 @@ export interface PlinthFootprint {
   base: number;
   /** The lowest ground under any corner. */
   low: number;
+  /** Optional wall colour so the plinth harmonizes with the building above it. */
+  wallColor?: string;
   /** Optional door openings whose thresholds drop below `base + PLINTH_OVERLAP`. */
   doors?: readonly PlinthDoorCutout[];
 }
+
+const DEFAULT_PLINTH_COLOR = new THREE.Color(PLINTH_STONE_HEX);
 
 /** One merged geometry for every footprint whose ground drops far enough under it, or null
  * when none does. Walls only: the top is inside the building and the bottom in the ground.
@@ -48,6 +54,8 @@ export interface PlinthFootprint {
 export function buildPlinthGeometry(footprints: readonly PlinthFootprint[]): THREE.BufferGeometry | null {
   const positions: number[] = [];
   const normals: number[] = [];
+  const colors: number[] = [];
+  const plinthColor = new THREE.Color();
   const DOOR_PAD = 0.08;
   const DOOR_EDGE_TOL = 0.25;
 
@@ -73,11 +81,17 @@ export function buildPlinthGeometry(footprints: readonly PlinthFootprint[]): THR
     for (const corner of order) {
       positions.push(...corners[corner]);
       normals.push(nx, 0, nz);
+      colors.push(plinthColor.r, plinthColor.g, plinthColor.b);
     }
   };
 
-  for (const { ring, base, low, doors } of footprints) {
+  for (const { ring, base, low, wallColor, doors } of footprints) {
     if (ring.length < 3 || !(base - low > PLINTH_MIN_DROP)) continue;
+    if (wallColor) {
+      plinthColorForWall(parsedColor(wallColor), plinthColor);
+    } else {
+      plinthColor.copy(DEFAULT_PLINTH_COLOR);
+    }
     const outline = insetRing(ring as LocalPoint[], -PLINTH_PROUD);
     let area = 0;
     for (let index = 0; index < outline.length; index += 1) {
@@ -157,5 +171,6 @@ export function buildPlinthGeometry(footprints: readonly PlinthFootprint[]): THR
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return geometry;
 }

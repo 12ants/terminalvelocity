@@ -28,6 +28,7 @@ import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
 import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
 import { withLodFade, type LodFadeUniforms } from '@/world/render/lodFade';
 import { parsedColor } from '@/world/render/parsedColor';
+import { plinthColorForWall } from './facadePalette';
 
 export { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP };
 
@@ -478,9 +479,6 @@ const CANOPY_COLOR = '#B7B4AC';
  * or under. One instanced draw per kind, a stoop of each height being its own kind since
  * its steps are baked into the geometry.
  */
-/** The stone a wall's foundation shows, as the shader's plinth mixes it into the wall's
- * own colour (buildingFacade.ts' PLINTH_STONE). */
-const FOUNDATION_STONE = new THREE.Color('#6E6A65');
 /** How far a foundation runs up behind its wall's drawn bottom, and down into the ground
  * under the lowest it falls: no seam above, no gap below. */
 const FOUNDATION_OVERLAP = 0.1;
@@ -533,7 +531,7 @@ function addFoundations(
       wall.centerZ + wall.outwardZ * WALL_OUTWARD_STANDOFF,
     );
     mesh.setMatrixAt(index, matrix);
-    color.copy(parsedColor(wall.profile.wallColor)).lerp(FOUNDATION_STONE, 0.65).multiplyScalar(0.85);
+    plinthColorForWall(parsedColor(wall.profile.wallColor), color);
     mesh.setColorAt(index, color);
   });
   mesh.instanceMatrix.needsUpdate = true;

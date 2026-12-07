@@ -490,11 +490,33 @@ export function* scatterTrees(
       }
       const column = candidates.columns[index];
       const row = candidates.rows[index];
-      const { species } = scans[candidates.sources[index]];
+      const { area, species } = scans[candidates.sources[index]];
       const x = (column + (1 - JITTER) / 2 + JITTER * cellHash(column, row, 1)) * GRID_SPACING;
       const z = (row + (1 - JITTER) / 2 + JITTER * cellHash(column, row, 2)) * GRID_SPACING;
-      const kind: TreeKind = cellHash(column, row, 4) < species.needleleafShare ? 'needleleaf' : 'broadleaf';
-      const height = species.minHeight + cellHash(column, row, 5) * (species.maxHeight - species.minHeight);
+      // O(1) forest-edge ecotone: check cardinal neighbours in the already-filled claimed
+      // map so the outer 1-2 cells of a forest/wood taper down in height and pick up more
+      // broadleaf understory instead of ending in a sheer tall conifer wall.
+      let heightScale = 1;
+      let needleleafShare = species.needleleafShare;
+      if (area.kind === 'forest' || area.kind === 'wood') {
+        const hasCell = (c: number, r: number) =>
+          claimed.has(c, r, (r + CELL_KEY_OFFSET) * CELL_KEY_STRIDE + (c + CELL_KEY_OFFSET));
+        const outerEdge = !hasCell(column - 1, row) || !hasCell(column + 1, row)
+          || !hasCell(column, row - 1) || !hasCell(column, row + 1);
+        if (outerEdge) {
+          heightScale = 0.65;
+          needleleafShare *= 0.65;
+        } else {
+          const midEdge = !hasCell(column - 2, row) || !hasCell(column + 2, row)
+            || !hasCell(column, row - 2) || !hasCell(column, row + 2);
+          if (midEdge) {
+            heightScale = 0.84;
+            needleleafShare *= 0.85;
+          }
+        }
+      }
+      const kind: TreeKind = cellHash(column, row, 4) < needleleafShare ? 'needleleaf' : 'broadleaf';
+      const height = (species.minHeight + cellHash(column, row, 5) * (species.maxHeight - species.minHeight)) * heightScale;
       // Conifers are tall and narrow, broadleaves round and wide.
       const radius = height * (kind === 'needleleaf' ? 0.2 : 0.34) * (0.8 + cellHash(column, row, 6) * 0.4);
       if (water.length && inWater(x, z, water)) continue;

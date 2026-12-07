@@ -1311,7 +1311,7 @@ export function createThreeWorld(
    * visibility rebuilds like facadeMaterials so crossing a cell edge never reallocates
    * or recompiles MeshStandardMaterials. */
   const roofMaterials = new Map<string, THREE.MeshStandardMaterial>();
-  const plinthMaterial = withLodFade(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), lodFade);
+  const plinthMaterial = withLodFade(new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.95 }), lodFade);
   const rooftopMaterials = {
     chimney: withLodFade(new THREE.MeshStandardMaterial({ color: 0x7d4b3c, roughness: 0.9 }), lodFade),
     hvac: withLodFade(new THREE.MeshStandardMaterial({ color: 0x868c90, roughness: 0.65, metalness: 0.2 }), lodFade),
@@ -2439,6 +2439,7 @@ export function createThreeWorld(
           return {
             ring: building.rings[0] ?? [],
             ...footprintGroundOf(data, building),
+            ...(facade?.walls[0]?.profile.wallColor ? { wallColor: facade.walls[0].profile.wallColor } : {}),
             ...(doors.length ? { doors } : {}),
           };
         }));
@@ -3212,8 +3213,9 @@ export function createThreeWorld(
           continue;
         }
         const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
+        const edgeGround = groundToneFor(builtUp, new THREE.Color());
         const material = effective.surfacePatterns
-          ? withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame)
+          ? withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame, edgeGround)
           : lit;
         for (const piece of pieces) {
           const mesh = new THREE.Mesh(piece, material);
