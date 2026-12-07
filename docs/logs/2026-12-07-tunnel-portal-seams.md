@@ -1,7 +1,7 @@
 # Tunnel portals framed, tube ceilings tilted with the road, tube light toned down
 
 Date: 2026-12-07
-Branch: `claude/awesome-cannon-hrbifw` (open, PR 14)
+Branch: `claude/tunnel-portal-seams-17966083798679` (open), after PR 14 merged
 Worktree: none (in place)
 
 ## Scope
