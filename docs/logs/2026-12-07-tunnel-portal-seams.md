@@ -87,6 +87,13 @@ white anywhere, and it is a little lighter between the fittings.
 - **Underground junctions** still draw overlapping ceilings, and a railing stands inside
   one tube junction (seen at the same portals). This is the "underground junctions" gap
   already in `todo/tunnels-and-rails.md`.
+- **Walls in an underground junction still read white**: s3 and s6 are the same there,
+  so they are not lit by the tube's light. They are most likely a cutting's walls, lit by
+  the sun, under another way's tube ceiling. Part of the underground-junctions gap.
+- **A thin cream line at the side of one portal's opening** (the first portal's front view)
+  is not the sky. It is a lit surface, most likely the tube's own wall just inside,
+  seen edge-on and lit brighter than the shaded cutting wall beside it. With the toned-down
+  light it went from about 230 to 216 RGB.
 - **A frame stops up to 0.25 m short of a slip road**, and the stop is a single step. A
   slip road that bends away right at the mouth can leave part of that side unframed. That
   wall is opened there for the junction anyway.
@@ -115,7 +122,12 @@ Unit tests added:
   - the tube is never lit past 1.05
 
 Before and after views of the same three portals were taken in the browser (`?dev=1`,
-18.0683 59.3206).
+18.0683 59.3206). Compared with before (s3):
+
+- The first frame version (s4) put two slabs in a slip road's lanes. The clipped one (s6)
+  has none.
+- The overlapping grey ceiling slabs over the junction behind the first portal now read as
+  one surface.
 
 ## Follow-ups
 
