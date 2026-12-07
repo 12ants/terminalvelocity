@@ -31,6 +31,12 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   497784952 into one sheet, and their grade kinks (0.06 to 0.09) fall at different
   points. Near (-8241, 13, -1087) two deck pieces overlap 0.5 m apart and the parapets
   are broken up. Blend per carriageway or smooth the kinks first.
+- ~~**Decks and ribbons over the ground's own carriageway**~~ Fixed 2026-12-07
+  ([log](../logs/2026-12-07-decks-colliders-railings.md)): a ramp's deck and ribbon are
+  drawn only where it leaves the ground (`offGradeSpans`); railings are cut into sections
+  that stay within 1.5 cm of a smoothed line. Left: about 58 of 887 railing joints at the
+  Nacka interchange still turn over 12 degrees, at gore noses tighter than the 0.4 m corner
+  cut rounds.
 - **`vehicle-enter.spec.ts` fails** (seen 2026-11-08): after clicking ENTER beside the
   spawned car the player stays on foot. It fails the same way at 440ac84, so it predates
   the 2026-11-07 title and pavement work; bisect further back.

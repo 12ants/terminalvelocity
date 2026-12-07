@@ -340,3 +340,26 @@ describe('deck sheets', () => {
     expect(higher.heightAt(0, 6.5)).toBeCloseTo(7, 6);
   });
 });
+
+describe('deck sheets drawn over spans', () => {
+  it('lays no slab over the stretch of a ramp at grade, which the ground draws', () => {
+    const points = [0, 20, 40, 60, 80].map((x) => ({ x, z: 0 }));
+    // On the ground to x=40, then climbing to 4m at x=80.
+    const liftAt = (along: number) => Math.max(0, (along - 40) / 10);
+    const ramp: DeckWay = {
+      road: { id: 'ramp', kind: 'primary', width: 8, points },
+      points,
+      heightAt: (along) => liftAt(along),
+      liftAt,
+      thicknessAt: () => 0.4,
+      spans: [[1, 4]],
+    };
+    const [sheet] = plan([ramp]);
+    let minX = Infinity;
+    for (let at = 0; at < sheet.surface.length; at += 3) minX = Math.min(minX, sheet.surface[at]);
+    // From the last sample at grade, less the strip's rounded end, not from the road's start.
+    expect(minX).toBeGreaterThan(20 - 4 - 0.5);
+    expect(topAt(sheet.geometry, 5, 0)).toBeNull();
+    expect(topAt(sheet.geometry, 70, 0)).toBeCloseTo(3, 1);
+  });
+});

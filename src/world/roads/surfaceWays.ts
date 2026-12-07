@@ -97,6 +97,30 @@ function liftedStretches(profile: RoadElevationProfile, base: number): Array<{ p
   return stretches;
 }
 
+/**
+ * The runs of a profiled road's samples that a deck is drawn over, as inclusive sample
+ * index ranges: each stretch off its grade, and the segment either side of it that climbs
+ * out of the run at grade. The run at grade is the ground surface's (gradeRuns); drawn as
+ * deck as well, a ramp laid a slab a few centimetres over the ground's own carriageway the
+ * length of its approach, and the two showed through each other in patches, the slab's
+ * concrete walls standing out of the road along its edges. The climbing segment is both:
+ * the surface ends one sample into the climb, at the ground, and the deck rises over it.
+ */
+export function offGradeSpans(profile: RoadElevationProfile, base: number): Array<[number, number]> {
+  const { samples } = profile;
+  const atGrade = samples.map((sample) => Math.abs(sample.height - (sample.grade ?? base)) <= GRADE_TOLERANCE);
+  const spans: Array<[number, number]> = [];
+  let index = 0;
+  while (index < samples.length) {
+    if (atGrade[index]) { index += 1; continue; }
+    let end = index;
+    while (end + 1 < samples.length && !atGrade[end + 1]) end += 1;
+    spans.push([Math.max(0, index - 1), Math.min(samples.length - 1, end + 1)]);
+    index = end + 1;
+  }
+  return spans;
+}
+
 /** The first `length` metres of `points`. */
 function firstMetres(points: readonly LocalPoint[], length: number): LocalPoint[] {
   const out: LocalPoint[] = [points[0]];

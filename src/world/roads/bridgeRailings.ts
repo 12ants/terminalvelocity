@@ -110,6 +110,112 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+/** How far a section, a straight run, may stand off the line it follows, metres. A section
+ * as long as SECTION_LENGTH round a 10 m bend stood 11cm off it, and the next one turned
+ * 17 degrees from it: round a deck's corners the parapet was a ring of blocks with a
+ * wedge of light between each two. At this, a section round that bend is a metre long and
+ * the turn from one to the next 6 degrees. */
+const SECTION_SAG = 0.015;
+/** No section shorter than this, however tight the bend: a shorter block is gravel. */
+const MIN_SECTION = 0.6;
+/** Corners of the line rounded off this far along each side at most, twice over: the
+ * railing stands RAILING_INSET in from the deck's edge, and cut further an inside corner
+ * stepped off it. */
+const CORNER_CUT = 0.4;
+/** Spacing the line is walked at to find where to cut it. */
+const WALK_STEP = 0.25;
+/** The longest piece tested as one straight run: each test reads every point along it, and
+ * a straight railing hundreds of metres long tested as one was its length squared. */
+const MAX_PIECE = 24;
+
+/**
+ * `line` with its corners rounded and cut into runs no longer than `spacing` that stand
+ * within SECTION_SAG of it, plan and height alike: every field of a point interpolated
+ * along the line where it falls. A rounded corner's points lie on the line's own
+ * segments, so a point's height there is the deck's. The ends stay where they were.
+ */
+function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly T[], spacing: number): T[] {
+  if (line.length < 2) return line.slice();
+  const keys = Object.keys(line[0]).filter((key) => typeof (line[0] as Record<string, unknown>)[key] === 'number') as Array<keyof T>;
+  const mix = (a: T, b: T, t: number): T => {
+    const out = { ...a };
+    for (const key of keys) (out[key] as number) = lerp(a[key] as number, b[key] as number, t);
+    return out;
+  };
+  // Chaikin's corner cutting, its cut capped at CORNER_CUT.
+  let points: T[] = line.slice();
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next: T[] = [points[0]];
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const a = points[index];
+      const b = points[index + 1];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const t = length > 1e-9 ? Math.min(0.25, CORNER_CUT / length) : 0;
+      if (index > 0) next.push(mix(a, b, t));
+      if (index < points.length - 2) next.push(mix(a, b, 1 - t));
+    }
+    next.push(points[points.length - 1]);
+    points = next;
+  }
+  // Walked at WALK_STEP, then cut greedily: each run as long as it can be and still
+  // within SECTION_SAG of every point it passes.
+  const walked: T[] = [points[0]];
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index];
+    const b = points[index + 1];
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / WALK_STEP));
+    for (let step = 1; step <= steps; step += 1) walked.push(mix(a, b, step / steps));
+  }
+  const along: number[] = [0];
+  for (let index = 1; index < walked.length; index += 1) {
+    along.push(along[index - 1] + Math.hypot(walked[index].x - walked[index - 1].x, walked[index].z - walked[index - 1].z));
+  }
+  const off = (from: number, to: number) => {
+    const a = walked[from];
+    const b = walked[to];
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const length2 = dx * dx + dy * dy + dz * dz;
+    let worst = 0;
+    for (let index = from + 1; index < to; index += 1) {
+      const p = walked[index];
+      const t = length2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / length2)) : 0;
+      worst = Math.max(worst, Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t, p.z - a.z - dz * t));
+    }
+    return worst;
+  };
+  // The pieces straight enough to be cut evenly, each as long as it can be and still
+  // within SECTION_SAG of every point it passes; then each cut into equal runs about
+  // `spacing` long, as a straight line always was.
+  const last = walked.length - 1;
+  const breaks = [0];
+  while (breaks[breaks.length - 1] < last) {
+    const from = breaks[breaks.length - 1];
+    let to = from + 1;
+    while (to < last && along[to + 1] - along[from] <= MAX_PIECE
+      && (along[to + 1] - along[from] <= MIN_SECTION || off(from, to + 1) <= SECTION_SAG)) to += 1;
+    // Two pieces that are one straight run are one piece, so a long straight railing is cut
+    // evenly from end to end, not a piece at a time.
+    if (breaks.length >= 2 && off(breaks[breaks.length - 2], to) <= SECTION_SAG) breaks[breaks.length - 1] = to;
+    else breaks.push(to);
+  }
+  const out: T[] = [walked[0]];
+  for (let piece = 1; piece < breaks.length; piece += 1) {
+    const from = breaks[piece - 1];
+    const to = breaks[piece];
+    const length = along[to] - along[from];
+    const runs = Math.max(1, Math.round(length / spacing));
+    let at = from;
+    for (let run = 1; run < runs; run += 1) {
+      const target = along[from] + (length * run) / runs;
+      while (at < to && along[at + 1] <= target) at += 1;
+      const span = along[at + 1] - along[at];
+      out.push(span > 1e-9 ? mix(walked[at], walked[at + 1], (target - along[at]) / span) : walked[at]);
+    }
+    out.push(walked[to]);
+  }
+  return out;
+}
+
 /**
  * Samples one edge of the deck at post spacing: the mitered edge offset pulled in by
  * `RAILING_INSET`, the profile's own height, and the parapet height that lift earns.
@@ -144,23 +250,7 @@ function sampleEdge(
     height: railingHeightForLift(lifts[index]),
   }));
 
-  const samples: RailPoint[] = [];
-  for (let index = 0; index < edge.length - 1; index += 1) {
-    const a = edge[index];
-    const b = edge[index + 1];
-    const span = Math.hypot(b.x - a.x, b.z - a.z);
-    const steps = Math.max(1, Math.round(span / spacing));
-    for (let step = 0; step < steps; step += 1) {
-      const t = step / steps;
-      samples.push({
-        x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t),
-        height: lerp(a.height, b.height, t),
-      });
-    }
-  }
-  const last = edge[edge.length - 1];
-  if (last) samples.push({ ...last });
-  return samples;
+  return smoothRun(edge, spacing);
 }
 
 interface Vec3 { x: number; y: number; z: number }
@@ -325,26 +415,14 @@ function* lineSamplesJob(
   const samples: RailPoint[] = [];
   const heightAt = (lift: number, x: number, y: number, z: number) =>
     (lift >= minLift && !open(x, y, z) ? railingHeightForLift(lift, ramp.start, ramp.full) : 0);
-  for (let index = 0; index < line.length - 1; index += 1) {
+  for (const point of smoothRun(line, spacing)) {
     if (lineSamplesSinceYield >= POSTS_PER_YIELD) {
       lineSamplesSinceYield = 0;
       yield;
     }
-    const a = line[index];
-    const b = line[index + 1];
-    const span = Math.hypot(b.x - a.x, b.z - a.z);
-    const steps = Math.max(1, Math.round(span / spacing));
-    lineSamplesSinceYield += steps;
-    for (let step = 0; step < steps; step += 1) {
-      const t = step / steps;
-      const x = lerp(a.x, b.x, t);
-      const y = lerp(a.y, b.y, t);
-      const z = lerp(a.z, b.z, t);
-      samples.push({ x, y, z, height: heightAt(lerp(a.lift, b.lift, t), x, y, z) });
-    }
+    lineSamplesSinceYield += 1;
+    samples.push({ x: point.x, y: point.y, z: point.z, height: heightAt(point.lift, point.x, point.y, point.z) });
   }
-  const end = line[line.length - 1];
-  if (end) samples.push({ x: end.x, y: end.y, z: end.z, height: heightAt(end.lift, end.x, end.y, end.z) });
   return samples;
 }
 

@@ -68,6 +68,10 @@ export interface DeckWay {
   sidewalks?: ReadonlyArray<readonly LocalPoint[]>;
   /** A footway or cycle track beside a street's deck: one sheet with it, its sidewalk. */
   footway?: boolean;
+  /** The runs of `points` the deck is drawn over, as inclusive index ranges
+   * (surfaceWays.ts's offGradeSpans); the whole way when absent. The rest of the way is on
+   * the ground, and the ground's surface draws it. */
+  spans?: ReadonlyArray<readonly [number, number]>;
 }
 
 /** A footway mapped on a deck of its own, beside which a street's deck has no sidewalk. */
@@ -541,6 +545,8 @@ export function* planDeckSheetsJob(
           mixer.mix(ways[way].thicknessAt(along));
         }
         for (const line of ways[way].sidewalks ?? []) for (const point of line) { mixer.mix(point.x); mixer.mix(point.z); }
+        for (const [from, to] of ways[way].spans ?? []) { mixer.mix(from); mixer.mix(to); }
+        mixer.mix(ways[way].spans ? -2 : -3);
         mixer.mix(-1);
       }
       for (const other of [...partners].sort((a, b) => a - b)) {
@@ -574,10 +580,14 @@ export function* planDeckSheetsJob(
     const byWidth = new Map<number, Array<readonly LocalPoint[]>>();
     for (const way of group) {
       const width = Math.round((ways[way].road.width / 2 + CLOSE_RADIUS) * 100) / 100;
+      const { points, spans } = ways[way];
+      const drawn = spans ? spans.map(([from, to]) => points.slice(from, to + 1)).filter((line) => line.length >= 2) : [points];
+      if (drawn.length === 0) continue;
       const lines = byWidth.get(width);
-      if (lines) lines.push(ways[way].points);
-      else byWidth.set(width, [ways[way].points]);
+      if (lines) lines.push(...drawn);
+      else byWidth.set(width, drawn);
     }
+    if (byWidth.size === 0) continue;
     // A slice for each step: an interchange's sheet took one of 30-40ms in one.
     const strips: Array<ClipPaths[number]> = [];
     for (const [width, lines] of byWidth) {

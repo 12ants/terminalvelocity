@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RoadElevationProfile } from '@/world/roads/roadElevationProfile';
 import { PAVED_FOOTWAY_KIND, PIER_KIND } from '@/world/roads/roadStyle';
-import { passageMouths, surfaceWaysFor, type SurfaceWayContext } from '@/world/roads/surfaceWays';
+import { offGradeSpans, passageMouths, surfaceWaysFor, type SurfaceWayContext } from '@/world/roads/surfaceWays';
 import { onCarriageway, planRoadSurface, planTileSidewalk, pointInPolygons } from '@/world/roads/roadSurface';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -172,5 +172,20 @@ describe('passageMouths', () => {
     expect(passageMouths([street], [back])).toEqual([]);
     // A hidden footpath is no mouth for a street.
     expect(passageMouths([street], [{ ...passage, kind: 'path' }])).toEqual([]);
+  });
+});
+
+describe('offGradeSpans', () => {
+  it('spans each stretch off grade and the segment climbing into it from each run at grade', () => {
+    const way = road('ramp', 'primary', line(0, 90));
+    // At grade to x=20, up and back down to x=60, at grade again, then up to the end.
+    const profile = profileOf(way, [0, 0, 0, 1, 2, 1, 0, 0, 0, 1.5]);
+    expect(offGradeSpans(profile, BASE)).toEqual([[2, 6], [8, 9]]);
+  });
+
+  it('spans nothing of a road at grade, and the whole of one off it end to end', () => {
+    const way = road('flat', 'primary', line(0, 40));
+    expect(offGradeSpans(profileOf(way, [0, 0.01, 0, 0.02, 0]), BASE)).toEqual([]);
+    expect(offGradeSpans(profileOf(way, [3, 3, 3, 3, 3]), BASE)).toEqual([[0, 4]]);
   });
 });
