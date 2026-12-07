@@ -86,7 +86,7 @@ railing.
 
 ```
 pnpm check      # lint and tsc clean; Vitest 313 files, 3674 passed, 3 skipped
-pnpm test:lean  # see below
+pnpm test:lean  # check as above, then the @lean Playwright slice: 10 passed (8.7m)
 pnpm perf:build -- --location "Gamla Stan" --runs 3
                 # before: builds 4890/4454/3555 ms, 6363/6361/6361 slices, worst 78/73/44 ms
                 # after:  builds 5165/4136/4371 ms, 6366/6365/6365 slices, worst 63/64/46 ms
