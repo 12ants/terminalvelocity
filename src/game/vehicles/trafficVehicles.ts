@@ -30,18 +30,18 @@ export interface TrafficModel {
 export const TRAFFIC_MODELS: readonly TrafficModel[] = [
   { file: 'car_toyota_ae86.glb', label: 'Toyota AE86', length: 4.2 },
   { file: 'car_volkswagen_golf.glb', label: 'Volkswagen Golf', length: 4.0 },
-  { file: 'car_peugeot_106_1996.glb', label: 'Peugeot 106', length: 3.6 },
+  { file: 'car_volkswagen_golf2.glb', label: 'Volkswagen Golf II', length: 4.0 },
+  { file: 'car_peugeot_504.glb', label: 'Peugeot 504', length: 4.5 },
+  { file: 'car_muscle.glb', label: 'Muscle car', length: 4.7 },
   { file: 'car_toyota_carina_1984.glb', label: 'Toyota Carina', length: 4.4 },
   { file: 'car_1984_toyota_carina.glb', label: 'Toyota Carina', length: 4.4 },
   { file: 'car_dmc_delorean_1981.glb', label: 'DeLorean', length: 4.2 },
   { file: 'car_saab_9009_old.glb', label: 'Saab 9009', length: 4.5 },
   { file: 'car_shenmue.glb', label: 'Shenmue car', length: 4.5 },
-  { file: 'car_volkswagen_sharan_2000.glb', label: 'Volkswagen Sharan', length: 4.6 },
   { file: 'car_1991_mitsubishi_space_wagon.glb', label: 'Space Wagon', length: 4.5 },
   { file: 'car_rv_toyota.glb', label: 'Toyota RV', length: 5.4 },
   { file: 'rv_generic.glb', label: 'Motorhome', length: 6.0 },
   { file: 'rv_ps1_spec.glb', label: 'Motorhome', length: 5.6 },
-  { file: 'bus_sl_2.glb', label: 'SL bus', length: 11.0 },
   { file: 'bus_sl_red.glb', label: 'SL bus', length: 11.0 },
 ];
 
@@ -192,6 +192,14 @@ export function fixTrafficMaterial(
   if (specGloss?.diffuseFactor && 'color' in result && result.color instanceof THREE.Color) {
     const [r, g, b] = specGloss.diffuseFactor;
     result.color.setRGB(r, g, b, THREE.SRGBColorSpace);
+  }
+  // Transmission triggers a second full-scene render pass in three.js every frame; keep
+  // transmissive car glass (Peugeot 504) as plain alpha-blended transparency instead.
+  if (result instanceof THREE.MeshPhysicalMaterial && result.transmission > 0) {
+    result.transmission = 0;
+    result.transparent = true;
+    result.opacity = Math.min(result.opacity, 0.35);
+    result.depthWrite = false;
   }
   if (result.transparent && result.opacity >= 0.99) {
     result.transparent = false;

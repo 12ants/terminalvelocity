@@ -2852,20 +2852,20 @@ function WorldScene({
           shots: combat.weapon.shots,
           lastHit: combat.lastHit(),
           enemyList: combat.director.enemies.filter((enemy) => enemy.diedAt === null).map((enemy) => ({
-            id: enemy.id, x: enemy.x, z: enemy.z, hp: enemy.hp,
+            id: enemy.id, kind: enemy.kind, x: enemy.x, z: enemy.z, hp: enemy.hp,
             distance: Math.hypot(enemy.x - walker.position.x, enemy.z - walker.position.z),
           })),
         };
       },
       give: (item, count) => isItemId(item) && Number.isInteger(count) && count > 0 && takeItems([{ item, count }]),
       inventory: () => inventoryRef.current,
-      spawnAhead: (distance) => {
+      spawnAhead: (distance, kind) => {
         const walker = personRef.current;
         if (!walker || controlRef.current.mode !== 'foot') return false;
         const heading = personHeadingRef.current;
         combat.spawnEnemyAt(
           walker.position.x + Math.sin(heading) * distance, walker.position.z + Math.cos(heading) * distance,
-          walker.position.x, walker.position.z, simTicksRef.current * SIMULATION.fixedDt,
+          walker.position.x, walker.position.z, simTicksRef.current * SIMULATION.fixedDt, kind,
         );
         return true;
       },

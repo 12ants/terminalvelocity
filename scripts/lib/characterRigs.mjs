@@ -162,4 +162,21 @@ export const CHARACTER_RIGS = [
     // each such piece to its arm whole (armPieces).
     armSplay: 4,
   },
+  {
+    // No rig at all: an A-posed low-poly mesh (with separate sunglasses on the head),
+    // already facing +z. Landmarks measured from vertex slices in the baked 1.75 m frame.
+    id: 'dude',
+    source: 'dude.glb',
+    bones: [],
+    joints: {},
+    landmarks: {
+      neck: [0, 1.50, 0.01],
+      shoulderL: [0.21, 1.38, -0.04], elbowL: [0.30, 1.15, -0.07], wristL: [0.39, 0.92, -0.04],
+      hipL: [0.11, 0.85, 0], kneeL: [0.16, 0.47, -0.03], ankleL: [0.21, 0.12, -0.05],
+    },
+    armSplay: 5,
+    // Wide enough to capture the back of the blocky hands (z ~ -0.11) without reaching the torso.
+    armRadius: 0.14,
+    armInner: 0.85,
+  },
 ];

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { createCombatSystem, type CombatTickInput, type CombatVehicle, type CombatWorld } from '@/game/combat/combatSystem';
-import { ENEMY } from '@/game/combat/enemies';
+import { ENEMY, ENEMY_SPECS } from '@/game/combat/enemies';
 import { hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, VEHICLE_HEALTH } from '@/game/combat/health';
 import { WEAPONS, type WeaponKind } from '@/game/combat/weapons';
 import type { ItemStack } from '@/game/inventory/inventory';
@@ -582,5 +582,37 @@ describe('enemies', () => {
     combat.spawnEnemyAt(0, 1.2, 0, 0, now());
     run(3, { enemiesOn: true, onFoot: false });
     expect(combat.health.hp).toBe(PLAYER_HEALTH.max);
+  });
+
+  it('mixes bearmen into spawns up to the cap and lets weapons and cars kill them', () => {
+    const { physics, combat, run, now } = setup();
+    // random() = 0 always rolls bearman until maxBearmen are alive, then boxes.
+    run(ENEMY.spawnInterval * 3 + DT * 3, { enemiesOn: true, random: () => 0 });
+    const bearmen = combat.director.enemies.filter((e) => e.kind === 'bearman');
+    const boxes = combat.director.enemies.filter((e) => e.kind === 'box');
+    expect(bearmen).toHaveLength(ENEMY.maxBearmen);
+    expect(boxes.length).toBeGreaterThanOrEqual(1);
+
+    // Pistol kills a bearman spawned ahead (takes more shots than a box).
+    combat.clearEnemies(now());
+    const bear = combat.spawnEnemyAt(0, 10, 0, 0, now(), 'bearman');
+    combat.selectWeapon('pistol');
+    run(WEAPONS.pistol.cooldown * 2 + DT, { trigger: true, enemiesOn: true });
+    expect(bear.diedAt).toBeNull();
+    expect(bear.hp).toBeLessThan(ENEMY_SPECS.bearman.maxHp);
+    const remainingShots = Math.ceil(bear.hp / WEAPONS.pistol.damage);
+    run(WEAPONS.pistol.cooldown * (remainingShots + 1), { trigger: true, enemiesOn: true });
+    expect(bear.diedAt).not.toBeNull();
+
+    // A fast car runs a bearman over too.
+    const bear2 = combat.spawnEnemyAt(0, 20, 0, 0, now(), 'bearman');
+    const car = createBody({
+      id: 'vehicle:car', mass: 1250, colliders: [collider(box(0.9, 0.6, 2), new THREE.Vector3(0, 0.6, 0))],
+      position: new THREE.Vector3(0, 0, 24), userData: { category: CATEGORY_CAR },
+    });
+    car.linearVelocity.set(0, 0, -12);
+    physics.addBody(car);
+    run(0.5, { enemiesOn: true, onFoot: false });
+    expect(bear2.diedAt).not.toBeNull();
   });
 });

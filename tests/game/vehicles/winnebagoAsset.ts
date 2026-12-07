@@ -26,7 +26,7 @@ const SIZES = { SCALAR: 1, VEC3: 3, VEC4: 4 } as const;
  * name, which several nodes share, in `userData.name`.
  */
 export function loadWinnebagoSkeleton(): THREE.Group {
-  const bytes = readFileSync(resolve(process.cwd(), 'src/assets/models/winnebago.glb'));
+  const bytes = readFileSync(resolve(process.cwd(), 'src/assets/models/vehicles/winnebago.glb'));
   const jsonLength = bytes.readUInt32LE(12);
   const json = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString('utf8')) as GltfJson;
   const bin = bytes.subarray(20 + jsonLength + 8);

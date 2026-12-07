@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 import type { AwningRecord } from './awnings';
 import { addBalconies } from './balconies';
+import { whenStreetArtTextureReady, type StreetArtRecord } from './streetArt';
 import { getOrCreateFacadeMaterial, windowNoiseKey } from './buildingFacade';
 import {
   DOORSTEP_LIFT,
@@ -65,6 +66,10 @@ const WALLS_PER_SLICE = 1_500;
 /** Awnings drawn at most, taken in the caller's (nearest-first) building order. Each is
  * one instance of one draw, but each also casts into the shadow map. */
 const MAX_AWNINGS = 48;
+/** Street-level murals drawn at most, taken nearest-first in one instanced draw. */
+const MAX_STREET_ART = 64;
+/** Metres proud of the facade quad's own outward standoff so a mural never z-fights the wall. */
+const STREET_ART_STANDOFF = 0.025;
 /** A doorstep is a metre or so across and is asked about at one point at a time. */
 const DOORSTEP_GRID_CELL = 4;
 const EMPTY_STATS: TerminalVelocityFacadeRendererStats = {
@@ -110,6 +115,8 @@ export function createFacadeRenderer(
   const meshes: THREE.InstancedMesh[] = [];
   const doorstepMaterials = new Map<string, THREE.MeshStandardMaterial>();
   let awningMaterial: THREE.MeshStandardMaterial | null = null;
+  let streetArtMaterial: THREE.MeshStandardMaterial | null = null;
+  let cancelStreetArtTexture: (() => void) | null = null;
   let stats = { ...EMPTY_STATS };
   let disposed = false;
   /** The doorsteps drawn, as surfaces to stand on: only those, so nothing is stood on
@@ -126,6 +133,8 @@ export function createFacadeRenderer(
   };
 
   const clear = () => {
+    cancelStreetArtTexture?.();
+    cancelStreetArtTexture = null;
     for (const mesh of meshes) {
       group.remove(mesh);
       mesh.dispose();
@@ -186,6 +195,68 @@ export function createFacadeRenderer(
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     meshes.push(mesh);
     group.add(mesh);
+  };
+
+  /** Street-level murals (streetArt.ts) drawn in one instanced mesh, hidden until the
+   * shared session texture has decoded so no blank white square flashes on first load. */
+  const addStreetArt = (buildings: TerminalVelocityFacadeBuilding[]): void => {
+    const murals = collectStreetArt(buildings).slice(0, MAX_STREET_ART);
+    if (murals.length === 0) return;
+    if (!streetArtMaterial) {
+      streetArtMaterial = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.92,
+        metalness: 0,
+        alphaTest: 0.35,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      if (options.lodFade) withLodFade(streetArtMaterial, options.lodFade);
+    }
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    const mesh = new THREE.InstancedMesh(geometry, streetArtMaterial, murals.length);
+    mesh.name = 'terminalvelocity-facades:street-art';
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.visible = streetArtMaterial.map !== null;
+    const matrix = new THREE.Matrix4();
+    const along = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    const outward = new THREE.Vector3();
+    const standoff = WALL_OUTWARD_STANDOFF + STREET_ART_STANDOFF;
+    murals.forEach((mural, index) => {
+      const { wall } = mural;
+      const alongX = Math.cos(wall.yaw);
+      const alongZ = Math.sin(wall.yaw);
+      const offset = mural.centerX - wall.width / 2;
+      const baseY = wall.centerY - wall.height / 2;
+      along.set(alongX, 0, alongZ).multiplyScalar(mural.size);
+      up.set(0, mural.size, 0);
+      outward.set(wall.outwardX, 0, wall.outwardZ);
+      matrix.makeBasis(along, up, outward);
+      matrix.setPosition(
+        wall.centerX + alongX * offset + wall.outwardX * standoff,
+        baseY + mural.bottomY + mural.size / 2,
+        wall.centerZ + alongZ * offset + wall.outwardZ * standoff,
+      );
+      mesh.setMatrixAt(index, matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    meshes.push(mesh);
+    group.add(mesh);
+    if (!mesh.visible) {
+      const material = streetArtMaterial;
+      cancelStreetArtTexture = whenStreetArtTextureReady((texture) => {
+        if (disposed) return;
+        if (material.map !== texture) {
+          material.map = texture;
+          material.needsUpdate = true;
+        }
+        mesh.visible = true;
+      });
+    }
   };
 
   function* replaceJob(
@@ -275,6 +346,7 @@ export function createFacadeRenderer(
         };
       }, { cellMeters: DOORSTEP_GRID_CELL });
     }
+    addStreetArt(detailed);
     if (withSecondary) {
       yield;
       addAwnings(detailed);
@@ -318,6 +390,8 @@ export function createFacadeRenderer(
       doorstepMaterials.clear();
       awningMaterial?.dispose();
       awningMaterial = null;
+      streetArtMaterial?.dispose();
+      streetArtMaterial = null;
       stats = { ...EMPTY_STATS };
     },
   };
@@ -908,6 +982,21 @@ export function collectAwnings(buildings: TerminalVelocityFacadeBuilding[]): Awn
     }
   }
   return awnings;
+}
+
+interface StreetArtPlacement extends StreetArtRecord {
+  wall: TerminalVelocityFacadeWall;
+}
+
+/** Every street-level mural the records place (streetArt.ts), with its wall. */
+export function collectStreetArt(buildings: TerminalVelocityFacadeBuilding[]): StreetArtPlacement[] {
+  const murals: StreetArtPlacement[] = [];
+  for (const building of buildings) {
+    for (const wall of building.walls) {
+      if (wall.streetArt) murals.push({ ...wall.streetArt, wall });
+    }
+  }
+  return murals;
 }
 
 /**

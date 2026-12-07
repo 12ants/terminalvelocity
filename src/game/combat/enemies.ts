@@ -1,5 +1,6 @@
 /**
- * The enemies: boxes that turn up out of sight round the walker and close in on it.
+ * The enemies: red boxes and heavy axe-wielding bearmen that turn up out of sight round
+ * the walker and close in on it.
  *
  * Rudimentary on purpose. An enemy has no pathfinding: it heads straight for the walker
  * and slides along whatever is in the way, through the same character controller the
@@ -10,24 +11,99 @@
  * so it is tested without a scene or a physics world.
  */
 
+export type EnemyKind = 'box' | 'bearman';
+
+export type EnemyMoveState = 'idle' | 'walk' | 'sprint';
+
+export interface EnemySpec {
+  /** Horizontal collider radius, metres. */
+  radius: number;
+  /** Full standing height, metres, for roof clearance and rendering scale. */
+  height: number;
+  /** Height above feet of the aim/hit sphere centre, metres. */
+  hitCenterY: number;
+  /** Gun hit sphere radius, metres. */
+  hitRadius: number;
+  maxHp: number;
+  /** Base chase speed, m/s. */
+  speed: number;
+  /** Speed when charging within `sprintRange`, m/s. */
+  sprintSpeed: number;
+  /** Distance from the walker within which the enemy shifts up to `sprintSpeed`, metres
+   * (0 for enemies with one speed). */
+  sprintRange: number;
+  /** rad/s an enemy turns toward its target. */
+  turnRate: number;
+  /** Gap, metres, between the enemy's edge and the walker's at which it lands a hit. */
+  contactGap: number;
+  contactDamage: number;
+  /** Seconds between one enemy's hits while it stays in contact. */
+  attackInterval: number;
+  /** Metres either side of the walker's height an enemy can still reach it from. */
+  contactHeight: number;
+  /** Multiplier on knockback velocity from hits and shoves (heavier enemies budge less). */
+  knockbackScale: number;
+  /** Minimum centre-to-centre separation from other enemies, metres. */
+  separation: number;
+}
+
+export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
+  box: {
+    radius: 0.45,
+    height: 0.9,
+    hitCenterY: 0.45,
+    hitRadius: 0.54,
+    maxHp: 60,
+    speed: 3.4,
+    sprintSpeed: 3.4,
+    sprintRange: 0,
+    turnRate: 5,
+    contactGap: 0.35,
+    contactDamage: 12,
+    attackInterval: 0.9,
+    contactHeight: 1.6,
+    knockbackScale: 1,
+    separation: 1.1,
+  },
+  bearman: {
+    radius: 0.55,
+    height: 2.2,
+    hitCenterY: 1.15,
+    hitRadius: 0.85,
+    maxHp: 150,
+    // Stalks at a slow lumber from afar, then raises its axe and sprints inside 14 m
+    // (faster than a walk, still outrunnable by the walker's sprint).
+    speed: 2.6,
+    sprintSpeed: 4.2,
+    sprintRange: 14,
+    turnRate: 4.2,
+    contactGap: 0.55,
+    contactDamage: 24,
+    attackInterval: 1.15,
+    contactHeight: 2.2,
+    knockbackScale: 0.4,
+    separation: 1.35,
+  },
+};
+
 export const ENEMY = {
   /** Edge of the box, metres. */
   size: 0.9,
-  maxHp: 60,
+  maxHp: ENEMY_SPECS.box.maxHp,
   /** m/s. Under the walker's 5 m/s walk, so walking away gains ground and running away
    * loses them; standing still to aim lets them close. */
-  speed: 3.4,
+  speed: ENEMY_SPECS.box.speed,
   /** rad/s an enemy turns toward its target, so a box sidestepped swings round rather
    * than snapping to face the new heading. */
-  turnRate: 5,
+  turnRate: ENEMY_SPECS.box.turnRate,
   /** Gap, metres, between the box's face and the walker's at which it lands a hit. */
-  contactGap: 0.35,
-  contactDamage: 12,
+  contactGap: ENEMY_SPECS.box.contactGap,
+  contactDamage: ENEMY_SPECS.box.contactDamage,
   /** Seconds between one enemy's hits while it stays in contact. */
-  attackInterval: 0.9,
+  attackInterval: ENEMY_SPECS.box.attackInterval,
   /** Metres either side of the walker's height an enemy can still reach it from. Taller
    * than a box, shorter than a storey: one on the street cannot hit a walker on a roof. */
-  contactHeight: 1.6,
+  contactHeight: ENEMY_SPECS.box.contactHeight,
   /** Ring, metres round the walker, new enemies are placed in: past the edge of what a
    * chase camera shows at street level, close enough to arrive within ten seconds. */
   spawnMinRadius: 24,
@@ -35,15 +111,18 @@ export const ENEMY = {
   /** Seconds between spawns while fewer than `maxAlive` are up. */
   spawnInterval: 2.2,
   maxAlive: 8,
+  /** Share of spawns that turn up as a bearman, up to `maxBearmen` alive at once. */
+  bearmanSpawnShare: 0.3,
+  maxBearmen: 2,
   /** Further than this from the walker an enemy is dropped: left behind by a car, or the
    * walker teleported away. */
   despawnRadius: 110,
-  /** Seconds a killed box takes to shrink away. */
+  /** Seconds a killed enemy takes to shrink/fall away. */
   dyingSeconds: 0.7,
   /** 1/s at which a shove dies away. */
   knockDecay: 6,
   /** Centres closer than this push apart, so a crowd forms a ring rather than one box. */
-  separation: 1.1,
+  separation: ENEMY_SPECS.box.separation,
   /** How far, metres, an enemy can step up onto higher ground in one tick's worth of
    * movement; more than that is a wall, and the controller already stopped it there. */
   stepUp: 0.6,
@@ -57,12 +136,15 @@ export const ENEMY = {
 
 export interface Enemy {
   id: number;
+  kind: EnemyKind;
   x: number;
-  /** Ground under the box's centre: the box stands on it. */
+  /** Ground under the enemy's centre: it stands on it. */
   y: number;
   z: number;
   heading: number;
   hp: number;
+  maxHp: number;
+  moveState: EnemyMoveState;
   knockX: number;
   knockZ: number;
   /** Clock seconds before which it cannot land another hit. */
@@ -84,7 +166,7 @@ export interface EnemyWorld {
   /** Ground height at a point, no higher than `maxHeight`. */
   groundAt(x: number, z: number, maxHeight?: number): number;
   /** A move from where the enemy stands to the desired point, resolved against walls. */
-  move(feetY: number, fromX: number, fromZ: number, toX: number, toZ: number): { x: number; z: number };
+  move(feetY: number, fromX: number, fromZ: number, toX: number, toZ: number, radius?: number): { x: number; z: number };
 }
 
 export interface EnemyTarget {
@@ -119,6 +201,20 @@ export function aliveCount(director: EnemyDirector): number {
   return count;
 }
 
+export function aliveCountByKind(director: EnemyDirector, kind: EnemyKind): number {
+  let count = 0;
+  for (const enemy of director.enemies) if (isAlive(enemy) && enemy.kind === kind) count += 1;
+  return count;
+}
+
+/** Chooses the next enemy kind: a bearman bruiser up to `maxBearmen` alive, otherwise a box. */
+export function pickSpawnKind(director: EnemyDirector, random: () => number): EnemyKind {
+  if (aliveCountByKind(director, 'bearman') < ENEMY.maxBearmen && random() < ENEMY.bearmanSpawnShare) {
+    return 'bearman';
+  }
+  return 'box';
+}
+
 /** Whether a new enemy is due: fewer than the cap up, the interval passed, not paused. */
 export function wantsSpawn(director: EnemyDirector, now: number): boolean {
   return now >= director.nextSpawnAt && now >= director.pausedUntil && aliveCount(director) < ENEMY.maxAlive;
@@ -141,14 +237,19 @@ export function addEnemy(
   faceX: number,
   faceZ: number,
   now: number,
+  kind: EnemyKind = 'box',
 ): Enemy {
+  const spec = ENEMY_SPECS[kind];
   const enemy: Enemy = {
     id: director.nextId,
+    kind,
     x,
     y,
     z,
     heading: Math.atan2(faceX - x, faceZ - z),
-    hp: ENEMY.maxHp,
+    hp: spec.maxHp,
+    maxHp: spec.maxHp,
+    moveState: 'walk',
     knockX: 0,
     knockZ: 0,
     nextAttackAt: now,
@@ -157,7 +258,7 @@ export function addEnemy(
     spawnedAt: now,
     detourUntil: Number.NEGATIVE_INFINITY,
     detourStartedAt: Number.NEGATIVE_INFINITY,
-    // Alternating by id, so two boxes stopped by the same wall go round it both ways.
+    // Alternating by id, so two enemies stopped by the same wall go round it both ways.
     detourSide: director.nextId % 2 === 0 ? 1 : -1,
   };
   director.nextId += 1;
@@ -167,8 +268,9 @@ export function addEnemy(
 }
 
 /**
- * Takes `amount` off an enemy and shoves it along (dirX, dirZ) at `knockback` m/s.
- * Returns true if this hit killed it; a box already dying takes nothing.
+ * Takes `amount` off an enemy and shoves it along (dirX, dirZ) at `knockback` m/s (scaled
+ * by the kind's knockback resistance). Returns true if this hit killed it; one already
+ * dying takes nothing.
  */
 export function damageEnemy(
   director: EnemyDirector,
@@ -184,8 +286,9 @@ export function damageEnemy(
   enemy.hitAt = now;
   const length = Math.hypot(dirX, dirZ);
   if (length > 1e-6) {
-    enemy.knockX += (dirX / length) * knockback;
-    enemy.knockZ += (dirZ / length) * knockback;
+    const scaled = knockback * ENEMY_SPECS[enemy.kind].knockbackScale;
+    enemy.knockX += (dirX / length) * scaled;
+    enemy.knockZ += (dirZ / length) * scaled;
   }
   if (enemy.hp > 0) return false;
   enemy.diedAt = now;
@@ -195,7 +298,7 @@ export function damageEnemy(
 
 /**
  * One tick: every live enemy turns toward the target and moves on it, shoves decay,
- * crowded boxes push apart, and those in contact land their hits. Returns the damage
+ * crowded enemies push apart, and those in contact land their hits. Returns the damage
  * landed on the target this tick.
  */
 export function stepEnemies(
@@ -205,13 +308,13 @@ export function stepEnemies(
   dt: number,
   world: EnemyWorld,
 ): number {
-  const half = ENEMY.size / 2;
-  const reach = half + target.radius + ENEMY.contactGap;
   const decay = Math.exp(-ENEMY.knockDecay * dt);
   let damage = 0;
 
   for (const enemy of director.enemies) {
     if (!isAlive(enemy)) continue;
+    const spec = ENEMY_SPECS[enemy.kind];
+    const reach = spec.radius + target.radius + spec.contactGap;
     const dx = target.x - enemy.x;
     const dz = target.z - enemy.z;
     const distance = Math.hypot(dx, dz);
@@ -219,26 +322,30 @@ export function stepEnemies(
     const detouring = now < enemy.detourUntil;
     const wanted = Math.atan2(dx, dz) + (detouring ? enemy.detourSide * Math.PI / 2 : 0);
     const turn = wrap(wanted - enemy.heading);
-    const maxTurn = ENEMY.turnRate * dt;
+    const maxTurn = spec.turnRate * dt;
     enemy.heading = wrap(enemy.heading + Math.max(-maxTurn, Math.min(maxTurn, turn)));
 
     // Stops at arm's length rather than pressing into the walker: it is there to hit, not
-    // to shove, and a box inside the walker's own collider would be inside its swing too.
-    const chase = distance > reach * 0.9 ? ENEMY.speed : 0;
+    // to shove, and an enemy inside the walker's own collider would be inside its swing too.
+    const sprinting = spec.sprintRange > 0 && distance <= spec.sprintRange;
+    const moveSpeed = sprinting ? spec.sprintSpeed : spec.speed;
+    const chase = distance > reach * 0.9 ? moveSpeed : 0;
+    enemy.moveState = chase === 0 ? 'idle' : sprinting ? 'sprint' : 'walk';
+
     const vx = Math.sin(enemy.heading) * chase + enemy.knockX;
     const vz = Math.cos(enemy.heading) * chase + enemy.knockZ;
     enemy.knockX *= decay;
     enemy.knockZ *= decay;
     if (vx !== 0 || vz !== 0) {
-      const moved = world.move(enemy.y, enemy.x, enemy.z, enemy.x + vx * dt, enemy.z + vz * dt);
+      const moved = world.move(enemy.y, enemy.x, enemy.z, enemy.x + vx * dt, enemy.z + vz * dt, spec.radius);
       const progress = Math.hypot(moved.x - enemy.x, moved.z - enemy.z);
       enemy.x = moved.x;
       enemy.z = moved.z;
       enemy.y = world.groundAt(enemy.x, enemy.z, enemy.y + ENEMY.stepUp);
       // Stopped while chasing: walk along the wall for a while. Stopped well into the way
       // round as well, a corner: the other way. Not in its first half, which is mostly the
-      // box still turning off the wall it was stopped by, making no headway either.
-      if (chase > 0 && progress < ENEMY.speed * dt * ENEMY.blockedProgress) {
+      // enemy still turning off the wall it was stopped by, making no headway either.
+      if (chase > 0 && progress < moveSpeed * dt * ENEMY.blockedProgress) {
         if (!detouring) {
           enemy.detourStartedAt = now;
           enemy.detourUntil = now + ENEMY.detourSeconds;
@@ -250,9 +357,9 @@ export function stepEnemies(
       }
     }
 
-    if (distance <= reach && Math.abs(target.y - enemy.y) <= ENEMY.contactHeight && now >= enemy.nextAttackAt) {
-      damage += ENEMY.contactDamage;
-      enemy.nextAttackAt = now + ENEMY.attackInterval;
+    if (distance <= reach && Math.abs(target.y - enemy.y) <= spec.contactHeight && now >= enemy.nextAttackAt) {
+      damage += spec.contactDamage;
+      enemy.nextAttackAt = now + spec.attackInterval;
     }
   }
 
@@ -260,7 +367,7 @@ export function stepEnemies(
   return damage;
 }
 
-/** Pushes overlapping live boxes apart, half the overlap each. O(n^2), and n is eight. */
+/** Pushes overlapping live enemies apart, half the overlap each. O(n^2), and n is eight. */
 function separate(enemies: Enemy[]): void {
   for (let i = 0; i < enemies.length; i += 1) {
     const a = enemies[i];
@@ -271,11 +378,12 @@ function separate(enemies: Enemy[]): void {
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const distance = Math.hypot(dx, dz);
-      if (distance >= ENEMY.separation) continue;
-      // Two boxes on exactly the same spot are split along x rather than left stacked.
+      const minSeparation = (ENEMY_SPECS[a.kind].separation + ENEMY_SPECS[b.kind].separation) / 2;
+      if (distance >= minSeparation) continue;
+      // Two enemies on exactly the same spot are split along x rather than left stacked.
       const nx = distance > 1e-6 ? dx / distance : 1;
       const nz = distance > 1e-6 ? dz / distance : 0;
-      const push = (ENEMY.separation - distance) / 2;
+      const push = (minSeparation - distance) / 2;
       a.x -= nx * push;
       a.z -= nz * push;
       b.x += nx * push;

@@ -148,7 +148,7 @@ const MODEL_URLS: Record<GtaVehicleKind, string> = {
   sedan: new URL('../../assets/models/gta/car.glb', import.meta.url).href,
   helicopter: new URL('../../assets/models/gta/heli.glb', import.meta.url).href,
   airplane: new URL('../../assets/models/gta/airplane.glb', import.meta.url).href,
-  winnebago: new URL('../../assets/models/winnebago.glb', import.meta.url).href,
+  winnebago: new URL('../../assets/models/vehicles/winnebago.glb', import.meta.url).href,
   // The ambient cars load through trafficVehicles.ts, never here; this only satisfies the
   // record. instantiateGtaVehicleScene is never called with 'traffic'.
   traffic: new URL('../../assets/models/vehicles/car_toyota_ae86.glb', import.meta.url).href,

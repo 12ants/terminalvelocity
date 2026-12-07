@@ -7,12 +7,13 @@
  */
 import { isDevModeRequested } from '@/game/devMode';
 import type { CombatReading } from './combatSystem';
+import type { EnemyKind } from './enemies';
 import type { Inventory } from '@/game/inventory/inventory';
 import type { ItemId } from '@/game/inventory/items';
 
 export interface TerminalVelocityCombatSnapshot extends CombatReading {
   /** Each enemy still up, and how far it is from the walker. */
-  enemyList: Array<{ id: number; x: number; z: number; hp: number; distance: number }>;
+  enemyList: Array<{ id: number; kind: EnemyKind; x: number; z: number; hp: number; distance: number }>;
   /** Attacks made so far, with any weapon. */
   shots: number;
   /** What the last attack landed on (CombatSystem.lastHit). */
@@ -23,7 +24,7 @@ export interface TerminalVelocityCombatBridge {
   schemaVersion: 1;
   get(): TerminalVelocityCombatSnapshot | null;
   /** Puts an enemy `distance` metres ahead of the walker. False when not on foot. */
-  spawnAhead(distance: number): boolean;
+  spawnAhead(distance: number, kind?: EnemyKind): boolean;
   /** Puts items in the inventory, as a find would: false when they do not fit. */
   give(item: ItemId, count: number): boolean;
   /** What is carried now. */
@@ -58,7 +59,7 @@ export function installCombatDebugBridge({
   const bridge: TerminalVelocityCombatBridge = {
     schemaVersion: 1,
     get: () => get(),
-    spawnAhead: (distance) => spawnAhead(distance),
+    spawnAhead: (distance, kind) => spawnAhead(distance, kind),
     give: (item, count) => give(item, count),
     inventory: () => inventory(),
   };

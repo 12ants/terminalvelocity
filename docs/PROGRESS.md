@@ -8,6 +8,11 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-07: street-level deer murals (`src/assets/art/art_deer.webp`) now appear on ~13%
+  of eligible non-shopfront exterior building walls (`world/buildings/streetArt.ts`),
+  sized 2.0-2.7 m square, keeping clear of doors and following the wall's ground slope,
+  drawn in one alpha-tested instanced mesh with `withLodFade` on every quality tier
+  ([log](logs/2026-12-07-deer-street-art.md)).
 - 2026-12-07: a ramp's deck and ribbon are drawn only where it leaves the ground, so no
   slab lies over the ground's own carriageway; physics stands on the faces each raised road
   is drawn with (more than 5 cm off at 2 of 65,379 points at the Nacka interchange, from
@@ -123,6 +128,16 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Player and vehicles from gta11
 
+- **New vehicles, rigged Dude, and Bearman enemy** (2026-12-07): replaced the three removed
+  traffic library vehicles with Muscle car, Peugeot 504 (stripping `KHR_materials_transmission`
+  in `fixTrafficMaterial` so glass stays single-pass), and Volkswagen Golf II, and updated
+  moved asset paths (`animals/horse.glb`, `vehicles/winnebago.glb`). Baked
+  `src/assets/models/player/dude.glb` onto the boxman's 14-bone skeleton with all 34 clips
+  (`rigged/dude.glb`) and added Dude to `characterCatalog.ts`. Added Bearman
+  (`src/assets/models/npc/bearman.glb`) as a heavy bruiser enemy type mixed into normal
+  spawns (30% share, cap 2 live, 150 HP, 24 dmg, walks from afar and sprints with axe raised
+  inside 14 m), drawn with pooled `SkeletonUtils.clone` instances driven purely from the
+  clock ([log](logs/2026-12-07-vehicles-dude-bearman.md)).
 - **The diver is the default body** (2026-12-05). The ambient parked cars seat the walker
   under their roof (the seat was 0.42 m too high in a hatchback, measured) and draw their
   unlit, see-through and spec-gloss bodies as lit solid paint

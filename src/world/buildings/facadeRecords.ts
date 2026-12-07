@@ -32,6 +32,7 @@ import { classifyFacadeArea, type FacadeAreaKind } from './facadePalette';
 import { sharedWalls } from './partyWalls';
 import { frontageStrip, resolveAwnings, type AwningRecord, type FrontageClear } from './awnings';
 import { resolveBalconies, type BalconyRecord } from './balconies';
+import { resolveStreetArt, type StreetArtRecord } from './streetArt';
 import { resolveDoorStyle } from './doorStyle';
 import {
   MAX_DOG_LEG_STEPS,
@@ -94,6 +95,8 @@ export interface TerminalVelocityFacadeWall {
   litWindow?: number;
   /** A shop's awnings on this wall (awnings.ts). */
   awnings?: AwningRecord[];
+  /** A street-level mural painted on this wall (streetArt.ts). */
+  streetArt?: StreetArtRecord;
   /**
    * The ground along the wall over its base, metres, at its start and its end: a line no
    * window's sill goes under and the plinth rises with (the facade shader). Only on a
@@ -812,7 +815,8 @@ export function buildFacadeRecord(
   const clearOf = (wall: TerminalVelocityFacadeWall): FrontageClear | undefined => (streets
     ? (centerX, width, depth) => !streets.reaches(frontageStrip(wall, centerX, width, depth))
     : undefined);
-  for (const wall of walls) {
+  for (let wallIndex = 0; wallIndex < walls.length; wallIndex += 1) {
+    const wall = walls[wallIndex];
     const clear = clearOf(wall);
     if (wall.door && wall.doorOrnament?.canopyY !== undefined) {
       const ornament = wall.doorOrnament;
@@ -826,6 +830,8 @@ export function buildFacadeRecord(
     }
     const awnings = resolveAwnings(building.id, wall, clear);
     if (awnings.length) wall.awnings = awnings;
+    const streetArt = resolveStreetArt(building.id, wallIndex, wall);
+    if (streetArt) wall.streetArt = streetArt;
   }
   return { id: building.id, centerX: footprint.center.x, centerZ: footprint.center.z, walls, doorOutcome };
 }

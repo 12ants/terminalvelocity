@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY, pruneEnemies, spawnPointAround,
-  stepEnemies, wantsSpawn, type EnemyTarget, type EnemyWorld,
+  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY, ENEMY_SPECS, pickSpawnKind,
+  pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type EnemyTarget, type EnemyWorld,
 } from '@/game/combat/enemies';
 
 const DT = 1 / 60;
@@ -154,5 +154,50 @@ describe('damage', () => {
     expect(director.enemies).toHaveLength(1);
     pruneEnemies(director, 0, 0, -ENEMY.despawnRadius - 1);
     expect(director.enemies).toHaveLength(0);
+  });
+});
+
+describe('bearman enemy type', () => {
+  it('picks bearman up to the live cap and boxes otherwise', () => {
+    const director = createEnemyDirector();
+    expect(pickSpawnKind(director, () => 0.1)).toBe('bearman');
+    expect(pickSpawnKind(director, () => 0.9)).toBe('box');
+    for (let i = 0; i < ENEMY.maxBearmen; i += 1) {
+      addEnemy(director, 20 + i * 5, 0, 0, 0, 0, i, 'bearman');
+    }
+    expect(pickSpawnKind(director, () => 0)).toBe('box');
+  });
+
+  it('stalks at walk speed from afar, charges within sprint range, and idles at reach', () => {
+    const director = createEnemyDirector();
+    const spec = ENEMY_SPECS.bearman;
+    const bear = addEnemy(director, 0, 0, 25, 0, 0, 0, 'bearman');
+    expect(bear.kind).toBe('bearman');
+    expect(bear.hp).toBe(spec.maxHp);
+
+    // At 25 m (outside sprintRange), walks at base speed.
+    run(1, (now) => { stepEnemies(director, walker, now, DT, flat); });
+    expect(bear.moveState).toBe('walk');
+    expect(25 - bear.z).toBeCloseTo(spec.speed, 1);
+
+    // Moved inside sprintRange (10 m), switches to sprint speed.
+    bear.z = 10;
+    run(1, (now) => { stepEnemies(director, walker, now, DT, flat); }, 1);
+    expect(bear.moveState).toBe('sprint');
+    expect(10 - bear.z).toBeCloseTo(spec.sprintSpeed, 1);
+
+    // Closes all the way to arm's length and stops in idle pose.
+    run(5, (now) => { stepEnemies(director, walker, now, DT, flat); }, 2);
+    expect(bear.moveState).toBe('idle');
+  });
+
+  it('hits harder and resists knockback compared to a box', () => {
+    const director = createEnemyDirector();
+    const bear = addEnemy(director, 0, 0, 1.2, 0, 0, 0, 'bearman');
+    const damage = stepEnemies(director, walker, DT, DT, flat);
+    expect(damage).toBe(ENEMY_SPECS.bearman.contactDamage);
+    damageEnemy(director, bear, 20, 0, 1, 10, 1);
+    expect(bear.knockZ).toBeCloseTo(10 * ENEMY_SPECS.bearman.knockbackScale, 6);
+    expect(bear.diedAt).toBeNull();
   });
 });

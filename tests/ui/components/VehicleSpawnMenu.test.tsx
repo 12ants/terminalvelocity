@@ -20,15 +20,15 @@ describe('VehicleSpawnMenu', () => {
     const { onSpawnVehicle } = renderMenu();
     const names = libraryModelNames();
     for (const name of names) expect(screen.getByRole('button', { name: `Spawn ${name}` })).toBeInTheDocument();
-    const bus = names.indexOf('SL bus II');
-    fireEvent.click(screen.getByRole('button', { name: 'Spawn SL bus II' }));
+    const bus = names.indexOf('SL bus');
+    fireEvent.click(screen.getByRole('button', { name: 'Spawn SL bus' }));
     expect(onSpawnVehicle).toHaveBeenCalledWith('traffic', bus);
     expect(TRAFFIC_MODELS[bus].file).toBe('bus_sl_red.glb');
   });
 
   it('says how many a library model seats', () => {
     renderMenu();
-    expect(screen.getAllByText(/10 seats/).length).toBe(2);
+    expect(screen.getAllByText(/10 seats/).length).toBe(1);
   });
 
   it('brings the horse', () => {

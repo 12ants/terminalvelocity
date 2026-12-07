@@ -12,17 +12,136 @@
  * flash is an unlit additive sprite instead.
  */
 import * as THREE from 'three';
-import { ENEMY, type Enemy } from './enemies';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { gltfLoader } from '@/game/gltfLoaders';
+import { ENEMY, ENEMY_SPECS, type Enemy, type EnemyMoveState } from './enemies';
 import type { WeaponKind } from './weapons';
 
 /** Instances allocated for boxes: the live cap plus room for those still shrinking. */
 const ENEMY_INSTANCES = ENEMY.maxAlive * 3;
 const ENEMY_COLOUR = new THREE.Color(0.86, 0.12, 0.14);
 const FLASH_COLOUR = new THREE.Color(1, 1, 1);
+/** Subtle self-lit lift on Bearman's lit material so it reads on an unlit night street
+ * without glowing flat like its authored KHR_materials_unlit did. */
+const BEARMAN_EMISSIVE = new THREE.Color(0x241914);
 const HIT_FLASH_SECONDS = 0.12;
 /** Metres of hop at the top of a bound, and bounds per second: a box scuttles. */
 const HOP_HEIGHT = 0.14;
 const HOP_RATE = 9;
+
+const BEARMAN_URL = new URL('../../assets/models/npc/bearman.glb', import.meta.url).href;
+
+interface BearmanTemplate {
+  scene: THREE.Object3D;
+  scale: number;
+  footOffsetY: number;
+  clips: Record<EnemyMoveState, THREE.AnimationClip | null>;
+}
+
+interface BearmanSlot {
+  root: THREE.Group;
+  mixer: THREE.AnimationMixer;
+  actions: Partial<Record<EnemyMoveState, THREE.AnimationAction>>;
+  activeClip: EnemyMoveState | null;
+  materials: THREE.MeshStandardMaterial[];
+}
+
+let bearmanTemplatePromise: Promise<BearmanTemplate> | null = null;
+
+/** Converts Bearman's unlit materials to lit PBR once on the shared template. */
+function toLitBearmanMaterial(material: THREE.Material): THREE.MeshStandardMaterial {
+  if (material instanceof THREE.MeshBasicMaterial) {
+    const lit = new THREE.MeshStandardMaterial({
+      name: material.name,
+      color: material.color,
+      map: material.map,
+      side: material.side,
+      roughness: 0.78,
+      metalness: 0,
+      emissive: BEARMAN_EMISSIVE.clone(),
+    });
+    material.dispose();
+    return lit;
+  }
+  if (material instanceof THREE.MeshStandardMaterial) {
+    material.emissive.copy(BEARMAN_EMISSIVE);
+    return material;
+  }
+  return new THREE.MeshStandardMaterial({ color: 0x6b4a34, roughness: 0.78, emissive: BEARMAN_EMISSIVE.clone() });
+}
+
+function loadBearmanTemplate(): Promise<BearmanTemplate> {
+  if (!bearmanTemplatePromise) {
+    bearmanTemplatePromise = gltfLoader().loadAsync(BEARMAN_URL).then((gltf) => {
+      const converted = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+      gltf.scene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.castShadow = true;
+        object.receiveShadow = true;
+        // Skinned bounds stay at bind pose while animations move vertices; avoid popping out.
+        object.frustumCulled = false;
+        const convert = (mat: THREE.Material) => {
+          const known = converted.get(mat);
+          if (known) return known;
+          const lit = toLitBearmanMaterial(mat);
+          converted.set(mat, lit);
+          return lit;
+        };
+        object.material = Array.isArray(object.material) ? object.material.map(convert) : convert(object.material);
+      });
+      gltf.scene.updateMatrixWorld(true);
+      const bounds = new THREE.Box3().setFromObject(gltf.scene);
+      const rawHeight = Math.max(bounds.max.y - bounds.min.y, 1e-3);
+      const scale = ENEMY_SPECS.bearman.height / rawHeight;
+      const footOffsetY = -bounds.min.y * scale;
+      const findClip = (name: string) => THREE.AnimationClip.findByName(gltf.animations, name) ?? gltf.animations[0] ?? null;
+      return {
+        scene: gltf.scene,
+        scale,
+        footOffsetY,
+        clips: {
+          idle: findClip('Idle01'),
+          walk: findClip('WalkAxeDown'),
+          sprint: findClip('SprintAxeUp'),
+        },
+      };
+    });
+    bearmanTemplatePromise.catch(() => { bearmanTemplatePromise = null; });
+  }
+  return bearmanTemplatePromise;
+}
+
+function createBearmanSlot(template: BearmanTemplate): BearmanSlot {
+  const root = new THREE.Group();
+  root.name = 'combat:bearman';
+  const model = cloneSkinned(template.scene);
+  model.scale.setScalar(template.scale);
+  model.position.y = template.footOffsetY;
+  const materials: THREE.MeshStandardMaterial[] = [];
+  const clonedMats = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+  // Cloned per slot so one Bearman flashing white on a hit does not flash the others.
+  model.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const cloneMat = (mat: THREE.Material) => {
+      const known = clonedMats.get(mat);
+      if (known) return known;
+      const copy = (mat as THREE.MeshStandardMaterial).clone();
+      clonedMats.set(mat, copy);
+      materials.push(copy);
+      return copy;
+    };
+    object.material = Array.isArray(object.material) ? object.material.map(cloneMat) : cloneMat(object.material);
+  });
+  root.add(model);
+  const mixer = new THREE.AnimationMixer(model);
+  const actions: Partial<Record<EnemyMoveState, THREE.AnimationAction>> = {};
+  for (const state of ['idle', 'walk', 'sprint'] as const) {
+    const clip = template.clips[state];
+    if (clip) actions[state] = mixer.clipAction(clip);
+  }
+  root.visible = false;
+  return { root, mixer, actions, activeClip: null, materials };
+}
 
 const TRACER_SECONDS = 0.07;
 const TRACERS = 24;
@@ -93,6 +212,15 @@ export function createCombatModels(): CombatModels {
   boxes.count = 0;
   for (let i = 0; i < ENEMY_INSTANCES; i += 1) boxes.setColorAt(i, ENEMY_COLOUR);
   group.add(boxes);
+
+  // --- Bearman enemies: lazy-loaded skinned clones pooled by slot. ----------------------
+  const bearmenGroup = new THREE.Group();
+  bearmenGroup.name = 'combat:bearmen';
+  group.add(bearmenGroup);
+  const bearmanSlots: BearmanSlot[] = [];
+  let bearmanTemplate: BearmanTemplate | null = null;
+  let bearmanRequested = false;
+  let disposed = false;
 
   // --- The weapons, built from boxes, each in its own pivot under the hand. -------------
   const hand = new THREE.Group();
@@ -209,9 +337,60 @@ export function createCombatModels(): CombatModels {
     muzzleLocal: (kind) => muzzles[kind].clone().applyMatrix4(pivots[kind].matrix),
 
     drawEnemies(enemies, now) {
-      let count = 0;
+      let boxCount = 0;
+      let bearmanCount = 0;
       for (const enemy of enemies) {
-        if (count >= ENEMY_INSTANCES) break;
+        if (enemy.kind === 'bearman') {
+          if (!bearmanTemplate) {
+            if (!bearmanRequested) {
+              bearmanRequested = true;
+              void loadBearmanTemplate().then((template) => {
+                if (!disposed) bearmanTemplate = template;
+              }).catch(() => {
+                bearmanRequested = false;
+              });
+            }
+            continue;
+          }
+          while (bearmanSlots.length <= bearmanCount) {
+            const slot = createBearmanSlot(bearmanTemplate);
+            bearmenGroup.add(slot.root);
+            bearmanSlots.push(slot);
+          }
+          const slot = bearmanSlots[bearmanCount];
+          const dying = enemy.diedAt !== null ? Math.min(1, (now - enemy.diedAt) / ENEMY.dyingSeconds) : 0;
+          slot.root.visible = true;
+          slot.root.position.set(enemy.x, enemy.y, enemy.z);
+          if (dying > 0) {
+            const fall = dying * dying;
+            slot.root.rotation.set(-fall * Math.PI * 0.48, enemy.heading, 0, 'YXZ');
+            const shrink = dying > 0.45 ? 1 - ((dying - 0.45) / 0.55) * 0.99 : 1;
+            slot.root.scale.setScalar(Math.max(0.01, shrink));
+          } else {
+            slot.root.rotation.set(0, enemy.heading, 0, 'YXZ');
+            slot.root.scale.setScalar(1);
+          }
+          const wantedClip = enemy.moveState;
+          if (slot.activeClip !== wantedClip) {
+            for (const [state, action] of Object.entries(slot.actions) as Array<[EnemyMoveState, THREE.AnimationAction]>) {
+              if (state === wantedClip) {
+                action.reset().setEffectiveWeight(1).play();
+              } else {
+                action.stop();
+              }
+            }
+            slot.activeClip = wantedClip;
+          }
+          // Driven purely from the clock (phased by id) so a pause or dropped frame changes nothing.
+          const animClock = enemy.diedAt !== null ? enemy.diedAt : now;
+          slot.mixer.setTime(Math.max(0, animClock - enemy.spawnedAt + enemy.id * 0.37));
+          const flashing = now - enemy.hitAt < HIT_FLASH_SECONDS;
+          const emissive = flashing ? FLASH_COLOUR : colour.copy(BEARMAN_EMISSIVE).multiplyScalar(1 - dying * 0.7);
+          for (const mat of slot.materials) mat.emissive.copy(emissive);
+          bearmanCount += 1;
+          continue;
+        }
+        if (boxCount >= ENEMY_INSTANCES) continue;
         const dying = enemy.diedAt !== null ? Math.min(1, (now - enemy.diedAt) / ENEMY.dyingSeconds) : 0;
         // A bound per step, phased by id so a crowd does not hop in step.
         const hop = dying > 0 ? 0 : Math.abs(Math.sin((now - enemy.spawnedAt) * HOP_RATE + enemy.id)) * HOP_HEIGHT;
@@ -221,12 +400,15 @@ export function createCombatModels(): CombatModels {
         position.set(enemy.x, enemy.y + hop, enemy.z);
         scale.setScalar(Math.max(0.001, 1 - dying));
         matrix.compose(position, quaternion, scale);
-        boxes.setMatrixAt(count, matrix);
+        boxes.setMatrixAt(boxCount, matrix);
         const flashing = now - enemy.hitAt < HIT_FLASH_SECONDS;
-        boxes.setColorAt(count, flashing ? FLASH_COLOUR : colour.copy(ENEMY_COLOUR).multiplyScalar(1 - dying * 0.7));
-        count += 1;
+        boxes.setColorAt(boxCount, flashing ? FLASH_COLOUR : colour.copy(ENEMY_COLOUR).multiplyScalar(1 - dying * 0.7));
+        boxCount += 1;
       }
-      boxes.count = count;
+      for (let i = bearmanCount; i < bearmanSlots.length; i += 1) {
+        bearmanSlots[i].root.visible = false;
+      }
+      boxes.count = boxCount;
       boxes.instanceMatrix.needsUpdate = true;
       if (boxes.instanceColor) boxes.instanceColor.needsUpdate = true;
     },
@@ -345,6 +527,13 @@ export function createCombatModels(): CombatModels {
     },
 
     dispose() {
+      disposed = true;
+      for (const slot of bearmanSlots) {
+        slot.mixer.stopAllAction();
+        for (const mat of slot.materials) mat.dispose();
+        slot.root.removeFromParent();
+      }
+      bearmanSlots.length = 0;
       group.removeFromParent();
       hand.removeFromParent();
       boxes.dispose();

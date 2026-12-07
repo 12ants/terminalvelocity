@@ -11,7 +11,7 @@
  * asset a `new URL(..., import.meta.url)` names as a literal.
  */
 
-export const CHARACTER_IDS = ['boxman', 'diver', 'ps1-character', 'old-man', 'player-1', 'janitor', 'male-ps1'] as const;
+export const CHARACTER_IDS = ['boxman', 'diver', 'ps1-character', 'old-man', 'player-1', 'janitor', 'male-ps1', 'dude'] as const;
 
 export type CharacterId = (typeof CHARACTER_IDS)[number];
 
@@ -31,6 +31,7 @@ export const CHARACTERS: Record<CharacterId, CharacterEntry> = {
   'player-1': { label: 'Leather jacket', url: new URL('../../assets/models/player/rigged/player-1.glb', import.meta.url).href },
   janitor: { label: 'Janitor', url: new URL('../../assets/models/player/rigged/janitor.glb', import.meta.url).href },
   'male-ps1': { label: 'T-shirt', url: new URL('../../assets/models/player/rigged/male-ps1.glb', import.meta.url).href },
+  dude: { label: 'Dude', url: new URL('../../assets/models/player/rigged/dude.glb', import.meta.url).href },
 };
 
 export function isCharacterId(value: unknown): value is CharacterId {

@@ -1,5 +1,5 @@
 /**
- * The horse: a skinned GLTF model (`src/assets/models/horse.glb`) driven by `horseBody.ts`'s
+ * The horse: a skinned GLTF model (`src/assets/models/animals/horse.glb`) driven by `horseBody.ts`'s
  * gait/turn state. Loading mirrors `blobModel.ts` — async GLTF decode, caller adds
  * `group` to the scene and drives its transform from the physics-free horse state.
  *
@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-const MODEL_URL = new URL('../../assets/models/horse.glb', import.meta.url).href;
+const MODEL_URL = new URL('../../assets/models/animals/horse.glb', import.meta.url).href;
 
 /** cm -> m. */
 const HORSE_MODEL_SCALE = 0.01;

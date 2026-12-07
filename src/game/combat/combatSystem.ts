@@ -30,8 +30,9 @@ import type { CombatSound } from '@/game/audio/combatSounds';
 import type { ItemStack } from '@/game/inventory/inventory';
 import { createCombatModels, type CombatModels } from './combatModels';
 import {
-  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY, isAlive, pruneEnemies, spawnPointAround,
-  stepEnemies, wantsSpawn, type Enemy, type EnemyDirector, type EnemyWorld,
+  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY, ENEMY_SPECS, isAlive, pickSpawnKind,
+  pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type Enemy, type EnemyDirector, type EnemyKind,
+  type EnemyWorld,
 } from './enemies';
 import {
   createDamageLedger, createPlayerHealth, hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, stepPlayerHealth, VEHICLE_HEALTH,
@@ -167,8 +168,8 @@ export interface CombatSystem {
    * reticle needs the camera, to face it and to hold its size on screen. */
   draw(now: number, armed: boolean, camera: THREE.Camera): void;
   reading(enemiesOn: boolean): CombatReading;
-  /** A box on the ground at (x, z), for the debug bridge. */
-  spawnEnemyAt(x: number, z: number, faceX: number, faceZ: number, now: number): Enemy;
+  /** An enemy on the ground at (x, z), for the debug bridge. */
+  spawnEnemyAt(x: number, z: number, faceX: number, faceZ: number, now: number, kind?: EnemyKind): Enemy;
   /** Every enemy gone, as switching them off does. */
   clearEnemies(now: number): void;
   dispose(): void;
@@ -187,8 +188,7 @@ const WRECK_LIFT = 3.5;
 /** Most a hit changes the speed of something loose by, m/s: a pistol shot shoves a lamp
  * already lying in the road along it, and barely rocks a car. */
 const PUSH_SPEED_CAP = 4;
-const ENEMY_HIT_RADIUS = ENEMY.size * 0.6;
-/** m/s a vehicle must be doing to run a box over rather than nudge it: a walking pace,
+/** m/s a vehicle must be doing to run an enemy over rather than nudge it: a walking pace,
  * so a car rolling to a stop among them does not count. */
 const RUN_OVER_SPEED = 4;
 /** Share of the vehicle's speed a box run over is thrown on at. */
@@ -231,22 +231,30 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   const director = createEnemyDirector();
   const ledger = createDamageLedger();
 
-  // The walker's own collision against buildings and street furniture, at a box's size,
-  // so a box is held by what holds the walker; and by vehicles, which the walker shoves
-  // through its own body but a box has none to shove with.
-  const resolve = (feetY: number, x: number, z: number) => resolveCharacterMovement(
-    world.physics, feetY, x, z, ENEMY.size / 2, ENEMY.size / 2,
-    CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS | CATEGORY_CAR, ENEMY.size * 0.6, false, 'marked', CATEGORY_CAR,
+  // The walker's own collision against buildings and street furniture, at each enemy's radius,
+  // so an enemy is held by what holds the walker; and by vehicles, which the walker shoves
+  // through its own body but an enemy has none to shove with.
+  const resolve = (feetY: number, x: number, z: number, radius: number = ENEMY_SPECS.box.radius) => resolveCharacterMovement(
+    world.physics, feetY, x, z, radius, radius,
+    CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS | CATEGORY_CAR, Math.max(ENEMY.size * 0.6, radius * 1.1),
+    false, 'marked', CATEGORY_CAR,
   );
 
-  // A box as a body, for asking whether a vehicle is in it: the shape the controller
-  // moves it as, so what a car can run over is what would have stopped the box.
-  const probe = createBody({
-    id: 'combat:enemy-probe',
-    colliders: [collider(sphere(ENEMY.size / 2), new THREE.Vector3(0, ENEMY.size / 2, 0))],
-    neverSleep: true,
-  });
-  probe.type = 'dynamic';
+  // One probe body per kind for asking whether a vehicle is in an enemy: sphere radius and
+  // centre height match what a bumper meets.
+  const makeProbe = (kind: EnemyKind, centerY: number) => {
+    const body = createBody({
+      id: `combat:enemy-probe:${kind}`,
+      colliders: [collider(sphere(ENEMY_SPECS[kind].radius), new THREE.Vector3(0, centerY, 0))],
+      neverSleep: true,
+    });
+    body.type = 'dynamic';
+    return body;
+  };
+  const probes: Record<EnemyKind, RigidBody> = {
+    box: makeProbe('box', ENEMY_SPECS.box.radius),
+    bearman: makeProbe('bearman', ENEMY_SPECS.bearman.radius),
+  };
   const contacts: Manifold[] = [];
   const heard = new Set<CombatSound>();
   const pendingSounds = new Set<CombatSound>();
@@ -311,6 +319,8 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     let killed = 0;
     for (const enemy of director.enemies) {
       if (!isAlive(enemy)) continue;
+      const spec = ENEMY_SPECS[enemy.kind];
+      const probe = probes[enemy.kind];
       probe.position.set(enemy.x, enemy.y, enemy.z);
       updateBodyDerived(probe);
       for (const body of movers) {
@@ -320,7 +330,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         if (!contacts.some((manifold) => manifold.points.some((point) => point.penetration > 0))) continue;
         const velocity = body.linearVelocity;
         hitEnemy(enemy, enemy.hp, velocity.x, velocity.z, Math.hypot(velocity.x, velocity.z) * RUN_OVER_THROW, now);
-        centre.set(enemy.x, enemy.y + ENEMY.size / 2, enemy.z);
+        centre.set(enemy.x, enemy.y + spec.hitCenterY, enemy.z);
         models.addPuff(centre, PUFF_ENEMY, now);
         killed += 1;
         break;
@@ -330,18 +340,19 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   };
   const enemyWorld: EnemyWorld = {
     groundAt: world.groundAt,
-    move: (feetY, _fromX, _fromZ, toX, toZ) => resolve(feetY, toX, toZ),
+    move: (feetY, _fromX, _fromZ, toX, toZ, radius) => resolve(feetY, toX, toZ, radius),
   };
   /**
-   * Whether a box put down here would stand in the open: under no roof, and clear of
-   * every wall. Both, because the controller only pushes a box out of a wall it is near;
+   * Whether an enemy put down here would stand in the open: under no roof, and clear of
+   * every wall. Both, because the controller only pushes an enemy out of a wall it is near;
    * well inside a building the nearest face is the floor, and it stayed in there for good.
    */
-  const inTheOpen = (x: number, y: number, z: number) => {
+  const inTheOpen = (x: number, y: number, z: number, kind: EnemyKind) => {
+    const spec = ENEMY_SPECS[kind];
     origin.set(x, y + ROOF_PROBE_HEIGHT, z);
     const roof = world.physics.raycast(origin, DOWN, ROOF_PROBE_HEIGHT, null, CATEGORY_BUILDINGS);
-    if (roof && roof.point.y > y + ENEMY.size) return false;
-    const settled = resolve(y, x, z);
+    if (roof && roof.point.y > y + spec.height) return false;
+    const settled = resolve(y, x, z, spec.radius);
     return Math.hypot(settled.x - x, settled.z - z) < SPAWN_CLEARANCE_SLOP;
   };
 
@@ -356,7 +367,10 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     const enemies = director.enemies.filter(isAlive);
     return {
       enemies,
-      targets: enemies.map((enemy) => ({ x: enemy.x, y: enemy.y + ENEMY.size / 2, z: enemy.z, radius: ENEMY.size / 2 })),
+      targets: enemies.map((enemy) => {
+        const spec = ENEMY_SPECS[enemy.kind];
+        return { x: enemy.x, y: enemy.y + spec.hitCenterY, z: enemy.z, radius: spec.radius };
+      }),
     };
   };
 
@@ -507,7 +521,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       let nearest = worldHit ? worldHit.distance : spec.range;
       let enemyHit = -1;
       for (let i = 0; i < targets.length; i += 1) {
-        const distance = raySphere(origin, direction, targets[i], ENEMY_HIT_RADIUS, nearest);
+        const distance = raySphere(origin, direction, targets[i], ENEMY_SPECS[enemies[i].kind].hitRadius, nearest);
         if (distance === null || distance >= nearest) continue;
         nearest = distance;
         enemyHit = i;
@@ -650,18 +664,21 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       } else {
         if (input.onFoot && wantsSpawn(director, now)) {
           const point = spawnPointAround(input.position.x, input.position.z, input.random);
-          // Open water and the inside of a building are no place for a box. Tried again
+          const kind = pickSpawnKind(director, input.random);
+          // Open water and the inside of a building are no place for an enemy. Tried again
           // next tick rather than looped here: a walker on a jetty has water most of the
           // way round, and one in an alley walls.
           const groundY = world.groundAt(point.x, point.z);
-          if (world.canSpawnAt(point.x, point.z) && inTheOpen(point.x, groundY, point.z)) {
-            addEnemy(director, point.x, groundY, point.z, input.position.x, input.position.z, now);
+          if (world.canSpawnAt(point.x, point.z) && inTheOpen(point.x, groundY, point.z, kind)) {
+            addEnemy(director, point.x, groundY, point.z, input.position.x, input.position.z, now, kind);
           }
         }
+        // Checked before stepEnemies so a fast car that moved into an enemy during the last
+        // physics tick runs it over instead of the character controller pushing it clear first.
+        runOver(now);
         const damage = stepEnemies(director, {
           x: input.position.x, y: input.position.y, z: input.position.z, radius: 0.42,
         }, now, dt, enemyWorld);
-        runOver(now);
         if (input.onFoot && damage > 0) {
           if (hurtPlayer(health, damage, now)) {
             downed = true;
@@ -723,8 +740,8 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       };
     },
 
-    spawnEnemyAt(x, z, faceX, faceZ, now) {
-      return addEnemy(director, x, world.groundAt(x, z), z, faceX, faceZ, now);
+    spawnEnemyAt(x, z, faceX, faceZ, now, kind) {
+      return addEnemy(director, x, world.groundAt(x, z), z, faceX, faceZ, now, kind);
     },
 
     clearEnemies(now) {

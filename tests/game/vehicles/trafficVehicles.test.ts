@@ -90,6 +90,10 @@ describe('prepareTrafficScene', () => {
     expect(glassy.alphaTest).toBe(0.5);
     const window = fixTrafficMaterial(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.4 }));
     expect(window.transparent).toBe(true);
+    const transmissive = fixTrafficMaterial(new THREE.MeshPhysicalMaterial({ transmission: 0.8, opacity: 1 })) as THREE.MeshPhysicalMaterial;
+    expect(transmissive.transmission).toBe(0);
+    expect(transmissive.transparent).toBe(true);
+    expect(transmissive.opacity).toBeLessThanOrEqual(0.35);
     const specGloss = new THREE.MeshStandardMaterial();
     specGloss.userData.gltfExtensions = { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [0, 0, 1, 1] } };
     const painted = fixTrafficMaterial(specGloss) as THREE.MeshStandardMaterial;
@@ -210,7 +214,11 @@ describe('every library model, as the garage spawns it', () => {
     const names = libraryModelNames();
     expect(names).toHaveLength(TRAFFIC_MODELS.length);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toContain('SL bus II');
+    expect(names).toContain('Toyota Carina II');
+    expect(names).toContain('Muscle car');
+    expect(names).toContain('Peugeot 504');
+    expect(names).toContain('Volkswagen Golf II');
+    expect(names).toContain('SL bus');
   });
 });
 
