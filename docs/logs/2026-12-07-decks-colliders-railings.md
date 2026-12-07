@@ -114,7 +114,7 @@ capped cut can round), and grade kinks from 98 to 49. There are fewer sections i
 ```
 pnpm check      # lint clean (warnings only from uncommitted scratch scripts), typecheck clean,
                 # 315 files, 3693 passed, 3 skipped
-pnpm test:lean  # see the PR
+pnpm test:lean  # the same Vitest counts, then 10 @lean specs passed (8.3 min)
 pnpm perf:build # build 3 2144 ms (2035 ms before), worst slice 12.5 ms, fingerprint changed
 ```
 
