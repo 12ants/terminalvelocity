@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildRoadElevationProfiles } from '@/world/roads/roadElevationProfile';
 import { planTunnels, TUNNEL_HEADROOM, TUNNEL_SHOULDER } from '@/world/roads/tunnelPlan';
-import { buildTunnelGeometry, createTunnelLights, createTunnelMaterial } from '@/world/roads/tunnelGeometry';
+import { buildTunnelGeometry, tubeLight, createTunnelLights, createTunnelMaterial } from '@/world/roads/tunnelGeometry';
 import { getOrCreateRoadMaterial } from '@/world/roads/roadStyle';
 import { takesMarkings } from '@/world/roads/roadMarkings';
 import type { WorldRoad } from '@/world/types';
@@ -101,21 +101,44 @@ describe('buildTunnelGeometry', () => {
   });
 
   it('darkens a band at the foot of a tube wall, and leaves the wall over it clean', () => {
-    const walls = buildTunnelGeometry(fixture()).tubeWalls!;
+    const plan = fixture();
+    const walls = buildTunnelGeometry(plan).tubeWalls!;
+    const lit = tubeLight(plan);
     const position = walls.getAttribute('position');
     const color = walls.getAttribute('color');
     const floor = box(walls).min.y;
-    const shadeAt = new Map<number, Set<number>>();
+    const heights = new Set<number>();
+    let feet = 0;
     for (let vertex = 0; vertex < position.count; vertex += 1) {
-      const over = Math.round((position.getY(vertex) - floor) * 10) / 10;
-      if (!shadeAt.has(over)) shadeAt.set(over, new Set());
-      shadeAt.get(over)!.add(Math.round(color.getX(vertex) * 100) / 100);
+      const x = position.getX(vertex), y = position.getY(vertex), z = position.getZ(vertex);
+      const over = Math.round((y - floor) * 10) / 10;
+      heights.add(over);
+      // The dirt, as a shade of the tube's own light there.
+      const dirt = color.getX(vertex) / lit(x, y, z);
+      if (over === 0) {
+        expect(dirt).toBeLessThan(0.8);
+        feet += 1;
+      } else {
+        expect(dirt).toBeCloseTo(1, 5);
+      }
     }
     // The fixture's tube is level, so its walls stand at three heights: the foot, the top
     // of the band, and the top of the wall.
-    expect([...shadeAt.keys()].sort((a, b) => a - b)).toEqual([0, 1.2, TUNNEL_HEADROOM]);
-    expect(Math.max(...shadeAt.get(0)!)).toBeLessThan(0.8);
-    expect([...shadeAt.get(1.2)!]).toEqual([1]);
+    expect([...heights].sort((a, b) => a - b)).toEqual([0, 1.2, TUNNEL_HEADROOM]);
+    expect(feet).toBeGreaterThan(0);
+  });
+
+  it('lights the tube in pools under its fittings, brighter inside a portal', () => {
+    const plan = {
+      lights: [{ x: 0, y: 5, z: 100, heading: 0 }, { x: 0, y: 5, z: 112, heading: 0 }],
+      ends: [{ roadId: 'r', kind: 'portal' as const, centre: { x: 0, z: 0 }, across: { x: 1, z: 0 }, halfWidth: 6, floor: 0, ceiling: 5, top: 8 }],
+    };
+    const lit = tubeLight(plan);
+    // Under a fitting against half way between two.
+    expect(lit(5, 4, 100)).toBeGreaterThan(lit(5, 4, 106) + 0.1);
+    // Toward the mouth, against deep inside with no fitting near.
+    expect(lit(5, 4, 5)).toBeGreaterThan(lit(5, 4, 60) + 0.2);
+    expect(lit(5, 4, 300)).toBeGreaterThan(0.5);
   });
 
   it('faces the walls and ceiling inward', () => {

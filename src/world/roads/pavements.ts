@@ -116,23 +116,34 @@ float pavingJoint(float coord, float period, float halfWidth) {
 const PAVING_FRAGMENT = /* glsl */ `
 {
   vec3 pavingTint;
+  float behind = vPave.y - ${KERB_STONE_WIDTH.toFixed(2)};
+  // The slabs' frame: metres along the kerb and behind it, so their rows run with the
+  // kerb round its bends; square to the world, slabs ran diagonally down every street that
+  // does not. A triangle with a corner out of any kerb's reach (marked -1, sidewalks.ts)
+  // has no along-the-kerb coordinate to interpolate and is laid square to the world.
+  // A triangle whose corners were placed along different kerbs (a square between two
+  // streets) interpolates a coordinate that runs metres per metre across it: laid square to
+  // the world too, where along a kerb or round its corner it runs one for one at most.
+  // Outside the branch below: derivatives are undefined in non-uniform control flow.
+  float alongRate = length(vec2(dFdx(vPave.x), dFdy(vPave.x)));
+  float worldRate = max(length(dFdx(vPaveWorld)), length(dFdy(vPaveWorld)));
+  vec2 slabFrame = vPave.z > -0.001 && alongRate < 1.5 * worldRate + 1e-4 ? vec2(vPave.x, behind) : vPaveWorld;
   if (vPave.z < 0.5) {
-    vec2 slab = floor(vPave.xy / ${SLAB.toFixed(2)});
+    vec2 slab = floor(slabFrame / ${SLAB.toFixed(2)});
     float tone = 0.95 + pavingHash(slab) * 0.08;
-    float joint = max(pavingJoint(vPave.x, ${SLAB.toFixed(2)}, 0.006), pavingJoint(vPave.y - ${KERB_STONE_WIDTH.toFixed(2)}, ${SLAB.toFixed(2)}, 0.006));
+    float joint = max(pavingJoint(slabFrame.x, ${SLAB.toFixed(2)}, 0.006), pavingJoint(slabFrame.y, ${SLAB.toFixed(2)}, 0.006));
     pavingTint = uPavingColor * tone * (1.0 - 0.2 * joint);
     // Weathering in patches tens of metres across: one street's slabs newer than the next
     // block's, where every pavement in the city had been the one same grey.
     pavingTint *= 0.94 + pavingNoise(vPaveWorld / ${WEATHER_PATCH.toFixed(1)}) * 0.12;
-    // Grit washed against the kerb, as on the road side of it.
-    pavingTint *= 1.0 - 0.07 * (1.0 - smoothstep(0.0, ${KERB_GRIME.toFixed(2)}, vPave.y - ${KERB_STONE_WIDTH.toFixed(2)}));
+    // Grit washed against the kerb stone, as on the road side of it.
+    pavingTint *= 1.0 - 0.07 * (1.0 - smoothstep(0.0, ${KERB_GRIME.toFixed(2)}, behind));
     // Tactile warning paving where a path meets the street: a light band of studs right
     // behind the kerb stone, the studs fading to the band's flat tone with distance.
-    float behind = vPave.y - ${KERB_STONE_WIDTH.toFixed(2)};
     float tactile = smoothstep(0.9, 0.98, vPaveTactile) * step(0.0, behind) * step(behind, ${TACTILE_DEPTH.toFixed(2)});
     if (tactile > 0.0) {
-      vec2 cell = fract(vec2(vPave.x, behind) / ${TACTILE_PITCH.toFixed(2)}) - 0.5;
-      float blur = max(fwidth(vPave.x), fwidth(behind)) / ${TACTILE_PITCH.toFixed(2)};
+      vec2 cell = fract(vec2(slabFrame.x, behind) / ${TACTILE_PITCH.toFixed(2)}) - 0.5;
+      float blur = max(fwidth(slabFrame.x), fwidth(behind)) / ${TACTILE_PITCH.toFixed(2)};
       float stud = (1.0 - smoothstep(0.22, 0.22 + blur, length(cell))) * (1.0 - smoothstep(0.15, 0.4, blur));
       pavingTint = mix(pavingTint, uTactileColor * (1.0 - 0.18 * stud), tactile);
     }

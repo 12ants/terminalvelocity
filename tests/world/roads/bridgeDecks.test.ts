@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 
-import { createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
+import { createDeckSheetCache, DECK_SIDE_SHADE, DECK_UNDERSIDE_SHADE, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildSidewalkIndex, KERB_HEIGHT } from '@/world/roads/sidewalks';
 import type { LocalPoint } from '@/world/types';
 
@@ -65,6 +65,32 @@ describe('deck sheets', () => {
     expect(rail.some((point) => point.z < -4)).toBe(true);
     expect(rail.some((point) => point.z > 17)).toBe(true);
     for (const point of rail) expect(point.lift).toBeGreaterThanOrEqual(RAILING_MIN_LIFT);
+  });
+
+  it('draws the slab\'s sides and underside as concrete and its top as the road, kept or not', () => {
+    const cache = createDeckSheetCache();
+    const ways = () => [deck('span', [{ x: -60, z: 0 }, { x: 60, z: 0 }], 6)];
+    for (const [sheet] of [plan(ways(), [], cache), plan(ways(), [], cache)]) {
+      const { geometry } = sheet;
+      const normal = geometry.getAttribute('normal');
+      const paint = geometry.getAttribute('aRoadPaint');
+      let tops = 0;
+      let sides = 0;
+      for (let vertex = 0; vertex < normal.count; vertex += 1) {
+        if (normal.getY(vertex) > 0.9) {
+          expect(paint.getZ(vertex)).toBe(1);
+          tops += 1;
+        } else if (normal.getY(vertex) < -0.9) {
+          expect(paint.getZ(vertex)).toBeCloseTo(DECK_UNDERSIDE_SHADE, 5);
+          sides += 1;
+        } else {
+          expect(paint.getZ(vertex)).toBeCloseTo(DECK_SIDE_SHADE, 5);
+          sides += 1;
+        }
+      }
+      expect(tops).toBeGreaterThan(0);
+      expect(sides).toBeGreaterThan(0);
+    }
   });
 
   it('rails a long bridge end to end however low it lies, and leaves a culvert bare', () => {

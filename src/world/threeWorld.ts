@@ -14,7 +14,7 @@ import { buildFacadeRecord, resolveBuildingDoors, resolveBuildingWallColor, type
 import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
-import { BACK_LIP, buildSidewalkIndexJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
+import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
 import { createSurfaceTileCache, onCarriageway, planRoadSurfaceJob, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, type RoadSurfacePlan, type SurfaceArea, type SurfaceTile, type SurfaceWay } from '@/world/roads/roadSurface';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
@@ -4274,6 +4274,7 @@ export function createThreeWorld(
           contoursIn: (box) => reliefContoursIn(box, relief, 0),
         },
         roadAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
+        backSink: BACK_SINK,
       };
       const reach = effective.buildingDistance;
       const pieces: SidewalkPiece[] = [];

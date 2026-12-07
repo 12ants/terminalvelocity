@@ -112,6 +112,13 @@ const LINK_STEP = 4;
 const CELL = 16;
 /** A slab thinner than this has no walls or underside worth drawing. */
 const MIN_THICKNESS = 1e-3;
+/** The slab's walls and underside as a shade of the road's colour: concrete, lighter than
+ * the asphalt laid on it. In the asphalt's own shade a bridge's side read as the road
+ * folded over its edge, and from the street under it the deck was a black lid. */
+export const DECK_SIDE_SHADE = 1.85;
+/** The underside's, lighter again: it faces the ground and is lit only by the sky's
+ * ambient bounce, and at the walls' shade it was still a black lid from under it. */
+export const DECK_UNDERSIDE_SHADE = 2.6;
 /** How far in from a deck's edge its sidewalk reaches: a Stockholm street bridge's, inside
  * the parapet. The ground's pavement (pavements.ts) is two to four times as wide; on a
  * deck that width is carriageway. */
@@ -131,6 +138,8 @@ const PARTNER_STEP = 8;
 /** What a sheet's planning made, kept for the next snapshot with the same sheet in it. */
 interface KeptSheet {
   positions: Float32Array;
+  /** How many of the vertices, from the first, are the top's: the rest are the slab's. */
+  topVertices: number;
   normals: Float32Array;
   index: ArrayLike<number>;
   surface: number[];
@@ -172,23 +181,28 @@ function signatureMixer() {
 /** The slab of a kept sheet as a geometry of its own: the merge into the deck bucket
  * disposes the one it is given, never the arrays under it. */
 function keptGeometry(kept: KeptSheet): THREE.BufferGeometry {
-  const vertices = kept.positions.length / 3;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(kept.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(kept.normals, 3));
+  setSlabAttributes(geometry, kept.positions.length / 3, kept.topVertices);
+  geometry.setIndex(Array.from(kept.index));
+  return geometry;
+}
+
+/** The road shader's attributes of an unpainted surface on a slab of `vertices`: the first
+ * `topVertices` of them its top, as many again its underside, and the rest its walls. */
+function setSlabAttributes(geometry: THREE.BufferGeometry, vertices: number, topVertices: number): void {
   const roadUVs = new Float32Array(vertices * 3);
   const roadSides = new Float32Array(vertices * 3);
   const paint = new Float32Array(vertices * 3);
   for (let index = 0; index < vertices; index += 1) {
     roadUVs[index * 3 + 2] = 1;
     roadSides[index * 3 + 1] = 1;
-    paint[index * 3 + 2] = 1;
+    paint[index * 3 + 2] = index < topVertices ? 1 : index < 2 * topVertices ? DECK_UNDERSIDE_SHADE : DECK_SIDE_SHADE;
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(kept.positions, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(kept.normals, 3));
   geometry.setAttribute('aRoadUV', new THREE.BufferAttribute(roadUVs, 3));
   geometry.setAttribute('aRoadSide', new THREE.BufferAttribute(roadSides, 3));
   geometry.setAttribute('aRoadPaint', new THREE.BufferAttribute(paint, 3));
-  geometry.setIndex(Array.from(kept.index));
-  return geometry;
 }
 
 /** The nearest point of `points` to (x, z): how far along it, and how far off it. */
@@ -720,20 +734,9 @@ export function* planDeckSheetsJob(
       triangles.push(a0, b1, b0, a0, a1, b1);
     }
 
-    const vertices = positions.length / 3;
-    const roadUVs = new Float32Array(vertices * 3);
-    const roadSides = new Float32Array(vertices * 3);
-    const paint = new Float32Array(vertices * 3);
-    for (let index = 0; index < vertices; index += 1) {
-      roadUVs[index * 3 + 2] = 1;
-      roadSides[index * 3 + 1] = 1;
-      paint[index * 3 + 2] = 1;
-    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('aRoadUV', new THREE.BufferAttribute(roadUVs, 3));
-    geometry.setAttribute('aRoadSide', new THREE.BufferAttribute(roadSides, 3));
-    geometry.setAttribute('aRoadPaint', new THREE.BufferAttribute(paint, 3));
+    setSlabAttributes(geometry, positions.length / 3, count);
     geometry.setIndex(triangles);
     geometry.computeVertexNormals();
 
@@ -785,6 +788,7 @@ export function* planDeckSheetsJob(
     if (cache) {
       cache.sheets.set(signature, {
         positions: geometry.getAttribute('position').array as Float32Array,
+        topVertices: count,
         normals: geometry.getAttribute('normal').array as Float32Array,
         index: geometry.getIndex()!.array,
         surface,

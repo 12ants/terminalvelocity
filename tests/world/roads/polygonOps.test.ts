@@ -6,6 +6,8 @@ import {
   curvesThatCut,
   differencePaths,
   offsetPaths,
+  type OutlinePlace,
+  outlinePlace,
   partitionPolygons,
   partitionPolygonsJob,
   polygonArea,
@@ -92,6 +94,24 @@ describe('polygonOps', () => {
         expect(point.x).toBeLessThanOrEqual(20);
       }
     }
+  });
+
+  it('places a point by its distance off an outline and its way round it', () => {
+    // A square ring, 10 m a side, walked from the origin along +x first.
+    const square: Polygon = { outer: [{ x: 0, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 10 }, { x: 0, z: 10 }], holes: [] };
+    const place = outlinePlace([square], 3);
+    const out: OutlinePlace = { distance: 0, along: 0 };
+    place(4, -2, out);
+    expect(out.distance).toBeCloseTo(2, 6);
+    expect(out.along).toBeCloseTo(4, 6);
+    // On round the corner: the second side's start is the first's length.
+    place(12, 3, out);
+    expect(out.distance).toBeCloseTo(2, 6);
+    expect(out.along).toBeCloseTo(13, 6);
+    // Out of reach: no place at all.
+    place(20, 5, out);
+    expect(out.distance).toBe(Infinity);
+    expect(out.along).toBeNaN();
   });
 
   describe('cutting along curves', () => {

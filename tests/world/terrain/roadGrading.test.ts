@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
-import { gradeElevationUnderRoads, isGradedRoad, type GradedRoad } from '@/world/terrain/roadGrading';
+import { gradeElevationUnderRoads, isGradedRoad, joinedLines, type GradedRoad } from '@/world/terrain/roadGrading';
 
 /** A hillside rising toward +z at 20%: the worst case for a street's cross-section. */
 function hillside(cellSize = 16, columns = 41, rows = 41): WorldElevation {
@@ -25,7 +25,81 @@ function crossFall(sampler: ElevationSampler, x: number, z: number, halfWidth: n
   return Math.abs(sampler.heightAt(x + nx * halfWidth, z + nz * halfWidth) - sampler.heightAt(x - nx * halfWidth, z - nz * halfWidth));
 }
 
+/** Flat ground with a hummock every 48 m along x, a metre high: the terrain model's noise. */
+function hummocks(cellSize = 8, columns = 101, rows = 41): WorldElevation {
+  const heights = new Float32Array(columns * rows);
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      heights[row * columns + column] = Math.sin((column * cellSize * 2 * Math.PI) / 48);
+    }
+  }
+  return { minX: -400, minZ: -160, cellSize, columns, rows, heights };
+}
+
+/** The largest change of grade along z = 0 between x0 and x1, per metre: what a driver
+ * feels as a bump. */
+function roughness(sampler: ElevationSampler, x0: number, x1: number): number {
+  let worst = 0;
+  for (let x = x0 + 4; x <= x1 - 4; x += 4) {
+    const bend = sampler.heightAt(x + 4, 0) - 2 * sampler.heightAt(x, 0) + sampler.heightAt(x - 4, 0);
+    worst = Math.max(worst, Math.abs(bend) / 16);
+  }
+  return worst;
+}
+
 describe('gradeElevationUnderRoads', () => {
+  it('lays a motorway flatter over small bumps than a residential street', () => {
+    const ground = hummocks();
+    const line: Array<[number, number]> = [[-380, 0], [380, 0]];
+    const street = new ElevationSampler(gradeElevationUnderRoads(ground, [{ kind: 'residential', width: 8, points: line.map(([x, z]) => ({ x, z })) }]), 1);
+    const motorway = new ElevationSampler(gradeElevationUnderRoads(ground, [{ kind: 'motorway', width: 12, points: line.map(([x, z]) => ({ x, z })) }]), 1);
+    const before = roughness(new ElevationSampler(ground, 1), -300, 300);
+    expect(roughness(street, -300, 300)).toBeLessThan(before);
+    expect(roughness(motorway, -300, 300)).toBeLessThan(roughness(street, -300, 300) / 3);
+    // Flat over the hummocks, not just smoother: within a few centimetres of their mean.
+    for (const x of [-200, -100, 0, 100, 200]) expect(Math.abs(motorway.heightAt(x, 0))).toBeLessThan(0.15);
+  });
+
+  it('grades a road split into two ways as the one road, with no bump where they meet', () => {
+    const ground = hummocks();
+    const whole = new ElevationSampler(gradeElevationUnderRoads(ground, [{ kind: 'motorway', width: 12, points: [{ x: -380, z: 0 }, { x: 380, z: 0 }] }]), 1);
+    const split = new ElevationSampler(gradeElevationUnderRoads(ground, [
+      { kind: 'motorway', width: 12, points: [{ x: -380, z: 0 }, { x: 12, z: 0 }] },
+      // Drawn the other way, as OSM ways often are.
+      { kind: 'motorway', width: 12, points: [{ x: 380, z: 0 }, { x: 12, z: 0 }] },
+    ]), 1);
+    for (const x of [-100, 0, 12, 20, 100]) expect(split.heightAt(x, 0)).toBeCloseTo(whole.heightAt(x, 0), 3);
+  });
+
+  it('leaves a motorway where it was graded when a street crosses it', () => {
+    const ground = hummocks();
+    const motorway: GradedRoad = { kind: 'motorway', width: 12, points: [{ x: -380, z: 0 }, { x: 380, z: 0 }] };
+    const alone = new ElevationSampler(gradeElevationUnderRoads(ground, [motorway]), 1);
+    const crossed = new ElevationSampler(gradeElevationUnderRoads(ground, [
+      motorway,
+      { kind: 'residential', width: 8, points: [{ x: 6, z: -150 }, { x: 6, z: 150 }] },
+    ]), 1);
+    for (const x of [-20, 0, 6, 12, 30]) expect(crossed.heightAt(x, 0)).toBeCloseTo(alone.heightAt(x, 0), 3);
+  });
+
+  it('joins ways end to end only where two meet and carry straight on', () => {
+    const way = (points: Array<[number, number]>, kind = 'motorway'): GradedRoad => ({ kind, width: 10, points: points.map(([x, z]) => ({ x, z })) });
+    // Straight on, one drawn backwards: one line through all three points.
+    const straight = joinedLines([way([[0, 0], [50, 0]]), way([[100, 2], [50, 0]])]);
+    expect(straight).toHaveLength(1);
+    expect(straight[0].points.map((point) => point.x)).toEqual([0, 50, 100]);
+    // A right angle is a corner, not one road.
+    expect(joinedLines([way([[0, 0], [50, 0]]), way([[50, 0], [50, 50]])])).toHaveLength(2);
+    // Three ends at one node is a junction.
+    expect(joinedLines([way([[0, 0], [50, 0]]), way([[50, 0], [100, 0]]), way([[50, 0], [100, 10]])])).toHaveLength(3);
+    // A ring road of two ways comes back as one line, every point of it once but the one
+    // it was entered at.
+    const ring = Array.from({ length: 17 }, (_, at): [number, number] => [Math.round(Math.cos(at * Math.PI / 8) * 100), Math.round(Math.sin(at * Math.PI / 8) * 100)]);
+    const loop = joinedLines([way(ring.slice(0, 9)), way(ring.slice(8))]);
+    expect(loop).toHaveLength(1);
+    expect(loop[0].points).toHaveLength(17);
+  });
+
   it('levels a street running across a hillside from side to side', () => {
     const before = new ElevationSampler(hillside(), 1);
     // Along x, across the slope: 20% fall between its two edges before.

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { planRoadSurface, planTileSidewalk } from '@/world/roads/roadSurface';
-import { BACK_LIP, KERB_HEIGHT, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, type SidewalkGround } from '@/world/roads/sidewalks';
+import {
+  BACK_LIP, BACK_SINK, KERB_HEIGHT, KERB_STONE_LIP, KERB_STONE_WIDTH, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, type SidewalkGround,
+} from '@/world/roads/sidewalks';
 
 const ROAD = 0.05;
 const GROUND = 0.02;
@@ -11,10 +13,18 @@ const ground: SidewalkGround = {
 };
 
 /** A street along z = 60 with a 2.5m sidewalk either side, as the planner lays it. */
-function street() {
+function street(over: SidewalkGround = ground) {
   const plan = planRoadSurface([{ points: [{ x: 14, z: 60 }, { x: 114, z: 60 }], halfWidth: 4, layer: 'carriageway', pavement: 2.5 }]);
   const tile = plan.tiles[0];
-  return buildSidewalkPiece(planTileSidewalk(tile), tile.carriageway, ground, tile.box);
+  return buildSidewalkPiece(planTileSidewalk(tile), tile.carriageway, over, tile.box);
+}
+
+/** Vertices a piece's geometry takes: its top, four a plain face, sixteen a kerb stone and
+ * five a stone's end. */
+function verticesOf(piece: ReturnType<typeof street>): number {
+  let caps = 0;
+  for (let face = 0; face < piece.kerbFaces; face += 1) caps += piece.stones![face * 6 + 4] + piece.stones![face * 6 + 5];
+  return piece.top.x.length + (piece.faces.length / 8 - piece.kerbFaces) * 4 + piece.kerbFaces * 16 + caps * 5;
 }
 
 describe('sidewalks', () => {
@@ -67,21 +77,122 @@ describe('sidewalks', () => {
     const pave = geometry.getAttribute('aPave');
     expect(pave.count).toBe(position.count);
     expect(geometry.getAttribute('aPaveTactile').count).toBe(position.count);
-    expect(position.count).toBe(piece.top.x.length + (piece.faces.length / 8) * 4);
+    expect(position.count).toBe(verticesOf(piece));
     // The paving looks up, and a kerb face out over the road.
     const normal = geometry.getAttribute('normal');
     let facesOut = 0;
     for (let index = 0; index < position.count; index += 1) {
       if (pave.getZ(index) === 0) {
         expect(normal.getY(index)).toBeGreaterThan(0.9);
-      } else if (pave.getZ(index) === 1 && position.getX(index) > 13.99 && position.getX(index) < 114.01) {
-        // Toward the centreline at z = 60.
+      } else if (pave.getZ(index) === 1 && position.getX(index) > 13.99 && position.getX(index) < 114.01
+        && Math.abs(normal.getY(index)) < 0.1 && Math.abs(Math.abs(position.getZ(index) - 60) - 4) < 0.01) {
+        // The stone's face, on the kerb line: toward the centreline at z = 60.
         expect(Math.sign(normal.getZ(index))).toBe(Math.sign(60 - position.getZ(index)));
         facesOut += 1;
       }
     }
     expect(facesOut).toBeGreaterThanOrEqual(8);
     expect(sidewalkGeometry([])).toBeNull();
+  });
+
+  it('stands a stone along the kerb, proud of the paving, bevelled to the road and wide as a kerb stone', () => {
+    const geometry = sidewalkGeometry([street()])!;
+    const position = geometry.getAttribute('position');
+    const pave = geometry.getAttribute('aPave');
+    const normal = geometry.getAttribute('normal');
+    let crowns = 0;
+    let bevels = 0;
+    let backs = 0;
+    for (let index = 0; index < position.count; index += 1) {
+      if (pave.getZ(index) !== 1) continue;
+      const x = position.getX(index);
+      // The straight: a kerb face there runs its whole length, end to end.
+      if (x < 13.99 || x > 114.01) continue;
+      const fromCentre = Math.abs(position.getZ(index) - 60);
+      const toRoad = Math.sign(60 - position.getZ(index));
+      const ny = normal.getY(index);
+      if (ny > 0.99) {
+        // The stone's top: level, over the kerb by the lip, from the bevel back to its width.
+        expect(position.getY(index)).toBeCloseTo(ROAD + KERB_HEIGHT + KERB_STONE_LIP, 6);
+        expect(fromCentre).toBeGreaterThan(4);
+        expect(fromCentre).toBeLessThanOrEqual(4 + KERB_STONE_WIDTH + 1e-4);
+        crowns += 1;
+      } else if (ny > 0.5) {
+        // The bevel leans out over the road.
+        expect(Math.sign(normal.getZ(index))).toBe(toRoad);
+        bevels += 1;
+      } else if (Math.abs(ny) < 0.1 && Math.abs(fromCentre - 4 - KERB_STONE_WIDTH) < 1e-4) {
+        // The back looks into the paving, and goes down under it.
+        expect(Math.sign(normal.getZ(index))).toBe(-toRoad);
+        backs += 1;
+      }
+    }
+    expect(crowns).toBeGreaterThanOrEqual(4);
+    expect(bevels).toBeGreaterThanOrEqual(4);
+    expect(backs).toBeGreaterThanOrEqual(4);
+  });
+
+  it('miters the stone where two kerb faces meet, so its back runs on unbroken', () => {
+    const piece = street();
+    const stones = piece.stones!;
+    const reach = new Map<string, string>();
+    for (let face = 0; face < piece.kerbFaces; face += 1) {
+      const [ax, az, , , bx, bz] = piece.faces.slice(face * 8, face * 8 + 8);
+      for (const [px, pz, ix, iz] of [[ax, az, stones[face * 6], stones[face * 6 + 1]], [bx, bz, stones[face * 6 + 2], stones[face * 6 + 3]]]) {
+        const key = `${px.toFixed(3)},${pz.toFixed(3)}`;
+        const value = `${ix.toFixed(4)},${iz.toFixed(4)}`;
+        // Both faces at a corner reach the same way from it.
+        if (reach.has(key)) expect(reach.get(key)).toBe(value);
+        else reach.set(key, value);
+        // Into the paving, away from the road.
+        expect(Math.sign(iz) * Math.sign(pz - 60)).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it('lets the back down under the ground where asked, with no skirt left to stand over it', () => {
+    const piece = street({ ...ground, backSink: BACK_SINK });
+    const { top } = piece;
+    let back = 0;
+    for (let index = 0; index < top.x.length; index += 1) {
+      if (top.x[index] < 14.01 || top.x[index] > 113.99) continue;
+      if (Math.abs(Math.abs(top.z[index] - 60) - 6.5) < 0.02) {
+        expect(top.y[index]).toBeCloseTo(GROUND + BACK_LIP - BACK_SINK, 6);
+        expect(top.y[index]).toBeLessThan(GROUND);
+        back += 1;
+      }
+    }
+    expect(back).toBeGreaterThanOrEqual(4);
+    // Every face left has a kerb end: the back's skirts went with the step they hid.
+    for (let face = piece.kerbFaces; face < piece.faces.length / 8; face += 1) {
+      const [, , aTop, , , , bTop] = piece.faces.slice(face * 8, face * 8 + 8);
+      expect(Math.max(aTop, bTop)).toBeGreaterThan(GROUND);
+    }
+    expect(piece.faces.length / 8 - piece.kerbFaces).toBeLessThan(street().faces.length / 8 - street().kerbFaces);
+  });
+
+  it('measures each vertex of the paving from the kerb', () => {
+    const { top, behind } = street();
+    for (let index = 0; index < top.x.length; index += 1) {
+      if (top.x[index] < 14.01 || top.x[index] > 113.99) continue;
+      expect(behind![index]).toBeCloseTo(Math.abs(top.z[index] - 60) - 4, 1);
+    }
+  });
+
+  it('measures each vertex along the kerb, so the slabs run with it', () => {
+    const { top, behind, along } = street();
+    // Along one straight kerb the coordinate moves with x one for one, whichever way round
+    // the outline runs: the slabs' rows are square to the kerb, not to the world.
+    const pairs: [number, number][] = [];
+    for (let index = 0; index < top.x.length; index += 1) {
+      // On the far kerb, and measured from it rather than round the carriageway's end.
+      if (top.z[index] < 60 || behind![index] >= 8 || Math.abs(behind![index] - (top.z[index] - 64)) > 0.01) continue;
+      expect(Number.isNaN(along![index])).toBe(false);
+      pairs.push([top.x[index], along![index]]);
+    }
+    expect(pairs.length).toBeGreaterThan(1);
+    const [x0, a0] = pairs[0];
+    for (const [x, a] of pairs) expect(Math.abs(a - a0)).toBeCloseTo(Math.abs(x - x0), 3);
   });
 
   it('gives each vertex the normal three.js would, a piece at a time', () => {

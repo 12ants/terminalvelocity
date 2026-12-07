@@ -528,12 +528,27 @@ function partitionSubject(subject: ClipPaths, curves: ClipPaths): Polygon[] {
 /** Cell of the grid an outline's segments are looked up in, metres. */
 const OUTLINE_CELL = 4;
 
-/** Whether a point is within `reach` of the polygons' outlines, holes' included: a test
- * built once over a grid of their segments, for asking of many points. */
-export function outlineProbe(polygons: readonly Polygon[], reach: number): (x: number, z: number) => boolean {
+interface SegmentGrid {
+  cells: Map<number, number[]>;
+  /** Four numbers a segment: ax, az, bx, bz. */
+  segments: number[];
+  /** Per segment (by its index into `segments` over four), how far round its ring its start
+   * is: the outline's own running length, unbroken from one segment to the next. */
+  starts: number[];
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+  columns: number;
+}
+
+/** The polygons' outline segments filed in a grid, each in every cell within `reach` of
+ * it; null with no outline. Cells are keyed within a box round every ring, so no key is
+ * built outside it. */
+function segmentGrid(polygons: readonly Polygon[], reach: number): SegmentGrid | null {
   const cells = new Map<number, number[]>();
   const segments: number[] = [];
-  // Cells are keyed within a box round every ring, so no key is built outside it.
+  const starts: number[] = [];
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
   for (const polygon of polygons) {
     for (const ring of [polygon.outer, ...polygon.holes]) {
@@ -545,17 +560,20 @@ export function outlineProbe(polygons: readonly Polygon[], reach: number): (x: n
       }
     }
   }
-  if (!(maxX >= minX)) return () => false;
+  if (!(maxX >= minX)) return null;
   minX -= reach; minZ -= reach; maxX += reach; maxZ += reach;
   const columns = Math.floor((maxX - minX) / OUTLINE_CELL) + 1;
   const rows = Math.floor((maxZ - minZ) / OUTLINE_CELL) + 1;
   for (const polygon of polygons) {
     for (const ring of [polygon.outer, ...polygon.holes]) {
+      let round = 0;
       for (let index = 0; index < ring.length; index += 1) {
         const a = ring[index];
         const b = ring[(index + 1) % ring.length];
         const at = segments.length;
         segments.push(a.x, a.z, b.x, b.z);
+        starts.push(round);
+        round += Math.hypot(b.x - a.x, b.z - a.z);
         const fromColumn = Math.floor((Math.min(a.x, b.x) - reach - minX) / OUTLINE_CELL);
         const toColumn = Math.floor((Math.max(a.x, b.x) + reach - minX) / OUTLINE_CELL);
         const fromRow = Math.floor((Math.min(a.z, b.z) - reach - minZ) / OUTLINE_CELL);
@@ -563,26 +581,81 @@ export function outlineProbe(polygons: readonly Polygon[], reach: number): (x: n
         for (let row = Math.max(0, fromRow); row <= Math.min(rows - 1, toRow); row += 1) {
           for (let column = Math.max(0, fromColumn); column <= Math.min(columns - 1, toColumn); column += 1) {
             const key = row * columns + column;
-            const cell = cells.get(key);
-            if (cell) cell.push(at);
+            const filed = cells.get(key);
+            if (filed) filed.push(at);
             else cells.set(key, [at]);
           }
         }
       }
     }
   }
+  return { cells, segments, starts, minX, minZ, maxX, maxZ, columns };
+}
+
+/** The squared distance from (x, z) to segment `at` of `segments`. */
+function segmentDistanceSquared(segments: readonly number[], at: number, x: number, z: number): number {
+  const ax = segments[at], az = segments[at + 1];
+  const dx = segments[at + 2] - ax, dz = segments[at + 3] - az;
+  const lengthSq = dx * dx + dz * dz;
+  const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSq)) : 0;
+  return (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2;
+}
+
+/** The cell of `grid` holding (x, z), or undefined off its extent. */
+function cellAt(grid: SegmentGrid, x: number, z: number): number[] | undefined {
+  if (x < grid.minX || x > grid.maxX || z < grid.minZ || z > grid.maxZ) return undefined;
+  return grid.cells.get(Math.floor((z - grid.minZ) / OUTLINE_CELL) * grid.columns + Math.floor((x - grid.minX) / OUTLINE_CELL));
+}
+
+/** Whether a point is within `reach` of the polygons' outlines, holes' included: a test
+ * built once over a grid of their segments, for asking of many points. */
+export function outlineProbe(polygons: readonly Polygon[], reach: number): (x: number, z: number) => boolean {
+  const grid = segmentGrid(polygons, reach);
+  if (!grid) return () => false;
+  const reachSq = reach * reach;
   return (x, z) => {
-    if (x < minX || x > maxX || z < minZ || z > maxZ) return false;
-    const cell = cells.get(Math.floor((z - minZ) / OUTLINE_CELL) * columns + Math.floor((x - minX) / OUTLINE_CELL));
+    const cell = cellAt(grid, x, z);
     if (!cell) return false;
-    for (const at of cell) {
-      const ax = segments[at], az = segments[at + 1];
-      const dx = segments[at + 2] - ax, dz = segments[at + 3] - az;
-      const lengthSq = dx * dx + dz * dz;
-      const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSq)) : 0;
-      if ((x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 <= reach * reach) return true;
-    }
+    for (const at of cell) if (segmentDistanceSquared(grid.segments, at, x, z) <= reachSq) return true;
     return false;
+  };
+}
+
+/** Where a point is from the polygons' outlines: how far off them, and how far along them. */
+export interface OutlinePlace {
+  /** Metres to the nearest outline, holes' included; Infinity farther than the reach. */
+  distance: number;
+  /** Metres round that outline's ring to the point's foot on it, NaN farther than the reach.
+   * Unbroken along one ring, so a coordinate that runs with a kerb round its bends; it
+   * starts again on each ring, and on each clip of one. */
+  along: number;
+}
+
+/** Where points are from the polygons' outlines (`OutlinePlace`), written into `out`: a
+ * query built once over a grid of their segments, for asking of many points. */
+export function outlinePlace(polygons: readonly Polygon[], reach: number): (x: number, z: number, out: OutlinePlace) => void {
+  const grid = segmentGrid(polygons, reach);
+  return (x, z, out) => {
+    out.distance = Infinity;
+    out.along = NaN;
+    const cell = grid ? cellAt(grid, x, z) : undefined;
+    if (!grid || !cell) return;
+    let best = reach * reach;
+    let nearest = -1;
+    for (const at of cell) {
+      const squared = segmentDistanceSquared(grid.segments, at, x, z);
+      if (squared <= best) {
+        best = squared;
+        nearest = at;
+      }
+    }
+    if (nearest < 0) return;
+    const { segments } = grid;
+    const ax = segments[nearest], az = segments[nearest + 1];
+    const dx = segments[nearest + 2] - ax, dz = segments[nearest + 3] - az;
+    const length = Math.hypot(dx, dz);
+    out.distance = Math.sqrt(best);
+    out.along = grid.starts[nearest / 4] + (length > 1e-9 ? ((x - ax) * dx + (z - az) * dz) / length : 0);
   };
 }
 
