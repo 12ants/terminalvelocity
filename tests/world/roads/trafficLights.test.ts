@@ -361,6 +361,26 @@ describe('createTrafficLights', () => {
     }
     expect([pool.getX(0), pool.getY(0), pool.getZ(0)]).toEqual([0, 0, 0]);
   });
+
+  it('uses muted signal colours, a modest night boost, and visored housings', () => {
+    const batch = createTrafficLights(findTrafficSignals(crossroads(), 64));
+    const mesh = (part: string) => batch.group.getObjectByName(`world:traffic-lights:${part}`) as THREE.InstancedMesh;
+    batch.update(0);
+    // Lit green and red stay muted rather than saturated neon primaries.
+    const green = new THREE.Color();
+    const red = new THREE.Color();
+    mesh('green').getColorAt(0, green);
+    mesh('red').getColorAt(2, red);
+    expect(green.g).toBeLessThan(0.75);
+    expect(red.r).toBeLessThan(0.85);
+    // Night boost lifts lenses gently without blowing them out.
+    batch.setNight(1);
+    const lensMaterial = mesh('green').material as THREE.MeshBasicMaterial;
+    expect(lensMaterial.color.r).toBeGreaterThan(1);
+    expect(lensMaterial.color.r).toBeLessThan(1.8);
+    // Visor hoods are merged into the housing geometry (a plain box has 24 vertices).
+    expect(mesh('housings').geometry.getAttribute('position').count).toBeGreaterThan(24);
+  });
 });
 
 describe('zebra crossing traffic lights', () => {

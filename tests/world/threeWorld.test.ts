@@ -1622,13 +1622,14 @@ describe('Three.js world geometry', () => {
     let guard = 0;
     while (world.pump(0) && guard < 10_000) guard += 1;
 
-    // Stood on at the crossing's middle, a kerb over the road.
-    const top = world.doorstepSurfaceAt(40, 150, 0);
-    expect(top).not.toBeNull();
-    expect(top!).toBeGreaterThan(0.05);
+    // The crossing's middle stays unobstructed at road level; the plateau stands beside it.
+    expect(world.doorstepSurfaceAt(40, 150, 0)).toBeNull();
     const lamp = world.getStreetLamps().find((candidate) => Math.abs(candidate.z - 150) < 0.01
       && Math.abs(Math.abs(candidate.x - 40) - ISLAND_LAMP_OFFSET) < 0.01);
     expect(lamp?.style).toBe('post');
+    const top = world.doorstepSurfaceAt(lamp!.x, lamp!.z, 0);
+    expect(top).not.toBeNull();
+    expect(top!).toBeGreaterThan(0.05);
     expect(lamp!.y).toBeCloseTo(top!, 2);
     const prop = world.getProps().find((candidate) => candidate.kind === 'street-light'
       && Math.hypot(candidate.position.x - lamp!.x, candidate.position.z - lamp!.z) < 0.01);

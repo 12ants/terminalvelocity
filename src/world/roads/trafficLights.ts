@@ -13,6 +13,7 @@
  * off screen for a minute shows the right aspect the instant it comes back.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import { createSpatialGrid } from '@/world/spatialGrid';
 import { getRoadFamily } from './roadStyle';
@@ -431,38 +432,78 @@ export const SIGNAL_FOOTPRINT = 0.4;
 /** How tall a signal mast stands, for a scattered tree's crown to keep clear of. */
 export const SIGNAL_TOP = POLE_HEIGHT;
 const HOUSING_Y = 3.15;
-/** Lamp centres, top to bottom. */
-const LAMP_HEIGHTS = [3.62, 3.24, 2.86] as const;
+const HOUSING_WIDTH = 0.38;
+const HOUSING_HEIGHT = 1.12;
+const HOUSING_DEPTH = 0.26;
+/** Lamp centres, top to bottom, symmetric around HOUSING_Y. */
+const LAMP_HEIGHTS = [3.51, 3.15, 2.79] as const;
 const ASPECT_ORDER: readonly SignalAspect[] = ['red', 'amber', 'green'];
-const LIT_COLORS = [0xff2d1c, 0xffab1f, 0x2bff62] as const;
-/** An unlit lens is not black — it is a dark, slightly coloured piece of glass, and
- * painting it black makes a signal head read as having only one lamp. */
-const DARK_COLORS = [0x2a0d0a, 0x2a1d08, 0x0a2a14] as const;
-/** How far past white the lit lens runs at full night, so tone mapping blows its core out
- * the way a signal seen in the dark is: by day it is a coloured lamp in sunlight, at night
- * the brightest point at the junction. */
-const LENS_NIGHT_BOOST = 2.6;
-/** The glow round a lit lens at night, metres, held to the lamps' minimum size on screen
- * far off (LAMP_HALO_MIN_SCREEN) so a junction down a long road still shows its colour. */
-const SIGNAL_HALO_RADIUS = 0.8;
-/** How far the glow is drawn toward the camera from the lens, so the lens sphere does not
- * hide its own core. */
-const SIGNAL_HALO_CLEARANCE = 0.25;
-/** The light a head throws onto the road in front of it at night: a pool of the colour it
- * is showing, out along its facing over the stop line, the size of a lane or so. */
-const SIGNAL_POOL_RADIUS = 4.2;
-const SIGNAL_POOL_REACH = 2.6;
+/** Natural, muted signal glass colours rather than neon RGB primaries: warm crimson,
+ * ochre amber, and bluish-emerald green as used on European traffic heads. */
+const LIT_COLORS = [0xc84333, 0xcf9436, 0x2f9468] as const;
+/** An unlit lens is smoked tinted glass rather than pure black, so all three apertures
+ * stay legible without glowing at night. */
+const DARK_COLORS = [0x1e0e0c, 0x20180d, 0x0d1d17] as const;
+/** Modest emissive lift at night so lit lenses read clearly in the dark without blowing
+ * out to white or lifting the unlit lenses with them. */
+const LENS_NIGHT_BOOST = 1.45;
+/** Halo colour multiplier kept near 1 so the scatter keeps the muted glass hue instead
+ * of clipping to white. */
+const SIGNAL_HALO_BOOST = 1.15;
+/** Soft optical scatter around a lit lens at night, metres, held to the lamps' minimum
+ * size on screen far off (LAMP_HALO_MIN_SCREEN) so distant junctions stay readable. */
+const SIGNAL_HALO_RADIUS = 0.44;
+/** Small offset toward the camera so the flattened lens dome does not hide the halo core. */
+const SIGNAL_HALO_CLEARANCE = 0.12;
+/** Near-camera fade distances (metres) so standing under a signal does not fill the view. */
+const SIGNAL_HALO_NEAR_FADE = [2.0, 6.0] as const;
+/** Subtle coloured reflection thrown onto the road ahead at night. */
+const SIGNAL_POOL_RADIUS = 3.2;
+const SIGNAL_POOL_REACH = 2.4;
 /** Clear of the ground and the road ribbons (which write no depth, and so do not hide it). */
 const SIGNAL_POOL_LIFT = 0.08;
-const SIGNAL_POOL_INTENSITY = 0.55;
+const SIGNAL_POOL_INTENSITY = 0.22;
 
 const signalFloat = (value: number) => value.toFixed(4);
+
+/** Builds a signal head housing with hood visors merged in so all visors ride the single
+ * housing InstancedMesh with zero extra draw calls. */
+function createSignalHousingGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  lampOffsetsY: readonly number[],
+  visorRadius: number,
+  visorDepth: number,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [new THREE.BoxGeometry(width, height, depth)];
+  for (const dy of lampOffsetsY) {
+    // Open upper half-cylinder rotated to project forward (+Z) over each lens.
+    const visor = new THREE.CylinderGeometry(
+      visorRadius,
+      visorRadius,
+      visorDepth,
+      10,
+      1,
+      true,
+      Math.PI * 0.45,
+      Math.PI * 1.1,
+    );
+    visor.rotateX(Math.PI / 2);
+    visor.translate(0, dy, depth / 2 + visorDepth / 2);
+    parts.push(visor);
+  }
+  const merged = mergeGeometries(parts, false) ?? parts[0];
+  if (merged !== parts[0]) for (const part of parts) part.dispose();
+  return merged;
+}
 
 const SIGNAL_HALO_VERTEX_SHADER = `
   attribute float aLit;
   uniform float uRadius;
   uniform float uMinScreen;
   varying vec2 vHaloUv;
+  varying float vHaloFade;
   varying float vFogDepth;
 
   #include <common>
@@ -471,11 +512,17 @@ const SIGNAL_HALO_VERTEX_SHADER = `
   void main() {
     vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
     float viewDistance = max(-mvPosition.z, 0.001);
+    // Signals are hooded and face one approach: fade the halo out from behind so glow
+    // never bleeds through the solid back of the housing.
+    vec3 forward = normalize(mat3(modelViewMatrix * instanceMatrix) * vec3(0.0, 0.0, 1.0));
+    float facing = smoothstep(-0.05, 0.3, dot(forward, normalize(-mvPosition.xyz)));
+    float nearFade = smoothstep(${signalFloat(SIGNAL_HALO_NEAR_FADE[0])}, ${signalFloat(SIGNAL_HALO_NEAR_FADE[1])}, viewDistance);
     // An unlit lens has no glow: its quad collapses to nothing.
     float radius = max(uRadius, uMinScreen * viewDistance / projectionMatrix[1][1]) * aLit;
     mvPosition.z += ${signalFloat(SIGNAL_HALO_CLEARANCE)};
     mvPosition.xy += position.xy * 2.0 * radius;
     vHaloUv = position.xy * 2.0;
+    vHaloFade = facing * nearFade;
     vFogDepth = -mvPosition.z;
     gl_Position = projectionMatrix * mvPosition;
     #include <logdepthbuf_vertex>
@@ -487,6 +534,7 @@ const SIGNAL_HALO_FRAGMENT_SHADER = `
   uniform float uNight;
   uniform float fogDensity;
   varying vec2 vHaloUv;
+  varying float vHaloFade;
   varying float vFogDepth;
 
   #include <common>
@@ -494,10 +542,10 @@ const SIGNAL_HALO_FRAGMENT_SHADER = `
 
   void main() {
     float r2 = dot(vHaloUv, vHaloUv);
-    // The lamps' halo shape (lampHalos.ts): a soft skirt under a hot core, to zero at the rim.
-    float glow = (exp(-r2 * 5.0) * 0.6 + exp(-r2 * 34.0)) * max(1.0 - r2, 0.0);
+    // Soft muted scatter under a modest core, to zero at the rim.
+    float glow = (exp(-r2 * 7.0) * 0.32 + exp(-r2 * 36.0) * 0.55) * max(1.0 - r2, 0.0);
     float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor = vec4(uColor * (glow * uNight * transmit), 1.0);
+    gl_FragColor = vec4(uColor * (glow * uNight * vHaloFade * transmit), 1.0);
 
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
@@ -581,20 +629,37 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
 
   const poleGeometry = new THREE.CylinderGeometry(0.07, 0.1, POLE_HEIGHT, 6);
   poleGeometry.translate(0, POLE_HEIGHT / 2, 0);
-  const metal = new THREE.MeshStandardMaterial({ color: 0x23272a, roughness: 0.55, metalness: 0.4 });
-  const poles = new THREE.InstancedMesh(poleGeometry, metal, signals.length);
+  const poleMetal = new THREE.MeshStandardMaterial({ color: 0x2d3236, roughness: 0.5, metalness: 0.45 });
+  const poles = new THREE.InstancedMesh(poleGeometry, poleMetal, signals.length);
   poles.name = 'world:traffic-lights:poles';
   poles.castShadow = true;
   poles.receiveShadow = true;
 
-  const housings = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 1.15, 0.3), metal, signals.length);
+  // DoubleSide so the open undersides of the lens visors read from street level.
+  const housingMetal = new THREE.MeshStandardMaterial({
+    color: 0x1e2225,
+    roughness: 0.72,
+    metalness: 0.25,
+    side: THREE.DoubleSide,
+  });
+  const housingGeometry = createSignalHousingGeometry(
+    HOUSING_WIDTH,
+    HOUSING_HEIGHT,
+    HOUSING_DEPTH,
+    LAMP_HEIGHTS.map((y) => y - HOUSING_Y),
+    0.118,
+    0.16,
+  );
+  const housings = new THREE.InstancedMesh(housingGeometry, housingMetal, signals.length);
   housings.name = 'world:traffic-lights:housings';
   housings.castShadow = true;
   housings.receiveShadow = true;
 
   // One mesh per lens position rather than per colour, so a head's three lenses are
   // three fixed instances and switching aspect is a colour write, never a rebuild.
-  const lensGeometry = new THREE.SphereGeometry(0.115, 8, 6);
+  // Flattened into a shallow convex dome flush with the housing face under each visor.
+  const lensGeometry = new THREE.SphereGeometry(0.105, 10, 8);
+  lensGeometry.scale(1, 1, 0.42);
   const lenses = ASPECT_ORDER.map((aspect) => {
     const mesh = new THREE.InstancedMesh(
       lensGeometry,
@@ -602,7 +667,7 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
       signals.length,
     );
     mesh.name = `world:traffic-lights:${aspect}`;
-    // A lens is a light source, not a shadow caster; and at 11cm it would contribute
+    // A lens is a light source, not a shadow caster; and at 10cm it would contribute
     // nothing to the shadow map but cost.
     mesh.castShadow = false;
     return mesh;
@@ -612,7 +677,7 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
   const halos = ASPECT_ORDER.map((aspect, lamp) => {
     const geometry = new THREE.PlaneGeometry(1, 1);
     geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(signals.length), 1));
-    const lit = new THREE.Color(LIT_COLORS[lamp]).multiplyScalar(LENS_NIGHT_BOOST);
+    const lit = new THREE.Color(LIT_COLORS[lamp]).multiplyScalar(SIGNAL_HALO_BOOST);
     const material = signalLightMaterial(SIGNAL_HALO_VERTEX_SHADER, SIGNAL_HALO_FRAGMENT_SHADER, {
       uColor: { value: lit },
       uRadius: { value: SIGNAL_HALO_RADIUS },
@@ -638,6 +703,7 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
   const poolEuler = new THREE.Euler();
   const poolAt = new THREE.Vector3();
   const poolSize = new THREE.Vector3(SIGNAL_POOL_RADIUS * 2, SIGNAL_POOL_RADIUS * 2, 1);
+  const lensForward = HOUSING_DEPTH / 2 + 0.005;
   signals.forEach((signal, index) => {
     // Every part is measured up from the surface the mast stands on, not from y=0. A
     // signal at a junction inside a landuse mound used to be planted at the ground plane
@@ -648,9 +714,9 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
     poles.setMatrixAt(index, matrix);
     matrix.setPosition(signal.x, base + HOUSING_Y, signal.z);
     housings.setMatrixAt(index, matrix);
-    // The lens sits proud of the housing on the face the driver sees.
-    const outX = Math.sin(signal.yaw) * 0.19;
-    const outZ = Math.cos(signal.yaw) * 0.19;
+    // The shallow lens dome sits flush on the housing's front face, shaded by its visor.
+    const outX = Math.sin(signal.yaw) * lensForward;
+    const outZ = Math.cos(signal.yaw) * lensForward;
     LAMP_HEIGHTS.forEach((y, lamp) => {
       matrix.makeRotationY(signal.yaw);
       matrix.setPosition(signal.x + outX, base + y, signal.z + outZ);
@@ -1093,11 +1159,14 @@ export function findCrossingSignals(
 const PED_POLE_HEIGHT = 2.6;
 export const PEDESTRIAN_SIGNAL_TOP = PED_POLE_HEIGHT;
 const PED_HOUSING_Y = PED_POLE_HEIGHT - 0.45;
-const PED_LAMP_HEIGHTS = [2.33, 1.97] as const;
+const PED_HOUSING_WIDTH = 0.28;
+const PED_HOUSING_HEIGHT = 0.68;
+const PED_HOUSING_DEPTH = 0.22;
+const PED_LAMP_HEIGHTS = [2.31, 1.99] as const;
 const PED_ASPECT_ORDER: readonly PedestrianAspect[] = ['red', 'green'];
-const PED_LIT_COLORS = [0xff2d1c, 0x2bff62] as const;
-const PED_DARK_COLORS = [0x2a0d0a, 0x0a2a14] as const;
-const PED_HALO_RADIUS = 0.55;
+const PED_LIT_COLORS = [LIT_COLORS[0], LIT_COLORS[2]] as const;
+const PED_DARK_COLORS = [DARK_COLORS[0], DARK_COLORS[2]] as const;
+const PED_HALO_RADIUS = 0.32;
 
 export interface PedestrianSignalBatch {
   group: THREE.Group;
@@ -1114,18 +1183,33 @@ export function createPedestrianSignals(signals: readonly PedestrianSignal[]): P
 
   const poleGeometry = new THREE.CylinderGeometry(0.055, 0.08, PED_POLE_HEIGHT, 6);
   poleGeometry.translate(0, PED_POLE_HEIGHT / 2, 0);
-  const metal = new THREE.MeshStandardMaterial({ color: 0x23272a, roughness: 0.55, metalness: 0.4 });
-  const poles = new THREE.InstancedMesh(poleGeometry, metal, signals.length);
+  const poleMetal = new THREE.MeshStandardMaterial({ color: 0x2d3236, roughness: 0.5, metalness: 0.45 });
+  const poles = new THREE.InstancedMesh(poleGeometry, poleMetal, signals.length);
   poles.name = 'world:pedestrian-signals:poles';
   poles.castShadow = true;
   poles.receiveShadow = true;
 
-  const housings = new THREE.InstancedMesh(new THREE.BoxGeometry(0.32, 0.72, 0.24), metal, signals.length);
+  const housingMetal = new THREE.MeshStandardMaterial({
+    color: 0x1e2225,
+    roughness: 0.72,
+    metalness: 0.25,
+    side: THREE.DoubleSide,
+  });
+  const housingGeometry = createSignalHousingGeometry(
+    PED_HOUSING_WIDTH,
+    PED_HOUSING_HEIGHT,
+    PED_HOUSING_DEPTH,
+    PED_LAMP_HEIGHTS.map((y) => y - PED_HOUSING_Y),
+    0.096,
+    0.12,
+  );
+  const housings = new THREE.InstancedMesh(housingGeometry, housingMetal, signals.length);
   housings.name = 'world:pedestrian-signals:housings';
   housings.castShadow = true;
   housings.receiveShadow = true;
 
-  const lensGeometry = new THREE.SphereGeometry(0.095, 8, 6);
+  const lensGeometry = new THREE.SphereGeometry(0.085, 10, 8);
+  lensGeometry.scale(1, 1, 0.42);
   const lenses = PED_ASPECT_ORDER.map((aspect) => {
     const mesh = new THREE.InstancedMesh(lensGeometry, new THREE.MeshBasicMaterial({ color: 0xffffff }), signals.length);
     mesh.name = `world:pedestrian-signals:${aspect}`;
@@ -1136,7 +1220,7 @@ export function createPedestrianSignals(signals: readonly PedestrianSignal[]): P
   const halos = PED_ASPECT_ORDER.map((aspect, lamp) => {
     const geometry = new THREE.PlaneGeometry(1, 1);
     geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(signals.length), 1));
-    const lit = new THREE.Color(PED_LIT_COLORS[lamp]).multiplyScalar(LENS_NIGHT_BOOST);
+    const lit = new THREE.Color(PED_LIT_COLORS[lamp]).multiplyScalar(SIGNAL_HALO_BOOST);
     const material = signalLightMaterial(SIGNAL_HALO_VERTEX_SHADER, SIGNAL_HALO_FRAGMENT_SHADER, {
       uColor: { value: lit },
       uRadius: { value: PED_HALO_RADIUS },
@@ -1147,6 +1231,7 @@ export function createPedestrianSignals(signals: readonly PedestrianSignal[]): P
 
   const matrix = new THREE.Matrix4();
   const color = new THREE.Color();
+  const lensForward = PED_HOUSING_DEPTH / 2 + 0.005;
   signals.forEach((signal, index) => {
     const base = signal.y ?? 0;
     matrix.makeRotationY(signal.yaw);
@@ -1154,8 +1239,8 @@ export function createPedestrianSignals(signals: readonly PedestrianSignal[]): P
     poles.setMatrixAt(index, matrix);
     matrix.setPosition(signal.x, base + PED_HOUSING_Y, signal.z);
     housings.setMatrixAt(index, matrix);
-    const outX = Math.sin(signal.yaw) * 0.14;
-    const outZ = Math.cos(signal.yaw) * 0.14;
+    const outX = Math.sin(signal.yaw) * lensForward;
+    const outZ = Math.cos(signal.yaw) * lensForward;
     PED_LAMP_HEIGHTS.forEach((y, lamp) => {
       matrix.makeRotationY(signal.yaw);
       matrix.setPosition(signal.x + outX, base + y, signal.z + outZ);

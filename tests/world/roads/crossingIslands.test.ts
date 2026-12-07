@@ -4,6 +4,7 @@ import {
   crossingIslandFor,
   ISLAND_LAMP_OFFSET,
   ISLAND_LENGTH,
+  ISLAND_OFFSET,
   ISLAND_WIDTH,
   islandLamp,
   islandOutline,
@@ -47,25 +48,29 @@ describe('crossingIslandFor', () => {
 describe('islandOutline', () => {
   const island = crossingIslandFor('i', street('secondary', 8.4), 10, 0, 1, 0)!;
 
-  it('lies on the centreline, six metres along the street and a metre across', () => {
+  it('stands beside the crossing without covering the zebra stripes', () => {
     const ring = islandOutline(island).outer;
     const xs = ring.map((point) => point.x);
     const zs = ring.map((point) => point.z);
-    expect(Math.min(...xs)).toBeCloseTo(10 - ISLAND_LENGTH / 2);
-    expect(Math.max(...xs)).toBeCloseTo(10 + ISLAND_LENGTH / 2);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    expect(minX).toBeGreaterThan(10 + CROSSING_WIDTH / 2);
+    expect(minX).toBeCloseTo(10 + ISLAND_OFFSET - ISLAND_LENGTH / 2);
+    expect(maxX).toBeCloseTo(10 + ISLAND_OFFSET + ISLAND_LENGTH / 2);
     expect(Math.max(...zs.map(Math.abs))).toBeCloseTo(ISLAND_WIDTH / 2);
   });
 
   it('tapers each end to a nose', () => {
     const ring = islandOutline(island).outer;
-    const tip = ring.filter((point) => Math.abs(point.x - (10 + ISLAND_LENGTH / 2)) < 1e-9);
-    expect(Math.max(...tip.map((point) => Math.abs(point.z))) * 2).toBeCloseTo(0.4);
+    const tip = ring.filter((point) => Math.abs(point.x - (10 + ISLAND_OFFSET + ISLAND_LENGTH / 2)) < 1e-9);
+    expect(Math.max(...tip.map((point) => Math.abs(point.z))) * 2).toBeCloseTo(0.35);
   });
 
   it('turns with the street', () => {
     const turned = crossingIslandFor('i', street('secondary', 8.4), 0, 0, 0, 1)!;
     const ring = islandOutline(turned).outer;
-    expect(Math.max(...ring.map((point) => point.z))).toBeCloseTo(ISLAND_LENGTH / 2);
+    expect(Math.min(...ring.map((point) => point.z))).toBeGreaterThan(CROSSING_WIDTH / 2);
+    expect(Math.max(...ring.map((point) => point.z))).toBeCloseTo(ISLAND_OFFSET + ISLAND_LENGTH / 2);
     expect(Math.max(...ring.map((point) => Math.abs(point.x)))).toBeCloseTo(ISLAND_WIDTH / 2);
   });
 });
@@ -91,7 +96,7 @@ describe('islandSidewalkPieceJob', () => {
 describe('islandLamp', () => {
   const island: CrossingIsland = crossingIslandFor('i', street('secondary', 8.4), 10, 0, 1, 0)!;
 
-  it('stands a post-top lamp on the centreline, past the stripes', () => {
+  it('stands a post-top lamp centred on the plateau beside the stripes', () => {
     const lamp = islandLamp(island, 0.14);
     expect(lamp.style).toBe('post');
     expect(lamp.onDeck).toBe(false);
@@ -99,6 +104,7 @@ describe('islandLamp', () => {
     expect(lamp.z).toBeCloseTo(0);
     expect(lamp.x - 10).toBeCloseTo(ISLAND_LAMP_OFFSET);
     expect(ISLAND_LAMP_OFFSET).toBeGreaterThan(CROSSING_WIDTH / 2 + 0.3);
-    expect(ISLAND_LAMP_OFFSET).toBeLessThan(ISLAND_LENGTH / 2);
+    expect(ISLAND_LAMP_OFFSET).toBeGreaterThan(ISLAND_OFFSET - ISLAND_LENGTH / 2);
+    expect(ISLAND_LAMP_OFFSET).toBeLessThan(ISLAND_OFFSET + ISLAND_LENGTH / 2);
   });
 });

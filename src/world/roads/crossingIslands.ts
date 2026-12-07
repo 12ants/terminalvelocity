@@ -1,38 +1,45 @@
 /**
- * Refuge islands: a kerbed plateau down the middle of a wide street where a zebra crossing
- * (roadCrossings.ts) runs over it, with a lamp standing on one end. Somewhere to wait
- * halfway across for the walker, and, for anyone driving, a post standing in the road
- * itself rather than safely back on the verge.
+ * Refuge islands: a compact kerbed plateau on the street's centreline beside a zebra
+ * crossing (roadCrossings.ts), with a lamp standing on it. Kept clear of the stripes
+ * themselves so walkers cross at road level without stepping over a kerb in the middle
+ * of the zebra.
  *
- * - **Where:** at the middle of every crossing, on the street's centreline, wherever
- *   the street is two-way and wide enough that each lane beside the island keeps
- *   ISLAND_MIN_LANE: every two-way primary, secondary and tertiary street at its mapped
- *   width.
+ * - **Where:** beside every crossing, on the street's centreline, wherever the street is
+ *   two-way and wide enough that each lane beside the island keeps ISLAND_MIN_LANE: every
+ *   two-way primary, secondary and tertiary street at its mapped width.
  * - **What:** ISLAND_LENGTH along the street and ISLAND_WIDTH across it, each end tapering
- *   to a nose, laid as a piece of sidewalk (sidewalks.ts) whose whole rim is kerb, at
- *   KERB_HEIGHT over the road. Not a collider, like every kerb in this world: a walker
- *   steps up onto it through the pavement index and a wheel rolls through it.
- * - **Its lamp:** one post-top lamp on the centreline, ISLAND_LAMP_OFFSET from the
- *   crossing's middle toward the island's forward end, clear of the stripes.
+ *   to a nose, offset ISLAND_OFFSET along the street from the crossing's middle so its
+ *   near tip clears the stripes. Laid as a piece of sidewalk (sidewalks.ts) whose whole
+ *   rim is kerb, at KERB_HEIGHT over the road. Not a collider, like every kerb in this
+ *   world: a walker steps up onto it through the pavement index and a wheel rolls through
+ *   it.
+ * - **Its lamp:** one post-top lamp on the centreline at ISLAND_LAMP_OFFSET, centred on
+ *   the plateau.
  */
 import type { LampPlacement } from '@/world/props/streetLights';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import type { Polygon } from './polygonOps';
 import { buildSidewalkPieceJob, KERB_HEIGHT, type SidewalkGround, type SidewalkPiece } from './sidewalks';
 
-/** Along the street: the 3m crossing and a metre and a half of island either side of it. */
-export const ISLAND_LENGTH = 6;
+/** Half of CROSSING_WIDTH (roadCrossings.ts), kept local to avoid a module cycle. */
+const CROSSING_HALF_WIDTH = 1.5;
+/** Gap between the zebra stripes' edge and the island's near nose, metres. */
+const ISLAND_CROSSING_CLEARANCE = 0.25;
+/** Along the street: a compact plateau beside the crossing rather than spanning over it. */
+export const ISLAND_LENGTH = 2.2;
 /** Across the street. Narrow, so a lane beside it is still a lane: a bus driving 1.9m off
- * the centreline passes it with a hand's breadth to spare. */
-export const ISLAND_WIDTH = 1;
+ * the centreline passes it with comfortable clearance. */
+export const ISLAND_WIDTH = 0.85;
 /** How far each end tapers, and the width of the nose it tapers to. */
-const ISLAND_NOSE = 0.8;
-const ISLAND_NOSE_WIDTH = 0.4;
+const ISLAND_NOSE = 0.5;
+const ISLAND_NOSE_WIDTH = 0.35;
 /** The carriageway each side of an island has to keep, metres. */
 const ISLAND_MIN_LANE = 3.4;
-/** From the crossing's middle to the island's lamp, along the street: past the stripes
- * and the lamp's own hitbox, and short of the nose. */
-export const ISLAND_LAMP_OFFSET = 2.3;
+/** Distance along the street from the crossing's middle to the island's centre, putting
+ * its near nose past the stripes by ISLAND_CROSSING_CLEARANCE. */
+export const ISLAND_OFFSET = CROSSING_HALF_WIDTH + ISLAND_CROSSING_CLEARANCE + ISLAND_LENGTH / 2;
+/** From the crossing's middle to the island's lamp, centred on the plateau. */
+export const ISLAND_LAMP_OFFSET = ISLAND_OFFSET;
 /** Past the outline on every side, so no corner of it lies on the box's edge, which the
  * sidewalk builder treats as a seam into the next tile and leaves without a kerb. */
 const BOX_MARGIN = 1;
@@ -96,16 +103,23 @@ export function medianIslandFor(id: string, a: CrossingPlace, b: CrossingPlace):
   };
 }
 
-/** The island's outline, an elongated hexagon pointed at both ends. */
+/** The island's outline, an elongated hexagon pointed at both ends, offset beside the crossing. */
 export function islandOutline(island: CrossingIsland): Polygon {
   const half = island.length / 2;
   const across = island.width / 2;
   const nose = ISLAND_NOSE_WIDTH / 2;
   const shoulder = half - ISLAND_NOSE;
-  // (along, across) round the outline.
+  // (along, across) round the outline, shifted by ISLAND_OFFSET so the plateau stands
+  // beside the zebra stripes instead of covering them.
   const corners: Array<[number, number]> = [
-    [-half, -nose], [-shoulder, -across], [shoulder, -across], [half, -nose],
-    [half, nose], [shoulder, across], [-shoulder, across], [-half, nose],
+    [ISLAND_OFFSET - half, -nose],
+    [ISLAND_OFFSET - shoulder, -across],
+    [ISLAND_OFFSET + shoulder, -across],
+    [ISLAND_OFFSET + half, -nose],
+    [ISLAND_OFFSET + half, nose],
+    [ISLAND_OFFSET + shoulder, across],
+    [ISLAND_OFFSET - shoulder, across],
+    [ISLAND_OFFSET - half, nose],
   ];
   const normalX = -island.dirZ;
   const normalZ = island.dirX;
