@@ -111,6 +111,19 @@ describe('roadRailingSections', () => {
     expect(roadRailingSections(road, road.points, [1.17, 1.17], [1, 1])).toEqual([]);
   });
 
+  it('stops a bridge\'s railing where its road runs down into a tunnel, at the tunnel\'s floor', () => {
+    const { road, points, elevations, lifts } = deck(0.3);
+    // The far half lies in a cutting whose floor is the deck's own height; a deck a storey
+    // over a cutting keeps its railing.
+    const floor = elevations[0];
+    const dugAt = (over: number) => (x: number, y: number) => x > 20 && Math.abs(y - (floor + over)) < 1.5;
+    const sections = roadRailingSections(road, points, elevations, lifts, undefined, undefined, dugAt(0));
+    expect(sections.length).toBeGreaterThan(0);
+    for (const foot of feet(sections)) expect(foot.x).toBeLessThanOrEqual(20);
+    expect(roadRailingSections(road, points, elevations, lifts, undefined, undefined, dugAt(-6)))
+      .toEqual(roadRailingSections(road, points, elevations, lifts));
+  });
+
   it('starts a ramp\'s railing where it is 1.2m up, and keeps each end at its own height', () => {
     // Sampled every two metres, as a profile is: the fade is read at each sample and run
     // straight between them.

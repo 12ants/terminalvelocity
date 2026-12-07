@@ -202,6 +202,48 @@ describe('planTunnels', () => {
     expect(farSide).toBeDefined();
   });
 
+  it('lights a cutting\'s wall like the tube where it runs on under another way\'s tube', () => {
+    const { ways } = tunnelWays([south, tube, north]);
+    const tubeFloor = sampleRoadElevation(ways.find((entry) => entry.id === 'tube')!.profile, 100);
+    // A ramp's cutting, dug a couple of metres less deep, crossing under the tube's roof at
+    // z = 100: the profiles of a real underground junction need not agree to the centimetre.
+    const ramp = (id: string, floor: number): TunnelWayInput => ({
+      id, width: WIDTH,
+      profile: {
+        roadId: id, structure: 'ground', layer: 0, width: WIDTH, unresolvedCrossings: [], tunnel: 'approach',
+        samples: [-40, 40].map((x, at) => ({ distanceAlong: at * 80, point: { x, z: 100 }, height: floor })),
+      },
+    });
+    const result = planTunnels([...ways, ramp('ramp', tubeFloor + 2), ramp('deep', tubeFloor - 8)], flat);
+    const halfWidth = WIDTH / 2 + TUNNEL_SHOULDER;
+    const rampWalls = result.walls.filter((wall) => wall.roadId === 'ramp');
+    for (const wall of rampWalls) {
+      wall.points.forEach((point, at) => {
+        // A line's ends are shared with the next line, of the other kind.
+        if (at === 0 || at === wall.points.length - 1) return;
+        const under = Math.abs(point.x) < halfWidth - 0.1;
+        if (under) {
+          expect(wall.kind).toBe('tube');
+          // Up to the tube's ceiling, not through it to the ground.
+          expect(wall.top[at]).toBeCloseTo(tubeFloor + TUNNEL_HEADROOM, 6);
+        } else if (Math.abs(point.x) > halfWidth + 0.1) {
+          expect(wall.kind).toBe('cutting');
+          expect(wall.top[at]).toBeCloseTo(0, 6);
+        }
+      });
+    }
+    expect(rampWalls.some((wall) => wall.kind === 'tube')).toBe(true);
+    // A storey under the tube it is not in it: its walls are a cutting's the whole way.
+    expect(result.walls.filter((wall) => wall.roadId === 'deep').every((wall) => wall.kind === 'cutting')).toBe(true);
+    // Each side is one wall in and out from under the roof, with no gap: the lines share
+    // the points where they meet.
+    for (const side of [-1, 1]) {
+      const lines = rampWalls.filter((wall) => wall.side === side);
+      expect(lines.map((wall) => wall.kind)).toEqual(['cutting', 'tube', 'cutting']);
+      for (let at = 1; at < lines.length; at += 1) expect(lines[at].points[0]).toEqual(lines[at - 1].points.at(-1));
+    }
+  });
+
   it('spaces lights along the tube', () => {
     const { plan: result, profiles } = plan([south, tube, north]);
     const expected = Math.floor(200 / TUNNEL_LIGHT_SPACING);

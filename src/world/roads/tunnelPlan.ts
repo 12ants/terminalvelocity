@@ -185,6 +185,21 @@ interface Station {
   dirZ: number;
 }
 
+/** A stretch of a tube's centreline, with the road's height at each end: what a cutting's
+ * wall is asked whether it stands under that tube's ceiling. */
+interface TubeSegment {
+  way: number;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  floorA: number;
+  floorB: number;
+  /** The run's own ends: past either, a point is beside the tube, not under it. */
+  first: boolean;
+  last: boolean;
+}
+
 interface Segment {
   way: number;
   index: number;
@@ -383,6 +398,64 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     plan.runs.push(...(way.mouthOnly ? runs.filter((run) => run.kind !== 'tube') : runs));
   }
 
+  // Every tube's centreline, to find a cutting running on under another way's tube: at an
+  // underground junction a ramp's cutting comes in under the roof of the tube it meets.
+  const tubeSegments: TubeSegment[] = [];
+  for (let wayIndex = 0; wayIndex < usable.length; wayIndex += 1) {
+    const way = usable[wayIndex];
+    if (way.mouthOnly) continue;
+    for (const run of runsOf[wayIndex]) {
+      if (run.kind !== 'tube') continue;
+      const alongs = stationsBetween(run.from, run.to, FOOTPRINT_STEP);
+      work += alongs.length;
+      let ax = 0, az = 0, floorA = 0;
+      alongs.forEach((along, index) => {
+        positionAt(way.profile, along, scratch);
+        const floor = sampleRoadElevation(way.profile, along);
+        if (index > 0) {
+          tubeSegments.push({
+            way: wayIndex, ax, az, bx: scratch.x, bz: scratch.z, floorA, floorB: floor,
+            first: index === 1, last: index === alongs.length - 1,
+          });
+        }
+        ax = scratch.x;
+        az = scratch.z;
+        floorA = floor;
+      });
+    }
+  }
+  const tubeGrid = createSpatialGrid(tubeSegments, (segment) => ({
+    minX: Math.min(segment.ax, segment.bx), maxX: Math.max(segment.ax, segment.bx),
+    minZ: Math.min(segment.az, segment.bz), maxZ: Math.max(segment.az, segment.bz),
+  }), { cellMeters: SEGMENT_CELL });
+  /**
+   * The ceiling over (x, z) of another way's tube whose road is within a headroom of
+   * `floor`, the lowest if more than one, or null where no tube's roof is over the point.
+   * A tube a storey over or under the point is not over it.
+   */
+  const tubeCeilingOver = (x: number, z: number, exceptWay: number, floor: number): number | null => {
+    let ceiling: number | null = null;
+    tubeGrid.forEachNear({ minX: x - widestStrip, maxX: x + widestStrip, minZ: z - widestStrip, maxZ: z + widestStrip }, (segment) => {
+      if (segment.way === exceptWay) return;
+      const dx = segment.bx - segment.ax;
+      const dz = segment.bz - segment.az;
+      const length = Math.hypot(dx, dz);
+      if (length < 1e-9) return;
+      const raw = ((x - segment.ax) * dx + (z - segment.az) * dz) / (length * length);
+      // Butt-ended, and a little in from each end: a cutting that runs on from a tube's
+      // portal starts on the tube's end line, outside it.
+      if ((segment.first && raw * length < WALL_GAP_INSET) || (segment.last && (1 - raw) * length < WALL_GAP_INSET)) return;
+      const t = Math.min(1, Math.max(0, raw));
+      const reach = usable[segment.way].width / 2 + TUNNEL_SHOULDER - WALL_GAP_INSET;
+      if (Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z) >= reach) return;
+      const otherFloor = segment.floorA + (segment.floorB - segment.floorA) * t;
+      if (Math.abs(otherFloor - floor) >= TUNNEL_HEADROOM) return;
+      const over = otherFloor + TUNNEL_HEADROOM;
+      if (ceiling === null || over < ceiling) ceiling = over;
+    });
+    return ceiling;
+  };
+
   const cuttingRings: LocalPoint[][] = [];
   const tubeRings: LocalPoint[][] = [];
   for (let wayIndex = 0; wayIndex < usable.length; wayIndex += 1) {
@@ -428,13 +501,28 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
             line = null;
             continue;
           }
+          // A cutting's wall under another way's tube is in that tube: lit by its light, not
+          // the sun, which made it a white sheet down the middle of an underground junction,
+          // and up to its ceiling rather than through it to the ground.
+          const roofed = run.kind === 'cutting' ? tubeCeilingOver(point.x, point.z, wayIndex, floor) : null;
+          const kind: TunnelRunKind = roofed === null ? run.kind : 'tube';
+          const top = run.kind === 'tube'
+            ? floor + TUNNEL_HEADROOM
+            : Math.max(floor, Math.min(roofed ?? Infinity, context.groundAt(point.x, point.z)));
+          if (line && line.kind !== kind) {
+            // Where it goes in under the roof or comes out, the two lines share the point.
+            line.points.push(point);
+            line.floor.push(floor);
+            line.top.push(top);
+            line = null;
+          }
           if (!line) {
-            line = { roadId: way.id, kind: run.kind, side, points: [], floor: [], top: [] };
+            line = { roadId: way.id, kind, side, points: [], floor: [], top: [] };
             plan.walls.push(line);
           }
           line.points.push(point);
           line.floor.push(floor);
-          line.top.push(run.kind === 'tube' ? floor + TUNNEL_HEADROOM : Math.max(floor, context.groundAt(point.x, point.z)));
+          line.top.push(top);
         }
       }
 

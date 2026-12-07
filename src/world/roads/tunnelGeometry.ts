@@ -16,7 +16,8 @@
  */
 import * as THREE from 'three';
 import { buildLineRailingGeometryJob, type RailingLinePoint } from './bridgeRailings';
-import type { TunnelPlan, TunnelWallLine } from './tunnelPlan';
+import type { TunnelCeiling, TunnelPlan, TunnelWallLine } from './tunnelPlan';
+import { createSpatialGrid } from '@/world/spatialGrid';
 
 /** A cutting shallower than this has no parapet: a kerb-high drop is not one to fence. */
 const PARAPET_MIN_DROP = 1;
@@ -29,6 +30,18 @@ const FLOOR_UNDER_ROAD = 0.3;
 const DIRT_SHADE = 0.72;
 const LIGHT_SIZE = new THREE.Vector3(0.5, 0.08, 1.4);
 const WALLS_PER_YIELD = 16;
+/** Where two tubes meet underground, how far the later one's ceiling is drawn under the
+ * other's. At one height the two fought for the same depth pixels and the junction's roof
+ * flickered between them; lowered, it only ever hides the top of its own walls. */
+const CEILING_YIELD = 0.08;
+/** Another ceiling within this of a vertex's height is the same roof, a junction's. A
+ * tube passing over or under is a storey off. */
+const CEILING_JOIN_BAND = 1;
+/** How far in from a ceiling's ends a point has to be to lie under it: two ways that meet
+ * end to end share a line across the roof, and neither steps down at it. */
+const CEILING_END_INSET = 0.25;
+const CEILING_CELL = 32;
+const CEILINGS_PER_YIELD = 64;
 
 /** The tube's own light, as a shade multiplying its colour: what is left between two
  * fittings, what one adds right under it, and the reach of its pool along the road and
@@ -141,6 +154,74 @@ function addWall(builder: Builder, wall: TunnelWallLine): void {
       addWallQuad(builder, wall.side, bandA, bandB, headA, headB, [shadeA, shadeB, 1, 1]);
     }
   }
+}
+
+interface CeilingSegment {
+  ceiling: number;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  ya: number;
+  yb: number;
+  /** Along the ceiling from its start, at a and b, and its whole length. */
+  fromAlong: number;
+  toAlong: number;
+  length: number;
+  halfWidth: number;
+}
+
+/**
+ * How far to draw a vertex of ceiling `at` down: CEILING_YIELD where it lies under an
+ * earlier ceiling of another road at the same height, as one tube's roof does over the
+ * junction where another meets it, and nothing elsewhere. The earlier one keeps its height,
+ * so of any two only one gives way.
+ */
+function ceilingYield(ceilings: readonly TunnelCeiling[]): (at: number, x: number, y: number, z: number) => number {
+  const segments: CeilingSegment[] = [];
+  ceilings.forEach((ceiling, at) => {
+    let along = 0;
+    const start = segments.length;
+    for (let index = 1; index < ceiling.points.length; index += 1) {
+      const a = ceiling.points[index - 1];
+      const b = ceiling.points[index];
+      const span = Math.hypot(b.x - a.x, b.z - a.z);
+      segments.push({
+        ceiling: at, ax: a.x, az: a.z, bx: b.x, bz: b.z,
+        ya: ceiling.heights[index - 1], yb: ceiling.heights[index],
+        fromAlong: along, toAlong: along + span, length: 0, halfWidth: ceiling.halfWidth,
+      });
+      along += span;
+    }
+    for (let index = start; index < segments.length; index += 1) segments[index].length = along;
+  });
+  if (segments.length === 0) return () => 0;
+  const grid = createSpatialGrid(segments, (segment) => ({
+    minX: Math.min(segment.ax, segment.bx) - segment.halfWidth,
+    maxX: Math.max(segment.ax, segment.bx) + segment.halfWidth,
+    minZ: Math.min(segment.az, segment.bz) - segment.halfWidth,
+    maxZ: Math.max(segment.az, segment.bz) + segment.halfWidth,
+  }), { cellMeters: CEILING_CELL });
+  const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  return (at, x, y, z) => {
+    box.minX = box.maxX = x;
+    box.minZ = box.maxZ = z;
+    const roadId = ceilings[at].roadId;
+    let under = false;
+    grid.forEachNear(box, (segment) => {
+      if (under || segment.ceiling >= at || ceilings[segment.ceiling].roadId === roadId) return;
+      const dx = segment.bx - segment.ax;
+      const dz = segment.bz - segment.az;
+      const lengthSq = dx * dx + dz * dz;
+      if (lengthSq < 1e-12) return;
+      const t = Math.min(1, Math.max(0, ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSq));
+      const along = segment.fromAlong + (segment.toAlong - segment.fromAlong) * t;
+      if (along < CEILING_END_INSET || along > segment.length - CEILING_END_INSET) return;
+      if (Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z) > segment.halfWidth) return;
+      under = Math.abs(segment.ya + (segment.yb - segment.ya) * t - y) < CEILING_JOIN_BAND;
+    });
+    return under ? CEILING_YIELD : 0;
+  };
 }
 
 /**
@@ -294,7 +375,11 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   }
   yield;
 
-  for (const ceiling of plan.ceilings) {
+  const yieldsAt = ceilingYield(plan.ceilings);
+  for (let at = 0; at < plan.ceilings.length; at += 1) {
+    if (at % CEILINGS_PER_YIELD === CEILINGS_PER_YIELD - 1) yield;
+    const ceiling = plan.ceilings[at];
+    const drop = (x: number, y: number, z: number) => y - yieldsAt(at, x, y, z);
     for (let index = 1; index < ceiling.points.length; index += 1) {
       const a = ceiling.points[index - 1];
       const b = ceiling.points[index];
@@ -309,17 +394,18 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       const [minus, plus] = ceiling.edgeHeights ?? [ceiling.heights, ceiling.heights];
       // Seen from below: the -1 edge, then the +1 edge, running back. In two halves, so
       // the line of fittings down its middle has vertices to light.
+      const vertex = (x: number, y: number, z: number) => new THREE.Vector3(x, drop(x, y, z), z);
       ceilings.quad(
-        new THREE.Vector3(a.x + acrossX, plus[index - 1], a.z + acrossZ),
-        new THREE.Vector3(a.x, ya, a.z),
-        new THREE.Vector3(b.x, yb, b.z),
-        new THREE.Vector3(b.x + acrossX, plus[index], b.z + acrossZ),
+        vertex(a.x + acrossX, plus[index - 1], a.z + acrossZ),
+        vertex(a.x, ya, a.z),
+        vertex(b.x, yb, b.z),
+        vertex(b.x + acrossX, plus[index], b.z + acrossZ),
       );
       ceilings.quad(
-        new THREE.Vector3(a.x, ya, a.z),
-        new THREE.Vector3(a.x - acrossX, minus[index - 1], a.z - acrossZ),
-        new THREE.Vector3(b.x - acrossX, minus[index], b.z - acrossZ),
-        new THREE.Vector3(b.x, yb, b.z),
+        vertex(a.x, ya, a.z),
+        vertex(a.x - acrossX, minus[index - 1], a.z - acrossZ),
+        vertex(b.x - acrossX, minus[index], b.z - acrossZ),
+        vertex(b.x, yb, b.z),
       );
     }
   }

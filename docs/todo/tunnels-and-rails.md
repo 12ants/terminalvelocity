@@ -77,11 +77,15 @@ next. Part of the [backlog](README.md); anything finished moves to
   became 63. Left: streets whose surface reaches over an approach 1-5 m down without
   crossing its centreline. Digging approaches deeper under crossing streets was tried and
   made the rail approaches worse.
-- **Underground junctions**: where two tubes meet, their ceilings overlap at one height
-  and may flicker; the walls open correctly. Where a cutting runs on under another way's
-  tube ceiling, its walls are lit by the sun (they are not tube walls) and read white
-  inside the junction; a railing stands inside one such junction (seen 2026-12-07 at
-  -6160, -1235, Slussen).
+- **Underground junctions** (fixed 2026-12-07,
+  [log](../logs/2026-12-07-underground-junctions.md)): a cutting's wall under another
+  way's tube is drawn as that tube's wall, the later of two overlapping ceilings gives way
+  8 cm under the other, and a bridge-tagged way's railing stops where its road dips into a
+  tunnel. Left: at Slussen (-6160, -1235) the bridge-tagged ways meet the junction 1.8 to
+  2.5 m above the tube's floor, so a slab edge stands in it and their walls cross the
+  curved tube's carriageway; that is the road profiles disagreeing. The tube's walls are
+  a light cream that reads near white where several portals' entrance zones light a
+  junction.
 - **On real ground a body stands 5 to 16 cm over the drawn road in a dug approach**
   (measured at a hillside portal): physics reads the profile straight between its points,
   and the drawn road is cut onto the elevation grid and follows its bends. This comes from
@@ -91,8 +95,8 @@ next. Part of the [backlog](README.md); anything finished moves to
 - **Structure seams** (fixed 2026-12-07, [log](../logs/2026-12-07-tunnel-portal-seams.md)):
   a portal is a frame the tube's and the cutting's walls end behind, a tube's ceiling
   tilts with the road's cross-fall, and the tube's light stops short of white. The
-  "parallel railings" on ramps were the two sides of footbridges, and are correct. Left:
-  overlapping ceilings and a railing inside underground junctions (above).
+  "parallel railings" on ramps were the two sides of footbridges, and are correct. The
+  underground junctions it left are fixed (above).
 - **Road paint in a tube is lit by the sun**, unlike the road under it.
 - **End walls**: 25 to 34 per central snapshot, mostly ramps into car parks not mapped
   under a building, and tunnels whose far end is outside the build's range.
