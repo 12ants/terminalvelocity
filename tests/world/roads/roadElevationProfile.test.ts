@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   atGradeAround,
   attachRoadSurfaces,
+  setDrawnRoadSurfaces,
   sampleRoadLift,
   bridgeDeckLift,
   BRIDGE_MIN_DECK_LIFT,
@@ -868,6 +869,31 @@ describe('attachRoadSurfaces', () => {
     expect(roadElevationAtPoint(0, 8.1, profiles, 0.15)).toBeNull();
     // It is no road's own, so a railing leaving out its deck still finds it.
     expect(roadElevationAtPoint(0, 7, profiles, 0, Infinity, -Infinity, 'bridge-road')).toBeCloseTo(2, 6);
+  });
+});
+
+describe('setDrawnRoadSurfaces', () => {
+  it('answers for a road from the faces it was drawn with, not its profile\'s ribbon', () => {
+    const { bridge } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge]);
+    const onProfile = roadElevationAtPoint(0, 0, profiles)!;
+    expect(onProfile).toBeGreaterThan(1);
+    // Drawn 30cm under the profile's deck, and only from x=-10 to x=10.
+    const y = onProfile - 0.3;
+    setDrawnRoadSurfaces(profiles, [{ id: 'bridge-road', triangles: [-10, y, -5, 10, y, -5, 10, y, 5, -10, y, -5, 10, y, 5, -10, y, 5] }]);
+    expect(roadElevationAtPoint(0, 0, profiles)).toBeCloseTo(y, 6);
+    // Where nothing of it was drawn, nothing of it is stood on.
+    expect(roadElevationAtPoint(30, 0, profiles)).toBeNull();
+    // Still its own: a query leaving it out finds nothing.
+    expect(roadElevationAtPoint(0, 0, profiles, 0, Infinity, -Infinity, 'bridge-road')).toBeNull();
+  });
+
+  it('leaves a road the ground drew to the ground', () => {
+    const { bridge } = crossRoads();
+    const profiles = buildRoadElevationProfiles([bridge]);
+    expect(roadElevationAtPoint(0, 0, profiles)).not.toBeNull();
+    setDrawnRoadSurfaces(profiles, [], ['bridge-road']);
+    expect(roadElevationAtPoint(0, 0, profiles)).toBeNull();
   });
 });
 

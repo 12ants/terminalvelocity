@@ -19,10 +19,12 @@ import { createSurfaceTileCache, onCarriageway, planRoadSurfaceJob, planTileSide
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
-import { passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
+import { offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
+import { upwardTriangles } from '@/world/roads/drawnSurface';
+import { roadEndpointExtension } from '@/world/roads/roadRibbon';
 import { createFacadeRenderer, type TerminalVelocityFacadeRenderer } from '@/world/buildings/facadeRenderer';
 import {
   buildSkylineGeometry,
@@ -45,7 +47,7 @@ import {
   type EffectiveRenderQuality,
   type RenderOptions,
 } from '@/world/render/renderOptions';
-import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, roadMeshRenderOrder, type RoadStyleKey } from '@/world/roads/roadStyle';
+import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, type StreetLightBatch } from '@/world/props/streetLightMeshes';
@@ -160,6 +162,7 @@ import {
 import {
   atGradeAround,
   attachRoadSurfaces,
+  setDrawnRoadSurfaces,
   buildRoadElevationProfilesJob,
   BRIDGE_DECK_THICKNESS,
   isElevatedRoadProfile,
@@ -3470,6 +3473,8 @@ export function createThreeWorld(
             ? BRIDGE_DECK_THICKNESS
             : BRIDGE_DECK_THICKNESS * Math.min(1, Math.max(0, liftAt(along) / ROAD_DECK_LIFT))),
           sidewalks: takesDeckSidewalk(road) ? (liftedOf.get(road) ?? []).filter(builtUp) : undefined,
+          // A tagged bridge is a deck end to end; anything else only where it leaves the ground.
+          spans: road.structure === 'bridge' ? undefined : offGradeSpans(profile, base),
         });
       }
       // A footway mapped on a bridge of its own is the sidewalk of the street beside it.
@@ -3492,6 +3497,7 @@ export function createThreeWorld(
           thicknessAt: (along) => (road.structure === 'bridge'
             ? BRIDGE_DECK_THICKNESS
             : BRIDGE_DECK_THICKNESS * Math.min(1, Math.max(0, liftAt(along) / ROAD_DECK_LIFT))),
+          spans: road.structure === 'bridge' ? undefined : offGradeSpans(profile, base),
           footway: true,
         };
       }));
@@ -3632,6 +3638,32 @@ export function createThreeWorld(
           return spot !== null && Math.abs(y - spot.floor) < RAILING_DUG_BAND;
         }
         : undefined;
+      /**
+       * A ribbon's geometry: a bridge, a tunnel or a pier end to end, any other road only
+       * over the stretches where it leaves the ground (offGradeSpans), since the ground's
+       * surface draws it where it is at grade. Drawn end to end, an approach lay a ribbon a
+       * few centimetres over the surface's own carriageway, and the two showed through
+       * each other the length of it. A cut end keeps the plain stub, which dissolves into
+       * the surface it overlaps.
+       */
+      const ribbonPieces = (road: WorldRoad, profile: RoadElevationProfile | undefined): THREE.BufferGeometry[] => {
+        const whole = !profile || profile.samples.length < 2 || road.structure === 'bridge' || road.structure === 'tunnel'
+          || road.kind === PIER_KIND || (roadSurfaceOverride(road.surface) === 'wood' && getRoadFamily(road.kind) === 'path');
+        const last = profile ? profile.samples.length - 1 : 0;
+        const spans = whole ? [] : offGradeSpans(profile, roadSurfaceElevation(road));
+        if (whole || (spans.length === 1 && spans[0][0] === 0 && spans[0][1] === last)) {
+          return [buildRoadGeometry(road, terrainClearance, profile, terrainIndex())];
+        }
+        const cut = roadEndpointExtension(road.width);
+        return spans.filter(([from, to]) => to > from).map(([from, to]) => buildRoadGeometry(road, terrainClearance, {
+          ...profile,
+          samples: profile.samples.slice(from, to + 1),
+          stubs: {
+            start: from === 0 ? (profile.stubs?.start ?? cut) : cut,
+            end: to === last ? (profile.stubs?.end ?? cut) : cut,
+          },
+        }, terrainIndex()));
+      };
       for (let index = 0; index < ribbons.length; index += 1) {
         const road = ribbons[index];
         if (index % ROAD_CHUNK === ROAD_CHUNK - 1) yield;
@@ -3639,11 +3671,16 @@ export function createThreeWorld(
         // A way in a deck sheet is drawn and railed as part of it; its colliders and its
         // piers are still its own.
         const sheeted = inSheet.has(road);
-        const geometry = sheeted ? null : buildRoadGeometry(road, terrainClearance, profile, terrainIndex());
+        const pieces = sheeted ? [] : ribbonPieces(road, profile);
         // buildRoadGeometry returns an attribute-less geometry for a degenerate
         // (<2-point) road; mergeGeometries requires every input to share the same
         // attribute set, so a bare road like that has to be dropped rather than merged.
-        if (geometry && (!geometry.index || geometry.index.count === 0)) { geometry.dispose(); continue; }
+        const geometries = pieces.filter((piece) => {
+          if (piece.index && piece.index.count > 0) return true;
+          piece.dispose();
+          return false;
+        });
+        if (!sheeted && geometries.length === 0) continue;
         const styleKey = getRoadStyleKey(effectiveRoadKind(road));
         const elevated = profile ? isElevatedRoadProfile(profile, roadSurfaceElevation(road)) : false;
         // Only a road that is actually a structure is asked for a parapet, so the far
@@ -3688,13 +3725,14 @@ export function createThreeWorld(
           if (railing.length) railings.push({ road, look: railingLookFor(road.id, road.kind), sections: railing, along: [road.points] });
           yield;
         }
-        if (!geometry) continue;
+        if (geometries.length === 0) continue;
         // A road in a tube is lit by the tube, not the sky (getOrCreateRoadMaterial).
         const inTube = road.structure === 'tunnel' && drivableTunnels.has(road.id);
         const key = elevated ? `${styleKey}:deck` : inTube ? `${styleKey}:tunnel` : styleKey;
+        const entries = geometries.map((geometry) => ({ road, geometry }));
         const bucket = byBucket.get(key);
-        if (bucket) bucket.entries.push({ road, geometry });
-        else byBucket.set(key, { styleKey, elevated, tunnel: inTube, entries: [{ road, geometry }] });
+        if (bucket) bucket.entries.push(...entries);
+        else byBucket.set(key, { styleKey, elevated, tunnel: inTube, entries });
       }
       // The sheets, with the decks, and each one's parapet round its outline: open where
       // another road's surface carries on at the deck's own height, off the end of it.
@@ -3727,6 +3765,7 @@ export function createThreeWorld(
       }
       yield;
 
+      const drawnSurfaces: Array<{ id: string; triangles: number[] }> = [];
       for (const bucket of byBucket.values()) {
         const { styleKey, elevated } = bucket;
         // Deterministic per-road paint order *within* the merged draw call — the same
@@ -3758,6 +3797,10 @@ export function createThreeWorld(
             facesSinceYield += geometry.getAttribute('position').count / 3 * ROAD_DRAPE_FACE_COST;
           }
           geometries.push(geometry);
+          // What physics stands on of a road on heights of its own: what is drawn of it. A
+          // sheet's way is the sheet's, attached with it.
+          const drawnProfile = bucket.crossing ? undefined : roadElevationProfiles.get(road.id);
+          if (drawnProfile && !drawnProfile.sheeted) drawnSurfaces.push({ id: road.id, triangles: upwardTriangles(geometry) });
           const record: WorldInspectionRecord = {
             id: road.id,
             category: 'road',
@@ -3809,6 +3852,12 @@ export function createThreeWorld(
         }
         yield;
       }
+      // From here on, and for physics on this world, a road on heights of its own is
+      // answered from what was drawn of it, indexed in slices as the profiles were.
+      const ribbonSet = new Set(ribbons);
+      setDrawnRoadSurfaces(roadElevationProfiles, drawnSurfaces, visibleRoads.filter((road) => !ribbonSet.has(road)).map((road) => road.id));
+      yield;
+      yield* prepareRoadElevationQueriesJob(roadElevationProfiles, 0);
 
       // The surface itself: the carriageway and the paths, a mesh a block of tiles. Built
       // over the relief and, with real elevation, cut onto the ground's own triangles like

@@ -8,6 +8,11 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-07: a ramp's deck and ribbon are drawn only where it leaves the ground, so no
+  slab lies over the ground's own carriageway; physics stands on the faces each raised road
+  is drawn with (more than 5 cm off at 2 of 65,379 points at the Nacka interchange, from
+  3,632); railings are cut into sections that stay within 1.5 cm of a smoothed line
+  ([log](logs/2026-12-07-decks-colliders-railings.md)).
 - 2026-12-07: streets stay level across on hills: the grading gives a minor street the nodes
   nearest it rather than averaging two streets a block apart, frees the flat core to move
   8 m, and grades each class twice; minor-street samples tilted over 6% fell from 11.3% to

@@ -1972,6 +1972,46 @@ export function attachRoadSurfaces(profiles: Map<string, RoadElevationProfile>, 
   else attachedSurfaces.set(profiles, [...surfaces]);
 }
 
+/** Per profile map, the roads answered from what was drawn of them (setDrawnRoadSurfaces)
+ * rather than from their profiles. */
+const drawnRoads = new WeakMap<Map<string, RoadElevationProfile>, Set<string>>();
+
+/**
+ * Answers `roadElevationAtPoint` for each of these roads from the faces it was drawn
+ * with, in place of the ribbon its profile makes: `id` is the road's, and its triangles
+ * are nine numbers each, in any number. The profile's ribbon is straight between samples
+ * and tilted by each sample's cross-fall, where what is drawn is cut onto the elevation
+ * grid's triangles across its width, and trimmed to where it leaves the ground; a body
+ * stood on the one 5 to 50cm off the other, over a surface nobody could see. A road in
+ * `onGround` was drawn by the ground's surface alone, which the terrain answers for. Drops
+ * the map's query indexes, which the next prepare or query rebuilds with these.
+ */
+export function setDrawnRoadSurfaces(
+  profiles: Map<string, RoadElevationProfile>,
+  surfaces: ReadonlyArray<{ id: string; triangles: ArrayLike<number> }>,
+  onGround: Iterable<string> = [],
+): void {
+  const drawn = drawnRoads.get(profiles) ?? new Set<string>();
+  // Drawn only by the ground's surface: the ground answers for it. Its profile's ribbon
+  // stood 20 to 50cm over the carriageway where the road's datum did, unseen.
+  for (const id of onGround) if (profiles.has(id)) drawn.add(id);
+  const attached: AttachedRoadSurface[] = [];
+  for (const surface of surfaces) {
+    if (!profiles.has(surface.id)) continue;
+    drawn.add(surface.id);
+    // Each triangle as a quad of two, itself twice: the index files quads, and two
+    // neighbouring faces of a mesh need not be neighbours on the ground.
+    const triangles: number[] = [];
+    for (let at = 0; at + 9 <= surface.triangles.length; at += 9) {
+      for (let copy = 0; copy < 2; copy += 1) for (let index = at; index < at + 9; index += 1) triangles.push(surface.triangles[index]);
+    }
+    if (triangles.length) attached.push({ id: surface.id, triangles });
+  }
+  drawnRoads.set(profiles, drawn);
+  attachRoadSurfaces(profiles, attached);
+  surfaceQuadIndexes.delete(profiles);
+}
+
 function attachedSurface(surface: AttachedRoadSurface): ProfileSurface {
   const boxes: number[] = [];
   for (let at = 0; at + 18 <= surface.triangles.length; at += 18) {
@@ -2009,8 +2049,9 @@ function* surfaceQuadIndexJob(profiles: Map<string, RoadElevationProfile>, margi
   const surfaces: ProfileSurface[] = [];
   const owners: string[] = [];
   let quads = 0;
+  const drawn = drawnRoads.get(profiles);
   for (const profile of profiles.values()) {
-    if (profile.sheeted) continue;
+    if (profile.sheeted || drawn?.has(profile.roadId)) continue;
     const surface = profileSurface(profile, margin);
     surfaces.push(surface);
     owners.push(profile.roadId);

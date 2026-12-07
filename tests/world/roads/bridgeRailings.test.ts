@@ -102,6 +102,28 @@ describe('roadRailingSections', () => {
     for (const foot of feet(sections)) expect(foot.height).toBeCloseTo(railingHeightForLift(4), 6);
   });
 
+  it('follows a bend in sections short enough that each turns only a few degrees from the last', () => {
+    // A quarter circle of radius 15m, as a polyline of 6 segments: 15 degrees a vertex.
+    const points = Array.from({ length: 7 }, (_, index) => {
+      const angle = (index / 6) * (Math.PI / 2);
+      return { x: 15 * Math.sin(angle), z: 15 - 15 * Math.cos(angle) };
+    });
+    const road: WorldRoad = { id: 'bend', kind: 'primary', width: 10, structure: 'bridge', layer: 1, points };
+    const sections = roadRailingSections(road, points, points.map(() => 6), points.map(() => 6));
+    expect(sections.length).toBeGreaterThan(0);
+    for (const side of [1, -1]) {
+      // The outer edge is the one further from the bend's centre at (0, 15).
+      const own = sections.filter((section) => Math.sign(Math.hypot(section.a.x, section.a.z - 15) - 15) === side);
+      for (let index = 1; index < own.length; index += 1) {
+        const before = own[index - 1];
+        const after = own[index];
+        if (Math.hypot(before.b.x - after.a.x, before.b.z - after.a.z) > 1e-6) continue;
+        const turn = Math.abs(Math.atan2(after.b.z - after.a.z, after.b.x - after.a.x) - Math.atan2(before.b.z - before.a.z, before.b.x - before.a.x));
+        expect(Math.min(turn, 2 * Math.PI - turn)).toBeLessThan((8 * Math.PI) / 180);
+      }
+    }
+  });
+
   it('leaves a culvert\'s short bridge bare', () => {
     const road: WorldRoad = {
       id: 'culvert', kind: 'residential', width: 8, structure: 'bridge', layer: 1,

@@ -86,10 +86,9 @@ next. Part of the [backlog](README.md); anything finished moves to
   curved tube's carriageway; that is the road profiles disagreeing. The tube's walls are
   a light cream that reads near white where several portals' entrance zones light a
   junction.
-- **On real ground a body stands 5 to 16 cm over the drawn road in a dug approach**
-  (measured at a hillside portal): physics reads the profile straight between its points,
-  and the drawn road is cut onto the elevation grid and follows its bends. This comes from
-  how any raised or dug road is drawn over real ground, not from tunnels.
+- ~~**On real ground a body stands 5 to 16 cm over the drawn road in a dug approach**~~
+  Fixed 2026-12-07 ([log](../logs/2026-12-07-decks-colliders-railings.md)): physics stands
+  on the faces a profiled road is drawn with (`setDrawnRoadSurfaces`), not its profile.
 - **A tube under water is measured from the water's surface**, not the lake bed: 2 tunnel
   pieces on the shipped map touch water.
 - **Structure seams** (fixed 2026-12-07, [log](../logs/2026-12-07-tunnel-portal-seams.md)):
