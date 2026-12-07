@@ -56,6 +56,8 @@ export interface RenderOptions {
   roads: boolean;
   buildings: boolean;
   facades: boolean;
+  /** Detailed 3D landmark models streamed from Mapbox on top of the environment. */
+  landmarks: boolean;
   /** Street furniture at all, mapped and generated: the Props setting's None. */
   streetFurniture: boolean;
   streetLights: boolean;
@@ -173,7 +175,7 @@ const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: 
  * quadrupled the ground's triangles for a difference hard to see from a car). */
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   quality: 'balanced', ground: true, parks: true, water: true,
-  roads: true, buildings: true, facades: true, streetLights: true,
+  roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
   grass: false, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
@@ -184,7 +186,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
 export const RENDER_OPTIONS_STORAGE_KEY = 'terminalvelocity:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
 const SURFACES = ['ground', 'parks', 'water', 'roads', 'buildings', 'facades', 'streetFurniture'] as const;
-const FLAGS = ['physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'debugShowHiddenRoads', 'celShaded'] as const;
+const FLAGS = ['physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'landmarks', 'debugShowHiddenRoads', 'celShaded'] as const;
 /** Flags a tier sets. Before the tiers were presets they were on in a stored payload while
  * the tier ignored them (Performance drew neither), so a payload from then reads them as
  * the tier's and the player's together. */
