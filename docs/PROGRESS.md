@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-07: tunnel portals are a frame (headwall and jambs) the tube's and the
+  cutting's walls end behind, stopped short of a slip road at the mouth; tube ceilings
+  tilt with the road's cross-fall; the tube's light is toned down and never white
+  ([log](logs/2026-12-07-tunnel-portal-seams.md)).
 - 2026-12-06: ran every performance harness on a low-end CPU and compared against
   2026-12-01: the world build is ~27% slower than five days ago, central Stockholm builds
   in twice the start area's time, and the main chunk is 1,263 KB

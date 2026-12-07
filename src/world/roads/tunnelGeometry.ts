@@ -36,14 +36,17 @@ const WALLS_PER_YIELD = 16;
  * tube, walls and roof, rather than a spot round itself: from the middle of the road a
  * round pool was too far from either wall to show on it. Bands twelve metres apart at this
  * reach overlap into a ripple rather than stripes on a dark wall. */
-const TUBE_AMBIENT = 0.6;
-const LIGHT_GAIN = 0.6;
+const TUBE_AMBIENT = 0.72;
+const LIGHT_GAIN = 0.3;
 const LIGHT_ALONG = 3.2;
 const LIGHT_ACROSS = 12;
 /** The entrance zone: how much brighter the tube is at a portal's mouth, fading out over
  * this many metres in. */
-const ENTRANCE_GAIN = 0.45;
+const ENTRANCE_GAIN = 0.2;
 const ENTRANCE_DEPTH = 40;
+/** The most the light lifts a surface: the walls' cream is near white already, and at
+ * twice it under a fitting by a portal they were white boxes with no tunnel in them. */
+const MAX_TUBE_SHADE = 1.05;
 /** Cell of the grid the fittings are looked up in, metres: past a cell either side a
  * fitting adds nothing that shows. */
 const LIGHT_CELL = 16;
@@ -219,8 +222,56 @@ export function tubeLight(plan: Pick<TunnelPlan, 'lights' | 'ends'>): (x: number
         }
       }
     }
-    return shade + ENTRANCE_GAIN * entrance * entrance;
+    return Math.min(MAX_TUBE_SHADE, shade + ENTRANCE_GAIN * entrance * entrance);
   };
+}
+
+/** How far a portal's headwall comes down under the ceiling at the opening: the lintel the
+ * tube's ceiling and walls end behind, rather than on an edge of their own. */
+const PORTAL_LINTEL = 0.3;
+/** How far the frame's jambs reach under the road at the opening's foot. */
+const PORTAL_FOOT = 0.2;
+
+/**
+ * A portal as the face round its opening: the headwall from the lintel up to the ground,
+ * and a jamb either side from under the road up to the lintel, all across the frame's
+ * width. The walls of the cutting outside and of the tube inside meet the portal on lines
+ * of their own, and wherever they were a few centimetres off one another, or of different
+ * widths where two ways meet, the sky showed down the side of the opening. Behind a wall
+ * that does line up the frame is hidden.
+ */
+function addPortalFrame(builder: Builder, end: TunnelPlan['ends'][number]): void {
+  const wall = end.halfWidth;
+  const [ceilingMinus, ceilingPlus] = end.edgeCeilings ?? [end.ceiling, end.ceiling];
+  const [topMinus, topPlus] = end.edgeTops ?? [end.top, end.top];
+  const [outerMinus, outerPlus] = end.frameHalfWidths ?? [wall, wall];
+  const point = (offset: number, y: number) => new THREE.Vector3(
+    end.centre.x + end.across.x * offset, y, end.centre.z + end.across.z * offset,
+  );
+  // Straight across the opening, between the corners the tube's walls and ceiling end at,
+  // and level past them: run on at the opening's slope, a frame wider than the tube would
+  // stand its lintel off the wall tops it is meant to meet.
+  const lintel = (offset: number) => {
+    const t = Math.min(1, Math.max(0, (offset / wall + 1) / 2));
+    return ceilingMinus + (ceilingPlus - ceilingMinus) * t - PORTAL_LINTEL;
+  };
+  const tops = new Map<number, number>([[-outerMinus, topMinus], [-wall, topMinus], [0, end.top], [wall, topPlus], [outerPlus, topPlus]]);
+  const breaks = [...tops.keys()].sort((a, b) => a - b);
+  for (let index = 1; index < breaks.length; index += 1) {
+    const [a, b] = [breaks[index - 1], breaks[index]];
+    if (b - a < 1e-6) continue;
+    builder.quad(
+      point(a, lintel(a)), point(b, lintel(b)),
+      point(b, Math.max(lintel(b), tops.get(b)!)), point(a, Math.max(lintel(a), tops.get(a)!)),
+    );
+  }
+  const foot = end.floor - PORTAL_FOOT;
+  for (const [side, outer] of [[-1, outerMinus], [1, outerPlus]] as const) {
+    if (outer - wall < 1e-6) continue;
+    const inner = side * wall;
+    const far = side * outer;
+    builder.quad(point(inner, foot), point(far, foot), point(far, lintel(far)), point(inner, lintel(inner)));
+  }
 }
 
 export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, TunnelGeometry, void> {
@@ -254,18 +305,20 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       const acrossZ = ((b.x - a.x) / length) * ceiling.halfWidth;
       const ya = ceiling.heights[index - 1];
       const yb = ceiling.heights[index];
+      // Each edge at its own wall's top (TunnelCeiling.edgeHeights).
+      const [minus, plus] = ceiling.edgeHeights ?? [ceiling.heights, ceiling.heights];
       // Seen from below: the -1 edge, then the +1 edge, running back. In two halves, so
       // the line of fittings down its middle has vertices to light.
       ceilings.quad(
-        new THREE.Vector3(a.x + acrossX, ya, a.z + acrossZ),
+        new THREE.Vector3(a.x + acrossX, plus[index - 1], a.z + acrossZ),
         new THREE.Vector3(a.x, ya, a.z),
         new THREE.Vector3(b.x, yb, b.z),
-        new THREE.Vector3(b.x + acrossX, yb, b.z + acrossZ),
+        new THREE.Vector3(b.x + acrossX, plus[index], b.z + acrossZ),
       );
       ceilings.quad(
         new THREE.Vector3(a.x, ya, a.z),
-        new THREE.Vector3(a.x - acrossX, ya, a.z - acrossZ),
-        new THREE.Vector3(b.x - acrossX, yb, b.z - acrossZ),
+        new THREE.Vector3(a.x - acrossX, minus[index - 1], a.z - acrossZ),
+        new THREE.Vector3(b.x - acrossX, minus[index], b.z - acrossZ),
         new THREE.Vector3(b.x, yb, b.z),
       );
     }
@@ -309,8 +362,8 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
     const at = (point: THREE.Vector3, y: number) => new THREE.Vector3(point.x, y, point.z);
     if (end.kind === 'end-wall') {
       ends.quad(at(left, end.floor), at(right, end.floor), at(right, end.ceiling), at(left, end.ceiling));
-    } else if (end.top > end.ceiling + 1e-3) {
-      portals.quad(at(left, end.ceiling), at(right, end.ceiling), at(right, end.top), at(left, end.top));
+    } else {
+      addPortalFrame(portals, end);
     }
   }
 

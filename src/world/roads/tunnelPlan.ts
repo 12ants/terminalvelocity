@@ -55,6 +55,9 @@ const JOIN_HEIGHT = 0.5;
 /** A wall standing exactly on another tunnel's wall line, as two tunnel ways' walls do
  * where they meet end to end, is not inside it. */
 const WALL_GAP_INSET = 0.05;
+/** Step at which a portal frame is walked outward looking for a road beside it: a frame
+ * can stop up to this short of one. */
+const FRAME_PROBE = 0.25;
 /** How far under the road the floor between the walls lies: clear of the road's own depth
  * band, so the ribbon is drawn over it rather than fighting it. */
 const FLOOR_DROP = 0.03;
@@ -117,6 +120,11 @@ export interface TunnelCeiling {
   heights: number[];
   /** Centreline to wall face. */
   halfWidth: number;
+  /** A ceiling's height at its -1 and +1 edges, where it meets each wall's top: the road's
+   * height at that kerb plus the headroom, as the wall's own top is. Level across at the
+   * centre's height, a ceiling over a road with a cross-fall stood clear of the low wall's
+   * top, and the sky showed through the slit along the whole tube. */
+  edgeHeights?: [number[], number[]];
 }
 
 /** The floor between the walls, under the road: the shoulders either side of it, which no
@@ -139,6 +147,17 @@ export interface TunnelEnd {
   ceiling: number;
   /** The ground over a portal's opening; the ceiling for an end wall. */
   top: number;
+  /** A portal's ceiling and the ground over it at its -1 and +1 walls: the corners of the
+   * opening and of the headwall over it, where the walls either side of the portal meet
+   * them. None for an end wall. */
+  edgeCeilings?: [number, number];
+  edgeTops?: [number, number];
+  /** Centreline to the outside of a portal's frame on its -1 and +1 sides: past the wall's
+   * thickness, and past the walls of a wider cutting that meets it, but never into another
+   * way's carriageway. The headwall and the jambs either side of the opening span it, so
+   * what meets the opening is closed off however the walls either side of the portal line
+   * up with each other. */
+  frameHalfWidths?: [number, number];
 }
 
 export interface TunnelPlan {
@@ -302,6 +321,26 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     return best;
   };
 
+  /** The widest any way's walls stand off its centreline: as far as one can open another's. */
+  const widestStrip = Math.max(...usable.map((way) => way.width / 2 + TUNNEL_SHOULDER));
+  /** Whether (x, z) is on the carriageway or shoulder of a way other than the two given,
+   * within a headroom of `floor`: where a portal's frame would stand in another road. */
+  const onOtherWay = (x: number, z: number, exceptWay: number, alsoExcept: number, floor: number): boolean => {
+    let found = false;
+    segmentGrid.forEachNear({ minX: x - widestStrip, maxX: x + widestStrip, minZ: z - widestStrip, maxZ: z + widestStrip }, (segment) => {
+      if (found || segment.way === exceptWay || segment.way === alsoExcept) return;
+      const dx = segment.bx - segment.ax;
+      const dz = segment.bz - segment.az;
+      const lengthSq = dx * dx + dz * dz;
+      const t = lengthSq > 1e-12 ? Math.min(1, Math.max(0, ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSq)) : 0;
+      const strip = usable[segment.way].width / 2 + TUNNEL_SHOULDER;
+      if (Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z) >= strip) return;
+      const along = segment.fromAlong + (segment.toAlong - segment.fromAlong) * t;
+      found = Math.abs(sampleRoadElevation(usable[segment.way].profile, along) - floor) < TUNNEL_HEADROOM;
+    });
+    return found;
+  };
+
   // Runs: each way's stretches of one kind, the boundary between two stations found by
   // halving, so a portal lands where the cover runs out rather than at the nearer station.
   const runsOf: TunnelRun[][] = [];
@@ -344,8 +383,6 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     plan.runs.push(...(way.mouthOnly ? runs.filter((run) => run.kind !== 'tube') : runs));
   }
 
-  /** The widest any way's walls stand off its centreline: as far as one can open another's. */
-  const widestStrip = Math.max(...usable.map((way) => way.width / 2 + TUNNEL_SHOULDER));
   const cuttingRings: LocalPoint[][] = [];
   const tubeRings: LocalPoint[][] = [];
   for (let wayIndex = 0; wayIndex < usable.length; wayIndex += 1) {
@@ -416,6 +453,10 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         points: stations.map((station) => ({ x: station.x, z: station.z })),
         heights: centreHeights.map((height) => height + TUNNEL_HEADROOM),
         halfWidth: wallOffset,
+        edgeHeights: [
+          alongs.map((along) => sampleRoadElevation(profile, along, -1) + TUNNEL_HEADROOM),
+          alongs.map((along) => sampleRoadElevation(profile, along, 1) + TUNNEL_HEADROOM),
+        ],
       });
       for (let along = run.from + TUNNEL_LIGHT_SPACING / 2; inside && along < run.to; along += TUNNEL_LIGHT_SPACING) {
         positionAt(profile, along + 1, scratch);
@@ -431,12 +472,16 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         const atWayEnd = along <= 1e-6 || along >= length - 1e-6;
         let kind: TunnelEnd['kind'] = 'portal';
         const station = stationAt(profile, along);
+        let frameHalfWidth = wallOffset + TUNNEL_WALL_THICKNESS;
+        let continuing = -1;
         if (atWayEnd) {
           // At the end of its way a tube runs on into whatever tunnel way meets it there:
           // another tube is open to it, a cutting is its portal, and nothing at all closes it.
           const other = nearestOther(station.x, station.z, wayIndex, END_SNAP);
           if (other) {
             if (kindAt(usable[other.way], other.along) === 'tube') continue;
+            continuing = other.way;
+            frameHalfWidth = Math.max(frameHalfWidth, usable[other.way].width / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS);
           } else {
             kind = 'end-wall';
           }
@@ -451,7 +496,31 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           floor,
           ceiling,
         };
-        plan.ends.push({ ...end, kind, top: kind === 'portal' ? Math.max(ceiling, context.groundAt(station.x, station.z)) : ceiling });
+        if (kind === 'portal') {
+          const edgeCeilings: [number, number] = [-1, 1].map((side) => sampleRoadElevation(profile, along, side) + TUNNEL_HEADROOM) as [number, number];
+          // Each side's frame stops short of any road beside the portal: where a slip road
+          // splits off at the mouth the frame widened for the cutting would otherwise stand
+          // in its carriageway, and its wall is opened there anyway.
+          const frameHalfWidths = [-1, 1].map((side) => {
+            let reach = wallOffset;
+            for (let offset = wallOffset + FRAME_PROBE; offset < frameHalfWidth + FRAME_PROBE; offset += FRAME_PROBE) {
+              const probe = Math.min(offset, frameHalfWidth);
+              if (onOtherWay(station.x - station.dirZ * probe * side, station.z + station.dirX * probe * side, wayIndex, continuing, floor)) break;
+              reach = probe;
+            }
+            return reach;
+          }) as [number, number];
+          // Over each wall the higher of the ground at the wall's face, where the cutting's
+          // wall comes up to, and at the frame's outside corner.
+          const edgeTops = [-1, 1].map((side, at) => Math.max(
+            edgeCeilings[at],
+            context.groundAt(station.x - station.dirZ * wallOffset * side, station.z + station.dirX * wallOffset * side),
+            context.groundAt(station.x - station.dirZ * frameHalfWidths[at] * side, station.z + station.dirX * frameHalfWidths[at] * side),
+          )) as [number, number];
+          plan.ends.push({ ...end, kind, top: Math.max(ceiling, context.groundAt(station.x, station.z)), edgeCeilings, edgeTops, frameHalfWidths });
+        } else {
+          plan.ends.push({ ...end, kind, top: ceiling });
+        }
         // A mouth-only portal is closed just inside it: dark, and nothing walks past it.
         if (!inside && kind === 'portal') plan.ends.push({ ...end, kind: 'end-wall', top: ceiling });
       }
