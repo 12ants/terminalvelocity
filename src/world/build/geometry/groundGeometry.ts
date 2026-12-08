@@ -94,42 +94,35 @@ export function groundMaterial(
 }
 
 /**
- * One entry per landuse/leisure/landcover class the data sources actually emit — the
- * OpenMapTiles `landcover` and `landuse` layers and OSM's `landuse`/`leisure` tags,
- * which between them cover far more ground types than the handful this used to know
- * about — and per OSM tag under a class (WorldArea.cover), which is looked up first: a
- * `grass` is a park, a meadow, scrub or a flowerbed. Anything unrecognised falls back to a
- * neutral green; the point of naming this many is that a beach, a farm field, a rail yard
- * and a sports pitch stop all being the same shade of grass.
+ * Muted landuse/leisure/landcover palette anchored close to the bare ground tones
+ * (groundTone.ts) so parks, woods, yards, fields and rock read as gentle tonal shifts
+ * across one continuous landscape rather than sharp patchwork polygons.
  */
 const LANDUSE_COLORS: Record<string, number> = {
-  park: 0x66905a, garden: 0x64885d, grass: 0x6f9363, meadow: 0x739363, grassland: 0x76935f,
-  flowerbed: 0x5d8650, shrubbery: 0x587048,
-  forest: 0x3d6648, wood: 0x416b4b, scrub: 0x5b7449, heath: 0x7f8355,
-  recreation_ground: 0x66865c, village_green: 0x6c9060, dog_park: 0x6a8b5e,
-  cemetery: 0x647662, grave_yard: 0x647662, allotments: 0x71865e,
-  orchard: 0x5f8449, vineyard: 0x6d854a, farmland: 0x9d9a5e, farmyard: 0x94886a,
-  pitch: 0x4f8158, track: 0x8a6a4f, golf_course: 0x5d8a55, playground: 0x7c8a63,
-  stadium: 0x6f7f68, sports_centre: 0x6f7f68,
-  wetland: 0x5c7360, marsh: 0x5c7360, sand: 0xc4b489, beach: 0xc9bb92,
-  bare_rock: 0x8d8b83, rock: 0x8d8b83, scree: 0x8b8880, quarry: 0x8b8175, brownfield: 0x8a8472,
-  bog: 0x5c7360, swamp: 0x5c7360,
-  // `suburb` and `neighbourhood` are districts, not a cover; drawn the neutral green, they
-  // laid a lawn over whole suburbs. What is in one is mostly houses and their gardens.
-  residential: 0x9b9b86, suburb: 0x9b9b86, neighbourhood: 0x9b9b86, quarter: 0x9b9b86,
-  commercial: 0x958b80, retail: 0x9d8b80,
-  industrial: 0x88847d, railway: 0x777873, military: 0x87866d,
-  school: 0x9a9a83, kindergarten: 0x9a9a83, university: 0x9a9a83, college: 0x9a9a83,
-  education: 0x9a9a83, hospital: 0xa19790,
-  cemetery_wall: 0x647662, ice: 0xd8e4e8, glacier: 0xd8e4e8,
+  park: 0x74886b, garden: 0x73856c, grass: 0x78896d, meadow: 0x7a8a6d, grassland: 0x7b896b,
+  flowerbed: 0x708466, shrubbery: 0x6d7d63,
+  forest: 0x647762, wood: 0x677964, scrub: 0x707e66, heath: 0x7f826a,
+  recreation_ground: 0x75866c, village_green: 0x77896e, dog_park: 0x76876d,
+  cemetery: 0x727e70, grave_yard: 0x727e70, allotments: 0x78846c,
+  orchard: 0x718364, vineyard: 0x778466, farmland: 0x8a896e, farmyard: 0x878273,
+  pitch: 0x6b846b, track: 0x837668, golf_course: 0x718669, playground: 0x7d8571,
+  stadium: 0x778073, sports_centre: 0x778073,
+  wetland: 0x6f7c71, marsh: 0x6f7c71, sand: 0x9c9680, beach: 0x9f9984,
+  bare_rock: 0x84837e, rock: 0x84837e, scree: 0x83817c, quarry: 0x847f77, brownfield: 0x838076,
+  bog: 0x6f7c71, swamp: 0x6f7c71,
+  residential: 0x85867d, suburb: 0x85867d, neighbourhood: 0x85867d, quarter: 0x85867d,
+  commercial: 0x84807b, retail: 0x86807b,
+  industrial: 0x807f7b, railway: 0x797a77, military: 0x808073,
+  school: 0x85867d, kindergarten: 0x85867d, university: 0x85867d, college: 0x85867d,
+  education: 0x85867d, hospital: 0x888480,
+  cemetery_wall: 0x727e70, ice: 0xb6c1c4, glacier: 0xb6c1c4,
 };
 
-const NEUTRAL_LANDUSE_COLOR = 0x78906a;
+const NEUTRAL_LANDUSE_COLOR = 0x7a886f;
 
-/** Small deterministic shade drift per polygon. Real OSM data blankets whole
- * neighbourhoods in a single landuse class, and without this those read as one
- * enormous flat sheet of colour with polygon seams the only thing breaking it up. */
-const LANDUSE_TINT_RANGE = 0.055;
+/** Very small deterministic shade drift per polygon so adjacent parcels stay unified
+ * rather than breaking into sharp quilt seams. */
+const LANDUSE_TINT_RANGE = 0.015;
 
 export function landuseColor(area: WorldArea): THREE.Color {
   const base = (area.cover !== undefined ? LANDUSE_COLORS[area.cover] : undefined) ?? LANDUSE_COLORS[area.kind] ?? NEUTRAL_LANDUSE_COLOR;

@@ -4697,11 +4697,19 @@ function WorldScene({
     debugStandInRef.current = (x, y, z, heading) => {
       if (controlRef.current.mode !== 'foot' || insideBusRef.current) return false;
       // Asked from just over `y`, so a body set into a tube stands on its road rather than
-      // on the hill over it, as applyTeleport's settle from above would put it.
-      placePerson(x, settleOnSurface(x, z, y + 1).y, z, heading);
+      // on the hill over it, as applyTeleport's settle from above would put it; place floors
+      // and stoops sit above terrain on building/step colliders, so take whichever is higher.
+      const ground = settleOnSurface(x, z, y + 1).y;
+      const footing = footingAboveGround(x, z, y + 1);
+      placePerson(x, footing !== null && footing > ground ? footing : ground, z, heading);
       personVerticalRef.current.verticalVelocity = 0;
       personVerticalRef.current.grounded = true;
       boomOcclusionRef.current.limit = Infinity;
+      const places = placesRef.current;
+      placeSpotRef.current = places
+        ? places.spotAt(person.position.x, person.position.y, person.position.z, animationClockRef.current)
+        : null;
+      setHintRef.current(placeSpotRef.current?.prompt ?? null);
       return true;
     };
     debugBoardBusRef.current = (): boolean => {
@@ -5176,10 +5184,17 @@ function WorldScene({
     const baseBudget = worldBuildBudgetMs(groundSpeedRef.current.speed());
     // After a teleport or resume outside the committed street layer, the player stands
     // without local pavements, lamps, or rail sleepers; lend the builder the fast-driving
-    // share until the new street layer swaps in (already excluded from renderBudget below).
-    const buildBudget = !behindCurtain && !world.streetLayerCoversAnchor()
-      ? Math.max(baseBudget, FAST_WORLD_BUILD_BUDGET_MS)
+    // share (and scale up on slow frames so software WebGL finishes in seconds rather than
+    // minutes) until the new street layer swaps in (excluded from renderBudget below).
+    const missingStreetBudget = rawDelta > 0.15
+      ? Math.min(180, Math.max(FAST_WORLD_BUILD_BUDGET_MS, rawDelta * 120))
+      : FAST_WORLD_BUILD_BUDGET_MS;
+    const slowFrameBuildBudget = rawDelta > 0.15 && world.isBuildingLocal()
+      ? Math.min(120, Math.max(baseBudget, rawDelta * 80))
       : baseBudget;
+    const buildBudget = !behindCurtain && !world.streetLayerCoversAnchor()
+      ? Math.max(baseBudget, missingStreetBudget)
+      : slowFrameBuildBudget;
     const pumpStarted = performance.now();
     const building = behindCurtain ? world.isBuilding() : world.pump(buildBudget);
     // The share past the base budget that speed bought the builder, which the render budget
@@ -7317,6 +7332,9 @@ function WorldScene({
     }
     if (budgetChanged || time - lastVisibilityCheckRef.current > VISIBILITY_CHECK_INTERVAL_MS) {
       lastVisibilityCheckRef.current = time;
+      // Prioritize the local street layer (pavements, crossings, rail sleepers) right after
+      // a teleport or resume outside it so a near-tier building check cannot preempt it.
+      if (!world.streetLayerCoversAnchor()) world.updateStreetDetail({ incremental: true });
       world.updateVisibleBuildings({ incremental: true });
       // The lamps, pavements and the rest of the street follow the player between streamed
       // snapshots, and are dropped behind them (ThreeWorld.updateStreetDetail).

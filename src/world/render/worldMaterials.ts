@@ -344,7 +344,7 @@ export function landuseMaterialOptions(kind: string, retro = false): THREE.MeshS
     dithering: GROUND_DITHERING,
     normalMap: grassLike ? getGrassNormalMap() : null,
     ...(grassLike
-      ? { normalScale: new THREE.Vector2(kind === 'pitch' ? 0.65 : 1, kind === 'pitch' ? 0.65 : 1) }
+      ? { normalScale: new THREE.Vector2(kind === 'pitch' ? 0.25 : 0.35, kind === 'pitch' ? 0.25 : 0.35) }
       : {}),
   };
 }

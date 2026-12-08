@@ -33,8 +33,8 @@ export function groundFineBounds(anchorX: number, anchorZ: number): { minX: numb
   return { minX: anchorX - FINE_REACH, maxX: anchorX + FINE_REACH, minZ: anchorZ - FINE_REACH, maxZ: anchorZ + FINE_REACH };
 }
 
-/** Grid cells per coarse cell. */
-const COARSE_STEP = 8;
+/** Grid cells per coarse cell: keeps the distant ring at 128m over a 32m outer grid. */
+const COARSE_STEP = 4;
 /** Metres from the anchor the coarse tier reaches: the old ground plane's half-width. */
 const COARSE_REACH = 3_000;
 /** Target vertices/cells processed per generator slice so build steps stay sub-millisecond

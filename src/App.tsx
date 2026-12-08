@@ -632,12 +632,18 @@ export default function App() {
   useEffect(() => {
     if (!hostRef.current) return;
     const performanceBridge = installPerformanceBridge();
+    // Avoid appending identical progress heartbeats to DevGameLogPanel twice a second while loading.
+    let lastLoggedStatus = '';
     const runtime = createTerminalVelocityRuntime({
       host: hostRef.current,
       onStatus: (status) => {
         setStatus(status);
         if (status.phase === 'ready') setWorldShown(true);
-        if (isDevModeEnabled()) pushLog(status.phase === 'error' ? 'error' : 'info', 'world', `${status.phase}: ${status.message}`);
+        const line = `${status.phase}: ${status.message}`;
+        if (isDevModeEnabled() && line !== lastLoggedStatus) {
+          lastLoggedStatus = line;
+          pushLog(status.phase === 'error' ? 'error' : 'info', 'world', line);
+        }
       },
       onSpeed: setSpeed,
       onFps: setFps,

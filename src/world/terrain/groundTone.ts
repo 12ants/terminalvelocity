@@ -119,11 +119,11 @@ export function densityAt(grid: DensityGrid | null, x: number, z: number): numbe
   return top * (1 - tz) + bottom * tz;
 }
 
-/** Open country, the suburbs' verge (what the whole plane used to be), and the city's
- * worn paving and packed gravel. */
-const OPEN_GROUND = new THREE.Color(0x7e9168);
-const SUBURB_GROUND = new THREE.Color(0x8b927d);
-const CITY_GROUND = new THREE.Color(0x7b7b77);
+/** Open country, the suburbs' verge, and the city's worn paving and packed gravel: kept
+ * close in tone and low in saturation so transitions across the landscape stay seamless. */
+const OPEN_GROUND = new THREE.Color(0x7c886e);
+const SUBURB_GROUND = new THREE.Color(0x81867b);
+const CITY_GROUND = new THREE.Color(0x7a7b77);
 
 const smoothstep = (edge0: number, edge1: number, value: number) => {
   const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
