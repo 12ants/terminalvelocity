@@ -1159,6 +1159,7 @@ interface RuntimeControl {
 interface SceneApi {
   applySource(source: WorldSource): void;
   applyRenderOptions(options: RenderOptions): void;
+  applyCameraMode(mode: CameraMode): void;
   applyTimeOfDay(hours: number): void;
   applyTeleport(lng: number, lat: number): boolean;
   applySpawnRandomPlace(): boolean;
@@ -3305,16 +3306,23 @@ function WorldScene({
     };
     setModeRef.current = setMode;
     const setCamera = (mode: CameraMode) => {
-      if (controlRef.current.cameraMode === mode) return;
+      const previous = controlRef.current.cameraMode;
+      if (previous === mode) return;
       // Freecam takes over from wherever the view already is, rather than from whatever
       // position it was left at the last time it was used (or the world origin, on the
-      // first use). Entering it should feel like the camera simply detached — anything
-      // else teleports you across the city on a keypress.
+      // first use). Resetting on exit and seeding on entry guarantees every switch into
+      // freecam starts at the previous camera mode's pose.
+      if (previous === 'freecam') {
+        freecamSeedPendingRef.current = true;
+        freecamPositionRef.current.set(0, 0, 0);
+        freecamYawRef.current = 0;
+        freecamPitchRef.current = 0;
+      }
       if (mode === 'freecam') freecamSeedPendingRef.current = true;
       // Out of the director's shot into a follow rig: travel there rather than cut (see
       // cameraBlend.ts). Anything else ends a hand-over still under way, since its start
       // pose belongs to a camera that is no longer coming back.
-      const leavingCinematic = controlRef.current.cameraMode === 'cinematic' && mode !== 'freecam';
+      const leavingCinematic = previous === 'cinematic' && mode !== 'freecam';
       cameraBlendPendingRef.current = leavingCinematic;
       if (!leavingCinematic) cameraBlendRef.current = null;
       controlRef.current.cameraMode = mode;
@@ -4992,7 +5000,7 @@ function WorldScene({
     const applyCloseDriverDialogue = () => setDriverDialogue(false);
 
     onReadyRef.current({
-      applySource, applyRenderOptions, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
+      applySource, applyRenderOptions, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
       applyStartBusRide, applyStopBusRide, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, retryWorldLoad,
@@ -6811,10 +6819,10 @@ function WorldScene({
           .addScaledVector(flashlightAimRef.current, FLASHLIGHT_REACH);
       }
     }
-    const freecamActive = control.cameraMode === 'freecam' && !freecamSeedPendingRef.current;
-    const anchorPos = freecamActive ? freecamPositionRef.current : active.position;
-    world.setAnchor(anchorPos.x, anchorPos.z);
-    world.setTravelSpeed(groundSpeedRef.current.sample(anchorPos.x, anchorPos.z, rawDelta));
+    // Keep the world anchor on the active player/vehicle even in freecam so flying the
+    // free camera does not rebuild buildings, street detail, or streamed chunks around it.
+    world.setAnchor(active.position.x, active.position.z);
+    world.setTravelSpeed(groundSpeedRef.current.sample(active.position.x, active.position.z, rawDelta));
     // The world reports its builds only while the developer's system log is on.
     const systemLogging = isSystemLogging();
     if (systemLogging !== worldLoggingRef.current) {
@@ -7330,7 +7338,7 @@ function WorldScene({
         1 - Math.exp(-dt / FOG_TAU),
       );
     }
-    if (budgetChanged || time - lastVisibilityCheckRef.current > VISIBILITY_CHECK_INTERVAL_MS) {
+    if (control.cameraMode !== 'freecam' && (budgetChanged || time - lastVisibilityCheckRef.current > VISIBILITY_CHECK_INTERVAL_MS)) {
       lastVisibilityCheckRef.current = time;
       // Prioritize the local street layer (pavements, crossings, rail sleepers) right after
       // a teleport or resume outside it so a near-tier building check cannot preempt it.
@@ -7448,7 +7456,7 @@ function WorldScene({
       if (bus && busModelRef.current && isBusShown(busModelRef.current)) setBusProximity(busModelRef.current, nearby);
     }
 
-    if (activeSourceRef.current === 'maplibre' && time - lastStreamCheckRef.current > STREAM_CHECK_INTERVAL_MS) {
+    if (control.cameraMode !== 'freecam' && activeSourceRef.current === 'maplibre' && time - lastStreamCheckRef.current > STREAM_CHECK_INTERVAL_MS) {
       lastStreamCheckRef.current = time;
 
       // A route already known in full is a line, not a point ahead of the camera:
@@ -7482,9 +7490,8 @@ function WorldScene({
         // the snapshot is fetched round where its roads will be built round.
         const speed = groundSpeedRef.current.speed();
         const aheadDistance = STREAM_AHEAD_DISTANCE + streamLeadMeters(speed);
-        const streamPos = freecamActive ? freecamPositionRef.current : active.position;
-        // Freecam looks along (-sin yaw, -cos yaw), opposite the vehicle heading convention.
-        const streamHeading = freecamActive ? freecamYawRef.current + Math.PI : activeHeading;
+        const streamPos = active.position;
+        const streamHeading = activeHeading;
         const focusX = streamPos.x + Math.sin(streamHeading) * aheadDistance;
         const focusZ = streamPos.z + Math.cos(streamHeading) * aheadDistance;
         let sinceRestream = streamAnchorRef.current.distanceTo(new THREE.Vector2(focusX, focusZ));
@@ -7850,8 +7857,10 @@ export function createTerminalVelocityRuntime({
     },
     setCameraMode(mode) {
       // Switchable during a ride too: chase follows the rider in the cabin and
-      // cinematic frames the bus from outside.
-      control.cameraMode = mode;
+      // cinematic frames the bus from outside. Route through sceneApi when mounted so
+      // freecam seeding/reset and cinematic blend state stay in sync.
+      if (sceneApi) sceneApi.applyCameraMode(mode);
+      else control.cameraMode = mode;
     },
     setCameraSettings(settings) {
       control.camera = settings;

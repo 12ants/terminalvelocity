@@ -11,7 +11,10 @@
  */
 import * as THREE from 'three';
 import { loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
+import { GTA_VEHICLES } from '@/game/vehicles/gtaVehicleCatalog';
+import { instantiateGtaVehicleScene, readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
 import { instantiateTrafficScene, prepareTrafficModel, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
+import { prepareWinnebagoScene } from '@/game/vehicles/winnebagoModel';
 import type { RemotePeer } from './multiplayerClient';
 import type { SeatClaim } from './protocol';
 import type { Snapshot } from './snapshotBuffer';
@@ -50,8 +53,7 @@ export function rideCapacity(kind: string | null, variant: number | null): numbe
 
 /** The scene for a vehicle kind (and, for the ambient cars, which model), or null for a
  * kind with no model here. The materials are the template's, shared with every other copy,
- * so a peer's ride must never dispose them. Imported on demand: the loaders pull in the
- * vehicle catalog and are not needed until a peer actually drives one. */
+ * so a peer's ride must never dispose them. */
 export async function loadVehicleScene(kind: string, variant: number | null = null): Promise<LoadedVehicle | null> {
   if (!MODEL_KINDS.has(kind)) return null;
   if (kind === 'traffic') {
@@ -62,13 +64,8 @@ export async function loadVehicleScene(kind: string, variant: number | null = nu
     holder.add(prepared.scene);
     return { scene: holder, driver: driverOf(prepared.metadata), length: model.length };
   }
-  const [{ instantiateGtaVehicleScene, readGtaVehicleMetadata }, { GTA_VEHICLES }] = await Promise.all([
-    import('@/game/vehicles/gtaVehicleModel'),
-    import('@/game/vehicles/gtaVehicleCatalog'),
-  ]);
   const scene = await instantiateGtaVehicleScene(kind as 'sedan');
   if (kind === 'winnebago') {
-    const { prepareWinnebagoScene } = await import('@/game/vehicles/winnebagoModel');
     const prepared = prepareWinnebagoScene(scene);
     return { scene: prepared.scene, driver: driverOf(prepared.metadata), length: 7.9 };
   }

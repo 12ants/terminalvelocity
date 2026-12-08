@@ -220,18 +220,24 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     const [bx, by, bz] = heading[to];
     return ax * bx + ay * by + az * bz >= cosTurn;
   };
-  const off = (from: number, to: number) => {
+  const sagSq = SECTION_SAG * SECTION_SAG;
+  const withinSag = (from: number, to: number) => {
     const a = walked[from];
     const b = walked[to];
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
     const length2 = dx * dx + dy * dy + dz * dz;
-    let worst = 0;
     for (let index = from + 1; index < to; index += 1) {
       const p = walked[index];
       const t = length2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / length2)) : 0;
-      worst = Math.max(worst, Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t, p.z - a.z - dz * t));
+      const ox = p.x - a.x - dx * t;
+      const oy = p.y - a.y - dy * t;
+      const oz = p.z - a.z - dz * t;
+      const distSq = ox * ox + oy * oy + oz * oz;
+      if (distSq > sagSq && (distSq - sagSq > 1e-9 || Math.hypot(ox, oy, oz) > SECTION_SAG)) {
+        return false;
+      }
     }
-    return worst;
+    return true;
   };
   // The pieces straight enough to be cut evenly, each as long as it can be and still
   // within SECTION_SAG of every point it passes; then each cut into equal runs about
@@ -253,7 +259,7 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
   };
   const fits = (piece: number, to: number) => {
     const from = breaks[piece];
-    return off(from, to) <= SECTION_SAG && straight(from, to) && follows(piece, from, to);
+    return withinSag(from, to) && straight(from, to) && follows(piece, from, to);
   };
   while (breaks[breaks.length - 1] < last) {
     const from = breaks[breaks.length - 1];

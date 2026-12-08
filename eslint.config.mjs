@@ -19,7 +19,9 @@ export default defineConfig(
     // Git-ignored agent worktrees: whole checkouts of this repo, each with its own
     // tsconfig.json, so linting into one makes typescript-eslint see several candidate
     // project roots and fail every file in the tree, not just the worktree's.
+    '.agents/**',
     '.claude/**',
+    '.rtk/**',
     '.worktrees/**',
   ]),
   {

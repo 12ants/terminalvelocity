@@ -110,6 +110,11 @@ export default defineConfig({
               test: /node_modules[\\/](?:@react-three[\\/]fiber|its-fine|zustand|react-use-measure|suspend-react|use-sync-external-store)[\\/]/,
               priority: 2,
             },
+            {
+              name: 'vendor-geo',
+              test: /node_modules[\\/](?:clipper-lib|ngraph\.graph|ngraph\.path|ngraph\.events|@mapbox[\\/]vector-tile|pbf)[\\/]/,
+              priority: 2,
+            },
           ],
         },
       },
