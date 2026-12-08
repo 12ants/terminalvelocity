@@ -8,6 +8,15 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-08: repo cleanup, chunk splitting, and world-build hotspot pass
+  (`chore/cleanup-and-perf`): removed tracked `package-lock.json` and root throwaway
+  screenshot, fixed `pnpm lint` 2 GB heap OOM (`eslint.config.mjs` ignores and
+  `NODE_OPTIONS=--max-old-space-size=4096`), removed ineffective dynamic imports in
+  `remoteAvatars.ts`, split `vendor-geo` (115.72 kB) in `vite.config.ts` (`index`
+  1,305.32 kB to 1,188.98 kB), and optimized `bridgeRailings.ts`, `groundCuts.ts`,
+  `polygonOps.ts`, and `bridgeDecks.ts` with unchanged `perf:build` fingerprints, and fixed
+  freecam so it does not update the environment and resets/re-seeds its pose on mode
+  switches ([log](logs/2026-12-08-cleanup-and-perf.md)).
 - 2026-12-07: softer ground and seamless sidewalks (`feat/subtle-world-loading`): lowered
   elevation grids one tier (`coarse` 32/16 m, `fine` 16/8 m, `ultra` 8/4 m), brought
   ground, landuse, pattern, and fog tones closer together, widened sidewalks (`5.8` m /

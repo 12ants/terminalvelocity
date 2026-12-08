@@ -124,13 +124,25 @@ export function* subtractCutsJob(
   const count = index ? index.count : position.count;
   const names = Object.keys(geometry.attributes);
   const sources = names.map((name) => geometry.getAttribute(name) as THREE.BufferAttribute);
+  const slotCount = sources.length;
+  const arrays = sources.map((source) => (source.normalized ? null : source.array));
+  const itemSizes = sources.map((source) => source.itemSize);
   const outputs: number[][] = names.map(() => []);
   let changed = false;
 
   const copyVertex = (vertex: number) => {
-    sources.forEach((source, slot) => {
-      for (let component = 0; component < source.itemSize; component += 1) outputs[slot].push(source.getComponent(vertex, component));
-    });
+    for (let slot = 0; slot < slotCount; slot += 1) {
+      const itemSize = itemSizes[slot];
+      const arr = arrays[slot];
+      const out = outputs[slot];
+      if (arr) {
+        const base = vertex * itemSize;
+        for (let component = 0; component < itemSize; component += 1) out.push(arr[base + component]);
+      } else {
+        const source = sources[slot];
+        for (let component = 0; component < itemSize; component += 1) out.push(source.getComponent(vertex, component));
+      }
+    }
   };
   /** A vertex at world (x, z) inside triangle (a, b, c), every attribute weighted by where. */
   const blendVertex = (a: number, b: number, c: number, x: number, z: number) => {
@@ -141,13 +153,26 @@ export function* subtractCutsJob(
     const wb = ((x - ax) * (cz - az) - (cx - ax) * (z - az)) / denominator;
     const wc = ((bx - ax) * (z - az) - (x - ax) * (bz - az)) / denominator;
     const wa = 1 - wb - wc;
-    sources.forEach((source, slot) => {
-      for (let component = 0; component < source.itemSize; component += 1) {
-        outputs[slot].push(
-          source.getComponent(a, component) * wa + source.getComponent(b, component) * wb + source.getComponent(c, component) * wc,
-        );
+    for (let slot = 0; slot < slotCount; slot += 1) {
+      const itemSize = itemSizes[slot];
+      const arr = arrays[slot];
+      const out = outputs[slot];
+      if (arr) {
+        const baseA = a * itemSize;
+        const baseB = b * itemSize;
+        const baseC = c * itemSize;
+        for (let component = 0; component < itemSize; component += 1) {
+          out.push(arr[baseA + component] * wa + arr[baseB + component] * wb + arr[baseC + component] * wc);
+        }
+      } else {
+        const source = sources[slot];
+        for (let component = 0; component < itemSize; component += 1) {
+          out.push(
+            source.getComponent(a, component) * wa + source.getComponent(b, component) * wb + source.getComponent(c, component) * wc,
+          );
+        }
       }
-    });
+    }
   };
 
   const triangleBox = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };

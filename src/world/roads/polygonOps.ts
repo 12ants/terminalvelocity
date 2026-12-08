@@ -431,8 +431,11 @@ export function curvesThatCut(rings: ReadonlyArray<ReadonlyArray<IntPoint>>, cur
   for (const curve of curves) {
     if (curve.length < 3) continue;
     // Crossing nothing, a curve lies wholly inside the rings or wholly outside: one of its
-    // points says which.
-    if (crosses(curve) || inside(curve[0].X, curve[0].Y)) kept.push(curve);
+    // points says which (and anything outside the rings' box cannot be inside).
+    const p0 = curve[0];
+    if (crosses(curve) || (p0.X >= minX && p0.X <= maxX && p0.Y >= minY && p0.Y <= maxY && inside(p0.X, p0.Y))) {
+      kept.push(curve);
+    }
   }
   return kept;
 }

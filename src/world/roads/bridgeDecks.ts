@@ -378,6 +378,8 @@ export function* planDeckSheetsJob(
       const along = Math.max(0, Math.min(segment.length, px * segment.dx + pz * segment.dz));
       const offX = px - segment.dx * along;
       const offZ = pz - segment.dz * along;
+      const maxDist = within + segment.halfWidth + 1e-9;
+      if (offX * offX + offZ * offZ > maxDist * maxDist) continue;
       const distance = Math.hypot(offX, offZ);
       const outside = Math.max(0, distance - segment.halfWidth);
       if (outside > within) continue;

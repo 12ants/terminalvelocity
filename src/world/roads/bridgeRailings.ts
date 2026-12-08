@@ -170,18 +170,24 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
   for (let index = 1; index < walked.length; index += 1) {
     along.push(along[index - 1] + Math.hypot(walked[index].x - walked[index - 1].x, walked[index].z - walked[index - 1].z));
   }
-  const off = (from: number, to: number) => {
+  const sagSq = SECTION_SAG * SECTION_SAG;
+  const withinSag = (from: number, to: number) => {
     const a = walked[from];
     const b = walked[to];
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
     const length2 = dx * dx + dy * dy + dz * dz;
-    let worst = 0;
     for (let index = from + 1; index < to; index += 1) {
       const p = walked[index];
       const t = length2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / length2)) : 0;
-      worst = Math.max(worst, Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t, p.z - a.z - dz * t));
+      const ox = p.x - a.x - dx * t;
+      const oy = p.y - a.y - dy * t;
+      const oz = p.z - a.z - dz * t;
+      const distSq = ox * ox + oy * oy + oz * oz;
+      if (distSq > sagSq && (distSq - sagSq > 1e-9 || Math.hypot(ox, oy, oz) > SECTION_SAG)) {
+        return false;
+      }
     }
-    return worst;
+    return true;
   };
   // The pieces straight enough to be cut evenly, each as long as it can be and still
   // within SECTION_SAG of every point it passes; then each cut into equal runs about
@@ -192,10 +198,10 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     const from = breaks[breaks.length - 1];
     let to = from + 1;
     while (to < last && along[to + 1] - along[from] <= MAX_PIECE
-      && (along[to + 1] - along[from] <= MIN_SECTION || off(from, to + 1) <= SECTION_SAG)) to += 1;
+      && (along[to + 1] - along[from] <= MIN_SECTION || withinSag(from, to + 1))) to += 1;
     // Two pieces that are one straight run are one piece, so a long straight railing is cut
     // evenly from end to end, not a piece at a time.
-    if (breaks.length >= 2 && off(breaks[breaks.length - 2], to) <= SECTION_SAG) breaks[breaks.length - 1] = to;
+    if (breaks.length >= 2 && withinSag(breaks[breaks.length - 2], to)) breaks[breaks.length - 1] = to;
     else breaks.push(to);
   }
   const out: T[] = [walked[0]];
