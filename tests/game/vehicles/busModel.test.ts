@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { BUS_SCALE, computeAckermannAngles } from '@/game/vehicles/busGeometry';
 import {
+  attachSlBusShell,
   BUS_AISLE_HALF_WIDTH,
   BUS_AXLE_Y,
   BUS_DOOR_BACK_Z,
@@ -1175,6 +1176,46 @@ describe('bus interior lighting', () => {
       model.dispose();
       other.dispose();
     }
+  });
+});
+
+describe('SL bus shell', () => {
+  it('replaces the procedural exterior with the SL bus shell while keeping the interior saloon visible', () => {
+    const model = createBusModel();
+    const shell = new THREE.Group();
+    const bodyMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 3.14, 10.23),
+      new THREE.MeshStandardMaterial({ name: 'body', color: 0x8f3631 }),
+    );
+    const interiorMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.4, 1.5, 9.8),
+      new THREE.MeshStandardMaterial({ name: 'interior', color: 0x111111 }),
+    );
+    const glassMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 1.2, 9.9),
+      new THREE.MeshStandardMaterial({ name: 'glass', transparent: true, opacity: 0.77 }),
+    );
+    const disposeSpy = vi.spyOn(bodyMesh.geometry, 'dispose');
+    shell.add(bodyMesh, interiorMesh, glassMesh);
+
+    try {
+      attachSlBusShell(model, shell);
+      expect(shell.parent?.name).toBe('bus:body');
+      expect(interiorMesh.visible).toBe(false);
+      expect(bodyMesh.visible).toBe(true);
+      expect((glassMesh.material as THREE.MeshStandardMaterial).side).toBe(THREE.DoubleSide);
+      expect((glassMesh.material as THREE.MeshStandardMaterial).opacity).toBeLessThanOrEqual(0.35);
+
+      const roof = descendants(model).find((object) => object.name === 'bus:body-roof');
+      const floor = descendants(model).find((object) => object.name === 'bus:floor');
+      const sign = descendants(model).find((object) => object.name === 'bus:interior-sign');
+      expect(roof?.visible).toBe(false);
+      expect(floor?.visible).toBe(true);
+      expect(sign?.visible).toBe(true);
+    } finally {
+      model.dispose();
+    }
+    expect(disposeSpy).not.toHaveBeenCalled();
   });
 });
 

@@ -336,7 +336,7 @@ import {
   wreckGtaVehicle, type GtaVehicle,
 } from '@/game/vehicles/gtaVehicles';
 import {
-  instantiateTrafficScene, prepareTrafficScene, resolveTrafficCellSpot, trafficCellHasCar, trafficCellKey,
+  instantiateTrafficScene, prepareTrafficModel, resolveTrafficCellSpot, trafficCellHasCar, trafficCellKey,
   TRAFFIC_CELL_SIZE, TRAFFIC_MODELS, type TrafficSpot,
 } from '@/game/vehicles/trafficVehicles';
 import { createCrtTelevision, type CrtTelevision } from '@/game/crtTelevision/crtTelevision';
@@ -4243,7 +4243,7 @@ function WorldScene({
         return null;
       });
       if (!object || disposedRef.current) return false;
-      const prepared = prepareTrafficScene(object, model.length);
+      const prepared = prepareTrafficModel(object, model);
       // The car's world footprint at this heading, inset a little so a wing over a kerb is
       // not enough to reject an otherwise clear spot.
       const halfW = prepared.width * 0.5 * 0.8;
@@ -4345,7 +4345,7 @@ function WorldScene({
       const libraryModel = kind === 'traffic' ? TRAFFIC_MODELS[modelIndex] : null;
       if (kind === 'traffic' && !libraryModel) return false;
       const load = libraryModel
-        ? instantiateTrafficScene(libraryModel).then((object) => prepareTrafficScene(object, libraryModel.length))
+        ? instantiateTrafficScene(libraryModel).then((object) => prepareTrafficModel(object, libraryModel))
         : instantiateGtaVehicleScene(kind);
       const sceneObject = await load.catch((error: unknown) => {
         console.error(`[terminalvelocity] ${libraryModel?.file ?? kind} model failed to load`, error);

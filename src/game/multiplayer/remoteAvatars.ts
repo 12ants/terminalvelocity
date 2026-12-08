@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three';
 import { loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
-import { instantiateTrafficScene, prepareTrafficScene, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
+import { instantiateTrafficScene, prepareTrafficModel, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
 import type { RemotePeer } from './multiplayerClient';
 import type { SeatClaim } from './protocol';
 import type { Snapshot } from './snapshotBuffer';
@@ -57,7 +57,7 @@ export async function loadVehicleScene(kind: string, variant: number | null = nu
   if (kind === 'traffic') {
     const model = TRAFFIC_MODELS[variant ?? 0];
     if (!model) return null;
-    const prepared = prepareTrafficScene(await instantiateTrafficScene(model), model.length);
+    const prepared = prepareTrafficModel(await instantiateTrafficScene(model), model);
     const holder = new THREE.Group();
     holder.add(prepared.scene);
     return { scene: holder, driver: driverOf(prepared.metadata), length: model.length };

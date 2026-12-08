@@ -23,6 +23,10 @@ export interface TrafficModel {
   label: string;
   /** Real-world length, metres, the model is scaled to. */
   length: number;
+  /** Forward fraction of length from centre for the driver's seat (default 0.02, mid-cabin). */
+  seatForward?: number;
+  /** Leftward fraction of width from centre for the driver's seat (default 0.16). */
+  seatSide?: number;
 }
 
 /** The model library the ambient cars are drawn from. Cars first, so a street fills with
@@ -42,7 +46,7 @@ export const TRAFFIC_MODELS: readonly TrafficModel[] = [
   { file: 'car_rv_toyota.glb', label: 'Toyota RV', length: 5.4 },
   { file: 'rv_generic.glb', label: 'Motorhome', length: 6.0 },
   { file: 'rv_ps1_spec.glb', label: 'Motorhome', length: 5.6 },
-  { file: 'bus_sl_red.glb', label: 'SL bus', length: 11.0 },
+  { file: 'bus_sl_red.glb', label: 'SL bus', length: 11.0, seatForward: 0.37, seatSide: 0.24 },
 ];
 
 /**
@@ -205,6 +209,11 @@ export function fixTrafficMaterial(
     result.transparent = false;
     result.alphaTest = Math.max(result.alphaTest, 0.5);
     result.depthWrite = true;
+  } else if (result.transparent && result.opacity > 0.35) {
+    // Dark-tinted GLB glass (such as the SL bus's 0.77-alpha glazing) hides the seated driver
+    // from outside and dims the cab view; keep it at saloon-window clarity.
+    result.opacity = 0.35;
+    result.depthWrite = false;
   }
   fixed.set(material, result);
   return result;
@@ -280,11 +289,27 @@ const _box = new THREE.Box3();
 const _size = new THREE.Vector3();
 const _center = new THREE.Vector3();
 
+export interface TrafficSceneOptions {
+  seatForward?: number;
+  seatSide?: number;
+}
+
+export function prepareTrafficModel(root: THREE.Object3D, model: TrafficModel): PreparedTrafficScene {
+  return prepareTrafficScene(root, model.length, {
+    seatForward: model.seatForward,
+    seatSide: model.seatSide,
+  });
+}
+
 /**
  * Normalizes a fresh model scene to metres in a forward = +z body frame and synthesizes its
  * drivable metadata from the bounding box. Mutates and returns the scene.
  */
-export function prepareTrafficScene(root: THREE.Object3D, targetLength: number): PreparedTrafficScene {
+export function prepareTrafficScene(
+  root: THREE.Object3D,
+  targetLength: number,
+  options: TrafficSceneOptions = {},
+): PreparedTrafficScene {
   root.updateMatrixWorld(true);
   _box.setFromObject(root);
   _box.getSize(_size);
@@ -351,11 +376,12 @@ export function prepareTrafficScene(root: THREE.Object3D, targetLength: number):
   const seatY = THREE.MathUtils.clamp(
     top - SEATED_HEAD_HEIGHT - SEATED_HEADROOM, bottom + height * 0.2, bottom + height * 0.34,
   );
-  const seatZ = _center.z + length * 0.02;
+  const seatZ = _center.z + length * (options.seatForward ?? 0.02);
+  const seatX = width * (options.seatSide ?? 0.16);
   const identity = new THREE.Quaternion();
   const seat = {
     name: 'driver',
-    position: new THREE.Vector3(width * 0.16, seatY, seatZ),
+    position: new THREE.Vector3(seatX, seatY, seatZ),
     quaternion: identity.clone(),
     driver: true,
     entrances: [{

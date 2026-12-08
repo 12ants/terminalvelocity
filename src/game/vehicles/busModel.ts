@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 import { applyLogDepthBias, DEPTH_BIAS } from '@/world/render/depthBias';
 import { BUS_DIMENSIONS, BUS_SCALE, computeAckermannAngles } from './busGeometry';
+import { instantiateTrafficScene } from './trafficVehicles';
 
 /**
  * Chassis constants below are re-exports of BUS_DIMENSIONS rather than independent
@@ -1397,6 +1398,12 @@ export function createBusModel(): BusModel {
     dispose() {
       if (disposed) return;
       disposed = true;
+      const slShell = slBusShells.get(model);
+      if (slShell) {
+        // The SL bus shell shares geometry and materials with trafficVehicles' template cache.
+        slShell.removeFromParent();
+        slBusShells.delete(model);
+      }
       disposeBus(group);
     },
   };
@@ -1424,7 +1431,93 @@ export function createBusModel(): BusModel {
   });
   setBusDoorOpen(model, 0);
   setBusSteer(model, 0);
+  void instantiateTrafficScene({ file: 'bus_sl_red.glb', label: 'SL bus', length: BUS_DIMENSIONS.length })
+    .then((slScene) => {
+      if (disposed) return;
+      attachSlBusShell(model, slScene);
+    })
+    .catch(() => {
+      // Headless unit tests without a GLB fetch handler keep the procedural shell.
+    });
   return model;
+}
+
+const PROCEDURAL_EXTERIOR_PREFIXES = [
+  'bus:body-roof',
+  'bus:left-',
+  'bus:right-',
+  'bus:door-post-',
+  'bus:front-',
+  'bus:rear-',
+  'bus:corner-post-',
+  'bus:window-post-',
+  'bus:wheel-',
+  'bus:door',
+  'bus:scruff-',
+  'bus:headlight-lens-',
+  'bus:marker-',
+  'bus:tail-lamp-',
+];
+
+const _slBox = new THREE.Box3();
+const _slSize = new THREE.Vector3();
+const _slCenter = new THREE.Vector3();
+
+/**
+ * Replaces the procedural exterior shell on `model` with the red SL bus GLB while keeping
+ * the walkable interior saloon, signs, cab, and lights aligned to `BUS_DIMENSIONS`.
+ */
+export function attachSlBusShell(model: BusModel, slScene: THREE.Object3D): void {
+  const presence = busPresence.get(model);
+  if (!presence) return;
+  const previous = slBusShells.get(model);
+  if (previous) previous.removeFromParent();
+
+  slScene.name = 'bus:sl-shell';
+  slScene.updateMatrixWorld(true);
+  _slBox.setFromObject(slScene);
+  _slBox.getSize(_slSize);
+  if (_slSize.x > _slSize.z) {
+    slScene.rotation.y += Math.PI / 2;
+    slScene.updateMatrixWorld(true);
+    _slBox.setFromObject(slScene);
+    _slBox.getSize(_slSize);
+  }
+  const scale = BUS_DIMENSIONS.length / Math.max(_slSize.z, 1e-3);
+  slScene.scale.multiplyScalar(scale);
+  slScene.updateMatrixWorld(true);
+  _slBox.setFromObject(slScene);
+  _slBox.getCenter(_slCenter);
+  slScene.position.x -= _slCenter.x;
+  slScene.position.z -= _slCenter.z;
+  slScene.position.y -= _slBox.min.y;
+
+  slScene.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    // Hide the GLB's static interior so the walkable saloon (seats, aisle, signs) is what
+    // sits inside the red SL shell without overlapping geometry.
+    if (materials.some((material) => material.name === 'interior')) {
+      object.visible = false;
+      return;
+    }
+    for (const material of materials) {
+      if (material.name === 'glass') {
+        material.side = THREE.DoubleSide;
+        material.transparent = true;
+        material.opacity = Math.min(material.opacity, 0.35);
+        material.depthWrite = false;
+      }
+    }
+  });
+
+  for (const child of presence.body.children) {
+    if (PROCEDURAL_EXTERIOR_PREFIXES.some((prefix) => child.name.startsWith(prefix))) {
+      child.visible = false;
+    }
+  }
+  presence.body.add(slScene);
+  slBusShells.set(model, slScene);
 }
 
 /**
@@ -1454,6 +1547,7 @@ const nightLampMaterials = new WeakMap<BusModel, THREE.MeshStandardMaterial[]>()
 /** Whether the bus is in the world, the group its body hangs in, and the night factor its
  * lights were last given, to restore them when it comes back. */
 const busPresence = new WeakMap<BusModel, { body: THREE.Group; shown: boolean; night: number }>();
+const slBusShells = new WeakMap<BusModel, THREE.Object3D>();
 const doorLeafGroups = new WeakMap<BusModel, [THREE.Group, THREE.Group]>();
 const interiorGlows = new WeakMap<BusModel, InteriorGlow>();
 const stopLamps = new WeakMap<BusModel, THREE.MeshBasicMaterial>();

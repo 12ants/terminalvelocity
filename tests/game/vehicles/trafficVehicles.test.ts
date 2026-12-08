@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
 import {
-  fixTrafficMaterial, libraryModelNames, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
+  fixTrafficMaterial, libraryModelNames, prepareTrafficModel, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
   TRAFFIC_MODELS,
 } from '@/game/vehicles/trafficVehicles';
 import { createTrafficVehicle, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle } from '@/game/vehicles/gtaVehicles';
@@ -277,4 +277,21 @@ describe('visual wheels on the real models', () => {
       }
     });
   }
+
+  it('places the SL bus driver seat and entrance at the front left cab rather than the middle', () => {
+    const slBus = TRAFFIC_MODELS.find((model) => model.file === 'bus_sl_red.glb');
+    expect(slBus).toBeDefined();
+    const prepared = prepareTrafficModel(boxScene(2.5, 3.1, 10.2), slBus!);
+    const seat = prepared.metadata.seats[0];
+    expect(seat.position.z).toBeGreaterThan(prepared.length * 0.3);
+    expect(seat.position.x).toBeGreaterThan(0);
+    expect(seat.entrances[0].position.z).toBeCloseTo(seat.position.z, 4);
+  });
+
+  it('caps dark tinted transparent glass so drivers stay visible', () => {
+    const darkGlass = fixTrafficMaterial(new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.77 }));
+    expect(darkGlass.transparent).toBe(true);
+    expect(darkGlass.opacity).toBeLessThanOrEqual(0.35);
+    expect(darkGlass.depthWrite).toBe(false);
+  });
 });
