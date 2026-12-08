@@ -373,11 +373,10 @@ const ROAD_STYLES: Record<RoadStyleKey, RoadStyle> = {
     color: '#a59b83', edgeFade: true,
     lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false, cobble: false,
   },
-  // A footway in the built-up city: concrete paving, the raised pavements' own grey, so a
-  // footway carries on from the pavement it leaves rather than turning to gravel at its
-  // back edge. Paths keep the gravel out in the parks and the woods.
+  // A footway in the built-up city: matches the sidewalks' concrete tone and world-space
+  // slabs so footways, plazas and sidewalks read as one coherent surface.
   paved: {
-    color: '#8a877f', edgeFade: true,
+    color: '#7a7872', edgeFade: true,
     lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: true, cobble: false,
   },
   // Granite cobblestones / setts (`surface=cobblestone|sett|paving_stones`).
@@ -720,17 +719,17 @@ ${SCENE_LIGHTING_PARS_GLSL}
     }
 
     if (uSlabs > 0.5) {
-      // The pavement's slabs, laid from the ribbon's own edge as the pavement lays them from
-      // its kerb, each a shade of its own, the joints a little darker. Both fade once a
-      // pixel spans more than a few centimetres, where they would only shimmer.
-      vec2 slabAt = vec2(vRoadUV.x, (vRoadUV.y + 1.0) * halfWidth);
-      float slabBlur = max(alongPixel, sidePixel);
+      // World-space concrete slabs matching pavements.ts so footways, plazas and sidewalks
+      // connect seamlessly without UV warping.
+      vec2 slabAt = vWorldPosition.xz;
+      float slabBlur = max(worldPixel.x, worldPixel.y);
       float slabFade = 1.0 - smoothstep(0.02, 0.09, slabBlur);
       vec2 slab = floor(slabAt / ${PAVING_SLAB.toFixed(2)});
-      color *= 1.0 + (roadHash(slab + 0.5) - 0.5) * 0.08 * (1.0 - smoothstep(0.04, 0.15, slabBlur));
+      color *= 0.97 + roadHash(slab) * 0.05;
+      color *= 0.96 + roadNoise(slabAt / 23.0) * 0.08;
       vec2 toJoint = abs(fract(slabAt / ${PAVING_SLAB.toFixed(2)} + 0.5) - 0.5) * ${PAVING_SLAB.toFixed(2)};
-      float joint = max(paintedLine(toJoint.x, 0.006, alongPixel), paintedLine(toJoint.y, 0.006, sidePixel));
-      color *= 1.0 - 0.2 * joint * slabFade;
+      float joint = max(paintedLine(toJoint.x, 0.005, worldPixel.x), paintedLine(toJoint.y, 0.005, worldPixel.y));
+      color *= 1.0 - 0.10 * joint * slabFade;
     }
 
     if (uCobble > 0.5) {

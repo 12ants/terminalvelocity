@@ -5,13 +5,13 @@ import {
 } from '@/world/terrain/terrain';
 import {
   COARSE_ELEVATION_CELL_SIZE,
+  COARSE_INNER_ELEVATION_CELL_SIZE,
   ELEVATION_CELL_SIZE,
   ELEVATION_COARSE_INNER_REACH,
   ELEVATION_INNER_REACH,
   ELEVATION_INNER_TILE_ZOOM,
   ELEVATION_TILE_ZOOM,
   ELEVATION_ULTRA_INNER_REACH,
-  ELEVATION_ULTRA_TILE_ZOOM,
   FINE_ELEVATION_CELL_SIZE,
   ULTRA_ELEVATION_CELL_SIZE,
 } from '@/world/terrain/elevation';
@@ -29,7 +29,7 @@ export type ShadowMode = 'off' | 'baked' | 'live';
 export type ShadowResolution = 'low' | 'medium' | 'high';
 /** A distance, as one of the tiers' own: near is Performance's, medium Balanced's, far High's. */
 export type ViewDistance = 'near' | 'medium' | 'far';
-/** The nested elevation grid the ground is cut on: 8/16m, 4/8m or 2/8m (groundGridSpecFor). */
+/** The nested elevation grid the ground is cut on: 16/32m, 8/16m or 4/8m (groundGridSpecFor). */
 export type GroundDetail = 'coarse' | 'fine' | 'ultra';
 /** How the ground, the landuse and the pavements are lit: Lambert, or physically based with
  * the ground's patterns (terrain/surfacePattern.ts). */
@@ -340,9 +340,9 @@ export function groundGridSpecFor(options: Pick<RenderOptions, 'groundDetail' | 
   if (options.groundDetail === 'coarse') {
     return {
       outerCellSize: COARSE_ELEVATION_CELL_SIZE,
-      innerCellSize: ELEVATION_CELL_SIZE,
-      // Shipped z13 tiles (~4.9m/px at Stockholm) already resolve the 8m inner grid while
-      // keeping the default first load strictly offline with zero Mapterhorn network calls.
+      innerCellSize: COARSE_INNER_ELEVATION_CELL_SIZE,
+      // Shipped z13 tiles (~4.9m/px at Stockholm) resolve the 16m/32m grids while keeping
+      // the default first load strictly offline with zero Mapterhorn network calls.
       innerZoom: ELEVATION_TILE_ZOOM,
       innerReach: ELEVATION_COARSE_INNER_REACH,
     };
@@ -351,14 +351,14 @@ export function groundGridSpecFor(options: Pick<RenderOptions, 'groundDetail' | 
     return {
       outerCellSize: ELEVATION_CELL_SIZE,
       innerCellSize: ULTRA_ELEVATION_CELL_SIZE,
-      innerZoom: ELEVATION_ULTRA_TILE_ZOOM,
+      innerZoom: ELEVATION_INNER_TILE_ZOOM,
       innerReach: ELEVATION_ULTRA_INNER_REACH,
     };
   }
   return {
-    outerCellSize: ELEVATION_CELL_SIZE,
+    outerCellSize: COARSE_INNER_ELEVATION_CELL_SIZE,
     innerCellSize: FINE_ELEVATION_CELL_SIZE,
-    innerZoom: ELEVATION_INNER_TILE_ZOOM,
+    innerZoom: ELEVATION_TILE_ZOOM,
     innerReach: ELEVATION_INNER_REACH,
   };
 }
@@ -499,14 +499,15 @@ export function resolveEffectiveRenderQuality(
  * cut stays hidden wherever the distance ends up, rather than the fog being tuned for
  * one tier and leaking at the others.
  */
-const FOG_OPACITY_AT_DRAW_DISTANCE = 1.9;
+const FOG_OPACITY_AT_DRAW_DISTANCE = 2.35;
 /** Floor and ceiling on the resulting density. The floor keeps a long-sighted tier from
  * losing the haze that gives the city its depth; the ceiling stops a degenerate distance
  * from fogging the world in at arm's length. */
-const MIN_FOG_DENSITY = 0.0016;
-const MAX_FOG_DENSITY = 0.0042;
-/** The PS2 look's fog: thicker at its shorter skyline (2.4 is over 99% opaque there). */
-const RETRO_FOG_OPACITY_AT_DRAW_DISTANCE = 2.4;
+const MIN_FOG_DENSITY = 0.0018;
+const MAX_FOG_DENSITY = 0.0046;
+/** The PS2 look's fog: thicker at its shorter skyline so distant skyline and streamed
+ * edges vanish cleanly before the draw cutoff. */
+const RETRO_FOG_OPACITY_AT_DRAW_DISTANCE = 2.6;
 const RETRO_MAX_FOG_DENSITY = 0.0075;
 
 /**

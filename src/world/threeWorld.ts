@@ -656,6 +656,9 @@ export interface ThreeWorld {
   /** Whether the committed street layer covers the current anchor: false right after a
    * teleport outside the active street layer, until the new street layer swaps in. */
   streetLayerCoversAnchor(): boolean;
+  /** Whether a local buildings or street-detail layer rebuild is currently in flight
+   * rather than a full background snapshot rebuild. */
+  isBuildingLocal(): boolean;
   /**
    * 0..1 multiplier from a render budget (see renderBudget.ts) — scales the facade
    * instance cap and, down to three quarters, the near building distance under
@@ -2651,9 +2654,15 @@ export function createThreeWorld(
       const records = cell.metrics.map(({ building }) => buildingRecord(building, data.source));
       mesh.userData[INSPECTION_USER_DATA_KEY] = faces.map((index) => records[index]);
       // One program for every cell: compiled with the first, before it is ever drawn.
+      revealFade.prepare(mesh);
       if (!skylineWarmed && shaderWarmup) {
         skylineWarmed = true;
         shaderWarmup(mesh);
+        // Warm skylineFadeMaterial too so crossfading edge cells never compile mid-frame.
+        mesh.material = skylineFadeMaterial;
+        revealFade.prepare(mesh);
+        shaderWarmup(mesh);
+        mesh.material = skylineMaterial;
       }
       skylineGroup.add(mesh);
     }
@@ -2667,6 +2676,7 @@ export function createThreeWorld(
     });
     if (nearCells.has(cell.key)) applySkylineVisibility();
     else if (mesh) mesh.visible = true;
+    if (mesh && mesh.visible) revealFade.reveal(mesh);
   };
 
   /**
@@ -2691,9 +2701,13 @@ export function createThreeWorld(
         continue;
       }
       const visibleEdge = fade && nearCellOnEdge(entry.cx, entry.cz, nearLodX, nearLodZ, nearLodRadius);
-      entry.mesh.material = skylineFadeMaterial;
+      if (entry.mesh.material !== skylineFadeMaterial) {
+        entry.mesh.material = skylineFadeMaterial;
+        revealFade.prepare(entry.mesh);
+      }
       entry.mesh.receiveShadow = edgeShadows && visibleEdge;
       entry.mesh.visible = visibleEdge;
+      if (visibleEdge) revealFade.reveal(entry.mesh);
     }
   };
 
@@ -3169,10 +3183,10 @@ export function createThreeWorld(
       // than the anchor drifts before the next build lays another.
       if (planeGeometry === toned) anchored.push(ground);
     }
-    if (staging.groundIn) yield* staging.groundIn();
 
     const parks = options.parks ? group('parks') : null;
     if (parks) {
+      const parkGroundColor = new THREE.Color();
       // Without the surface patterns a polygon's material is its colour and its kind's
       // grass normal map, nothing else: so the polygons are drawn together, a mesh a tile
       // and variant with the colour in the vertices. One mesh and one material each, they
@@ -3201,7 +3215,9 @@ export function createThreeWorld(
         const pieces = groundSampler ? (yield* splitGeometryByTilesJob(parkGeometry, LANDUSE_TILES)).pieces : [parkGeometry];
         if (pieces[0] !== parkGeometry) parkGeometry.dispose();
         const builtUp = densityAt(density, centre.x, centre.z);
-        const tone = toneLanduse(park.kind, landuseColor(park), builtUp);
+        const baseTone = toneLanduse(park.kind, landuseColor(park), builtUp);
+        groundToneFor(builtUp, parkGroundColor);
+        const tone = landuseCityShare(park.kind, builtUp) > 0 ? baseTone : baseTone.lerp(parkGroundColor, 0.18);
         const landuse = { color: tone, ...landuseMaterialOptions(park.kind, effective.retro) };
         const record = areaRecord(whole, data.source, 'area');
         if (landuseBuckets) {
@@ -4124,6 +4140,7 @@ export function createThreeWorld(
         }
       }
     }
+    if (staging.groundIn) yield* staging.groundIn();
     return {
       data,
       surfaceCenter: buildAnchor,
@@ -4779,7 +4796,9 @@ export function createThreeWorld(
     for (const object of objects) {
       // Patched before it is warmed, so the program warmed is the one that will draw it.
       revealFade.prepare(object);
-      if (!shaderWarmup) return;
+    }
+    if (!shaderWarmup) return;
+    for (const object of objects) {
       yield;
       shaderWarmup(object);
     }
@@ -4964,6 +4983,7 @@ export function createThreeWorld(
     };
     staging.target.name = `world:${data.source}`;
     let renderer: TerminalVelocityFacadeRenderer | null = null;
+    let buildingsLayer: THREE.Group | null = null;
     let street: StreetBuild | null = null;
     let committed = false;
     /** The world on screen, while a previewed build stands in for it. */
@@ -4972,8 +4992,9 @@ export function createThreeWorld(
     if (preview && !streamed) {
       staging.groundIn = function* () {
         // Compiled and uploaded before it is drawn: otherwise the first frame of the preview
-        // is every ground program's compile and all of the ground's buffers at once, which
-        // under software rendering is seconds of a frozen loading screen.
+        // is every ground/road program's compile and all of the surfaces' buffers at once,
+        // which under software rendering is seconds of a frozen loading screen.
+        revealFade.prepare(staging.target);
         yield* warmShadersJob([...staging.target.children]);
         yield* uploadStagedJob(staging.target);
         for (const object of staging.anchored) object.position.set(anchorX, object.position.y, anchorZ);
@@ -4985,7 +5006,7 @@ export function createThreeWorld(
         revealFade.reveal(staging.target);
         previewStaging = staging;
         refreshSceneLighting();
-        note('build', () => `ground in after ${scheduler.stepsRun()} slices: the rest fills in over it`);
+        note('build', () => `surfaces in after ${scheduler.stepsRun()} slices: street and buildings fill in over them`);
       };
     }
     try {
@@ -5005,22 +5026,32 @@ export function createThreeWorld(
       if (!keepStreet) {
         const { at, from } = streetTarget();
         street = createStreetBuild(at, from, options.streetFurniture ? data.objects.length : 0);
-        staging.target.add(street.target);
         yield* buildStreetInto(street, context);
+        revealFade.prepare(street.target);
       }
       yield* warmShadersJob([
-        ...staging.target.children.filter((child) => child !== street?.target),
+        ...(previewStaging === staging ? [] : staging.target.children),
         ...(street?.target.children ?? []),
         // Compiled with the first build that has it on, which the switch turning it on
         // starts, rather than on the frame it is first drawn.
         ...(effective.grassBlades && !grassWarmed ? [grass.group] : []),
       ]);
+      if (street) {
+        if (previewStaging === staging) {
+          yield* uploadStagedJob(street.target);
+          staging.target.add(street.target);
+          revealFade.reveal(street.target);
+          refreshSceneLighting();
+        } else {
+          staging.target.add(street.target);
+        }
+      }
 
       const near = computeNearTier();
       const visible = near.buildings;
       const layer = new THREE.Group();
       layer.name = BUILDINGS_LAYER;
-      staging.target.add(layer);
+      buildingsLayer = layer;
       renderer = createBuildingsRenderer(layer, near.x, near.z);
       // Lettered round the signs of the street layer it goes in with; under a kept one, the
       // one built next marks the layer for a rebuild if its signs differ near enough to
@@ -5030,10 +5061,18 @@ export function createThreeWorld(
         z: near.z,
         radius: near.radius,
       });
+      revealFade.prepare(layer);
       yield* warmShadersJob([layer]);
+      if (previewStaging === staging) {
+        yield* uploadStagedJob(layer);
+        staging.target.add(layer);
+        revealFade.reveal(layer);
+      } else {
+        staging.target.add(layer);
+      }
       yield* ensureSkylineFor(data, near);
       staging.builtCounts.buildings = options.buildings || options.facades ? visible.length : 0;
-      yield* uploadStagedJob(staging.target);
+      if (previewStaging !== staging) yield* uploadStagedJob(staging.target);
 
       let kept: THREE.Object3D | null = null;
       if (street) disposeRoot();
@@ -5094,6 +5133,8 @@ export function createThreeWorld(
         }
         renderer?.dispose();
         disposeMeshesIn(staging.target);
+        if (street && !street.target.parent) disposeMeshesIn(street.target);
+        if (buildingsLayer && !buildingsLayer.parent) disposeMeshesIn(buildingsLayer);
         street?.lampLight?.texture.dispose();
       }
     }
@@ -5283,15 +5324,20 @@ export function createThreeWorld(
       // Reserve the scheduler's share up front when a build is active so a forced
       // collider-reach skyline cell cannot overrun the deadline and starve an in-flight
       // buildings or street job down to one slice per frame, while still letting missing
-      // skyline cells inside collider reach appear on the very same frame.
+      // skyline cells inside collider reach appear on the very same frame. Behind the first
+      // dark curtain (before any ground is in the scene), keep the whole budget on surfaces
+      // so the opening world reveals sooner.
+      const skylineActive = previewStaging !== null || revision > 0;
       const skylineFraction = pendingStreet ? 0.25 : 0.5;
       let busy = false;
       if (scheduler.isBusy()) {
-        const schedulerShare = Math.max(0, deadline - performance.now()) * (1 - skylineFraction);
+        const schedulerShare = Math.max(0, deadline - performance.now()) * (skylineActive ? (1 - skylineFraction) : 1);
         busy = scheduler.pump(schedulerShare);
       }
-      const missingShare = Math.min(MISSING_SKYLINE_BUDGET_MS, Math.max(0, deadline - performance.now()));
-      pumpMissingSkyline(performance.now() + missingShare);
+      if (skylineActive) {
+        const missingShare = Math.min(MISSING_SKYLINE_BUDGET_MS, Math.max(0, deadline - performance.now()));
+        pumpMissingSkyline(performance.now() + missingShare);
+      }
       if (busy && performance.now() < deadline) {
         busy = scheduler.pump(deadline - performance.now());
       } else if (!busy && scheduler.isBusy()) {
@@ -5315,6 +5361,9 @@ export function createThreeWorld(
     },
     isBuilding() {
       return scheduler.isBusy() || queuedData !== null;
+    },
+    isBuildingLocal() {
+      return scheduler.isBusy() && !rebuildingAll;
     },
     previewing: () => previewStaging !== null,
     streetLayerCoversAnchor: () => streetShownNear(),

@@ -83,50 +83,49 @@ const tufts = (height: number, density: number): SurfaceTufts => ({ height, dens
 /** The blades of a lawn, wherever a surface's lawn patches are (SurfacePattern.lawn). */
 export const LAWN_TUFTS: SurfaceTufts = tufts(0.1, 1);
 
-/** Mown grass: a park's or a garden's, kept short and watered. */
-const MOWN = pattern(0.15, 0.3, 0.05, 0.12, { flecks: 0.006, tufts: tufts(0.1, 0.9) });
+/** Mown grass: kept subtle so parks sit cleanly within the surrounding ground. */
+const MOWN = pattern(0.07, 0.14, 0.03, 0.05, { flecks: 0.002, tufts: tufts(0.1, 0.9) });
 /** Grass the map says nothing more about: a verge, a bank, a strip between blocks. */
-const ROUGH = pattern(0.2, 0.55, 0.1, 0.18, { flecks: 0.012, tufts: tufts(0.18, 1), sway: 0.5 });
-const LONG_GRASS = pattern(0.2, 0.7, 0.1, 0.2, { flecks: 0.05, tufts: tufts(0.36, 1), sway: 1 });
-const BUSHES = pattern(0.2, 0.35, 0.12, 0.34, { tufts: tufts(0.22, 0.55), sway: 0.3 });
+const ROUGH = pattern(0.09, 0.25, 0.05, 0.07, { flecks: 0.004, tufts: tufts(0.18, 1), sway: 0.5 });
+const LONG_GRASS = pattern(0.1, 0.3, 0.05, 0.08, { flecks: 0.015, tufts: tufts(0.36, 1), sway: 1 });
+const BUSHES = pattern(0.1, 0.16, 0.06, 0.14, { tufts: tufts(0.22, 0.55), sway: 0.3 });
 /** Grass in the clearings, not under the canopy: a forest floor is needles and moss. */
-const FOREST_FLOOR = pattern(0.26, 0.5, 0.3, 0.28, { tufts: tufts(0.2, 0.3) });
+const FOREST_FLOOR = pattern(0.11, 0.22, 0.14, 0.12, { tufts: tufts(0.2, 0.3) });
 /** Reeds and sedge. */
-const WET = pattern(0.14, 0.2, 0.7, 0.22, { tufts: tufts(0.45, 0.85), sway: 0.7 });
-const SAND = pattern(0.08, 0, 0.35, 0.05);
+const WET = pattern(0.07, 0.1, 0.32, 0.1, { tufts: tufts(0.45, 0.85), sway: 0.7 });
+const SAND = pattern(0.04, 0, 0.15, 0.03);
 /** Nacka's granite, with grass in its cracks. */
-const ROCK = pattern(0.18, 0.2, 0.35, 0.2, { tufts: tufts(0.12, 0.15) });
-const WORN = pattern(0.14, 0.55, 0.08, 0.08, { lawn: 0.25, tufts: tufts(0.12, 0.12) });
-/** A yard, a school's grounds, a car park's margins: built on, worn, and in the suburbs
- * mostly grass between the paths. */
-const BUILT = pattern(0.14, 0.35, 0.08, 0.08, { lawn: 0.8 });
+const ROCK = pattern(0.08, 0.1, 0.15, 0.09, { tufts: tufts(0.12, 0.15) });
+const WORN = pattern(0.07, 0.22, 0.04, 0.04, { lawn: 0.16, tufts: tufts(0.12, 0.12) });
+/** A yard, a school's grounds, a car park's margins: subtly blends grass and stone. */
+const BUILT = pattern(0.07, 0.16, 0.04, 0.04, { lawn: 0.42 });
 /** Weeds. */
-const WASTE = pattern(0.18, 0.5, 0.15, 0.16, { lawn: 0.2, tufts: tufts(0.26, 0.3), sway: 0.3 });
-const PITCH = pattern(0.05, 0.2, 0, 0.03, { stripes: { amplitude: 0.09, period: 5.5, runs: 'across' }, tufts: tufts(0.05, 0.85) });
+const WASTE = pattern(0.08, 0.22, 0.07, 0.07, { lawn: 0.14, tufts: tufts(0.26, 0.3), sway: 0.3 });
+const PITCH = pattern(0.03, 0.1, 0, 0.02, { stripes: { amplitude: 0.045, period: 5.5, runs: 'across' }, tufts: tufts(0.05, 0.85) });
 
 /** By OSM tag where the map gives one (WorldArea.cover), else by class. */
 const SURFACE_PATTERNS: Readonly<Record<string, SurfacePattern>> = {
-  grass: ROUGH, park: MOWN, garden: pattern(0.1, 0.2, 0.04, 0.1, { flecks: 0.04, tufts: tufts(0.1, 0.7) }),
+  grass: ROUGH, park: MOWN, garden: pattern(0.05, 0.1, 0.02, 0.05, { flecks: 0.012, tufts: tufts(0.1, 0.7) }),
   village_green: MOWN, recreation_ground: MOWN,
   meadow: LONG_GRASS, grassland: LONG_GRASS,
-  heath: pattern(0.18, 0.5, 0.08, 0.24, { flecks: 0.03, tufts: tufts(0.2, 0.75), sway: 0.6 }),
-  flowerbed: pattern(0.06, 0, 0, 0.14, { flecks: 0.45, tufts: tufts(0.12, 0.5) }),
+  heath: pattern(0.09, 0.22, 0.04, 0.11, { flecks: 0.01, tufts: tufts(0.2, 0.75), sway: 0.6 }),
+  flowerbed: pattern(0.04, 0, 0, 0.07, { flecks: 0.12, tufts: tufts(0.12, 0.5) }),
   scrub: BUSHES, shrubbery: BUSHES,
-  allotments: pattern(0.06, 0.15, 0, 0.1, { plots: { amplitude: 0.16, length: 9, width: 4.5, bare: 0.3 }, tufts: tufts(0.14, 0.45) }),
-  golf_course: pattern(0.05, 0.12, 0, 0.03, { stripes: { amplitude: 0.06, period: 8, runs: 'across' }, tufts: tufts(0.06, 0.9) }),
+  allotments: pattern(0.04, 0.08, 0, 0.05, { plots: { amplitude: 0.07, length: 9, width: 4.5, bare: 0.22 }, tufts: tufts(0.14, 0.45) }),
+  golf_course: pattern(0.03, 0.06, 0, 0.02, { stripes: { amplitude: 0.03, period: 8, runs: 'across' }, tufts: tufts(0.06, 0.9) }),
   pitch: PITCH,
-  stadium: { ...PITCH, stripes: { amplitude: 0.06, period: 5.5, runs: 'across' } },
-  playground: WORN, dog_park: WORN, track: pattern(0.04, 0, 0, 0.03),
+  stadium: { ...PITCH, stripes: { amplitude: 0.03, period: 5.5, runs: 'across' } },
+  playground: WORN, dog_park: WORN, track: pattern(0.02, 0, 0, 0.02),
   cemetery: MOWN, grave_yard: MOWN,
   wood: FOREST_FLOOR, forest: FOREST_FLOOR,
   wetland: WET, marsh: WET, bog: WET, swamp: WET, reedbed: WET, wet_meadow: WET,
   sand: SAND, beach: SAND,
   rock: ROCK, bare_rock: ROCK, scree: ROCK,
-  farmland: pattern(0.14, 0.45, 0.06, 0.05, { stripes: { amplitude: 0.1, period: 3.5, runs: 'along' }, tufts: tufts(0.3, 0.9), sway: 0.9 }),
-  orchard: pattern(0.1, 0.3, 0, 0.08, { stripes: { amplitude: 0.12, period: 5, runs: 'along' }, tufts: tufts(0.14, 0.95), sway: 0.3 }),
-  vineyard: pattern(0.08, 0.3, 0, 0.05, { stripes: { amplitude: 0.14, period: 2.6, runs: 'along' }, tufts: tufts(0.1, 0.6) }),
+  farmland: pattern(0.07, 0.2, 0.03, 0.03, { stripes: { amplitude: 0.05, period: 3.5, runs: 'along' }, tufts: tufts(0.3, 0.9), sway: 0.9 }),
+  orchard: pattern(0.05, 0.14, 0, 0.04, { stripes: { amplitude: 0.06, period: 5, runs: 'along' }, tufts: tufts(0.14, 0.95), sway: 0.3 }),
+  vineyard: pattern(0.04, 0.14, 0, 0.03, { stripes: { amplitude: 0.06, period: 2.6, runs: 'along' }, tufts: tufts(0.1, 0.6) }),
   farmyard: WASTE, brownfield: WASTE, construction: WASTE, quarry: WASTE, landfill: WASTE,
-  railway: pattern(0.1, 0.2, 0.06, 0.16, { tufts: tufts(0.18, 0.15) }),
+  railway: pattern(0.05, 0.1, 0.03, 0.07, { tufts: tufts(0.18, 0.15) }),
 };
 
 /** The pattern for a polygon of this class and cover. Anything unnamed is built ground. */
@@ -160,10 +159,9 @@ export function stillSurface(surface: SurfacePattern): SurfacePattern {
   return surface.sway === 0 ? surface : { ...surface, sway: 0 };
 }
 
-/** The bare ground between the polygons (groundTone.ts gives its colour): verge, worn
- * paving, rough open ground, and the grass of every yard the map draws no polygon over,
- * which in the suburbs is most of them. */
-export const GROUND_PATTERN: SurfacePattern = pattern(0.14, 0.4, 0.08, 0.08, { lawn: 0.6, tufts: tufts(0.14, 0.06) });
+/** The bare ground between the polygons (groundTone.ts gives its colour): kept subtle
+ * so bare ground and mapped landuse merge without visible boundary jumps. */
+export const GROUND_PATTERN: SurfacePattern = pattern(0.07, 0.18, 0.04, 0.04, { lawn: 0.35, tufts: tufts(0.14, 0.06) });
 
 /** The per-vertex attribute withGroundSurface scales the ground's lawn by: lawnInTown at
  * the vertex, since one ground mesh runs from the suburbs into the stone city. */
@@ -410,17 +408,16 @@ export function surfaceColorAt(surface: SurfacePattern, lawn: number, at: Surfac
   return lawnShare;
 }
 
-/** How a dry patch and a damp one shift the colour under them, linear. Multiplied, so a
- * dry lawn yellows toward straw and a dry yard toward dust, each from its own colour. */
-const DRY_TINT = [1.22, 1.06, 0.72] as const;
-const DAMP_TINT = [0.7, 0.78, 0.8] as const;
+/** Subtle dry and damp tints so patches blend across surfaces without harsh blotches. */
+const DRY_TINT = [1.10, 1.03, 0.87] as const;
+const DAMP_TINT = [0.84, 0.88, 0.89] as const;
 
 const linear = (hex: number): string => {
   const color = new THREE.Color(hex);
   return `vec3(${color.r.toFixed(4)}, ${color.g.toFixed(4)}, ${color.b.toFixed(4)})`;
 };
-/** The grass a yard's lawn patches go to, sRGB: a little duller than a park's. */
-const LAWN_HEX = 0x6e8c5c;
+/** The grass a yard's lawn patches go to, sRGB: muted to sit softly with the ground tone. */
+const LAWN_HEX = 0x758865;
 const LAWN_COLOR = new THREE.Color(LAWN_HEX);
 const LAWN = linear(LAWN_HEX);
 /** Turned-over soil in a bare allotment plot, sRGB. */

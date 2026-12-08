@@ -36,30 +36,35 @@ export const ELEVATION_ULTRA_TILE_ZOOM = 15;
 export const ELEVATION_TILE_SIZE = 512;
 
 /** Spacing of the Ultra inner elevation grid, in metres. */
-export const ULTRA_ELEVATION_CELL_SIZE = 2;
+export const ULTRA_ELEVATION_CELL_SIZE = 4;
 
 /** Spacing of the Fine inner elevation grid, in metres. */
-export const FINE_ELEVATION_CELL_SIZE = 4;
+export const FINE_ELEVATION_CELL_SIZE = 8;
 
 /**
- * Spacing of the standard elevation grid, in metres. Used as the outer tier for Balanced
- * and High (and as the inner tier for Performance).
+ * Spacing of the standard elevation grid, in metres. Used as the outer tier for Ultra and
+ * as the inner tier for Fine.
  */
 export const ELEVATION_CELL_SIZE = 8;
 
 /**
- * Outer grid at the performance tier (renderOptions.ts' groundCellSizeFor). Farther from
- * the player 16m keeps draped ground, landuse and road vertices low while the nested 8m
- * inner grid preserves local hill shoulders around the player.
+ * Spacing of the intermediate elevation grid, in metres. Used as the outer tier for Fine
+ * and as the inner tier for Coarse.
  */
-export const COARSE_ELEVATION_CELL_SIZE = 16;
+export const COARSE_INNER_ELEVATION_CELL_SIZE = 16;
 
 /**
- * Half-width of the Coarse (Performance) 8m inner elevation patch around the snapshot
- * center, in metres: covers 2.3x Performance's 70m near-facade reach while keeping
- * outer 16m draping fast under software WebGL.
+ * Outer grid at the performance and balanced tiers (renderOptions.ts' groundCellSizeFor).
+ * 32m outer with a 16m inner patch keeps draped ground, landuse and road vertices low for
+ * faster loading and smoother hills.
  */
-export const ELEVATION_COARSE_INNER_REACH = 160;
+export const COARSE_ELEVATION_CELL_SIZE = 32;
+
+/**
+ * Half-width of the Coarse (Performance / Balanced) 16m inner elevation patch around the
+ * snapshot center, in metres: snapped to outer 32m cells.
+ */
+export const ELEVATION_COARSE_INNER_REACH = 192;
 
 /**
  * Half-width of the Fine (Balanced) 4m inner elevation patch around the snapshot center,

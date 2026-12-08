@@ -22,15 +22,16 @@ const compile = (material: THREE.Material) => {
 };
 
 describe('reveal fade', () => {
-  it('fades buildings, roads and props, and never the ground, water or sky', () => {
+  it('fades buildings, roads, sidewalks, skyline and props, and never the ground, water or sky', () => {
     expect(revealKindOf('world:buildings')).toBe('buildings');
     expect(revealKindOf('world:roof:brick')).toBe('buildings');
+    expect(revealKindOf('world:skyline:1:2')).toBe('buildings');
     expect(revealKindOf('world:road-surface:asphalt')).toBe('roads');
+    expect(revealKindOf('world:pavements')).toBe('roads');
     expect(revealKindOf('world:trees:crowns')).toBe('props');
     expect(revealKindOf('world:street-lights')).toBe('props');
     expect(revealKindOf('world:ground')).toBeNull();
     expect(revealKindOf('world:water-surface:1')).toBeNull();
-    expect(revealKindOf('world:skyline:1:2')).toBeNull();
     expect(revealKindOf('sky')).toBeNull();
   });
 

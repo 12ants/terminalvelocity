@@ -1,5 +1,7 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
+import { withPavingPattern } from '@/world/roads/pavements';
 import { planRoadSurface, planTileSidewalk } from '@/world/roads/roadSurface';
 import {
   BACK_LIP, BACK_SINK, KERB_HEIGHT, KERB_STONE_LIP, KERB_STONE_WIDTH, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, type SidewalkGround,
@@ -77,6 +79,7 @@ describe('sidewalks', () => {
     const pave = geometry.getAttribute('aPave');
     expect(pave.count).toBe(position.count);
     expect(geometry.getAttribute('aPaveTactile').count).toBe(position.count);
+    expect(geometry.getAttribute('aPaveBlend').count).toBe(position.count);
     expect(position.count).toBe(verticesOf(piece));
     // The paving looks up, and a kerb face out over the road.
     const normal = geometry.getAttribute('normal');
@@ -224,5 +227,35 @@ describe('sidewalks', () => {
     expect(buildSidewalkIndex([]).topAt(0, 0)).toBeNull();
     // Over real ground the answer stands on it.
     expect(buildSidewalkIndex([street()], () => 10).topAt(60, 65.25)!).toBeCloseTo(top! + 10, 6);
+  });
+
+  it('marks sunk outer edges for ground blending and lays paving slabs in world XZ without warping', () => {
+    const piece = street({ ...ground, backSink: BACK_SINK });
+    const geometry = sidewalkGeometry([piece])!;
+    const position = geometry.getAttribute('position');
+    const pave = geometry.getAttribute('aPave');
+    const blend = geometry.getAttribute('aPaveBlend');
+    let blendedBack = 0;
+    for (let index = 0; index < position.count; index += 1) {
+      if (pave.getZ(index) === 0 && Math.abs(Math.abs(position.getZ(index) - 60) - 6.5) < 0.02
+        && position.getX(index) > 14.01 && position.getX(index) < 113.99) {
+        expect(blend.getX(index)).toBe(1);
+        blendedBack += 1;
+      } else if (pave.getZ(index) === 1) {
+        expect(blend.getX(index)).toBe(0);
+      }
+    }
+    expect(blendedBack).toBeGreaterThanOrEqual(4);
+
+    const material = withPavingPattern(new THREE.MeshStandardMaterial({ color: 0xffffff }));
+    const shader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <logdepthbuf_vertex>',
+      fragmentShader: '#include <common>\n#include <color_fragment>',
+    };
+    material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(shader.vertexShader).toContain('vPaveBlend = aPaveBlend;');
+    expect(shader.fragmentShader).toContain('vec2 slabFrame = vPaveWorld;');
+    expect(shader.fragmentShader).not.toContain('alongRate');
   });
 });

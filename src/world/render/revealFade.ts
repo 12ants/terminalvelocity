@@ -25,9 +25,9 @@ import * as THREE from 'three';
 
 export type RevealKind = 'buildings' | 'roads' | 'props';
 
-/** Seconds a cell takes to dissolve in. Long enough to read as a fade at driving speed,
- * short enough that a walker never waits on it. */
-export const REVEAL_SECONDS = 0.7;
+/** Seconds a cell takes to dissolve in. Long enough to read as a gentle fade at driving
+ * speed or on initial reveal, short enough that a walker never waits on it. */
+export const REVEAL_SECONDS = 1.2;
 /** Metres a cell of the map covers: a street block, so a fade reads as the block arriving. */
 export const REVEAL_CELL_SIZE = 32;
 /** Cells along a side of the wrapping map. */
@@ -63,12 +63,13 @@ export interface RevealFade {
 }
 
 /** What kind a world object's name makes it, or null for what never fades (the ground,
- * water, the sky, decals and the skyline, which has the near tier's dither of its own). */
+ * water, the sky, and decals). Includes sidewalks, platform markings and skyline so
+ * arriving tiles and layers dissolve in smoothly rather than snapping. */
 export function revealKindOf(name: string): RevealKind | null {
   if (!name.startsWith('world:')) return null;
   const head = name.slice(6);
-  if (/^(buildings|roofs?|rooftop|plinths|building-plinths|neon-signs)(:|$)/.test(head)) return 'buildings';
-  if (/^(roads|road-surface|rails|rail-sleepers|tunnels|stairs|bridge-piers|platform-markings)(:|$)/.test(head)) return 'roads';
+  if (/^(buildings|roofs?|rooftop|plinths|building-plinths|neon-signs|skyline)(:|$)/.test(head)) return 'buildings';
+  if (/^(roads|road-surface|pavements|rails|rail-sleepers|tunnels|stairs|bridge-piers|platform-markings)(:|$)/.test(head)) return 'roads';
   if (/^(street-furniture|objects|trees|bus-stops|mailboxes|street-lights|traffic-lights|pedestrian-signals|no-signs|parked-cars|pitch-props)(:|$)/.test(head)) return 'props';
   return null;
 }

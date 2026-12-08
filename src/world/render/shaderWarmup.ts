@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import { buildSkylineGeometry, createSkylineMaterial } from '@/world/buildings/buildingSkyline';
 import { PROCEDURAL_SAMPLE_WORLD } from '@/world/procedural/sampleWorld';
 import type { RenderOptions } from './renderOptions';
+import { createRevealFade } from './revealFade';
 import { createThreeWorld } from '@/world/threeWorld';
 import type { WorldData } from '@/world/types';
 
@@ -90,6 +91,8 @@ export function createShaderWarmup(compile: (object: THREE.Object3D) => void, op
     createSkylineMaterial(),
   );
   skyline.name = 'world:skyline:warmup';
+  const revealFade = createRevealFade();
+  revealFade.prepare(skyline);
   let skylineCompiled = false;
   let disposed = false;
   return {

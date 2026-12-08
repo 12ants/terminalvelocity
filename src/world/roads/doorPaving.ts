@@ -39,7 +39,7 @@ type PavingTag = 'paving' | 'street' | 'path';
 
 /** The widest strip between a pavement and a facade that is paved over: a front garden
  * deeper than this is a garden, and a door in it gets its own walk instead. */
-export const FRONTAGE_GAP = 3;
+export const FRONTAGE_GAP = 4;
 /** Furthest a door's own walk runs to the pavement: a forecourt, not a front lawn. Past
  * this, a door is the footpaths' (stage two). */
 export const DOOR_PAVING_REACH = 12;

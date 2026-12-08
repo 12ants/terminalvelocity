@@ -21,7 +21,7 @@ import {
   shadowQualityFor,
 } from '@/world/render/renderOptions';
 import { shadowTexelSize } from '@/world/render/shadowSnap';
-import { COARSE_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import { COARSE_ELEVATION_CELL_SIZE, COARSE_INNER_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { DEFAULT_TERRAIN_SETTINGS } from '@/world/terrain/terrain';
 
 /** A tier as pressing it sets the options. */
@@ -119,23 +119,23 @@ describe('render options', () => {
 
   it('cuts the ground on the grid the ground detail asks for, and none on the flat world', () => {
     expect(groundCellSizeFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(COARSE_ELEVATION_CELL_SIZE);
-    expect(groundCellSizeFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(ELEVATION_CELL_SIZE);
+    expect(groundCellSizeFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(COARSE_INNER_ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'ultra', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'fine', terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } })).toBeNull();
     expect(groundGridSpecFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
+      outerCellSize: 32,
+      innerCellSize: 16,
+      innerZoom: 13,
+    });
+    expect(groundGridSpecFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
       outerCellSize: 16,
       innerCellSize: 8,
       innerZoom: 13,
     });
-    expect(groundGridSpecFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
+    expect(groundGridSpecFor({ groundDetail: 'ultra', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
       outerCellSize: 8,
       innerCellSize: 4,
       innerZoom: 14,
-    });
-    expect(groundGridSpecFor({ groundDetail: 'ultra', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
-      outerCellSize: 8,
-      innerCellSize: 2,
-      innerZoom: 15,
     });
     expect(groundGridSpecFor({ groundDetail: 'ultra', terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } })).toBeNull();
   });
