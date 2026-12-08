@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 
-import { createDeckSheetCache, DECK_SIDE_SHADE, DECK_UNDERSIDE_SHADE, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
+import { carriedOnDecks, createDeckSheetCache, DECK_SIDE_SHADE, DECK_UNDERSIDE_SHADE, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildSidewalkIndex, KERB_HEIGHT } from '@/world/roads/sidewalks';
 import type { LocalPoint } from '@/world/types';
 
@@ -356,10 +356,38 @@ describe('deck sheets drawn over spans', () => {
     };
     const [sheet] = plan([ramp]);
     let minX = Infinity;
-    for (let at = 0; at < sheet.surface.length; at += 3) minX = Math.min(minX, sheet.surface[at]);
-    // From the last sample at grade, less the strip's rounded end, not from the road's start.
-    expect(minX).toBeGreaterThan(20 - 4 - 0.5);
+    let maxX = -Infinity;
+    for (let at = 0; at < sheet.surface.length; at += 3) {
+      minX = Math.min(minX, sheet.surface[at]);
+      maxX = Math.max(maxX, sheet.surface[at]);
+    }
+    // Square across the last sample at grade, where it lands, not from the road's start nor
+    // rounded on over the ground's carriageway past it.
+    expect(minX).toBeGreaterThan(20 - 0.05);
+    expect(minX).toBeLessThan(20 + 0.05);
+    // Rounded past the end it does not land at.
+    expect(maxX).toBeGreaterThan(80 + 3);
     expect(topAt(sheet.geometry, 5, 0)).toBeNull();
     expect(topAt(sheet.geometry, 70, 0)).toBeCloseTo(3, 1);
+  });
+});
+
+describe('carriedOnDecks', () => {
+  const way = (id: string, points: Array<[number, number]>) => ({ id, points: points.map(([x, z]) => ({ x, z })) });
+
+  it('takes in a way that carries a deck on off the ground, and the ways after it', () => {
+    const deck = way('deck', [[0, 0], [30, 0]]);
+    const far = way('far', [[30, 0], [60, 0]]);
+    const farther = way('farther', [[60, 0], [90, 0]]);
+    const decked = carriedOnDecks([deck, far, farther], new Set([deck]), () => true);
+    expect([...decked].map((road) => road.id).sort()).toEqual(['deck', 'far', 'farther']);
+  });
+
+  it('leaves a way that leaves the deck where it is back on the ground, or meets it nowhere', () => {
+    const deck = way('deck', [[0, 0], [30, 0]]);
+    const landed = way('landed', [[60, 0], [30, 0]]);
+    const apart = way('apart', [[31, 0], [60, 5]]);
+    const decked = carriedOnDecks([deck, landed, apart], new Set([deck]), (road, end) => !(road.id === 'landed' && end === 'end'));
+    expect([...decked].map((road) => road.id)).toEqual(['deck']);
   });
 });

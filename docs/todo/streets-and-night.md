@@ -26,17 +26,21 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   match the `paved` footway's grey to the pavement's on a real GPU; a throat from a street
   pavement's end into a mapped footway deck. The deck sidewalk items went with the deck
   sidewalk (above).
-- **Bridge deck sheets crumple where carriageways disagree** (seen 2026-12-07 at the
-  Västerbron north end, about -8338, 22, -1402): `bridgeDecks.ts` blends 282748372 and
-  497784952 into one sheet, and their grade kinks (0.06 to 0.09) fall at different
-  points. Near (-8241, 13, -1087) two deck pieces overlap 0.5 m apart and the parapets
-  are broken up. Blend per carriageway or smooth the kinks first.
+- ~~**Bridge deck sheets crumple where carriageways disagree**~~ Smoothed 2026-12-08
+  ([log](../logs/2026-12-08-ramp-ends-railings-deck-curves.md)): grade bends off the ground
+  are rounded (`deckCurves.ts`); the north carriageways' creases went from 14 (up to 0.086)
+  to 3 (at most 0.043).
+- **Two bridges on one layer crossing** (seen 2026-12-08 at Västerbron north, about
+  (-8218, -1069)): bridges 104330 (minor) and 306877222 (the approach) are both layer 1, so
+  the crossing is unresolved and their decks stand 1.9 m apart through each other. Needs a
+  rule with evidence, such as the shorter or lesser bridge going over, before
+  `resolveCrossing` picks one.
 - ~~**Decks and ribbons over the ground's own carriageway**~~ Fixed 2026-12-07
   ([log](../logs/2026-12-07-decks-colliders-railings.md)): a ramp's deck and ribbon are
   drawn only where it leaves the ground (`offGradeSpans`); railings are cut into sections
-  that stay within 1.5 cm of a smoothed line. Left: about 58 of 887 railing joints at the
-  Nacka interchange still turn over 12 degrees, at gore noses tighter than the 0.4 m corner
-  cut rounds.
+  that stay within 1.5 cm of a smoothed line. Railing joints over 12 degrees at the
+  Nacka interchange went from 47 to 18 on 2026-12-08 (turn limit per section); 7 sections at
+  (86, 47, -276) still have road at their height on both sides.
 - **`vehicle-enter.spec.ts` fails** (seen 2026-11-08): after clicking ENTER beside the
   spawned car the player stays on foot. It fails the same way at 440ac84, so it predates
   the 2026-11-07 title and pavement work; bisect further back.

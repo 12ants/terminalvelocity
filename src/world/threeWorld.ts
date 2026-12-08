@@ -19,7 +19,7 @@ import { createSurfaceTileCache, onCarriageway, planRoadSurfaceJob, planTileSide
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
-import { offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
+import { GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
@@ -179,7 +179,7 @@ import {
 } from '@/world/roads/roadElevationProfile';
 import { planRoadCrossingsJob } from '@/world/roads/roadCrossings';
 import { islandLamp, islandSidewalkPieceJob, type CrossingIsland } from '@/world/roads/crossingIslands';
-import { createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
+import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
 import {
@@ -3474,10 +3474,22 @@ export function createThreeWorld(
       const builtUp = (points: readonly LocalPoint[]) => !!density
         && points.some((point) => densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY);
       const deckWays: DeckWay[] = [];
-      for (const road of ribbons) {
+      const markedRibbons = ribbons.filter((road) => {
         const profile = roadElevationProfiles.get(road.id);
-        if (!profile || profile.samples.length < 2 || !takesMarkings(road)) continue;
-        if (road.structure !== 'bridge' && !drawnAsDeck(road)) continue;
+        return !!profile && profile.samples.length >= 2 && takesMarkings(road);
+      });
+      const decked = carriedOnDecks(
+        markedRibbons,
+        new Set(markedRibbons.filter((road) => road.structure === 'bridge' || drawnAsDeck(road))),
+        (road, end) => {
+          const profile = roadElevationProfiles.get(road.id)!;
+          const sample = end === 'start' ? profile.samples[0] : profile.samples[profile.samples.length - 1];
+          return sample.height - (sample.grade ?? roadSurfaceElevation(road)) > GRADE_TOLERANCE;
+        },
+      );
+      for (const road of markedRibbons) {
+        const profile = roadElevationProfiles.get(road.id)!;
+        if (!decked.has(road)) continue;
         const base = roadSurfaceElevation(road);
         const liftAt = (along: number) => sampleRoadLift(profile, along, base);
         deckWays.push({

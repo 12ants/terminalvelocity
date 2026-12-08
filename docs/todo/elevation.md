@@ -60,8 +60,7 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   narrower than a cell. Grading costs 125 ms at Nacka and 274 ms at Södermalm. Still
   unlooked at: how far the motorway class cuts into real hillsides, and whether major roads
   should also take the nearest-wins share where they run parallel.
-- **Small profile lifts make a ribbon with a lip** (seen 2026-12-07 at the Nacka
-  interchange, around (140, -185)): ways such as 268300452 stand 7 to 28 cm over their grade
-  their whole length, so they are drawn as ribbons over the ground's carriageway beside
-  them, a lip along their edge. Physics follows what is drawn since 2026-12-07. Snap a lift
-  that small to grade on a road that is not a ramp, without steepening real ramps' starts.
+- ~~**Small profile lifts make a ribbon with a lip**~~ Gone 2026-12-08
+  ([log](../logs/2026-12-08-ramp-ends-railings-deck-curves.md)): main's coarser grid took
+  the small lifts; the lip left was a ramp's far way under the deck threshold drawn as a
+  ribbon, now drawn with the deck it carries on (`carriedOnDecks`).

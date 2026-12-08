@@ -254,6 +254,44 @@ describe('lineRailingSectionsJob', () => {
     expect(run(lineRailingSectionsJob([line(() => 1)], 1.2))).toEqual([]);
   });
 
+  /** The largest turn, in degrees, between two sections that meet end to end. */
+  const worstTurn = (sections: RailingSection[]) => {
+    let worst = 0;
+    for (let index = 1; index < sections.length; index += 1) {
+      const p = sections[index - 1];
+      const q = sections[index];
+      if (Math.hypot(p.b.x - q.a.x, p.b.z - q.a.z) > 1e-6) continue;
+      const turn = Math.abs(Math.atan2(q.b.z - q.a.z, q.b.x - q.a.x) - Math.atan2(p.b.z - p.a.z, p.b.x - p.a.x));
+      worst = Math.max(worst, (Math.min(turn, 2 * Math.PI - turn) * 180) / Math.PI);
+    }
+    return worst;
+  };
+
+  it('rounds a gore nose\'s tight corner in sections that each turn only a few degrees', () => {
+    // A deck outline's corner, as the closing rounds it: a 2.5 m radius quarter circle
+    // between two straights, in 16 segments.
+    const corner = [
+      { x: -10, y: 4, z: 0, lift: 5 },
+      ...Array.from({ length: 17 }, (_, step) => {
+        const angle = (step / 16) * (Math.PI / 2);
+        return { x: 2.5 * Math.sin(angle), y: 4, z: 2.5 - 2.5 * Math.cos(angle), lift: 5 };
+      }),
+      { x: 2.5, y: 4, z: 12.5, lift: 5 },
+    ];
+    expect(worstTurn(run(lineRailingSectionsJob([corner], 1.2)))).toBeLessThan(9);
+  });
+
+  it('runs straight past a sliver the outline left, rather than out round it and back', () => {
+    const spiked = [
+      { x: 0, y: 4, z: 0, lift: 5 }, { x: 10, y: 4, z: 0, lift: 5 },
+      { x: 10.05, y: 4, z: 0.4, lift: 5 }, { x: 10.1, y: 4, z: 0, lift: 5 },
+      { x: 20, y: 4, z: 0, lift: 5 },
+    ];
+    const sections = run(lineRailingSectionsJob([spiked], 1.2));
+    for (const section of sections) expect(Math.max(Math.abs(section.a.z), Math.abs(section.b.z))).toBeLessThan(0.02);
+    expect(worstTurn(sections)).toBeLessThan(2);
+  });
+
   it('is left open where the road carries on', () => {
     const sections = run(lineRailingSectionsJob([line(() => 5)], 1.2, (x) => x > 20 && x < 40));
     for (const section of sections) expect(Math.max(section.a.x, section.b.x) <= 20 || Math.min(section.a.x, section.b.x) >= 40).toBe(true);

@@ -8,6 +8,13 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-08: a ramp carried on off the ground by a second way is drawn as one deck with
+  it, and a deck that comes down to grade ends square where it lands, so no slab or round
+  end lies over the road (ribbon over carriageway at the Nacka interchange 1,143 cells to
+  0); a deck's grade is rounded where it bends off the ground (`roads/deckCurves.ts`), which
+  took the Västerbron north carriageways' creases from 14 to 3; railings turn at most 7
+  degrees a joint and keep their loops whole (joints over 12 degrees 47 to 18)
+  ([log](logs/2026-12-08-ramp-ends-railings-deck-curves.md)).
 - 2026-12-07: softer ground and seamless sidewalks (`feat/subtle-world-loading`): lowered
   elevation grids one tier (`coarse` 32/16 m, `fine` 16/8 m, `ultra` 8/4 m), brought
   ground, landuse, pattern, and fog tones closer together, widened sidewalks (`5.8` m /

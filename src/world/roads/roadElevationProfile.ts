@@ -26,6 +26,7 @@ import {
 } from '@/world/terrain/terrain';
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { roadDatum, structureDatumsJob } from './roadDatum';
+import { deckBends, roundDeckBends } from './deckCurves';
 import { getRoadFamily } from './roadStyle';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
 
@@ -1441,6 +1442,8 @@ export function* buildRoadElevationProfilesJob(
   yield;
 
   const profiles = new Map<string, RoadElevationProfile>();
+  /** Built the first time a profile has a bend to round: most builds have none. */
+  let nodesAt: ((point: LocalPoint, excludeRoadIndex: number) => RoadNode[]) | null = null;
   let sinceYield = 0;
   for (const roadId of baseline.keys()) {
     const road = roadById.get(roadId);
@@ -1486,18 +1489,29 @@ export function* buildRoadElevationProfilesJob(
         : datum[position])),
     }, { elevationBreaks: true });
     sinceYield += Math.max(road.points.length, draped.points.length);
+    let samples: RoadElevationSample[] = draped.points.map((point, position) => ({
+      distanceAlong: draped.distances[position],
+      point,
+      height: draped.elevations[position],
+      grade: draped.grades[position],
+      tilt: draped.tilts[position],
+    }));
+    // A deck's bends rounded (deckCurves.ts) here, where they are laid, so the ribbon, the
+    // deck sheet and physics all read the one curve; held where another way meets it,
+    // whose end is at the height it was.
+    if (deckBends(samples, baseElevationOf(road)).length > 0) {
+      nodesAt ??= yield* createNodeIndexJob(roads);
+      const distances = cumDist.get(roadId)!;
+      const position = roadIndexById.get(roadId)!;
+      const pinned = road.points.flatMap((point, vertex) => (nodesAt!(point, position).length > 0 ? [distances[vertex]] : []));
+      samples = roundDeckBends(samples, baseElevationOf(road), pinned);
+    }
     profiles.set(roadId, {
       roadId,
       structure: info.structure,
       layer: info.layer,
       width: road.width,
-      samples: draped.points.map((point, position) => ({
-        distanceAlong: draped.distances[position],
-        point,
-        height: draped.elevations[position],
-        grade: draped.grades[position],
-        tilt: draped.tilts[position],
-      })),
+      samples,
       unresolvedCrossings: unresolved.get(roadId) ?? [],
       ...(deep.has(roadId) ? { tunnel: options.drivableTunnel?.(road) ? 'tube' as const : 'approach' as const } : {}),
     });

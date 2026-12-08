@@ -227,6 +227,46 @@ function closestAlong(points: readonly LocalPoint[], x: number, z: number): { al
   return best;
 }
 
+/** A deck end this near the ground has landed: the ground's surface takes the road on from
+ * it. GRADE_TOLERANCE, which is what decides where the ground's surface draws a road. */
+const LANDED = 0.05;
+
+/** Two ways' ends this close are one junction: OSM ways meet on a shared node, and only
+ * the clipping of a tile's edge moves one. */
+const JOINED_END = 0.05;
+
+/**
+ * `decks`, and every way of `roads` that carries one of them on where it leaves the ground:
+ * an end of it on an end of a deck's, and off the ground there (`offGroundAt`). A road
+ * becomes a deck once it stands ROAD_DECK_LIFT up somewhere, and a ramp is often two ways:
+ * the far one, whose top was 1.49 m, was a ribbon running on from the sheet of the near
+ * one, a dark slab with walls lying on the carriageway beside it until it reached grade.
+ */
+export function carriedOnDecks<T extends { points: readonly LocalPoint[] }>(
+  roads: readonly T[],
+  decks: ReadonlySet<T>,
+  offGroundAt: (road: T, end: 'start' | 'end') => boolean,
+): Set<T> {
+  const out = new Set(decks);
+  const ends = (road: T) => [road.points[0], road.points[road.points.length - 1]];
+  const open = roads.filter((road) => !out.has(road) && road.points.length >= 2);
+  const queue = [...decks];
+  while (queue.length > 0) {
+    const deck = queue.pop()!;
+    if (deck.points.length < 2) continue;
+    for (let index = open.length - 1; index >= 0; index -= 1) {
+      const road = open[index];
+      const [start, end] = ends(road);
+      const meets = (point: LocalPoint) => ends(deck).some((at) => Math.hypot(at.x - point.x, at.z - point.z) <= JOINED_END);
+      if (!((meets(start) && offGroundAt(road, 'start')) || (meets(end) && offGroundAt(road, 'end')))) continue;
+      out.add(road);
+      queue.push(road);
+      open.splice(index, 1);
+    }
+  }
+  return out;
+}
+
 /**
  * The footways of `footways` whose decks run beside a street's deck at its height, as deck
  * ways to gather into its sheet (`footway` set): within FOOTWAY_BESIDE of its kerb somewhere
@@ -577,24 +617,67 @@ export function* planDeckSheetsJob(
     }
 
     // The outline: each way's strip, joined and closed like the carriageway on the ground.
+    // Square across an end where the deck has come down to the ground and the ground's
+    // surface carries the road on (LANDED): rounded past it, the sheet lay a few
+    // centimetres over the ground's carriageway for half the road's width beyond, a lip
+    // across the road. Every other end is rounded as the ground's are, which is what
+    // closes it onto the next way's.
     const byWidth = new Map<number, Array<readonly LocalPoint[]>>();
+    /** Lines with an end that lands, each strip of its own, cut square there. */
+    const landing: Array<{ line: readonly LocalPoint[]; width: number; start: boolean; end: boolean }> = [];
     for (const way of group) {
       const width = Math.round((ways[way].road.width / 2 + CLOSE_RADIUS) * 100) / 100;
-      const { points, spans } = ways[way];
-      const drawn = spans ? spans.map(([from, to]) => points.slice(from, to + 1)).filter((line) => line.length >= 2) : [points];
-      if (drawn.length === 0) continue;
-      const lines = byWidth.get(width);
-      if (lines) lines.push(...drawn);
-      else byWidth.set(width, drawn);
+      const { points, spans, liftAt } = ways[way];
+      const along = [0];
+      for (let index = 1; index < points.length; index += 1) {
+        along.push(along[index - 1] + Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+      }
+      for (const [from, to] of spans ?? [[0, points.length - 1]]) {
+        if (to <= from) continue;
+        const line = points.slice(from, to + 1);
+        const start = liftAt(along[from]) <= LANDED;
+        const end = liftAt(along[to]) <= LANDED;
+        if (start || end) {
+          landing.push({ line, width, start, end });
+          continue;
+        }
+        const lines = byWidth.get(width);
+        if (lines) lines.push(line);
+        else byWidth.set(width, [line]);
+      }
     }
-    if (byWidth.size === 0) continue;
+    if (byWidth.size === 0 && landing.length === 0) continue;
     // A slice for each step: an interchange's sheet took one of 30-40ms in one.
     const strips: Array<ClipPaths[number]> = [];
     for (const [width, lines] of byWidth) {
       strips.push(...bufferPolylines(lines, width));
       yield;
     }
-    const joined = byWidth.size > 1 ? unionPaths(strips) : strips;
+    for (const { line, width, start, end } of landing) {
+      // Rounded like any other, then cut square to the road the closing's radius past the
+      // landing, which the closing's offset back takes off again: the end falls on the
+      // landing itself.
+      const beyond: LocalPoint[][] = [];
+      const cutAt = (end: LocalPoint, inner: LocalPoint) => {
+        const length = Math.hypot(end.x - inner.x, end.z - inner.z);
+        if (!(length > 1e-6)) return;
+        const dx = (end.x - inner.x) / length;
+        const dz = (end.z - inner.z) / length;
+        const at = { x: end.x + dx * CLOSE_RADIUS, z: end.z + dz * CLOSE_RADIUS };
+        const reach = width + 1;
+        beyond.push([
+          { x: at.x - dz * reach, z: at.z + dx * reach },
+          { x: at.x - dz * reach + dx * reach, z: at.z + dx * reach + dz * reach },
+          { x: at.x + dz * reach + dx * reach, z: at.z - dx * reach + dz * reach },
+          { x: at.x + dz * reach, z: at.z - dx * reach },
+        ]);
+      };
+      if (start) cutAt(line[0], line[1]);
+      if (end) cutAt(line[line.length - 1], line[line.length - 2]);
+      const strip = bufferPolylines([line], width);
+      strips.push(...(beyond.length ? differencePaths(strip, ringsToPaths(beyond)) : strip));
+    }
+    const joined = byWidth.size > 1 || landing.length > 0 ? unionPaths(strips) : strips;
     yield;
     const polygons = toPolygons(offsetPaths(joined, -CLOSE_RADIUS));
     yield;
@@ -753,7 +836,13 @@ export function* planDeckSheetsJob(
     // The parapet: round each loop of the outline, a little in from the edge.
     const lines: RailingLinePoint[][] = [];
     const walked = new Set<number>();
-    for (const start of next.keys()) {
+    // From the head of each stretch that does not close first: started part way along one,
+    // it stopped where the walk from its head later ran into it, and the parapet had a gap
+    // there wherever the map's order happened to start it.
+    const followed = new Set(next.values());
+    const starts = [...next.keys()].filter((at) => !followed.has(at));
+    for (const at of next.keys()) if (followed.has(at)) starts.push(at);
+    for (const start of starts) {
       if (walked.has(start)) continue;
       const loop: number[] = [];
       for (let at: number | undefined = start; at !== undefined && !walked.has(at); at = next.get(at)) {

@@ -116,8 +116,16 @@ function lerp(a: number, b: number, t: number): number {
  * wedge of light between each two. At this, a section round that bend is a metre long and
  * the turn from one to the next 6 degrees. */
 const SECTION_SAG = 0.015;
+/** How far one section may turn from the next, plan and grade alike, radians. The sag
+ * alone let a section round a deck outline's 2.5 m rounded corner run 0.55 m and turn
+ * 13 degrees from the next; three or four of those were a gore nose drawn as a polygon. */
+const SECTION_TURN = (7 * Math.PI) / 180;
 /** No section shorter than this, however tight the bend: a shorter block is gravel. */
-const MIN_SECTION = 0.6;
+const MIN_SECTION = 0.3;
+/** A line that turns back on itself by more than this at a point is a sliver the outline
+ * left (two rings of the closing meeting at a point), not a corner: a railing round it
+ * stood a hairpin of blocks out into the road and back. */
+const SPIKE_TURN = (150 * Math.PI) / 180;
 /** Corners of the line rounded off this far along each side at most, twice over: the
  * railing stands RAILING_INSET in from the deck's edge, and cut further an inside corner
  * stepped off it. */
@@ -127,6 +135,30 @@ const WALK_STEP = 0.25;
 /** The longest piece tested as one straight run: each test reads every point along it, and
  * a straight railing hundreds of metres long tested as one was its length squared. */
 const MAX_PIECE = 24;
+
+/** `line` without the points it doubles back at (SPIKE_TURN), nor those on top of the
+ * one before. */
+function withoutSpikes<T extends { x: number; z: number }>(line: readonly T[]): T[] {
+  const out: T[] = [];
+  for (const point of line) {
+    const last = out[out.length - 1];
+    if (last && Math.hypot(point.x - last.x, point.z - last.z) < 1e-3) continue;
+    out.push(point);
+    // Popping one can leave the one before it a spike in turn.
+    while (out.length >= 3) {
+      const a = out[out.length - 3];
+      const b = out[out.length - 2];
+      const c = out[out.length - 1];
+      const ux = b.x - a.x, uz = b.z - a.z, vx = c.x - b.x, vz = c.z - b.z;
+      const cos = (ux * vx + uz * vz) / ((Math.hypot(ux, uz) * Math.hypot(vx, vz)) || 1);
+      if (cos > Math.cos(SPIKE_TURN)) break;
+      out.splice(out.length - 2, 1);
+    }
+  }
+  // The end stays where it was: a line that ends by doubling back keeps its last point.
+  if (out[out.length - 1] !== line[line.length - 1] && line.length) out[out.length - 1] = line[line.length - 1];
+  return out.length >= 2 ? out : line.slice();
+}
 
 /**
  * `line` with its corners rounded and cut into runs no longer than `spacing` that stand
@@ -142,8 +174,9 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     for (const key of keys) (out[key] as number) = lerp(a[key] as number, b[key] as number, t);
     return out;
   };
-  // Chaikin's corner cutting, its cut capped at CORNER_CUT.
-  let points: T[] = line.slice();
+  // Chaikin's corner cutting, its cut capped at CORNER_CUT; spikes out first, which
+  // rounding would only have turned into a loop.
+  let points: T[] = withoutSpikes(line);
   for (let pass = 0; pass < 2; pass += 1) {
     const next: T[] = [points[0]];
     for (let index = 0; index < points.length - 1; index += 1) {
@@ -170,6 +203,23 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
   for (let index = 1; index < walked.length; index += 1) {
     along.push(along[index - 1] + Math.hypot(walked[index].x - walked[index - 1].x, walked[index].z - walked[index - 1].z));
   }
+  /** Unit direction of each step of the walk, the step ending at that index. */
+  const heading: Array<[number, number, number]> = [[0, 0, 0]];
+  for (let index = 1; index < walked.length; index += 1) {
+    const dx = walked[index].x - walked[index - 1].x;
+    const dy = walked[index].y - walked[index - 1].y;
+    const dz = walked[index].z - walked[index - 1].z;
+    const length = Math.hypot(dx, dy, dz) || 1;
+    heading.push([dx / length, dy / length, dz / length]);
+  }
+  const cosTurn = Math.cos(SECTION_TURN);
+  /** Whether the line turns by no more than SECTION_TURN between its step into `from` and
+   * its step into `to`: then a section along it turns no more than that from the next. */
+  const straight = (from: number, to: number) => {
+    const [ax, ay, az] = heading[from + 1];
+    const [bx, by, bz] = heading[to];
+    return ax * bx + ay * by + az * bz >= cosTurn;
+  };
   const off = (from: number, to: number) => {
     const a = walked[from];
     const b = walked[to];
@@ -188,14 +238,31 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
   // `spacing` long, as a straight line always was.
   const last = walked.length - 1;
   const breaks = [0];
+  /** Whether the run `from`-`to`, starting at break `piece`, turns no more than
+   * SECTION_TURN from the piece ending there, which is what the joint between their
+   * sections turns: the steps inside a piece only bound it to within a step's own turn. */
+  const follows = (piece: number, from: number, to: number) => {
+    if (piece < 1) return true;
+    const p = walked[breaks[piece - 1]];
+    const q = walked[breaks[piece]];
+    const a = walked[from];
+    const b = walked[to];
+    const ux = q.x - p.x, uy = q.y - p.y, uz = q.z - p.z;
+    const vx = b.x - a.x, vy = b.y - a.y, vz = b.z - a.z;
+    return ux * vx + uy * vy + uz * vz >= cosTurn * (Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz));
+  };
+  const fits = (piece: number, to: number) => {
+    const from = breaks[piece];
+    return off(from, to) <= SECTION_SAG && straight(from, to) && follows(piece, from, to);
+  };
   while (breaks[breaks.length - 1] < last) {
     const from = breaks[breaks.length - 1];
     let to = from + 1;
     while (to < last && along[to + 1] - along[from] <= MAX_PIECE
-      && (along[to + 1] - along[from] <= MIN_SECTION || off(from, to + 1) <= SECTION_SAG)) to += 1;
+      && (along[to + 1] - along[from] <= MIN_SECTION || fits(breaks.length - 1, to + 1))) to += 1;
     // Two pieces that are one straight run are one piece, so a long straight railing is cut
     // evenly from end to end, not a piece at a time.
-    if (breaks.length >= 2 && off(breaks[breaks.length - 2], to) <= SECTION_SAG) breaks[breaks.length - 1] = to;
+    if (breaks.length >= 2 && fits(breaks.length - 2, to)) breaks[breaks.length - 1] = to;
     else breaks.push(to);
   }
   const out: T[] = [walked[0]];
