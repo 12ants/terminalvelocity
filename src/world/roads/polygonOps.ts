@@ -24,6 +24,7 @@ import {
 } from './clipperNative';
 
 import type { LocalPoint } from '@/world/types';
+import { hypot2 } from '@/world/hypot';
 
 /** One outline and the holes in it, metres, neither ring repeating its first point. */
 export interface Polygon {
@@ -181,7 +182,7 @@ export function fillSmallHoles(paths: ClipPaths, small: SmallHole): ClipPaths {
     for (let at = 0; at < path.length; at += 1) {
       const point = path[at];
       const next = path[(at + 1) % path.length];
-      perimeter += Math.hypot(next.X - point.X, next.Y - point.Y);
+      perimeter += hypot2(next.X - point.X, next.Y - point.Y);
       if (point.X < minX) minX = point.X;
       if (point.X > maxX) maxX = point.X;
       if (point.Y < minY) minY = point.Y;
@@ -548,7 +549,7 @@ function segmentGrid(polygons: readonly Polygon[], reach: number): SegmentGrid |
         const at = segments.length;
         segments.push(a.x, a.z, b.x, b.z);
         starts.push(round);
-        round += Math.hypot(b.x - a.x, b.z - a.z);
+        round += hypot2(b.x - a.x, b.z - a.z);
         const fromColumn = Math.floor((Math.min(a.x, b.x) - reach - minX) / OUTLINE_CELL);
         const toColumn = Math.floor((Math.max(a.x, b.x) + reach - minX) / OUTLINE_CELL);
         const fromRow = Math.floor((Math.min(a.z, b.z) - reach - minZ) / OUTLINE_CELL);
@@ -628,7 +629,7 @@ export function outlinePlace(polygons: readonly Polygon[], reach: number): (x: n
     const { segments } = grid;
     const ax = segments[nearest], az = segments[nearest + 1];
     const dx = segments[nearest + 2] - ax, dz = segments[nearest + 3] - az;
-    const length = Math.hypot(dx, dz);
+    const length = hypot2(dx, dz);
     out.distance = Math.sqrt(best);
     out.along = grid.starts[nearest / 4] + (length > 1e-9 ? ((x - ax) * dx + (z - az) * dz) / length : 0);
   };

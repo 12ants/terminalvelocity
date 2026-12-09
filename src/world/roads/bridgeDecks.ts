@@ -51,6 +51,7 @@ import { CLOSE_RADIUS, pointInPolygons } from './roadSurface';
 import { triangulateOnGroundJob } from './roadSurfaceMesh';
 import { buildSidewalkPieceJob, KERB_HEIGHT, type SidewalkPiece } from './sidewalks';
 import type { LocalPoint, WorldRoad } from '@/world/types';
+import { hypot2 } from '@/world/hypot';
 
 /** One way that stands on heights of its own. */
 export interface DeckWay {
@@ -218,9 +219,9 @@ function closestAlong(points: readonly LocalPoint[], x: number, z: number): { al
     const b = points[index + 1];
     const dx = b.x - a.x;
     const dz = b.z - a.z;
-    const length = Math.hypot(dx, dz);
+    const length = hypot2(dx, dz);
     const t = length > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (length * length))) : 0;
-    const distance = Math.hypot(x - a.x - dx * t, z - a.z - dz * t);
+    const distance = hypot2(x - a.x - dx * t, z - a.z - dz * t);
     if (distance < best.distance) best = { along: walked + length * t, distance };
     walked += length;
   }
@@ -257,7 +258,7 @@ export function carriedOnDecks<T extends { points: readonly LocalPoint[] }>(
     for (let index = open.length - 1; index >= 0; index -= 1) {
       const road = open[index];
       const [start, end] = ends(road);
-      const meets = (point: LocalPoint) => ends(deck).some((at) => Math.hypot(at.x - point.x, at.z - point.z) <= JOINED_END);
+      const meets = (point: LocalPoint) => ends(deck).some((at) => hypot2(at.x - point.x, at.z - point.z) <= JOINED_END);
       if (!((meets(start) && offGroundAt(road, 'start')) || (meets(end) && offGroundAt(road, 'end')))) continue;
       out.add(road);
       queue.push(road);
@@ -303,7 +304,7 @@ export function footwayDeckWays(
     for (let index = 0; index < way.points.length - 1 && !beside; index += 1) {
       const a = way.points[index];
       const b = way.points[index + 1];
-      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const length = hypot2(b.x - a.x, b.z - a.z);
       const steps = Math.max(1, Math.ceil(length / LINK_STEP));
       for (let step = 0; step <= steps && !beside; step += 1) {
         const t = step / steps;
@@ -363,7 +364,7 @@ export function* planDeckSheetsJob(
     for (let index = 0; index < points.length - 1; index += 1) {
       const a = points[index];
       const b = points[index + 1];
-      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const length = hypot2(b.x - a.x, b.z - a.z);
       if (length > 1e-6) {
         segments.push({ way, ax: a.x, az: a.z, dx: (b.x - a.x) / length, dz: (b.z - a.z) / length, length, from, halfWidth: road.width / 2 });
         minX = Math.min(minX, a.x, b.x); maxX = Math.max(maxX, a.x, b.x);
@@ -407,7 +408,12 @@ export function* planDeckSheetsJob(
   yield;
 
   /** Every way within `within` of (x, z) outside its own strip, nearest segment of each. */
-  const near = (x: number, z: number, within: number, visit: (found: Nearest) => void): void => {
+  // A hit is handed over as its four numbers, not as a Nearest: this is asked a few times
+  // for every vertex of every deck, and the objects were most of what it allocated.
+  const near = (
+    x: number, z: number, within: number,
+    visit: (way: number, along: number, across: number, outside: number) => void,
+  ): void => {
     if (x < minX || x > maxX || z < minZ || z > maxZ) return;
     const cell = cells.get(Math.floor((z - minZ) / CELL) * columns + Math.floor((x - minX) / CELL));
     if (!cell) return;
@@ -420,12 +426,12 @@ export function* planDeckSheetsJob(
       const offZ = pz - segment.dz * along;
       const maxDist = within + segment.halfWidth + 1e-9;
       if (offX * offX + offZ * offZ > maxDist * maxDist) continue;
-      const distance = Math.hypot(offX, offZ);
+      const distance = hypot2(offX, offZ);
       const outside = Math.max(0, distance - segment.halfWidth);
       if (outside > within) continue;
       // Which side of the way: its +offset kerb is to the left of its direction.
       const side = segment.dz * offX - segment.dx * offZ >= 0 ? -1 : 1;
-      visit({ way: segment.way, along: segment.from + along, across: side * distance / segment.halfWidth, outside });
+      visit(segment.way, segment.from + along, side * distance / segment.halfWidth, outside);
     }
   };
 
@@ -442,7 +448,7 @@ export function* planDeckSheetsJob(
     for (let index = 0; index < points.length - 1; index += 1) {
       const a = points[index];
       const b = points[index + 1];
-      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const length = hypot2(b.x - a.x, b.z - a.z);
       const steps = Math.max(1, Math.ceil(length / LINK_STEP));
       for (let step = 0; step <= steps; step += 1) {
         const t = step / steps;
@@ -450,13 +456,13 @@ export function* planDeckSheetsJob(
         const x = a.x + (b.x - a.x) * t;
         const z = a.z + (b.z - a.z) * t;
         const height = ways[way].heightAt(along, 0);
-        near(x, z, half + reach, (found) => {
-          if (found.way === way) return;
-          const key = pairKey(way, found.way);
-          const other = ways[found.way].heightAt(found.along, Math.max(-1, Math.min(1, found.across)));
+        near(x, z, half + reach, (foundWay, foundAlong, foundAcross, outside) => {
+          if (foundWay === way) return;
+          const key = pairKey(way, foundWay);
+          const other = ways[foundWay].heightAt(foundAlong, Math.max(-1, Math.min(1, foundAcross)));
           if (Math.abs(other - height) <= SAME_LEVEL) {
-            if (!linked.has(key)) { linked.add(key); links.push([way, found.way]); }
-          } else if (found.outside < half) {
+            if (!linked.has(key)) { linked.add(key); links.push([way, foundWay]); }
+          } else if (outside < half) {
             // One over the other, in plan.
             apart.add(key);
           }
@@ -486,29 +492,43 @@ export function* planDeckSheetsJob(
     /** The way of this sheet whose centreline a point is nearest, in half-widths. */
     const nearestAt = (x: number, z: number): Nearest | null => {
       let best: Nearest | null = null;
-      near(x, z, reach + 1, (found) => {
-        if (!inSheet.has(found.way)) return;
-        if (!best || Math.abs(found.across) < Math.abs(best.across)) best = found;
+      near(x, z, reach + 1, (way, along, across, outside) => {
+        if (!inSheet.has(way)) return;
+        if (!best || Math.abs(across) < Math.abs(best.across)) best = { way, along, across, outside };
       });
       return best;
     };
-    // Per way of the sheet, the nearest of its segments to the point being asked about.
-    const nearestOf = new Map<number, Nearest>();
+    // Per way of the sheet, the nearest of its segments to the point being asked about, in
+    // the order the ways were first found: the order their heights are summed in.
+    const nearestWays: number[] = [];
+    const nearestAlong: number[] = [];
+    const nearestAcross: number[] = [];
+    const keepNearest = (way: number, along: number, across: number) => {
+      if (!inSheet.has(way)) return;
+      const at = nearestWays.indexOf(way);
+      if (at < 0) {
+        nearestWays.push(way);
+        nearestAlong.push(along);
+        nearestAcross.push(across);
+      } else if (Math.abs(across) < Math.abs(nearestAcross[at])) {
+        nearestAlong[at] = along;
+        nearestAcross[at] = across;
+      }
+    };
     const heightAt = (x: number, z: number): number => {
-      nearestOf.clear();
-      near(x, z, reach + 1, (found) => {
-        if (!inSheet.has(found.way)) return;
-        const known = nearestOf.get(found.way);
-        if (!known || Math.abs(found.across) < Math.abs(known.across)) nearestOf.set(found.way, found);
-      });
+      nearestWays.length = 0;
+      nearestAlong.length = 0;
+      nearestAcross.length = 0;
+      near(x, z, reach + 1, keepNearest);
       let total = 0;
       let weights = 0;
-      for (const found of nearestOf.values()) {
-        const way = ways[found.way];
+      for (let at = 0; at < nearestWays.length; at += 1) {
+        const way = ways[nearestWays[at]];
         const half = way.road.width / 2;
+        const across = nearestAcross[at];
         // Full at the way's centreline, nothing a reach beyond its kerb.
-        const weight = Math.max(1e-4, 1 - Math.min(1, (Math.abs(found.across) * half) / (half + reach))) ** 2;
-        total += weight * way.heightAt(found.along, Math.max(-1, Math.min(1, found.across)));
+        const weight = Math.max(1e-4, 1 - Math.min(1, (Math.abs(across) * half) / (half + reach))) ** 2;
+        total += weight * way.heightAt(nearestAlong[at], Math.max(-1, Math.min(1, across)));
         weights += weight;
       }
       return weights > 0 ? total / weights : 0;
@@ -536,7 +556,7 @@ export function* planDeckSheetsJob(
         for (let index = 0; index < points.length - 1 && !partners.has(other); index += 1) {
           const a = points[index];
           const b = points[index + 1];
-          const length = Math.hypot(b.x - a.x, b.z - a.z);
+          const length = hypot2(b.x - a.x, b.z - a.z);
           const steps = Math.max(1, Math.ceil(length / PARTNER_STEP));
           for (let step = 0; step <= steps; step += 1) {
             const t = step / steps;
@@ -577,7 +597,7 @@ export function* planDeckSheetsJob(
         mixer.mix(road.width);
         let along = 0;
         for (let index = 0; index < points.length; index += 1) {
-          if (index > 0) along += Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z);
+          if (index > 0) along += hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z);
           mixer.mix(points[index].x);
           mixer.mix(points[index].z);
           mixer.mix(ways[way].heightAt(along, -1));
@@ -632,7 +652,7 @@ export function* planDeckSheetsJob(
       const { points, spans, liftAt } = ways[way];
       const along = [0];
       for (let index = 1; index < points.length; index += 1) {
-        along.push(along[index - 1] + Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+        along.push(along[index - 1] + hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
       }
       for (const [from, to] of spans ?? [[0, points.length - 1]]) {
         if (to <= from) continue;
@@ -661,7 +681,7 @@ export function* planDeckSheetsJob(
       // landing itself.
       const beyond: LocalPoint[][] = [];
       const cutAt = (end: LocalPoint, inner: LocalPoint) => {
-        const length = Math.hypot(end.x - inner.x, end.z - inner.z);
+        const length = hypot2(end.x - inner.x, end.z - inner.z);
         if (!(length > 1e-6)) return;
         const dx = (end.x - inner.x) / length;
         const dz = (end.z - inner.z) / length;
@@ -697,7 +717,7 @@ export function* planDeckSheetsJob(
       for (let index = 0; index < points.length - 1; index += 2) {
         const a = points[index];
         const b = points[index + 1];
-        const length = Math.hypot(b.x - a.x, b.z - a.z);
+        const length = hypot2(b.x - a.x, b.z - a.z);
         if (!(length > 1e-6)) continue;
         const nx = (-(b.z - a.z) / length) * half;
         const nz = ((b.x - a.x) / length) * half;
@@ -863,7 +883,7 @@ export function* planDeckSheetsJob(
         // In from the edge: to the left of the way round, which is the paving's side.
         const dx = x[after] - x[before];
         const dz = z[after] - z[before];
-        const length = Math.hypot(dx, dz) || 1;
+        const length = hypot2(dx, dz) || 1;
         const px = x[at] + (dz / length) * RAILING_INSET;
         const pz = z[at] - (dx / length) * RAILING_INSET;
         // The deck's height where the post stands, not at the edge beside it: a deck that

@@ -30,6 +30,7 @@ import * as THREE from 'three';
 import { droppedAt, KERB_DROP, withKerbDropVertices, type KerbDrop } from './kerbDrops';
 import { outlinePlace, outlineProbe, type Box, type OutlinePlace, type Polygon } from './polygonOps';
 import { triangulateOnGroundJob, type SurfaceGround, type SurfaceTriangles } from './roadSurfaceMesh';
+import { hypot2, hypot3 } from '@/world/hypot';
 
 /** How far the kerb stands above the carriageway: subtle enough that the paving behind
  * it slopes gently to meet the ground. */
@@ -225,7 +226,7 @@ export function* buildSidewalkPieceJob(
   for (let at = 0; at < kerbEdges.length; at += 2) {
     const a = kerbEdges[at], b = kerbEdges[at + 1];
     const dx = x[b] - x[a], dz = z[b] - z[a];
-    const length = Math.hypot(dx, dz) || 1;
+    const length = hypot2(dx, dz) || 1;
     // The paving's triangle faces up running a to b, so the paving lies to this side.
     const nx = dz / length, nz = -dx / length;
     inward[at] = nx;
@@ -241,7 +242,7 @@ export function* buildSidewalkPieceJob(
     const nx = inward[at], nz = inward[at + 1];
     for (const index of [kerbEdges[at], kerbEdges[at + 1]]) {
       if (meets[index] === 2) {
-        const length = Math.hypot(sumX[index], sumZ[index]);
+        const length = hypot2(sumX[index], sumZ[index]);
         const mx = length > 1e-9 ? sumX[index] / length : nx;
         const mz = length > 1e-9 ? sumZ[index] / length : nz;
         const scale = Math.min(MAX_MITER, 1 / Math.max(1 / MAX_MITER, mx * nx + mz * nz));
@@ -381,7 +382,7 @@ export function* sidewalkGeometryJob(pieces: readonly SidewalkPiece[]): Generato
       }
     }
     for (let at = fromVertex * 3; at < toVertex * 3; at += 3) {
-      const length = Math.hypot(normals[at], normals[at + 1], normals[at + 2]);
+      const length = hypot3(normals[at], normals[at + 1], normals[at + 2]);
       if (length > 0) {
         normals[at] /= length;
         normals[at + 1] /= length;
@@ -427,7 +428,7 @@ export function* sidewalkGeometryJob(pieces: readonly SidewalkPiece[]): Generato
       const kind = face < piece.kerbFaces ? 1 : 2;
       // Stones along the face: its own direction, measured from the world's origin so two
       // faces in a line carry one row of joints.
-      const length = Math.hypot(bx - ax, bz - az) || 1;
+      const length = hypot2(bx - ax, bz - az) || 1;
       const ux = (bx - ax) / length;
       const uz = (bz - az) / length;
       if (stones && kind === 1) {
