@@ -19,6 +19,7 @@ import { CATEGORY_ALL, CATEGORY_CAR } from '@/physics/types';
 import { createSedanState, SEDAN_TUNE, stepSedan, type SedanState, type SedanTune } from './gtaSedanPhysics';
 import { createDoorState, stepDoor, type DoorState } from './gtaVehicleDoors';
 import { GTA_VEHICLE_SCALE, GTA_VEHICLES, type GtaVehicleKind } from './gtaVehicleCatalog';
+import { trafficModelLabel } from './trafficVehicles';
 import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
 import { TRAFFIC_WHEEL_RADIUS, type VisualWheel } from './trafficVehicles';
 import { prepareWinnebagoScene, stepCamperParts, type CamperState } from './winnebagoModel';
@@ -164,6 +165,14 @@ export function createTrafficVehicle(
   return buildGtaVehicle('traffic', scene, id, metadata, null, visualWheels, modelFile);
 }
 
+/** Human-readable vehicle title for HUD prompts and inspection. */
+export function gtaVehicleDisplayLabel(vehicle: Pick<GtaVehicle, 'kind' | 'modelFile'>): string {
+  if (vehicle.kind === 'traffic') {
+    return trafficModelLabel(vehicle.modelFile) ?? GTA_VEHICLES.traffic.label;
+  }
+  return GTA_VEHICLES[vehicle.kind].label;
+}
+
 /** Builds the group, rigid body and gear around a scene and its metadata, in metres. */
 function buildGtaVehicle(
   kind: GtaVehicleKind, scene: THREE.Object3D, id: string, metadata: GtaVehicleMetadata,
@@ -171,11 +180,12 @@ function buildGtaVehicle(
 ): GtaVehicle {
   const definition = GTA_VEHICLES[kind];
   const scale = definition.scale;
+  const title = kind === 'traffic' ? (trafficModelLabel(modelFile) ?? definition.label) : definition.label;
   const group = new THREE.Group();
   group.name = `gta-vehicle:${kind}`;
   group.add(scene);
   group.userData[INSPECTION_USER_DATA_KEY] = {
-    id: `runtime:${id}`, category: 'vehicle', title: definition.label, source: 'runtime', properties: { kind },
+    id: `runtime:${id}`, category: 'vehicle', title, source: 'runtime', properties: { kind },
   } satisfies WorldInspectionRecord;
 
   const body = createBody({

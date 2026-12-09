@@ -63,6 +63,12 @@ export function libraryModelNames(models: readonly TrafficModel[] = TRAFFIC_MODE
   });
 }
 
+/** Human-readable title for an ambient traffic model file, or null if unknown. */
+export function trafficModelLabel(modelFile: string | null): string | null {
+  if (!modelFile) return null;
+  return TRAFFIC_MODELS.find((model) => model.file === modelFile)?.label ?? null;
+}
+
 function toRoman(value: number): string {
   return ['', 'I', 'II', 'III', 'IV', 'V'][value] ?? String(value);
 }

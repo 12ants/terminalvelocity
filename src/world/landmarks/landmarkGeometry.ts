@@ -236,8 +236,20 @@ export function transformLandmarkGeometry(
   const featureIdAttr = geometry.getAttribute('_feature_id_rgba4444');
   if (featureIdAttr && !geometry.getAttribute('color')) {
     const colors = decodeFeatureIdRgba4444(featureIdAttr);
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    decodedVertexColors = true;
+    // Textured landmarks can carry _feature_id_rgba4444 with 0x0000 in the lower
+    // 16 bits (part ID only, no per-vertex color); enabling vertexColors then
+    // multiplies the texture by (0, 0, 0) and turns the building black.
+    let hasNonBlackColor = false;
+    for (let i = 0; i < colors.length; i += 1) {
+      if (colors[i] > 0) {
+        hasNonBlackColor = true;
+        break;
+      }
+    }
+    if (hasNonBlackColor) {
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      decodedVertexColors = true;
+    }
   }
 
   if (!normal) {
