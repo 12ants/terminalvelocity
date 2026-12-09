@@ -8,6 +8,11 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-09: a footpath a ramp lifts comes down off it at 12% unless it is a street's
+  sidewalk, read from the geometry (`roads/sidewalkWays.ts`: beside a carriageway, along
+  it, for most of its length), which keeps the road's 6%; round Västerbron north 27% less
+  of the park's paths stands half a metre or more over the lawn
+  ([log](logs/2026-12-09-sidewalks-and-park-paths.md)).
 - 2026-12-09: a teleport out of the world on screen loads the world round the destination at
   once and builds it ground-first: data and ground heights 5.1-5.7 s after the teleport
   (12.5 s before), ground in at 7.5 s, before anything over it
