@@ -435,6 +435,16 @@ export interface RoadSurfaceOptions {
   offload?: SurfaceTileOffload | null;
 }
 
+/** A plan begun: the tiles the cache does not have already sent to the workers, if there
+ * are any, and nothing laid out yet. */
+export interface RoadSurfacePlanning {
+  /** The plan, in slices: waits a frame at a time for whatever the workers have not
+   * answered, and plans here what they cannot. Run once. */
+  finish(): Generator<void, RoadSurfacePlan, void>;
+  /** Drops what the workers have not planned, for a build given up before it finishes. */
+  cancel(): void;
+}
+
 /**
  * The carriageway and the paths of every tile any way or area reaches, a tile a slice.
  * With a `focus`, only the tiles within its radius.
@@ -443,8 +453,26 @@ export function* planRoadSurfaceJob(
   ways: readonly SurfaceWay[],
   options: RoadSurfaceOptions = {},
 ): Generator<void, RoadSurfacePlan, void> {
-  const byKey = new Map<string, PlannedTile>();
-  const tiles: PlannedTile[] = [];
+  return yield* beginRoadSurfacePlan(ways, options).finish();
+}
+
+/** A tile to lay out, with what the cache has kept of it. */
+interface PlanEntry {
+  key: string;
+  box: Box;
+  runs: SurfaceWay[];
+  areas: SurfaceArea[];
+  signature: number;
+  kept: PlannedTile | null;
+}
+
+/**
+ * `planRoadSurfaceJob` in two halves, so a build can do other work while the workers plan:
+ * begun as soon as the ways are known, finished where the plan is first needed. Begun is
+ * cheap and unsliced (which tiles, and what the cache has of them); all the clipping is in
+ * the workers or in `finish`.
+ */
+export function beginRoadSurfacePlan(ways: readonly SurfaceWay[], options: RoadSurfaceOptions = {}): RoadSurfacePlanning {
   const { focus, cache, offload } = options;
   const byTile = new Map<string, { ix: number; iz: number; runs: SurfaceWay[]; areas: SurfaceArea[] }>();
   for (const [key, { ix, iz, runs }] of runsByTile(ways)) byTile.set(key, { ix, iz, runs, areas: [] });
@@ -455,7 +483,7 @@ export function* planRoadSurfaceJob(
   }
   // Every tile first, with what the cache has kept of it, so the ones it has not can be
   // sent off together; then laid out in this order, as one pass over them would have.
-  const entries: Array<{ key: string; box: Box; runs: SurfaceWay[]; areas: SurfaceArea[]; signature: number; kept: PlannedTile | null }> = [];
+  const entries: PlanEntry[] = [];
   for (const [key, { ix, iz, runs, areas }] of byTile) {
     const box: Box = {
       minX: ix * SURFACE_TILE, minZ: iz * SURFACE_TILE, maxX: (ix + 1) * SURFACE_TILE, maxZ: (iz + 1) * SURFACE_TILE,
@@ -469,7 +497,6 @@ export function* planRoadSurfaceJob(
     const cached = cache?.tiles.get(key);
     entries.push({ key, box, runs, areas, signature, kept: cached && cached.signature === signature ? cached.tile as PlannedTile : null });
   }
-  const shapes = new Array<TileShapes | undefined>(entries.length);
   const missing: number[] = [];
   for (let at = 0; at < entries.length; at += 1) if (!entries[at].kept) missing.push(at);
   // Not sent at all to be run straight through: the workers would plan what this thread
@@ -477,6 +504,22 @@ export function* planRoadSurfaceJob(
   const request = offload && missing.length >= OFFLOAD_MIN_TILES && !offload.mustFinishNow()
     ? offload.plan(missing.map((at) => ({ box: entries[at].box, runs: entries[at].runs })))
     : null;
+  return {
+    finish: () => finishRoadSurfacePlanJob(entries, missing, request, offload ?? null, cache ?? null),
+    cancel: () => request?.cancel(),
+  };
+}
+
+function* finishRoadSurfacePlanJob(
+  entries: readonly PlanEntry[],
+  missing: readonly number[],
+  request: SurfaceTileRequest | null,
+  offload: SurfaceTileOffload | null,
+  cache: SurfaceTileCache | null,
+): Generator<void, RoadSurfacePlan, void> {
+  const byKey = new Map<string, PlannedTile>();
+  const tiles: PlannedTile[] = [];
+  const shapes = new Array<TileShapes | undefined>(entries.length);
   if (request) {
     // Unpacking a tile is a fraction of planning one, but a few dozen of them are a frame:
     // a slice each, taken as they come in rather than all once the last has.

@@ -16,6 +16,8 @@ chosen:
 3. Pure micro-optimizations that leave every `perf:build` fingerprint unchanged.
 4. Web Worker offload of the road-surface planning.
 
+Then, asked to continue: the build no longer waits idle on those workers (section 5).
+
 ## 1. Clipper in WebAssembly
 
 `js-angusj-clipper@1.3.1` is the same C++ Clipper 6.4.2 compiled with Emscripten. Bound
@@ -67,6 +69,8 @@ box)`, a function of its runs and box alone, so a worker can make them.
 - **Falls back without a sound**: a flushed build (`scheduler.isFlushing()`, new) never
   sends anything, because flush never returns to the event loop for an answer to come in.
   Node has no `Worker`. A worker that errors is let go, and its tiles are planned here.
+  The curtained first load is pumped rather than flushed (since the ground-first load of
+  the same day), so it uses the workers too: 527 tiles at Nacka.
 - **The worker imports the planner dynamically**, after setting its handler. A module
   worker takes messages from the moment its top-level await starts, and one arriving
   before a handler exists is dropped. Workers are ES modules now (`worker.format: 'es'`
@@ -98,13 +102,34 @@ builds averaged 1.86 s against 1.98 s over three alternating pairs; cold and str
 builds are within the bench's noise. Small, as micro-optimizations go: what is left is
 spread thin.
 
+## 5. Planning while the build draws the decks
+
+A temporary log showed the build waiting on the workers with nothing else to do: 273 ms
+for the first load's 527 tiles and 341 ms (three frames) for a teleport's 437, and the
+plan is not read until the surface is drawn, some 300 lines of the build later (platforms,
+steps, piers, the deck meshes and their railings, the road drape). `beginRoadSurfacePlan`
+sends the tiles where the plan used to be made, and its `finish()` collects them where the
+surface is drawn; `planRoadSurfaceJob` is the two back to back. A build given up in between
+cancels the plan from `rebuildAllJob`'s cleanup (`SurfaceBuild.surfacePlanning`), so the
+workers do not plan for nobody ahead of the next build's tiles.
+
+Three alternating pairs against the previous commit, same teleport: the rebuild swapped in
+at 15.7-16.7 s (16.2 average) against 16.1-17.1 s (16.7), main-thread script 3.4-3.8 s
+against 3.8-3.9 s. The first load's curtain (18-20 s from navigation) did not move: data
+and shaders are most of it.
+
+What is left on the main thread does not suit workers. Every Clipper call still made there
+comes to about 185 ms of a teleport's rebuild (dev-build profile); the sidewalk tiles are
+20 ms of it. The biggest stages left are the deck sheets (339 ms, most of it their sidewalks
+and slabs triangulated onto the ground), the parks' drape onto the elevation lattice
+(216 + 160 ms) and the surface's triangulation over the banks (198 ms). Each asks the
+ground's heights as it goes, which a worker does not have.
+
 ## Trade-offs and things left undone
 
-- The build waits on the surface workers and does nothing else meanwhile; starting them
-  before the ground and collecting them after would overlap the two.
 - Only the road surface's tiles go to workers. The sidewalks, the deck sheets and the road
-  mesh's partition along the banks still clip on the main thread.
-- The first, flushed load plans every tile on the main thread.
+  mesh's partition along the banks still clip on the main thread (section 5: about 185 ms
+  of a teleport's rebuild, interleaved with height queries).
 - `hypot2`/`hypot3` match V8 to the bit. In other engines they are as accurate as their own
   `Math.hypot` but not identical to it, which nothing depends on.
 - Every browser figure is SwiftShader on 4 cores. The worker gain should be larger with a
@@ -113,19 +138,19 @@ spread thin.
 ## Verification
 
 ```
-pnpm check       # lint clean, typecheck clean, Vitest 323 files, 3759 passed, 3 skipped
+pnpm check       # lint clean, typecheck clean, Vitest 323 files, 3761 passed, 3 skipped
 pnpm test:lean   # check as above, then 10 @lean Playwright specs passed (8.7 min)
 pnpm perf:build  # fingerprints 598aa5c5 099210f7 3e51c01c f507538f
 pnpm build       # ok; surfacePlan.worker 0.5 kB + surfacePlanProtocol chunk 198 kB
 ```
 
 New tests: `tests/world/roads/surfacePlanClient.test.ts` (a plan through fake workers equals
-the plan made here, flushed partway, with a worker crashing, cancelled, and with no
-workers), `tests/world/hypot.test.ts` (bit equality with `Math.hypot`), two
+the plan made here, flushed partway, with a worker crashing, cancelled, begun and finished
+apart, and with no workers), `tests/world/hypot.test.ts` (bit equality with `Math.hypot`), two
 `isFlushing` cases in `tests/world/buildScheduler.test.ts`.
 
 ## Follow-ups
 
-- Overlap the surface workers with the ground's build (todo/performance.md).
-- Move the sidewalks' and deck sheets' clipping to the same pool if they show up next.
 - A hardware-GPU capture of a streamed rebuild, with and without workers.
+- The stages that now lead a rebuild's main-thread time (section 5) need the ground's
+  heights; moving them off the main thread means giving a worker the elevation lattice.

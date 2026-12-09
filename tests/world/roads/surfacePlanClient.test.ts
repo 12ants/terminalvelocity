@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  beginRoadSurfacePlan,
   planRoadSurface,
   planRoadSurfaceJob,
   planTileSidewalk,
@@ -27,6 +28,7 @@ class FakeWorker implements SurfacePlanWorkerLike {
   onerror: ((event: ErrorEvent) => void) | null = null;
   readonly inbox: SurfacePlanRequest[] = [];
   answered = 0;
+  tilesAnswered = 0;
   cancels = 0;
   terminated = false;
 
@@ -51,6 +53,7 @@ class FakeWorker implements SurfacePlanWorkerLike {
     if (!request) return;
     const response = answerSurfacePlan(request);
     this.answered += 1;
+    this.tilesAnswered += request.tiles.length;
     this.onmessage?.({ data: structuredClone(response, { transfer: responseTransfers(response) }) } as MessageEvent<SurfacePlanResponse>);
   }
 
@@ -210,6 +213,27 @@ describe('road surface planned by workers', () => {
     expect(request!.settled()).toBe(true);
     expect(request!.take(0)).toBeUndefined();
     expect(workers[0].terminated).toBe(true);
+  });
+
+  it('plans while the build does other work, and finishes without waiting', () => {
+    const expected = planRoadSurface(town());
+    const { client, workers } = pool(2);
+    const planning = beginRoadSurfacePlan(town(), { offload: offloadTo(client) });
+    // Sent when begun, answered while the build draws something else.
+    expect(workers.every((worker) => worker.inbox.length > 0)).toBe(true);
+    for (const worker of workers) worker.answerAll();
+    let waited = 0;
+    const actual = drive(planning.finish(), [], () => { waited += 1; });
+    expectSamePlan(actual, expected);
+    // Every slice was a tile's unpacking; none was spent waiting on a worker.
+    expect(waited).toBe(workers.reduce((sum, worker) => sum + worker.tilesAnswered, 0));
+  });
+
+  it('drops what the workers have not planned when a begun plan is given up', () => {
+    const { client, workers } = pool(2);
+    const planning = beginRoadSurfacePlan(town(), { offload: offloadTo(client) });
+    planning.cancel();
+    expect(workers.every((worker) => worker.cancels === 1 && worker.inbox.length === 0)).toBe(true);
   });
 
   it('deals a plan\'s batches round the workers at once', () => {

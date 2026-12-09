@@ -15,7 +15,7 @@ import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/c
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
-import { createSurfaceTileCache, onCarriageway, planRoadSurfaceJob, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, type RoadSurfacePlan, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
+import { beginRoadSurfacePlan, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
@@ -1132,6 +1132,10 @@ interface SurfaceBuild {
   /** The flights of steps this build drew (stairways.ts), to stand on: null on flat
    * ground or with none in range. */
   stairs: StairFooting | null;
+  /** The road surface between being begun and finished: its tiles with the workers while
+   * the build draws the decks, held here so a build given up in between drops them rather
+   * than leaving the workers planning for nobody ahead of the next build's tiles. */
+  surfacePlanning?: RoadSurfacePlanning | null;
   /** Run once the ground is built, with nothing over it yet: a previewed build goes into
    * the scene here (RebuildOptions.preview). */
   groundIn?: () => BuildJob;
@@ -3616,7 +3620,10 @@ export function createThreeWorld(
       const visibleSet = new Set(visibleRoads);
       const mouths = passageMouths(visibleRoads, nearbyRoads.filter((road) => !visibleSet.has(road)));
       yield;
-      surfacePlan = yield* planRoadSurfaceJob([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, areas: squares, offload: surfaceOffload });
+      // Begun here and finished where the surface is drawn, below: in between, the workers
+      // plan its tiles while this thread draws the platforms, steps and decks.
+      const surfacePlanning = beginRoadSurfacePlan([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, areas: squares, offload: surfaceOffload });
+      staging.surfacePlanning = surfacePlanning;
       // The map's platforms, raised by the track along them (platforms.ts).
       const platformsInRange = [
         ...(data.plazas ?? []),
@@ -3912,6 +3919,8 @@ export function createThreeWorld(
       yield;
       yield* prepareRoadElevationQueriesJob(roadElevationProfiles, 0);
 
+      surfacePlan = yield* surfacePlanning.finish();
+      staging.surfacePlanning = null;
       // The surface itself: the carriageway and the paths, a mesh a block of tiles. Built
       // over the relief and, with real elevation, cut onto the ground's own triangles like
       // every ground layer.
@@ -5173,6 +5182,7 @@ export function createThreeWorld(
       refreshAnimation();
     } finally {
       rebuildingAll = false;
+      staging.surfacePlanning?.cancel();
       if (!committed) {
         note('build', () => `full rebuild abandoned after ${scheduler.stepsRun()} slices`);
         if (previewStaging === staging) {
