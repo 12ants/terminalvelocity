@@ -30,6 +30,17 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   ([log](../logs/2026-12-08-ramp-ends-railings-deck-curves.md)): grade bends off the ground
   are rounded (`deckCurves.ts`); the north carriageways' creases went from 14 (up to 0.086)
   to 3 (at most 0.043).
+- **Deck sheet cells cancel over seams** (2026-12-09,
+  [log](../logs/2026-12-09-ground-worker-sidewalks-bridge-decks.md)). A sheet is cut at each
+  way's samples by one cell per way for every other stretch; where two ways' cells overlap
+  over a seam they cancel under the partition's even-odd rule, and a piece runs from one
+  way's kerb to the other's. The top is now fitted to the blend (5 cm), which splits those
+  pieces, and doubled central Stockholm's deck triangles (21,500 to 47,000). Cuts that
+  survive the overlap would let the fit split far less.
+- **Tunnel digs make V troughs in bridge ramps** at Tegelbacken (2026-12-09): four trunk
+  ways tagged bridge are dug into the Klara tunnel's approach, at the road grade down and
+  up again (a 12% change of grade at the bottom). `deckCurves.ts` rounds only bends off
+  the ground; rounding a dug sag would raise its bottom into the dig's cap.
 - **Plain ways crossing at two heights off the ground** (seen 2026-12-08 at Västerbron
   north, about (-8218, -1069); re-measured 2026-12-09). Not two bridges, as first noted:
   footway 45188260 and road 13000 are both plain layer-0 ways that the approach ramp lifted

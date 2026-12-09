@@ -86,7 +86,8 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   tiles are planned in workers while the build draws the decks; every Clipper call still
   on the main thread comes to about 185 ms of a teleport's rebuild (the sidewalk tiles
   20 ms of it). The stages that lead now are the deck sheets (339 ms, mostly their sidewalks
-  and slabs triangulated onto the ground), the parks' drape onto the elevation lattice
+  and slabs triangulated onto the ground; since 2026-12-09 their top is fitted to its
+  heights, 8% more over central Stockholm's 24 sheets), the parks' drape onto the elevation lattice
   (216 + 160 ms) and the surface's triangulation over the banks (198 ms), each asking the
   ground's heights as it goes. Moving them off the main thread means handing a worker the
   elevation lattice and the relief. Measured under SwiftShader only, where the workers
