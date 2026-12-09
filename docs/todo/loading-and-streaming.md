@@ -44,6 +44,11 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
   planning and Clipper in a Web Worker; per-tile surface outlines cached across
   snapshots; fewer short-lived arrays in the surface jobs
   ([log](../logs/2026-12-07-roads-level-tunnels-load.md)).
+- **Ground first, 2026-12-09** ([log](../logs/2026-12-09-ground-first-load.md)): data 1.8-2.6 s,
+  ground 2.2-3.1 s, built 6.4-7.6 s (Nacka, SwiftShader, warm). Left: the first preview
+  frame of each new layer is 1-3 s under SwiftShader (its buffers and draw routines), paid
+  once; the roads-only stage now often passes between preview frames. Water goes in with
+  the landuse, so for that moment the ground carved under it shows as a dip.
 - **The first frame of the first world is still one long frame** (about 4 s under
   SwiftShader, 2026-11-29): the GPU side uploads 23 MB of buffers and, under SwiftShader,
   compiles its draw routines on the first draw. Program links and uniform lookups are

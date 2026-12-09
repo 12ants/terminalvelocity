@@ -868,6 +868,8 @@ const APPROACH_ABANDON_DISTANCE = 12;
 /** Scratch for the cabin walker's pose; nothing holds on to either between statements. */
 const _cabinFacing = new THREE.Vector3();
 const _cabinRotation = new THREE.Quaternion();
+/** Scratch for the point the camera frames behind the first curtain (see its use). */
+const _curtainSubject = new THREE.Vector3();
 
 /** Where a walker stands to step into a camper's side door, in the world. On the ground
  * plane of the body's origin; callers that need the ground under it ask for it. */
@@ -1260,6 +1262,8 @@ const PREVIEW_FRAME_INTERVAL_MS = 250;
  * 2026-12-05, Nacka, SwiftShader); there it backs off to a frame every second or two.
  */
 const PREVIEW_DRAW_SHARE = 0.12;
+/** Where a preview frame's pixel is read back to, to wait for the frame (see its use). */
+const previewProbe = new Uint8Array(4);
 /** Share of the loading bar given to fetching and decoding; the rest is the build.
  * Roughly how the two split in practice on a cold start. */
 const FETCH_PROGRESS_SHARE = 0.4;
@@ -2132,6 +2136,9 @@ function WorldScene({
   const lastPreviewFrameAtRef = useRef(0);
   /** The wait before the next preview frame (PREVIEW_DRAW_SHARE). */
   const previewFrameGapRef = useRef(PREVIEW_FRAME_INTERVAL_MS);
+  /** Draw calls of the last preview frame, and whether it was the first with a new layer. */
+  const previewCallsRef = useRef(0);
+  const previewGainedRef = useRef(false);
   /**
    * The opening ride runs exactly once per runtime, whatever happens to it: 'pending'
    * until the first world is on screen, 'running' while the route is being resolved,
@@ -6984,6 +6991,15 @@ function WorldScene({
       // A wall pulled in on the way here says nothing about the next boom.
       boomOcclusionRef.current.limit = Infinity;
     } else {
+      // Behind the first curtain nobody has been placed yet (standAtStart, at commit): the
+      // subject is the car the runtime starts with, at the origin and a literal zero, which
+      // on real ground is under it (31 m at Nacka). Framed there, the boom was clamped up to
+      // the ground and looked straight down into it, and the ground that goes in first
+      // under the title showed as one flat patch of colour. Framed on the ground over it,
+      // it shows the start as the player will meet it.
+      const subject = behindCurtain
+        ? _curtainSubject.set(active.position.x, Math.max(active.position.y, groundHeightAt(active.position.x, active.position.z)), active.position.z)
+        : active.position;
       // Aboard, the hand-over rides in the bus's frame, so the cabin turning under it
       // carries the start pose round with it; anything else just travels with its body.
       const blendFrameYaw = control.mode === 'bus' && bus ? bus.rotation.y : 0;
@@ -6994,7 +7010,7 @@ function WorldScene({
         // cameraBlend.ts); carried with the bus it would be jerked up to the bus's speed.
         const lens = state.camera as THREE.PerspectiveCamera;
         cameraBlendRef.current = beginCameraBlend(
-          state.camera, lens.isPerspectiveCamera ? lens.fov : playerFov, active.position, blendFrameYaw,
+          state.camera, lens.isPerspectiveCamera ? lens.fov : playerFov, subject, blendFrameYaw,
           { worldFixed: cinematicShotRef.current.planted },
         );
       }
@@ -7006,7 +7022,7 @@ function WorldScene({
       const framedRig = applyCameraSettings(
         rig, lookPitchDeg === 0 ? control.camera : { ...control.camera, pitch: control.camera.pitch + lookPitchDeg },
       );
-      const placement = resolveCameraPlacement(control.cameraMode, framedRig, active.position, activeHeading);
+      const placement = resolveCameraPlacement(control.cameraMode, framedRig, subject, activeHeading);
       // Read off the subject being framed, not the player's mode: aboard, the camera
       // frames the bus (or the cabin moving at its speed), whatever the rider is doing.
       const subjectSpeed = cameraSubject.kind === 'bus' || cameraSubject.kind === 'rider'
@@ -7027,7 +7043,7 @@ function WorldScene({
         directed = directCinematicShot(cinematicDirectorRef.current, {
           nowMs: time,
           subjectKey: cameraSubject.kind,
-          position: active.position,
+          position: subject,
           heading: activeHeading,
           speed: subjectSpeed,
           rig: framedRig,
@@ -7064,7 +7080,7 @@ function WorldScene({
       const pose = stepFollowCamera(followCameraRef.current, {
         // A new subject is a new boom: re-seeded from the camera, so it sweeps across.
         key: cameraSubject.kind,
-        anchor: active.position,
+        anchor: subject,
         // Aboard, the boom is held in the bus's frame, so the cabin turning carries the
         // camera round with it instead of swinging it out through a side wall.
         frameYaw: aboard ? bus!.rotation.y : 0,
@@ -7097,7 +7113,7 @@ function WorldScene({
       // After the clamps, onto the camera rather than the pose: the follower keeps easing
       // toward the rig undisturbed, and the blend only decides how much of that to show.
       if (cameraBlendRef.current) {
-        stepCameraBlend(cameraBlendRef.current, state.camera, active.position, blendFrameYaw, Math.min(rawDelta, 0.1));
+        stepCameraBlend(cameraBlendRef.current, state.camera, subject, blendFrameYaw, Math.min(rawDelta, 0.1));
       }
       // Last, and onto the camera rather than the pose: the pose is what next frame
       // eases from, and a shake folded into it would stop being a function of the clock.
@@ -7590,9 +7606,28 @@ function WorldScene({
       const now = performance.now();
       if (now - lastPreviewFrameAtRef.current < previewFrameGapRef.current) return;
       state.gl.render(state.scene, state.camera);
+      // Waited out, so the gap below is set from what the frame really cost: render() only
+      // queues the draw, a few milliseconds whatever it holds, and finish() does not wait in
+      // Chrome. Unmeasured, preview frames went on being queued four a second at 100-1000 ms
+      // of SwiftShader each; the GPU process fell behind, the page got eight animation frames
+      // a second and the build a pump per frame, and the first load took 18-25 s for 2.6 s of
+      // build (Nacka, 2026-12-09). A pixel read back cannot come before the frame is done.
+      const gl = state.gl.getContext();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, previewProbe);
       const end = performance.now();
       lastPreviewFrameAtRef.current = end;
-      previewFrameGapRef.current = Math.max(PREVIEW_FRAME_INTERVAL_MS, (end - now) / PREVIEW_DRAW_SHARE);
+      // The first frame to draw a layer the preview has just gained also pays its buffers'
+      // upload and, under SwiftShader, its draw routines' compile (1-3 s against 120 ms
+      // after): paid once, and otherwise by the first frame after the commit. Spaced by that,
+      // the next frame came after the build was done. So one frame more soon, which is the
+      // frame's own cost, and the share from there.
+      const calls = state.gl.info.render.calls;
+      const gained = calls !== previewCallsRef.current && !previewGainedRef.current;
+      previewCallsRef.current = calls;
+      previewGainedRef.current = gained;
+      previewFrameGapRef.current = gained
+        ? PREVIEW_FRAME_INTERVAL_MS
+        : Math.max(PREVIEW_FRAME_INTERVAL_MS, (end - now) / PREVIEW_DRAW_SHARE);
       return;
     }
     programPrimerRef.current?.pump(FRAME_PRIME_BUDGET_MS, false);

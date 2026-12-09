@@ -160,7 +160,7 @@ describe('Three.js world geometry', () => {
       expect(scene.getObjectByName('world:maplibre')).toBeUndefined();
     });
 
-    it('shows a previewed world once its surfaces are in, the old one out of sight meanwhile', () => {
+    it('shows a previewed world from its ground on, the old one out of sight meanwhile', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
       world.replace(worldData('open'));
@@ -170,15 +170,20 @@ describe('Three.js world geometry', () => {
 
       let guard = 0;
       while (!world.previewing() && world.pump(0) && guard < 10_000) guard += 1;
-      // Ground, landuse, water and ground roads are in together; street details and buildings arrive over them.
+      // The ground is in, and nothing has been laid over it yet.
       expect(world.previewing()).toBe(true);
       expect(world.isBuilding()).toBe(true);
       const staged = scene.getObjectByName('world:maplibre');
       expect(staged?.getObjectByName('world:ground')).toBeDefined();
-      expect(staged?.getObjectByName('world:roads')?.children.length).toBeGreaterThan(0);
-      expect(staged?.getObjectByName('world:buildings-layer')).toBeUndefined();
+      expect(staged?.getObjectByName('world:roads')).toBeUndefined();
       expect(before?.parent).toBeNull();
       expect(worldRoots(scene)).toEqual([staged]);
+
+      // The surfaces laid on it go in together, ahead of the street and the buildings.
+      while (!staged?.getObjectByName('world:roads') && world.pump(0) && guard < 10_000) guard += 1;
+      expect(world.previewing()).toBe(true);
+      expect(staged?.getObjectByName('world:roads')?.children.length).toBeGreaterThan(0);
+      expect(staged?.getObjectByName('world:buildings-layer')).toBeUndefined();
 
       while (world.pump(0) && guard < 10_000) guard += 1;
       // Street details and buildings went in over the surfaces, and the build is the world.
