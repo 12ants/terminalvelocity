@@ -158,7 +158,7 @@ import { BUS_DIMENSIONS, BUS_SCALE, laneShift } from '@/game/vehicles/busGeometr
 import { inferDrivingSide } from '@/world/roads/drivingSide';
 import { createWorldDataCache } from '@/world/worldDataCache';
 import { predictStreamCenter, streamLeadMeters } from '@/world/streamPrediction';
-import { STREAM_RESTREAM_DISTANCE, shouldRestream } from './streamRestream';
+import { RESTREAM_COVERAGE_SAFE, STREAM_RESTREAM_DISTANCE, shouldRestream } from './streamRestream';
 import {
   BUS_DOOR_BACK_Z,
   BUS_DOOR_FRONT_Z,
@@ -2104,6 +2104,7 @@ function WorldScene({
     center: { lng: number; lat: number },
     streaming: boolean,
     corridor?: WorldDataCorridor,
+    teleport?: boolean,
   ) => void>(() => {});
   const lastLoadRef = useRef<{
     source: WorldSource;
@@ -2133,6 +2134,8 @@ function WorldScene({
   const lastBuildProgressAtRef = useRef(0);
   /** Whether the load under the curtain has its ground in the scene (RuntimeStatus.groundShown). */
   const groundShownRef = useRef(false);
+  /** Whether the load in flight is a teleport's (loadWorldUnder), until its world commits. */
+  const teleportLoadRef = useRef(false);
   const lastPreviewFrameAtRef = useRef(0);
   /** The wait before the next preview frame (PREVIEW_DRAW_SHARE). */
   const previewFrameGapRef = useRef(PREVIEW_FRAME_INTERVAL_MS);
@@ -2976,6 +2979,9 @@ function WorldScene({
       center: { lng: number; lat: number },
       streaming: boolean,
       corridor?: WorldDataCorridor,
+      /** A streamed load for a player just set down outside the world on screen: built
+       * ground-first over the old one, as a first load is (RebuildOptions.preview). */
+      teleport = false,
     ) => {
       const request = ++generationRef.current;
       cancelSoon(curtainPumpTimerRef.current);
@@ -2987,6 +2993,7 @@ function WorldScene({
         markLoadStage('start');
       }
       lastLoadRef.current = { source, center, streaming, corridor };
+      teleportLoadRef.current = teleport;
       worldReadyRef.current = false;
       drawWorldRef.current = streaming;
       groundShownRef.current = false;
@@ -3010,7 +3017,7 @@ function WorldScene({
       groundRequestedRef.current = groundGridKey(groundGrid);
       const loadStartedAt = performance.now();
       const tilesBefore = { ...getTileSourceDiagnostics() };
-      sys('stream', () => `load #${request} (${corridor ? 'bus route corridor' : streaming ? 'streamed' : 'first'}) at `
+      sys('stream', () => `load #${request} (${corridor ? 'bus route corridor' : teleport ? 'teleport' : streaming ? 'streamed' : 'first'}) at `
         + `${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}: snapshot `
         + `${worldDataCache.has(snapshotCacheKey(cacheKey, groundGrid)) ? 'already cached' : 'to load'}, ${groundGrid !== null ? `on a ${describeGroundGrid(groundGrid)}` : 'flat'}`);
       worldDataCacheRef.current.load(
@@ -3065,7 +3072,8 @@ function WorldScene({
         // cancelled one was all of its work thrown away (RebuildOptions.queue).
         // A first load, a teleport or a reload goes in a layer at a time over its ground
         // (RebuildOptions.preview); a streamed world swaps in whole, under the one played in.
-        world.replace(data, { incremental: true, queue: streaming, preview: !streaming });
+        // A teleport's cancels whatever was building: that was for where the player was.
+        world.replace(data, { incremental: true, queue: streaming && !teleport, preview: !streaming || teleport });
         labelsRef.current = data.labels;
         pendingReadyRef.current = {
           request,
@@ -3206,6 +3214,31 @@ function WorldScene({
       world.setRenderOptions(options);
     };
 
+    /**
+     * The world round a player just set down outside the one on screen, loaded now and
+     * built ground-first. Left to the restream, it was a second's check away, centred 420 m
+     * ahead of a player standing still, and swapped in only once its street and buildings
+     * were built too: seconds of the old world, or nothing, round the player, with the
+     * ground arriving last of all. The height comes first anyway: the bodies are set on the
+     * new ground as its data arrives (regroundAfter), before any of it is built.
+     *
+     * Not for a hop inside the world on screen, which a ground-first build would empty back
+     * to bare ground for nothing, nor under the first curtain, whose load it would replace.
+     */
+    const loadWorldUnder = (at: LocalPoint) => {
+      const last = lastLoadRef.current;
+      if (!last || pendingReadyRef.current?.status.mode === 'initial') return;
+      const shown = lngLatToLocal(WORLD_ORIGIN, last.center);
+      if (Math.hypot(at.x - shown.x, at.z - shown.z) <= RESTREAM_COVERAGE_SAFE) return;
+      // Centred on the player, and recorded as the last restream's, so the restream does
+      // not load a second snapshot 420 m ahead of a player who has not moved.
+      streamAnchorRef.current.set(at.x, at.z);
+      restreamPositionRef.current = { x: at.x, z: at.z };
+      restreamCentreRef.current = { x: at.x, z: at.z };
+      preloadCenterRef.current = null;
+      loadWorld('maplibre', localToLngLat(WORLD_ORIGIN, at), true, undefined, true);
+    };
+
     const applyTeleport = (lng: number, lat: number): boolean => {
       if (!canRelocateWorld(busLifecycleRef.current)) {
         sys('game', () => 'teleport refused: the bus ride owns the player');
@@ -3228,6 +3261,7 @@ function WorldScene({
         velocityRef.current = 0;
         boomOcclusionRef.current.limit = Infinity;
         groundSpeedRef.current.reset(local.x, local.z);
+        loadWorldUnder(local);
         return true;
       }
       car.position.x = local.x;
@@ -3267,6 +3301,7 @@ function WorldScene({
       // The boom goes with the body (see followCamera), but a limit set by a wall at the
       // old place would arrive pulled in and spend seconds growing back out.
       boomOcclusionRef.current.limit = Infinity;
+      loadWorldUnder(local);
       return true;
     };
 
@@ -5207,7 +5242,11 @@ function WorldScene({
     const slowFrameBuildBudget = rawDelta > 0.15 && world.isBuildingLocal()
       ? Math.min(120, Math.max(baseBudget, rawDelta * 80))
       : baseBudget;
-    const buildBudget = !behindCurtain && !world.streetLayerCoversAnchor()
+    // A teleport's world too, until it commits: the player stands where nothing of it is
+    // built yet. On the base share its ground took 12 s to go in under SwiftShader, and
+    // the street layer the old snapshot built round the player at once covers the anchor,
+    // so the missing-street share alone never applied.
+    const buildBudget = !behindCurtain && (!world.streetLayerCoversAnchor() || teleportLoadRef.current)
       ? Math.max(baseBudget, missingStreetBudget)
       : slowFrameBuildBudget;
     const pumpStarted = performance.now();
@@ -5236,6 +5275,7 @@ function WorldScene({
     }
     groundShownRef.current = groundShown;
     if (!building && pending && pending.request === generationRef.current) {
+      teleportLoadRef.current = false;
       pendingReadyRef.current = null;
       drawWorldRef.current = true;
       if (pending.status.mode === 'initial' && firstLoadMarksRef.current === 'loading') {

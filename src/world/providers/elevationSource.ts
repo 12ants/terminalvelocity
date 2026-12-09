@@ -301,11 +301,24 @@ export function startSnapshotElevation(
   };
 }
 
+/**
+ * Milliseconds of a sliced job run before the thread is handed back. The jobs yield every
+ * few milliseconds of work or less, and handing back at each yield cost far more than the
+ * work in play: a timer waits behind the frame being drawn, so each yield was a frame.
+ * Under software rendering a teleport's grading was 19 slices of about 2 ms waiting 400 ms
+ * each, 7.5 s with the player stood on the old ground (Nacka, 2026-12-09); a frame's worth
+ * at a time it is a handful of waits.
+ */
+const SLICE_BUDGET_MS = 8;
+
 async function runSliced<V>(job: Generator<void, V, void>, signal: AbortSignal): Promise<V> {
+  let handBackAt = performance.now() + SLICE_BUDGET_MS;
   for (let step = job.next(); ; step = job.next()) {
     if (signal.aborted) throw signal.reason;
     if (step.done) return step.value;
+    if (performance.now() < handBackAt) continue;
     await nextTask();
+    handBackAt = performance.now() + SLICE_BUDGET_MS;
   }
 }
 
@@ -390,13 +403,7 @@ export async function loadWorldElevation(
   await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_ELEVATION_FETCHES, allKeys.length) }, worker));
   if (![...tiles.values()].some(Boolean)) return undefined;
 
-  const runResample = async (job: Generator<void, WorldElevation | null, void>): Promise<WorldElevation | null> => {
-    for (let step = job.next(); ; step = job.next()) {
-      if (signal.aborted) throw signal.reason;
-      if (step.done) return step.value;
-      await nextTask();
-    }
-  };
+  const runResample = (job: Generator<void, WorldElevation | null, void>) => runSliced(job, signal);
 
   const outer = await runResample(resampleElevationJob(origin, outerLattice, tiles, ELEVATION_TILE_ZOOM));
   if (!outer) return undefined;
