@@ -28,6 +28,7 @@ import type { ElevationSampler } from '@/world/terrain/elevation';
 import { roadDatum, structureDatumsJob } from './roadDatum';
 import { deckBends, roundDeckBends } from './deckCurves';
 import { getRoadFamily } from './roadStyle';
+import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
 
 interface RoadStructureInfo {
@@ -412,6 +413,18 @@ export const ROAD_TERRAIN_CLEARANCE = 0.03;
  * park entrance. Terrain is no longer smoothed with it: a road over a mound follows the
  * bank (see drapeRoadPolyline). */
 const ROAD_ELEVATION_MAX_SLOPE = 0.06;
+/**
+ * The same for a path that is not a street's sidewalk, leaving a ramp it meets. At the
+ * road's 6% a park path joined to a bridge's approach stood up to 2.5 m over the lawn for
+ * 40 m on, and each such path lifted the next it joined: 1,867 m of the paths round
+ * Västerbron's north end were half a metre or more off the ground. A sidewalk mapped as a
+ * way of its own keeps the road's grade (sidewalkWays.ts): at this one it dropped away from
+ * the raised road beside it and bared its side.
+ */
+const PATH_ELEVATION_MAX_SLOPE = 0.12;
+/** How far round a path's bounds a carriageway it might run beside is looked for: the
+ * widest carriageway's half-width and SIDEWALK_REACH. */
+const SIDEWALK_SEARCH = 25;
 
 /**
  * How far a pier's deck stands over the water under it. Enough that a body on it is plainly
@@ -1267,9 +1280,33 @@ export function* buildRoadElevationProfilesJob(
    * bounds eroded, both slope-limited, then intersected. The one place a height is ever
    * read from, so the propagation below and the profiles emitted at the end cannot
    * disagree about what a road's surface currently does. */
+  const grades = new Map<string, number>();
+  /** The steepest a road's profile climbs or falls: a carriageway's, or a sidewalk's beside
+   * one, at `maxGrade`; any other path's steeper (PATH_ELEVATION_MAX_SLOPE). Asked only of
+   * the roads a ramp or a dig reaches, and once each. */
+  const gradeOf = (roadId: string): number => {
+    let grade = grades.get(roadId);
+    if (grade !== undefined) return grade;
+    grade = maxGrade;
+    const road = roadById.get(roadId)!;
+    if (getRoadFamily(road.kind) === 'path' && PATH_ELEVATION_MAX_SLOPE > maxGrade) {
+      const near = index.bounds[roadIndexById.get(roadId)!];
+      const carriageways: WorldRoad[] = [];
+      index.grid.forEachNear({
+        minX: near.minX - SIDEWALK_SEARCH, maxX: near.maxX + SIDEWALK_SEARCH,
+        minZ: near.minZ - SIDEWALK_SEARCH, maxZ: near.maxZ + SIDEWALK_SEARCH,
+      }, (other) => {
+        const candidate = index.roads[other];
+        if (getRoadFamily(candidate.kind) !== 'path') carriageways.push(candidate);
+      });
+      if (!runsBesideCarriageway(road, carriageways)) grade = PATH_ELEVATION_MAX_SLOPE;
+    }
+    grades.set(roadId, grade);
+    return grade;
+  };
   const currentHeights = (roadId: string): number[] => {
     const lengths = segLengths.get(roadId)!;
-    const smoothedTarget = maxTwoPass(rawTarget.get(roadId)!, lengths, maxGrade);
+    const smoothedTarget = maxTwoPass(rawTarget.get(roadId)!, lengths, gradeOf(roadId));
     const smoothedCap = erodedCap(roadId, lengths);
     return smoothedTarget.map((value, position) => Math.min(value, smoothedCap[position]));
   };
@@ -1284,10 +1321,10 @@ export function* buildRoadElevationProfilesJob(
    */
   const erodedCap = (roadId: string, lengths: number[]): number[] => {
     const cap = rawCap.get(roadId)!;
-    const overGround = minTwoPass(cap, lengths, maxGrade);
+    const overGround = minTwoPass(cap, lengths, gradeOf(roadId));
     if (!terrainIndex.elevation || !deep.has(roadId) || infoById.get(roadId)!.structure === 'tunnel') return overGround;
     const datum = datumOf.get(roadId)!;
-    const inWorld = minTwoPass(cap.map((height, position) => height + datum[position]), lengths, maxGrade);
+    const inWorld = minTwoPass(cap.map((height, position) => height + datum[position]), lengths, gradeOf(roadId));
     return overGround.map((height, position) => Math.max(height, inWorld[position] - datum[position]));
   };
 
