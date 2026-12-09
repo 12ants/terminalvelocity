@@ -8,6 +8,12 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-09: a tube under thin cover (a street or a building over a shallow dig) keeps its
+  ceiling a roof under the ground, down to 2.6 m headroom (`TUNNEL_MIN_HEADROOM`), so its
+  portal's frame no longer stands out of the grass beside the road (portals over the ground
+  around Slussen 33 to about 11, the worst 4.2 m to 1.8 m); levelling plain ways that cross
+  off the ground was tried and left out
+  ([log](logs/2026-12-09-shallow-tube-roofs-plain-crossings.md)).
 - 2026-12-08: a ramp carried on off the ground by a second way is drawn as one deck with
   it, and a deck that comes down to grade ends square where it lands, so no slab or round
   end lies over the road (ribbon over carriageway at the Nacka interchange 1,143 cells to
