@@ -13,6 +13,11 @@ detail lives in `logs/`; this is the standing summary.
   reflecting it; landmarks collide as their own stepped roof heights on a 2 m grid instead
   of their footprint extruded to the top, so Hötorgsskraporna's podium and the gaps between
   its towers are walkable ([log](logs/2026-12-09-landmark-windows-and-colliders.md)).
+- 2026-12-09: a footpath a ramp lifts comes down off it at 12% unless it is a street's
+  sidewalk, read from the geometry (`roads/sidewalkWays.ts`: beside a carriageway, along
+  it, for most of its length), which keeps the road's 6%; round Västerbron north 27% less
+  of the park's paths stands half a metre or more over the lawn
+  ([log](logs/2026-12-09-sidewalks-and-park-paths.md)).
 - 2026-12-09: Mapbox landmarks with per-vertex feature colors (Hötorgsskraporna among them)
   take their albedo from those colors alone, as Mapbox does, instead of multiplying them by
   the glTF placeholder material, which painted them black; the color word is read by value

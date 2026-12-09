@@ -41,7 +41,17 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   2,760 m; 611 m to 1,053 m over 1.5 m) while leaving 8 of the 11. Several are ways that
   end just on another (under `CROSSING_END_TOUCH`), a T-junction without a node. A fix
   wants the lift to fall off from the crossing rather than raise whole segments, or the
-  ramp's propagation to stop at paths that are not its own sidewalks.
+  ramp's propagation to stop at paths that are not its own sidewalks. A steeper grade for
+  every path leaving a ramp (12% against the roads' 6%) was tried on 2026-12-09 and
+  reverted: it halved the lifted path (1,867 m to 1,014 m over 0.5 m) but left the 11
+  crossings at 11, and the sidewalks mapped as their own ways beside the raised road
+  dropped off it, baring the road's side. Telling a sidewalk from a park path needs a test
+  of its own (the tiles carry no `footway=sidewalk`), such as running beside a carriageway
+  for most of its length. That test is in since 2026-12-09
+  ([log](../logs/2026-12-09-sidewalks-and-park-paths.md)): a path that is not a sidewalk
+  leaves a ramp at 12%, which took the lifted path round Västerbron north from 1,867 m to
+  1,362 m and the crossings from 11 to 10, the worst 2.5 m apart gone. The rest are the
+  crossings themselves, still to do.
 - ~~**Decks and ribbons over the ground's own carriageway**~~ Fixed 2026-12-07
   ([log](../logs/2026-12-07-decks-colliders-railings.md)): a ramp's deck and ribbon are
   drawn only where it leaves the ground (`offGradeSpans`); railings are cut into sections
