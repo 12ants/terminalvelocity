@@ -20,9 +20,9 @@ importers:
       '@react-three/fiber':
         specifier: ^9.7.0
         version: 9.8.2(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.185.1)
-      clipper-lib:
-        specifier: 6.4.2
-        version: 6.4.2
+      js-angusj-clipper:
+        specifier: 1.3.1
+        version: 1.3.1
       maplibre-gl:
         specifier: ^5.24.0
         version: 5.24.1
@@ -771,9 +771,6 @@ packages:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
 
-  clipper-lib@6.4.2:
-    resolution: {integrity: sha512-knglhjQX5ihNj/XCIs6zCHrTemdvHY3LPZP9XB2nq2/3igyYMFueFXtfp84baJvEE+f8pO1ZS4UVeEgmLnAprQ==}
-
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
 
@@ -1020,6 +1017,9 @@ packages:
   jiti@2.7.0:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
+
+  js-angusj-clipper@1.3.1:
+    resolution: {integrity: sha512-/qru4QXxN/gBbQjL4WaFl296YSM8kh5XKpNuNqfZhJ4t4Hw3KeLc5ERj3XHAeLi6pBrqeh6o9PFZUpS3QThEEQ==}
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
@@ -2272,8 +2272,6 @@ snapshots:
 
   chai@6.3.0: {}
 
-  clipper-lib@6.4.2: {}
-
   convert-source-map@2.0.0: {}
 
   cross-spawn@7.1.2:
@@ -2503,6 +2501,8 @@ snapshots:
       - '@types/react'
 
   jiti@2.7.0: {}
+
+  js-angusj-clipper@1.3.1: {}
 
   js-tokens@4.0.0: {}
 
