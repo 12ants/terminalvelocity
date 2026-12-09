@@ -8,11 +8,6 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
-- 2026-12-09: the first load's ground goes in first again, 0.4-0.5 s after its data rather
-  than 2.4-2.9 s, framed on the real ground at the start instead of from under it, and the
-  whole curtained load is built in 6.4-7.6 s rather than 16.7-19.3 s (Nacka, SwiftShader):
-  the preview frames are spaced by what they really cost
-  ([log](logs/2026-12-09-ground-first-load.md)).
 - 2026-12-08: a ramp carried on off the ground by a second way is drawn as one deck with
   it, and a deck that comes down to grade ends square where it lands, so no slab or round
   end lies over the road (ribbon over carriageway at the Nacka interchange 1,143 cells to

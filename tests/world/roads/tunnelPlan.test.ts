@@ -6,6 +6,8 @@ import {
   STREET_COVER_MIN_DEPTH,
   TUNNEL_HEADROOM,
   TUNNEL_LIGHT_SPACING,
+  TUNNEL_MIN_HEADROOM,
+  TUNNEL_ROOF,
   TUNNEL_SHOULDER,
   TUNNEL_WALL_THICKNESS,
   type TunnelPlanContext,
@@ -157,6 +159,38 @@ describe('planTunnels', () => {
     expect(roofed.to).toBeCloseTo(130, 0);
     const portals = result.ends.filter((end) => end.kind === 'portal' && end.centre.z < -1);
     expect(portals.map((end) => Math.round(end.centre.z)).sort((a, b) => a - b)).toEqual([-30, -20]);
+  });
+
+  it('keeps the roof over a shallow dig under the ground, down to a least headroom', () => {
+    const covered: TunnelPlanContext = { groundAt: () => 0, coveredAt: (_x, z) => z >= -30 && z <= -20 };
+    const { plan: result, profiles } = plan([south, tube, north], covered);
+    // The south way runs straight up z from -150, so a point's z + 150 is its distance along.
+    const floorAt = (z: number) => sampleRoadElevation(profiles.get('south')!, z + 150);
+    const roofed = result.ceilings.filter((ceiling) => ceiling.roadId === 'south');
+    expect(roofed.length).toBeGreaterThan(0);
+    let lowered = 0;
+    for (const ceiling of roofed) {
+      for (const [at, point] of ceiling.points.entries()) {
+        const headroom = ceiling.heights[at] - floorAt(point.z);
+        expect(headroom).toBeGreaterThanOrEqual(TUNNEL_MIN_HEADROOM - 1e-6);
+        expect(headroom).toBeLessThanOrEqual(TUNNEL_HEADROOM + 1e-6);
+        // A roof's thickness under the ground, where that leaves the least headroom.
+        if (headroom > TUNNEL_MIN_HEADROOM + 1e-6) expect(ceiling.heights[at]).toBeLessThanOrEqual(-TUNNEL_ROOF + 1e-6);
+        if (headroom < TUNNEL_HEADROOM - 0.01) lowered += 1;
+      }
+    }
+    expect(lowered).toBeGreaterThan(0);
+    // A portal's ceiling is the tube's, so its headwall runs from the lintel up to the ground
+    // rather than standing over it.
+    const portals = result.ends.filter((end) => end.kind === 'portal' && end.centre.z < -1);
+    expect(portals).toHaveLength(2);
+    for (const end of portals) {
+      expect(end.ceiling - end.floor).toBeLessThan(TUNNEL_HEADROOM);
+      if (end.ceiling - end.floor > TUNNEL_MIN_HEADROOM + 1e-6) expect(end.top).toBe(0);
+    }
+    // The tagged tube, deep under the ground, keeps the full headroom.
+    const deep = result.ceilings.find((ceiling) => ceiling.roadId === 'tube')!;
+    expect(deep.heights[0] - sampleRoadElevation(profiles.get('tube')!, 0)).toBeCloseTo(TUNNEL_HEADROOM, 3);
   });
 
   it('roofs a road under a metre deep only under a building, not under a street at grade', () => {
