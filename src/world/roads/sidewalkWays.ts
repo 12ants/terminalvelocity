@@ -8,6 +8,7 @@
  * grade beside it, and every other path comes down off the ramp as steeply as a path may.
  */
 import type { WorldRoad } from '@/world/types';
+import { hypot2 } from '@/world/hypot';
 
 /** Past a carriageway's kerb a sidewalk lies within this, metres: a verge and the footway's
  * own half-width. A park path that happens to pass near a street is further off. */
@@ -59,7 +60,7 @@ export function runsBesideCarriageway(path: WorldRoad, carriageways: readonly Wo
   for (let index = 1; index < points.length; index += 1) {
     const a = points[index - 1];
     const b = points[index];
-    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    const length = hypot2(b.x - a.x, b.z - a.z);
     if (length < 1e-6) continue;
     const dirX = (b.x - a.x) / length;
     const dirZ = (b.z - a.z) / length;
@@ -92,7 +93,7 @@ function alongCarriageway(x: number, z: number, dirX: number, dirZ: number, near
       const lengthSq = dx * dx + dz * dz;
       if (lengthSq < 1e-12) continue;
       const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / lengthSq));
-      if (Math.hypot(a.x + dx * t - x, a.z + dz * t - z) > reach) continue;
+      if (hypot2(a.x + dx * t - x, a.z + dz * t - z) > reach) continue;
       if (Math.abs(dirX * dx + dirZ * dz) / Math.sqrt(lengthSq) >= ALONG) return true;
     }
   }

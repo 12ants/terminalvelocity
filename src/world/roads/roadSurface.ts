@@ -354,11 +354,85 @@ function pavesInto(run: SurfaceWay, box: Box): boolean {
   return false;
 }
 
+/** What a tile's runs are clipped to, which is all the clipping of a tile: the outlines it
+ * draws and the closed carriageway its sidewalk is cut round. Everything else on the tile
+ * is the main thread's own. */
+export interface TileShapes {
+  carriageway: Polygon[];
+  cobble: Polygon[];
+  gravel: Polygon[];
+  closedCarriageway: ClipPaths;
+}
+
+/**
+ * A tile's shapes from the stretches of way that reach it, in slices. A function of the
+ * runs and the box alone, so a worker can do it (surfacePlan.worker.ts) and hand back what
+ * the main thread would have made.
+ */
+export function* tileShapesJob(runs: readonly SurfaceWay[], box: Box): Generator<void, TileShapes, void> {
+  const cobbleRuns = ofLayer(runs, 'cobble');
+  const drivenRuns = cobbleRuns.length
+    ? runs.filter((run) => run.layer === 'carriageway' || run.layer === 'cobble')
+    : ofLayer(runs, 'carriageway');
+  const closed = yield* closedSurfaceJob(drivenRuns, CLOSE_RADIUS, (run) => run.halfWidth);
+  yield;
+  let closedCarriageway = fillSmallHoles(cleanPaths(closed), ISLAND);
+  const mouths = ofLayer(runs, 'mouth');
+  if (mouths.length && closedCarriageway.length) {
+    closedCarriageway = differencePaths(closedCarriageway, mouths.flatMap((run) => bufferPolylines([run.points], run.halfWidth, 'butt')));
+    yield;
+  }
+  const carriageway = toPolygons(closedCarriageway, box);
+  yield;
+  const cobble = cobbleRuns.length
+    ? toPolygons(yield* closedSurfaceJob(cobbleRuns, PATH_CLOSE_RADIUS, (run) => run.halfWidth), box)
+    : [];
+  if (cobbleRuns.length) yield;
+  const gravel = toPolygons(yield* closedSurfaceJob(ofLayer(runs, 'gravel'), PATH_CLOSE_RADIUS, (run) => run.halfWidth), box);
+  return { carriageway, cobble, gravel, closedCarriageway };
+}
+
+/** `tileShapesJob` run whole. */
+export function tileShapes(runs: readonly SurfaceWay[], box: Box): TileShapes {
+  const job = tileShapesJob(runs, box);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** Tiles' shapes worked out somewhere else than in the build's own slices: a pool of workers
+ * (surfacePlanClient.ts). */
+export interface SurfaceTileOffload {
+  /** Starts the tiles, or null when there is nowhere to send them. */
+  plan(tiles: ReadonlyArray<{ box: Box; runs: readonly SurfaceWay[] }>): SurfaceTileRequest | null;
+  /** Whether the build cannot wait a frame for them: one run straight through, whose loop
+   * would never let a worker's answer in. */
+  mustFinishNow(): boolean;
+  /** Called before each yield spent waiting, to give the rest of the frame back. */
+  wait(): void;
+}
+
+export interface SurfaceTileRequest {
+  /** Every tile answered or given up on. */
+  settled(): boolean;
+  /** The shapes of the tile asked for at `index`, unpacked now and handed over once;
+   * undefined for one not answered (yet, or ever: a worker that failed). */
+  take(index: number): TileShapes | undefined;
+  /** Drops whatever has not been answered. */
+  cancel(): void;
+}
+
+/** Fewer tiles than this to plan are planned here: a tile or two at the edge of a streamed
+ * snapshot costs less than the round trip. */
+const OFFLOAD_MIN_TILES = 4;
+
 export interface RoadSurfaceOptions {
   focus?: { x: number; z: number; radius: number };
   cache?: SurfaceTileCache;
   /** Squares laid with the sidewalk (SurfaceArea). */
   areas?: readonly SurfaceArea[];
+  /** Where to plan the tiles the cache does not have; here, in slices, without one. */
+  offload?: SurfaceTileOffload | null;
 }
 
 /**
@@ -371,7 +445,7 @@ export function* planRoadSurfaceJob(
 ): Generator<void, RoadSurfacePlan, void> {
   const byKey = new Map<string, PlannedTile>();
   const tiles: PlannedTile[] = [];
-  const { focus, cache } = options;
+  const { focus, cache, offload } = options;
   const byTile = new Map<string, { ix: number; iz: number; runs: SurfaceWay[]; areas: SurfaceArea[] }>();
   for (const [key, { ix, iz, runs }] of runsByTile(ways)) byTile.set(key, { ix, iz, runs, areas: [] });
   for (const [key, { ix, iz, areas }] of areasByTile(options.areas ?? [])) {
@@ -379,6 +453,9 @@ export function* planRoadSurfaceJob(
     if (tile) tile.areas = areas;
     else byTile.set(key, { ix, iz, runs: [], areas });
   }
+  // Every tile first, with what the cache has kept of it, so the ones it has not can be
+  // sent off together; then laid out in this order, as one pass over them would have.
+  const entries: Array<{ key: string; box: Box; runs: SurfaceWay[]; areas: SurfaceArea[]; signature: number; kept: PlannedTile | null }> = [];
   for (const [key, { ix, iz, runs, areas }] of byTile) {
     const box: Box = {
       minX: ix * SURFACE_TILE, minZ: iz * SURFACE_TILE, maxX: (ix + 1) * SURFACE_TILE, maxZ: (iz + 1) * SURFACE_TILE,
@@ -390,33 +467,54 @@ export function* planRoadSurfaceJob(
     }
     const signature = cache ? signatureOf(runs, areas) : 0;
     const cached = cache?.tiles.get(key);
+    entries.push({ key, box, runs, areas, signature, kept: cached && cached.signature === signature ? cached.tile as PlannedTile : null });
+  }
+  const shapes = new Array<TileShapes | undefined>(entries.length);
+  const missing: number[] = [];
+  for (let at = 0; at < entries.length; at += 1) if (!entries[at].kept) missing.push(at);
+  // Not sent at all to be run straight through: the workers would plan what this thread
+  // is planning, and take cores from it doing so.
+  const request = offload && missing.length >= OFFLOAD_MIN_TILES && !offload.mustFinishNow()
+    ? offload.plan(missing.map((at) => ({ box: entries[at].box, runs: entries[at].runs })))
+    : null;
+  if (request) {
+    // Unpacking a tile is a fraction of planning one, but a few dozen of them are a frame:
+    // a slice each, taken as they come in rather than all once the last has.
+    const unpack = function* () {
+      for (let index = 0; index < missing.length; index += 1) {
+        if (shapes[missing[index]]) continue;
+        const answered = request.take(index);
+        if (!answered) continue;
+        shapes[missing[index]] = answered;
+        yield;
+      }
+    };
+    try {
+      // Waited for a frame at a time; a build that has to finish now plans the rest here.
+      while (!request.settled() && !offload!.mustFinishNow()) {
+        yield* unpack();
+        offload!.wait();
+        yield;
+      }
+      yield* unpack();
+    } finally {
+      request.cancel();
+    }
+  }
+  for (const at of missing) {
+    if (shapes[at]) continue;
+    shapes[at] = yield* tileShapesJob(entries[at].runs, entries[at].box);
+    yield;
+  }
+  for (let at = 0; at < entries.length; at += 1) {
+    const { key, box, runs, areas, signature, kept } = entries[at];
     let tile: PlannedTile;
-    if (cached && cached.signature === signature) {
-      tile = cached.tile as PlannedTile;
+    if (kept) {
+      tile = kept;
       // Back of the queue: the oldest entries are the first a Map hands out.
       cache!.tiles.delete(key);
     } else {
-      const cobbleRuns = ofLayer(runs, 'cobble');
-      const drivenRuns = cobbleRuns.length
-        ? runs.filter((run) => run.layer === 'carriageway' || run.layer === 'cobble')
-        : ofLayer(runs, 'carriageway');
-      const closed = yield* closedSurfaceJob(drivenRuns, CLOSE_RADIUS, (run) => run.halfWidth);
-      yield;
-      let closedCarriageway = fillSmallHoles(cleanPaths(closed), ISLAND);
-      const mouths = ofLayer(runs, 'mouth');
-      if (mouths.length && closedCarriageway.length) {
-        closedCarriageway = differencePaths(closedCarriageway, mouths.flatMap((run) => bufferPolylines([run.points], run.halfWidth, 'butt')));
-        yield;
-      }
-      const carriageway = toPolygons(closedCarriageway, box);
-      yield;
-      const cobble = cobbleRuns.length
-        ? toPolygons(yield* closedSurfaceJob(cobbleRuns, PATH_CLOSE_RADIUS, (run) => run.halfWidth), box)
-        : [];
-      if (cobbleRuns.length) yield;
-      const gravel = toPolygons(yield* closedSurfaceJob(ofLayer(runs, 'gravel'), PATH_CLOSE_RADIUS, (run) => run.halfWidth), box);
-      tile = { box, carriageway, cobble, gravel, runs, areas, closedCarriageway, sidewalk: null, drops: null };
-      yield;
+      tile = { box, ...shapes[at]!, runs, areas, sidewalk: null, drops: null };
     }
     cache?.tiles.set(key, { signature, tile });
     if (tile.carriageway.length || tile.cobble.length || tile.gravel.length || areas.length || runs.some((run) => pavesInto(run, box))) {

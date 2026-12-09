@@ -15,7 +15,8 @@ import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/c
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
-import { createSurfaceTileCache, onCarriageway, planRoadSurfaceJob, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, type RoadSurfacePlan, type SurfaceArea, type SurfaceTile, type SurfaceWay } from '@/world/roads/roadSurface';
+import { createSurfaceTileCache, onCarriageway, planRoadSurfaceJob, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, type RoadSurfacePlan, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
+import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
@@ -1382,6 +1383,14 @@ export function createThreeWorld(
   /** The deck sheets, kept across snapshots the same way (bridgeDecks.ts). */
   const deckSheetCache = createDeckSheetCache();
   const scheduler = createBuildScheduler();
+  /** Workers for the road surface's tiles the cache does not have: a streamed snapshot's
+   * clipping off the main thread, and across cores (surfacePlanClient.ts). None in Node,
+   * where every tile is planned in the build's own slices, as it is in a flushed build. */
+  const surfaceOffload: SurfaceTileOffload = {
+    plan: (tiles) => surfacePlanClient.plan(tiles),
+    mustFinishNow: () => scheduler.isFlushing(),
+    wait: () => scheduler.endPump(),
+  };
   /** Buildings, roads and props dissolve in where they first appear (revealFade.ts). */
   const revealFade = createRevealFade();
   /** Set while a *full* rebuild is staged. Visibility checks stand down for its
@@ -3607,7 +3616,7 @@ export function createThreeWorld(
       const visibleSet = new Set(visibleRoads);
       const mouths = passageMouths(visibleRoads, nearbyRoads.filter((road) => !visibleSet.has(road)));
       yield;
-      surfacePlan = yield* planRoadSurfaceJob([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, areas: squares });
+      surfacePlan = yield* planRoadSurfaceJob([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, areas: squares, offload: surfaceOffload });
       // The map's platforms, raised by the track along them (platforms.ts).
       const platformsInRange = [
         ...(data.plazas ?? []),

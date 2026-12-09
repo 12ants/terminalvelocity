@@ -27,6 +27,7 @@
 import { pointInRing, pointSegmentDistanceSquared, ringBounds } from '@/world/geo';
 import type { LocalPoint, WorldArea } from '@/world/types';
 import { elevationSamplerFor, waterLevelAt, type ElevationSampler, type WorldElevation } from './elevation';
+import { hypot2 } from '@/world/hypot';
 
 /**
  * How many bands a landuse bank is cut into in the mesh terrainGeometry.ts draws. It lives
@@ -181,7 +182,7 @@ function ringMetrics(ring: LocalPoint[]): { area: number; perimeter: number } {
     const a = ring[previous];
     const b = ring[index];
     twiceArea += a.x * b.z - b.x * a.z;
-    perimeter += Math.hypot(b.x - a.x, b.z - a.z);
+    perimeter += hypot2(b.x - a.x, b.z - a.z);
   }
   return { area: Math.abs(twiceArea) / 2, perimeter };
 }
@@ -1102,7 +1103,7 @@ export function terrainBreaksAlongSegment(
   out: number[],
   floor = 0,
 ): void {
-  const length = Math.hypot(bx - ax, bz - az);
+  const length = hypot2(bx - ax, bz - az);
   if (!(length > 1e-6)) return;
   const spreadX = Math.abs((bz - az) / length) * Math.abs(halfWidth);
   const spreadZ = Math.abs((bx - ax) / length) * Math.abs(halfWidth);
@@ -1125,7 +1126,7 @@ export function terrainBreaksAmong(
 ): void {
   const dx = bx - ax;
   const dz = bz - az;
-  const length = Math.hypot(dx, dz);
+  const length = hypot2(dx, dz);
   if (!(length > 1e-6)) return;
   const nx = -dz / length;
   const nz = dx / length;
@@ -1158,7 +1159,7 @@ export function terrainBreaksAmong(
         if (Math.min(p.z, q.z) - ramp > maxZ || Math.max(p.z, q.z) + ramp < minZ) continue;
         const ex = q.x - p.x;
         const ez = q.z - p.z;
-        const edgeLength = Math.hypot(ex, ez);
+        const edgeLength = hypot2(ex, ez);
         if (!(edgeLength > 1e-9)) continue;
         const ux = ex / edgeLength;
         const uz = ez / edgeLength;
@@ -1263,12 +1264,12 @@ function pushRidgeBreak(
 ): void {
   const leaveX = r.x - q.x;
   const leaveZ = r.z - q.z;
-  const leaveLength = Math.hypot(leaveX, leaveZ);
+  const leaveLength = hypot2(leaveX, leaveZ);
   if (!(leaveLength > 1e-9)) return;
   // Inward normals of the two edges, in insetRing's convention; their sum bisects the corner.
   let bx = (-uz + -leaveZ / leaveLength) * winding;
   let bz = (ux + leaveX / leaveLength) * winding;
-  const bisectorLength = Math.hypot(bx, bz);
+  const bisectorLength = hypot2(bx, bz);
   if (!(bisectorLength > 1e-9)) return;
   bx /= bisectorLength;
   bz /= bisectorLength;
@@ -1370,7 +1371,7 @@ export function insetRing(ring: LocalPoint[], distance: number): LocalPoint[] {
   const inNormal = (a: LocalPoint, b: LocalPoint): LocalPoint => {
     const dx = b.x - a.x;
     const dz = b.z - a.z;
-    const length = Math.hypot(dx, dz) || 1;
+    const length = hypot2(dx, dz) || 1;
     return { x: (-dz / length) * winding, z: (dx / length) * winding };
   };
   // Rings from the tiles repeat their first point as their last. As a neighbour, that
@@ -1396,7 +1397,7 @@ export function insetRing(ring: LocalPoint[], distance: number): LocalPoint[] {
     const second = inNormal(current, next);
     let bisectorX = first.x + second.x;
     let bisectorZ = first.z + second.z;
-    const length = Math.hypot(bisectorX, bisectorZ);
+    const length = hypot2(bisectorX, bisectorZ);
     if (length < 1e-6) {
       inset.push({ x: current.x + first.x * depth, z: current.z + first.z * depth });
       continue;
@@ -1410,7 +1411,7 @@ export function insetRing(ring: LocalPoint[], distance: number): LocalPoint[] {
       // The exact miter lands this far along each side from the corner.
       const exact = depth / projection;
       const along = exact * Math.sqrt(Math.max(0, 1 - projection * projection));
-      const sides = Math.min(Math.hypot(current.x - previous.x, current.z - previous.z), Math.hypot(next.x - current.x, next.z - current.z));
+      const sides = Math.min(hypot2(current.x - previous.x, current.z - previous.z), hypot2(next.x - current.x, next.z - current.z));
       if (along <= sides) miter = exact;
     }
     inset.push({ x: current.x + bisectorX * miter, z: current.z + bisectorZ * miter });

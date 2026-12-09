@@ -8,6 +8,16 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-09: the ground and road build is faster. Clipper is the C++ library compiled to
+  WebAssembly (`roads/clipperNative.ts`, js-angusj-clipper) instead of the clipper-lib
+  JavaScript port: a Nacka build 2.56 → 1.95 s and a streamed one 1.49 → 1.07 s (Node),
+  301 of 303 meshes identical and the other two centimetres apart. A streamed snapshot's
+  road-surface tiles are clipped in a pool of workers (`roads/surfacePlanClient.ts`), which
+  took a teleport's rebuild from 17.0-18.9 s to 15.2-15.9 s under SwiftShader and the
+  planner's main-thread time from 337 to about 50 ms; a flushed build, and Node, plan here.
+  `Math.hypot`, which allocates in V8, is an exact two- and three-argument copy in the hot
+  geometry (`world/hypot.ts`), with every `perf:build` fingerprint unchanged
+  ([log](logs/2026-12-09-faster-ground-and-road-build.md)).
 - 2026-12-09: the scene has an environment map, the dome's sky, for reflections only (the
   hemisphere stays the diffuse sky light), so Mapbox landmark windows are metallic glass
   reflecting it; landmarks collide as their own stepped roof heights on a 2 m grid instead
@@ -806,7 +816,7 @@ detail lives in `logs/`; this is the standing summary.
   - Dev bridge: `__TERMINALVELOCITY_TUNNELS__.lookFrom(x, y, z, yaw, pitch)` puts the camera anywhere
     and `drawn(name)` says whether a mesh is built, for screenshot surveys.
 - **The roads are one surface** (2026-11-16, `roads/roadSurface.ts`). The ways on the
-  ground are widened, joined per 128 m tile with `clipper-lib` and closed by 2.5 m: every
+  ground are widened, joined per 128 m tile with Clipper (WebAssembly since 2026-12-09) and closed by 2.5 m: every
   inside corner rounded, every gap under 5 m paved, small traffic islands filled, a
   roundabout's island kept. One asphalt for every drivable class. Junctions, merges,
   roundabouts, split carriageways and bends are all that one operation; the junction

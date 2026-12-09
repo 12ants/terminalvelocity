@@ -30,6 +30,7 @@ import { deckBends, roundDeckBends } from './deckCurves';
 import { getRoadFamily } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
+import { hypot2 } from '@/world/hypot';
 
 interface RoadStructureInfo {
   structure: RoadStructure;
@@ -85,7 +86,7 @@ export interface RoadCrossing {
 function cumulativeDistances(points: LocalPoint[]): number[] {
   const out = [0];
   for (let index = 1; index < points.length; index += 1) {
-    out.push(out[index - 1] + Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+    out.push(out[index - 1] + hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
   }
   return out;
 }
@@ -876,7 +877,7 @@ export function drapeRoadPolyline(
     const b = points[vertex + 1];
     const dx = b.x - a.x;
     const dz = b.z - a.z;
-    const length = Math.hypot(dx, dz);
+    const length = hypot2(dx, dz);
     drapeBreaks.length = 0;
     if (segmentNear.length > 0 && length > 0) {
       terrainBreaksAmong(a.x, a.z, b.x, b.z, half, segmentNear, drapeBreaks, floor);
@@ -943,7 +944,7 @@ function settleSegmentTerrain(
 ): number {
   const a = points[segment];
   const b = points[Math.min(points.length - 1, segment + 1)];
-  const length = Math.hypot(b.x - a.x, b.z - a.z);
+  const length = hypot2(b.x - a.x, b.z - a.z);
   // The plain kerbs of the segment's inserted vertices, which a sharp miter at either end
   // can tuck inside its own corners.
   const spreadX = length > 0 ? Math.abs((b.z - a.z) / length) * half : 0;
@@ -1020,8 +1021,8 @@ function pushOutlineBreaks(
       const pz = before.z - vertex.z;
       const nx = after.x - vertex.x;
       const nz = after.z - vertex.z;
-      const lengthP = Math.hypot(px, pz);
-      const lengthN = Math.hypot(nx, nz);
+      const lengthP = hypot2(px, pz);
+      const lengthN = hypot2(nx, nz);
       if (!(lengthP > 0 && lengthN > 0)) continue;
       // Up the bisector of the angle between the two sides: inside a sharp corner, out from
       // a reflex one, where the extra cross-section is straight and dropped again.
@@ -1029,7 +1030,7 @@ function pushOutlineBreaks(
       const halfSine = Math.sqrt((1 - cos) / 2);
       const bx = px / lengthP + nx / lengthN;
       const bz = pz / lengthP + nz / lengthN;
-      const bisector = Math.hypot(bx, bz);
+      const bisector = hypot2(bx, bz);
       if (!(bisector > 0 && halfSine > 0)) continue;
       const top = Math.min(CORNER_RIDGE_REACH, bounds.ramp / halfSine);
       const ridge = along + ((bx / bisector) * ux + (bz / bisector) * uz) * top;
@@ -1614,7 +1615,7 @@ function* trimJoinedStubs(profiles: Map<string, RoadElevationProfile>, baseOf: (
       const end = profile.samples[atStart ? 0 : last];
       if (end.height - (end.grade ?? base) < STUB_LIFT) continue;
       const next = profile.samples[atStart ? 1 : last - 1].point;
-      const length = Math.hypot(end.point.x - next.x, end.point.z - next.z) || 1;
+      const length = hypot2(end.point.x - next.x, end.point.z - next.z) || 1;
       lifted.push({
         profile, atStart, x: end.point.x, z: end.point.z, height: end.height,
         outX: (end.point.x - next.x) / length, outZ: (end.point.z - next.z) / length, needed: 0, whole: false,
@@ -1641,7 +1642,7 @@ function* trimJoinedStubs(profiles: Map<string, RoadElevationProfile>, baseOf: (
       box.minZ = box.maxZ = sample.point.z;
       grid.forEachNear(box, (end) => {
         if (end.whole || end.profile === profile) return;
-        const apart = Math.hypot(sample.point.x - end.x, sample.point.z - end.z);
+        const apart = hypot2(sample.point.x - end.x, sample.point.z - end.z);
         if (apart > JUNCTION_SNAP_METERS || Math.abs(sample.height - end.height) > STUB_LEVEL) return;
         if (index !== 0 && index !== last) {
           end.whole = true;
@@ -1649,7 +1650,7 @@ function* trimJoinedStubs(profiles: Map<string, RoadElevationProfile>, baseOf: (
         }
         // This way's own direction on from the node, against the end's out of it.
         const next = profile.samples[index === 0 ? 1 : last - 1].point;
-        const length = Math.hypot(sample.point.x - next.x, sample.point.z - next.z) || 1;
+        const length = hypot2(sample.point.x - next.x, sample.point.z - next.z) || 1;
         const turn = (end.outX * (next.x - sample.point.x) + end.outZ * (next.z - sample.point.z)) / length;
         if (turn < STUB_MAX_TURN) {
           end.whole = true;
@@ -1786,7 +1787,7 @@ function* sideBySideDecks(index: RoadIndex): Generator<void, Map<string, DeckPar
       const point = road.points[vertex];
       const a = road.points[Math.max(0, vertex - 1)];
       const b = road.points[Math.min(road.points.length - 1, vertex + 1)];
-      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const length = hypot2(b.x - a.x, b.z - a.z);
       if (length < 1e-6) continue;
       const tx = (b.x - a.x) / length;
       const tz = (b.z - a.z) / length;
@@ -1804,7 +1805,7 @@ function* sideBySideDecks(index: RoadIndex): Generator<void, Map<string, DeckPar
           const t = (point.x - c.x) * ux + (point.z - c.z) * uz;
           if (t < -SIDE_BY_SIDE_SLACK || t > span + SIDE_BY_SIDE_SLACK) continue;
           const clamped = Math.max(0, Math.min(span, t));
-          const distance = Math.hypot(c.x + ux * clamped - point.x, c.z + uz * clamped - point.z);
+          const distance = hypot2(c.x + ux * clamped - point.x, c.z + uz * clamped - point.z);
           if (distance - road.width / 2 - otherRoad.width / 2 > SIDE_BY_SIDE_DECK_GAP) continue;
           if (!best || distance < best.distance) best = { distance, segment };
         }

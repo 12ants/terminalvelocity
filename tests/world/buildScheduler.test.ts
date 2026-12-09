@@ -230,4 +230,29 @@ describe('build scheduler progress', () => {
     expect(scheduler.pump(100)).toBe(false);
     expect(slices).toEqual([1, 1, 1, 2, 2, 2]);
   });
+
+  it('tells a job when it is being run straight through, so it does not wait on another thread', () => {
+    const scheduler = createBuildScheduler();
+    const seen: boolean[] = [];
+    scheduler.start((function* () {
+      for (let slice = 0; slice < 4; slice += 1) {
+        seen.push(scheduler.isFlushing());
+        yield;
+      }
+    })());
+    scheduler.pump(0);
+    scheduler.flush();
+    expect(seen).toEqual([false, true, true, true]);
+    expect(scheduler.isFlushing()).toBe(false);
+  });
+
+  it('stops flushing when the flushed build throws', () => {
+    const scheduler = createBuildScheduler();
+    scheduler.start((function* () {
+      yield;
+      throw new Error('broken');
+    })());
+    expect(() => scheduler.flush()).toThrow('broken');
+    expect(scheduler.isFlushing()).toBe(false);
+  });
 });
