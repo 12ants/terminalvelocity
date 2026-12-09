@@ -25,6 +25,14 @@ import type { LocalPoint } from '@/world/types';
 export const TUNNEL_HEADROOM = 5;
 /** The roof slab over the ceiling. */
 export const TUNNEL_ROOF = 0.5;
+/**
+ * The least a tube's ceiling comes down to where the cover over it is thin: a car's and a
+ * van's height and a hand over. A street or a building roofs a dig as shallow as
+ * STREET_COVER_MIN_DEPTH, and at the full headroom over that the ceiling stood up to 4 m
+ * over the ground there, the portal's lintel and jambs white blocks out of the grass
+ * beside the road (33 of 269 portals around Slussen).
+ */
+export const TUNNEL_MIN_HEADROOM = 2.6;
 /** Kerb to wall face: a tunnel's walls stand off the carriageway, or a car brushing the
  * kerb scrapes the wall. */
 export const TUNNEL_SHOULDER = 1;
@@ -195,6 +203,9 @@ interface TubeSegment {
   bz: number;
   floorA: number;
   floorB: number;
+  /** Road to ceiling at either end (headroomAt). */
+  headroomA: number;
+  headroomB: number;
   /** The run's own ends: past either, a point is beside the tube, not under it. */
   first: boolean;
   last: boolean;
@@ -291,6 +302,22 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     }
     if (way.profile.tunnel === 'tube' && depth >= TUNNEL_HEADROOM + TUNNEL_ROOF) return 'tube';
     return 'cutting';
+  };
+  /**
+   * Road to ceiling at `along` of a tube: the full headroom, or under thinner cover the
+   * ceiling a roof under the ground, down to TUNNEL_MIN_HEADROOM. The ground at the walls
+   * counts as much as over the road, so a ceiling across a slope stays under its low side.
+   */
+  const headroomAt = (way: TunnelWayInput, along: number): number => {
+    const station = stationAt(way.profile, along);
+    const reach = way.width / 2 + TUNNEL_SHOULDER;
+    const ground = Math.min(
+      context.groundAt(station.x, station.z),
+      context.groundAt(station.x - station.dirZ * reach, station.z + station.dirX * reach),
+      context.groundAt(station.x + station.dirZ * reach, station.z - station.dirX * reach),
+    );
+    const cover = ground - TUNNEL_ROOF - sampleRoadElevation(way.profile, along);
+    return Math.min(TUNNEL_HEADROOM, Math.max(TUNNEL_MIN_HEADROOM, cover));
   };
 
   // Every way's centreline in one grid: walls open and ends meet against the others.
@@ -408,19 +435,21 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       if (run.kind !== 'tube') continue;
       const alongs = stationsBetween(run.from, run.to, FOOTPRINT_STEP);
       work += alongs.length;
-      let ax = 0, az = 0, floorA = 0;
+      let ax = 0, az = 0, floorA = 0, headroomA = 0;
       alongs.forEach((along, index) => {
+        const headroom = headroomAt(way, along);
         positionAt(way.profile, along, scratch);
         const floor = sampleRoadElevation(way.profile, along);
         if (index > 0) {
           tubeSegments.push({
-            way: wayIndex, ax, az, bx: scratch.x, bz: scratch.z, floorA, floorB: floor,
+            way: wayIndex, ax, az, bx: scratch.x, bz: scratch.z, floorA, floorB: floor, headroomA, headroomB: headroom,
             first: index === 1, last: index === alongs.length - 1,
           });
         }
         ax = scratch.x;
         az = scratch.z;
         floorA = floor;
+        headroomA = headroom;
       });
     }
   }
@@ -450,7 +479,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       if (Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z) >= reach) return;
       const otherFloor = segment.floorA + (segment.floorB - segment.floorA) * t;
       if (Math.abs(otherFloor - floor) >= TUNNEL_HEADROOM) return;
-      const over = otherFloor + TUNNEL_HEADROOM;
+      const over = otherFloor + segment.headroomA + (segment.headroomB - segment.headroomA) * t;
       if (ceiling === null || over < ceiling) ceiling = over;
     });
     return ceiling;
@@ -475,6 +504,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       work += alongs.length;
       const stations = alongs.map((along) => stationAt(profile, along));
       const centreHeights = alongs.map((along) => sampleRoadElevation(profile, along));
+      const headrooms = run.kind === 'tube' ? alongs.map((along) => headroomAt(way, along)) : [];
       const inside = !(way.mouthOnly && run.kind === 'tube');
 
       // Footprint, square at both ends: a round cap would open the hill over the first
@@ -507,7 +537,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           const roofed = run.kind === 'cutting' ? tubeCeilingOver(point.x, point.z, wayIndex, floor) : null;
           const kind: TunnelRunKind = roofed === null ? run.kind : 'tube';
           const top = run.kind === 'tube'
-            ? floor + TUNNEL_HEADROOM
+            ? floor + headrooms[index]
             : Math.max(floor, Math.min(roofed ?? Infinity, context.groundAt(point.x, point.z)));
           if (line && line.kind !== kind) {
             // Where it goes in under the roof or comes out, the two lines share the point.
@@ -539,11 +569,11 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       if (inside) plan.ceilings.push({
         roadId: way.id,
         points: stations.map((station) => ({ x: station.x, z: station.z })),
-        heights: centreHeights.map((height) => height + TUNNEL_HEADROOM),
+        heights: centreHeights.map((height, at) => height + headrooms[at]),
         halfWidth: wallOffset,
         edgeHeights: [
-          alongs.map((along) => sampleRoadElevation(profile, along, -1) + TUNNEL_HEADROOM),
-          alongs.map((along) => sampleRoadElevation(profile, along, 1) + TUNNEL_HEADROOM),
+          alongs.map((along, at) => sampleRoadElevation(profile, along, -1) + headrooms[at]),
+          alongs.map((along, at) => sampleRoadElevation(profile, along, 1) + headrooms[at]),
         ],
       });
       for (let along = run.from + TUNNEL_LIGHT_SPACING / 2; inside && along < run.to; along += TUNNEL_LIGHT_SPACING) {
@@ -553,7 +583,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         positionAt(profile, along - 1, scratch);
         const heading = Math.atan2(aheadX - scratch.x, aheadZ - scratch.z);
         positionAt(profile, along, scratch);
-        plan.lights.push({ x: scratch.x, y: sampleRoadElevation(profile, along) + TUNNEL_HEADROOM - LIGHT_DROP, z: scratch.z, heading });
+        plan.lights.push({ x: scratch.x, y: sampleRoadElevation(profile, along) + headroomAt(way, along) - LIGHT_DROP, z: scratch.z, heading });
       }
 
       for (const along of [run.from, run.to]) {
@@ -575,7 +605,8 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           }
         }
         const floor = sampleRoadElevation(profile, along);
-        const ceiling = floor + TUNNEL_HEADROOM;
+        const headroom = headroomAt(way, along);
+        const ceiling = floor + headroom;
         const end = {
           roadId: way.id,
           centre: { x: station.x, z: station.z },
@@ -585,7 +616,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           ceiling,
         };
         if (kind === 'portal') {
-          const edgeCeilings: [number, number] = [-1, 1].map((side) => sampleRoadElevation(profile, along, side) + TUNNEL_HEADROOM) as [number, number];
+          const edgeCeilings: [number, number] = [-1, 1].map((side) => sampleRoadElevation(profile, along, side) + headroom) as [number, number];
           // Each side's frame stops short of any road beside the portal: where a slip road
           // splits off at the mouth the frame widened for the cutting would otherwise stand
           // in its carriageway, and its wall is opened there anyway.
