@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-09: Mapbox landmarks with per-vertex feature colors (Hötorgsskraporna among them)
+  take their albedo from those colors alone, as Mapbox does, instead of multiplying them by
+  the glTF placeholder material, which painted them black; the color word is read by value
+  ([log](logs/2026-12-09-landmark-feature-color-albedo.md)).
 - 2026-12-09: a teleport out of the world on screen loads the world round the destination at
   once and builds it ground-first: data and ground heights 5.1-5.7 s after the teleport
   (12.5 s before), ground in at 7.5 s, before anything over it

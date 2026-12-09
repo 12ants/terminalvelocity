@@ -63,9 +63,15 @@ export function tileExtentToLocal(
 }
 
 /**
- * Unpacks Mapbox's `_FEATURE_ID_RGBA4444` attribute (32-bit packed value per vertex where
- * the lower 16 bits hold RGBA4444 color and the upper 16 bits hold part ID) into a linear-RGB
- * Float32Array suitable for Three.js `BufferGeometry.setAttribute('color', ...)`.
+ * Unpacks Mapbox's `_FEATURE_ID_RGBA4444` attribute into a linear-RGB Float32Array suitable
+ * for Three.js `BufferGeometry.setAttribute('color', ...)`. Each vertex holds one 32-bit word
+ * whose lower 16 bits are RGBA4444 color and upper 16 bits the part id.
+ *
+ * The meshopt tiles store that word as a FLOAT accessor whose value is the integer, not as
+ * its bit pattern, so it is read by value the way Mapbox GL JS does (`setFeatureData`).
+ * Reinterpreting the float's bits only happens to agree while the word sits in
+ * [2^23, 2^24), part ids 128 to 255 (Stockholm's tiles use 145 to 150); any id below
+ * that would turn the colors into noise.
  */
 export function decodeFeatureIdRgba4444(
   attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
@@ -74,24 +80,11 @@ export function decodeFeatureIdRgba4444(
   const out = new Float32Array(count * 3);
   const scratch = new THREE.Color();
 
-  const array = attribute.array;
-  const bytesPerElement = array.BYTES_PER_ELEMENT;
-  const view = new DataView(array.buffer, array.byteOffset, array.byteLength);
-  const strideElements = attribute instanceof THREE.InterleavedBufferAttribute
-    ? attribute.data.stride
-    : attribute.itemSize;
-  const offsetElements = attribute instanceof THREE.InterleavedBufferAttribute
-    ? attribute.offset
-    : 0;
-
   for (let i = 0; i < count; i += 1) {
-    const byteOffset = (i * strideElements + offsetElements) * bytesPerElement;
-    if (byteOffset + 4 > view.byteLength) break;
-    const intValue = view.getUint32(byteOffset, true);
-    const packed = intValue & 0xffff;
-    const r = (((packed & 0xf000) | ((packed & 0xf000) >> 4)) >> 8) / 255;
-    const g = (((packed & 0x0f00) | ((packed & 0x0f00) >> 4)) >> 4) / 255;
-    const b = ((packed & 0x00f0) | ((packed & 0x00f0) >> 4)) / 255;
+    const packed = (Math.round(attribute.getX(i)) >>> 0) & 0xffff;
+    const r = ((packed >> 12) & 0xf) * 17 / 255;
+    const g = ((packed >> 8) & 0xf) * 17 / 255;
+    const b = ((packed >> 4) & 0xf) * 17 / 255;
     scratch.setRGB(r, g, b, THREE.SRGBColorSpace);
     out[i * 3] = scratch.r;
     out[i * 3 + 1] = scratch.g;
@@ -364,15 +357,26 @@ function configureLandmarkMaterial(
   material: THREE.Material,
   useVertexColors: boolean,
 ): THREE.Material {
-  if (material instanceof THREE.MeshStandardMaterial) {
-    const next = material.clone();
-    if (useVertexColors) next.vertexColors = true;
+  const next = material.clone();
+  if (next instanceof THREE.MeshStandardMaterial) {
     next.side = THREE.FrontSide;
+    if (useVertexColors) {
+      // Mapbox's model shader takes the albedo wholly from the feature color when a mesh
+      // has one and ignores the glTF base color, roughness and metalness, which these
+      // tiles leave as placeholders (Hötorgsskraporna's facade is base color black with
+      // the default metalness of 1). Multiplying the two, as Three.js does, painted it
+      // black. Metalness goes to 0 rather than Mapbox's 1 for windows: its shader adds a
+      // constant ambient reflection, and with no environment map here a metal is black.
+      next.vertexColors = true;
+      next.color.setRGB(1, 1, 1);
+      next.metalness = 0;
+      next.roughness = 1;
+    }
     return next;
   }
-  const next = material.clone();
   if (useVertexColors && 'vertexColors' in next) {
     (next as THREE.MeshLambertMaterial).vertexColors = true;
+    if ('color' in next && next.color instanceof THREE.Color) next.color.setRGB(1, 1, 1);
   }
   return next;
 }
