@@ -207,11 +207,13 @@ export function resolveCharacterSupport(
   feetY: number,
   stepReach: number,
   categoryMask: number,
+  movingSolids = 0,
 ): number | null {
   let best: number | null = null;
   for (const body of world.bodies()) {
-    if (body.type !== 'static') continue;
-    if ((bodyCategory(body.userData) & categoryMask) === 0) continue;
+    const category = bodyCategory(body.userData);
+    if (body.type !== 'static' && !body.userData.carried && (category & movingSolids) === 0) continue;
+    if ((category & categoryMask) === 0) continue;
     const aabb = body.aabb;
     if (x < aabb.min.x || x > aabb.max.x || z < aabb.min.z || z > aabb.max.z) continue;
     if (aabb.min.y > feetY + stepReach) continue;

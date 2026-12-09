@@ -224,7 +224,7 @@ import { createPhysicsDebugRenderer, type PhysicsDebugRenderer } from '@/physics
 import { createBody, updateBodyDerived, type RigidBody } from '@/physics/rigidBody';
 import {
   box, collider, sphere,
-  CATEGORY_ALL, CATEGORY_BUILDINGS, CATEGORY_BUS, CATEGORY_PILL, CATEGORY_PROPS, CATEGORY_TRAINS,
+  CATEGORY_ALL, CATEGORY_BUILDINGS, CATEGORY_BUS, CATEGORY_CAR, CATEGORY_PILL, CATEGORY_PROPS, CATEGORY_TRAINS,
 } from '@/physics/types';
 import type { RaycastVehicle } from '@/physics/vehicle';
 import { resolveCharacterMovement, resolveCharacterCeiling, resolveCharacterSupport } from '@/physics/characterController';
@@ -332,7 +332,7 @@ import {
   standingOccupant, stepCabinScript, walkCabin, type CabinOccupant,
 } from '@/game/vehicles/winnebagoCabin';
 import {
-  createGtaVehicle, createTrafficVehicle, gtaVehicleSpeed, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle,
+  createGtaVehicle, createTrafficVehicle, gtaVehicleDisplayLabel, gtaVehicleSpeed, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle,
   wreckGtaVehicle, type GtaVehicle,
 } from '@/game/vehicles/gtaVehicles';
 import {
@@ -717,9 +717,8 @@ function carryDrivenBody(
   updateBodyDerived(body);
 }
 
-/** What an on-foot body walks into and stops at: walls, props, and a train's cars, which
- * a passing train shoves it out of (trainBodies.ts). */
-const WALKER_SOLIDS = CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS;
+/** What an on-foot body walks into and stops at: walls, props, trains, and vehicles. */
+const WALKER_SOLIDS = CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS | CATEGORY_CAR | CATEGORY_BUS;
 /** Trains are drawn within this of the player: past the skyline's fog on every tier. */
 const TRAIN_REACH = 2_100;
 /** The ridden train's seat over its last car's rail heads: about where a rider's eyes are. */
@@ -1972,7 +1971,10 @@ function WorldScene({
   const footingAboveGround = useCallback((x: number, z: number, feetY: number) => {
     const physics = physicsRef.current;
     const top = physics
-      ? resolveCharacterSupport(physics, x, z, feetY, FOOTING_REACH, CATEGORY_BUILDINGS | CATEGORY_PROPS)
+      ? resolveCharacterSupport(
+        physics, x, z, feetY, FOOTING_REACH,
+        CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_CAR | CATEGORY_BUS, CATEGORY_CAR,
+      )
       : null;
     const roof = buildingLayerRef.current?.roofSurfaceAt(x, z, feetY) ?? null;
     // A doorstep or stoop has no collider (see doorstepSurfaceAt): its tread is footing.
@@ -2771,7 +2773,7 @@ function WorldScene({
     ballWorldRef.current = {
       move: (feetY, x, z, attemptClimb) => resolveCharacterMovement(
         physics, feetY, x, z, BALL.radius, BALL.radius, WALKER_SOLIDS,
-        CHARACTER.mantleHeight, attemptClimb, 'any',
+        CHARACTER.mantleHeight, attemptClimb, 'any', CATEGORY_CAR,
       ),
       surfaceAt: (x, z, feetY) => {
         const ground = surfaceUnderBody(x, z, feetY).standY;
@@ -5703,7 +5705,7 @@ function WorldScene({
           const resolved = resolveCharacterMovement(
             physics, person.position.y, desiredPersonX, desiredPersonZ,
             CHARACTER.radius, CHARACTER.standColliderHeight, WALKER_SOLIDS,
-            stroke.swimming ? 0 : CHARACTER.mantleHeight, attemptClimb,
+            stroke.swimming ? 0 : CHARACTER.mantleHeight, attemptClimb, 'marked', CATEGORY_CAR,
           );
           person.position.x = resolved.x;
           person.position.z = resolved.z;
@@ -5935,7 +5937,7 @@ function WorldScene({
           const resolved = resolveCharacterMovement(
             physics, blob.position.y, desiredBlobX, desiredBlobZ,
             CHARACTER.radius, CHARACTER.standColliderHeight, WALKER_SOLIDS,
-            blobStroke.swimming ? 0 : CHARACTER.mantleHeight, attemptClimb,
+            blobStroke.swimming ? 0 : CHARACTER.mantleHeight, attemptClimb, 'marked', CATEGORY_CAR,
           );
           blob.position.x = resolved.x;
           blob.position.z = resolved.z;
@@ -6741,13 +6743,14 @@ function WorldScene({
           _peerSeatAnchor.position.set(peerRide.x, peerRide.y, peerRide.z);
           enterTarget = { object: _peerSeatAnchor, label: 'RIDE', lift: ENTER_BUTTON_LIFT.car };
         } else if (spawned && (!inReach || spawned.distance < toCar)) {
-          setHintRef.current(`E · ENTER ${GTA_VEHICLES[spawned.vehicle.kind].label.toUpperCase()}`);
+          const enterLabel = `ENTER ${gtaVehicleDisplayLabel(spawned.vehicle).toUpperCase()}`;
+          setHintRef.current(`E · ${enterLabel}`);
           enterTarget = {
-            object: spawned.vehicle.group, label: 'ENTER', lift: GTA_VEHICLE_LAYOUT[spawned.vehicle.kind].buttonLift,
+            object: spawned.vehicle.group, label: enterLabel, lift: GTA_VEHICLE_LAYOUT[spawned.vehicle.kind].buttonLift,
           };
         } else {
           setHintRef.current(inReach ? 'E · ENTER CAR' : null);
-          if (inReach) enterTarget = { object: car, label: 'ENTER', lift: ENTER_BUTTON_LIFT.car };
+          if (inReach) enterTarget = { object: car, label: 'ENTER CAR', lift: ENTER_BUTTON_LIFT.car };
         }
       }
     } else {

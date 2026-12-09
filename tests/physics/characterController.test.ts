@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createPhysicsWorld } from '@/physics/world';
 import { createBody } from '@/physics/rigidBody';
-import { box, collider, CATEGORY_BUILDINGS, CATEGORY_PROPS } from '@/physics/types';
+import { box, collider, CATEGORY_BUILDINGS, CATEGORY_CAR, CATEGORY_PROPS } from '@/physics/types';
 import { resolveCharacterMovement, resolveCharacterSupport } from '@/physics/characterController';
 
 const MASK = CATEGORY_BUILDINGS | CATEGORY_PROPS;
@@ -100,5 +100,19 @@ describe('standing on a collider\'s top', () => {
     // Inside the bounding box's corner, outside the box itself.
     expect(resolveCharacterSupport(world, 6.5, 6 + 6.5, 10, 0.3, MASK)).toBeNull();
     expect(resolveCharacterSupport(world, 0, 6, 10, 0.3, MASK)).toBeCloseTo(10);
+  });
+
+  it('blocks and supports walkers against dynamic vehicles when CATEGORY_CAR is in movingSolids', () => {
+    const world = createPhysicsWorld();
+    world.addBody(createBody({
+      id: 'car', type: 'dynamic', mass: 1400, position: new THREE.Vector3(0, 0.75, 4),
+      colliders: [collider(box(1, 0.75, 2))],
+      userData: { category: CATEGORY_CAR },
+    }));
+    const unblocked = resolveCharacterMovement(world, 0, 0, 1.8, 0.42, 0.85, MASK | CATEGORY_CAR, 0.3, false, 'marked', 0);
+    expect(unblocked.z).toBeCloseTo(1.8);
+    const blocked = resolveCharacterMovement(world, 0, 0, 1.8, 0.42, 0.85, MASK | CATEGORY_CAR, 0.3, false, 'marked', CATEGORY_CAR);
+    expect(blocked.z).toBeLessThanOrEqual(2 - 0.42 + 1e-3);
+    expect(resolveCharacterSupport(world, 0, 4, 1.5, 0.3, MASK | CATEGORY_CAR, CATEGORY_CAR)).toBeCloseTo(1.5);
   });
 });

@@ -5,9 +5,9 @@ import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
 import {
   fixTrafficMaterial, libraryModelNames, prepareTrafficModel, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
-  TRAFFIC_MODELS,
+  TRAFFIC_MODELS, trafficModelLabel,
 } from '@/game/vehicles/trafficVehicles';
-import { createTrafficVehicle, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle } from '@/game/vehicles/gtaVehicles';
+import { createTrafficVehicle, gtaVehicleDisplayLabel, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle } from '@/game/vehicles/gtaVehicles';
 import { createPhysicsWorld } from '@/physics/world';
 import { crashVehicleDamage } from '@/game/combat/crashDamage';
 import type { GtaVehicleControls } from '@/game/vehicles/gtaFlight';
@@ -293,5 +293,11 @@ describe('visual wheels on the real models', () => {
     expect(darkGlass.transparent).toBe(true);
     expect(darkGlass.opacity).toBeLessThanOrEqual(0.35);
     expect(darkGlass.depthWrite).toBe(false);
+  });
+
+  it('resolves display titles for traffic models like Peugeot 504', () => {
+    expect(trafficModelLabel('car_peugeot_504.glb')).toBe('Peugeot 504');
+    expect(gtaVehicleDisplayLabel({ kind: 'traffic', modelFile: 'car_peugeot_504.glb' })).toBe('Peugeot 504');
+    expect(gtaVehicleDisplayLabel({ kind: 'sedan', modelFile: null })).toBe('Sedan');
   });
 });

@@ -51,6 +51,21 @@ describe('world/landmarks/landmarkGeometry', () => {
     expect(colors[5]).toBeCloseTo(1, 3);
   });
 
+  it('skips attaching black vertex colors when _feature_id_rgba4444 carries only part IDs', () => {
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      0, 0, 0,
+      100, 0, 0,
+      0, 100, 25,
+    ]), 3));
+    const raw = new Uint32Array([0x00010000, 0x00020000, 0x00030000]);
+    geom.setAttribute('_feature_id_rgba4444', new THREE.BufferAttribute(new Float32Array(raw.buffer), 1));
+
+    const stats = transformLandmarkGeometry(geom, new THREE.Matrix4(), STOCKHOLM_TILE, STOCKHOLM_ORIGIN);
+    expect(stats.decodedVertexColors).toBe(false);
+    expect(geom.getAttribute('color')).toBeUndefined();
+  });
+
   it('transforms Z-up tile geometry into Y-up local meters and fixes mirrored winding', () => {
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
