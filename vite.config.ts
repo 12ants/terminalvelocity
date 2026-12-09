@@ -90,6 +90,11 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  worker: {
+    // Module workers, as both pools construct them: the road-surface planner's Clipper is
+    // WebAssembly instantiated by a top-level await, which a classic (iife) worker cannot hold.
+    format: 'es',
+  },
   build: {
     rolldownOptions: {
       output: {
