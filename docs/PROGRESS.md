@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-09: a teleport out of the world on screen loads the world round the destination at
+  once and builds it ground-first: data and ground heights 5.1-5.7 s after the teleport
+  (12.5 s before), ground in at 7.5 s, before anything over it
+  ([log](logs/2026-12-09-teleport-ground-first.md)).
 - 2026-12-09: the first load's ground goes in first again, 0.4-0.5 s after its data rather
   than 2.4-2.9 s, framed on the real ground at the start instead of from under it, and the
   whole curtained load is built in 6.4-7.6 s rather than 16.7-19.3 s (Nacka, SwiftShader):
