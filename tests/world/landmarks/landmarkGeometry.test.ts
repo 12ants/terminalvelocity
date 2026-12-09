@@ -6,6 +6,10 @@ import {
   LANDMARK_TILE_EXTENT,
   LANDMARK_TILE_ZOOM,
   decodeFeatureIdRgba4444,
+  decodeFeaturePartIds,
+  groupTrianglesByPart,
+  LANDMARK_SLOT,
+  LANDMARK_WINDOW_ROUGHNESS,
   extractBoundaryRings,
   findSuppressedBuildingIds,
   landmarkColliderBuildings,
@@ -14,6 +18,28 @@ import {
   tileExtentToLocal,
   transformLandmarkGeometry,
 } from '@/world/landmarks/landmarkGeometry';
+
+/** A feature word as the meshopt tiles store it (by value): part id and RGBA4444 colour. */
+const featureWord = (part: number, rgba4444: number) => (144 + part) * 65536 + rgba4444;
+
+/** A two-triangle quad per part, in tile space, each triangle's vertices its own. */
+function partedBuilding(parts: readonly number[]): THREE.Mesh {
+  const positions: number[] = [];
+  const features: number[] = [];
+  parts.forEach((part, i) => {
+    const x = i * 20;
+    positions.push(x, 0, 0, x + 10, 0, 0, x + 10, 0, 30, x, 0, 0, x + 10, 0, 30, x, 0, 30);
+    for (let v = 0; v < 6; v += 1) features.push(featureWord(part, 0x58af));
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geometry.setAttribute('_feature_id_rgba4444', new THREE.BufferAttribute(new Float32Array(features), 1));
+  geometry.setIndex(positions.map((_, i) => i).slice(0, positions.length / 3));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x000000, metalness: 1 }));
+  mesh.userData = { id: 'parted' };
+  mesh.position.set(4096, 4096, 0);
+  return mesh;
+}
 
 const STOCKHOLM_ORIGIN: LngLat = { lng: 18.0686, lat: 59.3293 };
 const STOCKHOLM_TILE: ChunkKey = lngLatToTile(STOCKHOLM_ORIGIN, LANDMARK_TILE_ZOOM);
@@ -103,6 +129,64 @@ describe('world/landmarks/landmarkGeometry', () => {
     const stats = transformLandmarkGeometry(geom, new THREE.Matrix4(), STOCKHOLM_TILE, STOCKHOLM_ORIGIN);
     expect(stats.decodedVertexColors).toBe(false);
     expect(geom.getAttribute('color')).toBeUndefined();
+  });
+
+  it('reads part ids by value from the feature word', () => {
+    // Window (4), lamp (5), and an out-of-range id (9) that Mapbox's shader reads as 0.
+    const attr = new THREE.BufferAttribute(new Float32Array([
+      featureWord(4, 0x58af),
+      featureWord(5, 0xffff),
+      (144 + 9) * 65536,
+    ]), 1);
+    expect(Array.from(decodeFeaturePartIds(attr))).toEqual([4, 5, 0]);
+  });
+
+  it('groups a mesh\'s triangles by part into one draw group per material slot', () => {
+    // A lamp part (5) is drawn as part of the base: the landmarks emit no light.
+    const geometry = partedBuilding([1, 4, 1, 5, 4]).geometry;
+    const parts = decodeFeaturePartIds(geometry.getAttribute('_feature_id_rgba4444'));
+    const slots = groupTrianglesByPart(geometry, parts);
+    expect(slots).toEqual([LANDMARK_SLOT.base, LANDMARK_SLOT.window]);
+    expect(geometry.groups).toEqual([
+      { start: 0, count: 18, materialIndex: 0 },
+      { start: 18, count: 12, materialIndex: 1 },
+    ]);
+    // Every triangle in a group is of that group's part.
+    const index = geometry.getIndex()!;
+    for (const group of geometry.groups) {
+      for (let i = group.start; i < group.start + group.count; i += 3) {
+        const part = parts[index.getX(i)];
+        const slot = part === 4 ? LANDMARK_SLOT.window : LANDMARK_SLOT.base;
+        expect(slots[group.materialIndex!]).toBe(slot);
+      }
+    }
+  });
+
+  it('gives windows a metal material and leaves the rest, lamps included, alone', () => {
+    const scene = new THREE.Group();
+    scene.add(partedBuilding([1, 4, 5]));
+    const [record] = parseLandmarkScene(scene, STOCKHOLM_TILE, STOCKHOLM_ORIGIN);
+    const materials = (record.group.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial[];
+    expect(materials).toHaveLength(2);
+    const [base, window] = materials;
+    expect(base.metalness).toBe(0);
+    expect(base.emissive.getHex()).toBe(0);
+    expect(window.metalness).toBe(1);
+    expect(window.roughness).toBe(LANDMARK_WINDOW_ROUGHNESS);
+    expect(window.vertexColors).toBe(true);
+    expect(window.color.getHex()).toBe(0xffffff);
+    expect(window.emissive.getHex()).toBe(0);
+  });
+
+  it('draws a mesh that is all windows with the window material alone', () => {
+    // A one-slot mesh gets no draw groups, and three draws nothing of a material array
+    // without them.
+    const scene = new THREE.Group();
+    scene.add(partedBuilding([4, 4]));
+    const [record] = parseLandmarkScene(scene, STOCKHOLM_TILE, STOCKHOLM_ORIGIN);
+    const mesh = record.group.children[0] as THREE.Mesh;
+    expect(Array.isArray(mesh.material)).toBe(false);
+    expect((mesh.material as THREE.MeshStandardMaterial).metalness).toBe(1);
   });
 
   it('transforms Z-up tile geometry into Y-up local meters and fixes mirrored winding', () => {
@@ -234,8 +318,12 @@ describe('world/landmarks/landmarkGeometry', () => {
     expect(suppressed.has('crossing')).toBe(true);
     expect(suppressed.has('far-away')).toBe(false);
 
+    // Without collider blocks (no roof to sample) the footprint stands in at full height.
     const colliders = landmarkColliderBuildings([
-      { id: '14/9016/4798:city-hall', footprints: [landmarkFp], minY: -2, maxY: 45 },
+      {
+        id: '14/9016/4798:city-hall', footprints: [landmarkFp], minY: -2, maxY: 45,
+        colliderBlocks: [], group: { position: { y: 0 } },
+      },
     ]);
     expect(colliders).toHaveLength(1);
     expect(colliders[0].id).toBe('mapbox-landmark:14/9016/4798:city-hall:0');

@@ -46,6 +46,7 @@ import { startSnapshotElevation } from '@/world/providers/elevationSource';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
 import { createLandmarkLayer, type LandmarkLayer } from '@/world/landmarks/landmarkLayer';
+import { createSkyEnvironment, skyEnvironmentHours } from '@/world/render/skyEnvironment';
 import { findSuppressedBuildingIds, landmarkColliderBuildings } from '@/world/landmarks/landmarkGeometry';
 import { createShaderWarmup, type ShaderWarmup } from '@/world/render/shaderWarmup';
 import {
@@ -2648,6 +2649,11 @@ function WorldScene({
     // scene.background/fog stay a matching flat fallback (see applyTimeOfDay).
     const skyDome = createSkyDome();
     scene.add(skyDome.object);
+    // What metal and glass reflect: the dome's sky, as an environment map. Reflections
+    // only; the HemisphereLight stays the sky's diffuse light (see skyEnvironment.ts).
+    const skyEnvironment = createSkyEnvironment(gl);
+    scene.environment = skyEnvironment.texture;
+    let skyEnvironmentHoursShown = Number.NaN;
 
     const world = createThreeWorld(scene);
     worldRef.current = world;
@@ -2662,7 +2668,7 @@ function WorldScene({
       const colliderBuildings = active.length > 0
         ? [
             ...data.buildings.filter((b) => !suppressed.has(b.id)),
-            ...landmarkColliderBuildings(active),
+            ...landmarkColliderBuildings(active, terrainIndexRef.current),
           ]
         : data.buildings;
       buildingLayerRef.current?.setWorld(colliderBuildings, terrainIndexRef.current);
@@ -2951,6 +2957,16 @@ function WorldScene({
         sunColor: sky.sunColor,
         sunGlow: sky.sunGlow,
       });
+      const environmentHours = skyEnvironmentHours(hours);
+      if (environmentHours !== skyEnvironmentHoursShown) {
+        skyEnvironmentHoursShown = environmentHours;
+        const environmentSky = skyState(environmentHours, SUN_PATH);
+        skyEnvironment.update({
+          horizon: environmentSky.backgroundColor,
+          zenith: environmentSky.zenithColor,
+          ground: environmentSky.ambientGroundColor,
+        });
+      }
       const nightFactor = lighting.nightFactor;
       nightFactorRef.current = nightFactor;
       setBusNightFactor(busModel, nightFactor);
@@ -5072,6 +5088,8 @@ function WorldScene({
       lampRigRef.current = null;
       landmarkLayer.dispose();
       landmarkLayerRef.current = null;
+      if (scene.environment === skyEnvironment.texture) scene.environment = null;
+      skyEnvironment.dispose();
       world.dispose();
       combat.dispose();
       combatRef.current = null;

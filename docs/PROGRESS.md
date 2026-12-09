@@ -8,6 +8,11 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-09: the scene has an environment map, the dome's sky, for reflections only (the
+  hemisphere stays the diffuse sky light), so Mapbox landmark windows are metallic glass
+  reflecting it; landmarks collide as their own stepped roof heights on a 2 m grid instead
+  of their footprint extruded to the top, so Hötorgsskraporna's podium and the gaps between
+  its towers are walkable ([log](logs/2026-12-09-landmark-windows-and-colliders.md)).
 - 2026-12-09: a footpath a ramp lifts comes down off it at 12% unless it is a street's
   sidewalk, read from the geometry (`roads/sidewalkWays.ts`: beside a carriageway, along
   it, for most of its length), which keeps the road's 6%; round Västerbron north 27% less

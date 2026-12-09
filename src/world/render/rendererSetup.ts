@@ -12,12 +12,14 @@ import * as THREE from 'three';
 
 import { installRetroToneMapping } from './retroLook';
 import { installShadowEdgeFade } from './shadowEdgeFade';
+import { installSpecularOnlyEnvironment } from './skyEnvironment';
 import { setWorldTextureAnisotropy } from './worldMaterials';
 
 // Part of how the world is drawn, like the grade below, and it has to be in place before
 // either renderer compiles its first program. Both import this module ahead of that.
 installShadowEdgeFade();
 installRetroToneMapping();
+installSpecularOnlyEnvironment();
 
 /** Exposure under ACES. Every palette in timeOfDay and every emissive in the world was
  * tuned looking through this, so it is part of the world's colours, not a preference. */
