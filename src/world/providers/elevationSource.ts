@@ -11,6 +11,10 @@
  * `createImageBitmap`/`OffscreenCanvas`, which is Node and jsdom) or with every tile
  * failing, the snapshot simply has no elevation and the world is the flat one it always
  * was — a world with no hills is playable, a world that never loads is not.
+ *
+ * In the game it runs in the ground worker (ground.worker.ts), where it waits on nothing the
+ * main thread is drawing; so it imports nothing of the renderer. snapshotGround.ts is the
+ * game's way in, and runs it here on the main thread only when there is no worker.
  */
 import {
   ELEVATION_CELL_SIZE,
@@ -30,7 +34,6 @@ import {
   type LocalBounds,
   type WorldElevation,
 } from '@/world/terrain/elevation';
-import { gradeElevationUnderRoadsJob, type GradedRoad } from '@/world/terrain/roadGrading';
 import { lngLatToLocal } from '@/world/geo';
 import type { ChunkKey, LngLat } from '@/world/types';
 import { getTileDbCache } from './tileDbCache';
@@ -251,7 +254,7 @@ export interface ElevationLoadOptions {
   innerCenter?: { x: number; z: number };
 }
 
-function normalizeLoadOptions(
+export function normalizeLoadOptions(
   cellOrOptions: number | ElevationLoadOptions,
   defaultInnerCenter?: { x: number; z: number },
 ): ElevationLoadOptions {
@@ -264,66 +267,57 @@ function normalizeLoadOptions(
   };
 }
 
-/**
- * Starts loading the ground for the snapshot a provider is about to be asked for, so the
- * two load side by side, and returns a function that attaches it once the snapshot is in.
- *
- * The promise inside never rejects (a failure is a flat snapshot, see the module comment),
- * so a load whose vector tiles fail first leaves nothing unhandled; the attach rethrows
- * only the abort, which is the caller's own.
- */
-export function startSnapshotElevation(
+/** Where a snapshot's ground is to be loaded: its bounds round `center` (and along
+ * `corridor`), and its grids, the inner one centred on `center`. */
+export function snapshotElevationArea(
   origin: LngLat,
   center: LngLat,
   radius: number,
   corridor: { from: LngLat; to: LngLat; padMeters: number } | undefined,
-  signal: AbortSignal,
   cellOrOptions: number | ElevationLoadOptions = ELEVATION_CELL_SIZE,
-): <T extends { elevation?: WorldElevation; roads?: readonly GradedRoad[] }>(data: T) => Promise<T> {
+): { bounds: LocalBounds; options: ElevationLoadOptions } {
   const localCenter = lngLatToLocal(origin, center);
   const bounds = elevationBoundsFor(
     localCenter,
     radius,
     corridor ? { from: lngLatToLocal(origin, corridor.from), to: lngLatToLocal(origin, corridor.to), padMeters: corridor.padMeters } : undefined,
   );
-  const options = normalizeLoadOptions(cellOrOptions, localCenter);
-  const loading = loadWorldElevation(origin, bounds, signal, options).catch(() => undefined);
-  return async (data) => {
-    const elevation = await loading;
-    if (signal.aborted) throw signal.reason;
-    if (!elevation) return data;
-    // Graded here, where the roads and the ground first meet: every reader of the snapshot's
-    // ground, the renderer and the physics alike, then stands on the one surface.
-    const graded = data.roads?.length
-      ? await runSliced(gradeElevationUnderRoadsJob(elevation, data.roads), signal)
-      : elevation;
-    return { ...data, elevation: graded };
-  };
+  return { bounds, options: normalizeLoadOptions(cellOrOptions, localCenter) };
 }
 
+/** Runs a job to its end, handing the thread back between stretches of it. */
+export type SliceRunner = <V>(job: Generator<void, V, void>, signal: AbortSignal) => Promise<V>;
+
 /**
- * Milliseconds of a sliced job run before the thread is handed back. The jobs yield every
- * few milliseconds of work or less, and handing back at each yield cost far more than the
- * work in play: a timer waits behind the frame being drawn, so each yield was a frame.
- * Under software rendering a teleport's grading was 19 slices of about 2 ms waiting 400 ms
- * each, 7.5 s with the player stood on the old ground (Nacka, 2026-12-09); a frame's worth
- * at a time it is a handful of waits.
+ * Milliseconds of a sliced job run on the main thread before it is handed back. The jobs
+ * yield every few milliseconds of work or less, and handing back at each yield cost far
+ * more than the work in play: a timer waits behind the frame being drawn, so each yield
+ * was a frame. Under software rendering a teleport's grading was 19 slices of about 2 ms
+ * waiting 400 ms each, 7.5 s with the player stood on the old ground (Nacka, 2026-12-09);
+ * a frame's worth at a time it is a handful of waits.
  */
 const SLICE_BUDGET_MS = 8;
 
-async function runSliced<V>(job: Generator<void, V, void>, signal: AbortSignal): Promise<V> {
-  let handBackAt = performance.now() + SLICE_BUDGET_MS;
-  for (let step = job.next(); ; step = job.next()) {
-    if (signal.aborted) throw signal.reason;
-    if (step.done) return step.value;
-    if (performance.now() < handBackAt) continue;
-    await nextTask();
-    handBackAt = performance.now() + SLICE_BUDGET_MS;
-  }
+/** A runner for `budgetMs` at a time, handing back through `handBack`. */
+export function sliceRunner(budgetMs: number, handBack: () => Promise<void>): SliceRunner {
+  return async <V>(job: Generator<void, V, void>, signal: AbortSignal): Promise<V> => {
+    let handBackAt = performance.now() + budgetMs;
+    for (let step = job.next(); ; step = job.next()) {
+      if (signal.aborted) throw signal.reason;
+      if (step.done) return step.value;
+      if (performance.now() < handBackAt) continue;
+      await handBack();
+      handBackAt = performance.now() + budgetMs;
+    }
+  };
 }
 
-/** Hands the frame back between slices of the resample, which runs on the main thread. */
+/** Hands the frame back between slices of a job on the main thread. */
 const nextTask = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+
+/** The main thread's runner, for a load the ground worker could not take
+ * (snapshotGround.ts). */
+export const runOnMainThread: SliceRunner = sliceRunner(SLICE_BUDGET_MS, nextTask);
 
 /**
  * The elevation grid over `bounds` (local metres around `origin`), or undefined when there
@@ -336,6 +330,7 @@ export async function loadWorldElevation(
   bounds: LocalBounds,
   signal: AbortSignal,
   cellOrOptions: number | ElevationLoadOptions = ELEVATION_CELL_SIZE,
+  run: SliceRunner = runOnMainThread,
 ): Promise<WorldElevation | undefined> {
   if (!canDecodeElevation()) return undefined;
   const options = normalizeLoadOptions(cellOrOptions);
@@ -403,7 +398,7 @@ export async function loadWorldElevation(
   await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_ELEVATION_FETCHES, allKeys.length) }, worker));
   if (![...tiles.values()].some(Boolean)) return undefined;
 
-  const runResample = (job: Generator<void, WorldElevation | null, void>) => runSliced(job, signal);
+  const runResample = (job: Generator<void, WorldElevation | null, void>) => run(job, signal);
 
   const outer = await runResample(resampleElevationJob(origin, outerLattice, tiles, ELEVATION_TILE_ZOOM));
   if (!outer) return undefined;

@@ -42,7 +42,7 @@ import { hasMapData } from '@/world/previewWorld';
 import { lookupPrecomputedArea } from '@/world/providers/areaManifestCache';
 import { markLoadStage } from '@/performance/loadMarks';
 import { cancelSoon, scheduleSoon } from '@/performance/scheduleSoon';
-import { startSnapshotElevation } from '@/world/providers/elevationSource';
+import { startSnapshotElevation } from '@/world/providers/snapshotGround';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
 import { createLandmarkLayer, type LandmarkLayer } from '@/world/landmarks/landmarkLayer';
