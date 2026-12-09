@@ -8,6 +8,11 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-09: the scene has an environment map, the dome's sky, for reflections only (the
+  hemisphere stays the diffuse sky light), so Mapbox landmark windows are metallic glass
+  reflecting it; landmarks collide as their own stepped roof heights on a 2 m grid instead
+  of their footprint extruded to the top, so Hötorgsskraporna's podium and the gaps between
+  its towers are walkable ([log](logs/2026-12-09-landmark-windows-and-colliders.md)).
 - 2026-12-09: Mapbox landmarks with per-vertex feature colors (Hötorgsskraporna among them)
   take their albedo from those colors alone, as Mapbox does, instead of multiplying them by
   the glTF placeholder material, which painted them black; the color word is read by value
