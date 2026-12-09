@@ -626,7 +626,9 @@ export function* planTileSidewalkJob(tile: SurfaceTile): Generator<void, Polygon
   const clear = cuts.length ? [...planned.closedCarriageway, ...cuts] : planned.closedCarriageway;
   const laid = differencePaths(band, clear);
   if (cuts.length === 0) {
-    planned.sidewalk = toPolygons(laid, tile.box);
+    // Planned meanwhile by another job (the street layer, or the sidewalks laid ahead of
+    // it): the first is kept, so the piece laid from it is the tile's one piece.
+    planned.sidewalk ??= toPolygons(laid, tile.box);
     return planned.sidewalk;
   }
   yield;
@@ -637,7 +639,7 @@ export function* planTileSidewalkJob(tile: SurfaceTile): Generator<void, Polygon
   const onCut = outlineProbe(toPolygons(unionPaths(cuts)), 0.05);
   const pieces = toPolygons(laid).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_PIECE
     || !polygon.outer.some((point) => onCut(point.x, point.z)));
-  planned.sidewalk = toPolygons(ringsToPaths(pieces.flatMap((polygon) => [polygon.outer, ...polygon.holes])), tile.box);
+  planned.sidewalk ??= toPolygons(ringsToPaths(pieces.flatMap((polygon) => [polygon.outer, ...polygon.holes])), tile.box);
   return planned.sidewalk;
 }
 

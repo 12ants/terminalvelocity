@@ -14,7 +14,7 @@ import { buildFacadeRecord, resolveBuildingDoors, resolveBuildingWallColor, type
 import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
-import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
+import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
 import { beginRoadSurfacePlan, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
@@ -923,6 +923,10 @@ const UPLOAD_BYTES_PER_FRAME = 4 * 1024 * 1024;
 /** Pumps a staged world waits for a frame to be drawn before it stops waiting for one. */
 const UPLOAD_PATIENCE = 3;
 const STREET_MAX_LEAD_FRACTION = 0.6;
+/** The sidewalks laid ahead of the street layer are planned again once the player is this
+ * share of its reach from where they last were: the tiles ahead are told by which way they
+ * are going, and at speed the ring planned a few seconds ago is the one behind them. */
+const SIDEWALKS_AHEAD_REPLAN = 0.1;
 
 /** Hard ceiling on buildings drawn at once, whatever the quality tier or how dense the
  * area is. Applied after a nearest-first sort, so the cap costs the farthest buildings
@@ -1154,6 +1158,13 @@ interface SurfaceBuild {
  * ground was laid, never to where the player is, which is what lets the street layer be
  * built again round the player without building the roads it lines again.
  */
+/** The squared distance from (x, z) to the nearest point of `box`; 0 inside it. */
+function boxDistanceSq(box: Box, x: number, z: number): number {
+  const dx = Math.max(box.minX - x, 0, x - box.maxX);
+  const dz = Math.max(box.minZ - z, 0, z - box.maxZ);
+  return dx * dx + dz * dz;
+}
+
 /** Two pavement indexes asked as one: the higher top of the two under the ceiling. */
 function joinedPavementIndex(a: PavementIndex | null, b: PavementIndex | null): PavementIndex | null {
   if (!a || !b) return a ?? b;
@@ -4221,6 +4232,42 @@ export function createThreeWorld(
    * snapshot, so this is rebuilt on its own as the player moves (updateStreetDetail), and
    * everything it placed behind them goes with the layer it replaces.
    */
+  /** What a street layer lays its sidewalks on over `relief` (sidewalks.ts). */
+  const sidewalkGroundOn = (relief: TerrainIndex): SidewalkGround => ({
+    paving: {
+      heightAt: (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief) + BACK_LIP,
+      contoursIn: (box) => reliefContoursIn(box, relief, 0),
+    },
+    roadAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
+    backSink: BACK_SINK,
+  });
+
+  /**
+   * A surface tile's sidewalk as the street layer lays it: planned, stopped at a cutting's
+   * head, laid on the relief. Null where the tile has none. Kept on the tile (roadSurface.ts,
+   * sidewalks.ts), so laid once whether the street layer or the sidewalks laid ahead of it
+   * (pumpSidewalksAhead) asked first.
+   */
+  function* streetTileSidewalkJob(
+    context: StreetContext,
+    tile: SurfaceTile,
+    ground: SidewalkGround,
+    relief: TerrainIndex,
+  ): Generator<void, SidewalkPiece | null, void> {
+    const { box } = tile;
+    const planned = yield* planTileSidewalkJob(tile);
+    // A pavement runs one sample into the dip at a cutting's head: stopped at its edge.
+    const polygons = context.cuts && context.cuts.overlaps(box)
+      ? differenceToPolygons(ringsToPaths(planned.flatMap((polygon) => [polygon.outer, ...polygon.holes])), context.cuts.pathsNear(box))
+      : planned;
+    yield;
+    if (polygons.length === 0) return null;
+    const drops = tileKerbDrops(tile);
+    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief), drops);
+    yield;
+    return piece;
+  }
+
   function* buildStreetInto(street: StreetBuild, context: StreetContext): BuildJob {
     const { data, visibleRoads, terrainIndex } = context;
     const { target, anchor: streetAnchor } = street;
@@ -4402,31 +4449,13 @@ export function createThreeWorld(
       // The sidewalks of the tiles within the street's reach (sidewalks.ts): each planned
       // and laid the first time a layer comes near it, and kept on the tile after.
       const relief = terrainIndex();
-      const pavingGround: SidewalkGround = {
-        paving: {
-          heightAt: (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief) + BACK_LIP,
-          contoursIn: (box) => reliefContoursIn(box, relief, 0),
-        },
-        roadAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
-        backSink: BACK_SINK,
-      };
+      const pavingGround = sidewalkGroundOn(relief);
       const reach = effective.buildingDistance;
       const pieces: SidewalkPiece[] = [];
       for (const tile of surfacePlan.tiles) {
-        const { box } = tile;
-        const dx = Math.max(box.minX - atX, 0, atX - box.maxX);
-        const dz = Math.max(box.minZ - atZ, 0, atZ - box.maxZ);
-        if (dx * dx + dz * dz > reach * reach) continue;
-        const planned = yield* planTileSidewalkJob(tile);
-        // A pavement runs one sample into the dip at a cutting's head: stopped at its edge.
-        const polygons = context.cuts && context.cuts.overlaps(box)
-          ? differenceToPolygons(ringsToPaths(planned.flatMap((polygon) => [polygon.outer, ...polygon.holes])), context.cuts.pathsNear(box))
-          : planned;
-        yield;
-        if (polygons.length === 0) continue;
-        const drops = tileKerbDrops(tile);
-        pieces.push(yield* tileSidewalkPieceJob(tile, polygons, pavingGround, terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief), drops));
-        yield;
+        if (boxDistanceSq(tile.box, atX, atZ) > reach * reach) continue;
+        const piece = yield* streetTileSidewalkJob(context, tile, pavingGround, relief);
+        if (piece) pieces.push(piece);
       }
       // The platforms within reach, laid as the paving is and stood on with it.
       const platformGround = {
@@ -4448,17 +4477,11 @@ export function createThreeWorld(
         if (!withinDrawDistance(island, atX, atZ, reach)) continue;
         pieces.push(yield* islandSidewalkPieceJob(island, pavingGround.roadAt));
       }
-      const built = yield* sidewalkGeometryJob(pieces);
-      yield;
       // Laid on the ground's own triangles like the road beside it, its top and its kerb
-      // both (latticeDrape.ts).
+      // both (latticeDrape.ts): a piece at a time, each kept laid for the next layer over it.
       const sampler = relief.elevation;
-      let geometry = built;
-      if (built && sampler) {
-        yield;
-        geometry = yield* drapeOnLatticeJob(built, sampler, { absolute: false, within: context.fineBounds });
-        built.dispose();
-      }
+      const geometry = yield* sidewalkGeometryJob(pieces, sampler ? { sampler, within: context.fineBounds } : undefined);
+      yield;
       /** A mesh of paving, white: the paving pattern's tint is the colour (withPavingPattern). */
       const pavingMesh = (pavingGeometry: THREE.BufferGeometry, name: string) => {
         const mesh = new THREE.Mesh(pavingGeometry, withPavingPattern(withLampPools(
@@ -4899,6 +4922,67 @@ export function createThreeWorld(
     const behind = drawReach - effective.skylineDistance - SURFACE_LEAD_MARGIN;
     const lead = Math.min(streamLeadMeters(travelSpeed), Math.max(0, behind)) / moved;
     return { x: anchorX + dx * lead, z: anchorZ + dz * lead };
+  };
+
+  /**
+   * The sidewalks the next street layer will want, laid while nothing else builds: every
+   * tile within its reach of where it will be built round, which is ahead of the player
+   * the way they have come since the last (streetTarget), nearest first. Laid as the layer
+   * lays them and kept on the tile the same way (streetTileSidewalkJob), so when that layer
+   * comes it copies them in. It laid each tile it came to: two fifths of a street layer
+   * rebuilt while driving were its sidewalks (`pnpm perf:drive`), and with them laid ahead
+   * a rebuild takes half the time, so the paving keeps up with the road under it.
+   *
+   * Not a scheduled job: it only takes what a frame has left once the builds and the
+   * skyline have had theirs, and any of them starting takes the next frame back.
+   */
+  let sidewalksAhead: { context: StreetContext; x: number; z: number; job: Generator<void, void, void> | null } | null = null;
+
+  function* sidewalksAheadJob(context: StreetContext, tiles: readonly SurfaceTile[]): Generator<void, void, void> {
+    const relief = context.terrainIndex();
+    const ground = sidewalkGroundOn(relief);
+    const drape = relief.elevation ? { sampler: relief.elevation, within: context.fineBounds } : undefined;
+    for (const tile of tiles) {
+      const piece = yield* streetTileSidewalkJob(context, tile, ground, relief);
+      if (!piece) continue;
+      yield* laySidewalkPieceJob(piece, drape);
+      indexSidewalkPiece(piece);
+      yield;
+    }
+  }
+
+  /** Lays sidewalks ahead until `deadline`, if there are any left to lay. */
+  const pumpSidewalksAhead = (deadline: number) => {
+    const context = streetContext;
+    if (!context?.surfacePlan || !options.roads || performance.now() >= deadline) return;
+    const reach = effective.buildingDistance;
+    if (!sidewalksAhead || sidewalksAhead.context !== context
+      || Math.hypot(anchorX - sidewalksAhead.x, anchorZ - sidewalksAhead.z) > reach * SIDEWALKS_AHEAD_REPLAN) {
+      sidewalksAhead?.job?.return();
+      // Where the layer after this one goes up, as far ahead as it can: no way to tell
+      // which way someone standing still goes on, so round them, as far as they can go
+      // before the next one is asked for.
+      const dx = streetFrom ? anchorX - streetFrom.x : 0;
+      const dz = streetFrom ? anchorZ - streetFrom.z : 0;
+      const moved = Math.hypot(dx, dz);
+      const heading = moved > 1;
+      const lead = heading ? (reach * STREET_MAX_LEAD_FRACTION) / moved : 0;
+      const aheadX = anchorX + dx * lead;
+      const aheadZ = anchorZ + dz * lead;
+      const within = heading ? reach : reach * (1 + STREET_REBUILD_FRACTION);
+      const tiles = context.surfacePlan.tiles
+        .filter((tile) => boxDistanceSq(tile.box, aheadX, aheadZ) <= within * within)
+        .sort((a, b) => boxDistanceSq(a.box, anchorX, anchorZ) - boxDistanceSq(b.box, anchorX, anchorZ));
+      sidewalksAhead = { context, x: anchorX, z: anchorZ, job: tiles.length ? sidewalksAheadJob(context, tiles) : null };
+    }
+    const job = sidewalksAhead.job;
+    if (!job) return;
+    while (performance.now() < deadline) {
+      if (job.next().done) {
+        sidewalksAhead.job = null;
+        return;
+      }
+    }
   };
 
   const streetTarget = (): { at: LocalPoint; from: LocalPoint } => {
@@ -5413,8 +5497,12 @@ export function createThreeWorld(
       if (!busy && ((streetMissingWithinSurfaces && startStreetIfDue()) || startQueued() || startStreetIfDue())) {
         busy = performance.now() < deadline ? scheduler.pump(deadline - performance.now()) : true;
       }
-      // Remaining stale or hidden skyline cells build once the scheduler is idle.
-      if (!busy) pumpSkyline(deadline, true);
+      // Remaining stale or hidden skyline cells build once the scheduler is idle, and the
+      // sidewalks ahead in whatever is left after them.
+      if (!busy) {
+        pumpSkyline(deadline, true);
+        pumpSidewalksAhead(deadline);
+      }
       // The layers a preview has gained this pump came with materials of their own.
       lightPreview();
       return busy;
@@ -5613,6 +5701,8 @@ export function createThreeWorld(
       queuedData = null;
       brokenLightIds.clear();
       scheduler.cancel();
+      sidewalksAhead?.job?.return();
+      sidewalksAhead = null;
       scene.onBeforeRender = previousBeforeRender;
       fogCulled = [];
       clear();

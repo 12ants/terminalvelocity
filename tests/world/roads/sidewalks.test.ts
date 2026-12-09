@@ -4,8 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { withPavingPattern } from '@/world/roads/pavements';
 import { planRoadSurface, planTileSidewalk } from '@/world/roads/roadSurface';
 import {
-  BACK_LIP, BACK_SINK, KERB_HEIGHT, KERB_STONE_LIP, KERB_STONE_WIDTH, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, type SidewalkGround,
+  BACK_LIP, BACK_SINK, KERB_HEIGHT, KERB_STONE_LIP, KERB_STONE_WIDTH, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, tileSidewalkPieceJob,
+  type SidewalkGround, type SidewalkPiece,
 } from '@/world/roads/sidewalks';
+import { ElevationSampler } from '@/world/terrain/elevation';
+import { drapeOnLattice } from '@/world/terrain/latticeDrape';
 
 const ROAD = 0.05;
 const GROUND = 0.02;
@@ -14,11 +17,52 @@ const ground: SidewalkGround = {
   roadAt: () => ROAD,
 };
 
-/** A street along z = 60 with a 2.5m sidewalk either side, as the planner lays it. */
-function street(over: SidewalkGround = ground) {
-  const plan = planRoadSurface([{ points: [{ x: 14, z: 60 }, { x: 114, z: 60 }], halfWidth: 4, layer: 'carriageway', pavement: 2.5 }]);
+/** A street along z = 60 with a 2.5m sidewalk either side, as the planner lays it; or
+ * along z = `along`, in the tile it falls in. */
+function street(over: SidewalkGround = ground, along = 60) {
+  const plan = planRoadSurface([{ points: [{ x: 14, z: along }, { x: 114, z: along }], halfWidth: 4, layer: 'carriageway', pavement: 2.5 }]);
   const tile = plan.tiles[0];
   return buildSidewalkPiece(planTileSidewalk(tile), tile.carriageway, over, tile.box);
+}
+
+/** Ground that rises and falls under the test street, on an 8m lattice. */
+function hills(): ElevationSampler {
+  const columns = 20;
+  const rows = 12;
+  const heights = new Float32Array(columns * rows);
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) heights[row * columns + column] = Math.sin(column * 0.7) * 3 + Math.cos(row * 0.9) * 2;
+  }
+  return new ElevationSampler({ minX: -8, minZ: 0, cellSize: 8, columns, rows, heights }, 1);
+}
+
+/** A geometry's attributes and index as plain numbers. */
+function arrays(geometry: THREE.BufferGeometry) {
+  return {
+    position: Array.from(geometry.getAttribute('position').array),
+    normal: Array.from(geometry.getAttribute('normal').array),
+    pave: Array.from(geometry.getAttribute('aPave').array),
+    blend: Array.from(geometry.getAttribute('aPaveBlend').array),
+    index: Array.from(geometry.getIndex()!.array),
+  };
+}
+
+/** The highest paving top under (x, z), asked of every triangle of every piece. */
+function topOfAll(pieces: readonly SidewalkPiece[], px: number, pz: number): number | null {
+  let best: number | null = null;
+  for (const { top: { x, y, z, indices } } of pieces) {
+    for (let at = 0; at < indices.length; at += 3) {
+      const a = indices[at], b = indices[at + 1], c = indices[at + 2];
+      const det = (z[b] - z[c]) * (x[a] - x[c]) + (x[c] - x[b]) * (z[a] - z[c]);
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((z[b] - z[c]) * (px - x[c]) + (x[c] - x[b]) * (pz - z[c])) / det;
+      const v = ((z[c] - z[a]) * (px - x[c]) + (x[a] - x[c]) * (pz - z[c])) / det;
+      if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+      const height = u * y[a] + v * y[b] + (1 - u - v) * y[c];
+      if (best === null || height > best) best = height;
+    }
+  }
+  return best;
 }
 
 /** Vertices a piece's geometry takes: its top, four a plain face, sixteen a kerb stone and
@@ -257,5 +301,61 @@ describe('sidewalks', () => {
     expect(shader.vertexShader).toContain('vPaveBlend = aPaveBlend;');
     expect(shader.fragmentShader).toContain('vec2 slabFrame = vPaveWorld;');
     expect(shader.fragmentShader).not.toContain('alongRate');
+  });
+});
+
+describe('sidewalks laid again', () => {
+  it('copies a piece laid before back in exactly as it was first laid', () => {
+    const piece = street();
+    const alone = arrays(sidewalkGeometry([piece])!);
+    expect(arrays(sidewalkGeometry([piece])!)).toEqual(alone);
+    // First of two, its vertices are the first; second, its corners number past the other's.
+    const other = street(ground, 300);
+    const first = arrays(sidewalkGeometry([piece, other])!);
+    expect(first.position.slice(0, alone.position.length)).toEqual(alone.position);
+    expect(first.index.slice(0, alone.index.length)).toEqual(alone.index);
+    const second = arrays(sidewalkGeometry([other, piece])!);
+    const vertices = second.blend.length - alone.blend.length;
+    expect(second.position.slice(vertices * 3)).toEqual(alone.position);
+    expect(second.index.slice(second.index.length - alone.index.length)).toEqual(alone.index.map((corner) => corner + vertices));
+  });
+
+  it('lays each piece on the ground as laying them all at once did', () => {
+    const sampler = hills();
+    // Pieces of their own, so nothing kept from another test stands in for them.
+    const whole = arrays(drapeOnLattice(sidewalkGeometry([street(), street(ground, 30)])!, sampler, { absolute: false }));
+    const pieces = [street(), street(ground, 30)];
+    const each = arrays(sidewalkGeometry(pieces, { sampler })!);
+    expect(each).toEqual(whole);
+    // Asked again over the same ground, the parts kept; over other ground, laid again.
+    expect(arrays(sidewalkGeometry(pieces, { sampler })!)).toEqual(whole);
+    expect(arrays(sidewalkGeometry(pieces)!)).toEqual(arrays(sidewalkGeometry([street(), street(ground, 30)])!));
+  });
+
+  it('finds the top a search of every triangle of every piece finds', () => {
+    const pieces = [street(), street(ground, 300), street({ ...ground, roadAt: () => 1 }, 64)];
+    const index = buildSidewalkIndex(pieces);
+    let found = 0;
+    for (let z = 40; z <= 320; z += 0.75) {
+      for (let x = 0; x <= 130; x += 1.5) {
+        const expected = topOfAll(pieces, x, z);
+        expect(index.topAt(x, z)).toBe(expected);
+        if (expected !== null) found += 1;
+      }
+    }
+    expect(found).toBeGreaterThan(200);
+  });
+
+  it('keeps the piece laid first when two jobs lay one tile at once', () => {
+    const plan = planRoadSurface([{ points: [{ x: 14, z: 60 }, { x: 114, z: 60 }], halfWidth: 4, layer: 'carriageway', pavement: 2.5 }]);
+    const tile = plan.tiles[0];
+    const polygons = planTileSidewalk(tile);
+    const a = tileSidewalkPieceJob(tile, polygons, ground, 7);
+    const b = tileSidewalkPieceJob(tile, polygons, ground, 7);
+    let stepA = a.next();
+    let stepB = b.next();
+    while (!stepA.done) stepA = a.next();
+    while (!stepB.done) stepB = b.next();
+    expect(stepB.value).toBe(stepA.value);
   });
 });
