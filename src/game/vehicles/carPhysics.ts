@@ -73,6 +73,7 @@ function wheelSpec(x: number, z: number, front: boolean): WheelSpec {
     // All four driven. Rear drive is more fun with a wheel and considerably worse with
     // four keys, where there is no way to catch a slide you did not ask for.
     driven: true,
+    handbraked: !front,
     // Weight transfers forward under braking, so the fronts can use more of the effort.
     brakeShare: front ? 0.32 : 0.18,
     // A touch more grip at the front than the rear, which makes the car understeer at
@@ -122,14 +123,14 @@ interface CarControls {
   forward: number;
   /** -1..1; positive turns left, matching this world's +y-is-counterclockwise yaw. */
   turn: number;
+  /** Space or the touch handbrake button: locks the rear axle. */
   brake: boolean;
   boost: boolean;
 }
 
 /**
- * Translates one tick of input into engine, brake and steering demands, and applies the
- * aerodynamic drag that gives the car a top speed. Pure bookkeeping on the vehicle — the
- * physics of it happens in `RaycastVehicle.update`.
+ * Translates one tick of input into engine, brake, handbrake and steering demands, and
+ * applies the aerodynamic drag that gives the car a top speed.
  */
 export function applyCarControls(vehicle: RaycastVehicle, input: CarControls, dt: number): void {
   const speed = vehicle.forwardSpeed();
@@ -139,7 +140,8 @@ export function applyCarControls(vehicle: RaycastVehicle, input: CarControls, dt
   const steerLimit = CAR_MAX_STEER * (0.34 + 0.66 / (1 + absSpeed / 15));
   vehicle.setSteering(input.turn * steerLimit);
 
-  const throttle = input.brake ? 0 : input.forward;
+  const opposing = (input.forward < 0 && speed > 0.5) || (input.forward > 0 && speed < -0.5);
+  const throttle = input.brake || opposing ? 0 : input.forward;
   const boost = input.boost ? BOOST_ENGINE_MULTIPLIER : 1;
   const topSpeed = input.boost ? BOOST_TOP_SPEED : TOP_SPEED;
   let engine = 0;
@@ -149,7 +151,8 @@ export function applyCarControls(vehicle: RaycastVehicle, input: CarControls, dt
     engine = throttle * REVERSE_FORCE * Math.max(0, 1 - Math.max(0, -speed) / REVERSE_TOP_SPEED);
   }
   vehicle.setEngineForce(engine);
-  vehicle.setBrake(input.brake ? BRAKE_FORCE : throttle === 0 ? ENGINE_BRAKING : 0);
+  vehicle.setBrake(opposing ? BRAKE_FORCE : throttle === 0 && !input.brake ? ENGINE_BRAKING : 0);
+  vehicle.setHandbrake(input.brake);
 
   // Drag rises with the square of speed, which is what keeps the top speed finite and
   // makes the last few km/h take far longer to find than the first.
@@ -208,6 +211,7 @@ export function syncCarBodyFromGroup(vehicle: RaycastVehicle, group: THREE.Objec
   chassis.angularVelocity.set(0, 0, 0);
   vehicle.setEngineForce(0);
   vehicle.setBrake(0);
+  vehicle.setHandbrake(false);
   vehicle.setSteering(0);
 }
 

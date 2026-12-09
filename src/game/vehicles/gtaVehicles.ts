@@ -26,6 +26,10 @@ import { prepareWinnebagoScene, stepCamperParts, type CamperState } from './winn
 import {
   createFlightState, NO_CONTROLS, stepAirplane, stepHelicopter, type FlightState, type GtaVehicleControls,
 } from './gtaFlight';
+import { isCarBraking } from './carModel';
+import {
+  attachGtaVehicleLights, updateGtaVehicleLights, type GtaVehicleLights, type VehicleLightSource,
+} from './vehicleLightRig';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 
 /** Sketchbook mounts every strut 0.2 units above its wheel node (Vehicle.ts). */
@@ -109,6 +113,15 @@ export interface GtaVehicle {
   modelFile: string | null;
   /** Shot to pieces (combat/health.ts): drawn burnt out, and no longer boarded. */
   wrecked: boolean;
+  /** Emissive exterior lamp meshes attached to `group`. */
+  lights: GtaVehicleLights;
+  /** Whether headlights (and tail/nav lamps) are switched on. On by default for spawned
+   * vehicles, and switched on automatically the first time an ambient parked car is entered. */
+  headlightsOn: boolean;
+  /** Whether a driver has ever boarded this vehicle. */
+  entered: boolean;
+  braking: boolean;
+  reversing: boolean;
 }
 
 function gearSpec(
@@ -152,6 +165,12 @@ export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id
   return buildGtaVehicle(kind, scene, id, metadata, camper);
 }
 
+export interface CreateTrafficVehicleOptions {
+  /** Ambient roadside cars start dark until entered; Garage-spawned library models default to true. */
+  headlightsOn?: boolean;
+  entered?: boolean;
+}
+
 /**
  * An ambient parked car around a scene already normalized to metres by
  * prepareTrafficScene: its collider, wheels and driver's seat are synthesized from the
@@ -160,9 +179,26 @@ export function createGtaVehicle(kind: GtaVehicleKind, scene: THREE.Object3D, id
  */
 export function createTrafficVehicle(
   scene: THREE.Object3D, id: string, metadata: GtaVehicleMetadata, visualWheels: VisualWheel[] = [],
-  modelFile: string | null = null,
+  modelFile: string | null = null, options: CreateTrafficVehicleOptions = {},
 ): GtaVehicle {
-  return buildGtaVehicle('traffic', scene, id, metadata, null, visualWheels, modelFile);
+  return buildGtaVehicle('traffic', scene, id, metadata, null, visualWheels, modelFile, options);
+}
+
+/** Switches an unentered ambient vehicle's headlights on the first time a player boards it. */
+export function markGtaVehicleEntered(vehicle: GtaVehicle): void {
+  if (!vehicle.entered) {
+    vehicle.entered = true;
+    if (!vehicle.wrecked) {
+      vehicle.headlightsOn = true;
+      updateGtaVehicleLights(vehicle.lights, {
+        headlightsOn: true,
+        braking: vehicle.braking,
+        reversing: vehicle.reversing,
+        wrecked: false,
+        nightFactor: 0,
+      });
+    }
+  }
 }
 
 /** Human-readable vehicle title for HUD prompts and inspection. */
@@ -177,6 +213,7 @@ export function gtaVehicleDisplayLabel(vehicle: Pick<GtaVehicle, 'kind' | 'model
 function buildGtaVehicle(
   kind: GtaVehicleKind, scene: THREE.Object3D, id: string, metadata: GtaVehicleMetadata,
   camper: CamperState | null, visualWheels: VisualWheel[] = [], modelFile: string | null = null,
+  options: CreateTrafficVehicleOptions = {},
 ): GtaVehicle {
   const definition = GTA_VEHICLES[kind];
   const scale = definition.scale;
@@ -187,6 +224,10 @@ function buildGtaVehicle(
   group.userData[INSPECTION_USER_DATA_KEY] = {
     id: `runtime:${id}`, category: 'vehicle', title, source: 'runtime', properties: { kind },
   } satisfies WorldInspectionRecord;
+
+  const headlightsOn = options.headlightsOn ?? true;
+  const entered = options.entered ?? headlightsOn;
+  const lights = attachGtaVehicleLights(group, kind, metadata, headlightsOn);
 
   const body = createBody({
     id: `vehicle:${id}`,
@@ -254,6 +295,11 @@ function buildGtaVehicle(
     visualWheels,
     modelFile,
     wrecked: false,
+    lights,
+    headlightsOn,
+    entered,
+    braking: false,
+    reversing: false,
   };
 }
 
@@ -268,6 +314,16 @@ const WRECK_TINT = new THREE.Color(0.16, 0.14, 0.13);
 export function wreckGtaVehicle(vehicle: GtaVehicle): void {
   if (vehicle.wrecked) return;
   vehicle.wrecked = true;
+  vehicle.headlightsOn = false;
+  vehicle.braking = false;
+  vehicle.reversing = false;
+  updateGtaVehicleLights(vehicle.lights, {
+    headlightsOn: false,
+    braking: false,
+    reversing: false,
+    wrecked: true,
+    nightFactor: 0,
+  });
   const burnt = new Map<THREE.Material, THREE.Material>();
   const burn = (material: THREE.Material): THREE.Material => {
     let copy = burnt.get(material);
@@ -281,6 +337,7 @@ export function wreckGtaVehicle(vehicle: GtaVehicle): void {
   };
   vehicle.group.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
+    if (object.parent === vehicle.lights.group) return;
     object.material = Array.isArray(object.material) ? object.material.map(burn) : burn(object.material);
   });
 }
@@ -297,6 +354,8 @@ export function placeGtaVehicle(vehicle: GtaVehicle, x: number, groundY: number,
   vehicle.flight = createFlightState(heading);
   vehicle.sedan = createSedanState();
   vehicle.previousVelocity.set(0, 0, 0);
+  vehicle.braking = false;
+  vehicle.reversing = false;
   syncGtaVehicle(vehicle, 0);
 }
 
@@ -313,17 +372,28 @@ export function stepGtaVehicle(vehicle: GtaVehicle, controls: GtaVehicleControls
     body.sleepTimer = 0;
   }
   switch (GTA_VEHICLES[vehicle.kind].handling) {
-    case 'car':
+    case 'car': {
       if (!gear) break;
+      const forwardSpeed = gear.forwardSpeed();
       stepSedan(gear, input, vehicle.sedan, dt, TUNES[vehicle.kind]);
       // Scaled with the mass: the sedan's brake would let five tonnes creep down a hill.
-      if (!piloted) gear.setBrake(PARKED_BRAKE * Math.max(1, body.mass / 1250));
+      if (!piloted) {
+        gear.setBrake(PARKED_BRAKE * Math.max(1, body.mass / 1250));
+        gear.setHandbrake(false);
+      }
+      vehicle.braking = piloted && !vehicle.wrecked && isCarBraking(input.brake, input.forward, forwardSpeed);
+      vehicle.reversing = piloted && !vehicle.wrecked && input.forward < 0 && forwardSpeed < -0.2;
       break;
+    }
     case 'helicopter':
       stepHelicopter(body, input, vehicle.flight, piloted, gravity, dt);
+      vehicle.braking = false;
+      vehicle.reversing = false;
       break;
     case 'airplane':
       stepAirplane(body, gear, input, vehicle.flight, piloted, dt);
+      vehicle.braking = false;
+      vehicle.reversing = false;
       break;
   }
   const surfaces = vehicle.surfaces;
@@ -334,10 +404,10 @@ export function stepGtaVehicle(vehicle: GtaVehicle, controls: GtaVehicleControls
 }
 
 /**
- * Puts the group on the body and the wheels on their struts, and turns the rotors. `dt`
- * is the tick the rotors turn by; zero only places.
+ * Puts the group on the body and the wheels on their struts, turns the rotors, and updates
+ * the exterior lamp materials. `dt` is the tick the rotors turn by; zero only places.
  */
-export function syncGtaVehicle(vehicle: GtaVehicle, dt: number): void {
+export function syncGtaVehicle(vehicle: GtaVehicle, dt: number, nightFactor = 0): void {
   const { group, body, gear } = vehicle;
   group.position.copy(body.position);
   group.quaternion.copy(body.quaternion);
@@ -383,6 +453,34 @@ export function syncGtaVehicle(vehicle: GtaVehicle, dt: number): void {
   if (metadata.rightAileron) metadata.rightAileron.rotation.y = -surfaces.aileron;
   for (const elevator of metadata.elevators) elevator.rotation.y = surfaces.elevator;
   if (metadata.rudder) metadata.rudder.rotation.y = surfaces.rudder;
+
+  updateGtaVehicleLights(vehicle.lights, {
+    headlightsOn: vehicle.headlightsOn,
+    braking: vehicle.braking,
+    reversing: vehicle.reversing,
+    wrecked: vehicle.wrecked,
+    nightFactor,
+  });
+}
+
+/** World-space SpotLight pair descriptor for `VehicleLightRig`, or null when dark/wrecked. */
+export function gtaVehicleLightSource(vehicle: GtaVehicle, driven: boolean): VehicleLightSource | null {
+  if (vehicle.wrecked || !vehicle.headlightsOn) return null;
+  const { group, lights } = vehicle;
+  const toWorld = (point: THREE.Vector3) => point.clone().applyQuaternion(group.quaternion).add(group.position);
+  return {
+    id: vehicle.id,
+    x: group.position.x,
+    z: group.position.z,
+    driven,
+    leftPosition: toWorld(lights.leftOrigin),
+    rightPosition: toWorld(lights.rightOrigin),
+    leftTarget: toWorld(lights.leftAim),
+    rightTarget: toWorld(lights.rightAim),
+    peakIntensity: lights.beamPeak,
+    distance: lights.beamRange,
+    angle: lights.beamAngle,
+  };
 }
 
 /** Ground speed for the HUD, m/s. */

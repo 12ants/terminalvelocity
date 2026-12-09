@@ -215,4 +215,25 @@ describe('handbrake axle selection', () => {
     };
     expect(run(false)).toBeGreaterThan(run(true) + 0.01);
   });
+
+  it('locks rear-wheel roll and swings the tail wider in a turn than coasting', () => {
+    const runTurn = (handbrake: boolean) => {
+      const { world, vehicle } = onGround();
+      drive(vehicle, world, 3, { forward: 1, turn: 0 });
+      const rearRollBefore = vehicle.wheels[2].roll;
+      const frontRollBefore = vehicle.wheels[0].roll;
+      drive(vehicle, world, 0.6, { forward: 0, turn: 1, brake: handbrake });
+      return {
+        yawRate: vehicle.chassis.angularVelocity.y,
+        rearSlip: vehicle.wheels[2].slipSpeed + vehicle.wheels[3].slipSpeed,
+        rearRollDelta: Math.abs(vehicle.wheels[2].roll - rearRollBefore),
+        frontRollDelta: Math.abs(vehicle.wheels[0].roll - frontRollBefore),
+      };
+    };
+    const coast = runTurn(false);
+    const pulled = runTurn(true);
+    expect(pulled.rearRollDelta).toBe(0);
+    expect(pulled.frontRollDelta).toBeGreaterThan(1);
+    expect(pulled.rearSlip).toBeGreaterThan(coast.rearSlip);
+  });
 });

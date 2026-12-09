@@ -66,11 +66,27 @@ describe('TouchControls', () => {
     window.removeEventListener('keydown', keyboard);
   });
 
-  it('keeps BRAKE for the car, where it does something, and not on foot', () => {
-    const { rerender } = render(<TouchControls {...baseProps} mode="car" />);
-    expect(screen.getByRole('button', { name: 'Brake', hidden: true })).toBeInTheDocument();
-    rerender(<TouchControls {...baseProps} mode="foot" />);
-    expect(screen.queryByRole('button', { name: 'Brake', hidden: true })).not.toBeInTheDocument();
+  it('gives road vehicles HANDBRAKE and a headlights toggle, and neither on foot', () => {
+    const onInput = vi.fn();
+    const onToggleHeadlights = vi.fn();
+    const { rerender } = render(
+      <TouchControls {...baseProps} mode="car" onInput={onInput} headlightsOn onToggleHeadlights={onToggleHeadlights} />,
+    );
+    const handbrake = screen.getByRole('button', { name: 'Handbrake', hidden: true });
+    expect(handbrake).toHaveTextContent('HANDBRAKE');
+    fireEvent.pointerDown(handbrake, { pointerId: 3 });
+    expect(onInput).toHaveBeenLastCalledWith({ brake: true });
+    fireEvent.pointerUp(handbrake, { pointerId: 3 });
+    expect(onInput).toHaveBeenLastCalledWith({ brake: false });
+
+    const lights = screen.getByRole('button', { name: 'Turn headlights off', hidden: true });
+    expect(lights).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(lights);
+    expect(onToggleHeadlights).toHaveBeenCalledTimes(1);
+
+    rerender(<TouchControls {...baseProps} mode="foot" onInput={onInput} headlightsOn onToggleHeadlights={onToggleHeadlights} />);
+    expect(screen.queryByRole('button', { name: 'Handbrake', hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /headlights/i, hidden: true })).not.toBeInTheDocument();
   });
 
   it('shows the interact button on foot only while E would do something, named by its prompt', () => {
@@ -187,6 +203,7 @@ describe('TouchControls', () => {
 
     rerender(<TouchControls {...baseProps} mode="vehicle" vehicleKind="sedan" onInput={onInput} />);
     expect(screen.getByRole('button', { name: 'Boost', hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Handbrake', hidden: true })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ascend', hidden: true })).not.toBeInTheDocument();
   });
 

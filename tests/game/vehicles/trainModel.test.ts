@@ -63,4 +63,24 @@ describe('createTrainFleet', () => {
     expect((fleet.group.getObjectByName('trains:rail') as THREE.InstancedMesh).count).toBe(9);
     fleet.dispose();
   });
+
+  it('lights headlights on lead cars and tail lamps on the last car of each set', () => {
+    const fleet = createTrainFleet();
+    const last = trainSpec('rail').cars - 1;
+    fleet.update([
+      car({ car: 0, z: 0 }),
+      car({ car: 1, z: -22 }),
+      car({ car: last, z: -88 }),
+    ]);
+    const heads = fleet.group.getObjectByName('trains:rail:headlights') as THREE.InstancedMesh;
+    const tails = fleet.group.getObjectByName('trains:rail:taillights') as THREE.InstancedMesh;
+    expect(heads.count).toBe(1);
+    expect((heads.material as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(0);
+    expect(tails.count).toBe(1);
+    expect((tails.material as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(0);
+    fleet.update([]);
+    expect(heads.count).toBe(0);
+    expect(tails.count).toBe(0);
+    fleet.dispose();
+  });
 });

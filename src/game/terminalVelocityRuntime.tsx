@@ -180,6 +180,7 @@ import {
   computeRiderWorldPosition,
   createBusModel,
   resolveAgainstBusInterior,
+  setBusBraking,
   setBusDisplayText,
   setBusDoorOpen,
   setBusStopRequested,
@@ -333,9 +334,14 @@ import {
   standingOccupant, stepCabinScript, walkCabin, type CabinOccupant,
 } from '@/game/vehicles/winnebagoCabin';
 import {
-  createGtaVehicle, createTrafficVehicle, gtaVehicleDisplayLabel, gtaVehicleSpeed, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle,
+  createGtaVehicle, createTrafficVehicle, gtaVehicleDisplayLabel, gtaVehicleLightSource, gtaVehicleSpeed,
+  markGtaVehicleEntered, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle,
   wreckGtaVehicle, type GtaVehicle,
 } from '@/game/vehicles/gtaVehicles';
+import {
+  createVehicleLightRig, trainLeadLightSource, updateGtaVehicleLights,
+  type VehicleLightRig, type VehicleLightSource,
+} from '@/game/vehicles/vehicleLightRig';
 import {
   instantiateTrafficScene, prepareTrafficModel, resolveTrafficCellSpot, trafficCellHasCar, trafficCellKey,
   TRAFFIC_CELL_SIZE, TRAFFIC_MODELS, type TrafficSpot,
@@ -526,6 +532,8 @@ export interface TerminalVelocityRuntime {
   setTrigger(held: boolean): void;
   /** Whether enemies come for the walker (Settings, K). Off clears them. */
   setEnemies(on: boolean): void;
+  /** Switches the currently driven or piloted vehicle's headlights off or on. */
+  toggleHeadlights(): void;
   /** Uses what is in an inventory slot: eats or drinks a consumable, draws a weapon. */
   useItem(slot: number): void;
   /** Throws away what is in an inventory slot. */
@@ -584,6 +592,8 @@ interface RuntimeOptions {
   /** Which spawned vehicle the player is in, or null when in none. Fired on change. The HUD
    * names the controls by it: a helicopter's Space is not a sedan's. */
   onVehicleKind: (kind: GtaVehicleKind | null) => void;
+  /** Whether the active vehicle's headlights are on, for the HUD legend and touch button. */
+  onHeadlights?: (on: boolean) => void;
   /** Whether the opening film is holding, waiting for X or WAKE UP: true once
    * the opening ride has boarded, false from the release on. Fired on change. */
   onOpeningHold: (holding: boolean) => void;
@@ -1181,6 +1191,7 @@ interface SceneApi {
   applySpawnVehicle(kind: GtaVehicleKind, modelIndex?: number): Promise<boolean>;
   applySummonHorse(): Promise<boolean>;
   applyClearVehicles(): number;
+  applyToggleHeadlights(): void;
   retryWorldLoad(): void;
   startPerformanceCapture(): void;
   snapshotPerformanceCapture(): PerformanceCaptureSnapshot;
@@ -1414,7 +1425,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -2027,6 +2038,11 @@ function WorldScene({
   const flashlightRef = useRef<THREE.SpotLight | null>(null);
   /** Real, shadow-casting lights in the street lamps nearest the player (lampLightRig.ts). */
   const lampRigRef = useRef<LampLightRig | null>(null);
+  /** Fixed pool of real shadowless SpotLights shared across dynamic vehicles and trains. */
+  const vehicleLightRigRef = useRef<VehicleLightRig | null>(null);
+  /** The procedural car's headlight toggle (on by default, switched with L while driving). */
+  const carHeadlightsRef = useRef(true);
+  const busBrakingRef = useRef(false);
   /** Frames until the moving bodies are next given the lamp-shadow layer: a spawned
    * vehicle, or the boxman loading into the pill, comes in with only the default one. */
   const lampLayerCountdownRef = useRef(0);
@@ -2254,6 +2270,9 @@ function WorldScene({
     const lampRig = createLampLightRig();
     lampRig.attach(scene);
     lampRigRef.current = lampRig;
+    const vehicleLightRig = createVehicleLightRig();
+    vehicleLightRig.attach(scene);
+    vehicleLightRigRef.current = vehicleLightRig;
 
     const { group: person, figure: personFigure, materials: personMaterials } = createPersonModel();
     person.userData[INSPECTION_USER_DATA_KEY] = {
@@ -3363,6 +3382,8 @@ function WorldScene({
       lookRef.current = createLookState();
       controlRef.current.mode = mode;
       callbacksRef.current.onMode(mode);
+      if (mode === 'car') callbacksRef.current.onHeadlights?.(carHeadlightsRef.current);
+      else if (mode !== 'vehicle') callbacksRef.current.onHeadlights?.(true);
     };
     setModeRef.current = setMode;
     const setCamera = (mode: CameraMode) => {
@@ -3840,7 +3861,9 @@ function WorldScene({
         velocityRef.current = 0;
         setHint('GETTING IN…');
         activeVehicleRef.current = spawned.vehicle;
+        markGtaVehicleEntered(spawned.vehicle);
         callbacksRef.current.onVehicleKind(spawned.vehicle.kind);
+        callbacksRef.current.onHeadlights?.(spawned.vehicle.headlightsOn);
         setMode('vehicle');
         return;
       }
@@ -4287,6 +4310,7 @@ function WorldScene({
     const removeGtaVehicle = (vehicle: GtaVehicle) => {
       if (activeVehicleRef.current === vehicle && !finishVehicleExit(true)) return;
       scene.remove(vehicle.group);
+      vehicle.lights.dispose();
       physics.removeBody(vehicle.body);
       if (vehicle.gear) physics.removeVehicle(vehicle.gear);
       vehicleHistoriesRef.current.delete(vehicle);
@@ -4333,6 +4357,7 @@ function WorldScene({
       vehicleCounterRef.current += 1;
       const vehicle = createTrafficVehicle(
         prepared.scene, `traffic-${vehicleCounterRef.current}`, prepared.metadata, prepared.visualWheels, model.file,
+        { headlightsOn: false, entered: false },
       );
       placeGtaVehicle(vehicle, spot.x, groundY, spot.z, spot.heading);
       scene.add(vehicle.group);
@@ -5058,12 +5083,22 @@ function WorldScene({
     const stopPerformanceCapture = () => performanceCaptureRef.current.stop(captureContext());
 
     const applyCloseDriverDialogue = () => setDriverDialogue(false);
+    const applyToggleHeadlights = () => {
+      const mode = controlRef.current.mode;
+      if (mode === 'car') {
+        carHeadlightsRef.current = !carHeadlightsRef.current;
+        callbacksRef.current.onHeadlights?.(carHeadlightsRef.current);
+      } else if (mode === 'vehicle' && activeVehicleRef.current && !activeVehicleRef.current.wrecked) {
+        activeVehicleRef.current.headlightsOn = !activeVehicleRef.current.headlightsOn;
+        callbacksRef.current.onHeadlights?.(activeVehicleRef.current.headlightsOn);
+      }
+    };
 
     onReadyRef.current({
       applySource, applyRenderOptions, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
       applyStartBusRide, applyStopBusRide, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
-      applySpawnVehicle, applySummonHorse, applyClearVehicles, retryWorldLoad,
+      applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
     });
 
@@ -5080,12 +5115,15 @@ function WorldScene({
       worldDataCache.clear();
       applyClearSpawnedModels();
       applyClearVehicles();
+      for (const ambient of [...trafficVehiclesRef.current]) removeGtaVehicle(ambient);
       vehicleInteractionRef.current = null;
       exitMomentumRef.current = new THREE.Vector3();
       boxmanRef.current?.dispose();
       boxmanRef.current = null;
       lampRigRef.current?.dispose();
       lampRigRef.current = null;
+      vehicleLightRigRef.current?.dispose();
+      vehicleLightRigRef.current = null;
       landmarkLayer.dispose();
       landmarkLayerRef.current = null;
       if (scene.environment === skyEnvironment.texture) scene.environment = null;
@@ -5576,6 +5614,7 @@ function WorldScene({
       // because the mass sits high and the springs are old.
       const yawRate = dt > 0 ? yawStep / dt : 0;
       const acceleration = (busSpeedRef.current - previousSpeed) / Math.max(dt, 1e-4);
+      busBrakingRef.current = acceleration < -0.35 || busLifecycleRef.current.phase === 'braking';
       const targetRoll = THREE.MathUtils.clamp(-yawRate * busSpeedRef.current * 0.022, -0.1, 0.1);
       const targetPitch = THREE.MathUtils.clamp(-acceleration * 0.016, -0.05, 0.05);
       const settle = 1 - Math.exp(-dt / BUS_BODY_TAU);
@@ -6102,6 +6141,7 @@ function WorldScene({
       // springs make of them in the physics step below.
       const vehicle = carVehicleRef.current;
       const drowning = !driveControlEnabled(carWaterRef.current.phase);
+      const carHandbrake = input.brake || input.jump || input.vertical > 0;
       if (vehicle) {
         applyCarControls(vehicle, {
           // A flooded engine takes no more input, and the wheel goes with it (backlog
@@ -6110,7 +6150,7 @@ function WorldScene({
           // would leave the car coasting on whatever demand it was last given.
           forward: drowning ? 0 : input.forward,
           turn: drowning ? 0 : input.turn,
-          brake: drowning ? false : input.brake,
+          brake: drowning ? false : carHandbrake,
           boost: drowning ? false : input.boost,
         }, dt);
         if (drowning) {
@@ -6122,7 +6162,7 @@ function WorldScene({
           vehicle.chassis.angularVelocity.multiplyScalar(damping);
         }
       }
-      brakingRef.current = drowning ? false : isCarBraking(input.brake, input.forward, velocityRef.current);
+      brakingRef.current = drowning ? false : isCarBraking(carHandbrake, input.forward, velocityRef.current);
     }
 
     // Items are picked up by either on-foot form, curled up or not, at the body's own centre:
@@ -6199,9 +6239,11 @@ function WorldScene({
       // the same goes for the suspension, which would otherwise hold the travel it had at
       // the last corner of the last ride for the whole time the bus is parked.
       if (!traveling) {
+        busBrakingRef.current = false;
         busSteerRef.current = THREE.MathUtils.lerp(busSteerRef.current, 0, 1 - Math.exp(-dt / BUS_STEER_TAU));
         busWheelTravelRef.current = busWheelTravelRef.current.map((travel) => travel * Math.exp(-dt / 0.3));
       }
+      setBusBraking(busModelRef.current, traveling && busBrakingRef.current);
     }
 
     if (carModelRef.current) {
@@ -6213,6 +6255,7 @@ function WorldScene({
         nightFactor: nightFactorRef.current,
         braking: driving && brakingRef.current,
         reversing: driving && velocityRef.current < -0.2,
+        headlights: carHeadlightsRef.current,
       });
     }
 
@@ -6921,6 +6964,27 @@ function WorldScene({
         for (const body of [person, blob, horse, car, bus]) if (body) enableLampShadows(body);
         for (const vehicle of allGtaVehicles()) enableLampShadows(vehicle.group);
       }
+    }
+    const vehicleLightRig = vehicleLightRigRef.current;
+    if (vehicleLightRig) {
+      const lightSources: VehicleLightSource[] = [];
+      const drivenGta = control.mode === 'vehicle' ? activeVehicleRef.current : null;
+      for (const vehicle of allGtaVehicles()) {
+        updateGtaVehicleLights(vehicle.lights, {
+          headlightsOn: vehicle.headlightsOn,
+          braking: vehicle.braking,
+          reversing: vehicle.reversing,
+          wrecked: vehicle.wrecked,
+          nightFactor: nightFactorRef.current,
+        });
+        const source = gtaVehicleLightSource(vehicle, vehicle === drivenGta);
+        if (source) lightSources.push(source);
+      }
+      const trainPlacements = trainsRef.current?.placements() ?? [];
+      for (const trainCar of trainPlacements) {
+        if (trainCar.car === 0) lightSources.push(trainLeadLightSource(trainCar));
+      }
+      vehicleLightRig.update(lightSources, active.position.x, active.position.z, nightFactorRef.current);
     }
     // Same clock, same contract: the flame is a pure function of it, so a rebuild or a
     // dropped frame leaves the fire exactly where it would have been.
@@ -7796,7 +7860,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -7850,7 +7914,7 @@ function TerminalVelocityScene({
 
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-  onStamina, onPickup, onVehicleKind, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
+  onStamina, onPickup, onVehicleKind, onHeadlights, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
   onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
   const control: RuntimeControl = {
@@ -7906,7 +7970,7 @@ export function createTerminalVelocityRuntime({
   // pill's first line, and onStamina would at the first frame.
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-    onStamina, onPickup, onVehicleKind, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
+    onStamina, onPickup, onVehicleKind, onHeadlights, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
     onPlaceMemory, onInventory,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();
@@ -8104,6 +8168,9 @@ export function createTerminalVelocityRuntime({
     },
     setEnemies(on) {
       control.enemies = on;
+    },
+    toggleHeadlights() {
+      sceneApi?.applyToggleHeadlights();
     },
     setMultiplayer(session) {
       const current = control.multiplayer;
