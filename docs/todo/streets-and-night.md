@@ -30,17 +30,25 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   ([log](../logs/2026-12-08-ramp-ends-railings-deck-curves.md)): grade bends off the ground
   are rounded (`deckCurves.ts`); the north carriageways' creases went from 14 (up to 0.086)
   to 3 (at most 0.043).
-- **Two bridges on one layer crossing** (seen 2026-12-08 at Västerbron north, about
-  (-8218, -1069)): bridges 104330 (minor) and 306877222 (the approach) are both layer 1, so
-  the crossing is unresolved and their decks stand 1.9 m apart through each other. Needs a
-  rule with evidence, such as the shorter or lesser bridge going over, before
-  `resolveCrossing` picks one.
+- **Plain ways crossing at two heights off the ground** (seen 2026-12-08 at Västerbron
+  north, about (-8218, -1069); re-measured 2026-12-09). Not two bridges, as first noted:
+  footway 45188260 and road 13000 are both plain layer-0 ways that the approach ramp lifted
+  through their junctions (0.7 m and 2.5 m), so where they cross without a shared node one
+  stands 1.8 m over the other, each through the other's surface. Within 600 m, 11 such
+  crossings are 0.3 to 2.5 m apart. Levelling them (the lower raised to the higher, a path
+  to a carriageway) was tried on 2026-12-09 and reverted: each raised way lifts its own
+  junctions in turn, and it put 900 m more of the park's footpaths over 0.5 m up (1,867 m to
+  2,760 m; 611 m to 1,053 m over 1.5 m) while leaving 8 of the 11. Several are ways that
+  end just on another (under `CROSSING_END_TOUCH`), a T-junction without a node. A fix
+  wants the lift to fall off from the crossing rather than raise whole segments, or the
+  ramp's propagation to stop at paths that are not its own sidewalks.
 - ~~**Decks and ribbons over the ground's own carriageway**~~ Fixed 2026-12-07
   ([log](../logs/2026-12-07-decks-colliders-railings.md)): a ramp's deck and ribbon are
   drawn only where it leaves the ground (`offGradeSpans`); railings are cut into sections
   that stay within 1.5 cm of a smoothed line. Railing joints over 12 degrees at the
-  Nacka interchange went from 47 to 18 on 2026-12-08 (turn limit per section); 7 sections at
-  (86, 47, -276) still have road at their height on both sides.
+  Nacka interchange went from 47 to 18 on 2026-12-08 (turn limit per section). The 7
+  sections at (86, 47, -276) with road at their height on both sides are the gore nose's
+  barrier between the ramp and the carriageway it leaves, which is right (checked 2026-12-09).
 - **`vehicle-enter.spec.ts` fails** (seen 2026-11-08): after clicking ENTER beside the
   spawned car the player stays on foot. It fails the same way at 440ac84, so it predates
   the 2026-11-07 title and pavement work; bisect further back.

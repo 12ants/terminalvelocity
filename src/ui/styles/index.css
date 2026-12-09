@@ -1240,3 +1240,16 @@ color:#000000;
 .hud-actions kbd { color: inherit; opacity: .7; }
 
 .top-icon-button, .text-button { border-radius: 0; }
+
+span.start-choice-detail {
+  overflow: hidden;
+  width: auto;
+  white-space: normal;
+  flex: auto;
+}
+
+.start-choice {
+  max-width: 98vw;
+  max-height: 88vh;
+}
+

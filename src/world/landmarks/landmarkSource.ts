@@ -18,6 +18,7 @@ import {
   parseLandmarkScene,
   type LandmarkRecord,
 } from './landmarkGeometry';
+import { createPbrSpecularGlossinessPlugin } from './pbrSpecularGlossiness';
 
 export const MAPBOX_LANDMARKS_TILESET = 'mapbox.mapbox-3dbuildings-v1-meshopt';
 const MAX_CONCURRENT_FETCHES = 4;
@@ -99,6 +100,7 @@ async function withConcurrency<T>(fn: () => Promise<T>, signal?: AbortSignal): P
 function createLandmarkGltfLoader(): GLTFLoader {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
+  loader.register(createPbrSpecularGlossinessPlugin);
   return loader;
 }
 
