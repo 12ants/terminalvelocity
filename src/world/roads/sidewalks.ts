@@ -31,6 +31,8 @@ import { droppedAt, KERB_DROP, withKerbDropVertices, type KerbDrop } from './ker
 import { outlinePlace, outlineProbe, type Box, type OutlinePlace, type Polygon } from './polygonOps';
 import { triangulateOnGroundJob, type SurfaceGround, type SurfaceTriangles } from './roadSurfaceMesh';
 import { hypot2, hypot3 } from '@/world/hypot';
+import type { ElevationSampler } from '@/world/terrain/elevation';
+import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 
 /** How far the kerb stands above the carriageway: subtle enough that the paving behind
  * it slopes gently to meet the ground. */
@@ -290,6 +292,10 @@ export function* tileSidewalkPieceJob(
   const known = kept.get(tile);
   if (known && known.signature === groundSignature) return known.piece;
   const piece = yield* buildSidewalkPieceJob(sidewalk, tile.carriageway, ground, tile.box, drops);
+  // Laid meanwhile by another job (the street layer, or the sidewalks laid ahead of it):
+  // that one is kept, so what was laid of it already is not laid again for this one.
+  const meanwhile = kept.get(tile);
+  if (meanwhile && meanwhile.signature === groundSignature) return meanwhile.piece;
   kept.set(tile, { signature: groundSignature, piece });
   return piece;
 }
@@ -301,8 +307,8 @@ export function* tileSidewalkPieceJob(
  * paving its metres along the kerb and behind it, which its slabs are laid by. Null with
  * nothing to draw.
  */
-export function sidewalkGeometry(pieces: readonly SidewalkPiece[]): THREE.BufferGeometry | null {
-  return runJob(sidewalkGeometryJob(pieces));
+export function sidewalkGeometry(pieces: readonly SidewalkPiece[], drape?: PavingDrape): THREE.BufferGeometry | null {
+  return runJob(sidewalkGeometryJob(pieces, drape));
 }
 
 /** Pieces filled between two yields of `sidewalkGeometryJob` and `buildSidewalkIndexJob`. */
@@ -315,25 +321,144 @@ const STONE_CORNERS = 24;
 const CAP_VERTICES = 5;
 const CAP_CORNERS = 9;
 
+/** Laid on the real ground's triangles (latticeDrape.ts), like the road beside it. */
+export interface PavingDrape {
+  sampler: ElevationSampler;
+  within?: Box;
+}
+
+/** One piece's share of the paving geometry, its vertices numbered from 0: no vertex is
+ * shared between two pieces, so the whole is these one after another. */
+interface PavingPart {
+  positions: Float32Array;
+  normals: Float32Array;
+  pave: Float32Array;
+  blend: Float32Array;
+  index: Uint16Array | Uint32Array;
+}
+
+/** Each piece's part as it was last laid, and on what: a street layer rebuilt a hundred
+ * metres on lays mostly the same tiles' pieces again, and filling and indexing every one of
+ * them was an eighth of the rebuild (`pnpm perf:drive`), before draping them all again on
+ * real ground. One part a piece, draped or not, so what is kept is no more than the paving
+ * on screen. */
+const laidParts = new WeakMap<SidewalkPiece, { sampler: ElevationSampler | null; within: Box | undefined; part: PavingPart }>();
+
+const sameBox = (a: Box | undefined, b: Box | undefined) => a === b
+  || (!!a && !!b && a.minX === b.minX && a.maxX === b.maxX && a.minZ === b.minZ && a.maxZ === b.maxZ);
+
 /** `sidewalkGeometry` a few pieces a slice: the whole street layer's paving in one took up
- * to 23ms. */
-export function* sidewalkGeometryJob(pieces: readonly SidewalkPiece[]): Generator<void, THREE.BufferGeometry | null, void> {
+ * to 23ms. Only the pieces not laid on this ground before are filled (and draped); the
+ * rest are copied in. */
+export function* sidewalkGeometryJob(
+  pieces: readonly SidewalkPiece[],
+  drape?: PavingDrape,
+): Generator<void, THREE.BufferGeometry | null, void> {
+  const parts: PavingPart[] = [];
+  let made = 0;
+  for (const piece of pieces) {
+    const known = keptPart(piece, drape);
+    if (known) {
+      parts.push(known);
+      continue;
+    }
+    if (made > 0 && made % PIECES_PER_YIELD === 0) yield;
+    made += 1;
+    parts.push(yield* layPartJob(piece, drape));
+  }
+  return joinedParts(parts);
+}
+
+/** Lays a piece as `sidewalkGeometryJob` would and keeps it, for that to copy in when it
+ * comes to it: the sidewalks laid ahead of the street layer (threeWorld.ts). */
+export function* laySidewalkPieceJob(piece: SidewalkPiece, drape?: PavingDrape): Generator<void, void, void> {
+  if (!keptPart(piece, drape)) yield* layPartJob(piece, drape);
+}
+
+/** The piece's part as last laid, if that was on `drape`'s ground. */
+function keptPart(piece: SidewalkPiece, drape: PavingDrape | undefined): PavingPart | undefined {
+  const known = laidParts.get(piece);
+  return known && known.sampler === (drape?.sampler ?? null) && sameBox(known.within, drape?.within) ? known.part : undefined;
+}
+
+function* layPartJob(piece: SidewalkPiece, drape: PavingDrape | undefined): Generator<void, PavingPart, void> {
+  let part = pavingPart(piece);
+  if (drape && part.index.length) part = yield* drapedPart(part, drape);
+  laidParts.set(piece, { sampler: drape?.sampler ?? null, within: drape?.within, part });
+  return part;
+}
+
+/** A part laid on the ground's triangles: what draping the whole street's paving at once
+ * did, a piece at a time, since the drape cuts each triangle on its own. */
+function* drapedPart(part: PavingPart, drape: PavingDrape): Generator<void, PavingPart, void> {
+  const flat = partGeometry(part);
+  const draped = yield* drapeOnLatticeJob(flat, drape.sampler, { absolute: false, within: drape.within });
+  const index = draped.getIndex();
+  return {
+    positions: draped.getAttribute('position').array as Float32Array,
+    normals: draped.getAttribute('normal').array as Float32Array,
+    pave: draped.getAttribute('aPave').array as Float32Array,
+    blend: draped.getAttribute('aPaveBlend').array as Float32Array,
+    index: index ? index.array as Uint16Array | Uint32Array : new Uint16Array(0),
+  };
+}
+
+/** The parts one after another, as one geometry; null with nothing to draw. */
+function joinedParts(parts: readonly PavingPart[]): THREE.BufferGeometry | null {
   let vertices = 0;
   let corners = 0;
-  for (const piece of pieces) {
-    const faces = piece.faces.length / 8;
-    const stoned = piece.stones ? piece.kerbFaces : 0;
-    vertices += piece.top.x.length + (faces - stoned) * 4 + stoned * STONE_VERTICES;
-    corners += piece.top.indices.length + (faces - stoned) * 6 + stoned * STONE_CORNERS;
-    if (piece.stones) {
-      for (let face = 0; face < piece.kerbFaces; face += 1) {
-        const caps = piece.stones[face * 6 + 4] + piece.stones[face * 6 + 5];
-        vertices += caps * CAP_VERTICES;
-        corners += caps * CAP_CORNERS;
-      }
-    }
+  for (const part of parts) {
+    vertices += part.blend.length;
+    corners += part.index.length;
   }
   if (corners === 0) return null;
+  const positions = new Float32Array(vertices * 3);
+  const normals = new Float32Array(vertices * 3);
+  const pave = new Float32Array(vertices * 3);
+  const blend = new Float32Array(vertices);
+  const index = vertices > 65_535 ? new Uint32Array(corners) : new Uint16Array(corners);
+  let vertex = 0;
+  let corner = 0;
+  for (const part of parts) {
+    positions.set(part.positions, vertex * 3);
+    normals.set(part.normals, vertex * 3);
+    pave.set(part.pave, vertex * 3);
+    blend.set(part.blend, vertex);
+    const from = part.index;
+    for (let at = 0; at < from.length; at += 1) index[corner + at] = vertex + from[at];
+    vertex += part.blend.length;
+    corner += from.length;
+  }
+  return partGeometry({ positions, normals, pave, blend, index });
+}
+
+/** A part, or the joined parts, as the paving material's geometry. */
+function partGeometry(part: PavingPart): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(part.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(part.normals, 3));
+  geometry.setAttribute('aPave', new THREE.BufferAttribute(part.pave, 3));
+  geometry.setAttribute('aPaveTactile', new THREE.BufferAttribute(new Float32Array(part.blend.length), 1));
+  geometry.setAttribute('aPaveBlend', new THREE.BufferAttribute(part.blend, 1));
+  geometry.setIndex(new THREE.BufferAttribute(part.index, 1));
+  return geometry;
+}
+
+/** One piece's paving, kerb stones and skirts, filled into arrays of its own. */
+function pavingPart(piece: SidewalkPiece): PavingPart {
+  let vertices = 0;
+  let corners = 0;
+  const faces = piece.faces.length / 8;
+  const stoned = piece.stones ? piece.kerbFaces : 0;
+  vertices += piece.top.x.length + (faces - stoned) * 4 + stoned * STONE_VERTICES;
+  corners += piece.top.indices.length + (faces - stoned) * 6 + stoned * STONE_CORNERS;
+  if (piece.stones) {
+    for (let face = 0; face < piece.kerbFaces; face += 1) {
+      const caps = piece.stones[face * 6 + 4] + piece.stones[face * 6 + 5];
+      vertices += caps * CAP_VERTICES;
+      corners += caps * CAP_CORNERS;
+    }
+  }
   const positions = new Float32Array(vertices * 3);
   const normals = new Float32Array(vertices * 3);
   const pave = new Float32Array(vertices * 3);
@@ -408,77 +533,65 @@ export function* sidewalkGeometryJob(pieces: readonly SidewalkPiece[]): Generato
   /** The stone's sides between the two profiles, by point: from, to, and the way it faces
    * (out over the road, up, or back into the paving) as how much of out and up. */
   const STONE_SIDES = [[0, 1, 1, 0], [1, 2, 1, 1], [2, 3, 0, 1], [3, 4, -1, 0]] as const;
-  let filled = 0;
-  for (const piece of pieces) {
-    if (filled > 0 && filled % PIECES_PER_YIELD === 0) yield;
-    filled += 1;
-    const { x, y, z, indices } = piece.top;
-    const base = vertex;
-    const firstCorner = corner;
-    for (let at = 0; at < x.length; at += 1) {
-      const along = piece.along ? piece.along[at] : NaN;
-      const blend = piece.backBlend ? piece.backBlend[at] : 0;
-      if (Number.isNaN(along)) put(x[at], y[at], z[at], x[at], BEHIND_REACH, -1, blend);
-      else put(x[at], y[at], z[at], along, piece.behind ? piece.behind[at] : BEHIND_REACH, 0, blend);
-    }
-    for (let at = 0; at < indices.length; at += 1) index[corner++] = base + indices[at];
-    const stones = piece.stones;
-    for (let at = 0, face = 0; at < piece.faces.length; at += 8, face += 1) {
-      const [ax, az, aTop, aFoot, bx, bz, bTop, bFoot] = piece.faces.slice(at, at + 8);
-      const kind = face < piece.kerbFaces ? 1 : 2;
-      // Stones along the face: its own direction, measured from the world's origin so two
-      // faces in a line carry one row of joints.
-      const length = hypot2(bx - ax, bz - az) || 1;
-      const ux = (bx - ax) / length;
-      const uz = (bz - az) / length;
-      if (stones && kind === 1) {
-        const s = face * 6;
-        // Out of the paving, toward the road: the reverse of the stone's reach at a and b.
-        const ox = -(stones[s] + stones[s + 2]), oz = -(stones[s + 1] + stones[s + 3]);
-        const uA = ax * ux + az * uz;
-        const uB = bx * ux + bz * uz;
-        profile(atA, ax, az, aTop, aFoot, stones[s], stones[s + 1]);
-        profile(atB, bx, bz, bTop, bFoot, stones[s + 2], stones[s + 3]);
-        // Each side a quad of vertices of its own, so it is shaded flat.
-        for (const [from, to, out, up] of STONE_SIDES) {
-          const first = vertex;
-          put(atA[from * 3], atA[from * 3 + 1], atA[from * 3 + 2], uA, 0, 1);
-          put(atA[to * 3], atA[to * 3 + 1], atA[to * 3 + 2], uA, 0, 1);
-          put(atB[to * 3], atB[to * 3 + 1], atB[to * 3 + 2], uB, 0, 1);
-          put(atB[from * 3], atB[from * 3 + 1], atB[from * 3 + 2], uB, 0, 1);
-          quad(first, first + 1, first + 2, first + 3, ox * out, up, oz * out);
-        }
-        // Each end the stone stops at, closed by its own profile, looking along the face.
-        for (const [cap, points, u, sign] of [[stones[s + 4], atA, uA, -1], [stones[s + 5], atB, uB, 1]] as const) {
-          if (!cap) continue;
-          const first = vertex;
-          for (let point = 0; point < 5; point += 1) put(points[point * 3], points[point * 3 + 1], points[point * 3 + 2], u, 0, 1);
-          facing(first, first + 1, first + 2, ux * sign, 0, uz * sign);
-          facing(first, first + 2, first + 3, ux * sign, 0, uz * sign);
-          facing(first, first + 3, first + 4, ux * sign, 0, uz * sign);
-        }
-        continue;
-      }
-      const first = vertex;
-      put(ax, aTop, az, ax * ux + az * uz, 0, kind);
-      put(bx, bTop, bz, bx * ux + bz * uz, 0, kind);
-      put(bx, bFoot, bz, bx * ux + bz * uz, 0, kind);
-      put(ax, aFoot, az, ax * ux + az * uz, 0, kind);
-      // a→b runs the way the paving's own triangle did, so this winds the face to look
-      // out of the paving.
-      index[corner++] = first; index[corner++] = first + 2; index[corner++] = first + 1;
-      index[corner++] = first; index[corner++] = first + 3; index[corner++] = first + 2;
-    }
-    addNormals(firstCorner, corner, base, vertex);
+  const { x, y, z, indices } = piece.top;
+  const base = vertex;
+  const firstCorner = corner;
+  for (let at = 0; at < x.length; at += 1) {
+    const along = piece.along ? piece.along[at] : NaN;
+    const blend = piece.backBlend ? piece.backBlend[at] : 0;
+    if (Number.isNaN(along)) put(x[at], y[at], z[at], x[at], BEHIND_REACH, -1, blend);
+    else put(x[at], y[at], z[at], along, piece.behind ? piece.behind[at] : BEHIND_REACH, 0, blend);
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geometry.setAttribute('aPave', new THREE.BufferAttribute(pave, 3));
-  geometry.setAttribute('aPaveTactile', new THREE.BufferAttribute(new Float32Array(vertices), 1));
-  geometry.setAttribute('aPaveBlend', new THREE.BufferAttribute(paveBlend, 1));
-  geometry.setIndex(new THREE.BufferAttribute(index, 1));
-  return geometry;
+  for (let at = 0; at < indices.length; at += 1) index[corner++] = base + indices[at];
+  const stones = piece.stones;
+  for (let at = 0, face = 0; at < piece.faces.length; at += 8, face += 1) {
+    const [ax, az, aTop, aFoot, bx, bz, bTop, bFoot] = piece.faces.slice(at, at + 8);
+    const kind = face < piece.kerbFaces ? 1 : 2;
+    // Stones along the face: its own direction, measured from the world's origin so two
+    // faces in a line carry one row of joints.
+    const length = hypot2(bx - ax, bz - az) || 1;
+    const ux = (bx - ax) / length;
+    const uz = (bz - az) / length;
+    if (stones && kind === 1) {
+      const s = face * 6;
+      // Out of the paving, toward the road: the reverse of the stone's reach at a and b.
+      const ox = -(stones[s] + stones[s + 2]), oz = -(stones[s + 1] + stones[s + 3]);
+      const uA = ax * ux + az * uz;
+      const uB = bx * ux + bz * uz;
+      profile(atA, ax, az, aTop, aFoot, stones[s], stones[s + 1]);
+      profile(atB, bx, bz, bTop, bFoot, stones[s + 2], stones[s + 3]);
+      // Each side a quad of vertices of its own, so it is shaded flat.
+      for (const [from, to, out, up] of STONE_SIDES) {
+        const first = vertex;
+        put(atA[from * 3], atA[from * 3 + 1], atA[from * 3 + 2], uA, 0, 1);
+        put(atA[to * 3], atA[to * 3 + 1], atA[to * 3 + 2], uA, 0, 1);
+        put(atB[to * 3], atB[to * 3 + 1], atB[to * 3 + 2], uB, 0, 1);
+        put(atB[from * 3], atB[from * 3 + 1], atB[from * 3 + 2], uB, 0, 1);
+        quad(first, first + 1, first + 2, first + 3, ox * out, up, oz * out);
+      }
+      // Each end the stone stops at, closed by its own profile, looking along the face.
+      for (const [cap, points, u, sign] of [[stones[s + 4], atA, uA, -1], [stones[s + 5], atB, uB, 1]] as const) {
+        if (!cap) continue;
+        const first = vertex;
+        for (let point = 0; point < 5; point += 1) put(points[point * 3], points[point * 3 + 1], points[point * 3 + 2], u, 0, 1);
+        facing(first, first + 1, first + 2, ux * sign, 0, uz * sign);
+        facing(first, first + 2, first + 3, ux * sign, 0, uz * sign);
+        facing(first, first + 3, first + 4, ux * sign, 0, uz * sign);
+      }
+      continue;
+    }
+    const first = vertex;
+    put(ax, aTop, az, ax * ux + az * uz, 0, kind);
+    put(bx, bTop, bz, bx * ux + bz * uz, 0, kind);
+    put(bx, bFoot, bz, bx * ux + bz * uz, 0, kind);
+    put(ax, aFoot, az, ax * ux + az * uz, 0, kind);
+    // a→b runs the way the paving's own triangle did, so this winds the face to look
+    // out of the paving.
+    index[corner++] = first; index[corner++] = first + 2; index[corner++] = first + 1;
+    index[corner++] = first; index[corner++] = first + 3; index[corner++] = first + 2;
+  }
+  addNormals(firstCorner, corner, base, vertex);
+  return { positions, normals, pave, blend: paveBlend, index };
 }
 
 export interface PavementIndex {
@@ -498,41 +611,101 @@ export function buildSidewalkIndex(pieces: readonly SidewalkPiece[], lift: (x: n
   return runJob(buildSidewalkIndexJob(pieces, lift));
 }
 
+/** A piece's paving triangles by the cells of a grid over its own extent: kept by the
+ * piece, so a street layer rebuilt over the same tiles indexes only the new ones. */
+interface PieceGrid {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+  columns: number;
+  /** Per cell, the first corner of each triangle crossing it. */
+  cells: Map<number, number[]>;
+}
+
+const pieceGrids = new WeakMap<SidewalkPiece, PieceGrid | null>();
+
+/** Cell of the grid the pieces' extents are looked up in, metres: a tile's piece (128m)
+ * crosses nine at most. */
+const PIECE_CELL = 64;
+
+/** Indexes a piece as `buildSidewalkIndexJob` would and keeps it: see laySidewalkPieceJob. */
+export function indexSidewalkPiece(piece: SidewalkPiece): void {
+  if (!pieceGrids.has(piece)) pieceGrids.set(piece, pieceGrid(piece));
+}
+
+function pieceGrid(piece: SidewalkPiece): PieceGrid | null {
+  const { x, z, indices } = piece.top;
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (let at = 0; at < x.length; at += 1) {
+    if (x[at] < minX) minX = x[at];
+    if (x[at] > maxX) maxX = x[at];
+    if (z[at] < minZ) minZ = z[at];
+    if (z[at] > maxZ) maxZ = z[at];
+  }
+  if (!(maxX >= minX) || indices.length === 0) return null;
+  const columns = Math.floor((maxX - minX) / INDEX_CELL) + 1;
+  const cells = new Map<number, number[]>();
+  for (let at = 0; at < indices.length; at += 3) {
+    const a = indices[at], b = indices[at + 1], c = indices[at + 2];
+    const fromColumn = Math.floor((Math.min(x[a], x[b], x[c]) - minX) / INDEX_CELL);
+    const toColumn = Math.floor((Math.max(x[a], x[b], x[c]) - minX) / INDEX_CELL);
+    const fromRow = Math.floor((Math.min(z[a], z[b], z[c]) - minZ) / INDEX_CELL);
+    const toRow = Math.floor((Math.max(z[a], z[b], z[c]) - minZ) / INDEX_CELL);
+    for (let row = fromRow; row <= toRow; row += 1) {
+      for (let column = fromColumn; column <= toColumn; column += 1) {
+        const key = row * columns + column;
+        const cell = cells.get(key);
+        if (cell) cell.push(at);
+        else cells.set(key, [at]);
+      }
+    }
+  }
+  return { minX, minZ, maxX, maxZ, columns, cells };
+}
+
 /** `buildSidewalkIndex` a few pieces a slice: a street layer's paving at once took up to
- * 13ms. */
+ * 13ms. A piece indexed before is not indexed again. */
 export function* buildSidewalkIndexJob(
   pieces: readonly SidewalkPiece[],
   lift: (x: number, z: number) => number = () => 0,
 ): Generator<void, PavementIndex, void> {
-  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-  for (const { top } of pieces) {
-    for (let at = 0; at < top.x.length; at += 1) {
-      if (top.x[at] < minX) minX = top.x[at];
-      if (top.x[at] > maxX) maxX = top.x[at];
-      if (top.z[at] < minZ) minZ = top.z[at];
-      if (top.z[at] > maxZ) maxZ = top.z[at];
+  const grids: PieceGrid[] = [];
+  const of: SidewalkPiece[] = [];
+  let made = 0;
+  for (const piece of pieces) {
+    let grid = pieceGrids.get(piece);
+    if (grid === undefined) {
+      if (made > 0 && made % PIECES_PER_YIELD === 0) yield;
+      made += 1;
+      grid = pieceGrid(piece);
+      pieceGrids.set(piece, grid);
     }
+    if (!grid) continue;
+    grids.push(grid);
+    of.push(piece);
+  }
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const grid of grids) {
+    if (grid.minX < minX) minX = grid.minX;
+    if (grid.maxX > maxX) maxX = grid.maxX;
+    if (grid.minZ < minZ) minZ = grid.minZ;
+    if (grid.maxZ > maxZ) maxZ = grid.maxZ;
   }
   if (!(maxX >= minX)) return { topAt: () => null };
-  const columns = Math.floor((maxX - minX) / INDEX_CELL) + 1;
-  // Per cell: (piece, triangle start) pairs, flat.
+  const columns = Math.floor((maxX - minX) / PIECE_CELL) + 1;
+  /** Per cell, the pieces whose extent crosses it. */
   const cells = new Map<number, number[]>();
-  for (let piece = 0; piece < pieces.length; piece += 1) {
-    if (piece > 0 && piece % PIECES_PER_YIELD === 0) yield;
-    const { x, z, indices } = pieces[piece].top;
-    for (let at = 0; at < indices.length; at += 3) {
-      const a = indices[at], b = indices[at + 1], c = indices[at + 2];
-      const fromColumn = Math.floor((Math.min(x[a], x[b], x[c]) - minX) / INDEX_CELL);
-      const toColumn = Math.floor((Math.max(x[a], x[b], x[c]) - minX) / INDEX_CELL);
-      const fromRow = Math.floor((Math.min(z[a], z[b], z[c]) - minZ) / INDEX_CELL);
-      const toRow = Math.floor((Math.max(z[a], z[b], z[c]) - minZ) / INDEX_CELL);
-      for (let row = fromRow; row <= toRow; row += 1) {
-        for (let column = fromColumn; column <= toColumn; column += 1) {
-          const key = row * columns + column;
-          const cell = cells.get(key);
-          if (cell) cell.push(piece, at);
-          else cells.set(key, [piece, at]);
-        }
+  for (let id = 0; id < grids.length; id += 1) {
+    const grid = grids[id];
+    const toColumn = Math.floor((grid.maxX - minX) / PIECE_CELL);
+    const toRow = Math.floor((grid.maxZ - minZ) / PIECE_CELL);
+    for (let row = Math.floor((grid.minZ - minZ) / PIECE_CELL); row <= toRow; row += 1) {
+      for (let column = Math.floor((grid.minX - minX) / PIECE_CELL); column <= toColumn; column += 1) {
+        const key = row * columns + column;
+        const cell = cells.get(key);
+        if (cell) cell.push(id);
+        else cells.set(key, [id]);
       }
     }
   }
@@ -540,20 +713,26 @@ export function* buildSidewalkIndexJob(
     topAt(px, pz, maxHeight = Infinity) {
       // Off the grid's own extent first: a key built outside it lands in another row.
       if (px < minX || px > maxX || pz < minZ || pz > maxZ) return null;
-      const cell = cells.get(Math.floor((pz - minZ) / INDEX_CELL) * columns + Math.floor((px - minX) / INDEX_CELL));
-      if (!cell) return null;
+      const near = cells.get(Math.floor((pz - minZ) / PIECE_CELL) * columns + Math.floor((px - minX) / PIECE_CELL));
+      if (!near) return null;
       let best: number | null = null;
-      for (let entry = 0; entry < cell.length; entry += 2) {
-        const { x, y, z, indices } = pieces[cell[entry]].top;
-        const at = cell[entry + 1];
-        const a = indices[at], b = indices[at + 1], c = indices[at + 2];
-        const det = (z[b] - z[c]) * (x[a] - x[c]) + (x[c] - x[b]) * (z[a] - z[c]);
-        if (Math.abs(det) < 1e-12) continue;
-        const u = ((z[b] - z[c]) * (px - x[c]) + (x[c] - x[b]) * (pz - z[c])) / det;
-        const v = ((z[c] - z[a]) * (px - x[c]) + (x[a] - x[c]) * (pz - z[c])) / det;
-        if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
-        const height = u * y[a] + v * y[b] + (1 - u - v) * y[c] + lift(px, pz);
-        if (height <= maxHeight && (best === null || height > best)) best = height;
+      for (const id of near) {
+        const grid = grids[id];
+        // And off the piece's, for the same reason.
+        if (px < grid.minX || px > grid.maxX || pz < grid.minZ || pz > grid.maxZ) continue;
+        const cell = grid.cells.get(Math.floor((pz - grid.minZ) / INDEX_CELL) * grid.columns + Math.floor((px - grid.minX) / INDEX_CELL));
+        if (!cell) continue;
+        const { x, y, z, indices } = of[id].top;
+        for (const at of cell) {
+          const a = indices[at], b = indices[at + 1], c = indices[at + 2];
+          const det = (z[b] - z[c]) * (x[a] - x[c]) + (x[c] - x[b]) * (z[a] - z[c]);
+          if (Math.abs(det) < 1e-12) continue;
+          const u = ((z[b] - z[c]) * (px - x[c]) + (x[c] - x[b]) * (pz - z[c])) / det;
+          const v = ((z[c] - z[a]) * (px - x[c]) + (x[a] - x[c]) * (pz - z[c])) / det;
+          if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+          const height = u * y[a] + v * y[b] + (1 - u - v) * y[c] + lift(px, pz);
+          if (height <= maxHeight && (best === null || height > best)) best = height;
+        }
       }
       return best;
     },

@@ -260,6 +260,30 @@ describe('buildRoadElevationProfiles', () => {
     expect(atCrossing).toBeGreaterThan(BRIDGE_MIN_DECK_LIFT);
   });
 
+  it('carries a deck across between two decks it clears rather than sagging back down between them', () => {
+    // Over two lower bridges, each wanting a deck and a clearance under this one: tents
+    // twice the deck's own lift, with the deck fallen back to its own lift between them.
+    const bridge: WorldRoad = {
+      id: 'long-bridge', kind: 'primary', width: 10, structure: 'bridge', layer: 2,
+      points: Array.from({ length: 31 }, (_, index) => ({ x: -150 + index * 10, z: 0 })),
+    };
+    const lower = (id: string, x: number): WorldRoad => ({
+      id, kind: 'residential', width: 8, structure: 'bridge', layer: 1, points: [{ x, z: -150 }, { x, z: 150 }],
+    });
+    const profiles = buildRoadElevationProfiles([bridge, lower('west-deck', -45), lower('east-deck', 45)]);
+    const deck = profiles.get('long-bridge')!;
+    // Level from one to the other: no dip between them...
+    const atStreet = sampleRoadElevation(deck, 105);
+    for (let along = 105; along <= 195; along += 5) expect(sampleRoadElevation(deck, along)).toBeGreaterThanOrEqual(atStreet - 1e-6);
+    // ...and over the whole span it climbs, then falls, and never climbs again.
+    let falling = false;
+    for (let index = 1; index < deck.samples.length; index += 1) {
+      const step = deck.samples[index].height - deck.samples[index - 1].height;
+      if (step < -1e-6) falling = true;
+      else if (falling) expect(step).toBeLessThanOrEqual(1e-6);
+    }
+  });
+
   it('does not create a profile for either side of an ordinary at-grade junction (no evidence, nothing to resolve)', () => {
     const roadA: WorldRoad = { id: 'a', kind: 'residential', width: 8, points: [{ x: -50, z: 0 }, { x: 50, z: 0 }] };
     const roadB: WorldRoad = { id: 'b', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };

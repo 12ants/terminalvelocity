@@ -1,0 +1,108 @@
+/**
+ * A snapshot's ground, loaded beside its map data and graded under its streets once the
+ * two meet: in the ground worker (groundWorkerClient.ts) where there is one, else here on
+ * the main thread.
+ *
+ * Measured on a teleport under software rendering (Nacka, 2026-12-09), the ground's own
+ * work on the main thread was some 150 ms: 40 of decoding, 8 of resampling, 90 of grading.
+ * It took 7 s, because every tile's decode and every slice of the grading waited for the
+ * main thread to come back from drawing a frame, and the player stood on the old ground for
+ * those seconds after the map data was in. In the worker it waits on nothing drawn.
+ */
+import type { LocalBounds, WorldElevation } from '@/world/terrain/elevation';
+import { gradeElevationUnderStreetsJob } from '@/world/terrain/roadGrading';
+import { gradingStreets, type GradedRoad } from '@/world/terrain/gradedStreets';
+import type { LngLat } from '@/world/types';
+import {
+  loadWorldElevation,
+  runOnMainThread,
+  snapshotElevationArea,
+  type ElevationLoadOptions,
+} from './elevationSource';
+import { groundWorkerClient, type GroundWorkerClient } from './groundWorkerClient';
+
+type Attach = <T extends { elevation?: WorldElevation; roads?: readonly GradedRoad[] }>(data: T) => Promise<T>;
+
+/**
+ * Starts loading the ground for the snapshot a provider is about to be asked for, so the
+ * two load side by side, and returns a function that attaches it once the snapshot is in.
+ *
+ * A failure is a flat snapshot (see elevationSource.ts), so a load whose vector tiles fail
+ * first leaves nothing unhandled; the attach rethrows only the abort, which is the caller's
+ * own.
+ */
+export function startSnapshotElevation(
+  origin: LngLat,
+  center: LngLat,
+  radius: number,
+  corridor: { from: LngLat; to: LngLat; padMeters: number } | undefined,
+  signal: AbortSignal,
+  cellOrOptions: number | ElevationLoadOptions,
+  client: GroundWorkerClient = groundWorkerClient,
+): Attach {
+  const { bounds, options } = snapshotElevationArea(origin, center, radius, corridor, cellOrOptions);
+  const offloaded = signal.aborted ? null : client.load(origin, bounds, options);
+  if (!offloaded) return attachOnMainThread(loadOnMainThread(origin, bounds, options, signal), signal);
+  const cancel = () => offloaded.cancel();
+  signal.addEventListener('abort', cancel, { once: true });
+
+  return async (data) => {
+    if (signal.aborted) throw signal.reason;
+    // Classed here, by the road style tables the worker does without (gradedStreets.ts).
+    const streets = data.roads?.length ? gradingStreets(data.roads) : null;
+    let elevation: WorldElevation | undefined;
+    try {
+      elevation = await untilAborted(offloaded.grade(streets), signal);
+    } catch {
+      if (signal.aborted) throw signal.reason;
+      // The worker could not do it: this snapshot's ground is the main thread's after all.
+      return attachOnMainThread(loadOnMainThread(origin, bounds, options, signal), signal)(data);
+    } finally {
+      signal.removeEventListener('abort', cancel);
+    }
+    return elevation ? { ...data, elevation } : data;
+  };
+}
+
+function loadOnMainThread(
+  origin: LngLat,
+  bounds: LocalBounds,
+  options: ElevationLoadOptions,
+  signal: AbortSignal,
+): Promise<WorldElevation | undefined> {
+  return loadWorldElevation(origin, bounds, signal, options).catch(() => undefined);
+}
+
+function attachOnMainThread(loading: Promise<WorldElevation | undefined>, signal: AbortSignal): Attach {
+  return async (data) => {
+    const elevation = await loading;
+    if (signal.aborted) throw signal.reason;
+    if (!elevation) return data;
+    // Graded here, where the roads and the ground first meet: every reader of the snapshot's
+    // ground, the renderer and the physics alike, then stands on the one surface.
+    const streets = data.roads?.length ? gradingStreets(data.roads) : [];
+    const graded = streets.length
+      ? await runOnMainThread(gradeElevationUnderStreetsJob(elevation, streets), signal)
+      : elevation;
+    return { ...data, elevation: graded };
+  };
+}
+
+/** `promise`, or the abort's reason as soon as `signal` aborts. */
+function untilAborted<V>(promise: Promise<V>, signal: AbortSignal): Promise<V> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<V>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', abort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', abort);
+        reject(error);
+      },
+    );
+  });
+}

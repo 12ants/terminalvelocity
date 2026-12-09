@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COARSE_ELEVATION_CELL_SIZE,
   constrainInnerSeam,
   decodeTerrarium,
   ELEVATION_TILE_SIZE,
@@ -10,6 +11,7 @@ import {
   elevationTileId,
   elevationTileKeys,
   innerElevationLattice,
+  LOW_ELEVATION_CELL_SIZE,
   resampleElevation,
   waterLevelAt,
   type ElevationLattice,
@@ -117,6 +119,34 @@ describe('resampleElevation', () => {
     const partial = resampleElevation(ORIGIN, lattice, tilesFor(lattice, () => 7, (id) => id === keys[0]), ZOOM)!;
     expect(partial.heights.every((height) => Math.abs(height - 7) < 1e-4)).toBe(true);
     expect(resampleElevation(ORIGIN, lattice, new Map(), ZOOM)).toBeNull();
+  });
+});
+
+describe('resampleElevation on a grid as coarse as Low\'s', () => {
+  const lattice = elevationLattice({ minX: -640, maxX: 640, minZ: -512, maxZ: 512 }, LOW_ELEVATION_CELL_SIZE)!;
+
+  it('makes each node the mean of its cell, so what lies between nodes is not missed', () => {
+    // Ridges a pixel wide, every other pixel: read at a point, a node is on one or between.
+    const elevation = resampleElevation(ORIGIN, lattice, tilesFor(lattice, (x) => (x % 2) * 10), ZOOM)!;
+    expect(Math.min(...elevation.heights)).toBeGreaterThan(4.4);
+    expect(Math.max(...elevation.heights)).toBeLessThan(5.6);
+    // A finer grid keeps its point read: the same ridges come through it whole.
+    const fine = elevationLattice({ minX: -400, maxX: 400, minZ: -300, maxZ: 300 }, COARSE_ELEVATION_CELL_SIZE)!;
+    const pointRead = resampleElevation(ORIGIN, fine, tilesFor(fine, (x) => (x % 2) * 10), ZOOM)!;
+    expect(Math.max(...pointRead.heights) - Math.min(...pointRead.heights)).toBeGreaterThan(1);
+  });
+
+  it('gives the same height at a shared node whichever snapshot it is in, at its edge too', () => {
+    const field = (x: number, y: number) => Math.sin(x / 9) * 4 + Math.cos(y / 13) * 3 + x * 0.02;
+    const other = elevationLattice({ minX: 0, maxX: 1400, minZ: -128, maxZ: 900 }, LOW_ELEVATION_CELL_SIZE)!;
+    const a = resampleElevation(ORIGIN, lattice, tilesFor(lattice, field), ZOOM)!;
+    const b = resampleElevation(ORIGIN, other, tilesFor(other, field), ZOOM)!;
+    const sa = new ElevationSampler(a, 1);
+    const sb = new ElevationSampler(b, 1);
+    // (640, 512) is the corner node of `lattice`, in the middle of `other`.
+    for (const [x, z] of [[0, 0], [128, 64], [384, 320], [640, 512]]) {
+      expect(sb.heightAt(x, z)).toBeCloseTo(sa.heightAt(x, z), 5);
+    }
   });
 });
 

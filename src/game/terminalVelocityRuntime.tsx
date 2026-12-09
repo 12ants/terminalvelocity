@@ -42,7 +42,7 @@ import { hasMapData } from '@/world/previewWorld';
 import { lookupPrecomputedArea } from '@/world/providers/areaManifestCache';
 import { markLoadStage } from '@/performance/loadMarks';
 import { cancelSoon, scheduleSoon } from '@/performance/scheduleSoon';
-import { startSnapshotElevation } from '@/world/providers/elevationSource';
+import { startSnapshotElevation } from '@/world/providers/snapshotGround';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
 import { createLandmarkLayer, type LandmarkLayer } from '@/world/landmarks/landmarkLayer';
@@ -1354,12 +1354,14 @@ export async function resolveWorldData(
 
 function describeGroundGrid(ground: number | GroundGridSpec): string {
   if (typeof ground === 'number') return `${ground}m grid`;
+  if (ground.innerCellSize === undefined) return `${ground.outerCellSize}m grid`;
   return `${ground.innerCellSize}/${ground.outerCellSize}m z${ground.innerZoom} grid`;
 }
 
 function groundGridKey(ground: number | GroundGridSpec | null): string | null {
   if (ground === null) return null;
   if (typeof ground === 'number') return `${ground}`;
+  if (ground.innerCellSize === undefined) return `${ground.outerCellSize}`;
   return `${ground.outerCellSize}x${ground.innerCellSize}z${ground.innerZoom}`;
 }
 
@@ -1394,6 +1396,7 @@ export function snapshotCacheKey(baseKey: string, ground: number | GroundGridSpe
   ) {
     return baseKey;
   }
+  if (ground.innerCellSize === undefined) return `${baseKey}:ground${ground.outerCellSize}`;
   return `${baseKey}:ground${ground.outerCellSize}x${ground.innerCellSize}z${ground.innerZoom}`;
 }
 

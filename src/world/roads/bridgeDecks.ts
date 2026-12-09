@@ -108,9 +108,15 @@ const SAME_LEVEL = 2;
 /** No parapet until the deck stands this far off the ground: a ramp climbing an
  * embankment had a railing from its first half metre. */
 export const RAILING_MIN_LIFT = 1.2;
-/** A sheet is cut across each of its ways at the points that way's profile is sampled
- * at, so every piece of it is a plane of the heights it is laid on and needs no fitting. */
-const DECK_FIT = { bury: 0.004, float: 0.004, planar: true };
+/** How closely a sheet's top is fitted to the heights it blends, either way, metres. A
+ * piece on one way's own strip between two of its samples is a plane and is not split;
+ * across a seam the blend is not one. Taken for a plane there, a triangle from one way's
+ * kerb to the next way's ran straight through the curve between them, and on the trunk
+ * ramps at Tegelbacken, two ways a metre and a half apart in height, it stood 1.26 m
+ * under the carriageway's own height: a dent the wheels dropped into every few metres.
+ * Five centimetres doubles the triangles of central Stockholm's decks; one centimetre
+ * took eight times as many, for nothing a wheel can feel. */
+const DECK_FIT = { bury: 0.05, float: 0.05, raise: false };
 /** Metres between the points a way is compared with its neighbours at. */
 const LINK_STEP = 4;
 /** Cell of the grid the ways' segments are looked up in, metres. */
@@ -705,11 +711,12 @@ export function* planDeckSheetsJob(
     yield;
     // Laid on its ways' heights as the ground's surface is laid on the ground, and cut
     // first across each way at the points its profile is sampled at, where its grade
-    // changes: between two of them a way is a plane, so a piece cut there needs no
-    // fitting. Left to find the grade's bends by halving its triangles, a ramp took
-    // thousands of them and a second of the build. The cuts are the outlines of every
-    // other stretch between two samples: crossing from one stretch to the next is then
-    // always into or out of one of them, which is what the partition cuts on.
+    // changes: between two of them a way is a plane, so the fit (DECK_FIT) finds nothing
+    // to split there and splits only the seams. Left to find the grade's bends by halving
+    // its triangles, a ramp took thousands of them and a second of the build. The cuts are
+    // the outlines of every other stretch between two samples: crossing from one stretch
+    // to the next is then always into or out of one of them, which is what the partition
+    // cuts on.
     const cells: LocalPoint[][] = [];
     for (const way of group) {
       const { points, road } = ways[way];

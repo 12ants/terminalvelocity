@@ -149,6 +149,44 @@ describe('deck sheets', () => {
     }
   });
 
+  it('lays its top on the heights it blends across a seam, not straight from kerb to kerb', () => {
+    // Two carriageways sampled as profiles are, a metre and three quarters apart and one of
+    // them climbing. Their cells (one each for every other stretch) cancel where they
+    // overlap over the seam, and pieces ran from one way's kerb to the other's: taken for
+    // planes, they stood more than a metre off the heights between, as at Tegelbacken.
+    const line = (z: number, from: number, to: number, stretches: number): LocalPoint[] => Array.from(
+      { length: stretches + 1 },
+      (_, index) => ({ x: from + ((to - from) * index) / stretches, z }),
+    );
+    const west: DeckWay = { ...deck('west', line(13, 60, -60, 37), 7.7), heightAt: (along) => 7.7 + along * 0.002 };
+    const [sheet, ...others] = plan([deck('east', line(0, -60, 60, 30), 6), west]);
+    expect(others).toHaveLength(0);
+    // The physics surface, which is the top's triangles.
+    const surfaceAt = (x: number, z: number): number | null => {
+      const t = sheet.surface;
+      let best: number | null = null;
+      for (let at = 0; at < t.length; at += 9) {
+        const det = (t[at + 5] - t[at + 8]) * (t[at] - t[at + 6]) + (t[at + 6] - t[at + 3]) * (t[at + 2] - t[at + 8]);
+        if (Math.abs(det) < 1e-10) continue;
+        const u = ((t[at + 5] - t[at + 8]) * (x - t[at + 6]) + (t[at + 6] - t[at + 3]) * (z - t[at + 8])) / det;
+        const v = ((t[at + 8] - t[at + 2]) * (x - t[at + 6]) + (t[at] - t[at + 6]) * (z - t[at + 8])) / det;
+        if (u < -1e-9 || v < -1e-9 || u + v > 1 + 1e-9) continue;
+        const y = u * t[at + 1] + v * t[at + 4] + (1 - u - v) * t[at + 7];
+        if (best === null || y > best) best = y;
+      }
+      return best;
+    };
+    let worst = 0;
+    for (let x = -50; x <= 50; x += 5) {
+      for (let z = -4; z <= 17; z += 0.5) {
+        const top = surfaceAt(x, z);
+        expect(top).not.toBeNull();
+        worst = Math.max(worst, Math.abs(top! - sheet.heightAt(x, z)));
+      }
+    }
+    expect(worst).toBeLessThan(0.15);
+  });
+
   it('gives a ramp no slab and no parapet where it lies on the ground', () => {
     const points = [{ x: 0, z: 0 }, { x: 40, z: 0 }, { x: 80, z: 0 }];
     const ramp: DeckWay = {

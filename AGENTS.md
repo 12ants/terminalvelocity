@@ -201,11 +201,15 @@ preview grid in `src/world/previewWorld.ts`.
   polygons off each other's depth pixels; a polygon boundary is a data seam, not a feature
   of the ground, so raising these turns every park border into a cliff.
   `terrainHeightAtXZIndexed` is the single answer to "what is the ground level here";
-  roads, trees, buildings and physics all use it. The grid is the Ground detail option's: 16 m
-  (Coarse, Performance's and the default since 2026-11-29) or 8 m (`renderOptions.ts`'
-  `groundCellSizeFor`). It belongs to the snapshot, so changing it loads the place again, and
+  roads, trees, buildings and physics all use it. The grid is the Ground detail option's: one
+  64 m grid (Low, Performance's, Balanced's and the default since 2026-12-09, each node the
+  mean of the tile pixels in its cell) or nested 16/32, 8/16 or 4/8 m (`renderOptions.ts`'
+  `groundGridSpecFor`). It belongs to the snapshot, so changing it loads the place again, and
   code reads the grid's own `cellSize`, never `ELEVATION_CELL_SIZE`. The landuse relief
-  (Height differences) is off by default since the same day.
+  (Height differences) is off by default since 2026-11-29. A snapshot's ground is fetched,
+  decoded, resampled and graded under its streets in the ground worker
+  (`providers/snapshotGround.ts`, `ground.worker.ts`); the main thread only classes the
+  streets (`terrain/gradedStreets.ts`), since that reads the renderer's road style tables.
 - **Grade separation is measured over the ground, not over the sea.** The road profile
   builder's 6% ramps, deck lifts and crossing clearances are in the relief frame
   (`terrainRelief*` queries); each road's heights are then put over its datum
