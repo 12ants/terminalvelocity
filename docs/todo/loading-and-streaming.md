@@ -49,6 +49,10 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
   frame of each new layer is 1-3 s under SwiftShader (its buffers and draw routines), paid
   once; the roads-only stage now often passes between preview frames. Water goes in with
   the landuse, so for that moment the ground carved under it shows as a dip.
+- **A teleport's surfaces are slow in play under SwiftShader** (2026-12-09,
+  [log](../logs/2026-12-09-teleport-ground-first.md)): ground in 1.8 s after the data, then
+  17 s for the surfaces on the in-play share of a slow software frame. Needs a hardware
+  capture before it is worth more than that.
 - **The first frame of the first world is still one long frame** (about 4 s under
   SwiftShader, 2026-11-29): the GPU side uploads 23 MB of buffers and, under SwiftShader,
   compiles its draw routines on the first draw. Program links and uniform lookups are
