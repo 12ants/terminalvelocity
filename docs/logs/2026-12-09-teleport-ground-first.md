@@ -1,7 +1,7 @@
 # A teleport loads its world at once and puts its ground in first
 
 Date: 2026-12-09
-Branch: `ccr-0d52d7fe-5fg1ab` (open; the first load's half merged in PR #24)
+Branch: `claude/teleport-ground-first-179678268822113` (open; the first load's half merged in PR #24)
 Worktree: none (in place)
 
 ## Scope
