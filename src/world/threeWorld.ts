@@ -1134,6 +1134,13 @@ interface SurfaceBuild {
   /** Run once the ground is built, with nothing over it yet: a previewed build goes into
    * the scene here (RebuildOptions.preview). */
   groundIn?: () => BuildJob;
+  /** Where the layers over a previewed ground (parks, water, roads, tunnels, rails) wait,
+   * off the scene, once groundIn has put the ground in: one added to the ground now would
+   * be drawn before its programs were compiled, a frozen preview frame each under software
+   * rendering. */
+  held?: THREE.Group;
+  /** Run once those layers are built: they go in from `held`, compiled and uploaded. */
+  surfacesIn?: () => BuildJob;
 }
 
 /**
@@ -3045,10 +3052,12 @@ export function createThreeWorld(
     };
 
 
+    /** SurfaceBuild.held, from the moment the ground has gone in ahead of the rest. */
+    let held: THREE.Group | null = null;
     const group = (name: string) => {
       const child = new THREE.Group();
       child.name = `world:${name}`;
-      target.add(child);
+      (held ?? target).add(child);
       return child;
     };
 
@@ -3182,6 +3191,13 @@ export function createThreeWorld(
       // anchor, its hole would slide off the cutting. Its 3km reach either side is far more
       // than the anchor drifts before the next build lays another.
       if (planeGeometry === toned) anchored.push(ground);
+    }
+    // In now, ahead of everything laid on it: the landuse, water and roads below are most of
+    // a build's time (2.2 s of a 2.6 s surfaces build at Nacka under SwiftShader), and the
+    // ground waiting for them left the first load black behind the title for all of it.
+    if (staging.groundIn) {
+      yield* staging.groundIn();
+      held = staging.held ?? null;
     }
 
     const parks = options.parks ? group('parks') : null;
@@ -4152,7 +4168,7 @@ export function createThreeWorld(
         }
       }
     }
-    if (staging.groundIn) yield* staging.groundIn();
+    if (held && staging.surfacesIn) yield* staging.surfacesIn();
     return {
       data,
       surfaceCenter: buildAnchor,
@@ -5018,6 +5034,18 @@ export function createThreeWorld(
         revealFade.reveal(staging.target);
         previewStaging = staging;
         refreshSceneLighting();
+        note('build', () => `ground in after ${scheduler.stepsRun()} slices: the rest fills in over it`);
+      };
+      const held = new THREE.Group();
+      staging.held = held;
+      staging.surfacesIn = function* () {
+        const layers = [...held.children];
+        revealFade.prepare(held);
+        yield* warmShadersJob(layers);
+        yield* uploadStagedJob(held);
+        for (const layer of layers) staging.target.add(layer);
+        revealFade.reveal(staging.target);
+        refreshSceneLighting();
         note('build', () => `surfaces in after ${scheduler.stepsRun()} slices: street and buildings fill in over them`);
       };
     }
@@ -5145,6 +5173,7 @@ export function createThreeWorld(
         }
         renderer?.dispose();
         disposeMeshesIn(staging.target);
+        if (staging.held) disposeMeshesIn(staging.held);
         if (street && !street.target.parent) disposeMeshesIn(street.target);
         if (buildingsLayer && !buildingsLayer.parent) disposeMeshesIn(buildingsLayer);
         street?.lampLight?.texture.dispose();
