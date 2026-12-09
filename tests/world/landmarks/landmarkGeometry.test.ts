@@ -35,20 +35,59 @@ describe('world/landmarks/landmarkGeometry', () => {
     expect(se.z - nw.z).toBeLessThan(1350);
   });
 
-  it('decodes _FEATURE_ID_RGBA4444 vertex colors into linear RGB', () => {
-    // Pack pure red (R=0xF, G=0x0, B=0x0, A=0xF -> 0xF00F) with part id 0x0003 in upper 16 bits,
-    // and pure white (0xFFFF) for the second vertex.
-    const raw = new Uint32Array([0x0003f00f, 0x0001ffff]);
-    const floatView = new Float32Array(raw.buffer);
-    const attr = new THREE.BufferAttribute(floatView, 1);
+  it('decodes _FEATURE_ID_RGBA4444 vertex colors by value, as the meshopt tiles store them', () => {
+    // The tiles hold the packed word as a FLOAT whose value is the integer: pure red
+    // (0xF00F) with part id 3 and white (0xFFFF) with part id 1, both below 2^23 where the
+    // float's bits no longer match the word, and a mid grey (0x555F) with part id 145, the
+    // range the Stockholm tiles use.
+    const attr = new THREE.BufferAttribute(new Float32Array([
+      0x0003f00f,
+      0x0001ffff,
+      145 * 65536 + 0x555f,
+    ]), 1);
     const colors = decodeFeatureIdRgba4444(attr);
-    expect(colors.length).toBe(6);
+    expect(colors.length).toBe(9);
     expect(colors[0]).toBeCloseTo(1, 3);
     expect(colors[1]).toBeCloseTo(0, 3);
     expect(colors[2]).toBeCloseTo(0, 3);
     expect(colors[3]).toBeCloseTo(1, 3);
     expect(colors[4]).toBeCloseTo(1, 3);
     expect(colors[5]).toBeCloseTo(1, 3);
+    const grey = new THREE.Color().setRGB(0x55 / 255, 0x55 / 255, 0x55 / 255, THREE.SRGBColorSpace);
+    expect(colors[6]).toBeCloseTo(grey.r, 3);
+    expect(colors[7]).toBeCloseTo(grey.g, 3);
+    expect(colors[8]).toBeCloseTo(grey.b, 3);
+  });
+
+  it('lets the feature color stand alone over a black metallic placeholder material', () => {
+    // Hötorgsskraporna's facade ships base color black with the default metalness of 1;
+    // Mapbox ignores both when a mesh has feature colors.
+    const scene = new THREE.Group();
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      0, 0, 0,
+      100, 0, 0,
+      100, 100, 30,
+    ]), 3));
+    geom.setAttribute('_feature_id_rgba4444', new THREE.BufferAttribute(new Float32Array([
+      145 * 65536 + 0x555f,
+      145 * 65536 + 0x555f,
+      145 * 65536 + 0x555f,
+    ]), 1));
+    const placeholder = new THREE.MeshStandardMaterial({ color: 0x000000, metalness: 1, roughness: 0.5 });
+    const mesh = new THREE.Mesh(geom, placeholder);
+    mesh.userData = { id: 'hotorg' };
+    mesh.position.set(4096, 4096, 0);
+    scene.add(mesh);
+
+    const [record] = parseLandmarkScene(scene, STOCKHOLM_TILE, STOCKHOLM_ORIGIN);
+    const material = (record.group.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    expect(material.vertexColors).toBe(true);
+    expect(material.color.getHex()).toBe(0xffffff);
+    expect(material.metalness).toBe(0);
+    expect(material.roughness).toBe(1);
+    // The source material is cloned, not mutated.
+    expect(placeholder.color.getHex()).toBe(0x000000);
   });
 
   it('skips attaching black vertex colors when _feature_id_rgba4444 carries only part IDs', () => {
