@@ -58,44 +58,44 @@ interface GradingTier {
 const TIERS: readonly GradingTier[] = [
   // Motorways and trunk roads. The two carriageways of a divided road are one tier and lie
   // a few metres apart: an even share keeps the strip between them a plane joining both.
-  { cells: 6, minMeters: 80, maxShift: 6, nearestWins: false },
+  { cells: 8, minMeters: 120, maxShift: 8, nearestWins: false },
   // Primary and secondary roads.
-  { cells: 4, minMeters: 36, maxShift: 5, nearestWins: false },
+  { cells: 6, minMeters: 64, maxShift: 7, nearestWins: false },
   // Everything else graded.
-  { cells: 3, minMeters: 12, maxShift: 4, nearestWins: true },
+  { cells: 5, minMeters: 32, maxShift: 6, nearestWins: true },
 ];
 /** The most a node inside a street's flat band (FLAT_CELLS) is moved, whatever its tier
- * allows further out. On a 16 m grid the node either side of a residential street on a
- * Södermalm hillside is 6 m above or below it; held to the tier's 4 m it left the street
- * leaning a quarter across its width. The tier's own limit still holds in the blend, which
- * is what keeps a cliff beside a street from being drawn out into a ramp. */
-const FLAT_MAX_SHIFT = 8;
+ * allows further out. On a 16 m or 32 m grid the node either side of a street on a steep
+ * hillside can sit 10 m above or below it; a lower cap leaves the carriageway leaning across
+ * its width. The tier's own limit still holds in the blend, which keeps a cliff beside a
+ * street from being drawn out into a ramp. */
+const FLAT_MAX_SHIFT = 12;
 /** How sharply a node between two streets of a tier with `nearestWins` goes with the
  * nearer: each street's share is divided by its distance past its edge (plus
  * NEAREST_SOFTEN cells) to this power. An even share tilted both streets of a pair a block
  * apart on different levels toward each other, each across its own width, where the nodes
  * between them could have held each one level and made the slope between them a bank. */
-const NEAREST_POWER = 4;
-const NEAREST_SOFTEN = 0.25;
+const NEAREST_POWER = 6;
+const NEAREST_SOFTEN = 0.2;
 /** Times each tier is profiled and graded. Each street is smoothed along its own line, so
  * two that cross read different heights for the one junction and the nodes there split the
- * difference, leaving both tilted into it. Profiled a second time on the ground the first
- * left, each reads the junction's compromise and smooths into it. A third pass measured
- * little more for half again the time. */
-const PASSES_PER_TIER = 2;
+ * difference, leaving both tilted into it. Re-profiling on the ground the pass before left
+ * lets both streets settle smoothly into the junction's compromise. */
+const PASSES_PER_TIER = 3;
 /** Ends of two ways within this of each other are one node, for joining a road's ways. */
 const JOIN_SNAP = 0.05;
 /** Two ways meeting end to end are one road only if it turns by less than this there:
  * past it the pair is a junction's corner, a slip road leaving, not one carriageway. */
 const MAX_JOIN_TURN = Math.PI / 3;
 /** Cells beyond a street's edge that are set to the street's height outright. A triangle
- * that touches the street has its corners up to a cell and a half out. */
-const FLAT_CELLS = 0.75;
+ * that touches the street has its corners up to sqrt(2) cells out, so covering just over a
+ * full cell keeps the road surface and its sidewalks level across their width. */
+const FLAT_CELLS = 1.1;
 /** Cells over which the graded ground eases back to the natural one. */
-const BLEND_CELLS = 1.25;
+const BLEND_CELLS = 1.6;
 /** Narrowest a street is graded as. The tiles carry widths of a single lane for service
- * roads, whose shoulders still want leveling. */
-const MIN_WIDTH = 5;
+ * roads, whose shoulders and verges still want leveling. */
+const MIN_WIDTH = 6;
 /** Road vertices walked between yields. */
 const SAMPLES_PER_SLICE = 6_000;
 
@@ -219,14 +219,17 @@ function resampleStreet(
     raw[sample] = ground.heightAt(x[sample], z[sample]);
     prefix[sample + 1] = prefix[sample] + raw[sample];
   }
-  // Two passes of a box, which is a tent: a box alone turns the gradient at its window's
-  // edges, a crease in the road every window either side of each bump. Each box is narrower
-  // by root two so the two spread a bump as far as the one did.
-  const radius = Math.max(1, Math.round(window / Math.SQRT2 / spacing));
+  // Three passes of a box (a quadratic B-spline / near-Gaussian kernel): continuous in slope
+  // with no creases at window edges, and strongly attenuates terrain bumps. Each box is
+  // narrowed by sqrt(3) so the three together match the tier's smoothing window.
+  const radius = Math.max(1, Math.round(window / Math.sqrt(3) / spacing));
   const once = boxed(raw, prefix, radius);
-  const again = new Float64Array(count + 1);
-  for (let sample = 0; sample < count; sample += 1) again[sample + 1] = again[sample] + once[sample];
-  return { x, z, height: boxed(once, again, radius) };
+  const twicePrefix = new Float64Array(count + 1);
+  for (let sample = 0; sample < count; sample += 1) twicePrefix[sample + 1] = twicePrefix[sample] + once[sample];
+  const twice = boxed(once, twicePrefix, radius);
+  const thricePrefix = new Float64Array(count + 1);
+  for (let sample = 0; sample < count; sample += 1) thricePrefix[sample + 1] = thricePrefix[sample] + twice[sample];
+  return { x, z, height: boxed(twice, thricePrefix, radius) };
 }
 
 /** `values` averaged over `radius` either side, from their running sum `prefix`. */
