@@ -8,7 +8,7 @@ const rootMock = vi.hoisted(() => {
 vi.mock('react-dom/client', () => ({ createRoot: rootMock.createRoot }));
 
 import { createTerminalVelocityRuntime, groundCellFor, groundGridFor, resolveWorldData, snapshotCacheKey, worldCacheKey } from '@/game/terminalVelocityRuntime';
-import { COARSE_ELEVATION_CELL_SIZE, COARSE_INNER_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import { COARSE_ELEVATION_CELL_SIZE, COARSE_INNER_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE, LOW_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { resetAreaManifestCache } from '@/world/providers/areaManifestCache';
 import { START_LOCATION } from '@/game/config';
 import { applyQualityPreset, DEFAULT_RENDER_OPTIONS } from '@/world/render/renderOptions';
@@ -111,8 +111,10 @@ describe('the ground a snapshot is loaded with', () => {
     expect(groundCellFor({ ...withHills(0), groundDetail: 'fine' })).toBeNull();
     expect(groundCellFor({ ...withHills(1), groundDetail: 'coarse' })).toBe(COARSE_ELEVATION_CELL_SIZE);
     expect(groundCellFor({ ...withHills(1), groundDetail: 'fine' })).toBe(COARSE_INNER_ELEVATION_CELL_SIZE);
-    // The tiers' presets: Performance and Balanced coarse, High ultra.
-    expect(groundCellFor(applyQualityPreset(withHills(1), 'performance'))).toBe(COARSE_ELEVATION_CELL_SIZE);
+    expect(groundCellFor({ ...withHills(1), groundDetail: 'low' })).toBe(LOW_ELEVATION_CELL_SIZE);
+    // The tiers' presets: Performance and Balanced low, High ultra.
+    expect(groundCellFor(applyQualityPreset(withHills(1), 'performance'))).toBe(LOW_ELEVATION_CELL_SIZE);
+    expect(groundCellFor(applyQualityPreset(withHills(1), 'balanced'))).toBe(LOW_ELEVATION_CELL_SIZE);
     expect(groundCellFor(applyQualityPreset(withHills(2), 'high'))).toBe(ELEVATION_CELL_SIZE);
   });
 
@@ -123,11 +125,13 @@ describe('the ground a snapshot is loaded with', () => {
     expect(new Set(keys).size).toBe(3);
     const nestedKeys = [
       null,
+      groundGridFor({ ...withHills(1), groundDetail: 'low' }),
       groundGridFor({ ...withHills(1), groundDetail: 'coarse' }),
       groundGridFor({ ...withHills(1), groundDetail: 'fine' }),
       groundGridFor({ ...withHills(1), groundDetail: 'ultra' }),
     ].map((spec) => snapshotCacheKey(key, spec));
-    expect(new Set(nestedKeys).size).toBe(4);
+    expect(new Set(nestedKeys).size).toBe(5);
+    expect(snapshotCacheKey(key, groundGridFor({ ...withHills(1), groundDetail: 'low' }))).toBe(`${key}:ground64`);
   });
 });
 

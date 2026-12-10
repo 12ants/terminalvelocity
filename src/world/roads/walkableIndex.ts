@@ -21,6 +21,7 @@ import { pointInRing, segmentsCross } from '@/world/geo';
 import type { LocalPoint, WorldArea, WorldBuilding, WorldRoad } from '@/world/types';
 import { forEachBuildingNear, isInAnyWater } from './roadClearance';
 import { getRoadFamily, getRoadStyleKey, PIER_KIND } from './roadStyle';
+import { hypot2 } from '@/world/hypot';
 
 /** `pavement`: a carriageway's sidewalk. `street`: a carriageway with a verge, walked at
  * its edge, as a suburb's street is. `path`: a footway, gravel or paved. */
@@ -202,7 +203,7 @@ export function lineBlocked(
     },
   );
   if (crossed || !water.length) return crossed;
-  const length = Math.hypot(toX - x, toZ - z);
+  const length = hypot2(toX - x, toZ - z);
   for (let along = WATER_STEP; along < length; along += WATER_STEP) {
     const t = along / length;
     if (isInAnyWater(x + (toX - x) * t, z + (toZ - z) * t, water)) return true;
@@ -261,7 +262,7 @@ export function* buildWalkableIndexJob(
       for (let point = 1; point < road.points.length; point += 1) {
         const a = road.points[point - 1];
         const b = road.points[point];
-        const span = Math.hypot(b.x - a.x, b.z - a.z);
+        const span = hypot2(b.x - a.x, b.z - a.z);
         const midAlong = travelled + span * 0.5;
         travelled += span;
         if (profile && segmentLifted(profile, midAlong)) continue;
@@ -333,7 +334,7 @@ export function rayCapsule(
   let best = Infinity;
   const abX = bx - ax;
   const abZ = bz - az;
-  const length = Math.hypot(abX, abZ);
+  const length = hypot2(abX, abZ);
   if (length > 1e-9) {
     const ux = abX / length;
     const uz = abZ / length;
@@ -361,16 +362,24 @@ export function rayCapsule(
     }
     if (lo <= hi) best = lo;
   }
-  for (const [cx, cz] of [[ax, az], [bx, bz]] as const) {
-    const ox = x - cx;
-    const oz = z - cz;
-    const c = ox * ox + oz * oz - reach * reach;
-    if (c <= 0) return 0;
-    const b = dirX * ox + dirZ * oz;
-    const discriminant = b * b - c;
-    if (discriminant < 0) continue;
-    const t = -b - Math.sqrt(discriminant);
-    if (t >= 0 && t < best) best = t;
-  }
-  return best;
+  const atA = rayDisc(x, z, dirX, dirZ, ax, az, reach);
+  if (atA === 0) return 0;
+  const atB = rayDisc(x, z, dirX, dirZ, bx, bz, reach);
+  if (atB === 0) return 0;
+  return Math.min(best, atA, atB);
+}
+
+/** How far along the ray it first comes within `reach` of (cx, cz): 0 if it starts there,
+ * Infinity if it never does. A function of its own rather than a loop over the two ends,
+ * which allocated three arrays a call on a test run for every capsule near every door. */
+function rayDisc(x: number, z: number, dirX: number, dirZ: number, cx: number, cz: number, reach: number): number {
+  const ox = x - cx;
+  const oz = z - cz;
+  const c = ox * ox + oz * oz - reach * reach;
+  if (c <= 0) return 0;
+  const b = dirX * ox + dirZ * oz;
+  const discriminant = b * b - c;
+  if (discriminant < 0) return Infinity;
+  const t = -b - Math.sqrt(discriminant);
+  return t >= 0 ? t : Infinity;
 }

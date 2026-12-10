@@ -55,9 +55,11 @@ const FLOAT_TOLERANCE = 0.02;
 export interface SurfaceFit {
   bury: number;
   float: number;
-  /** Set where every piece the contours cut is already a plane of what it lies on, so
-   * none is asked about again: a deck cut at its own profile's samples (bridgeDecks.ts). */
-  planar?: boolean;
+  /** Whether a fitted triangle left under what it lies on is raised to stand on it, as
+   * the ground's are: nothing of the ground may show through a road. Not a deck's, which
+   * has nothing under its top to show: raised, it stood a centimetre over the heights its
+   * collision slab is built on (bridgeColliders.ts). */
+  raise?: boolean;
 }
 
 /** Ground heights asked for between two yields of `triangulateOnGroundJob`: the work a
@@ -167,19 +169,31 @@ export function* triangulateOnGroundJob(
     return x.length - 1;
   };
 
+  const edgeKey = (a: number, b: number) => (a < b ? a * (2 * GRID_SPAN) + b : b * (2 * GRID_SPAN) + a);
   /** Per edge, by its two ends: the vertex its middle was split at, or -1 for none. */
   const middles = new Map<number, number>();
+  /** Per edge, the ground at its middle, once asked: the last pass below asks again of
+   * every edge the splitting kept, and on a deck sheet, whose ground is a blend of every
+   * way near the point, asking twice was a third of what laying it cost. */
+  const groundAtMiddles = new Map<number, number>();
+  const groundAtMiddle = (a: number, b: number, key: number): number => {
+    let ground = groundAtMiddles.get(key);
+    if (ground === undefined) {
+      ground = heightAt((x[a] + x[b]) / 2, (z[a] + z[b]) / 2);
+      groundAtMiddles.set(key, ground);
+    }
+    return ground;
+  };
   const middleOf = (a: number, b: number): number => {
-    const key = a < b ? a * (2 * GRID_SPAN) + b : b * (2 * GRID_SPAN) + a;
+    const key = edgeKey(a, b);
     const known = middles.get(key);
     if (known !== undefined) return known;
     let middle = -1;
     const dx = x[b] - x[a];
     const dz = z[b] - z[a];
-    if (dx * dx + dz * dz > MIN_SPLIT_EDGE * MIN_SPLIT_EDGE) {
-      const mx = (x[a] + x[b]) / 2;
-      const mz = (z[a] + z[b]) / 2;
-      if (offGround(heightAt(mx, mz), (y[a] + y[b]) / 2) > 1) middle = vertexAt(mx, mz);
+    if (dx * dx + dz * dz > MIN_SPLIT_EDGE * MIN_SPLIT_EDGE
+      && offGround(groundAtMiddle(a, b, key), (y[a] + y[b]) / 2) > 1) {
+      middle = vertexAt((x[a] + x[b]) / 2, (z[a] + z[b]) / 2);
     }
     middles.set(key, middle);
     return middle;
@@ -188,17 +202,15 @@ export function* triangulateOnGroundJob(
   /** Where in `indices` each triangle starts that was fitted to ground that is not level:
    * the ones the last pass below looks at again. */
   const fitted: number[] = [];
+  /** The ground at each fitted triangle's middle, where it was asked for; NaN where not. */
+  const fittedGround: number[] = [];
   const emit = (a: number, b: number, c: number, depth: number): void => {
     const area = ((z[b] - z[a]) * (x[c] - x[a]) - (x[b] - x[a]) * (z[c] - z[a])) / 2;
     if (!(area > 1e-7)) return;
-    if (fit.planar) {
-      indices.push(a, b, c);
-      return;
-    }
     const mean = (y[a] + y[b] + y[c]) / 3;
     const level = Math.abs(y[a] - mean) < 0.002 && Math.abs(y[b] - mean) < 0.002 && Math.abs(y[c] - mean) < 0.002;
-    const middleOff = area > MIN_SPLIT_AREA
-      && offGround(heightAt((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3), mean) > 1;
+    const ground = area > MIN_SPLIT_AREA ? heightAt((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3) : NaN;
+    const middleOff = area > MIN_SPLIT_AREA && offGround(ground, mean) > 1;
     // Nearly every triangle: level, on level ground.
     if (level && !middleOff) {
       indices.push(a, b, c);
@@ -206,6 +218,7 @@ export function* triangulateOnGroundJob(
     }
     if (depth >= MAX_SPLIT_DEPTH) {
       fitted.push(indices.length);
+      fittedGround.push(ground);
       indices.push(a, b, c);
       return;
     }
@@ -216,6 +229,7 @@ export function* triangulateOnGroundJob(
     if (ab < 0 && bc < 0 && ca < 0) {
       if (!middleOff) {
         fitted.push(indices.length);
+      fittedGround.push(ground);
         indices.push(a, b, c);
         return;
       }
@@ -316,16 +330,19 @@ export function* triangulateOnGroundJob(
   };
   const corners3 = [0, 0, 0];
   const corners2 = [0, 0];
-  for (const at of fitted) {
+  for (let triangle = 0; fit.raise !== false && triangle < fitted.length; triangle += 1) {
     if (due()) yield;
+    const at = fitted[triangle];
     const a = indices[at], b = indices[at + 1], c = indices[at + 2];
     for (let edge = 0; edge < 3; edge += 1) {
       const p = edge === 0 ? a : edge === 1 ? b : c;
       const q = edge === 0 ? b : edge === 1 ? c : a;
-      const under = heightAt((x[p] + x[q]) / 2, (z[p] + z[q]) / 2) - (y[p] + y[q]) / 2;
+      const under = groundAtMiddle(p, q, edgeKey(p, q)) - (y[p] + y[q]) / 2;
       if (under > LIFT_SLACK) { corners2[0] = p; corners2[1] = q; raise(corners2, under); }
     }
-    const under = heightAt((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3) - (y[a] + y[b] + y[c]) / 3;
+    const known = fittedGround[triangle];
+    const middle = Number.isNaN(known) ? heightAt((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3) : known;
+    const under = middle - (y[a] + y[b] + y[c]) / 3;
     if (under > LIFT_SLACK) { corners3[0] = a; corners3[1] = b; corners3[2] = c; raise(corners3, under); }
   }
   return { x, y, z, indices };

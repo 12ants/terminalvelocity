@@ -48,6 +48,7 @@ const captured: {
   onPickup?: (pickup: { max: number; grew: boolean; key: number }) => void;
   onPhoneFound?: () => void;
   onVehicleKind?: (kind: 'sedan' | 'helicopter' | 'airplane' | null) => void;
+  onHeadlights?: (on: boolean) => void;
   onOpeningHold?: (holding: boolean) => void;
   onCombat?: (reading: CombatReading) => void;
   onCombatSound?: (sound: CombatSound) => void;
@@ -125,6 +126,7 @@ const runtime = {
   cycleWeapon: vi.fn(),
   setTrigger: vi.fn(),
   setEnemies: vi.fn(),
+  toggleHeadlights: vi.fn(),
   setMultiplayer: vi.fn(),
   sendChat: vi.fn(() => true),
   getMultiplayerPeers: vi.fn(() => []),
@@ -157,6 +159,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onPickup: NonNullable<typeof captured.onPickup>;
     onPhoneFound: NonNullable<typeof captured.onPhoneFound>;
     onVehicleKind: NonNullable<typeof captured.onVehicleKind>;
+    onHeadlights?: typeof captured.onHeadlights;
     onOpeningHold: NonNullable<typeof captured.onOpeningHold>;
     onCombat: NonNullable<typeof captured.onCombat>;
     onCombatSound: NonNullable<typeof captured.onCombatSound>;
@@ -183,6 +186,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     captured.onPickup = options.onPickup;
     captured.onPhoneFound = options.onPhoneFound;
     captured.onVehicleKind = options.onVehicleKind;
+    captured.onHeadlights = options.onHeadlights;
     captured.onOpeningHold = options.onOpeningHold;
     captured.onCombat = options.onCombat;
     captured.onCombatSound = options.onCombatSound;
@@ -2416,5 +2420,28 @@ describe('App multiplayer', () => {
   it('stays out of multiplayer without a room', () => {
     render(<App />);
     expect(runtime.setMultiplayer).toHaveBeenLastCalledWith(null);
+  });
+
+  it('shows Space as HANDBRAKE and toggles headlights from L, the legend chip, and touch', () => {
+    render(<App />);
+    revealHud();
+    act(() => {
+      captured.onVehicleKind?.('sedan');
+      captured.onMode?.('vehicle');
+    });
+    const legend = document.querySelector('.control-hint') as HTMLElement;
+    expect(within(legend).getByText('HANDBRAKE')).toBeInTheDocument();
+    const lightsChip = within(legend).getByRole('button', { name: /LIGHTS · ON/ });
+    fireEvent.click(lightsChip);
+    expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: 'l' });
+    expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(2);
+
+    act(() => captured.onHeadlights?.(false));
+    expect(within(legend).getByRole('button', { name: /LIGHTS · OFF/ })).toBeInTheDocument();
+    const touchLights = screen.getByRole('button', { name: 'Turn headlights on', hidden: true });
+    fireEvent.click(touchLights);
+    expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(3);
   });
 });

@@ -21,7 +21,7 @@ import {
   shadowQualityFor,
 } from '@/world/render/renderOptions';
 import { shadowTexelSize } from '@/world/render/shadowSnap';
-import { COARSE_ELEVATION_CELL_SIZE, COARSE_INNER_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import { COARSE_ELEVATION_CELL_SIZE, COARSE_INNER_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE, LOW_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { DEFAULT_TERRAIN_SETTINGS } from '@/world/terrain/terrain';
 
 /** A tier as pressing it sets the options. */
@@ -118,6 +118,9 @@ describe('render options', () => {
   });
 
   it('cuts the ground on the grid the ground detail asks for, and none on the flat world', () => {
+    expect(groundCellSizeFor({ groundDetail: 'low', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(LOW_ELEVATION_CELL_SIZE);
+    // Low is the one grid, with no finer patch inside it.
+    expect(groundGridSpecFor({ groundDetail: 'low', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toEqual({ outerCellSize: 64 });
     expect(groundCellSizeFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(COARSE_ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(COARSE_INNER_ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'ultra', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(ELEVATION_CELL_SIZE);
@@ -392,7 +395,7 @@ describe('terrain settings', () => {
   it('moves an untouched Performance stored while it was the default onto Balanced, once', () => {
     const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
     expect(DEFAULT_RENDER_OPTIONS.quality).toBe('balanced');
-    expect(DEFAULT_RENDER_OPTIONS).toMatchObject({ lighting: 'full', shadows: 'baked', groundDetail: 'coarse' });
+    expect(DEFAULT_RENDER_OPTIONS).toMatchObject({ lighting: 'full', shadows: 'baked', groundDetail: 'low' });
     const performanceThen = { ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'performance'), water: false };
     for (const revision of [undefined, 3, 4]) {
       const moved = loadRenderOptions(stored({ ...performanceThen, revision }));
@@ -429,6 +432,27 @@ describe('terrain settings', () => {
     expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] })).toMatchObject({
       facadeDistance: 'medium', distantBuildings: 'matched',
     });
+  });
+
+  it('moves a tier stored on the Coarse ground while it was the tiers\' onto Low, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    for (const quality of ['performance', 'balanced'] as const) {
+      const coarseThen = { ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, quality), groundDetail: 'coarse' as const };
+      for (const revision of [undefined, 4, 5]) {
+        const moved = loadRenderOptions(stored({ ...coarseThen, revision }));
+        expect(moved.groundDetail).toBe('low');
+        expect(moved.quality).toBe(quality === 'performance' && revision !== 5 ? 'balanced' : quality);
+      }
+      // A tier changed in anything else is the player's own, Coarse ground and all.
+      expect(loadRenderOptions(stored({ ...coarseThen, shadows: 'live', revision: 5 })).groundDetail).toBe('coarse');
+      // Coarse picked since is saved with the new stamp, and stays.
+      const setItem = vi.fn();
+      saveRenderOptions({ setItem }, coarseThen);
+      expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).groundDetail).toBe('coarse');
+    }
+    // High's own ground is Ultra: a High on Coarse is a choice.
+    const high = { ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'high'), groundDetail: 'coarse' as const, revision: 5 };
+    expect(loadRenderOptions(stored(high)).groundDetail).toBe('coarse');
   });
 
   it('round-trips through storage', () => {

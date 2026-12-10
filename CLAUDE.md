@@ -77,9 +77,11 @@ rtk pnpm test:all    # check + the whole suite: ask first
   road profile builder alone works in heights over the ground (`Relief` queries) and adds a
   per-road datum (`roads/roadDatum.ts`). Anything lying on the ground is cut onto the
   elevation grid's triangles (`terrain/latticeDrape.ts`), never just lifted per vertex. The
-  grid is the Ground detail option's: 16 m (Coarse, Performance's and the default since
-  2026-11-29) or 8 m (`groundCellSizeFor`); it belongs to the snapshot, so read
-  `sampler.cellSize`, never a constant. The landuse relief is off by default since then.
+  grid is the Ground detail option's: one 64 m grid (Low, Performance's, Balanced's and the
+  default since 2026-12-09, each node the mean of its cell) or nested 16/32, 8/16 or 4/8 m
+  (`groundGridSpecFor`); it belongs to the snapshot, so read `sampler.cellSize`, never a
+  constant. The landuse relief is off by default since 2026-11-29. The ground is loaded and
+  graded in a worker (`providers/snapshotGround.ts`).
   With the Hills setting at 0 (or no tiles) it is the flat world, byte for byte. Real is the
   default since 2026-11-28, but `pnpm perf:build` and the unit tests build the flat world
   (no WebP in Node, no tiles in fixtures), so check a change on real ground too.

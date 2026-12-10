@@ -27,6 +27,7 @@ import {
   exportBusModelToGLB,
   exportBusModelToGLTF,
   resolveAgainstBusInterior,
+  setBusBraking,
   setBusDisplayText,
   setBusDoorOpen,
   setBusNextStop,
@@ -74,7 +75,7 @@ describe('bus model', () => {
     model.dispose();
   });
 
-  it('uses exactly two shadowless headlights and enables them at night', () => {
+  it('uses exactly two shadowless headlights, on by default by day and brighter at night, with rear brake lamps', () => {
     const model = createBusModel();
     const lights = descendants(model).filter((object): object is THREE.SpotLight => object instanceof THREE.SpotLight);
     expect(lights).toHaveLength(2);
@@ -82,12 +83,22 @@ describe('bus model', () => {
       'bus:headlight-left',
       'bus:headlight-right',
     ]);
-    expect(lights.every((light) => !light.castShadow && light.intensity === 0)).toBe(true);
+    expect(lights.every((light) => !light.castShadow && light.intensity > 0)).toBe(true);
 
-    setBusNightFactor(model, 0.34);
-    expect(lights.every((light) => light.intensity === 0)).toBe(true);
-    setBusNightFactor(model, 0.35);
-    expect(lights.every((light) => light.intensity > 0)).toBe(true);
+    setBusNightFactor(model, 0);
+    const dayBeam = lights[0].intensity;
+    expect(dayBeam).toBeGreaterThan(0);
+
+    setBusNightFactor(model, 1);
+    expect(lights[0].intensity).toBeGreaterThan(dayBeam);
+
+    const tail = (model.group.getObjectByName('bus:tail-lamp--0.82') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    const running = tail.emissiveIntensity;
+    expect(running).toBeGreaterThan(0);
+    setBusBraking(model, true);
+    expect(tail.emissiveIntensity).toBeGreaterThan(running * 1.5);
+    setBusBraking(model, false);
+    expect(tail.emissiveIntensity).toBe(running);
     model.dispose();
   });
 
@@ -336,11 +347,12 @@ describe('bus interior', () => {
       expect(daylight).toBeGreaterThan(0);
       expect(model.interiorPanelMaterial.emissiveIntensity).toBeGreaterThan(0);
 
-      // Interior lighting comes up with dusk rather than waiting for the headlight
-      // threshold, which only trips at 0.35.
+      // Both interior lighting and dipped headlights stay on by day and ramp up with dusk.
+      const dayBeam = model.headlights[0].intensity;
+      expect(dayBeam).toBeGreaterThan(0);
       setBusNightFactor(model, 0.2);
       expect(model.interiorLight.intensity).toBeGreaterThan(daylight);
-      expect(model.headlights[0].intensity).toBe(0);
+      expect(model.headlights[0].intensity).toBeGreaterThan(dayBeam);
 
       setBusNightFactor(model, 1);
       const full = model.interiorLight.intensity;

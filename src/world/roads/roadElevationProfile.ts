@@ -30,6 +30,7 @@ import { deckBends, roundDeckBends } from './deckCurves';
 import { getRoadFamily } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
+import { hypot2 } from '@/world/hypot';
 
 interface RoadStructureInfo {
   structure: RoadStructure;
@@ -85,7 +86,7 @@ export interface RoadCrossing {
 function cumulativeDistances(points: LocalPoint[]): number[] {
   const out = [0];
   for (let index = 1; index < points.length; index += 1) {
-    out.push(out[index - 1] + Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+    out.push(out[index - 1] + hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
   }
   return out;
 }
@@ -876,7 +877,7 @@ export function drapeRoadPolyline(
     const b = points[vertex + 1];
     const dx = b.x - a.x;
     const dz = b.z - a.z;
-    const length = Math.hypot(dx, dz);
+    const length = hypot2(dx, dz);
     drapeBreaks.length = 0;
     if (segmentNear.length > 0 && length > 0) {
       terrainBreaksAmong(a.x, a.z, b.x, b.z, half, segmentNear, drapeBreaks, floor);
@@ -943,7 +944,7 @@ function settleSegmentTerrain(
 ): number {
   const a = points[segment];
   const b = points[Math.min(points.length - 1, segment + 1)];
-  const length = Math.hypot(b.x - a.x, b.z - a.z);
+  const length = hypot2(b.x - a.x, b.z - a.z);
   // The plain kerbs of the segment's inserted vertices, which a sharp miter at either end
   // can tuck inside its own corners.
   const spreadX = length > 0 ? Math.abs((b.z - a.z) / length) * half : 0;
@@ -1020,8 +1021,8 @@ function pushOutlineBreaks(
       const pz = before.z - vertex.z;
       const nx = after.x - vertex.x;
       const nz = after.z - vertex.z;
-      const lengthP = Math.hypot(px, pz);
-      const lengthN = Math.hypot(nx, nz);
+      const lengthP = hypot2(px, pz);
+      const lengthN = hypot2(nx, nz);
       if (!(lengthP > 0 && lengthN > 0)) continue;
       // Up the bisector of the angle between the two sides: inside a sharp corner, out from
       // a reflex one, where the extra cross-section is straight and dropped again.
@@ -1029,7 +1030,7 @@ function pushOutlineBreaks(
       const halfSine = Math.sqrt((1 - cos) / 2);
       const bx = px / lengthP + nx / lengthN;
       const bz = pz / lengthP + nz / lengthN;
-      const bisector = Math.hypot(bx, bz);
+      const bisector = hypot2(bx, bz);
       if (!(bisector > 0 && halfSine > 0)) continue;
       const top = Math.min(CORNER_RIDGE_REACH, bounds.ramp / halfSine);
       const ridge = along + ((bx / bisector) * ux + (bz / bisector) * uz) * top;
@@ -1138,6 +1139,44 @@ function minTwoPass(cap: number[], segmentLength: number[], maxGrade: number): n
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
+
+/**
+ * The upper hull of `heights` along `distances`, read back at every point: the lowest
+ * profile over them that never turns from falling back to rising. A bridge's lower bounds
+ * dilated (maxTwoPass) are a tent round each lift, a crossing's clearance or the deck
+ * clearing its own span, and between two tents the deck sagged back down: a footway on a
+ * deck by Centralbron climbed a metre, fell two and climbed two and a half again in 166 m.
+ * A deck carries on across instead, rising and falling once, as gently as its highest
+ * lift allows. Its slopes are its bounds' own, so it keeps to their grade.
+ */
+function upperHull(distances: readonly number[], heights: readonly number[]): number[] {
+  const count = heights.length;
+  const hull: number[] = [];
+  for (let index = 0; index < count; index += 1) {
+    while (hull.length >= 2) {
+      const a = hull[hull.length - 2];
+      const b = hull[hull.length - 1];
+      // Over the line from the one before it to this point, the last stays on the hull.
+      if ((heights[b] - heights[a]) * (distances[index] - distances[a])
+        > (heights[index] - heights[a]) * (distances[b] - distances[a])) break;
+      hull.pop();
+    }
+    hull.push(index);
+  }
+  const out = heights.slice();
+  for (let at = 0; at < hull.length - 1; at += 1) {
+    const a = hull[at];
+    const b = hull[at + 1];
+    const span = distances[b] - distances[a];
+    for (let index = a + 1; index < b; index += 1) {
+      out[index] = Math.max(heights[index], span > 1e-9
+        ? lerp(heights[a], heights[b], (distances[index] - distances[a]) / span)
+        : Math.max(heights[a], heights[b]));
+    }
+  }
+  return out;
+}
+
 
 /** Height that would apply to `roadId` at `distanceAlong`, read out of its own already
  * (terrain-only) baseline heights before any crossing adjustment — used to size the
@@ -1423,9 +1462,36 @@ export function* buildRoadElevationProfilesJob(
     offGround.add(road.id);
   }
   yield;
+  // Each bridge's sags filled (upperHull) once all its own lifts are in, and before any
+  // deck over it reads its height: the crossings run lowest first, so that is before the
+  // first crossing of a higher layer. Filled after, a deck raised under another would
+  // have eaten into the clearance the one over it was lifted for. Through the lift, so a
+  // deck beside it rises with it.
+  const decks = roads
+    .filter((road) => structureInfo(road).structure === 'bridge' && !options.waterDeck?.carries(road))
+    .map((road) => ({ id: road.id, layer: structureInfo(road).layer }))
+    .sort((a, b) => a.layer - b.layer);
+  let decksFilled = 0;
+  const fillDecksUnder = (rank: number, layer: number) => {
+    while (decksFilled < decks.length
+      && (rank > STRUCTURE_RANK.bridge || (rank === STRUCTURE_RANK.bridge && decks[decksFilled].layer < layer))) {
+      const { id } = decks[decksFilled];
+      decksFilled += 1;
+      const target = rawTarget.get(id);
+      if (!target || target.length < 3) continue;
+      const filled = upperHull(cumDist.get(id)!, maxTwoPass(target, segLengths.get(id)!, gradeOf(id)));
+      for (let vertex = 0; vertex < filled.length; vertex += 1) {
+        if (filled[vertex] <= target[vertex] + JUNCTION_HEIGHT_EPSILON) continue;
+        lift(id, vertex, filled[vertex]);
+        offGround.add(id);
+      }
+    }
+  };
   for (let position = 0; position < crossings.length; position += 1) {
     if (position > 0 && position % PROFILE_CHUNK === 0) yield;
     const crossing = crossings[position];
+    const winner = infoById.get(crossing.roadId)!;
+    fillDecksUnder(STRUCTURE_RANK[winner.structure], winner.layer);
     if (crossing.resolution === 'unresolved') {
       unresolved.get(crossing.roadId)?.push(crossing);
       continue;
@@ -1471,6 +1537,8 @@ export function* buildRoadElevationProfilesJob(
       offGround.add(roadId);
     }
   }
+  // The top layer's, which nothing reads from.
+  fillDecksUnder(Infinity, Infinity);
 
   yield;
   yield* propagateRampsAcrossJunctions({
@@ -1614,7 +1682,7 @@ function* trimJoinedStubs(profiles: Map<string, RoadElevationProfile>, baseOf: (
       const end = profile.samples[atStart ? 0 : last];
       if (end.height - (end.grade ?? base) < STUB_LIFT) continue;
       const next = profile.samples[atStart ? 1 : last - 1].point;
-      const length = Math.hypot(end.point.x - next.x, end.point.z - next.z) || 1;
+      const length = hypot2(end.point.x - next.x, end.point.z - next.z) || 1;
       lifted.push({
         profile, atStart, x: end.point.x, z: end.point.z, height: end.height,
         outX: (end.point.x - next.x) / length, outZ: (end.point.z - next.z) / length, needed: 0, whole: false,
@@ -1641,7 +1709,7 @@ function* trimJoinedStubs(profiles: Map<string, RoadElevationProfile>, baseOf: (
       box.minZ = box.maxZ = sample.point.z;
       grid.forEachNear(box, (end) => {
         if (end.whole || end.profile === profile) return;
-        const apart = Math.hypot(sample.point.x - end.x, sample.point.z - end.z);
+        const apart = hypot2(sample.point.x - end.x, sample.point.z - end.z);
         if (apart > JUNCTION_SNAP_METERS || Math.abs(sample.height - end.height) > STUB_LEVEL) return;
         if (index !== 0 && index !== last) {
           end.whole = true;
@@ -1649,7 +1717,7 @@ function* trimJoinedStubs(profiles: Map<string, RoadElevationProfile>, baseOf: (
         }
         // This way's own direction on from the node, against the end's out of it.
         const next = profile.samples[index === 0 ? 1 : last - 1].point;
-        const length = Math.hypot(sample.point.x - next.x, sample.point.z - next.z) || 1;
+        const length = hypot2(sample.point.x - next.x, sample.point.z - next.z) || 1;
         const turn = (end.outX * (next.x - sample.point.x) + end.outZ * (next.z - sample.point.z)) / length;
         if (turn < STUB_MAX_TURN) {
           end.whole = true;
@@ -1786,7 +1854,7 @@ function* sideBySideDecks(index: RoadIndex): Generator<void, Map<string, DeckPar
       const point = road.points[vertex];
       const a = road.points[Math.max(0, vertex - 1)];
       const b = road.points[Math.min(road.points.length - 1, vertex + 1)];
-      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const length = hypot2(b.x - a.x, b.z - a.z);
       if (length < 1e-6) continue;
       const tx = (b.x - a.x) / length;
       const tz = (b.z - a.z) / length;
@@ -1804,7 +1872,7 @@ function* sideBySideDecks(index: RoadIndex): Generator<void, Map<string, DeckPar
           const t = (point.x - c.x) * ux + (point.z - c.z) * uz;
           if (t < -SIDE_BY_SIDE_SLACK || t > span + SIDE_BY_SIDE_SLACK) continue;
           const clamped = Math.max(0, Math.min(span, t));
-          const distance = Math.hypot(c.x + ux * clamped - point.x, c.z + uz * clamped - point.z);
+          const distance = hypot2(c.x + ux * clamped - point.x, c.z + uz * clamped - point.z);
           if (distance - road.width / 2 - otherRoad.width / 2 > SIDE_BY_SIDE_DECK_GAP) continue;
           if (!best || distance < best.distance) best = { distance, segment };
         }
@@ -1947,16 +2015,23 @@ export function sampleRoadElevation(profile: RoadElevationProfile, distanceAlong
   if (distanceAlong <= samples[0].distanceAlong) return at(samples[0]);
   const lastIndex = samples.length - 1;
   if (distanceAlong >= samples[lastIndex].distanceAlong) return at(samples[lastIndex]);
-  for (let index = 1; index <= lastIndex; index += 1) {
-    if (distanceAlong <= samples[index].distanceAlong) {
-      const prev = samples[index - 1];
-      const curr = samples[index];
-      const span = curr.distanceAlong - prev.distanceAlong;
-      const t = span > 1e-9 ? (distanceAlong - prev.distanceAlong) / span : 0;
-      return lerp(at(prev), at(curr), t);
-    }
+  // The first sample at or past the distance, halved for: a deck sheet asks this of every
+  // way near each point it lays (bridgeDecks.ts), and walked from the start, a viaduct's
+  // couple of hundred samples were most of what fitting a sheet to its heights cost.
+  let low = 1;
+  let high = lastIndex;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (distanceAlong <= samples[middle].distanceAlong) high = middle;
+    else low = middle + 1;
   }
-  return at(samples[lastIndex]);
+  // Only a NaN distance is past every sample here, and it read as the far end before.
+  if (!(distanceAlong <= samples[low].distanceAlong)) return at(samples[lastIndex]);
+  const prev = samples[low - 1];
+  const curr = samples[low];
+  const span = curr.distanceAlong - prev.distanceAlong;
+  const t = span > 1e-9 ? (distanceAlong - prev.distanceAlong) / span : 0;
+  return lerp(at(prev), at(curr), t);
 }
 
 /**

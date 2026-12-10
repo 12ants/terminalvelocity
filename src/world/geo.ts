@@ -1,5 +1,6 @@
 /** Local flat-earth projection (meters around an origin point) and slippy-map tile math. */
 import type { ChunkKey, LngLat, LocalPoint } from './types';
+import { hypot2 } from './hypot';
 
 const EARTH_RADIUS = 6_378_137;
 const DEG_TO_RAD = Math.PI / 180;
@@ -341,8 +342,8 @@ export function smoothPolyline(points: LocalPoint[], passes = 2): LocalPoint[] {
       const inZ = vertex.z - previous.z;
       const outX = next.x - vertex.x;
       const outZ = next.z - vertex.z;
-      const inLength = Math.hypot(inX, inZ);
-      const outLength = Math.hypot(outX, outZ);
+      const inLength = hypot2(inX, inZ);
+      const outLength = hypot2(outX, outZ);
       // A zero-length edge has no direction to compare, so there is no corner to cut.
       const straight = inLength < 1e-9 || outLength < 1e-9
         || (inX * outX + inZ * outZ) / (inLength * outLength) >= SMOOTH_CORNER_THRESHOLD;

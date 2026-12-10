@@ -312,7 +312,7 @@ async function main() {
         // one snaps further out and smooths over a wider apron, so it can reach a tile more.
         const elevationKeys = [];
         const seenElevation = new Set();
-        for (const cellSize of [elevation.ELEVATION_CELL_SIZE, elevation.COARSE_INNER_ELEVATION_CELL_SIZE, elevation.COARSE_ELEVATION_CELL_SIZE]) {
+        for (const cellSize of [elevation.ELEVATION_CELL_SIZE, elevation.COARSE_INNER_ELEVATION_CELL_SIZE, elevation.COARSE_ELEVATION_CELL_SIZE, elevation.LOW_ELEVATION_CELL_SIZE]) {
           const lattice = elevation.elevationLattice(bounds, cellSize);
           for (const key of lattice ? elevation.elevationTileKeys(origin, lattice, elevation.ELEVATION_TILE_ZOOM) : []) {
             const id = `${key.z}/${key.x}/${key.y}`;

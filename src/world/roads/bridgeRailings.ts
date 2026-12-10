@@ -17,6 +17,7 @@ import { roadRibbonFrames } from './roadRibbon';
 import { getRoadFamily } from './roadStyle';
 import { roadElevationAtPoint, type RoadElevationProfile } from './roadElevationProfile';
 import type { LocalPoint, WorldRoad } from '@/world/types';
+import { hypot2, hypot3 } from '@/world/hypot';
 
 /** Height of the top rail above the deck surface, in meters — a shade over the 1.1m a
  * European road parapet is built to. */
@@ -101,7 +102,7 @@ export function railsWholeSpan(road: WorldRoad): boolean {
   if (road.structure !== 'bridge') return false;
   let length = 0;
   for (let index = 1; index < road.points.length; index += 1) {
-    length += Math.hypot(road.points[index].x - road.points[index - 1].x, road.points[index].z - road.points[index - 1].z);
+    length += hypot2(road.points[index].x - road.points[index - 1].x, road.points[index].z - road.points[index - 1].z);
   }
   return length >= RAILING_MIN_SPAN;
 }
@@ -142,7 +143,7 @@ function withoutSpikes<T extends { x: number; z: number }>(line: readonly T[]): 
   const out: T[] = [];
   for (const point of line) {
     const last = out[out.length - 1];
-    if (last && Math.hypot(point.x - last.x, point.z - last.z) < 1e-3) continue;
+    if (last && hypot2(point.x - last.x, point.z - last.z) < 1e-3) continue;
     out.push(point);
     // Popping one can leave the one before it a spike in turn.
     while (out.length >= 3) {
@@ -150,7 +151,7 @@ function withoutSpikes<T extends { x: number; z: number }>(line: readonly T[]): 
       const b = out[out.length - 2];
       const c = out[out.length - 1];
       const ux = b.x - a.x, uz = b.z - a.z, vx = c.x - b.x, vz = c.z - b.z;
-      const cos = (ux * vx + uz * vz) / ((Math.hypot(ux, uz) * Math.hypot(vx, vz)) || 1);
+      const cos = (ux * vx + uz * vz) / ((hypot2(ux, uz) * hypot2(vx, vz)) || 1);
       if (cos > Math.cos(SPIKE_TURN)) break;
       out.splice(out.length - 2, 1);
     }
@@ -182,7 +183,7 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     for (let index = 0; index < points.length - 1; index += 1) {
       const a = points[index];
       const b = points[index + 1];
-      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      const length = hypot2(b.x - a.x, b.z - a.z);
       const t = length > 1e-9 ? Math.min(0.25, CORNER_CUT / length) : 0;
       if (index > 0) next.push(mix(a, b, t));
       if (index < points.length - 2) next.push(mix(a, b, 1 - t));
@@ -196,12 +197,12 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
   for (let index = 0; index < points.length - 1; index += 1) {
     const a = points[index];
     const b = points[index + 1];
-    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / WALK_STEP));
+    const steps = Math.max(1, Math.ceil(hypot3(b.x - a.x, b.y - a.y, b.z - a.z) / WALK_STEP));
     for (let step = 1; step <= steps; step += 1) walked.push(mix(a, b, step / steps));
   }
   const along: number[] = [0];
   for (let index = 1; index < walked.length; index += 1) {
-    along.push(along[index - 1] + Math.hypot(walked[index].x - walked[index - 1].x, walked[index].z - walked[index - 1].z));
+    along.push(along[index - 1] + hypot2(walked[index].x - walked[index - 1].x, walked[index].z - walked[index - 1].z));
   }
   /** Unit direction of each step of the walk, the step ending at that index. */
   const heading: Array<[number, number, number]> = [[0, 0, 0]];
@@ -209,7 +210,7 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     const dx = walked[index].x - walked[index - 1].x;
     const dy = walked[index].y - walked[index - 1].y;
     const dz = walked[index].z - walked[index - 1].z;
-    const length = Math.hypot(dx, dy, dz) || 1;
+    const length = hypot3(dx, dy, dz) || 1;
     heading.push([dx / length, dy / length, dz / length]);
   }
   const cosTurn = Math.cos(SECTION_TURN);
@@ -233,7 +234,7 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
       const oy = p.y - a.y - dy * t;
       const oz = p.z - a.z - dz * t;
       const distSq = ox * ox + oy * oy + oz * oz;
-      if (distSq > sagSq && (distSq - sagSq > 1e-9 || Math.hypot(ox, oy, oz) > SECTION_SAG)) {
+      if (distSq > sagSq && (distSq - sagSq > 1e-9 || hypot3(ox, oy, oz) > SECTION_SAG)) {
         return false;
       }
     }
@@ -255,7 +256,7 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     const b = walked[to];
     const ux = q.x - p.x, uy = q.y - p.y, uz = q.z - p.z;
     const vx = b.x - a.x, vy = b.y - a.y, vz = b.z - a.z;
-    return ux * vx + uy * vy + uz * vz >= cosTurn * (Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz));
+    return ux * vx + uy * vy + uz * vz >= cosTurn * (hypot3(ux, uy, uz) * hypot3(vx, vy, vz));
   };
   const fits = (piece: number, to: number) => {
     const from = breaks[piece];
@@ -348,7 +349,7 @@ function pushPrism(
   fallbackSideZ: number,
 ): void {
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
-  const length = Math.hypot(dx, dy, dz);
+  const length = hypot3(dx, dy, dz);
   if (length < 1e-6) return;
   const dirX = dx / length, dirY = dy / length, dirZ = dz / length;
 
@@ -356,7 +357,7 @@ function pushPrism(
   // a post is, which is what the fallback direction is for.
   let sideX = -dirZ;
   let sideZ = dirX;
-  const sideLength = Math.hypot(sideX, sideZ);
+  const sideLength = hypot2(sideX, sideZ);
   if (sideLength < 1e-6) { sideX = fallbackSideX; sideZ = fallbackSideZ; }
   else { sideX /= sideLength; sideZ /= sideLength; }
 
@@ -558,7 +559,7 @@ export function roadRailingSections(
     if (dug && (dug(a.x, a.y, a.z) || dug(b.x, b.y, b.z))) return true;
     if (!profiles) return false;
     // Its interior too, so a narrow path between two ends still gets an opening.
-    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.2));
+    const steps = Math.max(1, Math.ceil(hypot2(b.x - a.x, b.z - a.z) / 0.2));
     for (let i = 0; i <= steps; i += 1) {
       const t = i / steps;
       if (inJunction(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t))) return true;

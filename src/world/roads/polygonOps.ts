@@ -2,8 +2,8 @@
  * Polygon arithmetic for the road surface: widen a line into a strip, join strips into
  * one outline, grow and shrink an outline, cut one out of another.
  *
- * A thin layer over clipper-lib, and the only file that knows it exists. The clipper works
- * in integers, so everything crossing this boundary is local metres on the outside and
+ * A thin layer over Clipper (clipperNative.ts, the library compiled to WebAssembly), and the
+ * only file that calls it. The clipper works in integers, so everything crossing this boundary is local metres on the outside and
  * centimetres on the inside: a centimetre is under anything a road is drawn to, and whole
  * numbers are what make two tiles that clip the same strip agree on where it crosses the
  * edge between them (roadSurface.ts).
@@ -11,10 +11,20 @@
  * `ClipPaths` is what the operations hand each other. It is deliberately opaque: rings in
  * no particular order, holes wound against their outlines. `toPolygons` is the way out.
  */
-import ClipperLib from 'clipper-lib';
-import type { IntPoint, Paths } from 'clipper-lib';
+import {
+  cleanToPaths,
+  clipToExPolygons,
+  clipToPaths,
+  offsetToPaths,
+  pathArea,
+  type ClipKind,
+  type ExPolygon,
+  type IntPoint,
+  type Paths,
+} from './clipperNative';
 
 import type { LocalPoint } from '@/world/types';
+import { hypot2 } from '@/world/hypot';
 
 /** One outline and the holes in it, metres, neither ring repeating its first point. */
 export interface Polygon {
@@ -50,13 +60,8 @@ const MITER_LIMIT = 2;
  * (clipper units): what an offset leaves along a straight, each one a triangle to draw. */
 const CLEAN_DISTANCE = 1.5;
 
-const { ClipType, PolyType, PolyFillType, JoinType, EndType } = ClipperLib;
-
 const toInt = (point: LocalPoint): IntPoint => ({ X: Math.round(point.x * SCALE), Y: Math.round(point.z * SCALE) });
 const toLocal = (point: IntPoint): LocalPoint => ({ x: point.X / SCALE, z: point.Y / SCALE });
-
-/** The clipper takes mutable arrays and leaves them alone. */
-const mutable = (paths: ClipPaths): Paths => paths as unknown as Paths;
 
 /**
  * Each line widened to a strip `halfWidth` either side of it, with round ends and mitered
@@ -76,9 +81,7 @@ export function bufferPolylines(
   ends: 'round' | 'butt' = 'round',
 ): ClipPaths {
   if (!(halfWidth > 0)) return [];
-  const endType = ends === 'butt' ? EndType.etOpenButt : EndType.etOpenRound;
-  const offset = new ClipperLib.ClipperOffset(MITER_LIMIT, END_ARC_TOLERANCE);
-  let any = false;
+  const paths: Paths = [];
   for (const line of lines) {
     const path: IntPoint[] = [];
     for (const point of line) {
@@ -87,28 +90,18 @@ export function bufferPolylines(
       if (!last || last.X !== next.X || last.Y !== next.Y) path.push(next);
     }
     if (path.length < 2) continue;
-    offset.AddPath(path, JoinType.jtMiter, endType);
-    any = true;
+    paths.push(path);
   }
-  if (!any) return [];
-  const solution: Paths = [];
-  offset.Execute(solution, halfWidth * SCALE);
-  return solution;
-}
-
-function execute(clipType: number, subject: ClipPaths, clip: ClipPaths | null, solution: Paths | InstanceType<typeof ClipperLib.PolyTree>): void {
-  const clipper = new ClipperLib.Clipper();
-  clipper.AddPaths(mutable(subject), PolyType.ptSubject, true);
-  if (clip) clipper.AddPaths(mutable(clip), PolyType.ptClip, true);
-  clipper.Execute(clipType, solution, PolyFillType.pftNonZero, PolyFillType.pftNonZero);
+  if (paths.length === 0) return [];
+  return offsetToPaths(paths, halfWidth * SCALE, {
+    join: 'miter', end: ends === 'butt' ? 'openButt' : 'openRound', miterLimit: MITER_LIMIT, arcTolerance: END_ARC_TOLERANCE,
+  });
 }
 
 /** Every path joined into the outlines of what they cover between them. */
 export function unionPaths(paths: ClipPaths): ClipPaths {
   if (paths.length === 0) return [];
-  const solution: Paths = [];
-  execute(ClipType.ctUnion, paths, null, solution);
-  return solution;
+  return clipToPaths('union', paths, null);
 }
 
 /**
@@ -118,28 +111,20 @@ export function unionPaths(paths: ClipPaths): ClipPaths {
  */
 export function offsetPaths(paths: ClipPaths, delta: number): ClipPaths {
   if (paths.length === 0) return [];
-  const offset = new ClipperLib.ClipperOffset(2, ARC_TOLERANCE);
-  offset.AddPaths(mutable(paths), JoinType.jtRound, EndType.etClosedPolygon);
-  const solution: Paths = [];
-  offset.Execute(solution, delta * SCALE);
-  return solution;
+  return offsetToPaths(paths, delta * SCALE, { join: 'round', end: 'closedPolygon', miterLimit: 2, arcTolerance: ARC_TOLERANCE });
 }
 
 /** What `subject` and `clip` both cover. */
 export function intersectPaths(subject: ClipPaths, clip: ClipPaths): ClipPaths {
   if (subject.length === 0 || clip.length === 0) return [];
-  const solution: Paths = [];
-  execute(ClipType.ctIntersection, subject, clip, solution);
-  return solution;
+  return clipToPaths('intersection', subject, clip);
 }
 
 /** `subject` with everything `clip` covers taken out of it. */
 export function differencePaths(subject: ClipPaths, clip: ClipPaths): ClipPaths {
   if (subject.length === 0) return [];
   if (clip.length === 0) return subject;
-  const solution: Paths = [];
-  execute(ClipType.ctDifference, subject, clip, solution);
-  return solution;
+  return clipToPaths('difference', subject, clip);
 }
 
 const boxPath = (box: Box): Paths => [[
@@ -152,16 +137,14 @@ const boxPath = (box: Box): Paths => [[
 /** The part of `paths` inside `box`. */
 export function clipToBox(paths: ClipPaths, box: Box): ClipPaths {
   if (paths.length === 0) return [];
-  const solution: Paths = [];
-  execute(ClipType.ctIntersection, paths, boxPath(box), solution);
-  return solution;
+  return clipToPaths('intersection', paths, boxPath(box));
 }
 
 /** The paths without the vertices an offset leaves along a straight. What two layers are
  * both cut from has to be cleaned before either is, or the kerb between them is two lines
  * a centimetre apart with the ground showing in the gap. */
 export function cleanPaths(paths: ClipPaths): ClipPaths {
-  return paths.length ? ClipperLib.Clipper.CleanPolygons(mutable(paths), CLEAN_DISTANCE) : paths;
+  return paths.length ? cleanToPaths(paths, CLEAN_DISTANCE) : paths;
 }
 
 /** What makes a hole small enough to fill (fillSmallHoles). */
@@ -185,7 +168,7 @@ export function fillSmallHoles(paths: ClipPaths, small: SmallHole): ClipPaths {
   // The largest ring is an outline, whichever way round the clipper happened to run them.
   let largest = 0;
   const areas = paths.map((path) => {
-    const area = ClipperLib.Clipper.Area(path as IntPoint[]);
+    const area = pathArea(path);
     if (Math.abs(area) > Math.abs(largest)) largest = area;
     return area;
   });
@@ -199,7 +182,7 @@ export function fillSmallHoles(paths: ClipPaths, small: SmallHole): ClipPaths {
     for (let at = 0; at < path.length; at += 1) {
       const point = path[at];
       const next = path[(at + 1) % path.length];
-      perimeter += Math.hypot(next.X - point.X, next.Y - point.Y);
+      perimeter += hypot2(next.X - point.X, next.Y - point.Y);
       if (point.X < minX) minX = point.X;
       if (point.X > maxX) maxX = point.X;
       if (point.Y < minY) minY = point.Y;
@@ -218,12 +201,9 @@ export function fillSmallHoles(paths: ClipPaths, small: SmallHole): ClipPaths {
  */
 export function toPolygons(paths: ClipPaths, box?: Box): Polygon[] {
   if (paths.length === 0) return [];
-  const tree = new ClipperLib.PolyTree();
-  const cleaned = ClipperLib.Clipper.CleanPolygons(mutable(paths), CLEAN_DISTANCE);
-  if (box) execute(ClipType.ctIntersection, cleaned, boxPath(box), tree);
-  else execute(ClipType.ctUnion, cleaned, null, tree);
+  const cleaned = cleanToPaths(paths, CLEAN_DISTANCE);
   const polygons: Polygon[] = [];
-  treePolygons(tree, polygons);
+  treePolygons(box ? clipToExPolygons('intersection', cleaned, boxPath(box)) : clipToExPolygons('union', cleaned, null), polygons);
   return polygons;
 }
 
@@ -236,13 +216,8 @@ export function toPolygons(paths: ClipPaths, box?: Box): Polygon[] {
  */
 export function differenceToPolygons(subject: ClipPaths, clip: ClipPaths, evenOdd = false): Polygon[] {
   if (subject.length === 0) return [];
-  const clipper = new ClipperLib.Clipper();
-  clipper.AddPaths(mutable(subject), PolyType.ptSubject, true);
-  if (clip.length) clipper.AddPaths(mutable(clip), PolyType.ptClip, true);
-  const tree = new ClipperLib.PolyTree();
-  clipper.Execute(ClipType.ctDifference, tree, evenOdd ? PolyFillType.pftEvenOdd : PolyFillType.pftNonZero, PolyFillType.pftNonZero);
   const polygons: Polygon[] = [];
-  treePolygons(tree, polygons);
+  treePolygons(clipToExPolygons('difference', subject, clip, { subjectFill: evenOdd ? 'evenOdd' : 'nonZero' }), polygons);
   return polygons;
 }
 
@@ -254,7 +229,7 @@ export function differenceToPolygons(subject: ClipPaths, clip: ClipPaths, evenOd
 export function polygonPaths(outer: readonly LocalPoint[], holes: ReadonlyArray<readonly LocalPoint[]> = []): ClipPaths {
   const wound = (ring: readonly LocalPoint[], positive: boolean) => {
     const path = ring.map(toInt);
-    return (ClipperLib.Clipper.Area(path) >= 0) === positive ? path : path.reverse();
+    return (pathArea(path) >= 0) === positive ? path : path.reverse();
   };
   return [wound(outer, true), ...holes.map((hole) => wound(hole, false))];
 }
@@ -314,8 +289,8 @@ export function cutPathsToBox(paths: ClipPaths, box: Box): ClipPaths {
   return cut;
 }
 
-function treePolygons(tree: InstanceType<typeof ClipperLib.PolyTree>, into: Polygon[]): void {
-  for (const { outer, holes } of ClipperLib.JS.PolyTreeToExPolygons(tree)) {
+function treePolygons(tree: readonly ExPolygon[], into: Polygon[]): void {
+  for (const { outer, holes } of tree) {
     if (outer.length < 3) continue;
     into.push({
       outer: outer.map(toLocal),
@@ -497,8 +472,7 @@ export function* partitionPolygonsJob(polygons: readonly Polygon[], allCurves: C
     for (let x0 = minX; x0 < maxX; x0 += PARTITION_CELL) {
       const x1 = Math.min(maxX, x0 + PARTITION_CELL);
       const y1 = Math.min(maxY, y0 + PARTITION_CELL);
-      const cell: Paths = [];
-      execute(ClipType.ctIntersection, subject, [[{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }]], cell);
+      const cell = clipToPaths('intersection', subject, [[{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }]]);
       if (!cell.length) continue;
       pieces.push(...partitionSubject(cell, curvesThatCut(cell, curves)));
       yield;
@@ -511,19 +485,18 @@ function partitionSubject(subject: ClipPaths, curves: ClipPaths): Polygon[] {
   const pieces: Polygon[] = [];
   // With none left the difference is the polygons themselves, made strictly simple as
   // the pieces would have been: one sweep of their own edges.
-  for (const clipType of curves.length ? [ClipType.ctIntersection, ClipType.ctDifference] : [ClipType.ctDifference]) {
-    const clipper = new ClipperLib.Clipper();
-    // A vertex on a straight run is kept: the piece across the curve has it too.
-    clipper.PreserveCollinear = true;
-    // Two pieces that meet at one point, where two curves cross, come back as two: as one
-    // outline pinched there, the triangulation ran triangles from one lobe into the other,
-    // across the curve between them.
-    clipper.StrictlySimple = true;
-    clipper.AddPaths(mutable(subject), PolyType.ptSubject, true);
-    clipper.AddPaths(mutable(curves), PolyType.ptClip, true);
-    const tree = new ClipperLib.PolyTree();
-    clipper.Execute(clipType, tree, PolyFillType.pftNonZero, PolyFillType.pftEvenOdd);
-    treePolygons(tree, pieces);
+  const kinds: ClipKind[] = curves.length ? ['intersection', 'difference'] : ['difference'];
+  for (const kind of kinds) {
+    treePolygons(clipToExPolygons(kind, subject, curves, {
+      subjectFill: 'nonZero',
+      clipFill: 'evenOdd',
+      // A vertex on a straight run is kept: the piece across the curve has it too.
+      preserveCollinear: true,
+      // Two pieces that meet at one point, where two curves cross, come back as two: as one
+      // outline pinched there, the triangulation ran triangles from one lobe into the other,
+      // across the curve between them.
+      strictlySimple: true,
+    }), pieces);
   }
   return pieces;
 }
@@ -576,7 +549,7 @@ function segmentGrid(polygons: readonly Polygon[], reach: number): SegmentGrid |
         const at = segments.length;
         segments.push(a.x, a.z, b.x, b.z);
         starts.push(round);
-        round += Math.hypot(b.x - a.x, b.z - a.z);
+        round += hypot2(b.x - a.x, b.z - a.z);
         const fromColumn = Math.floor((Math.min(a.x, b.x) - reach - minX) / OUTLINE_CELL);
         const toColumn = Math.floor((Math.max(a.x, b.x) + reach - minX) / OUTLINE_CELL);
         const fromRow = Math.floor((Math.min(a.z, b.z) - reach - minZ) / OUTLINE_CELL);
@@ -656,7 +629,7 @@ export function outlinePlace(polygons: readonly Polygon[], reach: number): (x: n
     const { segments } = grid;
     const ax = segments[nearest], az = segments[nearest + 1];
     const dx = segments[nearest + 2] - ax, dz = segments[nearest + 3] - az;
-    const length = Math.hypot(dx, dz);
+    const length = hypot2(dx, dz);
     out.distance = Math.sqrt(best);
     out.along = grid.starts[nearest / 4] + (length > 1e-9 ? ((x - ax) * dx + (z - az) * dz) / length : 0);
   };

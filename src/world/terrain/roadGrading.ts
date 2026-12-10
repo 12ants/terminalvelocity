@@ -25,12 +25,21 @@
  * smoothing ends on the raw ground at its ends, so the ways of one road meeting end to end
  * are smoothed as one.
  */
-import type { LocalPoint, WorldRoad } from '@/world/types';
-import { getRoadFamily, getRoadStyleKey } from '@/world/roads/roadStyle';
+import type { LocalPoint } from '@/world/types';
 import { constrainInnerSeam, ElevationSampler, type ElevationGrid, type WorldElevation } from './elevation';
 
-/** The part of a road that grading reads. */
-export type GradedRoad = Pick<WorldRoad, 'kind' | 'width' | 'points' | 'structure' | 'pedestrian'>;
+/**
+ * A street as grading reads it: its line, its width, and which of TIERS it is graded in
+ * (0 motorways and trunk roads, 1 primary and secondary, 2 the rest). Which roads are
+ * streets and which class each is comes from the road style tables (gradedStreets.ts),
+ * read on the main thread: this module is what the ground worker runs, and it carries no
+ * renderer code there.
+ */
+export interface GradingStreet {
+  points: readonly LocalPoint[];
+  width: number;
+  tier: number;
+}
 
 /** The classes graded in turn, highest first: metres of the smoothing window either side of
  * a point, per grid cell and at least, and the most a node is moved. Long enough that a bump
@@ -90,23 +99,7 @@ const MIN_WIDTH = 6;
 /** Road vertices walked between yields. */
 const SAMPLES_PER_SLICE = 6_000;
 
-/** Whether a way is a street the ground is graded under. Paths follow the ground, and a
- * structure stands off it or under it (roadDatum.ts). */
-export function isGradedRoad(road: GradedRoad): boolean {
-  if (road.points.length < 2) return false;
-  if (road.structure && road.structure !== 'ground') return false;
-  if (getRoadFamily(road.kind) === 'path' && !road.pedestrian) return false;
-  return true;
-}
-
 const smoothstep = (t: number) => t * t * (3 - 2 * t);
-
-/** Which of TIERS a street is graded in. */
-function tierOf(road: GradedRoad): number {
-  if (getRoadStyleKey(road.kind) === 'highway') return 0;
-  if (getRoadFamily(road.kind) === 'major') return 1;
-  return 2;
-}
 
 /** A road as grading reads it: the line of one or more ways joined end to end, and the
  * widest of them. */
@@ -120,7 +113,7 @@ interface GradedLine {
  * carry on there without turning a corner. A loop comes back as one line, open where it
  * was entered.
  */
-export function joinedLines(roads: readonly GradedRoad[]): GradedLine[] {
+export function joinedLines(roads: ReadonlyArray<Pick<GradingStreet, 'points' | 'width'>>): GradedLine[] {
   const keyOf = (point: LocalPoint) => `${Math.round(point.x / JOIN_SNAP)},${Math.round(point.z / JOIN_SNAP)}`;
   const ends = new Map<string, number[]>();
   for (let road = 0; road < roads.length; road += 1) {
@@ -388,16 +381,15 @@ function* gradeGridJob(
 const withHeights = (grid: ElevationGrid): ElevationGrid => ({ ...grid, heights: grid.heights.slice() });
 
 /**
- * The elevation with the ground bent to fit under `roads`, or the very same object when
- * no street reaches it. Each tier's roads are profiled on the ground the tiers before left,
- * and graded into both grid tiers; then the inner one's seam is put back on the outer's
- * edges so the two stay watertight.
+ * The elevation with the ground bent to fit under `streets`, or the very same object when
+ * no street reaches it. Each tier's streets are profiled on the ground the tiers before
+ * left, and graded into both grid tiers; then the inner one's seam is put back on the
+ * outer's edges so the two stay watertight.
  */
-export function* gradeElevationUnderRoadsJob(
+export function* gradeElevationUnderStreetsJob(
   elevation: WorldElevation,
-  roads: readonly GradedRoad[],
+  streets: readonly GradingStreet[],
 ): Generator<void, WorldElevation, void> {
-  const streets = roads.filter(isGradedRoad);
   if (streets.length === 0) return elevation;
   const outer = withHeights(elevation);
   const inner = elevation.inner ? withHeights(elevation.inner) : undefined;
@@ -411,7 +403,7 @@ export function* gradeElevationUnderRoadsJob(
   const step = Math.max(1, finest / 2);
   let moved = 0;
   for (let tier = 0; tier < TIERS.length; tier += 1) {
-    const members = streets.filter((road) => tierOf(road) === tier);
+    const members = streets.filter((street) => street.tier === tier);
     if (!members.length) continue;
     const window = Math.max(TIERS[tier].minMeters, TIERS[tier].cells * outer.cellSize);
     const lines = joinedLines(members);
@@ -452,11 +444,4 @@ export function* gradeElevationUnderRoadsJob(
   if (!moved) return elevation;
   if (inner) constrainInnerSeam(outer, inner);
   return inner ? { ...outer, inner } : outer;
-}
-
-export function gradeElevationUnderRoads(elevation: WorldElevation, roads: readonly GradedRoad[]): WorldElevation {
-  const job = gradeElevationUnderRoadsJob(elevation, roads);
-  let step = job.next();
-  while (!step.done) step = job.next();
-  return step.value;
 }

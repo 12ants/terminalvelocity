@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
-import { gradeElevationUnderRoads, isGradedRoad, joinedLines, type GradedRoad } from '@/world/terrain/roadGrading';
+import { gradeElevationUnderRoads, isGradedRoad, type GradedRoad } from '@/world/terrain/gradedStreets';
+import { joinedLines } from '@/world/terrain/roadGrading';
 
 /** A hillside rising toward +z at 20%: the worst case for a street's cross-section. */
 function hillside(cellSize = 16, columns = 41, rows = 41): WorldElevation {

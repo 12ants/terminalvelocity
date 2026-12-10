@@ -14,6 +14,28 @@ detail lives in `logs/`; this is the standing summary.
   1.6, `FLAT_MAX_SHIFT` 8 -> 12 m), sharper nearest-street ownership (`NEAREST_POWER`
   4 -> 6), and 3 passes per tier so streets lie flatter both across their width and along
   their length ([log](logs/2026-12-10-flatter-roads-and-streets.md)).
+- 2026-12-09: a snapshot's ground is fetched, decoded and graded in a worker
+  (`providers/ground.worker.ts`), where on the main thread each slice waited behind a
+  drawn frame; the default ground (Performance and Balanced) is one 64 m grid, each node
+  the mean of its cell; a street layer's sidewalks are kept per piece, laid and indexed,
+  and laid ahead of the player in a frame's spare time (street layers while driving
+  50-105 ms, from 82-225). Bridge decks are smooth: a deck sheet's top is fitted to the
+  heights it blends (5 cm) rather than taken for planes, which stood up to 1.26 m off
+  them at the seams, and a bridge's profile is filled to its upper hull, so it no longer
+  sags between two crossings. Over 94 bridges in central Stockholm the worst change of
+  grade under the wheels went from 28% to 6% (90th percentile) and the surface's turns
+  from 147 to 46 ([log](logs/2026-12-09-ground-worker-sidewalks-bridge-decks.md)).
+- 2026-12-09: the ground and road build is faster. Clipper is the C++ library compiled to
+  WebAssembly (`roads/clipperNative.ts`, js-angusj-clipper) instead of the clipper-lib
+  JavaScript port: a Nacka build 2.56 → 1.95 s and a streamed one 1.49 → 1.07 s (Node),
+  301 of 303 meshes identical and the other two centimetres apart. A streamed snapshot's
+  road-surface tiles are clipped in a pool of workers (`roads/surfacePlanClient.ts`) while
+  the build draws the decks, which took a teleport's rebuild from 17.0-18.9 s to
+  15.2-15.9 s under SwiftShader and the planner's main-thread time from 337 to about 50 ms;
+  a flushed build, and Node, plan here.
+  `Math.hypot`, which allocates in V8, is an exact two- and three-argument copy in the hot
+  geometry (`world/hypot.ts`), with every `perf:build` fingerprint unchanged
+  ([log](logs/2026-12-09-faster-ground-and-road-build.md)).
 - 2026-12-09: the scene has an environment map, the dome's sky, for reflections only (the
   hemisphere stays the diffuse sky light), so Mapbox landmark windows are metallic glass
   reflecting it; landmarks collide as their own stepped roof heights on a 2 m grid instead
@@ -812,7 +834,7 @@ detail lives in `logs/`; this is the standing summary.
   - Dev bridge: `__TERMINALVELOCITY_TUNNELS__.lookFrom(x, y, z, yaw, pitch)` puts the camera anywhere
     and `drawn(name)` says whether a mesh is built, for screenshot surveys.
 - **The roads are one surface** (2026-11-16, `roads/roadSurface.ts`). The ways on the
-  ground are widened, joined per 128 m tile with `clipper-lib` and closed by 2.5 m: every
+  ground are widened, joined per 128 m tile with Clipper (WebAssembly since 2026-12-09) and closed by 2.5 m: every
   inside corner rounded, every gap under 5 m paved, small traffic islands filled, a
   roundabout's island kept. One asphalt for every drivable class. Junctions, merges,
   roundabouts, split carriageways and bends are all that one operation; the junction
@@ -1374,10 +1396,19 @@ detail lives in `logs/`; this is the standing summary.
   faces back down the bus at the seats; the front blind shows where the service
   terminates and faces the street from outside the windscreen. Both hold their last
   resolved value between label points rather than blanking.
-- Car and bus lighting: tail/brake/reverse lamps, headlights above a dusk threshold, a
-  dim warm saloon and glowing window panels. The saloon was dimmed again on 2026-11-01:
-  lamp 0.7 (was 1.35), panels 0.17 (0.3), floor pools 0.15 (0.28), and a darker liner
-  and poles, which the night ambient lit pale whatever the lamps did.
+- Vehicle lighting and handbrake: all active vehicles (the procedural car, the bus and its SL
+  shell, spawned GTA sedans, Winnebago, all 15 library/traffic models, helicopters, airplanes,
+  and trains) run headlights on by default day and night, toggleable while driving or piloting
+  with `L` (plus the legend chip and touch `LIGHTS` button); ambient roadside parked cars
+  start dark and switch their headlights on once entered. Road vehicles carry rear tail,
+  brake, and reverse lamps (aircraft carry landing and port/starboard navigation lamps;
+  trains carry instanced front headlights on lead cars and red tail lamps on rear cars), and
+  `vehicleLightRig.ts` pools three fixed shadowless `SpotLight` pairs across dynamic vehicles
+  and train heads so spawning or streaming never recompiles city shaders. `Space` and the
+  touch `HANDBRAKE` button lock the rear axle with isotropic sliding friction so road vehicles
+  kick the tail out in handbrake turns and light their brake lamps. The bus saloon remains
+  dim and warm (lamp 0.7, panels 0.17, floor pools 0.15). See
+  `docs/logs/2026-12-09-vehicle-lights-and-handbrake.md`.
 - The bus is drawn and driven 1.12x its dimension sheet (`BUS_SCALE`, 2026-11-01), as the
   bus group's scale: everything in its own frame (saloon, seats, door, the rider's place)
   stays in the sheet's metres, and whatever crosses into the world (where the rider is
