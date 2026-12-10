@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   appendOsmPropInstances,
   createParkedCarInstances,
+  createPlaygroundEquipmentInstances,
+  createSwimmingPoolGroup,
   placeParkedCars,
+  placePlaygroundEquipment,
 } from '@/world/props/osmProps';
-import { mappedObjectProps, parkedCarProps } from '@/world/props/registerWorldProps';
+import { landuseColor } from '@/world/build/geometry/groundGeometry';
+import { mappedObjectProps, parkedCarProps, playgroundEquipmentProps } from '@/world/props/registerWorldProps';
 import type { WorldArea, WorldObject } from '@/world/types';
 
 describe('osmProps', () => {
@@ -67,5 +71,83 @@ describe('osmProps', () => {
     for (let index = 0; index < cars.length; index += 1) {
       expect(props[index].yaw).toBeCloseTo(-cars[index].yaw, 5);
     }
+  });
+
+  it('places varied playground equipment inside playground polygons and registers colliders', () => {
+    const area: WorldArea = {
+      id: 'pg-1',
+      kind: 'playground',
+      rings: [[
+        { x: -16, z: -12 },
+        { x: 16, z: -12 },
+        { x: 16, z: 12 },
+        { x: -16, z: 12 },
+      ]],
+    };
+    const items = placePlaygroundEquipment({
+      parks: [area],
+      objects: [],
+      roads: [],
+      buildings: [],
+      water: [],
+      anchor: { x: 0, z: 0 },
+      radius: 100,
+      groundAt: () => 0,
+    });
+    expect(items.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(items.map((item) => item.kind)).size).toBeGreaterThanOrEqual(3);
+
+    const group = createPlaygroundEquipmentInstances(items);
+    expect(group).not.toBeNull();
+    const props = playgroundEquipmentProps(group!, items, 0, 0);
+    expect(props).toHaveLength(items.length);
+  });
+
+  it('varies accent colors on mapped playground POI objects', () => {
+    const group = new THREE.Group();
+    const objects: WorldObject[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `pg-poi-${i}`,
+      kind: 'playground',
+      point: { x: i * 10, z: 0 },
+      properties: {},
+    }));
+    appendOsmPropInstances(group, objects, 'maplibre', () => 0);
+    const accent = group.getObjectByName('world:objects:playground:accent') as THREE.InstancedMesh;
+    expect(accent).toBeInstanceOf(THREE.InstancedMesh);
+    expect(accent.instanceColor).not.toBeNull();
+    const colors = new Set<number>();
+    const c = new THREE.Color();
+    for (let i = 0; i < objects.length; i += 1) {
+      accent.getColorAt(i, c);
+      colors.add(c.getHex());
+    }
+    expect(colors.size).toBeGreaterThan(1);
+  });
+
+  it('renders swimming pool polygons and POIs with coping, glossy water, swim lanes, and ladders', () => {
+    const lapPool: WorldArea = {
+      id: 'pool-1',
+      kind: 'swimming_pool',
+      rings: [[
+        { x: -12.5, z: -6 },
+        { x: 12.5, z: -6 },
+        { x: 12.5, z: 6 },
+        { x: -12.5, z: 6 },
+      ]],
+    };
+    expect(landuseColor(lapPool).b).toBeGreaterThan(landuseColor(lapPool).r);
+
+    const poiPool: WorldObject = {
+      id: 'pool-poi-1',
+      kind: 'swimming_pool',
+      point: { x: 40, z: 0 },
+      properties: {},
+    };
+    const group = createSwimmingPoolGroup([lapPool], [poiPool], { x: 0, z: 0 }, 100, () => 0);
+    expect(group).not.toBeNull();
+    expect(group!.getObjectByName('world:swimming-pools:coping')).toBeDefined();
+    expect(group!.getObjectByName('world:swimming-pools:water')).toBeDefined();
+    expect(group!.getObjectByName('world:swimming-pools:lanes')).toBeDefined();
+    expect(group!.getObjectByName('world:swimming-pools:ladders')).toBeDefined();
   });
 });

@@ -1,6 +1,6 @@
 # Testing suggestions
 
-The unit suite is strong (283 test files, ~3,200 tests, no `@ts-ignore`/`any` in `src/`).
+The unit suite is strong (325 test files, ~3,800 tests, no `@ts-ignore`/`any` in `src/`). Updated 2026-12-10.
 The gaps are in E2E reliability, coverage visibility, and the hardware the numbers come from.
 
 ## P0 — Make the E2E gate trustworthy on this host
@@ -43,7 +43,11 @@ unit tests (the repo already favours extractable, pure logic).
 
 **Effort.** S. **Risk.** Low.
 
-## P1 — Test the traffic feature end to end, not just spawn
+## P1 — Test the traffic feature end to end, not just spawn — **done 2026-12-10**
+
+`e2e/traffic.spec.ts` now boards the first ambient car through the bridge's existing
+`board(id)`, asserts the rider phase is `driving`, holds W until the car has travelled,
+and leaves with E.
 
 **Evidence.** `e2e/traffic.spec.ts` asserts cars spawn and are real bodies, but not that
 one can be entered and driven.
@@ -65,15 +69,17 @@ known heuristic into a documented, regression-guarded one.
 
 **Effort.** S. **Risk.** Low.
 
-## P2 — Cover the blob 'direct' dead zone
+## P2 — Cover the blob 'direct' dead zone — **done 2026-12-10**
+
+`resolveDirectDrag` now lives in `blobControls.ts` (extracted from the runtime),
+ramps out of the 0.08 dead zone instead of jumping, and is pinned by
+`tests/game/player/blobControls.test.ts`.
 
 **Evidence.** `docs/todo/known-gaps.md`: the 'direct' scheme jumps from 0 to 0.08 rather
 than ramping off the centre; 'blobby' was fixed but 'direct' was left.
 
-**Suggestion.** Add a unit test for the 'direct' input curve (a small ramp), then fix it in
-its own change so the feel can be tuned deliberately.
-
-**Effort.** S. **Risk.** Low (test first, then a one-line curve change).
+Done: the ramp is `(magnitude - deadZone) / (1 - deadZone)`, rescaled so the zone
+still stands still and the view edge is still full deflection.
 
 ## P2 — Isolate the known clock-dependent specs
 

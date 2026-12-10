@@ -110,12 +110,19 @@ import {
   parkedCarProps,
   pedestrianSignalProps,
   placedIds,
+  playgroundEquipmentProps,
   railingProps,
   streetLightProps,
   trafficSignalProps,
   treeProps,
 } from '@/world/props/registerWorldProps';
-import { createParkedCarInstances, placeParkedCars } from '@/world/props/osmProps';
+import {
+  createParkedCarInstances,
+  createPlaygroundEquipmentInstances,
+  createSwimmingPoolGroup,
+  placeParkedCars,
+  placePlaygroundEquipment,
+} from '@/world/props/osmProps';
 import { createRevealFade } from '@/world/render/revealFade';
 import { pointInRing, ringBounds, ringCentroid } from './geo';
 import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/terrain/waterIndex';
@@ -4745,6 +4752,22 @@ export function createThreeWorld(
           target.add(carGroup);
           street.props.push(...parkedCarProps(carGroup, parkedCars, atX, atZ));
         }
+        const playgroundItems = placePlaygroundEquipment({
+          parks: data.parks,
+          objects: nearObjects,
+          roads: streetRoads(),
+          buildings: data.buildings,
+          water: data.water,
+          anchor: streetAnchor,
+          radius: effective.buildingDistance,
+          groundAt,
+          occupancy,
+        });
+        const playgroundGroup = createPlaygroundEquipmentInstances(playgroundItems);
+        if (playgroundGroup) {
+          target.add(playgroundGroup);
+          street.props.push(...playgroundEquipmentProps(playgroundGroup, playgroundItems, atX, atZ));
+        }
       }
       if (context.pitches.length) {
         yield;
@@ -4759,6 +4782,14 @@ export function createThreeWorld(
           target.add(pitchEquipment);
         }
       }
+      const pools = createSwimmingPoolGroup(
+        data.parks,
+        nearObjects,
+        streetAnchor,
+        effective.buildingDistance,
+        groundAt,
+      );
+      if (pools) target.add(pools);
     }
     if (options.streetFurniture && (visibleRoads.length || data.objects.length)) {
       yield;

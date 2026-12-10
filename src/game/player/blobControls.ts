@@ -170,7 +170,6 @@ export function resolveBlobbyControl(
 
 /**
  * Eases `from` toward `to` the short way round the circle, frame-rate independently.
- *
  * The wrap matters: easing 350deg toward 10deg by subtracting raw angles takes the long
  * way and spins the character most of a turn to reach a heading a few degrees away. The
  * `atan2(sin, cos)` pair is the branch-free way to get the signed shortest delta, and is
@@ -180,4 +179,39 @@ export function easeAngle(from: number, to: number, dt: number, tau: number): nu
   if (!(tau > 0)) return to;
   const delta = Math.atan2(Math.sin(to - from), Math.cos(to - from));
   return from + delta * (1 - Math.exp(-dt / tau));
+}
+
+/** The 'direct' scheme's drag dead zone, in view-offset units (see `resolveDirectDrag`). */
+export const DIRECT_DRAG_DEAD_ZONE = 0.08;
+
+/** Far enough from centre that a held drag breaks into a run, in the same units. */
+export const DIRECT_DRAG_RUN_MAGNITUDE = 0.6;
+
+/**
+ * One axis of the 'direct' scheme's drag, ramped out of the dead zone.
+ *
+ * The hard cut this replaces jumped from 0 to the full 0.08 the instant a trembling
+ * hold crossed the zone edge, so the slowest reachable drag was already a visible
+ * pace. Rescaling past the zone keeps the zone (a centred hold still stands) while
+ * making the pace continuous from it: 0 at the edge, 1 at the view's edge.
+ */
+function rampedDragAxis(value: number, deadZone: number): number {
+  const magnitude = Math.abs(value);
+  if (magnitude <= deadZone) return 0;
+  return Math.sign(value) * Math.min(1, (magnitude - deadZone) / (1 - deadZone));
+}
+
+/**
+ * The 'direct' scheme's held-pointer axes, as a pure function of the drag offset
+ * (`pointerViewOffset`): drag up to walk forward, drag to a side to turn that way
+ * (right is a right turn, hence the sign flip), far enough from centre to run.
+ * Extracted from the runtime's blob block so the dead-zone ramp is testable, like
+ * the 'blobby' scheme above it.
+ */
+export function resolveDirectDrag(drag: PointerPosition): { steer: number; throttle: number; running: boolean } {
+  return {
+    steer: -rampedDragAxis(drag.x, DIRECT_DRAG_DEAD_ZONE),
+    throttle: rampedDragAxis(drag.y, DIRECT_DRAG_DEAD_ZONE),
+    running: Math.hypot(drag.x, drag.y) > DIRECT_DRAG_RUN_MAGNITUDE,
+  };
 }

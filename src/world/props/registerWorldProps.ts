@@ -267,6 +267,39 @@ export function parkedCarProps(
   } : null);
 }
 
+/** Static collision frames for instanced playground equipment within PROP_REGISTRATION_RADIUS. */
+export function playgroundEquipmentProps(
+  group: THREE.Object3D,
+  items: readonly { id: string; kind: 'tower' | 'swings' | 'seesaw' | 'sandbox'; x: number; y: number; z: number; yaw: number }[],
+  anchorX: number,
+  anchorZ: number,
+): WorldProp[] {
+  const meshes = instancedChildren(group);
+  const props: WorldProp[] = [];
+  for (const kind of ['tower', 'swings', 'seesaw', 'sandbox'] as const) {
+    const parts = meshes.filter((mesh) => mesh.name.startsWith(`world:playgrounds:${kind}:`));
+    if (!parts.length) continue;
+    const batch = items.filter((item) => item.kind === kind);
+    const halfExtents = kind === 'tower'
+      ? new THREE.Vector3(0.95, 1.15, 0.95)
+      : kind === 'swings'
+        ? new THREE.Vector3(1.5, 1.15, 0.7)
+        : kind === 'seesaw'
+          ? new THREE.Vector3(1.3, 0.45, 0.3)
+          : new THREE.Vector3(1.15, 0.25, 1.15);
+    props.push(...collectUniform(parts, batch, (item) => withinRadius(item, anchorX, anchorZ) ? {
+      id: `playground:${item.id}`,
+      kind: 'bus-stop',
+      x: item.x,
+      y: item.y,
+      z: item.z,
+      yaw: -item.yaw,
+      colliders: [collider(box(halfExtents.x, halfExtents.y, halfExtents.z), new THREE.Vector3(0, halfExtents.y, 0))],
+    } : null));
+  }
+  return props;
+}
+
 /**
  * A bridge railing's sections (railingMeshes.ts), one breakable prop each: collided with
  * as the boxes it is drawn as, and broken into its blocks, or a guardrail's post and its

@@ -3,6 +3,7 @@
  * threeWorld.ts unchanged (see docs/plans/2026-12-05-decompose-threeworld.md).
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { WorldData } from '@/world/types';
 import { objectYaw } from '@/world/props/streetFurniture';
 import { appendOsmPropInstances } from '@/world/props/osmProps';
@@ -100,18 +101,78 @@ export const GRASS_FILL_BUSY_MS = 0.2;
  * between two yields: about a millisecond's worth of either. */
 export const TREES_PER_YIELD = 1_500;
 
-/** Foliage palette endpoints, mixed per instance by a tree's own `tint` so a stand
- * reads as many trees rather than one repeated model. Conifers stay dark and blue-green,
- * broadleaves range from spring yellow-green to deep summer green. */
-const NEEDLELEAF_FOLIAGE = [0x24402f, 0x35583a] as const;
-const BROADLEAF_FOLIAGE = [0x4d7238, 0x6e8f42] as const;
-const TRUNK_COLOR = 0x4a3a2c;
+/** Multi-stop foliage palettes, mixed per instance by a tree's own `tint` so a stand
+ * reads as a mix of species and ages rather than one repeated model. */
+const NEEDLELEAF_FOLIAGE = [0x1e382b, 0x294b34, 0x375f3b, 0x45683d] as const;
+const BROADLEAF_FOLIAGE = [0x3b5f2e, 0x4f7839, 0x6f9442, 0x8b9438, 0xa17336] as const;
+const TRUNK_FOLIAGE_BARK = [0x3b2d22, 0x4e3e30, 0x625243, 0xbab4a8] as const;
+
+function samplePalette(
+  palette: readonly number[],
+  t: number,
+  out: THREE.Color,
+  scratchA: THREE.Color,
+  scratchB: THREE.Color,
+): THREE.Color {
+  const clamped = Math.max(0, Math.min(1, t));
+  const scaled = clamped * (palette.length - 1);
+  const index = Math.min(palette.length - 2, Math.floor(scaled));
+  const frac = scaled - index;
+  scratchA.setHex(palette[index]);
+  scratchB.setHex(palette[index + 1]);
+  return out.copy(scratchA).lerp(scratchB, frac);
+}
+
+/** Deterministic 0..1 hash from two tree scalars so per-instance variation needs no extra fields. */
+function treeHash(a: number, b: number, salt: number): number {
+  const s = Math.sin(a * 12.9898 + b * 78.233 + salt * 37.719) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+/** Three-tier stacked conifer crown within unit radius and [0..1] Y, keeping the base
+ * at y = 0 so TREE_CROWN_SHAPES and lamp-clearance invariants hold unchanged. */
+function createConiferCrownGeometry(): THREE.BufferGeometry {
+  const tiers = [
+    { radius: 1.0, height: 0.50, y: 0.25, rx: 0, rz: 0, ry: 0.15 },
+    { radius: 0.78, height: 0.48, y: 0.54, rx: 0.04, rz: -0.03, ry: -0.35 },
+    { radius: 0.50, height: 0.42, y: 0.79, rx: -0.03, rz: 0.03, ry: 0.55 },
+  ];
+  const parts = tiers.map((tier) => {
+    const cone = new THREE.ConeGeometry(tier.radius, tier.height, 7);
+    cone.rotateY(tier.ry);
+    cone.translate(tier.rx, tier.y, tier.rz);
+    return cone;
+  });
+  const merged = mergeGeometries(parts, false) ?? new THREE.ConeGeometry(1, 1, 7).translate(0, 0.5, 0);
+  for (const part of parts) part.dispose();
+  return merged;
+}
+
+/** Multi-lobe low-poly broadleaf canopy within unit radius and [-1..1] Y so the
+ * ellipsoid crown silhouette varies naturally from every yaw angle. */
+function createBroadleafCrownGeometry(): THREE.BufferGeometry {
+  const lobes = [
+    { radius: 0.74, x: 0.0, y: 0.04, z: 0.0, rx: 0.2, ry: 0.4, rz: 0.1 },
+    { radius: 0.56, x: 0.34, y: -0.10, z: 0.20, rx: 0.5, ry: 1.1, rz: 0.3 },
+    { radius: 0.52, x: -0.32, y: -0.08, z: -0.20, rx: 0.8, ry: 2.0, rz: -0.2 },
+    { radius: 0.46, x: -0.06, y: 0.42, z: 0.10, rx: -0.3, ry: 0.7, rz: 0.4 },
+  ];
+  const parts = lobes.map((lobe) => {
+    const ico = new THREE.IcosahedronGeometry(lobe.radius, 0);
+    ico.rotateX(lobe.rx);
+    ico.rotateY(lobe.ry);
+    ico.rotateZ(lobe.rz);
+    ico.translate(lobe.x, lobe.y, lobe.z);
+    return ico;
+  });
+  const merged = mergeGeometries(parts, false) ?? new THREE.SphereGeometry(1, 7, 5);
+  for (const part of parts) part.dispose();
+  return merged;
+}
 
 /**
- * Two crown silhouettes and one trunk, each an InstancedMesh with per-instance colour —
- * four draw calls for a whole forest. Crowns are deliberately low-poly: at the densities
- * generateTrees produces, a tree is a few pixels of silhouette for all but the nearest
- * dozen, and the shape is what reads, not the tessellation.
+ * Two multi-part crown silhouettes and one trunk, each an InstancedMesh with per-instance
+ * colour, asymmetric scale and subtle lean — still three draw calls for a whole forest.
  */
 export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
   const group = new THREE.Group();
@@ -121,15 +182,16 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
   const needleleaf = trees.filter((tree) => tree.kind === 'needleleaf');
   const broadleaf = trees.filter((tree) => tree.kind === 'broadleaf');
 
-  // Both crown geometries are built as a unit shape with its base (cone) or centre
-  // (sphere) at the origin, so one instance matrix can carry position, size and yaw.
-  const coneGeometry = new THREE.ConeGeometry(1, 1, 7);
-  coneGeometry.translate(0, 0.5, 0);
-  const sphereGeometry = new THREE.SphereGeometry(1, 7, 5);
-  const trunkGeometry = new THREE.CylinderGeometry(1, 1.25, 1, 5);
+  const coneGeometry = createConiferCrownGeometry();
+  const sphereGeometry = createBroadleafCrownGeometry();
+  const trunkGeometry = new THREE.CylinderGeometry(0.85, 1.25, 1, 5);
   trunkGeometry.translate(0, 0.5, 0);
 
   const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const scale = new THREE.Vector3();
   const color = new THREE.Color();
   const from = new THREE.Color();
   const to = new THREE.Color();
@@ -138,10 +200,10 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     name: string,
     geometry: THREE.BufferGeometry,
     batch: TreePlacement[],
-    palette: readonly [number, number],
+    palette: readonly number[],
     /** Fraction of total height the crown's own vertical extent occupies. */
     crownHeight: number,
-    /** Height fraction the crown is centred at (spheres) or starts at (cones). */
+    /** Height fraction the crown is centred at (broadleaf) or starts at (needleleaf). */
     baseAt: number,
   ) => {
     if (!batch.length) {
@@ -156,14 +218,22 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     mesh.name = `world:trees:${name}`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    from.setHex(palette[0]);
-    to.setHex(palette[1]);
     batch.forEach((tree, index) => {
-      matrix.makeRotationY(tree.yaw);
-      matrix.scale(new THREE.Vector3(tree.radius, tree.height * crownHeight, tree.radius));
-      matrix.setPosition(tree.x, tree.y + tree.height * baseAt, tree.z);
+      // Keep XZ scale <= tree.radius so crowns never intrude into lamp/prop clearances.
+      const squashX = 0.80 + 0.20 * treeHash(tree.tint, tree.yaw, 1);
+      const squashZ = 0.80 + 0.20 * treeHash(tree.tint, tree.yaw, 2);
+      const squashY = tree.kind === 'broadleaf'
+        ? 0.88 + 0.12 * treeHash(tree.tint, tree.yaw, 3)
+        : 0.92 + 0.14 * treeHash(tree.tint, tree.yaw, 3);
+      const leanX = (treeHash(tree.tint, tree.yaw, 4) - 0.5) * 0.08;
+      const leanZ = (treeHash(tree.tint, tree.yaw, 5) - 0.5) * 0.08;
+      euler.set(leanX, tree.yaw, leanZ, 'YXZ');
+      quaternion.setFromEuler(euler);
+      scale.set(tree.radius * squashX, tree.height * crownHeight * squashY, tree.radius * squashZ);
+      position.set(tree.x, tree.y + tree.height * baseAt, tree.z);
+      matrix.compose(position, quaternion, scale);
       mesh.setMatrixAt(index, matrix);
-      mesh.setColorAt(index, color.copy(from).lerp(to, tree.tint));
+      mesh.setColorAt(index, samplePalette(palette, tree.tint, color, from, to));
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -177,7 +247,7 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
 
   const trunks = new THREE.InstancedMesh(
     trunkGeometry,
-    new THREE.MeshStandardMaterial({ color: TRUNK_COLOR, roughness: 0.95 }),
+    new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }),
     trees.length,
   );
   trunks.name = 'world:trees:trunks';
@@ -188,12 +258,22 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     // crown floats and needs a real trunk under it.
     const trunkTop = tree.height * (tree.kind === 'needleleaf' ? 0.2 : 0.62);
     const trunkRadius = Math.max(0.06, tree.radius * 0.09);
-    matrix.makeRotationY(tree.yaw);
-    matrix.scale(new THREE.Vector3(trunkRadius, trunkTop, trunkRadius));
-    matrix.setPosition(tree.x, tree.y, tree.z);
+    const leanX = (treeHash(tree.tint, tree.yaw, 4) - 0.5) * 0.08;
+    const leanZ = (treeHash(tree.tint, tree.yaw, 5) - 0.5) * 0.08;
+    euler.set(leanX, tree.yaw, leanZ, 'YXZ');
+    quaternion.setFromEuler(euler);
+    scale.set(trunkRadius, trunkTop, trunkRadius);
+    position.set(tree.x, tree.y, tree.z);
+    matrix.compose(position, quaternion, scale);
     trunks.setMatrixAt(index, matrix);
+    // Pale birch bark appears on mid-high-tint broadleaves; conifers stay in dark bark.
+    const barkT = tree.kind === 'broadleaf' && tree.tint > 0.6 && tree.tint < 0.82
+      ? 0.85 + 0.15 * treeHash(tree.tint, tree.yaw, 6)
+      : 0.65 * treeHash(tree.tint, tree.yaw, 6);
+    trunks.setColorAt(index, samplePalette(TRUNK_FOLIAGE_BARK, barkT, color, from, to));
   });
   trunks.instanceMatrix.needsUpdate = true;
+  if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
   group.add(trunks);
 
   return group;

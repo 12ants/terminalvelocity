@@ -18,6 +18,10 @@ moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
   a list to scan), so when that car is berthed the 90 s poll fails. The timetable is a
   function of the clock. Fix by either exposing a moving car on the bridge (a `moving`
   field) or setting the clock in the spec, rather than waiting on whichever car is `first`.
+- ~~`tests/App.test.tsx`'s "opens the map straight from MAP" failed in the full-suite run
+  of 2026-12-10 (3,726 passed, 1 failed) at `findByRole('dialog')`: the 1 s default
+  `findBy` wait, starved by parallel workers on a saturated machine. It passed alone.~~
+  Fixed 2026-12-10: `configure({ asyncUtilTimeout: 5000 })` in `src/test/setup.ts`.
 - No test covers the opening ride end to end. It needs a runtime harness that can fake a
   world-ready transition, which does not exist yet.
 - e2e specs assert structure, not pixels. A screenshot-diff job would catch the class of

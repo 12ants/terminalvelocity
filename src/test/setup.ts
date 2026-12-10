@@ -1,4 +1,11 @@
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/react';
+
+// findBy* waits default to 1s, which a saturated full-suite run (hundreds of files,
+// parallel workers) can starve: tests/App.test.tsx's map dialog failed at 1s on
+// 2026-12-10 while passing alone in 1.4s. The wait is for the machine, not the
+// code path, so give it room rather than retrying the spec.
+configure({ asyncUtilTimeout: 5000 });
 
 const canvasContext = {
   drawImage: () => {},

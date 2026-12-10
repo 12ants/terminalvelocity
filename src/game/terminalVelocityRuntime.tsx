@@ -261,7 +261,7 @@ import { PHONE_DRAW_DISTANCE, PHONE_PICKUP_LOCATION, phoneInReach } from '@/game
 import { createPhonePickupModel, type PhonePickupModel } from '@/game/quests/phonePickupModel';
 import { placeFloatingButton as placeFloatingButtonOnScreen } from '@/game/floatingButtonPlacement';
 import { loadBlobModel, type BlobModel } from '@/game/player/blobModel';
-import { pointerViewOffset, resolveBlobbyControl } from '@/game/player/blobControls';
+import { pointerViewOffset, resolveBlobbyControl, resolveDirectDrag } from '@/game/player/blobControls';
 import { loadHorseModel, type HorseModel } from '@/game/vehicles/horseModel';
 import {
   createHorseState, canMount as canMountHorse, mount as mountHorse, dismount as dismountHorse,
@@ -5997,10 +5997,12 @@ function WorldScene({
         const pointer = control.blobPointer;
         const drag = pointer ? pointerViewOffset(pointer, gl.domElement.getBoundingClientRect()) : null;
         if (drag) {
-          const deadZone = 0.08;
-          steer = Math.abs(drag.x) > deadZone ? -drag.x : 0;
-          throttle = Math.abs(drag.y) > deadZone ? drag.y : 0;
-          running = Math.hypot(drag.x, drag.y) > 0.6;
+          // Resolved in blobControls.ts: ramped out of its dead zone, so the slowest
+          // reachable drag starts at a crawl rather than jumping to the zone's edge.
+          const direct = resolveDirectDrag(drag);
+          steer = direct.steer;
+          throttle = direct.throttle;
+          running = direct.running;
         }
         pace = ball.active
           ? ballPace(running, throttle)
