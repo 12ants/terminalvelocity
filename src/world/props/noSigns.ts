@@ -60,7 +60,7 @@ const POST_RADIUS = 0.1;
 
 /** Mean metres between boards along a road, and how far either way a gap may stray from
  * it: a board every so often, never a row of them. */
-const NO_SIGN_SPACING = 22;
+const NO_SIGN_SPACING = 42;
 const SPACING_SPREAD = 0.45;
 /** Clearance beyond the paved edge before the post: further back than a post box, as
  * the panel overhangs the post a metre and more either way. */

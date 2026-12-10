@@ -73,27 +73,79 @@ export const LOD_FADE_PARS_GLSL = `
   }
 `;
 
+const lodFadePatched = new WeakSet<THREE.Material>();
+
+const LOD_FADE_SHADER_VERTEX = `
+  #ifdef USE_INSTANCING
+    vLodWorldXZ = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xz;
+  #else
+    vLodWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;
+  #endif
+`;
+
+function intoMain(source: string, code: string): string | null {
+  const match = /void\s+main\s*\(\s*(void)?\s*\)\s*\{/.exec(source);
+  if (!match) return null;
+  const at = match.index + match[0].length;
+  return `${source.slice(0, at)}\n${code}\n${source.slice(at)}`;
+}
+
+function beforeMain(source: string, code: string): string {
+  const match = /void\s+main\s*\(/.exec(source);
+  if (!match) return source;
+  return `${source.slice(0, match.index)}${code}\n${source.slice(match.index)}`;
+}
+
 /**
  * Brings a built-in material (a near roof's MeshStandardMaterial, or an instanced
  * attachment material) into the near side of the fade, after whatever it already does
  * before compiling. Its program is keyed apart from the unfaded one's.
  */
 export function withLodFade<T extends THREE.Material>(material: T, uniforms: LodFadeUniforms): T {
+  if (lodFadePatched.has(material) || material instanceof THREE.RawShaderMaterial) return material;
+  lodFadePatched.add(material);
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);
     Object.assign(shader.uniforms, uniforms, { uLodSide: { value: -1 } });
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vLodWorldXZ;')
-      .replace(
-        '#include <project_vertex>',
-        '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLodWorldXZ = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;\n#else\nvLodWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;\n#endif',
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec2 vLodWorldXZ;\n${LOD_FADE_PARS_GLSL}`)
-      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nlodFade(vLodWorldXZ);');
+    if (shader.vertexShader.includes('#include <project_vertex>')
+      && shader.fragmentShader.includes('#include <clipping_planes_fragment>')) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vLodWorldXZ;')
+        .replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLodWorldXZ = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;\n#else\nvLodWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;\n#endif',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nvarying vec2 vLodWorldXZ;\n${LOD_FADE_PARS_GLSL}`)
+        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nlodFade(vLodWorldXZ);');
+      return;
+    }
+    // Custom ShaderMaterials (lamp halos, neon, no-signs) lack Three's built-in #include
+    // hooks; inject into main() directly the same way revealFade.ts does.
+    const vertex = intoMain(beforeMain(shader.vertexShader, 'varying vec2 vLodWorldXZ;'), LOD_FADE_SHADER_VERTEX);
+    const fragment = intoMain(
+      beforeMain(shader.fragmentShader, `varying vec2 vLodWorldXZ;\n${LOD_FADE_PARS_GLSL}`),
+      'lodFade(vLodWorldXZ);',
+    );
+    if (!vertex || !fragment) return;
+    shader.vertexShader = vertex;
+    shader.fragmentShader = fragment;
   };
   material.customProgramCacheKey = () => `${key()}|lodFade`;
+  material.needsUpdate = true;
   return material;
+}
+
+/**
+ * Patches every mesh material under `root` into the near side of `uniforms`, so lights,
+ * trees and props dissolve in and out across the same dithered band as near buildings.
+ */
+export function applyLodFade(root: THREE.Object3D, uniforms: LodFadeUniforms): void {
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) withLodFade(material, uniforms);
+  });
 }

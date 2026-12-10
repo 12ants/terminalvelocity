@@ -11,11 +11,11 @@ const straight = (kind: string, length = 3000, width = 8, id = `road:${kind}`): 
 
 describe('generateMailboxes', () => {
   it('stands no box beside a stretch of road lifted off the ground', () => {
-    const road: WorldRoad = { id: 'ramp', kind: 'residential', width: 8, points: [{ x: 0, z: 0 }, { x: 0, z: 1200 }] };
-    expect(generateMailboxes([road]).some((box) => box.z > 300 && box.z < 900)).toBe(true);
-    const lifted = generateMailboxes([road], undefined, [], [], (_road, along) => along > 300 && along < 900);
+    const road: WorldRoad = { id: 'ramp', kind: 'residential', width: 8, points: [{ x: 0, z: 0 }, { x: 0, z: 1800 }] };
+    expect(generateMailboxes([road]).some((box) => box.z > 500 && box.z < 1200)).toBe(true);
+    const lifted = generateMailboxes([road], undefined, [], [], (_road, along) => along > 500 && along < 1200);
     expect(lifted.length).toBeGreaterThan(0);
-    expect(lifted.some((box) => box.z > 300 && box.z < 900)).toBe(false);
+    expect(lifted.some((box) => box.z > 500 && box.z < 1200)).toBe(false);
   });
 
   it('places boxes at a fixed spacing, offset a third of a spacing from the road start', () => {

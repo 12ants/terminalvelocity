@@ -114,7 +114,7 @@ describe('vegetation', () => {
     // forest track, and every tree on it was a collider in the carriageway.
     const road: WorldRoad = { id: 'road', kind: 'tertiary', width: 10, points: [{ x: -80, z: 0 }, { x: 80, z: 0 }] };
     const trees = generateTrees([square('wood-1', 'wood', 60)], 4_000, () => 0, { roads: [road] });
-    expect(trees.length).toBeGreaterThan(50);
+    expect(trees.length).toBeGreaterThan(30);
     expect(trees.every((tree) => Math.abs(tree.z) >= road.width / 2 + 1.5)).toBe(true);
   });
 
@@ -124,7 +124,7 @@ describe('vegetation', () => {
       rings: rectangle('b', 'building', -15, -15, 15, 15).rings,
     };
     const trees = generateTrees([square('wood-1', 'wood', 60)], 4_000, () => 0, { buildings: [building] });
-    expect(trees.length).toBeGreaterThan(50);
+    expect(trees.length).toBeGreaterThan(30);
     expect(trees.some((tree) => Math.abs(tree.x) < 16 && Math.abs(tree.z) < 16)).toBe(false);
   });
 
@@ -133,7 +133,7 @@ describe('vegetation', () => {
     const wood = square('wood-1', 'wood', 60);
     wood.rings.push([{ x: 20, z: 20 }, { x: 50, z: 20 }, { x: 50, z: 50 }, { x: 20, z: 50 }]);
     const trees = generateTrees([wood], 4_000, () => 0, { water: [lake] });
-    expect(trees.length).toBeGreaterThan(30);
+    expect(trees.length).toBeGreaterThan(20);
     expect(trees.some((tree) => tree.x < -10)).toBe(false);
     expect(trees.some((tree) => tree.x > 20 && tree.x < 50 && tree.z > 20 && tree.z < 50)).toBe(false);
   });

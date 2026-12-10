@@ -6,13 +6,13 @@ import { isInAnyWater, isPavementClear, roadReaches } from '@/world/roads/roadCl
 import { boundsOfPoints } from '@/world/spatialGrid';
 import type { LocalPoint, WorldArea, WorldData, WorldObject, WorldRoad } from '@/world/types';
 
-export const MAX_GENERATED_FURNITURE = 180;
+export const MAX_GENERATED_FURNITURE = 90;
 /** Streets people walk, plus OSM's pedestrian streets: a square or a shopping street is
  * exactly where benches and bins belong. */
 const STREET_KINDS: ReadonlySet<string> = new Set([...PEDESTRIAN_STREET_KINDS, 'pedestrian']);
 const PARK_KINDS = new Set(['park', 'garden', 'recreation_ground']);
 /** Meters along a street between one bin or bench and the next, alternating kerbs. */
-const FURNITURE_SPACING = 90;
+export const FURNITURE_SPACING = 150;
 /** In from the start of a way, which is usually a junction: a bin on the corner itself
  * stands in the crossing. */
 const FIRST_FURNITURE = 35;

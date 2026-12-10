@@ -325,9 +325,9 @@ describe('render options', () => {
 });
 
 describe('street lamp budget', () => {
-  it('keeps half as many lamps again on every tier, for streets lit every 20m', () => {
+  it('caps street lamps per tier in ascending order for sparser lighting', () => {
     expect([RENDER_QUALITY.performance, RENDER_QUALITY.balanced, RENDER_QUALITY.high].map((tier) => tier.streetLightInstances))
-      .toEqual([300, 630, 975]);
+      .toEqual([160, 320, 500]);
   });
 });
 
