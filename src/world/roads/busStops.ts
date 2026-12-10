@@ -46,7 +46,7 @@ const BUS_ROUTE_KINDS = new Set(['primary', 'secondary', 'tertiary']);
 
 /** Meters between shelters along one road. Far sparser than LAMP_SPACING: a shelter is
  * a landmark, and one every block reads as a tram museum rather than a bus route. */
-export const BUS_STOP_SPACING = 320;
+export const BUS_STOP_SPACING = 480;
 /** Clearance beyond the paved edge before the *center* of a shelter — it is
  * SHELTER_DEPTH deep, so this has to clear half of that plus a pavement's worth of
  * standing room. */

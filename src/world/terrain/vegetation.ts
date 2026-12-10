@@ -76,7 +76,7 @@ export const MAX_TREE_DENSITY_SCALE = 2;
  * shadow casters all shrink with it. Taken off `share` rather than the table, so the
  * scatter grid (GRID_SPACING) and the minimum gap between two trunks do not move.
  */
-export const TREE_DENSITY_FACTOR = 0.65;
+export const TREE_DENSITY_FACTOR = 0.38;
 
 /**
  * Each crown's vertical place in its tree, as fractions of the tree's height: a conifer's

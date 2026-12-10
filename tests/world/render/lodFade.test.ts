@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 
-import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, setLodFade, withLodFade } from '@/world/render/lodFade';
+import { applyLodFade, createLodFadeUniforms, LOD_FADE_PARS_GLSL, setLodFade, withLodFade } from '@/world/render/lodFade';
 
 describe('lodFade', () => {
   it('decorrelates its 4x4 Bayer phase from retroBayer4 so near and skyline pixels sample balanced thresholds', () => {
@@ -30,6 +30,33 @@ describe('lodFade', () => {
     expect(fakeShader.vertexShader).toContain('#ifdef USE_INSTANCING');
     expect(fakeShader.vertexShader).toContain('modelMatrix * instanceMatrix * vec4(transformed, 1.0)');
     expect(fakeShader.vertexShader).toContain('modelMatrix * vec4(transformed, 1.0)');
+    expect(fakeShader.fragmentShader).toContain('lodFade(vLodWorldXZ);');
+  });
+
+  it('patches custom ShaderMaterials via applyLodFade and skips double-patching', () => {
+    const uniforms = createLodFadeUniforms();
+    const group = new THREE.Group();
+    const customMat = new THREE.ShaderMaterial({
+      vertexShader: 'void main() { gl_Position = vec4(position, 1.0); }',
+      fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }',
+    });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), customMat);
+    group.add(mesh);
+
+    applyLodFade(group, uniforms);
+    applyLodFade(group, uniforms);
+
+    const key = customMat.customProgramCacheKey();
+    expect(key.endsWith('|lodFade')).toBe(true);
+    expect(key.endsWith('|lodFade|lodFade')).toBe(false);
+    const fakeShader = {
+      uniforms: {} as Record<string, THREE.IUniform>,
+      vertexShader: customMat.vertexShader,
+      fragmentShader: customMat.fragmentShader,
+    };
+    customMat.onBeforeCompile(fakeShader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(fakeShader.uniforms.uLodCenter).toBe(uniforms.uLodCenter);
+    expect(fakeShader.vertexShader).toContain('varying vec2 vLodWorldXZ;');
     expect(fakeShader.fragmentShader).toContain('lodFade(vLodWorldXZ);');
   });
 });

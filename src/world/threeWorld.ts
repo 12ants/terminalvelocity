@@ -39,7 +39,7 @@ import {
   type SkylineBuilding,
   type SkylineWall,
 } from '@/world/buildings/buildingSkyline';
-import { createLodFadeUniforms, LOD_FADE_BAND, setLodFade, withLodFade } from '@/world/render/lodFade';
+import { applyLodFade, createLodFadeUniforms, LOD_FADE_BAND, setLodFade, withLodFade } from '@/world/render/lodFade';
 import { createBuildScheduler, type BuildJob } from './buildScheduler';
 import type { LocalPoint, WorldArea, WorldBuilding, WorldData, WorldRailway, WorldRoad } from './types';
 import {
@@ -940,17 +940,17 @@ const FACADE_DETAIL_RADIUS = 160;
 /** Four heads per junction, so this is 40 signalised junctions in view at once — still
  * more than the densest part of central Stockholm puts inside the building draw
  * distance, kept below the old cap so junctions read as sparse rather than wall-to-wall. */
-const MAX_TRAFFIC_SIGNALS = 160;
+const MAX_TRAFFIC_SIGNALS = 80;
 /** Separate budget for mid-block zebra crossing vehicle heads so crossings never starve
  * signalised road junctions. */
-const MAX_CROSSING_SIGNALS = 80;
+const MAX_CROSSING_SIGNALS = 40;
 
 /** Neon is one draw call however many there are, so this bounds the placement search and
  * the instance buffers rather than draw cost. */
-const MAX_NEON_SIGNS = 400;
+const MAX_NEON_SIGNS = 180;
 /** "No" boards in one build: four draws however many, so this bounds the shadow-casting
  * posts and frames and keeps them an occasional sight rather than a forest. */
-const MAX_NO_SIGNS = 40;
+const MAX_NO_SIGNS = 20;
 
 /** Whole kinds of thing the world can be built with or without. */
 interface ThreeWorldFeatures {
@@ -976,11 +976,11 @@ const STREET_FOOTING_REACH = ROAD_DECK_LIFT + 0.3;
 
 /** Shelters in one snapshot. Seven instanced parts each means the draw cost is fixed,
  * so this bounds instance-buffer size and the shadow-casting geometry, not draw calls. */
-const MAX_BUS_STOPS = 48;
+const MAX_BUS_STOPS = 24;
 
 /** Post boxes in one snapshot. Higher than the shelter cap because residential streets
  * outnumber bus routes, and a box is a fifth of a shelter's geometry. */
-const MAX_MAILBOXES = 64;
+const MAX_MAILBOXES = 32;
 
 /**
  * Slices one full rebuild of `data` is expected to take, for the progress readout.
@@ -1417,6 +1417,12 @@ export function createThreeWorld(
 
   let anchorX = 0;
   let anchorZ = 0;
+  /** Near-building-style dithered spawn-in fade for lights, trees and street props: tracks
+   * the live player anchor at effective.nearBuildingDistance so detail dissolves in and out
+   * smoothly around the player instead of popping at the street-layer edge. */
+  const propLodFade = createLodFadeUniforms();
+  const syncPropLodFade = () => setLodFade(propLodFade, anchorX, anchorZ, effective.nearBuildingDistance);
+  syncPropLodFade();
   let travelSpeed = 0;
   let budgetScale = 1;
   /** Bumped whenever `effective` changes, so a build that read the old values knows, on
@@ -4112,7 +4118,7 @@ export function createThreeWorld(
           focus: {
             x: anchorX,
             z: anchorZ,
-            radius: Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.skylineDistance + ANCHOR_DRIFT),
+            radius: Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.buildingDistance + ANCHOR_DRIFT),
           },
           roads: pavedWays,
           buildings: data.buildings,
@@ -4272,6 +4278,17 @@ export function createThreeWorld(
     const { data, visibleRoads, terrainIndex } = context;
     const { target, anchor: streetAnchor } = street;
     const { x: atX, z: atZ } = streetAnchor;
+    // Lights, trees and props dissolve in at effective.nearBuildingDistance (same dithered
+    // ring as near buildings). Build them out past that by the street-rebuild travel margin
+    // (plus any forward lead) so nothing pops in ahead of the fade band while skipping the
+    // distant blocks the fade hides.
+    const propBuildRadius = Math.min(
+      effective.buildingDistance,
+      Math.max(
+        effective.nearBuildingDistance + Math.round(effective.buildingDistance * STREET_REBUILD_FRACTION),
+        Math.round(Math.hypot(atX - anchorX, atZ - anchorZ) + effective.nearBuildingDistance + LOD_FADE_BAND),
+      ),
+    );
     if (context.rails) {
       yield* buildRailDetailInto(
         target,
@@ -4282,7 +4299,7 @@ export function createThreeWorld(
         effective.skylineDistance + 120,
       );
     }
-    const mappedTreesPlaced = context.mappedTrees;
+    const mappedTreesPlaced = context.mappedTrees.filter((tree) => withinDrawDistance(tree, atX, atZ, propBuildRadius));
     const scatteredTrees = context.scatteredTrees;
     // The lamps, signals, shelters, post boxes and furniture all walk the same roads, and
     // furniture also tests its clearance against them. One array for all five, because the
@@ -4300,7 +4317,7 @@ export function createThreeWorld(
     const streetRoads = () => {
       // Not a tunnel's: its lamps and posts would line the hill over the tube.
       streetRoadsCache ??= visibleRoads.filter((road) => road.structure !== 'tunnel'
-        && roadReaches(road, streetAnchor, effective.buildingDistance + MAX_ROAD_HALF_WIDTH));
+        && roadReaches(road, streetAnchor, propBuildRadius + MAX_ROAD_HALF_WIDTH));
       return streetRoadsCache;
     };
     // Clipped to the street's reach, like the lamps and shelters below and for the same
@@ -4358,7 +4375,7 @@ export function createThreeWorld(
     // Surveyed furniture first among the furniture: a bench, a lamp or a post box someone
     // mapped is where it is, and everything generated gives way to it.
     const nearObjects = options.streetFurniture
-      ? data.objects.filter((object) => withinDrawDistance(object.point, atX, atZ, effective.buildingDistance))
+      ? data.objects.filter((object) => withinDrawDistance(object.point, atX, atZ, propBuildRadius))
       : [];
     occupyMappedObjects(occupancy, nearObjects);
     // Reserve doorway and stoop approach zones before placing signals, shelters, street
@@ -4368,7 +4385,7 @@ export function createThreeWorld(
       const doorShops = yield* storefrontMatchFor(data);
       const doorWalks = yield* walkablesFor(data, context.roadElevationProfiles);
       const cachedFacades = facadeRecordsFor(terrainIndex());
-      const doorReach = effective.buildingDistance;
+      const doorReach = propBuildRadius;
       const reserveDoor = (x: number, z: number, outX: number, outZ: number, width: number, stoopDepthMeters = 0) => {
         const doorRadius = Math.max(0.75, width * 0.5);
         const stoopReach = Math.max(0.55, stoopDepthMeters);
@@ -4401,7 +4418,7 @@ export function createThreeWorld(
     }
     if (data.places?.length) {
       for (const place of data.places) {
-        if (!withinDrawDistance(place.shop.center, atX, atZ, effective.buildingDistance + 30)) continue;
+        if (!withinDrawDistance(place.shop.center, atX, atZ, propBuildRadius + 30)) continue;
         const doorway = placeDoorway(place);
         occupancy.occupy(doorway.point.x + doorway.outward.x * 0.6, doorway.point.z + doorway.outward.z * 0.6, 1.0, 'door', { top: 2.5 });
         occupancy.occupy(doorway.point.x + doorway.outward.x * 1.8, doorway.point.z + doorway.outward.z * 1.8, 0.85, 'door', { top: 2.5 });
@@ -4560,7 +4577,7 @@ export function createThreeWorld(
         Math.min(MAX_TRAFFIC_SIGNALS, effective.streetLightInstances),
         side,
       );
-      const nearCrossings = context.crossings.filter((site) => withinDrawDistance(site, atX, atZ, effective.buildingDistance));
+      const nearCrossings = context.crossings.filter((site) => withinDrawDistance(site, atX, atZ, propBuildRadius));
       const crossingResult = nearCrossings.length
         ? yield* findCrossingSignalsJob(
           streetRoads(),
@@ -4581,6 +4598,7 @@ export function createThreeWorld(
         const grounded = standOnGround(allSignals, streetGroundAt).map((signal) => ({ ...signal, id: signalIdOf(signal) }));
         for (const head of grounded) occupancy.occupy(head.x, head.z, SIGNAL_FOOTPRINT, 'signal', { top: SIGNAL_TOP });
         street.trafficLights = createTrafficLights(grounded);
+        applyLodFade(street.trafficLights.group, propLodFade);
         grounded.forEach((head, index) => {
           street.signalIndexById.set(head.id, index);
           if (brokenLightIds.has(head.id)) street.trafficLights?.setLit(index, false);
@@ -4594,6 +4612,7 @@ export function createThreeWorld(
           .map((signal) => ({ ...signal, id: pedIdOf(signal) }));
         for (const head of groundedPed) occupancy.occupy(head.x, head.z, SIGNAL_FOOTPRINT, 'signal', { top: PEDESTRIAN_SIGNAL_TOP });
         street.pedestrianSignals = createPedestrianSignals(groundedPed);
+        applyLodFade(street.pedestrianSignals.group, propLodFade);
         groundedPed.forEach((head, index) => {
           street.pedSignalIndexById.set(head.id, index);
           if (brokenLightIds.has(head.id)) street.pedestrianSignals?.setLit(index, false);
@@ -4618,13 +4637,14 @@ export function createThreeWorld(
         generateBusStops(streetRoads(), data.buildings, data.water, roadLiftedAt, layer),
         streetAnchor,
         MAX_BUS_STOPS,
-        effective.buildingDistance,
+        propBuildRadius,
       );
       layer.commit(stops);
       if (stops.length) {
         const grounded = standOnGround(stops, streetGroundAt);
         placedStops = grounded;
         street.busStops = createBusStopInstances(grounded);
+        applyLodFade(street.busStops.group, propLodFade);
         target.add(street.busStops.group);
         street.props.push(...busStopProps(street.busStops.group, grounded, atX, atZ));
       }
@@ -4669,13 +4689,13 @@ export function createThreeWorld(
       // occupancy: nothing else stands in the carriageway, and there it would crowd the
       // verge posts across the street from it (LAMP_MIN_SEPARATION).
       const onIslands = context.islands
-        .filter((island) => withinDrawDistance(island, atX, atZ, effective.buildingDistance))
+        .filter((island) => withinDrawDistance(island, atX, atZ, propBuildRadius))
         .map((island) => {
           const lamp = islandLamp(island, 0);
           return { ...lamp, y: streetGroundAt(lamp.x, lamp.z) };
         });
       const lampIdOf = placedIds('street-light');
-      const keptLights = keepNearest(walked.concat(onIslands), streetAnchor, effective.streetLightInstances, effective.buildingDistance);
+      const keptLights = keepNearest(walked.concat(onIslands), streetAnchor, effective.streetLightInstances, propBuildRadius);
       layer.commit(keptLights);
       const lights = keptLights.map((lamp) => ({ ...lamp, id: lampIdOf(lamp) }));
       placedLamps = lights;
@@ -4685,6 +4705,7 @@ export function createThreeWorld(
         // The halos ride the cinematic tier, like the light map: on the performance tier
         // the lamps keep their plain lenses and the frame keeps its overdraw.
         street.streetLights = createStreetLightInstances(lights, effective.cinematicMaterials);
+        applyLodFade(street.streetLights.group, propLodFade);
         lights.forEach((lamp, index) => {
           street.lampIndexById.set(lamp.id, index);
           if (brokenLightIds.has(lamp.id)) street.streetLights?.setLit(index, false);
@@ -4696,11 +4717,12 @@ export function createThreeWorld(
     if (options.streetFurniture) {
       yield;
       const layer = occupancy.layer();
-      const generated = yield* generateStreetFurniture(data, streetAnchor, effective.buildingDistance, layer, streetRoads(), effective.propDensity);
+      const generated = yield* generateStreetFurniture(data, streetAnchor, propBuildRadius, layer, streetRoads(), effective.propDensity);
       layer.commit(generated);
       const objects = nearObjects.concat(generated);
       const groundAt = streetGroundAt;
       const objectInstances = createObjectInstances({ ...data, objects }, groundAt);
+      applyLodFade(objectInstances, propLodFade);
       target.add(objectInstances);
       street.props.push(...mappedObjectProps(objectInstances, objects, atX, atZ, groundAt));
       street.objects = objects.length;
@@ -4713,12 +4735,13 @@ export function createThreeWorld(
           buildings: data.buildings,
           water: data.water,
           anchor: streetAnchor,
-          radius: effective.buildingDistance,
+          radius: propBuildRadius,
           groundAt,
           occupancy,
         });
         const carGroup = createParkedCarInstances(parkedCars);
         if (carGroup) {
+          applyLodFade(carGroup, propLodFade);
           target.add(carGroup);
           street.props.push(...parkedCarProps(carGroup, parkedCars, atX, atZ));
         }
@@ -4728,10 +4751,13 @@ export function createThreeWorld(
         const pitchEquipment = createPitchEquipmentGroup(
           context.pitches,
           streetAnchor,
-          effective.buildingDistance,
+          propBuildRadius,
           groundAt,
         );
-        if (pitchEquipment) target.add(pitchEquipment);
+        if (pitchEquipment) {
+          applyLodFade(pitchEquipment, propLodFade);
+          target.add(pitchEquipment);
+        }
       }
     }
     if (options.streetFurniture && (visibleRoads.length || data.objects.length)) {
@@ -4746,13 +4772,14 @@ export function createThreeWorld(
         generateMailboxes(streetRoads(), layer, data.buildings, data.water, roadLiftedAt),
         streetAnchor,
         MAX_MAILBOXES - mappedBoxes.length,
-        effective.buildingDistance,
+        propBuildRadius,
       );
       layer.commit(generated);
       const mailboxes = mappedBoxes.concat(generated);
       if (mailboxes.length) {
         const grounded = standOnGround(mailboxes, streetGroundAt);
         const mailboxInstances = createMailboxInstances(grounded);
+        applyLodFade(mailboxInstances, propLodFade);
         target.add(mailboxInstances);
         street.props.push(...mailboxProps(mailboxInstances, grounded, atX, atZ));
       }
@@ -4767,7 +4794,7 @@ export function createThreeWorld(
         generateNoSigns(streetRoads(), layer, data.buildings, data.water, roadLiftedAt),
         streetAnchor,
         MAX_NO_SIGNS,
-        effective.buildingDistance,
+        propBuildRadius,
       );
       layer.commit(signs);
       if (signs.length) {
@@ -4776,6 +4803,7 @@ export function createThreeWorld(
         placedNoSigns = grounded;
         street.boards = brokenLightIds.size ? grounded.filter((sign) => !brokenLightIds.has(sign.id)) : grounded;
         street.noSigns = createNoSigns(grounded);
+        applyLodFade(street.noSigns.group, propLodFade);
         grounded.forEach((sign, index) => {
           street.boardIndexById.set(sign.id, index);
           if (brokenLightIds.has(sign.id)) street.noSigns?.setLit(index, false);
@@ -4788,20 +4816,23 @@ export function createThreeWorld(
       // The scattered trees last of all the things on the ground, because they are fill: a
       // wood planted to the kerb gives way to the lamps, shelters and benches placed in it,
       // where dodging the wood had left a forest road's lamps standing inside the spruces,
-      // every spot along the kerb as deep in a skirt as the next.
+      // every spot along the kerb as deep in a skirt as the next. Clipped to propBuildRadius
+      // so trees spawn in round the player like near buildings instead of rendering a whole
+      // snapshot's forest into every shadow pass.
       const trees = mappedTreesPlaced.slice();
       for (let index = 0; index < scatteredTrees.length; index += 1) {
         if (index % TREES_PER_YIELD === 0) yield;
-        if (occupancy.treeStandsClear(scatteredTrees[index])) trees.push(scatteredTrees[index]);
+        const tree = scatteredTrees[index];
+        if (withinDrawDistance(tree, atX, atZ, propBuildRadius) && occupancy.treeStandsClear(tree)) {
+          trees.push(tree);
+        }
       }
       if (trees.length) {
         yield;
         const treeInstances = createTreeInstances(trees);
+        applyLodFade(treeInstances, propLodFade);
         target.add(treeInstances);
         street.props.push(...treeProps(treeInstances, trees, atX, atZ));
-        // A slice of its own: about 3ms at the high tier's 6000 trees, which on top of the
-        // instancing above would be one dropped frame. Closed by a yield of its own too, since
-        // with the stages after it switched off the buildings' first slice came next.
         yield;
         street.treeCrowns = buildCrownIndex(trees);
         yield;
@@ -4816,7 +4847,7 @@ export function createThreeWorld(
       const streets = options.facades ? yield* carriagewaysFor(data) : null;
       const walks = options.facades ? yield* walkablesFor(data, context.roadElevationProfiles) : null;
       const signs = yield* generateNeonSignsJob(
-        data.objects.filter((object) => withinDrawDistance(object.point, atX, atZ, effective.buildingDistance)),
+        data.objects.filter((object) => withinDrawDistance(object.point, atX, atZ, propBuildRadius)),
         data.buildings,
         MAX_NEON_SIGNS,
         streetAnchor,
@@ -4830,6 +4861,7 @@ export function createThreeWorld(
       for (const sign of signs) if (sign.fascia) street.signBoards.add(sign.fascia);
       if (signs.length) {
         street.neonSigns = createNeonSigns(signs);
+        applyLodFade(street.neonSigns.group, propLodFade);
         target.add(street.neonSigns.group);
       }
     }
@@ -4847,10 +4879,10 @@ export function createThreeWorld(
         .concat(shelterLightSources(placedStops), neonSpillSources(placedSigns, groundAt), noSignSpillSources(activeBoards));
       const map = yield* splatLampLightJob(
         sources,
-        lampLightRect(streetAnchor, effective.buildingDistance, effective.lampLightTexel),
+        lampLightRect(streetAnchor, propBuildRadius, effective.lampLightTexel),
         // Coverage stays keyed to all placed lamps, including knocked-over ones, so a
         // dark broken street does not revert to the flat fill outside coverage.
-        lampCoverageRadius(placedLamps, streetAnchor, effective.streetLightInstances, effective.buildingDistance),
+        lampCoverageRadius(placedLamps, streetAnchor, effective.streetLightInstances, propBuildRadius),
       );
       street.lampLight = createLampLightBinding(map);
       // The same lights, as things a body can stand in the way of (lightShadows.ts).
@@ -5538,6 +5570,7 @@ export function createThreeWorld(
     setRenderOptions(nextOptions, rebuild) {
       options = { ...nextOptions };
       effective = resolveEffectiveRenderQuality(options, budgetScale);
+      syncPropLodFade();
       grass.setEnabled(effective.grassBlades);
       effectiveVersion += 1;
       // The ground a cell stands on follows the terrain settings: every built cell is
@@ -5573,6 +5606,7 @@ export function createThreeWorld(
     setAnchor(x, z) {
       anchorX = x;
       anchorZ = z;
+      syncPropLodFade();
       grass.setFocus(x, z);
       for (const object of groundAnchored) object.position.set(x, object.position.y, z);
     },
@@ -5687,6 +5721,7 @@ export function createThreeWorld(
       if (Math.abs(clamped - budgetScale) < 0.001) return;
       budgetScale = clamped;
       effective = resolveEffectiveRenderQuality(options, budgetScale);
+      syncPropLodFade();
       effectiveVersion += 1;
       forceRebuild = true;
       note('render', () => `render budget ${clamped.toFixed(2)}: building distance ${effective.buildingDistance} m, `

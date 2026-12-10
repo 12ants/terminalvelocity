@@ -28,12 +28,15 @@ describe('street stages in a world build', () => {
     const world = createThreeWorld(scene);
     world.setRenderOptions({ ...DEFAULT_RENDER_OPTIONS, quality: 'performance' });
     const data = emptyWorld();
-    // Twenty long streets 100-330m out, every one listed ahead of the street at the
-    // anchor, and between them far more lamps in range than the performance tier draws.
-    for (let index = 0; index < 20; index += 1) {
-      // Drawn with a vertex every 20m, the way the provider smooths real ways.
-      const points = Array.from({ length: 31 }, (_, step) => ({ x: -300 + step * 20, z: 100 + index * 12 }));
-      data.roads.push({ id: `far-${index}`, kind: 'minor', width: 6, points });
+    // Twenty-four non-overlapping streets 16-160m out on both sides of z=0, every one
+    // listed ahead of the street at the anchor, producing more lamps in range than the
+    // performance tier draws.
+    for (let index = 0; index < 12; index += 1) {
+      const z = 20 + index * 12;
+      for (const sign of [1, -1]) {
+        const points = Array.from({ length: 19 }, (_, step) => ({ x: -180 + step * 20, z: sign * z }));
+        data.roads.push({ id: `far-${sign > 0 ? 'n' : 's'}-${index}`, kind: 'minor', width: 6, points });
+      }
     }
     const here: WorldRoad = { id: 'here', kind: 'minor', width: 6, points: [{ x: -100, z: 0 }, { x: 100, z: 0 }] };
     data.roads.push(here);
@@ -85,10 +88,10 @@ describe('street stages in a world build', () => {
     const world = createThreeWorld(scene);
     const data = emptyWorld();
     data.roads.push(
-      { id: 'shore', kind: 'primary', width: 14, points: [{ x: -400, z: 0 }, { x: 400, z: 0 }] },
+      { id: 'shore', kind: 'primary', width: 14, points: [{ x: -700, z: 0 }, { x: 300, z: 0 }] },
       {
         id: 'span', kind: 'primary', width: 14, structure: 'bridge', layer: 1,
-        points: [{ x: -400, z: -200 }, { x: 400, z: -200 }],
+        points: [{ x: -700, z: -200 }, { x: 300, z: -200 }],
       },
     );
     // Open water from a metre past the shore road's north kerb. The bridge crosses only a
@@ -96,7 +99,7 @@ describe('street stages in a world build', () => {
     // shelter there, and only the bridge rule keeps one off the span.
     data.water.push({
       id: 'bay', kind: 'water',
-      rings: [[{ x: -500, z: 8 }, { x: 500, z: 8 }, { x: 500, z: 300 }, { x: -500, z: 300 }]],
+      rings: [[{ x: -800, z: 8 }, { x: 400, z: 8 }, { x: 400, z: 300 }, { x: -800, z: 300 }]],
     }, {
       id: 'channel', kind: 'water',
       rings: [[{ x: -30, z: -400 }, { x: 30, z: -400 }, { x: 30, z: -120 }, { x: -30, z: -120 }]],
@@ -109,6 +112,25 @@ describe('street stages in a world build', () => {
       // Only the dry kerb of the shore road: south of it, and well north of the channel.
       expect(shelter.position.z).toBeLessThan(0);
       expect(shelter.position.z).toBeGreaterThan(-100);
+    }
+  });
+
+  it('dissolves lights, trees and street props in with lodFade like near buildings', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = emptyWorld();
+    data.roads.push({ id: 'street', kind: 'minor', width: 6, points: [{ x: -200, z: 0 }, { x: 200, z: 0 }] });
+    data.parks.push({
+      id: 'wood', kind: 'wood',
+      rings: [[{ x: -80, z: 20 }, { x: 80, z: 20 }, { x: 80, z: 120 }, { x: -80, z: 120 }]],
+    });
+    world.replace(data);
+
+    for (const name of ['world:street-lights:poles', 'world:trees:trunks', 'world:objects:bench']) {
+      const mesh = scene.getObjectByName(name) as THREE.InstancedMesh;
+      expect(mesh, name).toBeInstanceOf(THREE.InstancedMesh);
+      const material = mesh.material as THREE.Material;
+      expect(material.customProgramCacheKey(), name).toContain('lodFade');
     }
   });
 });

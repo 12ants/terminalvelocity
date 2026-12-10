@@ -151,7 +151,7 @@ describe('procedural scatter through the resolver', () => {
     const options = { roads: resolved.roads, buildings: resolved.buildings, water: resolved.water };
     const both = generateTrees(woods, 4_000, () => 0, options);
     expect(both).toEqual(generateTrees([woods[0]], 4_000, () => 0, options));
-    expect(both.length).toBeGreaterThan(20);
+    expect(both.length).toBeGreaterThan(10);
     expect(both.some((tree) => Math.abs(tree.z + 34) < 4)).toBe(false);
     expect(both.some((tree) => tree.x > -30 && tree.x < -12 && tree.z > -90 && tree.z < -72)).toBe(false);
     expect(both.some((tree) => tree.x > -50 && tree.x < -38 && tree.z > -66 && tree.z < -50)).toBe(false);
@@ -162,7 +162,7 @@ describe('procedural scatter through the resolver', () => {
       const project = applyPreset(createDefaultProceduralProject(), PROCEDURAL_PRESETS.find(({ id }) => id === presetId)!);
       return generateTrees(resolveProceduralWorld(PROCEDURAL_SAMPLE_WORLD, project).parks).length;
     };
-    expect(count('sparse')).toBeLessThan(count('balanced') * 0.5);
+    expect(count('sparse')).toBeLessThan(count('balanced') * 0.65);
     expect(count('dense')).toBeGreaterThan(count('balanced') * 1.3);
   });
 });

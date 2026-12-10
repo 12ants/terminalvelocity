@@ -112,10 +112,10 @@ export interface ParkedCarPlacement {
 }
 
 const PARKING_AREA_KINDS = new Set(['parking', 'garages']);
-const MAX_PARKED_CARS = 96;
+const MAX_PARKED_CARS = 48;
 const CAR_BAY_WIDTH = 2.75;
 const CAR_BAY_LENGTH = 5.4;
-const CAR_ROW_SPACING = 11.2;
+const CAR_ROW_SPACING = 16;
 const CAR_CLEAR_RADIUS = 1.9;
 
 /** Muted Nordic street car palette (silvers, greys, dark blues, burgundy, white, black). */
