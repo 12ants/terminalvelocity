@@ -106,6 +106,7 @@ const LANDUSE_COLORS: Record<string, number> = {
   cemetery: 0x727e70, grave_yard: 0x727e70, allotments: 0x78846c,
   orchard: 0x718364, vineyard: 0x778466, farmland: 0x8a896e, farmyard: 0x878273,
   pitch: 0x6b846b, track: 0x837668, golf_course: 0x718669, playground: 0x7d8571,
+  swimming_pool: 0x3b9ab2,
   stadium: 0x778073, sports_centre: 0x778073,
   wetland: 0x6f7c71, marsh: 0x6f7c71, sand: 0x9c9680, beach: 0x9f9984,
   bare_rock: 0x84837e, rock: 0x84837e, scree: 0x83817c, quarry: 0x847f77, brownfield: 0x838076,
