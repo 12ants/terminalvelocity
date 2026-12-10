@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DIRECT_DRAG_DEAD_ZONE,
+  DIRECT_DRAG_RUN_MAGNITUDE,
   easeAngle,
   pointerViewOffset,
   resolveBlobbyControl,
+  resolveDirectDrag,
   type BlobbyControlInput,
   type BlobbyControlState,
 } from '@/game/player/blobControls';
@@ -206,5 +209,38 @@ describe('easeAngle', () => {
 
   it('snaps when given no time constant to ease over', () => {
     expect(easeAngle(0, 1, 1 / 60, 0)).toBe(1);
+  });
+});
+
+describe('resolveDirectDrag (the direct scheme, extracted from the runtime)', () => {
+  it('stands still inside the dead zone on both axes', () => {
+    const result = resolveDirectDrag({ x: 0.05, y: -0.08 });
+    expect(result.steer).toBeCloseTo(0, 9); // -0 is 0 here
+    expect(result.throttle).toBe(0);
+    expect(result.running).toBe(false);
+  });
+
+  it('ramps from zero at the zone edge instead of jumping to the edge value', () => {
+    // The hard cut this replaced handed back the full 0.08+ the instant the drag
+    // crossed the zone, so the gentlest possible drag was already a visible pace.
+    const justOut = resolveDirectDrag({ x: 0, y: DIRECT_DRAG_DEAD_ZONE + 0.01 });
+    expect(justOut.throttle).toBeGreaterThan(0);
+    expect(justOut.throttle).toBeLessThan(0.02);
+    const halfway = resolveDirectDrag({ x: 0, y: (1 + DIRECT_DRAG_DEAD_ZONE) / 2 });
+    expect(halfway.throttle).toBeCloseTo(0.5, 6);
+  });
+
+  it('reaches full deflection at the view edge and flips steer for a rightward drag', () => {
+    expect(resolveDirectDrag({ x: 0, y: 1 }).throttle).toBe(1);
+    expect(resolveDirectDrag({ x: 0, y: -1 }).throttle).toBe(-1);
+    expect(resolveDirectDrag({ x: 1, y: 0 }).steer).toBe(-1);
+    expect(resolveDirectDrag({ x: -1, y: 0 }).steer).toBe(1);
+  });
+
+  it('runs on the raw drag magnitude past the run threshold, zone or not', () => {
+    expect(resolveDirectDrag({ x: 0, y: DIRECT_DRAG_RUN_MAGNITUDE }).running).toBe(false);
+    expect(resolveDirectDrag({ x: 0, y: DIRECT_DRAG_RUN_MAGNITUDE + 0.01 }).running).toBe(true);
+    // Diagonal: each axis is modest, the magnitude is not.
+    expect(resolveDirectDrag({ x: 0.5, y: 0.5 }).running).toBe(true);
   });
 });

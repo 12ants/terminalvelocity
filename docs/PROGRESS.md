@@ -8,6 +8,15 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-10: the test suite brought up to the game as it stands: unit tests for the
+  surfaces that had none (multiplayer wire protocol, physics broadphase/raycast,
+  helicopter/airplane flight, spawnable-vehicle catalogue and doors, pavements and
+  the road-ribbon frame, ground draw-distance and landuse colours, Satie piano
+  pitches and score data), the blob's 'direct' drag dead zone ramped and extracted
+  into `blobControls.ts` with its own tests, a lean e2e that boards an ambient
+  parked car, drives it and leaves it, and the full-suite `findBy` timeout raised
+  in the test setup after the App map test flaked at 1 s under parallel load
+  ([log](logs/2026-12-10-tests-reflect-game.md)).
 - 2026-12-09: a teleport out of the world on screen loads the world round the destination at
   once and builds it ground-first: data and ground heights 5.1-5.7 s after the teleport
   (12.5 s before), ground in at 7.5 s, before anything over it
