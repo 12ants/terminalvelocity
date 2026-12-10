@@ -410,6 +410,8 @@ export default function App() {
   const [mode, setMode] = useState<PlayerMode>('car');
   /** Which spawned vehicle the player is in, mirrored from onVehicleKind like `mode`. */
   const [vehicleKind, setVehicleKind] = useState<GtaVehicleKind | null>(null);
+  /** Whether the active vehicle's headlights are on, mirrored from onHeadlights. */
+  const [headlightsOn, setHeadlightsOn] = useState(true);
   /** The mouse drag that aims the view: the pointer it belongs to and where it last was. */
   const lookDragRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -685,6 +687,7 @@ export default function App() {
         staminaSaveThrottleRef.current?.request();
       },
       onVehicleKind: setVehicleKind,
+      onHeadlights: setHeadlightsOn,
       onOpeningHold: announceOpeningHold,
       onPhoneFound: () => recordStoryFlags([PHONE_FOUND_FLAG]),
       onInspection: setInspectionHit,
@@ -1040,6 +1043,8 @@ export default function App() {
       if ((key === '1' || key === '2' || key === '3') && modeRef.current === 'foot') {
         runtimeRef.current?.selectWeapon(WEAPON_ORDER[Number(key) - 1]);
       }
+      // L: switches the active vehicle's headlights off or on.
+      if (key === 'l') runtimeRef.current?.toggleHeadlights();
       // K: enemies on or off, as the setting does; saved with it.
       if (key === 'k') setSettings((current) => ({ ...current, enemies: !current.enemies }));
     };
@@ -1297,6 +1302,7 @@ export default function App() {
     onHideHud: toggleAll,
     onEnemies: toggleEnemies,
     onInventory: () => toggleOverlay('inventory'),
+    onHeadlights: () => runtimeRef.current?.toggleHeadlights(),
   }), [cycleCamera, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies]);
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
@@ -1608,6 +1614,7 @@ export default function App() {
           actions={legendActions}
           weapon={combat?.weapon ?? null}
           enemiesOn={settings.enemies}
+          headlightsOn={headlightsOn}
         />
       ) : null}
 
@@ -2097,6 +2104,8 @@ export default function App() {
           onInspectHere={inspectHere}
           weapon={combat?.weapon ?? null}
           onCycleWeapon={() => runtimeRef.current?.cycleWeapon()}
+          headlightsOn={headlightsOn}
+          onToggleHeadlights={() => runtimeRef.current?.toggleHeadlights()}
         />
       ) : null}
 

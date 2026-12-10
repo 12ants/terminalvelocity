@@ -71,9 +71,27 @@ export function createTrainCarGeometry(kind: string): THREE.BufferGeometry {
   return merged;
 }
 
+/** Twin lamp lenses on the front of a lead car or the back of a tail car, in car space. */
+function createTrainLampPairGeometry(kind: string, end: 'front' | 'rear'): THREE.BufferGeometry {
+  const spec = trainSpec(kind);
+  const halfX = spec.width * (end === 'front' ? 0.3 : 0.32);
+  const y = UNDER_TOP + (end === 'front' ? 0.38 : 0.42);
+  const z = (end === 'front' ? 1 : -1) * (spec.carLength * 0.5 + 0.025);
+  const w = end === 'front' ? 0.28 : 0.24;
+  const h = end === 'front' ? 0.18 : 0.16;
+  const left = new THREE.BoxGeometry(w, h, 0.05).translate(halfX, y, z);
+  const right = new THREE.BoxGeometry(w, h, 0.05).translate(-halfX, y, z);
+  left.deleteAttribute('uv');
+  right.deleteAttribute('uv');
+  const merged = mergeGeometries([left, right])!;
+  left.dispose();
+  right.dispose();
+  return merged;
+}
+
 export interface TrainFleet {
   group: THREE.Group;
-  /** Shows exactly these cars. */
+  /** Shows exactly these cars, with lit headlights on lead cars and red tail lamps on rear cars. */
   update(cars: readonly TrainCarPlacement[]): void;
   dispose(): void;
 }
@@ -82,23 +100,49 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
   const group = new THREE.Group();
   group.name = 'trains';
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1 });
+  const headlightMaterial = new THREE.MeshStandardMaterial({
+    color: 0xfff2d6,
+    emissive: 0xffdfaa,
+    emissiveIntensity: 1.35,
+    toneMapped: false,
+  });
+  const taillightMaterial = new THREE.MeshStandardMaterial({
+    color: 0x7a1512,
+    emissive: 0xff2a18,
+    emissiveIntensity: 0.9,
+    toneMapped: false,
+  });
   const meshes = new Map<string, THREE.InstancedMesh>();
+  const headMeshes = new Map<string, THREE.InstancedMesh>();
+  const tailMeshes = new Map<string, THREE.InstancedMesh>();
   const geometries = new Map<string, THREE.BufferGeometry>();
+  const headGeometries = new Map<string, THREE.BufferGeometry>();
+  const tailGeometries = new Map<string, THREE.BufferGeometry>();
 
-  const meshFor = (kind: string, needed: number): THREE.InstancedMesh => {
-    const existing = meshes.get(kind);
+  const ensureInstanced = (
+    pool: Map<string, THREE.InstancedMesh>,
+    geoPool: Map<string, THREE.BufferGeometry>,
+    kind: string,
+    needed: number,
+    name: string,
+    mat: THREE.Material,
+    buildGeo: (k: string) => THREE.BufferGeometry,
+    castShadow: boolean,
+    minCap: number,
+  ): THREE.InstancedMesh => {
+    const existing = pool.get(kind);
     if (existing && existing.instanceMatrix.count >= needed) return existing;
-    let geometry = geometries.get(kind);
+    let geometry = geoPool.get(kind);
     if (!geometry) {
-      geometry = createTrainCarGeometry(kind);
-      geometries.set(kind, geometry);
+      geometry = buildGeo(kind);
+      geoPool.set(kind, geometry);
     }
-    const capacity = Math.max(initialCapacity, existing ? existing.instanceMatrix.count * 2 : 0, needed);
-    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
-    mesh.name = `trains:${kind}`;
+    const capacity = Math.max(minCap, existing ? existing.instanceMatrix.count * 2 : 0, needed);
+    const mesh = new THREE.InstancedMesh(geometry, mat, capacity);
+    mesh.name = name;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = castShadow;
     // Its instances move every frame over a run kilometres long: the bounds three keeps for
     // culling would be stale or the whole run's.
     mesh.frustumCulled = false;
@@ -108,7 +152,7 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
       existing.dispose();
     }
     group.add(mesh);
-    meshes.set(kind, mesh);
+    pool.set(kind, mesh);
     return mesh;
   };
 
@@ -135,29 +179,72 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
         if (!list.length) {
           const mesh = meshes.get(kind);
           if (mesh) mesh.count = 0;
+          const headMesh = headMeshes.get(kind);
+          if (headMesh) headMesh.count = 0;
+          const tailMesh = tailMeshes.get(kind);
+          if (tailMesh) tailMesh.count = 0;
           continue;
         }
-        const mesh = meshFor(kind, list.length);
+        const spec = trainSpec(kind);
+        const lastCarIndex = spec.cars - 1;
+        let headNeeded = 0;
+        let tailNeeded = 0;
+        for (const car of list) {
+          if (car.car === 0) headNeeded += 1;
+          if (car.car === lastCarIndex) tailNeeded += 1;
+        }
+        const mesh = ensureInstanced(meshes, geometries, kind, list.length, `trains:${kind}`, material, createTrainCarGeometry, true, initialCapacity);
+        const headMesh = headNeeded > 0
+          ? ensureInstanced(headMeshes, headGeometries, kind, headNeeded, `trains:${kind}:headlights`, headlightMaterial, (k) => createTrainLampPairGeometry(k, 'front'), false, 16)
+          : headMeshes.get(kind) ?? null;
+        const tailMesh = tailNeeded > 0
+          ? ensureInstanced(tailMeshes, tailGeometries, kind, tailNeeded, `trains:${kind}:taillights`, taillightMaterial, (k) => createTrainLampPairGeometry(k, 'rear'), false, 16)
+          : tailMeshes.get(kind) ?? null;
+
+        let headAt = 0;
+        let tailAt = 0;
         list.forEach((car, index) => {
           // Turned to its heading, then tipped about its own width: nose up on a climb.
           euler.set(-car.pitch, car.yaw, 0, 'YXZ');
           rotation.setFromEuler(euler);
           matrix.compose(position.set(car.x, car.y, car.z), rotation, scale);
           mesh.setMatrixAt(index, matrix);
+          if (headMesh && car.car === 0) {
+            headMesh.setMatrixAt(headAt, matrix);
+            headAt += 1;
+          }
+          if (tailMesh && car.car === lastCarIndex) {
+            tailMesh.setMatrixAt(tailAt, matrix);
+            tailAt += 1;
+          }
         });
         mesh.count = list.length;
         mesh.instanceMatrix.needsUpdate = true;
+        if (headMesh) {
+          headMesh.count = headAt;
+          if (headAt > 0) headMesh.instanceMatrix.needsUpdate = true;
+        }
+        if (tailMesh) {
+          tailMesh.count = tailAt;
+          if (tailAt > 0) tailMesh.instanceMatrix.needsUpdate = true;
+        }
       }
     },
     dispose() {
-      for (const mesh of meshes.values()) {
-        group.remove(mesh);
-        mesh.dispose();
+      for (const pool of [meshes, headMeshes, tailMeshes]) {
+        for (const mesh of pool.values()) {
+          group.remove(mesh);
+          mesh.dispose();
+        }
+        pool.clear();
       }
-      meshes.clear();
-      for (const geometry of geometries.values()) geometry.dispose();
-      geometries.clear();
+      for (const geoPool of [geometries, headGeometries, tailGeometries]) {
+        for (const geometry of geoPool.values()) geometry.dispose();
+        geoPool.clear();
+      }
       material.dispose();
+      headlightMaterial.dispose();
+      taillightMaterial.dispose();
     },
   };
 }

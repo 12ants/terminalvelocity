@@ -25,6 +25,8 @@ interface ControlLegendActions {
   onEnemies?: () => void;
   /** I: the inventory. */
   onInventory?: () => void;
+  /** L: vehicle headlights on or off. */
+  onHeadlights?: () => void;
 }
 
 /**
@@ -66,6 +68,7 @@ export function ControlLegend({
   actions,
   weapon = null,
   enemiesOn = false,
+  headlightsOn = true,
 }: {
   mode: PlayerMode;
   cameraMode: CameraMode;
@@ -76,6 +79,7 @@ export function ControlLegend({
   /** The weapon in hand, named on its chip, and with ATTACK beside it while drawn. */
   weapon?: WeaponKind | null;
   enemiesOn?: boolean;
+  headlightsOn?: boolean;
 }) {
   const camera = <Key keys="C" label={`CAMERA · ${CAMERA_LABELS[cameraMode].toUpperCase()}`} onPress={actions.onCamera} />;
   const hide = <Key keys="Z" label="HIDE HUD" onPress={actions.onHideHud} />;
@@ -90,6 +94,7 @@ export function ControlLegend({
     );
   }
   const getOut = <Key keys="E" label="GET OUT" onPress={actions.onInteract} />;
+  const lights = <Key keys="L" label={`LIGHTS · ${headlightsOn ? 'ON' : 'OFF'}`} onPress={actions.onHeadlights} />;
   let body: ReactNode;
   if (cameraMode === 'freecam') {
     body = (
@@ -116,20 +121,20 @@ export function ControlLegend({
     body = (
       <>
         <Key keys="SPACE" label="UP" /><Key keys="X" label="DOWN" /><Key keys="WS" label="LEAN" />
-        <Key keys="AD" label="TURN" /><Key keys="SHIFT" label="DASH" />{getOut}
+        <Key keys="AD" label="TURN" /><Key keys="SHIFT" label="DASH" />{lights}{getOut}
       </>
     );
   } else if (mode === 'vehicle' && vehicleKind === 'airplane') {
     body = (
       <>
         <Key keys="SHIFT" label="THROTTLE" /><Key keys="WS" label="PITCH" /><Key keys="AD" label="ROLL" />
-        <Key keys="SPACE" label="BRAKE" />{getOut}
+        <Key keys="SPACE" label="BRAKE" />{lights}{getOut}
       </>
     );
   } else if (mode === 'vehicle') {
     body = (
       <>
-        <Key keys="WASD" label="DRIVE" /><Key keys="SHIFT" label="BOOST" /><Key keys="SPACE" label="BRAKE" />{getOut}
+        <Key keys="WASD" label="DRIVE" /><Key keys="SHIFT" label="BOOST" /><Key keys="SPACE" label="HANDBRAKE" />{lights}{getOut}
       </>
     );
   } else if (mode === 'blob') {
@@ -155,7 +160,7 @@ export function ControlLegend({
       </>
     );
   } else {
-    body = <><Key keys="WASD" label="DRIVE" /><Key keys="SHIFT" label="BOOST" />{getOut}</>;
+    body = <><Key keys="WASD" label="DRIVE" /><Key keys="SHIFT" label="BOOST" /><Key keys="SPACE" label="HANDBRAKE" />{lights}{getOut}</>;
   }
   return (
     <div className="control-hint">

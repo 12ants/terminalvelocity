@@ -41,6 +41,10 @@ interface TouchControlsProps {
   weapon?: WeaponKind | null;
   /** The weapon button: holstered, crowbar, pistol, shotgun, holstered. */
   onCycleWeapon?: () => void;
+  /** Whether the active vehicle's headlights are currently on. */
+  headlightsOn?: boolean;
+  /** Toggles the active vehicle's headlights while driving or flying. */
+  onToggleHeadlights?: () => void;
 }
 
 /** The interact button's word for a prompt: its verb, which is all a thumb-sized button
@@ -204,6 +208,8 @@ export function TouchControls({
   onInspectHere,
   weapon = null,
   onCycleWeapon,
+  headlightsOn = true,
+  onToggleHeadlights,
 }: TouchControlsProps) {
   useEffect(() => {
     document.addEventListener('visibilitychange', onRelease);
@@ -263,7 +269,8 @@ export function TouchControls({
   else if (mode === 'horse') use = <HoldButton label="Walk" onChange={hold('crouch')}>WALK</HoldButton>;
   else if (mode === 'bus' || mode === 'train') use = null;
   else if (handling === 'helicopter') use = <HoldButton label="Descend" onChange={hold('crouch')}>DOWN</HoldButton>;
-  else use = <HoldButton label="Brake" onChange={hold('brake')}>BRAKE</HoldButton>;
+  else if (handling === 'airplane') use = <HoldButton label="Brake" onChange={hold('brake')}>BRAKE</HoldButton>;
+  else use = <HoldButton label="Handbrake" onChange={hold('brake')}><span>HAND</span><span>BRAKE</span></HoldButton>;
 
   const runLabel = walking || mode === 'bus' ? ['Run', 'RUN']
     : mode === 'horse' ? ['Canter', 'CANTER']
@@ -277,6 +284,19 @@ export function TouchControls({
   else if (handling === 'helicopter') {
     jump = <HoldButton label="Ascend" className="touch-button touch-jump" onChange={hold('jump')}>UP</HoldButton>;
   }
+
+  const lightsButton = !freecam && (mode === 'car' || mode === 'vehicle') && onToggleHeadlights ? (
+    <button
+      type="button"
+      className="touch-button"
+      aria-label={headlightsOn ? 'Turn headlights off' : 'Turn headlights on'}
+      aria-pressed={headlightsOn}
+      onClick={onToggleHeadlights}
+    >
+      <span>LIGHTS</span>
+      <span>{headlightsOn ? 'ON' : 'OFF'}</span>
+    </button>
+  ) : null;
 
   // On foot: the weapon button names what is in hand (ARM when nothing is), and FIRE is up
   // while something is. Not for the blob, which has no hands.
@@ -304,6 +324,7 @@ export function TouchControls({
           <button type="button" className="touch-button" aria-label="Inspect here" onClick={onInspectHere}>INSPECT</button>
         ) : null}
         {enter}
+        {lightsButton}
         {fire}
         {weaponButton}
         {use}

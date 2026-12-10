@@ -6,11 +6,11 @@ import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 
 /** What each vehicle is flown or driven with, as the menu tells it before you get in. */
 const HOW_TO: Record<GtaVehicleKind, string> = {
-  sedan: 'WASD drive, Shift boost, Space brake',
-  helicopter: 'Space up, X down, W/S lean, A/D turn, Shift dash',
-  airplane: 'Shift throttle, W/S pitch, A/D roll, Space brake',
+  sedan: 'WASD drive, Shift boost, Space handbrake, L lights',
+  helicopter: 'Space up, X down, W/S lean, A/D turn, Shift dash, L lights',
+  airplane: 'Shift throttle, W/S pitch, A/D roll, Space brake, L lights',
   winnebago: 'E at its side door to step in, E at the wheel to drive',
-  traffic: 'WASD drive, Shift boost, Space brake',
+  traffic: 'WASD drive, Shift boost, Space handbrake, L lights',
 };
 
 const LIBRARY_NAMES = libraryModelNames();
@@ -45,7 +45,7 @@ export function VehicleSpawnMenu({
       <p>Parks in front of you. Walk up to it and press E, or tap ENTER, to get in.</p>
       <div className="render-options">
         <div className="render-option">
-          <span>Car<small>WASD drive, Shift boost</small></span>
+          <span>Car<small>WASD drive, Shift boost, Space handbrake, L lights</small></span>
           <button type="button" aria-label="Spawn Car" onClick={onSpawnCar}>Spawn</button>
         </div>
         <div className="render-option">

@@ -290,29 +290,39 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
         wheel.forwardSpeed = _velocity.dot(_forward);
         const lateralSpeed = _velocity.dot(_side);
         wheel.slipSpeed = Math.abs(lateralSpeed);
-        wheel.roll += (wheel.forwardSpeed / spec.radius) * dt;
+        const locked = handbrake && spec.handbraked !== false;
+        if (!locked) wheel.roll += (wheel.forwardSpeed / spec.radius) * dt;
 
         // Coulomb limit for this tyre this tick: grip times the load the strut carries.
         const gripImpulse = spec.grip * wheel.load * dt;
 
         // Lateral: drive the sideways slip to zero, up to the grip limit. Past it the
-        // tyre is sliding, and the vehicle slides with it.
+        // tyre is sliding, and the vehicle slides with it. A locked wheel at speed cannot
+        // roll, so its contact patch skids against its 2D slip vector rather than spending
+        // the whole friction budget on lateral tracking first; that loss of rear lateral
+        // grip is what lets the handbrake swing the tail round, while near standstill full
+        // static grip still holds a parked car on a camber.
+        const slipSpeed2D = Math.hypot(wheel.forwardSpeed, lateralSpeed);
+        const lateralLimit = locked && slipSpeed2D > 0.5
+          ? gripImpulse * (Math.abs(lateralSpeed) / slipSpeed2D) * 0.85
+          : gripImpulse;
         let lateralImpulse = 0;
         const lateralMass = effectiveMassAt(chassis, wheel.contactPoint, _side);
         if (lateralMass > 0) {
           const wanted = -lateralSpeed / lateralMass;
-          lateralImpulse = THREE.MathUtils.clamp(wanted, -gripImpulse, gripImpulse);
+          lateralImpulse = THREE.MathUtils.clamp(wanted, -lateralLimit, lateralLimit);
           _impulse.copy(_side).multiplyScalar(lateralImpulse);
           applyImpulseWithRollInfluence(chassis, _impulse, wheel.contactPoint, spec.rollInfluence);
         }
 
         // Longitudinal: drive, then brake. Both share this tyre's one grip budget with
-        // the lateral force above — whatever cornering has already spent is not available
-        // to accelerate or brake with, which is why hard braking mid-corner washes the
-        // front out and why a spinning wheel will not steer.
-        const remaining = Math.max(0, gripImpulse - Math.abs(lateralImpulse));
-        let longitudinal = spec.driven ? (engineForce / drivenCount) * dt : 0;
-        const stopping = handbrake && spec.handbraked !== false ? Number.POSITIVE_INFINITY : brakeForce * spec.brakeShare * dt;
+        // the lateral force above, so whatever cornering has already spent is not available
+        // to accelerate or brake with.
+        const remaining = locked && slipSpeed2D > 0.5
+          ? Math.sqrt(Math.max(0, gripImpulse * gripImpulse - lateralImpulse * lateralImpulse))
+          : Math.max(0, gripImpulse - Math.abs(lateralImpulse));
+        let longitudinal = spec.driven && !locked ? (engineForce / drivenCount) * dt : 0;
+        const stopping = locked ? Number.POSITIVE_INFINITY : brakeForce * spec.brakeShare * dt;
         if (stopping > 0) {
           const longitudinalMass = effectiveMassAt(chassis, wheel.contactPoint, _forward);
           if (longitudinalMass > 0) {
