@@ -30,6 +30,17 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   ([log](../logs/2026-12-08-ramp-ends-railings-deck-curves.md)): grade bends off the ground
   are rounded (`deckCurves.ts`); the north carriageways' creases went from 14 (up to 0.086)
   to 3 (at most 0.043).
+- **Deck sheet cells cancel over seams** (2026-12-09,
+  [log](../logs/2026-12-09-ground-worker-sidewalks-bridge-decks.md)). A sheet is cut at each
+  way's samples by one cell per way for every other stretch; where two ways' cells overlap
+  over a seam they cancel under the partition's even-odd rule, and a piece runs from one
+  way's kerb to the other's. The top is now fitted to the blend (5 cm), which splits those
+  pieces, and doubled central Stockholm's deck triangles (21,500 to 47,000). Cuts that
+  survive the overlap would let the fit split far less.
+- **Tunnel digs make V troughs in bridge ramps** at Tegelbacken (2026-12-09): four trunk
+  ways tagged bridge are dug into the Klara tunnel's approach, at the road grade down and
+  up again (a 12% change of grade at the bottom). `deckCurves.ts` rounds only bends off
+  the ground; rounding a dug sag would raise its bottom into the dig's cap.
 - **Plain ways crossing at two heights off the ground** (seen 2026-12-08 at Västerbron
   north, about (-8218, -1069); re-measured 2026-12-09). Not two bridges, as first noted:
   footway 45188260 and road 13000 are both plain layer-0 ways that the approach ramp lifted
@@ -41,7 +52,17 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   2,760 m; 611 m to 1,053 m over 1.5 m) while leaving 8 of the 11. Several are ways that
   end just on another (under `CROSSING_END_TOUCH`), a T-junction without a node. A fix
   wants the lift to fall off from the crossing rather than raise whole segments, or the
-  ramp's propagation to stop at paths that are not its own sidewalks.
+  ramp's propagation to stop at paths that are not its own sidewalks. A steeper grade for
+  every path leaving a ramp (12% against the roads' 6%) was tried on 2026-12-09 and
+  reverted: it halved the lifted path (1,867 m to 1,014 m over 0.5 m) but left the 11
+  crossings at 11, and the sidewalks mapped as their own ways beside the raised road
+  dropped off it, baring the road's side. Telling a sidewalk from a park path needs a test
+  of its own (the tiles carry no `footway=sidewalk`), such as running beside a carriageway
+  for most of its length. That test is in since 2026-12-09
+  ([log](../logs/2026-12-09-sidewalks-and-park-paths.md)): a path that is not a sidewalk
+  leaves a ramp at 12%, which took the lifted path round Västerbron north from 1,867 m to
+  1,362 m and the crossings from 11 to 10, the worst 2.5 m apart gone. The rest are the
+  crossings themselves, still to do.
 - ~~**Decks and ribbons over the ground's own carriageway**~~ Fixed 2026-12-07
   ([log](../logs/2026-12-07-decks-colliders-railings.md)): a ramp's deck and ribbon are
   drawn only where it leaves the ground (`offGradeSpans`); railings are cut into sections

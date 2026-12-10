@@ -75,15 +75,23 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   `orderRoadDrawing` for the largest bucket (11-25 ms), the water loop's cold first run
   (~68 ms, warm ~25 ms), `indexRoads` (11-12 ms measured here), and the deck quad
   index's grid filing (5-20 ms in the earlier measurement).
-- **A small sidewalk cut can still take about 110 ms** (`polygonOps.ts`'s
-  `partitionPolygons`): Clipper's strictly-simple pass, which splits outlines pinched where
-  two contours cross, is quadratic in the pieces, and neighbouring landuse patches that share
-  stretches of edge make many (central Sydney: 90 by 128 m, 18 curves, 39 shared edges; 9 ms
-  without the pass). Since 2026-11-28 a big partition is cut into 96 m cells and doubled
-  contours are dropped,
-  but cells do not help one this small, and 398 of 1,145 pieces in a deck at Sergels torg are
-  pinched, so running the pass only when needed saves nothing. Splitting pinches ourselves
-  would.
+- ~~**A small sidewalk cut can still take about 110 ms**~~ Not worth fixing since
+  2026-12-09 (`docs/logs/2026-12-09-faster-ground-and-road-build.md`): with Clipper compiled
+  to WebAssembly, the strictly-simple pass in `partitionPolygons` (which splits outlines
+  pinched where two contours cross, quadratic in the pieces) costs 29 ms of a whole Nacka
+  build and 42 ms of a 6 s Sergels torg build, under 1%. Splitting pinches ourselves would
+  save less than that, at the risk of a triangle across a curve.
+- **What is left of a streamed rebuild's main-thread time needs the ground's heights**
+  (2026-12-09, `docs/logs/2026-12-09-faster-ground-and-road-build.md`). The road surface's
+  tiles are planned in workers while the build draws the decks; every Clipper call still
+  on the main thread comes to about 185 ms of a teleport's rebuild (the sidewalk tiles
+  20 ms of it). The stages that lead now are the deck sheets (339 ms, mostly their sidewalks
+  and slabs triangulated onto the ground; since 2026-12-09 their top is fitted to its
+  heights, 8% more over central Stockholm's 24 sheets), the parks' drape onto the elevation lattice
+  (216 + 160 ms) and the surface's triangulation over the banks (198 ms), each asking the
+  ground's heights as it goes. Moving them off the main thread means handing a worker the
+  elevation lattice and the relief. Measured under SwiftShader only, where the workers
+  compete with the renderer for the same cores.
 - **No hardware capture of the opening load's shader timeline.** Every figure so far is
   SwiftShader, which compiles one program at a time.
 - **Draw calls at balanced quality** (1072 for 225 buildings, 3221 roads, 949 parks, before

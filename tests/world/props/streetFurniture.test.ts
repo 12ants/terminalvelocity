@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PavementOccupancy } from '@/world/props/pavementOccupancy';
-import { generateStreetFurniture, MAX_GENERATED_FURNITURE, objectYaw } from '@/world/props/streetFurniture';
+import { FURNITURE_SPACING, generateStreetFurniture, MAX_GENERATED_FURNITURE, objectYaw } from '@/world/props/streetFurniture';
 import type { WorldData, WorldObject } from '@/world/types';
 
 const ring = (x: number, z: number, size: number) => [
@@ -73,8 +73,8 @@ describe('street furniture placement', () => {
     const kept = generate(data, 200000);
     expect(kept).toHaveLength(MAX_GENERATED_FURNITURE);
     const furthestKept = Math.max(...kept.map((object) => Math.hypot(object.point.x, object.point.z)));
-    // Ninety metres between placements, so the nearest cap's worth reaches about this far.
-    expect(furthestKept).toBeLessThan(MAX_GENERATED_FURNITURE * 90 + 200);
+    // FURNITURE_SPACING metres between placements, so the nearest cap's worth reaches about this far.
+    expect(furthestKept).toBeLessThan(MAX_GENERATED_FURNITURE * FURNITURE_SPACING + 200);
   });
   it('furnishes OpenMapTiles\' `minor` streets exactly like the residential ones they are', () => {
     const residential = generate(fixture());
@@ -100,9 +100,9 @@ describe('street furniture placement', () => {
       data.parks = [];
       data.roads = [{
         id: direction, kind: 'residential', width: 6,
-        points: direction === 'north-south' ? [{ x: 0, z: 0 }, { x: 0, z: 800 }] : [{ x: 0, z: 0 }, { x: 800, z: 0 }],
+        points: direction === 'north-south' ? [{ x: 0, z: 0 }, { x: 0, z: 1000 }] : [{ x: 0, z: 0 }, { x: 1000, z: 0 }],
       }];
-      const benches = generate(data).filter((object) => object.kind === 'bench');
+      const benches = generate(data, 1000).filter((object) => object.kind === 'bench');
       expect(benches.length).toBeGreaterThan(1);
       for (const bench of benches) {
         const yaw = objectYaw(bench);

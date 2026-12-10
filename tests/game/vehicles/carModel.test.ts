@@ -8,59 +8,57 @@ const DAY = { nightFactor: 0, braking: false, reversing: false };
 const NIGHT = { nightFactor: 1, braking: false, reversing: false };
 
 describe('car brake detection', () => {
-  it('lights the brakes when the brake is applied at speed', () => {
+  it('lights the brakes whenever the driver holds the handbrake, moving or at rest', () => {
     expect(isCarBraking(true, 0, 12)).toBe(true);
     expect(isCarBraking(true, 0, -3)).toBe(true);
+    expect(isCarBraking(true, 0, 0)).toBe(true);
   });
 
-  it('leaves them off when the brake is held on an already-stopped car', () => {
-    // Sitting still with a foot on the pedal is not a signal anyone behind needs, and
-    // a parked car glowing red all night reads as broken.
-    expect(isCarBraking(true, 0, 0)).toBe(false);
-  });
-
-  it('lights them when reverse is selected while still rolling forwards', () => {
-    // In these controls that is how you stop hard without the brake key, so a following
-    // driver has exactly as much right to see it.
+  it('lights them when throttle opposes rolling motion', () => {
     expect(isCarBraking(false, -1, 8)).toBe(true);
+    expect(isCarBraking(false, 1, -4)).toBe(true);
   });
 
   it('leaves them off for coasting and for reversing proper', () => {
     expect(isCarBraking(false, 0, 12)).toBe(false);
     expect(isCarBraking(false, 1, 12)).toBe(false);
     expect(isCarBraking(false, -1, -4)).toBe(false);
+    expect(isCarBraking(false, -1, 0)).toBe(false);
   });
 });
 
 describe('car lights', () => {
-  it('keeps the headlights off and dark in daylight', () => {
+  it('has headlights and tail lamps on by default in daylight as well as at night', () => {
     const model = createCarModel();
-    setCarLights(model, DAY);
-    expect(model.headlights[0].intensity).toBe(0);
-    expect(model.headlights[1].intensity).toBe(0);
-    expect(model.headlightLensMaterial.emissiveIntensity).toBe(0);
-    expect(model.tailLensMaterial.emissiveIntensity).toBe(0);
-  });
-
-  it('brings the headlights and tail lamps up together after dark', () => {
-    const model = createCarModel();
-    setCarLights(model, NIGHT);
     expect(model.headlights[0].intensity).toBeGreaterThan(0);
+    expect(model.headlightLensMaterial.emissiveIntensity).toBeGreaterThan(0);
+
+    setCarLights(model, DAY);
+    const dayBeam = model.headlights[0].intensity;
+    expect(dayBeam).toBeGreaterThan(0);
+    expect(model.headlights[1].intensity).toBe(dayBeam);
+    expect(model.headlightLensMaterial.emissiveIntensity).toBeGreaterThan(0);
+    expect(model.tailLensMaterial.emissiveIntensity).toBeGreaterThan(0);
+
+    setCarLights(model, NIGHT);
+    expect(model.headlights[0].intensity).toBeGreaterThan(dayBeam);
     expect(model.headlightLensMaterial.emissiveIntensity).toBeGreaterThan(0);
     expect(model.tailLensMaterial.emissiveIntensity).toBeGreaterThan(0);
   });
 
-  it('waits for dusk rather than fading the headlights up from noon', () => {
+  it('switches headlights and tail lamps off when toggled off, while keeping brake lamps working', () => {
     const model = createCarModel();
-    setCarLights(model, { ...DAY, nightFactor: 0.2 });
+    setCarLights(model, { ...NIGHT, headlights: false });
     expect(model.headlights[0].intensity).toBe(0);
-    setCarLights(model, { ...DAY, nightFactor: 0.5 });
-    expect(model.headlights[0].intensity).toBeGreaterThan(0);
+    expect(model.headlights[1].intensity).toBe(0);
+    expect(model.headlightLensMaterial.emissiveIntensity).toBe(0);
+    expect(model.tailLensMaterial.emissiveIntensity).toBe(0);
+
+    setCarLights(model, { ...NIGHT, headlights: false, braking: true });
+    expect(model.tailLensMaterial.emissiveIntensity).toBeGreaterThan(0);
   });
 
   it('lights the brakes at noon as readily as at midnight', () => {
-    // A brake light that only worked after dark would be the one obviously wrong thing
-    // about the car.
     const model = createCarModel();
     setCarLights(model, { ...DAY, braking: true });
     const byDay = model.tailLensMaterial.emissiveIntensity;

@@ -12,14 +12,14 @@ const straight = (kind: string, length = 1000, width = 10): WorldRoad => ({
 
 describe('generateBusStops', () => {
   it('stands no shelter beside a stretch of road lifted off the ground', () => {
-    // A ramp up to a bridge is not tagged as one: from 300m to 700m along this way it is a
+    // A ramp up to a bridge is not tagged as one: from 500m to 1000m along this way it is a
     // deck, and a shelter beside it stood at street level under the road it served.
-    const road: WorldRoad = { id: 'ramp', kind: 'primary', width: 10, points: [{ x: 0, z: 0 }, { x: 0, z: 1000 }] };
+    const road: WorldRoad = { id: 'ramp', kind: 'primary', width: 10, points: [{ x: 0, z: 0 }, { x: 0, z: 1500 }] };
     const everywhere = generateBusStops([road]);
-    expect(everywhere.some((stop) => stop.z > 300 && stop.z < 700)).toBe(true);
-    const lifted = generateBusStops([road], [], [], (_road, along) => along > 300 && along < 700);
+    expect(everywhere.some((stop) => stop.z > 500 && stop.z < 1000)).toBe(true);
+    const lifted = generateBusStops([road], [], [], (_road, along) => along > 500 && along < 1000);
     expect(lifted.length).toBeGreaterThan(0);
-    expect(lifted.some((stop) => stop.z > 300 && stop.z < 700)).toBe(false);
+    expect(lifted.some((stop) => stop.z > 500 && stop.z < 1000)).toBe(false);
   });
 
   it('places shelters at a fixed spacing, offset half a spacing from the road start', () => {
@@ -177,10 +177,11 @@ describe('generateBusStops', () => {
   });
 
   describe('beside what already stands there', () => {
-    // A primary road 10m wide: the first shelter is due 160m in, 8.2m off the centreline.
+    // A primary road 10m wide: the first shelter is due BUS_STOP_SPACING / 2 in, 8.2m off the centreline.
+    const firstX = BUS_STOP_SPACING / 2;
     const route = straight('primary', 1000, 10);
     const tree = (overrides: Partial<TreePlacement>): TreePlacement => ({
-      x: 160, z: 8.2, y: 0, kind: 'broadleaf', height: 12, radius: 3, yaw: 0, tint: 0, ...overrides,
+      x: firstX, z: 8.2, y: 0, kind: 'broadleaf', height: 12, radius: 3, yaw: 0, tint: 0, ...overrides,
     });
     const firstAmong = (...trees: TreePlacement[]) => {
       const occupancy = new PavementOccupancy();
@@ -189,17 +190,17 @@ describe('generateBusStops', () => {
     };
 
     it('moves a shelter along the kerb off a street tree\'s trunk', () => {
-      expect(generateBusStops([route])[0]).toMatchObject({ x: 160, z: 8.2 });
+      expect(generateBusStops([route])[0]).toMatchObject({ x: firstX, z: 8.2 });
       const moved = firstAmong(tree({}));
-      expect(moved.x).toBeCloseTo(164, 9);
+      expect(moved.x).toBeCloseTo(firstX + 4, 9);
       expect(moved.z).toBeCloseTo(8.2, 9);
     });
 
     it('keeps a shelter out of a spruce\'s skirt, and stands it under a tall lime', () => {
       // Both trees 3m behind the shelter: the spruce's cone comes down to 1.8m and reaches
       // 2.5m out, over the roof; the lime's crown starts at 6.4m.
-      expect(firstAmong(tree({ kind: 'needleleaf', height: 10, radius: 2.5, z: 11.2 })).x).toBeCloseTo(164, 9);
-      expect(firstAmong(tree({ height: 14, radius: 3, z: 11.2 })).x).toBe(160);
+      expect(firstAmong(tree({ kind: 'needleleaf', height: 10, radius: 2.5, z: 11.2 })).x).toBeCloseTo(firstX + 4, 9);
+      expect(firstAmong(tree({ height: 14, radius: 3, z: 11.2 })).x).toBe(firstX);
     });
 
     it('adds its whole length to the occupancy it is handed', () => {

@@ -147,7 +147,7 @@ const quarter = (angle: number) => ((angle % (Math.PI / 2)) + Math.PI / 2) % (Ma
 
 /** The frame most of the outline's length is square to: the length-weighted mean of the
  * edge directions, mod 90 degrees, that fall within a degree of the best supported one. */
-function dominantFrame(ring: readonly LocalPoint[]): number {
+export function dominantFrame(ring: readonly LocalPoint[]): number {
   const edges = ring.map((point, index) => {
     const next = ring[(index + 1) % ring.length];
     return { angle: quarter(Math.atan2(next.z - point.z, next.x - point.x)), length: distance(point, next) };

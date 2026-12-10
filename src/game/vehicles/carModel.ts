@@ -47,17 +47,18 @@ export interface CarModel {
   reverseLensMaterial: THREE.MeshStandardMaterial;
 }
 
-/** Peak headlight intensity at full night. */
+/** Peak headlight intensity at full night, with a daytime floor so dipped beams remain
+ * active in tunnels, under bridges and on shaded walls by day. */
 const HEADLIGHT_INTENSITY = 26;
-/** Headlights come on at dusk rather than tracking the night factor from zero — a car
- * with its lights faintly on all afternoon looks broken, not subtle. */
-const HEADLIGHT_THRESHOLD = 0.3;
+const HEADLIGHT_DAY_FACTOR = 0.55;
 const HEADLIGHT_LENS_EMISSIVE = 1.5;
+const HEADLIGHT_LENS_DAY_FACTOR = 0.75;
 
 /** Tail lamps: on with the headlights, dim. Brake lamps: the same lenses at roughly
  * four times that, which is about the ratio a real tail/brake filament pair runs at and
- * is what makes a brake application readable from behind at night. */
+ * is what makes a brake application readable from behind. */
 const TAIL_EMISSIVE = 0.5;
+const TAIL_DAY_FACTOR = 0.7;
 const BRAKE_EMISSIVE = 2.2;
 const REVERSE_EMISSIVE = 1.6;
 
@@ -175,6 +176,7 @@ export function createCarModel(): CarModel {
   }
   group.add(shell);
   carPresence.set(model, { body: shell, shown: true });
+  setCarLights(model, { nightFactor: 0, braking: false, reversing: false, headlights: true });
   return model;
 }
 
@@ -195,50 +197,60 @@ export function setCarShown(model: CarModel, shown: boolean): void {
   if (!presence) return;
   presence.shown = shown;
   presence.body.visible = shown;
-  if (!shown) for (const light of model.headlights) light.intensity = 0;
+  if (!shown) {
+    for (const light of model.headlights) light.intensity = 0;
+    model.headlightLensMaterial.emissiveIntensity = 0;
+    model.tailLensMaterial.emissiveIntensity = 0;
+    model.reverseLensMaterial.emissiveIntensity = 0;
+  }
 }
 
 /**
- * Whether the brake lamps should be lit, given the driver's inputs and how fast the car
- * is going.
+ * Whether a driven road vehicle's brake lamps should be lit, given the driver's inputs
+ * and signed forward speed.
  *
- * Two things light them, matching the two ways this car actually sheds speed: the brake
- * input, and selecting reverse while still rolling forwards — which in these controls is
- * how you stop hard without the brake key, and which a following driver has exactly as
- * much right to see. Coasting does not, on either count: lift-off is not braking, and a
- * car whose brake lights came on every time you released the throttle would be the
- * annoying one in traffic.
+ * Callers gate this on a driver actually being at the wheel, so holding the handbrake
+ * (`brake`) lights the brake lamps even at a standstill, while opposing throttle (`S`
+ * while rolling forward, or `W` while rolling backward) lights them until the vehicle
+ * slows below rolling speed. Coasting does not.
  */
 export function isCarBraking(brake: boolean, forward: number, velocity: number): boolean {
-  if (brake && Math.abs(velocity) > 0.1) return true;
-  return forward < 0 && velocity > 0.5;
+  if (brake) return true;
+  if (forward < 0 && velocity > 0.5) return true;
+  return forward > 0 && velocity < -0.5;
 }
 
-interface CarLightState {
-  /** 0 in daylight, 1 at full night — the same value the sky and the bus run on. */
+export interface CarLightState {
+  /** 0 in daylight, 1 at full night, the same value the sky and the bus run on. */
   nightFactor: number;
   braking: boolean;
   reversing: boolean;
+  /** Dipped headlights and tail lamps, on by default day and night unless switched off. */
+  headlights?: boolean;
 }
 
 /**
  * Drives every lamp on the car from one call per frame.
  *
- * Brake lights are deliberately independent of `nightFactor`: they are as much a signal
- * at noon as at midnight, and a brake light that only worked after dark would be the
- * one obviously wrong thing about the car.
+ * Headlights default to on at all hours (like Swedish daytime running lights) and can be
+ * toggled off by the driver; brake and reverse lamps remain active regardless of the
+ * headlight switch.
  */
 export function setCarLights(model: CarModel, state: CarLightState): void {
   const night = Math.max(0, Math.min(1, state.nightFactor));
   // A hidden car's headlights stay in the scene (setCarShown) and must stay dark there.
-  const headlightsOn = (carPresence.get(model)?.shown ?? true) && night >= HEADLIGHT_THRESHOLD;
+  const shown = carPresence.get(model)?.shown ?? true;
+  const headlightsOn = shown && (state.headlights ?? true);
+  const beamScale = HEADLIGHT_DAY_FACTOR + (1 - HEADLIGHT_DAY_FACTOR) * night;
+  const lensScale = HEADLIGHT_LENS_DAY_FACTOR + (1 - HEADLIGHT_LENS_DAY_FACTOR) * night;
+  const tailScale = TAIL_DAY_FACTOR + (1 - TAIL_DAY_FACTOR) * night;
 
-  const intensity = headlightsOn ? HEADLIGHT_INTENSITY * night : 0;
+  const intensity = headlightsOn ? HEADLIGHT_INTENSITY * beamScale : 0;
   for (const light of model.headlights) light.intensity = intensity;
-  model.headlightLensMaterial.emissiveIntensity = headlightsOn ? HEADLIGHT_LENS_EMISSIVE * night : 0;
+  model.headlightLensMaterial.emissiveIntensity = headlightsOn ? HEADLIGHT_LENS_EMISSIVE * lensScale : 0;
 
-  model.tailLensMaterial.emissiveIntensity = state.braking
-    ? BRAKE_EMISSIVE
-    : headlightsOn ? TAIL_EMISSIVE * night : 0;
-  model.reverseLensMaterial.emissiveIntensity = state.reversing ? REVERSE_EMISSIVE : 0;
+  model.tailLensMaterial.emissiveIntensity = !shown ? 0
+    : state.braking ? BRAKE_EMISSIVE
+      : headlightsOn ? TAIL_EMISSIVE * tailScale : 0;
+  model.reverseLensMaterial.emissiveIntensity = shown && state.reversing ? REVERSE_EMISSIVE : 0;
 }

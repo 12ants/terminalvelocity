@@ -25,6 +25,7 @@ const DISTANCES: Choice<ViewDistance>[] = [
   { value: 'near', label: 'Near' }, { value: 'medium', label: 'Medium' }, { value: 'far', label: 'Far' },
 ];
 const GROUND: Choice<GroundDetail>[] = [
+  { value: 'low', label: 'Low' },
   { value: 'coarse', label: 'Coarse' },
   { value: 'fine', label: 'Fine' },
   { value: 'ultra', label: 'Ultra' },
@@ -69,7 +70,7 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
       <ChoiceRow label="Detail distance" hint="lamps, benches and signs along the streets" choices={DISTANCES} value={renderOptions.detailDistance} onPick={(detailDistance) => set({ detailDistance })} />
       <ChoiceRow label="Full facades" hint="how much of that the buildings are drawn in full" choices={DISTANCES} value={renderOptions.facadeDistance} onPick={(facadeDistance) => set({ facadeDistance })} />
       <ChoiceRow label="Distant buildings" hint="each one's own windows and shop, or a plain grid" choices={DISTANT} value={renderOptions.distantBuildings} onPick={(distantBuildings) => set({ distantBuildings })} />
-      <ChoiceRow label="Ground detail" hint="nested hills grid: 8/16m, 4/8m or 2/8m; reloads the place" choices={GROUND} value={renderOptions.groundDetail} onPick={(groundDetail) => set({ groundDetail })} />
+      <ChoiceRow label="Ground detail" hint="hills grid: 64m, 16/32m, 8/16m or 4/8m; reloads the place" choices={GROUND} value={renderOptions.groundDetail} onPick={(groundDetail) => set({ groundDetail })} />
       <ChoiceRow
         label="Props"
         hint="benches and bins along the streets"

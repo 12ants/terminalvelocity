@@ -27,7 +27,7 @@ const MAILBOX_ROAD_KINDS: ReadonlySet<string> = new Set([...PEDESTRIAN_STREET_KI
 
 /** Meters between boxes. Sparser than shelters: emptying a post box is a daily round,
  * and a real neighbourhood has a handful, not one per corner. */
-export const MAILBOX_SPACING = 470;
+export const MAILBOX_SPACING = 700;
 /** Clearance beyond the paved edge before the pole's centre. Smaller than a shelter's
  * because the box is 0.5m wide and stands right at the kerb. */
 const MAILBOX_SETBACK = 1.9;

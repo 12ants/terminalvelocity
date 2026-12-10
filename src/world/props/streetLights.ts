@@ -135,15 +135,10 @@ export interface LampSurface {
  * are lit more sparsely than a dense downtown grid's lamp count once suggested. */
 export const LAMP_SPACING = 45;
 /**
- * The spacing the game lights its streets at. Closer than LAMP_SPACING since the windows
- * went dark (one lit in ten buildings, LIT_WINDOW_BUILDING_SHARE): at 45m a street was dark
- * between its pools, and the lamps are most of the light the city has at night. Closer
- * again (from 30) since lamps became things to crash into: a street with a post every
- * 60m along each kerb had too few to aim at. Back out to 30 for the cost: every post is a
- * placement, a shadow caster and a light in the lamp map, and a street's length is most of
- * the posts in a build.
+ * The spacing the game lights its streets at. Wider spacing keeps per-street lamp posts,
+ * shadow casters and light-map splats lower while still reading as lit streets.
  */
-export const STREET_LAMP_SPACING = 30;
+export const STREET_LAMP_SPACING = 55;
 /** Clearance beyond the road's paved edge before planting a post. */
 const LAMP_SETBACK = 1.4;
 /** The pavement a verge post takes, base plate included. */

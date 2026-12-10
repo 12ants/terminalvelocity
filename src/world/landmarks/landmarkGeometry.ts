@@ -19,7 +19,9 @@ import {
   ringCentroid,
   segmentsCross,
 } from '@/world/geo';
+import { footprintGround, type TerrainClearance, type TerrainIndex } from '@/world/terrain/terrain';
 import type { ChunkKey, LngLat, LocalPoint, WorldBuilding } from '@/world/types';
+import { landmarkColliderBlocks, type LandmarkColliderBlock } from './landmarkColliders';
 
 export const LANDMARK_TILE_ZOOM = 14;
 export const LANDMARK_TILE_EXTENT = 8192;
@@ -39,6 +41,9 @@ export interface LandmarkRecord {
   maxY: number;
   /** Ready-to-mount Three.js group with vertices baked into local world meters at base Y=0. */
   group: THREE.Group;
+  /** The boxes the landmark collides as, from its own roof heights (landmarkColliders.ts).
+   * Empty when its geometry has no roof to sample; the footprint stands in then. */
+  colliderBlocks: LandmarkColliderBlock[];
 }
 
 /** Converts a point `(tx, ty)` in `[0..8192]` within Web Mercator tile `tile` to WGS84. */
@@ -63,9 +68,15 @@ export function tileExtentToLocal(
 }
 
 /**
- * Unpacks Mapbox's `_FEATURE_ID_RGBA4444` attribute (32-bit packed value per vertex where
- * the lower 16 bits hold RGBA4444 color and the upper 16 bits hold part ID) into a linear-RGB
- * Float32Array suitable for Three.js `BufferGeometry.setAttribute('color', ...)`.
+ * Unpacks Mapbox's `_FEATURE_ID_RGBA4444` attribute into a linear-RGB Float32Array suitable
+ * for Three.js `BufferGeometry.setAttribute('color', ...)`. Each vertex holds one 32-bit word
+ * whose lower 16 bits are RGBA4444 color and upper 16 bits the part id.
+ *
+ * The meshopt tiles store that word as a FLOAT accessor whose value is the integer, not as
+ * its bit pattern, so it is read by value the way Mapbox GL JS does (`setFeatureData`).
+ * Reinterpreting the float's bits only happens to agree while the word sits in
+ * [2^23, 2^24), part ids 128 to 255 (Stockholm's tiles use 145 to 150); any id below
+ * that would turn the colors into noise.
  */
 export function decodeFeatureIdRgba4444(
   attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
@@ -74,24 +85,11 @@ export function decodeFeatureIdRgba4444(
   const out = new Float32Array(count * 3);
   const scratch = new THREE.Color();
 
-  const array = attribute.array;
-  const bytesPerElement = array.BYTES_PER_ELEMENT;
-  const view = new DataView(array.buffer, array.byteOffset, array.byteLength);
-  const strideElements = attribute instanceof THREE.InterleavedBufferAttribute
-    ? attribute.data.stride
-    : attribute.itemSize;
-  const offsetElements = attribute instanceof THREE.InterleavedBufferAttribute
-    ? attribute.offset
-    : 0;
-
   for (let i = 0; i < count; i += 1) {
-    const byteOffset = (i * strideElements + offsetElements) * bytesPerElement;
-    if (byteOffset + 4 > view.byteLength) break;
-    const intValue = view.getUint32(byteOffset, true);
-    const packed = intValue & 0xffff;
-    const r = (((packed & 0xf000) | ((packed & 0xf000) >> 4)) >> 8) / 255;
-    const g = (((packed & 0x0f00) | ((packed & 0x0f00) >> 4)) >> 4) / 255;
-    const b = ((packed & 0x00f0) | ((packed & 0x00f0) >> 4)) / 255;
+    const packed = (Math.round(attribute.getX(i)) >>> 0) & 0xffff;
+    const r = ((packed >> 12) & 0xf) * 17 / 255;
+    const g = ((packed >> 8) & 0xf) * 17 / 255;
+    const b = ((packed >> 4) & 0xf) * 17 / 255;
     scratch.setRGB(r, g, b, THREE.SRGBColorSpace);
     out[i * 3] = scratch.r;
     out[i * 3 + 1] = scratch.g;
@@ -99,6 +97,87 @@ export function decodeFeatureIdRgba4444(
   }
 
   return out;
+}
+
+/** Mapbox's model part ids (`PartIndices` in GL JS): the low four bits of the feature
+ * word's upper half. Ids past the last part read as 0, as its shader does. */
+export const LANDMARK_PART = {
+  none: 0,
+  wall: 1,
+  door: 2,
+  roof: 3,
+  window: 4,
+  lamp: 5,
+  logo: 6,
+} as const;
+const LANDMARK_PART_COUNT = 7;
+
+/** Per-vertex part ids from `_FEATURE_ID_RGBA4444`, read by value like the colour. */
+export function decodeFeaturePartIds(
+  attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+): Uint8Array {
+  const out = new Uint8Array(attribute.count);
+  for (let i = 0; i < attribute.count; i += 1) {
+    const part = ((Math.round(attribute.getX(i)) >>> 0) >>> 16) & 0xf;
+    out[i] = part < LANDMARK_PART_COUNT ? part : 0;
+  }
+  return out;
+}
+
+/** Material slots a landmark mesh is split into. */
+export const LANDMARK_SLOT = { base: 0, window: 1 } as const;
+type LandmarkSlot = (typeof LANDMARK_SLOT)[keyof typeof LANDMARK_SLOT];
+
+function slotForPart(part: number): LandmarkSlot {
+  return part === LANDMARK_PART.window ? LANDMARK_SLOT.window : LANDMARK_SLOT.base;
+}
+
+/**
+ * Reorders a mesh's triangles so each material slot's are contiguous and adds a draw
+ * group per slot present, so one mesh draws its windows with their own material and
+ * everything else with the base one. A triangle goes by its first
+ * vertex's part: Mapbox's parts never share a vertex across a triangle's corners.
+ * Returns the slots present, in group order; a single slot adds no groups.
+ */
+export function groupTrianglesByPart(
+  geometry: THREE.BufferGeometry,
+  parts: Uint8Array,
+): LandmarkSlot[] {
+  const position = geometry.getAttribute('position');
+  if (!position) return [LANDMARK_SLOT.base];
+  const index = geometry.getIndex();
+  const source = index
+    ? index.array
+    : Uint32Array.from({ length: position.count }, (_, i) => i);
+  const triangles = Math.floor(source.length / 3);
+  const counts = [0, 0];
+  for (let t = 0; t < triangles; t += 1) counts[slotForPart(parts[source[t * 3]])] += 1;
+  const present = ([LANDMARK_SLOT.base, LANDMARK_SLOT.window] as LandmarkSlot[])
+    .filter((slot) => counts[slot] > 0);
+  if (present.length <= 1) return present.length === 1 ? present : [LANDMARK_SLOT.base];
+
+  const out = position.count > 65535 ? new Uint32Array(triangles * 3) : new Uint16Array(triangles * 3);
+  const start = [0, 0];
+  let offset = 0;
+  for (const slot of present) {
+    start[slot] = offset;
+    offset += counts[slot] * 3;
+  }
+  const cursor = [...start];
+  for (let t = 0; t < triangles; t += 1) {
+    const slot = slotForPart(parts[source[t * 3]]);
+    const at = cursor[slot];
+    out[at] = source[t * 3];
+    out[at + 1] = source[t * 3 + 1];
+    out[at + 2] = source[t * 3 + 2];
+    cursor[slot] = at + 3;
+  }
+  geometry.setIndex(new THREE.BufferAttribute(out, 1));
+  geometry.clearGroups();
+  present.forEach((slot, materialIndex) => {
+    geometry.addGroup(start[slot], counts[slot] * 3, materialIndex);
+  });
+  return present;
 }
 
 /**
@@ -364,17 +443,49 @@ function configureLandmarkMaterial(
   material: THREE.Material,
   useVertexColors: boolean,
 ): THREE.Material {
-  if (material instanceof THREE.MeshStandardMaterial) {
-    const next = material.clone();
-    if (useVertexColors) next.vertexColors = true;
+  const next = material.clone();
+  if (next instanceof THREE.MeshStandardMaterial) {
     next.side = THREE.FrontSide;
+    if (useVertexColors) {
+      // Mapbox's model shader takes the albedo wholly from the feature color when a mesh
+      // has one and ignores the glTF base color, roughness and metalness, which these
+      // tiles leave as placeholders (Hötorgsskraporna's facade is base color black with
+      // the default metalness of 1). Multiplying the two, as Three.js does, painted it
+      // black. Metalness goes to 0 rather than Mapbox's 1 for windows: its shader adds a
+      // constant ambient reflection, and with no environment map here a metal is black.
+      next.vertexColors = true;
+      next.color.setRGB(1, 1, 1);
+      next.metalness = 0;
+      next.roughness = 1;
+    }
     return next;
   }
-  const next = material.clone();
   if (useVertexColors && 'vertexColors' in next) {
     (next as THREE.MeshLambertMaterial).vertexColors = true;
+    if ('color' in next && next.color instanceof THREE.Color) next.color.setRGB(1, 1, 1);
   }
   return next;
+}
+
+/** How rough a landmark's glass reads. Mapbox styles windows' roughness per map style;
+ * smooth enough here to show the sky and the sun's highlight, rough enough that the
+ * coarse environment map's blur reads as haze on the glass rather than as a smear. */
+export const LANDMARK_WINDOW_ROUGHNESS = 0.25;
+
+/**
+ * The materials for a feature-coloured mesh's slots. Windows are metal, as Mapbox makes
+ * them, tinted by their feature colour and reflecting the scene's sky environment
+ * (skyEnvironment.ts). Mapbox's lamp parts and door lights are not drawn: the game's
+ * own street lighting is what lights the city at night.
+ */
+function slotMaterials(base: THREE.Material, slots: readonly LandmarkSlot[]): THREE.Material[] {
+  return slots.map((slot) => {
+    if (slot === LANDMARK_SLOT.base || !(base instanceof THREE.MeshStandardMaterial)) return base;
+    const next = base.clone();
+    next.metalness = 1;
+    next.roughness = LANDMARK_WINDOW_ROUGHNESS;
+    return next;
+  });
 }
 
 /**
@@ -450,9 +561,17 @@ export function parseLandmarkScene(
       if (stats.maxZ > maxZ) maxZ = stats.maxZ;
 
       const srcMat = srcMesh.material;
-      const material = Array.isArray(srcMat)
+      let material: THREE.Material | THREE.Material[] = Array.isArray(srcMat)
         ? srcMat.map((m) => configureLandmarkMaterial(m, stats.decodedVertexColors))
         : configureLandmarkMaterial(srcMat, stats.decodedVertexColors);
+      const featureAttr = geometry.getAttribute('_feature_id_rgba4444');
+      if (stats.decodedVertexColors && featureAttr && !Array.isArray(material)) {
+        const slots = groupTrianglesByPart(geometry, decodeFeaturePartIds(featureAttr));
+        // One slot adds no draw groups, and three draws nothing of a material array
+        // without them: a mesh that is all windows takes the window material alone.
+        if (slots.length > 1) material = slotMaterials(material, slots);
+        else if (slots[0] !== LANDMARK_SLOT.base) material = slotMaterials(material, slots)[0];
+      }
 
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = true;
@@ -479,6 +598,12 @@ export function parseLandmarkScene(
       ],
     ];
 
+    const geometries: THREE.BufferGeometry[] = [];
+    for (const child of group.children) {
+      if (child instanceof THREE.Mesh) geometries.push(child.geometry);
+    }
+    const colliderBlocks = landmarkColliderBlocks(geometries, footprints[0] ?? null);
+
     records.push({
       id: `${tileKey}:${landmarkId}`,
       tileKey,
@@ -487,6 +612,7 @@ export function parseLandmarkScene(
       minY,
       maxY,
       group,
+      colliderBlocks,
     });
   }
 
@@ -563,13 +689,31 @@ export function findSuppressedBuildingIds(
 
 /**
  * Turns loaded landmarks into synthetic `WorldBuilding` records so `buildingLayer`
- * generates solid colliders matching each landmark's footprint and height.
+ * generates solid colliders for them: one per collider block, its top where the model's
+ * roof is over the landmark's terrain-snapped base (`group.position.y`), measured from the
+ * ground the collider itself stands on, since that is where `buildingColliderDescriptor`
+ * starts it. A landmark without blocks falls back to its footprint at its full height.
  */
 export function landmarkColliderBuildings(
-  landmarks: readonly Pick<LandmarkRecord, 'id' | 'footprints' | 'minY' | 'maxY'>[],
+  landmarks: readonly (Pick<LandmarkRecord, 'id' | 'footprints' | 'minY' | 'maxY' | 'colliderBlocks'>
+    & { group: { position: { y: number } } })[],
+  terrain: readonly TerrainClearance[] | TerrainIndex | null = null,
 ): WorldBuilding[] {
   const result: WorldBuilding[] = [];
   for (const landmark of landmarks) {
+    if (landmark.colliderBlocks.length > 0) {
+      const base = landmark.group.position.y;
+      landmark.colliderBlocks.forEach((block, i) => {
+        const ground = terrain ? footprintGround(block.ring, ringCentroid(block.ring), terrain).base : 0;
+        result.push({
+          id: `mapbox-landmark:${landmark.id}:b${i}`,
+          height: Math.max(0.5, base + block.top - ground),
+          rings: [block.ring],
+          properties: { landmark: true },
+        });
+      });
+      continue;
+    }
     const height = Math.max(1, landmark.maxY - Math.min(0, landmark.minY));
     for (let i = 0; i < landmark.footprints.length; i += 1) {
       const ring = landmark.footprints[i];

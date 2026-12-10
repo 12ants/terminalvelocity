@@ -40,6 +40,10 @@ interface BuildScheduler {
    * brings (a staged world's buffers uploaded by the frame's draw), which slicing on to
    * the deadline would spin on. */
   endPump(): void;
+  /** True while `flush` is running the active build. A job waiting on another thread must
+   * then do the work itself: `flush` never returns to the event loop, so whatever it waits
+   * for could never arrive. */
+  isFlushing(): boolean;
   isBusy(): boolean;
   diagnostics(): BuildSchedulerDiagnostics;
 }
@@ -81,6 +85,7 @@ export function createBuildScheduler(now: () => number = defaultNow): BuildSched
   let replacementCount = 0;
   let sliceHistogram = new Array<number>(SLICE_HISTOGRAM_BOUNDS_MS.length + 1).fill(0);
   let pumpEnded = false;
+  let flushing = false;
 
   const durationSince = (fromMs: number, toMs: number) =>
     Number.isFinite(fromMs) && Number.isFinite(toMs) ? Math.max(0, toMs - fromMs) : 0;
@@ -150,9 +155,11 @@ export function createBuildScheduler(now: () => number = defaultNow): BuildSched
     flush() {
       const job = active;
       if (!job) return;
+      flushing = true;
       try {
         while (!step(job).done) steps += 1;
       } finally {
+        flushing = false;
         finish(job);
       }
     },
@@ -172,6 +179,10 @@ export function createBuildScheduler(now: () => number = defaultNow): BuildSched
 
     endPump() {
       pumpEnded = true;
+    },
+
+    isFlushing() {
+      return flushing;
     },
 
     isBusy() {

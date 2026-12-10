@@ -8,6 +8,7 @@
  * exactly where a second, independently-derived offset would part company with it.
  */
 import type { LocalPoint } from '@/world/types';
+import { hypot2 } from '@/world/hypot';
 
 /**
  * One point's place on the road ribbon: the mitered across-direction and the offset that
@@ -46,21 +47,21 @@ export function roadRibbonFrames(points: readonly LocalPoint[], width: number): 
       const other = index === 0 ? points[1] : points[index - 1];
       const dx = index === 0 ? other.x - curr.x : curr.x - other.x;
       const dz = index === 0 ? other.z - curr.z : curr.z - other.z;
-      const length = Math.hypot(dx, dz) || 1;
+      const length = hypot2(dx, dz) || 1;
       normalX = -dz / length;
       normalZ = dx / length;
     } else {
       const prev = points[index - 1];
       const next = points[index + 1];
-      const inLength = Math.hypot(curr.x - prev.x, curr.z - prev.z) || 1;
+      const inLength = hypot2(curr.x - prev.x, curr.z - prev.z) || 1;
       const inX = -(curr.z - prev.z) / inLength;
       const inZ = (curr.x - prev.x) / inLength;
-      const outLength = Math.hypot(next.x - curr.x, next.z - curr.z) || 1;
+      const outLength = hypot2(next.x - curr.x, next.z - curr.z) || 1;
       const outX = -(next.z - curr.z) / outLength;
       const outZ = (next.x - curr.x) / outLength;
       let sumX = inX + outX;
       let sumZ = inZ + outZ;
-      const sumLength = Math.hypot(sumX, sumZ);
+      const sumLength = hypot2(sumX, sumZ);
       if (sumLength < 1e-6) { sumX = inX; sumZ = inZ; } else { sumX /= sumLength; sumZ /= sumLength; }
       normalX = sumX;
       normalZ = sumZ;
@@ -147,7 +148,7 @@ export function extendRoadEndpoints(
   const extend = (from: LocalPoint, away: LocalPoint, by: number): LocalPoint => {
     const dx = from.x - away.x;
     const dz = from.z - away.z;
-    const length = Math.hypot(dx, dz) || 1;
+    const length = hypot2(dx, dz) || 1;
     return { x: from.x + (dx / length) * by, z: from.z + (dz / length) * by };
   };
   return [

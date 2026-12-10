@@ -1400,10 +1400,13 @@ export function createBusModel(): BusModel {
       disposed = true;
       const slShell = slBusShells.get(model);
       if (slShell) {
-        // The SL bus shell shares geometry and materials with trafficVehicles' template cache.
+        // The SL bus shell shares geometry and materials with trafficVehicles' template cache;
+        // only the cloned exterior lamp materials belong to this instance.
         slShell.removeFromParent();
         slBusShells.delete(model);
       }
+      for (const cloned of slClonedLampMaterials.get(model) ?? []) cloned.dispose();
+      slClonedLampMaterials.delete(model);
       disposeBus(group);
     },
   };
@@ -1416,9 +1419,14 @@ export function createBusModel(): BusModel {
     if (!(child as THREE.Light).isLight) body.add(child);
   }
   group.add(body);
-  busPresence.set(model, { body, shown: true, night: 0 });
+  const presence = { body, shown: true, night: 0, braking: false };
+  busPresence.set(model, presence);
 
-  nightLampMaterials.set(model, [markerLampMaterial, tailLampMaterial]);
+  busExteriorLamps.set(model, {
+    headlights: [headlightLensMaterial],
+    markers: [markerLampMaterial],
+    tails: [tailLampMaterial],
+  });
   doorLeafGroups.set(model, doorLeaves);
   stopLamps.set(model, stopLampMaterial);
   interiorGlows.set(model, {
@@ -1431,6 +1439,7 @@ export function createBusModel(): BusModel {
   });
   setBusDoorOpen(model, 0);
   setBusSteer(model, 0);
+  applyBusLights(model, presence);
   void instantiateTrafficScene({ file: 'bus_sl_red.glb', label: 'SL bus', length: BUS_DIMENSIONS.length })
     .then((slScene) => {
       if (disposed) return;
@@ -1463,6 +1472,14 @@ const _slBox = new THREE.Box3();
 const _slSize = new THREE.Vector3();
 const _slCenter = new THREE.Vector3();
 
+type EmissiveLampMaterial = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
+
+interface BusExteriorLamps {
+  headlights: EmissiveLampMaterial[];
+  markers: EmissiveLampMaterial[];
+  tails: EmissiveLampMaterial[];
+}
+
 /**
  * Replaces the procedural exterior shell on `model` with the red SL bus GLB while keeping
  * the walkable interior saloon, signs, cab, and lights aligned to `BUS_DIMENSIONS`.
@@ -1472,6 +1489,7 @@ export function attachSlBusShell(model: BusModel, slScene: THREE.Object3D): void
   if (!presence) return;
   const previous = slBusShells.get(model);
   if (previous) previous.removeFromParent();
+  for (const cloned of slClonedLampMaterials.get(model) ?? []) cloned.dispose();
 
   slScene.name = 'bus:sl-shell';
   slScene.updateMatrixWorld(true);
@@ -1492,6 +1510,23 @@ export function attachSlBusShell(model: BusModel, slScene: THREE.Object3D): void
   slScene.position.z -= _slCenter.z;
   slScene.position.y -= _slBox.min.y;
 
+  const lamps = busExteriorLamps.get(model);
+  const clonedBySource = new Map<THREE.Material, EmissiveLampMaterial>();
+  const clonedList: EmissiveLampMaterial[] = [];
+  const cloneLamp = (source: THREE.Material, emissiveHex: number, bucket: EmissiveLampMaterial[] | undefined): THREE.Material => {
+    if (!(source instanceof THREE.MeshStandardMaterial || source instanceof THREE.MeshLambertMaterial)) return source;
+    let clone = clonedBySource.get(source);
+    if (!clone) {
+      clone = source.clone();
+      clone.emissive.setHex(emissiveHex);
+      clone.toneMapped = false;
+      clonedBySource.set(source, clone);
+      clonedList.push(clone);
+      bucket?.push(clone);
+    }
+    return clone;
+  };
+
   slScene.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const materials = Array.isArray(object.material) ? object.material : [object.material];
@@ -1501,15 +1536,21 @@ export function attachSlBusShell(model: BusModel, slScene: THREE.Object3D): void
       object.visible = false;
       return;
     }
-    for (const material of materials) {
+    const replaced = materials.map((material) => {
       if (material.name === 'glass') {
         material.side = THREE.DoubleSide;
         material.transparent = true;
         material.opacity = Math.min(material.opacity, 0.35);
         material.depthWrite = false;
+        return material;
       }
-    }
+      if (material.name === 'headlght') return cloneLamp(material, 0xffca80, lamps?.headlights);
+      if (material.name === 'rearlght') return cloneLamp(material, 0xff3a1c, lamps?.tails);
+      return material;
+    });
+    object.material = Array.isArray(object.material) ? replaced : replaced[0];
   });
+  slClonedLampMaterials.set(model, clonedList);
 
   for (const child of presence.body.children) {
     if (PROCEDURAL_EXTERIOR_PREFIXES.some((prefix) => child.name.startsWith(prefix))) {
@@ -1518,6 +1559,7 @@ export function attachSlBusShell(model: BusModel, slScene: THREE.Object3D): void
   }
   presence.body.add(slScene);
   slBusShells.set(model, slScene);
+  applyBusLights(model, presence);
 }
 
 /**
@@ -1543,10 +1585,11 @@ interface InteriorGlow {
  * plumbing rather than something a caller has any reason to reach into, and a WeakMap
  * means a disposed bus takes its entries with it.
  */
-const nightLampMaterials = new WeakMap<BusModel, THREE.MeshStandardMaterial[]>();
-/** Whether the bus is in the world, the group its body hangs in, and the night factor its
- * lights were last given, to restore them when it comes back. */
-const busPresence = new WeakMap<BusModel, { body: THREE.Group; shown: boolean; night: number }>();
+const busExteriorLamps = new WeakMap<BusModel, BusExteriorLamps>();
+const slClonedLampMaterials = new WeakMap<BusModel, EmissiveLampMaterial[]>();
+/** Whether the bus is in the world, the group its body hangs in, and the latest night and
+ * brake states, to restore its lamps when it comes back. */
+const busPresence = new WeakMap<BusModel, { body: THREE.Group; shown: boolean; night: number; braking: boolean }>();
 const slBusShells = new WeakMap<BusModel, THREE.Object3D>();
 const doorLeafGroups = new WeakMap<BusModel, [THREE.Group, THREE.Group]>();
 const interiorGlows = new WeakMap<BusModel, InteriorGlow>();
@@ -1693,9 +1736,13 @@ const INTERIOR_PANEL_EMISSIVE = 0.17;
  * spend the whole ride sitting inside could do.
  */
 const INTERIOR_DAY_FLOOR = 0.3;
-/** Marker and tail lamps come up with the headlights, not with dusk: they are a legal
- * signal, and a bus showing tail lamps in the afternoon looks broken. */
+/** Marker and tail lamps run with the headlights all day, with brake lamps much brighter
+ * when the bus slows for a junction or pulls into a stop. */
+const BUS_HEADLIGHT_PEAK = 34;
+const BUS_HEADLIGHT_DAY_FACTOR = 0.55;
+const HEADLIGHT_LENS_PEAK = 1.2;
 const MARKER_EMISSIVE = 1.1;
+const BUS_BRAKE_EMISSIVE = 2.4;
 
 /** How far up the saloon lighting is, 0..1, for a night factor already clamped to 0..1:
  * the day floor by day, full at night. */
@@ -1707,8 +1754,7 @@ function interiorLevel(night: number): number {
  * Puts the bus in the world or takes it out. Its body is hidden, never its group: a light
  * under a hidden group drops out of the scene's light count, and every lit material in the
  * world has its shaders compiled for that count, so hiding the whole group recompiled the
- * city's shaders each time the bus came or went — over a second of frozen frames, the
- * first time just as the opening ride began. The lights stay counted, put out while the
+ * city's shaders each time the bus came or went. The lights stay counted, put out while the
  * bus is away, since it waits for its next ride wherever it was last.
  */
 export function setBusShown(model: BusModel, shown: boolean): void {
@@ -1723,15 +1769,31 @@ export function isBusShown(model: BusModel): boolean {
   return busPresence.get(model)?.shown ?? model.group.visible;
 }
 
-function applyBusLights(model: BusModel, presence: { shown: boolean; night: number }): void {
-  const nightFactor = presence.night;
-  const intensity = presence.shown && nightFactor >= 0.35 ? 34 * nightFactor : 0;
+function applyBusLights(model: BusModel, presence: { shown: boolean; night: number; braking: boolean }): void {
+  const night = Math.max(0, Math.min(1, presence.night));
+  const beamScale = BUS_HEADLIGHT_DAY_FACTOR + (1 - BUS_HEADLIGHT_DAY_FACTOR) * night;
+  const intensity = presence.shown ? BUS_HEADLIGHT_PEAK * beamScale : 0;
   for (const headlight of model.headlights) headlight.intensity = intensity;
-  // The saloon comes up with dusk rather than waiting for the headlight threshold —
-  // interior lighting is the first thing switched on and the last thing off — and it
-  // never goes fully out, for the reason INTERIOR_DAY_FLOOR gives.
-  const level = interiorLevel(Math.max(0, Math.min(1, nightFactor)));
+  // The saloon comes up with dusk and never goes fully out, for the reason INTERIOR_DAY_FLOOR gives.
+  const level = interiorLevel(night);
   model.interiorLight.intensity = presence.shown ? INTERIOR_LIGHT_INTENSITY * level : 0;
+
+  const lamps = busExteriorLamps.get(model);
+  if (lamps) {
+    const lensGlow = presence.shown ? HEADLIGHT_LENS_PEAK * (0.75 + 0.25 * night) : 0;
+    const markerGlow = presence.shown ? MARKER_EMISSIVE * (0.7 + 0.3 * night) : 0;
+    const tailGlow = !presence.shown ? 0 : presence.braking ? BUS_BRAKE_EMISSIVE : markerGlow;
+    for (const lamp of lamps.headlights) lamp.emissiveIntensity = lensGlow;
+    for (const lamp of lamps.markers) lamp.emissiveIntensity = markerGlow;
+    for (const lamp of lamps.tails) lamp.emissiveIntensity = tailGlow;
+  }
+}
+
+export function setBusBraking(model: BusModel, braking: boolean): void {
+  const presence = busPresence.get(model);
+  if (!presence || presence.braking === braking) return;
+  presence.braking = braking;
+  applyBusLights(model, presence);
 }
 
 export function setBusNightFactor(model: BusModel, nightFactor: number): void {
@@ -1743,11 +1805,6 @@ export function setBusNightFactor(model: BusModel, nightFactor: number): void {
   const interior = Math.max(0, Math.min(1, nightFactor));
   const level = interiorLevel(interior);
   model.interiorPanelMaterial.emissiveIntensity = INTERIOR_PANEL_EMISSIVE * level;
-  const lamps = nightLampMaterials.get(model);
-  if (lamps) {
-    const glow = nightFactor >= 0.35 ? MARKER_EMISSIVE * interior : 0;
-    for (const lamp of lamps) lamp.emissiveIntensity = glow;
-  }
   const saloon = interiorGlows.get(model);
   if (saloon) {
     saloon.night = interior;

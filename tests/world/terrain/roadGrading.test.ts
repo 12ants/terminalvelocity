@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
-import { gradeElevationUnderRoads, isGradedRoad, joinedLines, type GradedRoad } from '@/world/terrain/roadGrading';
+import { gradeElevationUnderRoads, isGradedRoad, type GradedRoad } from '@/world/terrain/gradedStreets';
+import { joinedLines } from '@/world/terrain/roadGrading';
 
 /** A hillside rising toward +z at 20%: the worst case for a street's cross-section. */
 function hillside(cellSize = 16, columns = 41, rows = 41): WorldElevation {
@@ -48,18 +49,19 @@ function roughness(sampler: ElevationSampler, x0: number, x1: number): number {
 }
 
 describe('gradeElevationUnderRoads', () => {
-  it('lays a motorway flatter over small bumps than a residential street', () => {
+  it('lays a motorway flatter over small bumps than a residential street, and flattens both', () => {
     const ground = hummocks();
     const line: Array<[number, number]> = [[-380, 0], [380, 0]];
     const street = new ElevationSampler(gradeElevationUnderRoads(ground, [{ kind: 'residential', width: 8, points: line.map(([x, z]) => ({ x, z })) }]), 1);
     const motorway = new ElevationSampler(gradeElevationUnderRoads(ground, [{ kind: 'motorway', width: 12, points: line.map(([x, z]) => ({ x, z })) }]), 1);
     const before = roughness(new ElevationSampler(ground, 1), -300, 300);
-    expect(roughness(street, -300, 300)).toBeLessThan(before);
-    // Each is smoothed twice over (PASSES_PER_TIER), which takes most of a 48 m hummock out
-    // of a residential street's 24 m window too; the motorway's 80 m takes out more.
+    expect(roughness(street, -300, 300)).toBeLessThan(before * 0.15);
     expect(roughness(motorway, -300, 300)).toBeLessThan(roughness(street, -300, 300));
     // Flat over the hummocks, not just smoother: within a few centimetres of their mean.
-    for (const x of [-200, -100, 0, 100, 200]) expect(Math.abs(motorway.heightAt(x, 0))).toBeLessThan(0.15);
+    for (const x of [-200, -100, 0, 100, 200]) {
+      expect(Math.abs(street.heightAt(x, 0))).toBeLessThan(0.2);
+      expect(Math.abs(motorway.heightAt(x, 0))).toBeLessThan(0.08);
+    }
   });
 
   it('grades a road split into two ways as the one road, with no bump where they meet', () => {
@@ -118,7 +120,7 @@ describe('gradeElevationUnderRoads', () => {
     for (const along of [-100, 0, 90]) {
       const x = -25 + along * Math.cos(angle);
       const z = 25 + along * Math.sin(angle);
-      expect(crossFall(after, x, z, 4, angle)).toBeLessThan(0.15);
+      expect(crossFall(after, x, z, 4, angle)).toBeLessThan(0.05);
     }
   });
 
@@ -154,9 +156,9 @@ describe('gradeElevationUnderRoads', () => {
     const graded = gradeElevationUnderRoads(grid, [street([[-200, 0], [200, 0]])]);
     for (let at = 0; at < grid.heights.length; at += 1) {
       const z = grid.minZ + Math.floor(at / grid.columns) * grid.cellSize;
-      // Under the street and the cell beside it a node may be cut deeper; out in the blend,
+      // Under the street and its flat apron a node may be cut deeper; out in the blend,
       // where the cliff is, no further than the street's tier allows.
-      const limit = Math.abs(z) <= 4 + 0.75 * grid.cellSize ? 8 : 4;
+      const limit = Math.abs(z) <= 4 + 1.1 * grid.cellSize ? 12 : 6;
       expect(Math.abs(graded.heights[at] - grid.heights[at])).toBeLessThanOrEqual(limit + 1e-4);
     }
   });
@@ -171,8 +173,8 @@ describe('gradeElevationUnderRoads', () => {
       street([[-200, 37], [200, 37]]),
     ]), 1);
     for (const x of [-100, 0, 100]) {
-      expect(crossFall(graded, x, 3, 4, 0)).toBeLessThan(0.45);
-      expect(crossFall(graded, x, 37, 4, 0)).toBeLessThan(0.1);
+      expect(crossFall(graded, x, 3, 4, 0)).toBeLessThan(0.25);
+      expect(crossFall(graded, x, 37, 4, 0)).toBeLessThan(0.05);
     }
   });
 

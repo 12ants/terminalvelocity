@@ -11,9 +11,10 @@
  */
 import * as THREE from 'three';
 import { loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
-import { GTA_VEHICLES } from '@/game/vehicles/gtaVehicleCatalog';
+import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { instantiateGtaVehicleScene, readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
 import { instantiateTrafficScene, prepareTrafficModel, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
+import { attachGtaVehicleLights, type GtaVehicleLights } from '@/game/vehicles/vehicleLightRig';
 import { prepareWinnebagoScene } from '@/game/vehicles/winnebagoModel';
 import type { RemotePeer } from './multiplayerClient';
 import type { SeatClaim } from './protocol';
@@ -32,6 +33,7 @@ export interface LoadedVehicle {
   driver: SeatPoint;
   /** Metres, for sizing the seats of an ambient car. */
   length: number;
+  lights?: GtaVehicleLights;
 }
 
 const FALLBACK_DRIVER: SeatPoint = { x: 0.4, y: 0.7, z: 0.2 };
@@ -62,14 +64,17 @@ export async function loadVehicleScene(kind: string, variant: number | null = nu
     const prepared = prepareTrafficModel(await instantiateTrafficScene(model), model);
     const holder = new THREE.Group();
     holder.add(prepared.scene);
-    return { scene: holder, driver: driverOf(prepared.metadata), length: model.length };
+    const lights = attachGtaVehicleLights(holder, 'traffic', prepared.metadata, true);
+    return { scene: holder, driver: driverOf(prepared.metadata), length: model.length, lights };
   }
-  const scene = await instantiateGtaVehicleScene(kind as 'sedan');
+  const gtaKind = kind as GtaVehicleKind;
+  const scene = await instantiateGtaVehicleScene(gtaKind);
   if (kind === 'winnebago') {
     const prepared = prepareWinnebagoScene(scene);
-    return { scene: prepared.scene, driver: driverOf(prepared.metadata), length: 7.9 };
+    const lights = attachGtaVehicleLights(prepared.scene, 'winnebago', prepared.metadata, true);
+    return { scene: prepared.scene, driver: driverOf(prepared.metadata), length: 7.9, lights };
   }
-  const scale = GTA_VEHICLES[kind as 'sedan'].scale;
+  const scale = GTA_VEHICLES[gtaKind].scale;
   // The GLB carries its physics hull as opaque boxes and spheres in the scene. The local
   // vehicle hides them as it reads its metadata; a peer's copy skipped that read, so the
   // hull showed as a solid block inside the car. Unparented and untransformed, as it needs.
@@ -77,7 +82,8 @@ export async function loadVehicleScene(kind: string, variant: number | null = nu
   scene.scale.setScalar(scale);
   const holder = new THREE.Group();
   holder.add(scene);
-  return { scene: holder, driver: driverOf(metadata), length: 4.2 };
+  const lights = attachGtaVehicleLights(holder, gtaKind, metadata, true);
+  return { scene: holder, driver: driverOf(metadata), length: 4.2, lights };
 }
 
 /** Box size (width, height, length), metres, of what a peer rides, by PlayerMode and,
@@ -382,6 +388,8 @@ export class RemoteAvatars {
     avatar.label.material.dispose();
     (avatar.pill.material as THREE.Material).dispose();
     for (const slot of [avatar.drive, avatar.park]) this.clearSlot(slot);
+    for (const loaded of avatar.models.values()) loaded?.lights?.dispose();
+    avatar.models.clear();
     avatar.boxman?.dispose();
   }
 

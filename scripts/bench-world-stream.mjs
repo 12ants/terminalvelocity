@@ -150,7 +150,7 @@ async function main() {
     const config = await load('/src/game/config.ts');
     const geo = await load('/src/world/geo.ts');
     const { createMapLibreProvider } = await load('/src/world/providers/maplibreProvider.ts');
-    const { startSnapshotElevation } = await load('/src/world/providers/elevationSource.ts');
+    const { startSnapshotElevation } = await load('/src/world/providers/snapshotGround.ts');
     const { lookupPrecomputedArea } = await load('/src/world/providers/areaManifestCache.ts');
     const { createWorldDataCache } = await load('/src/world/worldDataCache.ts');
     const { hasMapData } = await load('/src/world/previewWorld.ts');

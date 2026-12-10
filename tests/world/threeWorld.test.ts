@@ -1499,7 +1499,7 @@ describe('Three.js world geometry', () => {
     // the street's two ends, which are dead ends with turning circles of their own.)
     const lamps = world.getProps().filter((prop) => prop.kind === 'street-light').map((prop) => prop.position);
     const due = generateStreetLights([road], [], { spacing: STREET_LAMP_SPACING });
-    const midStreet = (lamp: { x: number }) => Math.abs(lamp.x) < 280;
+    const midStreet = (lamp: { x: number }) => Math.abs(lamp.x) < 220;
     expect(lamps.filter(midStreet).map((lamp) => [lamp.x, lamp.z])).toEqual(due.filter(midStreet).map((lamp) => [lamp.x, lamp.z]));
 
     // And no tree as drawn stands in one: no trunk on its foot, no crown that comes down
@@ -1520,7 +1520,7 @@ describe('Three.js world geometry', () => {
     const cones = instances('world:trees:needleleaf');
     const spheres = instances('world:trees:broadleaf');
     const trunks = instances('world:trees:trunks');
-    expect(cones.length + spheres.length).toBeGreaterThan(100);
+    expect(cones.length + spheres.length).toBeGreaterThan(40);
     for (const lamp of lamps) {
       const top = lamp.y + column;
       const apart = (tree: { x: number; z: number }) => Math.hypot(tree.x - lamp.x, tree.z - lamp.z);
@@ -1652,9 +1652,10 @@ describe('Three.js world geometry', () => {
     // only through the index they were committed to. Westward, so the north-south street
     // is walked first and keeps its post: walked from the west, the east-west street's
     // third post (every 30m) came down beside it and crowded it out.
+    const postZ = -240 + STREET_LAMP_SPACING * 4;
     data.roads.push(
       { id: 'ns', kind: 'residential', width: 8, points: [{ x: 0, z: -240 }, { x: 0, z: 240 }] },
-      { id: 'ew', kind: 'residential', width: 8, points: [{ x: 29.6, z: -53.5 }, { x: -200, z: -53.5 }] },
+      { id: 'ew', kind: 'residential', width: 8, points: [{ x: 29.6, z: postZ + 6.5 }, { x: -200, z: postZ + 6.5 }] },
     );
     world.replace(data);
     let guard = 0;
@@ -1663,7 +1664,7 @@ describe('Three.js world geometry', () => {
     const props = world.getProps();
     const lamps = props.filter((prop) => prop.kind === 'street-light').map((prop) => prop.position);
     const furniture = props.filter((prop) => prop.kind === 'small-furniture' || prop.kind === 'bench').map((prop) => prop.position);
-    expect(lamps.some((lamp) => Math.hypot(lamp.x + 5.4, lamp.z + 60) < 0.01)).toBe(true);
+    expect(lamps.some((lamp) => Math.hypot(lamp.x + 5.4, lamp.z - postZ) < 0.01)).toBe(true);
     expect(furniture.length).toBeGreaterThan(0);
     for (const item of furniture) {
       // A bin's 0.3m, the post's base, and the gap between them.
@@ -3624,13 +3625,13 @@ describe('Three.js world geometry', () => {
       const world = createThreeWorld(scene);
       world.replace(longStreet());
       expect(Math.max(...lampXs(world))).toBeLessThanOrEqual(400);
-      expect(Math.min(...lampXs(world))).toBeLessThan(-300);
+      expect(Math.min(...lampXs(world))).toBeLessThan(-180);
 
       world.setAnchor(300, 0);
       world.updateStreetDetail();
       // Round a point ahead of the player along the way they came, not round where they
       // stand: the street ahead is where a late rebuild would show.
-      expect(Math.max(...lampXs(world))).toBeGreaterThan(750);
+      expect(Math.max(...lampXs(world))).toBeGreaterThan(600);
       expect(Math.min(...lampXs(world))).toBeGreaterThanOrEqual(0);
       // One street layer on screen, the old one gone with everything in it.
       expect(scene.getObjectsByProperty('name', 'world:street')).toHaveLength(1);

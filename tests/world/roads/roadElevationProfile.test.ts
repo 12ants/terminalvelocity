@@ -260,6 +260,30 @@ describe('buildRoadElevationProfiles', () => {
     expect(atCrossing).toBeGreaterThan(BRIDGE_MIN_DECK_LIFT);
   });
 
+  it('carries a deck across between two decks it clears rather than sagging back down between them', () => {
+    // Over two lower bridges, each wanting a deck and a clearance under this one: tents
+    // twice the deck's own lift, with the deck fallen back to its own lift between them.
+    const bridge: WorldRoad = {
+      id: 'long-bridge', kind: 'primary', width: 10, structure: 'bridge', layer: 2,
+      points: Array.from({ length: 31 }, (_, index) => ({ x: -150 + index * 10, z: 0 })),
+    };
+    const lower = (id: string, x: number): WorldRoad => ({
+      id, kind: 'residential', width: 8, structure: 'bridge', layer: 1, points: [{ x, z: -150 }, { x, z: 150 }],
+    });
+    const profiles = buildRoadElevationProfiles([bridge, lower('west-deck', -45), lower('east-deck', 45)]);
+    const deck = profiles.get('long-bridge')!;
+    // Level from one to the other: no dip between them...
+    const atStreet = sampleRoadElevation(deck, 105);
+    for (let along = 105; along <= 195; along += 5) expect(sampleRoadElevation(deck, along)).toBeGreaterThanOrEqual(atStreet - 1e-6);
+    // ...and over the whole span it climbs, then falls, and never climbs again.
+    let falling = false;
+    for (let index = 1; index < deck.samples.length; index += 1) {
+      const step = deck.samples[index].height - deck.samples[index - 1].height;
+      if (step < -1e-6) falling = true;
+      else if (falling) expect(step).toBeLessThanOrEqual(1e-6);
+    }
+  });
+
   it('does not create a profile for either side of an ordinary at-grade junction (no evidence, nothing to resolve)', () => {
     const roadA: WorldRoad = { id: 'a', kind: 'residential', width: 8, points: [{ x: -50, z: 0 }, { x: 50, z: 0 }] };
     const roadB: WorldRoad = { id: 'b', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };
@@ -331,6 +355,52 @@ describe('buildRoadElevationProfiles', () => {
         expect(Math.abs(current.height - previous.height) / run).toBeLessThanOrEqual(maxGrade + 1e-9);
       }
     }
+  });
+
+  it('brings a park path off a ramp at a path\'s grade, and keeps a sidewalk at the road\'s', () => {
+    const bridge: WorldRoad = {
+      id: 'span', kind: 'primary', width: 10, structure: 'bridge', layer: 1,
+      points: [{ x: -15, z: 0 }, { x: 15, z: 0 }],
+    };
+    const under: WorldRoad = { id: 'under', kind: 'residential', width: 8, points: [{ x: 0, z: -50 }, { x: 0, z: 50 }] };
+    const approach: WorldRoad = {
+      id: 'approach', kind: 'primary', width: 10,
+      points: [{ x: 15, z: 0 }, { x: 30, z: 0 }, { x: 200, z: 0 }],
+    };
+    // Both join the approach where it is still well up. The park path leaves it across; the
+    // sidewalk turns along it, 8 m off its centreline.
+    // A vertex every 10 m, as a mapped path has: a profile's grade is limited between them.
+    const park: WorldRoad = {
+      id: 'park', kind: 'footway', width: 2,
+      points: Array.from({ length: 13 }, (_, step) => ({ x: 30, z: -10 * step })),
+    };
+    const sidewalk: WorldRoad = {
+      id: 'sidewalk', kind: 'footway', width: 2,
+      points: [{ x: 30, z: 0 }, { x: 32, z: 8 }, { x: 200, z: 8 }],
+    };
+    const maxGrade = 0.06;
+    const profiles = buildRoadElevationProfiles([bridge, under, approach, park, sidewalk], [], { maxGrade });
+    const steepest = (id: string) => {
+      const samples = profiles.get(id)!.samples;
+      let grade = 0;
+      for (let index = 1; index < samples.length; index += 1) {
+        const run = samples[index].distanceAlong - samples[index - 1].distanceAlong;
+        if (run > 1e-6) grade = Math.max(grade, Math.abs(samples[index].height - samples[index - 1].height) / run);
+      }
+      return grade;
+    };
+    const joint = sampleRoadElevation(profiles.get('approach')!, 15);
+    expect(joint).toBeGreaterThan(1);
+    expect(sampleRoadElevation(profiles.get('park')!, 0)).toBeCloseTo(joint, 6);
+    expect(sampleRoadElevation(profiles.get('sidewalk')!, 0)).toBeCloseTo(joint, 6);
+    // The park path is back on the lawn in half the run the road takes.
+    expect(steepest('park')).toBeGreaterThan(maxGrade * 1.5);
+    // (By the next vertex past where 12% runs out: between two, the profile is straight.)
+    expect(sampleRoadElevation(profiles.get('park')!, joint / 0.12 + 10)).toBeLessThan(0.05);
+    expect(sampleRoadElevation(profiles.get('sidewalk')!, joint / 0.12 + 10)).toBeGreaterThan(0.5);
+    // The sidewalk stays with the road beside it.
+    // (Within a tenth: the bend rounding at its corner steepens a metre of it a little.)
+    expect(steepest('sidewalk')).toBeLessThan(maxGrade * 1.1);
   });
 
   it('trims the stub where a lifted way carries straight on into the next, so it stands over neither', () => {

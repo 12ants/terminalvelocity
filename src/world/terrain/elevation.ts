@@ -61,6 +61,22 @@ export const COARSE_INNER_ELEVATION_CELL_SIZE = 16;
 export const COARSE_ELEVATION_CELL_SIZE = 32;
 
 /**
+ * The single grid of the Low ground detail, the default since 2026-12-09: one 64 m grid with
+ * no finer patch. A sixteenth of Coarse's nodes, and every road, park and pavement is cut
+ * onto its triangles in as many fewer pieces; hills come out as broad slopes.
+ */
+export const LOW_ELEVATION_CELL_SIZE = 64;
+
+/**
+ * From this cell size up, a node is the mean of the tile pixels in its cell rather than
+ * the tile read at its point. A z13 pixel is some 5 m at Stockholm: a 64 m node read at its
+ * point stood on whatever hummock or hollow was under it, and the hill between two nodes
+ * fell through the grid. Below it the grids keep the point read and the smoothing passes
+ * they have always had, unchanged.
+ */
+export const AREA_AVERAGE_MIN_CELL_SIZE = 48;
+
+/**
  * Half-width of the Coarse (Performance / Balanced) 16m inner elevation patch around the
  * snapshot center, in metres: snapped to outer 32m cells.
  */
@@ -314,13 +330,24 @@ export function* resampleElevationJob(
   zoom = ELEVATION_TILE_ZOOM,
   smoothingZoom = zoom,
 ): Generator<void, WorldElevation | null, void> {
-  const passes = elevationSmoothingPasses(smoothingZoom);
+  const scratch = { x: 0, y: 0 };
+  // Pixels a cell spans, east-west: the footprint a node of a coarse grid is the mean of.
+  mercatorPixel(localToLngLat(origin, { x: lattice.minX, z: 0 }), zoom, scratch);
+  const westPixel = scratch.x;
+  mercatorPixel(localToLngLat(origin, { x: lattice.minX + lattice.cellSize, z: 0 }), zoom, scratch);
+  const footprint = lattice.cellSize >= AREA_AVERAGE_MIN_CELL_SIZE
+    ? Math.max(1, Math.round((scratch.x - westPixel) / 2))
+    : 0;
+  // The mean over a cell already takes the 0.25 m terraces out that the passes are for.
+  const passes = footprint ? 0 : elevationSmoothingPasses(smoothingZoom);
   const apron = passes;
   const columns = lattice.columns + apron * 2;
   const rows = lattice.rows + apron * 2;
   const minX = lattice.minX - apron * lattice.cellSize;
   const minZ = lattice.minZ - apron * lattice.cellSize;
-  const { minTileX, maxTileX, minTileY, maxTileY } = tileRange(origin, lattice, zoom, apron);
+  // A footprint reaches half a cell past the edge nodes: the tiles under it are read too, so
+  // an edge node is the mean of the same pixels it is in the middle of the next snapshot.
+  const { minTileX, maxTileX, minTileY, maxTileY } = tileRange(origin, lattice, zoom, footprint ? 1 : apron);
   const tileColumns = maxTileX - minTileX + 1;
   const mosaic: Array<Float32Array | null> = [];
   let hasMissing = false;
@@ -386,7 +413,6 @@ export function* resampleElevationJob(
 
   // The local frame is equirectangular, so a column of nodes shares one longitude and a row
   // one latitude: the Mercator pixel of every node is a column term plus a row term.
-  const scratch = { x: 0, y: 0 };
   const pixelXs = new Float64Array(columns);
   for (let column = 0; column < columns; column += 1) {
     mercatorPixel(localToLngLat(origin, { x: minX + column * lattice.cellSize, z: 0 }), zoom, scratch);
@@ -403,6 +429,12 @@ export function* resampleElevationJob(
     for (let column = 0; column < columns; column += 1) {
       const u = pixelXs[column];
       const x0 = Math.floor(u);
+      if (footprint) {
+        const value = footprintMean(pixel, Math.round(u), Math.round(v), footprint);
+        raw[row * columns + column] = value;
+        if (value === value) sampled += 1;
+        continue;
+      }
       const fx = u - x0;
       const h00 = pixel(x0, y0);
       const h10 = pixel(x0 + 1, y0);
@@ -433,6 +465,21 @@ export function* resampleElevationJob(
     heights.set(smoothed.subarray(from, from + lattice.columns), row * lattice.columns);
   }
   return { ...lattice, heights };
+}
+
+/** The mean of the pixels within `reach` of (x, y) that could be read, or NaN for none. */
+function footprintMean(pixel: (x: number, y: number) => number, x: number, y: number, reach: number): number {
+  let sum = 0;
+  let count = 0;
+  for (let dy = -reach; dy <= reach; dy += 1) {
+    for (let dx = -reach; dx <= reach; dx += 1) {
+      const value = pixel(x + dx, y + dy);
+      if (value !== value) continue;
+      sum += value;
+      count += 1;
+    }
+  }
+  return count ? sum / count : Number.NaN;
 }
 
 export function resampleElevation(

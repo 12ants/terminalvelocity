@@ -35,14 +35,14 @@ describe('generateStreetLights', () => {
     for (const lamp of lights) expect(Math.abs(lamp.z)).toBeGreaterThan(4);
   });
 
-  it('lights a street closer together at the spacing the game asks for', () => {
+  it('lights a street more sparsely at the spacing the game asks for', () => {
     const road: WorldRoad = {
       id: 'road', kind: 'residential', width: 8,
-      points: [{ x: 0, z: 0 }, { x: 120, z: 0 }],
+      points: [{ x: 0, z: 0 }, { x: STREET_LAMP_SPACING * 3, z: 0 }],
     };
     const lights = generateStreetLights([road], [], { spacing: STREET_LAMP_SPACING });
-    expect(STREET_LAMP_SPACING).toBeLessThan(LAMP_SPACING);
-    expect(lights.map((lamp) => Math.round(lamp.x))).toEqual([0, 30, 60, 90, 120]);
+    expect(STREET_LAMP_SPACING).toBeGreaterThan(LAMP_SPACING);
+    expect(lights.map((lamp) => Math.round(lamp.x))).toEqual([0, STREET_LAMP_SPACING, STREET_LAMP_SPACING * 2, STREET_LAMP_SPACING * 3]);
   });
 
   it('faces every post toward the carriageway it stands beside, verge or deck', () => {

@@ -13,6 +13,7 @@ import {
   ELEVATION_TILE_ZOOM,
   ELEVATION_ULTRA_INNER_REACH,
   FINE_ELEVATION_CELL_SIZE,
+  LOW_ELEVATION_CELL_SIZE,
   ULTRA_ELEVATION_CELL_SIZE,
 } from '@/world/terrain/elevation';
 import { DEFAULT_WORLD_GENERATION, normalizeWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
@@ -29,8 +30,9 @@ export type ShadowMode = 'off' | 'baked' | 'live';
 export type ShadowResolution = 'low' | 'medium' | 'high';
 /** A distance, as one of the tiers' own: near is Performance's, medium Balanced's, far High's. */
 export type ViewDistance = 'near' | 'medium' | 'far';
-/** The nested elevation grid the ground is cut on: 16/32m, 8/16m or 4/8m (groundGridSpecFor). */
-export type GroundDetail = 'coarse' | 'fine' | 'ultra';
+/** The elevation grid the ground is cut on: one 64m grid, or nested 16/32m, 8/16m or 4/8m
+ * (groundGridSpecFor). */
+export type GroundDetail = 'low' | 'coarse' | 'fine' | 'ultra';
 /** How the ground, the landuse and the pavements are lit: Lambert, or physically based with
  * the ground's patterns (terrain/surfacePattern.ts). */
 export type LightingModel = 'simple' | 'full';
@@ -134,13 +136,13 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
   performance: {
     cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
     drawDistance: 'near', detailDistance: 'near', facadeDistance: 'near', distantBuildings: 'simple',
-    groundDetail: 'coarse', lighting: 'simple',
+    groundDetail: 'low', lighting: 'simple',
     streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
   },
   balanced: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
     drawDistance: 'medium', detailDistance: 'medium', facadeDistance: 'medium', distantBuildings: 'matched',
-    groundDetail: 'coarse', lighting: 'full',
+    groundDetail: 'low', lighting: 'full',
     streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
   },
   high: {
@@ -171,8 +173,9 @@ export function matchesQualityPreset(options: RenderOptions): boolean {
 const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: false };
 
 /** Balanced, the default since 2026-12-05: full lighting, the baked sun shadow map and the
- * baked lamp light, on the coarse 16 m ground grid (Balanced's own since then; the 8 m grid
- * quadrupled the ground's triangles for a difference hard to see from a car). */
+ * baked lamp light, on the single 64 m ground grid (Balanced's and Performance's own since
+ * 2026-12-09: every surface is cut onto the grid's triangles, and on the nested 16/32 m grid
+ * that cutting was much of a load, for hills a car hardly tells apart). */
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   quality: 'balanced', ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
@@ -199,7 +202,7 @@ const CHOICES = {
   detailDistance: ['near', 'medium', 'far'],
   facadeDistance: ['near', 'medium', 'far'],
   distantBuildings: ['simple', 'matched'],
-  groundDetail: ['coarse', 'fine', 'ultra'],
+  groundDetail: ['low', 'coarse', 'fine', 'ultra'],
   lighting: ['simple', 'full'],
   propDensity: ['sparse', 'normal', 'dense'],
   resolution: ['dynamic', 0.5, 0.75, 1],
@@ -260,8 +263,11 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  * - Before 5: quality defaulted to Performance (2026-11-29 to 2026-12-05), so a Performance
  *   payload that still matches its tier is read as Balanced, today's default, with full
  *   lighting and shadows. A Performance changed in any option is the player's own.
+ * - Before 6: Performance and Balanced cut the ground on the nested Coarse grid (2026-11-29
+ *   to 2026-12-09), so a payload of either that matches its tier but for a Coarse ground is
+ *   moved onto Low, the tiers' grid since.
  */
-export const RENDER_OPTIONS_REVISION = 5;
+export const RENDER_OPTIONS_REVISION = 6;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -281,6 +287,13 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     if (revision < 4 && options.quality === 'performance') {
       if (options.facadeDistance === 'medium') options.facadeDistance = QUALITY_PRESETS.performance.facadeDistance;
       if (options.distantBuildings === 'matched') options.distantBuildings = QUALITY_PRESETS.performance.distantBuildings;
+    }
+    // Ahead of revision 5's move, which asks whether a payload matches its tier: an untouched
+    // tier stored then was on the Coarse ground, its tier's then and not since.
+    if (revision < 6 && options.groundDetail === 'coarse'
+      && QUALITY_PRESETS[options.quality].groundDetail === 'low'
+      && matchesQualityPreset({ ...options, groundDetail: 'low' })) {
+      options.groundDetail = 'low';
     }
     if (revision < 5 && options.quality === 'performance' && matchesQualityPreset(options)) {
       options = applyQualityPreset(options, DEFAULT_RENDER_OPTIONS.quality);
@@ -307,9 +320,9 @@ export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: Re
  * ground, landuse and roads in view are most of a frame's vertices, and each 100 m the fog
  * comes in drops a band of them out of every frame. */
 export const RENDER_QUALITY = {
-  performance: { pixelRatio: 1, facadeInstances: 900, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 300, treeInstances: 1_600 },
-  balanced: { pixelRatio: 1.5, facadeInstances: 3_500, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 630, treeInstances: 6_000 },
-  high: { pixelRatio: 2, facadeInstances: 6_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 975, treeInstances: 9_000 },
+  performance: { pixelRatio: 1, facadeInstances: 900, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 700 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 3_500, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 2_000 },
+  high: { pixelRatio: 2, facadeInstances: 6_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 3_500 },
 } as const;
 
 /** The tier whose distance each ViewDistance is. */
@@ -322,21 +335,23 @@ const LAMP_LIGHT_TEXEL: Readonly<Record<Exclude<LampLightBake, 'off'>, number>> 
 /** Generated street furniture per metre of street, against the normal spacing. */
 const PROP_DENSITY: Readonly<Record<PropDensity, number>> = { sparse: 0.5, normal: 1, dense: 2 };
 
-/** Nested elevation grid specification for a snapshot: an outer z13 grid covering the full
- * snapshot plus a finer inner grid around the anchor from higher-zoom tiles. */
+/** Elevation grid specification for a snapshot: an outer z13 grid covering the full
+ * snapshot, and with `innerCellSize` a finer inner grid around the anchor from `innerZoom`
+ * tiles. */
 export interface GroundGridSpec {
   outerCellSize: number;
-  innerCellSize: number;
-  innerZoom: number;
-  innerReach: number;
+  innerCellSize?: number;
+  innerZoom?: number;
+  innerReach?: number;
 }
 
 /**
- * The nested elevation grid a snapshot loaded under these options is cut on, or null for
- * the flat world (Hills 0), which ignores any grid.
+ * The elevation grid a snapshot loaded under these options is cut on, or null for the flat
+ * world (Hills 0), which ignores any grid.
  */
 export function groundGridSpecFor(options: Pick<RenderOptions, 'groundDetail' | 'terrain'>): GroundGridSpec | null {
   if (!(options.terrain.elevation > 0)) return null;
+  if (options.groundDetail === 'low') return { outerCellSize: LOW_ELEVATION_CELL_SIZE };
   if (options.groundDetail === 'coarse') {
     return {
       outerCellSize: COARSE_ELEVATION_CELL_SIZE,

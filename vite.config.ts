@@ -90,6 +90,11 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  worker: {
+    // Module workers, as both pools construct them: the road-surface planner's Clipper is
+    // WebAssembly instantiated by a top-level await, which a classic (iife) worker cannot hold.
+    format: 'es',
+  },
   build: {
     rolldownOptions: {
       output: {
@@ -112,7 +117,7 @@ export default defineConfig({
             },
             {
               name: 'vendor-geo',
-              test: /node_modules[\\/](?:clipper-lib|ngraph\.graph|ngraph\.path|ngraph\.events|@mapbox[\\/]vector-tile|pbf)[\\/]/,
+              test: /node_modules[\\/](?:js-angusj-clipper|ngraph\.graph|ngraph\.path|ngraph\.events|@mapbox[\\/]vector-tile|pbf)[\\/]/,
               priority: 2,
             },
           ],
