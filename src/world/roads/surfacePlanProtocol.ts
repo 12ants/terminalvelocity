@@ -11,7 +11,7 @@
 import type { LocalPoint } from '@/world/types';
 import type { IntPoint } from './clipperNative';
 import type { Box, ClipPaths, Polygon } from './polygonOps';
-import { tileShapes, type SurfaceLayer, type SurfaceWay, type TileShapes } from './roadSurface';
+import { tileShapes, tileSidewalkJob, type SidewalkInputs, type SurfaceLayer, type SurfaceWay, type TileShapes } from './roadSurface';
 
 const LAYERS: readonly SurfaceLayer[] = ['carriageway', 'cobble', 'paved', 'gravel', 'cut', 'mouth'];
 
@@ -51,16 +51,27 @@ export interface SurfacePlanRequest {
   tiles: Array<{ box: Box; runs: PackedRuns }>;
 }
 
+/** A batch of one plan's tiles' sidewalks, planned from what the tile's shapes left. */
+export interface SidewalkPlanRequest {
+  kind: 'sidewalk';
+  id: number;
+  plan: number;
+  tiles: Array<{ box: Box; runs: PackedRuns; areas: PackedPolygons; closedCarriageway: PackedPaths }>;
+}
+
 /** Drops the plan's batches a worker has not started. */
 export interface SurfacePlanCancel {
   kind: 'cancel';
   plan: number;
 }
 
-export type SurfacePlanMessage = SurfacePlanRequest | SurfacePlanCancel;
+export type SurfaceWorkRequest = SurfacePlanRequest | SidewalkPlanRequest;
+
+export type SurfacePlanMessage = SurfaceWorkRequest | SurfacePlanCancel;
 
 export type SurfacePlanResponse =
   | { id: number; ok: true; shapes: PackedShapes[] }
+  | { id: number; ok: true; sidewalks: PackedPolygons[] }
   | { id: number; ok: false; error: string };
 
 export function packRuns(runs: readonly SurfaceWay[]): PackedRuns {
@@ -197,12 +208,32 @@ export function unpackShapes(packed: PackedShapes): TileShapes {
   };
 }
 
-export function requestTransfers(request: SurfacePlanRequest): Transferable[] {
+export function requestTransfers(request: SurfaceWorkRequest): Transferable[] {
+  if (request.kind === 'sidewalk') {
+    return request.tiles.flatMap(({ runs, areas, closedCarriageway }) => [
+      runs.meta.buffer, runs.coords.buffer, areas.counts.buffer, areas.coords.buffer,
+      closedCarriageway.counts.buffer, closedCarriageway.coords.buffer,
+    ]);
+  }
   return request.tiles.flatMap(({ runs }) => [runs.meta.buffer, runs.coords.buffer]);
+}
+
+export function packSidewalkInputs(tile: SidewalkInputs): SidewalkPlanRequest['tiles'][number] {
+  return {
+    box: tile.box,
+    runs: packRuns(tile.runs),
+    areas: packPolygons(tile.areas.map((area) => ({ outer: [...area.outer], holes: area.holes.map((hole) => [...hole]) }))),
+    closedCarriageway: packPaths(tile.closedCarriageway),
+  };
+}
+
+export function unpackSidewalk(packed: PackedPolygons): Polygon[] {
+  return unpackPolygons(packed);
 }
 
 export function responseTransfers(response: SurfacePlanResponse): Transferable[] {
   if (!response.ok) return [];
+  if ('sidewalks' in response) return response.sidewalks.flatMap((polygons) => [polygons.counts.buffer, polygons.coords.buffer]);
   return response.shapes.flatMap((shapes) => [
     shapes.carriageway.counts.buffer, shapes.carriageway.coords.buffer,
     shapes.cobble.counts.buffer, shapes.cobble.coords.buffer,
@@ -211,9 +242,21 @@ export function responseTransfers(response: SurfacePlanResponse): Transferable[]
   ]);
 }
 
-/** A worker's whole job: each tile's shapes, as the main thread would have made them. */
-export function answerSurfacePlan(request: SurfacePlanRequest): SurfacePlanResponse {
+/** A worker's whole job: each tile's shapes or sidewalk, as the main thread would have made them. */
+export function answerSurfacePlan(request: SurfaceWorkRequest): SurfacePlanResponse {
   try {
+    if (request.kind === 'sidewalk') {
+      return {
+        id: request.id,
+        ok: true,
+        sidewalks: request.tiles.map(({ box, runs, areas, closedCarriageway }) => {
+          const job = tileSidewalkJob(unpackRuns(runs), unpackPolygons(areas), unpackPaths(closedCarriageway), box);
+          let step = job.next();
+          while (!step.done) step = job.next();
+          return packPolygons(step.value);
+        }),
+      };
+    }
     return {
       id: request.id,
       ok: true,

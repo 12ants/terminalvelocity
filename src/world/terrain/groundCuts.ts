@@ -99,6 +99,25 @@ export function planeToWorld(anchorX: number, anchorZ: number): ToWorldXZ {
   };
 }
 
+class GrowableFloats {
+  private data: Float32Array;
+  private length = 0;
+  constructor(capacity: number) {
+    this.data = new Float32Array(capacity);
+  }
+  push(value: number): void {
+    if (this.length === this.data.length) {
+      const grown = new Float32Array(this.data.length * 2);
+      grown.set(this.data);
+      this.data = grown;
+    }
+    this.data[this.length++] = value;
+  }
+  finish(): Float32Array {
+    return this.data.slice(0, this.length);
+  }
+}
+
 export function* subtractCutsJob(
   geometry: THREE.BufferGeometry,
   cuts: GroundCuts,
@@ -127,7 +146,9 @@ export function* subtractCutsJob(
   const slotCount = sources.length;
   const arrays = sources.map((source) => (source.normalized ? null : source.array));
   const itemSizes = sources.map((source) => source.itemSize);
-  const outputs: number[][] = names.map(() => []);
+  // Float32 growable buffers rather than number[]: the result is Float32 anyway, so the
+  // values are bit-identical, without a boxed array of doubles per attribute per mesh.
+  const outputs: GrowableFloats[] = names.map(() => new GrowableFloats(Math.max(64, count * 3)));
   let changed = false;
 
   const copyVertex = (vertex: number) => {
@@ -244,7 +265,7 @@ export function* subtractCutsJob(
   const result = new THREE.BufferGeometry();
   names.forEach((name, slot) => {
     const source = sources[slot];
-    result.setAttribute(name, new THREE.BufferAttribute(new Float32Array(outputs[slot]), source.itemSize, source.normalized));
+    result.setAttribute(name, new THREE.BufferAttribute(outputs[slot].finish(), source.itemSize, source.normalized));
   });
   result.name = geometry.name;
   return result;

@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-import type { SurfacePlanMessage, SurfacePlanRequest, SurfacePlanResponse } from './surfacePlanProtocol';
+import type { SurfacePlanMessage, SurfacePlanResponse, SurfaceWorkRequest } from './surfacePlanProtocol';
 
 const scope = self as DedicatedWorkerGlobalScope;
 
@@ -12,7 +12,7 @@ const planner = import('./surfacePlanProtocol');
 /** Batches waiting, worked one a task so a cancel posted after them is read before the
  * rest are planned: a plan's batches all arrive at once, and planning them in the
  * message handlers they came in would answer a dropped plan in full. */
-const queue: SurfacePlanRequest[] = [];
+const queue: SurfaceWorkRequest[] = [];
 const tick = new MessageChannel();
 /** A batch is being planned, or a tick to plan the next is on its way. */
 let busy = false;

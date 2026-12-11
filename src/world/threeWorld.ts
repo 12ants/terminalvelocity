@@ -15,7 +15,7 @@ import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/c
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
-import { beginRoadSurfacePlan, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
+import { adoptTileSidewalk, beginRoadSurfacePlan, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
@@ -934,6 +934,8 @@ const STREET_MAX_LEAD_FRACTION = 0.6;
  * share of its reach from where they last were: the tiles ahead are told by which way they
  * are going, and at speed the ring planned a few seconds ago is the one behind them. */
 const SIDEWALKS_AHEAD_REPLAN = 0.1;
+/** Fewer tiles than this to plan sidewalks for are planned here: the round trip costs more. */
+const SIDEWALK_OFFLOAD_MIN_TILES = 4;
 
 /** Hard ceiling on buildings drawn at once, whatever the quality tier or how dense the
  * area is. Applied after a nearest-first sort, so the cap costs the farthest buildings
@@ -4999,18 +5001,49 @@ export function createThreeWorld(
    * Not a scheduled job: it only takes what a frame has left once the builds and the
    * skyline have had theirs, and any of them starting takes the next frame back.
    */
+  /** Set by the job when it is waiting on the workers, so the pump gives the frame back
+   * rather than spinning its leftover time. */
+  let sidewalksWaiting = false;
   let sidewalksAhead: { context: StreetContext; x: number; z: number; job: Generator<void, void, void> | null } | null = null;
 
   function* sidewalksAheadJob(context: StreetContext, tiles: readonly SurfaceTile[]): Generator<void, void, void> {
     const relief = context.terrainIndex();
     const ground = sidewalkGroundOn(relief);
     const drape = relief.elevation ? { sampler: relief.elevation, within: context.fineBounds } : undefined;
+    // The tiles' sidewalks are planned (Clipper) in the surface workers while the pieces
+    // before them are laid here; a tile the workers have not answered is waited for a
+    // frame at a time, and one they gave up on is planned here as it always was.
+    const wanted: Array<{ tile: SurfaceTile; at: number }> = [];
+    const inputs: NonNullable<ReturnType<typeof tileSidewalkInputs>>[] = [];
     for (const tile of tiles) {
-      const piece = yield* streetTileSidewalkJob(context, tile, ground, relief);
-      if (!piece) continue;
-      yield* laySidewalkPieceJob(piece, drape);
-      indexSidewalkPiece(piece);
-      yield;
+      const input = tileSidewalkInputs(tile);
+      if (!input) continue;
+      wanted.push({ tile, at: inputs.length });
+      inputs.push(input);
+    }
+    const request = inputs.length >= SIDEWALK_OFFLOAD_MIN_TILES && !scheduler.isFlushing()
+      ? surfacePlanClient.sidewalks(inputs)
+      : null;
+    const at = new Map(wanted.map((entry) => [entry.tile, entry.at]));
+    try {
+      for (const tile of tiles) {
+        const index = at.get(tile);
+        if (request && index !== undefined) {
+          while (!request.done(index)) {
+            sidewalksWaiting = true;
+            yield;
+          }
+          const planned = request.take(index);
+          if (planned) adoptTileSidewalk(tile, planned);
+        }
+        const piece = yield* streetTileSidewalkJob(context, tile, ground, relief);
+        if (!piece) continue;
+        yield* laySidewalkPieceJob(piece, drape);
+        indexSidewalkPiece(piece);
+        yield;
+      }
+    } finally {
+      request?.cancel();
     }
   }
 
@@ -5043,6 +5076,10 @@ export function createThreeWorld(
     while (performance.now() < deadline) {
       if (job.next().done) {
         sidewalksAhead.job = null;
+        return;
+      }
+      if (sidewalksWaiting) {
+        sidewalksWaiting = false;
         return;
       }
     }
