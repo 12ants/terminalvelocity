@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  adoptTileSidewalk,
   beginRoadSurfacePlan,
   planRoadSurface,
   planRoadSurfaceJob,
   planTileSidewalk,
+  tileSidewalkInputs,
   type RoadSurfacePlan,
   type SurfaceTileOffload,
   type SurfaceWay,
@@ -16,8 +18,8 @@ import {
   responseTransfers,
   unpackShapes,
   type SurfacePlanMessage,
-  type SurfacePlanRequest,
   type SurfacePlanResponse,
+  type SurfaceWorkRequest,
 } from '@/world/roads/surfacePlanProtocol';
 import type { LocalPoint } from '@/world/types';
 
@@ -26,7 +28,7 @@ import type { LocalPoint } from '@/world/types';
 class FakeWorker implements SurfacePlanWorkerLike {
   onmessage: ((event: MessageEvent<SurfacePlanResponse>) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
-  readonly inbox: SurfacePlanRequest[] = [];
+  readonly inbox: SurfaceWorkRequest[] = [];
   answered = 0;
   tilesAnswered = 0;
   cancels = 0;
@@ -34,7 +36,7 @@ class FakeWorker implements SurfacePlanWorkerLike {
 
   postMessage(message: SurfacePlanMessage, transfer: Transferable[]): void {
     const received = structuredClone(message, { transfer });
-    if (received.kind === 'plan') {
+    if (received.kind !== 'cancel') {
       this.inbox.push(received);
       return;
     }
@@ -276,4 +278,49 @@ describe('road surface planned by workers', () => {
     expect(client.plan([{ box: { minX: 0, minZ: 0, maxX: 128, maxZ: 128 }, runs: town() }])).toBeNull();
   });
 
+});
+
+describe('sidewalks in the workers', () => {
+  const runs = [
+    way([{ x: -90, z: 0 }, { x: 90, z: 0 }]),
+    way([{ x: 0, z: -90 }, { x: 0, z: 90 }]),
+    way([{ x: 10, z: 10 }, { x: 40, z: 30 }], 'paved', 1.5, 0),
+    way([{ x: 60, z: 5 }, { x: 80, z: 5 }], 'cut', 4, 0),
+  ];
+
+  it('plans the sidewalk a tile would have planned itself', () => {
+    const plan = planRoadSurface(runs);
+    const tiles = [...plan.tiles];
+    expect(tiles.length).toBeGreaterThan(0);
+    const worker = new FakeWorker();
+    const client = createSurfacePlanClient({ workerFactory: () => worker, batchSize: 2 });
+    const inputs = tiles.map((tile) => tileSidewalkInputs(tile)!);
+    const request = client.sidewalks(inputs)!;
+    worker.answerAll();
+    expect(request.settled()).toBe(true);
+    const fresh = planRoadSurface(runs);
+    tiles.forEach((_tile, index) => {
+      expect(request.done(index)).toBe(true);
+      expect(request.take(index)).toEqual(planTileSidewalk(fresh.tiles[index]));
+      expect(request.take(index)).toBeUndefined();
+    });
+    client.dispose();
+  });
+
+  it('keeps a sidewalk planned first and leaves a cancelled tile for the caller', () => {
+    const plan = planRoadSurface(runs);
+    const [tile] = plan.tiles;
+    const own = planTileSidewalk(tile);
+    adoptTileSidewalk(tile, []);
+    expect(planTileSidewalk(tile)).toBe(own);
+    expect(tileSidewalkInputs(tile)).toBeNull();
+
+    const worker = new FakeWorker();
+    const client = createSurfacePlanClient({ workerFactory: () => worker, batchSize: 1 });
+    const request = client.sidewalks(plan.tiles.map((t) => ({ box: t.box, runs, areas: [], closedCarriageway: [] })))!;
+    request.cancel();
+    expect(request.done(0)).toBe(true);
+    expect(request.take(0)).toBeUndefined();
+    client.dispose();
+  });
 });

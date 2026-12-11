@@ -11,15 +11,19 @@
  * had come back unanswered, which the build then plans itself: losing the pool costs
  * speed, never a tile.
  */
-import type { Box } from './polygonOps';
-import type { SurfaceTileRequest, SurfaceWay } from './roadSurface';
+import type { Box, Polygon } from './polygonOps';
+import type { SidewalkInputs, SurfaceTileRequest, SurfaceWay } from './roadSurface';
 import {
   packRuns,
+  packSidewalkInputs,
   requestTransfers,
   unpackShapes,
+  unpackSidewalk,
   type PackedShapes,
+  type SidewalkPlanRequest,
   type SurfacePlanMessage,
   type SurfacePlanRequest,
+  type SurfaceWorkRequest,
   type SurfacePlanResponse,
 } from './surfacePlanProtocol';
 
@@ -40,15 +44,32 @@ interface SurfacePlanClientOptions {
 export interface SurfacePlanClient {
   /** The tiles under way, or null when there are no workers to plan them. */
   plan(tiles: ReadonlyArray<{ box: Box; runs: readonly SurfaceWay[] }>): SurfaceTileRequest | null;
+  /** The tiles' sidewalks under way, or null when there are no workers to plan them. */
+  sidewalks(tiles: readonly SidewalkInputs[]): SidewalkRequest | null;
   dispose(): void;
+}
+
+export interface SidewalkRequest {
+  /** Every tile answered or given up on. */
+  settled(): boolean;
+  /** Whether the tile asked for at `index` has been answered or given up on. */
+  done(index: number): boolean;
+  /** The sidewalk of the tile at `index`, unpacked now and handed over once; undefined for one
+   * not answered (yet, or ever). */
+  take(index: number): Polygon[] | undefined;
+  cancel(): void;
 }
 
 interface PlanState {
   id: number;
-  answers: Array<PackedShapes | undefined>;
+  answers: Array<PackedShapes | PackedPolygonsLike | undefined>;
+  /** Per tile, answered or given up on. */
+  closed: boolean[];
   /** Tiles neither answered nor given up on. */
   open: number;
 }
+
+type PackedPolygonsLike = Parameters<typeof unpackSidewalk>[0];
 
 interface Batch {
   plan: PlanState;
@@ -91,6 +112,7 @@ export function createSurfacePlanClient(options: SurfacePlanClientOptions = {}):
 
   const giveUp = (batch: Batch) => {
     batch.plan.open -= batch.indices.length;
+    for (const index of batch.indices) batch.plan.closed[index] = true;
   };
 
   /** Lets a worker go, and with it the tiles it had. */
@@ -115,8 +137,9 @@ export function createSurfacePlanClient(options: SurfacePlanClientOptions = {}):
       return;
     }
     slot.sent.delete(response.id);
+    const answers = 'sidewalks' in response ? response.sidewalks : response.shapes;
     for (let index = 0; index < batch.indices.length; index += 1) {
-      batch.plan.answers[batch.indices[index]] = response.shapes[index];
+      batch.plan.answers[batch.indices[index]] = answers[index];
     }
     giveUp(batch);
   };
@@ -153,51 +176,81 @@ export function createSurfacePlanClient(options: SurfacePlanClientOptions = {}):
     return pool;
   };
 
+  /** Deals `count` tiles' messages round the workers, a few a message. */
+  const dispatch = (
+    count: number,
+    messageFor: (indices: number[]) => Omit<SurfacePlanRequest, 'id' | 'plan'> | Omit<SidewalkPlanRequest, 'id' | 'plan'>,
+  ): { state: PlanState; cancel: () => void } | null => {
+    if (!ensurePool()) return null;
+    const state: PlanState = { id: nextId++, answers: new Array(count), closed: new Array(count).fill(false), open: count };
+    let turn = 0;
+    for (let start = 0; start < count; start += batchSize) {
+      const indices: number[] = [];
+      for (let index = start; index < Math.min(count, start + batchSize); index += 1) indices.push(index);
+      const batch: Batch = { plan: state, indices };
+      if (!pool) {
+        giveUp(batch);
+        continue;
+      }
+      const slot = pool[turn++ % pool.length];
+      const message = { ...messageFor(indices), id: nextId++, plan: state.id } as SurfaceWorkRequest;
+      if (send(slot, message, requestTransfers(message))) slot.sent.set(message.id, batch);
+      else giveUp(batch);
+    }
+    return {
+      state,
+      cancel() {
+        state.answers.fill(undefined);
+        if (state.open <= 0) return;
+        for (const slot of [...(pool ?? [])]) {
+          let had = false;
+          for (const [id, batch] of slot.sent) {
+            if (batch.plan !== state) continue;
+            slot.sent.delete(id);
+            giveUp(batch);
+            had = true;
+          }
+          if (had) send(slot, { kind: 'cancel', plan: state.id });
+        }
+      },
+    };
+  };
+
   return {
     plan(tiles) {
-      if (!ensurePool()) return null;
-      const plan: PlanState = { id: nextId++, answers: new Array<PackedShapes | undefined>(tiles.length), open: tiles.length };
-      let turn = 0;
-      for (let start = 0; start < tiles.length; start += batchSize) {
-        const indices: number[] = [];
-        for (let index = start; index < Math.min(tiles.length, start + batchSize); index += 1) indices.push(index);
-        const batch: Batch = { plan, indices };
-        if (!pool) {
-          giveUp(batch);
-          continue;
-        }
-        const slot = pool[turn++ % pool.length];
-        const message: SurfacePlanRequest = {
-          kind: 'plan',
-          id: nextId++,
-          plan: plan.id,
-          tiles: indices.map((index) => ({ box: tiles[index].box, runs: packRuns(tiles[index].runs) })),
-        };
-        if (send(slot, message, requestTransfers(message))) slot.sent.set(message.id, batch);
-        else giveUp(batch);
-      }
+      const plan = dispatch(tiles.length, (indices) => ({
+        kind: 'plan',
+        tiles: indices.map((index) => ({ box: tiles[index].box, runs: packRuns(tiles[index].runs) })),
+      }));
+      if (!plan) return null;
       return {
-        settled: () => plan.open <= 0,
+        settled: () => plan.state.open <= 0,
         take(index) {
-          const packed = plan.answers[index];
+          const packed = plan.state.answers[index] as PackedShapes | undefined;
           if (!packed) return undefined;
-          plan.answers[index] = undefined;
+          plan.state.answers[index] = undefined;
           return unpackShapes(packed);
         },
-        cancel() {
-          plan.answers.fill(undefined);
-          if (plan.open <= 0) return;
-          for (const slot of [...(pool ?? [])]) {
-            let had = false;
-            for (const [id, batch] of slot.sent) {
-              if (batch.plan !== plan) continue;
-              slot.sent.delete(id);
-              giveUp(batch);
-              had = true;
-            }
-            if (had) send(slot, { kind: 'cancel', plan: plan.id });
-          }
+        cancel: plan.cancel,
+      };
+    },
+
+    sidewalks(tiles) {
+      const plan = dispatch(tiles.length, (indices) => ({
+        kind: 'sidewalk',
+        tiles: indices.map((index) => packSidewalkInputs(tiles[index])),
+      }));
+      if (!plan) return null;
+      return {
+        settled: () => plan.state.open <= 0,
+        done: (index) => plan.state.closed[index] === true,
+        take(index) {
+          const packed = plan.state.answers[index] as PackedPolygonsLike | undefined;
+          if (!packed) return undefined;
+          plan.state.answers[index] = undefined;
+          return unpackSidewalk(packed);
         },
+        cancel: plan.cancel,
       };
     },
 

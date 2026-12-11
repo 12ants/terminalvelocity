@@ -608,29 +608,59 @@ export function planTileSidewalk(tile: SurfaceTile): Polygon[] {
 export function* planTileSidewalkJob(tile: SurfaceTile): Generator<void, Polygon[], void> {
   const planned = tile as PlannedTile;
   if (planned.sidewalk) return planned.sidewalk;
-  const paving = planned.runs.filter((run) => run.layer === 'paved' || ((run.layer === 'carriageway' || run.layer === 'cobble') && run.pavement > 0));
+  const laid = yield* tileSidewalkJob(planned.runs, planned.areas, planned.closedCarriageway, tile.box);
+  // Planned meanwhile by another job (the street layer, the sidewalks laid ahead of it, or a
+  // worker's answer): the first is kept, so the piece laid from it is the tile's one piece.
+  planned.sidewalk ??= laid;
+  return planned.sidewalk;
+}
+
+/** What a tile's sidewalk is planned from, for a worker to plan it (surfacePlanProtocol.ts);
+ * null for a tile whose sidewalk is already planned. */
+export function tileSidewalkInputs(tile: SurfaceTile): SidewalkInputs | null {
+  const planned = tile as PlannedTile;
+  if (planned.sidewalk) return null;
+  return { box: tile.box, runs: planned.runs, areas: planned.areas, closedCarriageway: planned.closedCarriageway };
+}
+
+/** Keeps a sidewalk planned elsewhere as the tile's, unless one was planned first. */
+export function adoptTileSidewalk(tile: SurfaceTile, sidewalk: Polygon[]): void {
+  const planned = tile as PlannedTile;
+  planned.sidewalk ??= sidewalk;
+}
+
+export interface SidewalkInputs {
+  box: Box;
+  runs: readonly SurfaceWay[];
+  areas: readonly SurfaceArea[];
+  closedCarriageway: ClipPaths;
+}
+
+/** A tile's sidewalk from its inputs alone, so a worker can plan it. */
+export function* tileSidewalkJob(
+  runs: readonly SurfaceWay[],
+  areas: readonly SurfaceArea[],
+  closedCarriageway: ClipPaths,
+  box: Box,
+): Generator<void, Polygon[], void> {
+  const paving = runs.filter((run) => run.layer === 'paved' || ((run.layer === 'carriageway' || run.layer === 'cobble') && run.pavement > 0));
   const band = yield* closedSurfaceJob(
     paving,
     CLOSE_RADIUS,
     (run) => run.halfWidth + (run.layer === 'carriageway' || run.layer === 'cobble' ? run.pavement : 0),
-    planned.areas,
+    areas,
   );
   yield;
   // Round the end of a street's surface, the sidewalk goes on round: a dead end's. Where
   // the street carries on up a ramp or over a bridge, that ring lay across the road, a
   // kerb and a disc of paving at the foot of every ramp; cut there, it ends square.
   const cuts: ClipPaths[number][] = [];
-  for (const run of planned.runs) {
+  for (const run of runs) {
     if (run.layer === 'cut' || run.layer === 'mouth') cuts.push(...bufferPolylines([run.points], run.halfWidth, 'butt'));
   }
-  const clear = cuts.length ? [...planned.closedCarriageway, ...cuts] : planned.closedCarriageway;
+  const clear = cuts.length ? [...closedCarriageway, ...cuts] : closedCarriageway;
   const laid = differencePaths(band, clear);
-  if (cuts.length === 0) {
-    // Planned meanwhile by another job (the street layer, or the sidewalks laid ahead of
-    // it): the first is kept, so the piece laid from it is the tile's one piece.
-    planned.sidewalk ??= toPolygons(laid, tile.box);
-    return planned.sidewalk;
-  }
+  if (cuts.length === 0) return toPolygons(laid, box);
   yield;
   // Where a street ends in two ramps going different ways, what is left of its sidewalk's
   // round end between their two cuts is a wedge of paving on its own beside the road.
@@ -639,8 +669,7 @@ export function* planTileSidewalkJob(tile: SurfaceTile): Generator<void, Polygon
   const onCut = outlineProbe(toPolygons(unionPaths(cuts)), 0.05);
   const pieces = toPolygons(laid).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_PIECE
     || !polygon.outer.some((point) => onCut(point.x, point.z)));
-  planned.sidewalk ??= toPolygons(ringsToPaths(pieces.flatMap((polygon) => [polygon.outer, ...polygon.holes])), tile.box);
-  return planned.sidewalk;
+  return toPolygons(ringsToPaths(pieces.flatMap((polygon) => [polygon.outer, ...polygon.holes])), box);
 }
 
 /**
