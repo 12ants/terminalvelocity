@@ -134,7 +134,7 @@ match line for line).
 
 ```
 pnpm check     # lint clean, typecheck clean, 333 files, 3912 tests passed, 3 skipped
-pnpm test:lean # see below
+pnpm test:lean # the same 3912 Vitest tests, then 11 of 11 @lean Playwright specs passed
 ```
 
 The lean slice first failed on `e2e/tunnels.spec.ts` "runs trains": the followed car had moved
