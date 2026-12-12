@@ -48,6 +48,4 @@ destination, and the vehicle follows the road network obeying signals (car, hors
 - No obstacle or traffic avoidance; signals are honoured on ground routes only.
 - The route is pinned at the player's position when set; no re-route when far off it.
 - A HUD indicator beyond the legend chip and the touch button, and a Playwright spec.
-- `startAutoDrive` returning false (not yet in the driving seat, a wrecked vehicle) closes
-  the planner without saying why.
 - Bus and truck GtaVehicles are untested with it.

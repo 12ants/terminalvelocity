@@ -5155,7 +5155,13 @@ function WorldScene({
           next = createAutoDrive('ground', path, { y: vehicle.body.position.y }, { signalStops });
         }
       }
-      if (!next) return false;
+      if (!next) {
+        // The planner has already closed by now, so without a word the player is left
+        // wondering whether the route was lost; a wrecked or half-entered vehicle is the
+        // usual cause.
+        sayRef.current("Can't auto drive from here.");
+        return false;
+      }
       autoDriveRef.current = next;
       autoDriveArrivedRef.current = false;
       callbacksRef.current.onAutoDrive?.(true);
