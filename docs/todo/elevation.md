@@ -34,6 +34,15 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   beyond two tiers remains optional if GPU measurements call for it.
 - **The ground under a landuse polygon is drawn and then covered.** The cells wholly inside a
   polygon's top (`interiorCells`) could be left out of the ground mesh when landuse is drawn.
+- **Ramps over steep ground and stacked decks are too steep.** Junctions are held at grade
+  since 2026-12-12, so a lift or dig comes down within the roads, and its 6% is over the
+  ground: on a 10% slope that is 16% in the world. Gullmarsplan's stacked decks
+  (Johanneshovsbron at layer 4) climb at 20 to 36% where the deck fill is taken over the
+  ground; taken in the world it was smooth but stepped 20 m at Skanstull's tube portal. See
+  `logs/2026-12-12-complex-road-profiles.md`.
+- **Profiles near Gullmarsplan depend on the snapshot's centre**, by up to 1.9 m: lift and
+  pin chains over a kilometre long reach the snapshot edge, where a junction loses arms.
+  Everywhere else surveyed the heights are identical from shifted centres.
 - **Bridges are datum lines, not structures in the model.** The terrain model has no decks,
   so a bridge spans in a straight line between where its chain meets the streets; an arched
   bridge (Västerbron) is drawn flatter than it is, and a street the model has in a cut under

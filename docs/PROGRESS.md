@@ -8,6 +8,14 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-12: complex roads hold together. A street junction on the ground stays at grade
+  and a bridge or tunnel ramp comes down to it (the roundabouts at Vikdalsvägen and Skvaltans
+  väg no longer float or sink); where a junction holds a bridge short of its clearance the
+  road under it is dug; a crossing lifts or digs only its own span and a ramp either side,
+  not a whole long segment; a bridge running into a tunnel, a tube coming out onto a deck
+  and a service tunnel's portal now meet the road they join. Over 71 surveyed places,
+  junctions off grade went from 190 to 24 and steps between joined roads from 46 to 25, at
+  the same build time ([log](logs/2026-12-12-complex-road-profiles.md)).
 - 2026-12-10: the test suite brought up to the game as it stands: unit tests for the
   surfaces that had none (multiplayer wire protocol, physics broadphase/raycast,
   helicopter/airplane flight, spawnable-vehicle catalogue and doors, pavements and

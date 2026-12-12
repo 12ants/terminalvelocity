@@ -75,6 +75,24 @@ describe('structureDatumsJob', () => {
     expect(datums.get(2)![0]).toBeCloseTo(20, 1);
   });
 
+  it('puts the node where a bridge runs straight into a tunnel at the ground, for both', () => {
+    // A hill from x = -20 to 120; the deck comes in over the low ground and the tube runs
+    // on through the hill. Left to the relaxation the node sat between the two far ends,
+    // and the deck's datum was clamped up to the ground there and the tube's was not.
+    const hill = samplerOf((x) => (Math.abs(x - 50) <= 70 ? 20 : 0));
+    const lowWest: WorldRoad = { ...west, points: [{ x: -200, z: 0 }, { x: -100, z: 0 }] };
+    const deck: WorldRoad = { ...bridge, id: 'deck', points: [{ x: -100, z: 0 }, { x: -50, z: 0 }, { x: 0, z: 0 }] };
+    const tube: WorldRoad = { id: 'tube', kind: 'primary', width: 10, structure: 'tunnel', layer: -1, points: [{ x: 0, z: 0 }, { x: 80, z: 0 }, { x: 160, z: 0 }] };
+    const farEast: WorldRoad = { ...east, points: [{ x: 160, z: 0 }, { x: 220, z: 0 }] };
+    const datums = run(structureDatumsJob(
+      [lowWest, deck, tube, farEast].map((road) => ({ points: road.points, structure: road.structure ?? 'ground' })),
+      hill,
+    ));
+    const ground = hill.heightAt(0, 0);
+    expect(datums.get(1)![2]).toBeCloseTo(ground, 4);
+    expect(datums.get(2)![0]).toBeCloseTo(ground, 4);
+  });
+
   it('holds a bridge cut at the outer snapshot boundary level with its anchored bank instead of collapsing into water', () => {
     // Only the west bank (+20m) and half the bridge are in the snapshot; the cut east end
     // sits over water (0m) on the snapshot's outer edge.

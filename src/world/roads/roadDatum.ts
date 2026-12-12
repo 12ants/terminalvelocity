@@ -133,6 +133,24 @@ export function* structureDatumsJob(
       });
     }
   }
+  // Where a bridge runs straight into a tunnel, as Essingeleden does off Stora Essingen, the
+  // node is the portal, at the ground. Left free, the relaxation put it between the two, and
+  // the clamps below then pulled the deck's end up to the ground and left the tube's under
+  // it: the two met nine metres apart, both in the relief frame at grade.
+  const kinds = new Map<number, number>();
+  for (const road of structures) {
+    const first = slotOf.get(road)!;
+    const bit = roads[road].structure === 'bridge' ? 1 : 2;
+    for (let vertex = 0; vertex < roads[road].points.length; vertex += 1) {
+      const node = find(first + vertex);
+      kinds.set(node, (kinds.get(node) ?? 0) | bit);
+    }
+  }
+  for (const [node, mask] of kinds) {
+    if (mask !== 3 || pinned.has(node)) continue;
+    const point = pointOf(node, roadOfSlot[node]);
+    pinned.set(node, elevation.heightAt(point.x, point.z));
+  }
   // Key nodes: every node shared by two roads, every pinned one, and every road's two ends.
   const members = new Map<number, number>();
   for (let slot = 0; slot < slots; slot += 1) {

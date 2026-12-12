@@ -21,7 +21,8 @@ const LIFT_RAMP = 0.7;
 const BEND = 0.02;
 /** Half the length of road a bend is rounded over, metres. A triangular average this wide
  * rounds a bend of 0.08 into a curve 16 m long, lowering a crest by about 0.1 m. */
-const REACH = 8;
+export const DECK_CURVE_REACH = 8;
+const REACH = DECK_CURVE_REACH;
 /** Spacing of the samples added round a bend to carry its curve, metres. */
 const CURVE_STEP = 2;
 /** The most a crest is lowered, metres: a deck over a crossing was lifted to clear it, and
@@ -76,13 +77,15 @@ export function deckBends(samples: readonly RoadElevationSample[], baseElevation
  * a curve, samples added along it to carry it. The ends stay where they are, at the
  * height they meet the next road at, and so does each point along it at a distance in
  * `pinned`: where another way meets it. Never under the road's grade, and never more than
- * MAX_LOWER under where it stood. The same samples, untouched, where there is nothing to
- * round.
+ * MAX_LOWER under where it stood; never lowered at all inside a stretch in `kept`, where
+ * it was lifted to clear a way under it and every centimetre of that is headroom. The
+ * same samples, untouched, where there is nothing to round.
  */
 export function roundDeckBends(
   samples: RoadElevationSample[],
   baseElevation: number,
   pinned: readonly number[] = [],
+  kept: readonly { from: number; to: number }[] = [],
 ): RoadElevationSample[] {
   const count = samples.length;
   // One at a junction stays as it is: nothing either side of it can move far enough to
@@ -155,7 +158,8 @@ export function roundDeckBends(
       weights += w;
     }
     const rounded = lerp(sample.height, total / weights, weight);
-    sample.height = Math.max(rounded, sample.height - MAX_LOWER, sample.grade ?? baseElevation);
+    const keep = kept.some((range) => distance >= range.from - 1e-6 && distance <= range.to + 1e-6);
+    sample.height = keep ? Math.max(rounded, sample.height) : Math.max(rounded, sample.height - MAX_LOWER, sample.grade ?? baseElevation);
   }
   return dense;
 }

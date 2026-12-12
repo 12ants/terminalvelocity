@@ -234,6 +234,30 @@ function closestAlong(points: readonly LocalPoint[], x: number, z: number): { al
   return best;
 }
 
+/** `points` with each vertex inside a straight run in plan left out: the same line, the
+ * same distances along it. A deck's profile puts samples in along its line (a crossing's
+ * span, the curves rounding its bends), and walked one by one they made every plan
+ * search here that much longer, the partner search below quadratically so. */
+function straightRuns(points: readonly LocalPoint[]): LocalPoint[] {
+  if (points.length < 3) return points.slice();
+  const kept: LocalPoint[] = [points[0]];
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const a = kept[kept.length - 1];
+    const b = points[index];
+    const c = points[index + 1];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const bcx = c.x - b.x;
+    const bcz = c.z - b.z;
+    const ab = hypot2(abx, abz);
+    const bc = hypot2(bcx, bcz);
+    if (ab > 1e-9 && bc > 1e-9 && Math.abs(abx * bcz - abz * bcx) < 1e-7 * ab * bc && abx * bcx + abz * bcz > 0) continue;
+    kept.push(b);
+  }
+  kept.push(points[points.length - 1]);
+  return kept;
+}
+
 /** A deck end this near the ground has landed: the ground's surface takes the road on from
  * it. GRADE_TOLERANCE, which is what decides where the ground's surface draws a road. */
 const LANDED = 0.05;
@@ -367,12 +391,26 @@ export function* planDeckSheetsJob(
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
   ways.forEach(({ road, points }, way) => {
     let from = 0;
+    let last: Segment | null = null;
     for (let index = 0; index < points.length - 1; index += 1) {
       const a = points[index];
       const b = points[index + 1];
       const length = hypot2(b.x - a.x, b.z - a.z);
       if (length > 1e-6) {
-        segments.push({ way, ax: a.x, az: a.z, dx: (b.x - a.x) / length, dz: (b.z - a.z) / length, length, from, halfWidth: road.width / 2 });
+        const dx = (b.x - a.x) / length;
+        const dz = (b.z - a.z) / length;
+        // One segment for a straight run in plan: a deck's samples are put in along its
+        // line (crossing spans, the curves rounding its bends), and filed one by one they
+        // were most of what every lookup below walked. The nearest point is the same.
+        if (last && Math.abs(last.from + last.length - from) < 1e-6 && Math.abs(dx * last.dz - dz * last.dx) < 1e-7 && dx * last.dx + dz * last.dz > 0) {
+          last.length += length;
+          from += length;
+          maxX = Math.max(maxX, b.x); minX = Math.min(minX, b.x);
+          maxZ = Math.max(maxZ, b.z); minZ = Math.min(minZ, b.z);
+          continue;
+        }
+        last = { way, ax: a.x, az: a.z, dx, dz, length, from, halfWidth: road.width / 2 };
+        segments.push(last);
         minX = Math.min(minX, a.x, b.x); maxX = Math.max(maxX, a.x, b.x);
         minZ = Math.min(minZ, a.z, b.z); maxZ = Math.max(maxZ, a.z, b.z);
       }
@@ -416,15 +454,19 @@ export function* planDeckSheetsJob(
   /** Every way within `within` of (x, z) outside its own strip, nearest segment of each. */
   // A hit is handed over as its four numbers, not as a Nearest: this is asked a few times
   // for every vertex of every deck, and the objects were most of what it allocated.
+  // `only`, where given, is the ways asked about: a sheet's lookups ask for its own ways
+  // only, and a cell at an interchange holds a dozen other decks' segments.
   const near = (
     x: number, z: number, within: number,
     visit: (way: number, along: number, across: number, outside: number) => void,
+    only?: ReadonlySet<number>,
   ): void => {
     if (x < minX || x > maxX || z < minZ || z > maxZ) return;
     const cell = cells.get(Math.floor((z - minZ) / CELL) * columns + Math.floor((x - minX) / CELL));
     if (!cell) return;
     for (const index of cell) {
       const segment = segments[index];
+      if (only && !only.has(segment.way)) continue;
       const px = x - segment.ax;
       const pz = z - segment.az;
       const along = Math.max(0, Math.min(segment.length, px * segment.dx + pz * segment.dz));
@@ -447,8 +489,10 @@ export function* planDeckSheetsJob(
   const apart = new Set<number>();
   const pairKey = (a: number, b: number) => (a < b ? a * ways.length + b : b * ways.length + a);
   const linked = new Set<number>();
+  const runs = ways.map(({ points }) => straightRuns(points));
   for (let way = 0; way < ways.length; way += 1) {
-    const { points, road } = ways[way];
+    const { road } = ways[way];
+    const points = runs[way];
     const half = road.width / 2;
     let walked = 0;
     for (let index = 0; index < points.length - 1; index += 1) {
@@ -499,9 +543,8 @@ export function* planDeckSheetsJob(
     const nearestAt = (x: number, z: number): Nearest | null => {
       let best: Nearest | null = null;
       near(x, z, reach + 1, (way, along, across, outside) => {
-        if (!inSheet.has(way)) return;
         if (!best || Math.abs(across) < Math.abs(best.across)) best = { way, along, across, outside };
-      });
+      }, inSheet);
       return best;
     };
     // Per way of the sheet, the nearest of its segments to the point being asked about, in
@@ -525,7 +568,7 @@ export function* planDeckSheetsJob(
       nearestWays.length = 0;
       nearestAlong.length = 0;
       nearestAcross.length = 0;
-      near(x, z, reach + 1, keepNearest);
+      near(x, z, reach + 1, keepNearest, inSheet);
       let total = 0;
       let weights = 0;
       for (let at = 0; at < nearestWays.length; at += 1) {
@@ -550,7 +593,8 @@ export function* planDeckSheetsJob(
     // of this sheet's: it has no sidewalk on the side facing them.
     const partners = new Set<number>();
     for (const way of walkways.length ? group : []) {
-      const { points, road } = ways[way];
+      const { road } = ways[way];
+      const points = runs[way];
       const box = wayBoxes[way];
       for (let other = 0; other < ways.length; other += 1) {
         if (inSheet.has(other) || partners.has(other)) continue;
@@ -566,7 +610,7 @@ export function* planDeckSheetsJob(
           const steps = Math.max(1, Math.ceil(length / PARTNER_STEP));
           for (let step = 0; step <= steps; step += 1) {
             const t = step / steps;
-            const found = closestAlong(ways[other].points, a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
+            const found = closestAlong(runs[other], a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
             if (found.distance > within) continue;
             const here = ways[way].heightAt(walkedAlong + length * t, 0);
             if (Math.abs(ways[other].heightAt(found.along, 0) - here) <= SAME_LEVEL) {

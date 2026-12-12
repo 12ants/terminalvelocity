@@ -879,8 +879,9 @@ describe('Three.js world geometry', () => {
       const out: { x: number; y: number }[] = [];
       // Only the top ribbon: both of these roads are decks now (the approach carries the
       // span's lift, so it is extruded too), and everything past the ribbon's own
-      // 2-per-point pairs is underside and wall.
-      const ribbon = (road.points.length + 2) * 2;
+      // 2-per-sample pairs is underside and wall. Counted from the profile's samples, which
+      // carry the vertices a crossing's span puts into the deck as well as the mapped points.
+      const ribbon = (Math.max(road.points.length, profiles.get(road.id)?.samples.length ?? 0) + 2) * 2;
       for (let vertex = 0; vertex < ribbon; vertex += 2) out.push({ x: position.getX(vertex), y: position.getY(vertex) });
       return out;
     };
