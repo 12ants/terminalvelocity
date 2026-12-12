@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-type ActiveOverlay = 'world' | 'map' | 'bus' | 'hud' | 'dev' | 'vehicles' | 'inventory' | null;
+type ActiveOverlay = 'world' | 'map' | 'bus' | 'autodrive' | 'hud' | 'dev' | 'vehicles' | 'inventory' | null;
 
 export function useOverlayController(releaseInput: () => void) {
   const [activeOverlay, setActiveOverlay] = useState<ActiveOverlay>(null);

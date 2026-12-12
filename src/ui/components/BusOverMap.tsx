@@ -11,7 +11,8 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 import { resolveBusRoute, type BusRouteResult } from '@/game/vehicles/busCorridor';
-import { localToLngLat } from '@/world/geo';
+import { straightRoute } from '@/game/vehicles/autoDrive';
+import { lngLatToLocal, localToLngLat } from '@/world/geo';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
 import type { RouteSignalStop } from '@/world/roads/trafficLights';
 import type { LngLat, LocalPoint } from '@/world/types';
@@ -52,9 +53,28 @@ function roughMeters(a: LngLat, b: LngLat): number {
   return Math.hypot(latMeters, lngMeters);
 }
 
+type PlannerMode = 'bus' | 'drive' | 'fly';
+
+/** Straight-line route for aircraft: instant and works over water or unmapped ground. */
+const FLIGHT_ESTIMATE_SPEED = 40;
+
+function directRoute(start: LngLat, destination: LngLat): BusRouteResult {
+  const from = lngLatToLocal(WORLD_ORIGIN, start);
+  const to = lngLatToLocal(WORLD_ORIGIN, destination);
+  const lengthMeters = Math.hypot(to.x - from.x, to.z - from.z);
+  return {
+    ok: true,
+    path: straightRoute(from, to),
+    lengthMeters,
+    etaSeconds: lengthMeters / FLIGHT_ESTIMATE_SPEED,
+    signalStops: [],
+  };
+}
+
 interface BusOverMapProps {
   initialLng: number;
   initialLat: number;
+  mode?: PlannerMode;
   onGo: (path: LocalPoint[], signalStops: RouteSignalStop[]) => void;
   onClose: () => void;
 }
@@ -71,7 +91,7 @@ function formatEta(seconds: number): string {
   return `${minutes} min`;
 }
 
-export function BusOverMap({ initialLng, initialLat, onGo, onClose }: BusOverMapProps) {
+export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose }: BusOverMapProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -272,7 +292,9 @@ export function BusOverMap({ initialLng, initialLat, onGo, onClose }: BusOverMap
     const key = routeKey(startRef.current, hovered);
 
     const cached = routeCacheRef.current.get(key);
-    const result = cached ?? await resolveBusRoute(startRef.current, hovered, controller.signal);
+    const result = cached ?? (mode === 'fly'
+      ? directRoute(startRef.current, hovered)
+      : await resolveBusRoute(startRef.current, hovered, controller.signal));
     if (controller.signal.aborted) return;
     routeCacheRef.current.set(key, result);
     if (!result.ok) {
@@ -294,7 +316,7 @@ export function BusOverMap({ initialLng, initialLat, onGo, onClose }: BusOverMap
     );
     const map = mapRef.current;
     if (map?.getLayer(PREVIEW_LAYER_ID)) map.setLayoutProperty(PREVIEW_LAYER_ID, 'visibility', 'visible');
-  }, [drawLine, hidePreview]);
+  }, [drawLine, hidePreview, mode]);
 
   /**
    * Realtime preview: the route to wherever the pointer is resting, redrawn as it moves,
@@ -338,7 +360,11 @@ export function BusOverMap({ initialLng, initialLat, onGo, onClose }: BusOverMap
     // A previewed route is already the answer for this exact pair — committing it must
     // not go back to the network for a result the planner is holding.
     const cached = routeCacheRef.current.get(key);
-    const pending = cached ? Promise.resolve(cached) : resolveBusRoute(start, destination, controller.signal);
+    const pending = cached
+      ? Promise.resolve(cached)
+      : mode === 'fly'
+        ? Promise.resolve(directRoute(start, destination))
+        : resolveBusRoute(start, destination, controller.signal);
     void pending.then((result: BusRouteResult) => {
       if (controller.signal.aborted) return;
       routeCacheRef.current.set(key, result);
@@ -365,18 +391,22 @@ export function BusOverMap({ initialLng, initialLat, onGo, onClose }: BusOverMap
       );
     });
     return () => controller.abort();
-  }, [start, destination, drawLine, hidePreview]);
+  }, [start, destination, drawLine, hidePreview, mode]);
 
   const beginPickStart = useCallback(() => {
     pickingStartRef.current = true;
     setPhase({ kind: 'pick-start' });
   }, []);
 
+  const title = mode === 'fly' ? 'AUTOPILOT' : mode === 'drive' ? 'AUTO DRIVE' : 'BUS LINE';
+  const ariaLabel = mode === 'fly' ? 'Autopilot planner' : mode === 'drive' ? 'Auto drive planner' : 'Bus line planner';
+  const closeLabel = mode === 'fly' ? 'Close autopilot planner' : mode === 'drive' ? 'Close auto drive planner' : 'Close bus planner';
+
   return (
-    <div ref={dialogRef} className="overlay-panel column" role="dialog" aria-modal="true" aria-label="Bus line planner" tabIndex={-1}>
+    <div ref={dialogRef} className="overlay-panel column" role="dialog" aria-modal="true" aria-label={ariaLabel} tabIndex={-1}>
       <div className="map-header">
-        <span>BUS LINE</span>
-        <button onClick={onClose} className="btn-close" aria-label="Close bus planner">✕</button>
+        <span>{title}</span>
+        <button onClick={onClose} className="btn-close" aria-label={closeLabel}>✕</button>
       </div>
 
       <div ref={mapContainerRef} data-testid="bus-map" className="teleport-map-container" />
@@ -403,7 +433,7 @@ export function BusOverMap({ initialLng, initialLat, onGo, onClose }: BusOverMap
               : 'Could not load road data for that corridor — try again.'}
           </span>
         )}
-        {phase.kind !== 'pick-start' && (
+        {mode === 'bus' && phase.kind !== 'pick-start' && (
           <button className="preset-btn" onClick={beginPickStart}>Set start</button>
         )}
         <button className="preset-btn" onClick={reset}>Reset</button>

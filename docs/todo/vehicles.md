@@ -35,3 +35,17 @@ a `logs/` entry.
   them out of any spawned vehicle entered in the seconds before.
 - `1974WinnebagoChieftainRV2.glb` in `12ants/models` is a second motorhome, not wired in.
 
+
+## Auto drive (2026-12-12)
+
+Built on branch `feat/auto-drive`: `U` opens the map, pick a destination, and the vehicle
+follows the road network obeying signals (car, horse) or flies a straight line
+(helicopter, airplane).
+
+- Playtest car, horse, helicopter and airplane in the browser; the tests drive a model,
+  not the real physics. Aircraft take-off from rest is unverified.
+- The airplane circles over the destination; it does not land.
+- No obstacle or traffic avoidance; signals are honoured on ground routes only.
+- The route is pinned at the player's position when set; no re-route when far off it.
+- Touch-UI button, a HUD indicator beyond the legend chip, and a Playwright spec.
+- Bus and truck GtaVehicles are untested with it.
