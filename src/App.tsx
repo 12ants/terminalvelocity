@@ -2077,6 +2077,14 @@ export default function App() {
             if (mode === 'bus') closeOverlay();
             handleBusAction(menuButtonRef.current);
           }}
+          onAutoDrive={mode === 'car' || mode === 'horse' || mode === 'vehicle' ? () => {
+            // Stopping leaves nothing to show, so the menu goes with it; starting opens the
+            // planner in the menu's place.
+            if (autoDriveOn) closeOverlay();
+            handleAutoDriveAction(menuButtonRef.current);
+          } : undefined}
+          autoDriveOn={autoDriveOn}
+          flying={mode === 'vehicle' && (vehicleKind === 'helicopter' || vehicleKind === 'airplane')}
           onRandomPlace={() => { closeOverlay(); spawnRandomPlace(); }}
           onSpawnCar={() => { closeOverlay(); spawnCar(); }}
           onSpawnVehicle={spawnVehicle}
@@ -2155,6 +2163,8 @@ export default function App() {
           onCycleWeapon={() => runtimeRef.current?.cycleWeapon()}
           headlightsOn={headlightsOn}
           onToggleHeadlights={() => runtimeRef.current?.toggleHeadlights()}
+          autoDriveOn={autoDriveOn}
+          onAutoDrive={() => handleAutoDriveAction()}
         />
       ) : null}
 

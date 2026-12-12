@@ -1418,6 +1418,13 @@ detail lives in `logs/`; this is the standing summary.
   kick the tail out in handbrake turns and light their brake lamps. The bus saloon remains
   dim and warm (lamp 0.7, panels 0.17, floor pools 0.15). See
   `docs/logs/2026-12-09-vehicle-lights-and-handbrake.md`.
+- Auto drive (2026-12-12): in the car, on the horse, or in any spawned vehicle, `U`, the
+  game menu's Travel → `Auto drive…` (`Autopilot…` in an aircraft) or the touch `AUTO`
+  button opens the route planner; the picked destination is driven along the road network
+  at corner and signal speeds (car, horse, road vehicles) or flown in a straight line at
+  cruise altitude (helicopter hovers low over it, the airplane circles). Any drive control
+  hands back; the same key, row or button stops it. `game/vehicles/autoDrive.ts`; see
+  `docs/logs/2026-12-12-auto-drive.md`.
 - The bus is drawn and driven 1.12x its dimension sheet (`BUS_SCALE`, 2026-11-01), as the
   bus group's scale: everything in its own frame (saloon, seats, door, the rider's place)
   stays in the sheet's metres, and whatever crosses into the world (where the rider is

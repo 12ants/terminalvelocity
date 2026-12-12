@@ -33,6 +33,12 @@ interface GameMenuProps {
   onCamera: (mode: CameraMode) => void;
   onMap: () => void;
   onBus: () => void;
+  /** Opens the auto drive planner, or stops auto drive while it is on. Absent where the
+   * player is in nothing it can drive, which leaves the row out. */
+  onAutoDrive?: () => void;
+  autoDriveOn?: boolean;
+  /** Aircraft fly a straight line rather than drive a road route, and the row says so. */
+  flying?: boolean;
   onRandomPlace: () => void;
   onSpawnCar: () => void;
   onSpawnVehicle: (kind: GtaVehicleKind) => void;
@@ -130,6 +136,17 @@ export function GameMenu(props: GameMenuProps) {
         <>
           <Item icon="map" label="Map" onClick={props.onMap} />
           <Item icon="bus" label={mode === 'bus' ? 'Get off the bus' : 'Bus route'} onClick={props.onBus} hint={<kbd>B</kbd>} />
+          {props.onAutoDrive ? (
+            <Item
+              icon={props.flying ? 'helicopter' : 'gps'}
+              label={props.autoDriveOn
+                ? (props.flying ? 'Stop autopilot' : 'Stop auto drive')
+                : (props.flying ? 'Autopilot…' : 'Auto drive…')}
+              pressed={props.autoDriveOn ?? false}
+              onClick={props.onAutoDrive}
+              hint={<kbd>U</kbd>}
+            />
+          ) : null}
           <Item icon="dice" label="Random place" onClick={props.onRandomPlace} />
         </>
       ))}

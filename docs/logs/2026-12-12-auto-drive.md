@@ -1,8 +1,8 @@
 # Auto drive for every vehicle
 
 Date: 2026-12-12
-Branch: `feat/auto-drive` (open)
-Worktree: `.worktrees/autodrive`
+Branch: `feat/auto-drive`, continued on `claude/gracious-hamilton-t0vhc7` (open)
+Worktree: `.worktrees/autodrive`, then none (in place)
 
 ## Scope
 
@@ -18,10 +18,20 @@ climbs out, holds altitude with heading-rate damping and circles over the destin
 Any manual input cancels it. `U` opens the map (`BusOverMap` with `mode` drive or fly) and
 toggles it off; the legend shows an AUTO chip.
 
+## From the menu and the touch screen
+
+Continued the same day: the game menu's Travel section has an `Auto drive…` row
+(`Autopilot…` in a helicopter or airplane, `Stop …` while it is on, `U` as its hint),
+shown only in the car, on the horse or in a spawned vehicle, since anywhere else it would
+open a planner whose route nothing can follow. Starting from the menu opens the planner in
+the menu's place, as Bus route does; stopping closes the menu, since there is nothing left
+to show. The touch bar gains an `AUTO ON/OFF` toggle in the same modes: on a phone the
+joystick is the only other way to cancel it, and touching it to stop also steers.
+
 ## Trade-offs and things left undone
 
 See `docs/todo/vehicles.md`, "Auto drive": no landing, no obstacle avoidance, no real
-physics playtest, no touch button.
+physics playtest.
 
 ## Verification
 

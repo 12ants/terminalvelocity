@@ -45,6 +45,10 @@ interface TouchControlsProps {
   headlightsOn?: boolean;
   /** Toggles the active vehicle's headlights while driving or flying. */
   onToggleHeadlights?: () => void;
+  /** Whether auto drive is steering the vehicle or horse the player is in. */
+  autoDriveOn?: boolean;
+  /** Opens the auto drive destination picker, or stops auto drive while it is on. */
+  onAutoDrive?: () => void;
 }
 
 /** The interact button's word for a prompt: its verb, which is all a thumb-sized button
@@ -210,6 +214,8 @@ export function TouchControls({
   onCycleWeapon,
   headlightsOn = true,
   onToggleHeadlights,
+  autoDriveOn = false,
+  onAutoDrive,
 }: TouchControlsProps) {
   useEffect(() => {
     document.addEventListener('visibilitychange', onRelease);
@@ -298,6 +304,21 @@ export function TouchControls({
     </button>
   ) : null;
 
+  // The horse too: it follows a road route like a car. Stopping is the same button, since
+  // the joystick that would otherwise cancel it is the thumb's only other control here.
+  const autoButton = !freecam && (mode === 'car' || mode === 'vehicle' || mode === 'horse') && onAutoDrive ? (
+    <button
+      type="button"
+      className="touch-button"
+      aria-label={autoDriveOn ? 'Stop auto drive' : 'Auto drive'}
+      aria-pressed={autoDriveOn}
+      onClick={onAutoDrive}
+    >
+      <span>AUTO</span>
+      <span>{autoDriveOn ? 'ON' : 'OFF'}</span>
+    </button>
+  ) : null;
+
   // On foot: the weapon button names what is in hand (ARM when nothing is), and FIRE is up
   // while something is. Not for the blob, which has no hands.
   const armed = mode === 'foot' && !freecam;
@@ -324,6 +345,7 @@ export function TouchControls({
           <button type="button" className="touch-button" aria-label="Inspect here" onClick={onInspectHere}>INSPECT</button>
         ) : null}
         {enter}
+        {autoButton}
         {lightsButton}
         {fire}
         {weaponButton}
