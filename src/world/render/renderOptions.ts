@@ -18,6 +18,8 @@ import {
 } from '@/world/terrain/elevation';
 import { DEFAULT_WORLD_GENERATION, normalizeWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 
+import { DEFAULT_POST_EFFECTS, normalizePostEffects, type PostEffects } from './colorGrade';
+
 /** Which world surfaces to render and at what quality; persisted to localStorage between sessions. */
 export type RenderQuality = 'performance' | 'balanced' | 'high';
 /** The street lamps' light, baked into a map the ground, roads and walls read (lampLightMap.ts):
@@ -95,6 +97,9 @@ export interface RenderOptions {
 retro: boolean;
 /** Whether to use cell-shaded (toon) lighting instead of smooth shading. */
 celShaded: boolean;
+  /** The colour grade, bloom, grain and aberration (colorGrade.ts, postEffects.ts). Not a
+   * tier's, and changing it rebuilds nothing: the runtime hands it to the post pass alone. */
+  postEffects: PostEffects;
   /** Draws every collision frame, contact and suspension ray the physics world is
    * actually solving, over the top of the scene. See physics/debugRenderer.ts. */
   physicsWireframe: boolean;
@@ -182,6 +187,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   ...QUALITY_PRESETS.balanced,
   grass: false, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
+  postEffects: { ...DEFAULT_POST_EFFECTS },
   terrain: { ...DEFAULT_GROUND },
   world: { ...DEFAULT_WORLD_GENERATION },
 };
@@ -240,6 +246,7 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
   };
   for (const key of Object.keys(CHOICES) as Array<keyof typeof CHOICES>) pick(key);
   if (!GRASS_AVAILABLE) options.grass = false;
+  options.postEffects = normalizePostEffects(input.postEffects);
   options.terrain = normalizeTerrainSettings(input.terrain, DEFAULT_GROUND);
   options.world = normalizeWorldGeneration(input.world);
   return options;

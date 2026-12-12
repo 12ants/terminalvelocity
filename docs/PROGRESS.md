@@ -1227,6 +1227,13 @@ detail lives in `logs/`; this is the standing summary.
     shadows in the default look too
   - buildings to 400m under fog 99.7% opaque at the cut
   - no grass normal map
+- **Post effects** (`colorGrade.ts`, `postEffects.ts`, `RenderOptions.postEffects`, 2026-12-12):
+  a Color grade (Neutral, Filmic, Teal, Nordic, Noir, Bleach), Bloom, Film grain and
+  Chromatic aberration, under Settings → Look. Not a quality tier's, off by default, and
+  changing one rebuilds nothing. With all off no pass runs. With any on, the scene goes into
+  one multisampled half-float target and one full-screen composite tone maps it through
+  three's own chunks, so the PS2 look's quantise and 448 lines still apply. Bloom is a
+  5-level chain from half resolution down. See `docs/logs/2026-12-12-post-effects.md`.
 - The world is flat by design and its landuse extrusions are deliberately small (a wood
   banks up to ~1.1m, everything else a 6-16cm kerb). Ground height is one function,
   `terrainHeightAt`, which tests real polygon containment rather than a bounding box —

@@ -149,3 +149,11 @@ a `logs/` entry.
   - **The grass follows the player, not the camera**: in the freecam it stays round the body.
   - **A new street layer asks the whole field again** for its pavements; only the texels
     near a pavement that came or went need it.
+
+- Post effects (2026-12-12, `docs/logs/2026-12-12-post-effects.md`), still open:
+  - No measured GPU cost on real hardware yet: only checked under SwiftShader, where the
+    numbers say nothing. Measure with `pnpm perf:drive` on a GPU at Balanced, with the PS2
+    look off and all effects on, against all off.
+  - The grade numbers were set by eye from a few frames; a day/night pass over them with the
+    time slider held still would be worth it.
+  - The World Editor's preview draws without the pass.

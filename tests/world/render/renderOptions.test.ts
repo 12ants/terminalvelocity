@@ -464,4 +464,12 @@ describe('terrain settings', () => {
     expect(normalizeRenderOptions({}).terrain).toEqual(DEFAULT_RENDER_OPTIONS.terrain);
     expect(normalizeRenderOptions({ terrain: { scale: 500 } }).terrain.scale).toBeLessThanOrEqual(8);
   });
+
+  it('keeps the post effects off the tiers, and off by default', () => {
+    expect(DEFAULT_RENDER_OPTIONS.postEffects).toEqual({ grade: 'neutral', bloom: false, filmGrain: false, chromaticAberration: false });
+    const stored = normalizeRenderOptions({ quality: 'high', postEffects: { grade: 'noir', bloom: true } });
+    expect(stored.postEffects).toEqual({ grade: 'noir', bloom: true, filmGrain: false, chromaticAberration: false });
+    expect(applyQualityPreset(stored, 'performance').postEffects).toEqual(stored.postEffects);
+    expect(matchesQualityPreset({ ...applyQualityPreset(stored, 'high'), postEffects: { ...stored.postEffects, filmGrain: true } })).toBe(true);
+  });
 });
