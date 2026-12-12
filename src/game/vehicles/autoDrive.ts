@@ -39,6 +39,11 @@ export interface AutopilotPose {
   /** Metres from the nose to the nearest car, bus, train or person dead ahead, or null/absent
    * for a clear road. Ground only: the aircraft fly over what a road vehicle must stop for. */
   clearance?: number | null;
+  /** The same, read along a line PASS_OFFSET to the left and to the right of the vehicle, and
+   * against walls and props as well: whether there is room to go round. Only read while
+   * `wantsSideProbes` says so; absent, the controller does not try to pass. */
+  clearanceLeft?: number | null;
+  clearanceRight?: number | null;
 }
 
 export interface AutoDriveOptions {
@@ -70,6 +75,16 @@ export interface AutoDriveState {
   arrived: boolean;
   /** Ground: further from the route than it can find its way back from. */
   lost: boolean;
+  /** Ground: the last clearance read and when, to tell how fast what is ahead is moving. */
+  lastClearance: number | null;
+  lastClearanceTime: number;
+  /** Ground: the speed of what is ahead along the route, smoothed, m/s; null for nothing. */
+  obstacleSpeed: number | null;
+  /** Ground: since when what is ahead has been standing still, seconds, or null. */
+  blockedSince: number | null;
+  /** Ground: going round an obstacle, on which side (+1 left), from where along the route,
+   * the gap it set out with, and since when it has been stuck doing it. */
+  pass: { side: 1 | -1; from: number; gap: number; stuckSince: number | null } | null;
 }
 
 export interface AutoDriveStep {
@@ -91,6 +106,26 @@ const LOST_DISTANCE = 45;
 /** Metres to stand off an obstacle ahead: enough that a stop that overshoots by a car's
  * length still leaves a gap, and that a lead car braking late is not rear-ended. */
 const OBSTACLE_STANDOFF = 4;
+/** Metres to the side to go round on: a lane's width, so the line clears a car in the lane
+ * it leaves with a door's width to spare. */
+export const PASS_OFFSET = 3.2;
+/** What is ahead moving slower than this is standing: parked, broken down, or a person. */
+const STANDING_SPEED = 1.5;
+/** Metres to stop short of something standing, rather than OBSTACLE_STANDOFF: room to steer
+ * out round it, which a car cannot do from a bumper's length behind. */
+const STANDING_STANDOFF = 10;
+/** Something standing this close, for this long, and it looks to go round. Long enough that
+ * a car ahead pulling away from a standstill is not overtaken at every junction. */
+const PASS_TRIGGER = 24;
+const BLOCKED_SECONDS = 1;
+/** How much further the side line must be clear than the obstacle is away: the obstacle's
+ * own length (a bus is 12 m) and room to come back in beyond it. */
+const PASS_CLEAR = 14;
+/** Metres past where the obstacle was before it comes back in, at the least. */
+const PASS_LENGTH = 16;
+const PASS_SPEED = 7;
+/** Stuck this long mid-pass (oncoming car, a gap that closed) and it gives up and goes back. */
+const PASS_GIVE_UP = 5;
 const MIN_LOOKAHEAD = 4;
 const MAX_LOOKAHEAD = 30;
 const ARRIVE_DISTANCE = 3;
@@ -127,12 +162,23 @@ export function createAutoDrive(
     previousTime: 0,
     arrived: false,
     lost: false,
+    lastClearance: null,
+    lastClearanceTime: 0,
+    obstacleSpeed: null,
+    blockedSince: null,
+    pass: null,
   };
 }
 
 /** The straight route an aircraft flies: from where it is to the destination. */
 export function straightRoute(from: LocalPoint, to: LocalPoint): LocalPoint[] {
   return [{ x: from.x, z: from.z }, { x: to.x, z: to.z }];
+}
+
+/** Whether the runtime should read `clearanceLeft`/`clearanceRight` this tick: only while
+ * stood behind something or going round it, since every ray walks every body in the world. */
+export function wantsSideProbes(state: AutoDriveState): boolean {
+  return state.kind === 'ground' && (state.blockedSince !== null || state.pass !== null);
 }
 
 /** How far ahead to look for something to stop for at `speed`: the distance it takes to stop,
@@ -195,8 +241,18 @@ function driveGround(state: AutoDriveState, pose: AutopilotPose, timeSeconds: nu
     return STOPPED;
   }
 
+  const blocking = nextBlockingSignalStop([...state.signalStops], state.traveled, timeSeconds);
+  planPass(state, pose, timeSeconds, blocking ? blocking.traveledMeters - state.traveled : Infinity, remaining);
+  const offset = state.pass ? state.pass.side * PASS_OFFSET : 0;
+
+  // The pass is no more than a line beside the route: pure pursuit aims at the point a lane
+  // over, and the lookahead turns the step into a lane change.
   const lookahead = clamp(MIN_LOOKAHEAD + 0.8 * Math.abs(pose.speed), MIN_LOOKAHEAD, MAX_LOOKAHEAD);
-  const aim = sampleRide(state.path, Math.min(state.profile.length, state.traveled + lookahead)).point;
+  const sample = sampleRide(state.path, Math.min(state.profile.length, state.traveled + lookahead));
+  const aim = {
+    x: sample.point.x + Math.cos(sample.heading) * offset,
+    z: sample.point.z - Math.sin(sample.heading) * offset,
+  };
   const error = wrap(Math.atan2(aim.x - pose.x, aim.z - pose.z) - pose.heading);
   const turn = clamp(error * 1.6, -1, 1);
 
@@ -205,14 +261,20 @@ function driveGround(state: AutoDriveState, pose: AutopilotPose, timeSeconds: nu
   // nose pointed away from the route, take their share off the top.
   let limit = Math.min(state.cruise, profileSpeedLimit(state.profile, state.traveled) * CORNER_SCALE);
   limit = Math.min(limit, stoppingSpeedLimit(Math.max(0, remaining - 1), PLAN_BRAKE));
-  const blocking = nextBlockingSignalStop([...state.signalStops], state.traveled, timeSeconds);
   if (blocking) {
     const toLine = blocking.traveledMeters - SIGNAL_MARGIN - state.traveled;
     limit = Math.min(limit, stoppingSpeedLimit(Math.max(0, toLine), PLAN_BRAKE));
   }
   if (pose.clearance != null) {
-    limit = Math.min(limit, stoppingSpeedLimit(Math.max(0, pose.clearance - OBSTACLE_STANDOFF), PLAN_BRAKE));
+    const standing = state.obstacleSpeed !== null && state.obstacleSpeed < STANDING_SPEED;
+    const standoff = standing && !state.pass ? STANDING_STANDOFF : OBSTACLE_STANDOFF;
+    const room = stoppingSpeedLimit(Math.max(0, pose.clearance - standoff), PLAN_BRAKE);
+    // Pulling out from behind it, the nose still points at it until the car has moved, and
+    // it cannot steer standing still: a crawl, while there is a metre and a half to spare.
+    const pullingOut = state.pass && pose.clearance > 1.5 ? 2 : 0;
+    limit = Math.min(limit, Math.max(room, pullingOut));
   }
+  if (state.pass) limit = Math.min(limit, PASS_SPEED);
   limit *= Math.max(0.3, 1 - Math.abs(error) / 1.2);
 
   // Pointed well away from the route at a crawl: reverse is no way to turn round, so it
@@ -222,6 +284,73 @@ function driveGround(state: AutoDriveState, pose: AutopilotPose, timeSeconds: nu
   const speedError = target - pose.speed;
   if (speedError < -1.5) return { forward: 0, turn, boost: false, brake: true, climb: 0 };
   return { forward: clamp(speedError * 0.5, -0.3, 1), turn: creeping ? Math.sign(error) : turn, boost: false, brake: false, climb: 0 };
+}
+
+/** How fast what is ahead is moving along the route: the vehicle's own speed plus how fast
+ * the gap opens. Smoothed over about half a second, since the rays catch a car's corners as
+ * it turns and the gap jumps. */
+function trackObstacle(state: AutoDriveState, pose: AutopilotPose, time: number): void {
+  const clearance = pose.clearance ?? null;
+  if (clearance === null) {
+    state.lastClearance = null;
+    state.obstacleSpeed = null;
+    return;
+  }
+  const elapsed = time - state.lastClearanceTime;
+  if (state.lastClearance !== null && elapsed > 1e-4 && elapsed < 0.5) {
+    const opening = (clearance - state.lastClearance) / elapsed;
+    // A jump of metres in a tick is a different thing coming into view, not a speed.
+    if (Math.abs(opening) < 40) {
+      const measured = pose.speed + opening;
+      const blend = Math.min(1, elapsed / 0.5);
+      state.obstacleSpeed = state.obstacleSpeed === null ? measured : state.obstacleSpeed + (measured - state.obstacleSpeed) * blend;
+    }
+  }
+  state.lastClearance = clearance;
+  state.lastClearanceTime = time;
+}
+
+/** Starts, finishes or abandons going round something in the way. */
+function planPass(state: AutoDriveState, pose: AutopilotPose, time: number, toRedLight: number, remaining: number): void {
+  trackObstacle(state, pose, time);
+  const standing = state.obstacleSpeed !== null && state.obstacleSpeed < STANDING_SPEED;
+  const blocked = pose.clearance != null && pose.clearance < PASS_TRIGGER && standing;
+  const pass = state.pass;
+  if (pass) {
+    // Back into the lane once well past where the obstacle stood and that lane is clear
+    // ahead; reading it from beside the obstacle would see the obstacle itself.
+    const home = pass.side === 1 ? pose.clearanceRight : pose.clearanceLeft;
+    const past = state.traveled > pass.from + pass.gap + PASS_LENGTH;
+    if (past && home !== undefined && (home === null || home > OBSTACLE_STANDOFF * 2)) {
+      state.pass = null;
+      state.blockedSince = null;
+      return;
+    }
+    // Stuck is stood still in the passing line behind something: an oncoming car, or a gap
+    // that turned out not to be one.
+    const stuck = pose.clearance != null && pose.clearance < STANDING_STANDOFF && Math.abs(pose.speed) < 1;
+    pass.stuckSince = stuck ? pass.stuckSince ?? time : null;
+    if (pass.stuckSince !== null && time - pass.stuckSince >= PASS_GIVE_UP) {
+      state.pass = null;
+      state.blockedSince = time;
+    }
+    return;
+  }
+  if (!blocked) {
+    state.blockedSince = null;
+    return;
+  }
+  state.blockedSince ??= time;
+  if (time - state.blockedSince < BLOCKED_SECONDS) return;
+  const gap = pose.clearance ?? 0;
+  // A car standing with a red light just past it is the queue for the light, not a car to go
+  // round; and one near the end of the route leaves no road to come back in on.
+  const beyond = gap + PASS_CLEAR + PASS_LENGTH;
+  if (toRedLight < beyond || remaining < beyond) return;
+  const roomy = (side: number | null | undefined) => side !== undefined && (side === null || side > gap + PASS_CLEAR);
+  // Left first: traffic keeps right here, so the overtaking side is the left.
+  const side = roomy(pose.clearanceLeft) ? 1 : roomy(pose.clearanceRight) ? -1 : 0;
+  if (side !== 0) state.pass = { side, from: state.traveled, gap, stuckSince: null };
 }
 
 function destination(state: AutoDriveState): LocalPoint {

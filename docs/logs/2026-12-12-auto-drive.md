@@ -44,6 +44,35 @@ meets the lamp post or the house on the outside of it, and a car that stops for 
 steer until it moves, so it would sit there for good. Cars knock breakaway props aside
 anyway. The cost is that a bollard or a wall dead ahead is still driven into.
 
+## Going round
+
+Same day, asked for next: steer round rather than wait. Passing is a lateral offset on the
+pursuit target, a lane (`PASS_OFFSET`, 3.2 m) left or right of the route, so the lookahead
+turns it into a lane change with no separate path planner. The decisions:
+
+- **Only standing things.** What is ahead has its speed estimated from the vehicle's own
+  speed and how fast the gap opens, smoothed over half a second (the rays catch corners and
+  the gap jumps). Under 1.5 m/s for 1 s, within 24 m, is standing. Moving traffic is only
+  followed: overtaking it would need oncoming-traffic judgement this does not have.
+- **Stop further back from it.** Standing obstacles get a 10 m standoff instead of 4 m. A
+  car cannot steer out round something from a bumper's length behind, and the first version,
+  which decided only after stopping 2.5 m short, crept into it. Deciding while still rolling
+  up gives the lane change room.
+- **Which side.** The side lines are read only while blocked or passing, since a physics ray
+  walks every body in the world. They see walls and props as well as vehicles, and must be
+  clear 14 m further than the obstacle is (a bus's length plus room to come back). Left
+  first: traffic keeps right here.
+- **Not a red-light queue.** A car standing with a red light just beyond it is the queue,
+  and going round it would put the car in the oncoming lane at a junction; nor so near the
+  route's end that there is no road to come back on.
+- **Coming back.** Once 16 m past where it stood, and the home lane (read from the vehicle,
+  which is a lane over by then) is clear ahead.
+- **Giving up.** Stuck 5 s in the passing lane and it returns and waits.
+
+The closed-loop tests drive the bicycle model through a real physics world with the real
+sensor: past a car and a bus on the left, on the right with a wall on the left, behind both
+when neither side is open, and in the queue at a red light.
+
 ## Trade-offs and things left undone
 
 See `docs/todo/vehicles.md`, "Auto drive": no landing, no steering round obstacles, no real

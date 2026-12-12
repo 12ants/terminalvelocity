@@ -1424,7 +1424,8 @@ detail lives in `logs/`; this is the standing summary.
   at corner and signal speeds (car, horse, road vehicles) or flown in a straight line at
   cruise altitude (helicopter hovers low over it, the airplane circles). Any drive control
   hands back; the same key, row or button stops it. Ground autopilot brakes for a car, bus,
-  train or person dead ahead (`autoDriveSensor.ts`) but does not steer round it.
+  train or person dead ahead (`autoDriveSensor.ts`), and steers a lane round one that is
+  standing when the side is clear, though never round a red-light queue.
   `game/vehicles/autoDrive.ts`; see
   `docs/logs/2026-12-12-auto-drive.md`.
 - The bus is drawn and driven 1.12x its dimension sheet (`BUS_SCALE`, 2026-11-01), as the
