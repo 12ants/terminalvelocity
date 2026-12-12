@@ -9,10 +9,12 @@ import {
   type AutopilotPose,
 } from '@/game/vehicles/autoDrive';
 import type { PlayerInputState } from '@/game/player/playerInput';
-import { resolveSignalAspect, type TrafficSignal } from '@/world/roads/trafficLights';
+import { resolveSignalAspect, type RouteSignalStop, type TrafficSignal } from '@/world/roads/trafficLights';
 import { bodyHeading, createFlightState, stepAirplane, stepHelicopter, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 import { createBody, type RigidBody } from '@/physics/rigidBody';
-import { box, collider } from '@/physics/types';
+import { box, CATEGORY_BUILDINGS, CATEGORY_CAR, CATEGORY_PROPS, collider } from '@/physics/types';
+import { createPhysicsWorld } from '@/physics/world';
+import { senseClearance, senseForAutoDrive } from '@/game/vehicles/autoDriveSensor';
 import type { LocalPoint } from '@/world/types';
 
 const DT = 1 / 60;
@@ -187,3 +189,188 @@ describe('auto drive helpers and signals', () => {
   });
 });
 
+
+describe('ground auto drive and obstacles', () => {
+  const NOSE = 2.6;
+  /** The same bicycle model, with a car standing at `obstacleZ` until `leavesAt` seconds. */
+  function driveBehind(obstacleZ: number, leavesAt: number, seconds: number) {
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 400 }];
+    const state = createAutoDrive('ground', path, { y: 0 });
+    const pose: AutopilotPose = { x: 0, y: 0, z: 0, heading: 0, speed: 0, vy: 0 };
+    let minGap = Infinity;
+    for (let step = 0; step < seconds / DT; step += 1) {
+      const time = step * DT;
+      const ahead = time < leavesAt ? obstacleZ - (pose.z + NOSE) : Infinity;
+      pose.clearance = ahead < 50 ? ahead : null;
+      const c = stepAutoDrive(state, pose, time).controls;
+      pose.speed = Math.max(0, pose.speed + (c.brake ? -6 : c.forward * 3) * DT);
+      pose.z += pose.speed * DT;
+      if (time < leavesAt) minGap = Math.min(minGap, obstacleZ - (pose.z + NOSE));
+    }
+    return { pose, minGap };
+  }
+
+  it('stops short of a car standing in its lane, with room to spare', () => {
+    const { pose, minGap } = driveBehind(150, 1e9, 60);
+    expect(minGap).toBeGreaterThan(1.5);
+    expect(pose.z).toBeLessThan(150 - NOSE);
+    expect(pose.speed).toBeLessThan(0.5);
+  });
+
+  it('goes on once the road clears', () => {
+    const { pose } = driveBehind(150, 25, 120);
+    expect(pose.z).toBeGreaterThan(390);
+  });
+
+  it('is not slowed by a clear road, nor by an obstacle beyond the end of its route', () => {
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 300 }];
+    const state = createAutoDrive('ground', path, { y: 0 });
+    const pose: AutopilotPose = { x: 0, y: 0, z: 100, heading: 0, speed: 12, vy: 0 };
+    state.traveled = 100;
+    const clear = stepAutoDrive(state, { ...pose, clearance: null }, 0).controls;
+    expect(clear.brake).toBe(false);
+    expect(clear.forward).toBeGreaterThan(0);
+    const blocked = stepAutoDrive(state, { ...pose, clearance: 3 }, 0).controls;
+    expect(blocked.brake).toBe(true);
+  });
+
+  it('leaves aircraft to fly over what a road vehicle stops for', () => {
+    const state = createAutoDrive('helicopter', straightRoute({ x: 0, z: 0 }, { x: 0, z: 400 }), { y: 0 });
+    const pose: AutopilotPose = { x: 0, y: 30, z: 10, heading: 0, speed: 10, vy: 0 };
+    const free = stepAutoDrive(state, pose, 0).controls;
+    const near = stepAutoDrive(state, { ...pose, clearance: 1 }, 0).controls;
+    expect(near).toEqual(free);
+  });
+});
+
+describe('senseClearance', () => {
+  function worldWith(category: number, z: number, x = 0) {
+    const world = createPhysicsWorld();
+    const body = createBody({
+      id: 'thing', type: 'static', colliders: [collider(box(1, 1, 1))],
+      position: new THREE.Vector3(x, 0.5, z), userData: { category },
+    });
+    world.addBody(body);
+    return world;
+  }
+  const at = { x: 0, y: 0.5, z: 0, heading: 0, noseOffset: 2.6, halfWidth: 0.9 };
+
+  it('reads the gap from the nose to a car ahead', () => {
+    const gap = senseClearance(worldWith(CATEGORY_CAR, 20), at, 40, null);
+    // The box's near face is 1 m short of its centre; the rays start 2.6 m out.
+    expect(gap).toBeCloseTo(20 - 1 - 2.6, 1);
+  });
+
+  it('sees a car standing across the lane at either edge of the width', () => {
+    expect(senseClearance(worldWith(CATEGORY_CAR, 20, 1.5), at, 40, null)).not.toBeNull();
+    expect(senseClearance(worldWith(CATEGORY_CAR, 20, -1.5), at, 40, null)).not.toBeNull();
+  });
+
+  it('ignores one in the next lane, beyond its range, behind it, or a building on the bend', () => {
+    expect(senseClearance(worldWith(CATEGORY_CAR, 20, 6), at, 40, null)).toBeNull();
+    expect(senseClearance(worldWith(CATEGORY_CAR, 60), at, 40, null)).toBeNull();
+    expect(senseClearance(worldWith(CATEGORY_CAR, -20), at, 40, null)).toBeNull();
+    expect(senseClearance(worldWith(CATEGORY_BUILDINGS, 20), at, 40, null)).toBeNull();
+  });
+});
+
+describe('ground auto drive going round', () => {
+  const CAR = { halfWidth: 0.9, halfLength: 2.3 };
+  type Block = { x: number; z: number; halfX: number; halfZ: number; category: number };
+  const parked: Block = { x: 0, z: 120, halfX: 1, halfZ: 2.3, category: CATEGORY_CAR };
+
+  /** The bicycle model again, now sensing a real physics world of boxes. Reports how close
+   * its outline came to each car-category block, and whether it ever went round. */
+  function drive(blocks: Block[], seconds: number, signalStops: RouteSignalStop[] = []) {
+    const world = createPhysicsWorld();
+    for (const [index, block] of blocks.entries()) {
+      world.addBody(createBody({
+        id: `block-${index}`, type: 'static', colliders: [collider(box(block.halfX, 1.5, block.halfZ))],
+        position: new THREE.Vector3(block.x, 1.5, block.z), userData: { category: block.category },
+      }));
+    }
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 300 }];
+    const state = createAutoDrive('ground', path, { y: 0 }, { signalStops });
+    const pose: AutopilotPose = { x: 0, y: 0, z: 0, heading: 0, speed: 0, vy: 0 };
+    let minClearance = Infinity;
+    let passed: 1 | -1 | null = null;
+    for (let step = 0; step < seconds / DT; step += 1) {
+      Object.assign(pose, senseForAutoDrive(world, state, {
+        x: pose.x, y: 0.5, z: pose.z, heading: pose.heading, noseOffset: CAR.halfLength + 0.3, halfWidth: CAR.halfWidth,
+      }, pose.speed, null));
+      const result = stepAutoDrive(state, pose, step * DT);
+      if (state.pass) passed = state.pass.side;
+      const c = result.controls;
+      pose.speed = Math.max(0, pose.speed + (c.brake ? -6 : c.forward * 3) * DT);
+      pose.heading += c.turn * Math.min(pose.speed, 10) * 0.25 * DT;
+      pose.x += Math.sin(pose.heading) * pose.speed * DT;
+      pose.z += Math.cos(pose.heading) * pose.speed * DT;
+      for (const block of blocks) {
+        if (block.category !== CATEGORY_CAR) continue;
+        // Axis-aligned gap between the two outlines; the heading stays small enough here.
+        const gapX = Math.abs(pose.x - block.x) - CAR.halfWidth - block.halfX;
+        const gapZ = Math.abs(pose.z - block.z) - CAR.halfLength - block.halfZ;
+        minClearance = Math.min(minClearance, Math.max(gapX, gapZ));
+      }
+      if (result.arrived || result.lost) break;
+    }
+    return { state, pose, minClearance, passed };
+  }
+
+  it('pulls out round a car parked in its lane, on the left, and comes back in', () => {
+    const { state, pose, minClearance, passed } = drive([parked], 120);
+    expect(passed).toBe(1);
+    expect(minClearance).toBeGreaterThan(0.3);
+    expect(state.lost).toBe(false);
+    expect(state.traveled).toBeGreaterThan(state.profile.length - 5);
+    expect(Math.abs(pose.x)).toBeLessThan(1);
+    expect(state.pass).toBeNull();
+  });
+
+  it('goes round a stopped bus, wider and five times as long, and only comes back in past it', () => {
+    const bus: Block = { x: 0, z: 200, halfX: 1.3, halfZ: 6, category: CATEGORY_CAR };
+    const { state, minClearance, passed } = drive([bus], 120);
+    expect(passed).toBe(1);
+    expect(minClearance).toBeGreaterThan(0.3);
+    expect(state.traveled).toBeGreaterThan(state.profile.length - 5);
+  });
+
+  it('goes round on the right when a wall stands where the left lane would be', () => {
+    const wall: Block = { x: 3.4, z: 140, halfX: 0.4, halfZ: 28, category: CATEGORY_BUILDINGS };
+    const { state, minClearance, passed } = drive([parked, wall], 120);
+    expect(passed).toBe(-1);
+    expect(minClearance).toBeGreaterThan(0.3);
+    expect(state.traveled).toBeGreaterThan(state.profile.length - 5);
+  });
+
+  it('queues behind a car waiting at a red light rather than going round it', () => {
+    // A light that stays red through the seconds it arrives and would decide to pass.
+    const signal: TrafficSignal = { x: 0, z: 130, yaw: Math.PI, group: 0, offsetSeconds: 0 };
+    const redThrough = () => {
+      for (let t = 6; t <= 20; t += 0.25) if (resolveSignalAspect(signal, t) === 'green') return false;
+      return true;
+    };
+    while (!redThrough()) signal.offsetSeconds += 0.5;
+    const { passed, minClearance } = drive([parked], 20, [{ traveledMeters: 130, signal }]);
+    expect(passed).toBeNull();
+    expect(minClearance).toBeGreaterThan(1.5);
+  });
+
+  it('waits behind it when neither side has room', () => {
+    const left: Block = { x: 3.4, z: 140, halfX: 0.4, halfZ: 28, category: CATEGORY_BUILDINGS };
+    const right: Block = { x: -3.2, z: 124, halfX: 0.3, halfZ: 0.3, category: CATEGORY_PROPS };
+    const { pose, minClearance, passed } = drive([parked, left, right], 40);
+    expect(passed).toBeNull();
+    expect(minClearance).toBeGreaterThan(1.5);
+    expect(pose.speed).toBeLessThan(0.5);
+  });
+
+  it('only reads the side lines once it has been held up', () => {
+    const state = createAutoDrive('ground', [{ x: 0, z: 0 }, { x: 0, z: 300 }], { y: 0 });
+    const world = createPhysicsWorld();
+    const read = senseForAutoDrive(world, state, {
+      x: 0, y: 0.5, z: 0, heading: 0, noseOffset: 2.6, halfWidth: 0.9,
+    }, 10, null);
+    expect(read).toEqual({ clearance: null });
+  });
+});

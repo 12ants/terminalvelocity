@@ -45,9 +45,13 @@ destination, and the vehicle follows the road network obeying signals (car, hors
 - Playtest car, horse, helicopter and airplane in the browser; the tests drive a model,
   not the real physics. Aircraft take-off from rest is unverified.
 - The airplane circles over the destination; it does not land.
-- No obstacle or traffic avoidance; signals are honoured on ground routes only.
+- Going round only passes something standing (parked, broken down, a person), one lane to
+  the left or else the right, judged by three short rays; moving traffic is followed, never
+  overtaken. It does not look behind or for oncoming traffic beyond 32 m, and it gives up
+  after 5 s stuck mid-pass. Props and buildings are not sensed along its own line, only
+  beside it (see `autoDriveSensor.ts`). Aircraft do not look. Signals are honoured on
+  ground routes only. Tuned on a bicycle model: the standoffs want a playtest on real
+  steering.
 - The route is pinned at the player's position when set; no re-route when far off it.
 - A HUD indicator beyond the legend chip and the touch button, and a Playwright spec.
-- `startAutoDrive` returning false (not yet in the driving seat, a wrecked vehicle) closes
-  the planner without saying why.
 - Bus and truck GtaVehicles are untested with it.

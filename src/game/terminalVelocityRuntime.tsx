@@ -363,6 +363,7 @@ import {
   autoDriveHorseInput, createAutoDrive, hasAutoDriveOverride, stepAutoDrive,
   type AutoDriveState, type AutopilotPose,
 } from '@/game/vehicles/autoDrive';
+import { senseForAutoDrive } from '@/game/vehicles/autoDriveSensor';
 import type { TransformHistory } from './renderInterpolation';
 
 export interface RuntimeStatus {
@@ -5155,7 +5156,13 @@ function WorldScene({
           next = createAutoDrive('ground', path, { y: vehicle.body.position.y }, { signalStops });
         }
       }
-      if (!next) return false;
+      if (!next) {
+        // The planner has already closed by now, so without a word the player is left
+        // wondering whether the route was lost; a wrecked or half-entered vehicle is the
+        // usual cause.
+        sayRef.current("Can't auto drive from here.");
+        return false;
+      }
       autoDriveRef.current = next;
       autoDriveArrivedRef.current = false;
       callbacksRef.current.onAutoDrive?.(true);
@@ -6180,8 +6187,12 @@ function WorldScene({
           clearAutoDrive();
         } else {
           const tickTime = state.clock.elapsedTime - (fixedStepsThisFrame.steps - 1 - fixedStep) * dt;
+          const horseSpeed = GAIT_SPEED_MPS[hsNow.gait];
           const result = stepAutoDrive(autoDriveRef.current, {
-            x: hsNow.x, y: hsNow.y, z: hsNow.z, heading: hsNow.heading, speed: GAIT_SPEED_MPS[hsNow.gait], vy: 0,
+            x: hsNow.x, y: hsNow.y, z: hsNow.z, heading: hsNow.heading, speed: horseSpeed, vy: 0,
+            ...(physics ? senseForAutoDrive(physics, autoDriveRef.current, {
+              x: hsNow.x, y: hsNow.y + 0.9, z: hsNow.z, heading: hsNow.heading, noseOffset: 1.3, halfWidth: 0.4,
+            }, horseSpeed, null) : {}),
           }, tickTime);
           autoHorse = autoDriveHorseInput(result.controls);
           if (result.lost) {
@@ -6249,6 +6260,11 @@ function WorldScene({
             speed: vehicle.forwardSpeed(),
             vy: vehicle.chassis.linearVelocity.y,
           };
+          if (physics) {
+            Object.assign(pose, senseForAutoDrive(physics, autoDriveRef.current, {
+              x: pose.x, y: pose.y + 0.5, z: pose.z, heading: pose.heading, noseOffset: 2.6, halfWidth: 0.9,
+            }, pose.speed, vehicle.chassis));
+          }
           const result = stepAutoDrive(autoDriveRef.current, pose, tickTime);
           autoCar = result.controls;
           if (result.lost) {
@@ -6547,6 +6563,10 @@ function WorldScene({
               heading,
               speed,
               vy: ridden.body.linearVelocity.y,
+              ...senseForAutoDrive(physics, autoDriveRef.current, {
+                x: ridden.body.position.x, y: ridden.body.position.y + 0.5, z: ridden.body.position.z,
+                heading, noseOffset: 3, halfWidth: 1,
+              }, speed, ridden.body),
             }, tickTime);
             riddenControls = result.controls;
             if (result.lost) {
