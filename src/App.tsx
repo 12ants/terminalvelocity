@@ -107,6 +107,7 @@ import { START_MODE_VEHICLE, START_MODES, type StartMode } from '@/game/startMod
 import { markStraightToIntro, takeStraightToIntro } from '@/game/titleScreen';
 import { WorldOptions } from '@/ui/components/WorldOptions';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
+import { LookOptions } from '@/ui/components/LookOptions';
 import { CAMP_ENABLED, HORSE_ENABLED } from '@/game/features';
 import { StaminaHud } from '@/ui/components/StaminaHud';
 import { CombatHud } from '@/ui/components/CombatHud';
@@ -1841,6 +1842,8 @@ export default function App() {
           </div>
           <h3 className="render-section-title"><Icon name="gauge" size={12} />Graphics</h3>
           <GraphicsOptions renderOptions={renderOptions} onUpdate={updateRenderOptions} />
+          <h3 className="render-section-title"><Icon name="camera" size={12} />Look</h3>
+          <LookOptions renderOptions={renderOptions} onUpdate={updateRenderOptions} />
           <h3 className="render-section-title"><Icon name="map" size={12} />World</h3>
           <WorldOptions renderOptions={renderOptions} onUpdate={updateRenderOptions} />
           <h3 className="render-section-title"><Icon name="settings" size={12} />Game</h3>

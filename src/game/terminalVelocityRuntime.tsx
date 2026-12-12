@@ -112,6 +112,8 @@ import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZ
 import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
+import { samePostEffects } from '@/world/render/colorGrade';
+import { createPostPipeline, postPassSupported, type PostPipeline } from '@/world/render/postEffects';
 import { worldPixelRatio, worldToneMapping } from '@/world/render/retroLook';
 import { DEFAULT_TIME_OF_DAY, HOME_SUN_PATH, sceneLighting, skyState, SUN_DISTANCE, sunPathFor } from '@/world/render/timeOfDay';
 import { createSkyDome } from '@/world/render/sky';
@@ -1181,9 +1183,16 @@ interface RuntimeControl {
  * first regardless of whether this is available yet; once it becomes available,
  * whatever's currently in `control` is replayed once — see this file's top comment.
  */
+/** The options the post pass reads (postEffects.ts), and the only ones that change without
+ * a rebuild of the world. */
+type PostPassOptions = Pick<RenderOptions, 'postEffects' | 'antialias'>;
+const POST_PASS_KEYS: ReadonlySet<keyof RenderOptions> = new Set<keyof RenderOptions>(['postEffects', 'antialias']);
+
 interface SceneApi {
   applySource(source: WorldSource): void;
   applyRenderOptions(options: RenderOptions): void;
+  /** The post pass alone (effects and antialiasing), for a change that touches nothing else. */
+  applyPostPass(options: PostPassOptions): void;
   applyCameraMode(mode: CameraMode): void;
   applyTimeOfDay(hours: number): void;
   applyTeleport(lng: number, lat: number): boolean;
@@ -2210,6 +2219,17 @@ function WorldScene({
   const compileStagedRef = useRef<(object: THREE.Object3D) => void>(() => {});
   /** Finishes what compileStaged starts, outside the frame that would draw with it. */
   const programPrimerRef = useRef<ProgramPrimer | null>(null);
+  /** The colour grade, bloom, grain and aberration pass (postEffects.ts), made on first use
+   * since applyRenderOptions can come before any effect of this component has run. */
+  const postRef = useRef<PostPipeline | null>(null);
+  const postPipelineRef = useRef((): PostPipeline => {
+    postRef.current ??= createPostPipeline(gl);
+    return postRef.current;
+  });
+  useEffect(() => () => {
+    postRef.current?.dispose();
+    postRef.current = null;
+  }, []);
   /** The start-up shader warm-up (shaderWarmup.ts): requested by the first world load,
    * then kept for the session, since its materials are what hold the programs. */
   const shaderWarmupRef = useRef<{
@@ -2731,7 +2751,9 @@ function WorldScene({
     const shaderWarmupState = shaderWarmupRef.current;
     // Against the live scene's lights and fog, which is what decides the programs the
     // staged world will be drawn with once it is swapped in.
-    const compileStaged = (object: THREE.Object3D) => { gl.compile(object, get().camera, scene); };
+    const compileStaged = (object: THREE.Object3D) => {
+      postPipelineRef.current().withSceneTarget(() => { gl.compile(object, get().camera, scene); });
+    };
     compileStagedRef.current = compileStaged;
     programPrimerRef.current = createProgramPrimer(gl);
     world.setShaderWarmup(compileStaged);
@@ -3278,7 +3300,14 @@ function WorldScene({
       // regardless of how little the recentre target has moved.
       shadowNeedsUpdateRef.current = true;
       fogDensityTargetRef.current = fogDensityFor(quality.skylineDistance, quality.retro);
+      postPipelineRef.current().configure(options.postEffects, options.antialias);
       world.setRenderOptions(options);
+    };
+    const applyPostPass = ({ postEffects: effects, antialias }: PostPassOptions) => {
+      sys('render', () => `post pass: grade ${effects.grade}, bloom ${effects.bloom ? 'on' : 'off'}, `
+        + `grain ${effects.filmGrain ? 'on' : 'off'}, aberration ${effects.chromaticAberration ? 'on' : 'off'}, `
+        + `antialiasing ${antialias}`);
+      postPipelineRef.current().configure(effects, antialias);
     };
 
     /**
@@ -5171,7 +5200,7 @@ function WorldScene({
     const applyStopAutoDrive = () => clearAutoDrive();
 
     onReadyRef.current({
-      applySource, applyRenderOptions, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
+      applySource, applyRenderOptions, applyPostPass, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
       applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
@@ -5331,7 +5360,7 @@ function WorldScene({
         // until the opening ride, and its materials used to compile the moment it appeared.
         if (first) {
           first = false;
-          gl.compile(scene, get().camera);
+          postPipelineRef.current().withSceneTarget(() => { gl.compile(scene, get().camera); });
         } else {
           const warming = warmup.pump();
           const priming = programPrimerRef.current?.pump(CURTAIN_PRIME_BUDGET_MS, true) ?? false;
@@ -7900,6 +7929,14 @@ function WorldScene({
     }
   });
 
+  /** The scene to the screen, through the post pass when any of its options is on. On the
+   * same clock as setAnimationTime, so the grain is a function of it like the rest. */
+  const drawFrame = (state: { gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera; clock: THREE.Clock }) => {
+    const post = postRef.current;
+    if (post?.active()) post.render(state.scene, state.camera, state.clock.elapsedTime);
+    else state.gl.render(state.scene, state.camera);
+  };
+
   // The frame's draw, after the frame above (R3F runs callbacks in priority order). Taking a
   // priority hands the drawing over from R3F, which draws by itself only while no callback
   // has one; this one draws what R3F drew, unless a world is loading under the curtain.
@@ -7910,7 +7947,7 @@ function WorldScene({
       if (!groundShownRef.current) return;
       const now = performance.now();
       if (now - lastPreviewFrameAtRef.current < previewFrameGapRef.current) return;
-      state.gl.render(state.scene, state.camera);
+      drawFrame(state);
       // Waited out, so the gap below is set from what the frame really cost: render() only
       // queues the draw, a few milliseconds whatever it holds, and finish() does not wait in
       // Chrome. Unmeasured, preview frames went on being queued four a second at 100-1000 ms
@@ -7936,7 +7973,7 @@ function WorldScene({
       return;
     }
     programPrimerRef.current?.pump(FRAME_PRIME_BUDGET_MS, false);
-    state.gl.render(state.scene, state.camera);
+    drawFrame(state);
   }, 1);
 
   useEffect(() => {
@@ -8047,6 +8084,12 @@ function TerminalVelocityScene({
   /** The frame's pixel ratio, once WorldScene has sized it for the quality (see its
    * applyResolution); R3F's own device range until then. */
   const [canvasDpr, setCanvasDpr] = useState<number | [number, number]>([1, 2]);
+  /** Whether the canvas gets MSAA of its own. Not where the post pass can run: there the
+   * Antialiasing option is the pass's, live, and a canvas's own samples would be paid for
+   * on every frame drawn through the pass, on top of the target's. Where it cannot, the
+   * canvas's are the only antialiasing to be had, as before the option. Asked once: a
+   * context's MSAA is fixed when it is made. */
+  const [canvasAntialias] = useState(() => !postPassSupported());
 
   return (
     <>
@@ -8055,6 +8098,7 @@ function TerminalVelocityScene({
           // Shared with the World Editor, so a rule preview is graded and depth-layered
           // like play — see rendererSetup.
           ...WORLD_RENDERER_PARAMS,
+          antialias: canvasAntialias,
           powerPreference: 'high-performance',
         }}
         dpr={canvasDpr}
@@ -8192,7 +8236,17 @@ export function createTerminalVelocityRuntime({
       sceneApi?.applySource(source);
     },
     setRenderOptions(options) {
+      const previous = control.renderOptions;
       control.renderOptions = options;
+      // A change of the post pass alone rebuilds nothing: every other option is the same
+      // value (or, for the nested terrain and world settings, the same object).
+      const postOnly = (Object.keys(options) as Array<keyof RenderOptions>)
+        .every((key) => POST_PASS_KEYS.has(key) || options[key] === previous[key]);
+      const postChanged = !samePostEffects(options.postEffects, previous.postEffects) || options.antialias !== previous.antialias;
+      if (postOnly && postChanged) {
+        sceneApi?.applyPostPass(options);
+        return;
+      }
       sceneApi?.applyRenderOptions(options);
     },
     setCameraMode(mode) {

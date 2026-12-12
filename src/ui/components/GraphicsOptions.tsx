@@ -1,4 +1,5 @@
 import type {
+  Antialiasing,
   DistantBuildings,
   GroundDetail,
   LampLightBake,
@@ -38,6 +39,10 @@ const PROPS: Choice<'none' | RenderOptions['propDensity']>[] = [
 ];
 const RESOLUTION: Choice<ResolutionScale>[] = [
   { value: 'dynamic', label: 'Auto' }, { value: 0.5, label: '50%' }, { value: 0.75, label: '75%' }, { value: 1, label: '100%' },
+];
+const ANTIALIAS: Choice<Antialiasing>[] = [
+  { value: 'off', label: 'Off' }, { value: 'fxaa', label: 'FXAA' },
+  { value: 'msaa2', label: 'MSAA 2x' }, { value: 'msaa4', label: 'MSAA 4x' },
 ];
 const CEL_SHADED: Choice<'off' | 'on'>[] = [
   { value: 'off', label: 'Off' }, { value: 'on', label: 'On' },
@@ -79,6 +84,7 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
         onPick={(props) => set(props === 'none' ? { streetFurniture: false } : { streetFurniture: true, propDensity: props })}
       />
       <ChoiceRow label="Resolution" hint="auto follows the frame rate" choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
+      <ChoiceRow label="Antialiasing" hint="FXAA: a cheap blur on edges; MSAA: sampled edges, sharper and costlier" choices={ANTIALIAS} value={renderOptions.antialias} onPick={(antialias) => set({ antialias })} />
       <ChoiceRow label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />
     </div>
   );
