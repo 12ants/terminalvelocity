@@ -137,6 +137,14 @@ pnpm check     # lint clean, typecheck clean, 333 files, 3912 tests passed, 3 sk
 pnpm test:lean # see below
 ```
 
+The lean slice first failed on `e2e/tunnels.spec.ts` "runs trains": the followed car had moved
+exactly 0 m after a fixed 2 s wait. The same spec failed 1 run in 4 on the original code, at
+the same line with the same 0, and the two showed the same frame cadence at that place
+(about 1.6 frames a second, longest gaps 1.1 to 1.4 s, measured with a rAF probe, each
+build on its own dev server). Cars are placed once a frame, so one stall over 2 s under e2e
+load left the car where it was sampled. The check now polls until the car has moved (a train
+never runs back), and passed 4 runs in 4.
+
 New tests: a junction held at grade under a ramp, the bridge down to a roundabout without a
 step, Värmdöleden dug for the clearance and back to grade, a long one-segment road dug only
 under the bridge, a tube that comes up to a deck rather than digging it, a garage ramp that
