@@ -3132,13 +3132,16 @@ export function createThreeWorld(
         waterDeck: pierWaterDeck(nearbyRoads, data.water, waterSurfaceOf),
         drivableTunnel: (road) => drivableTunnels.has(road.id) || isRailTunnel(road),
         boundaryEdge,
+        carriageway: (road) => !railIds.has(road.id),
       })
       : null;
     /** The ground opened over this build's tunnel cuttings, or null with none. */
     let cuts: GroundCuts | null = null;
     /** The cuttings and a margin round them, which nothing planted or placed stands in. */
     let keepOut: GroundCuts | null = null;
-    if (builtProfiles && (drivableTunnels.size || nearbyRails.some((rail) => rail.structure === 'tunnel'))) {
+    // Any dug road, not only a tunnel's: a street dug under a bridge its junctions held
+    // short of the clearance is in a cutting too.
+    if (builtProfiles && [...builtProfiles.values()].some((profile) => profile.tunnel)) {
       const ways: TunnelWayInput[] = [];
       for (const profile of builtProfiles.values()) {
         if (!profile.tunnel) continue;
