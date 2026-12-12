@@ -8,6 +8,7 @@ import {
   BRIDGE_MIN_DECK_LIFT,
   buildRoadElevationProfiles,
   CROSSING_VERTICAL_CLEARANCE,
+  DIG_PIN_GRADE,
   findRoadCrossings,
   normalizeRoadStructure,
   PIER_FREEBOARD,
@@ -493,13 +494,14 @@ describe('buildRoadElevationProfiles', () => {
     const maxGrade = 0.06;
     const profiles = buildRoadElevationProfiles([tunnel, over, link, deck, under], [], { maxGrade });
 
-    // The grade limit holds everywhere, which is the guarantee being protected...
+    // The grade limit holds everywhere, which is the guarantee being protected: a dig
+    // climbing out to what holds it at grade (here the deck's end) at DIG_PIN_GRADE...
     for (const profile of profiles.values()) {
       for (let index = 1; index < profile.samples.length; index += 1) {
         const run = profile.samples[index].distanceAlong - profile.samples[index - 1].distanceAlong;
         if (run < 1e-9) continue;
         const rise = Math.abs(profile.samples[index].height - profile.samples[index - 1].height);
-        expect(rise / run).toBeLessThanOrEqual(maxGrade + 1e-9);
+        expect(rise / run).toBeLessThanOrEqual(Math.max(maxGrade, DIG_PIN_GRADE) + 1e-9);
       }
     }
     // ...and the tunnel still clears the road passing over it, rather than being filled in
@@ -1025,13 +1027,21 @@ describe('drivable tunnels', () => {
     expect(profiles.get('north')!.tunnel).toBe('approach');
   });
 
-  it('carries the dig into a side street at a junction inside the ramp', () => {
+  it('holds a junction inside the ramp at grade, and the tube climbs to it', () => {
+    // A side street meeting the approach 40 m out of the portal: the junction is on the
+    // ground, so the dig is spent between it and the tube, which comes up to meet it.
     const outer = way('south-outer', [[0, -150], [0, -40]]);
     const inner = way('south-inner', [[0, -40], [0, 0]]);
     const side = way('side', [[0, -40], [60, -40]]);
     const profiles = buildRoadElevationProfiles([outer, inner, side, tube, north], [], drivable);
-    expect(profiles.get('side')!.tunnel).toBe('approach');
-    expect(profiles.get('side')!.samples[0].height).toBeLessThan(-2);
+    expect(profiles.get('side')?.tunnel).toBeUndefined();
+    for (const sample of profiles.get('side')?.samples ?? []) expect(sample.height).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    const approach = profiles.get('south-inner')!;
+    expect(approach.samples[0].height).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    expect(steepest(approach)).toBeLessThanOrEqual(DIG_PIN_GRADE + 1e-3);
+    // 40 m at an underpass's grade: the portal is 4 m down, and the tube deepens from there.
+    expect(profiles.get('tube')!.samples[0].height).toBeCloseTo(ROAD_BASE_ELEVATION - 40 * DIG_PIN_GRADE, 2);
+    expect(profiles.get('tube')!.samples[1].height).toBeLessThanOrEqual(-TUNNEL_DEPTH + 1e-6);
   });
 
   it('does not carry the dig into a footpath or another tunnel at a junction', () => {
@@ -1132,5 +1142,131 @@ describe('drivable tunnels', () => {
     for (const sample of crossed.get('south')?.samples ?? []) {
       expect(sample.height).toBeGreaterThanOrEqual((sample.grade ?? 0) - 1e-3);
     }
+  });
+});
+
+describe('ground junctions', () => {
+  const way = (id: string, points: Array<[number, number]>, patch: Partial<WorldRoad> = {}): WorldRoad => ({
+    id, kind: 'tertiary', width: 8, points: points.map(([x, z]) => ({ x, z })), ...patch,
+  });
+  /** Height of `id`'s profile at its sample nearest (x, z), or the road's base without one. */
+  const heightNear = (profiles: Map<string, RoadElevationProfile>, id: string, x: number, z: number) => {
+    const profile = profiles.get(id);
+    if (!profile) return ROAD_BASE_ELEVATION;
+    let best = Infinity;
+    let height = ROAD_BASE_ELEVATION;
+    for (const sample of profile.samples) {
+      const distance = Math.hypot(sample.point.x - x, sample.point.z - z);
+      if (distance < best) {
+        best = distance;
+        height = sample.height;
+      }
+    }
+    return height;
+  };
+  /** A bridge over a motorway running east-west at z = 0, its north end 15 m short of a
+   * roundabout's ring: Vikdalsvägen over Värmdöleden. */
+  const vikdal = () => {
+    const motorway = way('motorway', [[-400, 0], [-20, 0], [20, 0], [400, 0]], { kind: 'motorway', width: 14 });
+    const bridge = way('bridge', [[0, 40], [0, -40]], { structure: 'bridge', layer: 1 });
+    const approach = way('approach', [[0, -40], [0, -55]]);
+    // The ring, a square for the fixture, entered at its south corner.
+    const ring = way('ring', [[0, -55], [20, -75], [0, -95], [-20, -75], [0, -55]]);
+    const east = way('east', [[20, -75], [120, -75]]);
+    const south = way('south', [[0, 40], [0, 200]]);
+    return [motorway, bridge, approach, ring, east, south];
+  };
+
+  it('keeps a roundabout at the end of a bridge on the ground', () => {
+    const profiles = buildRoadElevationProfiles(vikdal());
+    for (const [x, z] of [[0, -55], [20, -75], [0, -95], [-20, -75]] as const) {
+      expect(heightNear(profiles, 'ring', x, z)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    }
+    expect(heightNear(profiles, 'east', 120, -75)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+  });
+
+  it('brings the bridge down to the junction without a step, at the road grade', () => {
+    const profiles = buildRoadElevationProfiles(vikdal());
+    const bridge = profiles.get('bridge')!;
+    const approach = profiles.get('approach')!;
+    expect(bridge.samples[bridge.samples.length - 1].height).toBeCloseTo(approach.samples[0].height, 3);
+    for (const profile of [bridge, approach]) {
+      for (let index = 1; index < profile.samples.length; index += 1) {
+        const a = profile.samples[index - 1];
+        const b = profile.samples[index];
+        expect(Math.abs(b.height - a.height)).toBeLessThanOrEqual((b.distanceAlong - a.distanceAlong) * 0.06 + 1e-3);
+      }
+    }
+  });
+
+  it('digs the road under the bridge for the clearance the junction held it short of', () => {
+    const profiles = buildRoadElevationProfiles(vikdal());
+    const over = heightNear(profiles, 'bridge', 0, 0);
+    const under = heightNear(profiles, 'motorway', 0, 0);
+    expect(over - under).toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 0.06);
+    expect(under).toBeLessThan(-1);
+    expect(profiles.get('motorway')!.tunnel).toBe('approach');
+    // And back to grade along it.
+    expect(heightNear(profiles, 'motorway', -400, 0)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+  });
+
+  it('still lifts a bridge the full clearance where its approach has room', () => {
+    const roads = vikdal().filter((road) => road.id !== 'ring' && road.id !== 'east');
+    roads.push(way('north', [[0, -55], [0, -300]]));
+    const profiles = buildRoadElevationProfiles(roads);
+    expect(heightNear(profiles, 'bridge', 0, 0) - ROAD_BASE_ELEVATION).toBeCloseTo(CROSSING_VERTICAL_CLEARANCE, 1);
+    expect(heightNear(profiles, 'motorway', 0, 0)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    expect(profiles.get('motorway')?.tunnel).toBeUndefined();
+  });
+
+  it('carries a lift on through a motorway diverge, which is not a street junction', () => {
+    const over = way('over', [[-200, 0], [200, 0]], { kind: 'motorway', structure: 'bridge', layer: 1, points: [{ x: -30, z: 0 }, { x: 30, z: 0 }] });
+    const under = way('under', [[0, -100], [0, 100]]);
+    const main = way('main', [[30, 0], [45, 0], [300, 0]], { kind: 'motorway' });
+    const slip = way('slip', [[45, 0], [120, 12], [300, 40]], { kind: 'motorway', ramp: true });
+    const back = way('back', [[-300, 0], [-30, 0]], { kind: 'motorway' });
+    const profiles = buildRoadElevationProfiles([over, under, main, slip, back]);
+    expect(heightNear(profiles, 'over', 0, 0) - ROAD_BASE_ELEVATION).toBeCloseTo(CROSSING_VERTICAL_CLEARANCE, 1);
+    expect(heightNear(profiles, 'slip', 45, 0)).toBeGreaterThan(2);
+    expect(profiles.get('under')?.tunnel).toBeUndefined();
+  });
+
+  it('does not let a garage ramp dig the junction it leaves from', () => {
+    const tube = way('garage', [[0, 0], [0, 30]], { kind: 'service', structure: 'tunnel', layer: -1 });
+    const ramp = way('ramp', [[0, -10], [0, 0]], { kind: 'service' });
+    const street = way('street', [[-100, -10], [0, -10], [100, -10]], { kind: 'minor' });
+    const profiles = buildRoadElevationProfiles([tube, ramp, street], [], { drivableTunnel: (road) => road.id === 'garage' });
+    expect(heightNear(profiles, 'street', 0, -10)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    expect(heightNear(profiles, 'street', 60, -10)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    expect(profiles.get('street')?.tunnel).toBeUndefined();
+    expect(heightNear(profiles, 'ramp', 0, 0)).toBeCloseTo(ROAD_BASE_ELEVATION - 10 * DIG_PIN_GRADE, 2);
+  });
+
+  it('digs a long straight road only under the bridge, not along the whole of its one segment', () => {
+    // Värmdöleden mapped as one 800 m segment: a dig at the segment's two vertices sank
+    // all of it.
+    const roads = vikdal().map((road) => (road.id === 'motorway' ? way('motorway', [[-400, 0], [400, 0]], { kind: 'motorway', width: 14 }) : road));
+    const profiles = buildRoadElevationProfiles(roads);
+    expect(heightNear(profiles, 'bridge', 0, 0) - heightNear(profiles, 'motorway', 0, 0)).toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 0.06);
+    const motorway = profiles.get('motorway')!;
+    expect(sampleRoadElevation(motorway, 400)).toBeLessThan(-1);
+    for (const along of [0, 150, 650, 800]) expect(sampleRoadElevation(motorway, along)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+  });
+
+  it('brings a drivable tube up to the deck it comes out onto rather than digging the deck', () => {
+    // The tube's dig carried into the deck flattened it onto the ground, under the street
+    // it crosses, as Klaratunneln's approach did to Centralbron's upper deck.
+    const deck = way('deck', [[0, 0], [100, 0]], { kind: 'primary', structure: 'bridge', layer: 1 });
+    const under = way('under', [[50, -100], [50, 100]]);
+    const link = way('link', [[100, 0], [140, 0]], { kind: 'primary' });
+    const tube = way('tube', [[140, 0], [400, 0]], { kind: 'primary', structure: 'tunnel', layer: -1 });
+    const west = way('west', [[-200, 0], [0, 0]], { kind: 'primary' });
+    const profiles = buildRoadElevationProfiles([deck, under, link, tube, west], [], { drivableTunnel: (road) => road.id === 'tube' });
+    expect(heightNear(profiles, 'deck', 50, 0) - ROAD_BASE_ELEVATION).toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 0.06);
+    expect(profiles.get('deck')?.tunnel).toBeUndefined();
+    expect(heightNear(profiles, 'deck', 100, 0)).toBeGreaterThanOrEqual(ROAD_BASE_ELEVATION - 1e-3);
+    expect(heightNear(profiles, 'link', 100, 0)).toBeCloseTo(heightNear(profiles, 'deck', 100, 0), 2);
+    expect(heightNear(profiles, 'tube', 140, 0)).toBeCloseTo(heightNear(profiles, 'link', 140, 0), 2);
+    expect(heightNear(profiles, 'tube', 300, 0)).toBeLessThan(ROAD_BASE_ELEVATION - 1);
   });
 });

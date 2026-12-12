@@ -26,7 +26,7 @@ import {
 } from '@/world/terrain/terrain';
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { roadDatum, structureDatumsJob } from './roadDatum';
-import { deckBends, roundDeckBends } from './deckCurves';
+import { DECK_CURVE_REACH, deckBends, roundDeckBends } from './deckCurves';
 import { getRoadFamily } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
@@ -415,6 +415,13 @@ export const ROAD_TERRAIN_CLEARANCE = 0.03;
  * bank (see drapeRoadPolyline). */
 const ROAD_ELEVATION_MAX_SLOPE = 0.06;
 /**
+ * How steeply a dig may climb out to a junction holding it at grade (isGroundJunction): an
+ * underpass's or a garage's ramp, steeper than a through road's. At 6% the minor road under
+ * Värmdövägen at Danvikstull, its portal 10 m from a junction, was a metre under the road
+ * it passes beneath.
+ */
+export const DIG_PIN_GRADE = 0.1;
+/**
  * The same for a path that is not a street's sidewalk, leaving a ramp it meets. At the
  * road's 6% a park path joined to a bridge's approach stood up to 2.5 m over the lawn for
  * 40 m on, and each such path lifted the next it joined: 1,867 m of the paths round
@@ -603,7 +610,10 @@ interface RoadNode {
  * Stockholm snapshot's 23 000 roads was 13 to 33ms of one slice. */
 const NODE_INDEX_ROADS_PER_SLICE = 2_000;
 
-function* createNodeIndexJob(roads: WorldRoad[]): Generator<void, (point: LocalPoint, excludeRoadIndex: number) => RoadNode[], void> {
+function* createNodeIndexJob(
+  roads: WorldRoad[],
+  notNodes?: ReadonlyMap<number, ReadonlySet<number>>,
+): Generator<void, NodeLookup, void> {
   const cellOf = (value: number) => Math.floor(value / JUNCTION_CELL_METERS);
   // Packing offset: keeps a negative cell index (the world origin is a spawn point, not a
   // corner) positive before it is folded into one number.
@@ -613,9 +623,11 @@ function* createNodeIndexJob(roads: WorldRoad[]): Generator<void, (point: LocalP
   const cells = new Map<number, RoadNode[]>();
   for (let roadIndex = 0; roadIndex < roads.length; roadIndex += 1) {
     const points = roads[roadIndex].points;
+    const skipped = notNodes?.get(roadIndex);
     for (let vertex = 0; vertex < points.length; vertex += 1) {
       const point = points[vertex];
       if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) continue;
+      if (skipped?.has(vertex)) continue;
       const key = keyOf(cellOf(point.x), cellOf(point.z));
       const bucket = cells.get(key);
       if (bucket) bucket.push({ roadIndex, vertex });
@@ -624,8 +636,12 @@ function* createNodeIndexJob(roads: WorldRoad[]): Generator<void, (point: LocalP
     if ((roadIndex + 1) % NODE_INDEX_ROADS_PER_SLICE === 0) yield;
   }
 
-  return (point, excludeRoadIndex) => {
+  return (point, excludeRoadIndex, vertex) => {
     const found: RoadNode[] = [];
+    // Both ways round: a vertex put in for a crossing is no node, and asked from one it finds
+    // none either, or a span's end landing on the other way's own vertex joined the street
+    // to the tunnel under it, and the tunnel's dig was carried along the street.
+    if (vertex !== undefined && notNodes?.get(excludeRoadIndex)?.has(vertex)) return found;
     const loX = cellOf(point.x - JUNCTION_SNAP_METERS);
     const hiX = cellOf(point.x + JUNCTION_SNAP_METERS);
     const loZ = cellOf(point.z - JUNCTION_SNAP_METERS);
@@ -645,6 +661,79 @@ function* createNodeIndexJob(roads: WorldRoad[]): Generator<void, (point: LocalP
     }
     return found;
   };
+}
+
+/** The nodes other ways have at `point`; given `vertex`, the one of `excludeRoadIndex` asking. */
+type NodeLookup = (point: LocalPoint, excludeRoadIndex: number, vertex?: number) => RoadNode[];
+
+/** Two arms of a node closer than this to a straight line through it (25 degrees) carry
+ * one carriageway on: a slip road leaving a motorway, or two carriageways merging. */
+const CONTINUATION_COSINE = Math.cos((25 * Math.PI) / 180);
+/** Classes whose merges and diverges are carriageways meeting on whatever they stand on,
+ * an embankment or a viaduct, rather than a junction in a street. */
+const CARRIAGEWAY_MERGE_KINDS = new Set(['motorway', 'trunk']);
+
+/** Unit direction from `points[from]` toward `points[to]`, stepping on past any vertex the
+ * tile quantized onto it; null for a degenerate way. */
+function armDirection(points: readonly LocalPoint[], from: number, step: 1 | -1): { x: number; z: number } | null {
+  const origin = points[from];
+  for (let at = from + step; at >= 0 && at < points.length; at += step) {
+    const dx = points[at].x - origin.x;
+    const dz = points[at].z - origin.z;
+    const length = hypot2(dx, dz);
+    if (length > 0.1) return { x: dx / length, z: dz / length };
+  }
+  return null;
+}
+
+/**
+ * Whether `vertex` of road `roadIndex` is an at-grade junction: three or more arms of
+ * carriageway meet there and every one of them is mapped on the ground. Such a node is
+ * held at grade (see `pins` in buildRoadElevationProfilesJob), so a lift or a dig ramps
+ * out along its own road and is spent before it gets there.
+ *
+ * Every arm being on the ground is what OSM says about the node: the map tags the ways of
+ * a bridge or a tunnel, and a roundabout or a crossroads whose ways carry no such tag is on
+ * the ground, an embankment included. Spread through such a node, the 6 m dig of a garage
+ * ramp sank the roundabout beside it at Skvaltan 2.6 m into a walled cutting, and the
+ * 4.9 m lift of the bridge over Värmdöleden stood the roundabout 15 m past its end 4 m up,
+ * a railing round each island; across sixteen places in Stockholm 15% of the junctions of
+ * ground ways stood more than half a metre off the ground.
+ *
+ * A motorway's or a trunk road's merge or diverge is not such a junction: every arm runs
+ * straight on into another, and the carriageways meet on whatever carries them.
+ */
+function isGroundJunction(
+  roads: readonly WorldRoad[],
+  infos: readonly RoadStructureInfo[],
+  nodesAt: NodeLookup,
+  roadIndex: number,
+  vertex: number,
+  pinnable: (roadIndex: number) => boolean,
+): boolean {
+  if (!pinnable(roadIndex)) return false;
+  const arms: { x: number; z: number }[] = [];
+  let mergeClass = false;
+  const addArms = (index: number, at: number) => {
+    const points = roads[index].points;
+    const last = points.length - 1;
+    const closed = last > 1 && hypot2(points[0].x - points[last].x, points[0].z - points[last].z) <= JUNCTION_SNAP_METERS;
+    const back = at > 0 ? armDirection(points, at, -1) : closed && index === roadIndex ? armDirection(points, last, -1) : null;
+    const ahead = at < last ? armDirection(points, at, 1) : closed && index === roadIndex ? armDirection(points, 0, 1) : null;
+    if (back) arms.push(back);
+    if (ahead) arms.push(ahead);
+    const road = roads[index];
+    if (road.ramp || CARRIAGEWAY_MERGE_KINDS.has(road.kind)) mergeClass = true;
+  };
+  addArms(roadIndex, vertex);
+  for (const node of nodesAt(roads[roadIndex].points[vertex], roadIndex, vertex)) {
+    if (getRoadFamily(roads[node.roadIndex].kind) === 'path') continue;
+    if (!pinnable(node.roadIndex) || infos[node.roadIndex].structure !== 'ground') return false;
+    addArms(node.roadIndex, node.vertex);
+  }
+  if (arms.length < 3) return false;
+  if (!mergeClass) return true;
+  return !arms.every((arm, at) => arms.some((other, otherAt) => otherAt !== at && arm.x * other.x + arm.z * other.z < -CONTINUATION_COSINE));
 }
 
 /** A road's at-grade height over ground standing at `ground`: its class base, or just clear
@@ -1205,6 +1294,123 @@ function segmentIndexAt(cumDist: number[], distanceAlong: number): number {
   return Math.max(0, cumDist.length - 2);
 }
 
+/** Past this, a crossing's footprint along a way is cut off: a way crossing another at a
+ * glancing angle would otherwise be lifted or dug the length of a street for it. */
+const CROSSING_SPAN_MAX = 30;
+/** Clear of the other way's edge either side, so its kerb is under the deck too. */
+const CROSSING_SPAN_MARGIN = 1;
+/** An inserted vertex this close to one already there is that one. */
+const CROSSING_VERTEX_MERGE = 0.5;
+/** Vertices put in this far apart either side of a crossing's span, out to as far as a
+ * ramp for its clearance runs at the road grade (4.9 m at 6% is 82 m), and only into a
+ * segment longer than CROSSING_RAMP_SEGMENT: a way mapped in short segments has the
+ * vertices to ramp at already. */
+const CROSSING_RAMP_STEP = 20;
+const CROSSING_RAMP_REACH = 120;
+const CROSSING_RAMP_SEGMENT = 40;
+
+/** Where along a way a crossing asks for its clearance: the stretch over or under the
+ * other way's carriageway, `from` to `to`, measured along this one. */
+interface CrossingSpan { from: number; to: number }
+
+/** The vertices of a way (by its distances) inside a span: at least the two either side of
+ * it, so a span that put no vertex in (it ran over the way's end) still lifts something. */
+function spanVertices(distances: readonly number[], span: CrossingSpan): number[] {
+  const out: number[] = [];
+  for (let vertex = 0; vertex < distances.length; vertex += 1) {
+    if (distances[vertex] >= span.from - CROSSING_VERTEX_MERGE && distances[vertex] <= span.to + CROSSING_VERTEX_MERGE) out.push(vertex);
+  }
+  if (out.length > 0) return out;
+  const segment = segmentIndexAt(distances as number[], (span.from + span.to) / 2);
+  return [segment, Math.min(distances.length - 1, segment + 1)];
+}
+
+/** Unit direction of the segment of `points` that `distanceAlong` falls in. */
+function directionAt(points: readonly LocalPoint[], distances: readonly number[], distanceAlong: number): { x: number; z: number } {
+  const segment = segmentIndexAt(distances as number[], distanceAlong);
+  const a = points[segment];
+  const b = points[Math.min(points.length - 1, segment + 1)];
+  const length = hypot2(b.x - a.x, b.z - a.z);
+  return length > 1e-9 ? { x: (b.x - a.x) / length, z: (b.z - a.z) / length } : { x: 1, z: 0 };
+}
+
+/** The stretch of `roadId` a crossing covers: the other way's width across it, widened by
+ * how slanting the crossing is, and by `pad` either side. */
+function crossingSpan(crossing: RoadCrossing, index: RoadIndex, position: Map<string, number>, pad = 0): CrossingSpan {
+  const road = position.get(crossing.roadId)!;
+  const other = position.get(crossing.otherRoadId)!;
+  const along = directionAt(index.roads[road].points, index.distances[road], crossing.distanceAlong);
+  const across = directionAt(index.roads[other].points, index.distances[other], crossing.otherDistanceAlong);
+  const sine = Math.abs(along.x * across.z - along.z * across.x);
+  const half = Math.min(CROSSING_SPAN_MAX, (index.roads[other].width / 2 + CROSSING_SPAN_MARGIN) / Math.max(sine, 0.05)) + pad;
+  const length = index.distances[road][index.distances[road].length - 1];
+  return { from: Math.max(0, crossing.distanceAlong - half), to: Math.min(length, crossing.distanceAlong + half) };
+}
+
+/**
+ * `index` with a vertex put into its ways at each end of every crossing's span, and along a
+ * long segment the span is in (CROSSING_RAMP_STEP), and which vertices were put in. Distances along a way are unchanged: the vertices are on its line.
+ * They are not nodes (createNodeIndexJob): where two spans' ends fall together, the two
+ * ways still cross rather than meet.
+ *
+ * A crossing's lift or dig used to be applied at the two vertices of the segment it fell in,
+ * and a segment of a motorway can be a few hundred metres: the road under a bridge whose
+ * junction held it short was dug from the bridge to the edge of the tile, where it stood
+ * 10 m under the way it continues as at Gullmarsplan, and a bridge was lifted the whole of
+ * a long segment where it needed its clearance over one street.
+ */
+function withCrossingVertices(index: RoadIndex, spans: Map<number, number[]>): { index: RoadIndex; inserted: Map<number, Set<number>> } {
+  const inserted = new Map<number, Set<number>>();
+  if (spans.size === 0) return { index, inserted };
+  const roads = index.roads.slice();
+  const distances = index.distances.slice();
+  for (const [position, wanted] of spans) {
+    const road = roads[position];
+    const own = index.distances[position];
+    const length = own[own.length - 1];
+    // And along a long segment either side of the span, where the ramp to it runs: a height
+    // only bends at a vertex, and the next one past the span on an 800 m segment is its end,
+    // so a dig ramped out at 6% came out a straight line from the span to it.
+    const ramps: number[] = [];
+    for (let at = 0; at < wanted.length; at += 2) {
+      for (let step = CROSSING_RAMP_STEP; step <= CROSSING_RAMP_REACH; step += CROSSING_RAMP_STEP) {
+        if (wanted[at] - step > 0) ramps.push(wanted[at] - step);
+        if (wanted[at + 1] + step < length) ramps.push(wanted[at + 1] + step);
+      }
+    }
+    const isRamp = new Set(ramps.filter((at) => !wanted.includes(at)));
+    const cuts = [...new Set([...wanted, ...ramps])].sort((a, b) => a - b);
+    const points: LocalPoint[] = [road.points[0]];
+    const along: number[] = [0];
+    let cut = 0;
+    for (let segment = 0; segment < road.points.length - 1; segment += 1) {
+      const start = own[segment];
+      const end = own[segment + 1];
+      const a = road.points[segment];
+      const b = road.points[segment + 1];
+      while (cut < cuts.length && cuts[cut] < end - CROSSING_VERTEX_MERGE) {
+        const at = cuts[cut];
+        cut += 1;
+        if (at <= along[along.length - 1] + CROSSING_VERTEX_MERGE || at <= start + CROSSING_VERTEX_MERGE) continue;
+        if (isRamp.has(at) && end - start < CROSSING_RAMP_SEGMENT) continue;
+        const t = (at - start) / (end - start);
+        let mine = inserted.get(position);
+        if (!mine) inserted.set(position, mine = new Set());
+        mine.add(points.length);
+        points.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+        along.push(at);
+      }
+      while (cut < cuts.length && cuts[cut] <= end + CROSSING_VERTEX_MERGE) cut += 1;
+      points.push(b);
+      along.push(end);
+    }
+    if (points.length === road.points.length) continue;
+    roads[position] = { ...road, points };
+    distances[position] = along;
+  }
+  return { index: { ...index, roads, distances }, inserted };
+}
+
 /**
  * Builds one `RoadElevationProfile` per road that actually needs one: any road carrying
  * bridge/tunnel/ford/non-zero-layer evidence, any plain road resolved as the *other*
@@ -1222,7 +1428,7 @@ function segmentIndexAt(cumDist: number[], distanceAlong: number): number {
  * `roads`/`terrain` always yields byte-identical output regardless of road order.
  */
 export function* buildRoadElevationProfilesJob(
-  roads: WorldRoad[],
+  inputRoads: WorldRoad[],
   terrain: TerrainClearance[] = [],
   options: {
     clearance?: number;
@@ -1254,6 +1460,11 @@ export function* buildRoadElevationProfilesJob(
     /** Marks endpoints sitting on the outer edge of the loaded tile snapshot so cut bridges
      * hold their connected deck height rather than pinning down to water level. */
     boundaryEdge?: (x: number, z: number) => boolean;
+    /** Which roads are streets: their junctions are held at grade (isGroundJunction), and
+     * one passing under a bridge held short of its clearance is dug for the rest. Paths
+     * never are; the caller leaves out what else is not, rails. Without it, every road but
+     * a path is. */
+    carriageway?: (road: WorldRoad) => boolean;
   } = {},
 ): Generator<void, Map<string, RoadElevationProfile>, void> {
   const clearance = options.clearance ?? CROSSING_VERTICAL_CLEARANCE;
@@ -1265,8 +1476,60 @@ export function* buildRoadElevationProfilesJob(
   // The road index below has no yield inside it, so it is bracketed instead (11ms over
   // central Stockholm's 3 500 profiled roads). The ramp relaxation further down yields as
   // it goes: bracketed, it was the longest slice left in a build there.
-  const index = indexRoads(roads);
+  const found = indexRoads(inputRoads);
   yield;
+  // Found on the ways as given, then their spans put into them as vertices: every distance
+  // along a way is the same either side of that (withCrossingVertices).
+  const crossings = yield* crossingsFromIndexJob(found);
+  yield;
+  const positionOf = new Map(inputRoads.map((road, position) => [road.id, position]));
+  /** The stretch of a crossing's upper way lifted level, and inside it the stretch over the
+   * other way's carriageway that the deck's curves must leave alone (clearSpans). Level for
+   * a curve's reach beyond the carriageway, so rounding the crest at each end of it lowers
+   * nothing over the road below: rounded inside the carriageway's stretch, a deck lifted to
+   * the exact clearance came out 0.1 m short of it, and kept unrounded there, the curve
+   * outside was squeezed into a steeper grade than the ramp's. */
+  const spanOf = new Map<RoadCrossing, CrossingSpan>();
+  const envelopeOf = new Map<RoadCrossing, CrossingSpan>();
+  const cuts = new Map<number, number[]>();
+  for (let position = 0; position < crossings.length; position += 1) {
+    if (position > 0 && position % PROFILE_CHUNK === 0) yield;
+    const crossing = crossings[position];
+    if (crossing.resolution === 'unresolved') continue;
+    // Only the upper way's entry is lifted ('road'); the lower way's is its mirror.
+    const envelope = crossingSpan(crossing, found, positionOf);
+    const span = crossing.resolution === 'road' ? crossingSpan(crossing, found, positionOf, DECK_CURVE_REACH) : envelope;
+    spanOf.set(crossing, span);
+    envelopeOf.set(crossing, envelope);
+    const at = positionOf.get(crossing.roadId)!;
+    let list = cuts.get(at);
+    if (!list) cuts.set(at, list = []);
+    list.push(span.from, span.to);
+  }
+  const { index, inserted } = withCrossingVertices(found, cuts);
+  const roads = index.roads;
+  yield;
+  // Which vertices are junctions is asked of every road a lift or a dig reaches, and the
+  // deck bends ask which are nodes at all: one index over every vertex serves both. A
+  // snapshot with nothing to lift or dig (no structure, no layer, no pier) needs neither.
+  const needsNodes = roads.some((road, position) => hasSeparationEvidence(index.infos[position])
+    || options.waterDeck?.carries(road) || options.drivableTunnel?.(road));
+  const isCarriageway = (road: WorldRoad) => getRoadFamily(road.kind) !== 'path' && (options.carriageway?.(road) ?? true);
+  const nodesAt: NodeLookup | null = needsNodes ? yield* createNodeIndexJob(roads, inserted) : null;
+  /** Ways a junction can be pinned on: carriageways on the ground, not a pier and not a
+   * tunnel dug along its whole length. Paths are left to follow what they join. */
+  const pinnableCache = new Int8Array(roads.length);
+  const pinnable = (position: number): boolean => {
+    if (pinnableCache[position] === 0) {
+      const road = roads[position];
+      const info = index.infos[position];
+      const ok = info.structure !== 'bridge' && info.structure !== 'tunnel' && info.layer === 0
+        && isCarriageway(road)
+        && !options.waterDeck?.carries(road) && !options.drivableTunnel?.(road);
+      pinnableCache[position] = ok ? 1 : 2;
+    }
+    return pinnableCache[position] === 1;
+  };
   // The real ground each road is measured from, solved once for every bridge and tunnel
   // in range (roadDatum.ts). Everything below works in heights over it.
   const structureDatums = yield* structureDatumsJob(
@@ -1282,6 +1545,14 @@ export function* buildRoadElevationProfilesJob(
   const segLengths = new Map<string, number[]>();
   const rawTarget = new Map<string, number[]>();
   const rawCap = new Map<string, number[]>();
+  /**
+   * Bounds that outrank the two above: a road's height may not climb (`high`) or sink
+   * (`low`) faster than its grade away from a ground junction on it (isGroundJunction),
+   * where both are its at-grade height. Carried back up a road's neighbours wherever they
+   * bind, so a bridge whose approach reaches a junction comes down to meet it rather than
+   * stepping. Absent on a road with none.
+   */
+  const pins = new Map<string, { high: number[]; low: number[] }>();
   const infoById = new Map<string, RoadStructureInfo>();
   const unresolved = new Map<string, RoadCrossing[]>();
   /** Roads a crossing actually moved off their own terrain baseline — the only ones with
@@ -1311,6 +1582,36 @@ export function* buildRoadElevationProfilesJob(
     segLengths.set(roadId, lengths);
     rawTarget.set(roadId, heights.slice());
     rawCap.set(roadId, road.points.map(() => Infinity));
+    const structure = index.infos[roadIndexById.get(roadId)!].structure;
+    if (structure === 'bridge' || structure === 'tunnel') {
+      // A deck is never dug under its own grade, and a tube never lifted over it: a tunnel's
+      // dig carried out into a bridge-tagged ramp sank the ramps of Centralbron at
+      // Tegelbacken 8 m under the ground as the approach to Klaratunneln.
+      const open = road.points.map(() => (structure === 'bridge' ? Infinity : -Infinity));
+      // A tube no street is cut open to (not drivableTunnel) comes up to the street it meets
+      // at its portal, at grade: over real ground that street is never dug for it, and a
+      // tube dug to a crossing's clearance at its end left the street standing a storey over
+      // it, as the service tunnel at Danvikstull did.
+      if (structure === 'tunnel' && terrainIndex.elevation && nodesAt && !options.drivableTunnel?.(road)
+        && getRoadFamily(road.kind) !== 'path') {
+        const position = roadIndexById.get(roadId)!;
+        for (let vertex = 0; vertex < road.points.length; vertex += 1) {
+          const portal = nodesAt(road.points[vertex], position, vertex)
+            .some((node) => index.infos[node.roadIndex].structure !== 'tunnel');
+          if (portal) open[vertex] = heights[vertex];
+        }
+      }
+      pins.set(roadId, structure === 'bridge' ? { high: open, low: heights.slice() } : { high: heights.slice(), low: open });
+    } else if (nodesAt) {
+      const position = roadIndexById.get(roadId)!;
+      let high: number[] | null = null;
+      for (let vertex = 0; vertex < road.points.length; vertex += 1) {
+        if (!isGroundJunction(roads, index.infos, nodesAt, position, vertex, pinnable)) continue;
+        high ??= road.points.map(() => Infinity);
+        high[vertex] = heights[vertex];
+      }
+      if (high) pins.set(roadId, { high, low: high.map((height) => (height === Infinity ? -Infinity : height)) });
+    }
     infoById.set(roadId, structureInfo(road));
     unresolved.set(roadId, []);
   };
@@ -1343,12 +1644,55 @@ export function* buildRoadElevationProfilesJob(
     grades.set(roadId, grade);
     return grade;
   };
-  const currentHeights = (roadId: string): number[] => {
+  /** The pins' own bounds on a road, slope-limited: the most it may stand at each vertex
+   * (`ceiling`) and the least (`floor`). */
+  // Kept until the road's pins move (forgetBounds): a road's heights are read once per
+  // crossing on it, and a long one has dozens, each of which swept its pins four times.
+  const boundsCache = new Map<string, { ceiling: number[]; floor: number[] } | null>();
+  const forgetBounds = (roadId: string) => boundsCache.delete(roadId);
+  const pinBounds = (roadId: string): { ceiling: number[]; floor: number[] } | null => {
+    // Not one that has not been set up yet: its pins are set when it is (ensure).
+    if (!baseline.has(roadId)) return computePinBounds(roadId);
+    const cached = boundsCache.get(roadId);
+    if (cached !== undefined) return cached;
+    const bounds = computePinBounds(roadId);
+    boundsCache.set(roadId, bounds);
+    return bounds;
+  };
+  const computePinBounds = (roadId: string): { ceiling: number[]; floor: number[] } | null => {
+    const pin = pins.get(roadId);
+    if (!pin) return null;
+    const lengths = segLengths.get(roadId)!;
+    const grade = gradeOf(roadId);
+    const digGrade = Math.max(grade, DIG_PIN_GRADE);
+    const ceiling = minTwoPass(pin.high, lengths, grade);
+    const floor = maxTwoPass(pin.low, lengths, digGrade);
+    // Away from a pin a road keeps its grade over the ground and in the world both. Over the
+    // ground alone, a ramp held to a junction on a hillside took the hill's slope on top of
+    // its own: an underpass dug at its 10% from a junction, on ground falling away at 6%,
+    // went down at 16%. The same for a structure's own pin, which holds every vertex: a deck
+    // kept off its grade only over the ground followed the hillside its datum climbs where
+    // it lands, and in the world it is held within the grade of the deck beside it.
+    const datum = datumOf.get(roadId)!;
+    const inWorld = (values: number[], sign: number) => values.map((value, position) => value + sign * datum[position]);
+    const worldCeiling = inWorld(minTwoPass(inWorld(pin.high, 1), lengths, grade), -1);
+    const worldFloor = inWorld(maxTwoPass(inWorld(pin.low, 1), lengths, digGrade), -1);
+    return {
+      ceiling: ceiling.map((value, position) => Math.min(value, worldCeiling[position])),
+      floor: floor.map((value, position) => Math.max(value, worldFloor[position])),
+    };
+  };
+  /** The road's height before its pins hold it. */
+  const unpinnedHeights = (roadId: string): number[] => {
     const lengths = segLengths.get(roadId)!;
     const smoothedTarget = maxTwoPass(rawTarget.get(roadId)!, lengths, gradeOf(roadId));
     const smoothedCap = erodedCap(roadId, lengths);
     return smoothedTarget.map((value, position) => Math.min(value, smoothedCap[position]));
   };
+  const pinned = (heights: number[], bounds: { ceiling: number[]; floor: number[] } | null): number[] => (bounds
+    ? heights.map((height, position) => Math.min(Math.max(height, bounds.floor[position]), bounds.ceiling[position]))
+    : heights);
+  const currentHeights = (roadId: string): number[] => pinned(unpinnedHeights(roadId), pinBounds(roadId));
 
   /**
    * A road's upper bounds, eroded at the road grade. Over the ground, as a ramp's grade is
@@ -1373,12 +1717,22 @@ export function* buildRoadElevationProfilesJob(
    * with it (sideBySideDecks): both vertices of the stretch beside, since a partner is
    * straight between them and a lift at only the nearer would leave it climbing across
    * the middle of the bridge. */
+  /** The crossings' reads of a road's heights, kept until the loop lifts or digs it: a
+   * long road under an interchange is read once per crossing over it. */
+  const crossingReads = new Map<string, number[]>();
+  const readHeights = (roadId: string): number[] => {
+    let heights = crossingReads.get(roadId);
+    if (!heights) crossingReads.set(roadId, heights = currentHeights(roadId));
+    return heights;
+  };
   const lift = (roadId: string, vertex: number, height: number) => {
     const target = rawTarget.get(roadId)!;
     target[vertex] = Math.max(target[vertex], height);
+    crossingReads.delete(roadId);
     for (const link of partners.get(roadId) ?? []) {
       if (link.vertex !== vertex) continue;
       ensure(link.partner);
+      crossingReads.delete(link.partner);
       const partnerTarget = rawTarget.get(link.partner);
       if (!partnerTarget) continue;
       partnerTarget[link.from] = Math.max(partnerTarget[link.from], height);
@@ -1387,7 +1741,6 @@ export function* buildRoadElevationProfilesJob(
     }
   };
 
-  const crossings = yield* crossingsFromIndexJob(index);
   // Resolve lower structures first so stacked bridges clear the actual lower deck.
   crossings.sort((a, b) => {
     const left = structureInfo(roadById.get(a.roadId)!);
@@ -1472,6 +1825,21 @@ export function* buildRoadElevationProfilesJob(
     .map((road) => ({ id: road.id, layer: structureInfo(road).layer }))
     .sort((a, b) => a.layer - b.layer);
   let decksFilled = 0;
+  /** Each crossing a road was lifted to clear, to check once the pins have had their say. */
+  const lifted: {
+    roadId: string; otherId: string; distanceAlong: number; otherDistanceAlong: number; under: CrossingSpan;
+  }[] = [];
+  /** The stretches of each road a crossing lifted it over, which rounding its bends must not
+   * lower: the clearance there is exact, with nothing to spare for a curve. */
+  const clearSpans = new Map<string, CrossingSpan[]>();
+  /** The span of a crossing on its other way. */
+  const mirroredSpan = (crossing: RoadCrossing): CrossingSpan => crossingSpan({
+    ...crossing,
+    roadId: crossing.otherRoadId,
+    otherRoadId: crossing.roadId,
+    distanceAlong: crossing.otherDistanceAlong,
+    otherDistanceAlong: crossing.distanceAlong,
+  }, found, positionOf);
   const fillDecksUnder = (rank: number, layer: number) => {
     while (decksFilled < decks.length
       && (rank > STRUCTURE_RANK.bridge || (rank === STRUCTURE_RANK.bridge && decks[decksFilled].layer < layer))) {
@@ -1505,7 +1873,7 @@ export function* buildRoadElevationProfilesJob(
     const otherInfo = infoById.get(otherId)!;
     if (isHiddenGround(infoById.get(roadId)!) || isHiddenGround(otherInfo)) continue;
     const roadBaseline = baseline.get(roadId)!;
-    const otherBaseline = currentHeights(otherId);
+    const otherBaseline = readHeights(otherId);
     const roadDist = cumDist.get(roadId)!;
     const otherDist = cumDist.get(otherId)!;
 
@@ -1514,41 +1882,101 @@ export function* buildRoadElevationProfilesJob(
     // The two are over different datums where a bridge spans a street: its own runs between
     // its ends, the street's is the ground there. The clearance is between the two roads as
     // they stand, so each side's target is the other's height brought into its own frame.
-    const datumGap = baselineHeightAt(datumOf.get(otherId)!, otherDist, crossing.otherDistanceAlong)
-      - baselineHeightAt(datumOf.get(roadId)!, roadDist, crossing.distanceAlong);
+    const otherDatumHere = baselineHeightAt(datumOf.get(otherId)!, otherDist, crossing.otherDistanceAlong);
+    const roadDatumHere = baselineHeightAt(datumOf.get(roadId)!, roadDist, crossing.distanceAlong);
 
     if (otherInfo.structure === 'tunnel') {
       // The lower side is an explicit tunnel: dig it down, leave the winner (already
       // above by structure/layer) at its own baseline — a plain road doesn't rise just
       // because something tunnels beneath it.
-      const segment = segmentIndexAt(otherDist, crossing.otherDistanceAlong);
       const cap = rawCap.get(otherId)!;
-      const target = roadHeightHere - clearance - datumGap;
-      cap[segment] = Math.min(cap[segment], target);
-      cap[segment + 1] = Math.min(cap[segment + 1], target);
+      // Per vertex in the world, not once over the crossing: over a span ten metres or more
+      // long on a hillside, one height over the ground is a different one in the world at
+      // each end of it, and the road was dug or lifted along the slope rather than level.
+      const roof = roadHeightHere + roadDatumHere - clearance;
+      const otherDatum = datumOf.get(otherId)!;
+      for (const vertex of spanVertices(otherDist, mirroredSpan(crossing))) cap[vertex] = Math.min(cap[vertex], roof - otherDatum[vertex]);
+      crossingReads.delete(otherId);
       offGround.add(otherId);
     } else {
       // No tunnel evidence on the loser: the winner (a bridge, or the higher-layer side
       // of an otherwise plain pair) is the one that physically rises to clear it.
-      const segment = segmentIndexAt(roadDist, crossing.distanceAlong);
-      const required = otherHeightHere + clearance + datumGap;
-      lift(roadId, segment, required);
-      lift(roadId, segment + 1, required);
+      const floor = otherHeightHere + otherDatumHere + clearance;
+      const roadDatum = datumOf.get(roadId)!;
+      const span = spanOf.get(crossing)!;
+      for (const vertex of spanVertices(roadDist, span)) lift(roadId, vertex, floor - roadDatum[vertex]);
       offGround.add(roadId);
+      const spans = clearSpans.get(roadId);
+      const envelope = envelopeOf.get(crossing)!;
+      if (spans) spans.push(envelope);
+      else clearSpans.set(roadId, [envelope]);
+      lifted.push({
+        roadId, otherId, distanceAlong: crossing.distanceAlong, otherDistanceAlong: crossing.otherDistanceAlong, under: mirroredSpan(crossing),
+      });
     }
   }
   // The top layer's, which nothing reads from.
   fillDecksUnder(Infinity, Infinity);
+  crossingReads.clear();
 
   yield;
-  yield* propagateRampsAcrossJunctions({
-    roads, index, roadById, roadIndexById, baseline, rawTarget, rawCap, offGround, deep, ensure, currentHeights,
-  });
+  const relaxation = {
+    roads, index, nodesAt, roadById, roadIndexById, baseline, rawTarget, rawCap, pins, offGround, deep, ensure,
+    unpinnedHeights, pinBounds, pinned, currentHeights, forgetBounds,
+  };
+  yield* propagateRampsAcrossJunctions(relaxation, offGround);
+  yield;
+  // Where a junction held the upper road short of the clearance its crossing asked for, the
+  // road under it is dug for the rest: a street rising off a roundabout cannot climb 4.9 m
+  // in the 15 m it has, and the road it crosses is in a cutting under it, as Värmdöleden is
+  // under the bridge beside the roundabout at Vikdalsvägen. Its own junctions hold the dig
+  // the same way, and each dig carried on can leave another crossing short in turn, which
+  // the next round digs. Not where the relaxation raised the road under it, as an approach
+  // coming down off a higher bridge: dug there, its dig met the approach's lift at the next
+  // node and the road stepped eleven metres, as Nynäsvägen did coming off Johanneshovsbron
+  // under the bridge at Gullmarsplan. Nor is the upper road lifted again over it: where the
+  // lower road is a ramp joining the upper one, as in Klara's interchanges, each lift raised
+  // the ramp under it as much, and the two climbed thirty metres. Whatever is still short
+  // after SHORTFALL_ROUNDS is left short.
+  /** Roads the last round's relaxation moved: only a crossing on one can have changed. */
+  let touched: Set<string> | null = null;
+  for (let round = 0; round < SHORTFALL_ROUNDS; round += 1) {
+    const moved = new Set<string>();
+    for (let position = 0; position < lifted.length; position += 1) {
+      if (position > 0 && position % PROFILE_CHUNK === 0) yield;
+      const { roadId, otherId, distanceAlong, otherDistanceAlong, under } = lifted[position];
+      if (touched && !touched.has(roadId) && !touched.has(otherId)) continue;
+      const roadDist = cumDist.get(roadId)!;
+      const otherDist = cumDist.get(otherId)!;
+      const otherDatumHere = baselineHeightAt(datumOf.get(otherId)!, otherDist, otherDistanceAlong);
+      const roof = baselineHeightAt(currentHeights(roadId), roadDist, distanceAlong)
+        + baselineHeightAt(datumOf.get(roadId)!, roadDist, distanceAlong) - clearance;
+      const lower = baselineHeightAt(currentHeights(otherId), otherDist, otherDistanceAlong);
+      if (lower + otherDatumHere - roof <= SHORTFALL_TOLERANCE) continue;
+      if (lower > baselineHeightAt(baseline.get(otherId)!, otherDist, otherDistanceAlong) + SHORTFALL_TOLERANCE) continue;
+      // A road on the ground only: a deck under another is lowered by nothing but its own
+      // crossings, and capped here it was held under the ramp joining it from the deck over it.
+      if (!isCarriageway(roadById.get(otherId)!) || infoById.get(otherId)!.structure !== 'ground') continue;
+      const cap = rawCap.get(otherId)!;
+      const base = baseline.get(otherId)!;
+      const otherDatum = datumOf.get(otherId)!;
+      for (const vertex of spanVertices(otherDist, under)) {
+        const wanted = roof - otherDatum[vertex];
+        if (wanted >= cap[vertex] - JUNCTION_HEIGHT_EPSILON) continue;
+        cap[vertex] = wanted;
+        if (wanted < base[vertex]) deep.add(otherId);
+        moved.add(otherId);
+      }
+    }
+    if (moved.size === 0) break;
+    for (const roadId of moved) offGround.add(roadId);
+    touched = new Set(moved);
+    yield;
+    yield* propagateRampsAcrossJunctions(relaxation, moved, touched);
+  }
   yield;
 
   const profiles = new Map<string, RoadElevationProfile>();
-  /** Built the first time a profile has a bend to round: most builds have none. */
-  let nodesAt: ((point: LocalPoint, excludeRoadIndex: number) => RoadNode[]) | null = null;
   let sinceYield = 0;
   for (const roadId of baseline.keys()) {
     const road = roadById.get(roadId);
@@ -1604,12 +2032,11 @@ export function* buildRoadElevationProfilesJob(
     // A deck's bends rounded (deckCurves.ts) here, where they are laid, so the ribbon, the
     // deck sheet and physics all read the one curve; held where another way meets it,
     // whose end is at the height it was.
-    if (deckBends(samples, baseElevationOf(road)).length > 0) {
-      nodesAt ??= yield* createNodeIndexJob(roads);
+    if (nodesAt && deckBends(samples, baseElevationOf(road)).length > 0) {
       const distances = cumDist.get(roadId)!;
       const position = roadIndexById.get(roadId)!;
-      const pinned = road.points.flatMap((point, vertex) => (nodesAt!(point, position).length > 0 ? [distances[vertex]] : []));
-      samples = roundDeckBends(samples, baseElevationOf(road), pinned);
+      const held = road.points.flatMap((point, vertex) => (nodesAt(point, position, vertex).length > 0 ? [distances[vertex]] : []));
+      samples = roundDeckBends(samples, baseElevationOf(road), held, clearSpans.get(roadId));
     }
     profiles.set(roadId, {
       roadId,
@@ -1772,6 +2199,13 @@ const PROFILE_DRAPE_VERTICES = 64;
  * anything can fall off — the floor that stops the relaxation below from chasing
  * floating-point dust from one road to the next forever. */
 const JUNCTION_HEIGHT_EPSILON = 1e-3;
+/** A crossing this much short of its clearance, once the junctions have held its upper
+ * road, is near enough: the road under it is not dug for a few centimetres. */
+const SHORTFALL_TOLERANCE = 0.05;
+/** Passes over the crossings left short after the relaxation, each digging what the last
+ * one's relaxation left short. A few settle what is going to settle in a real interchange,
+ * and the cap keeps a pathological one from running on. */
+const SHORTFALL_ROUNDS = 3;
 
 /**
  * Hard stop on the relaxation, so a pathological snapshot degrades into a slightly
@@ -1884,6 +2318,27 @@ function* sideBySideDecks(index: RoadIndex): Generator<void, Map<string, DeckPar
   return partners;
 }
 
+interface RelaxationState {
+  roads: WorldRoad[];
+  index: RoadIndex;
+  nodesAt: NodeLookup | null;
+  roadById: Map<string, WorldRoad>;
+  roadIndexById: Map<string, number>;
+  baseline: Map<string, number[]>;
+  rawTarget: Map<string, number[]>;
+  rawCap: Map<string, number[]>;
+  pins: Map<string, { high: number[]; low: number[] }>;
+  offGround: Set<string>;
+  deep: Set<string>;
+  ensure: (roadId: string) => void;
+  unpinnedHeights: (roadId: string) => number[];
+  pinBounds: (roadId: string) => { ceiling: number[]; floor: number[] } | null;
+  pinned: (heights: number[], bounds: { ceiling: number[]; floor: number[] } | null) => number[];
+  currentHeights: (roadId: string) => number[];
+  /** Drops a road's cached pin bounds once its pins have moved. */
+  forgetBounds: (roadId: string) => void;
+}
+
 /**
  * Carries a lift (or a dig) out through the junctions at a road's ends until it has
  * ramped back to ground level, pulling whatever roads it passes through into the profile
@@ -1911,41 +2366,56 @@ function* sideBySideDecks(index: RoadIndex): Generator<void, Map<string, DeckPar
  * Ordinary roads are never touched: a road whose height matches its own terrain baseline
  * everywhere propagates nothing, which is what keeps a flat city's profile map empty.
  *
+ * It stops at a ground junction (isGroundJunction): the pins hold the junction at grade
+ * and the road it arrives on comes down to it, and where a pin holds a road short of where
+ * the rest of it would put it, the pin is handed on through the node to the road that
+ * brought the lift, so the two stay joined. Pins only tighten, like the other bounds.
+ *
  * Known limitation: a road that both passes under a deck and joins that deck's approach
  * a short way off gets raised by the approach, which eats into the clearance the crossing
  * asked for. Real junction layouts avoid this by not putting the two within a ramp length
  * of each other; the profile does not currently detect the case.
  */
-function* propagateRampsAcrossJunctions(state: {
-  roads: WorldRoad[];
-  index: RoadIndex;
-  roadById: Map<string, WorldRoad>;
-  roadIndexById: Map<string, number>;
-  baseline: Map<string, number[]>;
-  rawTarget: Map<string, number[]>;
-  rawCap: Map<string, number[]>;
-  offGround: Set<string>;
-  deep: Set<string>;
-  ensure: (roadId: string) => void;
-  currentHeights: (roadId: string) => number[];
-}): Generator<void, void, void> {
-  const { roads, index, roadById, roadIndexById, baseline, rawTarget, rawCap, offGround, deep, ensure, currentHeights } = state;
-  if (offGround.size === 0) return;
 
-  // Everything this mutates is the profile job's own, so stopping for a frame between two
-  // roads changes nothing about where the relaxation ends up.
-  const nodesAt = yield* createNodeIndexJob(roads);
-  yield;
+function* propagateRampsAcrossJunctions(
+  state: RelaxationState,
+  seeds: Iterable<string>,
+  touched?: Set<string>,
+): Generator<void, void, void> {
+  const {
+    roads, index, nodesAt, roadById, roadIndexById, baseline, rawTarget, rawCap, pins, offGround, deep, ensure,
+    unpinnedHeights, pinBounds, pinned, currentHeights, forgetBounds,
+  } = state;
+  if (!nodesAt) return;
+  const seeded = new Set(seeds);
+  if (seeded.size === 0) return;
+
   const queued = new Set<string>();
   const queue: string[] = [];
   const enqueue = (roadId: string) => {
+    touched?.add(roadId);
     if (queued.has(roadId)) return;
     queued.add(roadId);
     queue.push(roadId);
   };
   // Seeded in input order rather than in the order crossings happened to touch roads, so
   // a snapshot relaxes the same way however its roads were listed.
-  for (const road of roads) if (offGround.has(road.id)) enqueue(road.id);
+  for (const road of roads) if (seeded.has(road.id)) enqueue(road.id);
+
+  /** A pin's bound handed on to the neighbour at `vertex`: true if it moved. */
+  const handOn = (neighbourId: string, vertex: number, height: number, side: 'high' | 'low'): boolean => {
+    let pin = pins.get(neighbourId);
+    const current = pin ? pin[side][vertex] : side === 'high' ? Infinity : -Infinity;
+    if (side === 'high' ? height >= current - JUNCTION_HEIGHT_EPSILON : height <= current + JUNCTION_HEIGHT_EPSILON) return false;
+    if (!pin) {
+      const count = roadById.get(neighbourId)!.points.length;
+      pin = { high: new Array<number>(count).fill(Infinity), low: new Array<number>(count).fill(-Infinity) };
+      pins.set(neighbourId, pin);
+    }
+    pin[side][vertex] = height;
+    forgetBounds(neighbourId);
+    return true;
+  };
 
   let cursor = 0;
   let steps = 0;
@@ -1968,31 +2438,62 @@ function* propagateRampsAcrossJunctions(state: {
 
     const road = roadById.get(roadId)!;
     sinceYield += road.points.length;
-    const heights = currentHeights(roadId);
+    const free = unpinnedHeights(roadId);
+    const bounds = pinBounds(roadId);
+    const heights = pinned(free, bounds);
     const base = baseline.get(roadId)!;
+    const position = roadIndexById.get(roadId)!;
     for (let vertex = 0; vertex < road.points.length; vertex += 1) {
       const lift = heights[vertex] - base[vertex];
-      if (Math.abs(lift) <= JUNCTION_HEIGHT_EPSILON) continue;
-      for (const node of nodesAt(road.points[vertex], roadIndexById.get(roadId)!)) {
+      // A pin that holds this road here holds whatever it joins here too: handed back, it
+      // brings the bridge an approach was lifted for down to the junction, not just the
+      // approach, which would otherwise step down off the bridge's end.
+      const ceiling = bounds && bounds.ceiling[vertex] < free[vertex] - JUNCTION_HEIGHT_EPSILON ? bounds.ceiling[vertex] : null;
+      const floor = bounds && bounds.floor[vertex] > free[vertex] + JUNCTION_HEIGHT_EPSILON ? bounds.floor[vertex] : null;
+      if (Math.abs(lift) <= JUNCTION_HEIGHT_EPSILON && ceiling === null && floor === null) continue;
+      for (const node of nodesAt(road.points[vertex], position, vertex)) {
         const neighbour = index.roads[node.roadIndex];
-        ensure(neighbour.id);
-        if (!baseline.has(neighbour.id)) continue;
-        if (lift > 0) {
+        let moved = false;
+        if (ceiling !== null && baseline.has(neighbour.id)) moved = handOn(neighbour.id, node.vertex, ceiling, 'high') || moved;
+        if (floor !== null && baseline.has(neighbour.id)) moved = handOn(neighbour.id, node.vertex, floor, 'low') || moved;
+        if (lift > JUNCTION_HEIGHT_EPSILON) {
+          ensure(neighbour.id);
+          if (!baseline.has(neighbour.id)) continue;
           const target = rawTarget.get(neighbour.id)!;
-          if (heights[vertex] <= target[node.vertex] + JUNCTION_HEIGHT_EPSILON) continue;
-          target[node.vertex] = heights[vertex];
-        } else {
+          if (heights[vertex] > target[node.vertex] + JUNCTION_HEIGHT_EPSILON) {
+            target[node.vertex] = heights[vertex];
+            moved = true;
+          }
+        } else if (lift < -JUNCTION_HEIGHT_EPSILON) {
+          ensure(neighbour.id);
+          if (!baseline.has(neighbour.id)) continue;
+          // A deck is never dug: this road comes up to it instead. Capped, its floor still
+          // held it at grade at the node, but the cap eroded at the grade across the rest of
+          // it and flattened all of it onto the ground, as Centralbron's upper deck was where
+          // Klaratunneln's approach meets it, with the ramp joining it still up in the air.
+          if (neighbour.structure === 'bridge') {
+            const deckHeight = currentHeights(neighbour.id)[node.vertex];
+            if (handOn(roadId, vertex, deckHeight, 'low')) enqueue(roadId);
+            continue;
+          }
           const cap = rawCap.get(neighbour.id)!;
           // A road already dug as deep by another tunnel still joins this one's approaches:
           // its cutting is opened all the same. A carriageway only: a footpath or an archway
           // meeting the ramp is not a way into the tunnel, and spreading through them opened
-          // every footpath underpass and courtyard arch the dig reached over the ground.
+          // every footpath underpass and courtyard arch the dig reached over the ground. (A
+          // deck was left above: marked, it was given a cutting along it.)
           const joinsDeep = deep.has(roadId) && !deep.has(neighbour.id)
             && neighbour.structure !== 'tunnel' && getRoadFamily(neighbour.kind) !== 'path';
-          if (joinsDeep) deep.add(neighbour.id);
-          if (heights[vertex] >= cap[node.vertex] - JUNCTION_HEIGHT_EPSILON && !joinsDeep) continue;
-          cap[node.vertex] = Math.min(cap[node.vertex], heights[vertex]);
+          if (joinsDeep) {
+            deep.add(neighbour.id);
+            moved = true;
+          }
+          if (heights[vertex] < cap[node.vertex] - JUNCTION_HEIGHT_EPSILON) {
+            cap[node.vertex] = heights[vertex];
+            moved = true;
+          }
         }
+        if (!moved) continue;
         offGround.add(neighbour.id);
         enqueue(neighbour.id);
       }

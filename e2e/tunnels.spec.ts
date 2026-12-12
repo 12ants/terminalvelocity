@@ -82,11 +82,14 @@ test('draws the rails and sleepers of the track the player stands by, and runs t
   const before = first!;
   const under = await page.evaluate((car) => window.__TERMINALVELOCITY_TUNNELS__!.groundAt(car.x, car.z, car.y), before);
   expect(Math.abs(before.y - railHeadLift(before.kind) - under)).toBeLessThan(0.3);
-  await page.waitForTimeout(2_000);
-  const after = await page.evaluate((car) => window.__TERMINALVELOCITY_TUNNELS__!.trainCar(car.runId, car.train, car.car), before);
-  expect(after).not.toBeNull();
-  // It may have braked into a station since, but it was moving when sampled.
-  expect(Math.hypot(after!.x - before.x, after!.z - before.z)).toBeGreaterThan(0.1);
+  // Polled rather than read once after a fixed wait: the cars are placed once a frame, and
+  // under software WebGL a single frame here can take longer than two seconds, which left the
+  // car exactly where it was sampled. It may have braked into a station since, but it was
+  // moving when sampled and a train never runs back, so once moved it stays moved.
+  await expect.poll(async () => {
+    const after = await page.evaluate((car) => window.__TERMINALVELOCITY_TUNNELS__!.trainCar(car.runId, car.train, car.car), before);
+    return after ? Math.hypot(after.x - before.x, after.z - before.z) : -1;
+  }, { timeout: 30_000 }).toBeGreaterThan(0.1);
 });
 
 /**
