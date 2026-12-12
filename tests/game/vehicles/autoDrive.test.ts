@@ -12,7 +12,9 @@ import type { PlayerInputState } from '@/game/player/playerInput';
 import { resolveSignalAspect, type TrafficSignal } from '@/world/roads/trafficLights';
 import { bodyHeading, createFlightState, stepAirplane, stepHelicopter, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 import { createBody, type RigidBody } from '@/physics/rigidBody';
-import { box, collider } from '@/physics/types';
+import { box, CATEGORY_BUILDINGS, CATEGORY_CAR, collider } from '@/physics/types';
+import { createPhysicsWorld } from '@/physics/world';
+import { senseClearance } from '@/game/vehicles/autoDriveSensor';
 import type { LocalPoint } from '@/world/types';
 
 const DT = 1 / 60;
@@ -187,3 +189,87 @@ describe('auto drive helpers and signals', () => {
   });
 });
 
+
+describe('ground auto drive and obstacles', () => {
+  const NOSE = 2.6;
+  /** The same bicycle model, with a car standing at `obstacleZ` until `leavesAt` seconds. */
+  function driveBehind(obstacleZ: number, leavesAt: number, seconds: number) {
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 400 }];
+    const state = createAutoDrive('ground', path, { y: 0 });
+    const pose: AutopilotPose = { x: 0, y: 0, z: 0, heading: 0, speed: 0, vy: 0 };
+    let minGap = Infinity;
+    for (let step = 0; step < seconds / DT; step += 1) {
+      const time = step * DT;
+      const ahead = time < leavesAt ? obstacleZ - (pose.z + NOSE) : Infinity;
+      pose.clearance = ahead < 50 ? ahead : null;
+      const c = stepAutoDrive(state, pose, time).controls;
+      pose.speed = Math.max(0, pose.speed + (c.brake ? -6 : c.forward * 3) * DT);
+      pose.z += pose.speed * DT;
+      if (time < leavesAt) minGap = Math.min(minGap, obstacleZ - (pose.z + NOSE));
+    }
+    return { pose, minGap };
+  }
+
+  it('stops short of a car standing in its lane, with room to spare', () => {
+    const { pose, minGap } = driveBehind(150, 1e9, 60);
+    expect(minGap).toBeGreaterThan(1.5);
+    expect(pose.z).toBeLessThan(150 - NOSE);
+    expect(pose.speed).toBeLessThan(0.5);
+  });
+
+  it('goes on once the road clears', () => {
+    const { pose } = driveBehind(150, 25, 120);
+    expect(pose.z).toBeGreaterThan(390);
+  });
+
+  it('is not slowed by a clear road, nor by an obstacle beyond the end of its route', () => {
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 300 }];
+    const state = createAutoDrive('ground', path, { y: 0 });
+    const pose: AutopilotPose = { x: 0, y: 0, z: 100, heading: 0, speed: 12, vy: 0 };
+    state.traveled = 100;
+    const clear = stepAutoDrive(state, { ...pose, clearance: null }, 0).controls;
+    expect(clear.brake).toBe(false);
+    expect(clear.forward).toBeGreaterThan(0);
+    const blocked = stepAutoDrive(state, { ...pose, clearance: 3 }, 0).controls;
+    expect(blocked.brake).toBe(true);
+  });
+
+  it('leaves aircraft to fly over what a road vehicle stops for', () => {
+    const state = createAutoDrive('helicopter', straightRoute({ x: 0, z: 0 }, { x: 0, z: 400 }), { y: 0 });
+    const pose: AutopilotPose = { x: 0, y: 30, z: 10, heading: 0, speed: 10, vy: 0 };
+    const free = stepAutoDrive(state, pose, 0).controls;
+    const near = stepAutoDrive(state, { ...pose, clearance: 1 }, 0).controls;
+    expect(near).toEqual(free);
+  });
+});
+
+describe('senseClearance', () => {
+  function worldWith(category: number, z: number, x = 0) {
+    const world = createPhysicsWorld();
+    const body = createBody({
+      id: 'thing', type: 'static', colliders: [collider(box(1, 1, 1))],
+      position: new THREE.Vector3(x, 0.5, z), userData: { category },
+    });
+    world.addBody(body);
+    return world;
+  }
+  const at = { x: 0, y: 0.5, z: 0, heading: 0, noseOffset: 2.6, halfWidth: 0.9 };
+
+  it('reads the gap from the nose to a car ahead', () => {
+    const gap = senseClearance(worldWith(CATEGORY_CAR, 20), at, 40, null);
+    // The box's near face is 1 m short of its centre; the rays start 2.6 m out.
+    expect(gap).toBeCloseTo(20 - 1 - 2.6, 1);
+  });
+
+  it('sees a car standing across the lane at either edge of the width', () => {
+    expect(senseClearance(worldWith(CATEGORY_CAR, 20, 1.5), at, 40, null)).not.toBeNull();
+    expect(senseClearance(worldWith(CATEGORY_CAR, 20, -1.5), at, 40, null)).not.toBeNull();
+  });
+
+  it('ignores one in the next lane, beyond its range, behind it, or a building on the bend', () => {
+    expect(senseClearance(worldWith(CATEGORY_CAR, 20, 6), at, 40, null)).toBeNull();
+    expect(senseClearance(worldWith(CATEGORY_CAR, 60), at, 40, null)).toBeNull();
+    expect(senseClearance(worldWith(CATEGORY_CAR, -20), at, 40, null)).toBeNull();
+    expect(senseClearance(worldWith(CATEGORY_BUILDINGS, 20), at, 40, null)).toBeNull();
+  });
+});

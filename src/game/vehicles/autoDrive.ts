@@ -36,6 +36,9 @@ export interface AutopilotPose {
   speed: number;
   /** Vertical speed, m/s. */
   vy: number;
+  /** Metres from the nose to the nearest car, bus, train or person dead ahead, or null/absent
+   * for a clear road. Ground only: the aircraft fly over what a road vehicle must stop for. */
+  clearance?: number | null;
 }
 
 export interface AutoDriveOptions {
@@ -85,6 +88,9 @@ const PLAN_BRAKE = 3.5;
 const SIGNAL_MARGIN = 3;
 /** Metres off the route past which the vehicle is no longer following it. */
 const LOST_DISTANCE = 45;
+/** Metres to stand off an obstacle ahead: enough that a stop that overshoots by a car's
+ * length still leaves a gap, and that a lead car braking late is not rear-ended. */
+const OBSTACLE_STANDOFF = 4;
 const MIN_LOOKAHEAD = 4;
 const MAX_LOOKAHEAD = 30;
 const ARRIVE_DISTANCE = 3;
@@ -127,6 +133,13 @@ export function createAutoDrive(
 /** The straight route an aircraft flies: from where it is to the destination. */
 export function straightRoute(from: LocalPoint, to: LocalPoint): LocalPoint[] {
   return [{ x: from.x, z: from.z }, { x: to.x, z: to.z }];
+}
+
+/** How far ahead to look for something to stop for at `speed`: the distance it takes to stop,
+ * the standoff, and a margin for a sensor that only sees along the nose on a bend. */
+export function obstacleSenseRange(speed: number): number {
+  const stop = (speed * speed) / (2 * PLAN_BRAKE);
+  return clamp(stop + OBSTACLE_STANDOFF + 8, 15, 50);
 }
 
 /** Moves `traveled` to where the vehicle is along the path, looking a little behind it and
@@ -196,6 +209,9 @@ function driveGround(state: AutoDriveState, pose: AutopilotPose, timeSeconds: nu
   if (blocking) {
     const toLine = blocking.traveledMeters - SIGNAL_MARGIN - state.traveled;
     limit = Math.min(limit, stoppingSpeedLimit(Math.max(0, toLine), PLAN_BRAKE));
+  }
+  if (pose.clearance != null) {
+    limit = Math.min(limit, stoppingSpeedLimit(Math.max(0, pose.clearance - OBSTACLE_STANDOFF), PLAN_BRAKE));
   }
   limit *= Math.max(0.3, 1 - Math.abs(error) / 1.2);
 

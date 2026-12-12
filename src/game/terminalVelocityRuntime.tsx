@@ -360,9 +360,10 @@ import { AMMO_ITEM, isItemId, ITEMS, WEAPON_ITEM } from '@/game/inventory/items'
 import { installCombatDebugBridge } from '@/game/combat/combatDebugBridge';
 import { bodyHeading, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 import {
-  autoDriveHorseInput, createAutoDrive, hasAutoDriveOverride, stepAutoDrive,
+  autoDriveHorseInput, createAutoDrive, hasAutoDriveOverride, obstacleSenseRange, stepAutoDrive,
   type AutoDriveState, type AutopilotPose,
 } from '@/game/vehicles/autoDrive';
+import { senseClearance } from '@/game/vehicles/autoDriveSensor';
 import type { TransformHistory } from './renderInterpolation';
 
 export interface RuntimeStatus {
@@ -6186,8 +6187,14 @@ function WorldScene({
           clearAutoDrive();
         } else {
           const tickTime = state.clock.elapsedTime - (fixedStepsThisFrame.steps - 1 - fixedStep) * dt;
+          const horseSpeed = GAIT_SPEED_MPS[hsNow.gait];
           const result = stepAutoDrive(autoDriveRef.current, {
-            x: hsNow.x, y: hsNow.y, z: hsNow.z, heading: hsNow.heading, speed: GAIT_SPEED_MPS[hsNow.gait], vy: 0,
+            x: hsNow.x, y: hsNow.y, z: hsNow.z, heading: hsNow.heading, speed: horseSpeed, vy: 0,
+            clearance: physics
+              ? senseClearance(physics, {
+                x: hsNow.x, y: hsNow.y + 0.9, z: hsNow.z, heading: hsNow.heading, noseOffset: 1.3, halfWidth: 0.4,
+              }, obstacleSenseRange(horseSpeed), null)
+              : null,
           }, tickTime);
           autoHorse = autoDriveHorseInput(result.controls);
           if (result.lost) {
@@ -6255,6 +6262,11 @@ function WorldScene({
             speed: vehicle.forwardSpeed(),
             vy: vehicle.chassis.linearVelocity.y,
           };
+          if (physics) {
+            pose.clearance = senseClearance(physics, {
+              x: pose.x, y: pose.y + 0.5, z: pose.z, heading: pose.heading, noseOffset: 2.6, halfWidth: 0.9,
+            }, obstacleSenseRange(pose.speed), vehicle.chassis);
+          }
           const result = stepAutoDrive(autoDriveRef.current, pose, tickTime);
           autoCar = result.controls;
           if (result.lost) {
@@ -6553,6 +6565,12 @@ function WorldScene({
               heading,
               speed,
               vy: ridden.body.linearVelocity.y,
+              clearance: autoDriveRef.current.kind === 'ground'
+                ? senseClearance(physics, {
+                  x: ridden.body.position.x, y: ridden.body.position.y + 0.5, z: ridden.body.position.z,
+                  heading, noseOffset: 3, halfWidth: 1,
+                }, obstacleSenseRange(speed), ridden.body)
+                : null,
             }, tickTime);
             riddenControls = result.controls;
             if (result.lost) {

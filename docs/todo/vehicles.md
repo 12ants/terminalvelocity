@@ -45,7 +45,10 @@ destination, and the vehicle follows the road network obeying signals (car, hors
 - Playtest car, horse, helicopter and airplane in the browser; the tests drive a model,
   not the real physics. Aircraft take-off from rest is unverified.
 - The airplane circles over the destination; it does not land.
-- No obstacle or traffic avoidance; signals are honoured on ground routes only.
+- Obstacle avoidance is a brake, not a steer: it stops short of a car, bus, train or person
+  dead ahead and waits, with no overtaking, so a car parked in the lane blocks the route
+  until the player takes over. Props and buildings are not sensed (see
+  `autoDriveSensor.ts`). Aircraft do not look at all. Signals are honoured on ground routes only.
 - The route is pinned at the player's position when set; no re-route when far off it.
 - A HUD indicator beyond the legend chip and the touch button, and a Playwright spec.
 - Bus and truck GtaVehicles are untested with it.

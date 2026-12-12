@@ -28,9 +28,25 @@ the menu's place, as Bus route does; stopping closes the menu, since there is no
 to show. The touch bar gains an `AUTO ON/OFF` toggle in the same modes: on a phone the
 joystick is the only other way to cancel it, and touching it to stop also steers.
 
+## Obstacles
+
+Ground autopilot brakes for what is dead ahead. `autoDriveSensor.ts` casts three rays
+(centre and both edges of the width) from the nose along the heading, against cars, buses,
+trains and people only, out to `obstacleSenseRange(speed)` (the stopping distance, a 4 m
+standoff and a margin, 15 to 50 m). The nearest hit goes into the pose as `clearance` and
+`driveGround` takes it as one more speed ceiling, `stoppingSpeedLimit(clearance - 4 m)`,
+beside the corners and the red lights. It is a brake and not a steer on purpose: roads
+here are a lane or two wide and there is no map of the free space beside the route to steer
+into, so going round is a separate piece of work.
+
+Props and buildings are left out of the mask deliberately. A ray along the nose on a bend
+meets the lamp post or the house on the outside of it, and a car that stops for that cannot
+steer until it moves, so it would sit there for good. Cars knock breakaway props aside
+anyway. The cost is that a bollard or a wall dead ahead is still driven into.
+
 ## Trade-offs and things left undone
 
-See `docs/todo/vehicles.md`, "Auto drive": no landing, no obstacle avoidance, no real
+See `docs/todo/vehicles.md`, "Auto drive": no landing, no steering round obstacles, no real
 physics playtest.
 
 ## Verification
