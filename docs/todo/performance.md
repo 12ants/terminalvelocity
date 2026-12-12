@@ -143,3 +143,18 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   the curtained preview's frames (paced to 12% of the main thread, +4-5 s on a Nacka load
   there) and the surface patterns on Performance, a landuse mesh a polygon again (about 480
   draws at Nacka). Check both on a hardware capture.
+
+## Road surface build (2026-12-12)
+
+Profile of a Nacka build (about 20 s CPU over 3 builds): GC 4.3 s, Clipper wasm 1.2 s,
+`triangulateOnGroundJob` 2.9 s, `doorPavingFor` 1.9 s, `streetTileSidewalkJob` 1.7 s,
+`planDeckSheetsJob` 1.7 s.
+
+- **Measure the sidewalk-worker change in a browser.** Sidewalk planning now runs in the
+  surface-plan workers; only unit tests and `perf:build` (no workers) have run. The
+  `subtractCutsJob` Float32 change was one noisy run (6.3 s to 5.1 s cold).
+- Move deck-sheet clipping and park drape to workers (needs a ground-height snapshot).
+- Speed up `bridgeDecks.near` and the walkable index behind `doorPavingFor`.
+- Cache per-tile surface outlines across streamed snapshots; cut short-lived arrays in
+  the surface jobs (GC is the largest single cost).
+- Check the 17 s teleport surface build on a real GPU.
