@@ -112,8 +112,8 @@ import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZ
 import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
-import { samePostEffects, type PostEffects } from '@/world/render/colorGrade';
-import { createPostPipeline, type PostPipeline } from '@/world/render/postEffects';
+import { samePostEffects } from '@/world/render/colorGrade';
+import { createPostPipeline, postPassSupported, type PostPipeline } from '@/world/render/postEffects';
 import { worldPixelRatio, worldToneMapping } from '@/world/render/retroLook';
 import { DEFAULT_TIME_OF_DAY, HOME_SUN_PATH, sceneLighting, skyState, SUN_DISTANCE, sunPathFor } from '@/world/render/timeOfDay';
 import { createSkyDome } from '@/world/render/sky';
@@ -1182,11 +1182,16 @@ interface RuntimeControl {
  * first regardless of whether this is available yet; once it becomes available,
  * whatever's currently in `control` is replayed once — see this file's top comment.
  */
+/** The options the post pass reads (postEffects.ts), and the only ones that change without
+ * a rebuild of the world. */
+type PostPassOptions = Pick<RenderOptions, 'postEffects' | 'antialias'>;
+const POST_PASS_KEYS: ReadonlySet<keyof RenderOptions> = new Set<keyof RenderOptions>(['postEffects', 'antialias']);
+
 interface SceneApi {
   applySource(source: WorldSource): void;
   applyRenderOptions(options: RenderOptions): void;
-  /** The post pass alone, for a change of options that touches nothing else. */
-  applyPostEffects(effects: PostEffects): void;
+  /** The post pass alone (effects and antialiasing), for a change that touches nothing else. */
+  applyPostPass(options: PostPassOptions): void;
   applyCameraMode(mode: CameraMode): void;
   applyTimeOfDay(hours: number): void;
   applyTeleport(lng: number, lat: number): boolean;
@@ -3294,13 +3299,14 @@ function WorldScene({
       // regardless of how little the recentre target has moved.
       shadowNeedsUpdateRef.current = true;
       fogDensityTargetRef.current = fogDensityFor(quality.skylineDistance, quality.retro);
-      postPipelineRef.current().configure(options.postEffects);
+      postPipelineRef.current().configure(options.postEffects, options.antialias);
       world.setRenderOptions(options);
     };
-    const applyPostEffects = (effects: PostEffects) => {
-      sys('render', () => `post effects: grade ${effects.grade}, bloom ${effects.bloom ? 'on' : 'off'}, `
-        + `grain ${effects.filmGrain ? 'on' : 'off'}, aberration ${effects.chromaticAberration ? 'on' : 'off'}`);
-      postPipelineRef.current().configure(effects);
+    const applyPostPass = ({ postEffects: effects, antialias }: PostPassOptions) => {
+      sys('render', () => `post pass: grade ${effects.grade}, bloom ${effects.bloom ? 'on' : 'off'}, `
+        + `grain ${effects.filmGrain ? 'on' : 'off'}, aberration ${effects.chromaticAberration ? 'on' : 'off'}, `
+        + `antialiasing ${antialias}`);
+      postPipelineRef.current().configure(effects, antialias);
     };
 
     /**
@@ -5187,7 +5193,7 @@ function WorldScene({
     const applyStopAutoDrive = () => clearAutoDrive();
 
     onReadyRef.current({
-      applySource, applyRenderOptions, applyPostEffects, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
+      applySource, applyRenderOptions, applyPostPass, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
       applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
@@ -8058,6 +8064,12 @@ function TerminalVelocityScene({
   /** The frame's pixel ratio, once WorldScene has sized it for the quality (see its
    * applyResolution); R3F's own device range until then. */
   const [canvasDpr, setCanvasDpr] = useState<number | [number, number]>([1, 2]);
+  /** Whether the canvas gets MSAA of its own. Not where the post pass can run: there the
+   * Antialiasing option is the pass's, live, and a canvas's own samples would be paid for
+   * on every frame drawn through the pass, on top of the target's. Where it cannot, the
+   * canvas's are the only antialiasing to be had, as before the option. Asked once: a
+   * context's MSAA is fixed when it is made. */
+  const [canvasAntialias] = useState(() => !postPassSupported());
 
   return (
     <>
@@ -8066,6 +8078,7 @@ function TerminalVelocityScene({
           // Shared with the World Editor, so a rule preview is graded and depth-layered
           // like play — see rendererSetup.
           ...WORLD_RENDERER_PARAMS,
+          antialias: canvasAntialias,
           powerPreference: 'high-performance',
         }}
         dpr={canvasDpr}
@@ -8208,9 +8221,10 @@ export function createTerminalVelocityRuntime({
       // A change of the post pass alone rebuilds nothing: every other option is the same
       // value (or, for the nested terrain and world settings, the same object).
       const postOnly = (Object.keys(options) as Array<keyof RenderOptions>)
-        .every((key) => key === 'postEffects' || options[key] === previous[key]);
-      if (postOnly && !samePostEffects(options.postEffects, previous.postEffects)) {
-        sceneApi?.applyPostEffects(options.postEffects);
+        .every((key) => POST_PASS_KEYS.has(key) || options[key] === previous[key]);
+      const postChanged = !samePostEffects(options.postEffects, previous.postEffects) || options.antialias !== previous.antialias;
+      if (postOnly && postChanged) {
+        sceneApi?.applyPostPass(options);
         return;
       }
       sceneApi?.applyRenderOptions(options);

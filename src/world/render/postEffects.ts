@@ -1,9 +1,10 @@
 /**
  * The post-processing pass behind the Color grade, Bloom, Film grain and Chromatic
- * aberration options (colorGrade.ts).
+ * aberration options (colorGrade.ts), and the Antialiasing option: MSAA as the scene
+ * target's samples, FXAA inside the composite.
  *
- * With every option off nothing here runs: the frame goes straight to the screen and each
- * material tone maps itself, as it always has. With any on, the scene is drawn into one
+ * With every option off, antialiasing included, nothing here runs: the frame goes straight
+ * to the screen and each material tone maps itself, as it always has. With any on, the scene is drawn into one
  * half-float target in linear light, three leaving tone mapping out of every program when it
  * draws into a target, and one full-screen pass does the rest: aberration, bloom, grade and
  * grain in linear light, then the renderer's own tone mapping and output conversion through
@@ -20,6 +21,8 @@
  *   levels together) of 4-tap downsamples and 9-tap upsamples: about a third of one
  *   full-resolution pass, whatever the scene holds.
  * - Under the PS2 look all of it runs at 448 lines.
+ * - MSAA costs what the canvas's own did, plus the composite; FXAA is no pass of its own,
+ *   five extra taps a pixel and four more on an edge.
  *
  * What it changes: tone mapping now comes after blending, so the additive glow of lamp caps
  * and muzzle flashes is graded once over the sum rather than each layer clipped on its own,
@@ -30,6 +33,7 @@
 import * as THREE from 'three';
 
 import { COLOR_GRADES, postEffectsActive, type PostEffects } from './colorGrade';
+import type { Antialiasing } from './renderOptions';
 
 /** Linear luminance, before exposure, from which a pixel starts to glow. Above white: the
  * lit world tops out round 1 by day, so only lights, emissives and the sun's glare bloom,
@@ -52,9 +56,18 @@ const GRAIN_AMOUNT = 0.07;
 const GRAIN_RATE = 24;
 /** Red and blue offset at the frame's corners, as a share of its size. */
 const ABERRATION_AMOUNT = 0.0045;
-/** Samples per pixel of the scene target when the canvas asked for antialiasing: drawn
- * into a target, the canvas's own MSAA no longer applies. */
-const SCENE_SAMPLES = 4;
+/** Samples per pixel of the scene target, by the Antialiasing option. The canvas itself is
+ * made without MSAA where this pass can run (postPassSupported), so these are the only
+ * samples: a canvas's MSAA is fixed when its context is made, and the target's can change
+ * between two frames. */
+const SCENE_SAMPLES: Readonly<Record<Antialiasing, number>> = { off: 0, fxaa: 0, msaa2: 2, msaa4: 4 };
+/** FXAA's search: the longest edge step it follows, in texels, and the floor and share of
+ * the local contrast below which a pixel is left alone, which is most of the frame. */
+const FXAA_SPAN_MAX = 8;
+const FXAA_REDUCE_MIN = 1 / 128;
+const FXAA_REDUCE_MUL = 1 / 8;
+const FXAA_EDGE_MIN = 0.0312;
+const FXAA_EDGE_SHARE = 0.125;
 
 const FULLSCREEN_VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -117,6 +130,8 @@ void main() {
  */
 const COMPOSITE_FRAGMENT = /* glsl */ `
 uniform sampler2D tScene;
+uniform vec2 uSceneTexel;
+uniform float uFxaa;
 uniform sampler2D tBloom;
 uniform float uBloom;
 uniform float uAberration;
@@ -136,14 +151,53 @@ float postHash(vec3 p) {
   return fract((p.x + p.y) * p.z);
 }
 
+// Edge contrast is judged on a tone-mapped estimate: the target is linear HDR, where a lamp
+// at 20 would make every edge near it look flat and the night's darks look like no edge.
+float fxaaLuma(vec3 c) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  return sqrt(l / (1.0 + l));
+}
+
+// The single-pass FXAA (Lottes' console variant): five taps, and four more only on an edge.
+// In this pass rather than one of its own, which would need a second full-screen target,
+// and ahead of the grade, so the PS2 look's dither is not smoothed away.
+vec3 fxaa(vec2 uv) {
+  vec3 m = texture2D(tScene, uv).rgb;
+  vec3 nw = texture2D(tScene, uv + vec2(-1.0, -1.0) * uSceneTexel).rgb;
+  vec3 ne = texture2D(tScene, uv + vec2(1.0, -1.0) * uSceneTexel).rgb;
+  vec3 sw = texture2D(tScene, uv + vec2(-1.0, 1.0) * uSceneTexel).rgb;
+  vec3 se = texture2D(tScene, uv + vec2(1.0, 1.0) * uSceneTexel).rgb;
+  float lm = fxaaLuma(m);
+  float lnw = fxaaLuma(nw);
+  float lne = fxaaLuma(ne);
+  float lsw = fxaaLuma(sw);
+  float lse = fxaaLuma(se);
+  float lumaMin = min(lm, min(min(lnw, lne), min(lsw, lse)));
+  float lumaMax = max(lm, max(max(lnw, lne), max(lsw, lse)));
+  if (lumaMax - lumaMin < max(${FXAA_EDGE_MIN}, lumaMax * ${FXAA_EDGE_SHARE})) return m;
+  vec2 dir = vec2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));
+  float reduce = max((lnw + lne + lsw + lse) * (0.25 * ${FXAA_REDUCE_MUL}), ${FXAA_REDUCE_MIN});
+  float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+  dir = clamp(dir * rcpDirMin, vec2(-${FXAA_SPAN_MAX.toFixed(1)}), vec2(${FXAA_SPAN_MAX.toFixed(1)})) * uSceneTexel;
+  vec3 a = 0.5 * (texture2D(tScene, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tScene, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+  vec3 b = a * 0.5 + 0.25 * (texture2D(tScene, uv - dir * 0.5).rgb + texture2D(tScene, uv + dir * 0.5).rgb);
+  float lb = fxaaLuma(b);
+  return (lb < lumaMin || lb > lumaMax) ? a : b;
+}
+
+vec3 sceneAt(vec2 uv) {
+  return uFxaa > 0.0 ? fxaa(uv) : texture2D(tScene, uv).rgb;
+}
+
 void main() {
   vec3 color;
   if (uAberration > 0.0) {
     vec2 fromCentre = vUv - 0.5;
     vec2 shift = fromCentre * dot(fromCentre, fromCentre) * uAberration;
-    color = vec3(texture2D(tScene, vUv + shift).r, texture2D(tScene, vUv).g, texture2D(tScene, vUv - shift).b);
+    // Smoothed green only: the fringes already soften the shifted channels' edges.
+    color = vec3(texture2D(tScene, vUv + shift).r, sceneAt(vUv).g, texture2D(tScene, vUv - shift).b);
   } else {
-    color = texture2D(tScene, vUv).rgb;
+    color = sceneAt(vUv);
   }
   if (uBloom > 0.0) color += texture2D(tBloom, vUv).rgb * uBloom;
 
@@ -169,14 +223,37 @@ void main() {
 `;
 
 type PostRenderer = Pick<THREE.WebGLRenderer,
-  'render' | 'setRenderTarget' | 'getRenderTarget' | 'getDrawingBufferSize' | 'info' | 'getContextAttributes'> & {
+  'render' | 'setRenderTarget' | 'getRenderTarget' | 'getDrawingBufferSize' | 'info'> & {
   extensions: Pick<THREE.WebGLExtensions, 'has'>;
 };
 
+/**
+ * Whether this device can run the pass at all: a WebGL2 context that can draw into
+ * half-float. Asked of a throwaway context before the game's own is made, because the
+ * answer decides that one's MSAA: without the pass, the canvas's own is the only
+ * antialiasing there can be.
+ */
+export function postPassSupported(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return false;
+    const supported = gl.getExtension('EXT_color_buffer_float') !== null || gl.getExtension('EXT_color_buffer_half_float') !== null;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return supported;
+  } catch {
+    return false;
+  }
+}
+
 export interface PostPipeline {
-  /** Takes new settings; uniforms only, so it is free to call on every options change. */
-  configure(effects: PostEffects): void;
-  /** Whether frames go through the pass: something is on and the device can draw half-float. */
+  /**
+   * Takes new settings. Uniforms only, but for a change of MSAA samples, which remakes
+   * the scene target on the next frame; free to call on every options change either way.
+   */
+  configure(effects: PostEffects, antialias: Antialiasing): void;
+  /** Whether frames go through the pass: something is on (an effect, or antialiasing) and
+   * the device can draw half-float. */
   active(): boolean;
   /**
    * Draws the frame to the screen through the pass. `time` is the animation clock
@@ -226,7 +303,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     depthBuffer: true,
     // The water sheets draw each pixel once through the stencil (createWaterMaterial).
     stencilBuffer: true,
-    samples: renderer.getContextAttributes()?.antialias ? SCENE_SAMPLES : 0,
+    samples: 0,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     generateMipmaps: false,
@@ -244,6 +321,8 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
   });
   const composite = fullscreenMaterial(COMPOSITE_FRAGMENT, {
     tScene: { value: sceneTarget.texture },
+    uSceneTexel: { value: new THREE.Vector2() },
+    uFxaa: { value: 0 },
     tBloom: { value: null },
     uBloom: { value: 0 },
     uAberration: { value: 0 },
@@ -275,6 +354,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     width = w;
     height = h;
     sceneTarget.setSize(w, h);
+    (composite.uniforms.uSceneTexel.value as THREE.Vector2).set(1 / w, 1 / h);
     for (let i = 0; i < BLOOM_LEVELS; i++) {
       const lw = Math.max(1, w >> (i + 1));
       const lh = Math.max(1, h >> (i + 1));
@@ -313,9 +393,17 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
   };
 
   return {
-    configure(next) {
+    configure(next, antialias) {
       effects = { ...next };
-      enabled = supported && postEffectsActive(effects);
+      enabled = supported && (postEffectsActive(effects) || antialias !== 'off');
+      const samples = SCENE_SAMPLES[antialias];
+      if (sceneTarget.samples !== samples) {
+        // three reads `samples` when it first sets a target up; disposed, it is set up again
+        // with the new count the next time it is drawn into.
+        sceneTarget.samples = samples;
+        sceneTarget.dispose();
+      }
+      composite.uniforms.uFxaa.value = antialias === 'fxaa' ? 1 : 0;
       const grade = COLOR_GRADES[effects.grade];
       const u = composite.uniforms;
       // Averaged over the levels, since each upsample adds its own level's light again.

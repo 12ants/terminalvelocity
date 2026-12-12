@@ -156,4 +156,6 @@ a `logs/` entry.
     look off and all effects on, against all off.
   - The grade numbers were set by eye from a few frames; a day/night pass over them with the
     time slider held still would be worth it.
-  - The World Editor's preview draws without the pass.
+  - The World Editor's preview draws without the pass, and keeps canvas MSAA.
+  - Antialiasing (2026-12-12): measure MSAA through the pass against the old canvas MSAA
+    on a GPU; FXAA's edge thresholds were not tuned beyond the reference values.

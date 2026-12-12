@@ -472,4 +472,15 @@ describe('terrain settings', () => {
     expect(applyQualityPreset(stored, 'performance').postEffects).toEqual(stored.postEffects);
     expect(matchesQualityPreset({ ...applyQualityPreset(stored, 'high'), postEffects: { ...stored.postEffects, filmGrain: true } })).toBe(true);
   });
+
+  it('sets antialiasing by tier, and reads a stored or missing one', () => {
+    expect([tier('performance').antialias, tier('balanced').antialias, tier('high').antialias]).toEqual(['fxaa', 'msaa4', 'msaa4']);
+    expect(DEFAULT_RENDER_OPTIONS.antialias).toBe('msaa4');
+    expect(normalizeRenderOptions({ quality: 'balanced', antialias: 'msaa2' }).antialias).toBe('msaa2');
+    // From before the option: the tier's, so the payload still matches its tier.
+    const old = normalizeRenderOptions({ quality: 'performance', lighting: 'simple' });
+    expect(old.antialias).toBe('fxaa');
+    expect(normalizeRenderOptions({ quality: 'high', antialias: 'smaa' }).antialias).toBe('msaa4');
+    expect(matchesQualityPreset({ ...tier('balanced'), antialias: 'off' })).toBe(false);
+  });
 });

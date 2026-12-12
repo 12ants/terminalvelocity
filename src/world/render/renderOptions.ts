@@ -49,6 +49,9 @@ export type DistantBuildings = 'simple' | 'matched';
 
 /** Whether to use cell-shaded (toon) lighting instead of smooth shading. */
 export type CelShaded = boolean;
+/** How edges are smoothed (postEffects.ts): not at all, FXAA in the post pass, or 2 or 4
+ * samples a pixel in its scene target. */
+export type Antialiasing = 'off' | 'fxaa' | 'msaa2' | 'msaa4';
 
 export interface RenderOptions {
   /** The preset last chosen: it set the options in QualityPreset and still decides what no
@@ -82,6 +85,8 @@ export interface RenderOptions {
   lighting: LightingModel;
   propDensity: PropDensity;
   resolution: ResolutionScale;
+  /** Changing it rebuilds nothing: the runtime hands it to the post pass alone. */
+  antialias: Antialiasing;
   /** Grass blades round the player in the wind, and the wind's gusts across a meadow
    * (terrain/grassTufts.ts). Switched off for now (GRASS_AVAILABLE): no setting shows it and
    * a stored one is read as off. */
@@ -132,7 +137,7 @@ export const GRASS_AVAILABLE = false;
 export type QualityPreset = Pick<RenderOptions,
   | 'cinematicMaterials' | 'facadeDetails' | 'lampLight' | 'shadows' | 'shadowResolution'
   | 'drawDistance' | 'detailDistance' | 'facadeDistance' | 'distantBuildings' | 'groundDetail'
-  | 'lighting' | 'streetFurniture' | 'propDensity' | 'resolution' | 'celShaded'>;
+  | 'lighting' | 'streetFurniture' | 'propDensity' | 'resolution' | 'celShaded' | 'antialias'>;
 
 /** Each tier as it drew before the options were its own: Performance, the default since
  * 2026-11-29, has no shadow map, no baked lamp light and no cinematic materials, sees as
@@ -142,19 +147,19 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
     drawDistance: 'near', detailDistance: 'near', facadeDistance: 'near', distantBuildings: 'simple',
     groundDetail: 'low', lighting: 'simple',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
   },
   balanced: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
     drawDistance: 'medium', detailDistance: 'medium', facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'low', lighting: 'full',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
   },
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
     drawDistance: 'far', detailDistance: 'far', facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'ultra', lighting: 'full',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false,
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
   },
 };
 
@@ -212,6 +217,7 @@ const CHOICES = {
   lighting: ['simple', 'full'],
   propDensity: ['sparse', 'normal', 'dense'],
   resolution: ['dynamic', 0.5, 0.75, 1],
+  antialias: ['off', 'fxaa', 'msaa2', 'msaa4'],
 } as const satisfies Partial<Record<keyof QualityPreset, readonly unknown[]>>;
 
 /**

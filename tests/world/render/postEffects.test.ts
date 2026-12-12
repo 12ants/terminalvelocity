@@ -13,7 +13,6 @@ function fakeRenderer({ halfFloat = true } = {}) {
   const renderer = {
     extensions: { has: (name: string) => halfFloat && name === 'EXT_color_buffer_float' },
     info,
-    getContextAttributes: () => ({ antialias: true }),
     getDrawingBufferSize: (out: THREE.Vector2) => out.set(800, 448),
     getRenderTarget: () => target,
     setRenderTarget: (next: THREE.WebGLRenderTarget | null) => { target = next; },
@@ -32,21 +31,21 @@ describe('the post pass', () => {
   it('stays out of the way with nothing on', () => {
     const { renderer } = fakeRenderer();
     const post = createPostPipeline(renderer);
-    post.configure(DEFAULT_POST_EFFECTS);
+    post.configure(DEFAULT_POST_EFFECTS, 'off');
     expect(post.active()).toBe(false);
   });
 
   it('stays off where the device cannot draw half-float, rather than clamp the scene at white', () => {
     const { renderer } = fakeRenderer({ halfFloat: false });
     const post = createPostPipeline(renderer);
-    post.configure({ ...DEFAULT_POST_EFFECTS, grade: 'noir', bloom: true });
+    post.configure({ ...DEFAULT_POST_EFFECTS, grade: 'noir', bloom: true }, 'off');
     expect(post.active()).toBe(false);
   });
 
   it('draws the scene into a multisampled half-float target at the drawing buffer size, then one pass to the screen', () => {
     const { renderer, draws, info } = fakeRenderer();
     const post = createPostPipeline(renderer);
-    post.configure({ ...DEFAULT_POST_EFFECTS, grade: 'filmic' });
+    post.configure({ ...DEFAULT_POST_EFFECTS, grade: 'filmic' }, 'msaa4');
     const scene = new THREE.Scene();
     post.render(scene, new THREE.PerspectiveCamera(), 1);
     expect(draws).toHaveLength(2);
@@ -66,7 +65,7 @@ describe('the post pass', () => {
   it('adds the bloom chain only with bloom on, at half resolution and below', () => {
     const { renderer, draws } = fakeRenderer();
     const post = createPostPipeline(renderer);
-    post.configure({ ...DEFAULT_POST_EFFECTS, bloom: true });
+    post.configure({ ...DEFAULT_POST_EFFECTS, bloom: true }, 'off');
     post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
     // Scene, five downsamples, four upsamples, composite.
     expect(draws).toHaveLength(11);
@@ -81,10 +80,10 @@ describe('the post pass', () => {
     const post = createPostPipeline(renderer);
     let boundDuringCompile: THREE.WebGLRenderTarget | null | undefined;
     const compile = () => { boundDuringCompile = current(); };
-    post.configure(DEFAULT_POST_EFFECTS);
+    post.configure(DEFAULT_POST_EFFECTS, 'off');
     post.withSceneTarget(compile);
     expect(boundDuringCompile).toBeNull();
-    post.configure({ ...DEFAULT_POST_EFFECTS, filmGrain: true });
+    post.configure({ ...DEFAULT_POST_EFFECTS, filmGrain: true }, 'off');
     post.withSceneTarget(compile);
     expect(boundDuringCompile?.texture.type).toBe(THREE.HalfFloatType);
     expect(current()).toBeNull();
@@ -93,12 +92,54 @@ describe('the post pass', () => {
   it('builds a composite program that includes three\'s tone mapping and output chunks', () => {
     const { renderer, draws } = fakeRenderer();
     const post = createPostPipeline(renderer);
-    post.configure({ ...DEFAULT_POST_EFFECTS, chromaticAberration: true });
+    post.configure({ ...DEFAULT_POST_EFFECTS, chromaticAberration: true }, 'off');
     post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
     const composite = draws.at(-1)!.material as THREE.ShaderMaterial;
     expect(composite.fragmentShader).toContain('#include <tonemapping_fragment>');
     expect(composite.fragmentShader).toContain('#include <colorspace_fragment>');
     expect(composite.uniforms.uAberration.value).toBeGreaterThan(0);
     expect(composite.uniforms.uBloom.value).toBe(0);
+  });
+
+  it('runs for antialiasing alone, and never with everything off', () => {
+    const { renderer } = fakeRenderer();
+    const post = createPostPipeline(renderer);
+    for (const antialias of ['fxaa', 'msaa2', 'msaa4'] as const) {
+      post.configure(DEFAULT_POST_EFFECTS, antialias);
+      expect(post.active(), antialias).toBe(true);
+    }
+    post.configure(DEFAULT_POST_EFFECTS, 'off');
+    expect(post.active()).toBe(false);
+  });
+
+  it('takes MSAA as the scene target\'s samples, set up again only when they change', () => {
+    const { renderer, draws } = fakeRenderer();
+    const post = createPostPipeline(renderer);
+    post.configure(DEFAULT_POST_EFFECTS, 'msaa2');
+    post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
+    const target = draws[0].target!;
+    expect(target.samples).toBe(2);
+    let disposed = 0;
+    target.addEventListener('dispose', () => { disposed += 1; });
+    post.configure({ ...DEFAULT_POST_EFFECTS, bloom: true }, 'msaa2');
+    expect(disposed).toBe(0);
+    post.configure(DEFAULT_POST_EFFECTS, 'msaa4');
+    expect(target.samples).toBe(4);
+    expect(disposed).toBe(1);
+    post.configure(DEFAULT_POST_EFFECTS, 'fxaa');
+    expect(target.samples).toBe(0);
+  });
+
+  it('does FXAA inside the composite, over a texel of the scene target', () => {
+    const { renderer, draws } = fakeRenderer();
+    const post = createPostPipeline(renderer);
+    post.configure(DEFAULT_POST_EFFECTS, 'fxaa');
+    post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
+    expect(draws).toHaveLength(2);
+    const composite = draws[1].material as THREE.ShaderMaterial;
+    expect(composite.uniforms.uFxaa.value).toBe(1);
+    expect((composite.uniforms.uSceneTexel.value as THREE.Vector2).toArray()).toEqual([1 / 800, 1 / 448]);
+    post.configure(DEFAULT_POST_EFFECTS, 'msaa4');
+    expect(composite.uniforms.uFxaa.value).toBe(0);
   });
 });
