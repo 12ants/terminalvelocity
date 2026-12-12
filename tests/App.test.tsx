@@ -49,6 +49,7 @@ const captured: {
   onPhoneFound?: () => void;
   onVehicleKind?: (kind: 'sedan' | 'helicopter' | 'airplane' | null) => void;
   onHeadlights?: (on: boolean) => void;
+  onAutoDrive?: (active: boolean) => void;
   onOpeningHold?: (holding: boolean) => void;
   onCombat?: (reading: CombatReading) => void;
   onCombatSound?: (sound: CombatSound) => void;
@@ -97,6 +98,13 @@ const runtime = {
     captured.onDriverDialogue?.(false);
     captured.onCameraMode?.('chase');
     captured.onMode?.('foot');
+  }),
+  startAutoDrive: vi.fn(() => {
+    captured.onAutoDrive?.(true);
+    return true;
+  }),
+  stopAutoDrive: vi.fn(() => {
+    captured.onAutoDrive?.(false);
   }),
   // Off the opening bus at once, onto chase, as the real one announces it.
   leaveOpeningRide: vi.fn(() => {
@@ -160,6 +168,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onPhoneFound: NonNullable<typeof captured.onPhoneFound>;
     onVehicleKind: NonNullable<typeof captured.onVehicleKind>;
     onHeadlights?: typeof captured.onHeadlights;
+    onAutoDrive?: typeof captured.onAutoDrive;
     onOpeningHold: NonNullable<typeof captured.onOpeningHold>;
     onCombat: NonNullable<typeof captured.onCombat>;
     onCombatSound: NonNullable<typeof captured.onCombatSound>;
@@ -187,6 +196,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     captured.onPhoneFound = options.onPhoneFound;
     captured.onVehicleKind = options.onVehicleKind;
     captured.onHeadlights = options.onHeadlights;
+    captured.onAutoDrive = options.onAutoDrive;
     captured.onOpeningHold = options.onOpeningHold;
     captured.onCombat = options.onCombat;
     captured.onCombatSound = options.onCombatSound;
@@ -2443,5 +2453,26 @@ describe('App multiplayer', () => {
     const touchLights = screen.getByRole('button', { name: 'Turn headlights on', hidden: true });
     fireEvent.click(touchLights);
     expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(3);
+  });
+
+  it('toggles auto drive from U and the legend chip for controllable vehicles', async () => {
+    render(<App />);
+    revealHud();
+    act(() => {
+      captured.onVehicleKind?.('helicopter');
+      captured.onMode?.('vehicle');
+    });
+    const legend = document.querySelector('.control-hint') as HTMLElement;
+    expect(within(legend).getByRole('button', { name: /AUTO/ })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'u' });
+    expect(await screen.findByRole('dialog', { name: 'Autopilot planner' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    act(() => captured.onAutoDrive?.(true));
+    expect(within(legend).getByRole('button', { name: /AUTO · ON/ })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'u' });
+    expect(runtime.stopAutoDrive).toHaveBeenCalledTimes(1);
+    expect(within(legend).getByRole('button', { name: /AUTO$/ })).toBeInTheDocument();
   });
 });
