@@ -72,6 +72,30 @@ describe('GameMenu character choice', () => {
   });
 });
 
+describe('GameMenu auto drive', () => {
+  it('leaves the row out when there is nothing to drive', () => {
+    renderMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Travel/ }));
+    expect(screen.queryByRole('button', { name: /auto drive|autopilot/i })).not.toBeInTheDocument();
+  });
+
+  it('opens the planner from Travel, and says Stop while it is on', () => {
+    const onAutoDrive = vi.fn();
+    renderMenu({ mode: 'car', onAutoDrive });
+    fireEvent.click(screen.getByRole('button', { name: /Travel/ }));
+    const row = screen.getByRole('button', { name: /Auto drive/ });
+    expect(row).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(row);
+    expect(onAutoDrive).toHaveBeenCalledTimes(1);
+  });
+
+  it('names it autopilot in an aircraft, and Stop while on', () => {
+    renderMenu({ mode: 'vehicle', onAutoDrive: vi.fn(), autoDriveOn: true, flying: true });
+    fireEvent.click(screen.getByRole('button', { name: /Travel/ }));
+    expect(screen.getByRole('button', { name: /Stop autopilot/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 describe('GameMenu multiplayer', () => {
   it('joins the room typed in, under the name typed in', () => {
     const props = renderMenu();

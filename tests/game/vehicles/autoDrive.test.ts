@@ -1,0 +1,189 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import {
+  autoDriveHorseInput,
+  createAutoDrive,
+  hasAutoDriveOverride,
+  stepAutoDrive,
+  straightRoute,
+  type AutopilotPose,
+} from '@/game/vehicles/autoDrive';
+import type { PlayerInputState } from '@/game/player/playerInput';
+import { resolveSignalAspect, type TrafficSignal } from '@/world/roads/trafficLights';
+import { bodyHeading, createFlightState, stepAirplane, stepHelicopter, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
+import { createBody, type RigidBody } from '@/physics/rigidBody';
+import { box, collider } from '@/physics/types';
+import type { LocalPoint } from '@/world/types';
+
+const DT = 1 / 60;
+const GRAVITY = 9.81;
+
+/** A car as a bicycle model: speed follows the throttle, heading the steering. Enough to
+ * close the loop on the controller's signs and its stopping. */
+function driveCar(path: LocalPoint[], seconds: number, start = { x: path[0].x, z: path[0].z, heading: 0 }) {
+  const state = createAutoDrive('ground', path, { y: 0 });
+  const pose = { x: start.x, y: 0, z: start.z, heading: start.heading, speed: 0, vy: 0 };
+  let lastControls: GtaVehicleControls | null = null;
+  let maxOff = 0;
+  for (let step = 0; step < seconds / DT; step += 1) {
+    const result = stepAutoDrive(state, pose, step * DT);
+    lastControls = result.controls;
+    const c = result.controls;
+    const accel = c.brake ? -6 : c.forward * 3;
+    pose.speed = Math.max(0, pose.speed + accel * DT);
+    pose.heading += c.turn * Math.min(pose.speed, 10) * 0.2 * DT;
+    pose.x += Math.sin(pose.heading) * pose.speed * DT;
+    pose.z += Math.cos(pose.heading) * pose.speed * DT;
+    // Distance from the polyline.
+    let best = Infinity;
+    for (let i = 1; i < path.length; i += 1) {
+      const a = path[i - 1]; const b = path[i];
+      const len2 = (b.x - a.x) ** 2 + (b.z - a.z) ** 2;
+      const t = Math.min(1, Math.max(0, ((pose.x - a.x) * (b.x - a.x) + (pose.z - a.z) * (b.z - a.z)) / len2));
+      best = Math.min(best, Math.hypot(pose.x - (a.x + (b.x - a.x) * t), pose.z - (a.z + (b.z - a.z) * t)));
+    }
+    maxOff = Math.max(maxOff, best);
+    if (result.arrived) break;
+  }
+  return { state, pose, lastControls, maxOff };
+}
+
+describe('ground auto drive', () => {
+  it('drives a straight route and stops at its end', () => {
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 300 }];
+    const { state, pose, maxOff } = driveCar(path, 90);
+    expect(state.arrived).toBe(true);
+    expect(pose.z).toBeGreaterThan(290);
+    expect(pose.z).toBeLessThan(303);
+    expect(pose.speed).toBeLessThan(1);
+    expect(maxOff).toBeLessThan(1);
+  });
+
+  it('turns the way the route does, on both hands', () => {
+    for (const side of [1, -1]) {
+      const path = [{ x: 0, z: 0 }, { x: 0, z: 80 }, { x: 80 * side * -1, z: 80 }, { x: 160 * side * -1, z: 80 }];
+      const { state, maxOff } = driveCar(path, 90);
+      expect(state.lost).toBe(false);
+      expect(maxOff).toBeLessThan(6);
+      expect(state.traveled).toBeGreaterThan(state.profile.length - 5);
+    }
+  });
+
+  it('starts from rest pointed across the route and finds its way onto it', () => {
+    const path = [{ x: 0, z: 0 }, { x: 0, z: 400 }];
+    const { state } = driveCar(path, 60, { x: 0, z: 0, heading: 1.2 });
+    expect(state.lost).toBe(false);
+    expect(state.traveled).toBeGreaterThan(50);
+  });
+
+  it('gives up when it is nowhere near the route', () => {
+    const state = createAutoDrive('ground', [{ x: 0, z: 0 }, { x: 0, z: 100 }], { y: 0 });
+    const result = stepAutoDrive(state, { x: 500, y: 0, z: 50, heading: 0, speed: 5, vy: 0 }, 0);
+    expect(result.lost).toBe(true);
+    expect(result.controls.brake).toBe(true);
+  });
+
+  it('is already there on a route of one point', () => {
+    const state = createAutoDrive('ground', [{ x: 0, z: 0 }], { y: 0 });
+    expect(stepAutoDrive(state, { x: 0, y: 0, z: 0, heading: 0, speed: 0, vy: 0 }, 0).arrived).toBe(true);
+  });
+});
+
+function aircraft(): RigidBody {
+  return createBody({ id: 'aircraft', colliders: [collider(box(0.5, 0.5, 0.5))], mass: 1000 });
+}
+
+function integrate(body: RigidBody): void {
+  const w = body.angularVelocity;
+  const angle = w.length() * DT;
+  if (angle > 0) {
+    body.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(w.clone().normalize(), angle)).normalize();
+  }
+  body.position.addScaledVector(body.linearVelocity, DT);
+}
+
+const poseOf = (body: RigidBody): AutopilotPose => {
+  const heading = bodyHeading(body);
+  const forward = body.linearVelocity.x * Math.sin(heading) + body.linearVelocity.z * Math.cos(heading);
+  return { x: body.position.x, y: body.position.y, z: body.position.z, heading, speed: forward, vy: body.linearVelocity.y };
+};
+
+describe('helicopter auto drive', () => {
+  it('climbs, flies to the destination and holds over it', () => {
+    const body = aircraft();
+    body.position.set(0, 10, 0);
+    const flight = createFlightState();
+    const goal = { x: 300, z: 200 };
+    const state = createAutoDrive('helicopter', straightRoute({ x: 0, z: 0 }, goal), { y: 10 });
+    for (let step = 0; step < 120 / DT && !state.arrived; step += 1) {
+      const { controls } = stepAutoDrive(state, poseOf(body), step * DT);
+      body.linearVelocity.y -= GRAVITY * DT;
+      stepHelicopter(body, controls, flight, true, GRAVITY, DT);
+      integrate(body);
+    }
+    expect(state.arrived).toBe(true);
+    expect(Math.hypot(body.position.x - goal.x, body.position.z - goal.z)).toBeLessThan(60);
+    expect(body.position.y).toBeGreaterThan(10 + 15);
+  });
+});
+
+describe('airplane auto drive', () => {
+  it('holds its altitude and turns onto the destination in the air', () => {
+    const body = aircraft();
+    body.position.set(0, 200, 0);
+    body.linearVelocity.set(0, 0, 70);
+    const flight = createFlightState();
+    flight.enginePower = 1;
+    flight.throttle = 1;
+    const goal = { x: 5000, z: 5000 };
+    const state = createAutoDrive('airplane', straightRoute({ x: 0, z: 0 }, goal), { y: 200 }, { altitude: 0 });
+    state.airborne = true;
+    let low = Infinity;
+    let high = -Infinity;
+    for (let step = 0; step < 60 / DT; step += 1) {
+      const { controls } = stepAutoDrive(state, poseOf(body), step * DT);
+      body.linearVelocity.y -= GRAVITY * DT;
+      stepAirplane(body, null, controls, flight, true, DT);
+      integrate(body);
+      if (step * DT > 20) { low = Math.min(low, body.position.y); high = Math.max(high, body.position.y); }
+    }
+    const heading = Math.atan2(goal.x - body.position.x, goal.z - body.position.z);
+    expect(Math.abs(Math.atan2(Math.sin(heading - bodyHeading(body)), Math.cos(heading - bodyHeading(body))))).toBeLessThan(0.35);
+    expect(low).toBeGreaterThan(200 - 60);
+    expect(high).toBeLessThan(200 + 60);
+  });
+});
+
+describe('auto drive helpers and signals', () => {
+  it('brakes when approaching a red traffic signal', () => {
+    const signal: TrafficSignal = { x: 0, z: 100, yaw: Math.PI, group: 0, offsetSeconds: 0 };
+    // Find a clock time when the signal is red.
+    let redTime = 0;
+    while (resolveSignalAspect(signal, redTime) === 'green') redTime += 1;
+    const state = createAutoDrive('ground', [{ x: 0, z: 0 }, { x: 0, z: 300 }], { y: 0 }, {
+      signalStops: [{ traveledMeters: 100, signal }],
+    });
+    const approaching = stepAutoDrive(state, { x: 0, y: 0, z: 90, heading: 0, speed: 12, vy: 0 }, redTime);
+    expect(approaching.controls.brake).toBe(true);
+  });
+
+  it('treats driving/flying inputs as manual override but leaves look free', () => {
+    const idle: PlayerInputState = {
+      forward: 0, turn: 0, boost: false, brake: false, lookX: 1, lookY: -0.5, vertical: 0, jump: false, crouch: false, attack: false,
+    };
+    expect(hasAutoDriveOverride(idle)).toBe(false);
+    expect(hasAutoDriveOverride({ ...idle, forward: 1 })).toBe(true);
+    expect(hasAutoDriveOverride({ ...idle, turn: -1 })).toBe(true);
+    expect(hasAutoDriveOverride({ ...idle, brake: true })).toBe(true);
+    expect(hasAutoDriveOverride({ ...idle, jump: true })).toBe(true);
+    expect(hasAutoDriveOverride({ ...idle, vertical: -1 })).toBe(true);
+  });
+
+  it('maps autopilot throttle and braking into horse gaits', () => {
+    expect(autoDriveHorseInput({ forward: 0, turn: 0.2, boost: false, brake: true, climb: 0 })).toEqual({ gait: 'stand', turn: 0.2 });
+    expect(autoDriveHorseInput({ forward: 0.2, turn: 0, boost: false, brake: false, climb: 0 }).gait).toBe('walk');
+    expect(autoDriveHorseInput({ forward: 0.5, turn: 0, boost: false, brake: false, climb: 0 }).gait).toBe('trot');
+    expect(autoDriveHorseInput({ forward: 0.9, turn: -0.3, boost: false, brake: false, climb: 0 })).toEqual({ gait: 'canter', turn: -0.3 });
+  });
+});
+

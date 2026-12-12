@@ -89,6 +89,23 @@ describe('TouchControls', () => {
     expect(screen.queryByRole('button', { name: /headlights/i, hidden: true })).not.toBeInTheDocument();
   });
 
+  it('gives cars, vehicles and the horse an AUTO toggle, and not on foot', () => {
+    const onAutoDrive = vi.fn();
+    const { rerender } = render(<TouchControls {...baseProps} mode="car" onAutoDrive={onAutoDrive} />);
+    const auto = screen.getByRole('button', { name: 'Auto drive', hidden: true });
+    expect(auto).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(auto);
+    expect(onAutoDrive).toHaveBeenCalledTimes(1);
+
+    rerender(<TouchControls {...baseProps} mode="horse" autoDriveOn onAutoDrive={onAutoDrive} />);
+    const stop = screen.getByRole('button', { name: 'Stop auto drive', hidden: true });
+    expect(stop).toHaveAttribute('aria-pressed', 'true');
+    expect(stop).toHaveTextContent('ON');
+
+    rerender(<TouchControls {...baseProps} mode="foot" onAutoDrive={onAutoDrive} />);
+    expect(screen.queryByRole('button', { name: /auto drive/i, hidden: true })).not.toBeInTheDocument();
+  });
+
   it('shows the interact button on foot only while E would do something, named by its prompt', () => {
     const onInteract = vi.fn();
     const { rerender } = render(<TouchControls {...baseProps} mode="foot" onInteract={onInteract} />);

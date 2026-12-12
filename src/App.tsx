@@ -412,6 +412,9 @@ export default function App() {
   const [vehicleKind, setVehicleKind] = useState<GtaVehicleKind | null>(null);
   /** Whether the active vehicle's headlights are on, mirrored from onHeadlights. */
   const [headlightsOn, setHeadlightsOn] = useState(true);
+  /** Whether autopilot is currently driving or flying the active vehicle, mirrored from onAutoDrive. */
+  const [autoDriveOn, setAutoDriveOn] = useState(false);
+  const autoDriveRef = useRef(false);
   /** The mouse drag that aims the view: the pointer it belongs to and where it last was. */
   const lookDragRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -688,6 +691,10 @@ export default function App() {
       },
       onVehicleKind: setVehicleKind,
       onHeadlights: setHeadlightsOn,
+      onAutoDrive: (active) => {
+        autoDriveRef.current = active;
+        setAutoDriveOn(active);
+      },
       onOpeningHold: announceOpeningHold,
       onPhoneFound: () => recordStoryFlags([PHONE_FOUND_FLAG]),
       onInspection: setInspectionHit,
@@ -1045,6 +1052,19 @@ export default function App() {
       }
       // L: switches the active vehicle's headlights off or on.
       if (key === 'l') runtimeRef.current?.toggleHeadlights();
+      // U: auto drive / autopilot destination picker when in a controllable vehicle, or
+      // disengage immediately when already active.
+      if (key === 'u') {
+        if (autoDriveRef.current) {
+          runtimeRef.current?.stopAutoDrive();
+          return;
+        }
+        const currentMode = modeRef.current;
+        if (currentMode === 'car' || currentMode === 'horse' || currentMode === 'vehicle') {
+          setBusStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
+          toggleOverlay('autodrive');
+        }
+      }
       // K: enemies on or off, as the setting does; saved with it.
       if (key === 'k') setSettings((current) => ({ ...current, enemies: !current.enemies }));
     };
@@ -1201,6 +1221,17 @@ export default function App() {
       openOverlay("bus", trigger);
     }
   }, [openOverlay]);
+  const handleAutoDriveAction = useCallback((trigger?: HTMLElement | null) => {
+    if (autoDriveRef.current) {
+      runtimeRef.current?.stopAutoDrive();
+      return;
+    }
+    const currentMode = modeRef.current;
+    if (currentMode === 'car' || currentMode === 'horse' || currentMode === 'vehicle') {
+      setBusStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
+      openOverlay('autodrive', trigger);
+    }
+  }, [openOverlay]);
   const openMap = useCallback((trigger?: HTMLElement | null) => {
     setMapFriends(runtimeRef.current?.getMultiplayerPeers() ?? []);
     setMapStart(runtimeRef.current?.getPlayerLngLat() ?? WORLD_ORIGIN);
@@ -1303,7 +1334,8 @@ export default function App() {
     onEnemies: toggleEnemies,
     onInventory: () => toggleOverlay('inventory'),
     onHeadlights: () => runtimeRef.current?.toggleHeadlights(),
-  }), [cycleCamera, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies]);
+    onAutoDrive: () => handleAutoDriveAction(),
+  }), [cycleCamera, handleAutoDriveAction, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies]);
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
   const onTitle = titleOpen && !resume;
@@ -1615,6 +1647,7 @@ export default function App() {
           weapon={combat?.weapon ?? null}
           enemiesOn={settings.enemies}
           headlightsOn={headlightsOn}
+          autoDriveOn={autoDriveOn}
         />
       ) : null}
 
@@ -2011,6 +2044,22 @@ export default function App() {
         </Suspense>
       )}
 
+      {activeOverlay === 'autodrive' && (
+        <Suspense fallback={null}>
+          <BusOverMap
+            initialLng={busStart.lng}
+            initialLat={busStart.lat}
+            mode={mode === 'vehicle' && (vehicleKind === 'helicopter' || vehicleKind === 'airplane') ? 'fly' : 'drive'}
+            onGo={(path: LocalPoint[], signalStops) => {
+              runtimeRef.current?.startAutoDrive(path, signalStops);
+              if (isDevModeEnabled()) pushLog('info', 'autodrive', 'route requested');
+              closeOverlay();
+            }}
+            onClose={closeOverlay}
+          />
+        </Suspense>
+      )}
+
       {activeOverlay === 'hud' ? (
         <GameMenu
           visibility={visibility}
@@ -2028,6 +2077,14 @@ export default function App() {
             if (mode === 'bus') closeOverlay();
             handleBusAction(menuButtonRef.current);
           }}
+          onAutoDrive={mode === 'car' || mode === 'horse' || mode === 'vehicle' ? () => {
+            // Stopping leaves nothing to show, so the menu goes with it; starting opens the
+            // planner in the menu's place.
+            if (autoDriveOn) closeOverlay();
+            handleAutoDriveAction(menuButtonRef.current);
+          } : undefined}
+          autoDriveOn={autoDriveOn}
+          flying={mode === 'vehicle' && (vehicleKind === 'helicopter' || vehicleKind === 'airplane')}
           onRandomPlace={() => { closeOverlay(); spawnRandomPlace(); }}
           onSpawnCar={() => { closeOverlay(); spawnCar(); }}
           onSpawnVehicle={spawnVehicle}
@@ -2106,6 +2163,8 @@ export default function App() {
           onCycleWeapon={() => runtimeRef.current?.cycleWeapon()}
           headlightsOn={headlightsOn}
           onToggleHeadlights={() => runtimeRef.current?.toggleHeadlights()}
+          autoDriveOn={autoDriveOn}
+          onAutoDrive={() => handleAutoDriveAction()}
         />
       ) : null}
 

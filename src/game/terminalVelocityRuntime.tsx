@@ -359,6 +359,10 @@ import {
 import { AMMO_ITEM, isItemId, ITEMS, WEAPON_ITEM } from '@/game/inventory/items';
 import { installCombatDebugBridge } from '@/game/combat/combatDebugBridge';
 import { bodyHeading, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
+import {
+  autoDriveHorseInput, createAutoDrive, hasAutoDriveOverride, stepAutoDrive,
+  type AutoDriveState, type AutopilotPose,
+} from '@/game/vehicles/autoDrive';
 import type { TransformHistory } from './renderInterpolation';
 
 export interface RuntimeStatus {
@@ -406,6 +410,12 @@ export interface TerminalVelocityRuntime {
    * stopping distance and only then sets the player down on foot, so pressing B at
    * speed does not teleport a moving vehicle to a halt. */
   stopBusRide(): void;
+  /** Engages autopilot on the vehicle the player is currently driving or flying (car,
+   * horse, or any spawned vehicle including helicopter and airplane). Returns false if
+   * not in a controllable vehicle, before scene readiness, or with fewer than two points. */
+  startAutoDrive(path: LocalPoint[], signalStops?: RouteSignalStop[]): boolean;
+  /** Disengages autopilot immediately, returning manual control. No-op when inactive. */
+  stopAutoDrive(): void;
   /** The start screen's way off the opening bus without riding it: the bus is retired on
    * the spot and the player stands on the kerb beside where it was, on foot, with the
    * camera on chase. False, changing nothing, unless the opening film is still holding. */
@@ -594,6 +604,8 @@ interface RuntimeOptions {
   onVehicleKind: (kind: GtaVehicleKind | null) => void;
   /** Whether the active vehicle's headlights are on, for the HUD legend and touch button. */
   onHeadlights?: (on: boolean) => void;
+  /** Whether autopilot is currently driving or flying the player's vehicle. Fired on change. */
+  onAutoDrive?: (active: boolean) => void;
   /** Whether the opening film is holding, waiting for X or WAKE UP: true once
    * the opening ride has boarded, false from the release on. Fired on change. */
   onOpeningHold: (holding: boolean) => void;
@@ -1177,6 +1189,8 @@ interface SceneApi {
   applySpawnRandomPlace(): boolean;
   applyStartBusRide(path: LocalPoint[], signalStops?: RouteSignalStop[]): void;
   applyStopBusRide(): void;
+  applyStartAutoDrive(path: LocalPoint[], signalStops?: RouteSignalStop[]): boolean;
+  applyStopAutoDrive(): void;
   applyLeaveOpeningRide(): boolean;
   applyStartOpeningRide(): boolean;
   applyBoardNewVehicle(kind: GtaVehicleKind): Promise<boolean>;
@@ -1428,7 +1442,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -1591,6 +1605,18 @@ function WorldScene({
    * each tick against the live clock rather than cached as blocked/clear, since a red the
    * bus is braking for can turn green again before it arrives. */
   const busSignalStopsRef = useRef<RouteSignalStop[]>([]);
+  /** Active autopilot state for the player's current vehicle (car, horse, or spawned
+   * vehicle including aircraft), or null under manual control. */
+  const autoDriveRef = useRef<AutoDriveState | null>(null);
+  /** Aircraft stay on autopilot holding/circling over the destination once arrived; this
+   * prevents repeating the arrival announcement every tick. */
+  const autoDriveArrivedRef = useRef(false);
+  const clearAutoDrive = () => {
+    if (!autoDriveRef.current) return;
+    autoDriveRef.current = null;
+    autoDriveArrivedRef.current = false;
+    callbacksRef.current.onAutoDrive?.(false);
+  };
   /** Where the bus runs off its route's centreline, along its own +x (its left): toward the
    * kerb of the side traffic keeps to, read off the map when the ride starts. */
   const busLaneXRef = useRef(laneShift('right', BUS.laneOffset));
@@ -3291,6 +3317,7 @@ function WorldScene({
       }
       if (vehicleInteractionRef.current && vehicleInteractionRef.current.state.phase !== 'driving') return false;
       sys('game', () => `teleport to ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+      clearAutoDrive();
       exitMomentumRef.current.set(0, 0, 0);
       const local = lngLatToLocal(WORLD_ORIGIN, { lng, lat });
       const ridden = controlRef.current.mode === 'vehicle' ? activeVehicleRef.current : null;
@@ -3382,6 +3409,7 @@ function WorldScene({
         activeVehicleRef.current = null;
         callbacksRef.current.onVehicleKind(null);
       }
+      clearAutoDrive();
       lookRef.current = createLookState();
       controlRef.current.mode = mode;
       callbacksRef.current.onMode(mode);
@@ -5097,9 +5125,47 @@ function WorldScene({
       }
     };
 
+    const applyStartAutoDrive = (path: LocalPoint[], signalStops: RouteSignalStop[] = []): boolean => {
+      if (path.length < 2) return false;
+      const mode = controlRef.current.mode;
+      let next: AutoDriveState | null = null;
+      if (mode === 'car' && carVehicleRef.current) {
+        next = createAutoDrive('ground', path, { y: carVehicleRef.current.chassis.position.y }, { signalStops });
+      } else if (mode === 'horse') {
+        next = createAutoDrive('ground', path, { y: horseStateRef.current.y }, { cruise: GAIT_SPEED_MPS.canter, signalStops });
+      } else if (mode === 'vehicle' && activeVehicleRef.current && !activeVehicleRef.current.wrecked
+        && vehicleInteractionRef.current?.state.phase === 'driving') {
+        const vehicle = activeVehicleRef.current;
+        const handling = GTA_VEHICLES[vehicle.kind].handling;
+        if (handling === 'helicopter') {
+          const groundY = groundHeightAt(vehicle.body.position.x, vehicle.body.position.z);
+          const agl = vehicle.body.position.y - groundY;
+          next = createAutoDrive('helicopter', path, { y: vehicle.body.position.y }, { altitude: Math.max(0, 45 - agl) });
+        } else if (handling === 'airplane') {
+          const heading = bodyHeading(vehicle.body);
+          const speed = vehicle.body.linearVelocity.x * Math.sin(heading) + vehicle.body.linearVelocity.z * Math.cos(heading);
+          const grounded = !!vehicle.gear && vehicle.gear.wheels.some((wheel) => wheel.grounded);
+          const inFlight = !grounded && speed >= 25;
+          next = createAutoDrive('airplane', path, { y: vehicle.body.position.y }, inFlight ? { altitude: 0 } : {});
+          if (inFlight) {
+            next.airborne = true;
+            next.climbedOut = true;
+          }
+        } else {
+          next = createAutoDrive('ground', path, { y: vehicle.body.position.y }, { signalStops });
+        }
+      }
+      if (!next) return false;
+      autoDriveRef.current = next;
+      autoDriveArrivedRef.current = false;
+      callbacksRef.current.onAutoDrive?.(true);
+      return true;
+    };
+    const applyStopAutoDrive = () => clearAutoDrive();
+
     onReadyRef.current({
       applySource, applyRenderOptions, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
-      applyStartBusRide, applyStopBusRide, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
+      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
@@ -6107,21 +6173,43 @@ function WorldScene({
         model.update(dt);
       }
     } else if (control.cameraMode !== 'freecam' && onHorse) {
+      const hsNow = horseStateRef.current;
+      let autoHorse: { gait: HorseGait; turn: number } | null = null;
+      if (autoDriveRef.current) {
+        if (hasAutoDriveOverride(input)) {
+          clearAutoDrive();
+        } else {
+          const tickTime = state.clock.elapsedTime - (fixedStepsThisFrame.steps - 1 - fixedStep) * dt;
+          const result = stepAutoDrive(autoDriveRef.current, {
+            x: hsNow.x, y: hsNow.y, z: hsNow.z, heading: hsNow.heading, speed: GAIT_SPEED_MPS[hsNow.gait], vy: 0,
+          }, tickTime);
+          autoHorse = autoDriveHorseInput(result.controls);
+          if (result.lost) {
+            clearAutoDrive();
+            sayRef.current('Off route, manual control.');
+          } else if (result.arrived) {
+            clearAutoDrive();
+            sayRef.current('Arrived.');
+          }
+        }
+      }
       // Gait selection reuses the same forward/boost/crouch axes the pill and blob read
       // (see playerInput.ts) rather than a parallel input system: not pressed forward is
       // 'stand' (a horse does not reverse), plain forward is 'trot', forward+crouch is
       // the deliberate 'walk', forward+boost is 'canter'. Turn feeds straight into
       // stepHorse's own turn-rate integration.
       const throttle = input.brake ? 0 : input.forward;
-      const gait: HorseGait = throttle <= 0.05
-        ? 'stand'
-        : input.boost ? 'canter' : input.crouch ? 'walk' : 'trot';
+      const gait: HorseGait = autoHorse
+        ? autoHorse.gait
+        : throttle <= 0.05
+          ? 'stand'
+          : input.boost ? 'canter' : input.crouch ? 'walk' : 'trot';
       const groundAt = (point: { x: number; z: number }) => physics
         ? physics.groundHeightAt(point.x, point.z, horse.position.y + 0.3)
         : terrainHeightAtXZIndexed(point.x, point.z, terrainIndexRef.current);
       horseStateRef.current = stepHorse(
         horseStateRef.current,
-        { gait, turn: input.turn },
+        { gait, turn: autoHorse ? autoHorse.turn : input.turn },
         dt,
         groundAt,
         // The horse wades the shallows and refuses the rest — see HORSE_MAX_WADE_DEPTH.
@@ -6146,17 +6234,46 @@ function WorldScene({
       // springs make of them in the physics step below.
       const vehicle = carVehicleRef.current;
       const drowning = !driveControlEnabled(carWaterRef.current.phase);
-      const carHandbrake = input.brake || input.jump || input.vertical > 0;
+      if (drowning) clearAutoDrive();
+      let autoCar: GtaVehicleControls | null = null;
+      if (!drowning && vehicle && autoDriveRef.current) {
+        if (hasAutoDriveOverride(input)) {
+          clearAutoDrive();
+        } else {
+          const tickTime = state.clock.elapsedTime - (fixedStepsThisFrame.steps - 1 - fixedStep) * dt;
+          const pose: AutopilotPose = {
+            x: vehicle.chassis.position.x,
+            y: vehicle.chassis.position.y,
+            z: vehicle.chassis.position.z,
+            heading: bodyHeading(vehicle.chassis),
+            speed: vehicle.forwardSpeed(),
+            vy: vehicle.chassis.linearVelocity.y,
+          };
+          const result = stepAutoDrive(autoDriveRef.current, pose, tickTime);
+          autoCar = result.controls;
+          if (result.lost) {
+            clearAutoDrive();
+            sayRef.current('Off route, manual control.');
+          } else if (result.arrived) {
+            clearAutoDrive();
+            sayRef.current('Arrived.');
+          }
+        }
+      }
+      const carHandbrake = autoCar ? autoCar.brake : (input.brake || input.jump || input.vertical > 0);
+      const carForward = autoCar ? autoCar.forward : input.forward;
+      const carTurn = autoCar ? autoCar.turn : input.turn;
+      const carBoost = autoCar ? autoCar.boost : input.boost;
       if (vehicle) {
         applyCarControls(vehicle, {
           // A flooded engine takes no more input, and the wheel goes with it (backlog
           // item 10's "removes drive control"). The call still happens: it is also what
           // applies aerodynamic drag and zeroes last tick's engine force, and skipping it
           // would leave the car coasting on whatever demand it was last given.
-          forward: drowning ? 0 : input.forward,
-          turn: drowning ? 0 : input.turn,
+          forward: drowning ? 0 : carForward,
+          turn: drowning ? 0 : carTurn,
           brake: drowning ? false : carHandbrake,
-          boost: drowning ? false : input.boost,
+          boost: drowning ? false : carBoost,
         }, dt);
         if (drowning) {
           // "Damps motion": water is not a road, and a dead car should stop in it rather
@@ -6167,7 +6284,7 @@ function WorldScene({
           vehicle.chassis.angularVelocity.multiplyScalar(damping);
         }
       }
-      brakingRef.current = drowning ? false : isCarBraking(carHandbrake, input.forward, velocityRef.current);
+      brakingRef.current = drowning ? false : isCarBraking(carHandbrake, carForward, velocityRef.current);
     }
 
     // Items are picked up by either on-foot form, curled up or not, at the body's own centre:
@@ -6410,8 +6527,46 @@ function WorldScene({
       }
 
       const ridden = control.mode === 'vehicle' && control.cameraMode !== 'freecam' && vehicleInteractionRef.current?.state.phase === 'driving' ? activeVehicleRef.current : null;
+      let riddenControls: GtaVehicleControls | null = null;
+      if (ridden) {
+        if (ridden.wrecked) {
+          clearAutoDrive();
+        } else if (autoDriveRef.current) {
+          if (hasAutoDriveOverride(input)) {
+            clearAutoDrive();
+          } else {
+            const tickTime = state.clock.elapsedTime - (fixedStepsThisFrame.steps - 1 - fixedStep) * dt;
+            const heading = bodyHeading(ridden.body);
+            const speed = ridden.gear && GTA_VEHICLES[ridden.kind].handling === 'car'
+              ? ridden.gear.forwardSpeed()
+              : ridden.body.linearVelocity.x * Math.sin(heading) + ridden.body.linearVelocity.z * Math.cos(heading);
+            const result = stepAutoDrive(autoDriveRef.current, {
+              x: ridden.body.position.x,
+              y: ridden.body.position.y,
+              z: ridden.body.position.z,
+              heading,
+              speed,
+              vy: ridden.body.linearVelocity.y,
+            }, tickTime);
+            riddenControls = result.controls;
+            if (result.lost) {
+              clearAutoDrive();
+              sayRef.current('Off route, manual control.');
+            } else if (result.arrived) {
+              if (autoDriveRef.current.kind === 'ground') {
+                clearAutoDrive();
+                sayRef.current('Arrived.');
+              } else if (!autoDriveArrivedRef.current) {
+                autoDriveArrivedRef.current = true;
+                sayRef.current('Over destination.');
+              }
+            }
+          }
+        }
+        if (!riddenControls) riddenControls = gtaControls(input, ridden.kind);
+      }
       for (const vehicle of allGtaVehicles()) {
-        stepGtaVehicle(vehicle, vehicle === ridden ? gtaControls(input, vehicle.kind) : null, -physics.gravity.y, dt);
+        stepGtaVehicle(vehicle, vehicle === ridden ? riddenControls : null, -physics.gravity.y, dt);
       }
 
       // The cars near the player, where the timetable has them at this tick: a body carried
@@ -7865,7 +8020,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -7919,7 +8074,7 @@ function TerminalVelocityScene({
 
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-  onStamina, onPickup, onVehicleKind, onHeadlights, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
+  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
   onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
   const control: RuntimeControl = {
@@ -7975,7 +8130,7 @@ export function createTerminalVelocityRuntime({
   // pill's first line, and onStamina would at the first frame.
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-    onStamina, onPickup, onVehicleKind, onHeadlights, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
+    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
     onPlaceMemory, onInventory,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();
@@ -8060,6 +8215,12 @@ export function createTerminalVelocityRuntime({
     },
     stopBusRide() {
       sceneApi?.applyStopBusRide();
+    },
+    startAutoDrive(path, signalStops) {
+      return sceneApi?.applyStartAutoDrive(path, signalStops) ?? false;
+    },
+    stopAutoDrive() {
+      sceneApi?.applyStopAutoDrive();
     },
     leaveOpeningRide() {
       return sceneApi?.applyLeaveOpeningRide() ?? false;
