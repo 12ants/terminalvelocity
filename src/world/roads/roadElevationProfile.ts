@@ -701,8 +701,9 @@ const SEAM_CLOSE_METERS = 1.5;
 const SEAM_EASE_GRADE = 0.1;
 /** Most passes closeSeamsJob makes; a chain of seams each raise opens is a few ways long. */
 const SEAM_PASSES = 4;
-/** Road vertices looked up between yields while closing seams. */
-const SEAM_VERTICES_PER_SLICE = 20_000;
+/** Road vertices looked up between yields while closing seams. Each is a node-index and
+ * height query; 20 000 of them were a 14 ms slice on a dense snapshot. */
+const SEAM_VERTICES_PER_SLICE = 5_000;
 
 /**
  * Every node where profiled ways meet at heights a little apart brought to the highest of

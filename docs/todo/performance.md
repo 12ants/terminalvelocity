@@ -72,9 +72,10 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **Long single slices on real data.** Re-profiled 2026-12-13 at Nacka (Node, 60 s drive at
   120 m/s, `logs/2026-12-13-shorter-build-slices.md`): `orderRoadDrawing`, the water loop
   and `indexRoads` no longer show among slices over 8 ms. After that day's splitting the
-  longest left are `tonedGroundPlaneGeometry` (16-24 ms, one call), Clipper's
+  longest left (`tonedGroundPlaneGeometry` and the seam pass were split the same day,
+  `logs/2026-12-13-ground-plane-and-seam-slices.md`) are Clipper's
   `clipToExPolygons` in `partitionPolygonsJob` (12-18 ms), `revealFade.reveal` (15-16 ms),
-  `buildShoreBands` (16 ms), `closeSeamsJob` (14 ms), `splatLampLightJob` (13 ms) and the
+  `buildShoreBands` (16 ms), `splatLampLightJob` (13 ms) and the
   occasional one-building `buildFacadeRecord` (15 ms). About a third of slices over 8 ms
   are frames where no one function dominates.
 - ~~**A small sidewalk cut can still take about 110 ms**~~ Not worth fixing since

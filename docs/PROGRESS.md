@@ -1975,3 +1975,6 @@ the full suite surfaced (a devMode-gated test gap and a lazy-import timeout; see
   the work done rather than by a fixed count of ways; playground equipment geometry is
   merged once per kind. A 60 s drive at 120 m/s in Node: slices over 16 ms 22 → 11-13,
   worst slice 30.5 → 23-25 ms ([log](logs/2026-12-13-shorter-build-slices.md)).
+- (2026-12-13) The ground plane is toned 1 500 vertices a slice and the seam pass looks up
+  5 000 road vertices a slice, the two longest single slices left
+  ([log](logs/2026-12-13-ground-plane-and-seam-slices.md)).

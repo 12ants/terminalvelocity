@@ -58,10 +58,18 @@ export function groundPlaneGeometry(): THREE.PlaneGeometry {
   return new THREE.PlaneGeometry(GROUND_PLANE_SIZE, GROUND_PLANE_SIZE, GROUND_PLANE_SEGMENTS, GROUND_PLANE_SEGMENTS);
 }
 
+/** Plane vertices toned between two yields. All 9 409 in one go were a 16-24 ms slice, the
+ * longest the surface build had left. */
+const TONED_VERTICES_PER_YIELD = 1_500;
+
 /** The ground plane, coloured per vertex by how built-up the ground under it is
  * (groundTone.ts), and as sparing with its lawns (surfacePattern.ts). The plane is laid
  * flat by a -90 degree turn about x, so its local y runs along world -z. */
-export function tonedGroundPlaneGeometry(density: DensityGrid | null, anchorX: number, anchorZ: number): THREE.PlaneGeometry {
+export function* tonedGroundPlaneGeometryJob(
+  density: DensityGrid | null,
+  anchorX: number,
+  anchorZ: number,
+): Generator<void, THREE.PlaneGeometry, void> {
   const geometry = groundPlaneGeometry();
   const positions = geometry.getAttribute('position');
   const colors = new Float32Array(positions.count * 3);
@@ -74,10 +82,17 @@ export function tonedGroundPlaneGeometry(density: DensityGrid | null, anchorX: n
     colors[index * 3 + 1] = color.g;
     colors[index * 3 + 2] = color.b;
     lawns[index] = lawnInTown(cityShare(builtUp));
+    if (index % TONED_VERTICES_PER_YIELD === TONED_VERTICES_PER_YIELD - 1) yield;
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.setAttribute(SURFACE_LAWN_ATTRIBUTE, new THREE.BufferAttribute(lawns, 1));
   return geometry;
+}
+
+/** `tonedGroundPlaneGeometryJob` run to the end. */
+export function tonedGroundPlaneGeometry(density: DensityGrid | null, anchorX: number, anchorZ: number): THREE.PlaneGeometry {
+  const job = tonedGroundPlaneGeometryJob(density, anchorX, anchorZ);
+  for (let step = job.next(); ; step = job.next()) if (step.done) return step.value;
 }
 
 /** The bare ground's material: white, so the vertex colours are its tone. The lamps light

@@ -269,7 +269,7 @@ import {
   groundPlaneGeometry,
   landuseColor,
   MAX_TERRAIN_DRAW_DISTANCE,
-  tonedGroundPlaneGeometry,
+  tonedGroundPlaneGeometryJob,
   withinDrawDistance,
 } from '@/world/build/geometry/groundGeometry';
 import {
@@ -3339,7 +3339,7 @@ export function createThreeWorld(
         staging.fogCulled.push(fogCullEntry(ground));
       }
     } else if (options.ground) {
-      const toned = tonedGroundPlaneGeometry(density, anchorX, anchorZ);
+      const toned = yield* tonedGroundPlaneGeometryJob(density, anchorX, anchorZ);
       const planeGeometry = cuts ? yield* subtractCutsJob(toned, cuts, planeToWorld(anchorX, anchorZ)) : toned;
       if (planeGeometry !== toned) toned.dispose();
       const ground = new THREE.Mesh(
