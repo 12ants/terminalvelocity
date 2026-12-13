@@ -55,7 +55,7 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   secondary decks (layer 1) then stand up to 10 m under it. Filling the deck in the world
   instead (the hull of target plus datum) made it worse: a stacked deck climbed at 455% and
   another stood 22 m short, so the fix is in the datum or in how stacked decks read each
-  other, not in the fill alone. See `logs/2026-12-13-road-snap-levels.md`.
+  other, not in the fill alone. See `logs/2026-12-13-road-snap-levels.md` and `logs/2026-12-13-tunnel-stacks-and-slip-crossroads.md`.
 - **A crossing near a bridge end or a tunnel mouth lifts more than it digs.** Each is a short
   way that cannot reach a clearance within its grade, so it stands short:
   - At Bergshamra a deck that starts over a slip road holds the street before it 1.5 m off
