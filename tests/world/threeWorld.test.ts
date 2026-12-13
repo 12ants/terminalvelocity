@@ -359,6 +359,13 @@ describe('Three.js world geometry', () => {
         const parks = new Map(meshes
           .filter((mesh) => !Array.isArray(mesh.userData[INSPECTION_USER_DATA_KEY]))
           .map((mesh) => [(mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }).id, mesh.material as THREE.MeshStandardMaterial]));
+        // Every polygon's material, the merged meshes' included: a pattern with no frame of
+        // its own is drawn together with the others of its kind.
+        const materials = new Map<string, THREE.MeshStandardMaterial>();
+        for (const mesh of meshes) {
+          const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string } | { id: string }[];
+          for (const record of Array.isArray(records) ? records : [records]) materials.set(record.id, mesh.material as THREE.MeshStandardMaterial);
+        }
         // Each polygon's colour, wherever it is drawn: its material's, or its vertices' in a
         // merged mesh, read at the first corner of its first triangle there.
         const colors = new Map<string, THREE.Color>();
@@ -375,33 +382,38 @@ describe('Three.js world geometry', () => {
             colors.set(record.id, new THREE.Color(color.getX(corner), color.getY(corner), color.getZ(corner)));
           });
         }
-        return { world, ground, parks, meshes, colors };
+        return { world, ground, parks, materials, meshes, colors };
       };
 
-      const { world, ground, parks } = build('balanced');
+      const { world, ground, parks, materials, colors } = build('balanced');
       const groundMaterial = ground.material as THREE.MeshStandardMaterial;
       expect(groundMaterial.customProgramCacheKey()).toContain('|surface');
       expect(groundMaterial.defines).toHaveProperty('SURFACE_LAWN_ATTRIBUTE');
       expect(ground.geometry.getAttribute(SURFACE_LAWN_ATTRIBUTE)?.count).toBe(ground.geometry.getAttribute('position').count);
-      const uniforms = (id: string) => parks.get(id)?.userData[SURFACE_UNIFORMS_KEY] as SurfaceUniforms;
+      const uniforms = (id: string) => materials.get(id)?.userData[SURFACE_UNIFORMS_KEY] as SurfaceUniforms;
       expect(uniforms('meadow').uSurfaceTone.value.y).toBe(surfacePatternFor('meadow').dry);
       expect(uniforms('verge').uSurfaceTone.value.y).toBe(surfacePatternFor('grass').dry);
       const pitch = uniforms('pitch');
       expect(pitch.uSurfaceMarks.value.x).toBeGreaterThan(0);
       expect(Math.abs(pitch.uSurfaceFrame.value.y)).toBeCloseTo(1, 5);
       // The meadow is not the verge's colour either.
-      expect(parks.get('meadow')!.color.equals(parks.get('verge')!.color)).toBe(false);
+      expect(colors.get('meadow')!.equals(colors.get('verge')!)).toBe(false);
+      // Drawn together only where their patterns and maps are the same: the meadow and the
+      // verge differ in pattern, so each has a mesh; the pitch has a frame, so a mesh of its own.
+      expect(materials.get('meadow')).not.toBe(materials.get('verge'));
+      expect(parks.has('pitch')).toBe(true);
+      expect(materials.get('meadow')!.defines).toHaveProperty('SURFACE_LAWN_ATTRIBUTE');
       world.dispose();
 
       expect(groundMaterial).toBeInstanceOf(THREE.MeshStandardMaterial);
-      for (const material of parks.values()) expect(material).toBeInstanceOf(THREE.MeshStandardMaterial);
+      for (const material of materials.values()) expect(material).toBeInstanceOf(THREE.MeshStandardMaterial);
 
       // Performance, the default tier, lays them too, on the Lambert ground: a polygon each.
       const patterned = build('performance');
       expect(patterned.ground.material).toBeInstanceOf(THREE.MeshLambertMaterial);
       expect((patterned.ground.material as THREE.Material).customProgramCacheKey()).toBe('lampPools|surface');
-      expect(patterned.parks.size).toBe(3);
-      for (const material of patterned.parks.values()) {
+      expect(patterned.materials.size).toBe(3);
+      for (const material of patterned.materials.values()) {
         expect(material).toBeInstanceOf(THREE.MeshLambertMaterial);
         expect(material.userData[SURFACE_UNIFORMS_KEY]).toBeDefined();
       }
@@ -435,13 +447,44 @@ describe('Three.js world geometry', () => {
       mapped.world.dispose();
     });
 
+    it('draws landuse polygons of one pattern in one mesh, the town\'s share of lawn in their vertices', () => {
+      const square = (x: number, z: number, size: number) => [[{ x, z }, { x: x + size, z }, { x: x + size, z: z + size }, { x, z: z + size }]];
+      const data = worldData('maplibre');
+      data.parks.push(
+        { id: 'verge-a', kind: 'grass', rings: square(0, 0, 30) },
+        { id: 'verge-b', kind: 'grass', rings: square(50, 0, 30) },
+        { id: 'verge-c', kind: 'grass', rings: square(100, 0, 30) },
+      );
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.setRenderOptions({ ...TEST_RENDER_OPTIONS, groundPatterns: true });
+      world.replace(data);
+      const meshes = (scene.getObjectByName('world:parks')?.children ?? []) as THREE.Mesh[];
+      const verges = meshes.filter((mesh) => {
+        const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }[];
+        return Array.isArray(records) && records.some((record) => record.id.startsWith('verge-'));
+      });
+      expect(verges).toHaveLength(1);
+      const lawn = verges[0].geometry.getAttribute(SURFACE_LAWN_ATTRIBUTE);
+      expect(lawn.count).toBe(verges[0].geometry.getAttribute('position').count);
+      for (let index = 0; index < lawn.count; index += 1) {
+        expect(lawn.getX(index)).toBeGreaterThan(0.69);
+        expect(lawn.getX(index)).toBeLessThanOrEqual(1);
+      }
+      expect((verges[0].material as THREE.Material).defines).toHaveProperty('SURFACE_LAWN_ATTRIBUTE');
+      world.dispose();
+    });
+
     it('grows grass round the player from what the build laid when asked for, bends it with the clock, and grows none by default', () => {
       const data = worldData('maplibre');
       data.parks.push({ id: 'meadow', kind: 'grass', cover: 'meadow', rings: [[{ x: -40, z: -40 }, { x: 40, z: -40 }, { x: 40, z: 40 }, { x: -40, z: 40 }]] });
       data.roads.push({ id: 'lane', kind: 'residential', width: 6, points: [{ x: 10, z: -60 }, { x: 10, z: 60 }] });
       const meadowSway = (scene: THREE.Scene) => {
         const meadow = ((scene.getObjectByName('world:parks')?.children ?? []) as THREE.Mesh[])
-          .find((mesh) => (mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }).id === 'meadow')!;
+          .find((mesh) => {
+            const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string } | { id: string }[];
+            return (Array.isArray(records) ? records : [records]).some((record) => record.id === 'meadow');
+          })!;
         return ((meadow.material as THREE.Material).userData[SURFACE_UNIFORMS_KEY] as SurfaceUniforms).uSurfaceSway.value;
       };
 

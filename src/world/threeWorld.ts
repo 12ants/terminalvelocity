@@ -52,7 +52,7 @@ import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily,
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, type StreetLightBatch } from '@/world/props/streetLightMeshes';
-import { groupIntoCells, hashMix, hashString, type PropCell } from '@/world/props/propCells';
+import { groupIntoCells, hashMix, hashString, propCellDistanceSq, propCellOf, type PropCell } from '@/world/props/propCells';
 import { createPropCellLayer } from '@/world/props/propCellLayer';
 import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from '@/world/roads/bridgeColliders';
 import {
@@ -194,11 +194,13 @@ import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/t
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
 import {
   lawnInTown,
+  SURFACE_LAWN_ATTRIBUTE,
   surfaceFrameFor,
   surfaceInTown,
   surfacePatternFor,
   stillSurface,
   withSurfacePattern,
+  withVertexLawn,
 } from '@/world/terrain/surfacePattern';
 import { resolveRoofStyle, type RoofStyle } from '@/world/buildings/roofStyle';
 import {
@@ -847,6 +849,7 @@ function fileLanduse(
   variant: string,
   material: THREE.Material,
   record: WorldInspectionRecord,
+  lawn?: number,
 ): void {
   const position = geometry.getAttribute('position');
   if (!position?.count) {
@@ -854,6 +857,7 @@ function fileLanduse(
     return;
   }
   const colors = new Float32Array(position.count * 3);
+  if (lawn !== undefined) geometry.setAttribute(SURFACE_LAWN_ATTRIBUTE, new THREE.BufferAttribute(new Float32Array(position.count).fill(lawn), 1));
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -3370,13 +3374,17 @@ export function createThreeWorld(
     const parks = options.parks ? group('parks') : null;
     if (parks) {
       const parkGroundColor = new THREE.Color();
-      // Without the surface patterns a polygon's material is its colour and its kind's
-      // grass normal map, nothing else: so the polygons are drawn together, a mesh a tile
-      // and variant with the colour in the vertices. One mesh and one material each, they
-      // were about 480 draws in view at Nacka, the most of any layer. The patterns' frame
-      // and tone are a polygon's own uniforms and keep a mesh a polygon.
-      const landuseBuckets = effective.surfacePatterns ? null : new Map<string, LanduseBucket>();
+      // A polygon's material is its colour and its kind's grass normal map, and with the
+      // surface patterns the pattern's uniforms: so the polygons that share all of those are
+      // drawn together, a mesh a tile and variant with the colour in the vertices (and, with
+      // the patterns, the town's share of the lawn: lawnInTown, per vertex). One mesh and one
+      // material each, they were about 480 draws in view at Nacka, the most of any layer,
+      // and 154 of 380 with the patterns, each polygon's own. Only a pattern with stripes or
+      // plots has a frame of its polygon's own, which keeps a mesh a polygon.
+      const landuseBuckets = new Map<string, LanduseBucket>();
       const landuseVariants = new Map<string, THREE.Material>();
+      // Patterns by their content, numbered: a mesh's name carries the number, not the pattern.
+      const patternNumbers = new Map<string, number>();
       for (let index = 0; index < nearbyParks.length; index += 1) {
         const whole = nearbyParks[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
@@ -3403,20 +3411,26 @@ export function createThreeWorld(
         const tone = landuseCityShare(park.kind, builtUp) > 0 ? baseTone : baseTone.lerp(parkGroundColor, 0.18);
         const landuse = { color: tone, ...landuseMaterialOptions(park.kind, effective.retro) };
         const record = areaRecord(whole, data.source, 'area');
-        if (landuseBuckets) {
-          const variant = landuse.normalMap ? `grass:${landuse.normalScale?.x ?? 1}` : 'plain';
+        if (!surfaceFrame) {
+          const grass = landuse.normalMap ? `grass:${landuse.normalScale?.x ?? 1}` : 'plain';
+          let variant = grass;
+          if (effective.surfacePatterns) {
+            const content = JSON.stringify(surface);
+            if (!patternNumbers.has(content)) patternNumbers.set(content, patternNumbers.size);
+            variant = `${grass}|pattern${patternNumbers.get(content)}`;
+          }
           let material = landuseVariants.get(variant);
           if (!material) {
-            material = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
+            const lit = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
+            material = effective.surfacePatterns ? withVertexLawn(withSurfacePattern(lit, surface, null)) : lit;
             landuseVariants.set(variant, material);
           }
-          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record);
+          const lawn = effective.surfacePatterns ? lawnInTown(landuseCityShare(park.kind, builtUp)) : undefined;
+          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record, lawn);
           continue;
         }
         const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
-        const material = effective.surfacePatterns
-          ? withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame)
-          : lit;
+        const material = withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame);
         for (const piece of pieces) {
           const mesh = new THREE.Mesh(piece, material);
           // Nothing here casts: every landuse kind now rises by well under a metre (see
@@ -3431,7 +3445,7 @@ export function createThreeWorld(
         }
         }
       }
-      for (const [key, bucket] of landuseBuckets ?? []) {
+      for (const [key, bucket] of landuseBuckets) {
         // Sliced: a tile of draped landuse is tens of thousands of triangles.
         const merged = bucket.geometries.length === 1 ? bucket.geometries[0] : yield* mergeGeometriesJob(bucket.geometries);
         const drawn = merged ? [merged] : bucket.geometries;
@@ -4442,8 +4456,8 @@ export function createThreeWorld(
     // from one street layer to the next until the player leaves it behind.
     const propReachSq = propBuildRadius * propBuildRadius;
     const inPropCell = (item: { x: number; z: number }) => {
-      const { cx, cz } = skylineCellOf(item.x, item.z);
-      return skylineCellDistanceSq(cx, cz, atX, atZ) <= propReachSq;
+      const { cx, cz } = propCellOf(item.x, item.z);
+      return propCellDistanceSq(cx, cz, atX, atZ) <= propReachSq;
     };
     const mappedTreesPlaced = context.mappedTrees.filter(inPropCell);
     const scatteredTrees = context.scatteredTrees;

@@ -13,11 +13,13 @@
 // its world going in, how far the player got from the middle of the street layer on
 // screen, and the frame times the build cost.
 //
-// Usage: pnpm perf:drive -- [--speed <m/s>] [--seconds <n>] [--draw <ms>] [--budget <ms>]
+// Usage: pnpm perf:drive -- [--speed <m/s>] [--seconds <n>] [--draw <ms>] [--budget <ms>] [--location <name>]
 //   --speed    metres a second round the loop (default 60; the car's boost tops out at 150)
 //   --seconds  simulated seconds of driving (default 45)
 //   --draw     milliseconds a frame takes before the builder's share (default 8)
 //   --budget   a fixed builder budget instead of the runtime's, by speed
+//   --location a TELEPORT_LOCATIONS label, or part of one, to drive round (default: the start
+//              location); a dense place like Sergels Torg is where the build is slowest
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
@@ -31,10 +33,11 @@ const STREAM_CHECK_MS = 1000;
 const RESTREAM_METERS = 520;
 
 function parseOptions(argv) {
-  const options = { speed: 60, seconds: 45, draw: 8, budget: null };
+  const options = { speed: 60, seconds: 45, draw: 8, budget: null, location: null };
   for (let index = 0; index < argv.length; index += 1) {
     const option = argv[index];
     if (option === '--') continue;
+    if (option === '--location') { options.location = argv[++index]; continue; }
     const value = Number(argv[++index]);
     if (!Number.isFinite(value)) throw new Error(`${option} needs a number`);
     if (option === '--speed') options.speed = value;
@@ -81,7 +84,11 @@ async function main() {
     const { worldBuildBudgetMs } = await server.ssrLoadModule('/src/game/worldBuildBudget.ts');
     const THREE = await server.ssrLoadModule('three');
 
-    const center = { lng: config.START_LOCATION.lng, lat: config.START_LOCATION.lat };
+    const place = options.location
+      ? config.TELEPORT_LOCATIONS.find((entry) => entry.label.toLowerCase().includes(options.location.toLowerCase()))
+      : config.START_LOCATION;
+    if (!place) throw new Error(`No location matches ${options.location}`);
+    const center = { lng: place.lng, lat: place.lat };
     const middle = geo.lngLatToLocal(config.START_LOCATION, center);
     const data = await createMapLibreProvider().load(
       center, config.WORLD_DATA_RADIUS, new AbortController().signal, config.START_LOCATION, undefined, 'foreground',
