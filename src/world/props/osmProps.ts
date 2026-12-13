@@ -362,6 +362,17 @@ function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return merged;
 }
 
+// The same few dozen boxes for a kind every time, merged once: built per street rebuild
+// they were a 20ms slice. A rebuild's dispose only releases a geometry's GPU buffers, which
+// three uploads again the next time one is drawn, so the merged geometry outlives it.
+const playgroundGeometries = new Map<PlaygroundEquipmentKind, { frame: THREE.BufferGeometry; accent: THREE.BufferGeometry }>();
+
+function playgroundGeometriesFor(kind: PlaygroundEquipmentKind): { frame: THREE.BufferGeometry; accent: THREE.BufferGeometry } {
+  let built = playgroundGeometries.get(kind);
+  if (!built) playgroundGeometries.set(kind, built = buildPlaygroundGeometries(kind));
+  return built;
+}
+
 function buildPlaygroundGeometries(kind: PlaygroundEquipmentKind): { frame: THREE.BufferGeometry; accent: THREE.BufferGeometry } {
   switch (kind) {
     case 'tower':
@@ -506,7 +517,7 @@ export function createPlaygroundEquipmentInstances(
     const batch = items.filter((item) => item.kind === kind);
     if (!batch.length) continue;
 
-    const { frame, accent } = buildPlaygroundGeometries(kind);
+    const { frame, accent } = playgroundGeometriesFor(kind);
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x8e6b47, roughness: 0.88 });
     const accentMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,

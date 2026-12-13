@@ -419,6 +419,11 @@ export function* doorPavingJob(
       const path = doorFootpath(door, context, laid);
       if (path) lay(path);
       walls += PATH_TURNS.length;
+      // Between doors too: a block-long building's dozens of doors were a 27ms slice.
+      if (walls >= WALLS_PER_YIELD) {
+        walls = 0;
+        yield;
+      }
     }
     walls += building.ring.length + building.doors.length * 3;
     if (walls >= WALLS_PER_YIELD) {

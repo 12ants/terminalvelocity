@@ -2672,6 +2672,10 @@ function* propagateRampsAcrossJunctions(
         // street up from Klaratunneln by 3.5 m at Tegelbacken. A deck is never pulled under
         // its grade (handOn), so nothing this hands on comes back round a loop any lower.
         if (neighbour.structure === 'bridge' && baseline.has(neighbour.id)) {
+          // Counted against the slice: it sweeps the whole deck, every node of a road that
+          // meets one, and a ramp's run of nodes under a long deck was a 21ms slice
+          // counted as the ramp's few vertices.
+          sinceYield += neighbour.points.length;
           const deckHeight = currentHeights(neighbour.id)[node.vertex];
           if (deckHeight > heights[vertex] + JUNCTION_HEIGHT_EPSILON) {
             const roof = bounds ? bounds.ceiling[vertex] : Infinity;

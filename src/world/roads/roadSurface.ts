@@ -238,9 +238,10 @@ function reachOf(way: SurfaceWay): number {
  * lie a reach outside it, and the round end the clipper gives each of them cannot change
  * anything inside.
  */
-function runsByTile(ways: readonly SurfaceWay[]): Map<string, { ix: number; iz: number; runs: SurfaceWay[] }> {
+function* runsByTileJob(ways: readonly SurfaceWay[]): Generator<void, Map<string, { ix: number; iz: number; runs: SurfaceWay[] }>, void> {
   const tiles = new Map<string, { ix: number; iz: number; runs: SurfaceWay[]; open: Map<number, { last: number; points: LocalPoint[] }> }>();
   for (let wayIndex = 0; wayIndex < ways.length; wayIndex += 1) {
+    if (wayIndex % WAYS_PER_YIELD === WAYS_PER_YIELD - 1) yield;
     const way = ways[wayIndex];
     if (way.points.length < 2 || !(way.halfWidth > 0)) continue;
     const reach = reachOf(way);
@@ -275,6 +276,12 @@ function runsByTile(ways: readonly SurfaceWay[]): Map<string, { ix: number; iz: 
   }
   return tiles;
 }
+
+/** Ways cut into tiles' runs between two yields, and tiles signed: a snapshot's few
+ * thousand ways and few hundred tiles were one 15-25ms slice, the plan's begin being the
+ * one part of it that ran unsliced. */
+const WAYS_PER_YIELD = 256;
+const TILES_PER_YIELD = 48;
 
 /** `runs` widened by `extra` beyond their own width and joined: one offset per width, as
  * the clipper takes one distance a call. */
@@ -473,9 +480,20 @@ interface PlanEntry {
  * the workers or in `finish`.
  */
 export function beginRoadSurfacePlan(ways: readonly SurfaceWay[], options: RoadSurfaceOptions = {}): RoadSurfacePlanning {
+  const job = beginRoadSurfacePlanJob(ways, options);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** `beginRoadSurfacePlan` in slices: the workers are sent their tiles at its end. */
+export function* beginRoadSurfacePlanJob(
+  ways: readonly SurfaceWay[],
+  options: RoadSurfaceOptions = {},
+): Generator<void, RoadSurfacePlanning, void> {
   const { focus, cache, offload } = options;
   const byTile = new Map<string, { ix: number; iz: number; runs: SurfaceWay[]; areas: SurfaceArea[] }>();
-  for (const [key, { ix, iz, runs }] of runsByTile(ways)) byTile.set(key, { ix, iz, runs, areas: [] });
+  for (const [key, { ix, iz, runs }] of yield* runsByTileJob(ways)) byTile.set(key, { ix, iz, runs, areas: [] });
   for (const [key, { ix, iz, areas }] of areasByTile(options.areas ?? [])) {
     const tile = byTile.get(key);
     if (tile) tile.areas = areas;
@@ -484,7 +502,9 @@ export function beginRoadSurfacePlan(ways: readonly SurfaceWay[], options: RoadS
   // Every tile first, with what the cache has kept of it, so the ones it has not can be
   // sent off together; then laid out in this order, as one pass over them would have.
   const entries: PlanEntry[] = [];
+  let signed = 0;
   for (const [key, { ix, iz, runs, areas }] of byTile) {
+    if (signed++ % TILES_PER_YIELD === TILES_PER_YIELD - 1) yield;
     const box: Box = {
       minX: ix * SURFACE_TILE, minZ: iz * SURFACE_TILE, maxX: (ix + 1) * SURFACE_TILE, maxZ: (iz + 1) * SURFACE_TILE,
     };

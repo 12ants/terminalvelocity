@@ -142,41 +142,52 @@ function sectionParts(section: RailingSection, look: RailingLook): RailingPart[]
   ];
 }
 
-function batchOf(
+/** Sections laid between two yields. Each is a few matrices and parts; a near tier's
+ * guardrails along a motorway were a 21ms slice laid all at once. */
+const SECTIONS_PER_YIELD = 400;
+
+function* batchOfJob(
   name: string,
   entries: ReadonlyArray<{ section: RailingSection; look: RailingLook }>,
   meshes: ReadonlyArray<{ name: string; geometry: THREE.BufferGeometry; material: THREE.Material; perItem: number; tinted?: boolean }>,
-): RailingBatch | null {
+): Generator<void, RailingBatch | null, void> {
   if (!entries.length) return null;
   const group = new THREE.Group();
   group.name = name;
-  const items: RailingItem[] = entries.map(({ section, look }) => {
+  const items: RailingItem[] = [];
+  for (const { section, look } of entries) {
     const { foot, yaw } = sectionFrame(section);
-    return { x: foot.x, y: foot.y, z: foot.z, yaw, look, parts: sectionParts(section, look) };
-  });
+    items.push({ x: foot.x, y: foot.y, z: foot.z, yaw, look, parts: sectionParts(section, look) });
+    if (items.length % SECTIONS_PER_YIELD === 0) yield;
+  }
   const matrix = new THREE.Matrix4();
   const base = new THREE.Matrix4();
   const partMatrix = new THREE.Matrix4();
   const standing = new THREE.Quaternion();
+  const at = new THREE.Vector3();
+  const scale = new THREE.Vector3();
   const colour = new THREE.Color();
   for (const spec of meshes) {
     const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, items.length * spec.perItem);
     mesh.name = spec.name;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    items.forEach((item, index) => {
-      base.compose(new THREE.Vector3(item.x, item.y, item.z), standing.setFromAxisAngle(_up, item.yaw), _unit);
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      base.compose(at.set(item.x, item.y, item.z), standing.setFromAxisAngle(_up, item.yaw), _unit);
       for (const piece of item.parts) {
         if (piece.mesh !== spec.name) continue;
         // A part a look does not have is drawn as nothing, at the section rather than at
         // the origin: the registry measures it from its section.
-        const scale = piece.half.lengthSq() > 0 ? piece.half.clone().multiplyScalar(2) : new THREE.Vector3();
+        if (piece.half.lengthSq() > 0) scale.copy(piece.half).multiplyScalar(2);
+        else scale.set(0, 0, 0);
         partMatrix.compose(piece.centre, piece.quaternion, scale);
         matrix.multiplyMatrices(base, partMatrix);
         mesh.setMatrixAt(index * spec.perItem + piece.slot, matrix);
         if (spec.tinted) mesh.setColorAt(index * spec.perItem + piece.slot, colour.setHex(PARAPET_TONES[item.look.tone]));
       }
-    });
+      if (index % SECTIONS_PER_YIELD === SECTIONS_PER_YIELD - 1) yield;
+    }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     group.add(mesh);
@@ -184,8 +195,10 @@ function batchOf(
   return { group, items };
 }
 
+type RailingBatches = { parapet: RailingBatch | null; guardrail: RailingBatch | null };
+
 /** The railings of `entries`, one batch per look, either null where no section has it. */
-export function createRailingBatches(entries: readonly RailingEntry[]): { parapet: RailingBatch | null; guardrail: RailingBatch | null } {
+export function* createRailingBatchesJob(entries: readonly RailingEntry[]): Generator<void, RailingBatches, void> {
   const of = (style: RailingLook['style']) => entries
     .filter((entry) => entry.look.style === style)
     .flatMap((entry) => entry.sections.map((section) => ({ section, look: entry.look })));
@@ -193,15 +206,20 @@ export function createRailingBatches(entries: readonly RailingEntry[]): { parape
   const steel = new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.45, metalness: 0.7 });
   const parapets = of('parapet');
   const guardrails = of('guardrail');
-  return {
-    parapet: batchOf('world:railings:parapet', parapets, [
-      { name: 'world:railings:blocks', geometry: new THREE.BoxGeometry(1, 1, 1), material: concrete, perItem: 2, tinted: true },
-    ]),
-    guardrail: batchOf('world:railings:guardrail', guardrails, [
-      { name: 'world:railings:posts', geometry: new THREE.BoxGeometry(1, 1, 1), material: steel, perItem: 1 },
-      { name: 'world:railings:beams', geometry: beamGeometry(), material: steel, perItem: 2 },
-    ]),
-  };
+  const parapet = yield* batchOfJob('world:railings:parapet', parapets, [
+    { name: 'world:railings:blocks', geometry: new THREE.BoxGeometry(1, 1, 1), material: concrete, perItem: 2, tinted: true },
+  ]);
+  const guardrail = yield* batchOfJob('world:railings:guardrail', guardrails, [
+    { name: 'world:railings:posts', geometry: new THREE.BoxGeometry(1, 1, 1), material: steel, perItem: 1 },
+    { name: 'world:railings:beams', geometry: beamGeometry(), material: steel, perItem: 2 },
+  ]);
+  return { parapet, guardrail };
+}
+
+/** `createRailingBatchesJob` run to the end. */
+export function createRailingBatches(entries: readonly RailingEntry[]): RailingBatches {
+  const job = createRailingBatchesJob(entries);
+  for (let step = job.next(); ; step = job.next()) if (step.done) return step.value;
 }
 
 const _up = new THREE.Vector3(0, 1, 0);

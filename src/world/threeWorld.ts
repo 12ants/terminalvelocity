@@ -15,7 +15,7 @@ import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/c
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
-import { adoptTileSidewalk, beginRoadSurfacePlan, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
+import { adoptTileSidewalk, beginRoadSurfacePlanJob, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
@@ -64,7 +64,7 @@ import {
   type RailingLook,
   type RailingSection,
 } from '@/world/roads/bridgeRailings';
-import { createRailingBatches } from '@/world/roads/railingMeshes';
+import { createRailingBatchesJob } from '@/world/roads/railingMeshes';
 import {
   generateBusStops,
   type BusStopPlacement,
@@ -3776,7 +3776,7 @@ export function createThreeWorld(
       yield;
       // Begun here and finished where the surface is drawn, below: in between, the workers
       // plan its tiles while this thread draws the platforms, steps and decks.
-      const surfacePlanning = beginRoadSurfacePlan([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, areas: squares, offload: surfaceOffload });
+      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, areas: squares, offload: surfaceOffload });
       staging.surfacePlanning = surfacePlanning;
       // The map's platforms, raised by the track along them (platforms.ts).
       const platformsInRange = [
@@ -4475,7 +4475,7 @@ export function createThreeWorld(
     if (nearRailings.length) {
       yield;
       // Instanced, a prop per section, so a car can go through one (railingMeshes.ts).
-      const batches = createRailingBatches(nearRailings.map(({ road, look, sections }) => ({ id: road.id, look, sections })));
+      const batches = yield* createRailingBatchesJob(nearRailings.map(({ road, look, sections }) => ({ id: road.id, look, sections })));
       for (const batch of [batches.parapet, batches.guardrail]) {
         if (!batch) continue;
         target.add(batch.group);

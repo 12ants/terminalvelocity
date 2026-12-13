@@ -88,8 +88,10 @@ const PAINT_LIFT = 0.008;
 const STRIP_MARGIN = 0.25;
 /** Cell of the grid the ways' segments are looked up in, metres. */
 const CELL = 16;
-/** Ways planned between two yields. */
-const WAYS_PER_YIELD = 6;
+/** Samples painted (a line's sample each) between two yields. Counted in samples, not
+ * ways: six ways was a 17ms slice where they were a motorway's kilometre-long carriageways
+ * and nothing where they were cul-de-sacs. */
+const SAMPLES_PER_YIELD = 1500;
 
 /** Whether paint belongs on a way at all: something driven on. A tunnel only when it is
  * one the world draws a tube for (tunnelScope.ts); any other is never seen. */
@@ -192,8 +194,9 @@ export function* planRoadMarkingsJob(
 
   const ground = new StripBuffer();
   const raised = new StripBuffer();
+  let painted = 0;
   for (let way = 0; way < ways.length; way += 1) {
-    if (way % WAYS_PER_YIELD === WAYS_PER_YIELD - 1) yield;
+    if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
     const { road, profile } = ways[way];
     if (!takesMarkings(road, context.drivableTunnels)) continue;
     const lines = roadMarkingLines(getRoadStyle(road.kind).markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
@@ -230,6 +233,7 @@ export function* planRoadMarkingsJob(
     zs.push(road.points[last].z);
     ox.push(frames[last].offsetX);
     oz.push(frames[last].offsetZ);
+    painted += alongs.length * (lines.length + 1);
 
     const into = profile ? raised : ground;
     const heightAt = (sample: number, across: number, x: number, z: number) => (profile
