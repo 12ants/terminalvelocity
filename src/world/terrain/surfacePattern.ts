@@ -586,8 +586,13 @@ export function withSurfacePattern<T extends THREE.MeshStandardMaterial | THREE.
  * The bare ground's pattern (GROUND_PATTERN) over a standard or Lambert material, its lawn scaled
  * per vertex by the geometry's SURFACE_LAWN_ATTRIBUTE. A geometry without one grows none.
  */
-export function withGroundSurface<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
-  withSurfacePattern(material, GROUND_PATTERN);
+/** `material`'s lawn scaled per vertex by the geometry's SURFACE_LAWN_ATTRIBUTE, so polygons
+ * that differ only in how city their ground is (lawnInTown) can share a material and a mesh. */
+export function withVertexLawn<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
   material.defines = { ...material.defines, SURFACE_LAWN_ATTRIBUTE: '' };
   return material;
+}
+
+export function withGroundSurface<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
+  return withVertexLawn(withSurfacePattern(material, GROUND_PATTERN));
 }

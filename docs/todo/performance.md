@@ -45,6 +45,9 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **The main chunk is 1,263 KB again** (748 KB after the 2026-11-08 split), and three
   dynamic imports in `multiplayer/remoteAvatars.ts` split nothing because the same modules
   are imported statically.
+- **Draw calls: water is three meshes a polygon** (33 in view at Nacka) and the skyline 37;
+  landuse is one mesh a tile and pattern since 2026-12-13 (56 in view, from 154). A frame at
+  Nacka draws 625 calls in the app (shadow pass included).
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
   frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
   ranked until this exists.
@@ -129,9 +132,10 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   `FAST_WORLD_BUILD_BUDGET_MS` or the street lead further.
 - ~~**Trees are one instanced batch per kind**~~ Done 2026-12-13: lamps and trees are drawn
   a 128 m cell a batch, kept across street layers while unchanged, and built nearest first
-  after the layer goes in (`logs/2026-12-13-lamp-and-tree-cells.md`). Left: the draw calls
-  for them went from 9 to about 100 at Nacka; check on a hardware capture that per-cell
-  culling pays for that, and try 256 m cells if it does not.
+  after the layer goes in (`logs/2026-12-13-lamp-and-tree-cells.md`). Their draw calls went from
+  9 to about 100 at 128 m cells, so they are 256 m cells since the same day
+  (`logs/2026-12-13-fewer-draw-calls.md`); check on a hardware capture that per-cell culling
+  pays for what is left.
 - **The GPU upload of a swapped-in world is one frame.** The build is sliced, but its
   geometry reaches the GPU on the first frame that draws it.
 - **Two programs still link after the curtain**: the boxman's and the shadow depth

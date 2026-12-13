@@ -38,21 +38,22 @@ describe('groupIntoCells', () => {
 
 describe('planCellSwap', () => {
   it('keeps unchanged cells, builds new and changed ones nearest first, drops the emptied', () => {
+    const cell = PROP_CELL_METERS;
     const before = groupIntoCells<Item>([
       { x: 10, z: 10, v: 0 },
-      { x: 200, z: 10, v: 0 },
-      { x: 600, z: 10, v: 0 },
+      { x: cell * 1.5, z: 10, v: 0 },
+      { x: cell * 4.5, z: 10, v: 0 },
     ], sign);
-    const live = new Map([...before].map(([key, cell]) => [key, { signature: cell.signature }]));
+    const live = new Map([...before].map(([key, entry]) => [key, { signature: entry.signature }]));
     const next = groupIntoCells<Item>([
       { x: 10, z: 10, v: 0 },
-      { x: 200, z: 10, v: 1 },
-      { x: 900, z: 10, v: 0 },
-      { x: 400, z: 10, v: 0 },
+      { x: cell * 1.5, z: 10, v: 1 },
+      { x: cell * 7.5, z: 10, v: 0 },
+      { x: cell * 3.5, z: 10, v: 0 },
     ], sign);
     const plan = planCellSwap(live, next, 0, 0);
     expect(plan.keep).toHaveLength(1);
-    expect(plan.build.map((cell) => cell.items[0].x)).toEqual([200, 400, 900]);
+    expect(plan.build.map((entry) => entry.items[0].x)).toEqual([cell * 1.5, cell * 3.5, cell * 7.5]);
     expect(plan.drop).toHaveLength(1);
   });
 });
