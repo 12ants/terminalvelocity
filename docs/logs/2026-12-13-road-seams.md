@@ -116,8 +116,8 @@ Roslagstull's, Essingen's and one west of Kungsholmen. Builds took 446 s against
 over the whole set, which is noise.
 
 ```
-pnpm check      # see the PR
-pnpm test:lean  # see the PR
+pnpm check      # lint, typecheck clean; 338 files, 3961 passed, 3 skipped
+pnpm test:lean  # exit 0: the same, and 11/11 @lean (9.8 m)
 ```
 
 New test: "closes a seam a little apart at a node or a ring to the higher way, and leaves
