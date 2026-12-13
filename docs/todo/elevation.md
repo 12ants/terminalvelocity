@@ -47,6 +47,16 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 - **The datum solver still joins rails and roads** at a shared vertex, though the profile
   builder's nodes no longer do (2026-12-13). Kept apart there too, Johanneshovsbron's datum
   moved and Gullmarsplan stepped 11.5 m; see `logs/2026-12-13-road-profile-steps.md`.
+- **Gullmarsplan's roundabout decks pass 10 m under Nynäsvägen.** The ground trunk road
+  climbing to Johanneshovsbron is lifted 14 to 20 m over the ground, so the secondary decks
+  of the roundabout (layer 1) stand under it, short of clearance by up to 10 m. The lift
+  is the deck's height over a ground model that has no embankment; a fix is in how a deck's
+  lift is taken over real ground, not in the crossing rules. See
+  `logs/2026-12-13-road-snap-levels.md`.
+- **A crossing near a bridge end or a tunnel mouth lifts more than it digs.** At Bergshamra a
+  deck starting over a slip road holds the street before it 1.5 m off grade, and Riddarholmsbron
+  stands 5.4 m short over Centralbron, where lowering Centralbron's deck would clear it.
+  Kista's and Haga norra's short tubes surface under the road over them in the OSM data.
 - **Bridges are datum lines, not structures in the model.** The terrain model has no decks,
   so a bridge spans in a straight line between where its chain meets the streets; an arched
   bridge (Västerbron) is drawn flatter than it is, and a street the model has in a cut under
