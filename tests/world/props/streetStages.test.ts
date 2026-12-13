@@ -22,6 +22,15 @@ function instancePositions(mesh: THREE.InstancedMesh): THREE.Vector3[] {
   });
 }
 
+/** Every instance named `name`, across the 128 m cells lamps and trees are drawn in. */
+function instancePositionsNamed(scene: THREE.Object3D, name: string): THREE.Vector3[] {
+  const meshes: THREE.InstancedMesh[] = [];
+  scene.traverse((object) => {
+    if (object instanceof THREE.InstancedMesh && object.name === name) meshes.push(object);
+  });
+  return meshes.flatMap(instancePositions);
+}
+
 describe('street stages in a world build', () => {
   it('spends the lamp budget on the street the player is on, not the roads listed first', () => {
     const scene = new THREE.Scene();
@@ -42,9 +51,7 @@ describe('street stages in a world build', () => {
     data.roads.push(here);
     world.replace(data);
 
-    const poles = scene.getObjectByName('world:street-lights:poles') as THREE.InstancedMesh;
-    expect(poles).toBeInstanceOf(THREE.InstancedMesh);
-    const lamps = instancePositions(poles);
+    const lamps = instancePositionsNamed(scene, 'world:street-lights:poles');
     expect(lamps.length).toBe(RENDER_QUALITY.performance.streetLightInstances);
     // The street at the anchor is lit along its whole length...
     expect(lamps.filter((lamp) => Math.abs(lamp.z) < 10).length).toBeGreaterThanOrEqual(4);

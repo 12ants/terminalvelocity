@@ -1966,3 +1966,12 @@ the full suite surfaced (a devMode-gated test gap and a lazy-import timeout; see
 - (2026-12-06) Restream hysteresis (`src/game/streamRestream.ts`): the world is streamed
   afresh only once the player has moved 300 m from where the last restream was decided (or
   is 700 m from its centre), so turning round or lapping a block no longer replaces it.
+- (2026-12-13) Lamps and trees in cells (`src/world/props/propCells.ts`, `propCellLayer.ts`):
+  the street layer places them, and they are drawn a 128 m cell a batch outside it. A cell
+  whose contents are unchanged is kept from one street layer to the next; the rest are built
+  nearest first, a few a frame, after the layer goes in. Placement is clipped by whole cell.
+- (2026-12-13) Shorter build slices: the surface plan's tile filing, the deck sheets, road
+  markings, the ramp relaxation, door paving, the walkable index and the railings yield by
+  the work done rather than by a fixed count of ways; playground equipment geometry is
+  merged once per kind. A 60 s drive at 120 m/s in Node: slices over 16 ms 22 → 11-13,
+  worst slice 30.5 → 23-25 ms ([log](logs/2026-12-13-shorter-build-slices.md)).

@@ -69,12 +69,14 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   slice mid-way; a same-host repeat capture after the index landed still showed
   `worstSliceMs`/`elapsedMs` move (in the noisy, unhelpful direction), consistent with this
   sandbox's already-documented host-contention variance rather than a regression.
-- **Long single slices on real data.** The bucket merge (~135 ms) and the ramp
-  relaxation are sliced since 2026-11-01: the worst warm slice at Sergels Torg went from
-  149 ms to 28 ms (`docs/logs/2026-11-01-improvements-round.md`). Still one slice each:
-  `orderRoadDrawing` for the largest bucket (11-25 ms), the water loop's cold first run
-  (~68 ms, warm ~25 ms), `indexRoads` (11-12 ms measured here), and the deck quad
-  index's grid filing (5-20 ms in the earlier measurement).
+- **Long single slices on real data.** Re-profiled 2026-12-13 at Nacka (Node, 60 s drive at
+  120 m/s, `logs/2026-12-13-shorter-build-slices.md`): `orderRoadDrawing`, the water loop
+  and `indexRoads` no longer show among slices over 8 ms. After that day's splitting the
+  longest left are `tonedGroundPlaneGeometry` (16-24 ms, one call), Clipper's
+  `clipToExPolygons` in `partitionPolygonsJob` (12-18 ms), `revealFade.reveal` (15-16 ms),
+  `buildShoreBands` (16 ms), `closeSeamsJob` (14 ms), `splatLampLightJob` (13 ms) and the
+  occasional one-building `buildFacadeRecord` (15 ms). About a third of slices over 8 ms
+  are frames where no one function dominates.
 - ~~**A small sidewalk cut can still take about 110 ms**~~ Not worth fixing since
   2026-12-09 (`docs/logs/2026-12-09-faster-ground-and-road-build.md`): with Clipper compiled
   to WebAssembly, the strictly-simple pass in `partitionPolygons` (which splits outlines
@@ -115,12 +117,20 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   a new snapshot is the old one's ground again; carrying per-way results across snapshots
   (pavement runs, road ribbons) is the large win left, and needs a way to tell that a way
   and everything round it are unchanged between two snapshots.
+  Rechecked 2026-12-13: the pavement plan's tiles, their triangles and sidewalk pieces are
+  cached by content across snapshots now; about 80% of the misses are tiles 900-1300 m out
+  at the road reach's edge, most of the rest at the footpath reach's (~550 m). Planning a
+  tile once with every path touching it would need paths taken in to the reach plus a
+  tile's diagonal in every other stage too (profiles, junctions), for perhaps 2-3% of a
+  rebuild's CPU; not done.
 - **`perf:drive` is Node only.** It models a frame as a fixed draw cost plus the builder's
   pump; check the same drives in a browser (`perf:baseline`) and on a GPU before tuning
   `FAST_WORLD_BUILD_BUDGET_MS` or the street lead further.
-- **Trees are one instanced batch per kind**, so every tree is in every shadow pass. Per
-  cell (as the skyline is) the shadow camera would cull all but the nearest few; the props
-  registry addresses trees by batch name and index, so it moves with them.
+- ~~**Trees are one instanced batch per kind**~~ Done 2026-12-13: lamps and trees are drawn
+  a 128 m cell a batch, kept across street layers while unchanged, and built nearest first
+  after the layer goes in (`logs/2026-12-13-lamp-and-tree-cells.md`). Left: the draw calls
+  for them went from 9 to about 100 at Nacka; check on a hardware capture that per-cell
+  culling pays for that, and try 256 m cells if it does not.
 - **The GPU upload of a swapped-in world is one frame.** The build is sliced, but its
   geometry reaches the GPU on the first frame that draws it.
 - **Two programs still link after the curtain**: the boxman's and the shadow depth

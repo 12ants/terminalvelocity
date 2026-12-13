@@ -520,7 +520,9 @@ export function* planDeckSheetsJob(
       }
       walked += length;
     }
-    if (way % 8 === 7) yield;
+    // Every other way: an interchange's ramps sample a dozen decks each, and eight of
+    // them were a 20ms slice.
+    if (way % 2 === 1) yield;
   }
   const sheetOf = ways.map((_, way) => way);
   const members = ways.map((_, way) => [way]);
@@ -621,6 +623,9 @@ export function* planDeckSheetsJob(
           walkedAlong += length;
         }
       }
+      // Each way of a sheet walks every other deck in reach: an interchange's whole sheet
+      // in one slice was most of its 20ms.
+      yield;
     }
     // Footways mapped on decks of their own within reach of its outline.
     const around = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
@@ -855,6 +860,9 @@ export function* planDeckSheetsJob(
       // found for it to clear, once it is long enough to be more than a culvert.
       lift[index] = railsWholeSpan(way.road) ? Math.max(way.liftAt(found.along), RAILING_FULL_LIFT) : way.liftAt(found.along);
     }
+    // Between each stage of a sheet from here on: every one walks the whole top's
+    // vertices or edges, and together an interchange's were a 20ms slice.
+    yield;
 
     const positions: number[] = [];
     const triangles: number[] = [];
@@ -905,6 +913,7 @@ export function* planDeckSheetsJob(
     setSlabAttributes(geometry, positions.length / 3, count);
     geometry.setIndex(triangles);
     geometry.computeVertexNormals();
+    yield;
 
     // The parapet: round each loop of the outline, a little in from the edge.
     const lines: RailingLinePoint[][] = [];
@@ -945,6 +954,7 @@ export function* planDeckSheetsJob(
       }
       lines.push(line);
     }
+    yield;
     const surface: number[] = [];
     for (let at = 0; at < indices.length; at += 1) surface.push(x[indices[at]], y[indices[at]], z[indices[at]]);
     // In pairs, as the queries file them.

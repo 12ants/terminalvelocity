@@ -76,8 +76,9 @@ export interface CapsuleGrid<T> {
 export const DOOR_SPREAD = [0, (35 * Math.PI) / 180, (-35 * Math.PI) / 180];
 /** Side of a cell. A query is a line up to forty metres long, in a few cells. */
 const CELL_METERS = 32;
-/** Roads walked between two yields. */
-const ROADS_PER_SLICE = 800;
+/** Road segments filed between two yields. Counted in segments, not roads: each asks the
+ * surface plan for its pavement, and 800 roads were a 24ms slice where they were long ones. */
+const SEGMENTS_PER_SLICE = 1500;
 /** Capsules filed between two yields. */
 const CAPSULES_PER_SLICE = 3_000;
 /** Water is checked this often along the way to a hit: a lake's edge, not a ditch. */
@@ -251,8 +252,11 @@ export function* buildWalkableIndexJob(
   roadProfiles?: ReadonlyMap<string, WalkableRoadProfile>,
 ): Generator<void, WalkableIndex, void> {
   const capsules: Array<Capsule<WalkableKind>> = [];
+  let filed = 0;
   for (let index = 0; index < roads.length; index += 1) {
+    if (filed >= SEGMENTS_PER_SLICE) { filed = 0; yield; }
     const road = roads[index];
+    filed += road.points.length;
     if (isWalkable(road)) {
       const profile = roadProfiles?.get(road.id);
       if (profile?.tunnel) continue;
@@ -274,7 +278,6 @@ export function* buildWalkableIndexJob(
         });
       }
     }
-    if ((index + 1) % ROADS_PER_SLICE === 0) yield;
   }
   if (!capsules.length) return EMPTY;
   const grid = yield* buildCapsuleGridJob(capsules);
