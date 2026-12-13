@@ -1,0 +1,19 @@
+- name: Pake Web App Builder
+  # You may pin to the exact commit or the version.
+  # uses: 24863/WxReader-fish@d4712733f6a592a263aded6d81071f65c84df606
+  uses: 24863/WxReader-fish@v1.0.2
+  with:
+    # Target URL to package
+    url: https://terminalvelocity-kappa.vercel.app
+    # Application name
+    name: terminalvelocity
+    # Output directory for packages
+    output-dir: # optional, default is dist
+    # Custom app icon URL or path
+    icon: # optional
+    # Window width
+    width: # optional, default is 1200
+    # Window height
+    height: # optional, default is 780
+    # Enable debug mode
+    debug: # optional, default is false
