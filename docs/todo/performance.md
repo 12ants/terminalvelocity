@@ -118,9 +118,11 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **`perf:drive` is Node only.** It models a frame as a fixed draw cost plus the builder's
   pump; check the same drives in a browser (`perf:baseline`) and on a GPU before tuning
   `FAST_WORLD_BUILD_BUDGET_MS` or the street lead further.
-- **Trees are one instanced batch per kind**, so every tree is in every shadow pass. Per
-  cell (as the skyline is) the shadow camera would cull all but the nearest few; the props
-  registry addresses trees by batch name and index, so it moves with them.
+- ~~**Trees are one instanced batch per kind**~~ Done 2026-12-13: lamps and trees are drawn
+  a 128 m cell a batch, kept across street layers while unchanged, and built nearest first
+  after the layer goes in (`logs/2026-12-13-lamp-and-tree-cells.md`). Left: the draw calls
+  for them went from 9 to about 100 at Nacka; check on a hardware capture that per-cell
+  culling pays for that, and try 256 m cells if it does not.
 - **The GPU upload of a swapped-in world is one frame.** The build is sliced, but its
   geometry reaches the GPU on the first frame that draws it.
 - **Two programs still link after the curtain**: the boxman's and the shadow depth

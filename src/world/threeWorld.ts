@@ -52,6 +52,8 @@ import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily,
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, type StreetLightBatch } from '@/world/props/streetLightMeshes';
+import { groupIntoCells, hashMix, hashString, type PropCell } from '@/world/props/propCells';
+import { createPropCellLayer } from '@/world/props/propCellLayer';
 import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from '@/world/roads/bridgeColliders';
 import {
   createRailingMaterial,
@@ -610,6 +612,10 @@ export interface ThreeWorld {
    * on screen changed exactly when this did. A staged build changes nothing until then,
    * so the runtime re-renders its baked shadow map on this rather than on isBuilding. */
   revision(): number;
+  /** Counts each time the lamp and tree cells a street layer queued have all gone in. They
+   * come in after the layer itself, a few frames later, and the trees cast shadows, so the
+   * baked shadow map is redrawn on this too. */
+  cellRevision(): number;
   /**
    * How far the in-flight build has got, 0..1, from slices completed against the
    * estimate made when it started (see estimateBuildSteps). Capped just short of 1
@@ -1261,7 +1267,10 @@ interface StreetBuild {
    * unlettered. Staged with the signs, so a facade never loses its lettering to a sign
    * that is not on screen yet. */
   signBoards: Set<string>;
-  streetLights: StreetLightBatch | null;
+  /** The lamps and trees this build placed, by cell: drawn by the cell layers on commit,
+   * which keep every cell whose contents are unchanged from the layer before. */
+  lampCells: Map<number, PropCell<LampPlacement>> | null;
+  treeCells: Map<number, PropCell<TreePlacement>> | null;
   busStops: BusStopBatch | null;
   /** Physics collision frames harvested from the batches above as they are built. */
   props: WorldProp[];
@@ -1272,8 +1281,9 @@ interface StreetBuild {
   lamps: LampPlacement[];
   /** The lit "no" boards this build stood up, which share those lights (lampLightRig.ts). */
   boards: NoSignPlacement[];
+  /** Every lamp id this build placed, broken or not: what extinguishProp recognises as a lamp. */
+  lampIds: Set<string>;
   /** Maps stable prop id to batch instance index so broken lights can be extinguished in place. */
-  lampIndexById: Map<string, number>;
   boardIndexById: Map<string, number>;
   signalIndexById: Map<string, number>;
   pedSignalIndexById: Map<string, number>;
@@ -1284,6 +1294,33 @@ interface StreetBuild {
    * layer it was baked for, and never shown while staged. */
   lampLight: LampLightBinding | null;
 }
+
+/** Folds a lamp into its cell's signature: everything createStreetLightInstances draws from. */
+const signLamp = (hash: number, lamp: LampPlacement): number => {
+  let h = hashMix(hash, lamp.x);
+  h = hashMix(h, lamp.z);
+  h = hashMix(h, lamp.y);
+  h = hashMix(h, lamp.yaw);
+  h = hashMix(h, lamp.facing);
+  h = hashMix(h, lamp.onDeck ? 1 : 0);
+  return hashString(h, lamp.style);
+};
+
+/** Folds a tree into its cell's signature: everything createTreeInstances draws from. */
+const signTree = (hash: number, tree: TreePlacement): number => {
+  let h = hashMix(hash, tree.x);
+  h = hashMix(h, tree.z);
+  h = hashMix(h, tree.y);
+  h = hashMix(h, tree.height);
+  h = hashMix(h, tree.radius);
+  h = hashMix(h, tree.yaw);
+  h = hashMix(h, tree.tint);
+  return hashString(h, tree.kind);
+};
+
+/** Milliseconds a pump gives the lamp and tree cells while anything is queued: a cell is a
+ * millisecond or two, and the nearest go first. */
+const PROP_CELL_BUDGET_MS = 2;
 
 const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number): StreetBuild => {
   const target = new THREE.Group();
@@ -1298,14 +1335,15 @@ const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number
     noSigns: null,
     lightShadows: null,
     signBoards: new Set(),
-    streetLights: null,
+    lampCells: null,
+    treeCells: null,
     busStops: null,
     props: [],
     treeCrowns: null,
     pavements: null,
     lamps: [],
     boards: [],
-    lampIndexById: new Map(),
+    lampIds: new Set(),
     boardIndexById: new Map(),
     signalIndexById: new Map(),
     pedSignalIndexById: new Map(),
@@ -1500,6 +1538,12 @@ export function createThreeWorld(
   const skylineGroup = new THREE.Group();
   skylineGroup.name = 'world:skyline';
   scene.add(skylineGroup);
+  /** The lamp and tree cells. Outside the root, as the skyline is: they outlive the street
+   * layer and the world that placed them, a cell at a time, until what stands in them
+   * changes. */
+  const propCellGroup = new THREE.Group();
+  propCellGroup.name = 'world:prop-cells';
+  scene.add(propCellGroup);
   /** The blades round the player: outside every rebuild like the skyline, since what they
    * stand on is a grid that follows the player, not a build (grassTufts.ts). */
   const grass = createGrassLayer(lampPoolUniforms);
@@ -1542,12 +1586,16 @@ export function createThreeWorld(
    * Replaced wholesale on commit — a staged build's batches are never driven. */
   let trafficLights: TrafficLightBatch | null = null;
   let pedestrianSignals: PedestrianSignalBatch | null = null;
+  /** Every collision frame on screen: the street layer's own, and the lamp and tree cells'. */
   let props: WorldProp[] = [];
+  /** The committed street layer's frames, without the cells'. */
+  let streetProps: WorldProp[] = [];
   let treeCrowns: CrownIndex | null = null;
   let pavements: PavementIndex | null = null;
   let streetLamps: readonly LampPlacement[] = [];
   let streetBoards: readonly NoSignPlacement[] = [];
-  let lampIndexById = new Map<string, number>();
+  /** Every lamp id the committed street layer placed, broken or not. */
+  let lampIds: ReadonlySet<string> = new Set();
   let boardIndexById = new Map<string, number>();
   let signalIndexById = new Map<string, number>();
   let pedSignalIndexById = new Map<string, number>();
@@ -1565,7 +1613,6 @@ export function createThreeWorld(
   let lightShadows: LightShadowBatch | null = null;
   /** The committed build's SurfaceBuild.signBoards. */
   let signBoards: ReadonlySet<string> = new Set();
-  let streetLights: StreetLightBatch | null = null;
   let busStops: BusStopBatch | null = null;
   /** The committed build's water/foam materials — see SurfaceBuild.waterMaterials. */
   let waterMaterials: THREE.Material[] = [];
@@ -1578,6 +1625,74 @@ export function createThreeWorld(
    * its signals show the right aspect on their first frame rather than defaulting to
    * all-red for a tick. */
   let animationTime = 0;
+  /** Whether the shader warm-up has compiled each cell layer's programs: once, with the
+   * first cell, as warmShadersJob did for the whole batch when it was in the street layer. */
+  const cellsWarmed = { lamps: false, trees: false };
+  /** Patched and, the first time, compiled while off screen, so the program warmed is the
+   * one that draws it (warmShadersJob). */
+  const prepareCell = (group: THREE.Object3D, kind: keyof typeof cellsWarmed) => {
+    applyLodFade(group, propLodFade);
+    revealFade.prepare(group);
+    if (!cellsWarmed[kind] && shaderWarmup) {
+      shaderWarmup(group);
+      cellsWarmed[kind] = true;
+    }
+  };
+  const lampCells = createPropCellLayer<LampPlacement, StreetLightBatch>({
+    parent: propCellGroup,
+    // The halos ride the cinematic tier, like the light map: on the performance tier the
+    // lamps keep their plain lenses and the frame keeps its overdraw.
+    build: (lamps) => {
+      const batch = createStreetLightInstances(lamps, effective.cinematicMaterials);
+      lamps.forEach((lamp, index) => {
+        if (lamp.id && brokenLightIds.has(lamp.id)) batch.setLit(index, false);
+      });
+      if (sceneLighting) batch.setNight(sceneLighting.nightFactor);
+      batch.setTime(animationTime);
+      return batch;
+    },
+    propsOf: (batch, lamps, x, z) => streetLightProps(batch.group, lamps, x, z),
+    idsOf: (lamps) => lamps.map((lamp) => lamp.id ?? ''),
+    dispose: (batch) => disposeMeshesIn(batch.group),
+    prepare: (batch) => prepareCell(batch.group, 'lamps'),
+    onShown: (batch) => revealFade.reveal(batch.group),
+  });
+  const treeCells = createPropCellLayer<TreePlacement, { group: THREE.Group }>({
+    parent: propCellGroup,
+    build: (trees) => ({ group: createTreeInstances(trees) }),
+    propsOf: (batch, trees, x, z) => treeProps(batch.group, trees, x, z),
+    dispose: (batch) => disposeMeshesIn(batch.group),
+    prepare: (batch) => prepareCell(batch.group, 'trees'),
+    onShown: (batch) => revealFade.reveal(batch.group),
+  });
+  let cellPropsVersion = -1;
+  let cellRevision = 0;
+  /** Recollects `props` when a cell has come or gone since it was last collected: a new
+   * array, which is what tells the physics layer to adopt it. */
+  const refreshProps = () => {
+    const version = lampCells.version() * 0x10000 + treeCells.version();
+    if (version === cellPropsVersion) return;
+    cellPropsVersion = version;
+    props = streetProps.concat(lampCells.props(), treeCells.props());
+  };
+  /** Builds queued lamp and tree cells, nearest first, until `deadline`. */
+  const pumpPropCells = (deadline: number, atLeastOne: boolean) => {
+    if (!lampCells.pending() && !treeCells.pending()) return;
+    const built = lampCells.pump(deadline, atLeastOne) + treeCells.pump(deadline, atLeastOne && !lampCells.pending());
+    if (!built) return;
+    refreshProps();
+    if (!lampCells.pending() && !treeCells.pending()) {
+      cellRevision += 1;
+      note('build', () => `lamp and tree cells all in: ${[...lampCells.batches()].length} lamp, ${[...treeCells.batches()].length} tree`);
+    }
+  };
+  const flushPropCells = () => {
+    if (!lampCells.pending() && !treeCells.pending()) return;
+    lampCells.flush();
+    treeCells.flush();
+    refreshProps();
+    cellRevision += 1;
+  };
   /** Replayed into a freshly committed world's boards, as the animation time is. */
   let shadowCaster: LightShadowCaster | null = null;
   /** Slice estimate for the build currently in flight — see estimateBuildSteps. */
@@ -2027,7 +2142,7 @@ export function createThreeWorld(
     for (const material of waterMaterials) setWaterSky(material, sceneLighting);
     // The lamps are baked, not simulated: what "switching them on" means is repainting
     // one material from the same night factor everything else is shaded by.
-    streetLights?.setNight(sceneLighting.nightFactor);
+    for (const batch of lampCells.batches()) batch.setNight(sceneLighting.nightFactor);
     trafficLights?.setNight(sceneLighting.nightFactor);
     pedestrianSignals?.setNight(sceneLighting.nightFactor);
     busStops?.setNight(sceneLighting.nightFactor);
@@ -2041,7 +2156,7 @@ export function createThreeWorld(
     trafficLights?.update(animationTime);
     pedestrianSignals?.update(animationTime);
     neonSigns?.update(animationTime, sceneLighting?.nightFactor ?? 0);
-    streetLights?.setTime(animationTime);
+    for (const batch of lampCells.batches()) batch.setTime(animationTime);
     busStops?.setTime(animationTime);
     noSigns?.setTime(animationTime);
     setWindTime(animationTime);
@@ -2085,7 +2200,6 @@ export function createThreeWorld(
     noSigns = null;
     lightShadows = null;
     signBoards = new Set();
-    streetLights = null;
     busStops = null;
     // Disposed along with the meshes that held them; keeping the references would leave
     // refreshAnimation writing into materials that no longer exist on any mesh.
@@ -2149,9 +2263,10 @@ export function createThreeWorld(
 
   /** Turns off every active light channel owned by `propId` on the committed street layer. */
   const applyExtinguishToLive = (propId: string) => {
-    const lampIndex = lampIndexById.get(propId);
-    if (lampIndex !== undefined) {
-      streetLights?.setLit(lampIndex, false);
+    if (lampIds.has(propId)) {
+      // Its cell may not be built yet; one built later switches it off itself.
+      const lamp = lampCells.find(propId);
+      lamp?.batch.setLit(lamp.index, false);
       if (streetLamps.some((lamp) => lamp.id === propId)) {
         streetLamps = streetLamps.filter((lamp) => lamp.id !== propId);
       }
@@ -2187,14 +2302,23 @@ export function createThreeWorld(
     lightShadows?.setCaster(shadowCaster);
     if (sceneLighting) lightShadows?.setNight(sceneLighting.nightFactor);
     signBoards = street.signBoards;
-    streetLights = street.streetLights;
     busStops = street.busStops;
-    props = street.props;
+    lampCells.retarget(street.lampCells ?? new Map(), street.anchor.x, street.anchor.z);
+    treeCells.retarget(street.treeCells ?? new Map(), street.anchor.x, street.anchor.z);
+    streetProps = street.props;
+    cellPropsVersion = -1;
+    refreshProps();
+    {
+      const lamps = lampCells.lastRetarget();
+      const trees = treeCells.lastRetarget();
+      note('build', () => `lamp cells: ${lamps.kept} kept, ${lamps.queued} to build, ${lamps.dropped} dropped; `
+        + `tree cells: ${trees.kept} kept, ${trees.queued} to build, ${trees.dropped} dropped`);
+    }
     treeCrowns = street.treeCrowns;
     pavements = street.pavements;
     streetLamps = street.lamps;
     streetBoards = street.boards;
-    lampIndexById = street.lampIndexById;
+    lampIds = street.lampIds;
     boardIndexById = street.boardIndexById;
     signalIndexById = street.signalIndexById;
     pedSignalIndexById = street.pedSignalIndexById;
@@ -4312,7 +4436,16 @@ export function createThreeWorld(
         effective.skylineDistance + 120,
       );
     }
-    const mappedTreesPlaced = context.mappedTrees.filter((tree) => withinDrawDistance(tree, atX, atZ, propBuildRadius));
+    // Lamps and trees are clipped a whole cell at a time, every cell any part of which is in
+    // reach: clipped to the circle, every cell on its edge changed with each move of the
+    // anchor, and was built again (propCellLayer.ts); clipped by cell, a cell is the same
+    // from one street layer to the next until the player leaves it behind.
+    const propReachSq = propBuildRadius * propBuildRadius;
+    const inPropCell = (item: { x: number; z: number }) => {
+      const { cx, cz } = skylineCellOf(item.x, item.z);
+      return skylineCellDistanceSq(cx, cz, atX, atZ) <= propReachSq;
+    };
+    const mappedTreesPlaced = context.mappedTrees.filter(inPropCell);
     const scatteredTrees = context.scatteredTrees;
     // The lamps, signals, shelters, post boxes and furniture all walk the same roads, and
     // furniture also tests its clearance against them. One array for all five, because the
@@ -4702,29 +4835,25 @@ export function createThreeWorld(
       // occupancy: nothing else stands in the carriageway, and there it would crowd the
       // verge posts across the street from it (LAMP_MIN_SEPARATION).
       const onIslands = context.islands
-        .filter((island) => withinDrawDistance(island, atX, atZ, propBuildRadius))
+        .filter(inPropCell)
         .map((island) => {
           const lamp = islandLamp(island, 0);
           return { ...lamp, y: streetGroundAt(lamp.x, lamp.z) };
         });
       const lampIdOf = placedIds('street-light');
-      const keptLights = keepNearest(walked.concat(onIslands), streetAnchor, effective.streetLightInstances, propBuildRadius);
+      // Within the building draw distance still, as the signals and shelters are: a cell
+      // reaching past it is clipped there.
+      const keptLights = keepNearest(walked.concat(onIslands).filter(inPropCell), streetAnchor, effective.streetLightInstances, effective.buildingDistance);
       layer.commit(keptLights);
       const lights = keptLights.map((lamp) => ({ ...lamp, id: lampIdOf(lamp) }));
       placedLamps = lights;
       street.lamps = brokenLightIds.size ? lights.filter((lamp) => !brokenLightIds.has(lamp.id)) : lights;
+      for (const lamp of lights) street.lampIds.add(lamp.id);
       if (lights.length) {
         yield;
-        // The halos ride the cinematic tier, like the light map: on the performance tier
-        // the lamps keep their plain lenses and the frame keeps its overdraw.
-        street.streetLights = createStreetLightInstances(lights, effective.cinematicMaterials);
-        applyLodFade(street.streetLights.group, propLodFade);
-        lights.forEach((lamp, index) => {
-          street.lampIndexById.set(lamp.id, index);
-          if (brokenLightIds.has(lamp.id)) street.streetLights?.setLit(index, false);
-        });
-        target.add(street.streetLights.group);
-        street.props.push(...streetLightProps(street.streetLights.group, lights, atX, atZ));
+        // Drawn by the lamp cell layer on commit, a 128 m cell a batch: a cell whose lamps
+        // the last layer already drew is kept as it stands rather than built again.
+        street.lampCells = groupIntoCells(lights, signLamp, effective.cinematicMaterials ? 1 : 0);
       }
     }
     if (options.streetFurniture) {
@@ -4860,16 +4989,16 @@ export function createThreeWorld(
       for (let index = 0; index < scatteredTrees.length; index += 1) {
         if (index % TREES_PER_YIELD === 0) yield;
         const tree = scatteredTrees[index];
-        if (withinDrawDistance(tree, atX, atZ, propBuildRadius) && occupancy.treeStandsClear(tree)) {
+        if (inPropCell(tree) && occupancy.treeStandsClear(tree)) {
           trees.push(tree);
         }
       }
       if (trees.length) {
         yield;
-        const treeInstances = createTreeInstances(trees);
-        applyLodFade(treeInstances, propLodFade);
-        target.add(treeInstances);
-        street.props.push(...treeProps(treeInstances, trees, atX, atZ));
+        // Drawn by the tree cell layer on commit, as the lamps are: one batch per cell, so
+        // the shadow camera culls all but the cells near the player, where one batch per
+        // kind had every tree in range in every shadow pass.
+        street.treeCells = groupIntoCells(trees, signTree);
         yield;
         street.treeCrowns = buildCrownIndex(trees);
         yield;
@@ -5559,7 +5688,10 @@ export function createThreeWorld(
       currentData = data;
       skylinePlanned = false;
       startRebuildAll(data, rebuild, `new ${data.source} snapshot`);
-      if (!rebuild?.incremental) flushSkyline();
+      if (!rebuild?.incremental) {
+        flushSkyline();
+        flushPropCells();
+      }
     },
     pump(budgetMs) {
       const budget = Math.max(0, budgetMs);
@@ -5586,6 +5718,9 @@ export function createThreeWorld(
         const missingShare = Math.min(MISSING_SKYLINE_BUDGET_MS, Math.max(0, deadline - performance.now()));
         pumpMissingSkyline(performance.now() + missingShare);
       }
+      // The lamp and tree cells a street layer left queued: at least one a pump, so they
+      // come in nearest first within frames of it, whatever else is building.
+      pumpPropCells(performance.now() + Math.min(PROP_CELL_BUDGET_MS, Math.max(0, deadline - performance.now())), true);
       if (busy && performance.now() < deadline) {
         busy = scheduler.pump(deadline - performance.now());
       } else if (!busy && scheduler.isBusy()) {
@@ -5620,6 +5755,7 @@ export function createThreeWorld(
     previewing: () => previewStaging !== null,
     streetLayerCoversAnchor: () => streetShownNear(),
     revision: () => revision,
+    cellRevision: () => cellRevision,
     buildProgress() {
       if (!scheduler.isBusy()) return 1;
       return Math.min(0.99, scheduler.stepsRun() / Math.max(1, estimatedSteps));
@@ -5655,7 +5791,10 @@ export function createThreeWorld(
         queuedData = null;
       }
       if (currentData) startRebuildAll(currentData, rebuild, 'render options changed');
-      if (!rebuild?.incremental) flushSkyline();
+      if (!rebuild?.incremental) {
+        flushSkyline();
+        flushPropCells();
+      }
     },
     setSuppressedBuildings(ids) {
       if (ids.size === suppressedBuildingIds.size) {
@@ -5729,10 +5868,14 @@ export function createThreeWorld(
       if (!rebuild?.incremental) {
         scheduler.flush();
         flushSkyline();
+        flushPropCells();
       }
     },
     updateStreetDetail(rebuild) {
-      if (startStreetIfDue() && !rebuild?.incremental) scheduler.flush();
+      if (startStreetIfDue() && !rebuild?.incremental) {
+        scheduler.flush();
+        flushPropCells();
+      }
     },
     setSceneLighting(lighting) {
       sceneLighting = lighting;
@@ -5783,9 +5926,11 @@ export function createThreeWorld(
     },
     getInspectionTargets() {
       const targets: THREE.Object3D[] = [];
-      root.traverse((object) => {
+      const collect = (object: THREE.Object3D) => {
         if (object.userData[INSPECTION_USER_DATA_KEY]) targets.push(object);
-      });
+      };
+      root.traverse(collect);
+      propCellGroup.traverse(collect);
       return targets;
     },
     setRenderBudgetScale(scale) {
@@ -5815,6 +5960,9 @@ export function createThreeWorld(
       clear();
       for (const key of [...skylineMeshes.keys()]) disposeSkylineEntry(key);
       skylineGroup.removeFromParent();
+      lampCells.clear();
+      treeCells.clear();
+      propCellGroup.removeFromParent();
       for (const material of skylineMaterials) material.dispose();
       grass.dispose();
     },

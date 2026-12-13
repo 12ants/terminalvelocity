@@ -7535,7 +7535,9 @@ function WorldScene({
     // it is swapped in, so it is the swap that dirties the map, not every frame of the
     // build: that was a full shadow pass per frame for the ten seconds or so a streamed
     // world takes to assemble, whether or not anything had moved.
-    const worldRevision = world.revision();
+    // The lamp and tree cells too: they go in a few frames after the street layer that
+    // placed them, and a tree cell with no shadow under it reads as floating.
+    const worldRevision = world.revision() * 0x10000 + world.cellRevision();
     const worldChanged = worldRevision !== shadowWorldRevisionRef.current;
     if (worldChanged) sys('render', () => `shadow map redrawn: world revision ${worldRevision} swapped in`);
     shadowWorldRevisionRef.current = worldRevision;

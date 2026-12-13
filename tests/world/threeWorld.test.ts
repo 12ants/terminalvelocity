@@ -38,10 +38,29 @@ const createThreeWorld: typeof createWorld = (...args) => {
  * `source` is a string, not WorldSource, because the replace tests need two worlds whose
  * scene roots (`world:<source>`) differ by name; there is only one real source.
  */
-/** The scene's world roots: everything the world adds but its skyline and its grass, which
- * live outside the root so that a rebuild never takes them down. */
+/** The scene's world roots: everything the world adds but its skyline, its grass and its
+ * lamp and tree cells, which live outside the root so that a rebuild never takes them down. */
+const OUTSIDE_ROOT = new Set(['world:skyline', 'world:grass', 'world:prop-cells']);
 const worldRoots = (scene: THREE.Scene) =>
-  scene.children.filter((child) => child.name.startsWith('world:') && child.name !== 'world:skyline' && child.name !== 'world:grass');
+  scene.children.filter((child) => child.name.startsWith('world:') && !OUTSIDE_ROOT.has(child.name));
+
+/** Every instanced mesh named `name`: lamps and trees are drawn a 128 m cell a batch. */
+const instancedNamed = (scene: THREE.Object3D, name: string): THREE.InstancedMesh[] => {
+  const meshes: THREE.InstancedMesh[] = [];
+  scene.traverse((object) => {
+    if (object instanceof THREE.InstancedMesh && object.name === name) meshes.push(object);
+  });
+  return meshes;
+};
+
+/** Where every instance of `name` stands, across all its cells. */
+const instancePositionsNamed = (scene: THREE.Object3D, name: string): THREE.Vector3[] => {
+  const matrix = new THREE.Matrix4();
+  return instancedNamed(scene, name).flatMap((mesh) => Array.from({ length: mesh.count }, (_value, index) => {
+    mesh.getMatrixAt(index, matrix);
+    return new THREE.Vector3().setFromMatrixPosition(matrix);
+  }));
+};
 
 function worldData(source: string): WorldData {
   return {
@@ -1501,7 +1520,10 @@ describe('Three.js world geometry', () => {
     const lamps = world.getProps().filter((prop) => prop.kind === 'street-light').map((prop) => prop.position);
     const due = generateStreetLights([road], [], { spacing: STREET_LAMP_SPACING });
     const midStreet = (lamp: { x: number }) => Math.abs(lamp.x) < 220;
-    expect(lamps.filter(midStreet).map((lamp) => [lamp.x, lamp.z])).toEqual(due.filter(midStreet).map((lamp) => [lamp.x, lamp.z]));
+    // In any order: the frames come a cell at a time, not in the walk's order.
+    const byX = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1];
+    expect(lamps.filter(midStreet).map((lamp) => [lamp.x, lamp.z]).sort(byX))
+      .toEqual(due.filter(midStreet).map((lamp) => [lamp.x, lamp.z]).sort(byX));
 
     // And no tree as drawn stands in one: no trunk on its foot, no crown that comes down
     // below its lantern's cap within reach of its column.
@@ -1510,14 +1532,12 @@ describe('Three.js world geometry', () => {
     const position = new THREE.Vector3();
     const scale = new THREE.Vector3();
     const rotation = new THREE.Quaternion();
-    const instances = (name: string) => {
-      const mesh = scene.getObjectByName(name) as THREE.InstancedMesh;
-      return Array.from({ length: mesh.count }, (_value, index) => {
+    const instances = (name: string) => instancedNamed(scene, name).flatMap((mesh) =>
+      Array.from({ length: mesh.count }, (_value, index) => {
         mesh.getMatrixAt(index, matrix);
         matrix.decompose(position, rotation, scale);
         return { x: position.x, y: position.y, z: position.z, radius: scale.x, height: scale.y };
-      });
-    };
+      }));
     const cones = instances('world:trees:needleleaf');
     const spheres = instances('world:trees:broadleaf');
     const trunks = instances('world:trees:trunks');
@@ -1574,15 +1594,9 @@ describe('Three.js world geometry', () => {
     const lamps = world.getProps().filter((prop) => prop.kind === 'street-light').map((prop) => prop.position);
     expect(lamps.length).toBeGreaterThan(3);
     for (const lamp of lamps) expect(covers(lamp.x, lamp.z)).toBe(false);
-    const trunks = scene.getObjectByName('world:trees:trunks') as THREE.InstancedMesh;
-    expect(trunks.count).toBeGreaterThan(50);
-    const matrix = new THREE.Matrix4();
-    const position = new THREE.Vector3();
-    for (let index = 0; index < trunks.count; index += 1) {
-      trunks.getMatrixAt(index, matrix);
-      position.setFromMatrixPosition(matrix);
-      expect(covers(position.x, position.z)).toBe(false);
-    }
+    const trunks = instancePositionsNamed(scene, 'world:trees:trunks');
+    expect(trunks.length).toBeGreaterThan(50);
+    for (const position of trunks) expect(covers(position.x, position.z)).toBe(false);
   });
 
   it('lays only the stretch of a ramp that is on the ground into the surface, and rounds its junction', () => {
@@ -2616,14 +2630,12 @@ describe('Three.js world geometry', () => {
     });
     world.replace(data);
 
-    const trunks = scene.getObjectByName('world:trees:trunks') as THREE.InstancedMesh | undefined;
-    expect(trunks?.count).toBeGreaterThan(20);
+    const trunks = instancePositionsNamed(scene, 'world:trees:trunks');
+    expect(trunks.length).toBeGreaterThan(20);
 
     // A wood extrudes into a solid bank 0.6-1.1m tall. Planting at y=0 would bury
     // every trunk inside the very polygon that placed it.
-    const matrix = new THREE.Matrix4();
-    trunks!.getMatrixAt(0, matrix);
-    expect(new THREE.Vector3().setFromMatrixPosition(matrix).y).toBeGreaterThan(0.6);
+    expect(trunks[0].y).toBeGreaterThan(0.6);
   });
 
   it('controls procedural street lights independently from mapped street furniture', () => {
@@ -3300,11 +3312,9 @@ describe('Three.js world geometry', () => {
       );
       world.replace(data);
 
-      const trunks = scene.getObjectByName('world:trees:trunks') as THREE.InstancedMesh;
-      expect(trunks.count).toBe(1);
-      const matrix = new THREE.Matrix4();
-      trunks.getMatrixAt(0, matrix);
-      expect(new THREE.Vector3().setFromMatrixPosition(matrix).x).toBeCloseTo(30, 3);
+      const trunks = instancePositionsNamed(scene, 'world:trees:trunks');
+      expect(trunks).toHaveLength(1);
+      expect(trunks[0].x).toBeCloseTo(30, 3);
       const footprints = world.getTunnelFootprints()!;
       for (const lamp of world.getStreetLamps()) expect(footprints.at(lamp.x, lamp.z)).toBeNull();
     });
@@ -3488,8 +3498,7 @@ describe('Three.js world geometry', () => {
         { id: 'beside-it', kind: 'tree', point: { x: 70, z: 10 }, properties: { leaf_type: 'broadleaved' } },
       );
       world.replace(data);
-      const trunks = scene.getObjectByName('world:trees:trunks') as THREE.InstancedMesh;
-      expect(trunks.count).toBe(1);
+      expect(instancePositionsNamed(scene, 'world:trees:trunks')).toHaveLength(1);
     });
 
     it('draws no track without rail lines', () => {
@@ -3636,7 +3645,51 @@ describe('Three.js world geometry', () => {
       expect(Math.min(...lampXs(world))).toBeGreaterThanOrEqual(0);
       // One street layer on screen, the old one gone with everything in it.
       expect(scene.getObjectsByProperty('name', 'world:street')).toHaveLength(1);
-      expect(scene.getObjectsByProperty('name', 'world:street-lights')).toHaveLength(1);
+      // And the lamp cells behind them gone too: none left standing out of the new reach.
+      for (const lamp of instancePositionsNamed(scene, 'world:street-lights:poles')) expect(lamp.x).toBeGreaterThanOrEqual(0);
+    });
+
+    it('keeps the lamp cells the next street layer draws the same, and builds only the rest, nearest first', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(longStreet());
+      const before = new Set(instancedNamed(scene, 'world:street-lights:poles'));
+      expect(before.size).toBeGreaterThan(1);
+      const lines: string[] = [];
+      world.setLogSink((_category, message) => lines.push(message));
+
+      world.setAnchor(300, 0);
+      const cellRevision = world.cellRevision();
+      world.updateStreetDetail({ incremental: true });
+      let guard = 0;
+      while (!lines.some((line) => line.startsWith('street layer swapped in')) && guard < 100_000) {
+        world.pump(0);
+        guard += 1;
+      }
+      // Swapped in with its lamps queued, not built: the street layer only placed them.
+      const retarget = lines.find((line) => line.startsWith('lamp cells:'));
+      expect(retarget).toMatch(/lamp cells: [1-9]\d* kept, [1-9]\d* to build/);
+      expect(world.cellRevision()).toBe(cellRevision);
+      while (world.cellRevision() === cellRevision && guard < 100_000) {
+        world.pump(0);
+        guard += 1;
+      }
+      expect(world.cellRevision()).toBe(cellRevision + 1);
+
+      const after = instancedNamed(scene, 'world:street-lights:poles');
+      const kept = after.filter((mesh) => before.has(mesh));
+      expect(kept.length).toBeGreaterThan(0);
+      expect(kept.length).toBeLessThan(after.length);
+      // Every lamp the layer placed is drawn once, kept cell or new.
+      const drawn = instancePositionsNamed(scene, 'world:street-lights:poles').map((at) => `${at.x.toFixed(2)},${at.z.toFixed(2)}`).sort();
+      expect(drawn).toEqual(world.getStreetLamps().map((lamp) => `${lamp.x.toFixed(2)},${lamp.z.toFixed(2)}`).sort());
+      // And the physics frames point at the meshes on screen, kept or new.
+      const live = new Set(after);
+      for (const prop of world.getProps().filter((entry) => entry.kind === 'street-light')) {
+        for (const part of prop.parts) {
+          if (part.mesh.name === 'world:street-lights:poles') expect(live.has(part.mesh as THREE.InstancedMesh)).toBe(true);
+        }
+      }
     });
 
     it('leaves the street as it is while the player stays near where it was built', () => {
@@ -3732,16 +3785,26 @@ describe('Three.js world geometry', () => {
 
       // Live street immediately drops it from rig candidates and zeroes its bulb aLit.
       expect(world.getStreetLamps().some((lamp) => lamp.id === target.id)).toBe(false);
-      const liveBulbs = scene.getObjectByName('world:street-lights:bulbs') as THREE.InstancedMesh;
-      expect(liveBulbs.geometry.getAttribute('aLit').getX(0)).toBe(0);
+      const litAt = (lamp: { x: number; z: number }) => {
+        const matrix = new THREE.Matrix4();
+        for (const bulbs of instancedNamed(scene, 'world:street-lights:bulbs')) {
+          const poles = bulbs.parent!.getObjectByName('world:street-lights:poles') as THREE.InstancedMesh;
+          for (let index = 0; index < poles.count; index += 1) {
+            poles.getMatrixAt(index, matrix);
+            const at = new THREE.Vector3().setFromMatrixPosition(matrix);
+            if (Math.hypot(at.x - lamp.x, at.z - lamp.z) < 1e-3) return bulbs.geometry.getAttribute('aLit').getX(index);
+          }
+        }
+        return null;
+      };
+      expect(litAt(target)).toBe(0);
 
       // Once the staged rebuild commits (and back at origin), the broken lamp stays dark.
       while (world.pump(1_000)) { /* finish staged street */ }
       world.setAnchor(0, 0);
       world.updateStreetDetail();
       expect(world.getStreetLamps().some((lamp) => lamp.id === target.id)).toBe(false);
-      const rebuiltBulbs = scene.getObjectByName('world:street-lights:bulbs') as THREE.InstancedMesh;
-      expect(Array.from(rebuiltBulbs.geometry.getAttribute('aLit').array)).toContain(0);
+      expect(litAt(target)).toBe(0);
     });
 
     it('builds a first world\'s street layer before it goes in, having none to keep up', () => {
