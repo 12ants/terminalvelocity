@@ -540,26 +540,48 @@ function addPitchedRoof(out: Buffers, building: SkylineBuilding): void {
  * One cell's buildings as a single indexed geometry: walls, then roofs (12 vertex
  * attributes total, well under WebGL2's 16-attribute guarantee).
  */
-export function buildSkylineGeometry(
-  buildings: readonly SkylineBuilding[],
-  options: { faceBuildings?: number[]; roofs?: boolean } = {},
-): THREE.BufferGeometry | null {
-  const { faceBuildings, roofs = true } = options;
-  const out: Buffers = {
-    positions: [], normals: [], colors: [], pos: [], grid: [], window: [], extra: [],
-    frame: [], lit: [], door: [], ground: [], trim: [], index: [],
+/** One cell's geometry, built one building at a time by `addSkylineBuilding` so a cell
+ * with more buildings than fit in a frame's budget can be spread across several (see
+ * `beginSkylineGeometry`/`finishSkylineGeometry` in threeWorld.ts's `buildSkylineCell`) —
+ * a single dense central-Stockholm cell cost up to 58 ms built whole. */
+export interface SkylineGeometryBuild {
+  out: Buffers;
+  faceBuildings: number[];
+}
+
+export function beginSkylineGeometry(): SkylineGeometryBuild {
+  return {
+    out: {
+      positions: [], normals: [], colors: [], pos: [], grid: [], window: [], extra: [],
+      frame: [], lit: [], door: [], ground: [], trim: [], index: [],
+    },
+    faceBuildings: [],
   };
-  buildings.forEach((building, buildingIndex) => {
-    if (building.ring.length < 3 || !(building.height > 0)) return;
-    const before = out.index.length;
-    addWalls(out, building);
-    addUndersideCap(out, building);
-    if (!roofs) {
-      // Nothing.
-    } else if (building.pitched) addPitchedRoof(out, building);
-    else addFlatRoof(out, building);
-    if (faceBuildings) for (let face = before; face < out.index.length; face += 3) faceBuildings.push(buildingIndex);
-  });
+}
+
+/** Adds one building's walls, underside and roof to a geometry build in progress. */
+export function addSkylineBuilding(
+  build: SkylineGeometryBuild,
+  buildingIndex: number,
+  building: SkylineBuilding,
+  roofs = true,
+): void {
+  if (building.ring.length < 3 || !(building.height > 0)) return;
+  const { out, faceBuildings } = build;
+  const before = out.index.length;
+  addWalls(out, building);
+  addUndersideCap(out, building);
+  if (!roofs) {
+    // Nothing.
+  } else if (building.pitched) addPitchedRoof(out, building);
+  else addFlatRoof(out, building);
+  for (let face = before; face < out.index.length; face += 3) faceBuildings.push(buildingIndex);
+}
+
+/** Turns a finished geometry build into a mesh-ready buffer geometry, or null if every
+ * building in it was skipped (too few ring points, non-positive height). */
+export function finishSkylineGeometry(build: SkylineGeometryBuild): THREE.BufferGeometry | null {
+  const out = build.out;
   if (!out.index.length) return null;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(out.positions, 3));
@@ -578,6 +600,19 @@ export function buildSkylineGeometry(
   geometry.setIndex(vertices > 65_535 ? new THREE.Uint32BufferAttribute(out.index, 1) : new THREE.Uint16BufferAttribute(out.index, 1));
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+/** Builds a whole cell's geometry in one call: callers with no need to spread the work
+ * across slices (tests, shaderWarmup's dummy cell, the near tier's facade-cap fallback). */
+export function buildSkylineGeometry(
+  buildings: readonly SkylineBuilding[],
+  options: { faceBuildings?: number[]; roofs?: boolean } = {},
+): THREE.BufferGeometry | null {
+  const { faceBuildings, roofs = true } = options;
+  const build = beginSkylineGeometry();
+  buildings.forEach((building, buildingIndex) => addSkylineBuilding(build, buildingIndex, building, roofs));
+  if (faceBuildings) faceBuildings.push(...build.faceBuildings);
+  return finishSkylineGeometry(build);
 }
 
 const glsl = (value: number) => value.toFixed(4);

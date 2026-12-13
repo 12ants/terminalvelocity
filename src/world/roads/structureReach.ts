@@ -8,7 +8,7 @@
  * inside the draw reach, this module walks shared endpoints across bridges (plus their
  * abutting ground ramps) and rail lines out to a generous structural cap inside the snapshot.
  */
-import { createSpatialGrid } from '@/world/spatialGrid';
+import { createSpatialGridJob } from '@/world/spatialGrid';
 import { railAsRoad } from '@/world/rails/railStyle';
 import { roadReaches } from './roadClearance';
 import type { LocalPoint, WorldRailway, WorldRoad } from '@/world/types';
@@ -43,7 +43,7 @@ interface EndpointRef {
   point: LocalPoint;
 }
 
-function buildEndpointGrid(
+function* buildEndpointGridJob(
   ways: ReadonlyArray<{ points: readonly LocalPoint[] }>,
   snapMeters: number,
 ) {
@@ -54,7 +54,7 @@ function buildEndpointGrid(
     refs.push({ index, point: pts[0] });
     refs.push({ index, point: pts[pts.length - 1] });
   }
-  return createSpatialGrid(refs, (ref) => ({
+  return yield* createSpatialGridJob(refs, (ref) => ({
     minX: ref.point.x - snapMeters,
     maxX: ref.point.x + snapMeters,
     minZ: ref.point.z - snapMeters,
@@ -83,8 +83,7 @@ export function* extendConnectedBridgeChainsJob(
   if (!queue.length) {
     return allRoads.filter((_, index) => included.has(index));
   }
-  yield;
-  const grid = buildEndpointGrid(allRoads, BRIDGE_SNAP_METERS);
+  const grid = yield* buildEndpointGridJob(allRoads, BRIDGE_SNAP_METERS);
   const visitedBridges = new Set<number>(queue);
   const snapSq = BRIDGE_SNAP_METERS * BRIDGE_SNAP_METERS;
   const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
@@ -141,8 +140,7 @@ export function* extendConnectedRailChainsJob(
     queue.push(i);
   }
   if (!queue.length) return [];
-  yield;
-  const grid = buildEndpointGrid(allRails, RAIL_SNAP_METERS);
+  const grid = yield* buildEndpointGridJob(allRails, RAIL_SNAP_METERS);
   const snapSq = RAIL_SNAP_METERS * RAIL_SNAP_METERS;
   const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   let processed = 0;
