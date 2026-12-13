@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 
 import {
+  addSkylineBuilding,
+  beginSkylineGeometry,
   buildSkylineGeometry,
   createSkylineMaterial,
+  finishSkylineGeometry,
   genericSkylineWalls,
   simpleSkylineWalls,
   SKYLINE_CELL_METERS,
@@ -177,6 +180,27 @@ describe('buildingSkyline', () => {
     expect(buildSkylineGeometry([])).toBeNull();
     expect(buildSkylineGeometry([building([{ x: 0, z: 0 }, { x: 1, z: 0 }])])).toBeNull();
     expect(buildSkylineGeometry([building(square(0, 0, 10), { height: 0 })])).toBeNull();
+  });
+
+  it('builds the same geometry one building at a time as it does in one call, however the work is split', () => {
+    const buildings = [
+      building(square(0, 0, 10)),
+      building([{ x: 0, z: 0 }, { x: 1, z: 0 }]), // skipped: no area, same as the whole-cell builder skips it
+      building(square(30, 0, 12), { height: 6 }),
+      building(square(60, 0, 8), { height: 20, minHeight: 4 }),
+    ];
+    const faces: number[] = [];
+    const whole = buildSkylineGeometry(buildings, { faceBuildings: faces })!;
+
+    // One at a time, as a dense cell resumed across several slices would be.
+    const build = beginSkylineGeometry();
+    buildings.forEach((one, index) => addSkylineBuilding(build, index, one));
+    const sliced = finishSkylineGeometry(build)!;
+
+    expect(build.faceBuildings).toEqual(faces);
+    expect(Array.from(sliced.getAttribute('position').array)).toEqual(Array.from(whole.getAttribute('position').array));
+    expect(Array.from(sliced.getAttribute('aSkyGrid').array)).toEqual(Array.from(whole.getAttribute('aSkyGrid').array));
+    expect(Array.from(sliced.getIndex()!.array)).toEqual(Array.from(whole.getIndex()!.array));
   });
 
   it('is one program on either side of the fade, lit as the facades are, through the hour uniforms', () => {

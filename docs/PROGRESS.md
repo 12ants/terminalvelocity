@@ -1982,3 +1982,13 @@ the full suite surfaced (a devMode-gated test gap and a lazy-import timeout; see
   tile under the surface patterns too (the town's lawn share per vertex), and lamps and
   trees are in 256 m cells. A frame in the app at Nacka: 737 → 625 draw calls, 387 → 293
   geometries, 70 → 71 programs ([log](logs/2026-12-13-fewer-draw-calls.md)).
+- (2026-12-13) Dense-area build slices: Sergels Torg (central Stockholm) was much worse
+  than Nacka's usual benchmark spot. A sidewalk/carriageway check now caches each road's
+  line segments instead of rebuilding them per call, and the road-elevation index's
+  spatial-grid build is sliced instead of run whole. Worst build slice at Sergels Torg:
+  57-100 ms → 47 ms ([log](logs/2026-12-13-dense-area-slices.md)).
+- (2026-12-13) The skyline's own geometry build (walls, roofs) is sliced building by
+  building for a stale cell being rebuilt, not just its facade records; a cell with no
+  mesh at all yet still finishes in one call, so a collider is never left with nothing
+  visual over it. Sergels Torg's worst skyline-pump time: 22.6-57.8 ms → 8.5-17.3 ms
+  ([log](logs/2026-12-13-skyline-slicing.md)).

@@ -28,8 +28,11 @@ import { upwardTriangles } from '@/world/roads/drawnSurface';
 import { roadEndpointExtension } from '@/world/roads/roadRibbon';
 import { createFacadeRenderer, type TerminalVelocityFacadeRenderer } from '@/world/buildings/facadeRenderer';
 import {
+  addSkylineBuilding,
+  beginSkylineGeometry,
   buildSkylineGeometry,
   createSkylineMaterial,
+  finishSkylineGeometry,
   simpleSkylineWalls,
   SKYLINE_CELL_METERS,
   skylineCellDistanceSq,
@@ -37,6 +40,7 @@ import {
   skylineCellOf,
   skylineWallsOf,
   type SkylineBuilding,
+  type SkylineGeometryBuild,
   type SkylineWall,
 } from '@/world/buildings/buildingSkyline';
 import { applyLodFade, createLodFadeUniforms, LOD_FADE_BAND, setLodFade, withLodFade } from '@/world/render/lodFade';
@@ -899,6 +903,9 @@ const FACADE_RECORD_CHUNK = 4;
 /** Milliseconds of skyline facade records solved between two yields: some twenty
  * buildings (buildFacadeRecord without the street, 50-100us each in Node). */
 const SKYLINE_RECORD_SLICE_MS = 1.5;
+/** Milliseconds of skyline geometry (walls, roofs) built between two yields: a dense
+ * central-Stockholm cell cost up to 58ms built whole, well past any frame's budget. */
+const SKYLINE_GEOMETRY_SLICE_MS = 3;
 const BUILDING_MESH_CHUNK = 16;
 
 /** Holds the buildings, roofs and facades. Swapped as a unit so a rebuild of just this
@@ -1567,6 +1574,11 @@ export function createThreeWorld(
   for (const material of skylineMaterials) sharedMaterials.add(material);
   const skylineMeshes = new Map<number, SkylineEntry>();
   let skylineEpoch = 0;
+  /** A cell's geometry build in progress, kept across pumps when a dense cell has more
+   * buildings than fit SKYLINE_GEOMETRY_SLICE_MS: one central-Stockholm cell cost up to
+   * 58ms built whole. Keyed by cell, not cell.key, since a stale cell dropped from the
+   * queue (skylineStale) must not resume into a signature it no longer matches. */
+  const skylinePartials = new Map<SkylineCell, { build: SkylineGeometryBuild; next: number; preferFull: boolean }>();
   /** Visible cells with no skyline mesh at all yet, nearest first: filled ahead of surface
    * and street jobs so newly entered areas show buildings right away. */
   let missingSkylineQueue: SkylineCell[] = [];
@@ -2804,15 +2816,26 @@ export function createThreeWorld(
     return false;
   };
 
-  /** Builds (or rebuilds) one cell's skyline mesh. The one it replaces, if any, stays on
-   * screen until this moment, so a new snapshot never blanks a cell while it is redone. */
-  const buildSkylineCell = (data: WorldData, cell: SkylineCell, isEdge = false) => {
+  /** Builds (or rebuilds) one cell's skyline mesh, up to `deadline`; returns whether it
+   * finished. A cell with more buildings than fit one slice resumes from where it left
+   * off on the next call (skylinePartials), and the mesh it replaces, if any, stays on
+   * screen until it is finished, so a new snapshot never blanks a cell while it is redone. */
+  const buildSkylineCell = (data: WorldData, cell: SkylineCell, isEdge = false, deadline = Infinity): boolean => {
     const preferFull = isEdge || nearCells.has(cell.key);
-    const faces: number[] = [];
-    const geometry = buildSkylineGeometry(
-      cell.metrics.map((metric) => skylineBuildingFor(data, metric.building, preferFull)),
-      { faceBuildings: faces },
-    );
+    let partial = skylinePartials.get(cell);
+    if (!partial || partial.preferFull !== preferFull) {
+      partial = { build: beginSkylineGeometry(), next: 0, preferFull };
+      skylinePartials.set(cell, partial);
+    }
+    while (partial.next < cell.metrics.length) {
+      const metric = cell.metrics[partial.next];
+      addSkylineBuilding(partial.build, partial.next, skylineBuildingFor(data, metric.building, preferFull));
+      partial.next += 1;
+      if (partial.next < cell.metrics.length && performance.now() >= deadline) return false;
+    }
+    skylinePartials.delete(cell);
+    const faces = partial.build.faceBuildings;
+    const geometry = finishSkylineGeometry(partial.build);
     const contextCount = preferFull || effective.matchedSkyline ? cellFullContextCount(data, cell) : 0;
     disposeSkylineEntry(cell.key);
     let mesh: THREE.Mesh | null = null;
@@ -2851,6 +2874,7 @@ export function createThreeWorld(
     if (nearCells.has(cell.key)) applySkylineVisibility();
     else if (mesh) mesh.visible = true;
     if (mesh && mesh.visible) revealFade.reveal(mesh);
+    return true;
   };
 
   /**
@@ -2907,6 +2931,7 @@ export function createThreeWorld(
     skylineQueue = [];
     if (!data || !skylineShown()) {
       for (const key of [...skylineMeshes.keys()]) disposeSkylineEntry(key);
+      skylinePartials.clear();
       return;
     }
     const cells = skylineCellsFor(data);
@@ -2940,6 +2965,13 @@ export function createThreeWorld(
     wanted.sort((a, b) => a.rank - b.rank);
     missingSkylineQueue = missing.map(({ cell }) => cell);
     skylineQueue = wanted.map(({ cell }) => cell);
+    // Drop any cell's build in progress that the fresh plan no longer wants: its data or
+    // position moved on, so resuming it would waste the slice on a cell nothing will show.
+    if (skylinePartials.size) {
+      const stillWanted = new Set(missingSkylineQueue);
+      for (const cell of skylineQueue) stillWanted.add(cell);
+      for (const cell of skylinePartials.keys()) if (!stillWanted.has(cell)) skylinePartials.delete(cell);
+    }
     const total = missingSkylineQueue.length + skylineQueue.length;
     if (total) note('build', () => `skyline: ${total} cells to build (${missingSkylineQueue.length} missing) round ${spot(anchorX, anchorZ)}`);
   };
@@ -2954,6 +2986,11 @@ export function createThreeWorld(
     cells: Map<number, SkylineCell>,
     deadline: number,
     atLeastOne: boolean,
+    // True only for a queue of cells with no mesh at all yet: forces the first cell past
+    // the deadline so a collider is never left standing in empty air. A stale/rebuild
+    // cell's old mesh stays on screen until the new one replaces it (buildSkylineCell's
+    // own comment), so that queue is let through sliced even when atLeastOne is set.
+    guaranteeVisible: boolean,
   ): number => {
     let built = 0;
     while (queue.length && (performance.now() < deadline || (atLeastOne && built === 0))) {
@@ -2961,15 +2998,26 @@ export function createThreeWorld(
       const onEdge = nearCells.has(cell.key) && nearCellOnEdge(cell.cx, cell.cz, nearLodX, nearLodZ, nearLodRadius);
       // Queued against an older snapshot, or already built since: skip it.
       if (cells.get(cell.key) !== cell || !skylineStale(cell, data, onEdge)) {
+        skylinePartials.delete(cell);
         queue.shift();
         continue;
       }
       // Its records solved first, as far as the deadline allows: the cell waits at the
-      // front of the queue for the next call to finish them. One that must be built now is.
+      // front of the queue for the next call to finish them. One that must be built now
+      // is — records are cheap (SKYLINE_RECORD_SLICE_MS's own note), so forcing them
+      // through on a forced call, even for a stale/rebuild cell, is never the slow part;
+      // without this a forced call with an already-past deadline (flushSkyline's -Infinity)
+      // would see every uncached building trip the deadline check at once and never cache
+      // any of them, making no progress call after call.
       const buildings = cell.metrics.map(({ building }) => building);
-      if (!prepareSkylineRecords(data, buildings, atLeastOne && built === 0 ? Infinity : deadline)) break;
+      const forceRecords = atLeastOne && built === 0;
+      if (!prepareSkylineRecords(data, buildings, forceRecords ? Infinity : deadline)) break;
+      // Its geometry too, a dense cell's own slice at a time: still at the front of the
+      // queue (and keeping its partial build) until a call finishes it. Only forced past
+      // the deadline for guaranteeVisible's cells, whose first slice can cost tens of ms.
+      const forceGeometry = guaranteeVisible && forceRecords;
+      if (!buildSkylineCell(data, cell, onEdge, forceGeometry ? Infinity : deadline)) break;
       queue.shift();
-      buildSkylineCell(data, cell, onEdge);
       built += 1;
     }
     return built;
@@ -2991,13 +3039,14 @@ export function createThreeWorld(
       const front = missingSkylineQueue[0];
       const onEdge = nearCells.has(front.key) && nearCellOnEdge(front.cx, front.cz, nearLodX, nearLodZ, nearLodRadius);
       if (cells.get(front.key) === front && skylineStale(front, data, onEdge) && !skylineMeshes.has(front.key)) break;
+      skylinePartials.delete(front);
       missingSkylineQueue.shift();
     }
     if (!missingSkylineQueue.length) return;
     const nearest = missingSkylineQueue[0];
     const inColliderReach = skylineCellDistanceSq(nearest.cx, nearest.cz, anchorX, anchorZ) <= COLLIDER_PRIORITY_RADIUS ** 2;
     if (!inColliderReach && performance.now() >= deadline) return;
-    const built = drainSkylineQueue(missingSkylineQueue, data, cells, deadline, inColliderReach);
+    const built = drainSkylineQueue(missingSkylineQueue, data, cells, deadline, inColliderReach, true);
     skylineBuiltSincePlan += built;
     if (!missingSkylineQueue.length && !skylineQueue.length && skylineBuiltSincePlan) {
       note('build', () => `skyline: ${skylineBuiltSincePlan} cells built, ${skylineMeshes.size} standing`);
@@ -3011,9 +3060,11 @@ export function createThreeWorld(
     const data = latestSkylineData();
     if (!data) return;
     const cells = skylineCellsFor(data);
-    let built = drainSkylineQueue(missingSkylineQueue, data, cells, deadline, atLeastOne);
+    let built = drainSkylineQueue(missingSkylineQueue, data, cells, deadline, atLeastOne, true);
     if (!missingSkylineQueue.length) {
-      built += drainSkylineQueue(skylineQueue, data, cells, deadline, atLeastOne && built === 0);
+      // A stale cell's old mesh stays shown until this rebuild finishes, so it never
+      // needs the missing queue's forced-complete guarantee: never Infinity here.
+      built += drainSkylineQueue(skylineQueue, data, cells, deadline, atLeastOne && built === 0, false);
     }
     skylineBuiltSincePlan += built;
     if (!missingSkylineQueue.length && !skylineQueue.length && skylineBuiltSincePlan) {
@@ -3049,8 +3100,7 @@ export function createThreeWorld(
       if (skylineCellDistanceSq(cell.cx, cell.cz, next.x, next.z) > reachSq) continue;
       const buildings = cell.metrics.map(({ building }) => building);
       while (!prepareSkylineRecords(data, buildings, performance.now() + SKYLINE_RECORD_SLICE_MS)) yield;
-      yield;
-      buildSkylineCell(data, cell);
+      while (!buildSkylineCell(data, cell, false, performance.now() + SKYLINE_GEOMETRY_SLICE_MS)) yield;
     }
   }
 
@@ -3080,8 +3130,7 @@ export function createThreeWorld(
       if (skylineCellDistanceSq(cell.cx, cell.cz, anchorX, anchorZ) > reachSq) continue;
       const buildings = cell.metrics.map(({ building }) => building);
       while (!prepareSkylineRecords(data, buildings, performance.now() + SKYLINE_RECORD_SLICE_MS)) yield;
-      yield;
-      buildSkylineCell(data, cell, isEdge);
+      while (!buildSkylineCell(data, cell, isEdge, performance.now() + SKYLINE_GEOMETRY_SLICE_MS)) yield;
     }
   }
 
