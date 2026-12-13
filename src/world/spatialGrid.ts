@@ -78,16 +78,35 @@ export interface SpatialGrid<T> {
   forEachNear(box: Bounds, visit: (item: T) => void): void;
 }
 
+/** Items bounded or filed between two yields of createSpatialGridJob. A filed item costs a
+ * few bucket pushes; a hundred thousand road quads in one go were a 20-55 ms slice on a
+ * central-Stockholm build. */
+const GRID_ITEMS_PER_YIELD = 4_000;
+
+/** `createSpatialGridJob` run to the end, for the callers that are not in a build job. */
 export function createSpatialGrid<T>(
   items: readonly T[],
   boundsOf: (item: T) => Bounds | null,
   options: SpatialGridOptions,
 ): SpatialGrid<T> {
+  const job = createSpatialGridJob(items, boundsOf, options);
+  for (let step = job.next(); ; step = job.next()) if (step.done) return step.value;
+}
+
+export function* createSpatialGridJob<T>(
+  items: readonly T[],
+  boundsOf: (item: T) => Bounds | null,
+  options: SpatialGridOptions,
+): Generator<void, SpatialGrid<T>, void> {
   const cellMeters = options.cellMeters;
   const maxCellsPerItem = options.maxCellsPerItem ?? DEFAULT_MAX_CELLS_PER_ITEM;
   const cellIndexAt = (value: number) => Math.floor(value / cellMeters);
 
-  const boxes = items.map(boundsOf);
+  const boxes: Array<Bounds | null> = new Array(items.length);
+  for (let index = 0; index < items.length; index += 1) {
+    boxes[index] = boundsOf(items[index]);
+    if (index % GRID_ITEMS_PER_YIELD === GRID_ITEMS_PER_YIELD - 1) yield;
+  }
   let minCellX = 0;
   let maxCellX = -1;
   let minCellZ = 0;
@@ -146,6 +165,7 @@ export function createSpatialGrid<T>(
         else cells.set(key, [item]);
       }
     }
+    if (index % GRID_ITEMS_PER_YIELD === GRID_ITEMS_PER_YIELD - 1) yield;
   }
 
   return {

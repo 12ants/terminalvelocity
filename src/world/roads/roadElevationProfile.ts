@@ -11,7 +11,7 @@
  * applied on top of whichever baseline (terrain-cleared) height the lower road already has.
  */
 import { roadRibbonFrames, extendRoadEndpoints, ribbonQuadCut, roadEndpointExtension } from './roadRibbon';
-import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
+import { createSpatialGrid, createSpatialGridJob, type SpatialGrid } from '@/world/spatialGrid';
 import {
   buildTerrainIndex,
   terrainBreaksAmong,
@@ -2933,7 +2933,7 @@ function* surfaceQuadIndexJob(profiles: Map<string, RoadElevationProfile>, margi
     roadIds.fill(owners[index], at, at + count);
     at += count;
   }
-  const grid = createSpatialGrid(
+  const grid = yield* createSpatialGridJob(
     Array.from({ length: quads }, (_, quad) => quad),
     (quad) => ({ minX: boxes[quad * 4], maxX: boxes[quad * 4 + 1], minZ: boxes[quad * 4 + 2], maxZ: boxes[quad * 4 + 3] }),
     { cellMeters: ELEVATION_QUERY_CELL_METERS, maxCellsPerItem: ELEVATION_QUERY_MAX_CELLS_PER_QUAD },
