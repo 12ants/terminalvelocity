@@ -70,8 +70,9 @@ const TURN_COST = 1;
  * pavement, not on the grass short of it (pathLinks.ts' STREET_OVERLAP). */
 const PATH_OVERLAP = 0.6;
 /** Walls and doors checked between two yields, each door counted as three walls for its three
- * directions. */
-const WALLS_PER_YIELD = 200;
+ * directions. A dense block's buildings are small enough that this budget, tuned for a
+ * suburb, let a run of them add up to a 30-40 ms slice before it ever tripped. */
+const WALLS_PER_YIELD = 60;
 
 /**
  * What a strip or a path can be grown to, from the surface plan's ways: a carriageway with

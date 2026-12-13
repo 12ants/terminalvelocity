@@ -41,7 +41,10 @@ const CEILING_JOIN_BAND = 1;
  * end to end share a line across the roof, and neither steps down at it. */
 const CEILING_END_INSET = 0.25;
 const CEILING_CELL = 32;
-const CEILINGS_PER_YIELD = 64;
+/** Ceiling segments between two yields, each paying its own grid lookup in ceilingYield:
+ * a few long ceilings at a busy junction were a 40-60 ms slice, never once yielding, since
+ * the old count was by ceiling rather than by the segments inside them. */
+const CEILING_SEGMENTS_PER_YIELD = 64;
 
 /** The tube's own light, as a shade multiplying its colour: what is left between two
  * fittings, what one adds right under it, and the reach of its pool along the road and
@@ -376,11 +379,18 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   yield;
 
   const yieldsAt = ceilingYield(plan.ceilings);
+  let ceilingSegments = 0;
   for (let at = 0; at < plan.ceilings.length; at += 1) {
-    if (at % CEILINGS_PER_YIELD === CEILINGS_PER_YIELD - 1) yield;
     const ceiling = plan.ceilings[at];
     const drop = (x: number, y: number, z: number) => y - yieldsAt(at, x, y, z);
     for (let index = 1; index < ceiling.points.length; index += 1) {
+      // By segment, not by ceiling: a junction's few ceilings can carry most of a tube's
+      // length between them, each vertex paying its own grid lookup (ceilingYield).
+      ceilingSegments += 1;
+      if (ceilingSegments >= CEILING_SEGMENTS_PER_YIELD) {
+        ceilingSegments = 0;
+        yield;
+      }
       const a = ceiling.points[index - 1];
       const b = ceiling.points[index];
       const length = Math.hypot(b.x - a.x, b.z - a.z);
