@@ -3133,6 +3133,7 @@ export function createThreeWorld(
         drivableTunnel: (road) => drivableTunnels.has(road.id) || isRailTunnel(road),
         boundaryEdge,
         carriageway: (road) => !railIds.has(road.id),
+        track: (road) => railIds.has(road.id),
       })
       : null;
     /** The ground opened over this build's tunnel cuttings, or null with none. */

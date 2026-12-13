@@ -40,9 +40,13 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   (Johanneshovsbron at layer 4) climb at 20 to 36% where the deck fill is taken over the
   ground; taken in the world it was smooth but stepped 20 m at Skanstull's tube portal. See
   `logs/2026-12-12-complex-road-profiles.md`.
-- **Profiles near Gullmarsplan depend on the snapshot's centre**, by up to 1.9 m: lift and
-  pin chains over a kilometre long reach the snapshot edge, where a junction loses arms.
-  Everywhere else surveyed the heights are identical from shifted centres.
+- **Profiles near Gullmarsplan and Skanstull depend on the snapshot's centre**, by up to 0.8 m
+  and 1.5 m: lift and pin chains over a kilometre long reach the snapshot edge, where a
+  junction loses arms. Everywhere else surveyed the heights are identical from shifted
+  centres.
+- **The datum solver still joins rails and roads** at a shared vertex, though the profile
+  builder's nodes no longer do (2026-12-13). Kept apart there too, Johanneshovsbron's datum
+  moved and Gullmarsplan stepped 11.5 m; see `logs/2026-12-13-road-profile-steps.md`.
 - **Bridges are datum lines, not structures in the model.** The terrain model has no decks,
   so a bridge spans in a straight line between where its chain meets the streets; an arched
   bridge (Västerbron) is drawn flatter than it is, and a street the model has in a cut under
