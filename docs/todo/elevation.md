@@ -47,16 +47,33 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 - **The datum solver still joins rails and roads** at a shared vertex, though the profile
   builder's nodes no longer do (2026-12-13). Kept apart there too, Johanneshovsbron's datum
   moved and Gullmarsplan stepped 11.5 m; see `logs/2026-12-13-road-profile-steps.md`.
-- **Gullmarsplan's roundabout decks pass 10 m under Nynäsvägen.** The ground trunk road
-  climbing to Johanneshovsbron is lifted 14 to 20 m over the ground, so the secondary decks
-  of the roundabout (layer 1) stand under it, short of clearance by up to 10 m. The lift
-  is the deck's height over a ground model that has no embankment; a fix is in how a deck's
-  lift is taken over real ground, not in the crossing rules. See
-  `logs/2026-12-13-road-snap-levels.md`.
-- **A crossing near a bridge end or a tunnel mouth lifts more than it digs.** At Bergshamra a
-  deck starting over a slip road holds the street before it 1.5 m off grade, and Riddarholmsbron
-  stands 5.4 m short over Centralbron, where lowering Centralbron's deck would clear it.
-  Kista's and Haga norra's short tubes surface under the road over them in the OSM data.
+- **Gullmarsplan's roundabout decks pass 10 m under Nynäsvägen.** Johanneshovsbron's deck
+  (layer 4) is filled at about 23 m over its datum all along. Its datum is not a straight
+  line: flat at 37 m for the first 20 m off the Gullmarsplan hill, then falling to 11 m over
+  the water. So the deck rises with the hill to 58 m where 49 m clears what is under it, and
+  Nynäsvägen, a ground way continuing off it, is lifted 14 to 20 m. The roundabout's
+  secondary decks (layer 1) then stand up to 10 m under it. Filling the deck in the world
+  instead (the hull of target plus datum) made it worse: a stacked deck climbed at 455% and
+  another stood 22 m short, so the fix is in the datum or in how stacked decks read each
+  other, not in the fill alone. See `logs/2026-12-13-road-snap-levels.md`.
+- **A crossing near a bridge end or a tunnel mouth lifts more than it digs.** Each is a short
+  way that cannot reach a clearance within its grade, so it stands short:
+  - At Bergshamra a deck that starts over a slip road holds the street before it 1.5 m off
+    grade, where digging the slip road would clear it.
+  - Riddarholmsbron stands 5.4 m short over Centralbron, where lowering Centralbron's deck
+    would clear it.
+  - At Kista, Haga norra (1.9 m) and Karolinska (2.0 m) a tube surfaces right under or beside
+    the road over it in the OSM data. Danvik's 36 m tube and Täby's tubes (3.2 m) cannot get
+    deep enough between their portals.
+- **A slip road out of a dug approach meets a deck 0.4 m below it** at Roslagstull, where
+  the E20 slip roads come up out of their cuttings onto the ramp bridges.
+- **The road survey is a scratch tool.** The places surveyed since 2026-12-12 (about 170
+  across greater Stockholm, from Södertälje to Arlanda) were built in Node by a harness that
+  fetches live tiles and decodes the elevation in Chromium, and measured for steps between
+  joined ways, junctions off grade, steep lifts, clearance shortfalls and buried ways. Kept
+  as a script (`scripts/`), it would catch a regression like the node snap's before a
+  player does. It counts a merge of two tubes as a crossing short of clearance (Södra
+  länken under Gullmarsplan).
 - **Bridges are datum lines, not structures in the model.** The terrain model has no decks,
   so a bridge spans in a straight line between where its chain meets the streets; an arched
   bridge (Västerbron) is drawn flatter than it is, and a street the model has in a cut under
