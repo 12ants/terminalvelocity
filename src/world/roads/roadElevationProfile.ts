@@ -613,6 +613,7 @@ const NODE_INDEX_ROADS_PER_SLICE = 2_000;
 function* createNodeIndexJob(
   roads: WorldRoad[],
   notNodes?: ReadonlyMap<number, ReadonlySet<number>>,
+  track?: (roadIndex: number) => boolean,
 ): Generator<void, NodeLookup, void> {
   const cellOf = (value: number) => Math.floor(value / JUNCTION_CELL_METERS);
   // Packing offset: keeps a negative cell index (the world origin is a spawn point, not a
@@ -652,6 +653,10 @@ function* createNodeIndexJob(
         if (!bucket) continue;
         for (const node of bucket) {
           if (node.roadIndex === excludeRoadIndex) continue;
+          // A train line and a street join at nothing but a level crossing, where both are at
+          // grade anyway: a rail tunnel's vertex falling within the snap of a street's end
+          // eight metres over it, as at Slussen, carried the tube's dig up into the street.
+          if (track && track(node.roadIndex) !== track(excludeRoadIndex)) continue;
           const other = roads[node.roadIndex].points[node.vertex];
           if (Math.abs(other.x - point.x) > JUNCTION_SNAP_METERS) continue;
           if (Math.abs(other.z - point.z) > JUNCTION_SNAP_METERS) continue;
@@ -1465,6 +1470,8 @@ export function* buildRoadElevationProfilesJob(
      * never are; the caller leaves out what else is not, rails. Without it, every road but
      * a path is. */
     carriageway?: (road: WorldRoad) => boolean;
+    /** Which ways carry trains: they meet each other at nodes, and never a road. */
+    track?: (road: WorldRoad) => boolean;
   } = {},
 ): Generator<void, Map<string, RoadElevationProfile>, void> {
   const clearance = options.clearance ?? CROSSING_VERTICAL_CLEARANCE;
@@ -1515,7 +1522,9 @@ export function* buildRoadElevationProfilesJob(
   const needsNodes = roads.some((road, position) => hasSeparationEvidence(index.infos[position])
     || options.waterDeck?.carries(road) || options.drivableTunnel?.(road));
   const isCarriageway = (road: WorldRoad) => getRoadFamily(road.kind) !== 'path' && (options.carriageway?.(road) ?? true);
-  const nodesAt: NodeLookup | null = needsNodes ? yield* createNodeIndexJob(roads, inserted) : null;
+  const trackFlags = options.track ? roads.map((road) => options.track!(road)) : null;
+  const isTrack = trackFlags ? (position: number) => trackFlags[position] : undefined;
+  const nodesAt: NodeLookup | null = needsNodes ? yield* createNodeIndexJob(roads, inserted, isTrack) : null;
   /** Ways a junction can be pinned on: carriageways on the ground, not a pier and not a
    * tunnel dug along its whole length. Paths are left to follow what they join. */
   const pinnableCache = new Int8Array(roads.length);
@@ -1682,10 +1691,12 @@ export function* buildRoadElevationProfilesJob(
       floor: floor.map((value, position) => Math.max(value, worldFloor[position])),
     };
   };
+  /** The road's height with nothing but its lifts: before its digs and its pins hold it. */
+  const liftedHeights = (roadId: string): number[] => maxTwoPass(rawTarget.get(roadId)!, segLengths.get(roadId)!, gradeOf(roadId));
   /** The road's height before its pins hold it. */
   const unpinnedHeights = (roadId: string): number[] => {
     const lengths = segLengths.get(roadId)!;
-    const smoothedTarget = maxTwoPass(rawTarget.get(roadId)!, lengths, gradeOf(roadId));
+    const smoothedTarget = liftedHeights(roadId);
     const smoothedCap = erodedCap(roadId, lengths);
     return smoothedTarget.map((value, position) => Math.min(value, smoothedCap[position]));
   };
@@ -1922,7 +1933,7 @@ export function* buildRoadElevationProfilesJob(
   yield;
   const relaxation = {
     roads, index, nodesAt, roadById, roadIndexById, baseline, rawTarget, rawCap, pins, offGround, deep, ensure,
-    unpinnedHeights, pinBounds, pinned, currentHeights, forgetBounds,
+    liftedHeights, unpinnedHeights, pinBounds, pinned, currentHeights, forgetBounds,
   };
   yield* propagateRampsAcrossJunctions(relaxation, offGround);
   yield;
@@ -2331,6 +2342,7 @@ interface RelaxationState {
   offGround: Set<string>;
   deep: Set<string>;
   ensure: (roadId: string) => void;
+  liftedHeights: (roadId: string) => number[];
   unpinnedHeights: (roadId: string) => number[];
   pinBounds: (roadId: string) => { ceiling: number[]; floor: number[] } | null;
   pinned: (heights: number[], bounds: { ceiling: number[]; floor: number[] } | null) => number[];
@@ -2384,7 +2396,7 @@ function* propagateRampsAcrossJunctions(
 ): Generator<void, void, void> {
   const {
     roads, index, nodesAt, roadById, roadIndexById, baseline, rawTarget, rawCap, pins, offGround, deep, ensure,
-    unpinnedHeights, pinBounds, pinned, currentHeights, forgetBounds,
+    liftedHeights, unpinnedHeights, pinBounds, pinned, currentHeights, forgetBounds,
   } = state;
   if (!nodesAt) return;
   const seeded = new Set(seeds);
@@ -2403,7 +2415,15 @@ function* propagateRampsAcrossJunctions(
   for (const road of roads) if (seeded.has(road.id)) enqueue(road.id);
 
   /** A pin's bound handed on to the neighbour at `vertex`: true if it moved. */
-  const handOn = (neighbourId: string, vertex: number, height: number, side: 'high' | 'low'): boolean => {
+  const handOn = (neighbourId: string, vertex: number, wanted: number, side: 'high' | 'low'): boolean => {
+    // A ceiling never holds a road under both its grade and its own dig. Nothing needs it
+    // to: it is handed on to bring a road down to a junction or a portal, which is at grade
+    // or dug, and a road that may not be dug is laid at its grade whatever it says. Unbounded,
+    // it ran away round loops of ways that climb steeply over their datum: each pin is eroded
+    // at the grade over the ground and in the world both, so a ceiling taken round a loop
+    // that climbs more than its grade allows came back lower than it left. Round Essingeleden's
+    // decks and tubes on Stora Essingen it went 464 m down.
+    const height = side === 'high' ? Math.max(wanted, Math.min(baseline.get(neighbourId)![vertex], rawCap.get(neighbourId)![vertex])) : wanted;
     let pin = pins.get(neighbourId);
     const current = pin ? pin[side][vertex] : side === 'high' ? Infinity : -Infinity;
     if (side === 'high' ? height >= current - JUNCTION_HEIGHT_EPSILON : height <= current + JUNCTION_HEIGHT_EPSILON) return false;
@@ -2441,21 +2461,51 @@ function* propagateRampsAcrossJunctions(
     const free = unpinnedHeights(roadId);
     const bounds = pinBounds(roadId);
     const heights = pinned(free, bounds);
+    const lifted = liftedHeights(roadId);
     const base = baseline.get(roadId)!;
     const position = roadIndexById.get(roadId)!;
     for (let vertex = 0; vertex < road.points.length; vertex += 1) {
       const lift = heights[vertex] - base[vertex];
       // A pin that holds this road here holds whatever it joins here too: handed back, it
       // brings the bridge an approach was lifted for down to the junction, not just the
-      // approach, which would otherwise step down off the bridge's end.
-      const ceiling = bounds && bounds.ceiling[vertex] < free[vertex] - JUNCTION_HEIGHT_EPSILON ? bounds.ceiling[vertex] : null;
-      const floor = bounds && bounds.floor[vertex] > free[vertex] + JUNCTION_HEIGHT_EPSILON ? bounds.floor[vertex] : null;
-      if (Math.abs(lift) <= JUNCTION_HEIGHT_EPSILON && ceiling === null && floor === null) continue;
+      // approach, which would otherwise step down off the bridge's end. Binding over its floor
+      // as well as its own height: a tube dug under its portal is held at its grade there by
+      // its ceiling against the floor the street out of it hands it, and kept to itself, the
+      // street lifted to the deck at its other end stood 1.7 m over the portal at Skanstull.
+      const ceiling = bounds && bounds.ceiling[vertex] < Math.max(free[vertex], bounds.floor[vertex]) - JUNCTION_HEIGHT_EPSILON
+        ? bounds.ceiling[vertex]
+        : null;
+      // Under what its lifts ask of it here, held by its dig or a pin: where it meets a deck
+      // over it, the two have to settle between them where they meet (below).
+      const held = heights[vertex] < lifted[vertex] - JUNCTION_HEIGHT_EPSILON;
+      // What the road stands at, where a floor lifts it: under its ceiling, where the two
+      // cross, as they do where the ground climbs faster than a road may either climb or be
+      // dug. Handed its floor instead, the tube it runs into from a junction on a slope of 23%
+      // by Hammarby came up a metre over the street's end.
+      const floor = bounds && bounds.floor[vertex] > free[vertex] + JUNCTION_HEIGHT_EPSILON ? heights[vertex] : null;
+      if (Math.abs(lift) <= JUNCTION_HEIGHT_EPSILON && ceiling === null && floor === null && !held) continue;
       for (const node of nodesAt(road.points[vertex], position, vertex)) {
         const neighbour = index.roads[node.roadIndex];
         let moved = false;
         if (ceiling !== null && baseline.has(neighbour.id)) moved = handOn(neighbour.id, node.vertex, ceiling, 'high') || moved;
         if (floor !== null && baseline.has(neighbour.id)) moved = handOn(neighbour.id, node.vertex, floor, 'low') || moved;
+        // A deck over this road where they meet: the road comes up to it, as far as its pins
+        // let it, and the deck comes down the rest. A dig is never carried into a deck, so a
+        // road dug towards one comes up instead, as Klaratunneln's approach does to
+        // Centralbron's upper deck; but a tube is never lifted over its grade, and a street
+        // dug at one end climbs no faster than its grade from it. Brought only so far as
+        // that, Söderleden's portal stood under the deck it runs out onto at Slussen by the
+        // deck's whole lift, Essingeleden's by 4.5 m, and the decks at the end of a short
+        // street up from Klaratunneln by 3.5 m at Tegelbacken. A deck is never pulled under
+        // its grade (handOn), so nothing this hands on comes back round a loop any lower.
+        if (neighbour.structure === 'bridge' && baseline.has(neighbour.id)) {
+          const deckHeight = currentHeights(neighbour.id)[node.vertex];
+          if (deckHeight > heights[vertex] + JUNCTION_HEIGHT_EPSILON) {
+            const roof = bounds ? bounds.ceiling[vertex] : Infinity;
+            if (deckHeight > roof + JUNCTION_HEIGHT_EPSILON) moved = handOn(neighbour.id, node.vertex, roof, 'high') || moved;
+            if (handOn(roadId, vertex, Math.min(deckHeight, roof), 'low')) enqueue(roadId);
+          }
+        }
         if (lift > JUNCTION_HEIGHT_EPSILON) {
           ensure(neighbour.id);
           if (!baseline.has(neighbour.id)) continue;
@@ -2467,32 +2517,32 @@ function* propagateRampsAcrossJunctions(
         } else if (lift < -JUNCTION_HEIGHT_EPSILON) {
           ensure(neighbour.id);
           if (!baseline.has(neighbour.id)) continue;
-          // A deck is never dug: this road comes up to it instead. Capped, its floor still
-          // held it at grade at the node, but the cap eroded at the grade across the rest of
-          // it and flattened all of it onto the ground, as Centralbron's upper deck was where
-          // Klaratunneln's approach meets it, with the ramp joining it still up in the air.
-          if (neighbour.structure === 'bridge') {
-            const deckHeight = currentHeights(neighbour.id)[node.vertex];
-            if (handOn(roadId, vertex, deckHeight, 'low')) enqueue(roadId);
-            continue;
-          }
-          const cap = rawCap.get(neighbour.id)!;
-          // A road already dug as deep by another tunnel still joins this one's approaches:
-          // its cutting is opened all the same. A carriageway only: a footpath or an archway
-          // meeting the ramp is not a way into the tunnel, and spreading through them opened
-          // every footpath underpass and courtyard arch the dig reached over the ground. (A
-          // deck was left above: marked, it was given a cutting along it.)
-          const joinsDeep = deep.has(roadId) && !deep.has(neighbour.id)
-            && neighbour.structure !== 'tunnel' && getRoadFamily(neighbour.kind) !== 'path';
-          if (joinsDeep) {
-            deep.add(neighbour.id);
-            moved = true;
-          }
-          if (heights[vertex] < cap[node.vertex] - JUNCTION_HEIGHT_EPSILON) {
-            cap[node.vertex] = heights[vertex];
-            moved = true;
+          // A deck is never dug (above): capped, its floor still held it at grade at the node,
+          // but the cap eroded at the grade across the rest of it and flattened all of it onto
+          // the ground, as Centralbron's upper deck was where Klaratunneln's approach meets it,
+          // with the ramp joining it still up in the air.
+          if (neighbour.structure !== 'bridge') {
+            const cap = rawCap.get(neighbour.id)!;
+            // A road already dug as deep by another tunnel still joins this one's approaches:
+            // its cutting is opened all the same. A carriageway only: a footpath or an archway
+            // meeting the ramp is not a way into the tunnel, and spreading through them opened
+            // every footpath underpass and courtyard arch the dig reached over the ground. (A
+            // deck was left above: marked, it was given a cutting along it.)
+            const joinsDeep = deep.has(roadId) && !deep.has(neighbour.id)
+              && neighbour.structure !== 'tunnel' && getRoadFamily(neighbour.kind) !== 'path';
+            if (joinsDeep) {
+              deep.add(neighbour.id);
+              moved = true;
+            }
+            if (heights[vertex] < cap[node.vertex] - JUNCTION_HEIGHT_EPSILON) {
+              cap[node.vertex] = heights[vertex];
+              moved = true;
+            }
           }
         }
+        // Whatever moved the neighbour, a ceiling handed to a deck included: left out of the
+        // queue, a deck given one here never brought it along to its far end, and the deck
+        // beyond stood 6.4 m over it at Essingen.
         if (!moved) continue;
         offGround.add(neighbour.id);
         enqueue(neighbour.id);

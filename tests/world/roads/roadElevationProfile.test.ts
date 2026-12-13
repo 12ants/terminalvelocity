@@ -1269,4 +1269,73 @@ describe('ground junctions', () => {
     expect(heightNear(profiles, 'tube', 140, 0)).toBeCloseTo(heightNear(profiles, 'link', 140, 0), 2);
     expect(heightNear(profiles, 'tube', 300, 0)).toBeLessThan(ROAD_BASE_ELEVATION - 1);
   });
+
+  it('brings a deck down to the portal of the tube it runs straight into', () => {
+    // Söderleden out of its tunnel onto the bridge at Slussen: the tube came up to its grade
+    // at the portal and no further, and the deck stood its full lift over it there.
+    const west = way('west', [[-200, 0], [0, 0]], { kind: 'trunk' });
+    const deck = way('deck', [[0, 0], [60, 0]], { kind: 'trunk', structure: 'bridge', layer: 1 });
+    const tube = way('tube', [[60, 0], [300, 0]], { kind: 'trunk', structure: 'tunnel', layer: -1 });
+    const profiles = buildRoadElevationProfiles([west, deck, tube], [], { drivableTunnel: (road) => road.id === 'tube' });
+    expect(heightNear(profiles, 'deck', 60, 0)).toBeCloseTo(heightNear(profiles, 'tube', 60, 0), 2);
+    expect(heightNear(profiles, 'deck', 0, 0)).toBeCloseTo(heightNear(profiles, 'west', 0, 0), 2);
+    expect(heightNear(profiles, 'tube', 200, 0)).toBeLessThan(ROAD_BASE_ELEVATION - 1);
+  });
+
+  it('carries a portal\'s hold on along a deck to the deck beyond it', () => {
+    // Essingeleden's decks on Stora Essingen: the deck at the portal was brought down to it,
+    // but never relaxed along its length afterwards, and the deck beyond stood 6.4 m over its
+    // far end.
+    const west = way('west', [[-200, 0], [0, 0]], { kind: 'motorway' });
+    const far = way('far', [[0, 0], [30, 0]], { kind: 'motorway', structure: 'bridge', layer: 1 });
+    const near = way('near', [[30, 0], [60, 0]], { kind: 'motorway', structure: 'bridge', layer: 1 });
+    const tube = way('tube', [[60, 0], [300, 0]], { kind: 'motorway', structure: 'tunnel', layer: -1 });
+    const profiles = buildRoadElevationProfiles([west, far, near, tube], [], { drivableTunnel: (road) => road.id === 'tube' });
+    expect(heightNear(profiles, 'far', 30, 0)).toBeCloseTo(heightNear(profiles, 'near', 30, 0), 2);
+    expect(heightNear(profiles, 'near', 60, 0)).toBeCloseTo(heightNear(profiles, 'tube', 60, 0), 2);
+  });
+
+  it('meets a tube and the decks at the two ends of a short street between them', () => {
+    // At Tegelbacken a street 35 m long is dug at one end for a tunnel's approach and runs
+    // onto two decks at the other. It cannot climb from the one to the other in its length,
+    // and whichever end it met, it stepped at the other: the decks stood 3.5 m over it.
+    const tube = way('tube', [[-300, 0], [0, 0]], { kind: 'secondary', structure: 'tunnel', layer: -1 });
+    const street = way('street', [[0, 0], [35, 0]], { kind: 'secondary' });
+    const deck = way('deck', [[35, 0], [200, 0]], { kind: 'trunk', structure: 'bridge', layer: 1 });
+    const twin = way('twin', [[35, 0], [200, 10]], { kind: 'trunk', structure: 'bridge', layer: 1 });
+    const beyond = way('beyond', [[200, 0], [200, 10], [400, 5]], { kind: 'trunk' });
+    const under = way('under', [[60, -100], [60, 100]]);
+    const profiles = buildRoadElevationProfiles([tube, street, deck, twin, beyond, under], [], { drivableTunnel: (road) => road.id === 'tube' });
+    const end = heightNear(profiles, 'street', 35, 0);
+    expect(heightNear(profiles, 'deck', 35, 0)).toBeCloseTo(end, 2);
+    expect(heightNear(profiles, 'twin', 35, 0)).toBeCloseTo(end, 2);
+    expect(heightNear(profiles, 'street', 0, 0)).toBeCloseTo(heightNear(profiles, 'tube', 0, 0), 2);
+  });
+
+  it('keeps a street out of a portal at the tube\'s height there, lifted to a deck beyond it', () => {
+    // Skanstull: a short street from a tube's portal to a deck. Lifted to the deck, it handed
+    // the tube its floor, the tube's ceiling held the tube at its grade, and the street stood
+    // 1.7 m over the portal.
+    const tube = way('tube', [[-300, 0], [0, 0]], { kind: 'trunk', structure: 'tunnel', layer: -2 });
+    const street = way('street', [[0, 0], [20, 0]], { kind: 'trunk' });
+    const deck = way('deck', [[20, 0], [200, 0]], { kind: 'trunk', structure: 'bridge', layer: 1 });
+    const under = way('under', [[100, -100], [100, 100]]);
+    const beyond = way('beyond', [[200, 0], [400, 0]], { kind: 'trunk' });
+    const profiles = buildRoadElevationProfiles([tube, street, deck, under, beyond], [], { drivableTunnel: (road) => road.id === 'tube' });
+    expect(heightNear(profiles, 'street', 0, 0)).toBeCloseTo(heightNear(profiles, 'tube', 0, 0), 2);
+    expect(heightNear(profiles, 'street', 20, 0)).toBeCloseTo(heightNear(profiles, 'deck', 20, 0), 2);
+  });
+
+  it('does not join a rail tunnel to a street whose end falls on one of its vertices', () => {
+    // Eight metres under Slussen a rail tunnel has a vertex within the node snap of a
+    // street's end: joined there, the tube's dig was carried up into the street.
+    const rail = way('rail', [[-200, 0], [0, 0], [200, 0]], { kind: 'subway', width: 6, structure: 'tunnel', layer: -3 });
+    const street = way('street', [[0, 0.3], [0, 150]], { kind: 'minor' });
+    const other = way('other', [[-80, 150], [0, 150], [80, 150]], { kind: 'minor' });
+    const options = { drivableTunnel: (road: WorldRoad) => road.id === 'rail', track: (road: WorldRoad) => road.id === 'rail' };
+    const profiles = buildRoadElevationProfiles([rail, street, other], [], options);
+    expect(heightNear(profiles, 'rail', 0, 0)).toBeLessThan(-TUNNEL_DEPTH + 1e-3);
+    expect(heightNear(profiles, 'street', 0, 0.3)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    expect(profiles.get('street')?.tunnel).toBeUndefined();
+  });
 });
