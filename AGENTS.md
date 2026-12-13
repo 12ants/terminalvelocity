@@ -87,6 +87,7 @@ pnpm test:all             # check + test:e2e: ask first
 pnpm screenshot [out] [ms] # headless screenshot of a running `pnpm dev`
 pnpm perf:build           # headless world-build benchmark from the shipped tile cache
 pnpm perf:drive           # simulated drive: does the world keep up at a speed (--speed m/s)
+pnpm road:survey          # road heights at real places: steps, shortfalls, junctions off grade
 pnpm perf:baseline        # frame-time capture against a running `pnpm dev`
 pnpm prefetch:world       # refresh vendor/worldcache (offline vector and elevation tiles)
 pnpm build:release        # what Vercel builds: precomputed start areas, then vite build

@@ -21,6 +21,7 @@
     "test:all": "pnpm run check && pnpm run test:e2e",
     "perf:baseline": "node scripts/perf-baseline.mjs",
     "perf:build": "node scripts/bench-world-build.mjs",
+    "road:survey": "node scripts/road-survey.mjs",
     "perf:drive": "node scripts/bench-world-drive.mjs",
     "perf:stream": "node scripts/bench-world-stream.mjs",
     "prefetch:world": "node scripts/prefetch-world.mjs",

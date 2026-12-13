@@ -140,6 +140,13 @@ Four separate budgets, each with its own knob:
 - `pnpm perf:drive -- --speed <m/s>` (`scripts/bench-world-drive.mjs`) — a drive simulated
   frame by frame in Node: whether the world and the street layer keep up at that speed, and
   what the builder costs the frames. No browser needed.
+- `pnpm road:survey -- [set|place|lng,lat ...]` (`scripts/road-survey.mjs`) — builds the
+  world at real places on real ground in Node and measures the road profiles: steps between
+  joined ways, junctions off grade, steep lifts, crossings short of clearance, buried ways.
+  Sets are `named` (the default), `north`, `south`, `centre`, `outer`, `grid` and `all`;
+  `--radius`, `--notes` and `--json <file>` tune it. Tiles it fetches and the elevation it
+  decodes (in Chromium) are kept under `.cache/road-survey`, so a second run is offline.
+  Compare a change against `main` with it before and after.
 
 The screenshot scripts and the baseline default to `http://127.0.0.1:3000`, where
 `pnpm dev` serves; set `TERMINALVELOCITY_URL` (or `--base-url` for the baseline) to point them

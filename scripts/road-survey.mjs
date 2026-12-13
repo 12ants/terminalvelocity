@@ -1,0 +1,413 @@
+#!/usr/bin/env node
+// scripts/road-survey.mjs
+//
+// Builds the world at a set of places in Node, on real ground, and measures what the road
+// elevation profiles got wrong: ways that meet at a node at different heights (steps),
+// street junctions standing off the ground, lifts steeper than a ramp, crossings short of
+// clearance, ground ways sunk under the ground, and NaN heights. Each of the profile fixes
+// since 2026-12-12 was found by a survey like this one (docs/logs/2026-12-1*-road-*.md),
+// and a change to the profile builder should leave its totals no worse.
+//
+// Places outside the committed tile cache need the network: their vector tiles come from
+// openfreemap and their elevation from Mapterhorn, both kept under .cache/road-survey so a
+// second run is offline. Elevation tiles are WebP, which Node cannot decode, so they are
+// decoded once in Playwright's Chromium and the pixels kept beside them.
+//
+// Usage: pnpm road:survey -- [set|place|lng,lat ...] [--radius <m>] [--notes <n>] [--json <file>]
+//   set       named (default), grid, north, south, centre, outer, or all
+//   place     a key of one of the sets, e.g. slussen
+//   --radius  how far from each place to measure, in meters (default 450)
+//   --notes   how many of each place's worst findings to print (default 6)
+//   --json    also write every place's counts and findings to <file>, to diff two runs
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { dirname, resolve } from 'node:path';
+import { createServer } from 'vite';
+
+const root = resolve(dirname(new URL(import.meta.url).pathname), '..');
+const CACHE = resolve(root, '.cache/road-survey');
+const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
+
+/** Places by set. `named` are the interchanges the 2026-12-12 work started from; the rest
+ * spread over greater Stockholm, from Södertälje to Arlanda. */
+const SETS = {
+  named: {
+    skvaltan: [18.1676, 59.3114], vikdal: [18.16232, 59.310946], start: [18.176857, 59.309383], sickla: [18.1268, 59.3062],
+    slussen: [18.0717, 59.3195], sergel: [18.064672, 59.332438], gamlastan: [18.0717, 59.3257], skanstull: [18.077, 59.3075],
+    gullmars: [18.0805, 59.299], danvik: [18.104, 59.315], fridhem: [18.03, 59.332], essingen: [18.004, 59.325],
+    hammarby: [18.1, 59.304], tegelbacken: [18.063, 59.33], stadsgarden: [18.088, 59.3175], norrtull: [18.045, 59.346],
+  },
+  north: {
+    haganorra: [18.03, 59.357], vartan: [18.1, 59.348], ropsten: [18.102, 59.357], kista: [17.95, 59.405],
+    ulvsunda: [17.97, 59.345], morby: [18.04, 59.396], jarvakrog: [18.005, 59.37], haggvik: [17.93, 59.438],
+    hjulsta: [17.89, 59.398], bergshamra: [18.03, 59.38], brommaplan: [17.94, 59.338], frescati: [18.055, 59.365],
+    karolinska: [18.027, 59.35], solnastn: [18.01, 59.36], ulriksdal: [18.0, 59.38], akalla: [17.915, 59.414],
+    spanga: [17.9, 59.383], vallingby: [17.87, 59.363], lidingo: [18.15, 59.365], barkarby: [17.87, 59.403],
+    sollentuna: [17.95, 59.428], taby: [18.07, 59.443], danderydsjh: [18.04, 59.392], tensta: [17.9, 59.395],
+    frihamnen: [18.118, 59.342], sundbyberg: [17.97, 59.361], rinkeby: [17.928, 59.388], solvalla: [17.945, 59.37],
+    bromma_flyg: [17.942, 59.355], hjorthagen: [18.101, 59.354],
+  },
+  south: {
+    kungenskurva: [17.93, 59.273], liljeholmen: [18.023, 59.31], vastberga: [17.995, 59.295], flemingsberg: [17.945, 59.22],
+    farsta: [18.09, 59.244], gudo: [18.17, 59.26], skuru: [18.22, 59.31], alvsjo: [18.0, 59.279],
+    skarholmen: [17.907, 59.277], fittja: [17.865, 59.247], bredang: [17.933, 59.295], hagsatra: [18.013, 59.263],
+    globen: [18.083, 59.293], arsta: [18.048, 59.299], kvarnholmen: [18.133, 59.32], nackaforum: [18.163, 59.308],
+    huddinge: [17.98, 59.237], tyreso: [18.228, 59.244], hammarbyhojden: [18.105, 59.295],
+  },
+  centre: {
+    stureplan: [18.074, 59.3355], odenplan: [18.049, 59.343], strandvagen: [18.09, 59.3325], lindhagen: [18.013, 59.336],
+    hornstull: [18.0335, 59.3157], vasterbron: [18.0255, 59.3245], kungsholmstorg: [18.042, 59.329], stadshuset: [18.054, 59.3275],
+    djurgardsbron: [18.092, 59.332], gardet: [18.1, 59.344], roslagstull: [18.056, 59.351], sveavagen: [18.059, 59.34],
+    hotorget: [18.063, 59.335], nybroplan: [18.077, 59.333], skeppsbron: [18.076, 59.324], medborgarplatsen: [18.073, 59.314],
+    ringvagen: [18.064, 59.308], zinkensdamm: [18.05, 59.317], liljeholmsbron: [18.03, 59.312], grondal: [18.008, 59.315],
+    marieberg: [18.028, 59.329], kristineberg: [18.004, 59.333],
+  },
+  outer: {
+    kallhall: [17.805, 59.454], upplandsvasby: [17.93, 59.518], arlanda: [17.93, 59.65], norrtalje_e18: [18.09, 59.5],
+    vaxholm: [18.35, 59.403], saltsjobaden: [18.295, 59.278], handen: [18.14, 59.168], jordbro: [18.13, 59.145],
+    tumba: [17.835, 59.199], norsborg: [17.838, 59.244], ekero: [17.813, 59.29], gustavsberg: [18.388, 59.327],
+    sodertalje: [17.627, 59.196],
+  },
+};
+
+/** The 55-point grid over the committed tile cache's extent. */
+function gridPlaces() {
+  const places = {};
+  for (let lat = 59.286; lat <= 59.346; lat += 0.0135) {
+    for (let lng = 17.985; lng <= 18.236; lng += 0.025) places[`g${lng.toFixed(3)},${lat.toFixed(3)}`] = [lng, lat];
+  }
+  return places;
+}
+
+function parseOptions(argv) {
+  const options = { targets: [], radius: 450, notes: 6, json: null };
+  for (let index = 0; index < argv.length; index += 1) {
+    const option = argv[index];
+    if (option === '--') continue;
+    if (option === '--radius') options.radius = Number(argv[++index]);
+    else if (option === '--notes') options.notes = Number(argv[++index]);
+    else if (option === '--json') options.json = argv[++index];
+    else if (option.startsWith('--')) throw new Error(`Unknown option ${option}`);
+    else options.targets.push(option);
+  }
+  if (!(options.radius > 0)) throw new Error('--radius must be a positive number of meters');
+  if (!options.targets.length) options.targets.push('named');
+  return options;
+}
+
+function placesFor(targets) {
+  const every = Object.assign({}, ...Object.values(SETS));
+  const places = [];
+  for (const target of targets) {
+    if (target === 'all') for (const set of [...Object.values(SETS), gridPlaces()]) places.push(...Object.entries(set));
+    else if (target === 'grid') places.push(...Object.entries(gridPlaces()));
+    else if (SETS[target]) places.push(...Object.entries(SETS[target]));
+    else if (every[target]) places.push([target, every[target]]);
+    else if (/^-?[\d.]+,-?[\d.]+$/.test(target)) places.push([target, target.split(',').map(Number)]);
+    else throw new Error(`No set or place called ${target}`);
+  }
+  return places;
+}
+
+/** The body of a cached file, or of `url` fetched and then cached; null for a 404, which is
+ * cached too (an empty file), since Mapterhorn answers one wherever it has no tile. */
+async function cachedFetch(realFetch, file, url) {
+  if (existsSync(file)) {
+    const body = readFileSync(file);
+    return body.length ? body : null;
+  }
+  let response;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      // A tile server that accepts a connection and never answers would hang the run.
+      response = await realFetch(url, { signal: AbortSignal.timeout(20_000) });
+      break;
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((settle) => setTimeout(settle, 500 * (attempt + 1)));
+    }
+  }
+  if (!response.ok && response.status !== 404) throw new Error(`${url}: ${response.status}`);
+  mkdirSync(dirname(file), { recursive: true });
+  const body = response.ok ? Buffer.from(await response.arrayBuffer()) : Buffer.alloc(0);
+  writeFileSync(file, body);
+  return body.length ? body : null;
+}
+
+/** Committed tiles first, as the game reads them; anything else from the cache or the
+ * network. The tile index is resolved from openfreemap once, for its versioned template. */
+async function installFetch() {
+  const realFetch = globalThis.fetch;
+  const index = await cachedFetch(realFetch, resolve(CACHE, 'tilejson.json'), TILE_INDEX_URL);
+  const template = JSON.parse(index.toString()).tiles[0];
+  globalThis.fetch = async (input) => {
+    const url = typeof input === 'string' ? input : input?.url ?? String(input);
+    if (url === TILE_INDEX_URL) return new Response(index);
+    const local = url.match(/\/worldcache\/(tiles|elevation)\/(.*)$/);
+    if (local) {
+      const file = resolve(root, 'vendor/worldcache', local[1], local[2]);
+      if (!existsSync(file)) return new Response('', { status: 404 });
+      const type = file.endsWith('.json') ? 'application/json' : file.endsWith('.webp') ? 'image/webp' : 'application/x-protobuf';
+      return new Response(await readFile(file), { headers: { 'content-type': type } });
+    }
+    const tile = url.match(/openfreemap\.org\/planet\/[^/]+\/(\d+)\/(\d+)\/(\d+)\.pbf$/);
+    if (tile) {
+      const body = await cachedFetch(realFetch, resolve(CACHE, 'tiles', tile[1], tile[2], `${tile[3]}.pbf`), template.replace('{z}', tile[1]).replace('{x}', tile[2]).replace('{y}', tile[3]));
+      return body ? new Response(body) : new Response('', { status: 404 });
+    }
+    const elevation = url.match(/mapterhorn\.com\/(\d+)\/(\d+)\/(\d+)\.webp$/);
+    if (elevation) {
+      const body = await cachedFetch(realFetch, resolve(CACHE, 'elevation', elevation[1], elevation[2], `${elevation[3]}.webp`), url);
+      return body ? new Response(body, { headers: { 'content-type': 'image/webp' } }) : new Response('', { status: 404 });
+    }
+    return new Response('', { status: 404 });
+  };
+}
+
+/** createImageBitmap and OffscreenCanvas, as far as elevationSource.ts uses them: the WebP is
+ * decoded in Chromium, with the same options the game passes, and its pixels kept by hash. */
+function installImageDecoding() {
+  let page = null;
+  let browser = null;
+  const pixelsOf = (hash) => resolve(CACHE, 'pixels', `${hash}.rgba`);
+  globalThis.createImageBitmap = async (blob) => {
+    const bytes = Buffer.from(await blob.arrayBuffer());
+    const hash = createHash('sha1').update(bytes).digest('hex');
+    if (!existsSync(pixelsOf(hash))) {
+      if (!page) {
+        const { chromium } = await import('@playwright/test');
+        browser = await chromium.launch();
+        page = await browser.newPage();
+      }
+      const base64 = await page.evaluate(async (encoded) => {
+        const data = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([data], { type: 'image/webp' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        context.drawImage(bitmap, 0, 0);
+        const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        let text = '';
+        for (let at = 0; at < pixels.length; at += 0x8000) text += String.fromCharCode(...pixels.subarray(at, at + 0x8000));
+        return btoa(text);
+      }, bytes.toString('base64'));
+      mkdirSync(dirname(pixelsOf(hash)), { recursive: true });
+      writeFileSync(pixelsOf(hash), Buffer.from(base64, 'base64'));
+    }
+    return { hash, close() {} };
+  };
+  globalThis.OffscreenCanvas = class {
+    getContext() {
+      let bitmap = null;
+      return {
+        drawImage: (drawn) => { bitmap = drawn; },
+        getImageData: () => ({ data: new Uint8ClampedArray(readFileSync(pixelsOf(bitmap.hash))) }),
+      };
+    }
+  };
+  return () => browser?.close();
+}
+
+const distancesOf = (points) => {
+  const distances = [0];
+  for (let index = 1; index < points.length; index += 1) {
+    distances.push(distances[index - 1] + Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+  }
+  return distances;
+};
+
+/** One place's counts and findings, worst first within each kind. */
+function measure({ world, data, center, radius, modules }) {
+  const { getRoadFamily, findRoadCrossings, sampleRoadElevation, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor } = modules;
+  const ground = elevationSamplerFor(data.elevation, 1);
+  const groundAt = (point) => (ground ? ground.heightAt(point.x, point.z) : 0);
+  const profiles = world.getRoadElevationProfiles();
+  const near = (point) => Math.hypot(point.x - center.x, point.z - center.z) <= radius;
+  const onGround = (road) => (road.structure ?? 'ground') === 'ground' && (road.layer ?? 0) === 0;
+  const drivable = data.roads.filter((road) => getRoadFamily(road.kind) !== 'path' && road.points.length >= 2 && road.points.some(near));
+  const byId = new Map(data.roads.map((road) => [road.id, road]));
+  const distances = new Map();
+  const distanceAlong = (road) => {
+    let found = distances.get(road.id);
+    if (!found) distances.set(road.id, found = distancesOf(road.points));
+    return found;
+  };
+  const heightAt = (road, vertex) => {
+    const profile = profiles.get(road.id);
+    return profile ? sampleRoadElevation(profile, distanceAlong(road)[vertex]) : null;
+  };
+  const liftAt = (road, vertex) => {
+    const profile = profiles.get(road.id);
+    if (!profile) return 0;
+    const point = road.points[vertex];
+    let best = Infinity;
+    let lift = 0;
+    for (const sample of profile.samples) {
+      const distance = Math.hypot(sample.point.x - point.x, sample.point.z - point.z);
+      if (distance < best) { best = distance; lift = sample.height - (sample.grade ?? 0); }
+    }
+    return lift;
+  };
+  const at = (point) => `${Math.round(point.x)},${Math.round(point.z)}`;
+  const counts = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0 };
+  const findings = [];
+  const note = (kind, size, text) => findings.push({ kind, size, text });
+
+  for (const profile of profiles.values()) if (profile.samples.some((sample) => !Number.isFinite(sample.height))) counts.nan += 1;
+
+  // Nodes by the profile builder's own snap; two ways that both run on through one on
+  // different levels pass over each other there (roadElevationProfile.ts's `apart`).
+  const nodes = new Map();
+  for (const road of drivable) {
+    road.points.forEach((point, vertex) => {
+      if (!near(point)) return;
+      const key = `${Math.round(point.x / 0.75)},${Math.round(point.z / 0.75)}`;
+      let node = nodes.get(key);
+      if (!node) nodes.set(key, node = { point, arms: 0, ways: [] });
+      node.arms += vertex === 0 || vertex === road.points.length - 1 ? 1 : 2;
+      node.ways.push([road, vertex]);
+    });
+  }
+  const interior = ([road, vertex]) => vertex > 0 && vertex < road.points.length - 1;
+  const level = ([road]) => `${road.structure ?? 'ground'}|${road.layer ?? 0}`;
+  for (const node of nodes.values()) {
+    const passOver = node.ways.length === 2 && node.ways.every(interior) && level(node.ways[0]) !== level(node.ways[1]);
+    if (node.ways.length > 1 && !passOver) {
+      const heights = node.ways.map(([road, vertex]) => heightAt(road, vertex));
+      const known = heights.filter((height) => height !== null);
+      let step = 0;
+      // A way with no profile lies at its grade, so a profiled one meeting it is off by its lift.
+      if (known.length && known.length < heights.length) {
+        for (const [road, vertex] of node.ways) if (profiles.has(road.id)) step = Math.max(step, Math.abs(liftAt(road, vertex)));
+      } else if (known.length > 1) step = Math.max(...known) - Math.min(...known);
+      if (step > 0.15) { counts.steps += 1; note('step', step, `step ${step.toFixed(1)}@${at(node.point)}`); }
+    }
+    if (node.arms < 3 || !node.ways.every(([road]) => onGround(road))) continue;
+    counts.junctions += 1;
+    const off = Math.max(...node.ways.map(([road, vertex]) => Math.abs(liftAt(road, vertex))));
+    if (off > 0.5) { counts.offGrade += 1; note('junction', off, `junction ${off.toFixed(1)}@${at(node.point)}`); }
+  }
+
+  for (const road of drivable) {
+    const profile = profiles.get(road.id);
+    if (!profile) continue;
+    let worst = 0;
+    let where = null;
+    for (let index = 1; index < profile.samples.length; index += 1) {
+      const a = profile.samples[index - 1];
+      const b = profile.samples[index];
+      const run = b.distanceAlong - a.distanceAlong;
+      if (run < 0.5 || !near(b.point)) continue;
+      // Only where the profile stands off its grade: a street up a steep hill is the hill.
+      if (Math.max(Math.abs(a.height - (a.grade ?? 0)), Math.abs(b.height - (b.grade ?? 0))) < 0.3) continue;
+      const grade = Math.abs(b.height - a.height) / run;
+      if (grade > worst) { worst = grade; where = b.point; }
+    }
+    if (worst > 0.11) { counts.steep += 1; note('steep', worst, `steep ${road.kind}/${road.structure ?? 'ground'} ${(worst * 100).toFixed(0)}%@${at(where)}`); }
+    if (onGround(road) && !profile.tunnel) {
+      const sunk = profile.samples.find((sample) => near(sample.point) && ground && sample.height < groundAt(sample.point) - 0.5);
+      if (sunk) { counts.buried += 1; note('buried', groundAt(sunk.point) - sunk.height, `buried ${(groundAt(sunk.point) - sunk.height).toFixed(1)}@${at(sunk.point)}`); }
+    }
+  }
+
+  const direction = (road, along) => {
+    const cumulative = distanceAlong(road);
+    let index = 1;
+    while (index < cumulative.length - 1 && cumulative[index] < along) index += 1;
+    const a = road.points[index - 1];
+    const b = road.points[index];
+    const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    return [(b.x - a.x) / length, (b.z - a.z) / length];
+  };
+  for (const crossing of findRoadCrossings(drivable)) {
+    if (crossing.resolution !== 'road' || !near(crossing.point)) continue;
+    const upper = byId.get(crossing.roadId);
+    const lower = byId.get(crossing.otherRoadId);
+    if ((lower.layer ?? 0) < 0 && lower.structure !== 'tunnel') continue;
+    const upperProfile = profiles.get(upper.id);
+    if (!upperProfile) continue;
+    // Two ways within 20 degrees of each other are a merge or a pair of carriageways, not a
+    // crossing that wants a clearance.
+    const [ux, uz] = direction(upper, crossing.distanceAlong);
+    const [lx, lz] = direction(lower, crossing.otherDistanceAlong);
+    if (Math.abs(ux * lx + uz * lz) > Math.cos((20 * Math.PI) / 180)) continue;
+    const lowerProfile = profiles.get(lower.id);
+    const gap = sampleRoadElevation(upperProfile, crossing.distanceAlong)
+      - (lowerProfile ? sampleRoadElevation(lowerProfile, crossing.otherDistanceAlong) : groundAt(crossing.point));
+    const shortBy = CROSSING_VERTICAL_CLEARANCE - 0.3 - gap;
+    if (shortBy > 0) {
+      counts.short += 1;
+      note('short', shortBy, `short ${shortBy.toFixed(1)}@${at(crossing.point)} ${upper.kind}/${upper.structure ?? 'ground'}>${lower.kind}/${lower.structure ?? 'ground'}`);
+    }
+  }
+  findings.sort((a, b) => b.size - a.size);
+  return { counts, findings, roads: drivable.length };
+}
+
+async function main() {
+  const options = parseOptions(process.argv.slice(2));
+  const places = placesFor(options.targets);
+  await installFetch();
+  const closeBrowser = installImageDecoding();
+  const server = await createServer({ root, appType: 'custom', logLevel: 'error', server: { port: 0, hmr: false, watch: null } });
+  const load = (path) => server.ssrLoadModule(path);
+  try {
+    const config = await load('/src/game/config.ts');
+    const geo = await load('/src/world/geo.ts');
+    const { createMapLibreProvider } = await load('/src/world/providers/maplibreProvider.ts');
+    const { createThreeWorld } = await load('/src/world/threeWorld.ts');
+    const { DEFAULT_RENDER_OPTIONS, applyQualityPreset, groundGridSpecFor } = await load('/src/world/render/renderOptions.ts');
+    const { startSnapshotElevation } = await load('/src/world/providers/snapshotGround.ts');
+    const { getRoadFamily } = await load('/src/world/roads/roadStyle.ts');
+    const { findRoadCrossings, sampleRoadElevation, CROSSING_VERTICAL_CLEARANCE } = await load('/src/world/roads/roadElevationProfile.ts');
+    const { elevationSamplerFor } = await load('/src/world/terrain/elevation.ts');
+    const THREE = await load('three');
+    const modules = { getRoadFamily, findRoadCrossings, sampleRoadElevation, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor };
+    const totals = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, errors: 0, buildMs: 0 };
+    const report = [];
+    for (const [name, [lng, lat]] of places) {
+      const center = { lng, lat };
+      const local = geo.lngLatToLocal(config.START_LOCATION, center);
+      const renderOptions = applyQualityPreset({ ...DEFAULT_RENDER_OPTIONS }, 'balanced');
+      const signal = new AbortController().signal;
+      let world = null;
+      try {
+        const attach = startSnapshotElevation(config.START_LOCATION, center, config.WORLD_DATA_RADIUS.terrain, undefined, signal, groundGridSpecFor(renderOptions), { load: () => null });
+        const data = await attach(await createMapLibreProvider().load(center, config.WORLD_DATA_RADIUS, signal, config.START_LOCATION, undefined, 'foreground'));
+        world = createThreeWorld(new THREE.Scene());
+        world.setRenderOptions(renderOptions);
+        world.setAnchor(local.x, local.z);
+        const started = performance.now();
+        world.replace(data, { incremental: true });
+        while (world.pump(12)) { /* the loading curtain's pump, to completion */ }
+        const buildMs = performance.now() - started;
+        const result = measure({ world, data, center: local, radius: options.radius, modules });
+        for (const key of Object.keys(result.counts)) totals[key] += result.counts[key];
+        totals.buildMs += buildMs;
+        report.push({ name, lng, lat, buildMs: Math.round(buildMs), roads: result.roads, ...result.counts, findings: result.findings.map((finding) => finding.text) });
+        const c = result.counts;
+        const worst = result.findings.slice(0, options.notes).map((finding) => finding.text).join('  ');
+        console.log(`${name.padEnd(18)} ${String(Math.round(buildMs)).padStart(5)}ms ${String(result.roads).padStart(4)} roads  J ${c.junctions} off ${c.offGrade} steps ${c.steps} steep ${c.steep} short ${c.short} buried ${c.buried} nan ${c.nan}${data.elevation ? '' : ' (flat: no elevation)'}${worst ? `  | ${worst}` : ''}`);
+      } catch (error) {
+        totals.errors += 1;
+        report.push({ name, lng, lat, error: String(error?.message ?? error) });
+        console.log(`${name.padEnd(18)} ERROR ${error?.message ?? error}`);
+      } finally {
+        world?.dispose();
+      }
+    }
+    totals.buildMs = Math.round(totals.buildMs);
+    console.log(`TOTAL ${places.length} places  ${JSON.stringify(totals)}`);
+    if (options.json) writeFileSync(options.json, `${JSON.stringify({ totals, places: report }, null, 2)}\n`);
+  } finally {
+    await server.close();
+    await closeBrowser();
+  }
+}
+
+// Exited rather than left to drain: once Chromium has been launched, something Playwright
+// leaves behind holds the event loop open after the browser and the server have closed.
+main().then(() => process.exit(0)).catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

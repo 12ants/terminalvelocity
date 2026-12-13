@@ -7,6 +7,7 @@ import {
   bridgeDeckLift,
   BRIDGE_MIN_DECK_LIFT,
   buildRoadElevationProfiles,
+  closeSeamsJob,
   CROSSING_VERTICAL_CLEARANCE,
   DIG_PIN_GRADE,
   findRoadCrossings,
@@ -1349,6 +1350,86 @@ describe('ground junctions', () => {
     const profiles = buildRoadElevationProfiles([bridge, street, westEnd, eastEnd], []);
     expect(heightNear(profiles, 'street', 0, 0.6)).toBeLessThan(ROAD_BASE_ELEVATION + 0.5);
     expect(heightNear(profiles, 'bridge', 0, 0) - heightNear(profiles, 'street', 0, 0.6)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.5);
+  });
+
+  it('digs a tube a clearance under the tube it crosses, not under that tube\'s ground', () => {
+    // Förbifart Stockholm's tubes at Skärholmen: each dug its depth, and the one under taken a
+    // clearance below the other's baseline, two crossing tubes stood at one height.
+    const upper = way('upper', [[-300, 0], [-100, 0], [100, 0], [300, 0]], { kind: 'motorway', structure: 'tunnel', layer: -1 });
+    const lower = way('lower', [[0, -300], [0, -100], [0, 100], [0, 300]], { kind: 'motorway', structure: 'tunnel', layer: -2 });
+    const tubes = { drivableTunnel: () => true };
+    const profiles = buildRoadElevationProfiles([upper, lower], [], tubes);
+    expect(heightNear(profiles, 'upper', 0, 0) - heightNear(profiles, 'lower', 0, 0)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.05);
+  });
+
+  it('digs the bottom of a stack of tubes under the one over it once that one is dug', () => {
+    // The crossings run lowest winner first, so the bottom tube was dug before the middle one
+    // went under the top one, against a middle tube still at its first depth.
+    const top = way('top', [[-300, 0], [-100, 0], [100, 0], [300, 0]], { kind: 'motorway', structure: 'tunnel', layer: -1 });
+    const middle = way('middle', [[0, -300], [0, -100], [0, 100], [0, 300]], { kind: 'motorway', structure: 'tunnel', layer: -2 });
+    const bottom = way('bottom', [[-300, 80], [-100, 80], [100, 80], [300, 80]], { kind: 'motorway', structure: 'tunnel', layer: -3 });
+    const tubes = { drivableTunnel: () => true };
+    const profiles = buildRoadElevationProfiles([top, middle, bottom], [], tubes);
+    expect(heightNear(profiles, 'top', 0, 0) - heightNear(profiles, 'middle', 0, 0)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.05);
+    expect(heightNear(profiles, 'middle', 0, 80) - heightNear(profiles, 'bottom', 0, 80)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.05);
+  });
+
+  it('holds a crossroads at grade where a motorway slip road ends in it', () => {
+    // Roslagstull: the slip road off a deck runs straight on into one street and the other
+    // two streets into each other, which read as a motorway merge, and the crossroads stood
+    // 2.1 m up with the deck's lift.
+    const deck = way('deck', [[-160, 0], [-100, 0], [-40, 0]], { kind: 'motorway', ramp: true, structure: 'bridge', layer: 1 });
+    const slip = way('slip', [[-40, 0], [0, 0]], { kind: 'motorway', ramp: true });
+    const east = way('east', [[0, 0], [120, 0]], { kind: 'secondary' });
+    const north = way('north', [[0, 0], [0, 120]], { kind: 'secondary' });
+    const south = way('south', [[0, 0], [0, -120]], { kind: 'primary' });
+    const under = way('under', [[-48, -80], [-48, 80]], { kind: 'primary' });
+    const profiles = buildRoadElevationProfiles([deck, slip, east, north, south, under], []);
+    expect(heightNear(profiles, 'deck', -48, 0)).toBeGreaterThan(ROAD_BASE_ELEVATION + 3);
+    expect(heightNear(profiles, 'east', 0, 0)).toBeLessThan(ROAD_BASE_ELEVATION + 0.15);
+    expect(heightNear(profiles, 'slip', 0, 0)).toBeLessThan(ROAD_BASE_ELEVATION + 0.15);
+  });
+
+  it('closes a seam a little apart at a node or a ring to the higher way, and leaves a wide one', () => {
+    // Roslagstull: a slip road out of its cutting met the ramp bridge it runs onto 0.4 m
+    // under the bridge's end, all its grade could climb in the 12 m it had.
+    const slip = way('slip', [[-12, 0], [-0.1, 0], [0, 0]], { kind: 'motorway', ramp: true });
+    const deck = way('deck', [[0, 0], [60, 0]], { kind: 'motorway', ramp: true, structure: 'bridge', layer: 1 });
+    const far = way('far', [[0, 50], [60, 50]], { kind: 'service' });
+    const spur = way('spur', [[60, 50], [60, 90]], { kind: 'service' });
+    const pier = way('pier', [[100, 100], [110, 100], [110, 110], [100, 100]], { kind: 'pier' });
+    const stub = way('stub', [[200, 0], [210, 0]], { kind: 'service' });
+    const onward = way('onward', [[210, 0], [220, 0]], { kind: 'service' });
+    const lane = way('lane', [[210, 0], [210, 30]], { kind: 'service' });
+    const roads = [slip, deck, far, spur, pier, stub, onward, lane];
+    const finals = new Map([
+      ['slip', [-0.9, -0.31, -0.3]],
+      ['deck', [0.1, 4]],
+      ['far', [0, 0]],
+      ['spur', [3, 3]],
+      ['pier', [0, 0, 0, 0.2]],
+      ['stub', [0, 0.5]],
+      ['onward', [0, 0]],
+    ]);
+    const datumOf = new Map(roads.map((road) => [road.id, new Float64Array(road.points.length).fill(2)]));
+    const roadIndexById = new Map(roads.map((road, at) => [road.id, at]));
+    const cumDist = new Map(roads.map((road) => [road.id, road.points.map((point) => point.x - road.points[0].x + Math.abs(point.z - road.points[0].z))]));
+    const nodesAt = (point: { x: number; z: number }, exclude: number) => roads.flatMap((road, roadIndex) => road.points.flatMap((other, vertex) => (roadIndex !== exclude && other.x === point.x && other.z === point.z ? [{ roadIndex, vertex }] : [])));
+    const job = closeSeamsJob(finals, roads, roadIndexById, datumOf, cumDist, nodesAt);
+    while (!job.next().done) { /* drained */ }
+    // Raised at the node, and eased back down along the slip road rather than standing up
+    // off the decimetre before it.
+    const [start, before, atNode] = finals.get('slip')!;
+    expect(atNode).toBeCloseTo(0.1, 9);
+    expect(before).toBeCloseTo(0.1 - 0.1 * 0.1, 9);
+    expect(start).toBe(-0.9);
+    expect(finals.get('deck')).toEqual([0.1, 4]);
+    expect(finals.get('far')).toEqual([0, 0]);
+    expect(finals.get('spur')).toEqual([3, 3]);
+    // A ring closes on itself.
+    expect(finals.get('pier')![0]).toBeCloseTo(0.2, 9);
+    // Nor is one closed where a way the builder left on the ground (no profile) meets it.
+    expect(finals.get('onward')).toEqual([0, 0]);
   });
 
   it('still joins a street that ends on a vertex of a bridge, within the snap', () => {
