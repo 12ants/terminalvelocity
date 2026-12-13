@@ -7,6 +7,7 @@ import {
   bridgeDeckLift,
   BRIDGE_MIN_DECK_LIFT,
   buildRoadElevationProfiles,
+  closeSeamsJob,
   CROSSING_VERTICAL_CLEARANCE,
   DIG_PIN_GRADE,
   findRoadCrossings,
@@ -1387,6 +1388,48 @@ describe('ground junctions', () => {
     expect(heightNear(profiles, 'deck', -48, 0)).toBeGreaterThan(ROAD_BASE_ELEVATION + 3);
     expect(heightNear(profiles, 'east', 0, 0)).toBeLessThan(ROAD_BASE_ELEVATION + 0.15);
     expect(heightNear(profiles, 'slip', 0, 0)).toBeLessThan(ROAD_BASE_ELEVATION + 0.15);
+  });
+
+  it('closes a seam a little apart at a node or a ring to the higher way, and leaves a wide one', () => {
+    // Roslagstull: a slip road out of its cutting met the ramp bridge it runs onto 0.4 m
+    // under the bridge's end, all its grade could climb in the 12 m it had.
+    const slip = way('slip', [[-12, 0], [-0.1, 0], [0, 0]], { kind: 'motorway', ramp: true });
+    const deck = way('deck', [[0, 0], [60, 0]], { kind: 'motorway', ramp: true, structure: 'bridge', layer: 1 });
+    const far = way('far', [[0, 50], [60, 50]], { kind: 'service' });
+    const spur = way('spur', [[60, 50], [60, 90]], { kind: 'service' });
+    const pier = way('pier', [[100, 100], [110, 100], [110, 110], [100, 100]], { kind: 'pier' });
+    const stub = way('stub', [[200, 0], [210, 0]], { kind: 'service' });
+    const onward = way('onward', [[210, 0], [220, 0]], { kind: 'service' });
+    const lane = way('lane', [[210, 0], [210, 30]], { kind: 'service' });
+    const roads = [slip, deck, far, spur, pier, stub, onward, lane];
+    const finals = new Map([
+      ['slip', [-0.9, -0.31, -0.3]],
+      ['deck', [0.1, 4]],
+      ['far', [0, 0]],
+      ['spur', [3, 3]],
+      ['pier', [0, 0, 0, 0.2]],
+      ['stub', [0, 0.5]],
+      ['onward', [0, 0]],
+    ]);
+    const datumOf = new Map(roads.map((road) => [road.id, new Float64Array(road.points.length).fill(2)]));
+    const roadIndexById = new Map(roads.map((road, at) => [road.id, at]));
+    const cumDist = new Map(roads.map((road) => [road.id, road.points.map((point) => point.x - road.points[0].x + Math.abs(point.z - road.points[0].z))]));
+    const nodesAt = (point: { x: number; z: number }, exclude: number) => roads.flatMap((road, roadIndex) => road.points.flatMap((other, vertex) => (roadIndex !== exclude && other.x === point.x && other.z === point.z ? [{ roadIndex, vertex }] : [])));
+    const job = closeSeamsJob(finals, roads, roadIndexById, datumOf, cumDist, nodesAt);
+    while (!job.next().done) { /* drained */ }
+    // Raised at the node, and eased back down along the slip road rather than standing up
+    // off the decimetre before it.
+    const [start, before, atNode] = finals.get('slip')!;
+    expect(atNode).toBeCloseTo(0.1, 9);
+    expect(before).toBeCloseTo(0.1 - 0.1 * 0.1, 9);
+    expect(start).toBe(-0.9);
+    expect(finals.get('deck')).toEqual([0.1, 4]);
+    expect(finals.get('far')).toEqual([0, 0]);
+    expect(finals.get('spur')).toEqual([3, 3]);
+    // A ring closes on itself.
+    expect(finals.get('pier')![0]).toBeCloseTo(0.2, 9);
+    // Nor is one closed where a way the builder left on the ground (no profile) meets it.
+    expect(finals.get('onward')).toEqual([0, 0]);
   });
 
   it('still joins a street that ends on a vertex of a bridge, within the snap', () => {

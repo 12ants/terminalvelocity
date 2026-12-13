@@ -689,7 +689,112 @@ function apart(road: WorldRoad, asking: WorldRoad, vertex: number): boolean {
 }
 
 /** The nodes other ways have at `point`; given `vertex`, the one of `excludeRoadIndex` asking. */
-type NodeLookup = (point: LocalPoint, excludeRoadIndex: number, vertex?: number) => RoadNode[];
+export type NodeLookup = (point: LocalPoint, excludeRoadIndex: number, vertex?: number) => RoadNode[];
+
+/** Most a seam between ways meeting at a node is closed by, in meters (closeSeamsJob). */
+const SEAM_CLOSE_METERS = 1.5;
+/**
+ * The grade a closed seam is eased back along the lower way at. Raised at the node alone,
+ * a seam of a decimetre on a way whose last segment is a decimetre long stood up as a 107%
+ * wall at Slussen; eased, it is a bump some metres long.
+ */
+const SEAM_EASE_GRADE = 0.1;
+/** Most passes closeSeamsJob makes; a chain of seams each raise opens is a few ways long. */
+const SEAM_PASSES = 4;
+/** Road vertices looked up between yields while closing seams. */
+const SEAM_VERTICES_PER_SLICE = 20_000;
+
+/**
+ * Every node where profiled ways meet at heights a little apart brought to the highest of
+ * them, in place in `finals`, each lower way raised to it and eased back down along itself
+ * at SEAM_EASE_GRADE. The relaxation brings the ways at a node to one height within their
+ * grades and pins; where those cannot all be met, a step was left. At Roslagstull a slip
+ * road coming out of its cutting met the ramp bridge it runs onto 0.4 m under its end: the
+ * cutting's portal held it down, its grade let it climb 0.7 m of the 1.03 m in the 12 m it
+ * had, and the bridge could not be brought below its own grade. A stretch a little steeper
+ * than the grade is a bump; a step is a wall a wheel stops at. A seam wider than
+ * SEAM_CLOSE_METERS is left for what it is, a fault to find. Nothing is lowered, so no
+ * clearance a crossing was given is taken back.
+ */
+export function* closeSeamsJob(
+  finals: Map<string, number[]>,
+  roads: readonly WorldRoad[],
+  roadIndexById: ReadonlyMap<string, number>,
+  datumOf: ReadonlyMap<string, Float64Array>,
+  cumDist: ReadonlyMap<string, readonly number[]>,
+  nodesAt: NodeLookup,
+): Generator<void, void, void> {
+  /** Whether a way the builder did not profile meets this vertex: one lying on the ground
+   * as it is, which nothing here moves. Raised past one, a tertiary eased up off a seam
+   * stood 0.4 m over the service roads meeting it at Norsborg. */
+  const heldBy = (position: number, vertex: number) =>
+    nodesAt(roads[position].points[vertex], position, vertex).some((node) => !finals.has(roads[node.roadIndex].id));
+  /** The way raised to `high` (world) at `vertex`, and eased back from it both ways, as
+   * vertex and height pairs; null where the ease reaches a vertex held where it is. Cut
+   * short there instead, the raise stood up as a 271% wall before a service road's
+   * junction at Hammarby, so the seam is left as it was. */
+  const raiseOf = (position: number, heights: number[], datum: Float64Array, distances: readonly number[], vertex: number, high: number) => {
+    const raised: number[] = [];
+    for (const step of [-1, 1]) {
+      for (let at = step < 0 ? vertex : vertex + 1; at >= 0 && at < heights.length; at += step) {
+        const wanted = high - Math.abs(distances[at] - distances[vertex]) * SEAM_EASE_GRADE;
+        if (heights[at] + datum[at] >= wanted - JUNCTION_HEIGHT_EPSILON) break;
+        if (at !== vertex && heldBy(position, at)) return null;
+        raised.push(at, wanted - datum[at]);
+      }
+    }
+    return raised;
+  };
+  let looked = 0;
+  // Again while anything rose: a raise eased back along a way lifts it at the next node on
+  // it too, a seam with the ways there that a pass already by them left open, as at
+  // Liljeholmen, where one stood 0.9 m.
+  for (let pass = 0; pass < SEAM_PASSES; pass += 1) {
+    let raised = false;
+    for (const [roadId, heights] of finals) {
+      const position = roadIndexById.get(roadId)!;
+      const road = roads[position];
+      const datum = datumOf.get(roadId)!;
+      const distances = cumDist.get(roadId)!;
+      for (let vertex = 0; vertex < road.points.length; vertex += 1) {
+        if (++looked % SEAM_VERTICES_PER_SLICE === 0) yield;
+        const met = nodesAt(road.points[vertex], position, vertex);
+        // A ring's two ends are one point the node index never pairs, a way not meeting
+        // itself: a pier drawn round as a ring closed 0.3 m apart on western Kungsholmen.
+        const last = road.points.length - 1;
+        const ring = vertex === 0 && last > 1 && road.points[0].x === road.points[last].x && road.points[0].z === road.points[last].z;
+        if (ring) met.push({ roadIndex: position, vertex: last });
+        if (!met.length) continue;
+        let low = heights[vertex] + datum[vertex];
+        let high = low;
+        const others: { position: number; heights: number[]; datum: Float64Array; distances: readonly number[]; vertex: number }[] = [];
+        let held = false;
+        for (const node of met) {
+          const otherId = roads[node.roadIndex].id;
+          const otherHeights = finals.get(otherId);
+          if (!otherHeights) {
+            held = true;
+            break;
+          }
+          const otherDatum = datumOf.get(otherId)!;
+          const height = otherHeights[node.vertex] + otherDatum[node.vertex];
+          low = Math.min(low, height);
+          high = Math.max(high, height);
+          others.push({ position: node.roadIndex, heights: otherHeights, datum: otherDatum, distances: cumDist.get(otherId)!, vertex: node.vertex });
+        }
+        if (held || high - low <= JUNCTION_HEIGHT_EPSILON || high - low > SEAM_CLOSE_METERS) continue;
+        others.push({ position, heights, datum, distances, vertex });
+        const raises = others.map((way) => raiseOf(way.position, way.heights, way.datum, way.distances, way.vertex, high));
+        if (raises.some((raise) => raise === null)) continue;
+        raises.forEach((raise, at) => {
+          for (let pair = 0; pair < raise!.length; pair += 2) others[at].heights[raise![pair]] = raise![pair + 1];
+          if (raise!.length) raised = true;
+        });
+      }
+    }
+    if (!raised) break;
+  }
+}
 
 /** Two arms of a node closer than this to a straight line through it (25 degrees) carry
  * one carriageway on: a slip road leaving a motorway, or two carriageways merging. */
@@ -2041,8 +2146,32 @@ export function* buildRoadElevationProfilesJob(
   }
   yield;
 
-  const profiles = new Map<string, RoadElevationProfile>();
+  // Over real ground only a tunnel goes below its grade, and the streets a drivable
+  // tunnel's dig is carried out into. The dig a tunnel is given carries out through its
+  // portals into the streets that lead to it, as a cut those streets dive into; the
+  // terrain model already has the real cut at every portal, and a street dug the crossing
+  // clearance below it again was buried five metres under the hillside, out of sight. A
+  // drivable tunnel's approach is cut open over it (tunnelPlan.ts), so it is a cutting to
+  // drive down rather than a buried street, and only such a dig may do it.
+  const dugAllowed = (roadId: string) => !terrainIndex.elevation || infoById.get(roadId)!.structure === 'tunnel' || deep.has(roadId);
+  const finals = new Map<string, number[]>();
   let sinceYield = 0;
+  for (const roadId of baseline.keys()) {
+    if (!roadById.has(roadId)) continue;
+    if (sinceYield > PROFILE_DRAPE_VERTICES) {
+      sinceYield = 0;
+      yield;
+    }
+    const base = baseline.get(roadId)!;
+    const heights = currentHeights(roadId);
+    finals.set(roadId, dugAllowed(roadId) ? heights : heights.map((height, position) => Math.max(height, base[position])));
+    sinceYield += base.length;
+  }
+  if (nodesAt) yield* closeSeamsJob(finals, roads, roadIndexById, datumOf, cumDist, nodesAt);
+  yield;
+
+  const profiles = new Map<string, RoadElevationProfile>();
+  sinceYield = 0;
   for (const roadId of baseline.keys()) {
     const road = roadById.get(roadId);
     if (!road) continue;
@@ -2057,17 +2186,7 @@ export function* buildRoadElevationProfilesJob(
     }
     const info = infoById.get(roadId)!;
     const base = baseline.get(roadId)!;
-    // Over real ground only a tunnel goes below its grade, and the streets a drivable
-    // tunnel's dig is carried out into. The dig a tunnel is given carries out through its
-    // portals into the streets that lead to it, as a cut those streets dive into; the
-    // terrain model already has the real cut at every portal, and a street dug the crossing
-    // clearance below it again was buried five metres under the hillside, out of sight. A
-    // drivable tunnel's approach is cut open over it (tunnelPlan.ts), so it is a cutting to
-    // drive down rather than a buried street, and only such a dig may do it.
-    const dugAllowed = !terrainIndex.elevation || info.structure === 'tunnel' || deep.has(roadId);
-    const final = dugAllowed
-      ? currentHeights(roadId)
-      : currentHeights(roadId).map((height, position) => Math.max(height, base[position]));
+    const final = finals.get(roadId)!;
     // Laid over the terrain here rather than when it is drawn, so the vertices physics
     // builds its surface from (profileSurfaceTriangles) are the ones the ribbon is drawn
     // through: a profiled road crossing a bank between two vertices would otherwise be
@@ -2079,7 +2198,7 @@ export function* buildRoadElevationProfilesJob(
     // the line between its portals, and under a hill that line runs well below the ground:
     // a tube left on it was not dug by its datum's measure, so the drape laid it at grade,
     // on top of the hill, and the tube's walls and roof stood up along a street there.
-    const ground = dugAllowed && terrainIndex.elevation ? terrainIndex.elevation : null;
+    const ground = dugAllowed(roadId) && terrainIndex.elevation ? terrainIndex.elevation : null;
     const draped = drapeRoadPolyline(road.points, road.width, baseElevationOf(road), terrainIndex, {
       heights: final.map((height, position) => height + datum[position]),
       baselines: base.map((height, position) => height + (ground
