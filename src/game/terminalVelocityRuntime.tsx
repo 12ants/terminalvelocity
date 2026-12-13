@@ -110,6 +110,7 @@ import {
 } from '@/world/render/renderOptions';
 import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
+import { installLayeredShadowPasses } from '@/world/render/layeredShadowPasses';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
 import { samePostEffects } from '@/world/render/colorGrade';
@@ -8151,6 +8152,9 @@ function TerminalVelocityScene({
           // fight with R3F. needsUpdate starts true so the first frame still renders.
           gl.shadowMap.autoUpdate = false;
           gl.shadowMap.needsUpdate = true;
+          // The lamp lights' shadow cameras see only the bodies that move; without this
+          // three ignored that and drew the whole near city into each of their maps.
+          installLayeredShadowPasses(gl.shadowMap);
         }}
       >
         <WorldScene
