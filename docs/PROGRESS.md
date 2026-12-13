@@ -8,6 +8,11 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-13: two ways passing over one another are no longer joined where a vertex of each
+  falls within the node snap. A street under a bridge at a shallow angle was lifted onto the
+  deck (Järva krog, 4.6 m short). Clearance shortfalls went from 46 to 32 at the named
+  places, 44 to 34 on the grid and 9 to 7 at 24 newly surveyed places across greater
+  Stockholm ([log](logs/2026-12-13-road-snap-levels.md)).
 - 2026-12-13: roads that meet stand at one height where they meet. A deck coming out of a
   tube's portal, or onto a street that cannot climb to it, comes down to meet it; a rail
   tunnel no longer joins a street whose end falls on its vertex; a deck given a hold at one

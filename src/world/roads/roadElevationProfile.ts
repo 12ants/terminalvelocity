@@ -643,6 +643,8 @@ function* createNodeIndexJob(
     // none either, or a span's end landing on the other way's own vertex joined the street
     // to the tunnel under it, and the tunnel's dig was carried along the street.
     if (vertex !== undefined && notNodes?.get(excludeRoadIndex)?.has(vertex)) return found;
+    const asking = roads[excludeRoadIndex].points;
+    const passesThrough = vertex !== undefined && vertex > 0 && vertex < asking.length - 1;
     const loX = cellOf(point.x - JUNCTION_SNAP_METERS);
     const hiX = cellOf(point.x + JUNCTION_SNAP_METERS);
     const loZ = cellOf(point.z - JUNCTION_SNAP_METERS);
@@ -657,6 +659,7 @@ function* createNodeIndexJob(
           // grade anyway: a rail tunnel's vertex falling within the snap of a street's end
           // eight metres over it, as at Slussen, carried the tube's dig up into the street.
           if (track && track(node.roadIndex) !== track(excludeRoadIndex)) continue;
+          if (passesThrough && apart(roads[node.roadIndex], roads[excludeRoadIndex], node.vertex)) continue;
           const other = roads[node.roadIndex].points[node.vertex];
           if (Math.abs(other.x - point.x) > JUNCTION_SNAP_METERS) continue;
           if (Math.abs(other.z - point.z) > JUNCTION_SNAP_METERS) continue;
@@ -666,6 +669,20 @@ function* createNodeIndexJob(
     }
     return found;
   };
+}
+
+/**
+ * Whether `road`'s interior `vertex`, met by an interior vertex of `asking`, is two ways on
+ * different levels passing over one another rather than a node they share. Ways that both
+ * run on through a node they share are at one level there by construction: a bridge and a
+ * street at grade under it cannot both pass through one point. The snap is wide enough
+ * (JUNCTION_SNAP_METERS) for two such ways crossing at a shallow angle to quantize into
+ * it: at Järva krog a street 0.7 m from a vertex of the ramp bridge over it was joined to
+ * it, lifted 2.6 m to the deck and the deck pulled down onto it.
+ */
+function apart(road: WorldRoad, asking: WorldRoad, vertex: number): boolean {
+  if (vertex <= 0 || vertex >= road.points.length - 1) return false;
+  return (road.structure ?? 'ground') !== (asking.structure ?? 'ground') || (road.layer ?? 0) !== (asking.layer ?? 0);
 }
 
 /** The nodes other ways have at `point`; given `vertex`, the one of `excludeRoadIndex` asking. */
