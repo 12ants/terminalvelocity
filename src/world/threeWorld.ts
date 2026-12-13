@@ -23,6 +23,7 @@ import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround,
 import { GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
+import { markStaticShadowCaster } from '@/world/render/layeredShadowPasses';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
 import { upwardTriangles } from '@/world/roads/drawnSurface';
 import { roadEndpointExtension } from '@/world/roads/roadRibbon';
@@ -1378,6 +1379,8 @@ export function createThreeWorld(
   features: ThreeWorldFeatures = DEFAULT_WORLD_FEATURES,
 ): ThreeWorld {
   let root = new THREE.Group();
+  // The world's roots are the still city the sun's shadow cache keeps (layeredShadowPasses.ts).
+  markStaticShadowCaster(root);
   let options = { ...DEFAULT_RENDER_OPTIONS };
   let effective: EffectiveRenderQuality = resolveEffectiveRenderQuality(options, 1);
   let currentData: WorldData | null = null;
@@ -1548,12 +1551,14 @@ export function createThreeWorld(
    * it down, and one material for the world's lifetime, like the facades'. */
   const skylineGroup = new THREE.Group();
   skylineGroup.name = 'world:skyline';
+  markStaticShadowCaster(skylineGroup);
   scene.add(skylineGroup);
   /** The lamp and tree cells. Outside the root, as the skyline is: they outlive the street
    * layer and the world that placed them, a cell at a time, until what stands in them
    * changes. */
   const propCellGroup = new THREE.Group();
   propCellGroup.name = 'world:prop-cells';
+  markStaticShadowCaster(propCellGroup);
   scene.add(propCellGroup);
   /** The blades round the player: outside every rebuild like the skyline, since what they
    * stand on is a grid that follows the player, not a build (grassTufts.ts). */
@@ -5396,8 +5401,10 @@ export function createThreeWorld(
   }
 
   function* rebuildAllJob(data: WorldData, streamed: boolean, preview: boolean): BuildJob {
+    const stagingTarget = new THREE.Group();
+    markStaticShadowCaster(stagingTarget);
     const staging: SurfaceBuild = {
-      target: new THREE.Group(),
+      target: stagingTarget,
       anchored: [],
       waterMaterials: [],
       roadMaterials: new Map<string, THREE.ShaderMaterial>(),

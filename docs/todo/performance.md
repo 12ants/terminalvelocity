@@ -47,11 +47,11 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **Draw calls: water is three meshes a polygon** (33 in view at Nacka) and the skyline 37;
   landuse is one mesh a tile and pattern since 2026-12-13 (56 in view, from 154). A frame at
   Nacka draws 625 calls in the app (shadow pass included).
-- **The sun's shadow map is redrawn every frame anything moves** (and on every 200 ms clock
-  step), static city included. Since 2026-12-13 the lamp passes draw only the movers
-  (`logs/2026-12-13-deep-performance-pass.md`); the sun's pass is the next: cache the static
-  casters' depth when the frustum or the world changes, and each frame copy it and draw only
-  the bodies on `LAMP_SHADOW_LAYER` over it.
+- **The sun's shadow map is cached between re-centres** since 2026-12-13: a pass where
+  only bodies moved copies the still city's depth back and draws only them
+  (`logs/2026-12-13-static-shadow-cache.md`). Left: the re-centre every 0.75 m (and each
+  200 ms clock step) still redraws the city, which at driving speed is most passes; keeping
+  the depth across one means a texel shift plus a depth offset along the light.
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
   frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
   ranked until this exists.

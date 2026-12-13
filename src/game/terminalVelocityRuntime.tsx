@@ -110,7 +110,8 @@ import {
 } from '@/world/render/renderOptions';
 import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
-import { installLayeredShadowPasses } from '@/world/render/layeredShadowPasses';
+import { installLayeredShadowPasses, installStaticShadowCache, staticShadowCacheOf } from '@/world/render/layeredShadowPasses';
+import { propPoseRevision } from '@/world/props/propRegistry';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
 import { samePostEffects } from '@/world/render/colorGrade';
@@ -2154,6 +2155,9 @@ function WorldScene({
    * actually invalidates the map happens — see applyTimeOfDay, applyRenderOptions, and
    * the recentre check in useFrame. */
   const shadowNeedsUpdateRef = useRef(true);
+  /** propPoseRevision() as of the last shadow pass: a prop moved since is a change to the
+   * still city the sun's shadow cache keeps. */
+  const shadowPropPosesRef = useRef(-1);
   /** The moving bodies' poses as the shadow map was last drawn with them, and the list
    * they are gathered into each frame (reused). See shadowCasterMotion.ts. */
   const shadowCasterTrackerRef = useRef(createShadowCasterTracker());
@@ -7556,11 +7560,21 @@ function WorldScene({
     // Live shadows are drawn every frame, under whatever moves: the whole cost of the pass,
     // each frame, for shadows that never lag a body or the sun.
     const liveShadows = appliedQualityRef.current?.liveShadows ?? false;
-    if (shadowNeedsUpdateRef.current || worldChanged || movedEnough || castersMoved || liveShadows) {
+    // A prop knocked over is part of the still city the sun's shadow cache keeps.
+    const propPoses = propPoseRevision();
+    const propsMoved = propPoses !== shadowPropPosesRef.current;
+    shadowPropPosesRef.current = propPoses;
+    const cityChanged = shadowNeedsUpdateRef.current || worldChanged || movedEnough || propsMoved;
+    if (cityChanged || castersMoved || liveShadows) {
       recordShadowCasters(shadowCasterTrackerRef.current, casters);
-      shadowTargetRef.current.copy(shadowCandidateRef.current);
-      sun.position.copy(shadowTargetRef.current).add(sunOffsetVecRef.current);
-      sun.target.position.copy(shadowTargetRef.current);
+      if (cityChanged) {
+        // Only here does the frustum move: the city's cached depth (staticShadowCache) is
+        // from the frustum it was drawn in, so a pass that only moves bodies leaves it be.
+        shadowTargetRef.current.copy(shadowCandidateRef.current);
+        sun.position.copy(shadowTargetRef.current).add(sunOffsetVecRef.current);
+        sun.target.position.copy(shadowTargetRef.current);
+        staticShadowCacheOf(state.gl.shadowMap)?.invalidate();
+      }
       state.gl.shadowMap.needsUpdate = true;
       shadowNeedsUpdateRef.current = false;
     }
@@ -8155,6 +8169,9 @@ function TerminalVelocityScene({
           // The lamp lights' shadow cameras see only the bodies that move; without this
           // three ignored that and drew the whole near city into each of their maps.
           installLayeredShadowPasses(gl.shadowMap);
+          // Over the layered passes: the sun's map keeps the still city's depth between the
+          // frames when only bodies moved (layeredShadowPasses.ts).
+          installStaticShadowCache(gl);
         }}
       >
         <WorldScene
