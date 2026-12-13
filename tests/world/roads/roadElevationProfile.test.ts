@@ -1338,4 +1338,23 @@ describe('ground junctions', () => {
     expect(heightNear(profiles, 'street', 0, 0.3)).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
     expect(profiles.get('street')?.tunnel).toBeUndefined();
   });
+
+  it('does not join a street to a bridge it passes under where a vertex of each falls within the snap', () => {
+    // At Järva krog a street runs under a ramp bridge at a shallow angle, a vertex of each
+    // 0.7 m apart: joined there, the street was lifted to the deck and the deck pulled onto it.
+    const bridge = way('bridge', [[-150, 0], [-60, 0], [0, 0], [60, 0], [150, 0]], { kind: 'tertiary', structure: 'bridge', layer: 1 });
+    const street = way('street', [[-150, -40], [0, 0.6], [150, 40]], { kind: 'minor' });
+    const westEnd = way('west', [[-150, -40], [-150, -120]], { kind: 'minor' });
+    const eastEnd = way('east', [[150, 40], [150, 120]], { kind: 'minor' });
+    const profiles = buildRoadElevationProfiles([bridge, street, westEnd, eastEnd], []);
+    expect(heightNear(profiles, 'street', 0, 0.6)).toBeLessThan(ROAD_BASE_ELEVATION + 0.5);
+    expect(heightNear(profiles, 'bridge', 0, 0) - heightNear(profiles, 'street', 0, 0.6)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.5);
+  });
+
+  it('still joins a street that ends on a vertex of a bridge, within the snap', () => {
+    const deck = way('deck', [[-150, 0], [0, 0], [150, 0]], { kind: 'tertiary', structure: 'bridge', layer: 1 });
+    const spur = way('spur', [[0, 0.5], [0, 80]], { kind: 'service' });
+    const profiles = buildRoadElevationProfiles([deck, spur], []);
+    expect(Math.abs(heightNear(profiles, 'spur', 0, 0.5) - heightNear(profiles, 'deck', 0, 0))).toBeLessThan(0.15);
+  });
 });
