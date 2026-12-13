@@ -22,3 +22,6 @@ vendor/worldcache/areas/
 # Local secrets (APINATOR_SECRET for the multiplayer auth endpoint)
 .env.local
 .env.*.local
+
+# Tiles and decoded elevation the road survey fetched (scripts/road-survey.mjs).
+.cache/

@@ -67,13 +67,10 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
     deep enough between their portals.
 - **A slip road out of a dug approach meets a deck 0.4 m below it** at Roslagstull, where
   the E20 slip roads come up out of their cuttings onto the ramp bridges.
-- **The road survey is a scratch tool.** The places surveyed since 2026-12-12 (about 170
-  across greater Stockholm, from Södertälje to Arlanda) were built in Node by a harness that
-  fetches live tiles and decodes the elevation in Chromium, and measured for steps between
-  joined ways, junctions off grade, steep lifts, clearance shortfalls and buried ways. Kept
-  as a script (`scripts/`), it would catch a regression like the node snap's before a
-  player does. It counts a merge of two tubes as a crossing short of clearance (Södra
-  länken under Gullmarsplan).
+- ~~**The road survey is a scratch tool.**~~ Done 2026-12-13: `pnpm road:survey`
+  (`scripts/road-survey.mjs`) builds and measures the places surveyed since 2026-12-12, and
+  no longer counts a merge of two tubes as a crossing short of clearance. See
+  [the log](../logs/2026-12-13-tunnel-stacks-and-slip-crossroads.md).
 - **Bridges are datum lines, not structures in the model.** The terrain model has no decks,
   so a bridge spans in a straight line between where its chain meets the streets; an arched
   bridge (Västerbron) is drawn flatter than it is, and a street the model has in a cut under

@@ -86,7 +86,10 @@ All in `docs/todo/elevation.md`:
 - Short ways at bridge ends and tunnel mouths that cannot reach a clearance within their
   grade: Bergshamra, Riddarholmen, Kista, Haga norra, Karolinska, Danvik and Täby.
 - Roslagstull's slip roads meeting their decks 0.4 m low.
-- The survey harness kept only in the scratchpad.
+- ~~The survey harness kept only in the scratchpad.~~ Now `pnpm road:survey`
+  (`scripts/road-survey.mjs`): the same measures, with fetched tiles and decoded elevation
+  cached under `.cache/road-survey`. From a warm cache, Slussen, Skärholmen and Roslagstull
+  read 6, 3 and 2 shortfalls and 2 steps at Roslagstull, as the scratch harness did.
 
 ## Verification
 
@@ -103,6 +106,5 @@ New tests:
 
 ## Follow-ups
 
-- Keep the survey as a script (see the to-do item).
 - Gullmarsplan: the datum of a deck that comes off a hill, or how stacked decks read each
   other.
