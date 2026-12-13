@@ -30,6 +30,51 @@ function isStreetLabel(label: WorldLabel): boolean {
   return STREET_LABEL_CATEGORIES.has((label.category ?? '').toLowerCase());
 }
 
+/**
+ * Each road's XZ box, four numbers a road, per snapshot's roads array. Asked several times
+ * a second (the HUD, and twice more on the bus), a scan of every segment of every road was
+ * a few milliseconds over central Stockholm's twenty thousand ways, and a road whose box is
+ * farther off than the best so far cannot be the nearest.
+ */
+const roadBoxes = new WeakMap<readonly WorldRoad[], Float64Array>();
+
+function boxesOf(roads: readonly WorldRoad[]): Float64Array {
+  let boxes = roadBoxes.get(roads);
+  // The length too, in case an array is ever added to after it was first asked about.
+  if (boxes && boxes.length === roads.length * 4) return boxes;
+  boxes = new Float64Array(roads.length * 4);
+  for (let index = 0; index < roads.length; index += 1) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const point of roads[index].points) {
+      if (point.x < minX) minX = point.x;
+      if (point.x > maxX) maxX = point.x;
+      if (point.z < minZ) minZ = point.z;
+      if (point.z > maxZ) maxZ = point.z;
+    }
+    boxes[index * 4] = minX;
+    boxes[index * 4 + 1] = maxX;
+    boxes[index * 4 + 2] = minZ;
+    boxes[index * 4 + 3] = maxZ;
+  }
+  roadBoxes.set(roads, boxes);
+  return boxes;
+}
+
+/** The street labels of a snapshot's labels array, without lower-casing every label's
+ * category on every question. */
+const streetLabelsOf = new WeakMap<readonly WorldLabel[], { from: number; street: WorldLabel[] }>();
+
+function streetLabels(labels: readonly WorldLabel[]): WorldLabel[] {
+  const cached = streetLabelsOf.get(labels);
+  if (cached && cached.from === labels.length) return cached.street;
+  const street = labels.filter(isStreetLabel);
+  streetLabelsOf.set(labels, { from: labels.length, street });
+  return street;
+}
+
 function pointToSegmentDistance(point: LocalPoint, start: LocalPoint, end: LocalPoint): number {
   const dx = end.x - start.x;
   const dz = end.z - start.z;
@@ -60,16 +105,16 @@ function distanceToRoad(point: LocalPoint, road: WorldRoad): number {
 /** The street label closest to `point`, among those passing `accept`. */
 function nearestLabel(
   point: LocalPoint,
-  labels: WorldLabel[],
+  labels: readonly WorldLabel[],
   maximumDistance: number,
   accept: (label: WorldLabel) => boolean,
 ): string | null {
   let best: string | null = null;
   let bestDistance = maximumDistance;
   for (const label of labels) {
-    if (!isStreetLabel(label) || !accept(label)) continue;
+    // The distance first: it is the cheap test, and `accept` can be a walk along a road.
     const distance = Math.hypot(label.point.x - point.x, label.point.z - point.z);
-    if (distance > bestDistance) continue;
+    if (distance > bestDistance || !accept(label)) continue;
     bestDistance = distance;
     best = label.text.trim() || null;
   }
@@ -84,7 +129,13 @@ export function resolveCurrentStreet(
 ): string | null {
   let nearestRoad: WorldRoad | null = null;
   let nearestRoadDistance = maximumDistance;
-  for (const road of roads) {
+  const boxes = boxesOf(roads);
+  for (let index = 0; index < roads.length; index += 1) {
+    const at = index * 4;
+    // Strictly farther: a road exactly at the best distance still wins, as it did.
+    if (point.x < boxes[at] - nearestRoadDistance || point.x > boxes[at + 1] + nearestRoadDistance
+      || point.z < boxes[at + 2] - nearestRoadDistance || point.z > boxes[at + 3] + nearestRoadDistance) continue;
+    const road = roads[index];
     const distance = distanceToRoad(point, road);
     if (distance <= nearestRoadDistance) {
       nearestRoad = road;
@@ -94,12 +145,13 @@ export function resolveCurrentStreet(
   // No road underfoot means no street to be on, whatever labels happen to be nearby.
   if (!nearestRoad) return null;
 
+  const street = streetLabels(labels);
   const onThisRoad = nearestLabel(
     point,
-    labels,
+    street,
     Number.POSITIVE_INFINITY,
     (label) => distanceToRoad(label.point, nearestRoad) <= LABEL_ASSOCIATION_DISTANCE,
   );
-  const name = onThisRoad ?? nearestLabel(point, labels, NEAREST_LABEL_DISTANCE, () => true);
+  const name = onThisRoad ?? nearestLabel(point, street, NEAREST_LABEL_DISTANCE, () => true);
   return name ? name.slice(0, DISPLAY_CHARACTER_LIMIT) : null;
 }

@@ -2000,3 +2000,12 @@ the full suite surfaced (a devMode-gated test gap and a lazy-import timeout; see
   Sergels/Gamla Stan sample hits in each chain: tunnel geometry 78/103 → 32/48 (worst
   30-59 ms → 21-26 ms), door paving worst 30-43 ms → 24-32 ms, worst build slice overall
   47-100 ms → 37-65 ms ([log](logs/2026-12-13-dense-area-hotspots-2.md)).
+- **2026-12-13: the lamp lights' shadow passes draw only what moves, and the street-name
+  lookup no longer scans every road.** three tests shadow casters' layers against the main
+  camera, never the shadow camera, so the four lamp lights' "movers only" layer did nothing
+  and each lamp pass drew the near city again; `render/layeredShadowPasses.ts` runs the pass
+  once per shadow-camera layer mask. At Nacka by night while moving: 633 to 386 draw calls
+  and 3.8 M to 1.8 M vertices a frame, the shadow pass's main-thread JS 5.6 to 2.0 ms
+  (dev build). `resolveCurrentStreet` (4-12 times a second) rejects roads by a cached box:
+  9.1 to 0.08 ms a call at Sergels torg, 4.8 to 0.02 ms at Nacka, the same answers
+  ([log](logs/2026-12-13-deep-performance-pass.md)).
