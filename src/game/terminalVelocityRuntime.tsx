@@ -362,9 +362,10 @@ import { AMMO_ITEM, isItemId, ITEMS, WEAPON_ITEM } from '@/game/inventory/items'
 import { installCombatDebugBridge } from '@/game/combat/combatDebugBridge';
 import { bodyHeading, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 import {
-  autoDriveHorseInput, createAutoDrive, hasAutoDriveOverride, stepAutoDrive,
+  autoDriveDestination, autoDriveHorseInput, createAutoDrive, hasAutoDriveOverride, rerouteAutoDrive, stepAutoDrive,
   type AutoDriveState, type AutopilotPose,
 } from '@/game/vehicles/autoDrive';
+import { createAutoDriveRerouter } from '@/game/vehicles/autoDriveReroute';
 import { senseForAutoDrive } from '@/game/vehicles/autoDriveSensor';
 import type { TransformHistory } from './renderInterpolation';
 
@@ -1621,7 +1622,10 @@ function WorldScene({
   /** Aircraft stay on autopilot holding/circling over the destination once arrived; this
    * prevents repeating the arrival announcement every tick. */
   const autoDriveArrivedRef = useRef(false);
+  /** The way back when the drive is lost, asked of the same planner as the map. */
+  const autoDriveRerouterRef = useRef(createAutoDriveRerouter(resolveBusRoute));
   const clearAutoDrive = () => {
+    autoDriveRerouterRef.current.reset();
     if (!autoDriveRef.current) return;
     autoDriveRef.current = null;
     autoDriveArrivedRef.current = false;
@@ -1900,6 +1904,37 @@ function WorldScene({
    * because the loader closure is created before the scene is. */
   const placeCampRef = useRef<(data: WorldData) => void>(() => {});
   const sayRef = useRef<(line: string) => void>(() => {});
+  /**
+   * The drive is too far off its route to steer back onto it: the vehicle stands braked
+   * (a lost drive's controls are a stop) while the planner finds a road from here to the
+   * same destination, and then sets off along that. Called every tick it stays lost; only
+   * the first asks. An answer for a drive that has since ended or been replaced is dropped.
+   */
+  const onAutoDriveLost = (x: number, z: number) => {
+    const drive = autoDriveRef.current;
+    if (!drive) return;
+    const asked = autoDriveRerouterRef.current.request(
+      localToLngLat(WORLD_ORIGIN, { x, z }),
+      localToLngLat(WORLD_ORIGIN, autoDriveDestination(drive)),
+      (result) => {
+        if (autoDriveRef.current !== drive) return;
+        if (!result.ok || result.path.length < 2) {
+          clearAutoDrive();
+          sayRef.current('No way back from here, manual control.');
+          return;
+        }
+        autoDriveRef.current = rerouteAutoDrive(drive, result.path, result.signalStops);
+        autoDriveArrivedRef.current = false;
+        sayRef.current('Back on route.');
+      },
+    );
+    if (asked === 'asking') {
+      sayRef.current('Off route, finding a way back.');
+    } else if (asked === 'out-of-tries') {
+      clearAutoDrive();
+      sayRef.current('Off route again, manual control.');
+    }
+  };
   const setModeRef = useRef<(mode: PlayerMode) => void>(() => {});
   // useFrame needs to set the player down on arrival, but the alight closure is
   // created inside the mount effect — same indirection loadWorldRef already uses.
@@ -5185,6 +5220,7 @@ function WorldScene({
           next = createAutoDrive('ground', path, { y: vehicle.body.position.y }, { signalStops });
         }
       }
+      autoDriveRerouterRef.current.reset();
       if (!next) {
         // The planner has already closed by now, so without a word the player is left
         // wondering whether the route was lost; a wrecked or half-entered vehicle is the
@@ -6225,8 +6261,7 @@ function WorldScene({
           }, tickTime);
           autoHorse = autoDriveHorseInput(result.controls);
           if (result.lost) {
-            clearAutoDrive();
-            sayRef.current('Off route, manual control.');
+            onAutoDriveLost(hsNow.x, hsNow.z);
           } else if (result.arrived) {
             clearAutoDrive();
             sayRef.current('Arrived.');
@@ -6297,8 +6332,7 @@ function WorldScene({
           const result = stepAutoDrive(autoDriveRef.current, pose, tickTime);
           autoCar = result.controls;
           if (result.lost) {
-            clearAutoDrive();
-            sayRef.current('Off route, manual control.');
+            onAutoDriveLost(pose.x, pose.z);
           } else if (result.arrived) {
             clearAutoDrive();
             sayRef.current('Arrived.');
@@ -6599,8 +6633,7 @@ function WorldScene({
             }, tickTime);
             riddenControls = result.controls;
             if (result.lost) {
-              clearAutoDrive();
-              sayRef.current('Off route, manual control.');
+              onAutoDriveLost(ridden.body.position.x, ridden.body.position.z);
             } else if (result.arrived) {
               if (autoDriveRef.current.kind === 'ground') {
                 clearAutoDrive();

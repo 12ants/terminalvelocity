@@ -73,9 +73,28 @@ The closed-loop tests drive the bicycle model through a real physics world with 
 sensor: past a car and a bus on the left, on the right with a wall on the left, behind both
 when neither side is open, and in the queue at a red light.
 
+## Re-routing when lost (2026-12-13)
+
+Lost used to hand back with "Off route, manual control." Now the drive asks the map's own
+planner (`resolveBusRoute`) for a road from where the vehicle is to the destination it was
+driving to, and carries on along that (`rerouteAutoDrive`, keeping its pace). Choices:
+
+- **Stand braked while it asks.** A lost drive's controls were already a stop, so nothing
+  had to change in the controller; driving on would mean steering with no route to follow.
+  The planner fetches road data and can take seconds.
+- **One request in flight, an answer only for its own drive.** `autoDriveReroute.ts` keeps
+  the request, aborts it on `reset` (the player taking over, a new drive, a teleport, a mode
+  change, all through `clearAutoDrive`), and drops an answer whose drive has gone.
+- **Three tries a drive.** A place the planner keeps routing through and the vehicle keeps
+  losing (a climb the physics cannot make, a junction it overshoots) would otherwise have
+  it stop, ask and set off for good. Past that, or when the planner finds nothing, it hands
+  back as before.
+
+The planner is injected, so the tests drive the request, the abort and the cap with a fake.
+
 ## Trade-offs and things left undone
 
-See `docs/todo/vehicles.md`, "Auto drive": no landing, no steering round obstacles, no real
+See `docs/todo/vehicles.md`, "Auto drive": no landing, no real
 physics playtest.
 
 ## Verification
