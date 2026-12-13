@@ -157,6 +157,15 @@ function resolvePieces(entry: PropEntry, parts: readonly PropPart[]): PropPiece[
   });
 }
 
+/** Bumped whenever a prop is drawn at a new pose: the props are part of the still city in
+ * the sun's shadow cache (layeredShadowPasses.ts), which has to be redrawn when one moves. */
+let posesMoved = 0;
+
+/** How many times a prop or a piece of one has been drawn at a new pose. */
+export function propPoseRevision(): number {
+  return posesMoved;
+}
+
 /**
  * Redraws a prop at a new pose. Only the instances belonging to this prop are uploaded —
  * marking the whole matrix buffer dirty would push a five-thousand-tree batch to the GPU
@@ -167,6 +176,7 @@ export function applyPropTransform(
   position: THREE.Vector3,
   quaternion: THREE.Quaternion,
 ): void {
+  posesMoved += 1;
   _base.compose(position, quaternion, _unitScale);
   for (const part of prop.parts) {
     _world.multiplyMatrices(_base, part.local);
@@ -183,6 +193,7 @@ export function applyPieceTransform(
   position: THREE.Vector3,
   quaternion: THREE.Quaternion,
 ): void {
+  posesMoved += 1;
   _base.compose(position, quaternion, _unitScale);
   for (const part of piece.parts) {
     _world.multiplyMatrices(_base, part.local);
