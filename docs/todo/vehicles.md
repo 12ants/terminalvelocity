@@ -52,6 +52,8 @@ destination, and the vehicle follows the road network obeying signals (car, hors
   beside it (see `autoDriveSensor.ts`). Aircraft do not look. Signals are honoured on
   ground routes only. Tuned on a bicycle model: the standoffs want a playtest on real
   steering.
-- The route is pinned at the player's position when set; no re-route when far off it.
+- Lost (45 m off the route), it stands braked while the map's planner finds a new route to
+  the same destination, up to three times a drive. The wait is the planner's road-data
+  fetch, seconds on a slow link, and the vehicle stops for it rather than driving on.
 - A HUD indicator beyond the legend chip and the touch button, and a Playwright spec.
 - Bus and truck GtaVehicles are untested with it.

@@ -170,6 +170,24 @@ export function createAutoDrive(
   };
 }
 
+/** The same drive along a new route: the planner's way back from wherever the vehicle got
+ * lost to the destination it was driving to, keeping its pace and, for aircraft, the height
+ * it set out to hold. */
+export function rerouteAutoDrive(
+  state: AutoDriveState,
+  path: readonly LocalPoint[],
+  signalStops: readonly RouteSignalStop[] = [],
+): AutoDriveState {
+  return createAutoDrive(state.kind, path, { y: state.startY }, {
+    cruise: state.cruise, altitude: state.altitude, signalStops,
+  });
+}
+
+/** Where the drive is going: the end of its route. */
+export function autoDriveDestination(state: AutoDriveState): LocalPoint {
+  return state.path[state.path.length - 1];
+}
+
 /** The straight route an aircraft flies: from where it is to the destination. */
 export function straightRoute(from: LocalPoint, to: LocalPoint): LocalPoint[] {
   return [{ x: from.x, z: from.z }, { x: to.x, z: to.z }];
