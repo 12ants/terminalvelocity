@@ -464,6 +464,9 @@ export const CROSSING_VERTICAL_CLEARANCE = 4.5 + BRIDGE_DECK_THICKNESS;
  * flat world, and there is no tube to drive through at grade.
  */
 export const TUNNEL_DEPTH = 6;
+/** Most passes over the crossings dug under another (buildRoadElevationProfilesJob): one
+ * per tube a stack can have over another, and Förbifart Stockholm's at Skärholmen is four. */
+const TUNNEL_STACK_PASSES = 4;
 
 /**
  * How high a road tagged `bridge` stands over its own terrain baseline even where nothing
@@ -755,6 +758,11 @@ function isGroundJunction(
   }
   if (arms.length < 3) return false;
   if (!mergeClass) return true;
+  // A merge or a diverge is a Y: two of its arms leave the node side by side. A crossroads
+  // also has every arm running straight on into another, and at Roslagstull a motorway's
+  // slip road ending in one stood the crossroads 2.1 m off the ground with its streets.
+  const forks = arms.some((arm, at) => arms.some((other, otherAt) => otherAt > at && arm.x * other.x + arm.z * other.z > CONTINUATION_COSINE));
+  if (!forks) return true;
   return !arms.every((arm, at) => arms.some((other, otherAt) => otherAt !== at && arm.x * other.x + arm.z * other.z < -CONTINUATION_COSINE));
 }
 
@@ -1868,6 +1876,36 @@ export function* buildRoadElevationProfilesJob(
     distanceAlong: crossing.otherDistanceAlong,
     otherDistanceAlong: crossing.distanceAlong,
   }, found, positionOf);
+  /** Each crossing whose lower way, a tunnel, was dug under the other, to dig again once
+   * the way over it has been dug itself. */
+  const dugUnder: RoadCrossing[] = [];
+  /** Digs the tunnel under `crossing` a clearance below the way over it as that way stands,
+   * dug or lifted, not at its baseline: under a tube already dug its depth, a roof taken at
+   * the tube's baseline was over the tunnel under it, and two tubes crossing at Skärholmen
+   * stood at one height. Whether any vertex went deeper. */
+  const digUnder = (crossing: RoadCrossing): boolean => {
+    const roadId = crossing.roadId;
+    const otherId = crossing.otherRoadId;
+    const roadDist = cumDist.get(roadId)!;
+    const otherDist = cumDist.get(otherId)!;
+    const cap = rawCap.get(otherId)!;
+    // Per vertex in the world, not once over the crossing: over a span ten metres or more
+    // long on a hillside, one height over the ground is a different one in the world at
+    // each end of it, and the road was dug or lifted along the slope rather than level.
+    const roof = baselineHeightAt(readHeights(roadId), roadDist, crossing.distanceAlong)
+      + baselineHeightAt(datumOf.get(roadId)!, roadDist, crossing.distanceAlong) - clearance;
+    const otherDatum = datumOf.get(otherId)!;
+    let deeper = false;
+    for (const vertex of spanVertices(otherDist, mirroredSpan(crossing))) {
+      const height = roof - otherDatum[vertex];
+      if (height >= cap[vertex] - JUNCTION_HEIGHT_EPSILON) continue;
+      cap[vertex] = height;
+      deeper = true;
+    }
+    crossingReads.delete(otherId);
+    offGround.add(otherId);
+    return deeper;
+  };
   const fillDecksUnder = (rank: number, layer: number) => {
     while (decksFilled < decks.length
       && (rank > STRUCTURE_RANK.bridge || (rank === STRUCTURE_RANK.bridge && decks[decksFilled].layer < layer))) {
@@ -1900,32 +1938,22 @@ export function* buildRoadElevationProfilesJob(
     const otherId = crossing.otherRoadId;
     const otherInfo = infoById.get(otherId)!;
     if (isHiddenGround(infoById.get(roadId)!) || isHiddenGround(otherInfo)) continue;
-    const roadBaseline = baseline.get(roadId)!;
     const otherBaseline = readHeights(otherId);
     const roadDist = cumDist.get(roadId)!;
     const otherDist = cumDist.get(otherId)!;
 
     const otherHeightHere = baselineHeightAt(otherBaseline, otherDist, crossing.otherDistanceAlong);
-    const roadHeightHere = baselineHeightAt(roadBaseline, roadDist, crossing.distanceAlong);
     // The two are over different datums where a bridge spans a street: its own runs between
     // its ends, the street's is the ground there. The clearance is between the two roads as
     // they stand, so each side's target is the other's height brought into its own frame.
     const otherDatumHere = baselineHeightAt(datumOf.get(otherId)!, otherDist, crossing.otherDistanceAlong);
-    const roadDatumHere = baselineHeightAt(datumOf.get(roadId)!, roadDist, crossing.distanceAlong);
 
     if (otherInfo.structure === 'tunnel') {
       // The lower side is an explicit tunnel: dig it down, leave the winner (already
       // above by structure/layer) at its own baseline — a plain road doesn't rise just
       // because something tunnels beneath it.
-      const cap = rawCap.get(otherId)!;
-      // Per vertex in the world, not once over the crossing: over a span ten metres or more
-      // long on a hillside, one height over the ground is a different one in the world at
-      // each end of it, and the road was dug or lifted along the slope rather than level.
-      const roof = roadHeightHere + roadDatumHere - clearance;
-      const otherDatum = datumOf.get(otherId)!;
-      for (const vertex of spanVertices(otherDist, mirroredSpan(crossing))) cap[vertex] = Math.min(cap[vertex], roof - otherDatum[vertex]);
-      crossingReads.delete(otherId);
-      offGround.add(otherId);
+      digUnder(crossing);
+      dugUnder.push(crossing);
     } else {
       // No tunnel evidence on the loser: the winner (a bridge, or the higher-layer side
       // of an otherwise plain pair) is the one that physically rises to clear it.
@@ -1945,6 +1973,15 @@ export function* buildRoadElevationProfilesJob(
   }
   // The top layer's, which nothing reads from.
   fillDecksUnder(Infinity, Infinity);
+  // The crossings ran lowest winner first, which a deck needs (the one over a lower deck
+  // reads it filled), but a stack of tubes the other way round: under one dug for a tube
+  // over it later, the tube under that was dug against where it had been. Again until no
+  // tube goes deeper; a stack is a few tubes deep, so a pass or two.
+  for (let pass = 0; pass < TUNNEL_STACK_PASSES; pass += 1) {
+    let deeper = false;
+    for (const crossing of dugUnder) deeper = digUnder(crossing) || deeper;
+    if (!deeper) break;
+  }
   crossingReads.clear();
 
   yield;

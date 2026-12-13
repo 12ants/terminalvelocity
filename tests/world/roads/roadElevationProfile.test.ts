@@ -1351,6 +1351,44 @@ describe('ground junctions', () => {
     expect(heightNear(profiles, 'bridge', 0, 0) - heightNear(profiles, 'street', 0, 0.6)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.5);
   });
 
+  it('digs a tube a clearance under the tube it crosses, not under that tube\'s ground', () => {
+    // Förbifart Stockholm's tubes at Skärholmen: each dug its depth, and the one under taken a
+    // clearance below the other's baseline, two crossing tubes stood at one height.
+    const upper = way('upper', [[-300, 0], [-100, 0], [100, 0], [300, 0]], { kind: 'motorway', structure: 'tunnel', layer: -1 });
+    const lower = way('lower', [[0, -300], [0, -100], [0, 100], [0, 300]], { kind: 'motorway', structure: 'tunnel', layer: -2 });
+    const tubes = { drivableTunnel: () => true };
+    const profiles = buildRoadElevationProfiles([upper, lower], [], tubes);
+    expect(heightNear(profiles, 'upper', 0, 0) - heightNear(profiles, 'lower', 0, 0)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.05);
+  });
+
+  it('digs the bottom of a stack of tubes under the one over it once that one is dug', () => {
+    // The crossings run lowest winner first, so the bottom tube was dug before the middle one
+    // went under the top one, against a middle tube still at its first depth.
+    const top = way('top', [[-300, 0], [-100, 0], [100, 0], [300, 0]], { kind: 'motorway', structure: 'tunnel', layer: -1 });
+    const middle = way('middle', [[0, -300], [0, -100], [0, 100], [0, 300]], { kind: 'motorway', structure: 'tunnel', layer: -2 });
+    const bottom = way('bottom', [[-300, 80], [-100, 80], [100, 80], [300, 80]], { kind: 'motorway', structure: 'tunnel', layer: -3 });
+    const tubes = { drivableTunnel: () => true };
+    const profiles = buildRoadElevationProfiles([top, middle, bottom], [], tubes);
+    expect(heightNear(profiles, 'top', 0, 0) - heightNear(profiles, 'middle', 0, 0)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.05);
+    expect(heightNear(profiles, 'middle', 0, 80) - heightNear(profiles, 'bottom', 0, 80)).toBeGreaterThan(CROSSING_VERTICAL_CLEARANCE - 0.05);
+  });
+
+  it('holds a crossroads at grade where a motorway slip road ends in it', () => {
+    // Roslagstull: the slip road off a deck runs straight on into one street and the other
+    // two streets into each other, which read as a motorway merge, and the crossroads stood
+    // 2.1 m up with the deck's lift.
+    const deck = way('deck', [[-160, 0], [-100, 0], [-40, 0]], { kind: 'motorway', ramp: true, structure: 'bridge', layer: 1 });
+    const slip = way('slip', [[-40, 0], [0, 0]], { kind: 'motorway', ramp: true });
+    const east = way('east', [[0, 0], [120, 0]], { kind: 'secondary' });
+    const north = way('north', [[0, 0], [0, 120]], { kind: 'secondary' });
+    const south = way('south', [[0, 0], [0, -120]], { kind: 'primary' });
+    const under = way('under', [[-48, -80], [-48, 80]], { kind: 'primary' });
+    const profiles = buildRoadElevationProfiles([deck, slip, east, north, south, under], []);
+    expect(heightNear(profiles, 'deck', -48, 0)).toBeGreaterThan(ROAD_BASE_ELEVATION + 3);
+    expect(heightNear(profiles, 'east', 0, 0)).toBeLessThan(ROAD_BASE_ELEVATION + 0.15);
+    expect(heightNear(profiles, 'slip', 0, 0)).toBeLessThan(ROAD_BASE_ELEVATION + 0.15);
+  });
+
   it('still joins a street that ends on a vertex of a bridge, within the snap', () => {
     const deck = way('deck', [[-150, 0], [0, 0], [150, 0]], { kind: 'tertiary', structure: 'bridge', layer: 1 });
     const spur = way('spur', [[0, 0.5], [0, 80]], { kind: 'service' });
