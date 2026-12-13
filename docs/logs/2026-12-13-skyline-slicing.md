@@ -97,8 +97,10 @@ lower range).
 
 ## Follow-ups
 
-- Slice `buildEndpointGrid`'s `createSpatialGrid` call the same way `surfaceQuadIndexJob`'s
-  was sliced earlier this session.
+- ~~Slice `buildEndpointGrid`'s `createSpatialGrid` call~~ Done same day: both its callers
+  (`extendConnectedBridgeChainsJob`, `extendConnectedRailChainsJob`) were already
+  generators, so it became `buildEndpointGridJob`, `yield*`-ing `createSpatialGridJob`.
+  Worst Sergels Torg build slice: 47ms → 32.7ms (fingerprints unchanged).
 - The remaining dense-area hotspots from the broader session
   ([log](2026-12-13-dense-area-slices.md)) are still open: `platformColliders`,
   bridge-railing `sampleEdge`/`smoothRun`, `doorPavingJob`, the tunnel-geometry chain,
