@@ -3851,10 +3851,13 @@ export function createThreeWorld(
       if (platformsInRange.length) {
         platformPlans = planPlatforms(platformsInRange, nearbyRails);
         yield;
+        // One plan's boxes can themselves be dozens of cuts of a long curved platform
+        // (coverFootprint); a busy interchange's whole set, run with no yield between
+        // plans, was a 50 ms slice.
         for (const plan of platformPlans) {
           staging.bridgeColliders.push(...platformColliders(plan, (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex())));
+          yield;
         }
-        yield;
       }
       // The map's flights of steps, as steps where the ground has a slope (stairways.ts).
       // On flat ground they stay the paths they are drawn as.
