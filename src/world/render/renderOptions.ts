@@ -153,7 +153,10 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
     drawDistance: 'medium', detailDistance: 'medium', facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'low', lighting: 'full',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
+    // FXAA, not MSAA, since 2026-12-14: four samples a pixel were most of the frame at Nacka
+    // (0.9 fps against 3.1 under SwiftShader), for edges the PS2 look's hard pixels and
+    // dither mostly hide anyway. High keeps them.
+    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
   },
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
@@ -279,8 +282,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  * - Before 6: Performance and Balanced cut the ground on the nested Coarse grid (2026-11-29
  *   to 2026-12-09), so a payload of either that matches its tier but for a Coarse ground is
  *   moved onto Low, the tiers' grid since.
+ * - Before 7: Balanced antialiased with MSAA 4x (until 2026-12-14), so a Balanced payload
+ *   that matches its tier but for MSAA 4x moves onto FXAA, the tier's since.
  */
-export const RENDER_OPTIONS_REVISION = 6;
+export const RENDER_OPTIONS_REVISION = 7;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -310,6 +315,10 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     }
     if (revision < 5 && options.quality === 'performance' && matchesQualityPreset(options)) {
       options = applyQualityPreset(options, DEFAULT_RENDER_OPTIONS.quality);
+    }
+    if (revision < 7 && options.quality === 'balanced' && options.antialias === 'msaa4'
+      && matchesQualityPreset({ ...options, antialias: QUALITY_PRESETS.balanced.antialias })) {
+      options.antialias = QUALITY_PRESETS.balanced.antialias;
     }
     return options;
   } catch {

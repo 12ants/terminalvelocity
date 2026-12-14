@@ -6,7 +6,8 @@ import { gotoWorldReady } from './worldReady';
 /**
  * A teleport out of the world on screen loads the world round the destination at once and
  * builds it ground-first: the player is set on the new ground's height as its data comes
- * in, its ground goes in next, and the surfaces, street and buildings fill in over it.
+ * in, its ground goes in next, then its roads, and the landuse, water, street and
+ * buildings fill in over them.
  * Before, the restream picked the place up a second later, centred 420 m ahead, and
  * swapped it in whole once everything was built, so the ground came last.
  *
@@ -38,6 +39,7 @@ test('a teleport out of the world on screen puts its ground in first', async ({ 
     if (start < 0) return [];
     return newestFirst.slice(0, start).reverse().flatMap((line) => {
       if (/ground in after \d+ slices/.test(line)) return ['ground'];
+      if (/roads in after \d+ slices/.test(line)) return ['roads'];
       if (/surfaces in after \d+ slices/.test(line)) return ['surfaces'];
       if (/full rebuild swapped in/.test(line)) return ['world'];
       return [];
@@ -50,10 +52,10 @@ test('a teleport out of the world on screen puts its ground in first', async ({ 
   await expect(log.getByText(/load #\d+ \(teleport\)/).first()).toBeVisible({ timeout: 5_000 });
   const feetSetDown = (await snapshot()).ball.feetY;
 
-  // The ground first, on its own; the rest over it.
+  // The ground first, on its own; the roads next, ahead of the landuse and water.
   await expect.poll(sinceTeleport, { timeout: 120_000 }).toContain('ground');
   expect(await sinceTeleport()).toEqual(['ground']);
   // Stood on the new snapshot's ground, not the old one's coarse far grid it was set down on.
   expect((await snapshot()).ball.feetY).not.toBeCloseTo(feetSetDown, 0);
-  await expect.poll(sinceTeleport, { timeout: 240_000 }).toEqual(['ground', 'surfaces', 'world']);
+  await expect.poll(sinceTeleport, { timeout: 240_000 }).toEqual(['ground', 'roads', 'surfaces', 'world']);
 });

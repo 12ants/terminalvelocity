@@ -30,6 +30,17 @@ const STEP_UP_FRAME_MS = 1000 / 55;
  * must stay past a threshold before the scale actually moves. */
 const STEP_DOWN_AFTER = 45;
 const STEP_UP_AFTER = 180;
+/**
+ * The same streaks in time, for a machine too slow for the frame counts: at 3 fps, 45
+ * frames was 15 s a step, and the four steps a software-rendered Nacka needed to reach its
+ * level took a minute after the curtain lifted, all of it at a third of the frame rate it
+ * settled at. Counted only over frames that are past the threshold themselves, not over a
+ * rolling average one stall holds past it for a whole window, and over a few frames at
+ * least, so a single long frame never moves the scale.
+ */
+const STEP_DOWN_AFTER_MS = 1_500;
+const STEP_UP_AFTER_MS = 6_000;
+const MIN_TIMED_STREAK = 4;
 const MIN_SCALE = 0.35;
 const SCALE_STEP = 0.15;
 
@@ -39,6 +50,24 @@ export function createRenderBudget(): RenderBudget {
   let scale = 1;
   let slowStreak = 0;
   let fastStreak = 0;
+  /** Runs of frames each past its threshold, in frames and in their milliseconds. */
+  let slowRun = 0;
+  let slowRunMs = 0;
+  let fastRun = 0;
+  let fastRunMs = 0;
+
+  /** After a step the window still holds the frames from before it, which at a few frames
+   * a second would be read as the new scale's for seconds and step again on their account. */
+  const restart = () => {
+    samples.length = 0;
+    sum = 0;
+    slowStreak = 0;
+    fastStreak = 0;
+    slowRun = 0;
+    slowRunMs = 0;
+    fastRun = 0;
+    fastRunMs = 0;
+  };
 
   return {
     sample(dtSeconds) {
@@ -58,15 +87,31 @@ export function createRenderBudget(): RenderBudget {
         slowStreak = 0;
         fastStreak = 0;
       }
+      if (ms > STEP_DOWN_FRAME_MS) {
+        slowRun += 1;
+        slowRunMs += ms;
+      } else {
+        slowRun = 0;
+        slowRunMs = 0;
+      }
+      if (ms < STEP_UP_FRAME_MS) {
+        fastRun += 1;
+        fastRunMs += ms;
+      } else {
+        fastRun = 0;
+        fastRunMs = 0;
+      }
 
-      if (slowStreak >= STEP_DOWN_AFTER && scale > MIN_SCALE) {
+      const slow = slowStreak >= STEP_DOWN_AFTER || (slowRun >= MIN_TIMED_STREAK && slowRunMs >= STEP_DOWN_AFTER_MS);
+      if (slow && scale > MIN_SCALE) {
         scale = Math.max(MIN_SCALE, scale - SCALE_STEP);
-        slowStreak = 0;
+        restart();
         return true;
       }
-      if (fastStreak >= STEP_UP_AFTER && scale < 1) {
+      const fast = fastStreak >= STEP_UP_AFTER || (fastRun >= MIN_TIMED_STREAK && fastRunMs >= STEP_UP_AFTER_MS);
+      if (fast && scale < 1) {
         scale = Math.min(1, scale + SCALE_STEP);
-        fastStreak = 0;
+        restart();
         return true;
       }
       return false;
