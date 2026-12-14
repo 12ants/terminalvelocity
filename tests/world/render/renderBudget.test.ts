@@ -57,4 +57,34 @@ describe('createRenderBudget', () => {
     for (let i = 0; i < 2_000; i += 1) budget.sample(dtFor(120));
     expect(budget.getScale()).toBe(1);
   });
+
+  it('finds its level in seconds, not frames, on a machine drawing a few frames a second', () => {
+    const budget = createRenderBudget();
+    let seconds = 0;
+    while (budget.getScale() > 0.45 && seconds < 60) {
+      budget.sample(dtFor(3));
+      seconds += 1 / 3;
+    }
+    // Four steps; counted in frames, 45 a step, they took a minute.
+    expect(budget.getScale()).toBeCloseTo(0.4, 5);
+    expect(seconds).toBeLessThan(8);
+  });
+
+  it('does not step again on the frames from before its last step', () => {
+    const budget = createRenderBudget();
+    for (let i = 0; i < 45; i += 1) budget.sample(dtFor(30));
+    expect(budget.getScale()).toBeCloseTo(0.85, 5);
+    // Fast from here: the slow frames that stepped it are not held against the new scale.
+    for (let i = 0; i < 100; i += 1) budget.sample(dtFor(50));
+    expect(budget.getScale()).toBeCloseTo(0.85, 5);
+  });
+
+  it('is not stepped down by a burst of a few long frames amid fast ones', () => {
+    const budget = createRenderBudget();
+    for (let i = 0; i < 40; i += 1) budget.sample(dtFor(60));
+    // Two seconds of them, past STEP_DOWN_AFTER_MS, but under MIN_TIMED_STREAK frames.
+    for (let i = 0; i < 3; i += 1) budget.sample(0.7);
+    for (let i = 0; i < 300; i += 1) budget.sample(dtFor(60));
+    expect(budget.getScale()).toBe(1);
+  });
 });

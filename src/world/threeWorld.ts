@@ -1175,8 +1175,9 @@ interface SurfaceBuild {
    * be drawn before its programs were compiled, a frozen preview frame each under software
    * rendering. */
   held?: THREE.Group;
-  /** Run once those layers are built: they go in from `held`, compiled and uploaded. */
-  surfacesIn?: () => BuildJob;
+  /** Run as those layers are built: what `held` has by then goes in, compiled and uploaded.
+   * Once after the roads, tunnels and rails, and again after the landuse and water. */
+  surfacesIn?: (layers?: string) => BuildJob;
 }
 
 /**
@@ -3425,216 +3426,6 @@ export function createThreeWorld(
       held = staging.held ?? null;
     }
 
-    const parks = options.parks ? group('parks') : null;
-    if (parks) {
-      const parkGroundColor = new THREE.Color();
-      // A polygon's material is its colour and its kind's grass normal map, and with the
-      // surface patterns the pattern's uniforms: so the polygons that share all of those are
-      // drawn together, a mesh a tile and variant with the colour in the vertices (and, with
-      // the patterns, the town's share of the lawn: lawnInTown, per vertex). One mesh and one
-      // material each, they were about 480 draws in view at Nacka, the most of any layer,
-      // and 154 of 380 with the patterns, each polygon's own. Only a pattern with stripes or
-      // plots has a frame of its polygon's own, which keeps a mesh a polygon.
-      const landuseBuckets = new Map<string, LanduseBucket>();
-      const landuseVariants = new Map<string, THREE.Material>();
-      // Patterns by their content, numbered: a mesh's name carries the number, not the pattern.
-      const patternNumbers = new Map<string, number>();
-      for (let index = 0; index < nearbyParks.length; index += 1) {
-        const whole = nearbyParks[index];
-        if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
-        // Gusts roll across a meadow only with the grass blowing in them.
-        const surface = effective.grassBlades ? surfacePatternFor(whole.kind, whole.cover) : stillSurface(surfacePatternFor(whole.kind, whole.cover));
-        const surfaceFrame = effective.surfacePatterns ? surfaceFrameFor(whole.rings[0] ?? [], surface) : null;
-        // What is left of it outside the cuttings; itself, where none crosses it.
-        for (const park of cuts ? subtractCutsFromArea(whole, cuts) : [whole]) {
-        const ring = park.rings[0] ?? [];
-        const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
-        // Built over flat ground, then cut onto the elevation grid's triangles and lifted
-        // by them (latticeDrape.ts): the mound stays exactly its relief over the ground mesh
-        // under it however large the polygon.
-        const parkGeometry = groundSampler
-          ? yield* buildDrapedParkGeometryJob(park, options.terrain, landSampler ?? groundSampler, groundFineBounds(anchorX, anchorZ))
-          : buildParkGeometry(park, options.terrain);
-        // A large polygon cut on the grid is tens of thousands of triangles across most of
-        // a kilometre; in tiles, the part out of view is culled (splitGeometryJob.ts).
-        const pieces = groundSampler ? (yield* splitGeometryByTilesJob(parkGeometry, LANDUSE_TILES)).pieces : [parkGeometry];
-        if (pieces[0] !== parkGeometry) parkGeometry.dispose();
-        const builtUp = densityAt(density, centre.x, centre.z);
-        const baseTone = toneLanduse(park.kind, landuseColor(park), builtUp);
-        groundToneFor(builtUp, parkGroundColor);
-        const tone = landuseCityShare(park.kind, builtUp) > 0 ? baseTone : baseTone.lerp(parkGroundColor, 0.18);
-        const landuse = { color: tone, ...landuseMaterialOptions(park.kind, effective.retro) };
-        const record = areaRecord(whole, data.source, 'area');
-        if (!surfaceFrame) {
-          const grass = landuse.normalMap ? `grass:${landuse.normalScale?.x ?? 1}` : 'plain';
-          let variant = grass;
-          if (effective.surfacePatterns) {
-            const content = JSON.stringify(surface);
-            if (!patternNumbers.has(content)) patternNumbers.set(content, patternNumbers.size);
-            variant = `${grass}|pattern${patternNumbers.get(content)}`;
-          }
-          let material = landuseVariants.get(variant);
-          if (!material) {
-            const lit = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
-            material = effective.surfacePatterns ? withVertexLawn(withSurfacePattern(lit, surface, null)) : lit;
-            landuseVariants.set(variant, material);
-          }
-          const lawn = effective.surfacePatterns ? lawnInTown(landuseCityShare(park.kind, builtUp)) : undefined;
-          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record, lawn);
-          continue;
-        }
-        const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
-        const material = withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame);
-        for (const piece of pieces) {
-          const mesh = new THREE.Mesh(piece, material);
-          // Nothing here casts: every landuse kind now rises by well under a metre (see
-          // the terrain height bands), and a shadow from a bank that low is a dark rim
-          // tracing every polygon edge in the world — including the residential/commercial
-          // blankets that cover whole street grids. The trees standing on it still cast.
-          mesh.castShadow = false;
-          mesh.receiveShadow = true;
-          mesh.userData[INSPECTION_USER_DATA_KEY] = record;
-          parks.add(mesh);
-          if (groundSampler) staging.fogCulled.push(fogCullEntry(mesh));
-        }
-        }
-      }
-      for (const [key, bucket] of landuseBuckets) {
-        // Sliced: a tile of draped landuse is tens of thousands of triangles.
-        const merged = bucket.geometries.length === 1 ? bucket.geometries[0] : yield* mergeGeometriesJob(bucket.geometries);
-        const drawn = merged ? [merged] : bucket.geometries;
-        if (merged && merged !== bucket.geometries[0]) for (const geometry of bucket.geometries) geometry.dispose();
-        let face = 0;
-        for (const geometry of drawn) {
-          const mesh = new THREE.Mesh(geometry, bucket.material);
-          mesh.name = `world:landuse:${key}`;
-          mesh.castShadow = false;
-          mesh.receiveShadow = true;
-          const faces = faceCountOf(geometry);
-          // A record a triangle, as the merged roads carry (worldInspector.ts): the polygon
-          // pointed at is the hit face's, and its triangles are one run for the highlight.
-          mesh.userData[INSPECTION_USER_DATA_KEY] = drawn.length === 1 ? bucket.records : bucket.records.slice(face, face + faces);
-          face += faces;
-          parks.add(mesh);
-          if (groundSampler) staging.fogCulled.push(fogCullEntry(mesh));
-        }
-        yield;
-      }
-    }
-    const waterGroup = options.water ? group('water') : null;
-    if (waterGroup) {
-      const sheet = groundPlaneGeometry();
-      // Opened over the cuttings like the ground over it, or every cutting below sea level
-      // is flooded to it.
-      const fallbackGeometry = cuts ? yield* subtractCutsJob(sheet, cuts, planeToWorld(anchorX, anchorZ)) : sheet;
-      if (fallbackGeometry !== sheet) sheet.dispose();
-      const fallback = new THREE.Mesh(
-        fallbackGeometry,
-        new THREE.MeshStandardMaterial({ color: 0x214f64, roughness: 0.3, metalness: 0.12 }),
-      );
-      fallback.name = 'world:water-fallback';
-      fallback.rotation.x = -Math.PI / 2;
-      fallback.position.set(anchorX, -0.45, anchorZ);
-      // Same reasoning as the ground plane it mirrors: a 6km flat sheet has nothing to
-      // cast onto but itself.
-      fallback.castShadow = false;
-      fallback.receiveShadow = true;
-      waterGroup.add(fallback);
-      if (fallbackGeometry === sheet) anchored.push(fallback);
-      // One water material and one foam material for the whole build, not one pair per
-      // polygon (backlog item 10: "one shared shader/material per water style"). Both
-      // carry a `uWaterTime` uniform the animation tick writes, and a per-polygon copy
-      // would mean a hundred uniform writes a frame and a hundred shader programs to
-      // compile on a stream where one will do.
-      const waterMaterial = createWaterMaterial(effective.cinematicMaterials);
-      const foamMaterial = createShorelineFoamMaterial();
-      const shallowsMaterial = createShallowsMaterial();
-      stagedWaterMaterials.push(waterMaterial, foamMaterial);
-      for (let index = 0; index < nearbyWater.length; index += 1) {
-        const whole = nearbyWater[index];
-        if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
-        // Same shared surface datum as roads/trees/physics ground (terrainIndex, built
-        // from the rendered park/landuse set above) rather than a fixed absolute y — see
-        // waterSurfaceHeightAtIndexed's doc comment for why a hard-coded height drifted
-        // relative to a mound the water polygon bordered or sat inside. Of the whole
-        // polygon, round its real shore: a cutting's edge is no shore to level a lake by.
-        const waterY = waterSurfaceOf(whole);
-        // What is left of it outside the cuttings; itself, where none crosses it.
-        for (const water of cuts ? subtractCutsFromArea(whole, cuts) : [whole]) {
-        // Islands are land to the water index (waterIndex.ts), so they are cut out of the
-        // sheet and get a shore of their own; drawn as water, a road or a house on one
-        // stood on a lake.
-        const islands = water.rings.slice(1);
-        const surface = new THREE.Mesh(areaGeometry(water.rings[0], waterY, islands), waterMaterial);
-        surface.name = `world:water-surface:${water.id}`;
-        surface.renderOrder = 2;
-        // Transparent and depthWrite:false — writing it into an opaque shadow map made
-        // lakes cast solid black shadows onto the ground plane just beneath them.
-        surface.castShadow = false;
-        surface.receiveShadow = true;
-        surface.userData[INSPECTION_USER_DATA_KEY] = areaRecord(whole, data.source, 'water');
-        waterGroup.add(surface);
-
-        // The shallows go on first and lowest of the three: the wash of bottom colour the
-        // foam then breaks over. All three offsets are millimetres off the shared datum
-        // rather than independent constants, so they cannot drift apart.
-        const shallows = buildShallowsGeometry(water.rings[0] ?? [], waterY + 0.0005, WATER_SHELF_WIDTH, islands, water.seams);
-        if (shallows) {
-          const shelf = new THREE.Mesh(shallows, shallowsMaterial);
-          shelf.name = `world:water-shallows:${water.id}`;
-          shelf.renderOrder = 3;
-          shelf.castShadow = false;
-          shelf.receiveShadow = false;
-          waterGroup.add(shelf);
-        }
-
-        // 1cm above the water plane itself — same relative offset as before, now
-        // measured from the shared datum instead of a second independent constant.
-        const shoreline = buildShorelineGeometry(water.rings[0] ?? [], waterY + 0.001, SHORELINE_WIDTH, islands, water.seams);
-        if (shoreline) {
-          const foam = new THREE.Mesh(shoreline, foamMaterial);
-          foam.name = `world:water-shoreline:${water.id}`;
-          // Above the shallows band it breaks over, and above the surface both sit on.
-          foam.renderOrder = 4;
-          foam.castShadow = false;
-          foam.receiveShadow = false;
-          waterGroup.add(foam);
-        }
-        }
-      }
-      const nearbyWaterways = (data.waterways ?? []).filter((way) => anyPointWithinDrawDistance(
-        way.points,
-        anchorX,
-        anchorZ,
-        Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.skylineDistance + ANCHOR_DRIFT),
-      ));
-      if (nearbyWaterways.length) {
-        yield;
-        const relief = terrainIndex();
-        let waterwayGeo = yield* buildWaterwaysGeometryJob(nearbyWaterways, {
-          heightAt: (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief),
-          water: data.water,
-        });
-        if (waterwayGeo && relief.elevation) {
-          const draped = yield* drapeOnLatticeJob(waterwayGeo, relief.elevation, {
-            absolute: false,
-            within: groundFineBounds(anchorX, anchorZ),
-          });
-          waterwayGeo.dispose();
-          waterwayGeo = draped;
-        }
-        if (waterwayGeo && waterwayGeo.getAttribute('position').count > 0) {
-          const mesh = new THREE.Mesh(waterwayGeo, waterMaterial);
-          mesh.name = 'world:waterways';
-          mesh.renderOrder = 2;
-          mesh.castShadow = false;
-          mesh.receiveShadow = true;
-          waterGroup.add(mesh);
-        } else {
-          waterwayGeo?.dispose();
-        }
-      }
-    }
     const roads = options.roads ? group('roads') : null;
     /** The ground roads as one surface (roadSurface.ts): what the street layer grows its
      * sidewalks from and keeps its furniture off. */
@@ -4292,6 +4083,223 @@ export function createThreeWorld(
         isWater: (x, z) => isInAnyWater(x, z, data.water),
         isClear: (x, z, radius) => !isPointOnAnyRoad(x, z, visibleRoads, radius) && !isInsideAnyBuilding(x, z, data.buildings),
       }, staging.bridgeColliders, data.source, staging.fogCulled);
+    }
+    // A previewed build shows its roads now, ahead of the landuse and water: those were 0.6 s
+    // of the surfaces' 2.2 s at Nacka under SwiftShader, and the roads are what the player
+    // finds their way by while the rest of the place fills in.
+    if (held && staging.surfacesIn) {
+      yield* staging.surfacesIn('roads');
+      held = staging.held ?? null;
+    }
+    const parks = options.parks ? group('parks') : null;
+    if (parks) {
+      const parkGroundColor = new THREE.Color();
+      // A polygon's material is its colour and its kind's grass normal map, and with the
+      // surface patterns the pattern's uniforms: so the polygons that share all of those are
+      // drawn together, a mesh a tile and variant with the colour in the vertices (and, with
+      // the patterns, the town's share of the lawn: lawnInTown, per vertex). One mesh and one
+      // material each, they were about 480 draws in view at Nacka, the most of any layer,
+      // and 154 of 380 with the patterns, each polygon's own. Only a pattern with stripes or
+      // plots has a frame of its polygon's own, which keeps a mesh a polygon.
+      const landuseBuckets = new Map<string, LanduseBucket>();
+      const landuseVariants = new Map<string, THREE.Material>();
+      // Patterns by their content, numbered: a mesh's name carries the number, not the pattern.
+      const patternNumbers = new Map<string, number>();
+      for (let index = 0; index < nearbyParks.length; index += 1) {
+        const whole = nearbyParks[index];
+        if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
+        // Gusts roll across a meadow only with the grass blowing in them.
+        const surface = effective.grassBlades ? surfacePatternFor(whole.kind, whole.cover) : stillSurface(surfacePatternFor(whole.kind, whole.cover));
+        const surfaceFrame = effective.surfacePatterns ? surfaceFrameFor(whole.rings[0] ?? [], surface) : null;
+        // What is left of it outside the cuttings; itself, where none crosses it.
+        for (const park of cuts ? subtractCutsFromArea(whole, cuts) : [whole]) {
+        const ring = park.rings[0] ?? [];
+        const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
+        // Built over flat ground, then cut onto the elevation grid's triangles and lifted
+        // by them (latticeDrape.ts): the mound stays exactly its relief over the ground mesh
+        // under it however large the polygon.
+        const parkGeometry = groundSampler
+          ? yield* buildDrapedParkGeometryJob(park, options.terrain, landSampler ?? groundSampler, groundFineBounds(anchorX, anchorZ))
+          : buildParkGeometry(park, options.terrain);
+        // A large polygon cut on the grid is tens of thousands of triangles across most of
+        // a kilometre; in tiles, the part out of view is culled (splitGeometryJob.ts).
+        const pieces = groundSampler ? (yield* splitGeometryByTilesJob(parkGeometry, LANDUSE_TILES)).pieces : [parkGeometry];
+        if (pieces[0] !== parkGeometry) parkGeometry.dispose();
+        const builtUp = densityAt(density, centre.x, centre.z);
+        const baseTone = toneLanduse(park.kind, landuseColor(park), builtUp);
+        groundToneFor(builtUp, parkGroundColor);
+        const tone = landuseCityShare(park.kind, builtUp) > 0 ? baseTone : baseTone.lerp(parkGroundColor, 0.18);
+        const landuse = { color: tone, ...landuseMaterialOptions(park.kind, effective.retro) };
+        const record = areaRecord(whole, data.source, 'area');
+        if (!surfaceFrame) {
+          const grass = landuse.normalMap ? `grass:${landuse.normalScale?.x ?? 1}` : 'plain';
+          let variant = grass;
+          if (effective.surfacePatterns) {
+            const content = JSON.stringify(surface);
+            if (!patternNumbers.has(content)) patternNumbers.set(content, patternNumbers.size);
+            variant = `${grass}|pattern${patternNumbers.get(content)}`;
+          }
+          let material = landuseVariants.get(variant);
+          if (!material) {
+            const lit = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
+            material = effective.surfacePatterns ? withVertexLawn(withSurfacePattern(lit, surface, null)) : lit;
+            landuseVariants.set(variant, material);
+          }
+          const lawn = effective.surfacePatterns ? lawnInTown(landuseCityShare(park.kind, builtUp)) : undefined;
+          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record, lawn);
+          continue;
+        }
+        const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
+        const material = withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame);
+        for (const piece of pieces) {
+          const mesh = new THREE.Mesh(piece, material);
+          // Nothing here casts: every landuse kind now rises by well under a metre (see
+          // the terrain height bands), and a shadow from a bank that low is a dark rim
+          // tracing every polygon edge in the world — including the residential/commercial
+          // blankets that cover whole street grids. The trees standing on it still cast.
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          mesh.userData[INSPECTION_USER_DATA_KEY] = record;
+          parks.add(mesh);
+          if (groundSampler) staging.fogCulled.push(fogCullEntry(mesh));
+        }
+        }
+      }
+      for (const [key, bucket] of landuseBuckets) {
+        // Sliced: a tile of draped landuse is tens of thousands of triangles.
+        const merged = bucket.geometries.length === 1 ? bucket.geometries[0] : yield* mergeGeometriesJob(bucket.geometries);
+        const drawn = merged ? [merged] : bucket.geometries;
+        if (merged && merged !== bucket.geometries[0]) for (const geometry of bucket.geometries) geometry.dispose();
+        let face = 0;
+        for (const geometry of drawn) {
+          const mesh = new THREE.Mesh(geometry, bucket.material);
+          mesh.name = `world:landuse:${key}`;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          const faces = faceCountOf(geometry);
+          // A record a triangle, as the merged roads carry (worldInspector.ts): the polygon
+          // pointed at is the hit face's, and its triangles are one run for the highlight.
+          mesh.userData[INSPECTION_USER_DATA_KEY] = drawn.length === 1 ? bucket.records : bucket.records.slice(face, face + faces);
+          face += faces;
+          parks.add(mesh);
+          if (groundSampler) staging.fogCulled.push(fogCullEntry(mesh));
+        }
+        yield;
+      }
+    }
+    const waterGroup = options.water ? group('water') : null;
+    if (waterGroup) {
+      const sheet = groundPlaneGeometry();
+      // Opened over the cuttings like the ground over it, or every cutting below sea level
+      // is flooded to it.
+      const fallbackGeometry = cuts ? yield* subtractCutsJob(sheet, cuts, planeToWorld(anchorX, anchorZ)) : sheet;
+      if (fallbackGeometry !== sheet) sheet.dispose();
+      const fallback = new THREE.Mesh(
+        fallbackGeometry,
+        new THREE.MeshStandardMaterial({ color: 0x214f64, roughness: 0.3, metalness: 0.12 }),
+      );
+      fallback.name = 'world:water-fallback';
+      fallback.rotation.x = -Math.PI / 2;
+      fallback.position.set(anchorX, -0.45, anchorZ);
+      // Same reasoning as the ground plane it mirrors: a 6km flat sheet has nothing to
+      // cast onto but itself.
+      fallback.castShadow = false;
+      fallback.receiveShadow = true;
+      waterGroup.add(fallback);
+      if (fallbackGeometry === sheet) anchored.push(fallback);
+      // One water material and one foam material for the whole build, not one pair per
+      // polygon (backlog item 10: "one shared shader/material per water style"). Both
+      // carry a `uWaterTime` uniform the animation tick writes, and a per-polygon copy
+      // would mean a hundred uniform writes a frame and a hundred shader programs to
+      // compile on a stream where one will do.
+      const waterMaterial = createWaterMaterial(effective.cinematicMaterials);
+      const foamMaterial = createShorelineFoamMaterial();
+      const shallowsMaterial = createShallowsMaterial();
+      stagedWaterMaterials.push(waterMaterial, foamMaterial);
+      for (let index = 0; index < nearbyWater.length; index += 1) {
+        const whole = nearbyWater[index];
+        if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
+        // Same shared surface datum as roads/trees/physics ground (terrainIndex, built
+        // from the rendered park/landuse set above) rather than a fixed absolute y — see
+        // waterSurfaceHeightAtIndexed's doc comment for why a hard-coded height drifted
+        // relative to a mound the water polygon bordered or sat inside. Of the whole
+        // polygon, round its real shore: a cutting's edge is no shore to level a lake by.
+        const waterY = waterSurfaceOf(whole);
+        // What is left of it outside the cuttings; itself, where none crosses it.
+        for (const water of cuts ? subtractCutsFromArea(whole, cuts) : [whole]) {
+        // Islands are land to the water index (waterIndex.ts), so they are cut out of the
+        // sheet and get a shore of their own; drawn as water, a road or a house on one
+        // stood on a lake.
+        const islands = water.rings.slice(1);
+        const surface = new THREE.Mesh(areaGeometry(water.rings[0], waterY, islands), waterMaterial);
+        surface.name = `world:water-surface:${water.id}`;
+        surface.renderOrder = 2;
+        // Transparent and depthWrite:false — writing it into an opaque shadow map made
+        // lakes cast solid black shadows onto the ground plane just beneath them.
+        surface.castShadow = false;
+        surface.receiveShadow = true;
+        surface.userData[INSPECTION_USER_DATA_KEY] = areaRecord(whole, data.source, 'water');
+        waterGroup.add(surface);
+
+        // The shallows go on first and lowest of the three: the wash of bottom colour the
+        // foam then breaks over. All three offsets are millimetres off the shared datum
+        // rather than independent constants, so they cannot drift apart.
+        const shallows = buildShallowsGeometry(water.rings[0] ?? [], waterY + 0.0005, WATER_SHELF_WIDTH, islands, water.seams);
+        if (shallows) {
+          const shelf = new THREE.Mesh(shallows, shallowsMaterial);
+          shelf.name = `world:water-shallows:${water.id}`;
+          shelf.renderOrder = 3;
+          shelf.castShadow = false;
+          shelf.receiveShadow = false;
+          waterGroup.add(shelf);
+        }
+
+        // 1cm above the water plane itself — same relative offset as before, now
+        // measured from the shared datum instead of a second independent constant.
+        const shoreline = buildShorelineGeometry(water.rings[0] ?? [], waterY + 0.001, SHORELINE_WIDTH, islands, water.seams);
+        if (shoreline) {
+          const foam = new THREE.Mesh(shoreline, foamMaterial);
+          foam.name = `world:water-shoreline:${water.id}`;
+          // Above the shallows band it breaks over, and above the surface both sit on.
+          foam.renderOrder = 4;
+          foam.castShadow = false;
+          foam.receiveShadow = false;
+          waterGroup.add(foam);
+        }
+        }
+      }
+      const nearbyWaterways = (data.waterways ?? []).filter((way) => anyPointWithinDrawDistance(
+        way.points,
+        anchorX,
+        anchorZ,
+        Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.skylineDistance + ANCHOR_DRIFT),
+      ));
+      if (nearbyWaterways.length) {
+        yield;
+        const relief = terrainIndex();
+        let waterwayGeo = yield* buildWaterwaysGeometryJob(nearbyWaterways, {
+          heightAt: (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief),
+          water: data.water,
+        });
+        if (waterwayGeo && relief.elevation) {
+          const draped = yield* drapeOnLatticeJob(waterwayGeo, relief.elevation, {
+            absolute: false,
+            within: groundFineBounds(anchorX, anchorZ),
+          });
+          waterwayGeo.dispose();
+          waterwayGeo = draped;
+        }
+        if (waterwayGeo && waterwayGeo.getAttribute('position').count > 0) {
+          const mesh = new THREE.Mesh(waterwayGeo, waterMaterial);
+          mesh.name = 'world:waterways';
+          mesh.renderOrder = 2;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          waterGroup.add(mesh);
+        } else {
+          waterwayGeo?.dispose();
+        }
+      }
     }
     /** The track's corridor, which no lamp, post or tree stands in. A line under the hill
      * has none: the ground over a tunnel is anyone's. */
@@ -5446,7 +5454,7 @@ export function createThreeWorld(
       };
       const held = new THREE.Group();
       staging.held = held;
-      staging.surfacesIn = function* () {
+      staging.surfacesIn = function* (what = 'surfaces') {
         const layers = [...held.children];
         revealFade.prepare(held);
         yield* warmShadersJob(layers);
@@ -5454,7 +5462,7 @@ export function createThreeWorld(
         for (const layer of layers) staging.target.add(layer);
         revealFade.reveal(staging.target);
         refreshSceneLighting();
-        note('build', () => `surfaces in after ${scheduler.stepsRun()} slices: street and buildings fill in over them`);
+        note('build', () => `${what} in after ${scheduler.stepsRun()} slices`);
       };
     }
     try {

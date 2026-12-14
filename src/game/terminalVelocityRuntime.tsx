@@ -7720,7 +7720,10 @@ function WorldScene({
     // throttled — except right after a budget change, where it runs immediately so a
     // slowdown response isn't delayed by up to VISIBILITY_CHECK_INTERVAL_MS. The fog
     // stays put: it follows the skyline, which the budget never pulls in.
-    const budgetChanged = renderBudgetRef.current.sample(Math.max(0, dt - buildExtraMsRef.current / 1000));
+    // The frame's real length, not the simulation's `dt`: capped at 50 ms, that read a frame
+    // of a third of a second as a twentieth, and its streaks in time never filled. Capped at
+    // a second instead, so the one long gap after a hidden tab is still one slow frame.
+    const budgetChanged = renderBudgetRef.current.sample(Math.max(0, Math.min(rawDelta, 1) - buildExtraMsRef.current / 1000));
     performanceCaptureRef.current.recordFrame(rawDelta * 1000, renderBudgetRef.current.getScale());
     if (budgetChanged) {
       const budgetScale = renderBudgetRef.current.getScale();

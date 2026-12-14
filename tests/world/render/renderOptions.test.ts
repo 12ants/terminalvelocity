@@ -474,13 +474,28 @@ describe('terrain settings', () => {
   });
 
   it('sets antialiasing by tier, and reads a stored or missing one', () => {
-    expect([tier('performance').antialias, tier('balanced').antialias, tier('high').antialias]).toEqual(['fxaa', 'msaa4', 'msaa4']);
-    expect(DEFAULT_RENDER_OPTIONS.antialias).toBe('msaa4');
+    expect([tier('performance').antialias, tier('balanced').antialias, tier('high').antialias]).toEqual(['fxaa', 'fxaa', 'msaa4']);
+    expect(DEFAULT_RENDER_OPTIONS.antialias).toBe('fxaa');
     expect(normalizeRenderOptions({ quality: 'balanced', antialias: 'msaa2' }).antialias).toBe('msaa2');
     // From before the option: the tier's, so the payload still matches its tier.
     const old = normalizeRenderOptions({ quality: 'performance', lighting: 'simple' });
     expect(old.antialias).toBe('fxaa');
     expect(normalizeRenderOptions({ quality: 'high', antialias: 'smaa' }).antialias).toBe('msaa4');
     expect(matchesQualityPreset({ ...tier('balanced'), antialias: 'off' })).toBe(false);
+  });
+
+  it('moves an untouched Balanced stored with MSAA 4x before revision 7 onto FXAA, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    const balancedThen = { ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'balanced'), antialias: 'msaa4' as const };
+    for (const revision of [5, 6]) {
+      const moved = loadRenderOptions(stored({ ...balancedThen, revision }));
+      expect(moved.quality).toBe('balanced');
+      expect(moved.antialias).toBe('fxaa');
+      expect(matchesQualityPreset(moved)).toBe(true);
+    }
+    // Chosen since, or on a Balanced changed in anything else, or on High: the player's own.
+    expect(loadRenderOptions(stored({ ...balancedThen, revision: 7 })).antialias).toBe('msaa4');
+    expect(loadRenderOptions(stored({ ...balancedThen, drawDistance: 'far', revision: 6 })).antialias).toBe('msaa4');
+    expect(loadRenderOptions(stored({ ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'high'), revision: 6 })).antialias).toBe('msaa4');
   });
 });

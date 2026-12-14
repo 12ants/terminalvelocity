@@ -47,6 +47,13 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **Draw calls: water is three meshes a polygon** (33 in view at Nacka) and the skyline 37;
   landuse is one mesh a tile and pattern since 2026-12-13 (56 in view, from 154). A frame at
   Nacka draws 625 calls in the app (shadow pass included).
+- **Roads cost about 5% of a SwiftShader frame** (2026-12-14: hiding every road surface,
+  paint strip and pavement at Nacka, 3.0 → 3.1 fps at fixed resolution), so the shader was
+  left alone. Their ~300k vertices may count for more on a GPU: check on the hardware
+  baseline ([log](../logs/2026-12-14-fps-defaults-and-roads-first.md)).
+- **`e2e/teleport-ground-first.spec.ts` fails on `main`** at its feet-height check (the
+  player stands at the same height after the new ground goes in as before); the order it
+  checks passes.
 - **The sun's shadow map is cached between re-centres** since 2026-12-13: a pass where
   only bodies moved copies the still city's depth back and draws only them
   (`logs/2026-12-13-static-shadow-cache.md`). Left: the re-centre every 0.75 m (and each

@@ -807,6 +807,14 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Rendering
 
+- **Balanced antialiases with FXAA, the render budget counts seconds, and a loading world
+  shows its roads before its landuse** (2026-12-14): MSAA 4x was ~2.4x the frame cost at
+  Nacka under SwiftShader (1.1-1.4 fps against 2.9-3.4 at fixed resolution); an untouched
+  stored Balanced moves onto FXAA (revision 7). The budget, fed the real frame length rather
+  than the 50 ms-capped `dt`, steps after 1.5 s of slow frames as well as after 45 of them,
+  so a slow machine settles in ~15 s rather than ~60. A previewed build puts its roads,
+  tunnels and rails in ahead of the landuse and water
+  ([log](logs/2026-12-14-fps-defaults-and-roads-first.md)).
 - **Buildings, roads and props fade in where they first appear** (2026-12-05,
   `revealFade.ts`): a per-cell, per-kind map of first-seen times dissolves each in over
   0.7 s by dither; rebuilds of what is on screen draw whole.
