@@ -113,6 +113,20 @@ describe('followCarriageway', () => {
     }
   });
 
+  it('fades a path onto its carriageway rather than stepping where it starts to follow', () => {
+    // A path beside the carriageway for its middle 200 m only, 0.8 m under it; off its
+    // ends it bends away (too far to follow).
+    const road = profile('road', deck(400, () => 10));
+    const walk = profile('walk', deck(400, () => 9.2, 4, 6));
+    for (const sample of walk.samples) if (sample.distanceAlong < 100 || sample.distanceAlong > 300) sample.point = { x: sample.point.x, z: 40 };
+    expect(followCarriageway(walk, 0, [road])).toBe(true);
+    for (let index = 1; index < walk.samples.length; index += 1) {
+      const run = walk.samples[index].distanceAlong - walk.samples[index - 1].distanceAlong;
+      expect(Math.abs(walk.samples[index].height - walk.samples[index - 1].height) / run).toBeLessThan(0.1);
+    }
+    expect(heightAlongSamples(walk.samples, 200)).toBeCloseTo(10, 1);
+  });
+
   it('leaves a path alone that runs under a deck on another level', () => {
     const road = profile('road', deck(400, span(400, 10)), 2);
     const walk = profile('walk', deck(400, span(400, 6), 4, 6), 1);

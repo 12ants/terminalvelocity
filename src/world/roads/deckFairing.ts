@@ -40,6 +40,8 @@ const CLEARANCE_MAX_RAISE = 1;
  * within this of their height, metres: further, and they are a deck above or below it,
  * not the one it is on. */
 const FOLLOW_MAX_GAP = 1.5;
+/** Half the length of path a follow is faded in and out over, metres. */
+const FOLLOW_EASE = 10;
 /** Spacing of the samples a faired deck carries, metres: the ribbon, the sheet and physics
  * are all straight between samples, so a curve needs them this close to read as one. */
 const FAIR_STEP = 4;
@@ -350,11 +352,30 @@ export function followCarriageway(
     return target === null ? [] : [Math.abs(target - sample.height)];
   }).sort((a, b) => a - b);
   if (!gaps.length || gaps[gaps.length >> 1] > FOLLOW_MAX_GAP) return false;
-  let moved = false;
-  for (let index = 0; index < samples.length; index += 1) {
+  // How far each sample would move, faded in and out along the path over FOLLOW_EASE: moved
+  // sample by sample, a path that ran beside a carriageway for part of its length stood
+  // 2 m off itself where it left it (Gullmarsplan).
+  const shift = samples.map((sample, index) => {
     const target = targets[index];
-    if (target === null) continue;
-    samples[index].height = lerp(samples[index].height, target, liftWeight(samples[index], base));
+    if (target === null || Math.abs(target - sample.height) > FOLLOW_MAX_GAP) return 0;
+    return (target - sample.height) * liftWeight(sample, base);
+  });
+  let moved = false;
+  const eased = samples.map((sample) => {
+    let total = 0;
+    let weights = 0;
+    for (let other = 0; other < samples.length; other += 1) {
+      const apart = Math.abs(samples[other].distanceAlong - sample.distanceAlong);
+      if (apart >= FOLLOW_EASE) continue;
+      const w = 1 - apart / FOLLOW_EASE;
+      total += w * shift[other];
+      weights += w;
+    }
+    return weights > 0 ? total / weights : 0;
+  });
+  for (let index = 0; index < samples.length; index += 1) {
+    if (Math.abs(eased[index]) < 1e-6) continue;
+    samples[index].height += eased[index] * liftWeight(samples[index], base);
     moved = true;
   }
   return moved;
