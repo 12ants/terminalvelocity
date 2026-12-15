@@ -23,7 +23,7 @@ import * as THREE from 'three';
  * rather than a cut. At 2.2s the first second still read as the camera being yanked out
  * of the film, and at 5.2s it still felt like the film being called off rather than
  * drifting away: most of the distance, street to cabin, is covered mid-move, and a shorter
- * blend packs it into fewer frames. Out of the opening the rider stays sat until GET UP
+ * blend packs it into fewer frames. Out of the opening the rider stays sat for most of it
  * (openingSeat.ts), so the length costs no waiting either. */
 export const CAMERA_BLEND_SECONDS = 11;
 

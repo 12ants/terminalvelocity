@@ -86,7 +86,7 @@ interface TerminalVelocityBusRiderBridge {
   teleport(lng: number, lat: number): void;
   /**
    * Test-only control: stands the rider straight up out of the opening's seat, for a spec
-   * that walks the cabin and is not about getting up: GET UP is offered seconds of game
+   * that walks the cabin and is not about getting up: the rider gets up seconds of game
    * time after WAKE UP and the stand-up takes seconds more, which under software WebGL is
    * minutes of wall clock. Returns whether the rider was sat.
    */

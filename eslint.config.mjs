@@ -47,6 +47,10 @@ export default defineConfig(
     },
     rules: {
       'no-empty': ['error', { allowEmptyCatch: true }],
+      // Already the recommended config's level; spelled out so the clean state (no `any`
+      // in src/) cannot drift by someone relaxing the preset.
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-non-null-assertion': 'warn',
     },
   },
   {
@@ -66,6 +70,8 @@ export default defineConfig(
     rules: {
       // Tests intentionally exercise constant conditional class inputs.
       'no-constant-binary-expression': 'off',
+      // A test that asserts an element exists and then uses it fails loudly either way.
+      '@typescript-eslint/no-non-null-assertion': 'off',
     },
   },
   {

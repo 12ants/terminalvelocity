@@ -196,6 +196,7 @@ import { planRoadCrossingsJob } from '@/world/roads/roadCrossings';
 import { islandLamp, islandSidewalkPieceJob, type CrossingIsland } from '@/world/roads/crossingIslands';
 import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
+import { DEPTH_BIAS, withChainedLogDepthBias } from '@/world/render/depthBias';
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
 import {
   lawnInTown,
@@ -4142,7 +4143,10 @@ export function createThreeWorld(
           let material = landuseVariants.get(variant);
           if (!material) {
             const lit = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
-            material = effective.surfacePatterns ? withVertexLawn(withSurfacePattern(lit, surface, null)) : lit;
+            material = withChainedLogDepthBias(
+              effective.surfacePatterns ? withVertexLawn(withSurfacePattern(lit, surface, null)) : lit,
+              DEPTH_BIAS.surface,
+            );
             landuseVariants.set(variant, material);
           }
           const lawn = effective.surfacePatterns ? lawnInTown(landuseCityShare(park.kind, builtUp)) : undefined;
@@ -4150,7 +4154,10 @@ export function createThreeWorld(
           continue;
         }
         const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
-        const material = withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame);
+        const material = withChainedLogDepthBias(
+          withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame),
+          DEPTH_BIAS.surface,
+        );
         for (const piece of pieces) {
           const mesh = new THREE.Mesh(piece, material);
           // Nothing here casts: every landuse kind now rises by well under a metre (see

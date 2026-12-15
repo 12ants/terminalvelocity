@@ -432,7 +432,8 @@ describe('Three.js world geometry', () => {
       for (const mesh of performance.meshes) {
         expect(mesh.material).toBeInstanceOf(THREE.MeshLambertMaterial);
         expect((mesh.material as THREE.MeshLambertMaterial).vertexColors).toBe(true);
-        expect((mesh.material as THREE.Material).customProgramCacheKey()).toBe('lampPools');
+        // Biased over the ground mesh it lies flush with.
+        expect((mesh.material as THREE.Material).customProgramCacheKey()).toBe('lampPools|logDepthBias:0.00005');
       }
       for (const [id, material] of parks) {
         const color = performance.colors.get(id)!;

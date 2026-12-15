@@ -119,3 +119,20 @@ export function applyLogDepthBias<T extends THREE.Material>(material: T, bias: n
   material.customProgramCacheKey = () => `logDepthBias:${bias}`;
   return material;
 }
+
+/**
+ * `applyLogDepthBias` for a material that already has an `onBeforeCompile` of its own (the
+ * lamp pools, the surface pattern): chained after it, and its program keyed apart.
+ * Landuse lies flush with the ground mesh when the relief is off, so without this the
+ * two are coplanar and flicker.
+ */
+export function withChainedLogDepthBias<T extends THREE.Material>(material: T, bias: number): T {
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
+    shader.vertexShader = withLogDepthBias(shader.vertexShader, bias);
+  };
+  material.customProgramCacheKey = () => `${key()}|logDepthBias:${bias}`;
+  return material;
+}

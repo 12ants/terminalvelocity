@@ -150,9 +150,11 @@ const HEIGHT_BANDS: Record<string, readonly [number, number]> = {
  * industrial, retail, railway, construction, brownfield...). These blanket entire street
  * grids, so any real height here is a kerb around every block in the city. */
 const DEFAULT_BAND: readonly [number, number] = [0.06, 0.16];
-/** What every kind falls back to with terrain switched off — enough to keep overlapping
- * polygons apart, low enough that a wheel never notices it. */
-const FLAT_BAND: readonly [number, number] = [0.02, 0.05];
+/** What every kind falls back to with terrain switched off: flush with the ground. It was
+ * 2-5 cm per polygon to keep overlapping polygons apart, which read as every landuse
+ * polygon standing on the ground rather than being it; the landuse materials' depth bias
+ * (withLanduseDepthBias) now keeps them over the ground mesh instead. */
+const FLAT_BAND: readonly [number, number] = [0, 0];
 
 /** FNV-1a over the polygon id, mapped to 0..1. Stable across rebuilds, which is what
  * stops a polygon's height (and therefore the ground under a parked car) from changing

@@ -8,6 +8,21 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-15: bridge decks are faired (`roads/deckFairing.ts`): averaged over ±30 m and laid
+  in one line over the clearances of the ways under them, tile-cut pieces faired as one,
+  and the paths across a deck laid level with its carriageway. `pnpm road:survey` counts
+  deck bumps and warps; over 38 places bumps went from 181 to 156 and warps from 1348 to
+  1167 with steps, steep lifts and clearances unchanged, and Västerbron's worst bump from
+  0.45 to 0.27 m ([log](logs/2026-12-15-bridge-deck-fairing.md)).
+- 2026-12-15: with the relief off, landuse lies flush with the ground (it stood 2-5 cm
+  over it), kept over the ground mesh by a depth bias; a walker who steps off a roof or a
+  bridge deck falls (`walksOffLedge`, 1 m) instead of gliding down at the walk, so the fall
+  clip and the hard-landing roll play ([log](logs/2026-12-15-flush-landuse-and-ledge-falls.md)).
+- 2026-12-15: code-health pass. `.github/workflows/check.yml` runs `pnpm check` on every
+  pull request and push to `main`; `pnpm test:coverage` gives a V8 coverage report on
+  demand; ESLint pins `no-explicit-any` at error and warns on non-null assertions in
+  `src/`; the switched-off GET UP button is gone; `docs/README.md` lists the dev bridges
+  and notes that MapLibre is lazily split ([log](logs/2026-12-15-code-health.md)).
 - 2026-12-13: roads meeting a little apart in height (up to 1.5 m) are brought to the
   higher one where they meet and eased back at 10%, rather than left with a step (the E20
   slip roads onto their ramp bridges at Roslagstull). `pnpm road:survey` keeps the road
@@ -373,8 +388,8 @@ detail lives in `logs/`; this is the standing summary.
   back: a timed wake-up replaced it that morning) or X, unadvertised, is pressed, which
   puts the camera on chase (the cabin rig, aboard). The hand-over is 11 s on a time warp of
   3 (`cameraBlend.ts`), under 1% of the way at half time, and the rider gets up by
-  themselves 4 s after it ends (`OPENING_AUTO_GET_UP_SECONDS` in `openingSeat.ts`); GET UP,
-  from 4 s after the wake-up, is the quicker way.
+  themselves 4 s after it ends (`OPENING_AUTO_GET_UP_SECONDS` in `openingSeat.ts`). The
+  GET UP button that was the quicker way was switched off and then removed (2026-12-15).
   The film opens on black (App's `.opening-veil`, opaque under the loading curtain) and
   fades up over about 10 s once the world is revealed, slowest at the start; while it
   holds, a vignette darkens the frame (`.opening-mood`), lifting over 4.6 s with the

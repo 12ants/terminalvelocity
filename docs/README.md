@@ -47,6 +47,35 @@ budget protects. Working agreements and the command reference are in
 | `docs/suggestions/` | Proposals from a read of the codebase (architecture, testing, performance, code health), each with evidence and a priority. Indexed in [`suggestions/README.md`](suggestions/README.md). |
 | `docs/screenshot-city.png` | The README's screenshot; refresh it with `node scripts/capture-screenshots.mjs docs city`. |
 
+## Dev bridges
+
+Typed `window.__TERMINALVELOCITY_*__` globals the Playwright specs read and drive instead
+of comparing pixels. All but the performance bridge are installed only under `?dev=1`
+(`src/game/devMode.ts`), so a player never receives them.
+
+| Global | Module | What it exposes |
+| --- | --- | --- |
+| `__TERMINALVELOCITY_BUS_RIDER__` | `src/game/vehicles/busRiderDebugBridge.ts` | The bus ride and the rider walking in it; board, teleport, stand up, send the bus off. |
+| `__TERMINALVELOCITY_TUNNELS__` | `src/game/tunnelDebugBridge.ts` | The built tunnels, the ground physics stands on in them, the rail track drawn round the player. |
+| `__TERMINALVELOCITY_TRAFFIC__` | `src/game/trafficDebugBridge.ts` | The parked cars spawned round the player. |
+| `__TERMINALVELOCITY_PLACES__` | `src/game/places/placeDebugBridge.ts` | The snapshot's places and what E would do where the walker stands. |
+| `__TERMINALVELOCITY_COMBAT__` | `src/game/combat/combatDebugBridge.ts` | The fight's state; spawns an enemy in front of the walker. |
+| `__TERMINALVELOCITY_MULTIPLAYER__` | `src/game/multiplayer/multiplayerDebugBridge.ts` | Where this page draws the other players, and where it is itself. |
+| `__TERMINALVELOCITY_PERFORMANCE__` | `src/performance/installPerformanceBridge.ts` | Frame metrics and capture automation; under `?perfCapture=1` rather than `?dev=1`. |
+
+## Bundle splitting
+
+`maplibre-gl` is only imported by the two map overlays (`src/ui/components/OverMap.tsx`,
+`BusOverMap.tsx`), and `src/App.tsx` loads both through `React.lazy`, so the base game
+bundle does not carry MapLibre. Keep any new MapLibre import behind the same lazy boundary.
+
+## Continuous integration
+
+`.github/workflows/check.yml` runs `pnpm check` (lint, typecheck, Vitest) on every pull
+request and every push to `main`. The Playwright suite is not in it: under software WebGL
+it takes most of an hour. `pnpm test:coverage` writes a V8 coverage report to `coverage/`
+on demand; it is kept out of `pnpm check` because instrumenting slows the fast loop.
+
 ## The one-paragraph architecture
 
 `src/game/terminalVelocityRuntime.tsx` owns a react-three-fiber `<Canvas>` and everything inside

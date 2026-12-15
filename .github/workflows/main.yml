@@ -2,7 +2,6 @@ name: Build App With Pake CLI
 
 env:
   NODE_VERSION: "22"
-  PNPM_VERSION: "10.26.2"
 
 on:
   workflow_dispatch:
@@ -18,11 +17,13 @@ on:
           - "macos-latest"
           - "ubuntu-24.04"
       url:
-        description: "https://terminalvelocity-kappa.vercel.app"
+        description: "URL to wrap"
         required: true
+        default: "https://terminalvelocity-kappa.vercel.app"
       name:
-        description: "terminalvelocity"
+        description: "App name"
         required: true
+        default: "terminalvelocity"
       icon:
         description: "Icon URL, auto-fetch if empty"
         required: false
@@ -86,17 +87,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node.js Environment
-        uses: ./.github/actions/setup-env
+      # Copied from Pake's own repository, this used to build the CLI from source with
+      # Pake's local setup action and `cli:build` script, neither of which exists here.
+      # The published pake-cli does the same job.
+      - uses: actions/setup-node@v6
         with:
-          mode: build
+          node-version: ${{ env.NODE_VERSION }}
 
-      - name: Build CLI
-        run: pnpm run cli:build
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Setup mold linker
+      - name: Install Tauri system dependencies (Linux)
         if: runner.os == 'Linux'
-        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install pake-cli
+        run: npm install -g pake-cli
 
       - name: Build App (Linux/macOS)
         if: runner.os != 'Windows'
@@ -163,10 +171,10 @@ jobs:
             ARGS+=("--targets" "$INPUT_TARGETS")
           fi
 
-          printf 'Running: node dist/cli.js'
+          printf 'Running: pake'
           printf ' %q' "${ARGS[@]}"
           printf '\n'
-          node dist/cli.js "${ARGS[@]}"
+          pake "${ARGS[@]}"
 
       - name: Build App (Windows)
         if: runner.os == 'Windows'
@@ -233,8 +241,8 @@ jobs:
             $args += "--targets", "arm64"
           }
 
-          Write-Host "Running: node dist/cli.js $($args -join ' ')"
-          node dist/cli.js $args
+          Write-Host "Running: pake $($args -join ' ')"
+          pake $args
 
           # Give the ARM64 MSI an architecture-specific name so it can never
           # collide with (or overwrite) the x64 artifact.
@@ -242,7 +250,6 @@ jobs:
             Move-Item -Path "$($env:INPUT_NAME).msi" -Destination "$($env:INPUT_NAME)_arm64.msi" -Force
           }
 
-          git checkout -- src-tauri/Cargo.lock
 
       - name: Upload DMG (macOS)
         if: runner.os == 'macOS'
