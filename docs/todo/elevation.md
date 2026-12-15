@@ -75,6 +75,13 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   (`scripts/road-survey.mjs`) builds and measures the places surveyed since 2026-12-12, and
   no longer counts a merge of two tubes as a crossing short of clearance. See
   [the log](../logs/2026-12-13-tunnel-stacks-and-slip-crossroads.md).
+- **Västerbron's north end lands its two carriageways 1.1 m apart.** The southbound's
+  junction held at grade is 69 m out, past the 41 m within which one is let go
+  (`releasedDeckJunctions`, 2026-12-15); further out, a release at Tumba stood a junction on a
+  hillside with 16% ramps. Limit the release by the world grade its ramps would need instead.
+  A partner deck with one long segment beside a lift also stands at the lift along all of it
+  (`sideBySideDecks` lifts both ends); a vertex inserted beside the lift made tents instead.
+  See `logs/2026-12-15-paired-carriageways-and-portals.md`.
 - **Bridges are datum lines, not structures in the model.** The terrain model has no decks,
   so a bridge spans in a straight line between where its chain meets the streets; an arched
   bridge (Västerbron) is drawn flatter than it is, and a street the model has in a cut under

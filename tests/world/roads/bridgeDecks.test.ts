@@ -197,6 +197,24 @@ describe('deck sheets', () => {
     expect(sheets).toHaveLength(2);
   });
 
+  it('joins two carriageways that each land on a ramp falling away from their end', () => {
+    // Each deck's end compared with its own ramp a few metres down it stood apart by the
+    // ramp's grade times the distance, and the bridge was two decks with a slit between.
+    const ramp = (id: string, points: LocalPoint[]): DeckWay => ({
+      ...deck(id, points, 6),
+      heightAt: (along: number) => 6 - 0.06 * along,
+      liftAt: (along: number) => 6 - 0.06 * along,
+    });
+    const sheets = plan([
+      deck('east', [{ x: -60, z: 0 }, { x: 0, z: 0 }], 6),
+      ramp('east-ramp', [{ x: 0, z: 0 }, { x: 60, z: 0 }]),
+      deck('west', [{ x: 0, z: 13 }, { x: -60, z: 13 }], 6),
+      ramp('west-ramp', [{ x: 0, z: 13 }, { x: 60, z: 13 }]),
+    ]);
+    expect(sheets).toHaveLength(1);
+    expect(sheets[0].railingLines.flat().filter((point) => point.z > 1 && point.z < 12 && point.x < -5 && point.x > -55)).toEqual([]);
+  });
+
   it('gives a ramp no slab and no parapet where it lies on the ground', () => {
     const points = [{ x: 0, z: 0 }, { x: 40, z: 0 }, { x: 80, z: 0 }];
     const ramp: DeckWay = {

@@ -930,6 +930,59 @@ describe('decks side by side', () => {
   });
 });
 
+describe('paired carriageways landing', () => {
+  // One bridge drawn as two carriageways 15 m apart, and a street under its east end that
+  // only the first one's way crosses. Off the east end, the first runs on 200 m without a
+  // junction; the second meets a crossroads 20 m out, as Västerbron's southbound does.
+  const roads = (patch: Partial<WorldRoad> = {}): WorldRoad[] => [
+    { id: 'north', kind: 'secondary', width: 10, structure: 'bridge', layer: 1, oneway: 1, points: [{ x: -100, z: 0 }, { x: 0, z: 0 }, { x: 100, z: 0 }] },
+    // Vertices every 50 m, as a bridge's ways have: beside one 200 m segment a lift is handed
+    // to both its ends, and the whole of it stands at the lift (a known limit).
+    { id: 'south', kind: 'secondary', width: 10, structure: 'bridge', layer: 1, oneway: 1, points: [100, 50, 0, -50, -100].map((x) => ({ x, z: 15 })), ...patch },
+    { id: 'under', kind: 'residential', width: 8, points: [{ x: 85, z: -40 }, { x: 85, z: 7 }] },
+    { id: 'north-on', kind: 'secondary', width: 10, points: [{ x: 100, z: 0 }, { x: 300, z: 0 }] },
+    { id: 'south-on', kind: 'secondary', width: 10, points: [{ x: 120, z: 15 }, { x: 100, z: 15 }] },
+    { id: 'cross-a', kind: 'residential', width: 8, points: [{ x: 120, z: 15 }, { x: 120, z: 80 }] },
+    { id: 'cross-b', kind: 'residential', width: 8, points: [{ x: 120, z: 15 }, { x: 200, z: 15 }] },
+    { id: 'north-off', kind: 'secondary', width: 10, points: [{ x: -100, z: 0 }, { x: -300, z: 0 }] },
+    { id: 'south-off', kind: 'secondary', width: 10, points: [{ x: -100, z: 15 }, { x: -300, z: 15 }] },
+  ];
+  const heightAt = (profiles: Map<string, RoadElevationProfile>, id: string, x: number) => {
+    const profile = profiles.get(id)!;
+    const reversed = profile.samples[0].point.x > profile.samples[profile.samples.length - 1].point.x;
+    const start = profile.samples[0].point.x;
+    return sampleRoadElevation(profile, reversed ? start - x : x - start);
+  };
+
+  it('lands both carriageways at the higher one, letting go the junction that cut one short', () => {
+    const profiles = buildRoadElevationProfiles(roads());
+    const north = heightAt(profiles, 'north', 100);
+    expect(north).toBeGreaterThan(2);
+    // Within a kerb's height, so the two are one deck sheet (bridgeDecks.ts's SAME_LEVEL).
+    expect(Math.abs(heightAt(profiles, 'south', 100) - north)).toBeLessThan(0.3);
+    // The crossroads stands on the approach, and its streets ramp down from it.
+    const crossroads = sampleRoadElevation(profiles.get('cross-a')!, 0);
+    expect(crossroads).toBeGreaterThan(ROAD_BASE_ELEVATION + 0.5);
+    expect(sampleRoadElevation(profiles.get('cross-a')!, 65)).toBeCloseTo(ROAD_BASE_ELEVATION, 2);
+  });
+
+  it('stands the two decks at one height along the span', () => {
+    const profiles = buildRoadElevationProfiles(roads());
+    // Within half a kerb's height (bridgeDecks.ts's SAME_LEVEL), so they are one sheet; the
+    // most is near the west end, where the levelling eases back to the approach.
+    for (let x = -90; x <= 90; x += 10) {
+      expect(Math.abs(heightAt(profiles, 'south', x) - heightAt(profiles, 'north', x))).toBeLessThan(0.15);
+    }
+  });
+
+  it('leaves a way of another class beside the deck at its own level', () => {
+    const profiles = buildRoadElevationProfiles(roads({ kind: 'service' }));
+    expect(heightAt(profiles, 'south', 100)).toBeLessThan(heightAt(profiles, 'north', 100) - 1);
+    const crossroads = profiles.get('cross-a');
+    if (crossroads) expect(sampleRoadElevation(crossroads, 0)).toBeCloseTo(ROAD_BASE_ELEVATION, 2);
+  });
+});
+
 describe('attachRoadSurfaces', () => {
   it('answers point queries on a surface drawn between two decks, as drawn', () => {
     const { bridge } = crossRoads();
