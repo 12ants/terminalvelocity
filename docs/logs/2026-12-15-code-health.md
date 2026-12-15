@@ -65,7 +65,7 @@ summary and writing HTML to `coverage/` (already git-ignored). It is kept out of
 - The 213 non-null-assertion warnings are not fixed. They make `pnpm lint` output long; if
   that becomes noise, cap them with `--max-warnings` at today's count rather than turning
   the rule off.
-- No E2E run. The only spec change is the bus-interior walk's wait.
+- Only the @lean slice was run, not the full suite; `bus-interior-walk.spec.ts`, whose wait changed, is not in it.
 
 ## Verification
 
