@@ -76,6 +76,5 @@ playwright test --grep @lean   # 11 passed (6.3m)
 
 ## Follow-ups
 
-- Fix or delete `.github/workflows/main.yml` (the Pake build), which refers to an action
-  and a script this repository does not have.
+- Done in the same PR: `main.yml` now installs the published `pake-cli` (plus Rust and the Tauri Linux packages) instead of the missing local action and script.
 - Work the non-null-assertion warnings down, then promote the rule to `error`.
