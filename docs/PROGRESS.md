@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-15: cycleways are off by default (World options: Cycle paths), and overlapping
+  landuse polygons, flush with the ground, are drawn in an order by their size through a
+  per-vertex depth bias instead of flickering against each other
+  ([log](logs/2026-12-15-cycleways-and-landuse-order.md)).
 - 2026-12-15: roads are joined only where their heights line up, within 0.3 m: bridge deck
   sheets (`SAME_LEVEL`, was 2 m) and junction seams (`SEAM_CLOSE_METERS`, was 1.5 m). The
   ground surface already joined only stretches at grade. Warps over 155 places went from

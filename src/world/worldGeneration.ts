@@ -31,10 +31,13 @@ export interface WorldGeneration {
   roadWidth: number;
   /** Tree density, as a multiple of the land use's own: 0 for none. */
   trees: number;
+  /** Whether mapped cycleways are laid. Off by default: Stockholm maps one beside most
+   * streets, and drawn they doubled every street with a strip of its own. */
+  cycleways: boolean;
 }
 
 export const DEFAULT_WORLD_GENERATION: WorldGeneration = {
-  buildings: 1, buildingHeight: 1, roads: 'all', roadWidth: 1, trees: 1,
+  buildings: 1, buildingHeight: 1, roads: 'all', roadWidth: 1, trees: 1, cycleways: false,
 };
 
 /** The bounds of each setting, for a stored value from an older build or a hand edit. */
@@ -70,12 +73,13 @@ export function normalizeWorldGeneration(raw: unknown): WorldGeneration {
     roads: ROAD_NETWORKS.includes(input.roads as RoadNetwork) ? input.roads as RoadNetwork : DEFAULT_WORLD_GENERATION.roads,
     roadWidth: clamp(input.roadWidth, WORLD_GENERATION_RANGES.roadWidth, DEFAULT_WORLD_GENERATION.roadWidth),
     trees: clamp(input.trees, WORLD_GENERATION_RANGES.trees, DEFAULT_WORLD_GENERATION.trees),
+    cycleways: typeof input.cycleways === 'boolean' ? input.cycleways : DEFAULT_WORLD_GENERATION.cycleways,
   };
 }
 
 export function sameWorldGeneration(a: WorldGeneration, b: WorldGeneration): boolean {
   return a.buildings === b.buildings && a.buildingHeight === b.buildingHeight && a.roads === b.roads
-    && a.roadWidth === b.roadWidth && a.trees === b.trees;
+    && a.roadWidth === b.roadWidth && a.trees === b.trees && a.cycleways === b.cycleways;
 }
 
 /** A stable number in [0, 1) for an id. FNV-1a, with a final mix so that ids differing
@@ -105,16 +109,19 @@ export function buildingRank(building: WorldBuilding): number {
   return unit(building.id, 'building') ** weight;
 }
 
-export function roadIsLaid(kind: string, network: RoadNetwork): boolean {
+export function roadIsLaid(kind: string, network: RoadNetwork, cycleways = true): boolean {
   const base = baseRoadKind(kind);
+  if (base === 'cycleway' && !cycleways) return false;
   if (network === 'all' || base === 'pier') return true;
   if (network === 'main') return MAIN_ROADS.has(base);
   return !PATHS.has(base);
 }
 
 export function applyWorldGeneration(data: WorldData, generation: WorldGeneration): WorldData {
-  if (sameWorldGeneration(generation, DEFAULT_WORLD_GENERATION)) return data;
-  const { buildings: share, buildingHeight, roads: network, roadWidth, trees } = generation;
+  // The defaults leave the snapshot as it is, but for its cycleways.
+  const keepsCycleways = generation.cycleways || !data.roads.some((road) => baseRoadKind(road.kind) === 'cycleway');
+  if (keepsCycleways && sameWorldGeneration({ ...generation, cycleways: false }, DEFAULT_WORLD_GENERATION)) return data;
+  const { buildings: share, buildingHeight, roads: network, roadWidth, trees, cycleways } = generation;
   // A place's building stays whatever the settings: it is the place, drawn by its layer.
   const buildings = data.buildings
     .filter((building) => building.place || share >= 1 || buildingRank(building) < share)
@@ -129,7 +136,7 @@ export function applyWorldGeneration(data: WorldData, generation: WorldGeneratio
       };
     });
   const roads = data.roads
-    .filter((road) => roadIsLaid(road.kind, network))
+    .filter((road) => roadIsLaid(road.kind, network, cycleways))
     .map((road) => (roadWidth === 1 ? road : { ...road, width: road.width * roadWidth }));
   const parks = trees === 1 ? data.parks : data.parks.map((area) => ({
     ...area,

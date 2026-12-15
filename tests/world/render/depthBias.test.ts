@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 import {
   DEPTH_BIAS,
   applyLogDepthBias,
+  LANDUSE_ORDER_ATTRIBUTE,
+  landuseOrder,
   logDepthBiasChunk,
+  withLanduseDepthOrder,
   withLogDepthBias,
 } from '@/world/render/depthBias';
 
@@ -61,5 +64,31 @@ describe('log depth bias', () => {
     // Surfaces stacked on terrain need more separation than a wall against its own roof.
     expect(DEPTH_BIAS.surface).toBeGreaterThan(DEPTH_BIAS.facade);
     expect(DEPTH_BIAS.behind).toBeLessThan(0);
+  });
+});
+
+describe('landuse depth order', () => {
+  it('draws a smaller polygon over a larger one, and two of one size apart', () => {
+    expect(landuseOrder(5_000, 'park')).toBeGreaterThan(landuseOrder(2_000_000, 'residential'));
+    expect(landuseOrder(5_000, 'a')).not.toBe(landuseOrder(5_000, 'b'));
+    for (const area of [0, 1, 10, 1e4, 1e7, 1e9]) {
+      const order = landuseOrder(area, 'x');
+      expect(order).toBeGreaterThanOrEqual(0);
+      expect(order).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('pulls each vertex by its order after the hooks the material already has', () => {
+    const material = new THREE.MeshStandardMaterial();
+    const calls: string[] = [];
+    material.onBeforeCompile = () => { calls.push('lamps'); };
+    material.customProgramCacheKey = () => 'lampPools';
+    withLanduseDepthOrder(material);
+    const shader = { vertexShader: '#include <common>\nvoid main() {\n#include <logdepthbuf_vertex>\n}', fragmentShader: '', uniforms: {} };
+    material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(calls).toEqual(['lamps']);
+    expect(shader.vertexShader).toContain(`attribute float ${LANDUSE_ORDER_ATTRIBUTE};`);
+    expect(shader.vertexShader).toContain(`${LANDUSE_ORDER_ATTRIBUTE} *`);
+    expect(material.customProgramCacheKey()).toBe('lampPools|landuseOrder');
   });
 });

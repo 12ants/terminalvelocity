@@ -196,7 +196,8 @@ import { planRoadCrossingsJob } from '@/world/roads/roadCrossings';
 import { islandLamp, islandSidewalkPieceJob, type CrossingIsland } from '@/world/roads/crossingIslands';
 import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
-import { DEPTH_BIAS, withChainedLogDepthBias } from '@/world/render/depthBias';
+import { LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
+import { polygonArea } from '@/world/orientedRect';
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
 import {
   lawnInTown,
@@ -4126,6 +4127,13 @@ export function createThreeWorld(
         // a kilometre; in tiles, the part out of view is culled (splitGeometryJob.ts).
         const pieces = groundSampler ? (yield* splitGeometryByTilesJob(parkGeometry, LANDUSE_TILES)).pieces : [parkGeometry];
         if (pieces[0] !== parkGeometry) parkGeometry.dispose();
+        // Its place among the landuse drawn over itself (withLanduseDepthOrder), by the
+        // whole polygon's size, so its pieces and a cutting's leftovers keep one order.
+        const order = landuseOrder(ring.length >= 3 ? Math.abs(polygonArea(whole.rings[0] ?? ring)) : 0, whole.id);
+        for (const piece of pieces) {
+          const count = piece.getAttribute('position')?.count ?? 0;
+          piece.setAttribute(LANDUSE_ORDER_ATTRIBUTE, new THREE.BufferAttribute(new Float32Array(count).fill(order), 1));
+        }
         const builtUp = densityAt(density, centre.x, centre.z);
         const baseTone = toneLanduse(park.kind, landuseColor(park), builtUp);
         groundToneFor(builtUp, parkGroundColor);
@@ -4143,9 +4151,8 @@ export function createThreeWorld(
           let material = landuseVariants.get(variant);
           if (!material) {
             const lit = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
-            material = withChainedLogDepthBias(
+            material = withLanduseDepthOrder(
               effective.surfacePatterns ? withVertexLawn(withSurfacePattern(lit, surface, null)) : lit,
-              DEPTH_BIAS.surface,
             );
             landuseVariants.set(variant, material);
           }
@@ -4154,9 +4161,8 @@ export function createThreeWorld(
           continue;
         }
         const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
-        const material = withChainedLogDepthBias(
+        const material = withLanduseDepthOrder(
           withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame),
-          DEPTH_BIAS.surface,
         );
         for (const piece of pieces) {
           const mesh = new THREE.Mesh(piece, material);

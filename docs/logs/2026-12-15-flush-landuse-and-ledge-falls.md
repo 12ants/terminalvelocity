@@ -20,7 +20,7 @@ sloped 8 m and 64 m grid, every kind stood 0-2.3 cm over the ground; it now stan
 
 Lying flush on the ground mesh needs something else to win the depth test. Under the
 logarithmic depth buffer `polygonOffset` is inert (`render/depthBias.ts`), so both landuse
-material paths get `DEPTH_BIAS.surface` through a new `withChainedLogDepthBias`, which runs
+material paths get `DEPTH_BIAS.surface` through `withChainedLogDepthBias` (since replaced by `withLanduseDepthOrder`), which runs
 after the lamp-pool and surface-pattern `onBeforeCompile` hooks those materials already have
 (the existing `applyLogDepthBias` assigns over them). Roads keep their larger
 `GROUND_SURFACE_PULL`, so they still draw over landuse.
