@@ -1406,7 +1406,9 @@ describe('ground junctions', () => {
     const lane = way('lane', [[210, 0], [210, 30]], { kind: 'service' });
     const roads = [slip, deck, far, spur, pier, stub, onward, lane];
     const finals = new Map([
-      ['slip', [-0.9, -0.31, -0.3]],
+      // 0.2 m under the deck's end: within SEAM_CLOSE_METERS, so the heights line up.
+      // (At Roslagstull it was 0.4 m, which since 2026-12-15 is left as two ways.)
+      ['slip', [-0.9, -0.11, -0.1]],
       ['deck', [0.1, 4]],
       ['far', [0, 0]],
       ['spur', [3, 3]],

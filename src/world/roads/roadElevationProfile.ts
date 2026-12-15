@@ -692,8 +692,10 @@ function apart(road: WorldRoad, asking: WorldRoad, vertex: number): boolean {
 /** The nodes other ways have at `point`; given `vertex`, the one of `excludeRoadIndex` asking. */
 export type NodeLookup = (point: LocalPoint, excludeRoadIndex: number, vertex?: number) => RoadNode[];
 
-/** Most a seam between ways meeting at a node is closed by, in meters (closeSeamsJob). */
-const SEAM_CLOSE_METERS = 1.5;
+/** Most a seam between ways meeting at a node is closed by, in meters (closeSeamsJob):
+ * ways whose heights line up there, within a kerb's height. Up to 1.5 m was raised and
+ * eased back until 2026-12-15, which bent a way up and down at a node it only crossed near. */
+export const SEAM_CLOSE_METERS = 0.3;
 /**
  * The grade a closed seam is eased back along the lower way at. Raised at the node alone,
  * a seam of a decimetre on a way whose last segment is a decimetre long stood up as a 107%
