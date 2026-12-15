@@ -12,6 +12,11 @@ detail lives in `logs/`; this is the standing summary.
   landuse polygons, flush with the ground, are drawn in an order by their size through a
   per-vertex depth bias instead of flickering against each other
   ([log](logs/2026-12-15-cycleways-and-landuse-order.md)).
+- 2026-12-15: roads are joined only where their heights line up, within 0.3 m: bridge deck
+  sheets (`SAME_LEVEL`, was 2 m) and junction seams (`SEAM_CLOSE_METERS`, was 1.5 m). The
+  ground surface already joined only stretches at grade. Warps over 155 places went from
+  1381 to 308; three seams at Roslagstull are now steps (0.4-0.7 m)
+  ([log](logs/2026-12-15-merge-level-roads.md)).
 - 2026-12-15: the whole road survey (155 places) run after the deck fairing. Warps are
   counted only between ways the deck sheet blends (within 2 m), and a path following a
   carriageway fades onto it over ±10 m instead of stepping: bumps 321 to 312, warps 1938 to

@@ -131,15 +131,15 @@ describe('deck sheets', () => {
   it('falls smoothly from one way to the next across the seam between them', () => {
     const sheets = plan([
       deck('east', [{ x: -60, z: 0 }, { x: 60, z: 0 }], 6),
-      deck('west', [{ x: 60, z: 13 }, { x: -60, z: 13 }], 6.6),
+      deck('west', [{ x: 60, z: 13 }, { x: -60, z: 13 }], 6.25),
     ]);
     expect(sheets).toHaveLength(1);
     const { heightAt } = sheets[0];
     // Each way's own height down its middle, to within a centimetre...
     expect(heightAt(0, 0)).toBeCloseTo(6, 1);
-    expect(heightAt(0, 13)).toBeCloseTo(6.6, 1);
+    expect(heightAt(0, 13)).toBeCloseTo(6.25, 1);
     // ...half way between them in the middle of the seam, and no step on the way across.
-    expect(heightAt(0, 6.5)).toBeCloseTo(6.3, 2);
+    expect(heightAt(0, 6.5)).toBeCloseTo(6.125, 2);
     let last = heightAt(0, 0);
     for (let z = 0.25; z <= 13; z += 0.25) {
       const here = heightAt(0, z);
@@ -150,15 +150,16 @@ describe('deck sheets', () => {
   });
 
   it('lays its top on the heights it blends across a seam, not straight from kerb to kerb', () => {
-    // Two carriageways sampled as profiles are, a metre and three quarters apart and one of
-    // them climbing. Their cells (one each for every other stretch) cancel where they
-    // overlap over the seam, and pieces ran from one way's kerb to the other's: taken for
-    // planes, they stood more than a metre off the heights between, as at Tegelbacken.
+    // Two carriageways sampled as profiles are, a little apart and one of them climbing.
+    // Their cells (one each for every other stretch) cancel where they overlap over the
+    // seam, and pieces ran from one way's kerb to the other's: taken for planes, they stood
+    // more than a metre off the heights between, as at Tegelbacken (with ways further apart
+    // than are one sheet since 2026-12-15).
     const line = (z: number, from: number, to: number, stretches: number): LocalPoint[] => Array.from(
       { length: stretches + 1 },
       (_, index) => ({ x: from + ((to - from) * index) / stretches, z }),
     );
-    const west: DeckWay = { ...deck('west', line(13, 60, -60, 37), 7.7), heightAt: (along) => 7.7 + along * 0.002 };
+    const west: DeckWay = { ...deck('west', line(13, 60, -60, 37), 6.1), heightAt: (along) => 6.1 + along * 0.0015 };
     const [sheet, ...others] = plan([deck('east', line(0, -60, 60, 30), 6), west]);
     expect(others).toHaveLength(0);
     // The physics surface, which is the top's triangles.
@@ -185,6 +186,15 @@ describe('deck sheets', () => {
       }
     }
     expect(worst).toBeLessThan(0.15);
+  });
+
+  it('keeps two carriageways whose heights do not line up as decks of their own', () => {
+    // A metre apart: blended, the deck tilted one in thirteen across its width.
+    const sheets = plan([
+      deck('east', [{ x: -60, z: 0 }, { x: 60, z: 0 }], 6),
+      deck('west', [{ x: 60, z: 13 }, { x: -60, z: 13 }], 7),
+    ]);
+    expect(sheets).toHaveLength(2);
   });
 
   it('gives a ramp no slab and no parapet where it lies on the ground', () => {

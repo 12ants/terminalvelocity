@@ -101,10 +101,10 @@ export interface DeckSheet {
 }
 
 /** Two ways within this of each other in height, where they come within reach, are one
- * deck there. A ramp joins a carriageway at its height; one crossing over it clears it by
- * a lorry's height and a slab. Over real ground the two carriageways of one bridge can
- * stand most of a metre apart, each spanning between its own ends. */
-const SAME_LEVEL = 2;
+ * deck there: their heights line up, within a kerb's height, so the sheet blending them
+ * does not twist. It was 2 m until 2026-12-15, and two carriageways most of a metre apart
+ * were blended into a deck that tilted across its width; now each is a deck of its own. */
+const SAME_LEVEL = 0.3;
 /** No parapet until the deck stands this far off the ground: a ramp climbing an
  * embankment had a railing from its first half metre. */
 export const RAILING_MIN_LIFT = 1.2;
