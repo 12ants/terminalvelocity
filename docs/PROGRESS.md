@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-15: the whole road survey (155 places) run after the deck fairing. Warps are
+  counted only between ways the deck sheet blends (within 2 m), and a path following a
+  carriageway fades onto it over ±10 m instead of stepping: bumps 321 to 312, warps 1938 to
+  1381, everything else unchanged ([log](logs/2026-12-15-deck-survey-fixes.md)).
 - 2026-12-15: bridge decks are faired (`roads/deckFairing.ts`): averaged over ±30 m and laid
   in one line over the clearances of the ways under them, tile-cut pieces faired as one,
   and the paths across a deck laid level with its carriageway. `pnpm road:survey` counts
