@@ -3,6 +3,7 @@
 //
 // Builds the world at a set of places in Node, on real ground, and measures what the road
 // elevation profiles got wrong: ways that meet at a node at different heights (steps),
+// bridge decks humped along their length (bumps) or twisted across it (warps),
 // street junctions standing off the ground, lifts steeper than a ramp, crossings short of
 // clearance, ground ways sunk under the ground, and NaN heights. Each of the profile fixes
 // since 2026-12-12 was found by a survey like this one (docs/logs/2026-12-1*-road-*.md),
@@ -249,7 +250,7 @@ function measure({ world, data, center, radius, modules }) {
     return lift;
   };
   const at = (point) => `${Math.round(point.x)},${Math.round(point.z)}`;
-  const counts = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0 };
+  const counts = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0 };
   const findings = [];
   const note = (kind, size, text) => findings.push({ kind, size, text });
 
@@ -310,6 +311,59 @@ function measure({ world, data, center, radius, modules }) {
     }
   }
 
+  // Bridge decks: a bump is the profile standing off its own 40 m running mean along the
+  // deck (a crest or a dip the eye reads as a hump, not the deck's long arc); a warp is two
+  // side-by-side bridge ways (carriageways, a carriageway and its cycleway) at different
+  // heights, which the deck sheet blends into a twist across its width.
+  const bridges = data.roads.filter((road) => road.structure === 'bridge' && road.points.length >= 2 && road.points.some(near) && profiles.has(road.id));
+  const BUMP_WINDOW = 20;
+  for (const road of bridges) {
+    const samples = profiles.get(road.id).samples;
+    const length = samples[samples.length - 1].distanceAlong;
+    if (length < 2 * BUMP_WINDOW) continue;
+    let worst = 0;
+    let where = null;
+    for (let along = BUMP_WINDOW; along <= length - BUMP_WINDOW; along += 2) {
+      let sum = 0;
+      let count = 0;
+      for (let d = -BUMP_WINDOW; d <= BUMP_WINDOW; d += 1) { sum += sampleRoadElevation(profiles.get(road.id), along + d); count += 1; }
+      const off = Math.abs(sampleRoadElevation(profiles.get(road.id), along) - sum / count);
+      if (off > worst) { worst = off; where = along; }
+    }
+    if (worst > 0.15) {
+      counts.bumps += 1;
+      const point = samples.reduce((best, sample) => (Math.abs(sample.distanceAlong - where) < Math.abs(best.distanceAlong - where) ? sample : best)).point;
+      note('bump', worst, `bump ${road.kind} ${worst.toFixed(2)}@${at(point)}`);
+    }
+  }
+  const warpSeen = new Set();
+  for (const road of bridges) {
+    const profile = profiles.get(road.id);
+    for (const other of bridges) {
+      if (other === road || warpSeen.has(`${other.id}|${road.id}`)) continue;
+      warpSeen.add(`${road.id}|${other.id}`);
+      const otherProfile = profiles.get(other.id);
+      let worst = 0;
+      let where = null;
+      for (const sample of profile.samples) {
+        if (!near(sample.point)) continue;
+        let best = Infinity;
+        let match = null;
+        for (const candidate of otherProfile.samples) {
+          const distance = Math.hypot(candidate.point.x - sample.point.x, candidate.point.z - sample.point.z);
+          if (distance < best) { best = distance; match = candidate; }
+        }
+        // Beside it on the same deck: within a deck's width, not one way crossing another.
+        if (!match || best > 25 || best < 2) continue;
+        const gap = Math.abs(match.height - sample.height);
+        // Across the deck, as a slope: what the sheet between them tilts by.
+        const tilt = gap / best;
+        if (tilt > worst) { worst = tilt; where = sample.point; }
+      }
+      if (worst > 0.04) { counts.warps += 1; note('warp', worst, `warp ${road.kind}~${other.kind} ${(worst * 100).toFixed(0)}%@${at(where)}`); }
+    }
+  }
+
   const direction = (road, along) => {
     const cumulative = distanceAlong(road);
     let index = 1;
@@ -363,7 +417,7 @@ async function main() {
     const { elevationSamplerFor } = await load('/src/world/terrain/elevation.ts');
     const THREE = await load('three');
     const modules = { getRoadFamily, findRoadCrossings, sampleRoadElevation, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor };
-    const totals = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, errors: 0, buildMs: 0 };
+    const totals = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, errors: 0, buildMs: 0 };
     const report = [];
     for (const [name, [lng, lat]] of places) {
       const center = { lng, lat };
@@ -387,7 +441,7 @@ async function main() {
         report.push({ name, lng, lat, buildMs: Math.round(buildMs), roads: result.roads, ...result.counts, findings: result.findings.map((finding) => finding.text) });
         const c = result.counts;
         const worst = result.findings.slice(0, options.notes).map((finding) => finding.text).join('  ');
-        console.log(`${name.padEnd(18)} ${String(Math.round(buildMs)).padStart(5)}ms ${String(result.roads).padStart(4)} roads  J ${c.junctions} off ${c.offGrade} steps ${c.steps} steep ${c.steep} short ${c.short} buried ${c.buried} nan ${c.nan}${data.elevation ? '' : ' (flat: no elevation)'}${worst ? `  | ${worst}` : ''}`);
+        console.log(`${name.padEnd(18)} ${String(Math.round(buildMs)).padStart(5)}ms ${String(result.roads).padStart(4)} roads  J ${c.junctions} off ${c.offGrade} steps ${c.steps} steep ${c.steep} short ${c.short} buried ${c.buried} nan ${c.nan} bumps ${c.bumps} warps ${c.warps}${data.elevation ? '' : ' (flat: no elevation)'}${worst ? `  | ${worst}` : ''}`);
       } catch (error) {
         totals.errors += 1;
         report.push({ name, lng, lat, error: String(error?.message ?? error) });

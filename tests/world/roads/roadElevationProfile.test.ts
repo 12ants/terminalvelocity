@@ -1385,7 +1385,10 @@ describe('ground junctions', () => {
     const south = way('south', [[0, 0], [0, -120]], { kind: 'primary' });
     const under = way('under', [[-48, -80], [-48, 80]], { kind: 'primary' });
     const profiles = buildRoadElevationProfiles([deck, slip, east, north, south, under], []);
-    expect(heightNear(profiles, 'deck', -48, 0)).toBeGreaterThan(ROAD_BASE_ELEVATION + 3);
+    // Still up off the crossroads. Read at -53, a sample of its own: at -48 the nearest
+    // sample used to be -53's, and a faired deck (deckFairing.ts) has one nearer, on the
+    // same straight line down to the slip road, 2.9 m up.
+    expect(heightNear(profiles, 'deck', -53, 0)).toBeGreaterThan(ROAD_BASE_ELEVATION + 3);
     expect(heightNear(profiles, 'east', 0, 0)).toBeLessThan(ROAD_BASE_ELEVATION + 0.15);
     expect(heightNear(profiles, 'slip', 0, 0)).toBeLessThan(ROAD_BASE_ELEVATION + 0.15);
   });

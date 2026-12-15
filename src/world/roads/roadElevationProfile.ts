@@ -27,6 +27,7 @@ import {
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { roadDatum, structureDatumsJob } from './roadDatum';
 import { DECK_CURVE_REACH, deckBends, roundDeckBends } from './deckCurves';
+import { fairDeck, fairDeckChain, followCarriageway, reattachEnd } from './deckFairing';
 import { getRoadFamily } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
@@ -2172,6 +2173,10 @@ export function* buildRoadElevationProfilesJob(
   yield;
 
   const profiles = new Map<string, RoadElevationProfile>();
+  /** The bridge carriageways fairDeck faired, for the paths beside them to follow. */
+  const fairedDecks: string[] = [];
+  /** What fairDeck held and kept along each of them, for fairing them again as chains. */
+  const fairHolds = new Map<string, { pinned: number[]; kept: readonly { from: number; to: number }[] }>();
   sinceYield = 0;
   for (const roadId of baseline.keys()) {
     const road = roadById.get(roadId);
@@ -2217,7 +2222,26 @@ export function* buildRoadElevationProfilesJob(
     // A deck's bends rounded (deckCurves.ts) here, where they are laid, so the ribbon, the
     // deck sheet and physics all read the one curve; held where another way meets it,
     // whose end is at the height it was.
-    if (nodesAt && deckBends(samples, baseElevationOf(road)).length > 0) {
+    if (nodesAt && info.structure === 'bridge') {
+      // A bridge faired whole (deckFairing.ts), held only where a carriageway meets it:
+      // held at every path and stair too, the deck kept the hump it had at each of them.
+      const distances = cumDist.get(roadId)!;
+      const position = roadIndexById.get(roadId)!;
+      const held = road.points.flatMap((point, vertex) => {
+        const meeting = nodesAt(point, position, vertex)
+          .filter((node) => node.roadIndex !== position && isCarriageway(roads[node.roadIndex]));
+        // A ramp meeting it alone is faired too, and eased onto it after
+        // (settleOnFairedDecks); the ground holds a deck where it meets it, and so does a
+        // junction of decks, whose ends could not all follow it.
+        const holds = meeting.some((node) => index.infos[node.roadIndex].structure !== 'bridge') || meeting.length >= 2;
+        return holds ? [distances[vertex]] : [];
+      });
+      samples = fairDeck(samples, baseElevationOf(road), held, clearSpans.get(roadId));
+      if (isCarriageway(road)) {
+        fairedDecks.push(roadId);
+        fairHolds.set(roadId, { pinned: held, kept: clearSpans.get(roadId) ?? [] });
+      }
+    } else if (nodesAt && deckBends(samples, baseElevationOf(road)).length > 0) {
       const distances = cumDist.get(roadId)!;
       const position = roadIndexById.get(roadId)!;
       const held = road.points.flatMap((point, vertex) => (nodesAt(point, position, vertex).length > 0 ? [distances[vertex]] : []));
@@ -2234,6 +2258,14 @@ export function* buildRoadElevationProfilesJob(
     });
   }
   yield;
+  if (fairedDecks.length) {
+    fairDeckChains(profiles, fairedDecks, fairHolds, (roadId) => baseElevationOf(roadById.get(roadId)!));
+    yield;
+    yield* settleOnFairedDecks(profiles, fairedDecks, (roadId) => {
+      const road = roadById.get(roadId)!;
+      return { base: baseElevationOf(road), carriageway: isCarriageway(road) };
+    });
+  }
   yield* trimJoinedStubs(profiles, (roadId) => baseElevationOf(roadById.get(roadId)!));
   return profiles;
 }
@@ -2270,6 +2302,172 @@ const STUB_PROFILES_PER_YIELD = 256;
  * at its height; one where a third way runs through the node; one turning more than
  * STUB_MAX_TURN onto any way it meets.
  */
+/**
+ * The faired bridge carriageways that run on end to end into each other, two ways to a
+ * joint and no third, faired again as the one deck they are (fairDeckChain).
+ */
+function fairDeckChains(
+  profiles: Map<string, RoadElevationProfile>,
+  faired: readonly string[],
+  holds: ReadonlyMap<string, { pinned: number[]; kept: readonly { from: number; to: number }[] }>,
+  baseOf: (roadId: string) => number,
+): void {
+  const endPoint = (roadId: string, atStart: boolean) => {
+    const samples = profiles.get(roadId)!.samples;
+    return samples[atStart ? 0 : samples.length - 1].point;
+  };
+  const ends: Array<{ roadId: string; atStart: boolean; point: LocalPoint }> = [];
+  for (const roadId of faired) {
+    const samples = profiles.get(roadId)?.samples;
+    if (!samples || samples.length < 2) continue;
+    for (const atStart of [true, false]) ends.push({ roadId, atStart, point: endPoint(roadId, atStart) });
+  }
+  // By distance, not by a rounded key: two ends a few centimetres apart can round into
+  // neighbouring cells, and a deck cut there was faired as two.
+  const endGrid = createSpatialGrid(ends, (end) => ({
+    minX: end.point.x - JUNCTION_SNAP_METERS, maxX: end.point.x + JUNCTION_SNAP_METERS,
+    minZ: end.point.z - JUNCTION_SNAP_METERS, maxZ: end.point.z + JUNCTION_SNAP_METERS,
+  }), { cellMeters: 8 });
+  const probe = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  /** The way across the joint at `roadId`'s end, if exactly one other carries on there. */
+  const across = (roadId: string, atStart: boolean): { roadId: string; atStart: boolean } | null => {
+    const point = endPoint(roadId, atStart);
+    probe.minX = probe.maxX = point.x;
+    probe.minZ = probe.maxZ = point.z;
+    const met: Array<{ roadId: string; atStart: boolean }> = [];
+    endGrid.forEachNear(probe, (end) => {
+      if (hypot2(end.point.x - point.x, end.point.z - point.z) <= JUNCTION_SNAP_METERS && !met.includes(end)) met.push(end);
+    });
+    if (met.length !== 2) return null;
+    return met.find((end) => end.roadId !== roadId) ?? null;
+  };
+  const visited = new Set<string>();
+  for (const roadId of faired) {
+    if (visited.has(roadId) || !profiles.has(roadId)) continue;
+    // Back to the chain's first way, then forward along it.
+    let first = roadId;
+    let firstReversed = false;
+    for (let guard = 0; guard < faired.length; guard += 1) {
+      const back = across(first, !firstReversed);
+      if (!back || back.roadId === roadId) break;
+      first = back.roadId;
+      firstReversed = back.atStart;
+    }
+    const parts: Array<{ roadId: string; reversed: boolean }> = [];
+    let current: { roadId: string; reversed: boolean } | null = { roadId: first, reversed: firstReversed };
+    while (current && !visited.has(current.roadId)) {
+      visited.add(current.roadId);
+      parts.push(current);
+      const next = across(current.roadId, current.reversed);
+      current = next ? { roadId: next.roadId, reversed: !next.atStart } : null;
+    }
+    if (parts.length < 2) continue;
+    const results = fairDeckChain(parts.map(({ roadId: id, reversed }) => ({
+      samples: profiles.get(id)!.samples,
+      reversed,
+      pinned: holds.get(id)?.pinned ?? [],
+      kept: holds.get(id)?.kept ?? [],
+    })), baseOf(parts[0].roadId));
+    parts.forEach(({ roadId: id }, index) => { profiles.get(id)!.samples = results[index]; });
+  }
+}
+
+/** Profiles visited between yields in settleOnFairedDecks. */
+const SETTLE_PROFILES_PER_YIELD = 64;
+/** A way's end within this of a faired deck, horizontally, and this far from it in height,
+ * met the deck before it was faired, rather than passing over or under it. */
+const SETTLE_END_LEVEL = 1.5;
+/** Cells of the faired decks' segment grid, metres. */
+const SETTLE_CELL_METERS = 16;
+
+/**
+ * The ways on and onto the faired bridge carriageways brought to them: a path on a bridge
+ * running beside one laid level with it (followCarriageway), and any other way whose end
+ * met a deck at the height it had before fairing eased onto the faired one (reattachEnd).
+ */
+function* settleOnFairedDecks(
+  profiles: Map<string, RoadElevationProfile>,
+  faired: readonly string[],
+  infoOf: (roadId: string) => { base: number; carriageway: boolean },
+): Generator<void, void> {
+  const decks = faired.map((roadId) => profiles.get(roadId)).filter((profile): profile is RoadElevationProfile => !!profile);
+  if (!decks.length) return;
+  const reach = (deck: RoadElevationProfile) => deck.width / 2 + 12;
+  // By segment, not by deck: a deck's box is hundreds of metres, and every way inside it
+  // was measured against every one of its samples, which over a corridor of long decks
+  // took seconds.
+  interface DeckSegment { deck: RoadElevationProfile; index: number }
+  const segments: DeckSegment[] = [];
+  for (const deck of decks) for (let index = 1; index < deck.samples.length; index += 1) segments.push({ deck, index });
+  const grid = createSpatialGrid(segments, ({ deck, index }) => {
+    const a = deck.samples[index - 1].point;
+    const b = deck.samples[index].point;
+    const pad = reach(deck);
+    return {
+      minX: Math.min(a.x, b.x) - pad, maxX: Math.max(a.x, b.x) + pad,
+      minZ: Math.min(a.z, b.z) - pad, maxZ: Math.max(a.z, b.z) + pad,
+    };
+  }, { cellMeters: SETTLE_CELL_METERS });
+  const fairedIds = new Set(faired);
+  const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  /** Where each deck passes within JUNCTION_SNAP_METERS of `x, z`: its height there, and how
+   * far that is from the nearer of its ends. */
+  const decksAt = (x: number, z: number) => {
+    const found = new Map<RoadElevationProfile, { apart: number; height: number; fromEnd: number }>();
+    box.minX = box.maxX = x;
+    box.minZ = box.maxZ = z;
+    grid.forEachNear(box, ({ deck, index }) => {
+      const a = deck.samples[index - 1];
+      const b = deck.samples[index];
+      const dx = b.point.x - a.point.x;
+      const dz = b.point.z - a.point.z;
+      const span = dx * dx + dz * dz;
+      const t = span > 1e-12 ? Math.min(1, Math.max(0, ((x - a.point.x) * dx + (z - a.point.z) * dz) / span)) : 0;
+      const apart = hypot2(x - (a.point.x + dx * t), z - (a.point.z + dz * t));
+      if (apart > JUNCTION_SNAP_METERS) return;
+      const previous = found.get(deck);
+      if (previous && previous.apart <= apart) return;
+      const first = deck.samples[0].distanceAlong;
+      const length = deck.samples[deck.samples.length - 1].distanceAlong - first;
+      const along = a.distanceAlong + (b.distanceAlong - a.distanceAlong) * t - first;
+      found.set(deck, { apart, height: a.height + (b.height - a.height) * t, fromEnd: Math.min(along, length - along) });
+    });
+    return found;
+  };
+  let done = 0;
+  for (const profile of profiles.values()) {
+    done += 1;
+    if (done % SETTLE_PROFILES_PER_YIELD === 0) yield;
+    // A tunnel's ends are its portals, dug to the ground there; a deck is never what one meets.
+    if (profile.samples.length < 2 || profile.tunnel || profile.structure === 'tunnel') continue;
+    const info = infoOf(profile.roadId);
+    if (profile.structure === 'bridge' && !info.carriageway && !fairedIds.has(profile.roadId)) {
+      const near = new Set<RoadElevationProfile>();
+      box.minX = Infinity; box.maxX = -Infinity; box.minZ = Infinity; box.maxZ = -Infinity;
+      for (const sample of profile.samples) {
+        box.minX = Math.min(box.minX, sample.point.x); box.maxX = Math.max(box.maxX, sample.point.x);
+        box.minZ = Math.min(box.minZ, sample.point.z); box.maxZ = Math.max(box.maxZ, sample.point.z);
+      }
+      grid.forEachNear(box, ({ deck }) => { if (deck !== profile) near.add(deck); });
+      if (near.size) followCarriageway(profile, info.base, [...near]);
+    }
+    // Each end that met a deck along it: at the deck's height where it meets it now. A
+    // deck's own ends are held where they were (fairDeck), so a way meeting one there
+    // meets it as it did.
+    const last = profile.samples.length - 1;
+    for (const atStart of [true, false]) {
+      const end = profile.samples[atStart ? 0 : last];
+      for (const [deck, met] of decksAt(end.point.x, end.point.z)) {
+        if (deck === profile || met.fromEnd < 1) continue;
+        if (Math.abs(met.height - end.height) < SETTLE_END_LEVEL) {
+          reattachEnd(profile, atStart, met.height);
+          break;
+        }
+      }
+    }
+  }
+}
+
 function* trimJoinedStubs(profiles: Map<string, RoadElevationProfile>, baseOf: (roadId: string) => number): Generator<void, void> {
   interface LiftedEnd {
     profile: RoadElevationProfile;
