@@ -69,7 +69,10 @@ summary and writing HTML to `coverage/` (already git-ignored). It is kept out of
 
 ## Verification
 
-See the pull request for the counts from `pnpm check` and `pnpm test:lean`.
+```
+pnpm check                     # lint 0 errors (213 warnings), tsc clean, Vitest 340 files: 3984 passed, 3 skipped
+playwright test --grep @lean   # 11 passed (6.3m)
+```
 
 ## Follow-ups
 
