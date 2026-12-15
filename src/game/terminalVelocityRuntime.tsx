@@ -73,7 +73,7 @@ import { roadElevationAtPoint } from '@/world/roads/roadElevationProfile';
 import { composeGroundHeight, isUnderTubeRoof } from '@/world/roads/tunnelGround';
 import { installTunnelDebugBridge } from '@/game/tunnelDebugBridge';
 import { installTrafficDebugBridge } from '@/game/trafficDebugBridge';
-import { groundedFeetY } from '@/game/player/groundFollow';
+import { groundedFeetY, walksOffLedge } from '@/game/player/groundFollow';
 import { regroundFeetY } from '@/game/player/reground';
 import { createTrainLayer, type TrainLayer } from '@/game/vehicles/trainLayer';
 import { createPlaceLayer, type PlaceLayer, type PlaceSpotTarget } from '@/game/places/placeLayer';
@@ -6007,6 +6007,11 @@ function WorldScene({
         } else if (personVertical.grounded) {
           if (input.jump) {
             personVertical.verticalVelocity = CHARACTER.jumpVelocity;
+            personVertical.grounded = false;
+          } else if (!insideBusRef.current && walksOffLedge(person.position.y, groundY)) {
+            // Off a roof or a bridge deck: a fall, from standing, so the fall branch below
+            // takes it this tick and the animator plays the fall and the landing.
+            personVertical.verticalVelocity = 0;
             personVertical.grounded = false;
           } else {
             person.position.y = groundedFeetY(person.position.y, groundY + bob, groundY,

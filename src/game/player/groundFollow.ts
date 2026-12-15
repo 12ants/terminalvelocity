@@ -43,3 +43,18 @@ export function groundedFeetY(
   const tau = targetY > feet ? snapTau * UPWARD_SNAP_SHARE : snapTau;
   return THREE.MathUtils.lerp(feet, targetY, 1 - Math.exp(-dt / tau));
 }
+
+/**
+ * How far the ground can fall away under a grounded walker before it is a fall rather than
+ * a step down. Above the tallest thing walked off on purpose (a stoop's stair, a kerb, the
+ * bus's 0.68 m floor at its door), and below a single storey. Without it a walker who
+ * stepped off a roof or a bridge deck stayed `grounded` and was eased down to the street,
+ * so the body glided down in its walk instead of falling, and landed without the roll.
+ */
+export const WALK_OFF_DROP = 1;
+
+/** Whether a grounded walker with its feet at `feetY` has walked off an edge over `groundY`
+ * and should start falling. */
+export function walksOffLedge(feetY: number, groundY: number): boolean {
+  return feetY - groundY > WALK_OFF_DROP;
+}

@@ -87,12 +87,10 @@ describe('areaTerrainHeight', () => {
     expect(areaTerrainHeight(area('a', 'wood'), settings({ scale: 3 }))).toBeCloseTo(plain * 3, 6);
   });
 
-  it('flattens to a decal when terrain is switched off, without collapsing onto the plane', () => {
+  it('lies flush with the ground when terrain is switched off', () => {
     const off = settings({ enabled: false });
-    expect(areaTerrainHeight(area('a', 'wood'), off)).toBeLessThan(0.06);
-    expect(areaTerrainHeight(area('a', 'wood'), off)).toBeGreaterThan(0);
-    // Still separated per polygon: that is the only job left when the relief is off.
-    expect(areaTerrainHeight(area('a', 'wood'), off)).not.toBeCloseTo(areaTerrainHeight(area('b', 'wood'), off), 6);
+    expect(areaTerrainHeight(area('a', 'wood'), off)).toBe(0);
+    expect(areaTerrainHeight(area('b', 'residential'), off)).toBe(0);
   });
 
   it('lays the ground outside its reach flat, and raises the rest as before', () => {
@@ -107,7 +105,7 @@ describe('areaTerrainHeight', () => {
     // The built blankets under the street grid rise only with everything.
     expect(areaTerrainHeight(area('a', 'residential'), green)).toBe(areaTerrainHeight(area('a', 'residential'), settings({ enabled: false })));
     expect(areaTerrainHeight(area('a', 'residential'), settings({ scale: 3, reach: 'all' }))).toBeGreaterThan(0.15);
-    expect(flat).toBeGreaterThan(0);
+    expect(flat).toBe(0);
   });
 
   it('ignores the scale slider while it is switched off', () => {

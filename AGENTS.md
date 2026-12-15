@@ -197,9 +197,10 @@ preview grid in `src/world/previewWorld.ts`.
 - **The ground is real elevation, and the landuse relief over it is deliberately
   shallow.** Each snapshot carries a grid resampled from Mapterhorn's terrain tiles
   (`WorldData.elevation`, `src/world/terrain/elevation.ts`), which the `TerrainIndex`
-  every ground query goes through adds under the relief. Landuse polygons extrude a few
-  centimetres over it (a wood, ~1.1m) purely to have an edge and to keep duplicate
-  polygons off each other's depth pixels; a polygon boundary is a data seam, not a feature
+  every ground query goes through adds under the relief. Landuse polygons lie flush on
+  it with the relief off (since 2026-12-15: `FLAT_BAND` in `terrain.ts` is zero, and the
+  landuse materials' `DEPTH_BIAS.surface` keeps them drawn over the ground mesh); with the
+  relief on they rise (a wood, ~1.1m). A polygon boundary is a data seam, not a feature
   of the ground, so raising these turns every park border into a cliff.
   `terrainHeightAtXZIndexed` is the single answer to "what is the ground level here";
   roads, trees, buildings and physics all use it. The grid is the Ground detail option's: one

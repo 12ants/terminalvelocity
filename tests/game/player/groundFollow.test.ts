@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { groundedFeetY } from '@/game/player/groundFollow';
+import { groundedFeetY, WALK_OFF_DROP, walksOffLedge } from '@/game/player/groundFollow';
+import { boxmanClip } from '@/game/player/boxmanAnimation';
+import { BUS_RIDE_FLOOR_Y } from '@/game/vehicles/busModel';
 import { CHARACTER } from '@/game/gameplayConfig';
 
 const DT = 1 / 60;
@@ -52,5 +54,21 @@ describe('groundedFeetY', () => {
     const y = groundedFeetY(1, 0, 0, null, 0.1, DT, CHARACTER.groundSnapTau);
     expect(y).toBeGreaterThan(0);
     expect(y).toBeLessThan(1);
+  });
+});
+
+describe('walking off an edge', () => {
+  it('is a fall off a roof or a bridge deck, which the animator plays as falling', () => {
+    // Off a 6 m roof onto the street, and off a deck 8 m over the road below.
+    expect(walksOffLedge(6, 0)).toBe(true);
+    expect(walksOffLedge(28, 20)).toBe(true);
+    expect(boxmanClip({ speed: 2, running: false, grounded: false, verticalVelocity: 0, swimming: false, climbing: false })).toBe('falling');
+  });
+
+  it('is still a step down off a kerb, a stair or the bus floor', () => {
+    expect(walksOffLedge(0.15, 0)).toBe(false);
+    expect(walksOffLedge(0.6, 0)).toBe(false);
+    expect(BUS_RIDE_FLOOR_Y).toBeLessThan(WALK_OFF_DROP);
+    expect(walksOffLedge(BUS_RIDE_FLOOR_Y, 0)).toBe(false);
   });
 });

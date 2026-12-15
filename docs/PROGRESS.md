@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-15: with the relief off, landuse lies flush with the ground (it stood 2-5 cm
+  over it), kept over the ground mesh by a depth bias; a walker who steps off a roof or a
+  bridge deck falls (`walksOffLedge`, 1 m) instead of gliding down at the walk, so the fall
+  clip and the hard-landing roll play ([log](logs/2026-12-15-flush-landuse-and-ledge-falls.md)).
 - 2026-12-15: code-health pass. `.github/workflows/check.yml` runs `pnpm check` on every
   pull request and push to `main`; `pnpm test:coverage` gives a V8 coverage report on
   demand; ESLint pins `no-explicit-any` at error and warns on non-null assertions in
