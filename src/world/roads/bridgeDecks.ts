@@ -489,6 +489,24 @@ export function* planDeckSheetsJob(
   const apart = new Set<number>();
   const pairKey = (a: number, b: number) => (a < b ? a * ways.length + b : b * ways.length + a);
   const linked = new Set<number>();
+  /** Whether (x, z) is near where two ways meet at a node: an end of one on the other.
+   * They are at one height there, and each carries on from the other at its own grade: a
+   * deck and the ramp it lands on, compared beyond the deck's end, stood apart by the ramp's
+   * grade times the distance, 0.33 m eight metres up Västerbron's, and the bridge's two
+   * carriageways, each kept from the other's ramp, were two decks with a slit between them.
+   * Only near the node: a slip road that leaves a deck there can pass under it further on. */
+  const JOINED = 0.75;
+  const NEAR_NODE = 25;
+  const nearNode = (a: number, b: number, x: number, z: number) => {
+    for (const [one, other] of [[a, b], [b, a]]) {
+      const ends = ways[one].points;
+      for (const end of [ends[0], ends[ends.length - 1]]) {
+        if (hypot2(end.x - x, end.z - z) > NEAR_NODE) continue;
+        for (const point of ways[other].points) if (Math.abs(point.x - end.x) <= JOINED && Math.abs(point.z - end.z) <= JOINED) return true;
+      }
+    }
+    return false;
+  };
   const runs = ways.map(({ points }) => straightRuns(points));
   for (let way = 0; way < ways.length; way += 1) {
     const { road } = ways[way];
@@ -512,7 +530,7 @@ export function* planDeckSheetsJob(
           const other = ways[foundWay].heightAt(foundAlong, Math.max(-1, Math.min(1, foundAcross)));
           if (Math.abs(other - height) <= SAME_LEVEL) {
             if (!linked.has(key)) { linked.add(key); links.push([way, foundWay]); }
-          } else if (outside < half) {
+          } else if (outside < half && !apart.has(key) && !nearNode(way, foundWay, x, z)) {
             // One over the other, in plan.
             apart.add(key);
           }

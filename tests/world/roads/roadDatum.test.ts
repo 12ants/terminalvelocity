@@ -130,6 +130,21 @@ describe('road profiles over real ground', () => {
     expect(deck - street).toBeGreaterThanOrEqual(CROSSING_VERTICAL_CLEARANCE - 0.05);
   });
 
+  it('runs a dug stretch from where its end at grade is laid, not from its profile height', () => {
+    // A ridge along the road: laid over its cross-section, the vertex at grade stands on the
+    // crest, well over the 1 m the profile gives it, as the Essinge tunnel's portal did.
+    const ridge = samplerOf((x, z) => 5 - Math.abs(z) + Math.sin(x / 7));
+    const ridgeIndex = buildTerrainIndex([], undefined, ridge);
+    const points = [{ x: 0, z: 0 }, { x: 40, z: 0 }];
+    const draped = drapeRoadPolyline(points, 8, 0.03, ridgeIndex, { heights: [1.03, -5], baselines: [1.03, 5.03] }, { elevationBreaks: true });
+    expect(draped.points.length).toBeGreaterThan(2);
+    const overall = Math.abs(draped.elevations[draped.elevations.length - 1] - draped.elevations[0]) / 40;
+    for (let i = 1; i < draped.points.length; i += 1) {
+      const run = draped.distances[i] - draped.distances[i - 1];
+      expect(Math.abs(draped.elevations[i] - draped.elevations[i - 1]) / run).toBeLessThan(overall + 0.01);
+    }
+  });
+
   it('drapes a street over the real ground with a vertex on every crease when asked', () => {
     // Level across the road, so its kerbs and its centreline stand on the same ground.
     const slope = samplerOf((x) => x * 0.1 + Math.sin(x / 25) * 3);
