@@ -132,8 +132,8 @@ the whole bridge; Långholmsgatan lies on the ground under it (was dug to 11.27 
 ## Verification
 
 ```
-pnpm check            # lint, tsc clean; Vitest 341 files, 4005 passed, 3 skipped (before the
-                      #   last two rules; see the final run below)
+pnpm test:lean        # check (lint, tsc, Vitest 341 files, 4006 passed, 3 skipped)
+                      #   + the @lean slice: 11 passed (6.9 min)
 pnpm road:survey all  # the table above
 ```
 
