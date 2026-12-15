@@ -8,6 +8,10 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-15: cycleways are off by default (World options: Cycle paths), and overlapping
+  landuse polygons, flush with the ground, are drawn in an order by their size through a
+  per-vertex depth bias instead of flickering against each other
+  ([log](logs/2026-12-15-cycleways-and-landuse-order.md)).
 - 2026-12-15: the whole road survey (155 places) run after the deck fairing. Warps are
   counted only between ways the deck sheet blends (within 2 m), and a path following a
   carriageway fades onto it over ±10 m instead of stepping: bumps 321 to 312, warps 1938 to

@@ -15,6 +15,7 @@ const BUILDING_HEIGHTS: Choice<number>[] = [
 const ROADS: Choice<RoadNetwork>[] = [
   { value: 'main', label: 'Main' }, { value: 'streets', label: 'Streets' }, { value: 'all', label: 'All' },
 ];
+const CYCLEWAYS: Choice<'off' | 'on'>[] = [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }];
 const ROAD_WIDTHS: Choice<number>[] = [
   { value: 0.85, label: 'Narrow' }, { value: 1, label: 'Mapped' }, { value: 1.25, label: 'Wide' },
 ];
@@ -73,6 +74,13 @@ export function WorldOptions({ renderOptions, onUpdate }: {
       />
       <ChoiceRow label="Roads" hint="main roads, all but footpaths, or every way" choices={ROADS} value={world.roads} onPick={(roads) => set({ roads })} />
       <ChoiceRow label="Road width" hint="against each road's class" choices={ROAD_WIDTHS} value={world.roadWidth} onPick={(roadWidth) => set({ roadWidth })} />
+      <ChoiceRow
+        label="Cycle paths"
+        hint="the cycleways mapped beside the streets"
+        choices={CYCLEWAYS}
+        value={world.cycleways ? 'on' : 'off'}
+        onPick={(choice) => set({ cycleways: choice === 'on' })}
+      />
       <ChoiceRow label="Trees" hint="in parks and woods" choices={TREES} value={world.trees} onPick={(trees) => set({ trees })} />
       <ChoiceRow
         label="Hills"

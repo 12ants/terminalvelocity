@@ -895,7 +895,7 @@ describe('App', () => {
     pick('Road width', 'Narrow');
     pick('Trees', 'Lush');
 
-    const world = { buildings: 0.5, buildingHeight: 1.5, roads: 'main', roadWidth: 0.85, trees: 1.6 };
+    const world = { buildings: 0.5, buildingHeight: 1.5, roads: 'main', roadWidth: 0.85, trees: 1.6, cycleways: false };
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({ world }));
     // The street furniture is a graphics option now (Props), not the world's.
     expect(screen.queryByRole('switch', { name: 'Street furniture' })).not.toBeInTheDocument();

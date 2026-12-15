@@ -32,6 +32,19 @@ describe('applyWorldGeneration', () => {
     expect(applyWorldGeneration(data, DEFAULT_WORLD_GENERATION)).toBe(data);
   });
 
+  it('lays no cycleways by default, and every one with Cycle paths on', () => {
+    const data = world({ roads: [road('street', 'residential'), road('bike', 'cycleway'), road('walk', 'footway')] });
+    expect(applyWorldGeneration(data, DEFAULT_WORLD_GENERATION).roads.map(({ id }) => id)).toEqual(['street', 'walk']);
+    expect(generate(data, { cycleways: true })).toBe(data);
+    expect(roadIsLaid('cycleway', 'all', false)).toBe(false);
+    expect(roadIsLaid('cycleway', 'all', true)).toBe(true);
+  });
+
+  it('reads a stored setting from before Cycle paths as off', () => {
+    expect(normalizeWorldGeneration({ buildings: 1 }).cycleways).toBe(false);
+    expect(normalizeWorldGeneration({ cycleways: true }).cycleways).toBe(true);
+  });
+
   it('keeps about the share of buildings asked for, the smallest going first, and only adds as the share grows', () => {
     const data = world({ buildings: CITY });
     expect(generate(data, { buildings: 0 }).buildings).toEqual([]);
@@ -94,7 +107,7 @@ describe('normalizeWorldGeneration', () => {
   it('keeps what is in range, clamps what is not, and falls back on what is not a setting', () => {
     expect(normalizeWorldGeneration(undefined)).toEqual(DEFAULT_WORLD_GENERATION);
     expect(normalizeWorldGeneration({ buildings: 0.5, buildingHeight: 9, roads: 'main', roadWidth: 'wide', trees: -1 })).toEqual({
-      buildings: 0.5, buildingHeight: 2, roads: 'main', roadWidth: 1, trees: 0,
+      buildings: 0.5, buildingHeight: 2, roads: 'main', roadWidth: 1, trees: 0, cycleways: false,
     });
     expect(normalizeWorldGeneration({ roads: 'motorways' }).roads).toBe('all');
   });
