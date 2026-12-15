@@ -358,7 +358,7 @@ function measure({ world, data, center, radius, modules }) {
         const gap = Math.abs(match.height - sample.height);
         // Over bridgeDecks.ts' SAME_LEVEL the two are never one sheet (a ramp over a ramp
         // at a stacked interchange), so nothing is blended between them to twist.
-        if (gap > 2) continue;
+        if (gap > 0.3) continue;
         // Across the deck, as a slope: what the sheet between them tilts by.
         const tilt = gap / best;
         if (tilt > worst) { worst = tilt; where = sample.point; }
