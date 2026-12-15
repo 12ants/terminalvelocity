@@ -21,5 +21,11 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
     css: true,
+    // On demand only (`pnpm test:coverage`): instrumenting slows the fast loop.
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      reporter: ['text-summary', 'html'],
+    },
   },
 });

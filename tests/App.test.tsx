@@ -120,7 +120,6 @@ const runtime = {
   toggleVehicle: vi.fn(),
   setEnterButton: vi.fn(),
   setExitBusButton: vi.fn(),
-  setGetUpButton: vi.fn(),
   setTalkButton: vi.fn(),
   setPhonePickupAvailable: vi.fn(),
   setFlashlight: vi.fn(),
@@ -1587,21 +1586,6 @@ describe('App', () => {
     expect(music()).not.toBeChecked();
     pressKey('m');
     expect(music()).toBeChecked();
-  });
-
-  it('hands the runtime a GET UP button, keyed E, that presses what E presses', () => {
-    render(<App />);
-    act(() => { captured.onMode?.('bus'); });
-    const button = runtime.setGetUpButton.mock.lastCall?.[0] as HTMLButtonElement | undefined;
-    expect(button).toBeInstanceOf(HTMLButtonElement);
-    // Hidden until the runtime offers it over the rider in the opening's seat.
-    expect(button!.hidden).toBe(true);
-    expect(button).toHaveAttribute('aria-keyshortcuts', 'E');
-    expect(button).toHaveTextContent('GET UP');
-    button!.hidden = false;
-    runtime.toggleVehicle.mockClear();
-    fireEvent.click(button!);
-    expect(runtime.toggleVehicle).toHaveBeenCalledTimes(1);
   });
 
   it('opens the letterbox slowly only on the way out of the opening film', () => {

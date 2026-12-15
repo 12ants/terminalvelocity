@@ -205,14 +205,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .floating-action:hover { background: #a3f0ba; }
 /* The key, as a key cap on the button's own colour: dark on the green. */
 .floating-action kbd { min-width: 20px; padding: 4px 5px; border-radius: 3px; color: #e9fff0; background: rgba(16,24,23,.82); font: 700 10px/1 ui-monospace, monospace; letter-spacing: 0; text-align: center; }
-/* GET UP, over the rider just woken in the opening's seat: WAKE UP's dim white on black
-   rather than the green of a door, since it belongs to the same waking, and faded in
-   rather than popped, as the camera is still drifting in from the street. */
-.get-up.floating-action { color: rgba(255,255,255,.82); background: rgba(0,0,0,.55); border-color: rgba(255,255,255,.3); animation: get-up-in 1.6s ease both; }
-.get-up.floating-action:hover, .get-up.floating-action:focus-visible { color: #fff; background: rgba(0,0,0,.72); border-color: rgba(255,255,255,.55); }
-.get-up.floating-action kbd { color: #0c0c0c; background: rgba(255,255,255,.72); }
-@keyframes get-up-in { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .get-up.floating-action { animation: none; } }
 .action-hint { position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); padding: 8px 14px; background: rgba(13,20,20,.86); border: 1px solid rgba(255,255,255,.22); border-radius: 4px; color: #fff; font: 700 11px/1 ui-monospace, monospace; letter-spacing: .1em; pointer-events: none; animation: action-hint-in .18s ease-out; }
 @keyframes action-hint-in { from { opacity: 0; } to { opacity: 1; } }
 /* A hint that names a key is that key as a button (hintPrompt.ts): the same pill, pressable,
@@ -1139,9 +1131,8 @@ button:focus-visible,
   .ps2-prompt.wake-up, .ps2-prompt-cursor, .start-loading-bar span { animation: none; }
 }
 
-/* ENTER, TALK, GET UP and the rest that float over the world. */
-.floating-action,
-.get-up.floating-action {
+/* ENTER, TALK, GET OFF and the rest that float over the world. */
+.floating-action {
   gap: 9px;
   min-height: 36px;
   padding: 7px 8px 7px 12px;
@@ -1160,15 +1151,13 @@ button:focus-visible,
 .floating-action[data-edge="left"]::before { content: "\25C2"; }
 .floating-action[data-edge="top"]::before { content: "\25B4"; }
 .floating-action[data-edge="bottom"]::before { content: "\25BE"; }
-.floating-action:hover, .floating-action:focus-visible,
-.get-up.floating-action:hover, .get-up.floating-action:focus-visible {
+.floating-action:hover, .floating-action:focus-visible {
   border-color: var(--game-ui-accent);
   color: var(--game-ui-on-accent);
   background: var(--game-ui-accent);
 }
 .floating-action:hover::before, .floating-action:focus-visible::before { color: var(--game-ui-on-accent); }
-.floating-action kbd,
-.get-up.floating-action kbd {
+.floating-action kbd {
   min-width: 18px;
   padding: 3px 5px;
   border: 1px solid var(--game-ui-border);

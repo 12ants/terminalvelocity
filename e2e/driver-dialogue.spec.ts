@@ -40,7 +40,7 @@ async function walkUpToTheDriver(page: Page): Promise<void> {
     return false;
   }), { timeout: 60_000 }).toBe(true);
   // Straight up out of the opening's seat: this spec is about the driver, not getting up
-  // (bus-interior-walk.spec.ts presses GET UP), which takes minutes under software WebGL.
+  // (bus-interior-walk.spec.ts waits it out), which takes minutes under software WebGL.
   await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.standUp());
   await expect(page.getByText(TALK, { exact: true })).toHaveCount(0);
 

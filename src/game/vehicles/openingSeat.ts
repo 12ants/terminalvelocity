@@ -1,8 +1,8 @@
 /**
  * The rider's seat in the opening: sat in a window seat, asleep, for as long as the film
  * holds; awake in it once WAKE UP is pressed, while the camera comes in from the street,
- * until the GET UP button that comes up on them is pressed; and then a slow climb out of
- * the seat into the aisle.
+ * until OPENING_AUTO_GET_UP_SECONDS have gone by; and then a slow climb out of the seat
+ * into the aisle.
  *
  * Every other ride starts the rider standing in the aisle (terminalVelocityRuntime's BUS_SEAT_OFFSET),
  * and so did this one: the film cut in to a passenger already on their feet in the middle
@@ -51,14 +51,11 @@ export const OPENING_SEAT_POSE = {
  */
 export const OPENING_STAND_SPOT = { x: -0.14, z: OPENING_SEAT_POSE.z } as const;
 
-/** How long after WAKE UP the GET UP button comes up on the rider. They wake in the seat
+/** Seconds after WAKE UP at which the rider gets up on their own. They wake in the seat
  * and stay in it while the camera drifts in from the street (cameraBlend.ts lingers on
- * the film for its first seconds), and nobody gets up the instant they open their eyes;
- * the button arriving as the view starts to move is the cue that the body is theirs. */
-export const OPENING_GET_UP_PROMPT_SECONDS = 4;
-/** Seconds after WAKE UP at which the rider gets up on their own: while the camera is
- * still coming in (it has three seconds left), so the body is theirs by the time the view
- * settles. */
+ * the film for its first seconds), since nobody gets up the instant they open their eyes;
+ * but they are up while the camera is still coming in (it has three seconds left), so the
+ * body is theirs by the time the view settles. */
 export const OPENING_AUTO_GET_UP_SECONDS = CAMERA_BLEND_SECONDS - 3;
 /** How slowly the stand-up clip plays: an eighth of its authored pace, so getting up
  * takes nearly five seconds, someone stiff from sleeping in a seat rather than a driver
@@ -71,10 +68,11 @@ export const OPENING_STAND_UP_SECONDS = BOXMAN_CLIP_SECONDS[STAND_UP_CLIP] / OPE
 
 /** 'none' when the rider is not in the opening's seat (every ride but the opening, and
  * the opening once they are up); 'seated' while the film holds; 'awake' from WAKE UP
- * until GET UP is pressed, still sat; 'rising' from then until they stand in the aisle. */
+ * until OPENING_AUTO_GET_UP_SECONDS, still sat; 'rising' from then until they stand in
+ * the aisle. */
 interface OpeningSeat {
   phase: 'none' | 'seated' | 'awake' | 'rising';
-  /** Seconds since WAKE UP while awake, and since GET UP while rising. */
+  /** Seconds since WAKE UP while awake, and since starting to get up while rising. */
   elapsed: number;
 }
 
@@ -95,8 +93,7 @@ export function leaveOpeningSeat(seat: OpeningSeat): void {
 }
 
 /** Steps the seat by `dt`: still seated while the film holds, awake in it after, and up
- * out of it once GET UP has been pressed (requestOpeningGetUp) or OPENING_AUTO_GET_UP_SECONDS
- * have gone by. */
+ * out of it once OPENING_AUTO_GET_UP_SECONDS have gone by. */
 export function stepOpeningSeat(seat: OpeningSeat, holding: boolean, dt: number): void {
   if (seat.phase === 'seated') {
     if (!holding) {
@@ -113,20 +110,6 @@ export function stepOpeningSeat(seat: OpeningSeat, holding: boolean, dt: number)
     return;
   }
   if (seat.phase === 'rising' && seat.elapsed >= OPENING_STAND_UP_SECONDS) leaveOpeningSeat(seat);
-}
-
-/** Whether the GET UP button is up: awake in the seat, and long enough after WAKE UP. */
-export function openingGetUpOffered(seat: OpeningSeat): boolean {
-  return seat.phase === 'awake' && seat.elapsed >= OPENING_GET_UP_PROMPT_SECONDS;
-}
-
-/** GET UP, from the button or its key. Only while the button is up, so a key pressed
- * before it shows does nothing the screen has not offered. Returns whether it took. */
-export function requestOpeningGetUp(seat: OpeningSeat): boolean {
-  if (!openingGetUpOffered(seat)) return false;
-  seat.phase = 'rising';
-  seat.elapsed = 0;
-  return true;
 }
 
 interface OpeningSeatPose {

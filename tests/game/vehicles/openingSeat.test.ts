@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  createOpeningSeat, leaveOpeningSeat, OPENING_AUTO_GET_UP_SECONDS, OPENING_GET_UP_PROMPT_SECONDS, OPENING_SEAT_POSE, OPENING_STAND_SPOT,
-  OPENING_STAND_UP_RATE, OPENING_STAND_UP_SECONDS, openingGetUpOffered, openingSeatPose, requestOpeningGetUp,
-  stepOpeningSeat, takeOpeningSeat,
+  createOpeningSeat, leaveOpeningSeat, OPENING_AUTO_GET_UP_SECONDS, OPENING_SEAT_POSE, OPENING_STAND_SPOT,
+  OPENING_STAND_UP_RATE, OPENING_STAND_UP_SECONDS, openingSeatPose, stepOpeningSeat, takeOpeningSeat,
 } from '@/game/vehicles/openingSeat';
 import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
 import { BOXMAN_SCRIPTED_RATE } from '@/game/player/boxmanAnimation';
@@ -43,26 +42,14 @@ describe('openingSeat', () => {
     expect(BUS_FLOOR_Y + pose.lift).toBeGreaterThan(BUS_SEAT_CUSHION_TOP_Y - 0.1);
   });
 
-  it('stays sat after WAKE UP, offering GET UP only after a few seconds', () => {
+  it('stays sat after WAKE UP until the camera has been in for a while', () => {
     const seat = createOpeningSeat();
     takeOpeningSeat(seat);
     run(seat, true, 5);
-    expect(openingGetUpOffered(seat)).toBe(false);
     stepOpeningSeat(seat, false, TICK);
-    run(seat, false, OPENING_GET_UP_PROMPT_SECONDS - 0.2);
-    expect(openingSeatPose(seat).clip).toBe('sitting');
-    expect(openingGetUpOffered(seat)).toBe(false);
-    // A key pressed before the button shows does nothing.
-    expect(requestOpeningGetUp(seat)).toBe(false);
-    expect(openingSeatPose(seat).clip).toBe('sitting');
-
-    run(seat, false, 0.4);
-    expect(openingGetUpOffered(seat)).toBe(true);
-    // And without a press the rider stays sat until the camera has been in for a while.
-    run(seat, false, OPENING_AUTO_GET_UP_SECONDS - OPENING_GET_UP_PROMPT_SECONDS - 0.6);
+    run(seat, false, OPENING_AUTO_GET_UP_SECONDS - 0.2);
     expect(openingSeatPose(seat).clip).toBe('sitting');
     expect(openingSeatPose(seat).holdsInput).toBe(true);
-    expect(openingGetUpOffered(seat)).toBe(true);
   });
 
   it('gets up by itself three seconds before the camera has finished coming in', () => {
@@ -74,19 +61,17 @@ describe('openingSeat', () => {
     expect(openingSeatPose(seat).clip).toBe('sitting');
     run(seat, false, 1);
     expect(openingSeatPose(seat).clip).toBe('stand_up_left');
-    // Up out of the seat and then free, as after GET UP.
+    // Up out of the seat and then free.
     run(seat, false, OPENING_STAND_UP_SECONDS + 0.5);
     expect(openingSeatPose(seat).holdsInput).toBe(false);
   });
 
-  it('stands up very slowly into the aisle once GET UP is pressed', () => {
+  it('stands up very slowly into the aisle once it gets up', () => {
     const seat = createOpeningSeat();
     takeOpeningSeat(seat);
     stepOpeningSeat(seat, false, TICK);
-    run(seat, false, OPENING_GET_UP_PROMPT_SECONDS + 0.1);
-    expect(requestOpeningGetUp(seat)).toBe(true);
-    expect(openingGetUpOffered(seat)).toBe(false);
-    stepOpeningSeat(seat, false, TICK);
+    // Step to the tick it starts rising on, so the loop below starts at the stand-up's start.
+    while (openingSeatPose(seat).clip === 'sitting') stepOpeningSeat(seat, false, TICK);
 
     const rising = openingSeatPose(seat);
     expect(rising.clip).toBe('stand_up_left');

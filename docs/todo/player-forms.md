@@ -23,7 +23,7 @@ The walker's selectable bodies (`characterCatalog.ts`, baked by `scripts/rig-cha
 See `docs/logs/2026-12-05-character-chooser.md`.
 
 - Every body is scaled to the boxman's 1.75 m, so the old man is as tall as the diver. A
-  per-character height would need the seat, door and GET UP offsets (sized to the boxman)
+  per-character height would need the seat and door offsets (sized to the boxman)
   to follow it.
 - The hands are mittens: the boxman's skeleton has no hand or finger bones, so a body's
   hands turn only with its forearm. A grip on the wheel or a weapon is the forearm's angle.

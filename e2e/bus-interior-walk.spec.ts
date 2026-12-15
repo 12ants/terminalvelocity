@@ -16,20 +16,13 @@ test('the rider walks freely inside the moving bus', async ({ page }) => {
   await gotoWorldReady(page, '/?dev=1');
 
   // Up out of the opening's seat first. The rider gets up by themselves some seconds after
-  // the camera has come in; GET UP, which comes up on them sooner, is only the quicker way,
-  // and whichever happens first does (src/game/vehicles/openingSeat.ts). Nothing walks until
+  // the camera has come in (src/game/vehicles/openingSeat.ts). Nothing walks until
   // the slow stand-up is over. Before the driving check below, which has to be the last thing
   // before the walk, or the bus could pull up at a stop in between. A session whose opening
   // never boarded has no seat to get out of.
   const seatNow = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.seat ?? 'none');
   if ((await seatNow()) !== 'none') {
-    // Its key rather than a click: the button rides on the swaying rider every frame, so
-    // it is never still long enough for Playwright to call it stable.
-    await expect.poll(async () => {
-      if ((await seatNow()) === 'none') return 'none';
-      if (await page.getByRole('button', { name: 'GET UP' }).isVisible()) await page.keyboard.press('e');
-      return seatNow();
-    }, { timeout: 360_000, intervals: [500] }).toBe('none');
+    await expect.poll(seatNow, { timeout: 360_000, intervals: [500] }).toBe('none');
   }
 
   // The opening ride can already be underway. The debug board action only starts a

@@ -291,8 +291,7 @@ import { CAMP_ENABLED, CAR_ENABLED, HORSE_ENABLED } from './features';
 import { canTalkToDriver, drivingHint } from '@/game/vehicles/busDriver';
 import { BUS_DOOR_BUTTON_ANCHOR, canGetOffAtDoor } from '@/game/vehicles/busExit';
 import {
-  createOpeningSeat, leaveOpeningSeat, OPENING_STAND_SPOT, openingGetUpOffered, openingSeatPose, requestOpeningGetUp,
-  stepOpeningSeat, takeOpeningSeat,
+  createOpeningSeat, leaveOpeningSeat, OPENING_STAND_SPOT, openingSeatPose, stepOpeningSeat, takeOpeningSeat,
 } from '@/game/vehicles/openingSeat';
 import {
   createShadowCasterTracker, recordShadowCasters, shadowCastersMoved,
@@ -509,10 +508,6 @@ export interface TerminalVelocityRuntime {
   /** The GET OFF button App draws for the runtime to float on the bus door while the rider
    * stands near it (busExit.ts). Placed like the ENTER button; null detaches it. */
   setExitBusButton(element: HTMLElement | null): void;
-  /** The GET UP button App draws for the runtime to float over the rider sat in the
-   * opening's seat once it is offered (openingSeat.ts). Placed like the ENTER button; its
-   * press is E's (toggleVehicle). Null detaches it. */
-  setGetUpButton(element: HTMLElement | null): void;
   /** The TALK button App draws for the runtime to float over the bus driver while the
    * rider stands close enough to talk (busDriver.ts). Placed like the ENTER button; its
    * press is E's (toggleVehicle). Null detaches it. */
@@ -792,21 +787,9 @@ const FLOATING_BUTTON_MARGIN = 8;
 /** How far above a vehicle's origin (its ground contact) the ENTER button floats: just
  * over the roof, and over a horse's head rather than in front of it. */
 const ENTER_BUTTON_LIFT = { car: 1.9, horse: 2.6 } as const;
-/** The GET UP button (and its E key) is switched off for now: the rider gets up by
- * themselves (OPENING_AUTO_GET_UP_SECONDS). */
-const GET_UP_BUTTON_ENABLED = false;
-/** How far over the seated rider's origin GET UP floats: on the head of the boxman sat on
- * the cushion. Over it, at 1.15m, it left the view once the cabin rig had settled just
- * behind and level with that head. */
-const GET_UP_BUTTON_LIFT = 0.8;
 /** TALK beside the bus driver, bus-local metres above the saloon floor: down at their feet,
  * not over the cap where it covered the face that is being talked to. */
 const DRIVER_BUTTON_LIFT = 0.12;
-/** Where GET UP is held instead when the rider's head is not in view (see the placement):
- * this far ahead of the camera, and this far below its axis, which is low in the middle of
- * the frame. */
-const GET_UP_FALLBACK_AHEAD = 2;
-const GET_UP_FALLBACK_DROP = 0.45;
 /** How quickly the lens opens up on boarding and narrows on stepping off, seconds: about
  * as long as the walk through the door, so the change rides along with it. */
 const CABIN_LENS_TAU = 0.7;
@@ -1139,8 +1122,6 @@ interface RuntimeControl {
   enterButton: HTMLElement | null;
   /** See setExitBusButton. */
   exitBusButton: HTMLElement | null;
-  /** See setGetUpButton. */
-  getUpButton: HTMLElement | null;
   /** See setTalkButton. */
   talkButton: HTMLElement | null;
   /** See setPhonePickupAvailable. */
@@ -2124,9 +2105,6 @@ function WorldScene({
   const lampLayerCountdownRef = useRef(0);
   /** Scratch vector for projecting the ENTER button's anchor, reused every frame. */
   const enterButtonAnchorRef = useRef(new THREE.Vector3());
-  /** Scratch for the GET UP placement's in-view test and its fallback point. */
-  const getUpProbeRef = useRef(new THREE.Vector3());
-  const getUpCameraUpRef = useRef(new THREE.Vector3());
   /** Scratch for a floating button's anchor in clip space, reused every frame. */
   const floatingClipRef = useRef(new THREE.Vector4());
   /** The cinematic-to-follow hand-over in progress, if any (cameraBlend.ts). */
@@ -3864,8 +3842,6 @@ function WorldScene({
       // E acts exactly while the prompt says it does; and never twice, since E still
       // reaches here from App while the conversation it opened is up.
       if (mode === 'bus') {
-        // Still sat in the opening's seat, E is the GET UP button's key while it is up.
-        if (GET_UP_BUTTON_ENABLED && requestOpeningGetUp(openingSeatRef.current)) return;
         if (driverInReachRef.current) {
           if (!driverDialogueOpenRef.current) setDriverDialogue(true);
         } else if (busDoorInReachRef.current) {
@@ -7017,8 +6993,8 @@ function WorldScene({
     // matching E prompt, so the button and the prompt can never disagree.
     let enterTarget: { object: THREE.Object3D; label: string; lift: number } | null = null;
     if (currentPhase === 'driving') {
-      // Nothing while sat in the opening's seat: the one thing to do there is GET UP, and it
-      // is a button on the rider rather than a line at the foot of the screen.
+      // Nothing while sat in the opening's seat: there is nothing to do there but wait for
+      // the rider to get up by themselves (OPENING_AUTO_GET_UP_SECONDS).
       setHintRef.current(openingSeatRef.current.phase !== 'none' ? null : drivingHint(
         openingHoldRef.current, driverInReachRef.current && !driverDialogueOpenRef.current, busDoorInReachRef.current,
       ));
@@ -7693,27 +7669,6 @@ function WorldScene({
       }
       placeFloatingButton(talkButton, anchor, 'TALK');
     }
-    const getUpButton = control.getUpButton;
-    if (getUpButton) {
-      const offered = GET_UP_BUTTON_ENABLED && control.mode === 'bus' && openingGetUpOffered(openingSeatRef.current);
-      let anchor: THREE.Vector3 | null = null;
-      if (offered) {
-        anchor = enterButtonAnchorRef.current.copy(person.position).setY(person.position.y + GET_UP_BUTTON_LIFT);
-        // Unlike a door, the rider is the one thing GET UP can be for, so with the head out
-        // of view (the hand-over from the film carries the camera in past it, and the cabin
-        // rig can settle right behind it) the button is held low in the middle of the frame
-        // rather than at the edge a door's would be: there is nothing to turn towards.
-        const probe = getUpProbeRef.current.copy(anchor).project(state.camera);
-        if (!(probe.z < 1 && Math.abs(probe.x) <= 1 && Math.abs(probe.y) <= 1)) {
-          const up = getUpCameraUpRef.current.set(0, 1, 0).applyQuaternion(state.camera.quaternion);
-          state.camera.getWorldDirection(anchor)
-            .multiplyScalar(GET_UP_FALLBACK_AHEAD)
-            .add(state.camera.position)
-            .addScaledVector(up, -GET_UP_FALLBACK_DROP);
-        }
-      }
-      placeFloatingButton(getUpButton, anchor, 'GET UP');
-    }
 
 
     // Render budget: sampled every frame (cheap), but the near-tier re-scan is
@@ -8228,7 +8183,6 @@ export function createTerminalVelocityRuntime({
     flashlight: false,
     enterButton: null,
     exitBusButton: null,
-    getUpButton: null,
     talkButton: null,
     // Not until App says so: lying on the plaza before App has read the saved story would
     // let a player who already has it pick it up again.
@@ -8425,9 +8379,6 @@ export function createTerminalVelocityRuntime({
     },
     setExitBusButton(element) {
       control.exitBusButton = element;
-    },
-    setGetUpButton(element) {
-      control.getUpButton = element;
     },
     setTalkButton(element) {
       control.talkButton = element;

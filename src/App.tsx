@@ -190,9 +190,6 @@ export default function App() {
   /** The GET OFF button the runtime floats on the bus door — see setExitBusButton. */
   const exitBusButtonRef = useRef<HTMLButtonElement | null>(null);
   const talkButtonRef = useRef<HTMLButtonElement | null>(null);
-  /** The GET UP button the runtime floats over the rider in the opening's seat — see
-   * setGetUpButton. */
-  const getUpButtonRef = useRef<HTMLButtonElement | null>(null);
   // WorldSource has one live value, so this never changes at runtime — kept as state
   // rather than a constant because it still flows through onStatus, the pipeline
   // readout and the runtime the same way a selectable source would.
@@ -722,7 +719,6 @@ export default function App() {
     runtimeRef.current = runtime;
     runtime.setEnterButton(enterButtonRef.current);
     runtime.setExitBusButton(exitBusButtonRef.current);
-    runtime.setGetUpButton(getUpButtonRef.current);
     runtime.setTalkButton(talkButtonRef.current);
     runtime.setPhonePickupAvailable(!hasPhoneRef.current);
     performanceBridge?.setRuntime(runtime);
@@ -1595,24 +1591,6 @@ export default function App() {
       >
         <Icon name="talk" size={16} />
         <span data-floating-label="">TALK</span>
-        <kbd aria-hidden="true">E</kbd>
-      </button>
-      {/* Floated over the rider sat in the opening's seat by the runtime, a few seconds
-          after the wake-up (openingSeat.ts): until it is pressed, they stay sat. Its key is E,
-          the same press as every other floating button. */}
-      <button
-        ref={getUpButtonRef}
-        type="button"
-        className="get-up floating-action"
-        aria-keyshortcuts="E"
-        hidden
-        onClick={(event) => {
-          event.currentTarget.blur();
-          runtimeRef.current?.toggleVehicle();
-        }}
-      >
-        <Icon name="sunrise" size={16} />
-        <span data-floating-label="">GET UP</span>
         <kbd aria-hidden="true">E</kbd>
       </button>
 
