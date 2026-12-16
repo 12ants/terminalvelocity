@@ -71,8 +71,8 @@ rtk pnpm test:all    # check + the whole suite: ask first
   anything allocated per building per check is a real cost. Use the per-snapshot caches.
 - **The ground is real elevation plus a relief.** Mapterhorn's terrain model
   (`src/world/terrain/elevation.ts`, on `TerrainIndex.elevation`) is the ground; landuse
-  polygons lie flush on it with the relief off (since 2026-12-15; a depth bias, not a
-  lift, keeps them over the ground mesh), and raising them turns every park border into a
+  polygons lie flush on it with the relief off (since 2026-12-15; a depth pull, not a
+  lift, keeps them over the ground mesh, and over each other by level: `landuseLevels.ts`), and raising them turns every park border into a
   cliff.
   `terrainHeightAtXZIndexed` is the single answer to "what is the ground level here"; the
   road profile builder alone works in heights over the ground (`Relief` queries) and adds a

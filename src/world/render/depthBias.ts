@@ -25,6 +25,8 @@
  */
 import * as THREE from 'three';
 
+import { LANDUSE_MAX_LEVEL } from '@/world/terrain/landuseLevels';
+
 /**
  * Bias values, as a fraction of `vFragDepth`. Positive pulls a surface toward the camera
  * so it wins the depth test against whatever it is coplanar with.
@@ -123,17 +125,44 @@ export function applyLogDepthBias<T extends THREE.Material>(material: T, bias: n
 /** The per-vertex attribute withLanduseDepthOrder reads: a polygon's place in the order
  * landuse is drawn over itself, 0 (under) to 1 (over). */
 export const LANDUSE_ORDER_ATTRIBUTE = 'landuseOrder';
-/** How far the landuse order spreads the bias over DEPTH_BIAS.surface: about 100 depth
- * units, so two polygons whose order differs by a twentieth are five units apart. */
-const LANDUSE_ORDER_SPAN = 5e-5;
 
 /**
- * DEPTH_BIAS.surface for landuse, chained after the shader hooks its materials already have
- * (lamp pools, surface patterns), and each vertex pulled a little further by its polygon's
- * LANDUSE_ORDER_ATTRIBUTE. Landuse lies flush with the ground, and two polygons
- * the map overlaps (a park inside a residential blanket, a wood over a nature reserve) lay
- * at one depth and flickered against each other wherever they met; drawn in an order,
- * one is always over the other, and nothing is lifted.
+ * How far landuse is pulled toward the camera, in metres of `vFragDepth`: `fraction` of the
+ * distance up to `cap`, plus `far` of the distance beyond it, scaled by the polygon's order
+ * from `floor` (the bottom of the order) to 1 (the top).
+ *
+ * Metres rather than a fraction alone, as the roads' GROUND_SURFACE_PULL is, because what
+ * two flush surfaces drawn from different triangles disagree by is a few tenths of a
+ * millimetre of float rounding wherever they are, and a fraction of the distance is worth
+ * nothing near the camera: the 100-odd depth units DEPTH_BIAS.surface gave every polygon
+ * were a millimetre at 10 m, and the order's share of that between two polygons of nearly
+ * one size was under one unit. Here one level of the order (landuseLevels.ts) is about a
+ * twelfth of the pull: half a millimetre at 10 m, 2.5 mm at 100 m, 4 mm at a kilometre,
+ * dozens of depth units at any distance the landuse is drawn at, and the bottom of the
+ * order a quarter of the pull clear of the ground mesh.
+ *
+ * Always under GROUND_SURFACE_PULL, at every distance to the far plane (2500 m), so a road,
+ * a pavement or a platform is still drawn over any landuse, and small enough that what
+ * stands on the ground is not visibly cut off by it: 6 mm at 10 m, under 3 cm at 100 m,
+ * where a pitch's lines stand 4 cm up (sportsPitches.ts).
+ */
+export const LANDUSE_PULL = { fraction: 0.0006, cap: 0.025, far: 0.00002, floor: 0.25 } as const;
+
+/** The pull at the top of the order, in metres, for a fragment `depth` metres away: what the
+ * shader in withLanduseDepthOrder applies, scaled down by the order. */
+export function landusePullAt(depth: number, order = 1): number {
+  const v = depth + 1;
+  const scale = LANDUSE_PULL.floor + (1 - LANDUSE_PULL.floor) * Math.min(1, Math.max(0, order));
+  return (Math.min(v * LANDUSE_PULL.fraction, LANDUSE_PULL.cap) + v * LANDUSE_PULL.far) * scale;
+}
+
+/**
+ * Landuse pulled by LANDUSE_PULL, chained after the shader hooks its materials already have
+ * (lamp pools, surface patterns), each vertex by its polygon's LANDUSE_ORDER_ATTRIBUTE.
+ * Landuse lies flush with the ground, and two polygons the map overlaps (a park inside a
+ * residential blanket, a wood over a nature reserve) lay at one depth and flickered against
+ * each other wherever they met; drawn in an order, one is always over the other, and
+ * nothing is lifted.
  */
 export function withLanduseDepthOrder<T extends THREE.Material>(material: T): T {
   const before = material.onBeforeCompile.bind(material);
@@ -143,9 +172,11 @@ export function withLanduseDepthOrder<T extends THREE.Material>(material: T): T 
     if (!shader.vertexShader.includes(VERTEX_HOOK)) {
       throw new Error('withLanduseDepthOrder needs a vertex shader that includes logdepthbuf_vertex');
     }
+    const { fraction, cap, far, floor } = LANDUSE_PULL;
     shader.vertexShader = `attribute float ${LANDUSE_ORDER_ATTRIBUTE};\n${shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}
   #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-    vFragDepth *= 1.0 - (${DEPTH_BIAS.surface.toFixed(8)} + ${LANDUSE_ORDER_ATTRIBUTE} * ${LANDUSE_ORDER_SPAN.toFixed(8)});
+    vFragDepth -= (min(vFragDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)}) + vFragDepth * ${far.toFixed(6)})
+      * (${floor.toFixed(4)} + ${(1 - floor).toFixed(4)} * ${LANDUSE_ORDER_ATTRIBUTE});
   #endif`)}`;
   };
   material.customProgramCacheKey = () => `${key()}|landuseOrder`;
@@ -153,16 +184,19 @@ export function withLanduseDepthOrder<T extends THREE.Material>(material: T): T 
 }
 
 /**
- * A landuse polygon's place in the draw order, 0 to 1: the smaller over the larger (a park
- * inside the residential blanket around it shows), by the log of its area from 10 m² to
- * 10 km², with a hash of its id in the last thousandth so two of one size still differ.
+ * A landuse polygon's place in the draw order, 0 to 1: its level (landuseLevels.ts, the
+ * smaller over the larger where two overlap), and within a level by the log of its area
+ * from 10 m² to 10 km² with a hash of its id in the last thousandth, which only
+ * separates (a little) two polygons whose overlap the levels missed.
  */
-export function landuseOrder(area: number, id: string): number {
+export function landuseOrder(level: number, area: number, id: string): number {
   let hash = 2166136261;
   for (let index = 0; index < id.length; index += 1) {
     hash ^= id.charCodeAt(index);
     hash = Math.imul(hash, 16777619);
   }
   const byArea = Math.min(1, Math.max(0, (7 - Math.log10(Math.max(area, 1))) / 6));
-  return Math.min(1, byArea * 0.999 + ((hash >>> 0) / 4294967296) * 0.001);
+  const within = Math.min(1, byArea * 0.999 + ((hash >>> 0) / 4294967296) * 0.001);
+  const steps = LANDUSE_MAX_LEVEL + 1;
+  return (Math.min(LANDUSE_MAX_LEVEL, Math.max(0, Math.floor(level))) + within * 0.9) / steps;
 }

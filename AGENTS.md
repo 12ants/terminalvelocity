@@ -199,7 +199,9 @@ preview grid in `src/world/previewWorld.ts`.
   (`WorldData.elevation`, `src/world/terrain/elevation.ts`), which the `TerrainIndex`
   every ground query goes through adds under the relief. Landuse polygons lie flush on
   it with the relief off (since 2026-12-15: `FLAT_BAND` in `terrain.ts` is zero, and the
-  landuse materials' `DEPTH_BIAS.surface` keeps them drawn over the ground mesh); with the
+  landuse materials' `LANDUSE_PULL` keeps them drawn over the ground mesh, and each over the
+  polygons it overlaps by its level in `terrain/landuseLevels.ts`, always under the roads'
+  `GROUND_SURFACE_PULL`); with the
   relief on they rise (a wood, ~1.1m). A polygon boundary is a data seam, not a feature
   of the ground, so raising these turns every park border into a cliff.
   `terrainHeightAtXZIndexed` is the single answer to "what is the ground level here";

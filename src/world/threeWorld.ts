@@ -197,6 +197,7 @@ import { islandLamp, islandSidewalkPieceJob, type CrossingIsland } from '@/world
 import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
+import { landuseLevelsJob } from '@/world/terrain/landuseLevels';
 import { polygonArea } from '@/world/orientedRect';
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
 import {
@@ -1755,6 +1756,17 @@ export function createThreeWorld(
 
   /** The snapshot's buildings by skyline cell, once per snapshot like the metrics. */
   const skylineCellsCache = new WeakMap<WorldData, Map<number, SkylineCell>>();
+  /** Each landuse polygon's level in the order landuse is drawn over itself, once per
+   * snapshot: over all its parks, so a polygon keeps its level however near the build is. */
+  const landuseLevelsCache = new WeakMap<WorldData, Map<WorldArea, number>>();
+  function* landuseLevelsFor(data: WorldData): Generator<void, Map<WorldArea, number>, void> {
+    let levels = landuseLevelsCache.get(data);
+    if (!levels) {
+      levels = yield* landuseLevelsJob(data.parks);
+      landuseLevelsCache.set(data, levels);
+    }
+    return levels;
+  }
 
   const skylineCellsFor = (data: WorldData): Map<number, SkylineCell> => {
     let cells = skylineCellsCache.get(data);
@@ -4107,6 +4119,7 @@ export function createThreeWorld(
       const landuseVariants = new Map<string, THREE.Material>();
       // Patterns by their content, numbered: a mesh's name carries the number, not the pattern.
       const patternNumbers = new Map<string, number>();
+      const landuseLevels = nearbyParks.length ? yield* landuseLevelsFor(data) : null;
       for (let index = 0; index < nearbyParks.length; index += 1) {
         const whole = nearbyParks[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
@@ -4127,9 +4140,13 @@ export function createThreeWorld(
         // a kilometre; in tiles, the part out of view is culled (splitGeometryJob.ts).
         const pieces = groundSampler ? (yield* splitGeometryByTilesJob(parkGeometry, LANDUSE_TILES)).pieces : [parkGeometry];
         if (pieces[0] !== parkGeometry) parkGeometry.dispose();
-        // Its place among the landuse drawn over itself (withLanduseDepthOrder), by the
-        // whole polygon's size, so its pieces and a cutting's leftovers keep one order.
-        const order = landuseOrder(ring.length >= 3 ? Math.abs(polygonArea(whole.rings[0] ?? ring)) : 0, whole.id);
+        // Its place among the landuse drawn over itself (withLanduseDepthOrder): the whole
+        // polygon's level and size, so its pieces and a cutting's leftovers keep one order.
+        const order = landuseOrder(
+          landuseLevels?.get(whole) ?? 0,
+          ring.length >= 3 ? Math.abs(polygonArea(whole.rings[0] ?? ring)) : 0,
+          whole.id,
+        );
         for (const piece of pieces) {
           const count = piece.getAttribute('position')?.count ?? 0;
           piece.setAttribute(LANDUSE_ORDER_ATTRIBUTE, new THREE.BufferAttribute(new Float32Array(count).fill(order), 1));
