@@ -152,8 +152,9 @@ const HEIGHT_BANDS: Record<string, readonly [number, number]> = {
 const DEFAULT_BAND: readonly [number, number] = [0.06, 0.16];
 /** What every kind falls back to with terrain switched off: flush with the ground. It was
  * 2-5 cm per polygon to keep overlapping polygons apart, which read as every landuse
- * polygon standing on the ground rather than being it; the landuse materials' depth bias
- * (withLanduseDepthBias) now keeps them over the ground mesh instead. */
+ * polygon standing on the ground rather than being it; the landuse materials' depth pull
+ * (withLanduseDepthOrder, by each polygon's level in landuseLevels.ts) now keeps them over
+ * the ground mesh, and over each other, instead. */
 const FLAT_BAND: readonly [number, number] = [0, 0];
 
 /** FNV-1a over the polygon id, mapped to 0..1. Stable across rebuilds, which is what

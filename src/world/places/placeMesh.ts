@@ -238,6 +238,25 @@ const _quaternion = new THREE.Quaternion();
 const _euler = new THREE.Euler(0, 0, 0, 'YZX');
 const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
+const _up = new THREE.Vector3(0, 1, 0);
+const _normal = new THREE.Vector3();
+const _tilt = new THREE.Matrix4();
+
+/** Half the span the ground's slope under a place's box is measured across, in metres. */
+const SLOPE_REACH = 0.5;
+
+/** The turn that lays something level onto the ground's slope at (x, z) of the place's
+ * frame: the ground's normal there, as the four heights around the point give it. */
+export function slopeTiltAt(resolve: Resolver, x: number, z: number, out: THREE.Matrix4): THREE.Matrix4 {
+  const height = (lx: number, lz: number) => {
+    const world = rectToWorld(resolve.place.shop, lx, lz);
+    return resolve.ground.groundAt(world.x, world.z);
+  };
+  const slopeX = (height(x + SLOPE_REACH, z) - height(x - SLOPE_REACH, z)) / (SLOPE_REACH * 2);
+  const slopeZ = (height(x, z + SLOPE_REACH) - height(x, z - SLOPE_REACH)) / (SLOPE_REACH * 2);
+  _normal.set(-slopeX, 1, -slopeZ).normalize();
+  return out.makeRotationFromQuaternion(_quaternion.setFromUnitVectors(_up, _normal));
+}
 
 /** Every box of a layer, merged into one geometry in the place's own frame.
  *
@@ -262,9 +281,11 @@ function* mergeBoxesJob(boxes: readonly PlaceBox[], resolve: Resolver, colorOf: 
     const sy = Math.max(top - bottom, 0.001);
     const sz = Math.max(box.d, 0.001);
     let r = IDENTITY;
-    if (box.yaw || box.roll || box.pitch) {
+    if (box.yaw || box.roll || box.pitch || box.onSlope) {
       _euler.set(box.pitch ?? 0, box.yaw ?? 0, box.roll ?? 0, 'YZX');
-      r = rotation.makeRotationFromEuler(_euler).elements;
+      rotation.makeRotationFromEuler(_euler);
+      if (box.onSlope && box.base === 'ground') rotation.premultiply(slopeTiltAt(resolve, cx, cz, _tilt));
+      r = rotation.elements;
     }
     const color = colorOf(box);
     const offset = boxIndex * count * 3;
@@ -489,7 +510,10 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
         // Its light on what is below: the floor, or the forecourt's tarmac.
         const world = rectToWorld(place.shop, tube.x, tube.z);
         const under = tube.base === 'floor' ? ground.floorY + 0.03 : ground.groundAt(world.x, world.z) + 0.04;
-        _quaternion.identity();
+        // On the forecourt, along its slope: level, a pool 2.6 m across went under the
+        // ground on its uphill side.
+        if (tube.base === 'floor') _quaternion.identity();
+        else _quaternion.setFromRotationMatrix(slopeTiltAt(resolve, tube.x, tube.z, _tilt));
         _position.set(tube.x, under, tube.z);
         _scale.set(tube.length + 1.4, 1, tube.base === 'floor' ? 2 : 2.6);
         _matrix.compose(_position, _quaternion, _scale);

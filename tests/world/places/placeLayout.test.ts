@@ -118,3 +118,72 @@ describe('placeLayout', () => {
     expect(rectToWorld(subject.shop, layout.door.x, subject.shop.halfDepth).x).toBeCloseTo(doorway.point.x, 6);
   });
 });
+
+/** The faces of an unturned box, each as the plane it lies in, the way it faces, and the
+ * rectangle it covers in that plane. A box stretched down or up to the ground is taken to
+ * reach far past its own height, as it does on any ground. */
+function facesOf(box: PlaceLayout['boxes'][number]) {
+  const bottom = box.stretch === 'down' ? -50 : box.y - box.h / 2;
+  const top = box.stretch === 'canopy' ? 50 : box.y + box.h / 2;
+  const x: [number, number] = [box.x - box.w / 2, box.x + box.w / 2];
+  const y: [number, number] = [bottom, top];
+  const z: [number, number] = [box.z - box.d / 2, box.z + box.d / 2];
+  return [
+    { axis: 'x', at: x[0], facing: -1, u: y, v: z }, { axis: 'x', at: x[1], facing: 1, u: y, v: z },
+    { axis: 'y', at: y[0], facing: -1, u: x, v: z }, { axis: 'y', at: y[1], facing: 1, u: x, v: z },
+    { axis: 'z', at: z[0], facing: -1, u: x, v: y }, { axis: 'z', at: z[1], facing: 1, u: x, v: y },
+  ] as const;
+}
+
+const overlap = (a: readonly [number, number], b: readonly [number, number]) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+
+describe('placeLayout faces', () => {
+  // Two faces in one plane, facing one way, over the same ground, in two colours: the
+  // depth test cannot tell them apart and they flicker for every pixel they share.
+  for (const kind of KINDS) {
+    for (const [halfWidth, halfDepth] of SIZES) {
+      it(`a ${kind} ${halfWidth * 2} x ${halfDepth * 2}m has no two faces fighting in one plane`, () => {
+        const layout = placeLayout(place(kind, halfWidth, halfDepth));
+        const level = layout.boxes.filter((box) => !box.yaw && !box.roll && !box.pitch && !box.onSlope);
+        const boxes = layout.boxes.filter((box) => box.layer !== 'glass' && !box.yaw && !box.roll && !box.pitch && !box.onSlope);
+        // A face pressed against, or inside, another box's body is never seen, and nor is
+        // the underside of anything standing on the ground or reaching down into it.
+        const hidden = (face: ReturnType<typeof facesOf>[number], own: PlaceLayout['boxes'][number]) => (
+          face.axis === 'y' && face.facing === -1 && (face.at <= -50 || (own.base === 'ground' && face.at <= 0))
+        ) || boxes.some((other) => {
+          if (other === own || other.base !== own.base) return false;
+          const body = facesOf(other);
+          const span = (axis: 'x' | 'y' | 'z') => {
+            const lo = body.find((f) => f.axis === axis && f.facing === -1)!.at;
+            const hi = body.find((f) => f.axis === axis && f.facing === 1)!.at;
+            return [lo, hi] as const;
+          };
+          const [lo, hi] = span(face.axis);
+          const reaches = face.facing === 1 ? lo <= face.at + 1e-9 && face.at < hi : lo < face.at && face.at <= hi + 1e-9;
+          if (!reaches) return false;
+          const others = (['x', 'y', 'z'] as const).filter((axis) => axis !== face.axis).map(span);
+          return others[0][0] <= face.u[0] + 1e-9 && face.u[1] <= others[0][1] + 1e-9
+            && others[1][0] <= face.v[0] + 1e-9 && face.v[1] <= others[1][1] + 1e-9;
+        });
+        const fights: string[] = [];
+        for (let i = 0; i < level.length; i += 1) {
+          for (let j = i + 1; j < level.length; j += 1) {
+            const a = level[i];
+            const b = level[j];
+            if (a.base !== b.base) continue;
+            if (a.tone === b.tone && (a.shade ?? 1) === (b.shade ?? 1)) continue;
+            for (const fa of facesOf(a)) {
+              for (const fb of facesOf(b)) {
+                if (fa.axis !== fb.axis || fa.facing !== fb.facing || Math.abs(fa.at - fb.at) > 1e-6) continue;
+                if (overlap(fa.u, fb.u) > 1e-6 && overlap(fa.v, fb.v) > 1e-6 && !hidden(fa, a) && !hidden(fb, b)) {
+                  fights.push(`${a.layer}:${a.tone} / ${b.layer}:${b.tone} at ${fa.axis}=${fa.at.toFixed(3)}`);
+                }
+              }
+            }
+          }
+        }
+        expect([...new Set(fights)]).toEqual([]);
+      });
+    }
+  }
+});

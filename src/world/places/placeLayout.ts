@@ -49,6 +49,10 @@ export interface PlaceBox {
   stretch?: 'down' | 'canopy';
   /** Lighter or darker than its tone, for dirt and fading: about 0.75 to 1.1. */
   shade?: number;
+  /** Lies along the ground's slope rather than level (base 'ground' only): a mark on the
+   * tarmac a few centimetres thick, which level on a slope sank into the ground at one end
+   * and stood off it at the other. */
+  onSlope?: boolean;
 }
 
 /** A box the player and the vehicles collide with, in the same frame as PlaceBox. */
@@ -130,6 +134,10 @@ export interface PlaceLayout {
 
 const WALL = 0.22;
 const FLOOR_SLAB = 0.15;
+/** How far one box's face is kept from another's that would otherwise lie in the same
+ * plane: two coplanar faces of different colours flicker against each other. A centimetre
+ * is thousands of depth units up close and still dozens at the edge of the draw distance. */
+const COPLANAR_GAP = 0.01;
 const DOOR = { width: 1.8, height: 2.3 };
 const SHOPFRONT = { sill: 0.45, head: 2.55 };
 const SIDE_WINDOW = { sill: 0.95, head: 2.2, width: 2.2 };
@@ -263,7 +271,9 @@ interface Opening {
  * One wall of the shell, along x (front or back) or z (the sides), at `at` across it, with
  * its openings: piers between them, a sill under and a lintel over each, solid wherever it
  * stands. Outside it is the wall's colour to the roof; inside, a tiled dado and painted
- * plaster to the ceiling.
+ * plaster to the ceiling, as far as `lined` either way: the room's own width, not the
+ * wall's, whose ends are in the side walls' and whose lining would have stood out of their
+ * outer faces at every corner.
  */
 function wall(
   b: Builder,
@@ -274,6 +284,7 @@ function wall(
   ceiling: number,
   inward: number,
   openings: Opening[],
+  lined = half,
 ): void {
   const place = (along: number, y: number, length: number, h: number, thick: number, offset: number) => (axis === 'x'
     ? { x: along, y, z: at + offset, w: length, h, d: thick }
@@ -290,15 +301,20 @@ function wall(
       b.solid('wall', shellBox.x, shellBox.y, shellBox.z, shellBox.w, shellBox.h, shellBox.d, bottom === 0 ? { stretch: 'down' } : {});
     }
     // The lining inside: dado tiles to 1.1m, plaster above, up to the ceiling.
+    const liningFrom = Math.max(from, -lined);
+    const liningTo = Math.min(to, lined);
+    if (liningTo - liningFrom < 0.01) return;
+    const liningAlong = (liningFrom + liningTo) / 2;
+    const liningLength = liningTo - liningFrom;
     const liningTop = Math.min(top, ceiling);
     const offset = inward * (WALL / 2 + 0.01);
     if (bottom < 1.1) {
-      const dado = place(along, (bottom + Math.min(1.1, liningTop)) / 2, length, Math.min(1.1, liningTop) - bottom, 0.02, offset);
+      const dado = place(liningAlong, (bottom + Math.min(1.1, liningTop)) / 2, liningLength, Math.min(1.1, liningTop) - bottom, 0.02, offset);
       b.box('inside', 'dado', dado.x, dado.y, dado.z, dado.w, dado.h, dado.d, { shade: b.shade(0.12) });
     }
     if (liningTop > Math.max(bottom, 1.1)) {
       const low = Math.max(bottom, 1.1);
-      const plaster = place(along, (low + liningTop) / 2, length, liningTop - low, 0.02, offset);
+      const plaster = place(liningAlong, (low + liningTop) / 2, liningLength, liningTop - low, 0.02, offset);
       b.box('inside', 'wallInside', plaster.x, plaster.y, plaster.z, plaster.w, plaster.h, plaster.d, { shade: b.shade(0.15) });
     }
   };
@@ -368,8 +384,10 @@ function shell(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' 
   const { height, ceiling } = layout;
   const ix = layout.room.halfWidth;
   const iz = layout.room.halfDepth;
-  // The floor slab, standing on the highest ground under the building, its sides the plinth.
-  b.box('shell', 'plinth', 0, -FLOOR_SLAB / 2, 0, hw * 2, FLOOR_SLAB, hd * 2, { stretch: 'down' });
+  // The floor slab, standing on the highest ground under the building, its sides the plinth:
+  // a hair inside the walls, which reach as far down and whose outer faces it would
+  // otherwise share, flickering wall and plinth along the foot of every wall.
+  b.box('shell', 'plinth', 0, -FLOOR_SLAB / 2, 0, hw * 2 - COPLANAR_GAP * 2, FLOOR_SLAB, hd * 2 - COPLANAR_GAP * 2, { stretch: 'down' });
   b.box('inside', 'floor', 0, 0.004, 0, ix * 2, 0.008, iz * 2, { shade: b.shade(0.1) });
   b.solid('floor', 0, -FLOOR_SLAB / 2, 0, hw * 2, FLOOR_SLAB, hd * 2, { stretch: 'down' });
   // Grime: darker patches trodden into the floor.
@@ -396,13 +414,14 @@ function shell(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' 
       front.push({ from: from + index * bay + 0.06, to: from + (index + 1) * bay - 0.06, sill: SHOPFRONT.sill, head, fill: windowFill(b) });
     }
   }
-  wall(b, 'x', hd - WALL / 2, hw, height, ceiling, -1, front);
+  wall(b, 'x', hd - WALL / 2, hw, height, ceiling, -1, front, ix);
   // The back, blank but for a back door that was never going to open.
-  wall(b, 'x', -hd + WALL / 2, hw, height, ceiling, 1, []);
+  wall(b, 'x', -hd + WALL / 2, hw, height, ceiling, 1, [], ix);
   const backDoorX = (door.x <= 0 ? 1 : -1) * Math.max(0, ix - 1.2);
   if (ix > 2) {
     b.box('shell', 'steel', backDoorX, 1.05, -hd - 0.02, 1, 2.1, 0.06, { shade: b.shade(0.25) });
-    b.box('shell', 'rust', backDoorX, 0.15, -hd - 0.03, 1, 0.3, 0.05);
+    // The kick plate, a little wider than the door so its ends are not the door's.
+    b.box('shell', 'rust', backDoorX, 0.15 + COPLANAR_GAP, -hd - 0.03, 1 + COPLANAR_GAP * 2, 0.3, 0.05);
   }
   // The sides: a window each where there is the room.
   for (const side of [-1, 1]) {
@@ -430,13 +449,15 @@ function shell(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' 
       });
     }
   }
-  b.box('roof', 'roof', 0, height - 0.12, 0, hw * 2, 0.24, hd * 2, { shade: b.shade(0.1) });
+  // Inside the walls' outer faces, which run up past it, and its top under theirs.
+  b.box('roof', 'roof', 0, height - 0.12 - COPLANAR_GAP / 2, 0, hw * 2 - COPLANAR_GAP * 2, 0.24 - COPLANAR_GAP, hd * 2 - COPLANAR_GAP * 2, { shade: b.shade(0.1) });
   b.solid('roof', 0, height - 0.12, 0, hw * 2, 0.24, hd * 2);
   // A parapet round the roof's edge, the band a shop's sign hangs on.
   b.box('shell', 'trim', 0, height + 0.15, hd - 0.1, hw * 2, 0.3, 0.2);
   b.box('shell', 'trim', 0, height + 0.15, -hd + 0.1, hw * 2, 0.3, 0.2);
-  b.box('shell', 'trim', -hw + 0.1, height + 0.15, 0, 0.2, 0.3, hd * 2);
-  b.box('shell', 'trim', hw - 0.1, height + 0.15, 0, 0.2, 0.3, hd * 2);
+  // The sides between the front and back, not under their ends.
+  b.box('shell', 'trim', -hw + 0.1, height + 0.15, 0, 0.2, 0.3, hd * 2 - 0.4);
+  b.box('shell', 'trim', hw - 0.1, height + 0.15, 0, 0.2, 0.3, hd * 2 - 0.4);
   // The fascia over the shopfront, in the place's own colour, which the name is lettered on.
   const fasciaHeight = Math.min(0.7, Math.max(0.35, height - head - 0.35));
   b.box('shell', 'accent', door.x * 0.3, Math.min(height - fasciaHeight / 2 - 0.1, head + 0.25 + fasciaHeight / 2), hd + 0.06, Math.min(hw * 2 - 0.6, 6), fasciaHeight, 0.08, { shade: b.shade(0.25) });
@@ -514,7 +535,8 @@ function gondola(b: Builder, x: number, z: number, length: number, fallen: boole
     return;
   }
   b.box('inside', 'shelf', x, 0.08, z, depth, 0.16, length, { shade: b.shade(0.1) });
-  b.box('inside', 'metal', x, height / 2, z, 0.06, height, length);
+  // The spine a little shorter than the shelves, whose ends it would otherwise share.
+  b.box('inside', 'metal', x, height / 2, z, 0.06, height, length - COPLANAR_GAP * 2);
   b.box('inside', 'accent', x, height + 0.08, z, 0.08, 0.16, length, { shade: 0.8 });
   b.solid('fixture', x, height / 2, z, depth, height, length);
   b.occupy(x, z, depth + 0.2, length + 0.2);
@@ -585,9 +607,16 @@ function tillCounter(b: Builder, x: number, z: number, length: number, alongZ: b
   b.box('inside', 'metal', rx + (alongZ ? -0.3 : 0), COUNTER.height - 0.08, rz + (alongZ ? 0 : 0.3), 0.36, 0.08, 0.3);
   if (backX !== null && alongZ) {
     b.box('inside', 'counter', backX, 1.5, z, 0.35, 1.6, length * 0.8, { shade: 0.5 + b.random() * 0.15 });
+    // In slots along each shelf, one packet a slot: two of one size where they overlapped
+    // shared their faces, and flickered between their colours.
+    const taken = new Set<string>();
     for (let index = 0; index < 14; index += 1) {
       if (b.random() < 0.5) continue;
-      b.box('inside', b.goodsTone(), backX + 0.2 * Math.sign(x - backX), 0.9 + Math.floor(b.random() * 5) * 0.28, z + (b.random() - 0.5) * length * 0.7, 0.05, 0.1, 0.06, { shade: 0.9 });
+      const shelf = Math.floor(b.random() * 5);
+      const slot = Math.round(((b.random() - 0.5) * length * 0.7) / 0.08);
+      if (taken.has(`${shelf}:${slot}`)) continue;
+      taken.add(`${shelf}:${slot}`);
+      b.box('inside', b.goodsTone(), backX + 0.2 * Math.sign(x - backX), 0.9 + shelf * 0.28, z + slot * 0.08, 0.05, 0.1, 0.06, { shade: 0.9 });
     }
   }
 }
@@ -798,11 +827,12 @@ function forecourt(b: Builder, canopy: NonNullable<PlaceLayout['canopy']>): void
         b.solid('fixture', px, PUMP.d / 2, cz + side * (ISLAND.depth / 2 + PUMP.h / 2), PUMP.w, PUMP.d, PUMP.h, { base: 'ground' });
         b.box('forecourt', 'rust', px, 0.08, cz - side * 0.2, 0.8, 0.12, 0.5, { base: 'ground' });
         for (let hose = 0; hose < 3; hose += 1) {
-          b.box('forecourt', 'dark', px + (b.random() - 0.5) * 2, 0.03, cz + side * (1.2 + b.random() * 2), 1.4, 0.05, 0.05, { base: 'ground', yaw: b.random() * Math.PI });
+          b.box('forecourt', 'dark', px + (b.random() - 0.5) * 2, 0.03, cz + side * (1.2 + b.random() * 2), 1.4, 0.05, 0.05, { base: 'ground', yaw: b.random() * Math.PI, onSlope: true });
         }
       } else {
         b.box('forecourt', 'pump', px, y + PUMP.h / 2, cz, PUMP.w, PUMP.h, PUMP.d, { base: 'ground', shade: b.shade(0.15) });
-        b.box('forecourt', 'accent', px, y + PUMP.h - 0.12, cz, PUMP.w + 0.02, 0.24, PUMP.d + 0.02, { base: 'ground' });
+        // Its band stands a centimetre over the pump's top as well as out of its sides.
+        b.box('forecourt', 'accent', px, y + PUMP.h - 0.11, cz, PUMP.w + 0.02, 0.24, PUMP.d + 0.02, { base: 'ground' });
         for (const face of [-1, 1]) {
           b.box('forecourt', 'screen', px, y + 1.25, cz + face * (PUMP.d / 2 + 0.005), 0.42, 0.3, 0.01, { base: 'ground' });
           b.box('forecourt', 'dark', px + 0.32, y + 0.95, cz + face * (PUMP.d / 2 + 0.05), 0.12, 0.22, 0.1, { base: 'ground' });
@@ -810,7 +840,7 @@ function forecourt(b: Builder, canopy: NonNullable<PlaceLayout['canopy']>): void
           if (b.random() < 0.6) {
             b.box('forecourt', 'dark', px + 0.32, y + 0.5, cz + face * (PUMP.d / 2 + 0.12), 0.04, 0.9, 0.04, { base: 'ground' });
           } else {
-            b.box('forecourt', 'dark', px + 0.6, 0.03, cz + face * (ISLAND.depth / 2 + 0.6), 1.2, 0.04, 0.04, { base: 'ground', yaw: b.random() * Math.PI });
+            b.box('forecourt', 'dark', px + 0.6, 0.03, cz + face * (ISLAND.depth / 2 + 0.6), 1.2, 0.04, 0.04, { base: 'ground', yaw: b.random() * Math.PI, onSlope: true });
           }
         }
         b.solid('fixture', px, y + PUMP.h / 2, cz, PUMP.w, PUMP.h, PUMP.d, { base: 'ground' });
@@ -820,11 +850,15 @@ function forecourt(b: Builder, canopy: NonNullable<PlaceLayout['canopy']>): void
     // A bin and a bucket for the windscreens, both empty.
     b.box('forecourt', 'steel', ix, ISLAND.height + 0.4, cz - 0.3, 0.35, 0.8, 0.35, { base: 'ground', shade: 0.7 });
   });
-  // Oil on the tarmac, where the cars stood.
+  // Oil on the tarmac, where the cars stood: along its slope, and higher over it than the
+  // landuse under the station is pulled toward the camera (LANDUSE_PULL: under 3 cm within
+  // a few hundred metres), or the ground drew over the stain from a few tens of metres off.
   for (let index = 0; index < 6; index += 1) {
     const x = (b.random() - 0.5) * cw * 1.6;
     const z = cz + (b.random() < 0.5 ? -1 : 1) * (ISLAND.depth / 2 + 1 + b.random() * 1.2);
-    b.box('forecourt', 'concrete', x, 0.012, z, 0.4 + b.random() * 0.9, 0.004, 0.3 + b.random() * 0.6, { base: 'ground', yaw: b.random() * Math.PI, shade: 0.45 + b.random() * 0.15 });
+    b.box('forecourt', 'concrete', x, 0.03, z, 0.4 + b.random() * 0.9, 0.004, 0.3 + b.random() * 0.6, {
+      base: 'ground', yaw: b.random() * Math.PI, shade: 0.45 + b.random() * 0.15, onSlope: true,
+    });
   }
 }
 

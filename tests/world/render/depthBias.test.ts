@@ -3,13 +3,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DEPTH_BIAS,
+  GROUND_SURFACE_PULL,
   applyLogDepthBias,
   LANDUSE_ORDER_ATTRIBUTE,
   landuseOrder,
+  landusePullAt,
   logDepthBiasChunk,
   withLanduseDepthOrder,
   withLogDepthBias,
 } from '@/world/render/depthBias';
+import { LANDUSE_MAX_LEVEL } from '@/world/terrain/landuseLevels';
 
 describe('log depth bias', () => {
   it('scales vFragDepth under the same guard three.js writes gl_FragDepth behind', () => {
@@ -68,14 +71,32 @@ describe('log depth bias', () => {
 });
 
 describe('landuse depth order', () => {
-  it('draws a smaller polygon over a larger one, and two of one size apart', () => {
-    expect(landuseOrder(5_000, 'park')).toBeGreaterThan(landuseOrder(2_000_000, 'residential'));
-    expect(landuseOrder(5_000, 'a')).not.toBe(landuseOrder(5_000, 'b'));
-    for (const area of [0, 1, 10, 1e4, 1e7, 1e9]) {
-      const order = landuseOrder(area, 'x');
-      expect(order).toBeGreaterThanOrEqual(0);
-      expect(order).toBeLessThanOrEqual(1);
+  it('orders by level first, then by size within a level', () => {
+    expect(landuseOrder(1, 2_000_000, 'residential')).toBeGreaterThan(landuseOrder(0, 5_000, 'park'));
+    expect(landuseOrder(0, 5_000, 'park')).toBeGreaterThan(landuseOrder(0, 2_000_000, 'residential'));
+    expect(landuseOrder(0, 5_000, 'a')).not.toBe(landuseOrder(0, 5_000, 'b'));
+    for (const level of [0, 1, LANDUSE_MAX_LEVEL, LANDUSE_MAX_LEVEL + 5]) {
+      for (const area of [0, 1, 10, 1e4, 1e7, 1e9]) {
+        const order = landuseOrder(level, area, 'x');
+        expect(order).toBeGreaterThanOrEqual(0);
+        expect(order).toBeLessThanOrEqual(1);
+      }
     }
+  });
+
+  it('keeps landuse under every road and a level of it apart at every distance', () => {
+    // Depth units of a 24-bit buffer under the log depth (far 2500): see depthBias.ts.
+    const units = (pull: number, depth: number) => (pull / (depth + 1)) * 2.13e6;
+    for (const depth of [0.5, 2, 10, 40, 100, 400, 1000, 2499]) {
+      const road = Math.min((depth + 1) * GROUND_SURFACE_PULL.fraction, GROUND_SURFACE_PULL.cap);
+      expect(landusePullAt(depth, 1)).toBeLessThan(road);
+      // The bottom of the order is clear of the ground mesh, and one level clear of the next.
+      expect(units(landusePullAt(depth, 0), depth)).toBeGreaterThan(10);
+      const step = landusePullAt(depth, landuseOrder(1, 1e4, 'x')) - landusePullAt(depth, landuseOrder(0, 1e4, 'x'));
+      expect(units(step, depth)).toBeGreaterThan(5);
+    }
+    // And under a pitch's lines, 4 cm up, as far off as a pitch is drawn.
+    expect(landusePullAt(400, 1)).toBeLessThan(0.04);
   });
 
   it('pulls each vertex by its order after the hooks the material already has', () => {
@@ -88,7 +109,7 @@ describe('landuse depth order', () => {
     material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
     expect(calls).toEqual(['lamps']);
     expect(shader.vertexShader).toContain(`attribute float ${LANDUSE_ORDER_ATTRIBUTE};`);
-    expect(shader.vertexShader).toContain(`${LANDUSE_ORDER_ATTRIBUTE} *`);
+    expect(shader.vertexShader).toContain(`* ${LANDUSE_ORDER_ATTRIBUTE}`);
     expect(material.customProgramCacheKey()).toBe('lampPools|landuseOrder');
   });
 });

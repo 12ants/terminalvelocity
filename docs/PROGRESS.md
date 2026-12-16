@@ -8,6 +8,13 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-16: landuse no longer flickers against landuse. Each polygon is drawn over the
+  larger ones it overlaps by a level of its own (`terrain/landuseLevels.ts`), and the pull
+  that keeps it there is in metres, under the roads' at every distance; in Nacka the
+  overlapping pairs under 5 depth units apart went from 366 to none. Places have no two
+  faces in one plane any more (floor slab, wall linings, roof, pump band, kick plate), and
+  the forecourt's stains, hoses and light pools lie along its slope
+  ([log](logs/2026-12-16-ground-and-station-zfight.md)).
 - 2026-12-15: a bridge's two carriageways land and stand as one deck at the higher one's
   height: a junction held at grade within 41 m of one deck end is let go where the
   carriageway beside runs further before its own (Västerbron's south landing, 3.1 m apart,
