@@ -14,8 +14,7 @@ a `logs/` entry.
 
 ## New proposals for review
 
-See [gameplay suggestions](../2026-09-05-gameplay-suggestions.md) and
-[engineering suggestions](../2026-09-05-engineering-suggestions.md). These are proposals,
+See [`suggestions/`](../suggestions/README.md). These are proposals,
 not accepted implementation scope. Furniture follow-ups include interaction prompts and
 animated fountain water; shared occupancy across the generators landed 2026-10-18
 (`pavementOccupancy.ts`).

@@ -12,9 +12,9 @@ The older `performance/*` files linked below were not carried over from an earli
 their figures survive only as quoted here and in `PROGRESS.md` and `docs/logs/`.
 
 The evidence slice is done — see
-[`performance/2026-08-04-baseline.md`](../performance/2026-08-04-baseline.md). The terrain
+`performance/2026-08-04-baseline.md`. The terrain
 ground-height query now has a spatial index (10.7x faster, measured; see
-[`performance/2026-08-05-terrain-spatial-index.md`](../performance/2026-08-05-terrain-spatial-index.md)
+`performance/2026-08-05-terrain-spatial-index.md`
 and `docs/logs/2026-08-05-terrain-spatial-index.md`). In priority order, and deliberately
 narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](../performance/2026-12-06-optimization-suggestions.md)):
 

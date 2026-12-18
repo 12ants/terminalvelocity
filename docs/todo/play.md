@@ -56,7 +56,7 @@ a `logs/` entry.
   it is a generator the surface build delegates to with `yield*`, and the longest unyielded
   stretch went from 12.5ms to 2.7ms at 3070 nearby roads — under the 4ms play budget, where
   it was 3x over
-  ([`performance/2026-09-04-road-elevation-slicing.md`](../performance/2026-09-04-road-elevation-slicing.md)).
+  (`performance/2026-09-04-road-elevation-slicing.md`).
   What remains: `indexRoads` (4.6ms at that size) is now the longest single block inside it,
   and slicing further means making that shared helper a generator too — not worth doing
   until something measures it as the binding constraint.

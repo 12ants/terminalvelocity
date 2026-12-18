@@ -41,11 +41,10 @@ budget protects. Working agreements and the command reference are in
 | `docs/PROGRESS.md` | What exists, by area, each entry linking the log that built it. |
 | `docs/todo/` | The backlog: what does not exist yet, a file per topic, indexed and ranked in `todo/README.md`. |
 | `docs/logs/` | One entry per nontrivial change. Write one; see `logs/TEMPLATE.md`. |
-| `docs/specs/`, `docs/plans/` | Designs agreed before a larger piece of work, and the step-by-step plans that carried them out. Dated, and left as written. |
 | `docs/performance/` | Measured guides and baselines: what to change for speed, and the numbers behind it. |
 | `docs/story/` | Story and content material for the game. Premise, notes, suggestions. |
-| `docs/suggestions/` | Proposals from a read of the codebase (architecture, testing, performance, code health), each with evidence and a priority. Indexed in [`suggestions/README.md`](suggestions/README.md). |
-| `docs/screenshot-city.png` | The README's screenshot; refresh it with `node scripts/capture-screenshots.mjs docs city`. |
+| `docs/suggestions/` | Proposals from a read of the codebase (architecture, testing, performance), each with evidence and a priority. Indexed in [`suggestions/README.md`](suggestions/README.md). |
+| `docs/sc1.jpg` .. `docs/sc4.jpg` | The README's four screenshots; regenerate them with `scripts/screenshots.sh`. |
 
 ## Dev bridges
 

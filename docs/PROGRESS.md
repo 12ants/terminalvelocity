@@ -8,6 +8,14 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-18: repository cleanup, no behaviour change. The Fly.io leftovers (`Dockerfile`,
+  `fly.toml`, `.dockerignore`), the token-optimizer scaffolding (its block in `CLAUDE.md`,
+  `docs/INDEX.md`, `.contextignore`) and the stale generated `PROJECT_ANATOMY.md` are gone;
+  about 80 exports nothing imported are module-local, six dead helpers are deleted, the eight
+  copies of `wrapAngle` are one (`world/angle.ts`); the vehicle layout and parked-car
+  numbers moved out of the runtime into `gtaVehicleCatalog.ts` and `trafficVehicles.ts`;
+  dangling doc links and the finished `suggestions/code-health.md` are cleaned up
+  ([log](logs/2026-12-18-repository-cleanup.md)).
 - 2026-12-16: landuse no longer flickers against landuse. Each polygon is drawn over the
   larger ones it overlaps by a level of its own (`terrain/landuseLevels.ts`), and the pull
   that keeps it there is in metres, under the roads' at every distance; in Nacka the
@@ -617,8 +625,8 @@ detail lives in `logs/`; this is the standing summary.
   height between rendering and collision registration.
 - Night ambient colors are brighter and street fill rises from 1.8 to 2.3 for better
   obstacle and road visibility. Daylight stops and the dark sky remain intact.
-- New proposals: [gameplay](2026-09-05-gameplay-suggestions.md) and
-  [engineering](2026-09-05-engineering-suggestions.md).
+- New proposals: gameplay and
+  engineering.
 
 ## Prop physics
 
@@ -727,7 +735,7 @@ detail lives in `logs/`; this is the standing summary.
 - `e2e/performance-capture.spec.ts` pins the bridge contract in a real browser (tagged `@lean`)
   and asserts a plain load installs no global. It exists because the capture script reaches the
   app only through `window.__TERMINALVELOCITY_PERFORMANCE__`, so nothing else would catch a rename.
-- A reproducible baseline exists: [`performance/2026-08-04-baseline.md`](performance/2026-08-04-baseline.md).
+- A reproducible baseline exists: `performance/2026-08-04-baseline.md`.
   It records three scenarios plus a repeat, and is explicit that its frame times measure
   SwiftShader rather than the game — p50 moved 10.8x between two runs of the same scenario while
   draw calls moved 0.5%. Its durable findings are the counters: six to eight world replacements
@@ -736,7 +744,7 @@ detail lives in `logs/`; this is the standing summary.
 - `src/world/terrain/terrain.ts` adds a spatial index (`buildTerrainIndex`/`terrainHeightAtXZIndexed`) over
   the ground-height query, the first optimization taken from the baseline's ranked candidates
   ("spatial indexes for terrain and collisions" — the terrain half; see
-  [`performance/2026-08-05-terrain-spatial-index.md`](performance/2026-08-05-terrain-spatial-index.md)).
+  `performance/2026-08-05-terrain-spatial-index.md`).
   `terrainHeightAtXZ` was a linear scan of every landuse/park polygon, called from the physics
   ground callback and bus/on-foot probes every tick (`terminalVelocityRuntime.tsx`) and from every road-point
   and tree/object placement during a world build (`threeWorld.ts`); both now read a memoized 40m
