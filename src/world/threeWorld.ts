@@ -91,12 +91,13 @@ import {
   type CrossingSignalSite,
   type PedestrianSignalBatch,
   type TrafficLightBatch,
+  type TrafficSignal,
 } from '@/world/roads/trafficLights';
 import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
 import { createNoSigns, generateNoSigns, type NoSignBatch, type NoSignPlacement } from '@/world/props/noSigns';
 import {
-  createLightShadows, lampShadowSources, signShadowSources, type LightShadowBatch, type LightShadowCaster,
+  createLightShadows, lampShadowSources, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
 } from '@/world/props/lightShadows';
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
 import { placeDoorway } from '@/world/places/placeLayout';
@@ -755,6 +756,8 @@ export interface ThreeWorld {
   getStreetLamps(): readonly LampPlacement[];
   /** The committed build's lit "no" boards, which share the lamps' real lights. */
   getNoSignBoards(): readonly NoSignPlacement[];
+  /** The committed build's vehicle signal heads still standing, which share them too. */
+  getTrafficSignals(): readonly TrafficSignal[];
   /** Turns off every light channel of a knocked-over street lamp, ad board, or traffic
    * signal and remembers it across future street rebuilds. */
   extinguishProp(propId: string): void;
@@ -1295,6 +1298,9 @@ interface StreetBuild {
   pavements: PavementIndex | null;
   /** The street lamps this build placed, for the real lights in the nearest of them. */
   lamps: LampPlacement[];
+  /** The vehicle signal heads this build stood up and that still stand, which share those
+   * lights too, in the colour each shows. */
+  signals: TrafficSignal[];
   /** The lit "no" boards this build stood up, which share those lights (lampLightRig.ts). */
   boards: NoSignPlacement[];
   /** Every lamp id this build placed, broken or not: what extinguishProp recognises as a lamp. */
@@ -1358,6 +1364,7 @@ const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number
     treeCrowns: null,
     pavements: null,
     lamps: [],
+    signals: [],
     boards: [],
     lampIds: new Set(),
     boardIndexById: new Map(),
@@ -1618,6 +1625,7 @@ export function createThreeWorld(
   let treeCrowns: CrownIndex | null = null;
   let pavements: PavementIndex | null = null;
   let streetLamps: readonly LampPlacement[] = [];
+  let streetSignals: readonly TrafficSignal[] = [];
   let streetBoards: readonly NoSignPlacement[] = [];
   /** Every lamp id the committed street layer placed, broken or not. */
   let lampIds: ReadonlySet<string> = new Set();
@@ -2321,6 +2329,10 @@ export function createThreeWorld(
     const signalIndex = signalIndexById.get(propId);
     if (signalIndex !== undefined) {
       trafficLights?.setLit(signalIndex, false);
+      if (streetSignals.some((head) => head.id === propId)) {
+        streetSignals = streetSignals.filter((head) => head.id !== propId);
+      }
+      lightShadows?.setDisabled(propId);
     }
     const pedSignalIndex = pedSignalIndexById.get(propId);
     if (pedSignalIndex !== undefined) {
@@ -2353,6 +2365,7 @@ export function createThreeWorld(
     treeCrowns = street.treeCrowns;
     pavements = street.pavements;
     streetLamps = street.lamps;
+    streetSignals = street.signals;
     streetBoards = street.boards;
     lampIds = street.lampIds;
     boardIndexById = street.boardIndexById;
@@ -4867,6 +4880,7 @@ export function createThreeWorld(
         const grounded = standOnGround(allSignals, streetGroundAt).map((signal) => ({ ...signal, id: signalIdOf(signal) }));
         for (const head of grounded) occupancy.occupy(head.x, head.z, SIGNAL_FOOTPRINT, 'signal', { top: SIGNAL_TOP });
         street.trafficLights = createTrafficLights(grounded);
+        street.signals = brokenLightIds.size ? grounded.filter((head) => !brokenLightIds.has(head.id)) : grounded;
         applyLodFade(street.trafficLights.group, propLodFade);
         grounded.forEach((head, index) => {
           street.signalIndexById.set(head.id, index);
@@ -5175,7 +5189,8 @@ export function createThreeWorld(
       );
       street.lampLight = createLampLightBinding(map);
       // The same lights, as things a body can stand in the way of (lightShadows.ts).
-      street.lightShadows = createLightShadows(lampShadowSources(activeLamps).concat(signShadowSources(activeBoards)));
+      street.lightShadows = createLightShadows(lampShadowSources(activeLamps)
+        .concat(signShadowSources(activeBoards), trafficSignalShadowSources(street.signals)));
       target.add(street.lightShadows.group);
     }
   }
@@ -6021,6 +6036,7 @@ export function createThreeWorld(
     getProps: () => props,
     getTreeCrowns: () => treeCrowns,
     getStreetLamps: () => streetLamps,
+    getTrafficSignals: () => streetSignals,
     getNoSignBoards: () => streetBoards,
     extinguishProp(propId) {
       if (brokenLightIds.has(propId)) return;

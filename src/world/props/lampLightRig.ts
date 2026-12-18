@@ -22,9 +22,10 @@
  *   of the nearest lamp that has no light it is at nothing, so a lamp takes the light over,
  *   or gives it up, in the dark.
  *
- * The lit "no" boards (noSigns.ts) share the same lights rather than adding their own, which
- * would recompile every program and add shadow passes: the four go to whichever lamps or
- * boards are nearest. On a board a light takes the board's colour and shines out from the
+ * The lit "no" boards (noSigns.ts) and the traffic signals' heads (trafficLights.ts) share
+ * the same lights rather than adding their own, which would recompile every program and
+ * add shadow passes: the four go to whichever lamps, boards or heads are nearest, the heads
+ * taking at most MAX_SIGNAL_LIGHTS of them. On a board a light takes the board's colour and shines out from the
  * face on the player's side, so a body passing one is washed in it and shades the pavement.
  */
 import * as THREE from 'three';
@@ -33,6 +34,7 @@ import { LAMP_POOL_REACH } from './lampLightMap';
 import { NO_SIGN_LIGHT_HEIGHT, NO_SIGN_SHAPE, type NoSignPlacement } from './noSigns';
 import { lampLensPosition, type LampPlacement } from './streetLights';
 import { evaluateLightFlicker, flickerSpecForPosition, flickerSpecForSeed } from '@/world/render/lightFlicker';
+import { signalLightAim, signalLightColor, signalLightPosition, type TrafficSignal } from '@/world/roads/trafficLights';
 
 /** The layer the lamp lights' shadow cameras draw. Bodies that move enable it beside the
  * default layer, so the main camera still sees them and the lamps shade only them. */
@@ -61,6 +63,20 @@ const BOARD_LIGHT_ANGLE = 1.3;
 const BOARD_LIGHT_PENUMBRA = 0.85;
 /** How far out in front of the face, on the ground, the light is aimed. */
 const BOARD_LIGHT_AIM = 6;
+/**
+ * A signal head's light: a lens a fraction of a lamp's, so three quarters of its candela over a
+ * shorter reach, in the colour the head shows (signalLightColor). Enough that a body
+ * waiting at a red stands in red and lays a shadow back from the mast, which is the
+ * moment the junction reads as lit by its signals.
+ */
+const SIGNAL_LIGHT_INTENSITY = 9;
+const SIGNAL_LIGHT_RANGE = 16;
+const SIGNAL_LIGHT_ANGLE = 0.85;
+const SIGNAL_LIGHT_PENUMBRA = 0.8;
+/** How many of the lights the heads may take. A junction is four masts and their far-side
+ * heads standing among its lamps: ranked by distance alone, every light in reach of one
+ * went to the signals and the street lamps round it stopped shading anything. */
+export const MAX_SIGNAL_LIGHTS = 2;
 
 /**
  * Which lamps get a light: the `count` nearest `(x, z)` within MAX_LIGHT_DISTANCE, nearest
@@ -84,24 +100,44 @@ export function selectLights(
   x: number,
   z: number,
   count = REAL_LAMP_LIGHTS,
+  /** The most lights each group may take, by group; a group not listed has no cap. */
+  caps: readonly number[] = [],
 ): Array<{ group: number; index: number; weight: number }> {
   // Kept as a short sorted list rather than sorting every lamp: a build holds hundreds.
+  // Per group, at most as many as it may take plus the one past them, which is where its
+  // light runs out if it is the first left out.
   const nearest: Array<{ group: number; index: number; distance: number }> = [];
   groups.forEach((points, group) => {
+    const keep = Math.min(count, caps[group] ?? count) + 1;
+    const own: Array<{ group: number; index: number; distance: number }> = [];
     for (let index = 0; index < points.length; index += 1) {
       const distance = Math.hypot(points[index].x - x, points[index].z - z);
       if (distance > MAX_LIGHT_DISTANCE) continue;
-      if (nearest.length === count + 1 && distance >= nearest[count].distance) continue;
-      let at = nearest.length;
-      while (at > 0 && nearest[at - 1].distance > distance) at -= 1;
-      nearest.splice(at, 0, { group, index, distance });
-      if (nearest.length > count + 1) nearest.pop();
+      if (own.length === keep && distance >= own[keep - 1].distance) continue;
+      let at = own.length;
+      while (at > 0 && own[at - 1].distance > distance) at -= 1;
+      own.splice(at, 0, { group, index, distance });
+      if (own.length > keep) own.pop();
     }
+    nearest.push(...own);
   });
-  // Where the light runs out: the first lamp without one, or the reach itself.
-  const cutoff = nearest.length > count ? nearest[count].distance : MAX_LIGHT_DISTANCE;
+  nearest.sort((a, b) => a.distance - b.distance);
+  // Taken nearest first, a group past its cap passing its turn; where the light runs out
+  // is the first one left out that would otherwise have had one, or the reach itself.
+  const taken: Array<{ group: number; index: number; distance: number }> = [];
+  const perGroup = groups.map(() => 0);
+  let cutoff = MAX_LIGHT_DISTANCE;
+  for (const candidate of nearest) {
+    if (perGroup[candidate.group] >= (caps[candidate.group] ?? Infinity)) continue;
+    if (taken.length === count) {
+      cutoff = candidate.distance;
+      break;
+    }
+    taken.push(candidate);
+    perGroup[candidate.group] += 1;
+  }
   const start = cutoff * 0.6;
-  return nearest.slice(0, count).map(({ group, index, distance }) => {
+  return taken.map(({ group, index, distance }) => {
     const t = Math.min(1, Math.max(0, (distance - start) / Math.max(1e-6, cutoff - start)));
     return { group, index, weight: 1 - t * t * (3 - 2 * t) };
   });
@@ -122,6 +158,8 @@ export interface LampLightRig {
     nightFactor: number,
     boards?: readonly NoSignPlacement[],
     timeSeconds?: number,
+    /** The signal heads still standing, whose lights take the colour each shows now. */
+    signals?: readonly TrafficSignal[],
   ): boolean;
   /** Shadows on or off with the render quality. A change recompiles, like the sun's. */
   setShadows(enabled: boolean): void;
@@ -149,7 +187,7 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
   });
   /** The lamp or board each light is on, by identity, so a rebuild's equal lamps do not
    * count as moves, and for a board which of its faces. */
-  const assigned: Array<LampPlacement | NoSignPlacement | null> = lights.map(() => null);
+  const assigned: Array<LampPlacement | NoSignPlacement | TrafficSignal | null> = lights.map(() => null);
   const assignedSide = lights.map(() => 0);
   const onLamp = (light: THREE.SpotLight, lamp: LampPlacement) => {
     const lens = lampLensPosition(lamp);
@@ -177,18 +215,42 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
     light.position.set(board.x + normalX * off, ground + NO_SIGN_LIGHT_HEIGHT, board.z + normalZ * off);
     light.target.position.set(board.x + normalX * BOARD_LIGHT_AIM, ground, board.z + normalZ * BOARD_LIGHT_AIM);
   };
+  const onSignal = (light: THREE.SpotLight, signal: TrafficSignal) => {
+    const from = signalLightPosition(signal);
+    const aim = signalLightAim(signal);
+    light.distance = SIGNAL_LIGHT_RANGE;
+    light.angle = SIGNAL_LIGHT_ANGLE;
+    light.penumbra = SIGNAL_LIGHT_PENUMBRA;
+    light.position.set(from.x, from.y, from.z);
+    light.target.position.set(aim.x, aim.y, aim.z);
+  };
   return {
     lights,
     attach(parent) {
       for (const light of lights) parent.add(light, light.target);
     },
-    update(lamps, x, z, nightFactor, boards = [], timeSeconds) {
-      const picks = nightFactor > 0 ? selectLights([lamps, boards], x, z, lights.length) : [];
+    update(lamps, x, z, nightFactor, boards = [], timeSeconds, signals = []) {
+      const picks = nightFactor > 0
+        ? selectLights([lamps, boards, signals], x, z, lights.length, [lights.length, lights.length, MAX_SIGNAL_LIGHTS])
+        : [];
       let moved = false;
       lights.forEach((light, slot) => {
         const pick = picks[slot];
         const lamp = pick?.group === 0 ? lamps[pick.index] : null;
         const board = pick?.group === 1 ? boards[pick.index] : null;
+        const signal = pick?.group === 2 ? signals[pick.index] : null;
+        if (signal) {
+          // Every frame, not on assignment: the colour changes with the aspect, and fades.
+          signalLightColor(signal, timeSeconds ?? 0, light.color);
+          light.intensity = SIGNAL_LIGHT_INTENSITY * nightFactor * (pick?.weight ?? 0);
+          if (signal === assigned[slot]) return;
+          assigned[slot] = signal;
+          assignedSide[slot] = 0;
+          moved = true;
+          onSignal(light, signal);
+          light.target.updateMatrixWorld();
+          return;
+        }
         let flicker = 1;
         if (timeSeconds !== undefined) {
           if (lamp) {

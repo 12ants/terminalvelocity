@@ -617,7 +617,7 @@ const SIGNAL_HALO_CLEARANCE = 0.25;
  * is showing, from the foot of the mast out along its facing, down the approach to the
  * stop line and past it, narrow under the head and widening as it goes, as the beam of a
  * lens tilted down at the traffic falls on the road. */
-const SIGNAL_THROW_LENGTH = 10;
+export const SIGNAL_THROW_LENGTH = 10;
 const SIGNAL_THROW_WIDTH = 5.4;
 /** From the mast to the throw's middle: it starts a little in front of the mast. */
 const SIGNAL_THROW_REACH = 0.4 + SIGNAL_THROW_LENGTH / 2;
@@ -640,6 +640,43 @@ export const SIGNAL_LIGHT_FADE_SECONDS = 0.35;
 function fadeIn(age: number): number {
   const t = Math.min(1, Math.max(0, age / SIGNAL_LIGHT_FADE_SECONDS));
   return t * t * (3 - 2 * t);
+}
+
+const SIGNAL_LIT: Record<SignalAspect, THREE.Color> = {
+  red: new THREE.Color(LIT_COLORS[0]),
+  amber: new THREE.Color(LIT_COLORS[1]),
+  green: new THREE.Color(LIT_COLORS[2]),
+};
+
+/**
+ * The colour of the light a head casts at `timeSeconds`, into `target`: the aspect's,
+ * crossed from the one before over SIGNAL_LIGHT_FADE_SECONDS. What the pool on the road and
+ * the real light in the nearest heads (lampLightRig.ts) both show, so the two never
+ * disagree for a frame.
+ */
+export function signalLightColor(signal: TrafficSignal, timeSeconds: number, target: THREE.Color): THREE.Color {
+  const timing = signalAspectTiming(signal, timeSeconds);
+  return target.copy(SIGNAL_LIT[timing.previous]).lerp(SIGNAL_LIT[timing.aspect], fadeIn(timing.age));
+}
+
+/** Where a head's light comes from: the middle of its face, a hand's breadth out in front
+ * of it so its own housing never shades what it lights. */
+export function signalLightPosition(signal: TrafficSignal): { x: number; y: number; z: number } {
+  const out = HEAD_FORWARD + HEAD_SPEC.depth / 2 + 0.25;
+  return {
+    x: signal.x + Math.sin(signal.yaw) * out,
+    y: (signal.y ?? 0) + HOUSING_Y,
+    z: signal.z + Math.cos(signal.yaw) * out,
+  };
+}
+
+/** Where on the ground a head's light is aimed: the middle of its throw. */
+export function signalLightAim(signal: TrafficSignal): { x: number; y: number; z: number } {
+  return {
+    x: signal.x + Math.sin(signal.yaw) * SIGNAL_THROW_REACH,
+    y: signal.y ?? 0,
+    z: signal.z + Math.cos(signal.yaw) * SIGNAL_THROW_REACH,
+  };
 }
 
 const signalFloat = (value: number) => value.toFixed(4);

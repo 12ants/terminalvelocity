@@ -19,6 +19,7 @@ import { LAMP_POOL_RADIUS, LAMP_POOL_REACH, lampPoolFalloff, lampStrike, NO_SIGN
 import { lampLensPosition, type LampPlacement } from './streetLights';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { NO_SIGN_LIGHT_HEIGHT, type NoSignPlacement } from './noSigns';
+import { SIGNAL_THROW_LENGTH, signalLightAim, signalLightPosition, type TrafficSignal } from '@/world/roads/trafficLights';
 
 export const MAX_LIGHT_SHADOWS = 3;
 /** A light this low would throw a shadow to infinity; past this it just ends. */
@@ -43,6 +44,8 @@ export interface LightShadowSource {
   poolX: number;
   poolZ: number;
   radius: number;
+  /** How much light there is to take away, against a street lamp's 1. */
+  strength?: number;
 }
 
 /** Whatever stands in the light and should throw a shadow of it. */
@@ -95,13 +98,36 @@ export function signShadowSources(signs: readonly NoSignPlacement[]): LightShado
   }));
 }
 
+/** A signal head's light is a lens's, not a lamp's: its shadow is a lighter one, over
+ * the throw it casts down the lane. */
+const SIGNAL_SHADOW_STRENGTH = 0.45;
+
+/** A traffic signal head's light: the middle of its face, over its throw. */
+export function trafficSignalShadowSources(signals: readonly TrafficSignal[]): LightShadowSource[] {
+  return signals.map((signal) => {
+    const from = signalLightPosition(signal);
+    const aim = signalLightAim(signal);
+    return {
+      ...(signal.id ? { id: signal.id } : {}),
+      x: from.x,
+      z: from.z,
+      lightY: from.y,
+      poolX: aim.x,
+      poolZ: aim.z,
+      radius: SIGNAL_THROW_LENGTH / 2,
+      strength: SIGNAL_SHADOW_STRENGTH,
+    };
+  });
+}
+
 /**
  * The shadow `caster` throws on the ground by `source`: straight away from the light, its
  * length d·h / (H − h) for a light of height H, clamped. Null outside the pool, or
  * standing right under the light.
  */
 export function lightShadow(source: LightShadowSource, caster: LightShadowCaster): LightShadow | null {
-  const strength = lampPoolFalloff(Math.hypot(caster.x - source.poolX, caster.z - source.poolZ), source.radius);
+  const strength = lampPoolFalloff(Math.hypot(caster.x - source.poolX, caster.z - source.poolZ), source.radius)
+    * (source.strength ?? 1);
   if (strength <= 0) return null;
   const dx = caster.x - source.x;
   const dz = caster.z - source.z;

@@ -1144,7 +1144,10 @@ detail lives in `logs/`; this is the standing summary.
   walk lenses carry a standing or walking figure; a refuge island on a signalled crossing
   has a mast with a head each way. The light cast is a soft throw down the approach lane
   (the far-side head's dimmer, a walk signal's a small kerb pool) that fades 0.35 s
-  between colours as the lens snaps, and the lit lens lights its own hood and face.
+  between colours as the lens snaps, and the lit lens lights its own hood and face. Like the
+  street lamps they cast real light and shadow: the vehicle heads share the lamps' four
+  shadow-casting spot lights (at most two of them), lit in the colour each head shows,
+  and join the shadow decals on the tier without shadow maps.
 - Neon signs (`world/buildings/neonSigns.ts`) hang on the fascia of the shopfront each
   shop POI gives its building, one per wall, and that fascia is left unlettered. A
   building drawn without one gets its sign on the wall nearest the shop, above the

@@ -85,6 +85,32 @@ design. A bus 1.9 m off the centreline clears the head by more than half a metre
   hood's outside red. It is chained under the LOD fade, which wraps `onBeforeCompile`
   rather than replacing it.
 
+## Real light and shadow, like the street lamps (follow-up)
+
+"Have them cast light and shadow like the street lights." The lamps do it two ways, and
+the signals now take part in both:
+
+- **Real lights** (`lampLightRig.ts`). The four shadow-casting spot lights that move to
+  the lamps and lit boards nearest the player now consider the vehicle heads too
+  (`world.getTrafficSignals()`, the standing heads; a knocked-over one drops out as a
+  lamp does). A head's light comes from just in front of its face, aimed at the middle
+  of its throw. Its colour is `signalLightColor`, the same function the pool on the road
+  uses, so the two never disagree mid-fade. It is written every frame rather than on
+  assignment, so a red that turns green relights the waiting body without the shadow map
+  being redrawn. 9 cd, 16 m: a first try at 4.5 lit the ground too faintly for the
+  shadow in it to show.
+- **Heads may take at most two of the four lights** (`MAX_SIGNAL_LIGHTS`, a per-group cap
+  added to `selectLights`). A junction is four masts among its lamps; ranked by distance
+  alone, all four lights went to signals and the lamps round a junction stopped shading
+  anything. A group past its cap does not set the hand-over fade, since it would never
+  have had the light.
+- **Shadow decals** (`lightShadows.ts`, the tier without shadow maps):
+  `trafficSignalShadowSources` adds each head over its throw, at 0.45 of a lamp's
+  strength (`LightShadowSource.strength`).
+
+Walk signals are not given real lights: their light is a small kerb pool, and every
+light they took would be one a lamp did not have.
+
 ## Trade-offs and things left undone
 
 - No junction crossing is painted between the new walk signals (the zebra planner works
@@ -101,9 +127,15 @@ design. A bus 1.9 m off the centreline clears the head by more than half a metre
 pnpm check      # lint 0 errors (224 warnings, all pre-existing); typecheck clean;
                 # Vitest 343 files, 4047 passed, 3 skipped
 @lean slice     # 11 passed (6.7m), browser pointed at /opt/pw-browsers/chromium
+# after the real-light follow-up:
+pnpm check      # lint 0 errors (224 pre-existing warnings); Vitest 343 files, 4050 passed, 3 skipped
+@lean slice     # 11 passed (8.4m)
 ```
 
 ## Follow-ups
 
 - Paint a crossing between each junction's walk signals.
 - Walk heads on the refuge islands, for walkers waiting halfway.
+- The real signal lights recolour the facades and the road they reach as well as the
+  bodies, which is what a real light does; it was not tuned against the cinematic tier's
+  baked lamp map, which does not know the signals.

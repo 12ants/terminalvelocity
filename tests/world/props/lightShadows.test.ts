@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createLightShadows, lampShadowSources, lightShadow, MAX_LIGHT_SHADOWS, signShadowSources,
-  type LightShadowSource,
+  trafficSignalShadowSources, type LightShadowSource,
 } from '@/world/props/lightShadows';
 
 const lamp: LightShadowSource = { x: 0, z: 0, lightY: 8, poolX: 0, poolZ: 2.5, radius: 15 };
@@ -38,6 +38,23 @@ describe('shadow sources', () => {
     const [board] = signShadowSources([{ x: 3, z: 4, yaw: 0, color: 0xff2d95, poster: 0, seed: 0 }]);
     expect(board.lightY).toBeGreaterThan(2.3);
     expect([board.x, board.z]).toEqual([3, 4]);
+  });
+});
+
+describe('traffic signal shadows', () => {
+  it('lights from the head, over its throw down the lane, and shades lighter than a lamp', () => {
+    const [source] = trafficSignalShadowSources([{ id: 'sig', x: 0, z: 0, y: 0.1, yaw: 0, group: 0, offsetSeconds: 0 }]);
+    expect(source.id).toBe('sig');
+    expect(source.lightY).toBeGreaterThan(3);
+    // Facing +z: the pool is out along it.
+    expect(source.poolZ).toBeGreaterThan(3);
+    const standing = { x: 0.5, z: 4, y: 0.1, radius: 0.3, height: 1.75 };
+    const fromSignal = lightShadow(source, standing);
+    const fromLamp = lightShadow({ ...source, strength: undefined }, standing);
+    expect(fromSignal).not.toBeNull();
+    expect(fromSignal!.strength).toBeCloseTo(fromLamp!.strength * 0.45, 5);
+    // Away from the head.
+    expect(fromSignal!.dirZ).toBeGreaterThan(0);
   });
 });
 
