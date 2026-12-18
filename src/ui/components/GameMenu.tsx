@@ -64,6 +64,8 @@ interface GameMenuProps {
   /** Whether the save was written. */
   onSaveGame: (slot: number) => boolean;
   onLoadGame: (slot: number) => void;
+  autosave: SavedGame | null;
+  onLoadAutosave: () => void;
   onSettings: () => void;
   /** Absent outside dev mode. */
   onDevTools?: () => void;
@@ -238,6 +240,8 @@ export function GameMenu(props: GameMenuProps) {
           onSave={(slot) => { if (props.onSaveGame(slot)) setJustSaved(slot); }}
           onLoad={props.onLoadGame}
           justSaved={justSaved}
+          autosave={props.autosave}
+          onLoadAutosave={props.onLoadAutosave}
         />
       ))}
       <Item icon="settings" label="Settings" onClick={props.onSettings} />

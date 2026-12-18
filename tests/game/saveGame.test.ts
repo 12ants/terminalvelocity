@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clearResume, loadSaveSlots, normalizeSavedGame, prepareLoad, readResume, RESUME_STORAGE_KEY,
+  AUTOSAVE_STORAGE_KEY, clearResume, loadAutosave, loadSaveSlots, normalizeSavedGame, writeAutosave, prepareLoad, readResume, RESUME_STORAGE_KEY,
   SAVE_SLOT_COUNT, SAVE_SLOTS_STORAGE_KEY, writeResume, writeSaveSlot, type SavedGame,
 } from '@/game/saveGame';
 import { STORY_ENGINE_STORAGE_KEY } from '@/story/storyEngine';
@@ -135,6 +135,39 @@ describe('loading a slot', () => {
     expect(readResume(storage)).toBeNull();
     expect(readResume(memoryStorage({ [RESUME_STORAGE_KEY]: '{"place":{"lng":18}}' }))).toBeNull();
     expect(readResume(memoryStorage({ [RESUME_STORAGE_KEY]: 'nope' }))).toBeNull();
+  });
+});
+
+describe('the autosave', () => {
+  it('starts absent, and reads back what was written', () => {
+    const storage = memoryStorage();
+    expect(loadAutosave(storage, scope)).toBeNull();
+    expect(writeAutosave(storage, game())).toBe(true);
+    expect(loadAutosave(storage, scope)).toEqual(game());
+  });
+
+  it('is kept apart from the slots: writing it leaves every slot as it was', () => {
+    const storage = memoryStorage();
+    writeSaveSlot(storage, scope, 0, game({ area: 'Slussen' }));
+    writeAutosave(storage, game({ area: 'Nacka' }));
+    expect(loadSaveSlots(storage, scope)[0]?.area).toBe('Slussen');
+    expect(loadSaveSlots(storage, scope).slice(1)).toEqual([null, null]);
+    expect(loadAutosave(storage, scope)?.area).toBe('Nacka');
+  });
+
+  it('reads as absent when it is not a whole save, and says when storage refuses it', () => {
+    expect(loadAutosave(memoryStorage({ [AUTOSAVE_STORAGE_KEY]: 'nope' }), scope)).toBeNull();
+    expect(loadAutosave(memoryStorage({ [AUTOSAVE_STORAGE_KEY]: '{"place":{"lng":18}}' }), scope)).toBeNull();
+    expect(writeAutosave({ setItem: () => { throw new Error('quota'); } }, game())).toBe(false);
+  });
+
+  it('loads through prepareLoad like a slot', () => {
+    const storage = memoryStorage();
+    writeAutosave(storage, game());
+    const saved = loadAutosave(storage, scope);
+    expect(saved && prepareLoad(storage, scope, saved)).toBe(true);
+    expect(readResume(storage)).toEqual({ place: game().place, timeOfDay: game().timeOfDay });
+    expect(JSON.parse(storage.store.get(STORY_ENGINE_STORAGE_KEY) ?? 'null')).toEqual(game().story);
   });
 });
 

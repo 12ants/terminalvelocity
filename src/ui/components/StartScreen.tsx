@@ -30,6 +30,9 @@ interface TitleScreenProps {
   /** The save slots, which LOAD GAME lists. */
   saveSlots: ReadonlyArray<SavedGame | null>;
   onLoadGame: (slot: number) => void;
+  /** The autosave, which LOAD GAME lists above the slots. */
+  autosave: SavedGame | null;
+  onLoadAutosave: () => void;
   /** Opens the map, on Stockholm, to pick any place to start at. */
   onPickOnMap: () => void;
   onSettings: (trigger: HTMLElement) => void;
@@ -54,7 +57,7 @@ interface TitleScreenProps {
  * afterwards drives the game rather than pressing a button that is no longer there.
  */
 export function TitleScreen({
-  ready, hasProgress, onStartIntro, onStartOver, saveSlots, onLoadGame, onPickOnMap, onSettings,
+  ready, hasProgress, onStartIntro, onStartOver, saveSlots, onLoadGame, autosave, onLoadAutosave, onPickOnMap, onSettings,
   onRoadTrip, playerName, inviteRoom,
 }: TitleScreenProps) {
   const [view, setView] = useState<TitleView>(inviteRoom ? 'multiplayer' : 'main');
@@ -64,13 +67,13 @@ export function TitleScreen({
   const loading = ready ? null : (
     <div className="start-loading-bar" role="progressbar" aria-label="Loading the city"><span /></div>
   );
-  const hasSaves = saveSlots.some(Boolean);
+  const hasSaves = autosave !== null || saveSlots.some(Boolean);
 
   if (view === 'load') {
     return (
       <nav className="start-screen is-title" aria-label="Load game">
         <p className="start-screen-heading">LOAD GAME</p>
-        <SaveSlots slots={saveSlots} onLoad={onLoadGame} />
+        <SaveSlots slots={saveSlots} onLoad={onLoadGame} autosave={autosave} onLoadAutosave={onLoadAutosave} />
         <BackButton onClick={() => setView('main')} />
       </nav>
     );

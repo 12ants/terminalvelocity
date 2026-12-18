@@ -94,3 +94,35 @@ test('a game saved from the menu loads back from the title screen at the place i
   await expect(page.getByRole('navigation', { name: 'How to play' })).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Title' })).toHaveCount(0);
 });
+
+test('hiding the tab autosaves, and the autosave loads back from the title screen at that place', async ({ page }) => {
+  test.setTimeout(600_000);
+  await gotoMap(page);
+  await page.getByRole('dialog').getByRole('button', { name: 'Gamla Stan' }).click();
+  await expect.poll(async () => (await snapshot(page))?.mode, { timeout: 30_000 }).toBe('foot');
+  const saved = (await snapshot(page))?.person;
+
+  // The tab hidden, as a switch to another app does: the autosave is written then, not a
+  // minute later on the timer.
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.evaluate(() => { delete (document as { visibilityState?: unknown }).visibilityState; });
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('button', { name: 'Save & load' }).click();
+  await expect(page.getByRole('button', { name: 'Load autosave' })).toBeVisible();
+  // Nothing was written over a manual slot.
+  await expect(page.getByRole('button', { name: 'Load slot 1' })).toBeDisabled();
+
+  await gotoTitleScreen(page);
+  await page.getByRole('button', { name: 'Load game' }).click();
+  await page.getByRole('button', { name: 'Load autosave' }).click();
+
+  await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: WORLD_READY_TIMEOUT });
+  await expect.poll(async () => {
+    const person = (await snapshot(page))?.person;
+    return Math.hypot((person?.x ?? 0) - (saved?.x ?? 0), (person?.z ?? 0) - (saved?.z ?? 0));
+  }, { timeout: 150_000 }).toBeLessThan(20);
+  await expect(page.getByRole('navigation', { name: 'Title' })).toHaveCount(0);
+});

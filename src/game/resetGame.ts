@@ -14,7 +14,7 @@ import { STORY_ENGINE_STORAGE_KEY } from '@/story/storyEngine';
 import { STAMINA_SAVE_STORAGE_KEY } from '@/game/player/staminaSave';
 import { PLACE_SAVE_STORAGE_KEY } from '@/game/places/placeSave';
 import { INVENTORY_SAVE_STORAGE_KEY } from '@/game/inventory/inventorySave';
-import { RESUME_STORAGE_KEY, SAVE_SLOTS_STORAGE_KEY } from './saveGame';
+import { AUTOSAVE_STORAGE_KEY, RESUME_STORAGE_KEY, SAVE_SLOTS_STORAGE_KEY } from './saveGame';
 
 export const TERMINALVELOCITY_STORAGE_KEYS: readonly string[] = [
   RENDER_OPTIONS_STORAGE_KEY,
@@ -24,6 +24,7 @@ export const TERMINALVELOCITY_STORAGE_KEYS: readonly string[] = [
   PLACE_SAVE_STORAGE_KEY,
   INVENTORY_SAVE_STORAGE_KEY,
   SAVE_SLOTS_STORAGE_KEY,
+  AUTOSAVE_STORAGE_KEY,
   RESUME_STORAGE_KEY,
 ];
 
@@ -64,7 +65,8 @@ function removeKeys(storage: Pick<Storage, 'removeItem'>, keys: readonly string[
  * The keys that hold the player's progress through the game rather than how they like to
  * play it: the start screen's NEW GAME erases these and keeps the settings, render options
  * and camera dials, which a player starting over has no reason to set again. The save
- * slots stay too (saveGame.ts): they are what a player kept on purpose to come back to.
+ * slots stay too (saveGame.ts): they are what a player kept on purpose to come back to; so
+ * does the autosave, the way back from a NEW GAME pressed by mistake.
  */
 export const TERMINALVELOCITY_PROGRESS_STORAGE_KEYS: readonly string[] = [
   STORY_ENGINE_STORAGE_KEY,
