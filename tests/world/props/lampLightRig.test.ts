@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 
-import { createLampLightRig, enableLampShadows, LAMP_SHADOW_LAYER, selectLampLights, selectLights } from '@/world/props/lampLightRig';
+import {
+  createLampLightRig, enableLampShadows, LAMP_SHADOW_LAYER, MAX_SIGNAL_LIGHTS, selectLampLights, selectLights,
+} from '@/world/props/lampLightRig';
+import { SIGNAL_CYCLE_SECONDS, SIGNAL_GREEN_SECONDS, type TrafficSignal } from '@/world/roads/trafficLights';
 import type { NoSignPlacement } from '@/world/props/noSigns';
 import type { LampPlacement } from '@/world/props/streetLights';
 
@@ -33,6 +36,45 @@ describe('selectLights', () => {
   it('ranks lamps and boards together by distance', () => {
     const picks = selectLights([[lamp(20, 0), lamp(5, 0)], [board(2, 0), board(50, 0)]], 0, 0, 3);
     expect(picks.map(({ group, index }) => [group, index])).toEqual([[1, 0], [0, 1], [0, 0]]);
+  });
+
+  it('holds a capped group to its share, and fades by the first candidate that could have had one', () => {
+    const lamps = [lamp(10, 0), lamp(30, 0), lamp(40, 0)];
+    const heads = [{ x: 1, z: 0 }, { x: 2, z: 0 }, { x: 3, z: 0 }, { x: 4, z: 0 }];
+    const picks = selectLights([lamps, heads], 0, 0, 4, [4, 2]);
+    expect(picks.map(({ group, index }) => [group, index])).toEqual([[1, 0], [1, 1], [0, 0], [0, 1]]);
+    // The heads past their cap do not count as where the light runs out: the lamp at 40 m
+    // does, so the one at 30 m still has most of its light.
+    expect(picks[3].weight).toBeGreaterThan(0.3);
+    // Uncapped, the four nearest are all heads.
+    expect(selectLights([lamps, heads], 0, 0, 4).every(({ group }) => group === 1)).toBe(true);
+  });
+});
+
+describe('traffic signals on the lamp lights', () => {
+  const head = (x: number, z: number): TrafficSignal => ({ id: `s${x}`, x, z, y: 0, yaw: Math.PI / 2, group: 0, offsetSeconds: 0 });
+
+  it('lights the nearest heads in the colour they show, from in front of the face, and keeps lamps for the rest', () => {
+    const rig = createLampLightRig();
+    const heads = [head(1, 0), head(2, 0), head(3, 0)];
+    const lamps = [lamp(8, 0), lamp(9, 0)];
+    rig.update(lamps, 0, 0, 1, [], 1, heads);
+    // The heads stand at x 1..3, the lamps at 8 and 9.
+    const onHeads = rig.lights.filter((light) => light.intensity > 0 && light.position.x < 5);
+    expect(onHeads).toHaveLength(MAX_SIGNAL_LIGHTS);
+    // Green at 1 s: the light is green, and in front of its head (facing +x).
+    const green = onHeads[0];
+    expect(green.color.g).toBeGreaterThan(green.color.r);
+    expect(green.position.x).toBeGreaterThan(1.3);
+    expect(green.target.position.x).toBeGreaterThan(green.position.x);
+    expect(rig.lights.filter((light) => light.intensity > 0)).toHaveLength(4);
+    // Red half a cycle on, with nothing moved: the colour follows the aspect every frame.
+    const moved = rig.update(lamps, 0, 0, 1, [], SIGNAL_GREEN_SECONDS + 5, heads);
+    expect(moved).toBe(false);
+    expect(green.color.r).toBeGreaterThan(green.color.g);
+    // By day, nothing.
+    rig.update([lamp(8, 0)], 0, 0, 0, [], SIGNAL_CYCLE_SECONDS, heads);
+    expect(rig.lights.every((light) => light.intensity === 0)).toBe(true);
   });
 });
 
