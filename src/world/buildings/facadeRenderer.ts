@@ -989,7 +989,7 @@ interface StreetArtPlacement extends StreetArtRecord {
 }
 
 /** Every street-level mural the records place (streetArt.ts), with its wall. */
-export function collectStreetArt(buildings: TerminalVelocityFacadeBuilding[]): StreetArtPlacement[] {
+function collectStreetArt(buildings: TerminalVelocityFacadeBuilding[]): StreetArtPlacement[] {
   const murals: StreetArtPlacement[] = [];
   for (const building of buildings) {
     for (const wall of building.walls) {

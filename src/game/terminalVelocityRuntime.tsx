@@ -329,7 +329,7 @@ import { freecamMove, integrateFreecamLook, seedFreecamLook } from '@/game/freec
 import {
   applyLookDelta, createLookState, recentreLook, steerWalker, type LookState,
 } from '@/game/player/lookControls';
-import { GTA_VEHICLES, MAX_GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
+import { GTA_VEHICLE_LAYOUT, GTA_VEHICLES, MAX_GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { instantiateGtaVehicleScene } from '@/game/vehicles/gtaVehicleModel';
 import { setCamperCutaway } from '@/game/vehicles/winnebagoModel';
 import {
@@ -347,7 +347,8 @@ import {
 } from '@/game/vehicles/vehicleLightRig';
 import {
   instantiateTrafficScene, prepareTrafficModel, resolveTrafficCellSpot, trafficCellHasCar, trafficCellKey,
-  TRAFFIC_CELL_SIZE, TRAFFIC_MODELS, type TrafficSpot,
+  TRAFFIC_CELL_SIZE, TRAFFIC_DESPAWN_RADIUS, TRAFFIC_MIN_PLAYER_DISTANCE, TRAFFIC_MODELS, TRAFFIC_SPAWN_INTERVAL_MS,
+  TRAFFIC_SPAWN_RADIUS, TRAFFIC_TARGET, type TrafficSpot,
 } from '@/game/vehicles/trafficVehicles';
 import { createCrtTelevision, type CrtTelevision } from '@/game/crtTelevision/crtTelevision';
 import { crtTelevisionSpots, pickCrtSpot } from '@/game/crtTelevision/crtTelevisionPlacement';
@@ -369,6 +370,7 @@ import {
 import { createAutoDriveRerouter } from '@/game/vehicles/autoDriveReroute';
 import { senseForAutoDrive } from '@/game/vehicles/autoDriveSensor';
 import type { TransformHistory } from './renderInterpolation';
+import { wrapAngle } from '@/world/angle';
 
 export interface RuntimeStatus {
   source: WorldSource;
@@ -795,39 +797,6 @@ const DRIVER_BUTTON_LIFT = 0.12;
 const CABIN_LENS_TAU = 0.7;
 
 /**
- * Per gta11 vehicle: where the player steps out, relative to its origin (`side` to its
- * left, which is the driver's door, `back` along its length); how near its origin a walker
- * has to be to get in; how far ahead of the player it is parked when spawned; and how high
- * the ENTER button floats over it. The airplane is left behind the wing rather than under
- * it, and parked further off because its wings are six metres across.
- */
-const GTA_VEHICLE_LAYOUT: Record<GtaVehicleKind, {
-  side: number; back: number; reach: number; spawnAhead: number; buttonLift: number;
-}> = {
-  sedan: { side: 1.9, back: 0, reach: 3.4, spawnAhead: 5.5, buttonLift: 1.8 },
-  helicopter: { side: 2.3, back: 0, reach: 4.2, spawnAhead: 7, buttonLift: 2 },
-  airplane: { side: 1.4, back: -2.6, reach: 4.4, spawnAhead: 8, buttonLift: 2.5 },
-  // Parked far enough off that its four-metre nose is clear of the player.
-  winnebago: { side: 2.2, back: 0, reach: 3.4, spawnAhead: 8, buttonLift: 3.2 },
-  // The library models, ambient or spawned from the garage. The spawn-ahead is a floor:
-  // a longer model is parked further off (applySpawnVehicle). Reach and button height are
-  // a saloon's.
-  traffic: { side: 1.9, back: 0, reach: 3.4, spawnAhead: 6, buttonLift: 1.8 },
-};
-
-/**
- * The ambient parked cars (trafficVehicles.ts): how many stand in the world at once, how
- * near and far from the player they are kept, and how often one is added. Sparse by design:
- * a handful of parked cars along the streets, streamed in and out as the player moves so the
- * body count stays bounded.
- */
-const TRAFFIC_TARGET = 7;
-const TRAFFIC_SPAWN_RADIUS = 170;
-const TRAFFIC_DESPAWN_RADIUS = 240;
-const TRAFFIC_MIN_PLAYER_DISTANCE = 18;
-const TRAFFIC_SPAWN_INTERVAL_MS = 900;
-
-/**
  * Getting into or out of the game's own car as a sequence of boxman clips (vehicleMoves.ts),
  * framed on the car. The gta11 vehicles have their own, driven by the seat, entrance and
  * door markers in their GLBs (gtaVehicleInteraction.ts).
@@ -921,10 +890,6 @@ interface PeerSeatOffer {
 /** Where the touch RIDE button floats: over a peer's vehicle, which has no Object3D of its
  * own on this page that the runtime holds. */
 const _peerSeatAnchor = new THREE.Object3D();
-
-function wrapAngle(radians: number): number {
-  return Math.atan2(Math.sin(radians), Math.cos(radians));
-}
 
 /**
  * Door reach is measured in 3D so an aircraft overhead cannot be boarded. `entrance` is

@@ -14,9 +14,9 @@ export const BLACK_SHEET = '#2F3336';
 /** Grey concrete tile. */
 export const GREY_TILE = '#5A5F63';
 /** Patinated copper green on Stockholm churches and civic mansards. */
-export const COPPER_GREEN = '#5F8A78';
+const COPPER_GREEN = '#5F8A78';
 /** Zinc / sheet-metal grey for barrel-vault halls and mansards. */
-export const ZINC_SHEET = '#626C74';
+const ZINC_SHEET = '#626C74';
 
 /** Unmapped pitched roofs, by share. */
 const PITCHED_ROOF_SWATCHES: ReadonlyArray<{ color: string; share: number }> = [

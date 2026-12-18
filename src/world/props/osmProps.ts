@@ -34,7 +34,7 @@ export interface OsmPropDefinition {
 }
 
 /** Instanced geometry recipes for outdoor OpenFreeMap POI street props. */
-export const OSM_PROP_DEFINITIONS: readonly OsmPropDefinition[] = [
+const OSM_PROP_DEFINITIONS: readonly OsmPropDefinition[] = [
   // Bollard: dark steel post + silver reflective collar
   { kinds: ['bollard'], geometry: () => new THREE.CylinderGeometry(0.08, 0.09, 0.9, 8), color: 0x2e3438, y: 0.45 },
   { kinds: ['bollard'], part: 'band', geometry: () => new THREE.CylinderGeometry(0.085, 0.085, 0.14, 8), color: 0xd9dde0, roughness: 0.35, y: 0.72 },
@@ -154,7 +154,6 @@ export interface ParkedCarPlacement {
 const PARKING_AREA_KINDS = new Set(['parking', 'garages']);
 const MAX_PARKED_CARS = 48;
 const CAR_BAY_WIDTH = 2.75;
-const CAR_BAY_LENGTH = 5.4;
 const CAR_ROW_SPACING = 16;
 const CAR_CLEAR_RADIUS = 1.9;
 
@@ -335,8 +334,6 @@ export function createParkedCarInstances(cars: readonly ParkedCarPlacement[]): T
   group.add(bodies, cabins, chassis);
   return group;
 }
-
-export { CAR_BAY_LENGTH };
 
 export type PlaygroundEquipmentKind = 'tower' | 'swings' | 'seesaw' | 'sandbox';
 

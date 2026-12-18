@@ -16,6 +16,7 @@ import { BUS_FLOOR_Y, BUS_INTERIOR_HALF_LENGTH, BUS_INTERIOR_HALF_WIDTH } from '
 import type { CameraMode } from './cameraModes';
 import type { CameraSettings } from './cameraSettings';
 import type { GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
+import { wrapAngle } from '@/world/angle';
 
 /**
  * Framing distances for one kind of body. Every mode's numbers were tuned around a
@@ -120,11 +121,6 @@ export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
     targetUp: 0.4, chaseUp: 7.6, cinematicUp: 5,
   },
 };
-
-/** The signed equivalent of `radians` in (-pi, pi]. */
-export function wrapAngle(radians: number): number {
-  return Math.atan2(Math.sin(radians), Math.cos(radians));
-}
 
 /**
  * Which body the camera follows, named for what it is to the camera rather than for what

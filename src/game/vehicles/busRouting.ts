@@ -13,6 +13,7 @@ import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import { BUS_DIMENSIONS } from './busGeometry';
 import { isBusDrivableKind, PIER_KIND } from '@/world/roads/roadStyle';
+import { wrapAngle } from '@/world/angle';
 
 /**
  * A junction: the merged position of every road point the snap below folded together
@@ -530,7 +531,7 @@ export function findRoute(graph: RoadGraph, startLocal: LocalPoint, destLocal: L
  * not. Comfortably under BUS_CORNER_CUT (3m), the distance the bus is already allowed to
  * cut inside a corner, so nothing here makes the ride leave the carriageway.
  */
-export const PATH_SIMPLIFY_TOLERANCE = 2.5;
+const PATH_SIMPLIFY_TOLERANCE = 2.5;
 
 /**
  * Ramer-Douglas-Peucker: drops every vertex within `tolerance` of the straight line
@@ -629,11 +630,6 @@ export const BUS_MIN_CORNER_SPEED = 2.5;
 export const BUS_CREEP_SPEED = 0.5;
 /** How close to the path's end counts as arrived, in meters. */
 export const RIDE_ARRIVAL_EPSILON = 0.3;
-
-/** Signed angle difference wrapped into (-π, π]. */
-function wrapAngle(radians: number): number {
-  return Math.atan2(Math.sin(radians), Math.cos(radians));
-}
 
 /**
  * Precomputed speed plan for one route. `vertexSpeed[i]` is the fastest the bus

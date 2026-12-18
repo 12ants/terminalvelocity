@@ -18,10 +18,8 @@ import type {
 } from '@/world/types';
 import {
   clipBuildingsToArea,
-  isStorefrontPoi,
   normalizeMapLibreFeatures,
   normalizeMapLibreFeaturesInSlices,
-  resolveOutdoorPoiKind,
   type BuildingClipArea,
 } from './maplibreNormalize';
 import { vectorTileDecodeClient } from './vectorTileDecodeClient';
@@ -30,10 +28,7 @@ import { fetchTileFeatures } from './vectorTileSource';
 export type { MapLibreFeature } from './vectorTileSource';
 export {
   clipBuildingsToArea,
-  isStorefrontPoi,
   normalizeMapLibreFeatures,
-  normalizeMapLibreFeaturesInSlices,
-  resolveOutdoorPoiKind,
   type BuildingClipArea,
 };
 

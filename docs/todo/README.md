@@ -10,7 +10,6 @@ struck through where it stands until the file is next tidied.
 
 | File | What is in it |
 | --- | --- |
-| [Hosting](hosting.md) | Vercel project setup and the osmik.se domain. |
 | [Performance](performance.md) | Frame time, build slices, draw calls, shadows, measurement gaps. |
 | [Loading and streaming](loading-and-streaming.md) | First load, the tile and snapshot caches, Hills reloads. |
 | [Known gaps](known-gaps.md) | Structural debts: the runtime file, the e2e sandbox, heuristics. |

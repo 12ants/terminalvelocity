@@ -18,7 +18,7 @@ export const SIDEWALK_REACH = 6;
 const ALONG = Math.cos((30 * Math.PI) / 180);
 /** Of a path's length, the share that must run beside a carriageway. A sidewalk turns the
  * corner at each end of its block, and those metres point across the street. */
-export const SIDEWALK_SHARE = 0.6;
+const SIDEWALK_SHARE = 0.6;
 /** Metres between the points a path is tested at. */
 const STEP = 4;
 

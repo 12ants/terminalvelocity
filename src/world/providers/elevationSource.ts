@@ -254,7 +254,7 @@ export interface ElevationLoadOptions {
   innerCenter?: { x: number; z: number };
 }
 
-export function normalizeLoadOptions(
+function normalizeLoadOptions(
   cellOrOptions: number | ElevationLoadOptions,
   defaultInnerCenter?: { x: number; z: number },
 ): ElevationLoadOptions {

@@ -66,7 +66,7 @@ export interface TerrainSettings {
  * relief the kind table was written for.
  */
 export type TerrainReach = 'nature' | 'green' | 'all';
-export const TERRAIN_REACHES: readonly TerrainReach[] = ['nature', 'green', 'all'];
+const TERRAIN_REACHES: readonly TerrainReach[] = ['nature', 'green', 'all'];
 
 export const DEFAULT_TERRAIN_SETTINGS: TerrainSettings = { enabled: true, scale: 1, slope: 6, reach: 'all', elevation: 1 };
 
@@ -77,7 +77,7 @@ export const TERRAIN_SCALE_RANGE = { min: 0.2, max: 8, step: 0.1 } as const;
 export const TERRAIN_SLOPE_RANGE = { min: 0, max: 24, step: 0.5 } as const;
 /** Past 2 the steepest streets in the data (Söder's, at about 1 in 6) pass what the bus
  * can climb. */
-export const TERRAIN_ELEVATION_RANGE = { min: 0, max: 2, step: 0.25 } as const;
+const TERRAIN_ELEVATION_RANGE = { min: 0, max: 2, step: 0.25 } as const;
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -274,7 +274,7 @@ export function terrainClearanceFor(
  * comparisons per segment. The whole loop runs on squared distances and takes its one
  * square root at the end.
  */
-export function distanceToRing(ring: readonly LocalPoint[], x: number, z: number, limit: number): number {
+function distanceToRing(ring: readonly LocalPoint[], x: number, z: number, limit: number): number {
   let best = limit;
   let bestSquared = limit * limit;
   for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
@@ -473,7 +473,7 @@ function tallestClearanceAt(
   return height;
 }
 
-export function terrainHeightAtXZ(x: number, z: number, terrain: TerrainClearance[]): number {
+function terrainHeightAtXZ(x: number, z: number, terrain: TerrainClearance[]): number {
   return tallestClearanceAt(x, z, terrain);
 }
 
@@ -686,7 +686,7 @@ export function terrainReliefAtIndexed(point: LocalPoint, index: TerrainIndex): 
 /** The ground under (x, z) from either form of the profile: a bare clearance list (the flat
  * world's relief alone, as fixtures and older callers hold it) or an index, which carries
  * the elevation too. */
-export function groundAtXZ(x: number, z: number, terrain: readonly TerrainClearance[] | TerrainIndex): number {
+function groundAtXZ(x: number, z: number, terrain: readonly TerrainClearance[] | TerrainIndex): number {
   return isTerrainIndex(terrain) ? terrainHeightAtXZIndexed(x, z, terrain) : tallestClearanceAt(x, z, terrain);
 }
 

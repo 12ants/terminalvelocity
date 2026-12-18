@@ -11,10 +11,6 @@ This file is the canonical home of the working agreements and commands. Read
 performance model, then [`docs/PROGRESS.md`](docs/PROGRESS.md) for what
 exists and [`docs/todo/`](docs/todo/README.md) for what does not, a file per topic.
 
-[`PROJECT_ANATOMY.md`](PROJECT_ANATOMY.md) is a generated file map with line counts and token
-estimates (tiles and `.glb` models omitted); use it to find files and to see which are too
-big to read whole. It is a snapshot, so regenerate it rather than trust it after big moves.
-
 ## Approach
 
 - Read existing files before writing. Don't re-read unless changed.

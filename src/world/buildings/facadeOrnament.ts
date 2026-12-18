@@ -281,13 +281,13 @@ export function ornamentUnit(value: string): number {
 
 /** Bounds of a building's dressing against its period's recipe: 0.35 is a block with its
  * ornament stripped in a renovation, 1.6 one dressed past its neighbours. */
-export const RICHNESS_RANGE = [0.35, 1.6] as const;
+const RICHNESS_RANGE = [0.35, 1.6] as const;
 /** Share of light-trimmed buildings painted with darker dressing instead. */
 const DARK_TRIM_CHANCE = 0.22;
 
 /** A building's own dressing multiplier on its recipe's chances, stable per building.
  * Squared toward the middle so most blocks stay near the norm and the extremes are rare. */
-export function buildingRichness(unit: (key: string) => number): number {
+function buildingRichness(unit: (key: string) => number): number {
   const t = unit('richness');
   const eased = t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
   return lerp(RICHNESS_RANGE[0], RICHNESS_RANGE[1], eased);

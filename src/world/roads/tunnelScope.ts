@@ -16,9 +16,9 @@ import type { WorldRoad } from '@/world/types';
 
 /** A passage is a short way: an archway is a building deep, a garage ramp a little more.
  * Anything longer under buildings is a road tunnel with housing built over it. */
-export const PASSAGE_MAX_LENGTH = 60;
+const PASSAGE_MAX_LENGTH = 60;
 /** How much of a way's length must lie under buildings for it to be a passage. */
-export const PASSAGE_BUILDING_FRACTION = 0.5;
+const PASSAGE_BUILDING_FRACTION = 0.5;
 /** Spacing of the points a way is tested at, metres. */
 const SAMPLE_STEP = 2;
 

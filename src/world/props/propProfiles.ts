@@ -113,7 +113,7 @@ const KINDS: Record<PropKind, KindProfile> = {
  * shelter's panels and a fountain's basin are already the size they are drawn at, and a
  * railing is a wall along the lane that a wider one would stand in.
  */
-export const HITBOX_MARGIN: Readonly<Record<PropKind, number>> = {
+const HITBOX_MARGIN: Readonly<Record<PropKind, number>> = {
   'street-light': 0.21,
   'traffic-signal': 0.18,
   mast: 0.2,

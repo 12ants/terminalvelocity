@@ -78,10 +78,22 @@ const urls = import.meta.glob<string>('../../assets/models/vehicles/*.glb', {
 });
 
 /** Road kinds a car may be parked along: the drivable carriageways, not paths or steps. */
-export const TRAFFIC_ROAD_KINDS = new Set([
+const TRAFFIC_ROAD_KINDS = new Set([
   'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'service',
   'living_street', 'road',
 ]);
+
+/**
+ * The ambient parked cars: how many stand in the world at once, how
+ * near and far from the player they are kept, and how often one is added. Sparse by design:
+ * a handful of parked cars along the streets, streamed in and out as the player moves so the
+ * body count stays bounded.
+ */
+export const TRAFFIC_TARGET = 7;
+export const TRAFFIC_SPAWN_RADIUS = 170;
+export const TRAFFIC_DESPAWN_RADIUS = 240;
+export const TRAFFIC_MIN_PLAYER_DISTANCE = 18;
+export const TRAFFIC_SPAWN_INTERVAL_MS = 900;
 
 /** The side of the world the ambient cars are seeded on, in metres. A cell either has a
  * parked car or does not, decided from its coordinates alone, so the same street keeps the
@@ -90,10 +102,6 @@ export const TRAFFIC_CELL_SIZE = 80;
 
 export function trafficCellKey(cx: number, cz: number): string {
   return `${cx}:${cz}`;
-}
-
-export function trafficCellCoords(x: number, z: number, cell = TRAFFIC_CELL_SIZE): { cx: number; cz: number } {
-  return { cx: Math.floor(x / cell), cz: Math.floor(z / cell) };
 }
 
 /** A stable 32-bit hash of a cell and a salt: the seed for every deterministic choice. */
@@ -289,7 +297,7 @@ const HULL_CLEARANCE = 0.18;
  * default body, every body is scaled to the same 1.75 m) in the driving pose, 1.0 m. */
 export const SEATED_HEAD_HEIGHT = 1.0;
 /** Clearance kept between that head and the roof. */
-export const SEATED_HEADROOM = 0.06;
+const SEATED_HEADROOM = 0.06;
 
 const _box = new THREE.Box3();
 const _size = new THREE.Vector3();

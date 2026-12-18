@@ -10,7 +10,7 @@ export const STREAM_RESTREAM_DISTANCE = 520;
  * drive covers between restreams, so that drive streams as often as it did; over the
  * 283 m diagonal of a 200 m block, so lapping one never does.
  */
-export const RESTREAM_MIN_TRAVEL = 300;
+const RESTREAM_MIN_TRAVEL = 300;
 /**
  * Metres from the last snapshot's centre past which a restream goes ahead however little
  * the player travelled: well inside the 1200 m its roads are drawn to, so a player who

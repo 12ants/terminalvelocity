@@ -383,7 +383,7 @@ export function splatLampLight(
  * texel rectangle from the remaining active sources. Leaves `coverageRadius` untouched so
  * knocking lamps down makes the street darker rather than reverting it to flat night fill.
  */
-export function extinguishLampLight(map: LampLightMap, id: string): boolean {
+function extinguishLampLight(map: LampLightMap, id: string): boolean {
   const { rect, data, sources, active } = map;
   let dirtyC0 = rect.size;
   let dirtyC1 = -1;

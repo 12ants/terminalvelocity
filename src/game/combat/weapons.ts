@@ -9,6 +9,8 @@
  * heading is a turn to the left. Pitch is up from the horizontal.
  */
 
+import { wrapAngle } from '@/world/angle';
+
 export type WeaponKind = 'crowbar' | 'pistol' | 'shotgun';
 
 /** The order the number keys and the touch button walk through. */
@@ -200,10 +202,6 @@ export function meleeTargets(
 
 /** Metres above or below the swing's height a target's centre may be and still be hit. */
 const MELEE_VERTICAL_REACH = 1.1;
-
-export function wrapAngle(radians: number): number {
-  return Math.atan2(Math.sin(radians), Math.cos(radians));
-}
 
 function hash01(seed: number): number {
   // Integer hash (a variant of Thomas Wang's), folded into [0, 1).

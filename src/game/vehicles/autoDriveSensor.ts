@@ -23,10 +23,10 @@ import {
 /** Metres along the side lines: far enough to see past a bus and room to come back in. */
 const SIDE_RANGE = 32;
 
-export const OBSTACLES = CATEGORY_CAR | CATEGORY_BUS | CATEGORY_TRAINS | CATEGORY_PILL;
+const OBSTACLES = CATEGORY_CAR | CATEGORY_BUS | CATEGORY_TRAINS | CATEGORY_PILL;
 /** Beside the route, where the car would go to pass, the walls and the street furniture
  * count too: that line is not the road the route was planned along. */
-export const PASS_OBSTACLES = OBSTACLES | CATEGORY_BUILDINGS | CATEGORY_PROPS;
+const PASS_OBSTACLES = OBSTACLES | CATEGORY_BUILDINGS | CATEGORY_PROPS;
 
 const origin = new THREE.Vector3();
 const direction = new THREE.Vector3();

@@ -89,12 +89,6 @@ export function* tonedGroundPlaneGeometryJob(
   return geometry;
 }
 
-/** `tonedGroundPlaneGeometryJob` run to the end. */
-export function tonedGroundPlaneGeometry(density: DensityGrid | null, anchorX: number, anchorZ: number): THREE.PlaneGeometry {
-  const job = tonedGroundPlaneGeometryJob(density, anchorX, anchorZ);
-  for (let step = job.next(); ; step = job.next()) if (step.done) return step.value;
-}
-
 /** The bare ground's material: white, so the vertex colours are its tone. The lamps light
  * the verge as well as the road: without their pools here, a pool would stop dead at the
  * kerb, as if painted onto the asphalt. */

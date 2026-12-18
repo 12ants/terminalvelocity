@@ -163,7 +163,7 @@ interface FacadeRecordContext {
 
 /** Furthest a wall looks for something to walk on, in choosing where the door goes: a
  * detached house's set-back behind its garden, not across the next block. */
-export const DOOR_ACCESS_REACH = 40;
+const DOOR_ACCESS_REACH = 40;
 /** Metres of walk a metre of ground over or under a wall's floor costs it, in choosing
  * the door's wall: a door at grade on the side street beats one up six steps on the main
  * one. */

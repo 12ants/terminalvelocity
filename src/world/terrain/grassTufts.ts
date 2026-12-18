@@ -62,7 +62,7 @@ const CAMERA_REACH = 20;
 
 /** The grass field: half-metre texels, 48 m a side, 6 m past the outer ring's lattice for
  * the strips coming in to be worked out before they are reached. */
-export const GRASS_FIELD = { size: 96, texel: 0.5 } as const;
+const GRASS_FIELD = { size: 96, texel: 0.5 } as const;
 
 /** Metres a blade's root is sunk into the ground, under the centimetres a filtered
  * height differs from the mesh it stands on. */

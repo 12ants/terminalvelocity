@@ -39,7 +39,7 @@ type PavingTag = 'paving' | 'street' | 'path';
 
 /** The widest strip between a pavement and a facade that is paved over: a front garden
  * deeper than this is a garden, and a door in it gets its own walk instead. */
-export const FRONTAGE_GAP = 4;
+const FRONTAGE_GAP = 4;
 /** Furthest a door's own walk runs to the pavement: a forecourt, not a front lawn. Past
  * this, a door is the footpaths' (stage two). */
 export const DOOR_PAVING_REACH = 12;
@@ -48,7 +48,7 @@ export const DOOR_PAVING_REACH = 12;
 const OVERLAP = 0.5;
 /** Half the width of a door's walk: a stoop is up to 1.8m wide, and a walk narrower than
  * it reads as a path that stops short. */
-export const DOOR_WALK_HALF_WIDTH = 1;
+const DOOR_WALK_HALF_WIDTH = 1;
 /** A wall shorter than this is a jog in the footprint, and its neighbours' strips cover it. */
 const MIN_FRONTAGE_WALL = 1.5;
 /** Points along a wall the gap is measured at, as fractions of its length. */

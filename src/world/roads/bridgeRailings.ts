@@ -33,7 +33,7 @@ const RAILING_START_LIFT = 1.2;
 export const RAILING_FULL_LIFT = 2;
 /** The steel post-and-rail railing's own ramp, which the parapets round a tunnel cutting
  * keep (tunnelGeometry.ts): a cutting's edge is a drop from the first half metre. */
-export const STEEL_RAILING_RAMP = { start: 0.5, full: 1.6 } as const;
+const STEEL_RAILING_RAMP = { start: 0.5, full: 1.6 } as const;
 
 /**
  * Below this length a tagged bridge is not given a railing end to end: OSM maps every

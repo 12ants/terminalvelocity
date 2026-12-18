@@ -20,7 +20,7 @@ import {
 } from './landmarkGeometry';
 import { createPbrSpecularGlossinessPlugin } from './pbrSpecularGlossiness';
 
-export const MAPBOX_LANDMARKS_TILESET = 'mapbox.mapbox-3dbuildings-v1-meshopt';
+const MAPBOX_LANDMARKS_TILESET = 'mapbox.mapbox-3dbuildings-v1-meshopt';
 const MAX_CONCURRENT_FETCHES = 4;
 const RAW_CACHE_LIMIT = 32;
 

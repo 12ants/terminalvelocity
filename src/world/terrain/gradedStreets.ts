@@ -37,7 +37,7 @@ export function gradingStreets(roads: readonly GradedRoad[]): GradingStreet[] {
   return streets;
 }
 
-export function* gradeElevationUnderRoadsJob(
+function* gradeElevationUnderRoadsJob(
   elevation: WorldElevation,
   roads: readonly GradedRoad[],
 ): Generator<void, WorldElevation, void> {

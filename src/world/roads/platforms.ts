@@ -35,7 +35,7 @@ import type { SidewalkPiece } from './sidewalks';
 
 /** How far from a track's centreline the middle of a platform's edge may lie and still be
  * its edge: a platform edge stands 1.6-1.9 m off the centre of the track beside it. */
-export const TRACK_REACH = 3.2;
+const TRACK_REACH = 3.2;
 /** A platform's top over the rail heads beside it, by the kind of line. A train's floor is
  * 1 m over them; a step of a few centimetres up into it, rather than a climb from the
  * ballast. Trams and light rail are low-floor, a step over the street. */

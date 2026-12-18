@@ -296,13 +296,11 @@ import {
 
 export {
   atGradeCarriagewayTest,
-  atGradeCarriagewayTestJob,
   buildRoadGeometry,
-  roadDeckSamples,
   roadRenderOrder,
   roadSurfaceElevation,
 } from '@/world/build/geometry/roadGeometry';
-export { PAVED_PATH_MIN_DENSITY, PEDESTRIAN_STREET_WIDTH, repavePaths } from '@/world/build/geometry/repave';
+export { PEDESTRIAN_STREET_WIDTH, repavePaths } from '@/world/build/geometry/repave';
 export { buildBuildingGeometry, buildRoofGeometry } from '@/world/build/geometry/buildingGeometry';
 export { buildShallowsGeometry, buildShorelineGeometry } from '@/world/build/geometry/shoreGeometry';
 export { MAX_BUILDING_DRAW_DISTANCE, MAX_TERRAIN_DRAW_DISTANCE } from '@/world/build/geometry/groundGeometry';

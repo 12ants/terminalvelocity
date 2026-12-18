@@ -24,7 +24,7 @@ export const OUTLINE_PARTS_COVER = 0.8;
 /** How far off the ground a part must start to be treated as floating. */
 export const FLOAT_CLEARANCE = 3;
 /** Minimum vertical thickness for a floating part to be kept; thinner slivers are data noise. */
-export const MIN_ELEVATED_THICKNESS = 1;
+const MIN_ELEVATED_THICKNESS = 1;
 const SAMPLES = 8;
 const CELL = 64;
 /** Coverage samplings between yields, as in the overlap pass. */
@@ -46,7 +46,7 @@ function isOutline(building: WorldBuilding): boolean {
 }
 
 /** How high a part starts over the ground, metres. */
-export function partFloor(building: WorldBuilding): number {
+function partFloor(building: WorldBuilding): number {
   if (typeof building.minHeight === 'number' && Number.isFinite(building.minHeight) && building.minHeight > 0) {
     return building.minHeight;
   }

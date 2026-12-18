@@ -62,7 +62,7 @@ export interface SurfaceWays {
   lifted: Array<{ road: WorldRoad; points: LocalPoint[]; raised: boolean }>;
 }
 
-export function surfaceLayerOf(road: WorldRoad): SurfaceLayer {
+function surfaceLayerOf(road: WorldRoad): SurfaceLayer {
   const family = getRoadFamily(road.kind);
   const override = roadSurfaceOverride(road.surface);
   if (override === 'cobble' && family !== 'major') return 'cobble';

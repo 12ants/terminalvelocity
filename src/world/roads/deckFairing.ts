@@ -20,7 +20,7 @@ import { hypot2 } from '@/world/hypot';
 /** Half the length of deck a sample is averaged over, metres: long enough that a hump
  * between two piers is read as a hump rather than as the deck's shape, short enough that a
  * real arch (Västerbron's is about 200 m between its springings) keeps its crest. */
-export const FAIR_REACH = 30;
+const FAIR_REACH = 30;
 /** The most a sample is lowered, metres. Raising is free (a dip filled in costs nothing);
  * lowering is held to this, and to nothing at all inside a span lifted to clear a way under
  * it, where every centimetre is headroom. */

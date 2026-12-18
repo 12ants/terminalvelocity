@@ -22,6 +22,7 @@ import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/in
 import { LAMP_HALO_MIN_SCREEN, LAMP_HALO_RENDER_ORDER } from '@/world/props/lampHalos';
 import { isPointOnAnyRoad } from './roadClearance';
 import type { StopLine } from './roadMarkings';
+import { wrapAngle } from '@/world/angle';
 
 type SignalAspect = 'red' | 'amber' | 'green';
 
@@ -349,10 +350,6 @@ export interface RouteSignalStop {
  * two are at least that far apart by construction. */
 const ROUTE_SIGNAL_TOLERANCE = 12;
 const ROUTE_SIGNAL_AXIS_TOLERANCE = 0.4;
-
-function wrapAngle(radians: number): number {
-  return Math.atan2(Math.sin(radians), Math.cos(radians));
-}
 
 /**
  * Every point along `path` where it passes a signal head facing the direction of

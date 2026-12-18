@@ -38,7 +38,7 @@ const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
  */
 let templatePromise: Promise<string> | null = null;
 
-export function resolveTileTemplate(): Promise<string> {
+function resolveTileTemplate(): Promise<string> {
   if (templatePromise) return templatePromise;
   templatePromise = (async () => {
     const response = await fetch(TILE_INDEX_URL);

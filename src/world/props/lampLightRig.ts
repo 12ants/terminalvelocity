@@ -38,7 +38,7 @@ import { evaluateLightFlicker, flickerSpecForPosition, flickerSpecForSeed } from
  * default layer, so the main camera still sees them and the lamps shade only them. */
 export const LAMP_SHADOW_LAYER = 3;
 /** How many lamps carry a real light. */
-export const REAL_LAMP_LIGHTS = 4;
+const REAL_LAMP_LIGHTS = 4;
 /** Past this a lamp gets no light however few there are nearer: its pool is far enough off
  * that a shadow in it is a few pixels. */
 const MAX_LIGHT_DISTANCE = 60;

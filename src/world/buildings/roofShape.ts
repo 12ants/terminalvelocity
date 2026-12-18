@@ -74,7 +74,7 @@ const PITCHED_MIN_RISE = 1.6;
 /** Tallest ridge drawn over the eaves for ordinary houses, for bounding volumes. */
 export const PITCHED_MAX_RISE = 4;
 /** Tallest pyramidal spire drawn over a church or worship tower. */
-export const SPIRE_MAX_RISE = 12;
+const SPIRE_MAX_RISE = 12;
 const SKILLION_MAX_RISE = 2.6;
 const ROUND_MAX_RISE = 4.2;
 const ROUND_SEGMENTS = 6;

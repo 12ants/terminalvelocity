@@ -49,7 +49,7 @@ function trafficLength(variant: number | null): number {
 }
 
 /** How many people the vehicle a ride shows carries. */
-export function rideCapacity(kind: string | null, variant: number | null): number {
+function rideCapacity(kind: string | null, variant: number | null): number {
   return seatCapacity(kind, kind === 'traffic' ? trafficLength(variant) : undefined);
 }
 

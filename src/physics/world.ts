@@ -150,7 +150,7 @@ const REGROUND_IGNORE = 0.05;
  * it — matched to the solver's own slop so the two do not fight. */
 const GROUND_CONTACT_SLOP = 0.01;
 // Enough to recover a shallow penetration or climb a road ramp, below a deck's thickness.
-export const GROUND_SURFACE_REACH = 0.3;
+const GROUND_SURFACE_REACH = 0.3;
 /** How far apart ground samples are taken when marching a ray. Half a metre resolves
  * every landuse step this world has (the tallest is under four metres) without turning a
  * wheel cast into dozens of samples. */
@@ -169,7 +169,7 @@ const DEFAULT_SWEEP_THRESHOLD = 50;
  * Momentum, not force: what decides whether a bollard survives is how much the thing
  * hitting it weighs and how fast it is going, and that product is exactly an impulse.
  */
-export function breakAwayIfStruck(anchored: RigidBody, striker: RigidBody, approach: number): boolean {
+function breakAwayIfStruck(anchored: RigidBody, striker: RigidBody, approach: number): boolean {
   const anchorImpulse = anchored.userData.anchorImpulse;
   const propMass = anchored.userData.mass;
   if (typeof anchorImpulse !== 'number' || typeof propMass !== 'number') return false;

@@ -11,6 +11,8 @@
  * changes nothing about where a peer is drawn.
  */
 
+import { wrapAngle } from '@/world/angle';
+
 export interface Snapshot {
   /** Local receive time, ms. The sender's clock is never trusted or compared. */
   t: number;
@@ -39,10 +41,6 @@ const MAX_SNAPSHOTS = 16;
 /** A jump this far between samples is a teleport, not motion: draw it as a cut instead of
  * a streak across the city. */
 export const TELEPORT_METERS = 60;
-
-export function wrapAngle(radians: number): number {
-  return Math.atan2(Math.sin(radians), Math.cos(radians));
-}
 
 function lerp(a: number, b: number, f: number): number {
   return a + (b - a) * f;
