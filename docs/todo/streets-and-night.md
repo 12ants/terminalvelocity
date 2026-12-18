@@ -108,9 +108,14 @@ From `logs/2026-11-28-crashable-street.md`:
   on the performance tier a board glows but throws no pool. Their glow, and the traffic
   signals' halos and pools, compile their programs at the first dusk, not in the warm-up
   (both start hidden, as the lamp halos do).
-- The signals' road pools are flat quads 8 cm over the ground the mast stands on. Where
-  the carriageway is lifted more than that over its verge (a deck, a ramp), the pool is
-  under the road and does not show.
+- The signals' road throws are flat quads 8 cm over the ground the mast stands on. Where
+  the carriageway is lifted more than that over its verge (a deck, a ramp), the throw is
+  under the road and does not show; a throw over a kerb lies flat through the kerb's step.
+- A junction's walk signals have no crossing painted between them: the zebra planner
+  (`roadCrossings.ts`) places crossings where a mapped footway meets a street, and does
+  not know about the junction's signal search.
+- The far-side and island heads are not read by the bus (`busCorridor.ts` finds its
+  signals itself, without islands), which needs none of them to stop correctly.
 - With the neon off, the shopfronts' own fascia lettering is the only signage, dimmed
   and broken on purpose. Turning neon back on is `DEFAULT_WORLD_FEATURES.neonSigns`.
 - The music starts at the first press anywhere, not with the film itself, because the
