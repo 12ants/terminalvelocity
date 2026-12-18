@@ -2969,8 +2969,10 @@ describe('Three.js world geometry', () => {
     };
     // The commit already replayed the clock, so a junction is lit on its first frame
     // rather than showing every lens dark until the next tick.
+    // Two heads to a signal (front and far side): signal 2, the crossing street's first,
+    // has its front head at instance 4.
     const first = brightness(0);
-    const second = brightness(2);
+    const second = brightness(4);
     expect(Math.max(first, second)).toBeGreaterThan(Math.min(first, second));
 
     world.setAnimationTime(17);

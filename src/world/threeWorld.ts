@@ -83,6 +83,8 @@ import {
   createTrafficLights,
   findCrossingSignalsJob,
   findTrafficSignalsJob,
+  findSignalJunctionsJob,
+  junctionPedestrianSignalsJob,
   PEDESTRIAN_SIGNAL_TOP,
   SIGNAL_FOOTPRINT,
   SIGNAL_TOP,
@@ -3627,6 +3629,9 @@ export function createThreeWorld(
           dirX: crossing.place.dirX,
           dirZ: crossing.place.dirZ,
           hasIsland: crossing.island !== null,
+          ...(crossing.island ? {
+            island: { x: crossing.island.x, z: crossing.island.z, dirX: crossing.island.dirX, dirZ: crossing.island.dirZ },
+          } : {}),
         });
       }
       // The pavement run on to the facades that stand just behind it, out to the doors set
@@ -4825,26 +4830,37 @@ export function createThreeWorld(
       // The side traffic keeps to, read off the whole snapshot's carriageways rather than
       // the street's few, and right where they say too little to tell.
       const side = (yield* inferDrivingSideJob(data.roads)) ?? 'right';
-      const junctionSignals = yield* findTrafficSignalsJob(
+      const { signals: junctionSignals, junctions } = yield* findSignalJunctionsJob(
         streetRoads(),
         Math.min(MAX_TRAFFIC_SIGNALS, effective.streetLightInstances),
         side,
       );
       const nearCrossings = context.crossings.filter((site) => withinDrawDistance(site, atX, atZ, propBuildRadius));
+      const canPlaceSignal = (x: number, z: number) => !isInsideAnyBuilding(x, z, data.buildings)
+        && !isInAnyWater(x, z, data.water)
+        && !occupancy.paved(x, z);
       const crossingResult = nearCrossings.length
         ? yield* findCrossingSignalsJob(
           streetRoads(),
           junctionSignals,
           Math.min(MAX_CROSSING_SIGNALS, effective.streetLightInstances),
           side,
-          {
-            crossings: nearCrossings,
-            canPlace: (x, z) => !isInsideAnyBuilding(x, z, data.buildings)
-              && !isInAnyWater(x, z, data.water)
-              && !occupancy.paved(x, z),
-          },
+          { crossings: nearCrossings, canPlace: canPlaceSignal },
         )
         : { vehicleSignals: [], pedestrianSignals: [], stopLines: [] };
+      // A junction's walk signals, after its own masts and the crossings' so they keep
+      // clear of both. Two per crossing, four crossings a junction: on the same budget as
+      // the vehicle heads, twice over.
+      const junctionWalkSignals = junctions.length
+        ? yield* junctionPedestrianSignalsJob(
+          junctions,
+          junctionSignals.concat(crossingResult.vehicleSignals),
+          streetRoads(),
+          Math.min(MAX_TRAFFIC_SIGNALS * 2, effective.streetLightInstances),
+          canPlaceSignal,
+        )
+        : [];
+      const walkSignals = crossingResult.pedestrianSignals.concat(junctionWalkSignals);
       const allSignals = junctionSignals.concat(crossingResult.vehicleSignals);
       if (allSignals.length) {
         const signalIdOf = placedIds('traffic-signal');
@@ -4859,9 +4875,9 @@ export function createThreeWorld(
         target.add(street.trafficLights.group);
         street.props.push(...trafficSignalProps(street.trafficLights.group, grounded, atX, atZ));
       }
-      if (crossingResult.pedestrianSignals.length) {
+      if (walkSignals.length) {
         const pedIdOf = placedIds('pedestrian-signal');
-        const groundedPed = standOnGround(crossingResult.pedestrianSignals, streetGroundAt)
+        const groundedPed = standOnGround(walkSignals, streetGroundAt)
           .map((signal) => ({ ...signal, id: pedIdOf(signal) }));
         for (const head of groundedPed) occupancy.occupy(head.x, head.z, SIGNAL_FOOTPRINT, 'signal', { top: PEDESTRIAN_SIGNAL_TOP });
         street.pedestrianSignals = createPedestrianSignals(groundedPed);

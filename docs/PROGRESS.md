@@ -1136,6 +1136,15 @@ detail lives in `logs/`; this is the standing summary.
   white, a soft glow comes up round it (one additive batch per lens position, only the lit
   heads drawn), and each head throws the colour it shows onto the road over its stop line
   as an additive pool that changes with the aspect; none of it is drawn by day.
+  Since 2026-12-18 (`docs/logs/2026-12-18-traffic-lights.md`) a head is a housing on a
+  bordered backplate with a hood over each flat lens, hung on brackets in front of its
+  mast, one vertex-coloured geometry; every junction mast carries a far-side head on its
+  back for the traffic beyond the junction; signalled junctions have walk signals at both
+  ends of each crossing (green for the first 8 s of the parallel traffic's green), the
+  walk lenses carry a standing or walking figure; a refuge island on a signalled crossing
+  has a mast with a head each way. The light cast is a soft throw down the approach lane
+  (the far-side head's dimmer, a walk signal's a small kerb pool) that fades 0.35 s
+  between colours as the lens snaps, and the lit lens lights its own hood and face.
 - Neon signs (`world/buildings/neonSigns.ts`) hang on the fascia of the shopfront each
   shop POI gives its building, one per wall, and that fascia is left unlettered. A
   building drawn without one gets its sign on the wall nearest the shop, above the

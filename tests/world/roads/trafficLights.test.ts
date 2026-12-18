@@ -10,13 +10,17 @@ import {
   findCrossingSignals,
   findRouteSignalStops,
   findTrafficSignals,
+  findSignalJunctionsJob,
   findTrafficSignalsJob,
+  JUNCTION_WALK_SECONDS,
+  junctionPedestrianSignals,
   nextBlockingSignalStop,
   resolvePedestrianAspect,
   resolveSignalAspect,
   SIGNAL_AMBER_SECONDS,
   SIGNAL_CYCLE_SECONDS,
   SIGNAL_GREEN_SECONDS,
+  SIGNAL_LIGHT_FADE_SECONDS,
   type TrafficSignal,
 } from '@/world/roads/trafficLights';
 import type { LocalPoint, WorldRoad } from '@/world/types';
@@ -289,18 +293,21 @@ describe('createTrafficLights', () => {
       expect(mesh(name).visible).toBe(true);
       expect((mesh(name).material as THREE.ShaderMaterial).blending).toBe(THREE.AdditiveBlending);
     }
-    // The first head is green at 0 and the crossing one red: only those lenses glow.
-    const lit = (aspect: string, index: number) => mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(index);
+    // The first head is green at 0 and the crossing one red: only those lenses glow. Two
+    // heads to a signal, front and far side, so signal `i`'s front head is instance 2i.
+    const lit = (aspect: string, signal: number) => mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(signal * 2);
     expect([lit('red', 0), lit('amber', 0), lit('green', 0)]).toEqual([0, 0, 1]);
     expect([lit('red', 2), lit('amber', 2), lit('green', 2)]).toEqual([1, 0, 0]);
-    // The pool carries the colour shown, and changes with it.
-    const pool = (index: number) => {
+    // The pool carries the colour shown, and changes with it: one per head, signal i's
+    // front one at 2i.
+    const pool = (signal: number) => {
       const colors = mesh('pools').geometry.getAttribute('aPoolColor');
-      return [colors.getX(index), colors.getY(index), colors.getZ(index)];
+      return [colors.getX(signal * 2), colors.getY(signal * 2), colors.getZ(signal * 2)];
     };
     expect(pool(0)[1]).toBeGreaterThan(pool(0)[0]);
     expect(pool(2)[0]).toBeGreaterThan(pool(2)[1]);
-    batch.update(SIGNAL_CYCLE_SECONDS / 2);
+    // Past the change by more than the cast light's fade.
+    batch.update(SIGNAL_CYCLE_SECONDS / 2 + 1);
     expect(pool(0)[0]).toBeGreaterThan(pool(0)[1]);
     expect([lit('red', 0), lit('green', 0)]).toEqual([1, 0]);
     // On the ground ahead of the head, out along its facing, not at the mast.
@@ -319,12 +326,44 @@ describe('createTrafficLights', () => {
     expect(lens.color.r).toBe(1);
   });
 
+  it('switches the lens at once and fades the light it casts, the far side dimmer', () => {
+    const signals = findTrafficSignals(crossroads(), 64);
+    const batch = createTrafficLights(signals);
+    const mesh = (part: string) => batch.group.getObjectByName(`world:traffic-lights:${part}`) as THREE.InstancedMesh;
+    const pool = (slot: number) => {
+      const colors = mesh('pools').geometry.getAttribute('aPoolColor');
+      return new THREE.Color(colors.getX(slot), colors.getY(slot), colors.getZ(slot));
+    };
+    const glow = (slot: number) => mesh('housings').geometry.getAttribute('aHeadGlow').getX(slot);
+    // Signal 0 turns red at green + amber; a rebuild painting it mid-red shows red at once.
+    const redAt = SIGNAL_GREEN_SECONDS + SIGNAL_AMBER_SECONDS;
+    batch.update(redAt + 5);
+    const red = new THREE.Color(0xff2d1c);
+    expect(pool(0).r).toBeCloseTo(red.r, 5);
+    expect(pool(0).g).toBeCloseTo(red.g, 5);
+    expect(pool(1).r).toBeCloseTo(red.r * 0.5, 5);
+    expect(glow(0)).toBeCloseTo(red.r, 5);
+    // Back to the start of the cycle and on into green: the lens is green at once, the
+    // pool half way from red to green a moment after.
+    batch.update(SIGNAL_CYCLE_SECONDS);
+    batch.update(SIGNAL_CYCLE_SECONDS + SIGNAL_LIGHT_FADE_SECONDS / 2);
+    const lens = new THREE.Color();
+    mesh('green').getColorAt(0, lens);
+    expect(lens.g).toBeGreaterThan(0.9);
+    const green = new THREE.Color(0x2bff62);
+    expect(pool(0).g).toBeGreaterThan(red.g + 0.1);
+    expect(pool(0).g).toBeLessThan(green.g - 0.1);
+    batch.update(SIGNAL_CYCLE_SECONDS + SIGNAL_LIGHT_FADE_SECONDS + 0.01);
+    expect(pool(0).g).toBeCloseTo(green.g, 5);
+  });
+
   it('lights exactly one lens per head and repaints it when the aspect changes', () => {
     const batch = createTrafficLights(findTrafficSignals(crossroads(), 64));
     const lens = (aspect: string) => batch.group.getObjectByName(`world:traffic-lights:${aspect}`) as THREE.InstancedMesh;
-    const brightness = (mesh: THREE.InstancedMesh, index: number) => {
+    // Signal `i`'s front head is instance 2i.
+    const brightness = (mesh: THREE.InstancedMesh, signal: number) => {
       const color = new THREE.Color();
-      mesh.getColorAt(index, color);
+      mesh.getColorAt(signal * 2, color);
       return color.r + color.g + color.b;
     };
 
@@ -351,6 +390,7 @@ describe('createTrafficLights', () => {
     batch.setLit(0, false);
     for (const aspect of ['red', 'amber', 'green']) {
       expect(mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(0)).toBe(0);
+      expect(mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(1)).toBe(0);
     }
     const pool = mesh('pools').geometry.getAttribute('aPoolColor');
     expect([pool.getX(0), pool.getY(0), pool.getZ(0)]).toEqual([0, 0, 0]);
@@ -360,6 +400,134 @@ describe('createTrafficLights', () => {
       expect(mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(0)).toBe(0);
     }
     expect([pool.getX(0), pool.getY(0), pool.getZ(0)]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('signal heads', () => {
+  const instanceAt = (mesh: THREE.InstancedMesh, index: number) => {
+    const matrix = new THREE.Matrix4();
+    mesh.getMatrixAt(index, matrix);
+    const position = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    position.setFromMatrixPosition(matrix);
+    // decompose() calls an all-zero basis scale 1; the basis vectors' own length does not.
+    scale.setFromMatrixScale(matrix);
+    return { position, scale };
+  };
+
+  it('backs every junction head with a far-side head showing the same aspect the other way', () => {
+    const signals = findTrafficSignals(crossroads(), 64);
+    const batch = createTrafficLights(signals);
+    const mesh = (part: string) => batch.group.getObjectByName(`world:traffic-lights:${part}`) as THREE.InstancedMesh;
+    expect(mesh('housings').count).toBe(signals.length * 2);
+    expect(mesh('green').count).toBe(signals.length * 2);
+    expect(mesh('poles').count).toBe(signals.length);
+    batch.setNight(1);
+    batch.update(0);
+    const glow = (aspect: string, index: number) => mesh(`${aspect}-glow`).geometry.getAttribute('aLit').getX(index);
+    for (let index = 0; index < signals.length; index += 1) {
+      expect(glow('green', index * 2 + 1)).toBe(glow('green', index * 2));
+      expect(glow('red', index * 2 + 1)).toBe(glow('red', index * 2));
+      // In front of the mast and behind it, both clear of the pole.
+      const head = signals[index];
+      const front = instanceAt(mesh('housings'), index * 2).position;
+      const back = instanceAt(mesh('housings'), index * 2 + 1).position;
+      const along = (at: THREE.Vector3) => (at.x - head.x) * Math.sin(head.yaw) + (at.z - head.z) * Math.cos(head.yaw);
+      expect(along(front)).toBeGreaterThan(0.1);
+      expect(along(back)).toBeLessThan(-0.1);
+    }
+  });
+
+  it('gives a crossing head no far-side head, and no glow where it would be', () => {
+    const batch = createTrafficLights([signal({ kind: 'crossing', x: 5, z: 7 })]);
+    const mesh = (part: string) => batch.group.getObjectByName(`world:traffic-lights:${part}`) as THREE.InstancedMesh;
+    batch.setNight(1);
+    batch.update(1);
+    expect(instanceAt(mesh('housings'), 1).scale.length()).toBe(0);
+    expect(instanceAt(mesh('housings'), 0).scale.length()).toBeGreaterThan(0);
+    // Hidden, but still at the mast: not dragging the batch's bounds to the origin.
+    expect(instanceAt(mesh('housings'), 1).position.x).toBe(5);
+    expect(mesh('green-glow').geometry.getAttribute('aLit').getX(0)).toBe(1);
+    expect(mesh('green-glow').geometry.getAttribute('aLit').getX(1)).toBe(0);
+  });
+
+  it('draws flat lenses and one merged, vertex-coloured head', () => {
+    const batch = createTrafficLights([signal()]);
+    const lens = batch.group.getObjectByName('world:traffic-lights:red') as THREE.InstancedMesh;
+    const housing = batch.group.getObjectByName('world:traffic-lights:housings') as THREE.InstancedMesh;
+    expect(lens.geometry).toBeInstanceOf(THREE.CircleGeometry);
+    expect(housing.geometry.getAttribute('color')).toBeDefined();
+    expect((housing.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+  });
+
+  it('puts a figure in the walk lenses, a different one for each', () => {
+    const batch = createPedestrianSignals([{ x: 0, z: 6, yaw: Math.PI, offsetSeconds: 0 }]);
+    const map = (aspect: string) => ((batch.group.getObjectByName(`world:pedestrian-signals:${aspect}`) as THREE.InstancedMesh)
+      .material as THREE.MeshBasicMaterial).map as THREE.DataTexture;
+    expect(map('red')).toBeInstanceOf(THREE.DataTexture);
+    expect(map('green')).toBeInstanceOf(THREE.DataTexture);
+    const red = map('red').image.data as Uint8Array;
+    const green = map('green').image.data as Uint8Array;
+    expect(Math.max(...red)).toBe(255);
+    expect(Math.min(...red)).toBeLessThan(100);
+    expect(red).not.toEqual(green);
+  });
+});
+
+describe('junction walk signals', () => {
+  const junction = () => findSignalJunctionsJob(crossroads(), 64);
+  const run = <T,>(job: Generator<void, T, void>): T => {
+    let step = job.next();
+    while (!step.done) step = job.next();
+    return step.value;
+  };
+
+  it('never shows walk while the traffic being crossed has anything but red', () => {
+    for (const walksWith of [0, 1] as const) {
+      const crossed = signal({ group: (1 - walksWith) as 0 | 1, offsetSeconds: 7 });
+      const alongside = signal({ group: walksWith, offsetSeconds: 7 });
+      const walk = { offsetSeconds: 7, junctionGroup: walksWith };
+      let greenSeconds = 0;
+      for (let t = 0; t < SIGNAL_CYCLE_SECONDS * 2; t += 0.25) {
+        if (resolvePedestrianAspect(walk, t) !== 'green') continue;
+        greenSeconds += 0.25;
+        expect(resolveSignalAspect(crossed, t)).toBe('red');
+        expect(resolveSignalAspect(alongside, t)).toBe('green');
+      }
+      expect(greenSeconds).toBeCloseTo(JUNCTION_WALK_SECONDS * 2, 0);
+    }
+  });
+
+  it('stands a head at both ends of each of the four crossings, each facing the far kerb', () => {
+    const { signals, junctions } = run(junction());
+    expect(junctions).toHaveLength(1);
+    expect(junctions[0].axes[0].width).toBe(14);
+    const walk = junctionPedestrianSignals(junctions, signals, crossroads(), 64);
+    expect(walk).toHaveLength(8);
+    for (const head of walk) {
+      // On the pavement, clear of both streets, and of every vehicle mast.
+      expect(Math.abs(head.x) > 4.5 && Math.abs(head.z) > 7).toBe(true);
+      for (const mast of signals) expect(Math.hypot(mast.x - head.x, mast.z - head.z)).toBeGreaterThan(1.3);
+      // Facing back toward the street it stands beside.
+      const towardStreet = head.junctionGroup === 1
+        // Crossing the main road (east-west): faces north or south, across it.
+        ? -Math.sign(head.z) * Math.cos(head.yaw)
+        : -Math.sign(head.x) * Math.sin(head.yaw);
+      expect(towardStreet).toBeCloseTo(1, 5);
+      expect(head.offsetSeconds).toBe(junctions[0].offsetSeconds);
+    }
+    // Four across the main road walk with the side street, and four the other way.
+    expect(walk.filter((head) => head.junctionGroup === 1)).toHaveLength(4);
+  });
+
+  it('leaves a crossing without heads where one end cannot stand, and keeps to the limit', () => {
+    const { signals, junctions } = run(junction());
+    // Nothing north of the main road may hold a pole: the crossings over the side street
+    // still have both ends to the south, the ones over the main road have none.
+    const south = junctionPedestrianSignals(junctions, signals, crossroads(), 64, (_x, z) => z < 0);
+    expect(south.every((head) => head.z < 0)).toBe(true);
+    expect(south).toHaveLength(2);
+    expect(junctionPedestrianSignals(junctions, signals, crossroads(), 3)).toHaveLength(2);
   });
 });
 
@@ -417,6 +585,30 @@ describe('zebra crossing traffic lights', () => {
     const result = findCrossingSignals(divided, [], 32, 'right');
     expect(result.vehicleSignals).toHaveLength(2);
     expect(result.vehicleSignals[0].offsetSeconds).toBe(result.vehicleSignals[1].offsetSeconds);
+  });
+
+  it('stands a mast on the refuge island, between the crossing halves and clear of its lamp, with a head each way', () => {
+    const roads: WorldRoad[] = [{ id: 'ave', kind: 'primary', width: 12, points: [{ x: -120, z: 0 }, { x: 120, z: 0 }] }];
+    const site = { road: roads[0], x: 0, z: 0, dirX: 1, dirZ: 0, hasIsland: true, island: { x: 0, z: 0, dirX: 1, dirZ: 0 } };
+    const result = findCrossingSignals(roads, [], 32, 'right', { crossings: [site] });
+    const island = result.vehicleSignals.filter((head) => head.island);
+    expect(island).toHaveLength(1);
+    // On the centreline, at the end the lamp (at +2.3 along the island) does not take.
+    expect(island[0].z).toBe(0);
+    expect(island[0].x).toBeCloseTo(-2.3, 5);
+    expect(island[0].offsetSeconds).toBe(result.vehicleSignals[0].offsetSeconds);
+    // A crossing's kerb heads have no far-side head; the island's has one, lit with it.
+    const batch = createTrafficLights(result.vehicleSignals);
+    const glow = batch.group.getObjectByName('world:traffic-lights:green-glow') as THREE.InstancedMesh;
+    batch.setNight(1);
+    batch.update(1);
+    const at = result.vehicleSignals.indexOf(island[0]);
+    expect(glow.geometry.getAttribute('aLit').getX(at * 2 + 1)).toBe(1);
+    const kerb = result.vehicleSignals.findIndex((head) => !head.island);
+    expect(glow.geometry.getAttribute('aLit').getX(kerb * 2 + 1)).toBe(0);
+    // Without an island, no mast in the road.
+    const plain = findCrossingSignals(roads, [], 32, 'right', { crossings: [{ ...site, hasIsland: false, island: undefined }] });
+    expect(plain.vehicleSignals.some((head) => head.island)).toBe(false);
   });
 
   it('skips crossings right next to an already signalised road junction', () => {
