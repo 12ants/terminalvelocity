@@ -201,7 +201,7 @@ export function aliveCount(director: EnemyDirector): number {
   return count;
 }
 
-export function aliveCountByKind(director: EnemyDirector, kind: EnemyKind): number {
+function aliveCountByKind(director: EnemyDirector, kind: EnemyKind): number {
   let count = 0;
   for (const enemy of director.enemies) if (isAlive(enemy) && enemy.kind === kind) count += 1;
   return count;

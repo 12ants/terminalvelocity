@@ -13,9 +13,9 @@ const MAX_NAME_LENGTH = 20;
  * over for another app. The secret never appears in the client: it signs room joins on the
  * server, in api/realtime/auth.ts.
  */
-export const DEFAULT_APINATOR_APP_KEY = 'app_8ab6511499723ba27537e1adf63b181d4d4bfc3a';
-export const DEFAULT_APINATOR_CLUSTER = 'eu';
-export const AUTH_ENDPOINT = '/api/realtime/auth';
+const DEFAULT_APINATOR_APP_KEY = 'app_8ab6511499723ba27537e1adf63b181d4d4bfc3a';
+const DEFAULT_APINATOR_CLUSTER = 'eu';
+const AUTH_ENDPOINT = '/api/realtime/auth';
 
 export function apinatorConfig(env: { VITE_APINATOR_APP_KEY?: string; VITE_APINATOR_CLUSTER?: string }) {
   return {

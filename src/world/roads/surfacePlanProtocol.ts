@@ -94,7 +94,7 @@ export function packRuns(runs: readonly SurfaceWay[]): PackedRuns {
   return { meta, coords };
 }
 
-export function unpackRuns({ meta, coords }: PackedRuns): SurfaceWay[] {
+function unpackRuns({ meta, coords }: PackedRuns): SurfaceWay[] {
   const runs: SurfaceWay[] = [];
   let at = 0;
   for (let index = 0; index < meta.length; index += 4) {

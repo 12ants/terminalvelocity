@@ -30,9 +30,6 @@ export const ELEVATION_TILE_ZOOM = 13;
 /** Higher-resolution zoom for the nested inner elevation patch (2.44m/px at Stockholm,
  * 0.125m vertical step); falls back transparently to parent z13 tiles when unavailable. */
 export const ELEVATION_INNER_TILE_ZOOM = 14;
-/** Highest-resolution zoom for the Ultra inner elevation patch (1.22m/px at Stockholm,
- * 0.0625m vertical step); falls back to z14 then z13 outside LiDAR coverage. */
-export const ELEVATION_ULTRA_TILE_ZOOM = 15;
 export const ELEVATION_TILE_SIZE = 512;
 
 /** Spacing of the Ultra inner elevation grid, in metres. */
@@ -74,7 +71,7 @@ export const LOW_ELEVATION_CELL_SIZE = 64;
  * fell through the grid. Below it the grids keep the point read and the smoothing passes
  * they have always had, unchanged.
  */
-export const AREA_AVERAGE_MIN_CELL_SIZE = 48;
+const AREA_AVERAGE_MIN_CELL_SIZE = 48;
 
 /**
  * Half-width of the Coarse (Performance / Balanced) 16m inner elevation patch around the
@@ -100,7 +97,7 @@ const ELEVATION_SMOOTHING_PASSES = 2;
 
 /** Smoothing apron / passes suited to a tile zoom's vertical quantization step: z13 (0.25m)
  * needs two passes, z14 (0.125m) needs one light pass, z15+ (0.0625m) needs none. */
-export function elevationSmoothingPasses(zoom: number): number {
+function elevationSmoothingPasses(zoom: number): number {
   if (zoom <= ELEVATION_TILE_ZOOM) return ELEVATION_SMOOTHING_PASSES;
   if (zoom === ELEVATION_INNER_TILE_ZOOM) return 1;
   return 0;

@@ -135,7 +135,7 @@ interface RoadBounds { minX: number; maxX: number; minZ: number; maxZ: number }
  * 1,002 of its ground ways were humped more than 3 m over them; Venice's 242. A way that
  * really passes under another crosses it somewhere along both.
  */
-export const CROSSING_END_TOUCH = 0.5;
+const CROSSING_END_TOUCH = 0.5;
 
 function isAtEnd(distanceAlong: number, length: number): boolean {
   return distanceAlong <= CROSSING_END_TOUCH || distanceAlong >= length - CROSSING_END_TOUCH;
@@ -695,7 +695,7 @@ export type NodeLookup = (point: LocalPoint, excludeRoadIndex: number, vertex?: 
 /** Most a seam between ways meeting at a node is closed by, in meters (closeSeamsJob):
  * ways whose heights line up there, within a kerb's height. Up to 1.5 m was raised and
  * eased back until 2026-12-15, which bent a way up and down at a node it only crossed near. */
-export const SEAM_CLOSE_METERS = 0.3;
+const SEAM_CLOSE_METERS = 0.3;
 /**
  * The grade a closed seam is eased back along the lower way at. Raised at the node alone,
  * a seam of a decimetre on a way whose last segment is a decimetre long stood up as a 107%

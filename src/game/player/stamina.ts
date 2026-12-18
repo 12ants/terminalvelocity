@@ -62,7 +62,7 @@ export function collectStaminaItem(state: StaminaState): StaminaState {
 }
 
 /** Which notch of the meter `current` is on — see BALL.stamina.meterStep. */
-export function meterStep(current: number): number {
+function meterStep(current: number): number {
   return Math.floor(current / BALL.stamina.meterStep);
 }
 

@@ -36,7 +36,7 @@ function clean(value: number): number {
  * roads, and the fog showed where they stopped. Counted from STREAM_LEAD_FROM_SPEED, so
  * the lead grows from nothing rather than jumping in.
  */
-export const STREAM_LEAD_SECONDS = 7;
+const STREAM_LEAD_SECONDS = 7;
 /** The most of it: 1200 m of roads round the centre (MAX_TERRAIN_DRAW_DISTANCE), less
  * this, still reaches past the default 450 m sight line behind a player who brakes and
  * turns round before the next world is in. */

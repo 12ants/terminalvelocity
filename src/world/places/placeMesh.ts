@@ -247,7 +247,7 @@ const SLOPE_REACH = 0.5;
 
 /** The turn that lays something level onto the ground's slope at (x, z) of the place's
  * frame: the ground's normal there, as the four heights around the point give it. */
-export function slopeTiltAt(resolve: Resolver, x: number, z: number, out: THREE.Matrix4): THREE.Matrix4 {
+function slopeTiltAt(resolve: Resolver, x: number, z: number, out: THREE.Matrix4): THREE.Matrix4 {
   const height = (lx: number, lz: number) => {
     const world = rectToWorld(resolve.place.shop, lx, lz);
     return resolve.ground.groundAt(world.x, world.z);
@@ -635,7 +635,7 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
 }
 
 /** How a lit tube looks at `level` (0 dark, 1 full), and the light it throws. */
-export function tubeColors(level: number, tube: THREE.Color, pool: THREE.Color): void {
+function tubeColors(level: number, tube: THREE.Color, pool: THREE.Color): void {
   const dead = 0.12;
   tube.setRGB(dead + (TUBE_LIT.r - dead) * level, dead + (TUBE_LIT.g - dead) * level, dead + (TUBE_LIT.b - dead) * level);
   pool.copy(POOL_LIT).multiplyScalar(level * 0.55);

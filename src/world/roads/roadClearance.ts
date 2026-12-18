@@ -74,20 +74,13 @@ function roadSegments(roads: readonly WorldRoad[]): RoadSegment[] {
 
 const segmentBounds = (segment: RoadSegment) => boundsOfPoints([segment.a, segment.b]);
 
-const roadSegmentGrid = memoizedSpatialGrid<WorldRoad[], RoadSegment>(
-  roadSegments,
-  segmentBounds,
-  { cellMeters: CLEARANCE_CELL_METERS },
-);
-
 /**
  * Side of a cell of the grid `isPointOnAnyRoad` asks, in metres. Its query is a point
  * widened by a motorway's half-width, 24 m or more across, and at the block-sized cells
  * above it visited up to four of them, a city block of smoothed segments a vertex every
  * metre or two, to answer for a point. A pavement asks it at every probe, so this was most
  * of what planning one cost. Its answer is "any", which does not depend on the order the
- * segments are visited in; `roadDirectionAt` returns the first it finds and keeps the grid
- * above, so its answers stay what they were.
+ * segments are visited in.
  */
 const POINT_ON_ROAD_CELL_METERS = 12;
 
@@ -135,36 +128,6 @@ export function isPointOnAnyRoad(
     if (Math.min(a.z, b.z) - z > clearance || z - Math.max(a.z, b.z) > clearance) return false;
     return pointSegmentDistance(x, z, a, b) < clearance;
   });
-}
-
-/**
- * The direction (a unit vector, either way along it) of the road segment whose strip covers
- * (x, z), widened by `margin`, and its road, or null where none does. Through the same grid as
- * `isPointOnAnyRoad`: the raised pavements ask which way a footway they meet runs.
- */
-export function roadDirectionAt(
-  x: number, z: number, roads: WorldRoad[], margin: number,
-  // The widest half-width among `roads`: a box this much past the margin finds every
-  // segment that could cover the point. Footpaths alone are a few metres wide, and asked
-  // with a motorway's reach every probe visited the cells of a block around it.
-  widest = MAX_ROAD_HALF_WIDTH,
-): { x: number; z: number; road: WorldRoad } | null {
-  const reach = margin + widest;
-  const box = { minX: x - reach, maxX: x + reach, minZ: z - reach, maxZ: z + reach };
-  let found: RoadSegment | null = null;
-  roadSegmentGrid(roads).anyNear(box, (segment) => {
-    const clearance = segment.halfWidth + margin;
-    const { a, b } = segment;
-    if (Math.min(a.x, b.x) - x > clearance || x - Math.max(a.x, b.x) > clearance) return false;
-    if (Math.min(a.z, b.z) - z > clearance || z - Math.max(a.z, b.z) > clearance) return false;
-    if (pointSegmentDistance(x, z, a, b) >= clearance) return false;
-    found = segment;
-    return true;
-  });
-  if (!found) return null;
-  const { a, b, road } = found as RoadSegment;
-  const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-  return { x: (b.x - a.x) / length, z: (b.z - a.z) / length, road };
 }
 
 export function isInsideAnyBuilding(x: number, z: number, buildings: WorldBuilding[]): boolean {

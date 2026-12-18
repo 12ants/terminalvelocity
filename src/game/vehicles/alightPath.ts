@@ -21,6 +21,7 @@
 import type { LocalPoint } from '@/world/types';
 import type { BusLifecycleState, BusPhase } from './busLifecycle';
 import { BUS_DIMENSIONS } from './busGeometry';
+import { wrapAngle } from '@/world/angle';
 
 /** The seat spot a walk starts from when it is given no start. */
 const DEFAULT_START: LocalPoint = { x: 0.88, z: -4.35 };
@@ -158,10 +159,6 @@ export function alightSeconds(route: AlightRoute): number {
 
 function smootherstep(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
-}
-
-function wrapAngle(radians: number): number {
-  return Math.atan2(Math.sin(radians), Math.cos(radians));
 }
 
 /** The point `along` metres into the route, clamped to its ends. */

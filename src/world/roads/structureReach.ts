@@ -34,7 +34,7 @@ const RAIL_SNAP_METERS = 1.5;
 
 const ITEMS_PER_SLICE = 250;
 
-export function isBridgeWay(road: Pick<WorldRoad, 'structure' | 'layer'>): boolean {
+function isBridgeWay(road: Pick<WorldRoad, 'structure' | 'layer'>): boolean {
   return road.structure === 'bridge' || (road.layer ?? 0) > 0;
 }
 

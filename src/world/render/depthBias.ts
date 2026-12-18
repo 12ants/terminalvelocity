@@ -146,7 +146,7 @@ export const LANDUSE_ORDER_ATTRIBUTE = 'landuseOrder';
  * stands on the ground is not visibly cut off by it: 6 mm at 10 m, under 3 cm at 100 m,
  * where a pitch's lines stand 4 cm up (sportsPitches.ts).
  */
-export const LANDUSE_PULL = { fraction: 0.0006, cap: 0.025, far: 0.00002, floor: 0.25 } as const;
+const LANDUSE_PULL = { fraction: 0.0006, cap: 0.025, far: 0.00002, floor: 0.25 } as const;
 
 /** The pull at the top of the order, in metres, for a fragment `depth` metres away: what the
  * shader in withLanduseDepthOrder applies, scaled down by the order. */

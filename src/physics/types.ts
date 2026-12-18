@@ -146,7 +146,7 @@ export function bodyCategory(userData: Record<string, unknown>): number {
 }
 
 /** A body's collision mask, defaulting to `MASK_ALL` when unset. */
-export function bodyMask(userData: Record<string, unknown>): number {
+function bodyMask(userData: Record<string, unknown>): number {
   const value = userData.mask;
   return typeof value === 'number' ? value : MASK_ALL;
 }

@@ -51,7 +51,7 @@ const SKIRT = 0.08;
 /** How far the kerb stone's top stands over the paving's own edge at the kerb, and how far
  * in from the face its bevel reaches: subtle sawn-granite arris along the street edge. */
 export const KERB_STONE_LIP = 0.012;
-export const KERB_STONE_BEVEL = 0.015;
+const KERB_STONE_BEVEL = 0.015;
 /** How far under the paving the stone's back face reaches, so the paving's slope away from
  * the kerb never opens a slit under it. */
 const STONE_BACK_FOOT = 0.03;

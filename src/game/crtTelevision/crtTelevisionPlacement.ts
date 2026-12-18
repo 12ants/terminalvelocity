@@ -19,7 +19,7 @@ const FORWARD_OFFSET = 0.5;
 /** The fallback goes behind the driver's door, which is at about the car's centre. */
 const FALLBACK_BACK = 1.8;
 /** How far in toward the car the screen is turned from facing straight back, radians. */
-export const CRT_TURN = 0.5;
+const CRT_TURN = 0.5;
 
 /** Candidate spots, best first: the passenger side, then behind the driver's door. */
 export function crtTelevisionSpots(x: number, z: number, heading: number): CrtSpot[] {

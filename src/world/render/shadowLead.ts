@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 
 import type { CameraMode } from '@/game/camera/cameraModes';
+import { wrapAngle } from '@/world/angle';
 
 /** How far ahead of the focus the frustum is centred, as a fraction of its half-width.
  * Short of 0.5 so the player's own shadow, and what the chase camera sees beside and
@@ -43,10 +44,6 @@ const SECTOR_HYSTERESIS = 0.2;
  */
 const START_LEADING_HEADING = 0.35;
 const STOP_LEADING_HEADING = 0.25;
-
-function wrapAngle(angle: number): number {
-  return Math.atan2(Math.sin(angle), Math.cos(angle));
-}
 
 /**
  * Which heading sector the frustum should lead along, given the camera's world forward

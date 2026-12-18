@@ -161,7 +161,7 @@ export interface SkylineBuilding {
  * under its downhill side. */
 const WALL_SINK = 0.4;
 /** The fallback generic window module when no WorldBuilding is supplied. */
-export const SKYLINE_BAY_WIDTH = 3.2;
+const SKYLINE_BAY_WIDTH = 3.2;
 const SKYLINE_FLOOR_HEIGHT = 3.1;
 const GENERIC_PROFILE: FacadeProfile = {
   firstFloorHeight: 1.6,

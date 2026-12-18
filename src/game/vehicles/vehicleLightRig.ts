@@ -22,9 +22,9 @@ import type { GtaVehicleMetadata } from './gtaVehicleModel';
 import { trainSpec, type TrainCarPlacement } from './trainTimetable';
 
 /** Fixed number of real SpotLight pairs in the scene (2 SpotLights per pair). */
-export const VEHICLE_LIGHT_RIG_PAIRS = 3;
+const VEHICLE_LIGHT_RIG_PAIRS = 3;
 /** Maximum distance (metres) at which a non-driven vehicle or train claims a real beam. */
-export const MAX_VEHICLE_LIGHT_DISTANCE = 110;
+const MAX_VEHICLE_LIGHT_DISTANCE = 110;
 
 const DEFAULT_HEADLIGHT_COLOR = 0xffe6bd;
 const DEFAULT_HEADLIGHT_PEAK = 26;
@@ -91,7 +91,7 @@ const _toRoot = new THREE.Matrix4();
  * metadata collider AABB when no mesh primitives are present (such as skeleton-only
  * test fixtures).
  */
-export function measureVehicleBodyBounds(root: THREE.Object3D, metadata: GtaVehicleMetadata): THREE.Box3 {
+function measureVehicleBodyBounds(root: THREE.Object3D, metadata: GtaVehicleMetadata): THREE.Box3 {
   root.updateMatrixWorld(true);
   _invRoot.copy(root.matrixWorld).invert();
   _bounds.makeEmpty();

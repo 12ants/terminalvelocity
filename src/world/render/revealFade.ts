@@ -27,12 +27,12 @@ export type RevealKind = 'buildings' | 'roads' | 'props';
 
 /** Seconds a cell takes to dissolve in. Long enough to read as a gentle fade at driving
  * speed or on initial reveal, short enough that a walker never waits on it. */
-export const REVEAL_SECONDS = 1.2;
+const REVEAL_SECONDS = 1.2;
 /** Metres a cell of the map covers: a street block, so a fade reads as the block arriving. */
 export const REVEAL_CELL_SIZE = 32;
 /** Cells along a side of the wrapping map. */
 export const REVEAL_MAP_CELLS = 128;
-export const REVEAL_MAP_EXTENT = REVEAL_CELL_SIZE * REVEAL_MAP_CELLS;
+const REVEAL_MAP_EXTENT = REVEAL_CELL_SIZE * REVEAL_MAP_CELLS;
 
 const CHANNEL: Record<RevealKind, number> = { buildings: 0, roads: 1, props: 2 };
 /** A texel no one has marked: revealed since before the clock began, so drawn whole. */

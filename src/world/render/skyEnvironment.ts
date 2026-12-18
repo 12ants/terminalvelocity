@@ -21,8 +21,8 @@ import * as THREE from 'three';
  * DirectionalLight already draws the sun's highlight), so a coarse map loses nothing that
  * PMREM's blur would not take away anyway, and keeps each rebuild to a fraction of a
  * millisecond. */
-export const SKY_ENVIRONMENT_WIDTH = 64;
-export const SKY_ENVIRONMENT_HEIGHT = 32;
+const SKY_ENVIRONMENT_WIDTH = 64;
+const SKY_ENVIRONMENT_HEIGHT = 32;
 
 /**
  * The clock step the map is rebuilt on, in hours: six game minutes, under a second of

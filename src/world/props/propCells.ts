@@ -16,7 +16,7 @@ export function propCellOf(x: number, z: number): { cx: number; cz: number } {
 
 /** A flat integer key, as the skyline's: queried for every placement, so not a string. The
  * scheme holds for cells within a million of the origin, which a 50 km world is. */
-export function propCellKey(cx: number, cz: number): number {
+function propCellKey(cx: number, cz: number): number {
   return (cz + 1_048_576) * 2_097_152 + (cx + 1_048_576);
 }
 

@@ -20,6 +20,27 @@ export type GtaVehicleKind = typeof GTA_VEHICLE_KINDS[number] | 'traffic';
  */
 export const GTA_VEHICLE_SCALE = 1.7;
 
+/**
+ * Per gta11 vehicle: where the player steps out, relative to its origin (`side` to its
+ * left, which is the driver's door, `back` along its length); how near its origin a walker
+ * has to be to get in; how far ahead of the player it is parked when spawned; and how high
+ * the ENTER button floats over it. The airplane is left behind the wing rather than under
+ * it, and parked further off because its wings are six metres across.
+ */
+export const GTA_VEHICLE_LAYOUT: Record<GtaVehicleKind, {
+  side: number; back: number; reach: number; spawnAhead: number; buttonLift: number;
+}> = {
+  sedan: { side: 1.9, back: 0, reach: 3.4, spawnAhead: 5.5, buttonLift: 1.8 },
+  helicopter: { side: 2.3, back: 0, reach: 4.2, spawnAhead: 7, buttonLift: 2 },
+  airplane: { side: 1.4, back: -2.6, reach: 4.4, spawnAhead: 8, buttonLift: 2.5 },
+  // Parked far enough off that its four-metre nose is clear of the player.
+  winnebago: { side: 2.2, back: 0, reach: 3.4, spawnAhead: 8, buttonLift: 3.2 },
+  // The library models, ambient or spawned from the garage. The spawn-ahead is a floor:
+  // a longer model is parked further off (applySpawnVehicle). Reach and button height are
+  // a saloon's.
+  traffic: { side: 1.9, back: 0, reach: 3.4, spawnAhead: 6, buttonLift: 1.8 },
+};
+
 interface GtaVehicleDefinition {
   kind: GtaVehicleKind;
   /** What the spawn menu calls it. */

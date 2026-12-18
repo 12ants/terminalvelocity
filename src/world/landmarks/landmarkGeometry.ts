@@ -101,7 +101,7 @@ export function decodeFeatureIdRgba4444(
 
 /** Mapbox's model part ids (`PartIndices` in GL JS): the low four bits of the feature
  * word's upper half. Ids past the last part read as 0, as its shader does. */
-export const LANDMARK_PART = {
+const LANDMARK_PART = {
   none: 0,
   wall: 1,
   door: 2,
@@ -621,7 +621,7 @@ export function parseLandmarkScene(
 
 /** True when two simple 2D rings in XZ overlap (either contains a vertex/centroid of the
  * other, or any pair of their edges crosses). */
-export function ringsOverlap(a: readonly LocalPoint[], b: readonly LocalPoint[]): boolean {
+function ringsOverlap(a: readonly LocalPoint[], b: readonly LocalPoint[]): boolean {
   if (a.length < 3 || b.length < 3) return false;
   const ba = ringBounds(a);
   const bb = ringBounds(b);

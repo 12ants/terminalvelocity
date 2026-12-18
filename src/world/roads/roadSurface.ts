@@ -376,7 +376,7 @@ export interface TileShapes {
  * runs and the box alone, so a worker can do it (surfacePlan.worker.ts) and hand back what
  * the main thread would have made.
  */
-export function* tileShapesJob(runs: readonly SurfaceWay[], box: Box): Generator<void, TileShapes, void> {
+function* tileShapesJob(runs: readonly SurfaceWay[], box: Box): Generator<void, TileShapes, void> {
   const cobbleRuns = ofLayer(runs, 'cobble');
   const drivenRuns = cobbleRuns.length
     ? runs.filter((run) => run.layer === 'carriageway' || run.layer === 'cobble')

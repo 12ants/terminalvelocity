@@ -27,11 +27,11 @@ import type { WorldBuilding } from '@/world/types';
 /** Share of the smaller footprint the other must cover to count as the same ground. A seam
  * copy clipped at a tile's buffer covers all of it; an annex that only leans on a bigger
  * building covers far less. Below 1 for the sampling's own error along the edges. */
-export const DUPLICATE_COVERAGE = 0.92;
+const DUPLICATE_COVERAGE = 0.92;
 /** The same, for two footprints of one height. Their roofs are one plane, so wherever they
  * overlap the roof fights itself, and a copy covering four fifths of the smaller is more
  * stipple than building; the fifth it loses is the lesser harm. */
-export const SAME_HEIGHT_COVERAGE = 0.8;
+const SAME_HEIGHT_COVERAGE = 0.8;
 /** How far a tower is drawn inside its own outline, metres. Enough depth for the
  * logarithmic depth buffer to keep its walls behind the podium's at any distance the
  * buildings are drawn, and a step no one can see where it rises clear of the roof. */

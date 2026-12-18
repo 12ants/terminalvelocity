@@ -99,7 +99,7 @@ export const MAX_STOOP_STEPS = 12;
 export const MAX_DOG_LEG_STEPS = 20;
 
 /** Compact landing depth for a parallel dog-leg flight hugging the facade. */
-export const DOG_LEG_LANDING_DEPTH = 0.95;
+const DOG_LEG_LANDING_DEPTH = 0.95;
 
 /** Elevated building parts above head height (2.2m) do not block doorsteps underneath them. */
 const OVERHANG_CLEARANCE = 2.2;

@@ -22,7 +22,7 @@ const WORKER_SLICE_MS = 30;
 
 /** A load nobody asked to grade or cancel in this long is let go: its map data failed, and
  * the caller that would have graded it is gone. */
-export const GROUND_LOAD_TTL_MS = 5 * 60_000;
+const GROUND_LOAD_TTL_MS = 5 * 60_000;
 
 interface Load {
   controller: AbortController;
