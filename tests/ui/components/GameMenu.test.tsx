@@ -31,6 +31,8 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
     saveSlots: [null, null, null],
     onSaveGame: vi.fn(() => true),
     onLoadGame: vi.fn(),
+    autosave: null,
+    onLoadAutosave: vi.fn(),
     onSettings: vi.fn(),
     onRestart: vi.fn(),
     onClose: vi.fn(),
@@ -93,6 +95,31 @@ describe('GameMenu auto drive', () => {
     renderMenu({ mode: 'vehicle', onAutoDrive: vi.fn(), autoDriveOn: true, flying: true });
     fireEvent.click(screen.getByRole('button', { name: /Travel/ }));
     expect(screen.getByRole('button', { name: /Stop autopilot/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('GameMenu saves', () => {
+  const autosave = {
+    savedAt: 1_700_000_000_000, area: 'Sickla', place: { lng: 18.12, lat: 59.3 }, timeOfDay: 17.5,
+    story: { flags: [], fired: [], questLog: [] },
+    stamina: { max: 100, collected: [], origin: { lng: 18.1, lat: 59.3 }, cellMeters: 1 },
+    places: { origin: { lng: 18.1, lat: 59.3 }, places: {} }, inventory: [],
+  } as unknown as NonNullable<Parameters<typeof GameMenu>[0]['autosave']>;
+
+  it('leaves the autosave row out while there is none', () => {
+    renderMenu();
+    fireEvent.click(screen.getByRole('button', { name: /Save & load/ }));
+    expect(screen.queryByRole('button', { name: 'Load autosave' })).toBeNull();
+  });
+
+  it('lists the autosave above the slots, to load and not to save into', () => {
+    const props = renderMenu({ autosave });
+    fireEvent.click(screen.getByRole('button', { name: /Save & load/ }));
+    expect(screen.getByText('Autosave')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Save to autosave/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Load autosave' }));
+    expect(props.onLoadAutosave).toHaveBeenCalledTimes(1);
+    expect(props.onLoadGame).not.toHaveBeenCalled();
   });
 });
 

@@ -447,7 +447,10 @@ detail lives in `logs/`; this is the standing summary.
   day, the story engine's state and the stamina save. Loading (from the menu or the start
   screen) writes the slot back as the running story and stamina saves, leaves the place
   under `terminalvelocity.resume.v1`, and reloads; the next start skips the start screen, leaves the
-  bus and teleports there on foot (`docs/logs/2026-11-06-save-and-load.md`). The film is shot on wider lenses than the director's own
+  bus and teleports there on foot (`docs/logs/2026-11-06-save-and-load.md`). An autosave
+  (`terminalvelocity.autosave.v1`, 2026-12-18) is listed above the slots, load only: the
+  game writes it every 60 s while playing and when the tab is hidden or closed, never over
+  a manual slot; NEW GAME keeps it (`docs/logs/2026-12-18-autosave.md`). The film is shot on wider lenses than the director's own
   (`OPENING_SHOT_FOV`, 52 to 68 degrees); fullscreen is its own choice and does not start the game. There is no
   text prompt over the film; every other game key, C included, and any click is
   swallowed, so the film cannot be ended by accident. A camera picked on the HUD still

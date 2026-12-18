@@ -97,7 +97,8 @@ import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 import { installPerformanceBridge } from '@/performance/installPerformanceBridge';
 import { resetTerminalVelocityProgress, resetTerminalVelocityStorage } from '@/game/resetGame';
 import {
-  clearResume, loadSaveSlots, prepareLoad, readResume, writeResume, writeSaveSlot, type SavedGame,
+  AUTOSAVE_INTERVAL_MS, clearResume, loadAutosave, loadSaveSlots, prepareLoad, readResume, writeAutosave,
+  writeResume, writeSaveSlot, type SavedGame,
 } from '@/game/saveGame';
 import { ResetConfirmDialog } from '@/ui/components/ResetConfirmDialog';
 import { DriverDialogue, type DriverChoice } from '@/ui/components/DriverDialogue';
@@ -515,6 +516,7 @@ export default function App() {
   const placesProgressRef = useRef<Record<string, PlaceMemory>>({ ...initialPlaces });
   const placeSaveThrottleRef = useRef<SaveThrottle | null>(null);
   const [saveSlots, setSaveSlots] = useState<Array<SavedGame | null>>(() => loadSaveSlots(localStorage, staminaScope));
+  const [autosave, setAutosave] = useState<SavedGame | null>(() => loadAutosave(localStorage, staminaScope));
   /** Created with the pagehide flush below. */
   const staminaSaveThrottleRef = useRef<SaveThrottle | null>(null);
   // Set just before a reset deletes storage, so the throttled settings and stamina saves,
@@ -891,11 +893,12 @@ export default function App() {
     window.location.reload();
   }, []);
 
-  /** Saves the game as it is now into a slot. The story and stamina are the same state
-   * their running saves write; the place is wherever the player is, aboard anything or not. */
-  const saveGame = useCallback((slot: number) => {
+  /** The game as it is now, for a slot or the autosave, or null before there is a runtime.
+   * The story and stamina are the same state their running saves write; the place is
+   * wherever the player is, aboard anything or not. */
+  const snapshotGame = useCallback((): SavedGame | null => {
     const runtime = runtimeRef.current;
-    if (!runtime) return false;
+    if (!runtime) return null;
     // Away from home the running collection is the session's own, in another frame; the
     // slot keeps home's as it stands, the same as the running save does.
     const progress = AT_HOME ? staminaProgressRef.current : loadStaminaSave(localStorage, staminaScope);
@@ -910,18 +913,23 @@ export default function App() {
       // As the runtime last reported it, not as last written: the write is throttled.
       inventory: inventoryProgressRef.current,
     };
+    return game;
+  }, [area, staminaScope, placeScope]);
+  /** Saves the game as it is now into a slot. */
+  const saveGame = useCallback((slot: number) => {
+    const game = snapshotGame();
+    if (!game) return false;
     if (!writeSaveSlot(localStorage, staminaScope, slot, game)) {
       window.alert('Could not save: the browser refused to store it.');
       return false;
     }
     setSaveSlots(loadSaveSlots(localStorage, staminaScope));
     return true;
-  }, [area, staminaScope, placeScope]);
-  /** Loads a slot: it becomes the running progress and the page reloads onto it, under the
-   * reset's guard so a throttled write of the game being left cannot overwrite it. */
-  const loadGame = useCallback((slot: number) => {
-    const game = saveSlots[slot];
-    if (!game) return;
+  }, [snapshotGame, staminaScope]);
+  /** Loads a save: it becomes the running progress and the page reloads onto it, under the
+   * reset's guard so a throttled write of the game being left cannot overwrite it, nor the
+   * autosave on leaving the page overwrite the autosave being loaded. */
+  const loadSavedGame = useCallback((game: SavedGame) => {
     resettingRef.current = true;
     if (!prepareLoad(localStorage, staminaScope, game)) {
       window.alert('Could not load: the browser refused to store the save.');
@@ -929,7 +937,46 @@ export default function App() {
       return;
     }
     window.location.reload();
-  }, [saveSlots, staminaScope]);
+  }, [staminaScope]);
+  const loadGame = useCallback((slot: number) => {
+    const game = saveSlots[slot];
+    if (game) loadSavedGame(game);
+  }, [saveSlots, loadSavedGame]);
+  const loadAutosaveGame = useCallback(() => {
+    if (autosave) loadSavedGame(autosave);
+  }, [autosave, loadSavedGame]);
+  /** Read by the autosave's timer and page listeners, which outlive a render: the snapshot
+   * closes over the area name, and restarting the timer on every new area would put the
+   * next autosave off for as long as the player kept crossing districts. */
+  const snapshotGameRef = useRef(snapshotGame);
+  useEffect(() => { snapshotGameRef.current = snapshotGame; }, [snapshotGame]);
+  /** Playing, as the autosave means it: past the title, with the world up, the opening
+   * film let go and a load's resume done. Before that the place is the title's backdrop,
+   * the bus's seat or the spawn a resume is about to move the player off, and a save of it
+   * would put the player somewhere they never stood. */
+  const autosaving = !titleOpen && !resume && worldShown && !openingHeld;
+  useEffect(() => {
+    if (!autosaving) return;
+    const save = (show: boolean) => {
+      if (resettingRef.current) return;
+      const game = snapshotGameRef.current();
+      // A refused write keeps showing the last autosave that was written, which is still
+      // the one a load would get.
+      if (game && writeAutosave(localStorage, game) && show) setAutosave(game);
+    };
+    const timer = window.setInterval(() => save(true), AUTOSAVE_INTERVAL_MS);
+    // A hidden tab is the last moment a mobile browser promises, since it may be killed
+    // there without a pagehide; as the page goes, there is no menu left to show it in.
+    const onHidden = () => { if (document.visibilityState === 'hidden') save(true); };
+    const onPageHide = () => save(false);
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [autosaving]);
   useEffect(() => { clearResume(localStorage); }, []);
   /** A load's resume, once the first world is up: to the saved place, on foot, with no
    * intro (the ride is held back, see deferOpeningRide). Retried for a moment, since the
@@ -1505,6 +1552,8 @@ export default function App() {
           onStartOver={startNewGame}
           saveSlots={saveSlots}
           onLoadGame={loadGame}
+          autosave={autosave}
+          onLoadAutosave={loadAutosaveGame}
           onPickOnMap={() => setTitleMapOpen(true)}
           onSettings={(trigger) => openOverlay('world', trigger)}
           onRoadTrip={startRoadTrip}
@@ -2085,6 +2134,8 @@ export default function App() {
           saveSlots={saveSlots}
           onSaveGame={saveGame}
           onLoadGame={loadGame}
+          autosave={autosave}
+          onLoadAutosave={loadAutosaveGame}
           onSettings={() => openOverlay('world', menuButtonRef.current)}
           onDevTools={devMode ? () => openOverlay('dev', menuButtonRef.current) : undefined}
           onRestart={() => window.location.reload()}

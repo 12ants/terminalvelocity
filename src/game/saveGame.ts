@@ -16,6 +16,13 @@
  * A jump to somewhere far away goes over its reload the same way (writeResume), with the
  * vehicle to arrive in, and the place it leaves decides the origin the next page plays
  * from (worldOrigin.ts).
+ *
+ * The autosave is one more slot, under its own key, that the game writes by itself: on a
+ * timer while playing and as the page is hidden or closed, so a closed tab or a crash
+ * costs at most a minute of where the player was. It holds the same SavedGame as a slot
+ * and loads through the same prepareLoad, but the player cannot save into it, and it never
+ * touches the manual slots: a slot is a save kept on purpose, and a timer that overwrote
+ * one would lose exactly what the player meant to come back to.
  */
 import type { LngLat } from '@/world/types';
 import { GTA_VEHICLE_KINDS, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
@@ -34,6 +41,15 @@ export const SAVE_SLOTS_STORAGE_KEY = 'terminalvelocity.saves.v1';
 export const RESUME_STORAGE_KEY = 'terminalvelocity.resume.v1';
 
 export const SAVE_SLOT_COUNT = 3;
+
+/** Registered with TERMINALVELOCITY_STORAGE_KEYS in resetGame.ts. NEW GAME keeps it, as it
+ * keeps the slots: NEW GAME asks nothing first, so the autosave of the game it erased is
+ * the way back from a press made by mistake, until the new game's first autosave. */
+export const AUTOSAVE_STORAGE_KEY = 'terminalvelocity.autosave.v1';
+/** How often the game autosaves while playing. A save is one synchronous localStorage
+ * write of a few kilobytes, so a minute keeps it rare without making a crash costly; the
+ * write on leaving the page covers the ordinary way a session ends. */
+export const AUTOSAVE_INTERVAL_MS = 60_000;
 
 export interface SavedGame {
   /** Epoch milliseconds, shown on the slot so a player can tell their saves apart. */
@@ -144,6 +160,27 @@ export function writeSaveSlot(
   slots[index] = game;
   try {
     storage.setItem(SAVE_SLOTS_STORAGE_KEY, JSON.stringify(slots));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The autosave, or null when there is none or it is not a whole save. Never throws. */
+export function loadAutosave(storage: Pick<Storage, 'getItem'>, scope: StaminaSaveScope): SavedGame | null {
+  try {
+    const raw = storage.getItem(AUTOSAVE_STORAGE_KEY);
+    return raw ? normalizeSavedGame(JSON.parse(raw), scope) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Writes the autosave. Returns whether it was written; the caller does not tell the
+ * player, since nobody asked for this save, but it keeps showing the last one that was. */
+export function writeAutosave(storage: Pick<Storage, 'setItem'>, game: SavedGame): boolean {
+  try {
+    storage.setItem(AUTOSAVE_STORAGE_KEY, JSON.stringify(game));
     return true;
   } catch {
     return false;
