@@ -797,6 +797,14 @@ ${SCENE_LIGHTING_PARS_GLSL}
     vec3 bounceColor = mix(uSunColor, vec3(dot(uSunColor, vec3(0.3333))), 0.7);
     litColor += uStructureColor * bounceColor * uSunIntensity * max(sunDirection.y, 0.0)
       * ${DECK_GROUND_BOUNCE.toFixed(3)} * bounce * RECIPROCAL_PI;
+    // The night fill is a grade for asphalt, so a street reads at night, added to every face
+    // alike: on concrete ten times as pale it lit a deck's soffit and walls cream at
+    // midnight, the brightest things in the street. Taken off them (nightStreetLight facing
+    // down is the fill alone); the lamp pools, where they are baked, still light a wall by
+    // how it faces them, and the night sky's ambient stays.
+    if (uInTunnel < 0.5) {
+      litColor = max(litColor - color * nightStreetLight(vViewPosition, vec3(0.0, -1.0, 0.0)) * structure * RECIPROCAL_PI, vec3(0.0));
+    }
     color = litColor;
 
     // Asphalt is a rough dielectric: nearly matte head-on, but it picks the sky up at a

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createGroundCuts, planeToWorld, subtractCuts, subtractCutsFromArea, type GroundCuts } from '@/world/terrain/groundCuts';
 import { ringsToPaths } from '@/world/roads/polygonOps';
+import { pointInRing } from '@/world/geo';
 import type { WorldArea } from '@/world/types';
 
 const square = [{ x: -5, z: -5 }, { x: 5, z: -5 }, { x: 5, z: 5 }, { x: -5, z: 5 }];
@@ -134,6 +135,34 @@ describe('subtractCutsFromArea', () => {
       expect(piece.kind).toBe('grass');
       for (const point of piece.rings[0]) expect(Math.abs(point.x)).toBeGreaterThanOrEqual(5 - 1e-6);
     }
+  });
+
+  it('opens a cut wholly inside an area into notches, for a ground layer that draws no holes', () => {
+    const area: WorldArea = {
+      id: 'park', kind: 'grass',
+      rings: [[{ x: -40, z: -40 }, { x: 40, z: -40 }, { x: 40, z: 40 }, { x: -40, z: 40 }]],
+    };
+    // By default the cut is a hole in the one piece, as water (which draws holes) takes it.
+    const holed = subtractCutsFromArea(area, cuts());
+    expect(holed).toHaveLength(1);
+    expect(holed[0].rings).toHaveLength(2);
+    const pieces = subtractCutsFromArea(area, cuts(), { withoutHoles: true });
+    expect(pieces.length).toBeGreaterThanOrEqual(2);
+    let covered = 0;
+    for (const piece of pieces) {
+      expect(piece.rings).toHaveLength(1);
+      const ring = piece.rings[0];
+      expect(pointInRing({ x: 0, z: 0 }, ring)).toBe(false);
+      let twice = 0;
+      for (let index = 0; index < ring.length; index += 1) {
+        const a = ring[index];
+        const b = ring[(index + 1) % ring.length];
+        twice += a.x * b.z - b.x * a.z;
+      }
+      covered += Math.abs(twice) / 2;
+    }
+    // The whole area less the cut, none of it lost or doubled by the split.
+    expect(covered).toBeCloseTo(80 * 80 - 10 * 10, 0);
   });
 
   it('hands back an area the cut misses as it is', () => {

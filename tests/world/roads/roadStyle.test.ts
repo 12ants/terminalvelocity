@@ -177,6 +177,8 @@ describe('road styling', () => {
     expect(ROAD_FRAGMENT_SHADER).toContain('uPlanks > 0.5 ? 0.0');
     // The bounce reaches faces turned down, and nothing in a tube.
     expect(ROAD_FRAGMENT_SHADER).toMatch(/bounce = structure \* \(1\.0 - uInTunnel\)/);
+    // And the night fill, a grade for asphalt, does not light it cream at midnight.
+    expect(ROAD_FRAGMENT_SHADER).toContain('nightStreetLight(vViewPosition, vec3(0.0, -1.0, 0.0)) * structure');
   });
 
   it('falls back to minor for local/unknown ways', () => {
