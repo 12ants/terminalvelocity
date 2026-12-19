@@ -29,9 +29,13 @@ export const LANDUSE_MAX_LEVEL = 7;
  * more than a sliver are found to, without walking every vertex of a forest against every
  * other. Stepped in, because the map draws neighbouring polygons along one shared edge,
  * and a point on that edge is as likely inside the neighbour as not: counted as overlaps,
- * a row of fields climbed a level each and ran out of levels for the polygons that do. */
+ * a row of fields climbed a level each and ran out of levels for the polygons that do.
+ * Five centimetres is clear of that rounding and still inside the slivers two neighbours
+ * mapped along their own ways overlap in, 10-25 cm wide: stepped in half a metre, those
+ * were missed, left on one level, and flickered along the border (66 pairs in Nacka, 7
+ * since), while levels in Sergels Torg still top out at 6. */
 const SAMPLES_PER_RING = 48;
-const INSET = 0.5;
+const INSET = 0.05;
 /** Ring points walked between two yields: a test is up to SAMPLES_PER_RING walks of the
  * other ring, and a residential blanket's ring is thousands of points. About a fifth of a
  * millisecond. */
