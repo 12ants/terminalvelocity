@@ -18,6 +18,17 @@ detail lives in `logs/`; this is the standing summary.
   switched with the street lamps and baked into the lamp light. Opposite one-way
   carriageways that overlap get a double line where they meet. Road survey totals over the
   16 named places unchanged ([log](logs/2026-12-19-tunnels-roofs-lights-medians.md)).
+- 2026-12-18: landuse no longer flickers along the tile seams. Every landuse polygon
+  crossing a seam came twice, one copy a tile, lying flush over each other for the ~20 m of
+  the tile buffer, and the sampled overlap test missed most of them, so they shared a level
+  of the landuse order and fought for the whole strip (at a grazing view in Nacka, most of
+  the ground beside one seam). Copies of one feature are now joined into one polygon, and a
+  copy only one tile carries (the tiles merge landuse under ids of their own) is cut to its
+  tile, as water is (`joinLandusePiecesJob` in `maplibreNormalize.ts`). The overlap test
+  steps its samples 5 cm in rather than 50, which finds the 10-25 cm slivers two
+  neighbours' borders overlap in. Overlap left within 5 depth units: Nacka 8277 m² to
+  17 m², Djurgården 66 739 to 38, Sergels Torg 99 249 to 42
+  ([log](logs/2026-12-18-landuse-tile-seams.md)).
 - 2026-12-18: repository cleanup, no behaviour change. The Fly.io leftovers (`Dockerfile`,
   `fly.toml`, `.dockerignore`), the token-optimizer scaffolding (its block in `CLAUDE.md`,
   `docs/INDEX.md`, `.contextignore`) and the stale generated `PROJECT_ANATOMY.md` are gone;
@@ -814,9 +825,8 @@ detail lives in `logs/`; this is the standing summary.
   foam across open water at every seam, over a bed shelving to nothing. A cut edge, and
   any edge with another water polygon beyond it (`markInnerWaterEdges`), is now a seam
   (`WorldArea.seams`): no shallows, no foam and no shelving bed along it. Landuse copies
-  are left whole on purpose: the terrain takes the tallest polygon under a point, so two
-  overlapping copies of a park stand as one, where cut ones would each bank down to the
-  seam.
+  were left whole then, so the relief would not bank down to the seam; since 2026-12-18
+  they are joined into one polygon instead (see Repository).
 - Road widths per class live in one table in `maplibreProvider.ts` (a mirrored copy in the
   Overpass normalizer went with it on 2026-11-01).
   The major classes were tightened on 2026-10-25 from 18/16/14/12/10m to

@@ -222,6 +222,36 @@ export function differenceToPolygons(subject: ClipPaths, clip: ClipPaths, evenOd
 }
 
 /**
+ * Map polygons joined into what they cover between them, as outlines with their holes,
+ * each vertex the input's own wherever it is one. The clipper rounds to the centimetre, and
+ * a joined polygon whose shared edges moved by that much no longer meets the neighbour the
+ * map drew along the same nodes: the two overlapped in hairlines, flush, and flickered
+ * there. Only the points the join makes (where edges cross) are the clipper's.
+ */
+export function unionToPolygonsExact(polygons: readonly Polygon[]): Polygon[] {
+  const exact = new Map<string, LocalPoint>();
+  const paths: IntPoint[][] = [];
+  for (const polygon of polygons) {
+    for (const ring of [polygon.outer, ...polygon.holes]) {
+      for (const point of ring) {
+        const int = toInt(point);
+        const key = `${int.X},${int.Y}`;
+        if (!exact.has(key)) exact.set(key, point);
+      }
+    }
+    paths.push(...(polygonPaths(polygon.outer, polygon.holes) as IntPoint[][]));
+  }
+  if (paths.length === 0) return [];
+  const back = (point: IntPoint): LocalPoint => exact.get(`${point.X},${point.Y}`) ?? toLocal(point);
+  const joined: Polygon[] = [];
+  for (const { outer, holes } of clipToExPolygons('union', paths, null)) {
+    if (outer.length < 3) continue;
+    joined.push({ outer: outer.map(back), holes: holes.filter((hole) => hole.length >= 3).map((hole) => hole.map(back)) });
+  }
+  return joined;
+}
+
+/**
  * A map polygon's outline and holes as paths wound the way the clipper reads an outline
  * and its holes by non-zero: the outline one way round, each hole the other. A map's own
  * winding is whatever the tile's encoder and the projection to metres left it.
