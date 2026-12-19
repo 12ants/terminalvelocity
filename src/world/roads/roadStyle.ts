@@ -574,6 +574,12 @@ export const ROAD_VERTEX_SHADER = `
   }
 `;
 
+/** A deck's walls and underside: weathered concrete, as a Stockholm overpass's are. */
+export const DECK_CONCRETE_COLOR = 0x9d988c;
+/** How much of the sun the ground round a bridge throws back up at its underside: an
+ * albedo, of grass and paving in the sun. */
+const DECK_GROUND_BOUNCE = 0.22;
+
 export const ROAD_FRAGMENT_SHADER = `
   uniform vec3 uColor;
   uniform vec3 uLineColor;
@@ -589,6 +595,7 @@ export const ROAD_FRAGMENT_SHADER = `
   uniform float uInTunnel;
   uniform vec3 uTunnelLight;
   uniform float uCelShaded;
+  uniform vec3 uStructureColor;
   // Declared directly (not via the <fog_pars_fragment> chunk) — the chunk's
   // conditionally-declared uniforms were being dropped from this program's
   // active-uniform list, which crashes WebGLRenderer's per-frame fog refresh.
@@ -693,6 +700,13 @@ ${SCENE_LIGHTING_PARS_GLSL}
       color *= 1.0 - ${UNPAINTED_WEAR.toFixed(3)} * (plate ? 1.0 : 1.0 - paintWeight) * detailFade;
     }
 
+    // A deck's walls and underside, the only faces of a road that do not look up: concrete
+    // (DECK_CONCRETE_COLOR), not the asphalt laid on top. A shade of the asphalt read as the
+    // road folded over the deck's edge, and from the street under it as a black lid.
+    vec3 geometryNormal = normalize(vWorldNormal);
+    float structure = uPlanks > 0.5 ? 0.0 : 1.0 - smoothstep(0.3, 0.6, geometryNormal.y);
+    color = mix(color, uStructureColor * (0.94 + 0.12 * roadNoise(vWorldPosition.xz * 0.45 + vWorldPosition.y * 0.3)), structure);
+
     // Paint, planks and slab joints antialias against their own screen-space footprint: a
     // dash edge or a painted line is a few centimeters wide on a surface that recedes to
     // the horizon, so a fixed-width smoothstep shimmers badly at any real driving
@@ -773,6 +787,24 @@ ${SCENE_LIGHTING_PARS_GLSL}
       : (uCelShaded > 0.5
           ? shadeSurfaceCel(color, cambered, getShadowMask(), vViewPosition)
           : shadeSurface(color, cambered, getShadowMask(), vViewPosition));
+    // What lights a soffit by day is the sunlit ground round the bridge, which the
+    // hemisphere's fixed ground colour stands for far too darkly: a concrete underside came
+    // out black at noon. A share of the sun the ground throws back up, to the faces turned
+    // away from the sky, by how far they are turned.
+    vec3 sunDirection = normalize(uSunDirection);
+    float bounce = structure * (1.0 - uInTunnel) * clamp(0.5 - geometryNormal.y * 0.5, 0.0, 1.0);
+    // Greyed: the ground throws back its own colours, not the low sun's orange.
+    vec3 bounceColor = mix(uSunColor, vec3(dot(uSunColor, vec3(0.3333))), 0.7);
+    litColor += uStructureColor * bounceColor * uSunIntensity * max(sunDirection.y, 0.0)
+      * ${DECK_GROUND_BOUNCE.toFixed(3)} * bounce * RECIPROCAL_PI;
+    // The night fill is a grade for asphalt, so a street reads at night, added to every face
+    // alike: on concrete ten times as pale it lit a deck's soffit and walls cream at
+    // midnight, the brightest things in the street. Taken off them (nightStreetLight facing
+    // down is the fill alone); the lamp pools, where they are baked, still light a wall by
+    // how it faces them, and the night sky's ambient stays.
+    if (uInTunnel < 0.5) {
+      litColor = max(litColor - color * nightStreetLight(vViewPosition, vec3(0.0, -1.0, 0.0)) * structure * RECIPROCAL_PI, vec3(0.0));
+    }
     color = litColor;
 
     // Asphalt is a rough dielectric: nearly matte head-on, but it picks the sky up at a
@@ -892,6 +924,7 @@ export function getOrCreateRoadMaterial(
       uInTunnel: { value: tunnel ? 1 : 0 },
       uTunnelLight: { value: new THREE.Color().setRGB(...TUNNEL_ROAD_LIGHT) },
       uCelShaded: { value: celShaded ? 1 : 0 },
+      uStructureColor: { value: new THREE.Color(DECK_CONCRETE_COLOR) },
     }]),
     /**
      * Every family blends now, and none of them writes depth — except the deck variant,

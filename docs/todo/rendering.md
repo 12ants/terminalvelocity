@@ -92,6 +92,14 @@ a `logs/` entry.
   - **Parapets over open ground with Hills at Real**, north-east of the raised roundabout
     830 m west of the start (about -700, -230): a tangle of railing loops with no deck
     visible under them. On `main` as well as after 2026-11-17.
+  - ~~**A deck is a black lid from under it.**~~ Done 2026-12-19: a road deck's walls and
+    underside are concrete, lit by the ground's bounce
+    ([log](../logs/2026-12-19-deck-concrete-parks-over-cuttings.md)). Left: a rail
+    viaduct's deck and the piers are standard materials lit by the scene alone, so beside
+    a road deck (Skanstull) their soffit is darker.
+  - **A pier through a lower deck** at Gullmarsplan: a column of an upper deck stands
+    through the deck under it, which stands where the stacked decks' profiles put it
+    (`todo/elevation.md`).
   - **Lamps on a deck stand 0.7 m in from their carriageway's edge**, which is the street's
     own deck sidewalk, or since 2026-11-28 out on a joined footway's.
     Where a sheet's outline lies well outside the way the lamp is planted along (a wide

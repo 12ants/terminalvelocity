@@ -4176,7 +4176,8 @@ export function createThreeWorld(
         const surface = effective.grassBlades ? surfacePatternFor(whole.kind, whole.cover) : stillSurface(surfacePatternFor(whole.kind, whole.cover));
         const surfaceFrame = effective.surfacePatterns ? surfaceFrameFor(whole.rings[0] ?? [], surface) : null;
         // What is left of it outside the cuttings; itself, where none crosses it.
-        for (const park of cuts ? subtractCutsFromArea(whole, cuts) : [whole]) {
+        // In outlines with no holes: a park's mound is built from its outline alone.
+        for (const park of cuts ? subtractCutsFromArea(whole, cuts, { withoutHoles: true }) : [whole]) {
         const ring = park.rings[0] ?? [];
         const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
         // Built over flat ground, then cut onto the elevation grid's triangles and lifted
