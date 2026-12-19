@@ -2493,6 +2493,8 @@ function WorldScene({
       },
       ends: () => (worldRef.current?.getTunnelPlan()?.ends ?? []).map((end) => ({
         kind: end.kind, x: end.centre.x, y: end.floor, z: end.centre.z, across: { x: end.across.x, z: end.across.z },
+        ceiling: end.ceiling, roadId: end.roadId, ...(end.cover ? { cover: end.cover } : {}),
+        ...(end.throat ? { throat: { depth: end.throat.depth, inward: { x: end.throat.inward.x, z: end.throat.inward.z } } } : {}),
       })),
       terrainAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
       groundAt: (x, z, maxHeight) => physicsRef.current?.groundHeightAt(x, z, maxHeight) ?? terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),

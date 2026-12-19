@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { buildLineRailingGeometryJob, type RailingLinePoint } from './bridgeRailings';
 import type { TunnelCeiling, TunnelPlan, TunnelWallLine } from './tunnelPlan';
+import { lampStrike } from '@/world/props/lampLightMap';
 import { createSpatialGrid } from '@/world/spatialGrid';
 
 /** A cutting shallower than this has no parapet: a kerb-high drop is not one to fence. */
@@ -62,10 +63,20 @@ const ENTRANCE_GAIN = 0.2;
 const ENTRANCE_DEPTH = 40;
 /** The most the light lifts a surface: the walls' cream is near white already, and at
  * twice it under a fitting by a portal they were white boxes with no tunnel in them. */
-const MAX_TUBE_SHADE = 1.05;
+const MAX_TUBE_SHADE = 1;
+/** Where the light starts to roll off toward MAX_TUBE_SHADE rather than run into it. Clamped
+ * flat, every wall at a junction under two ways' fittings and a portal's entrance zone was
+ * the one shade, cream near white, the pools gone from it. */
+const TUBE_SHADE_KNEE = 0.86;
 /** Cell of the grid the fittings are looked up in, metres: past a cell either side a
  * fitting adds nothing that shows. */
 const LIGHT_CELL = 16;
+/** What is left of the light at the end of a mouth-only tunnel's throat: near black, the
+ * end wall there one with the dark a tunnel goes on into rather than a board across it. */
+const THROAT_DARK = 0.05;
+/** How far to the side of a throat's line, past its walls, a vertex is still in it: room for
+ * a curve over its depth. */
+const THROAT_SLACK = 3;
 /** Vertices lit between two yields: a central snapshot's tubes have tens of thousands. */
 const LIT_PER_YIELD = 2_000;
 
@@ -78,9 +89,15 @@ export interface TunnelGeometry {
   endWalls: THREE.BufferGeometry | null;
   portals: THREE.BufferGeometry | null;
   parapets: THREE.BufferGeometry | null;
+  /** A rail tunnel's throat (TunnelEnd.throat): its walls, ceiling and floor, drawn apart from
+   * the lit tubes' since its only light is the daylight it lets in. */
+  throatWalls: THREE.BufferGeometry | null;
+  throatCeilings: THREE.BufferGeometry | null;
+  throatFloors: THREE.BufferGeometry | null;
 }
 
-export type TunnelMaterialKind = 'wall' | 'ceiling' | 'floor' | 'end' | 'portal' | 'cutting' | 'cutting-floor';
+export type TunnelMaterialKind = 'wall' | 'ceiling' | 'floor' | 'end' | 'portal' | 'cutting' | 'cutting-floor'
+  | 'throat-wall' | 'throat-ceiling' | 'throat-floor';
 
 class Builder {
   readonly positions: number[] = [];
@@ -273,7 +290,9 @@ export function tubeLight(plan: Pick<TunnelPlan, 'lights' | 'ends'>): (x: number
   const spreadAlong = 2 * LIGHT_ALONG * LIGHT_ALONG;
   const spreadAcross = 2 * LIGHT_ACROSS * LIGHT_ACROSS;
   return (x, y, z) => {
-    let shade = TUBE_AMBIENT;
+    // The fittings as a union of pools, each lighting what the others leave dark: summed,
+    // two ways' rows of fittings over one junction lit it twice over.
+    let dark = 1;
     const column = Math.floor((x - minX) / LIGHT_CELL);
     const row = Math.floor((z - minZ) / LIGHT_CELL);
     for (let r = Math.max(0, row - 1); r <= Math.min(rows - 1, row + 1); r += 1) {
@@ -289,7 +308,7 @@ export function tubeLight(plan: Pick<TunnelPlan, 'lights' | 'ends'>): (x: number
           // Past three spreads a fitting adds under a thousandth: no exp for it.
           if (falloff > 9) continue;
           const across = ox * Math.cos(light.heading) - oz * Math.sin(light.heading);
-          shade += LIGHT_GAIN * Math.exp(-falloff - (across * across + (light.y - y) ** 2) / spreadAcross);
+          dark *= 1 - Math.exp(-falloff - (across * across + (light.y - y) ** 2) / spreadAcross);
         }
       }
     }
@@ -306,8 +325,40 @@ export function tubeLight(plan: Pick<TunnelPlan, 'lights' | 'ends'>): (x: number
         }
       }
     }
-    return Math.min(MAX_TUBE_SHADE, shade + ENTRANCE_GAIN * entrance * entrance);
+    return rollOff(TUBE_AMBIENT + LIGHT_GAIN * (1 - dark) + ENTRANCE_GAIN * entrance * entrance);
   };
+}
+
+/**
+ * How much of a mouth-only tunnel's daylight reaches a point: all of it at a portal, fading
+ * to THROAT_DARK at its throat's end wall, and 1 anywhere not in a throat.
+ */
+export function throatShade(ends: TunnelPlan['ends']): (x: number, y: number, z: number) => number {
+  const throats = ends.flatMap((end) => (end.kind === 'portal' && end.throat ? [{ end, ...end.throat }] : []));
+  if (!throats.length) return () => 1;
+  return (x, y, z) => {
+    let shade = 1;
+    for (const { end, depth, inward } of throats) {
+      const ox = x - end.centre.x;
+      const oz = z - end.centre.z;
+      const into = ox * inward.x + oz * inward.z;
+      if (into < -0.5 || into > depth + 1) continue;
+      if (Math.abs(ox * end.across.x + oz * end.across.z) > end.halfWidth + THROAT_SLACK) continue;
+      if (y < end.floor - 2 || y > end.ceiling + 2) continue;
+      // Smoothstep in: an even fade left a visible line where it began at the portal.
+      const t = Math.min(1, Math.max(0, into / depth));
+      shade = Math.min(shade, 1 - (1 - THROAT_DARK) * t * t * (3 - 2 * t));
+    }
+    return shade;
+  };
+}
+
+/** `shade` as it is up to TUBE_SHADE_KNEE, and over it bent toward MAX_TUBE_SHADE, which it
+ * never reaches: brighter still reads brighter, just less so. */
+function rollOff(shade: number): number {
+  if (shade <= TUBE_SHADE_KNEE) return shade;
+  const room = MAX_TUBE_SHADE - TUBE_SHADE_KNEE;
+  return TUBE_SHADE_KNEE + room * (1 - Math.exp(-(shade - TUBE_SHADE_KNEE) / room));
 }
 
 /** How far a portal's headwall comes down under the ceiling at the opening: the lintel the
@@ -363,6 +414,11 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   const cutting = new Builder();
   const ceilings = new Builder();
   const tubeFloors = new Builder();
+  const throatWalls = new Builder();
+  const throatCeilings = new Builder();
+  const throatFloors = new Builder();
+  // A mouth-only way's tube is all throat.
+  const throatRoads = new Set(plan.ends.filter((end) => end.throat).map((end) => end.roadId));
   const cuttingFloors = new Builder();
   const ends = new Builder();
   const portals = new Builder();
@@ -371,7 +427,7 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   for (let index = 0; index < plan.walls.length; index += 1) {
     if (index % WALLS_PER_YIELD === WALLS_PER_YIELD - 1) yield;
     const wall = plan.walls[index];
-    addWall(wall.kind === 'tube' ? tube : cutting, wall);
+    addWall(wall.kind === 'cutting' ? cutting : throatRoads.has(wall.roadId) ? throatWalls : tube, wall);
     if (wall.kind === 'cutting') {
       parapetLines.push(wall.points.map((point, at) => ({ x: point.x, y: wall.top[at], z: point.z, lift: wall.top[at] - wall.floor[at] })));
     }
@@ -382,6 +438,7 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   let ceilingSegments = 0;
   for (let at = 0; at < plan.ceilings.length; at += 1) {
     const ceiling = plan.ceilings[at];
+    const roof = throatRoads.has(ceiling.roadId) ? throatCeilings : ceilings;
     const drop = (x: number, y: number, z: number) => y - yieldsAt(at, x, y, z);
     for (let index = 1; index < ceiling.points.length; index += 1) {
       // By segment, not by ceiling: a junction's few ceilings can carry most of a tube's
@@ -405,13 +462,13 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       // Seen from below: the -1 edge, then the +1 edge, running back. In two halves, so
       // the line of fittings down its middle has vertices to light.
       const vertex = (x: number, y: number, z: number) => new THREE.Vector3(x, drop(x, y, z), z);
-      ceilings.quad(
+      roof.quad(
         vertex(a.x + acrossX, plus[index - 1], a.z + acrossZ),
         vertex(a.x, ya, a.z),
         vertex(b.x, yb, b.z),
         vertex(b.x + acrossX, plus[index], b.z + acrossZ),
       );
-      ceilings.quad(
+      roof.quad(
         vertex(a.x, ya, a.z),
         vertex(a.x - acrossX, minus[index - 1], a.z - acrossZ),
         vertex(b.x - acrossX, minus[index], b.z - acrossZ),
@@ -422,7 +479,7 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   yield;
 
   for (const floor of plan.floors) {
-    const builder = floor.kind === 'tube' ? tubeFloors : cuttingFloors;
+    const builder = floor.kind === 'cutting' ? cuttingFloors : throatRoads.has(floor.roadId) ? throatFloors : tubeFloors;
     for (let index = 1; index < floor.points.length; index += 1) {
       const a = floor.points[index - 1];
       const b = floor.points[index];
@@ -464,10 +521,16 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   }
 
   yield;
-  const lit = tubeLight(plan);
+  const tubeLit = tubeLight(plan);
+  const throat = throatShade(plan.ends);
+  const lit = (x: number, y: number, z: number) => tubeLit(x, y, z) * throat(x, y, z);
   yield* tube.lightJob(lit);
   yield* ceilings.lightJob(lit);
   yield* tubeFloors.lightJob(lit);
+  yield* ends.lightJob(throat);
+  yield* throatWalls.lightJob(throat);
+  yield* throatCeilings.lightJob(throat);
+  yield* throatFloors.lightJob(throat);
   yield;
 
   // Each geometry's normals in a slice of its own, and the parapets in the railing's own
@@ -485,6 +548,10 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   const portalGeometry = portals.build();
   yield;
   const parapets = parapetLines.length ? yield* buildLineRailingGeometryJob(parapetLines, PARAPET_MIN_DROP) : null;
+  yield;
+  const throatWallGeometry = throatWalls.build();
+  const throatCeilingGeometry = throatCeilings.build();
+  const throatFloorGeometry = throatFloors.build();
   return {
     tubeWalls,
     cuttingWalls,
@@ -494,6 +561,9 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
     endWalls,
     portals: portalGeometry,
     parapets,
+    throatWalls: throatWallGeometry,
+    throatCeilings: throatCeilingGeometry,
+    throatFloors: throatFloorGeometry,
   };
 }
 
@@ -504,7 +574,10 @@ export function buildTunnelGeometry(plan: TunnelPlan): TunnelGeometry {
   return step.value;
 }
 
-const TUNNEL_WALL_COLOR = 0xd9d4c4;
+/** A tiled cream, a step under white: at 0xd9d4c4 a tube's walls by a portal, in its
+ * entrance zone and under a fitting, drew at the colour itself and read as white boards
+ * either side of a dark road, the pools gone flat against them. */
+const TUNNEL_WALL_COLOR = 0xb8b1a0;
 const TUNNEL_CEILING_COLOR = 0x37383b;
 const TUNNEL_END_COLOR = 0x2b2c2e;
 const TUNNEL_FLOOR_COLOR = 0x2e2f31;
@@ -524,11 +597,20 @@ export function createTunnelMaterial(kind: TunnelMaterialKind): THREE.Material {
       return new THREE.MeshStandardMaterial({ color: TUNNEL_FLOOR_COLOR, roughness: 0.95 });
     case 'end':
       // Either side may face the road: which end of a run it closes decides that.
-      return new THREE.MeshBasicMaterial({ color: TUNNEL_END_COLOR, side: THREE.DoubleSide });
+      // Shaded by the vertex where it closes a rail tunnel's throat (throatShade).
+      return new THREE.MeshBasicMaterial({ color: TUNNEL_END_COLOR, side: THREE.DoubleSide, vertexColors: true });
     case 'portal':
       return new THREE.MeshStandardMaterial({ color: CONCRETE_COLOR, roughness: 0.92, side: THREE.DoubleSide });
     case 'cutting':
       return new THREE.MeshStandardMaterial({ color: CONCRETE_COLOR, roughness: 0.92, vertexColors: true });
+    // Lit by the scene: a throat has no fittings, and drawn in a tube's own light its first
+    // metres glowed at midnight as at noon.
+    case 'throat-wall':
+      return new THREE.MeshStandardMaterial({ color: CONCRETE_COLOR, roughness: 0.95, vertexColors: true });
+    case 'throat-ceiling':
+      return new THREE.MeshStandardMaterial({ color: TUNNEL_CEILING_COLOR, roughness: 0.95, vertexColors: true });
+    case 'throat-floor':
+      return new THREE.MeshStandardMaterial({ color: TUNNEL_FLOOR_COLOR, roughness: 0.95, vertexColors: true });
   }
 }
 
@@ -543,6 +625,110 @@ export function createTunnelLights(lights: TunnelPlan['lights']): THREE.Instance
   const matrix = new THREE.Matrix4();
   lights.forEach((light, index) => {
     // Laid along world z alone, every fitting on a road running any other way crossed it.
+    matrix.makeRotationY(light.heading).setPosition(light.x, light.y, light.z);
+    mesh.setMatrixAt(index, matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
+/** Metres between two of a cutting wall's lights, each wall's offset by half from the
+ * other's, so the road between gets a pool every half spacing, alternating sides. */
+const CUTTING_LIGHT_SPACING = 18;
+/** A wall lower than this carries no light: over a kerb-high drop the street's own lamps,
+ * which keep clear of a cutting only by its margin, reach the road. */
+const CUTTING_LIGHT_MIN_DROP = 2;
+/** How high a fitting is mounted over the road, at most, and how far under the wall's top
+ * at least: a wall a little over CUTTING_LIGHT_MIN_DROP high carries it near its top. */
+const CUTTING_LIGHT_MOUNT = 4.2;
+const CUTTING_LIGHT_TOP_MARGIN = 0.35;
+/** Where a fitting's pool falls, out from the wall over the road. */
+const CUTTING_LIGHT_THROW = 3;
+const CUTTING_LIGHT_SIZE = new THREE.Vector3(0.18, 0.22, 0.9);
+const CUTTING_LIGHT_LIT = 0xffe2b0;
+const CUTTING_LIGHT_DARK = 0x3a3b3d;
+/** How much brighter than its colour a lit lens draws, as the street lamps' do, so it reads
+ * as a light rather than a pale box through the tone mapping. */
+const CUTTING_LIGHT_GAIN = 1.6;
+
+/** A light on a cutting's wall: the fitting, turned along the road by `heading` as the
+ * tube's are, and where its light lands on the road (`pool`). */
+export interface CuttingLight {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  pool: { x: number; y: number; z: number };
+}
+
+/**
+ * The lights along the cutting walls of a plan, which no street lamp stands beside: the
+ * furniture keeps clear of a cutting (threeWorld.ts's keepOut), and an approach in one was
+ * black at night. One every CUTTING_LIGHT_SPACING along each wall high enough to mount one
+ * on, the two sides staggered.
+ */
+export function cuttingLights(walls: readonly TunnelWallLine[]): CuttingLight[] {
+  const lights: CuttingLight[] = [];
+  for (const wall of walls) {
+    if (wall.kind !== 'cutting' || wall.points.length < 2) continue;
+    let walked = 0;
+    let next = wall.side > 0 ? CUTTING_LIGHT_SPACING / 4 : (CUTTING_LIGHT_SPACING * 3) / 4;
+    for (let index = 1; index < wall.points.length; index += 1) {
+      const a = wall.points[index - 1];
+      const b = wall.points[index];
+      const span = Math.hypot(b.x - a.x, b.z - a.z);
+      if (span < 1e-6) continue;
+      const tx = (b.x - a.x) / span;
+      const tz = (b.z - a.z) / span;
+      // Toward the road: the wall stands at `side` along (-tz, tx) from the centreline.
+      const inX = (tz * wall.side);
+      const inZ = (-tx * wall.side);
+      while (next <= walked + span) {
+        const t = (next - walked) / span;
+        const floor = wall.floor[index - 1] + (wall.floor[index] - wall.floor[index - 1]) * t;
+        const top = wall.top[index - 1] + (wall.top[index] - wall.top[index - 1]) * t;
+        next += CUTTING_LIGHT_SPACING;
+        if (top - floor < CUTTING_LIGHT_MIN_DROP) continue;
+        const x = a.x + (b.x - a.x) * t;
+        const z = a.z + (b.z - a.z) * t;
+        lights.push({
+          x: x + inX * CUTTING_LIGHT_SIZE.x / 2,
+          y: floor + Math.min(CUTTING_LIGHT_MOUNT, top - floor - CUTTING_LIGHT_TOP_MARGIN),
+          z: z + inZ * CUTTING_LIGHT_SIZE.x / 2,
+          heading: Math.atan2(tx, tz),
+          pool: { x: x + inX * CUTTING_LIGHT_THROW, y: floor, z: z + inZ * CUTTING_LIGHT_THROW },
+        });
+      }
+      walked += span;
+    }
+  }
+  return lights;
+}
+
+/** The fittings' lens: dark by day, lit as the street lamps are lit (setCuttingLightNight).
+ * One for the world's lifetime, which every build's fittings share. */
+export function createCuttingLightMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({ color: CUTTING_LIGHT_DARK });
+}
+
+/** Switches the fittings on with the street lamps' strike curve, so the two come on together. */
+export function setCuttingLightNight(material: THREE.MeshBasicMaterial, nightFactor: number): void {
+  const lit = new THREE.Color(CUTTING_LIGHT_LIT).multiplyScalar(CUTTING_LIGHT_GAIN);
+  material.color.set(CUTTING_LIGHT_DARK).lerp(lit, lampStrike(nightFactor));
+}
+
+/** The fittings as one instanced mesh, or null with none. */
+export function createCuttingLightMesh(lights: readonly CuttingLight[], material: THREE.Material): THREE.InstancedMesh | null {
+  if (!lights.length) return null;
+  const mesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(CUTTING_LIGHT_SIZE.x, CUTTING_LIGHT_SIZE.y, CUTTING_LIGHT_SIZE.z),
+    material,
+    lights.length,
+  );
+  const matrix = new THREE.Matrix4();
+  lights.forEach((light, index) => {
     matrix.makeRotationY(light.heading).setPosition(light.x, light.y, light.z);
     mesh.setMatrixAt(index, matrix);
   });

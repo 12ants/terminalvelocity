@@ -45,6 +45,12 @@ export const CUTTING_MIN_DEPTH = 0.15;
  * over it still roofs it at any depth. */
 export const STREET_COVER_MIN_DEPTH = 1;
 export const TUNNEL_LIGHT_SPACING = 12;
+/**
+ * How far in from a mouth-only tunnel's portal its tube is built, to an end wall. Closed at
+ * the portal itself, the mouth was a dark board a pace inside the frame and a train went into
+ * it as into a painting; a throat that darkens (TunnelEnd.throat) reads as a tunnel going on.
+ */
+export const RAIL_THROAT_DEPTH = 30;
 
 /** Metres between the points a way is classified and walled at. Fine enough that a wall
  * opening at a junction lands within a pace of the carriageway it opens onto. */
@@ -69,6 +75,8 @@ const FRAME_PROBE = 0.25;
 /** How far under the road the floor between the walls lies: clear of the road's own depth
  * band, so the ribbon is drawn over it rather than fighting it. */
 const FLOOR_DROP = 0.03;
+/** How far inside a portal what covers its tube is asked for (TunnelEnd.cover). */
+const PORTAL_COVER_PROBE = 3;
 /** Light height under the ceiling. */
 const LIGHT_DROP = 0.15;
 /** Stations classified or walled between yields. Counted by the way, four subway tunnels a
@@ -81,9 +89,10 @@ export interface TunnelWayInput {
   width: number;
   profile: RoadElevationProfile;
   /**
-   * Plan the tunnel's mouth and not its inside: its cuttings and each portal, closed by an
-   * end wall, and no tube, so the ground over it stays and nothing is built under it. A
-   * rail tunnel's, which nobody goes into until there are trains.
+   * Plan the tunnel's mouth and not its inside: its cuttings, each portal, and a throat of
+   * RAIL_THROAT_DEPTH in from it that darkens to an end wall, and nothing of the tube past
+   * that, so the ground over it stays and nothing is built under it. A rail tunnel's,
+   * whose trains go in and out of sight.
    */
   mouthOnly?: boolean;
 }
@@ -160,6 +169,13 @@ export interface TunnelEnd {
    * them. None for an end wall. */
   edgeCeilings?: [number, number];
   edgeTops?: [number, number];
+  /** A mouth-only tunnel's portal: its throat runs `depth` in along `inward`, darkening to
+   * the end wall that closes it (tunnelGeometry.ts's throatShade). */
+  throat?: { depth: number; inward: LocalPoint };
+  /** What a portal's tube goes in under, a few metres inside it: a building, a street at
+   * grade, or the hill. A portal under a building is behind its facade; one under a street
+   * or the hill stands in the open, and its headwall shows over a dig too shallow for it. */
+  cover?: 'building' | 'street' | 'hill';
   /** Centreline to the outside of a portal's frame on its -1 and +1 sides: past the wall's
    * thickness, and past the walls of a wider cutting that meets it, but never into another
    * way's carriageway. The headwall and the jambs either side of the opening span it, so
@@ -184,6 +200,12 @@ export interface TunnelPlan {
 }
 
 type StationKind = TunnelRunKind | 'grade';
+
+/** A run as the planner walks it: a mouth-only tunnel's throat says which of its ends is
+ * the portal, the other closed by an end wall. */
+interface PlannedRun extends TunnelRun {
+  throat?: 'from' | 'to';
+}
 
 interface Station {
   x: number;
@@ -363,6 +385,21 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     return best;
   };
 
+  /**
+   * What closes a tube run of way `wayIndex` at `along`: a portal where its cover runs out
+   * or where it runs on into a cutting way, an end wall where it ends on nothing, and
+   * nothing ('open') where another tube runs on from it. `continuing` is the way it runs
+   * on into, or -1.
+   */
+  const tubeEndAt = (wayIndex: number, along: number): { kind: TunnelEnd['kind'] | 'open'; continuing: number } => {
+    const way = usable[wayIndex];
+    if (along > 1e-6 && along < lengthOf(way.profile) - 1e-6) return { kind: 'portal', continuing: -1 };
+    const station = stationAt(way.profile, along);
+    const other = nearestOther(station.x, station.z, wayIndex, END_SNAP);
+    if (!other) return { kind: 'end-wall', continuing: -1 };
+    return { kind: kindAt(usable[other.way], other.along) === 'tube' ? 'open' : 'portal', continuing: other.way };
+  };
+
   /** The widest any way's walls stand off its centreline: as far as one can open another's. */
   const widestStrip = Math.max(...usable.map((way) => way.width / 2 + TUNNEL_SHOULDER));
   /** Whether (x, z) is on the carriageway or shoulder of a way other than the two given,
@@ -385,7 +422,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
 
   // Runs: each way's stretches of one kind, the boundary between two stations found by
   // halving, so a portal lands where the cover runs out rather than at the nearer station.
-  const runsOf: TunnelRun[][] = [];
+  const runsOf: PlannedRun[][] = [];
   let work = 0;
   for (let wayIndex = 0; wayIndex < usable.length; wayIndex += 1) {
     if (work > STATIONS_PER_YIELD) {
@@ -397,7 +434,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     const stations = stationsBetween(0, length);
     work += stations.length;
     const kinds = stations.map((along) => kindAt(way, along));
-    const runs: TunnelRun[] = [];
+    const runs: PlannedRun[] = [];
     let start = 0;
     let startKind = kinds[0];
     for (let index = 1; index <= stations.length; index += 1) {
@@ -419,10 +456,18 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         startKind = kinds[index];
       }
     }
-    runsOf.push(runs);
-    // A mouth-only way's tube is no run of the plan: no footprint, wall or ceiling, and to
-    // physics the hill over it is the ground. Its ends are still planned, below.
-    plan.runs.push(...(way.mouthOnly ? runs.filter((run) => run.kind !== 'tube') : runs));
+    // A mouth-only way's tube is only its throats, in from each portal: past them no
+    // footprint, wall or ceiling, and to physics the hill over it is the ground.
+    const planned = way.mouthOnly ? runs.flatMap((run): PlannedRun[] => {
+      if (run.kind !== 'tube') return [run];
+      const depth = Math.min(RAIL_THROAT_DEPTH, (run.to - run.from) / 2);
+      const throats: PlannedRun[] = [];
+      if (tubeEndAt(wayIndex, run.from).kind === 'portal') throats.push({ ...run, to: run.from + depth, throat: 'from' });
+      if (tubeEndAt(wayIndex, run.to).kind === 'portal') throats.push({ ...run, from: run.to - depth, throat: 'to' });
+      return throats;
+    }) : runs;
+    runsOf.push(planned);
+    plan.runs.push(...planned.map(({ roadId, kind, from, to }) => ({ roadId, kind, from, to })));
   }
 
   // Every tube's centreline, to find a cutting running on under another way's tube: at an
@@ -497,7 +542,6 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     const halfWidth = way.width / 2;
     const wallOffset = halfWidth + TUNNEL_SHOULDER;
     const footprintOffset = wallOffset + TUNNEL_WALL_THICKNESS;
-    const length = lengthOf(profile);
 
     for (const run of runsOf[wayIndex]) {
       const alongs = stationsBetween(run.from, run.to);
@@ -505,7 +549,6 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       const stations = alongs.map((along) => stationAt(profile, along));
       const centreHeights = alongs.map((along) => sampleRoadElevation(profile, along));
       const headrooms = run.kind === 'tube' ? alongs.map((along) => headroomAt(way, along)) : [];
-      const inside = !(way.mouthOnly && run.kind === 'tube');
 
       // Footprint, square at both ends: a round cap would open the hill over the first
       // metres of the tube a cutting runs into.
@@ -515,9 +558,9 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         left.push({ x: station.x - station.dirZ * footprintOffset, z: station.z + station.dirX * footprintOffset });
         right.push({ x: station.x + station.dirZ * footprintOffset, z: station.z - station.dirX * footprintOffset });
       }
-      if (inside) (run.kind === 'cutting' ? cuttingRings : tubeRings).push([...left, ...right.reverse()]);
+      (run.kind === 'cutting' ? cuttingRings : tubeRings).push([...left, ...right.reverse()]);
 
-      for (const side of inside ? [-1, 1] as const : []) {
+      for (const side of [-1, 1] as const) {
         let line: TunnelWallLine | null = null;
         for (let index = 0; index < stations.length; index += 1) {
           const station = stations[index];
@@ -556,7 +599,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         }
       }
 
-      if (inside) plan.floors.push({
+      plan.floors.push({
         roadId: way.id,
         kind: run.kind,
         points: stations.map((station) => ({ x: station.x, z: station.z })),
@@ -566,7 +609,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         roadHalfWidth: halfWidth,
       });
       if (run.kind !== 'tube') continue;
-      if (inside) plan.ceilings.push({
+      plan.ceilings.push({
         roadId: way.id,
         points: stations.map((station) => ({ x: station.x, z: station.z })),
         heights: centreHeights.map((height, at) => height + headrooms[at]),
@@ -576,7 +619,8 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           alongs.map((along, at) => sampleRoadElevation(profile, along, 1) + headrooms[at]),
         ],
       });
-      for (let along = run.from + TUNNEL_LIGHT_SPACING / 2; inside && along < run.to; along += TUNNEL_LIGHT_SPACING) {
+      // A throat is unlit: what light it has is the daylight it lets in, fading.
+      for (let along = run.from + TUNNEL_LIGHT_SPACING / 2; !run.throat && along < run.to; along += TUNNEL_LIGHT_SPACING) {
         positionAt(profile, along + 1, scratch);
         const aheadX = scratch.x;
         const aheadZ = scratch.z;
@@ -587,22 +631,18 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       }
 
       for (const along of [run.from, run.to]) {
-        const atWayEnd = along <= 1e-6 || along >= length - 1e-6;
-        let kind: TunnelEnd['kind'] = 'portal';
         const station = stationAt(profile, along);
         let frameHalfWidth = wallOffset + TUNNEL_WALL_THICKNESS;
-        let continuing = -1;
-        if (atWayEnd) {
-          // At the end of its way a tube runs on into whatever tunnel way meets it there:
-          // another tube is open to it, a cutting is its portal, and nothing at all closes it.
-          const other = nearestOther(station.x, station.z, wayIndex, END_SNAP);
-          if (other) {
-            if (kindAt(usable[other.way], other.along) === 'tube') continue;
-            continuing = other.way;
-            frameHalfWidth = Math.max(frameHalfWidth, usable[other.way].width / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS);
-          } else {
-            kind = 'end-wall';
-          }
+        // At the end of its way a tube runs on into whatever tunnel way meets it there:
+        // another tube is open to it, a cutting is its portal, and nothing at all closes it.
+        // A throat's inner end is closed whatever is there.
+        const portalEnd = run.throat === undefined || (along === run.from) === (run.throat === 'from');
+        const found = portalEnd ? tubeEndAt(wayIndex, along) : { kind: 'end-wall' as const, continuing: -1 };
+        if (found.kind === 'open') continue;
+        const kind: TunnelEnd['kind'] = found.kind;
+        const continuing = found.continuing;
+        if (continuing >= 0) {
+          frameHalfWidth = Math.max(frameHalfWidth, usable[continuing].width / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS);
         }
         const floor = sampleRoadElevation(profile, along);
         const headroom = headroomAt(way, along);
@@ -636,12 +676,20 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
             context.groundAt(station.x - station.dirZ * wallOffset * side, station.z + station.dirX * wallOffset * side),
             context.groundAt(station.x - station.dirZ * frameHalfWidths[at] * side, station.z + station.dirX * frameHalfWidths[at] * side),
           )) as [number, number];
-          plan.ends.push({ ...end, kind, top: Math.max(ceiling, context.groundAt(station.x, station.z)), edgeCeilings, edgeTops, frameHalfWidths });
+          // Inward is along the road from a run's start, against it from its end.
+          const inward = along === run.from ? 1 : -1;
+          const inX = station.x + station.dirX * inward * PORTAL_COVER_PROBE;
+          const inZ = station.z + station.dirZ * inward * PORTAL_COVER_PROBE;
+          const cover: TunnelEnd['cover'] = context.buildingAt?.(inX, inZ)
+            ? 'building'
+            : context.coveredAt(inX, inZ, way.id) ? 'street' : 'hill';
+          const throat = run.throat
+            ? { throat: { depth: run.to - run.from, inward: { x: station.dirX * inward, z: station.dirZ * inward } } }
+            : {};
+          plan.ends.push({ ...end, kind, top: Math.max(ceiling, context.groundAt(station.x, station.z)), edgeCeilings, edgeTops, frameHalfWidths, cover, ...throat });
         } else {
           plan.ends.push({ ...end, kind, top: ceiling });
         }
-        // A mouth-only portal is closed just inside it: dark, and nothing walks past it.
-        if (!inside && kind === 'portal') plan.ends.push({ ...end, kind: 'end-wall', top: ceiling });
       }
     }
   }

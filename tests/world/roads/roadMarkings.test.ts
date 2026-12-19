@@ -111,12 +111,56 @@ describe('road markings', () => {
 
   it('paints nothing on a street, a path or a tunnel', () => {
     const street: WorldRoad = { id: 'street', kind: 'residential', width: 7, points: [{ x: 0, z: 0 }, { x: 100, z: 0 }] };
-    expect(plan([ground(street)])).toEqual({ ground: null, raised: null });
-    expect(plan([])).toEqual({ ground: null, raised: null });
+    expect(plan([ground(street)])).toEqual({ ground: null, raised: null, tunnel: null });
+    expect(plan([])).toEqual({ ground: null, raised: null, tunnel: null });
     expect(takesMarkings(street)).toBe(true);
     expect(takesMarkings({ ...street, kind: 'footway' })).toBe(false);
     expect(takesMarkings({ ...main, structure: 'tunnel' })).toBe(false);
     expect(takesMarkings({ ...main, points: [{ x: 0, z: 0 }] })).toBe(false);
+  });
+
+  it('paints a double line down the middle of a divided road whose two carriageways overlap', () => {
+    // Centrelines 9 m apart, each 11.6 m wide: they overlap by 2.6 m, and their inner edge
+    // lines are each covered by the other.
+    const east: WorldRoad = { id: 'east', kind: 'motorway', width: 11.6, oneway: 1, points: [{ x: 0, z: -4.5 }, { x: 200, z: -4.5 }] };
+    const west: WorldRoad = { id: 'west', kind: 'motorway', width: 11.6, oneway: 1, points: [{ x: 200, z: 4.5 }, { x: 0, z: 4.5 }] };
+    const near = (points: Array<{ z: number }>, z: number) => points.filter((point) => Math.abs(point.z - z) < 0.01);
+    const divided = linePoints(plan([ground(east), ground(west)]).ground);
+    expect(near(divided, -0.12).length).toBeGreaterThan(20);
+    expect(near(divided, 0.12).length).toBeGreaterThan(20);
+    // Once, not from each carriageway.
+    expect(near(divided, -0.12).length).toBe(near(divided, 0.12).length);
+    const once = near(divided, -0.12).length;
+    expect(near(linePoints(plan([ground(west), ground(east)]).ground), -0.12).length).toBe(once);
+    // Unequal widths: the line is where the two meet, nearer the narrower one's centreline.
+    const narrow: WorldRoad = { ...west, width: 7.6, points: [{ x: 200, z: 4 }, { x: 0, z: 4 }] };
+    const offset = linePoints(plan([ground(east), ground(narrow)]).ground);
+    const split = -4.5 + 8.5 * (5.8 / (5.8 + 3.8));
+    expect(near(offset, split - 0.12).length).toBeGreaterThan(20);
+    // Two carriageways the same way, or with a verge between them, have none.
+    const same: WorldRoad = { ...west, points: [{ x: 0, z: 4.5 }, { x: 200, z: 4.5 }] };
+    expect(near(linePoints(plan([ground(east), ground(same)]).ground), -0.12)).toHaveLength(0);
+    const apart: WorldRoad = { ...west, points: [{ x: 200, z: 20 }, { x: 0, z: 20 }] };
+    const verge = linePoints(plan([ground(east), ground(apart)]).ground);
+    expect(verge.filter((point) => point.z > 3 && point.z < 12)).toHaveLength(0);
+  });
+
+  it('paints a drawn tunnel apart from the other raised ways, to be lit by its tube', () => {
+    const tube: WorldRoad = { ...main, id: 'tube', structure: 'tunnel' };
+    const deck: WorldRoad = { ...main, id: 'deck', structure: 'bridge', points: [{ x: 0, z: 40 }, { x: 240, z: 40 }] };
+    const own = { liftAt: () => 0, heightAt: () => -6 };
+    const job = planRoadMarkingsJob([{ road: tube, profile: own }, { road: deck, profile: { liftAt: () => 6, heightAt: () => 6 } }], {
+      surfaceAt: () => SURFACE,
+      drivableTunnels: new Set(['tube']),
+    });
+    let step = job.next();
+    while (!step.done) step = job.next();
+    const { ground: onGround, raised, tunnel } = step.value;
+    expect(onGround).toBeNull();
+    const inTube = linePoints(tunnel);
+    expect(inTube.length).toBeGreaterThan(10);
+    for (const point of inTube) expect(point.y).toBeLessThan(-5.9);
+    for (const point of linePoints(raised)) expect(point.y).toBeGreaterThan(5.9);
   });
 
   it('paints transverse stop lines upstream of signalised crossings', () => {

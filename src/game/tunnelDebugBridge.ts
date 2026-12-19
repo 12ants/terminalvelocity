@@ -27,6 +27,14 @@ export interface TerminalVelocityTunnelEnd {
   y: number;
   z: number;
   across: { x: number; z: number };
+  /** The ceiling over the opening: with the roof over it, what stands over the ground at a
+   * portal dug too shallow for its tube. */
+  ceiling: number;
+  roadId: string;
+  /** A portal's: what its tube goes in under (TunnelEnd.cover). */
+  cover?: 'building' | 'street' | 'hill';
+  /** A rail tunnel portal's throat: how deep, and which way is in (TunnelEnd.throat). */
+  throat?: { depth: number; inward: { x: number; z: number } };
 }
 
 /** The track in the scene: vertices of the bed and of the rails, how many sleepers, and how

@@ -40,8 +40,10 @@ next. Part of the [backlog](README.md); anything finished moves to
   still leave a few slices of 54 to 66 ms where the build without them stays under 45 ms.
   The crossing search, whole subway tunnels and the piers were traced and fixed
   (`logs/2026-11-18-rails.md`); what is left was not traced.
-- **A rail tunnel's inside**: the mouth is closed just inside by a dark wall; a train goes
-  into it and out of sight.
+- ~~**A rail tunnel's inside**~~: since 2026-12-19 a 30 m throat in from each portal,
+  darkening to an end wall, lit by the scene, the track drawn into it
+  ([log](../logs/2026-12-19-tunnels-roofs-lights-medians.md)). A train still goes through
+  the end wall out of sight, and is lit by the scene in the throat.
 - **Stations, overhead wires, signals, level-crossing barriers**: none. Platforms on the
   ground are built (2026-11-27), and since 2026-11-28 those mapped as lines beside a track
   too; none has stairs or a ramp up its end, so a walker climbs onto one.
@@ -83,9 +85,9 @@ next. Part of the [backlog](README.md); anything finished moves to
   8 cm under the other, and a bridge-tagged way's railing stops where its road dips into a
   tunnel. Left: at Slussen (-6160, -1235) the bridge-tagged ways meet the junction 1.8 to
   2.5 m above the tube's floor, so a slab edge stands in it and their walls cross the
-  curved tube's carriageway; that is the road profiles disagreeing. The tube's walls are
-  a light cream that reads near white where several portals' entrance zones light a
-  junction.
+  curved tube's carriageway; that is the road profiles disagreeing. The tube's walls reading
+  near white under overlapping lights was eased 2026-12-19: the fittings combine as a
+  union, the light rolls off under white, and the cream is darker.
 - ~~**On real ground a body stands 5 to 16 cm over the drawn road in a dug approach**~~
   Fixed 2026-12-07 ([log](../logs/2026-12-07-decks-colliders-railings.md)): physics stands
   on the faces a profiled road is drawn with (`setDrawnRoadSurfaces`), not its profile.
@@ -103,14 +105,18 @@ next. Part of the [backlog](README.md); anything finished moves to
   50 m at different floor heights. The headwalls that stood over the ground there were
   tubes roofed under a street or building at the full 5 m headroom over a shallow dig: the
   ceiling now comes down under the ground to `TUNNEL_MIN_HEADROOM` (2026-12-09,
-  [log](../logs/2026-12-09-shallow-tube-roofs-plain-crossings.md)). About 11 portals in
-  central Stockholm are dug less than that and still stand up to 1.8 m over the ground;
-  the road's dig there, not the roof, is what is short.
-- **Road paint in a tube is lit by the sun**, unlike the road under it.
+  [log](../logs/2026-12-09-shallow-tube-roofs-plain-crossings.md)). Measured again
+  2026-12-19 with what each portal goes in under (`TunnelEnd.cover`): of Slussen's 19 portals
+  over 0.3 m, 18 go in under a building, behind its facade, and the street-covered ones are
+  now dug to `COVERED_DIG_DEPTH` (Norrmalm's from 2.11 m over the ground to 0.05,
+  [log](../logs/2026-12-19-tunnels-roofs-lights-medians.md)). Left: a road at grade under a
+  building runs into the facade (the building passages follow-up below).
+- ~~**Road paint in a tube is lit by the sun**~~: lit by the tube since 2026-12-19.
 - **End walls**: 25 to 34 per central snapshot, mostly ramps into car parks not mapped
   under a building, and tunnels whose far end is outside the build's range.
-- **Lamps in a cutting**: furniture keeps 0.6 m clear of a cutting, so an approach in a
-  cutting has no street lamps beside it; nothing lights it at night.
+- ~~**Lamps in a cutting**~~: since 2026-12-19 the cutting walls carry lights
+  (`cuttingLights`), switched with the street lamps and baked into the lamp light. On a tier
+  without the baked light they glow and throw no pool, as the street lamps do there.
 
 ## Tunnels: follow-ups
 

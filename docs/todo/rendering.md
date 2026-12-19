@@ -96,10 +96,12 @@ a `logs/` entry.
     Where a sheet's outline lies well outside the way the lamp is planted along (a wide
     gore, a slip road beside), the lamp can still stand in a lane of the sheet.
   - **A dead end is a round end**, not a turning circle, and still ignores OSM's
-    `turning_circle` / `turning_loop` nodes and their size.
-  - **No line down a median.** Opposite carriageways within 5 m are one surface with each
-    one's own centre and edge lines stopped where the other covers them, so a divided road
-    reads as one wide road with lanes.
+    `turning_circle` / `turning_loop` nodes and their size. The tiles do not carry those
+    nodes (checked 2026-12-19), and a dead end alone is as often a tile edge's cut or a
+    street ending at a park.
+  - ~~**No line down a median.**~~ Since 2026-12-19 opposite one-way carriageways that
+    overlap get a double line where they meet (`roadMarkings.ts`); with a verge between
+    them each keeps its edge lines. Not yet seen in a screenshot.
   - **Squares and platforms** (2026-11-27, `logs/2026-11-27-squares-streets-platforms.md`): the map's
     pedestrian areas are paved with the sidewalk and its platforms raised by their track.
     Still dropped: bridge outlines (`class=bridge`, 140 on the tiles), pier areas (127), and

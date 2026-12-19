@@ -64,6 +64,10 @@ interface RoadMarkings {
   ground: THREE.BufferGeometry | null;
   /** Paint on the ways that stand on their own heights. */
   raised: THREE.BufferGeometry | null;
+  /** Paint on the ways drawn in a tube, on their own heights: lit by the tube as the road
+   * under it is (roadStyle.ts's uInTunnel). Lit by the sky with the rest of the raised
+   * paint, its lines glowed in the noon sun a hundred metres under a hill. */
+  tunnel: THREE.BufferGeometry | null;
 }
 
 /** Metres between two tests of whether a line is covered: a kerb line's width, so a road
@@ -92,6 +96,21 @@ const CELL = 16;
  * ways: six ways was a 17ms slice where they were a motorway's kilometre-long carriageways
  * and nothing where they were cul-de-sacs. */
 const SAMPLES_PER_YIELD = 1500;
+/** Two one-way carriageways at least this antiparallel are a divided road's two directions. */
+const MEDIAN_ANTIPARALLEL = 0.9;
+/** Their centrelines this close are one carriageway mapped twice, or a merge, not a divided
+ * road; this much further apart than their half-widths, there is a verge between them and
+ * each keeps its own edge lines. */
+const MEDIAN_MIN_SEPARATION = 1;
+const MEDIAN_MAX_GAP = 1.5;
+/** The median's two lines: each this far either side of the middle, and this wide. */
+const MEDIAN_LINE_OFFSET = 0.12;
+const MEDIAN_LINE_HALF_WIDTH = 0.06;
+/** A median shorter than this is two carriageways passing at a junction, not a divided road. */
+const MEDIAN_MIN_STRETCH = 8;
+/** What one sample of the median's search costs against SAMPLES_PER_YIELD, which is counted
+ * in painted samples: a search of the cells round it is worth several. */
+const MEDIAN_SAMPLE_COST = 5;
 
 /** Whether paint belongs on a way at all: something driven on. A tunnel only when it is
  * one the world draws a tube for (tunnelScope.ts); any other is never seen. */
@@ -140,10 +159,10 @@ export function* planRoadMarkingsJob(
     }
   });
   if (segments.length === 0) {
-    if (!context.stopLines?.length) return { ground: null, raised: null };
+    if (!context.stopLines?.length) return { ground: null, raised: null, tunnel: null };
     const ground = new StripBuffer();
     emitStopLines(ground, context.stopLines, context.surfaceAt);
-    return { ground: ground.geometry(), raised: null };
+    return { ground: ground.geometry(), raised: null, tunnel: null };
   }
   yield;
   const pad = 16;
@@ -194,6 +213,7 @@ export function* planRoadMarkingsJob(
 
   const ground = new StripBuffer();
   const raised = new StripBuffer();
+  const tunnel = new StripBuffer();
   let painted = 0;
   for (let way = 0; way < ways.length; way += 1) {
     if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
@@ -235,7 +255,8 @@ export function* planRoadMarkingsJob(
     oz.push(frames[last].offsetZ);
     painted += alongs.length * (lines.length + 1);
 
-    const into = profile ? raised : ground;
+    const inTube = road.structure === 'tunnel' && context.drivableTunnels?.has(road.id) === true;
+    const into = profile ? (inTube ? tunnel : raised) : ground;
     const heightAt = (sample: number, across: number, x: number, z: number) => (profile
       ? profile.heightAt(alongs[sample], across, x, z)
       : context.surfaceAt(x, z)) + PAINT_LIFT;
@@ -301,10 +322,115 @@ export function* planRoadMarkingsJob(
       }
     }
   }
+  // The line down a divided road's middle. Two opposite one-way carriageways close enough to
+  // overlap are one surface, and each one's edge line on the side of the other is covered by
+  // it (the rule above), so they read as one wide road of lanes going nowhere in particular.
+  // A double line where the two meet between their centrelines, painted from the earlier.
+  for (let way = 0; way < ways.length; way += 1) {
+    if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
+    const { road, profile } = ways[way];
+    if (!road.oneway || !takesMarkings(road, context.drivableTunnels)) continue;
+    const style = getRoadStyle(road.kind);
+    if (roadMarkingLines(style.markings, road.width, ROAD_LANES.oneWay).length === 0) continue;
+    const half = road.width / 2;
+    const frames = roadRibbonFrames(road.points as LocalPoint[], road.width);
+    const inTube = road.structure === 'tunnel' && context.drivableTunnels?.has(road.id) === true;
+    const into = profile ? (inTube ? tunnel : raised) : ground;
+    /** Each sample's median point and the unit across there, or null with no partner. */
+    const middles: Array<{ x: number; z: number; y: number; ax: number; az: number } | null> = [];
+    const alongs: number[] = [];
+    let walked = 0;
+    for (let index = 0; index < road.points.length - 1; index += 1) {
+      const a = road.points[index];
+      const b = road.points[index + 1];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (length < 1e-6) continue;
+      const dirX = ((b.x - a.x) / length) * road.oneway;
+      const dirZ = ((b.z - a.z) / length) * road.oneway;
+      const steps = Math.max(1, Math.ceil(length / SAMPLE_STEP));
+      for (let step = 0; step <= steps; step += 1) {
+        // A segment's last sample is the next one's first: taken once, from the last segment.
+        if (step === steps && index < road.points.length - 2) continue;
+        const t = step / steps;
+        const x = a.x + (b.x - a.x) * t;
+        const z = a.z + (b.z - a.z) * t;
+        const along = walked + length * t;
+        const lift = profile ? profile.liftAt(along) : 0;
+        // Each sample asks the grid round it, a few cells of segments: by the sample, not
+        // the way, or a motorway's carriageway was one slice of 6 ms.
+        painted += MEDIAN_SAMPLE_COST;
+        if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
+        alongs.push(along);
+        let best: { distance: number; px: number; pz: number; otherHalf: number } | null = null;
+        const reach = half + MEDIAN_MAX_GAP;
+        const fromColumn = Math.max(0, Math.floor((x - reach - minX) / CELL));
+        const toColumn = Math.min(columns - 1, Math.floor((x + reach - minX) / CELL));
+        const fromRow = Math.max(0, Math.floor((z - reach - minZ) / CELL));
+        const toRow = Math.min(rows - 1, Math.floor((z + reach - minZ) / CELL));
+        for (let row = fromRow; row <= toRow; row += 1) {
+          for (let column = fromColumn; column <= toColumn; column += 1) {
+            for (const at of cells.get(row * columns + column) ?? []) {
+              const segment = segments[at];
+              // The pair is painted from its earlier way only.
+              if (segment.way <= way) continue;
+              const other = ways[segment.way];
+              if (!other.road.oneway || !takesMarkings(other.road, context.drivableTunnels)) continue;
+              if ((segment.dx * dirX + segment.dz * dirZ) * other.road.oneway > -MEDIAN_ANTIPARALLEL) continue;
+              const px = x - segment.ax;
+              const pz = z - segment.az;
+              const on = px * segment.dx + pz * segment.dz;
+              if (on < 0 || on > segment.length) continue;
+              const distance = Math.abs(px * segment.dz - pz * segment.dx);
+              if (distance < MEDIAN_MIN_SEPARATION || distance > half + segment.halfWidth + MEDIAN_MAX_GAP) continue;
+              if (Math.abs((other.profile ? other.profile.liftAt(segment.from + on) : 0) - lift) > SAME_LEVEL) continue;
+              if (best && distance >= best.distance) continue;
+              best = { distance, px: segment.ax + segment.dx * on, pz: segment.az + segment.dz * on, otherHalf: segment.halfWidth };
+            }
+          }
+        }
+        if (!best) {
+          middles.push(null);
+          continue;
+        }
+        // Where the two meet, each its share of what lies between their centrelines: halfway
+        // when they are as wide, and off the middle toward the narrower when not.
+        const share = half / (half + best.otherHalf);
+        const mx = x + (best.px - x) * share;
+        const mz = z + (best.pz - z) * share;
+        const ax = frames[index].offsetX + (frames[index + 1].offsetX - frames[index].offsetX) * t;
+        const az = frames[index].offsetZ + (frames[index + 1].offsetZ - frames[index].offsetZ) * t;
+        const unit = Math.hypot(ax, az) || 1;
+        // Across the way as a fraction of its half-width, for its own surface's height there.
+        const across = Math.max(-1, Math.min(1, ((mx - x) * ax + (mz - z) * az) / (unit * half)));
+        const y = (profile ? profile.heightAt(along, across, mx, mz) : context.surfaceAt(mx, mz)) + PAINT_LIFT;
+        middles.push({ x: mx, z: mz, y, ax: ax / unit, az: az / unit });
+      }
+      walked += length;
+    }
+    let start = -1;
+    for (let sample = 0; sample <= middles.length; sample += 1) {
+      const here = sample < middles.length ? middles[sample] : null;
+      if (here && start < 0) start = sample;
+      if (here || start < 0) continue;
+      const end = sample - 1;
+      if (alongs[end] - alongs[start] >= MEDIAN_MIN_STRETCH) {
+        for (const offset of [-MEDIAN_LINE_OFFSET, MEDIAN_LINE_OFFSET]) {
+          into.begin();
+          for (let at = start; at <= end; at += 1) {
+            const middle = middles[at];
+            if (!middle) continue;
+            into.pair(middle.x + middle.ax * offset, middle.y, middle.z + middle.az * offset, middle.ax, middle.az, MEDIAN_LINE_HALF_WIDTH);
+          }
+        }
+      }
+      start = -1;
+    }
+  }
+
   if (context.stopLines?.length) {
     emitStopLines(ground, context.stopLines, context.surfaceAt);
   }
-  return { ground: ground.geometry(), raised: raised.geometry() };
+  return { ground: ground.geometry(), raised: raised.geometry(), tunnel: tunnel.geometry() };
 }
 
 const STOP_LINE_HALF_WIDTH = 0.22;
