@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { clipBuildingsToArea, normalizeMapLibreFeatures } from '@/world/providers/maplibreProvider';
 import { getRoadStyle, getRoadStyleKey, ROAD_LANES, roadMarkingLayout, roadMarkingLines } from '@/world/roads/roadStyle';
+import { polygonArea } from '@/world/orientedRect';
 import type { WorldBuilding } from '@/world/types';
 
 const buildingAt = (id: string, x: number, z: number): WorldBuilding => ({
@@ -346,14 +347,38 @@ describe('water across a tile seam', () => {
     expect('cover' in parks[1]).toBe(false);
   });
 
-  it('keeps landuse copies whole: the terrain stands two overlapping copies of a park as one', () => {
+  it('joins the copies of a landuse polygon across a seam into one, overlapping nothing', () => {
     const park = (tile: string) => polygon(tile, square(edge - 0.002, edge + 0.002), 10, 'landcover');
     const { parks } = normalizeMapLibreFeatures([park('14/9000/4800'), park('14/9001/4800')], origin);
+    // One polygon, not two flush copies over each other for the width of the tile buffer.
+    expect(parks).toHaveLength(1);
+    const ring = parks[0].rings[0];
+    expect(Math.min(...ring.map((point) => point.x))).toBeLessThan(-100);
+    expect(Math.max(...ring.map((point) => point.x))).toBeGreaterThan(100);
+    expect(ring[0]).toEqual(ring[ring.length - 1]);
+    // Its area is the square's once, not its overlap counted twice.
+    const { parks: whole } = normalizeMapLibreFeatures([park('14/9000/4800')], origin);
+    expect(polygonArea(ring)).toBeCloseTo(polygonArea(whole[0].rings[0]), 0);
+  });
+
+  it('cuts copies the tiles give ids of their own at their own tile edge, so the two meet', () => {
+    // The tiles merge landuse of one class into polygons of their own: the next tile's copy
+    // of a residential district is another feature, and cannot be joined.
+    const west = polygon('14/9000/4800', square(edge - 0.002, edge + 0.002), 31, 'landuse');
+    const east = polygon('14/9001/4800', square(edge - 0.002, edge + 0.002), 32, 'landuse');
+    const { parks } = normalizeMapLibreFeatures([west, east], origin);
     expect(parks).toHaveLength(2);
-    for (const area of parks) {
-      expect(Math.min(...area.rings[0].map((point) => point.x))).toBeLessThan(-100);
-      expect(Math.max(...area.rings[0].map((point) => point.x))).toBeGreaterThan(100);
-    }
+    expect(Math.max(...parks[0].rings[0].map((point) => point.x))).toBeCloseTo(0, 3);
+    expect(Math.min(...parks[1].rings[0].map((point) => point.x))).toBeCloseTo(0, 3);
+  });
+
+  it('cuts a landuse copy with no feature id at its own tile edge, so the two meet', () => {
+    const park = (tile: string) => ({ ...polygon(tile, square(edge - 0.002, edge + 0.002), 10, 'landcover'), id: undefined });
+    const { parks } = normalizeMapLibreFeatures([park('14/9000/4800'), park('14/9001/4800')], origin);
+    expect(parks).toHaveLength(2);
+    const [west, east] = parks;
+    expect(Math.max(...west.rings[0].map((point) => point.x))).toBeCloseTo(0, 3);
+    expect(Math.min(...east.rings[0].map((point) => point.x))).toBeCloseTo(0, 3);
   });
 });
 
