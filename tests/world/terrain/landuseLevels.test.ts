@@ -25,6 +25,15 @@ describe('landuseLevels', () => {
     expect(new Set(levels.values())).toEqual(new Set([0]));
   });
 
+  it('separates neighbours whose borders overlap in a sliver', () => {
+    // Two plots mapped along their own ways, the east one 15 cm over the west one's edge:
+    // left on one level, the strip between them flickered along the border.
+    const west = square('west', 0, 0, 40);
+    const east = square('east', 39.85, 0, 38);
+    const levels = landuseLevels([west, east]);
+    expect(new Set([levels.get(west), levels.get(east)])).toEqual(new Set([0, 1]));
+  });
+
   it('separates one polygon mapped twice', () => {
     const one = square('a', 0, 0, 30);
     const two = square('b', 0, 0, 30);

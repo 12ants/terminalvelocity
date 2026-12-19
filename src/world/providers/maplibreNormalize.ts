@@ -29,6 +29,7 @@ import { dropOverlappingBuildings, dropOverlappingBuildingsJob } from '@/world/b
 import { settleBuildingParts, settleBuildingPartsJob } from '@/world/buildings/buildingParts';
 import { normalizeRoadStructure } from '@/world/roads/roadElevationProfile';
 import { planPlaces, planPlacesJob } from '@/world/places/placeSites';
+import { unionToPolygonsExact } from '@/world/roads/polygonOps';
 import type { MapLibreFeature } from './vectorTileDecoder';
 
 function footprintKey(rings: LocalPoint[][], height: number, minHeight = 0): string {
@@ -322,6 +323,13 @@ function annotateWorshipBuildings(buildings: WorldBuilding[], objects: WorldData
   }
 }
 
+/** A landuse polygon as its tile carries it, and cut to that tile: null where the cut left
+ * nothing, `undefined` where there was nothing to cut. */
+interface LanduseCopy {
+  area: WorldData['parks'][number];
+  cut: LocalPoint[][] | null | undefined;
+}
+
 interface NormalizeAccumulator {
   railways: WorldRailway[];
   waterways: WorldWaterway[];
@@ -337,6 +345,9 @@ interface NormalizeAccumulator {
   seenPois: Set<string>;
   footprints: Set<string>;
   placedBuildings: Map<string, PlacedBuilding[]>;
+  /** Each landuse feature's copies, one a tile it is in, by the feature: joined once every
+   * tile is in (joinLandusePiecesJob). */
+  landusePieces: Map<string, { tiles: Set<string>; copies: LanduseCopy[] }>;
 }
 
 function createAccumulator(features: readonly MapLibreFeature[]): NormalizeAccumulator {
@@ -346,7 +357,48 @@ function createAccumulator(features: readonly MapLibreFeature[]): NormalizeAccum
     tiles,
     roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], objects: [], railways: [], plazas: [],
     seen: new Set(), seenPois: new Set(), footprints: new Set(), placedBuildings: new Map(),
+    landusePieces: new Map(),
   };
+}
+
+/**
+ * The tile buffers taken out of the landuse: where two tiles each carry a copy of a polygon,
+ * the copies lay flush over each other for the width of the buffer, in one level of the
+ * landuse order, and flickered for the whole strip.
+ *
+ * Copies of one feature are joined into one polygon (or as many as are apart), whole: the
+ * tiles simplify their copies apart, and cut at the seam first, the border stepped a few
+ * metres sideways at every seam. Joined, the whole also takes one colour and one pattern
+ * frame, where separate pieces each took their own and the seam ran ruler-straight through
+ * the wood. A feature only one tile carries is cut to that tile, as water is: the tiles
+ * merge landuse of one class into polygons of their own with ids of their own, so the copy
+ * of a residential district the next tile carries is another feature, and found by nothing.
+ * A feature at a time, so a caller can slice it.
+ */
+function* joinLandusePiecesJob(acc: NormalizeAccumulator): Generator<void, void, void> {
+  const replaced = new Map<WorldData['parks'][number], WorldData['parks']>();
+  for (const { tiles, copies } of acc.landusePieces.values()) {
+    if (tiles.size < 2) {
+      for (const { area, cut } of copies) {
+        if (cut === null) replaced.set(area, []);
+        else if (cut) replaced.set(area, [{ ...area, rings: cut }]);
+      }
+      continue;
+    }
+    const pieces = copies.map(({ area }) => area);
+    const joined = unionToPolygonsExact(pieces.map((piece) => ({ outer: piece.rings[0], holes: piece.rings.slice(1) })));
+    const [first] = pieces;
+    const close = (ring: LocalPoint[]) => [...ring, ring[0]];
+    replaced.set(first, joined.map((polygon, index) => ({
+      ...first,
+      id: index === 0 ? first.id : `${first.id}~${index}`,
+      rings: [close(polygon.outer), ...polygon.holes.map(close)],
+    })));
+    for (const piece of pieces.slice(1)) replaced.set(piece, []);
+    yield;
+  }
+  if (!replaced.size) return;
+  acc.parks = acc.parks.flatMap((park) => replaced.get(park) ?? [park]);
 }
 
 function finishAccumulator(
@@ -523,8 +575,30 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
       const kind = areaKind(props, feature.layer);
       const toLocal = (ring: readonly Position[]) => ring.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat }));
       if (feature.layer !== 'water') {
+        // A tile carries a buffer of its neighbours' ground, and the two copies of a polygon
+        // crossing the seam lay flush over each other there, in one level of the landuse
+        // order, and flickered for the whole strip (joinLandusePiecesJob).
         const cover = areaCover(props, kind);
-        acc.parks.push({ id: `${id}:${polygonIndex}`, kind, ...(cover ? { cover } : {}), rings: polygon.map(toLocal) });
+        const area: WorldData['parks'][number] = { id: `${id}:${polygonIndex}`, kind, ...(cover ? { cover } : {}), rings: polygon.map(toLocal) };
+        const pieces = polygon.map((ring) => clipRingToOwnTile(ring as Position[], feature.tile, acc.tiles));
+        const wasCut = pieces.some((piece) => piece === null || piece.cut.includes(true));
+        const cut = !wasCut
+          ? undefined
+          : pieces[0]
+            ? pieces.filter((piece): piece is NonNullable<typeof piece> => piece !== null).map((piece) => toLocal(piece.ring))
+            : null;
+        if (feature.id === undefined) {
+          if (cut === null) return;
+          if (cut) area.rings = cut;
+          acc.parks.push(area);
+          return;
+        }
+        const key = `${feature.layer}:${feature.id}:${kind}:${cover ?? ''}`;
+        const same = acc.landusePieces.get(key) ?? { tiles: new Set<string>(), copies: [] };
+        same.tiles.add(feature.tile ?? '');
+        same.copies.push({ area, cut });
+        acc.landusePieces.set(key, same);
+        acc.parks.push(area);
         return;
       }
       const pieces = polygon.map((ring) => clipRingToOwnTile(ring as Position[], feature.tile, acc.tiles));
@@ -558,6 +632,8 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
 export function normalizeMapLibreFeatures(features: MapLibreFeature[], origin: LngLat): Omit<WorldData, 'source'> {
   const acc = createAccumulator(features);
   features.forEach((feature, index) => absorbFeature(acc, feature, index, origin));
+  const join = joinLandusePiecesJob(acc);
+  while (!join.next().done) { /* no frames to spread it over */ }
   const finished = finishAccumulator(acc);
   const { places, buildings } = planPlaces(finished);
   return { ...finished, buildings, places };
@@ -588,6 +664,7 @@ export async function normalizeMapLibreFeaturesInSlices(
     deadline = now() + NORMALIZE_SLICE_BUDGET_MS;
   }
   const job = (function* () {
+    yield* joinLandusePiecesJob(acc);
     return yield* dropOverlappingBuildingsJob(yield* settleBuildingPartsJob(acc.buildings));
   })();
   let step = job.next();

@@ -32,7 +32,8 @@ a `logs/` entry.
     (`clipToOwnTile`). The two copies still restart their dash phase at the seam, as any
     two ways meeting at a node do. Water is cut the same way since the same day's third
     round, its cut edges seams and not shores (`docs/logs/2026-10-29-water-across-seams.md`).
-    Landuse copies are left whole on purpose: cut, each would bank down to the seam.
+    Landuse copies of one feature are joined into one polygon since 2026-12-18, and a copy
+    only one tile carries is cut like water (`joinLandusePiecesJob`).
     ~~The same seam disconnected the road graph (Skuru, Ektorp, Orminge).~~ Done
     2026-10-24: `joinSeamCopies` in `busRouting.ts`, see
     `docs/logs/2026-10-24-tile-seam-routing.md`. 85 interior seam ends stay unjoined

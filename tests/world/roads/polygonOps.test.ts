@@ -14,6 +14,7 @@ import {
   type Polygon,
   toPolygons,
   unionPaths,
+  unionToPolygonsExact,
 } from '@/world/roads/polygonOps';
 
 const totalArea = (paths: Parameters<typeof toPolygons>[0]) =>
@@ -198,5 +199,26 @@ describe('polygonOps', () => {
         }
       }
     });
+  });
+});
+
+describe('unionToPolygonsExact', () => {
+  it('joins pieces along their shared edge and hands back their own vertices, not centimetres', () => {
+    const west: Polygon = { outer: [{ x: -10.123456, z: 0.004321 }, { x: 0, z: 0.004321 }, { x: 0, z: 7.777777 }, { x: -10.123456, z: 7.777777 }], holes: [] };
+    const east: Polygon = { outer: [{ x: 0, z: 0.004321 }, { x: 9.876543, z: 0.004321 }, { x: 9.876543, z: 7.777777 }, { x: 0, z: 7.777777 }], holes: [] };
+    const joined = unionToPolygonsExact([west, east]);
+    expect(joined).toHaveLength(1);
+    expect(polygonArea(joined[0])).toBeCloseTo(polygonArea(west) + polygonArea(east), 6);
+    const inputs = [...west.outer, ...east.outer];
+    for (const point of joined[0].outer) expect(inputs).toContain(point);
+  });
+
+  it('keeps a hole, and pieces that do not touch apart', () => {
+    const ring = { outer: [{ x: 0, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 10 }, { x: 0, z: 10 }], holes: [[{ x: 4, z: 4 }, { x: 6, z: 4 }, { x: 6, z: 6 }, { x: 4, z: 6 }]] };
+    const apart = { outer: [{ x: 20, z: 0 }, { x: 25, z: 0 }, { x: 25, z: 5 }, { x: 20, z: 5 }], holes: [] };
+    const joined = unionToPolygonsExact([ring, apart]);
+    expect(joined).toHaveLength(2);
+    expect(joined.map((polygon) => polygon.holes.length).sort()).toEqual([0, 1]);
+    expect(unionToPolygonsExact([])).toEqual([]);
   });
 });
