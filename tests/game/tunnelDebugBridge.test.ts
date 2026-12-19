@@ -4,7 +4,7 @@ import { installTunnelDebugBridge } from '@/game/tunnelDebugBridge';
 
 const controls = () => ({
   tubes: () => [{ roadId: 'tube', x: 0, y: -6, z: 100, terrain: 0, heading: 0 }],
-  ends: () => [{ kind: 'portal' as const, x: 0, y: -6, z: 0, across: { x: 1, z: 0 } }],
+  ends: () => [{ kind: 'portal' as const, x: 0, y: -6, z: 0, across: { x: 1, z: 0 }, ceiling: -1, roadId: 'r' }],
   groundAt: vi.fn((_x: number, _z: number, maxHeight: number) => (maxHeight < 0 ? -6 : 0)),
   terrainAt: () => 3,
   track: () => ({ bed: 12, rails: 24, sleepers: 3, nearestRail: 1.5 }),
@@ -28,7 +28,7 @@ describe('installTunnelDebugBridge', () => {
     const dispose = installTunnelDebugBridge({ target, search: '?dev=1', ...options });
     expect(target.__TERMINALVELOCITY_TUNNELS__!.schemaVersion).toBe(1);
     expect(target.__TERMINALVELOCITY_TUNNELS__!.tubes()).toEqual([{ roadId: 'tube', x: 0, y: -6, z: 100, terrain: 0, heading: 0 }]);
-    expect(target.__TERMINALVELOCITY_TUNNELS__!.ends()).toEqual([{ kind: 'portal', x: 0, y: -6, z: 0, across: { x: 1, z: 0 } }]);
+    expect(target.__TERMINALVELOCITY_TUNNELS__!.ends()).toEqual([{ kind: 'portal', x: 0, y: -6, z: 0, across: { x: 1, z: 0 }, ceiling: -1, roadId: 'r' }]);
     expect(target.__TERMINALVELOCITY_TUNNELS__!.groundAt(0, 100, -5)).toBe(-6);
     expect(options.groundAt).toHaveBeenCalledWith(0, 100, -5);
     expect(target.__TERMINALVELOCITY_TUNNELS__!.terrainAt(0, 100)).toBe(3);

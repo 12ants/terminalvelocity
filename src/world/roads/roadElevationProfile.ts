@@ -343,6 +343,59 @@ function* crossingsFromIndexJob({ roads, distances, infos, bounds, grid }: RoadI
   return crossings;
 }
 
+/**
+ * Crossings, both ways round, of two plain carriageways on the ground where one of them comes
+ * within COVER_SEARCH_REACH of a way `isTunnel` names: the ways a tunnel's dig can be carried
+ * out into and the streets over them. Only near a tunnel, as two plain ways are never asked
+ * about anywhere else (crossingsFromIndexJob).
+ */
+function* plainCrossingsNearJob(
+  { roads, distances, infos, bounds, grid }: RoadIndex,
+  isTunnel: (road: WorldRoad) => boolean,
+  isCarriageway: (road: WorldRoad) => boolean,
+): Generator<void, RoadCrossing[], void> {
+  const crossings: RoadCrossing[] = [];
+  const plain = (index: number) => infos[index].structure === 'ground' && infos[index].layer === 0
+    && Number.isFinite(bounds[index].minX) && isCarriageway(roads[index]);
+  const near = new Uint8Array(roads.length);
+  for (let index = 0; index < roads.length; index += 1) {
+    if (!isTunnel(roads[index]) || !Number.isFinite(bounds[index].minX)) continue;
+    const box = bounds[index];
+    const reach = {
+      minX: box.minX - COVER_SEARCH_REACH, maxX: box.maxX + COVER_SEARCH_REACH,
+      minZ: box.minZ - COVER_SEARCH_REACH, maxZ: box.maxZ + COVER_SEARCH_REACH,
+    };
+    grid.forEachNear(reach, (other) => {
+      if (plain(other) && boundsOverlap(reach, bounds[other])) near[other] = 1;
+    });
+  }
+  const consideredBy = new Int32Array(roads.length).fill(-1);
+  const candidates: number[] = [];
+  /** Segment pairs tested since the last yield: a pair of long ways is hundreds of tests, a
+   * pair of cul-de-sacs one, so counted by pairs a slice ran to 6 ms round Skvaltan. */
+  let tests = 0;
+  for (let indexA = 0; indexA < roads.length; indexA += 1) {
+    if (!near[indexA]) continue;
+    candidates.length = 0;
+    grid.forEachNear(bounds[indexA], (indexB) => {
+      if (indexB === indexA || consideredBy[indexB] === indexA || !plain(indexB)) return;
+      consideredBy[indexB] = indexA;
+      // A pair of two near ways is taken once, from the earlier.
+      if (near[indexB] && indexB < indexA) return;
+      if (boundsOverlap(bounds[indexA], bounds[indexB])) candidates.push(indexB);
+    });
+    for (const indexB of candidates) {
+      tests += (roads[indexA].points.length - 1) * (roads[indexB].points.length - 1);
+      crossings.push(...crossingsBetween(roads[indexA], infos[indexA], distances[indexA], roads[indexB], infos[indexB], distances[indexB]));
+      if (tests > COVER_TESTS_PER_SLICE) {
+        tests = 0;
+        yield;
+      }
+    }
+  }
+  return crossings;
+}
+
 export interface RoadElevationSample {
   distanceAlong: number;
   point: LocalPoint;
@@ -1648,6 +1701,15 @@ export function* buildRoadElevationProfilesJob(
   // along a way is the same either side of that (withCrossingVertices).
   const crossings = yield* crossingsFromIndexJob(found);
   yield;
+  /**
+   * Crossings of two plain carriageways near a drivable tunnel, either of which its dig may
+   * reach: a street over an approach is cover the tunnel planner roofs, and digs the approach
+   * under it (coverCrossings, below). Found now, before anything is dug, for the vertices
+   * their spans put into the ways: dug at the two vertices of the segment it fell in, an
+   * approach a single segment long was dug from the street to its far end.
+   */
+  const coverCandidates: RoadCrossing[] = yield* plainCrossingsNearJob(found, (road) => options.drivableTunnel?.(road) === true,
+    (road) => getRoadFamily(road.kind) !== 'path' && (options.carriageway?.(road) ?? true));
   const positionOf = new Map(inputRoads.map((road, position) => [road.id, position]));
   /** The stretch of a crossing's upper way lifted level, and inside it the stretch over the
    * other way's carriageway that the deck's curves must leave alone (clearSpans). Level for
@@ -1667,6 +1729,13 @@ export function* buildRoadElevationProfilesJob(
     const span = crossing.resolution === 'road' ? crossingSpan(crossing, found, positionOf, DECK_CURVE_REACH) : envelope;
     spanOf.set(crossing, span);
     envelopeOf.set(crossing, envelope);
+    const at = positionOf.get(crossing.roadId)!;
+    let list = cuts.get(at);
+    if (!list) cuts.set(at, list = []);
+    list.push(span.from, span.to);
+  }
+  for (const crossing of coverCandidates) {
+    const span = crossingSpan(crossing, found, positionOf);
     const at = positionOf.get(crossing.roadId)!;
     let list = cuts.get(at);
     if (!list) cuts.set(at, list = []);
@@ -2170,6 +2239,55 @@ export function* buildRoadElevationProfilesJob(
         cap[vertex] = wanted;
         if (wanted < base[vertex]) deep.add(otherId);
         moved.add(otherId);
+      }
+    }
+    if (moved.size === 0) break;
+    for (const roadId of moved) offGround.add(roadId);
+    touched = new Set(moved);
+    yield;
+    yield* propagateRampsAcrossJunctions(relaxation, moved, touched);
+  }
+  yield;
+
+  // A street at grade crossing over a tunnel's dug approach, with no node between them, is
+  // the cover the tunnel planner roofs it under (tunnelPlan.ts's STREET_COVER_MIN_DEPTH),
+  // and a roof needs COVERED_DIG_DEPTH under it. Two plain ways on one layer are an
+  // unresolved crossing, which nothing above digs for: where the approach was still ramping
+  // up under the street the dig was 1 to 3 m, and the tube's ceiling and portal stood up to
+  // 2 m out of the ground beside it (11 portals round Slussen). Dug here, the approach's
+  // ramp carries the depth out the way any dig does; a junction holding it at grade still
+  // holds it, and what is left short is left short.
+  // Of the plain crossings near a drivable tunnel (coverCandidates), those of a street over
+  // a way its dig reached.
+  const coverCrossings = coverCandidates.filter((crossing) => deep.has(crossing.otherRoadId) && !deep.has(crossing.roadId)
+    && !options.drivableTunnel?.(roadById.get(crossing.otherRoadId)!));
+  for (const crossing of coverCrossings) ensure(crossing.roadId);
+  touched = null;
+  for (let round = 0; round < SHORTFALL_ROUNDS && coverCrossings.length; round += 1) {
+    const moved = new Set<string>();
+    for (let position = 0; position < coverCrossings.length; position += 1) {
+      if (position > 0 && position % PROFILE_CHUNK === 0) yield;
+      const crossing = coverCrossings[position];
+      const streetId = crossing.roadId;
+      const approachId = crossing.otherRoadId;
+      if (touched && !touched.has(streetId) && !touched.has(approachId)) continue;
+      const streetDist = cumDist.get(streetId)!;
+      const approachDist = cumDist.get(approachId)!;
+      const streetHeight = baselineHeightAt(currentHeights(streetId), streetDist, crossing.distanceAlong);
+      // At grade: a street a ramp lifted is a deck over the approach, not a lid on it.
+      if (Math.abs(streetHeight - baselineHeightAt(baseline.get(streetId)!, streetDist, crossing.distanceAlong)) > COVER_AT_GRADE) continue;
+      const top = streetHeight + baselineHeightAt(datumOf.get(streetId)!, streetDist, crossing.distanceAlong);
+      const approachDatum = datumOf.get(approachId)!;
+      const depth = top - baselineHeightAt(currentHeights(approachId), approachDist, crossing.otherDistanceAlong)
+        - baselineHeightAt(approachDatum, approachDist, crossing.otherDistanceAlong);
+      if (depth < COVER_MIN_DEPTH || depth >= COVERED_DIG_DEPTH - SHORTFALL_TOLERANCE) continue;
+      ensure(approachId);
+      const cap = rawCap.get(approachId)!;
+      for (const vertex of spanVertices(approachDist, mirroredSpan(crossing))) {
+        const wanted = top - COVERED_DIG_DEPTH - approachDatum[vertex];
+        if (wanted >= cap[vertex] - JUNCTION_HEIGHT_EPSILON) continue;
+        cap[vertex] = wanted;
+        moved.add(approachId);
       }
     }
     if (moved.size === 0) break;
@@ -2792,6 +2910,22 @@ const SHORTFALL_TOLERANCE = 0.05;
  * one's relaxation left short. A few settle what is going to settle in a real interchange,
  * and the cap keeps a pathological one from running on. */
 const SHORTFALL_ROUNDS = 3;
+/**
+ * How deep a dug approach is taken under a street at grade crossing over it: a tube's least
+ * headroom and its roof (tunnelPlan.ts's TUNNEL_MIN_HEADROOM + TUNNEL_ROOF, which a test
+ * holds this to; imported, the two modules would import each other).
+ */
+export const COVERED_DIG_DEPTH = 3.1;
+/** Shallower than this the street is the junction the dig climbs out to, not cover over it
+ * (tunnelPlan.ts's STREET_COVER_MIN_DEPTH). */
+const COVER_MIN_DEPTH = 1;
+/** A street within this of its own grade at the crossing is at grade over the approach. */
+const COVER_AT_GRADE = 0.3;
+/** How far from a drivable tunnel's own extent a plain way is asked whether a street crosses
+ * it: its dig's ramp out at the road grade (TUNNEL_DEPTH at 6%, 100 m) and a junction more. */
+const COVER_SEARCH_REACH = 150;
+/** Segment pairs plainCrossingsNearJob tests between two yields. */
+const COVER_TESTS_PER_SLICE = 20_000;
 
 /**
  * Hard stop on the relaxation, so a pathological snapshot degrades into a slightly

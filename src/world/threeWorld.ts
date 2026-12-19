@@ -155,7 +155,17 @@ import {
 } from '@/world/roads/structureReach';
 import { planTunnelsJob, type TunnelPlan, type TunnelWayInput } from '@/world/roads/tunnelPlan';
 import { createTunnelFootprints, tunnelColliders, type TunnelFootprints } from '@/world/roads/tunnelGround';
-import { buildTunnelGeometryJob, createTunnelLights, createTunnelMaterial, type TunnelMaterialKind } from '@/world/roads/tunnelGeometry';
+import {
+  buildTunnelGeometryJob,
+  createCuttingLightMaterial,
+  createCuttingLightMesh,
+  createTunnelLights,
+  createTunnelMaterial,
+  cuttingLights,
+  setCuttingLightNight,
+  type CuttingLight,
+  type TunnelMaterialKind,
+} from '@/world/roads/tunnelGeometry';
 import { createGroundCuts, planeToWorld, subtractCutsFromArea, subtractCutsJob, type GroundCuts } from '@/world/terrain/groundCuts';
 import { differenceToPolygons, offsetPaths, ringsToPaths, type Box } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
@@ -246,6 +256,7 @@ import {
   lampLightRect,
   neonSpillSources,
   noSignSpillSources,
+  cuttingLightSources,
   shelterLightSources,
   splatLampLightJob,
   streetLampSources,
@@ -398,7 +409,8 @@ function* buildTunnelsInto(
   plan: TunnelPlan,
   colliders: BridgeCollider[],
   source: WorldData['source'],
-): Generator<void, void, void> {
+  cuttingLightMaterial: THREE.Material,
+): Generator<void, readonly CuttingLight[], void> {
   const built = yield* buildTunnelGeometryJob(plan);
   const record: WorldInspectionRecord = {
     id: 'tunnels',
@@ -416,6 +428,9 @@ function* buildTunnelsInto(
     ['world:tunnel-portals', built.portals, 'portal', true],
     ['world:tunnel-cutting-walls', built.cuttingWalls, 'cutting', true],
     ['world:tunnel-parapets', built.parapets, 'parapet', true],
+    ['world:tunnel-throat-walls', built.throatWalls, 'throat-wall', true],
+    ['world:tunnel-throat-ceilings', built.throatCeilings, 'throat-ceiling', true],
+    ['world:tunnel-throat-floors', built.throatFloors, 'throat-floor', false],
   ];
   for (const [name, geometry, kind, casts] of parts) {
     if (!geometry) continue;
@@ -424,7 +439,7 @@ function* buildTunnelsInto(
     // The tube's ceiling is what shades a car in it from the sun the ground over it, which
     // casts nothing (see the ground plane), lets through.
     mesh.castShadow = casts;
-    mesh.receiveShadow = kind === 'portal' || kind === 'cutting' || kind === 'cutting-floor' || kind === 'parapet';
+    mesh.receiveShadow = kind === 'portal' || kind === 'cutting' || kind === 'cutting-floor' || kind === 'parapet' || kind.startsWith('throat');
     mesh.userData[INSPECTION_USER_DATA_KEY] = record;
     target.add(mesh);
   }
@@ -433,11 +448,18 @@ function* buildTunnelsInto(
     lights.name = 'world:tunnel-lights';
     target.add(lights);
   }
+  const onWalls = cuttingLights(plan.walls);
+  const fittings = createCuttingLightMesh(onWalls, cuttingLightMaterial);
+  if (fittings) {
+    fittings.name = 'world:tunnel-cutting-lights';
+    target.add(fittings);
+  }
   yield;
   colliders.push(...tunnelColliders(plan));
   // The parapet stops what it is seen to stop, as a bridge's does: drawn alone, a car went
   // through it and down six metres onto the road in the cutting.
   if (built.parapets) colliders.push(...bridgeRailingColliders('tunnel-parapets', built.parapets));
+  return onWalls;
 }
 
 /**
@@ -1266,6 +1288,9 @@ interface StreetContext {
   grassGround: GrassGround | null;
   /** Mapped sports pitches planned in the surfaces build, for street-layer equipment. */
   pitches: readonly PlannedPitch[];
+  /** The lights on the cutting walls (tunnelGeometry.ts's cuttingLights), whose pools the
+   * street layer bakes with the lamps'. */
+  cuttingLights: readonly CuttingLight[];
 }
 
 /** A street layer under construction, before it is swapped in for the live one. */
@@ -1421,7 +1446,10 @@ export function createThreeWorld(
   };
   /** World-lifetime materials that disposeMeshesIn must never dispose per rebuild; cleared
    * once in clear() / dispose(). */
+  /** The cutting walls' lights' lens, switched on with the street lamps (refreshSceneLighting). */
+  const cuttingLightMaterial = createCuttingLightMaterial();
   const sharedMaterials = new Set<THREE.Material>([
+    cuttingLightMaterial,
     plinthMaterial,
     rooftopMaterials.chimney,
     rooftopMaterials.hvac,
@@ -2192,6 +2220,7 @@ export function createThreeWorld(
     busStops?.setNight(sceneLighting.nightFactor);
     noSigns?.update(sceneLighting.nightFactor);
     lightShadows?.setNight(sceneLighting.nightFactor);
+    setCuttingLightNight(cuttingLightMaterial, sceneLighting.nightFactor);
   };
 
   /** Pushes the current clock into whatever animates itself. Safe to call every frame
@@ -2278,6 +2307,7 @@ export function createThreeWorld(
     for (const material of roofMaterials.values()) material.dispose();
     roofMaterials.clear();
     plinthMaterial.dispose();
+    cuttingLightMaterial.dispose();
     for (const material of Object.values(rooftopMaterials)) material.dispose();
   };
 
@@ -3834,7 +3864,7 @@ export function createThreeWorld(
         if (geometries.length === 0) continue;
         // A road in a tube is lit by the tube, not the sky (getOrCreateRoadMaterial).
         const inTube = road.structure === 'tunnel' && drivableTunnels.has(road.id);
-        const key = elevated ? `${styleKey}:deck` : inTube ? `${styleKey}:tunnel` : styleKey;
+        const key = `${styleKey}${elevated ? ':deck' : ''}${inTube ? ':tunnel' : ''}`;
         const entries = geometries.map((geometry) => ({ road, geometry }));
         const bucket = byBucket.get(key);
         if (bucket) bucket.entries.push(...entries);
@@ -4073,7 +4103,7 @@ export function createThreeWorld(
         drivableTunnels,
         stopLines: crossingStopLines,
       });
-      for (const [built, elevated] of [[paint.ground, false], [paint.raised, true]] as const) {
+      for (const [built, elevated, inTube] of [[paint.ground, false, false], [paint.raised, true, false], [paint.tunnel, true, true]] as const) {
         if (!built) continue;
         let geometry = built;
         if (!elevated && relief.elevation) {
@@ -4084,8 +4114,8 @@ export function createThreeWorld(
             continue;
           }
         }
-        const mesh = new THREE.Mesh(geometry, getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, false, effective.celShaded));
-        mesh.name = elevated ? 'world:road-paint:raised' : 'world:road-paint';
+        const mesh = new THREE.Mesh(geometry, getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, inTube, effective.celShaded));
+        mesh.name = inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = roadMeshRenderOrder('paint', elevated);
@@ -4093,7 +4123,9 @@ export function createThreeWorld(
         yield;
       }
     }
-    if (staging.tunnelPlan) yield* buildTunnelsInto(group('tunnels'), staging.tunnelPlan, staging.bridgeColliders, data.source);
+    const wallLights = staging.tunnelPlan
+      ? yield* buildTunnelsInto(group('tunnels'), staging.tunnelPlan, staging.bridgeColliders, data.source, cuttingLightMaterial)
+      : [];
     /** How the track is laid, kept for the street layer, which draws its rails and sleepers
      * round the player (buildRailDetailInto); the bed and decks go in with the ground here. */
     let railContext: RailGeometryContext | null = null;
@@ -4104,8 +4136,9 @@ export function createThreeWorld(
         profileOf: (rail) => builtProfiles.get(rail.id),
         groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()),
         onCarriageway: (x, z) => plan !== null && onCarriageway(plan, x, z),
-        // Past a rail tunnel's mouth the line is under the hill, and nothing of it is drawn.
-        skip: (rail, x, z) => rail.structure === 'tunnel' && footprints?.at(x, z)?.kind !== 'cutting',
+        // Past a rail tunnel's mouth and its throat the line is under the hill, and nothing of
+        // it is drawn.
+        skip: (rail, x, z) => rail.structure === 'tunnel' && !footprints?.at(x, z),
         detail: { x: anchorX, z: anchorZ, radius: effective.buildingDistance },
       };
       yield* buildRailsInto(group('rails'), nearbyRails, { ...railContext, draw: 'bed' }, {
@@ -4490,6 +4523,7 @@ export function createThreeWorld(
       crossings: crossingSites,
       grassGround,
       pitches,
+      cuttingLights: wallLights,
     };
   }
 
@@ -5172,14 +5206,18 @@ export function createThreeWorld(
     // shelters' tubes and the neon spill where those were built. With the Lamp light setting
     // off the street keeps the flat fill and never pays the texture fetch (the shaders skip
     // it while no map is bound).
+    const wallPools = context.cuttingLights
+      .filter((light) => withinDrawDistance(light.pool, atX, atZ, propBuildRadius))
+      .map((light) => light.pool);
     if (effective.lampLightTexel > 0
-      && (placedLamps.length || placedStops.length || placedSigns.length || placedNoSigns.length)) {
+      && (placedLamps.length || placedStops.length || placedSigns.length || placedNoSigns.length || wallPools.length)) {
       yield;
       const groundAt = (x: number, z: number) => terrainHeightAtXZIndexed(x, z, terrainIndex());
       const activeLamps = street.lamps;
       const activeBoards = street.boards;
       const sources = streetLampSources(activeLamps)
-        .concat(shelterLightSources(placedStops), neonSpillSources(placedSigns, groundAt), noSignSpillSources(activeBoards));
+        .concat(shelterLightSources(placedStops), neonSpillSources(placedSigns, groundAt), noSignSpillSources(activeBoards))
+        .concat(cuttingLightSources(wallPools));
       const map = yield* splatLampLightJob(
         sources,
         lampLightRect(streetAnchor, propBuildRadius, effective.lampLightTexel),

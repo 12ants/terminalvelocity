@@ -8,6 +8,7 @@ import {
   BRIDGE_MIN_DECK_LIFT,
   buildRoadElevationProfiles,
   closeSeamsJob,
+  COVERED_DIG_DEPTH,
   CROSSING_VERTICAL_CLEARANCE,
   DIG_PIN_GRADE,
   findRoadCrossings,
@@ -1072,6 +1073,27 @@ describe('drivable tunnels', () => {
     expect(profiles.get('south')!.samples[0].height).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
     const northSamples = profiles.get('north')!.samples;
     expect(northSamples[northSamples.length - 1].height).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+  });
+
+  it('digs an approach a roof and the least headroom under a street at grade crossing over it', () => {
+    // 75 m into its ramp the approach is 1.5 m down: roofed under the street, the tube's
+    // ceiling stood over it. No node joins the two.
+    const cross = way('cross', [[-40, -75], [40, -75]], { kind: 'residential', width: 7 });
+    const profiles = buildRoadElevationProfiles([south, tube, north, cross], [], drivable);
+    const under = sampleRoadElevation(profiles.get('south')!, 75);
+    // Left on the ground, a street is not profiled at all.
+    const crossProfile = profiles.get('cross');
+    const street = crossProfile ? sampleRoadElevation(crossProfile, 40) : ROAD_BASE_ELEVATION;
+    expect(street).toBeCloseTo(ROAD_BASE_ELEVATION, 2);
+    expect(street - under).toBeGreaterThanOrEqual(COVERED_DIG_DEPTH - 0.06);
+    // Still back at grade at its far end, and no steeper than the grade it ramps at.
+    expect(profiles.get('south')!.samples[0].height).toBeCloseTo(ROAD_BASE_ELEVATION, 3);
+    expect(steepest(profiles.get('south')!)).toBeLessThanOrEqual(0.06 + 1e-3);
+    // A street crossing where the dig is already deeper than that is left as it was.
+    const deepCross = way('deep-cross', [[-40, -20], [40, -20]], { kind: 'residential', width: 7 });
+    const withDeep = buildRoadElevationProfiles([south, tube, north, deepCross], [], drivable);
+    // 20 m out of the portal on the 6% ramp, 4.8 m down: not dug further.
+    expect(sampleRoadElevation(withDeep.get('south')!, 130)).toBeCloseTo(-TUNNEL_DEPTH + 0.06 * 20, 2);
   });
 
   it('marks the tube and the roads its dig reaches', () => {

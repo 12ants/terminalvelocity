@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildRoadElevationProfiles } from '@/world/roads/roadElevationProfile';
 import { planTunnels, TUNNEL_HEADROOM, TUNNEL_SHOULDER, TUNNEL_WALL_THICKNESS } from '@/world/roads/tunnelPlan';
-import { buildTunnelGeometry, tubeLight, createTunnelLights, createTunnelMaterial } from '@/world/roads/tunnelGeometry';
+import {
+  buildTunnelGeometry,
+  tubeLight,
+  throatShade,
+  createTunnelLights,
+  createTunnelMaterial,
+  cuttingLights,
+  createCuttingLightMaterial,
+  setCuttingLightNight,
+} from '@/world/roads/tunnelGeometry';
 import { getOrCreateRoadMaterial } from '@/world/roads/roadStyle';
 import { takesMarkings } from '@/world/roads/roadMarkings';
 import type { WorldRoad } from '@/world/types';
@@ -179,7 +188,100 @@ describe('buildTunnelGeometry', () => {
     expect(lit(5, 4, 5)).toBeGreaterThan(lit(5, 4, 60) + 0.1);
     expect(lit(5, 4, 300)).toBeGreaterThan(0.5);
     // Never much past the surface's own colour: lit to twice it, the cream walls were white.
-    for (const z of [0, 2, 5, 100, 112]) expect(lit(5, 4, z)).toBeLessThanOrEqual(1.05);
+    for (const z of [0, 2, 5, 100, 112]) expect(lit(5, 4, z)).toBeLessThan(1);
+  });
+
+  it('lights a junction under two ways\' fittings and a portal less than twice, and still in pools', () => {
+    const portal = { roadId: 'r', kind: 'portal' as const, centre: { x: 0, z: 0 }, across: { x: 1, z: 0 }, halfWidth: 6, floor: 0, ceiling: 5, top: 8 };
+    const row = (x: number) => [0, 12, 24, 36].map((z) => ({ x, y: 5, z: z + 6, heading: 0 }));
+    const one = tubeLight({ lights: row(0), ends: [portal] });
+    // A second way's fittings 3 m over, as a slip road's are where it merges.
+    const two = tubeLight({ lights: [...row(0), ...row(3)], ends: [portal] });
+    const under = two(5, 4, 18);
+    const between = two(5, 4, 24);
+    expect(under).toBeGreaterThanOrEqual(one(5, 4, 18));
+    // Not flattened onto the cap: the pool under a fitting still stands out from between two.
+    expect(under - between).toBeGreaterThan(0.02);
+    expect(under).toBeLessThan(1);
+  });
+
+  it('darkens a rail tunnel\'s throat from its portal to near black at its end wall', () => {
+    const portal = {
+      roadId: 'rail', kind: 'portal' as const, centre: { x: 0, z: 0 }, across: { x: 1, z: 0 }, halfWidth: 4, floor: 0, ceiling: 5, top: 8,
+      throat: { depth: 30, inward: { x: 0, z: 1 } },
+    };
+    const shade = throatShade([portal]);
+    expect(shade(0, 2, 0)).toBeCloseTo(1, 6);
+    expect(shade(0, 2, 15)).toBeLessThan(0.7);
+    expect(shade(0, 2, 15)).toBeGreaterThan(0.3);
+    expect(shade(3, 4, 30)).toBeLessThan(0.1);
+    // Outside the mouth, beside the throat or a storey over it: the daylight's own.
+    expect(shade(0, 2, -5)).toBe(1);
+    expect(shade(20, 2, 15)).toBe(1);
+    expect(shade(0, 12, 15)).toBe(1);
+    // With no throat anywhere, nothing is shaded.
+    expect(throatShade([{ ...portal, throat: undefined }])(0, 2, 15)).toBe(1);
+  });
+
+  it('lights a cutting from its walls, staggered side to side, where the wall is high enough', () => {
+    const line = (side: -1 | 1, top: (z: number) => number) => {
+      const zs = [0, 20, 40, 60, 80, 100];
+      // As the planner offsets them: the +1 side is along (-dirZ, dirX), -x for a road going +z.
+      return { roadId: 'r', kind: 'cutting' as const, side, points: zs.map((z) => ({ x: -side * 5, z })), floor: zs.map(() => -4), top: zs.map(top) };
+    };
+    // The +1 wall stands 4 m over the road; the -1 wall falls to a kerb past z = 50.
+    const lights = cuttingLights([line(1, () => 0), line(-1, (z) => (z < 50 ? 0 : -3.5))]);
+    const plus = lights.filter((light) => light.x < 0).map((light) => light.z);
+    const minus = lights.filter((light) => light.x > 0).map((light) => light.z);
+    expect(plus.length).toBeGreaterThan(4);
+    expect(minus.length).toBeGreaterThan(0);
+    for (const z of minus) expect(z).toBeLessThan(50);
+    // Staggered: no light on one wall stands across from one on the other.
+    for (const z of minus) for (const other of plus) expect(Math.abs(z - other)).toBeGreaterThan(5);
+    for (const light of lights) {
+      // On its wall's face, under its top, with its pool out over the road.
+      expect(Math.abs(Math.abs(light.x) - 5)).toBeLessThan(0.2);
+      expect(light.y).toBeLessThanOrEqual(-0.3);
+      expect(light.y).toBeGreaterThan(-4 + 1.5);
+      expect(Math.abs(light.pool.x)).toBeLessThan(Math.abs(light.x) - 2);
+      expect(light.pool.y).toBe(-4);
+      expect(Math.abs(Math.cos(light.heading))).toBeCloseTo(1, 6);
+    }
+    // A tube's walls carry none: it has its own fittings.
+    expect(cuttingLights([{ ...line(1, () => 0), kind: 'tube' }])).toEqual([]);
+  });
+
+  it('draws a rail tunnel\'s throat apart from the lit tubes, darkening inward, in the scene\'s light', () => {
+    const profiles = buildRoadElevationProfiles(roads, [], { drivableTunnel: (road) => road.structure === 'tunnel' });
+    const ways = [...profiles.values()].filter((profile) => profile.tunnel)
+      .map((profile) => ({ id: profile.roadId, width: profile.width, profile, ...(profile.roadId === 'tube' ? { mouthOnly: true } : {}) }));
+    const built = buildTunnelGeometry(planTunnels(ways, { groundAt: () => 0, coveredAt: () => false }));
+    expect(built.tubeWalls).toBeNull();
+    expect(built.ceilings).toBeNull();
+    const walls = built.throatWalls!;
+    expect(walls).not.toBeNull();
+    expect(built.throatCeilings).not.toBeNull();
+    // Shaded by depth: bright at the portals (z 0 and 200), dark at the end walls 30 m in.
+    const position = walls.getAttribute('position');
+    const color = walls.getAttribute('color');
+    let mouth = 0, deep = 1;
+    for (let vertex = 0; vertex < position.count; vertex += 1) {
+      const z = position.getZ(vertex);
+      const into = Math.min(Math.abs(z), Math.abs(200 - z));
+      if (into < 1) mouth = Math.max(mouth, color.getX(vertex));
+      if (into > 29) deep = Math.min(deep, color.getX(vertex));
+    }
+    expect(mouth).toBeGreaterThan(0.9);
+    expect(deep).toBeLessThan(0.1);
+    expect(createTunnelMaterial('throat-wall')).toBeInstanceOf(THREE.MeshStandardMaterial);
+  });
+
+  it('switches the cutting lights on with the street lamps', () => {
+    const material = createCuttingLightMaterial();
+    setCuttingLightNight(material, 0);
+    const day = material.color.getHSL({ h: 0, s: 0, l: 0 }).l;
+    setCuttingLightNight(material, 1);
+    expect(material.color.getHSL({ h: 0, s: 0, l: 0 }).l).toBeGreaterThan(day + 0.3);
   });
 
   it('draws a junction\'s roof once: the later of two ceilings at one height gives way under the other', () => {

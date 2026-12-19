@@ -845,7 +845,9 @@ export function getOrCreateRoadMaterial(
   celShaded = false,
 ): THREE.ShaderMaterial {
   const styleKey = getRoadStyleKey(kind);
-  const cacheKey = elevated ? `${styleKey}:deck` : tunnel ? `${styleKey}:tunnel` : styleKey;
+  // Both flags in the key: one taking the other's place handed a tube's paint (elevated and
+  // in a tube) the deck paint's sunlit material, or the deck paint the tube's.
+  const cacheKey = `${styleKey}${elevated ? ':deck' : ''}${tunnel ? ':tunnel' : ''}`;
   const fullCacheKey = `${cacheKey}:${celShaded ? 'cel' : 'smooth'}`;
   const cached = materialsMap.get(fullCacheKey);
   if (cached) return cached;

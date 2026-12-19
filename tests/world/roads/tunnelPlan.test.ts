@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildRoadElevationProfiles, sampleRoadElevation, type RoadElevationProfile } from '@/world/roads/roadElevationProfile';
+import { buildRoadElevationProfiles, COVERED_DIG_DEPTH, sampleRoadElevation, type RoadElevationProfile } from '@/world/roads/roadElevationProfile';
 import {
   CUTTING_MIN_DEPTH,
   planTunnels,
+  RAIL_THROAT_DEPTH,
   STREET_COVER_MIN_DEPTH,
   TUNNEL_HEADROOM,
   TUNNEL_LIGHT_SPACING,
@@ -311,20 +312,45 @@ describe('planTunnels', () => {
     expect(pointInPolygons(toPolygons(result.tubes), 0, 100)).toBe(true);
   });
 
-  it('plans a mouth-only tunnel as its cuttings and a closed portal, with no tube', () => {
-    // A rail tunnel: its mouth is drawn, its inside is not, and the ground over it stays.
+  it('plans a mouth-only tunnel as its cuttings and a dark throat in from each portal', () => {
+    // A rail tunnel: its mouth and RAIL_THROAT_DEPTH of its inside are drawn, closed there by
+    // an end wall; past that the ground over it stays and nothing is built under it.
     const { ways } = tunnelWays([south, tube, north]);
     const result = planTunnels(ways.map((way) => (way.id === 'tube' ? { ...way, mouthOnly: true } : way)), flat);
-    expect(result.runs.filter((run) => run.kind === 'tube')).toHaveLength(0);
+    const tubes = result.runs.filter((run) => run.kind === 'tube').sort((a, b) => a.from - b.from);
+    expect(tubes).toHaveLength(2);
+    expect(tubes[0].from).toBeCloseTo(0, 6);
+    expect(tubes[0].to).toBeCloseTo(RAIL_THROAT_DEPTH, 6);
+    expect(tubes[1].from).toBeCloseTo(200 - RAIL_THROAT_DEPTH, 6);
+    expect(tubes[1].to).toBeCloseTo(200, 6);
     expect(result.runs.filter((run) => run.kind === 'cutting')).toHaveLength(2);
-    expect(result.tubes).toEqual([]);
-    expect(result.ceilings).toEqual([]);
+    // The ground over the middle of it is left alone, and nothing lights a throat.
+    expect(pointInPolygons(toPolygons(result.tubes), 0, 10)).toBe(true);
+    expect(pointInPolygons(toPolygons(result.tubes), 0, 100)).toBe(false);
     expect(result.lights).toEqual([]);
-    expect(result.walls.every((wall) => wall.kind === 'cutting')).toBe(true);
-    for (const z of [0, 200]) {
-      const at = result.ends.filter((end) => Math.abs(end.centre.z - z) < 0.01);
-      expect(at.map((end) => end.kind).sort()).toEqual(['end-wall', 'portal']);
+    for (const [z, inward] of [[0, 1], [200, -1]] as const) {
+      const portal = result.ends.find((end) => end.kind === 'portal' && Math.abs(end.centre.z - z) < 0.01)!;
+      expect(portal.throat?.depth).toBeCloseTo(RAIL_THROAT_DEPTH, 6);
+      expect(portal.throat?.inward.z).toBeCloseTo(inward, 6);
+      const closedAt = z + inward * RAIL_THROAT_DEPTH;
+      expect(result.ends.some((end) => end.kind === 'end-wall' && Math.abs(end.centre.z - closedAt) < 0.01)).toBe(true);
     }
+    expect(result.ends.filter((end) => end.kind === 'end-wall')).toHaveLength(2);
+  });
+
+  it('gives a short mouth-only tunnel two throats that meet in its middle', () => {
+    const short = tunnel('tube', [[0, 0], [0, 40]]);
+    const { ways } = tunnelWays([south, short, way('north', [[0, 40], [0, 190]])]);
+    const result = planTunnels(ways.map((way) => (way.id === 'tube' ? { ...way, mouthOnly: true } : way)), flat);
+    const tubes = result.runs.filter((run) => run.kind === 'tube').sort((a, b) => a.from - b.from);
+    expect(tubes).toHaveLength(2);
+    expect(tubes[0].to).toBeCloseTo(20, 6);
+    expect(tubes[1].from).toBeCloseTo(20, 6);
+  });
+
+  it('digs approaches under a street as deep as the least tube needs (COVERED_DIG_DEPTH)', () => {
+    expect(COVERED_DIG_DEPTH).toBeCloseTo(TUNNEL_MIN_HEADROOM + TUNNEL_ROOF, 9);
+    expect(STREET_COVER_MIN_DEPTH).toBe(1);
   });
 
   it('returns an empty plan for no ways', () => {

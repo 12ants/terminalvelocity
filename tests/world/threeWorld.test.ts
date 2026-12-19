@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { RAIL_THROAT_DEPTH } from '@/world/roads/tunnelPlan';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildBuildingGeometry, buildRoadGeometry, buildRoofGeometry, buildShallowsGeometry, buildShorelineGeometry, createThreeWorld as createWorld, DEFAULT_WORLD_FEATURES, MAX_BUILDING_DRAW_DISTANCE, MAX_TERRAIN_DRAW_DISTANCE, roadRenderOrder, roadSurfaceElevation } from '@/world/threeWorld';
 import { buildTerrainIndex, computeTerrainClearance, DEFAULT_TERRAIN_SETTINGS, terrainHeightAt, terrainRampProfile, WATER_SURFACE_EPSILON } from '@/world/terrain/terrain';
@@ -3474,7 +3475,7 @@ describe('Three.js world geometry', () => {
       expect(world.getRoadElevationProfiles().get('street')?.samples.every((sample) => sample.height < 1) ?? true).toBe(true);
     });
 
-    it('opens a cutting down to a rail tunnel\'s closed mouth, and nothing under the hill', () => {
+    it('opens a cutting down to a rail tunnel\'s mouth and its dark throat, and nothing under the hill past it', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
       world.replace(railWorld([
@@ -3483,15 +3484,21 @@ describe('Three.js world geometry', () => {
       ]));
       const plan = world.getTunnelPlan()!;
       expect(plan.runs.some((run) => run.roadId === 'south' && run.kind === 'cutting')).toBe(true);
-      expect(plan.runs.some((run) => run.kind === 'tube')).toBe(false);
-      const mouth = plan.ends.filter((end) => end.roadId === 'bore' && Math.abs(end.centre.z) < 0.01).map((end) => end.kind).sort();
-      expect(mouth).toEqual(['end-wall', 'portal']);
+      // The tube is its throat alone, RAIL_THROAT_DEPTH in from the portal to an end wall.
+      const tubes = plan.runs.filter((run) => run.kind === 'tube');
+      expect(tubes).toHaveLength(1);
+      expect(tubes[0].to - tubes[0].from).toBeCloseTo(RAIL_THROAT_DEPTH, 6);
+      const portal = plan.ends.find((end) => end.roadId === 'bore' && end.kind === 'portal' && Math.abs(end.centre.z) < 0.01);
+      expect(portal?.throat?.depth).toBeCloseTo(RAIL_THROAT_DEPTH, 6);
+      expect(plan.ends.some((end) => end.kind === 'end-wall' && Math.abs(end.centre.z - RAIL_THROAT_DEPTH) < 0.01)).toBe(true);
       expect(world.getTunnelFootprints()?.at(0, -30)?.kind).toBe('cutting');
+      expect(world.getTunnelFootprints()?.at(0, 10)?.kind).toBe('tube');
       expect(world.getTunnelFootprints()?.at(0, 100)).toBeNull();
-      // No track drawn under the hill past the mouth.
+      // Track drawn into the throat, and none under the hill past it.
       const bed = scene.getObjectByName('world:rail-bed') as THREE.Mesh;
       bed.geometry.computeBoundingBox();
-      expect(bed.geometry.boundingBox!.max.z).toBeLessThan(5);
+      expect(bed.geometry.boundingBox!.max.z).toBeGreaterThan(RAIL_THROAT_DEPTH - 5);
+      expect(bed.geometry.boundingBox!.max.z).toBeLessThan(RAIL_THROAT_DEPTH + 5);
     });
 
     it('leaves a line that only crosses streets at grade out of the profile build', () => {

@@ -73,6 +73,11 @@ const NEON_SPILL_INTENSITY = 0.45;
  * the post, as the board shines both ways. */
 export const NO_SIGN_SPILL_RADIUS = 7.5;
 const NO_SIGN_SPILL_INTENSITY = 0.8;
+/** A cutting wall's light: a smaller pool than a street lamp's, as it hangs lower and its
+ * neighbour on the far wall is half a spacing on (tunnelGeometry.ts's cuttingLights). */
+const CUTTING_POOL_RADIUS = 11;
+const CUTTING_POOL_COLOR = 0xffe2b0;
+const CUTTING_POOL_INTENSITY = 0.9;
 
 /**
  * Peak light a single pool adds at its centre, in the units of SceneLighting.nightFill
@@ -178,6 +183,12 @@ export function noSignSpillSources(signs: readonly NoSignPlacement[]): LampLight
     radius: NO_SIGN_SPILL_RADIUS,
     ...linearColor(sign.color, NO_SIGN_SPILL_INTENSITY),
   }));
+}
+
+/** A pool where each cutting wall light's throw lands on the road. */
+export function cuttingLightSources(pools: readonly { x: number; y: number; z: number }[]): LampLightSource[] {
+  const color = linearColor(CUTTING_POOL_COLOR, CUTTING_POOL_INTENSITY);
+  return pools.map((pool) => ({ x: pool.x, z: pool.z, y: pool.y, radius: CUTTING_POOL_RADIUS, ...color }));
 }
 
 /** The square of world the map covers, and how finely. */
