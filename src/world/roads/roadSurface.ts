@@ -44,6 +44,7 @@ import {
   type SmallHole,
 } from './polygonOps';
 import { kerbDropsFor, type KerbDrop } from './kerbDrops';
+import type { BakedTileShapes, PlannedShapes, SurfaceBake } from './surfaceBake';
 import type { LocalPoint } from '@/world/types';
 
 /** A tile's side, metres. Measured on the Nacka snapshot: 128m tiles clip in about 2ms at
@@ -161,10 +162,13 @@ interface PlannedTile extends SurfaceTile {
   /** The areas whose outline, closed, can reach into it. */
   areas: SurfaceArea[];
   /** The carriageway before it was cut to the box: what the sidewalk is cut round, so a
-   * kerb just over the tile's edge still stops it. */
+   * kerb just over the tile's edge still stops it. Empty on a tile planned at deploy, which
+   * comes with everything made from it (surfaceBake.ts). */
   closedCarriageway: ClipPaths;
   /** Planned the first time it is asked for (planTileSidewalk). */
   sidewalk: Polygon[] | null;
+  /** The sidewalk planned at deploy, until it is asked for (surfaceBake.ts). */
+  bakedSidewalk?: (() => Polygon[]) | null;
   /** Found the first time they are asked for (tileKerbDrops). */
   drops: KerbDrop[] | null;
 }
@@ -438,6 +442,9 @@ export interface RoadSurfaceOptions {
   cache?: SurfaceTileCache;
   /** Squares laid with the sidewalk (SurfaceArea). */
   areas?: readonly SurfaceArea[];
+  /** Tiles planned at deploy, taken for the ones the cache does not have (surfaceBake.ts).
+   * Matched by the cache's signature, so it needs a cache. */
+  bake?: SurfaceBake | null;
   /** Where to plan the tiles the cache does not have; here, in slices, without one. */
   offload?: SurfaceTileOffload | null;
 }
@@ -471,6 +478,8 @@ interface PlanEntry {
   areas: SurfaceArea[];
   signature: number;
   kept: PlannedTile | null;
+  /** Planned at deploy from these same runs and areas. */
+  baked: BakedTileShapes | null;
 }
 
 /**
@@ -491,7 +500,7 @@ export function* beginRoadSurfacePlanJob(
   ways: readonly SurfaceWay[],
   options: RoadSurfaceOptions = {},
 ): Generator<void, RoadSurfacePlanning, void> {
-  const { focus, cache, offload } = options;
+  const { focus, cache, bake, offload } = options;
   const byTile = new Map<string, { ix: number; iz: number; runs: SurfaceWay[]; areas: SurfaceArea[] }>();
   for (const [key, { ix, iz, runs }] of yield* runsByTileJob(ways)) byTile.set(key, { ix, iz, runs, areas: [] });
   for (const [key, { ix, iz, areas }] of areasByTile(options.areas ?? [])) {
@@ -515,10 +524,11 @@ export function* beginRoadSurfacePlanJob(
     }
     const signature = cache ? signatureOf(runs, areas) : 0;
     const cached = cache?.tiles.get(key);
-    entries.push({ key, box, runs, areas, signature, kept: cached && cached.signature === signature ? cached.tile as PlannedTile : null });
+    const kept = cached && cached.signature === signature ? cached.tile as PlannedTile : null;
+    entries.push({ key, box, runs, areas, signature, kept, baked: cache && !kept ? bake?.tile(key, signature) ?? null : null });
   }
   const missing: number[] = [];
-  for (let at = 0; at < entries.length; at += 1) if (!entries[at].kept) missing.push(at);
+  for (let at = 0; at < entries.length; at += 1) if (!entries[at].kept && !entries[at].baked) missing.push(at);
   // Not sent at all to be run straight through: the workers would plan what this thread
   // is planning, and take cores from it doing so.
   const request = offload && missing.length >= OFFLOAD_MIN_TILES && !offload.mustFinishNow()
@@ -570,14 +580,16 @@ function* finishRoadSurfacePlanJob(
     yield;
   }
   for (let at = 0; at < entries.length; at += 1) {
-    const { key, box, runs, areas, signature, kept } = entries[at];
+    const { key, box, runs, areas, signature, kept, baked } = entries[at];
     let tile: PlannedTile;
     if (kept) {
       tile = kept;
       // Back of the queue: the oldest entries are the first a Map hands out.
       cache!.tiles.delete(key);
     } else {
-      tile = { box, ...shapes[at]!, runs, areas, sidewalk: null, drops: null };
+      tile = baked
+        ? { box, ...baked.shapes, closedCarriageway: [], runs, areas, sidewalk: null, bakedSidewalk: baked.sidewalk, drops: baked.drops }
+        : { box, ...shapes[at]!, runs, areas, sidewalk: null, drops: null };
     }
     cache?.tiles.set(key, { signature, tile });
     if (tile.carriageway.length || tile.cobble.length || tile.gravel.length || areas.length || runs.some((run) => pavesInto(run, box))) {
@@ -623,11 +635,19 @@ export function planTileSidewalk(tile: SurfaceTile): Polygon[] {
   return step.value;
 }
 
+/** The tile's sidewalk if it is planned already, here or at deploy. */
+function plannedSidewalk(planned: PlannedTile): Polygon[] | null {
+  if (!planned.sidewalk && planned.bakedSidewalk) planned.sidewalk = planned.bakedSidewalk();
+  planned.bakedSidewalk = null;
+  return planned.sidewalk;
+}
+
 /** `planTileSidewalk` in slices: the band's joining, its closing, and the carriageway cut
  * out of it. */
 export function* planTileSidewalkJob(tile: SurfaceTile): Generator<void, Polygon[], void> {
   const planned = tile as PlannedTile;
-  if (planned.sidewalk) return planned.sidewalk;
+  const ready = plannedSidewalk(planned);
+  if (ready) return ready;
   const laid = yield* tileSidewalkJob(planned.runs, planned.areas, planned.closedCarriageway, tile.box);
   // Planned meanwhile by another job (the street layer, the sidewalks laid ahead of it, or a
   // worker's answer): the first is kept, so the piece laid from it is the tile's one piece.
@@ -635,11 +655,19 @@ export function* planTileSidewalkJob(tile: SurfaceTile): Generator<void, Polygon
   return planned.sidewalk;
 }
 
+/** Every tile the cache holds, planned to the end: what a bake is made of
+ * (surfaceBake.ts), at deploy. */
+export function* cachedTileShapes(cache: SurfaceTileCache): Generator<{ key: string; signature: number; shapes: PlannedShapes; sidewalk: Polygon[]; drops: KerbDrop[] }> {
+  for (const [key, { signature, tile }] of cache.tiles) {
+    yield { key, signature, shapes: tile as PlannedTile, sidewalk: planTileSidewalk(tile), drops: tileKerbDrops(tile) };
+  }
+}
+
 /** What a tile's sidewalk is planned from, for a worker to plan it (surfacePlanProtocol.ts);
  * null for a tile whose sidewalk is already planned. */
 export function tileSidewalkInputs(tile: SurfaceTile): SidewalkInputs | null {
   const planned = tile as PlannedTile;
-  if (planned.sidewalk) return null;
+  if (plannedSidewalk(planned)) return null;
   return { box: tile.box, runs: planned.runs, areas: planned.areas, closedCarriageway: planned.closedCarriageway };
 }
 

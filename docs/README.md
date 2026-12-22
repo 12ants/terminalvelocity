@@ -164,7 +164,8 @@ Four separate budgets, each with its own knob:
   a running `pnpm dev`; `--help` lists its options.
 - `pnpm perf:build` (`scripts/bench-world-build.mjs`) — one world build in Node from the
   shipped tiles, timed and fingerprinted, then three street-layer legs and a streamed
-  snapshot. No browser needed.
+  snapshot. No browser needed. `-- --shipped` builds the deployed start area on real ground
+  instead, with and without the surfaces planned at deploy, and fails if the two differ.
 - `pnpm perf:drive -- --speed <m/s>` (`scripts/bench-world-drive.mjs`) — a drive simulated
   frame by frame in Node: whether the world and the street layer keep up at that speed, and
   what the builder costs the frames. No browser needed.

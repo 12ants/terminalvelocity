@@ -41,6 +41,7 @@ import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
 import { hasMapData } from '@/world/previewWorld';
 import { lookupPrecomputedArea } from '@/world/providers/areaManifestCache';
 import { markLoadStage } from '@/performance/loadMarks';
+import { loadSurfaceBake } from '@/world/providers/surfaceBakeSource';
 import { cancelSoon, scheduleSoon } from '@/performance/scheduleSoon';
 import { startPlaceElevation, startSnapshotElevation } from '@/world/providers/snapshotGround';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
@@ -3066,6 +3067,10 @@ function WorldScene({
       if (!streaming && firstLoadMarksRef.current === 'pending') {
         firstLoadMarksRef.current = 'loading';
         markLoadStage('start');
+        // Not waited for: a build that starts before it is in plans its surfaces itself.
+        void loadSurfaceBake().then((bake) => {
+          if (bake && !disposedRef.current) world.setSurfaceBake(bake);
+        });
       }
       lastLoadRef.current = { source, center, streaming, corridor };
       teleportLoadRef.current = teleport;
