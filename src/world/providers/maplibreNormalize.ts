@@ -323,6 +323,43 @@ function annotateWorshipBuildings(buildings: WorldBuilding[], objects: WorldData
   }
 }
 
+/** A track with a point within this of a platform's box runs along it, metres. */
+const PLATFORM_TRACK = 10;
+const MAIN_ROADS = new Set(['motorway', 'trunk', 'primary']);
+
+/**
+ * `plazas` without the platforms a main road runs through at street level and no track runs
+ * by: they are under it. The station being built at Nacka is mapped with no layer, so the
+ * tiles have nothing that says so, and its platform was 150 m of paving across the motorway.
+ * One with a track is where the track is, on a bridge over the road or beside it.
+ */
+function platformsAtStreetLevel(
+  plazas: readonly WorldPlaza[],
+  roads: WorldData['roads'],
+  railways: readonly WorldRailway[],
+): WorldPlaza[] {
+  const main = roads.filter((road) => road.structure === 'ground' && !road.layer && MAIN_ROADS.has(baseRoadKind(road.kind)));
+  return plazas.filter((plaza) => {
+    if (plaza.kind !== 'platform' || !plaza.rings[0]) return true;
+    const box = ringBounds(plaza.rings[0]);
+    const tracked = railways.some(({ points }) => points.some((point) => point.x > box.minX - PLATFORM_TRACK
+      && point.x < box.maxX + PLATFORM_TRACK && point.z > box.minZ - PLATFORM_TRACK && point.z < box.maxZ + PLATFORM_TRACK));
+    return tracked || !main.some(({ points }) => points.some((to, index) => {
+      if (index === 0) return false;
+      const from = points[index - 1];
+      if (Math.max(from.x, to.x) < box.minX || Math.min(from.x, to.x) > box.maxX
+        || Math.max(from.z, to.z) < box.minZ || Math.min(from.z, to.z) > box.maxZ) return false;
+      // Closer than a platform is wide, or one crossed square on is stepped over.
+      const steps = Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / 2);
+      for (let step = 0; step <= steps; step += 1) {
+        const t = steps ? step / steps : 0;
+        if (pointInRing({ x: from.x + (to.x - from.x) * t, z: from.z + (to.z - from.z) * t }, plaza.rings[0])) return true;
+      }
+      return false;
+    }));
+  });
+}
+
 /** A landuse polygon as its tile carries it, and cut to that tile: null where the cut left
  * nothing, `undefined` where there was nothing to cut. */
 interface LanduseCopy {
@@ -421,11 +458,12 @@ function finishAccumulator(
       ? stations
       : [...stations, ...others.slice(0, 500 - stations.length)];
   }
+  const plazas = platformsAtStreetLevel(acc.plazas, acc.roads, acc.railways);
   return {
     roads: acc.roads, buildings, water: acc.water, parks: acc.parks,
     labels, objects: acc.objects, railways: acc.railways,
     ...(acc.waterways.length ? { waterways: acc.waterways } : {}),
-    ...(acc.plazas.length ? { plazas: acc.plazas } : {}),
+    ...(plazas.length ? { plazas } : {}),
   };
 }
 

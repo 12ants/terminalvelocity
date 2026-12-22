@@ -399,6 +399,9 @@ export interface RailingLinePoint {
   y: number;
   z: number;
   lift: number;
+  /** The end of a line at a cut, where the next deck's parapet takes over from this one's:
+   * it stands, though that deck begins underfoot. Shut there, a gap was left at each. */
+  joint?: boolean;
 }
 
 /**
@@ -573,6 +576,30 @@ export function roadRailingSections(
   return sections;
 }
 
+/** A run of railing shorter than this between two openings guards nothing, metres: where two
+ * decks' outlines cross at a slant it was a block or two standing alone in the road. */
+const MIN_RAILING_RUN = 4;
+
+/** How near the end of a line at a cut `open` is not asked, metres. */
+const JOINT_REACH = 0.5;
+
+/** `sections` in the runs that follow on from each other, the first and the last of a
+ * `closed` line's joined where it comes round. */
+function runsOf(sections: readonly RailingSection[], closed: boolean): RailingSection[][] {
+  const runs: RailingSection[][] = [];
+  const follows = (one: RailingSection, next: RailingSection) => hypot2(one.b.x - next.a.x, one.b.z - next.a.z) < 1e-3;
+  for (const section of sections) {
+    const run = runs[runs.length - 1];
+    if (run && follows(run[run.length - 1], section)) run.push(section);
+    else runs.push([section]);
+  }
+  if (closed && runs.length > 1) {
+    const last = runs[runs.length - 1];
+    if (follows(last[last.length - 1], runs[0][0])) runs[0] = [...runs.pop()!, ...runs[0]];
+  }
+  return runs;
+}
+
 /** A bridge's railing along lines (a deck sheet's outline, bridgeDecks.ts), as sections:
  * the line walk of buildLineRailingGeometryJob at SECTION_LENGTH, on the bridge ramp. */
 export function* lineRailingSectionsJob(
@@ -582,7 +609,22 @@ export function* lineRailingSectionsJob(
 ): Generator<void, RailingSection[], void> {
   const sections: RailingSection[] = [];
   const ramp = { start: RAILING_START_LIFT, full: RAILING_FULL_LIFT };
-  for (const line of lines) sections.push(...sectionsOf(yield* lineSamplesJob(line, minLift, open, ramp, SECTION_LENGTH)));
+  for (const line of lines) {
+    if (line.length < 2) continue;
+    const first = line[0];
+    const last = line[line.length - 1];
+    const joints = [first, last].filter((point) => point.joint);
+    const shut = joints.length
+      ? (x: number, y: number, z: number) => !joints.some((joint) => hypot2(joint.x - x, joint.z - z) < JOINT_REACH) && open(x, y, z)
+      : open;
+    const standing = sectionsOf(yield* lineSamplesJob(line, minLift, shut, ramp, SECTION_LENGTH));
+    const closed = line.length > 2 && hypot2(first.x - last.x, first.z - last.z) < 1e-6;
+    for (const run of runsOf(standing, closed)) {
+      let length = 0;
+      for (const { a, b } of run) length += hypot2(b.x - a.x, b.z - a.z);
+      if (length >= MIN_RAILING_RUN) sections.push(...run);
+    }
+  }
   return sections;
 }
 

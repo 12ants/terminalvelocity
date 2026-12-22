@@ -114,6 +114,10 @@ export interface DeckSheet {
   heightAt(x: number, z: number): number;
   /** Its sidewalks, on its own heights, a kerb over them; null with none. */
   sidewalk: SidewalkPiece | null;
+  /** The way the whole bridge takes its railing's look from: the one of all the sheets that
+   * carry each other's ways on. By its own first way, one bridge changed from concrete to
+   * steel wherever its deck was cut. */
+  lead: WorldRoad;
 }
 
 /** Two ways within this of each other in height, where they come within reach, are one
@@ -121,6 +125,12 @@ export interface DeckSheet {
  * does not twist. It was 2 m until 2026-12-15, and two carriageways most of a metre apart
  * were blended into a deck that tilted across its width; now each is a deck of its own. */
 const SAME_LEVEL = 0.3;
+/** One way lies over another where, overlapping in plan, they are further apart in height
+ * than this: two decks, whatever they are elsewhere. Less is not a bridge over a bridge but
+ * two profiles that disagree, for a few metres where one of them bends away, and it was
+ * SAME_LEVEL until 2026-12-22: half a metre in the last five of Slussen's footway kept the
+ * whole hundred metres of it, level with the street, a deck of its own beside it. */
+const PASSES_OVER = 0.75;
 /** No parapet until the deck stands this far off the ground: a ramp climbing an
  * embankment had a railing from its first half metre. */
 export const RAILING_MIN_LIFT = 1.2;
@@ -147,7 +157,18 @@ const DECK_SIDEWALK = 1.6;
  * sidewalk there, and the deck gets none of its own. */
 const FOOTWAY_BESIDE = 3;
 /** A piece of deck sidewalk smaller than this is a corner's sliver, not a sidewalk. */
-const MIN_SIDEWALK_AREA = 2;
+const MIN_SIDEWALK_AREA = 6;
+/** Half the narrowest a deck's sidewalk is let be, metres. Cut out by the ways' own strips
+ * it narrowed to nothing along a kerb that closed in on the deck's edge, and stood out in
+ * points and slivers over the carriageway wherever two strips crossed at a slant. */
+const SIDEWALK_NECK = 0.45;
+/** An edge of a sheet this near the line its way was cut on is the cut, metres. */
+const ON_CUT = 0.06;
+/** At a cut the next deck carries the road on, and a sheet has no wall there: its concrete
+ * was a pale line across the asphalt. The asphalt runs on under the next one instead, this
+ * far and this much lower, so no light comes through between the two. */
+const JOINT_TONGUE = 0.4;
+const JOINT_DROP = 0.03;
 /** A deck at the same level whose kerb comes within this of a sheet's is its partner: the
  * other carriageway of the same road, or a ramp alongside. The sheet has no sidewalk on the
  * side facing it, as it has none round a gap between two carriageways that are one sheet. */
@@ -188,6 +209,9 @@ function signatureMixer() {
   return {
     mix(value: number) {
       hash = Math.imul(hash ^ (Math.round(value * 1000) | 0), 0x01000193);
+    },
+    whole(value: number) {
+      hash = Math.imul(hash ^ value, 0x01000193);
     },
     text(value: string) {
       for (let index = 0; index < value.length; index += 1) hash = Math.imul(hash ^ value.charCodeAt(index), 0x01000193);
@@ -611,7 +635,7 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
         if (!state) states.set(other, state = new Uint8Array(steps.length));
         const apartBy = Math.max(1, (Math.abs(across) * ways[other].road.width) / 2);
         state[step] = gap <= SAME_LEVEL ? LEVEL : gap / apartBy > PART_TILT ? PARTED : BETWEEN;
-        if (gap > SAME_LEVEL && outside < half && !meetNear(ways[way], ways[other], x, z)) over.add(key(way, other));
+        if (gap > PASSES_OVER && outside < half && !meetNear(ways[way], ways[other], x, z)) over.add(key(way, other));
       }
     }
     beside.push({ steps, states });
@@ -659,6 +683,9 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
           if (from > 0) cuts.push(from);
           if (to < lengths[way]) cuts.push(to);
           partings.push({ way, other, from, to });
+        } else {
+          // Too short a parting to cut round, and too far apart to stretch a deck across.
+          never.push([way, other]);
         }
         step = last;
       }
@@ -781,7 +808,7 @@ export function* planDeckSheetsJob(
             const link = links.get(key);
             if (link) link.steps += 1;
             else links.set(key, { a: way, b: foundWay, steps: 1 });
-          } else if (outside < half && !apart.has(key) && !meetNear(ways[way], ways[foundWay], x, z)) {
+          } else if (Math.abs(other - height) > PASSES_OVER && outside < half && !apart.has(key) && !meetNear(ways[way], ways[foundWay], x, z)) {
             // One over the other, in plan.
             apart.add(key);
           }
@@ -917,6 +944,39 @@ export function* planDeckSheetsJob(
   }
   yield;
 
+  const lengths = ways.map(({ points }) => lengthOf(points));
+  /** Each way as it stands, as one number: what a sheet beside it was planned against. */
+  const standing = cache ? ways.map(({ points, road, heightAt }) => {
+    const mixer = signatureMixer();
+    mixer.mix(road.width);
+    let along = 0;
+    points.forEach((point, index) => {
+      if (index > 0) along += hypot2(point.x - points[index - 1].x, point.z - points[index - 1].z);
+      mixer.mix(point.x);
+      mixer.mix(point.z);
+      mixer.mix(heightAt(along, 0));
+    });
+    return mixer.value();
+  }) : [];
+  yield;
+
+  // The bridge each sheet is part of, by the joints, and the way it is known by: a
+  // carriageway before a footway, the widest, and of those the first by id.
+  const bridgeOf = members.map((_, sheet) => sheet);
+  const bridge = (sheet: number): number => {
+    while (bridgeOf[sheet] !== sheet) sheet = bridgeOf[sheet] = bridgeOf[bridgeOf[sheet]];
+    return sheet;
+  };
+  for (const { joined, leaving } of joints) bridgeOf[bridge(sheetOf[joined])] = bridge(sheetOf[leaving]);
+  const leads = new Map<number, DeckWay>();
+  ways.forEach((way, index) => {
+    const at = bridge(sheetOf[index]);
+    const lead = leads.get(at);
+    const before = lead && ((lead.footway ? 1 : 0) - (way.footway ? 1 : 0) || way.road.width - lead.road.width || (way.road.id < lead.road.id ? 1 : -1));
+    if (before === undefined || before > 0) leads.set(at, way);
+  });
+  const leadOf = (sheet: number) => leads.get(bridge(sheet))!.road;
+
   const sheets: DeckSheet[] = [];
   for (const group of members) {
     if (group.length === 0) continue;
@@ -930,6 +990,17 @@ export function* planDeckSheetsJob(
       return best;
     };
     const heightAt = sheetHeights(inSheet);
+    /** Whether another sheet's deck is there at this one's height: an edge of this one is
+     * then no edge of the bridge, and its wall was a pale crescent on the other's asphalt
+     * round every end that is rounded onto the next way. */
+    const covered = (x: number, y: number, z: number) => {
+      let found = false;
+      near(x, z, 0, (way, along, across) => {
+        if (found || inSheet.has(way) || along <= 0 || along >= lengths[way]) return;
+        found = Math.abs(ways[way].heightAt(along, Math.max(-1, Math.min(1, across))) - y) <= SAME_LEVEL;
+      });
+      return found;
+    };
 
     // What its sidewalk runs along and keeps clear of, worked out before anything is built:
     // it is part of what makes this the sheet planned last time.
@@ -1018,6 +1089,14 @@ export function* planDeckSheetsJob(
         mixer.mix(ways[other].road.width);
         for (const point of ways[other].points) { mixer.mix(point.x); mixer.mix(point.z); }
       }
+      // The decks its edges may run onto (`covered`).
+      for (let other = 0; other < ways.length; other += 1) {
+        const box = wayBoxes[other];
+        const grow = ways[other].road.width / 2;
+        if (inSheet.has(other) || box.minX - grow > around.maxX || box.maxX + grow < around.minX
+          || box.minZ - grow > around.maxZ || box.maxZ + grow < around.minZ) continue;
+        mixer.whole(standing[other]);
+      }
       for (const footway of beside) {
         mixer.mix(footway.halfWidth);
         for (const point of footway.points) { mixer.mix(point.x); mixer.mix(point.z); }
@@ -1035,6 +1114,7 @@ export function* planDeckSheetsJob(
           railingLines: kept.railingLines,
           heightAt,
           sidewalk: kept.sidewalk,
+          lead: leadOf(sheetOf[group[0]]),
         });
         yield;
         continue;
@@ -1203,7 +1283,14 @@ export function* planDeckSheetsJob(
         band = band.length ? unionPaths([...band, ...footBand]) : footBand;
         yield;
       }
-      sidewalkPolygons = toPolygons(band).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_AREA);
+      // Its points and necks taken off: opened, and never wider than it was.
+      if (band.length) band = intersectPaths(offsetPaths(offsetPaths(unionPaths(band), -SIDEWALK_NECK), SIDEWALK_NECK), band);
+      yield;
+      // Along an edge of the deck: a footway that crosses it leaves its strip between two
+      // carriageways, a paved island with nothing round it.
+      const byEdge = outlineProbe(polygons, 0.5);
+      sidewalkPolygons = toPolygons(band).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_AREA
+        && polygon.outer.some((point) => byEdge(point.x, point.z)));
       yield;
       if (sidewalkPolygons.length) {
         // Flat at a kerb's height over the deck, its kerb on the inner edge and its back
@@ -1262,6 +1349,10 @@ export function* planDeckSheetsJob(
     // Only what lies on the sheet's own outline: where a triangle with no area was left
     // out of a straight run, the run's halves and the whole of it are each used once.
     const onOutline = outlineProbe(polygons, 0.02);
+    /** The cut an outline edge lies on: both its ends on the line, within the deck's width. */
+    const cutUnder = (a: number, b: number) => cutLines.find((cut) => [a, b].every((at) => (
+      Math.abs((x[at] - cut.x) * cut.dx + (z[at] - cut.z) * cut.dz) < ON_CUT
+        && Math.abs((x[at] - cut.x) * cut.dz - (z[at] - cut.z) * cut.dx) < cut.half + CLOSE_RADIUS)));
     for (const [key, used] of uses) {
       if (used > 1_500) continue;
       const low = Math.floor(key / span);
@@ -1269,7 +1360,19 @@ export function* planDeckSheetsJob(
       const a = used > 1_000 ? low : high;
       const b = used > 1_000 ? high : low;
       if (!onOutline((x[a] + x[b]) / 2, (z[a] + z[b]) / 2)) continue;
+      const cut = cutUnder(a, b);
+      if (cut) {
+        // Wound as the top is, and left out of `next`: no parapet turns across the road here,
+        // the ones along its edges run square up to the cut and stop.
+        const a0 = push(x[a], y[a] - JOINT_DROP, z[a]);
+        const b0 = push(x[b], y[b] - JOINT_DROP, z[b]);
+        const b1 = push(x[b] + cut.dx * JOINT_TONGUE, y[b] - JOINT_DROP, z[b] + cut.dz * JOINT_TONGUE);
+        const a1 = push(x[a] + cut.dx * JOINT_TONGUE, y[a] - JOINT_DROP, z[a] + cut.dz * JOINT_TONGUE);
+        triangles.push(a0, b1, b0, a0, a1, b1);
+        continue;
+      }
       next.set(a, b);
+      if (covered((x[a] + x[b]) / 2, (y[a] + y[b]) / 2, (z[a] + z[b]) / 2)) continue;
       if (thickness[a] + thickness[b] <= MIN_THICKNESS) continue;
       // A wall on vertices of its own, so it is lit as a wall and the top as a floor.
       const a0 = push(x[a], y[a], z[a]);
@@ -1302,10 +1405,10 @@ export function* planDeckSheetsJob(
         walked.add(at);
         loop.push(at);
       }
-      if (loop.length < 3) continue;
       // Round and back to where it started, or a stretch that ran into one already
       // walked (two loops meeting at a point): only the first is joined end to start.
       const closed = next.get(loop[loop.length - 1]) === start;
+      if (loop.length < (closed ? 3 : 2)) continue;
       const line: RailingLinePoint[] = [];
       for (let index = 0; index < loop.length + (closed ? 1 : 0); index += 1) {
         const at = loop[index % loop.length];
@@ -1321,10 +1424,7 @@ export function* planDeckSheetsJob(
         // falls across its width had one parapet sunk in it and the other on stilts. On
         // the sidewalk where there is one.
         const kerb = sidewalkPolygons.length && pointInPolygons(sidewalkPolygons, px, pz) ? KERB_HEIGHT : 0;
-        // None across the road at a cut: the way's next stretch carries it on.
-        const across = cutLines.some((cut) => Math.abs((px - cut.x) * cut.dx + (pz - cut.z) * cut.dz) < RAILING_INSET + 0.2
-          && Math.abs((px - cut.x) * cut.dz - (pz - cut.z) * cut.dx) < cut.half - RAILING_INSET);
-        line.push({ x: px, y: heightAt(px, pz) + kerb, z: pz, lift: across ? 0 : lift[at] });
+        line.push({ x: px, y: heightAt(px, pz) + kerb, z: pz, lift: lift[at], ...(!closed && (index === 0 || index === loop.length - 1) ? { joint: true } : {}) });
       }
       lines.push(line);
     }
@@ -1340,6 +1440,7 @@ export function* planDeckSheetsJob(
       railingLines: lines,
       heightAt,
       sidewalk,
+      lead: leadOf(sheetOf[group[0]]),
     });
     if (cache) {
       cache.sheets.set(signature, {

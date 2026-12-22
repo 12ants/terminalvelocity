@@ -27,8 +27,9 @@ import {
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { roadDatum, structureDatumsJob } from './roadDatum';
 import { DECK_CURVE_REACH, deckBends, roundDeckBends } from './deckCurves';
+import { layDeckFootwaysJob } from './deckFootways';
 import { fairDeck, fairDeckChain, followCarriageway, reattachEnd } from './deckFairing';
-import { getRoadFamily } from './roadStyle';
+import { getRoadFamily, PIER_KIND } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
 import { lowerOverliftedRoadsJob } from './overliftedRoads';
@@ -2417,6 +2418,17 @@ export function* buildRoadElevationProfilesJob(
     yield* settleOnFairedDecks(profiles, fairedDecks, (roadId) => {
       const road = roadById.get(roadId)!;
       return { base: baseElevationOf(road), carriageway: isCarriageway(road) };
+    });
+    yield* layDeckFootwaysJob(profiles, crossings, {
+      snap: JUNCTION_SNAP_METERS,
+      roads,
+      roleOf: (roadId) => {
+        const road = roadById.get(roadId);
+        if (!road) return 'other';
+        if (isCarriageway(road)) return 'street';
+        if (getRoadFamily(road.kind) !== 'path' || road.kind === PIER_KIND) return 'other';
+        return road.steps ? 'steps' : 'path';
+      },
     });
   }
   yield* trimJoinedStubs(profiles, (roadId) => baseElevationOf(roadById.get(roadId)!));

@@ -8,6 +8,11 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-22: footways lie on the bridges they run along, level with the street
+  (`deckFootways.ts`): Slussen's stood 3 m over its bridge's foot, Skanstull's up to 12 m under.
+  Decks that meet have no pale line across the asphalt, no parapet turning into the road, no
+  torn sidewalk edge, and one railing per bridge. Ledges went from 143 to 83 over 18 places
+  ([log](logs/2026-12-22-footways-on-their-bridges.md)).
 - 2026-12-22: roads carried far over what they need are let down. Gullmarsplan's trunk road
   peaked at 58 m and landed twenty metres over its hill, over a road it passes under; it
   peaks at 46.5 now. A pass on the finished heights that only lowers, to what clears, lands
