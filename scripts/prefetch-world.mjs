@@ -398,6 +398,7 @@ async function main() {
     const tileEntries = [];
     const areaEntries = [];
     let surfaces = null;
+    let start = null;
     const groundEntries = [];
 
     for (const area of selected) {
@@ -453,6 +454,7 @@ async function main() {
           // The start's alone: the bundle names one bake, for a first load, and bakeSurfaces
           // plans round the origin, so another place's would replace it and never match.
           if (area.slug === slugify(config.START_LOCATION_NAME)) {
+            start = file;
             // Read back as the browser will, not as it was in memory: -0 and undefined differ.
             surfaces = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(held)), area.center, { load, buildMeta });
           }
@@ -495,6 +497,8 @@ async function main() {
         entries: areaEntries,
         grounds: groundEntries,
         ...(surfaces ? { surfaces } : {}),
+        // The area every load from home opens on, for index.html to preload (build-meta.ts).
+        ...(start ? { start } : {}),
       });
       await removeUnlistedAreas(options.outputDir);
       await removeStaleGrounds(options.outputDir, groundEntries);

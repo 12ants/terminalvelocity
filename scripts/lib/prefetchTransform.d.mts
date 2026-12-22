@@ -10,4 +10,3 @@ export function roundWorldData<T extends Pick<WorldData, 'roads' | 'buildings' |
   data: T,
   precisionCm: number,
 ): T;
-export function areaFileName(slug: string, body: string): string;

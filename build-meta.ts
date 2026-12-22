@@ -54,3 +54,29 @@ export function currentSurfaceBake(root: string): string | null {
     return null;
   }
 }
+
+/** saveGame.ts's RESUME_STORAGE_KEY, which the Vite config cannot import: that module reaches
+ * the rest of the game through `@/`. Held to it by tests/tooling/startPreload.test.ts. */
+const RESUME_KEY = 'terminalvelocity.resume.v1';
+
+/**
+ * The inline script that starts the first load's data with the page, or null when there is
+ * no precomputed start area. The area is some 1.25 MB on the wire and was not asked for
+ * until the bundle had downloaded and run and the manifest had come back.
+ *
+ * A script and not two `<link>` tags because a load or a far jump leaves a resume to boot
+ * from somewhere else (saveGame.ts), where the area would be a wasted download.
+ * `crossorigin` is what makes the preload match the game's own fetch; without it the file
+ * is downloaded twice. Low priority, so that a server that heeds it sends the scripts first.
+ */
+export function startPreloadScript(root: string): string | null {
+  try {
+    const { start } = JSON.parse(readFileSync(resolve(root, AREAS, 'manifest.json'), 'utf8')) as { start?: string };
+    if (!start || !existsSync(resolve(root, AREAS, start))) return null;
+    const urls = ['manifest.json', start].map((file) => `/worldcache/areas/${file}`);
+    return `try{if(!localStorage.getItem(${JSON.stringify(RESUME_KEY)}))for(const u of ${JSON.stringify(urls)}){`
+      + 'const l=document.createElement("link");l.rel="preload";l.as="fetch";l.crossOrigin="anonymous";l.fetchPriority="low";l.href=u;document.head.append(l)}}catch{}';
+  } catch {
+    return null;
+  }
+}
