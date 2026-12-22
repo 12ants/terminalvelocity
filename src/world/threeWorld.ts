@@ -15,8 +15,9 @@ import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/c
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
-import { adoptTileSidewalk, beginRoadSurfacePlanJob, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
+import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
+import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
@@ -670,6 +671,11 @@ export interface ThreeWorld {
   /** Hides procedural OSM buildings (near facades and distant skyline) whose ids are in
    * `ids`, used when detailed Mapbox 3D landmark models stand in their place. */
   setSuppressedBuildings(ids: ReadonlySet<string>): void;
+  /** The surfaces planned at deploy, for the builds from now on to take what matches theirs
+   * from (roads/surfaceBake.ts). */
+  setSurfaceBake(bake: SurfaceBake | null): void;
+  /** What the last full build planned of its surfaces, to be a later one's bake. */
+  surfaceBakeFile(): SurfaceBakeFile;
   /** Recenters the ground/water fallback planes under (x, z) each frame — they're
    * sized just past the camera's far plane/fog, not the whole world, so they must
    * track the camera or the ground disappears once it drives away from the origin. */
@@ -1495,6 +1501,10 @@ export function createThreeWorld(
   };
   /** The road surface's tiles, kept from one snapshot to the next (roadSurface.ts). */
   const surfaceTileCache = createSurfaceTileCache();
+  /** The surfaces planned at deploy, and what this world last planned that a bake holds
+   * (roads/surfaceBake.ts). */
+  let surfaceBake: SurfaceBake | null = null;
+  let lastDoorPaving: { key: string; ways: SurfaceWay[] } | null = null;
   /** The deck sheets, kept across snapshots the same way (bridgeDecks.ts). */
   const deckSheetCache = createDeckSheetCache();
   const scheduler = createBuildScheduler();
@@ -1798,7 +1808,7 @@ export function createThreeWorld(
   function* landuseLevelsFor(data: WorldData): Generator<void, Map<WorldArea, number>, void> {
     let levels = landuseLevelsCache.get(data);
     if (!levels) {
-      levels = yield* landuseLevelsJob(data.parks);
+      levels = surfaceBake?.landuseLevels(data) ?? (yield* landuseLevelsJob(data.parks));
       landuseLevelsCache.set(data, levels);
     }
     return levels;
@@ -2087,6 +2097,11 @@ export function createThreeWorld(
     profiles?: ReadonlyMap<string, RoadElevationProfile>,
   ): Generator<void, SurfaceWay[], void> {
     if (!data.buildings.length) return [];
+    const key = doorPavingKey({
+      data, ways, focus, profiles: profiles ?? new Map(), settings: [options.facades, options.parks, options.terrain, options.world],
+    });
+    const baked = key ? surfaceBake?.doorPaving(key) : null;
+    if (baked) return baked;
     const paving = yield* buildPavingGridJob(ways);
     const shops = options.facades ? yield* storefrontMatchFor(data) : null;
     const walks = options.facades ? yield* walkablesFor(data, profiles) : null;
@@ -2117,11 +2132,13 @@ export function createThreeWorld(
       }
     })();
     const density = densityGridFor(data);
-    return yield* doorPavingJob(paved, {
+    const laid = yield* doorPavingJob(paved, {
       paving,
       clear: (ax, az, bx, bz, inside) => !lineBlocked(ax, az, bx, bz, data.buildings, data.water, inside),
       pavedAt: (x, z) => !!density && densityAt(density, x, z) >= PAVED_PATH_MIN_DENSITY,
     });
+    lastDoorPaving = key ? { key, ways: laid } : null;
+    return laid;
   }
 
   /**
@@ -3700,7 +3717,7 @@ export function createThreeWorld(
       yield;
       // Begun here and finished where the surface is drawn, below: in between, the workers
       // plan its tiles while this thread draws the platforms, steps and decks.
-      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, areas: squares, offload: surfaceOffload });
+      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
       staging.surfacePlanning = surfacePlanning;
       // The map's platforms, raised by the track along them (platforms.ts).
       const platformsInRange = [
@@ -5982,6 +5999,20 @@ export function createThreeWorld(
         flushSkyline();
         flushPropCells();
       }
+    },
+    setSurfaceBake(bake) {
+      surfaceBake = bake;
+    },
+    surfaceBakeFile() {
+      const levels = currentData && landuseLevelsCache.get(currentData);
+      const tiles: SurfaceBakeFile['tiles'] = [];
+      for (const { key, signature, shapes, sidewalk, drops } of cachedTileShapes(surfaceTileCache)) {
+        tiles.push(bakeTile(key, signature, shapes, sidewalk, drops));
+      }
+      const doorPaving: SurfaceBakeFile['doorPaving'] = lastDoorPaving
+        ? { ways: lastDoorPaving.ways, plans: [{ key: lastDoorPaving.key, ways: lastDoorPaving.ways.map((_, index) => index) }] }
+        : { ways: [], plans: [] };
+      return { tiles, doorPaving, landuse: currentData && levels ? bakeLanduseLevels(currentData, levels) : null };
     },
     setSuppressedBuildings(ids) {
       if (ids.size === suppressedBuildingIds.size) {

@@ -13,7 +13,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { parseOptions, usage } from './lib/prefetchOptions.mjs';
-import { roundWorldData, slugify } from './lib/prefetchTransform.mjs';
+import { areaFileName, roundWorldData, slugify } from './lib/prefetchTransform.mjs';
+import { bakeSurfaces } from './lib/surfaceBake.mjs';
 import { installWebpDecoding } from './lib/webpDecode.mjs';
 
 const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
@@ -29,7 +30,9 @@ const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
 // path-only fetch calls against its origin lets the unmodified production code work as
 // it does in the browser.
 async function loadProductionModules(offline) {
-  const server = await createServer({ appType: 'custom', server: { port: 0, strictPort: false } });
+  // This script writes under vendor/worldcache; watched, a new file there reaches Vite while
+  // the server is closing and prints an ERR_CLOSED_SERVER into the build log.
+  const server = await createServer({ appType: 'custom', server: { port: 0, strictPort: false, watch: { ignored: ['**/vendor/worldcache/**'] } } });
   await server.listen();
   const address = server.httpServer?.address();
   if (!address || typeof address === 'string') throw new Error('Vite dev server did not bind to a port');
@@ -79,8 +82,10 @@ async function loadProductionModules(offline) {
     const precomputedGround = await server.ssrLoadModule('/src/world/providers/precomputedGround.ts');
     const gradedStreets = await server.ssrLoadModule('/src/world/terrain/gradedStreets.ts');
     const renderOptions = await server.ssrLoadModule('/src/world/render/renderOptions.ts');
+    const buildMeta = await server.ssrLoadModule('/build-meta.ts');
     return {
-      config, geo, elevation, provider, runtime,
+      config, geo, elevation, provider, runtime, buildMeta,
+      load: (module) => server.ssrLoadModule(module),
       ground: { elevationSource, precomputedGround, gradedStreets, renderOptions },
       async close() {
         globalThis.fetch = originalFetch;
@@ -233,12 +238,33 @@ async function acquireElevationTiles(keys, options, elevationState) {
   await Promise.all(Array.from({ length: Math.min(concurrency, keys.length || 1) }, worker));
 }
 
-/** `compact` for the precomputed areas: pretty-printing nacka.json made it 12.2 MB against
- * 5.27 MB, all of it whitespace the browser downloads and JSON.parse walks on the main
- * thread before the first world can build. The manifests stay readable for diffs. */
-async function writeJson(path, value, { compact = false } = {}) {
+async function writeJson(path, value) {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${compact ? JSON.stringify(value) : JSON.stringify(value, null, 2)}\n`, 'utf8');
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+/** Writes a precomputed area under a name carrying its content hash, and returns the name.
+ * Compact, unlike the manifests: pretty-printing the start area made it 12.2 MB against
+ * 5.27 MB, all of it whitespace the browser downloads and JSON.parse walks before the
+ * first world can build. */
+async function writeArea(outputDir, slug, data) {
+  const body = `${JSON.stringify(data)}\n`;
+  const file = areaFileName(slug, body);
+  await mkdir(resolve(outputDir, 'areas'), { recursive: true });
+  await writeFile(resolve(outputDir, 'areas', file), body, 'utf8');
+  return file;
+}
+
+/** Removes area files the manifest just written does not name anywhere, the same rule
+ * vendor/sw.js retires a player's cached copies by. Every change to an area writes a new
+ * file name, and vite copies the whole folder into dist/, so without this a local checkout
+ * would ship every area it ever built. */
+async function removeUnlistedAreas(outputDir) {
+  const root = resolve(outputDir, 'areas');
+  const manifest = await readFile(resolve(root, 'manifest.json'), 'utf8');
+  for (const file of await readdir(root)) {
+    if (file !== 'manifest.json' && file.endsWith('.json') && !manifest.includes(`"${file}"`)) await rm(resolve(root, file));
+  }
 }
 
 /** Every tile committed under `<outputDir>/tiles/<zoom>/`, as `z/x/y`. The manifest is
@@ -256,6 +282,31 @@ async function committedTiles(outputDir, zoom) {
     }
   }
   return tiles;
+}
+
+/**
+ * Plans the start area's surfaces and writes them beside it, named by their content. Returns what
+ * the areas manifest lists them as, which vite.config.ts compiles into the bundle
+ * (build-meta.ts), or null. The game plans whatever it has no bake for, so a failure here is
+ * a slower first load and not a failed deploy: said, and left at that.
+ */
+async function writeSurfaceBake(outputDir, area, center, { load, buildMeta }) {
+  const areasDir = resolve(outputDir, 'areas');
+  for (const file of await readdir(areasDir)) {
+    if (/^surfaces\.[0-9a-f]+\.json$/.test(file)) await rm(resolve(areasDir, file));
+  }
+  try {
+    const bake = await bakeSurfaces(load, area, center);
+    if (!bake) throw new Error('no elevation to plan them on');
+    const text = JSON.stringify(bake);
+    const file = areaFileName('surfaces', text);
+    await writeFile(resolve(areasDir, file), text, 'utf8');
+    console.log(`Planned ${bake.tiles.length} surface tile(s) into ${file} (${(text.length / 1e6).toFixed(2)} MB)`);
+    return { file, source: buildMeta.surfaceBakeSource(process.cwd()) };
+  } catch (error) {
+    console.warn(`Surfaces not planned ahead, the game will plan them as it loads: ${error instanceof Error ? error.message : error}`);
+    return null;
+  }
 }
 
 /** The ground details baked. Ultra is left to the browser: its z14 tiles are not committed,
@@ -317,7 +368,7 @@ async function main() {
     return;
   }
 
-  const { config, geo, elevation, provider, runtime, ground, close } = await loadProductionModules(options.offline);
+  const { config, geo, elevation, provider, runtime, ground, buildMeta, load, close } = await loadProductionModules(options.offline);
   const uninstallWebpDecoding = installWebpDecoding();
   try {
     const origin = options.origin ?? config.START_LOCATION;
@@ -346,6 +397,7 @@ async function main() {
     const elevationEntries = [];
     const tileEntries = [];
     const areaEntries = [];
+    let surfaces = null;
     const groundEntries = [];
 
     for (const area of selected) {
@@ -392,11 +444,18 @@ async function main() {
         // what it reads from the tiles itself.
         let held = data;
         if (precomputedSlugs.has(area.slug)) {
-          held = roundWorldData(data, options.precisionCm);
+          const rounded = roundWorldData(data, options.precisionCm);
+          // Told by its content, for the surfaces planned from it to be matched to.
+          held = { ...rounded, areaId: areaFileName(area.slug, JSON.stringify(rounded)) };
           const key = runtime.worldCacheKey('maplibre', area.center, area.corridor);
-          const file = `${area.slug}.json`;
-          await writeJson(resolve(options.outputDir, 'areas', file), held, { compact: true });
+          const file = await writeArea(options.outputDir, area.slug, held);
           areaEntries.push({ key, origin, file });
+          // The start's alone: the bundle names one bake, for a first load, and bakeSurfaces
+          // plans round the origin, so another place's would replace it and never match.
+          if (area.slug === slugify(config.START_LOCATION_NAME)) {
+            // Read back as the browser will, not as it was in memory: -0 and undefined differ.
+            surfaces = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(held)), area.center, { load, buildMeta });
+          }
         }
         groundEntries.push(...await bakeGrounds({
           slug: area.slug, center: area.center, origin, radius: radius.terrain,
@@ -435,7 +494,9 @@ async function main() {
         generatedAt: new Date().toISOString(),
         entries: areaEntries,
         grounds: groundEntries,
+        ...(surfaces ? { surfaces } : {}),
       });
+      await removeUnlistedAreas(options.outputDir);
       await removeStaleGrounds(options.outputDir, groundEntries);
     }
     console.log(`Wrote ${tileEntries.length} tile reference(s), ${areaEntries.length} area(s) and ${groundEntries.length} ground(s) to ${options.outputDir}`);
