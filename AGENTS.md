@@ -86,7 +86,7 @@ pnpm perf:drive           # simulated drive: does the world keep up at a speed (
 pnpm road:survey          # road heights at real places: steps, shortfalls, junctions off grade
 pnpm perf:baseline        # frame-time capture against a running `pnpm dev`
 pnpm prefetch:world       # refresh vendor/worldcache (offline vector and elevation tiles)
-pnpm build:release        # what Vercel builds: precomputed start areas, then vite build
+pnpm build:release        # what Vercel builds: precomputed map preset areas, then vite build
 ```
 
 Vite and Vitest strip types without checking them, so a stale test fixture compiles and
@@ -102,7 +102,7 @@ its own URL. Nothing is deployed by hand, and no credentials are needed locally.
 [`vercel.json`](vercel.json) holds the whole configuration:
 
 - `buildCommand` is `pnpm run build:release`: `prefetch-world --offline --emit world`
-  (precomputed `WorldData` for the shipped areas, from the committed tiles, into
+  (precomputed `WorldData` for every map preset, from the committed tiles, into
   `vendor/worldcache/areas/`, git-ignored) and then `vite build` into `dist/`. Run it
   locally to check what Vercel will build.
 - `headers` keep the hashed `/assets/` immutable for a year and the committed tiles

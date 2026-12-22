@@ -2117,3 +2117,8 @@ the full suite surfaced (a devMode-gated test gap and a lazy-import timeout; see
   every 30 passes. Main-thread time of the pass 1.8-2.3 to 0.7-0.9 ms (dev build), the same
   image; at 60 fps an estimated 80% of passes cached walking, 58% in a car at 15 m/s
   ([log](logs/2026-12-13-static-shadow-cache.md)).
+- **2026-12-22: every map preset's map data is precomputed at deploy, not only Nacka's.**
+  `build:release` writes six areas; each is downloaded only when its place is asked for. A
+  teleport's data stage: Gamla Stan 3.3 to 2.0 s and Sergels Torg 2.9 to 1.8 s at 20 Mbit/s,
+  about half at 100 Mbit/s. `dist/` grows from 27 to 87 MB raw
+  ([log](logs/2026-12-22-precompute-teleport-places.md)).
