@@ -13,6 +13,10 @@
  * each such road to the least height that still clears what is under it, lands on the ground,
  * climbs no more than the road grade away from each of those, and meets every road it joins
  * where that one is. So whatever it cannot improve it leaves as it was.
+ *
+ * A footway on a bridge is not looked at, and holds nothing up. It is laid level with the
+ * carriageway beside it after this (deckFairing.ts's followCarriageway); let down for itself,
+ * with nothing under it to clear, it hung up to 17 m under the bridge it is the side of.
  */
 import { hypot2 } from '@/world/hypot';
 import type { LocalPoint } from '@/world/types';
@@ -42,17 +46,20 @@ interface Way {
 
 /**
  * Lowers the overlifted ways of `profiles` in place. `snap` is how near two ways' points are
- * the one node, `slope` the road grade, and `clearance` what a deck keeps over a road.
+ * the one node, `slope` the road grade, and `clearance` what a deck keeps over a road;
+ * `isCarriageway` tells a road from a footway.
  */
 export function* lowerOverliftedRoadsJob(
   profiles: Map<string, RoadElevationProfile>,
   crossings: readonly RoadCrossing[],
   limits: { snap: number; slope: number; clearance: number },
+  isCarriageway: (roadId: string) => boolean = () => true,
 ): Generator<void, void> {
   const { snap, slope, clearance } = limits;
   const ways = new Map<string, Way>();
+  const follows = (roadId: string, profile: RoadElevationProfile) => profile.structure === 'bridge' && !isCarriageway(roadId);
   for (const [roadId, profile] of profiles) {
-    if (profile.tunnel || profile.structure === 'tunnel' || profile.samples.length < 2) continue;
+    if (profile.tunnel || profile.structure === 'tunnel' || profile.samples.length < 2 || follows(roadId, profile)) continue;
     if (!profile.samples.some((sample) => sample.grade !== undefined && sample.height - sample.grade > OVERLIFT)) continue;
     ways.set(roadId, {
       profile,
@@ -75,8 +82,9 @@ export function* lowerOverliftedRoadsJob(
       for (let column = -1; column <= 1; column += 1) for (let row = -1; row <= 1; row += 1) wanted.add(keyOf(cellOf(point.x) + column, cellOf(point.z) + row));
     }
   }
-  for (const [roadId, { samples }] of profiles) {
-    samples.forEach(({ point, height }, index) => {
+  for (const [roadId, profile] of profiles) {
+    if (follows(roadId, profile)) continue;
+    profile.samples.forEach(({ point, height }, index) => {
       const key = keyOf(cellOf(point.x), cellOf(point.z));
       if (!wanted.has(key)) return;
       const cell = cells.get(key);

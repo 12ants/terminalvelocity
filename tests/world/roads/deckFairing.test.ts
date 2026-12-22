@@ -137,6 +137,13 @@ describe('followCarriageway', () => {
     expect(heightAlongSamples(walk.samples, 200)).toBeCloseTo(19, 1);
   });
 
+  it('lifts one whose end lands a couple of metres off the carriageway\'s', () => {
+    const road = profile('road', deck(400, () => 19));
+    const walk = profile('walk', deck(400, (x) => 17 - 7 * Math.sin((Math.PI * x) / 400), 4, 6));
+    expect(followCarriageway(walk, 0, [road])).toBe(true);
+    expect(heightAlongSamples(walk.samples, 200)).toBeCloseTo(19, 1);
+  });
+
   it('leaves a path alone on its deck that never meets the carriageway beside it', () => {
     const road = profile('road', deck(400, () => 19));
     const walk = profile('walk', deck(400, () => 12, 4, 6));
