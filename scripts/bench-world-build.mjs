@@ -14,13 +14,18 @@
 // streams the snapshot in again under that street layer, timing the world's swap and its own.
 //
 // Usage: pnpm perf:build -- [--location <name>] [--runs <n>] [--quality <tier>] [--no-retro]
+//        pnpm perf:build -- --shipped [--runs <n>]
 //   --location  a TELEPORT_LOCATIONS label, or part of one (default: the start location)
+//   --shipped   the start area as deployed (run `pnpm build:release` first), on real ground at
+//               the default settings: each run once planning its surfaces and once taking them
+//               from the deploy's bake, whose fingerprints have to agree
 //   --runs      builds of the same snapshot, the first of them with a cold JIT (default 3)
 //
 // Profile it with `node --cpu-prof scripts/bench-world-build.mjs ...`.
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
+import { shippedWorld } from './lib/surfaceBake.mjs';
 
 const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
 const PUMP_BUDGET_MS = 12;
@@ -39,7 +44,7 @@ function propSummary(world) {
 }
 
 function parseOptions(argv) {
-  const options = { location: null, runs: 3, quality: 'balanced', retro: true };
+  const options = { location: null, runs: 3, quality: 'balanced', retro: true, shipped: false };
   for (let index = 0; index < argv.length; index += 1) {
     const option = argv[index];
     if (option === '--') continue;
@@ -47,6 +52,7 @@ function parseOptions(argv) {
     else if (option === '--runs') options.runs = Number(argv[++index]);
     else if (option === '--quality') options.quality = argv[++index];
     else if (option === '--no-retro') options.retro = false;
+    else if (option === '--shipped') options.shipped = true;
     else throw new Error(`Unknown option ${option}`);
   }
   if (!(options.runs >= 1)) throw new Error('--runs must be at least 1');
@@ -70,6 +76,14 @@ function serveTilesLocally(root) {
     if (tile) {
       try {
         return new Response(await readFile(resolve(root, 'vendor/worldcache/tiles', tile[1], tile[2], `${tile[3]}.pbf`)));
+      } catch {
+        return new Response('', { status: 404 });
+      }
+    }
+    const ground = url.match(/^\/worldcache\/elevation\/[\w/]+\.(webp|json)$/);
+    if (ground) {
+      try {
+        return new Response(await readFile(resolve(root, `vendor${url}`)), { headers: { 'content-type': ground[1] === 'webp' ? 'image/webp' : 'application/json' } });
       } catch {
         return new Response('', { status: 404 });
       }
@@ -104,6 +118,41 @@ function fingerprint(scene, world, layer = null) {
   return hash.toString(16).padStart(8, '0');
 }
 
+async function benchShipped(server, root, runs) {
+  const load = (module) => server.ssrLoadModule(module);
+  const { START_LOCATION } = await load('/src/game/config.ts');
+  const { createThreeWorld } = await load('/src/world/threeWorld.ts');
+  const { openSurfaceBake } = await load('/src/world/roads/surfaceBake.ts');
+  const areas = resolve(root, 'vendor/worldcache/areas');
+  const { entries, surfaces } = JSON.parse(await readFile(resolve(areas, 'manifest.json'), 'utf8'));
+  if (!surfaces) throw new Error('No surfaces planned ahead: run `pnpm build:release` first');
+  const shipped = await shippedWorld(load, JSON.parse(await readFile(resolve(areas, entries[0].file), 'utf8')), START_LOCATION);
+  if (!shipped) throw new Error('No ground for the start area');
+  const text = await readFile(resolve(areas, surfaces.file), 'utf8');
+  for (let run = 1; run <= runs; run += 1) {
+    const prints = [];
+    // Turn about, so neither always has the warmer JIT.
+    for (const baked of run % 2 ? [false, true] : [true, false]) {
+      const scene = shipped.createScene();
+      const world = createThreeWorld(scene);
+      world.setRenderOptions(shipped.settings);
+      world.setAnchor(0, 0);
+      const started = performance.now();
+      if (baked) world.setSurfaceBake(openSurfaceBake(JSON.parse(text)));
+      world.replace(shipped.data, { incremental: true });
+      while (world.pump(PUMP_BUDGET_MS)) { /* the curtain's loop, without the frames between */ }
+      const elapsed = performance.now() - started;
+      const { finishedSlices, worstSliceMs } = world.buildDiagnostics();
+      while (world.skylinePending()) world.pump(0);
+      prints.push(fingerprint(scene, world));
+      console.log(`  build ${run} ${baked ? 'planned at deploy' : 'planned live     '}: ${elapsed.toFixed(0)}ms, ${finishedSlices} slices, `
+        + `worst ${worstSliceMs.toFixed(1)}ms, fingerprint ${prints[prints.length - 1]}`);
+      world.dispose();
+    }
+    if (prints[0] !== prints[1]) throw new Error('The deploy\'s surfaces built another world');
+  }
+}
+
 async function main() {
   const options = parseOptions(process.argv.slice(2));
   const root = process.cwd();
@@ -111,6 +160,10 @@ async function main() {
   const originalFetch = globalThis.fetch;
   serveTilesLocally(root);
   try {
+    if (options.shipped) {
+      await benchShipped(server, root, options.runs);
+      return;
+    }
     const config = await server.ssrLoadModule('/src/game/config.ts');
     const geo = await server.ssrLoadModule('/src/world/geo.ts');
     const { createMapLibreProvider } = await server.ssrLoadModule('/src/world/providers/maplibreProvider.ts');

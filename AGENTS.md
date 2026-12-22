@@ -102,7 +102,8 @@ its own URL. Nothing is deployed by hand, and no credentials are needed locally.
 [`vercel.json`](vercel.json) holds the whole configuration:
 
 - `buildCommand` is `pnpm run build:release`: `prefetch-world --offline --emit world`
-  (precomputed `WorldData` for the shipped areas, from the committed tiles, into
+  (precomputed `WorldData` for the shipped areas, from the committed tiles, and the start
+  area's surface planning done ahead, `scripts/lib/surfaceBake.mjs`, into
   `vendor/worldcache/areas/`, git-ignored) and then `vite build` into `dist/`. Run it
   locally to check what Vercel will build.
 - `headers` keep the hashed `/assets/` immutable for a year and the committed tiles

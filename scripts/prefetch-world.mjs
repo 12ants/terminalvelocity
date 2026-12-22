@@ -9,10 +9,11 @@
 // Usage: node scripts/prefetch-world.mjs -- [options]   (see --help)
 
 import { createServer } from 'vite';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { parseOptions, usage } from './lib/prefetchOptions.mjs';
-import { roundWorldData, slugify } from './lib/prefetchTransform.mjs';
+import { areaFileName, roundWorldData, slugify } from './lib/prefetchTransform.mjs';
+import { bakeSurfaces } from './lib/surfaceBake.mjs';
 
 const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
 
@@ -73,8 +74,10 @@ async function loadProductionModules(offline) {
     const elevation = await server.ssrLoadModule('/src/world/terrain/elevation.ts');
     const provider = await server.ssrLoadModule('/src/world/providers/maplibreProvider.ts');
     const runtime = await server.ssrLoadModule('/src/game/terminalVelocityRuntime.tsx');
+    const buildMeta = await server.ssrLoadModule('/build-meta.ts');
     return {
-      config, geo, elevation, provider, runtime,
+      config, geo, elevation, provider, runtime, buildMeta,
+      load: (module) => server.ssrLoadModule(module),
       async close() {
         globalThis.fetch = originalFetch;
         await server.close();
@@ -256,6 +259,32 @@ async function committedTiles(outputDir, zoom) {
   return tiles;
 }
 
+/**
+ * Plans the area's surfaces and writes them beside it, named by their content. Returns what
+ * the areas manifest lists them as, which vite.config.ts compiles into the bundle
+ * (build-meta.ts), or null. The game plans
+ * whatever it has no bake for, so a failure here is a slower first load and not a failed
+ * deploy: said, and left at that.
+ */
+async function writeSurfaceBake(outputDir, area, center, { load, buildMeta }) {
+  const areasDir = resolve(outputDir, 'areas');
+  for (const file of await readdir(areasDir)) {
+    if (/^surfaces\.[0-9a-f]+\.json$/.test(file)) await rm(resolve(areasDir, file));
+  }
+  try {
+    const bake = await bakeSurfaces(load, area, center);
+    if (!bake) throw new Error('no elevation to plan them on');
+    const text = JSON.stringify(bake);
+    const file = areaFileName('surfaces', text);
+    await writeFile(resolve(areasDir, file), text, 'utf8');
+    console.log(`Planned ${bake.tiles.length} surface tile(s) into ${file} (${(text.length / 1e6).toFixed(2)} MB)`);
+    return { file, source: buildMeta.surfaceBakeSource(process.cwd()) };
+  } catch (error) {
+    console.warn(`Surfaces not planned ahead, the game will plan them as it loads: ${error instanceof Error ? error.message : error}`);
+    return null;
+  }
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === '--') argv.shift();
@@ -265,7 +294,7 @@ async function main() {
     return;
   }
 
-  const { config, geo, elevation, provider, runtime, close } = await loadProductionModules(options.offline);
+  const { config, geo, elevation, provider, runtime, buildMeta, load, close } = await loadProductionModules(options.offline);
   try {
     const origin = options.origin ?? config.START_LOCATION;
     const regions = buildTileRegionDescriptors({ config });
@@ -293,6 +322,7 @@ async function main() {
     const elevationEntries = [];
     const tileEntries = [];
     const areaEntries = [];
+    let surfaces = null;
 
     for (const area of selected) {
       const keys = area.corridor
@@ -337,8 +367,12 @@ async function main() {
         const rounded = roundWorldData(data, options.precisionCm);
         const key = runtime.worldCacheKey('maplibre', area.center, area.corridor);
         const file = `${area.slug}.json`;
-        await writeJson(resolve(options.outputDir, 'areas', file), rounded, { compact: true });
+        // Told by its content, for the surfaces planned from it to be matched to.
+        const shipped = { ...rounded, areaId: areaFileName(area.slug, JSON.stringify(rounded)) };
+        await writeJson(resolve(options.outputDir, 'areas', file), shipped, { compact: true });
         areaEntries.push({ key, origin, file });
+        // Read back as the browser will, not as it was in memory: -0 and undefined differ.
+        surfaces = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(shipped)), area.center, { load, buildMeta });
       } else if (options.emit !== 'tiles' && !options.dryRun && !precomputedSlugs.has(area.slug)) {
         console.log(`Skipping precomputed WorldData for '${area.slug}': not reachable via any runtime loadWorld call, so no area would ever be generated for it.`);
       }
@@ -373,6 +407,7 @@ async function main() {
       await writeJson(resolve(options.outputDir, 'areas', 'manifest.json'), {
         generatedAt: new Date().toISOString(),
         entries: areaEntries,
+        ...(surfaces ? { surfaces } : {}),
       });
     }
     console.log(`Wrote ${tileEntries.length} tile reference(s) and ${areaEntries.length} area(s) to ${options.outputDir}`);

@@ -8,6 +8,14 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-22: the start area's surfaces are planned at deploy. `build:release` builds the
+  world the game would, on its real ground (sharp decodes the elevation tiles in Node), and
+  ships what the build planned: road surface tiles, sidewalks, kerb drops, door paving and
+  landuse levels (`roads/surfaceBake.ts`, 0.30 MB brotli). The first build takes what matches its own
+  inputs and plans the rest live, so the world is the same to the fingerprint
+  (`pnpm perf:build -- --shipped`). In Node a build goes from 2.1 to 1.4 s; in the browser,
+  where workers already plan the tiles, the main thread saves about 0.3 s of 2.6 s
+  ([log](logs/2026-12-22-surfaces-planned-at-deploy.md)).
 - 2026-12-19: tunnels and roads. Road paint in a tube is lit by the tube; the tube's light
   combines its fittings as a union and rolls off under white, and its walls are a darker
   cream. A rail tunnel's mouth runs into a 30 m throat that darkens to its end wall, lit by

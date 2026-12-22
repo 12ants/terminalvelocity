@@ -1,0 +1,22 @@
+/**
+ * Fetches the starting area's surfaces planned at deploy (roads/surfaceBake.ts).
+ *
+ * The file is named by its content and the name is compiled into the bundle
+ * (`__SURFACE_BAKE__`, vite.config.ts), so a page only ever reads the bake made by its own
+ * code: a tab left open over a deploy asks for the old name, gets a 404, and plans live. It
+ * is null under `vite` and in the tests, where the code changes under a bake.
+ */
+import { openSurfaceBake, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
+
+/** The bake, or null for any reason there is none: never a rejection, never a failed load. */
+export async function loadSurfaceBake(name: string | null = __SURFACE_BAKE__): Promise<SurfaceBake | null> {
+  if (!name) return null;
+  try {
+    // Behind the area and its ground, which the world cannot be built without.
+    const response = await fetch(`/worldcache/areas/${name}`, { priority: 'low' });
+    if (!response.ok) return null;
+    return openSurfaceBake(await response.json() as SurfaceBakeFile);
+  } catch {
+    return null;
+  }
+}

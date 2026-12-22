@@ -1,10 +1,20 @@
 // scripts/lib/prefetchTransform.mjs
 
+import { createHash } from 'node:crypto';
+
 export function slugify(label) {
   return label
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * `nacka.1a2b3c4d5e.json`: a precomputed file's name carrying its content, so what is cached
+ * under a name is always what that name was written with.
+ */
+export function areaFileName(slug, body) {
+  return `${slug}.${createHash('sha256').update(body).digest('hex').slice(0, 10)}.json`;
 }
 
 // Round half to even (banker's rounding): Math.round always rounds .5 up,
