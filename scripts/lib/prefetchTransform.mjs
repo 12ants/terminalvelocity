@@ -10,6 +10,11 @@ export function slugify(label) {
 }
 
 /**
+ * `nacka.1a2b3c4d5e.json`: a precomputed area's file name carries its content. The area is
+ * rebuilt from the code on every deploy, and under a fixed name the service worker, which
+ * answers it cache-first, kept handing returning players the first copy they ever loaded.
+ * The hash is of the bytes, so a deploy that builds the same area keeps the same name and
+ * costs nobody a download. vercel.json's immutable header matches this exact shape.
  * `nacka.1a2b3c4d5e.json`: a precomputed file's name carrying its content, so what is cached
  * under a name is always what that name was written with.
  */

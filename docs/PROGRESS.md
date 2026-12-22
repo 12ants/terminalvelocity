@@ -8,6 +8,11 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-22: precomputed areas are written under content-hashed names and cached for good,
+  and the service worker drops cached areas and tiles their manifest has retired, so a
+  returning player no longer keeps the first start area they ever loaded. Vercel compresses
+  the map tiles, and stores the answer for an empty landmark tile
+  ([log](logs/2026-12-22-vercel-caching.md)).
 - 2026-12-22: the start area's surfaces are planned at deploy. `build:release` builds the
   world the game would, on its real ground (sharp decodes the elevation tiles in Node), and
   ships what the build planned: road surface tiles, sidewalks, kerb drops, door paving and
@@ -1835,8 +1840,9 @@ storage. The dev state panel shows the story state only. The design records stay
 - The precomputed start area (`nacka.json`) is built with the runtime's
   `WORLD_DATA_RADIUS`: it had shipped with 319 of the 1 661 buildings dev builds there,
   under a key that said otherwise. Written compact, 12.2 MB became 5.8 MB.
-- The hashed build is cached for a year and vector tiles are sent as
-  `application/x-protobuf` (now the `headers` in `vercel.json`).
+- The hashed build is cached for a year (now the `headers` in `vercel.json`). Vector tiles
+  were sent as `application/x-protobuf`, which Vercel does not compress; since 2026-12-22
+  they are `application/octet-stream`, which it does.
 - The blob model and the Draco decoder load only when the blob form is on.
 - Committed tiles load without waiting on openfreemap's TileJSON; the tile manifest is
   written from the tiles on disk and is what decides whether a tile is asked for locally.

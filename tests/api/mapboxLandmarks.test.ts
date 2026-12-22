@@ -60,14 +60,14 @@ describe('api/mapbox/landmarks', () => {
       }
     });
 
-    it('returns 204 on upstream 404 or empty tile', async () => {
+    it('answers an upstream 404 or empty tile with an empty 200, which the CDN can cache', async () => {
       const fetch404 = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 }));
       const res404 = await proxyLandmarkTile({ method: 'GET', url: '/?z=14&x=9016&y=4798' }, 'pk.secret', fetch404);
-      expect(res404).toMatchObject({ kind: 'empty', status: 204 });
+      expect(res404).toMatchObject({ kind: 'empty', status: 200 });
 
       const fetchEmpty = vi.fn<typeof fetch>().mockResolvedValue(new Response(new Uint8Array(0), { status: 200 }));
       const resEmpty = await proxyLandmarkTile({ method: 'GET', url: '/?z=14&x=9016&y=4798' }, 'pk.secret', fetchEmpty);
-      expect(resEmpty).toMatchObject({ kind: 'empty', status: 204 });
+      expect(resEmpty).toMatchObject({ kind: 'empty', status: 200 });
     });
 
     it('returns 503 configured=false on upstream 401/403', async () => {

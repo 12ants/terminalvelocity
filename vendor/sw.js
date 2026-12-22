@@ -7,7 +7,9 @@
  * - Committed world tiles, elevation tiles, and precomputed area snapshots under
  *   /worldcache/ are served cache-first from a dedicated cache so cold reloads and
  *   offline launches skip the network, while manifests stay network-first with cache
- *   fallback so refreshed builds are picked up immediately. Non-OK (404) responses are
+ *   fallback. A fresh manifest is also what retires cached files (see dropRetired):
+ *   cache-first never asks again on its own, so a file rebuilt under the same name would
+ *   otherwise stay the copy a returning player first loaded. Non-OK (404) responses are
  *   never cached, so tiles outside the committed areas still fall through cleanly.
  * - The page itself is network-first, so a new deployment is picked up on the next
  *   launch, falling back to the last copy when offline.
@@ -29,6 +31,49 @@ function isWorldCacheAsset(pathname) {
 
 function isWorldCacheManifest(pathname) {
   return pathname.startsWith('/worldcache/') && pathname.endsWith('/manifest.json');
+}
+
+/**
+ * Deletes what a freshly fetched manifest says is out of date, before the page can act on
+ * that manifest. Area files carry a content hash, so one the manifest does not name is a
+ * past deploy's (about 6 MB each). Tiles keep their z/x/y names whatever is in them, so a
+ * manifest that changed, or was never seen, drops the folder; only `pnpm prefetch:world`
+ * writes a new one, so that is rare.
+ */
+async function dropRetired(cache, pathname, manifestText) {
+  const folder = pathname.slice(0, -'manifest.json'.length);
+  let retired = (file) => !manifestText.includes(`"${file}"`);
+  if (folder !== '/worldcache/areas/') {
+    const previous = await cache.match(pathname);
+    if (previous && await previous.text() === manifestText) return;
+    retired = () => true;
+  }
+  const requests = await cache.keys();
+  await Promise.all(requests.map((request) => {
+    const path = new URL(request.url).pathname;
+    if (!path.startsWith(folder) || path === pathname) return undefined;
+    return retired(path.slice(folder.length)) ? cache.delete(request) : undefined;
+  }));
+}
+
+async function manifestNetworkFirst(request, pathname) {
+  let response;
+  try {
+    response = await fetch(request);
+  } catch {
+    return (await caches.match(request)) ?? Response.error();
+  }
+  if (response.ok) {
+    // A full or broken cache must not cost the page a manifest it has already received.
+    try {
+      const cache = await caches.open(WORLD_CACHE);
+      await dropRetired(cache, pathname, await response.clone().text());
+      await cache.put(request, response.clone());
+    } catch (error) {
+      console.warn('[terminalvelocity] world cache not refreshed', error);
+    }
+  }
+  return response;
 }
 
 self.addEventListener('install', (event) => {
@@ -65,17 +110,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (isWorldCacheManifest(url.pathname)) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            void caches.open(WORLD_CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match(request).then((cached) => cached ?? Response.error())),
-    );
+    event.respondWith(manifestNetworkFirst(request, url.pathname));
     return;
   }
 
@@ -83,7 +118,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.open(WORLD_CACHE).then((cache) => cache.match(request).then((cached) => {
         if (cached) return cached;
-        return fetch(request).then((response) => {
+        // Revalidated, not taken from the browser's HTTP cache: that may still hold the
+        // previous tile for a day, and a copy stored here is kept until a manifest changes.
+        return fetch(request, { cache: 'no-cache' }).then((response) => {
           if (response.ok) {
             void cache.put(request, response.clone());
           }
