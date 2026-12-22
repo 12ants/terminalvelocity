@@ -23,4 +23,4 @@ vendor/worldcache/areas/
 .env.*.local
 
 # Tiles and decoded elevation the road survey fetched (scripts/road-survey.mjs).
-.cache/
+.cache
