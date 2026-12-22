@@ -67,4 +67,18 @@ a level deck at street height has the piers it had. Columns thicken over 12 m
 
 ## Verification
 
-VERIFICATION
+The same poses before and after: Västerbron's deck and side, a footbridge and
+Essingeleden at Essinge, and under the start's motorway deck at 22:00.
+
+```
+pnpm lint             # 0 errors, 232 warnings
+pnpm typecheck        # clean
+pnpm test             # run as two halves at once: 343 files, 4079 passed, 3 skipped, and 1
+                      # failed on time (street lamps: 45 ms against 40) with a browser
+                      # running beside them; passed 3 of 3 rerun
+pnpm road:survey      # named: totals identical to before. centre (22 places): bumps 67 to
+                      # 65, warps 71 to 72, the rest identical; only Västerbron and
+                      # Marieberg beside it moved
+playwright --grep @lean  # LEAN
+pnpm perf:build       # PERF
+```
