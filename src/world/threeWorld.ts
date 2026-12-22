@@ -3631,16 +3631,21 @@ export function createThreeWorld(
       yield;
       const deckSheets = yield* planDeckSheetsJob(deckWays, { footways, cache: deckSheetCache });
       for (const sheet of deckSheets) if (sheet.sidewalk) deckSidewalks.push(sheet.sidewalk);
-      /** Each way that is part of a sheet, with the sheet. */
-      const inSheet = new Map<WorldRoad, DeckSheet>();
+      /** Each way that is part of a sheet, with it: the sheets of its stretches, where it is
+       * cut (bridgeDecks.ts's splitDivergingJob), each up to how far along the way. */
+      const inSheet = new Map<WorldRoad, Array<{ sheet: DeckSheet; to: number }>>();
       for (const sheet of deckSheets) {
         for (const way of sheet.ways) {
-          inSheet.set(way.road, sheet);
+          const known = inSheet.get(way.road);
+          const part = { sheet, to: way.stretch?.to ?? Infinity };
+          if (known) known.push(part);
+          else inSheet.set(way.road, [part]);
           // Physics stands on the sheet where it stood on the way.
           const profile = roadElevationProfiles.get(way.road.id);
           if (profile) profile.sheeted = true;
         }
       }
+      for (const parts of inSheet.values()) parts.sort((a, b) => a.to - b.to);
       attachRoadSurfaces(roadElevationProfiles, deckSheets.map((sheet, index) => ({ id: `deck-sheet:${index}`, triangles: sheet.surface })));
       // The point-query indexes over the new profiles, sliced: the railings below ask at
       // their own margin, and physics asks at none from its first tick on this world.
@@ -4093,8 +4098,11 @@ export function createThreeWorld(
               liftAt: (along: number) => sampleRoadLift(profile, along, base),
               // A sheet's way is painted on the sheet, which is not the way's own
               // height near a seam.
-              heightAt: (along: number, across: number, x: number, z: number) => inSheet.get(road)?.heightAt(x, z)
-                ?? sampleRoadElevation(profile, along, across),
+              heightAt: (along: number, across: number, x: number, z: number) => {
+                const parts = inSheet.get(road);
+                return (parts?.find(({ to }) => along <= to) ?? parts?.[parts.length - 1])?.sheet.heightAt(x, z)
+                  ?? sampleRoadElevation(profile, along, across);
+              },
             }
             : null,
         };
