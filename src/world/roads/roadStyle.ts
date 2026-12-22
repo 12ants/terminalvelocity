@@ -579,6 +579,8 @@ export const DECK_CONCRETE_COLOR = 0x9d988c;
 /** How much of the sun the ground round a bridge throws back up at its underside: an
  * albedo, of grass and paving in the sun. */
 const DECK_GROUND_BOUNCE = 0.22;
+/** How much of a lamp's pool a deck's walls take, of what asphalt there would. */
+const DECK_POOL_RESPONSE = 0.12;
 
 export const ROAD_FRAGMENT_SHADER = `
   uniform vec3 uColor;
@@ -671,10 +673,16 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // shows through the overlap rather than seaming against it.
     float alpha = smoothstep(0.0, 1.0, clamp(vRoadUV.z, 0.0, 1.0));
 
+    // The face's own way of looking, not the cambered one the light is reckoned with: up on
+    // the road itself, across on a deck's walls and down on its underside.
+    vec3 geometryNormal = normalize(vWorldNormal);
+
     // A pixel and a half of softening, no more: the old fade over the outer three fifths
-    // of each side compounded wherever two paths' fringes overlapped.
+    // of each side compounded wherever two paths' fringes overlapped. The top's edge only: a
+    // deck's wall is at the edge (side 1) all over, so its footprint is rounding noise, and
+    // a footbridge's sides came out as a scatter of holes with the ground showing through.
     float acrossPixel = fwidth(vRoadUV.y);
-    if (uEdgeFade > 0.5) {
+    if (uEdgeFade > 0.5 && geometryNormal.y > 0.45) {
       alpha *= 1.0 - smoothstep(1.0 - acrossPixel * 1.5, 1.0, side);
     }
 
@@ -703,7 +711,6 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // A deck's walls and underside, the only faces of a road that do not look up: concrete
     // (DECK_CONCRETE_COLOR), not the asphalt laid on top. A shade of the asphalt read as the
     // road folded over the deck's edge, and from the street under it as a black lid.
-    vec3 geometryNormal = normalize(vWorldNormal);
     float structure = uPlanks > 0.5 ? 0.0 : 1.0 - smoothstep(0.3, 0.6, geometryNormal.y);
     color = mix(color, uStructureColor * (0.94 + 0.12 * roadNoise(vWorldPosition.xz * 0.45 + vWorldPosition.y * 0.3)), structure);
 
@@ -797,13 +804,15 @@ ${SCENE_LIGHTING_PARS_GLSL}
     vec3 bounceColor = mix(uSunColor, vec3(dot(uSunColor, vec3(0.3333))), 0.7);
     litColor += uStructureColor * bounceColor * uSunIntensity * max(sunDirection.y, 0.0)
       * ${DECK_GROUND_BOUNCE.toFixed(3)} * bounce * RECIPROCAL_PI;
-    // The night fill is a grade for asphalt, so a street reads at night, added to every face
-    // alike: on concrete ten times as pale it lit a deck's soffit and walls cream at
-    // midnight, the brightest things in the street. Taken off them (nightStreetLight facing
-    // down is the fill alone); the lamp pools, where they are baked, still light a wall by
-    // how it faces them, and the night sky's ambient stays.
+    // The night fill and the lamp pools are both graded for asphalt, so a street reads at
+    // night: on concrete ten times as pale they lit a deck's soffit and walls cream at
+    // midnight, the brightest things in the street. The fill comes off them whole, and the
+    // pools down to DECK_POOL_RESPONSE: the lamps stand on the deck, inside its outer walls.
+    // The night sky's ambient stays.
     if (uInTunnel < 0.5) {
-      litColor = max(litColor - color * nightStreetLight(vViewPosition, vec3(0.0, -1.0, 0.0)) * structure * RECIPROCAL_PI, vec3(0.0));
+      vec3 street = nightStreetLight(vViewPosition, cambered)
+        - lampPoolLight(vWorldPosition, cambered) * ${DECK_POOL_RESPONSE.toFixed(3)};
+      litColor = max(litColor - color * street * structure * RECIPROCAL_PI, vec3(0.0));
     }
     color = litColor;
 
