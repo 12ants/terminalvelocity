@@ -40,6 +40,13 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
   - Turning Hills up from 0 reloads the current place; streamed snapshots taken flat stay
     in the snapshot cache under their own key until evicted. So does switching quality
     between Performance (16 m ground grid) and Balanced or High (8 m) since 2026-11-29.
+- **What the deploy could plan next** (2026-12-22,
+  [log](../logs/2026-12-22-surfaces-planned-at-deploy.md)): the bake now has the real ground
+  in Node, so the other main-thread work of the first surfaces build can follow, if its size
+  is worth it: draping onto the ground grid (about 0.45 s profiled in Chromium at Nacka), deck
+  sheets (0.30 s), road profiles (0.25 s) and the surface's triangulation (0.21 s). Those are
+  finished vertices or heights rather than outlines, so weigh the download first. The bake
+  covers the start area only.
 - **Load timeline, 2026-12-07** (Nacka, SwiftShader, warm; `terminalvelocity:load:*`
   marks): data 2.1 s, ground 2.6 s, built 7.8 s, curtain gone about 11.3 s. In Node,
   `buildSurfacesInto` is 6.4 s of a 15.3 s profile, Clipper 1.5 s self, GC 2.9 s. No safe
