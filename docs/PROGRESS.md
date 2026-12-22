@@ -11,8 +11,9 @@ detail lives in `logs/`; this is the standing summary.
 - 2026-12-22: decks cut where they part. A slip road level with a motorway where it leaves
   it was one deck sheet with it all the way, stretched between the two like a tent, up to
   10 m high at Gullmarsplan and Gröndal. It is now cut where the two were last level
-  (`splitDivergingJob` in `bridgeDecks.ts`). `road:survey` counts such banks, and steps
-  under a wheel ([log](logs/2026-12-22-decks-cut-where-they-part.md)).
+  (`splitDivergingJob` in `bridgeDecks.ts`). Gröndal's
+  motorway carriageways, 8 m apart in height, are level. `road:survey` counts such banks
+  and pairs, and steps under a wheel ([log](logs/2026-12-22-decks-cut-where-they-part.md)).
 - 2026-12-22: bridges, found by screenshot. Västerbron's footways sagged up to 7 m under
   its street and the deck sheet joined them in a bank 5.3 m high along each side; a path
   level with its carriageway at both ends now follows it however deep it sags. Every

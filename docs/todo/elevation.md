@@ -47,11 +47,11 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 - **The datum solver still joins rails and roads** at a shared vertex, though the profile
   builder's nodes no longer do (2026-12-13). Kept apart there too, Johanneshovsbron's datum
   moved and Gullmarsplan stepped 11.5 m; see `logs/2026-12-13-road-profile-steps.md`.
-- **One bridge's two carriageways at two heights** (seen 2026-12-22): Gröndal's motorway
-  stands at 28.7 and 36.2 m, and two secondary ones at Gullmarsplan at 36.1 and 43.8. The deck
-  sheet used to fold one up to the other; cut apart, they are the two decks the profiles
-  say, where the real bridge is level. `levelPairedDecks` levels a pair no more than a
-  crossing's clearance apart.
+- **One bridge's two carriageways at two heights** (seen 2026-12-22; `road:survey`'s
+  `pairs`). Gröndal's were 8 m apart and are level since
+  ([log](../logs/2026-12-22-decks-cut-where-they-part.md)). Left: two pairs at Gullmarsplan,
+  5 to 8 m, held at a node a slip road and the next deck meet at the low height, so all
+  three would have to rise together; and Essingeleden, 2 to 3 m.
 - **Gullmarsplan's roundabout decks pass 10 m under Nynäsvägen.** Johanneshovsbron's deck
   (layer 4) is filled at about 23 m over its datum all along. Its datum is not a straight
   line: flat at 37 m for the first 20 m off the Gullmarsplan hill, then falling to 11 m over

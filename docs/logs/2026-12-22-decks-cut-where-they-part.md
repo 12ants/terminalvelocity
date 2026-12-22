@@ -1,4 +1,4 @@
-# Decks cut where they part, and a road survey that sees banks
+# Decks cut where they part, a sagging motorway levelled, and a road survey that sees both
 
 Date: 2026-12-22
 Branch: `claude/jolly-tesla-vsvpjb` (open)
@@ -48,18 +48,41 @@ level. The level stretch stays in the sheet and the rest is a deck of its own.
   across, and is eased over 15 m (`CUT_EASE`) onto the height the other sheet has there.
 - **Paint** asks the sheet of the stretch it is on: a road can now be in several.
 
+## A carriageway that sagged under its twin
+
+With the decks cut apart, Gröndal showed what the bank had covered: both of the motorway's
+carriageways cross the hill at 35 m, and over the valley past it one stayed at 36 and the
+other fell to 28.7. `levelPairedDecks` raises the lower of two carriageways to the other,
+but by no more than a crossing's clearance (4.9 m), so the deeper one sagged the surer it
+was to be left. A third time for the same mistake, after Västerbron's footways and the
+survey itself.
+
+One that runs beside the other for 0.8 of its length now follows it up to 12 m
+(`PAIRED_FAR_RAISE`):
+
+- limited near the places it is held, and there on the finished road's own grade (6%).
+  Limited all along, on the raise's slope, it was still 2.4 m low coming off the hill and
+  3.6 m low past the tile's edge;
+- never into the clearance of a deck passing over it;
+- not at all if it reaches less than 0.8 of the way. Gullmarsplan's is held low by a slip
+  road that meets it, and half raised it was two humps where there had been a sag.
+
+Gröndal's two are within 10 cm over 850 m, but for the first 50 m from the landing, where
+they are up to 1 m apart. `road:survey` counts two carriageways over 1.5 m apart as
+**pairs**.
+
 ## Trade-offs and things left undone
 
-- **The heights themselves are wrong at some bridges, and it now shows.** Gröndal's two
-  motorway carriageways stand at 28.7 and 36.2 m, and Gullmarsplan's at 36.1 and 43.8. They
-  were folded into each other and are now two decks, which is what the profiles say, but
-  the real bridges are level.
+- **Two pairs at Gullmarsplan are still 5 to 8 m apart**, and Essingeleden's 2 to 3 m. The
+  first is held at a node where a slip road and the next deck meet it at the low height;
+  the node would have to rise with all three.
 - **A few new ledges**, against more removed: at Sergels torg three of 13 to 28 cm on one
   service road, and in Gamla stan one of 14 and one of 39 cm.
 - **Essingeleden keeps 11 small banks**, under a metre but for one on a footway, where
   carriageways 0.7 to 0.9 m apart are still one sheet.
-- The large ledges at Gullmarsplan (8.75 m, 3.43 m) were there before, and are places
-  where a road's surface stops with another's far under it.
+- The largest ledges counted at Gullmarsplan (8.75 m) are the count's own: where a ramp and
+  a trunk road leave one node, one down and one up, the wheel follows the upper until it
+  runs off its edge.
 
 ## Verification
 
