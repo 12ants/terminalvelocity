@@ -1,7 +1,7 @@
 # Inventory
 
 What the player carries (`src/game/inventory/`, 2026-11-27). Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry. Built in `logs/2026-11-27-inventory.md`
 from `superpowers/specs/2026-11-27-inventory-design.md`.
 

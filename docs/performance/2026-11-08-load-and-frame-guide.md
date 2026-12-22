@@ -23,7 +23,7 @@ Two caveats that hold for everything below:
 - **The `docs/performance/*` files that the performance backlog links** (`2026-08-04-baseline.md`,
   `2026-08-05-terrain-spatial-index.md`, `2026-09-04-road-elevation-slicing.md`,
   `2026-10-25-load-time.md`) were not carried over from an earlier repository. The links are dead; the numbers they
-  quote survive only in `todo/performance.md`, `PROGRESS.md` and the git history.
+  quote survive only in `todo/performance.md`, `docs/progress/` and the git history.
 
 ## What has been done (2026-11-08)
 

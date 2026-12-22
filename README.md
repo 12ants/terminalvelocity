@@ -83,7 +83,7 @@ rtk pnpm test:all
 
 `src/world/` builds the world from data, `src/game/` plays in it, `src/ui/` is the React
 HUD. See [`docs/README.md`](docs/README.md) for the map, [`AGENTS.md`](AGENTS.md) for how to
-work here, [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is built and
+work here, [`docs/progress/`](docs/progress/README.md) for what is built and
 [`docs/todo/`](docs/todo/README.md) for what is not.
 
 Map data © OpenStreetMap contributors, served under OpenFreeMap's terms. Ground elevation

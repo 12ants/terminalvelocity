@@ -1,7 +1,7 @@
 # Ball and stamina
 
 The ball and blob forms, stamina, and colliding with the parked bus. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - ~~Stamina and crystals not saved; jump-climb free and passing into buildings; player

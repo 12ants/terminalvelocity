@@ -1,7 +1,7 @@
 # Real elevation
 
 The Mapterhorn ground and what still assumes a flat world. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - ~~**Facades on a slope draw their uphill windows and doors into the hill**~~, and

@@ -1,7 +1,7 @@
 # Procedural world
 
 Placement and generation follow-ups. Part of the [backlog](README.md); anything finished
-moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
 
 - ~~Furniture placement does not know about trees.~~ Done 2026-10-18 (`pavementOccupancy.ts`):
   surveyed trees are where they are, and the furniture keeps out of them (lamps stepping

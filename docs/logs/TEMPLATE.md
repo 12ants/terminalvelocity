@@ -39,4 +39,4 @@ pnpm test:e2e  # N specs
 
 ## Follow-ups
 
-Bullet list. Mirror anything durable into `docs/TODO.md` rather than leaving it only here.
+Bullet list. Mirror anything durable into its topic file in `docs/todo/` rather than leaving it only here.

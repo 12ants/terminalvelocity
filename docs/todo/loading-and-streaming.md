@@ -1,7 +1,7 @@
 # Loading and streaming
 
 First load, the tile and snapshot caches, Hills reloads. Part of the [backlog](README.md);
-anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+anything finished moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
 
 - ~~Persist the tile cache to IndexedDB so a reload of the same area is instant. A cheaper
   first step: let `vendor/sw.js` answer `/worldcache/` cache-first under a versioned name.~~
