@@ -222,6 +222,9 @@ export interface WorldPlace {
 
 export interface WorldData {
   source: WorldSource;
+  /** The precomputed area file this snapshot was read from, by its content: what the surfaces
+   * planned with it at deploy are matched to (roads/surfaceBake.ts). Absent on any other. */
+  areaId?: string;
   roads: WorldRoad[];
   buildings: WorldBuilding[];
   water: WorldArea[];

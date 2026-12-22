@@ -15,6 +15,19 @@ detail lives in `logs/`; this is the standing summary.
   carriageways that sagged 2 to 8 m under their twins at Gröndal, Essingeleden and
   Gullmarsplan are level with them. `road:survey` counts such banks
   and pairs, and steps under a wheel ([log](logs/2026-12-22-decks-cut-where-they-part.md)).
+- 2026-12-22: precomputed areas are written under content-hashed names and cached for good,
+  and the service worker drops cached areas and tiles their manifest has retired, so a
+  returning player no longer keeps the first start area they ever loaded. Vercel compresses
+  the map tiles, and stores the answer for an empty landmark tile
+  ([log](logs/2026-12-22-vercel-caching.md)).
+- 2026-12-22: the start area's surfaces are planned at deploy. `build:release` builds the
+  world the game would, on its real ground (sharp decodes the elevation tiles in Node), and
+  ships what the build planned: road surface tiles, sidewalks, kerb drops, door paving and
+  landuse levels (`roads/surfaceBake.ts`, 0.30 MB brotli). The first build takes what matches its own
+  inputs and plans the rest live, so the world is the same to the fingerprint
+  (`pnpm perf:build -- --shipped`). In Node a build goes from 2.1 to 1.4 s; in the browser,
+  where workers already plan the tiles, the main thread saves about 0.3 s of 2.6 s
+  ([log](logs/2026-12-22-surfaces-planned-at-deploy.md)).
 - 2026-12-22: bridges, found by screenshot. Västerbron's footways sagged up to 7 m under
   its street and the deck sheet joined them in a bank 5.3 m high along each side; a path
   level with its carriageway at both ends now follows it however deep it sags. Every
@@ -1834,8 +1847,9 @@ storage. The dev state panel shows the story state only. The design records stay
 - The precomputed start area (`nacka.json`) is built with the runtime's
   `WORLD_DATA_RADIUS`: it had shipped with 319 of the 1 661 buildings dev builds there,
   under a key that said otherwise. Written compact, 12.2 MB became 5.8 MB.
-- The hashed build is cached for a year and vector tiles are sent as
-  `application/x-protobuf` (now the `headers` in `vercel.json`).
+- The hashed build is cached for a year (now the `headers` in `vercel.json`). Vector tiles
+  were sent as `application/x-protobuf`, which Vercel does not compress; since 2026-12-22
+  they are `application/octet-stream`, which it does.
 - The blob model and the Draco decoder load only when the blob form is on.
 - Committed tiles load without waiting on openfreemap's TileJSON; the tile manifest is
   written from the tiles on disk and is what decides whether a tile is asked for locally.

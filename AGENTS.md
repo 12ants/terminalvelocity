@@ -103,13 +103,18 @@ its own URL. Nothing is deployed by hand, and no credentials are needed locally.
 
 - `buildCommand` is `pnpm run build:release`: `prefetch-world --offline --emit world`
   (precomputed `WorldData` for every map preset and graded ground for the six
-  `TELEPORT_LOCATIONS`, from the committed tiles, into `vendor/worldcache/areas/`,
+  `TELEPORT_LOCATIONS`, from the committed tiles, with the start area's surface planning
+  done ahead, `scripts/lib/surfaceBake.mjs`, into `vendor/worldcache/areas/`,
   git-ignored) and then `vite build` into `dist/`. Run it
   locally to check what Vercel will build.
 - `headers` keep the hashed `/assets/` immutable for a year and the committed tiles
   under `/worldcache/` for a day (only `pnpm prefetch:world` changes them). Vector tiles
-  are sent as `application/x-protobuf`. `/worldcache/areas/` is left revalidating: it is
-  rebuilt from the code on every deploy.
+  are sent as `application/octet-stream` because Vercel compresses that type and none of
+  the protobuf ones (measured 2026-12-22). Files in `/worldcache/areas/` are named
+  after their content (`<slug>.<hash>.json`, `<slug>.ground-<detail>.<hash>.bin`) and
+  immutable for a year; the manifest naming them
+  revalidates. Anything added there must be listed in that manifest: `prefetch-world` and
+  `vendor/sw.js` both delete what it does not name.
 - **No rewrites, deliberately.** The game has no client routes. A single-page-app
   fallback would answer a tile missing from `/worldcache/` with `index.html` and a 200,
   which the tile loader then tries to decode instead of fetching the tile from the

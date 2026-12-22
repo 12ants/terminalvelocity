@@ -36,7 +36,7 @@ The first round of Part 1 landed the same day, on `ccr-fe14f423-bgraj4`
 | 1. Cache headers | done: `vendor/_headers`; to confirm with `curl -sI` on the deployment |
 | 2. Blob at startup | done |
 | 3. Shrink the GLBs | **not done**: needs glTF-Transform or gltfpack, which this session could not fetch, and a visual check |
-| 4. Compress the tiles | done through `_headers` (`application/x-protobuf`); to confirm on the deployment |
+| 4. Compress the tiles | done 2026-12-22 as `application/octet-stream`: Vercel leaves `application/x-protobuf` uncompressed |
 | 5. Precomputed area | done: the building radius bug fixed, written compact (12.2 MB to 5.8 MB, with all 1661 buildings) |
 | 6. Tile index wait | done, and tiles the manifest does not list skip the local request |
 | 7. Elevation at Hills 0 | done: skipped, and turning Hills up reloads the place with its ground |
