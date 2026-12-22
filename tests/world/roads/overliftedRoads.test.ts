@@ -20,9 +20,9 @@ function way(
   };
 }
 
-function lower(list: RoadElevationProfile[], crossings: RoadCrossing[] = []) {
+function lower(list: RoadElevationProfile[], crossings: RoadCrossing[] = [], footways: readonly string[] = []) {
   const profiles = new Map(list.map((profile) => [profile.roadId, profile]));
-  const job = lowerOverliftedRoadsJob(profiles, crossings, LIMITS);
+  const job = lowerOverliftedRoadsJob(profiles, crossings, LIMITS, (roadId) => !footways.includes(roadId));
   while (!job.next().done) { /* to completion */ }
   return (roadId: string, x: number) => profiles.get(roadId)!.samples
     .reduce((best, sample) => (Math.abs(sample.point.x - x) < Math.abs(best.point.x - x) ? sample : best)).height;
@@ -66,6 +66,14 @@ describe('lowerOverliftedRoadsJob', () => {
         if (next) expect(Math.abs(height(profile.roadId, next.point.x) - here) / 5).toBeLessThan(0.2);
       });
     }
+  });
+
+  it('leaves a bridge\'s footway to follow the bridge, and is not held up by it', () => {
+    const walk = () => way('walk', 0, 200, 'bridge', (x) => 10 + x * 0.15, ground);
+    const height = lower([bridge(), street(), under(), walk()], [crossing], ['walk']);
+    expect(height('walk', 150)).toBeCloseTo(32.5, 6);
+    // At one node with it at both ends, and the bridge still comes down.
+    expect(height('bridge', 200)).toBeLessThan(22);
   });
 
   it('leaves a high bridge its span over a valley with nothing in it', () => {

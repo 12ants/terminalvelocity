@@ -41,11 +41,15 @@ const CLEARANCE_MAX_RAISE = 1;
  * not the one it is on. */
 const FOLLOW_MAX_GAP = 1.5;
 /** Unless it runs beside one for this share of its lifted samples and is within
- * FOLLOW_MAX_GAP of it at both ends of that: then the two are one deck, and the path has
+ * FOLLOW_END_GAP of it at both ends of that: then the two are one deck, and the path has
  * only sagged between its ends for want of what lifts the carriageway. Västerbron's
  * footways met the street at both abutments and lay up to 7 m under it between, and the
  * deck sheet, which joins them, was a bank sloping up from each parapet. */
 const FOLLOW_WHOLE_SHARE = 0.8;
+/** How far from it such a path may be at each end, metres. More than FOLLOW_MAX_GAP: the
+ * ends come down to paths of their own, off the carriageway's landing by a ramp's worth, and
+ * 1.6 m at one of them left Gullmarsplan's footway up to 9.7 m under its bridge. */
+const FOLLOW_END_GAP = 3;
 /** Half the length of path a follow is faded in and out over, metres. */
 const FOLLOW_EASE = 10;
 /** Spacing of the samples a faired deck carries, metres: the ribbon, the sheet and physics
@@ -362,7 +366,7 @@ export function followCarriageway(
   const lifted = samples.reduce((count, sample) => count + (liftWeight(sample, base) > 0 ? 1 : 0), 0);
   const meets = (index: number) => {
     const target = targets[index];
-    return target !== null && Math.abs(target - samples[index].height) <= FOLLOW_MAX_GAP;
+    return target !== null && Math.abs(target - samples[index].height) <= FOLLOW_END_GAP;
   };
   const sagged = beside.length >= lifted * FOLLOW_WHOLE_SHARE && meets(beside[0]) && meets(beside[beside.length - 1]);
   if (!sagged && gaps[gaps.length >> 1] > FOLLOW_MAX_GAP) return false;
