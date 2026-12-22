@@ -1,7 +1,7 @@
 # Roads carried far higher than they need, let down
 
 Date: 2026-12-22
-Branch: `claude/jolly-tesla-vsvpjb` (merged to `main` in #75; the footways after it)
+Branch: `claude/jolly-tesla-vsvpjb` (merged to `main` in #75, the footways in #78)
 Worktree: none (in place)
 
 ## Scope
@@ -90,4 +90,18 @@ playwright --grep @lean  # 11 of 11 passed (6.7 min)
 
 The footways' fix:
 
-FIXED
+```
+pnpm road:survey      # 32 places, before #75 and after both: short 35 to 31, steep 26 to
+                      # 23, banks 39 to 37, ledges 216 to 202, footways 32 to 29, warps
+                      # 165 to 171, bumps 141 to 142; every other count the same.
+                      # Neighbouring places overlap, so some are counted twice
+pnpm test             # 4132 passed, 3 skipped
+pnpm typecheck, lint  # clean; 0 errors
+pnpm perf:build       # builds 2348/1323/1243 ms, worst slice 32.7/10.9/19.0 ms. The flat
+                      # world, same fingerprint as before: it does not time this pass
+playwright --grep @lean  # 11 of 11 passed (7.1 min)
+```
+
+Pictures of Gullmarsplan before #75, after it and after the footways' fix, from the same two
+places: the footway is the bridge's edge again, and the trunk road still lands low.
+Skanstull was not photographed, only surveyed.
