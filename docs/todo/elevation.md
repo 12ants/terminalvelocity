@@ -51,6 +51,10 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   2026-12-22 at Gröndal, Essingeleden and up to the forks at Gullmarsplan
   ([log](../logs/2026-12-22-decks-cut-where-they-part.md)). Left: five short stretches at
   Gullmarsplan, 2.2 to 3.7 m, and service roads at Tegelbacken, 2 to 3 m.
+- ~~**Gullmarsplan's trunk road stood 20 m over the hill it lands on.**~~ Let down
+  2026-12-22 on the finished heights (`overliftedRoads.ts`,
+  [log](../logs/2026-12-22-overlifted-roads.md)); the lift itself is still made as the next
+  item says.
 - **Gullmarsplan's roundabout decks pass 10 m under Nynäsvägen.** Johanneshovsbron's deck
   (layer 4) is filled at about 23 m over its datum all along. Its datum is not a straight
   line: flat at 37 m for the first 20 m off the Gullmarsplan hill, then falling to 11 m over
