@@ -7,115 +7,22 @@
   "headers": [
     {
       "source": "/assets/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     },
     {
       "source": "/worldcache/areas/:file([a-z0-9-]+\\.[0-9a-f]{10}\\.json)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     },
     {
       "source": "/worldcache/tiles/14/(.*)",
       "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/x-protobuf"
-        },
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=86400"
-        }
+        { "key": "Content-Type", "value": "application/octet-stream" },
+        { "key": "Cache-Control", "value": "public, max-age=86400" }
       ]
     },
     {
       "source": "/worldcache/elevation/13/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=86400"
-        }
-      ]
-    },
-    {
-      "source": "/worldcache/tiles/14/9010/(.*)",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/vnd.mapbox-vector-tile"
-        }
-      ]
-    },
-    {
-      "source": "/worldcache/tiles/14/9011/(.*)",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/octet-stream"
-        }
-      ]
-    },
-    {
-      "source": "/worldcache/tiles/14/9012/(.*)",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/protobuf"
-        }
-      ]
-    },
-    {
-      "source": "/worldcache/tiles/14/9013/(.*)",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/vnd.google.protobuf"
-        }
-      ]
-    },
-    {
-      "source": "/worldcache/tiles/14/9014/(.*)",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "text/plain"
-        }
-      ]
-    },
-    {
-      "source": "/worldcache/tiles/14/9015/(.*)",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/x-tar"
-        }
-      ]
-    },
-    {
-      "source": "/worldcache/tiles/14/9016/(.*)",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/tar"
-        }
-      ]
-    },
-    {
-      "source": "/worldcache/tiles/14/9017/(.*)",
-      "headers": [
-        {
-          "key": "Content-Type",
-          "value": "application/wasm"
-        }
-      ]
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=86400" }]
     }
   ]
 }

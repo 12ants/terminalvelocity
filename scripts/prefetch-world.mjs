@@ -248,14 +248,15 @@ async function writeArea(outputDir, slug, data) {
   return file;
 }
 
-/** Removes area files the manifest just written does not name. Every change to an area
- * writes a new file name, and vite copies the whole folder into dist/, so without this a
- * local checkout would ship every area it ever built. */
-async function removeUnlistedAreas(outputDir, entries) {
-  const listed = new Set(['manifest.json', ...entries.map((entry) => entry.file)]);
+/** Removes area files the manifest just written does not name anywhere, the same rule
+ * vendor/sw.js retires a player's cached copies by. Every change to an area writes a new
+ * file name, and vite copies the whole folder into dist/, so without this a local checkout
+ * would ship every area it ever built. */
+async function removeUnlistedAreas(outputDir) {
   const root = resolve(outputDir, 'areas');
+  const manifest = await readFile(resolve(root, 'manifest.json'), 'utf8');
   for (const file of await readdir(root)) {
-    if (file.endsWith('.json') && !listed.has(file)) await rm(resolve(root, file));
+    if (file !== 'manifest.json' && file.endsWith('.json') && !manifest.includes(`"${file}"`)) await rm(resolve(root, file));
   }
 }
 
@@ -393,7 +394,7 @@ async function main() {
         generatedAt: new Date().toISOString(),
         entries: areaEntries,
       });
-      await removeUnlistedAreas(options.outputDir, areaEntries);
+      await removeUnlistedAreas(options.outputDir);
     }
     console.log(`Wrote ${tileEntries.length} tile reference(s) and ${areaEntries.length} area(s) to ${options.outputDir}`);
   } finally {
