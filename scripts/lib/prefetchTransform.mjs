@@ -31,11 +31,14 @@ function roundHalfToEven(value) {
 }
 
 function roundPoint(point, precisionMeters) {
+  // Divided back rather than multiplied by 0.01: 971 * 0.01 is 9.71000000000000x in
+  // floating point, and those digits went into the JSON of every deployed area.
+  const perMeter = Math.round(1 / precisionMeters * 1e6) / 1e6;
   return {
     // The `+ 0` normalises -0 (e.g. from rounding a small negative value to
     // zero) to +0, so equality checks against a plain `0` literal hold.
-    x: roundHalfToEven(point.x / precisionMeters) * precisionMeters + 0,
-    z: roundHalfToEven(point.z / precisionMeters) * precisionMeters + 0,
+    x: roundHalfToEven(point.x / precisionMeters) / perMeter + 0,
+    z: roundHalfToEven(point.z / precisionMeters) / perMeter + 0,
   };
 }
 

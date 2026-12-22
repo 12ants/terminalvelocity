@@ -281,16 +281,49 @@ export function subtractCuts(geometry: THREE.BufferGeometry, cuts: GroundCuts, t
 /** What is left of an area outside the cuts, as areas of their own: one, if the cuts miss
  * it, as it was. A piece's seams are dropped, since its rings are new; every edge of one is
  * a shore, the cut's included. */
-export function subtractCutsFromArea<T extends WorldArea>(area: T, cuts: GroundCuts): T[] {
+export function subtractCutsFromArea<T extends WorldArea>(area: T, cuts: GroundCuts, options: { withoutHoles?: boolean } = {}): T[] {
   const bounds = area.rings[0] ? boundsOfPoints(area.rings[0]) : null;
   if (!bounds || !cuts.overlaps(bounds)) return [area];
   const near = cuts.pathsNear(bounds);
   if (near.length === 0) return [area];
-  const pieces = differenceToPolygons(ringsToPaths(area.rings), near, true);
+  let pieces = differenceToPolygons(ringsToPaths(area.rings), near, true);
+  if (options.withoutHoles) pieces = pieces.flatMap((piece) => withoutHoles(piece, HOLE_SPLITS));
   return pieces.map((piece, index) => ({
     ...area,
     id: `${area.id}:cut${index}`,
     rings: [piece.outer, ...piece.holes],
     seams: undefined,
   }));
+}
+
+/** How many times one piece may be split to open its holes: a park round a few cuttings. */
+const HOLE_SPLITS = 12;
+
+/**
+ * `polygon` as outlines with no holes, the same ground between them: halved across its
+ * first hole, at the middle of the hole's width, until none is left. A line through a hole
+ * opens it into a notch on either side.
+ *
+ * A cutting wholly inside a park leaves the park a hole, and the park's mound is built from
+ * its outline alone (terrainGeometry.ts: its cap, the lattice cells inside it, its banks),
+ * so the lawn was laid back over the trench and only the parapets stood out of it.
+ */
+function withoutHoles(polygon: Polygon, splits: number): Polygon[] {
+  if (polygon.holes.length === 0 || splits <= 0) return [polygon];
+  const outer = boundsOfPoints(polygon.outer);
+  const hole = boundsOfPoints(polygon.holes[0]);
+  if (!outer || !hole) return [polygon];
+  const middle = (hole.minX + hole.maxX) / 2;
+  const pad = 1;
+  const box = (minX: number, maxX: number): ClipPaths => ringsToPaths([[
+    { x: minX, z: outer.minZ - pad }, { x: maxX, z: outer.minZ - pad }, { x: maxX, z: outer.maxZ + pad }, { x: minX, z: outer.maxZ + pad },
+  ]]);
+  const paths = ringsToPaths([polygon.outer, ...polygon.holes]);
+  // Each half is the polygon less the other half: a difference, so nothing is cleaned and
+  // the halves meet the uncut ground beside them vertex for vertex.
+  const halves = [
+    ...differenceToPolygons(paths, box(middle, outer.maxX + pad), true),
+    ...differenceToPolygons(paths, box(outer.minX - pad, middle), true),
+  ];
+  return halves.flatMap((half) => withoutHoles(half, splits - 1));
 }
