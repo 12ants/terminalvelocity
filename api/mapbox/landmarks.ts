@@ -36,7 +36,7 @@ export interface ParsedLandmarkTileRequest {
 
 export type LandmarkProxyResult =
   | { kind: 'binary'; status: 200; body: Buffer; contentType: string; cacheControl: string }
-  | { kind: 'empty'; status: 204; cacheControl: string }
+  | { kind: 'empty'; status: 200; cacheControl: string }
   | { kind: 'json'; status: number; body: Record<string, unknown>; cacheControl: string };
 
 function parseStrictInt(value: string | null): number | null {
@@ -69,6 +69,13 @@ export function buildMapboxLandmarkUrl(tile: ParsedLandmarkTileRequest, token: s
   return `https://api.tiles.mapbox.com/3dtiles/v1/${tile.tileset}/${tile.z}/${tile.x}/${tile.y}.glb?access_token=${encodeURIComponent(token)}`;
 }
 
+/**
+ * A tile with no landmarks, which is most of them. An empty 200 rather than a 204: Vercel's
+ * CDN does not store a 204, so every player's request for every empty tile used to run this
+ * function and ask Mapbox again.
+ */
+const EMPTY_TILE = { kind: 'empty', status: 200, cacheControl: 'public, max-age=86400' } as const;
+
 export async function proxyLandmarkTile(
   request: LandmarkProxyRequest,
   token: string | undefined,
@@ -99,7 +106,7 @@ export async function proxyLandmarkTile(
   }
 
   if (upstream.status === 204 || upstream.status === 404) {
-    return { kind: 'empty', status: 204, cacheControl: 'public, max-age=3600' };
+    return EMPTY_TILE;
   }
   if (upstream.status === 401 || upstream.status === 403) {
     return {
@@ -120,7 +127,7 @@ export async function proxyLandmarkTile(
 
   const buffer = Buffer.from(await upstream.arrayBuffer());
   if (buffer.byteLength === 0) {
-    return { kind: 'empty', status: 204, cacheControl: 'public, max-age=3600' };
+    return EMPTY_TILE;
   }
   return {
     kind: 'binary',
@@ -139,6 +146,7 @@ export default async function handler(
   const result = await proxyLandmarkTile(request, token);
   response.setHeader('Cache-Control', result.cacheControl);
   if (result.kind === 'empty') {
+    response.setHeader('Content-Type', 'model/gltf-binary');
     response.status(result.status).end();
     return;
   }

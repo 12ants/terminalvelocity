@@ -9,10 +9,10 @@
 // Usage: node scripts/prefetch-world.mjs -- [options]   (see --help)
 
 import { createServer } from 'vite';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { parseOptions, usage } from './lib/prefetchOptions.mjs';
-import { roundWorldData, slugify } from './lib/prefetchTransform.mjs';
+import { areaFileName, roundWorldData, slugify } from './lib/prefetchTransform.mjs';
 
 const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
 
@@ -231,12 +231,32 @@ async function acquireElevationTiles(keys, options, elevationState) {
   await Promise.all(Array.from({ length: Math.min(concurrency, keys.length || 1) }, worker));
 }
 
-/** `compact` for the precomputed areas: pretty-printing nacka.json made it 12.2 MB against
- * 5.27 MB, all of it whitespace the browser downloads and JSON.parse walks on the main
- * thread before the first world can build. The manifests stay readable for diffs. */
-async function writeJson(path, value, { compact = false } = {}) {
+async function writeJson(path, value) {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${compact ? JSON.stringify(value) : JSON.stringify(value, null, 2)}\n`, 'utf8');
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+/** Writes a precomputed area under a name carrying its content hash, and returns the name.
+ * Compact, unlike the manifests: pretty-printing the start area made it 12.2 MB against
+ * 5.27 MB, all of it whitespace the browser downloads and JSON.parse walks before the
+ * first world can build. */
+async function writeArea(outputDir, slug, data) {
+  const body = `${JSON.stringify(data)}\n`;
+  const file = areaFileName(slug, body);
+  await mkdir(resolve(outputDir, 'areas'), { recursive: true });
+  await writeFile(resolve(outputDir, 'areas', file), body, 'utf8');
+  return file;
+}
+
+/** Removes area files the manifest just written does not name. Every change to an area
+ * writes a new file name, and vite copies the whole folder into dist/, so without this a
+ * local checkout would ship every area it ever built. */
+async function removeUnlistedAreas(outputDir, entries) {
+  const listed = new Set(['manifest.json', ...entries.map((entry) => entry.file)]);
+  const root = resolve(outputDir, 'areas');
+  for (const file of await readdir(root)) {
+    if (file.endsWith('.json') && !listed.has(file)) await rm(resolve(root, file));
+  }
 }
 
 /** Every tile committed under `<outputDir>/tiles/<zoom>/`, as `z/x/y`. The manifest is
@@ -336,8 +356,7 @@ async function main() {
         );
         const rounded = roundWorldData(data, options.precisionCm);
         const key = runtime.worldCacheKey('maplibre', area.center, area.corridor);
-        const file = `${area.slug}.json`;
-        await writeJson(resolve(options.outputDir, 'areas', file), rounded, { compact: true });
+        const file = await writeArea(options.outputDir, area.slug, rounded);
         areaEntries.push({ key, origin, file });
       } else if (options.emit !== 'tiles' && !options.dryRun && !precomputedSlugs.has(area.slug)) {
         console.log(`Skipping precomputed WorldData for '${area.slug}': not reachable via any runtime loadWorld call, so no area would ever be generated for it.`);
@@ -374,6 +393,7 @@ async function main() {
         generatedAt: new Date().toISOString(),
         entries: areaEntries,
       });
+      await removeUnlistedAreas(options.outputDir, areaEntries);
     }
     console.log(`Wrote ${tileEntries.length} tile reference(s) and ${areaEntries.length} area(s) to ${options.outputDir}`);
   } finally {

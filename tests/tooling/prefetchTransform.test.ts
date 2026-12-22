@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { roundWorldData, slugify } from '../../scripts/lib/prefetchTransform.mjs';
+import { areaFileName, roundWorldData, slugify } from '../../scripts/lib/prefetchTransform.mjs';
 
 describe('slugify', () => {
   it('lowercases and hyphenates', () => {
@@ -10,6 +13,21 @@ describe('slugify', () => {
 
   it('strips characters outside [a-z0-9-]', () => {
     expect(slugify("Söder Malm!")).toBe('s-der-malm');
+  });
+});
+
+describe('areaFileName', () => {
+  it('changes with the content and only with it', () => {
+    expect(areaFileName('nacka', 'a')).toBe(areaFileName('nacka', 'a'));
+    expect(areaFileName('nacka', 'a')).not.toBe(areaFileName('nacka', 'b'));
+  });
+
+  it('is named so that vercel.json caches it for good, and its manifest not at all', () => {
+    const { headers } = JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../vercel.json'), 'utf8')) as { headers: Array<{ source: string }> };
+    const source = headers.find((rule) => rule.source.startsWith('/worldcache/areas/'))!.source;
+    const pattern = new RegExp(`^${source.replace(/:file/, '')}$`);
+    expect(`/worldcache/areas/${areaFileName('sergels-torg', 'a')}`).toMatch(pattern);
+    expect('/worldcache/areas/manifest.json').not.toMatch(pattern);
   });
 });
 
