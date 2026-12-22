@@ -71,15 +71,27 @@ Gröndal's two are within 10 cm over 850 m, but for the first 50 m from the land
 they are up to 1 m apart. `road:survey` counts two carriageways over 1.5 m apart as
 **pairs**.
 
+### At a fork
+
+Gullmarsplan's two lower carriageways climb beside their twins to a fork half way over the
+water, which was held at the height it had sagged to, 5 and 8 m low. The three decks now
+come up together: the one that is being levelled, and each it forks into on a straight line
+from the raised fork to its own far end. One that passes under another deck on the way dips
+to its clearance; where that is too steep, or anything but a deck's end meets the fork, all
+of it is left. The two now climb within about 20 cm of each other to the fork.
+
+### A few metres low
+
+Gaps under 4.9 m were still eased all along at 1%, which left Essingeleden's carriageways 2
+to 3 m apart. From 1.5 m (`PAIRED_TRACK_RAISE`) they are put on the other's line too:
+Essingeleden's pairs went from 4 to 0, and its banks from 11 to 1 with them.
+
 ## Trade-offs and things left undone
 
-- **Two pairs at Gullmarsplan are still 5 to 8 m apart**, and Essingeleden's 2 to 3 m. The
-  first is held at a node where a slip road and the next deck meet it at the low height;
-  the node would have to rise with all three.
+- **Gullmarsplan has five pairs left**, 2.2 to 3.7 m apart, short stretches past the forks
+  where the decks run on to ends of their own.
 - **A few new ledges**, against more removed: at Sergels torg three of 13 to 28 cm on one
   service road, and in Gamla stan one of 14 and one of 39 cm.
-- **Essingeleden keeps 11 small banks**, under a metre but for one on a footway, where
-  carriageways 0.7 to 0.9 m apart are still one sheet.
 - The largest ledges counted at Gullmarsplan (8.75 m) are the count's own: where a ramp and
   a trunk road leave one node, one down and one up, the wheel follows the upper until it
   runs off its edge.

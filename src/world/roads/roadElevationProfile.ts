@@ -2537,6 +2537,9 @@ const PAIRED_MAX_RAISE = CROSSING_VERTICAL_CLEARANCE;
  * carriageways of one bridge, and the lower has only sagged. Both of Gröndal's cross the
  * hill at 35 m, and over the valley past it one stayed at 36 and the other fell to 28.7. */
 const PAIRED_WHOLE_SHARE = 0.8;
+/** From this much, metres, such a deck is put on the other's line and eased only by where it
+ * is held. Under it, the gentler easing all along is less of a hump than the gap is a step. */
+const PAIRED_TRACK_RAISE = 1.5;
 /** The most such a deck is raised, metres: past it, the map has drawn two bridges. */
 const PAIRED_FAR_RAISE = 12;
 /** How far past the edges of a deck over it a raised one is held down, metres. */
@@ -2644,7 +2647,7 @@ export function* levelPairedDecks(
     for (let index = 0; index < raise.length; index += 1) {
       if (raise[index] > most) raise[index] = 0;
       if (raise[index] >= PAIRED_MIN_RAISE) any = true;
-      if (raise[index] > PAIRED_MAX_RAISE) far.add(roadId);
+      if (most > PAIRED_MAX_RAISE && raise[index] > PAIRED_TRACK_RAISE) far.add(roadId);
     }
     if (any) raises.set(roadId, raise);
     if (work > 200_000) {

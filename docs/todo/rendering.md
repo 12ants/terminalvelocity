@@ -99,8 +99,6 @@ a `logs/` entry.
     a road deck (Skanstull) their soffit is darker.
   - **Two carriageways' rows of piers are out of step** (Essingeleden): each deck's are
     placed alone, since lining them up would hang on the order the roads are built in.
-  - **Small banks on Essingeleden**: carriageways 0.7 to 0.9 m apart are still one deck
-    sheet, sloping at up to 28% along the seam (`road:survey`'s `banks`).
   - **A pier through a lower deck** at Gullmarsplan: a column of an upper deck stands
     through the deck under it, which stands where the stacked decks' profiles put it
     (`todo/elevation.md`).
