@@ -27,8 +27,9 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
   - ~~Confirm on the deployment that the header rules took effect.~~ Done 2026-12-22:
     `/assets/` was immutable, the tiles were not compressed and now are
     ([log](../logs/2026-12-22-vercel-caching.md)).
-  - Preload the areas manifest and the start area from `index.html`: the area is not
-    requested until 1.6-1.7 s into a first load, after the scripts have run (2026-12-22).
+  - ~~Preload the areas manifest and the start area from `index.html`.~~ Done 2026-12-22:
+    the first world is ready about 0.3 s sooner
+    ([log](../logs/2026-12-22-start-area-preload.md)).
   - ~~GLBs go over the wire uncompressed~~: the boxman and the gta vehicles are meshopt and
     WebP since 2026-11-29 (2.3 MB to 0.6 MB, `scripts/compress-models.mjs`). Left: the horse
     and the blob (both off), and `horse.glb` has a loader of its own without the meshopt
