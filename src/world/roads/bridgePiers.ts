@@ -23,15 +23,21 @@ import * as THREE from 'three';
 import type { BridgeCollider } from './bridgeColliders';
 import type { LocalPoint } from '@/world/types';
 
-/** How far apart piers stand along a deck: a short concrete span, metres. */
+/** How far apart piers stand along a deck at street height: a short concrete span, metres. */
 export const PIER_SPACING = 24;
+/** The longest span, under the highest decks, metres. */
+export const PIER_SPACING_HIGH = 60;
+/** A deck's span as a multiple of its clearance, between those two. The higher a deck, the
+ * dearer its piers and the longer its spans: at one spacing throughout, a motorway thirty
+ * metres over the water stood on a thicket of poles, a row to each carriageway. */
+const SPAN_PER_CLEARANCE = 2;
 /** Underside clearance over the ground below which a deck sits on its abutments instead:
  * an approach ramp's foot, or a low culvert, has nothing to hold up. */
 export const PIER_MIN_CLEARANCE = 1.2;
 /** The open middle of every stretch of deck over water, metres along the deck. */
 export const CHANNEL_WIDTH = 40;
-/** How far a pier may move from its even spacing to find somewhere to stand. */
-const PIER_SHIFT = 6;
+/** How far a pier may move from its even place to find somewhere to stand, of its span. */
+const PIER_SHIFT = 1 / 4;
 /** Resolution the deck is walked at, metres. */
 const STEP = 1;
 /** Kept clear around a column, beyond its own radius, from a road's kerb. */
@@ -70,9 +76,14 @@ function columnCount(width: number): number {
   return width <= 10 ? 1 : width <= 20 ? 2 : 3;
 }
 
-/** Thicker under a wider, heavier deck. */
-export function pierColumnRadius(width: number): number {
-  return Math.min(0.9, Math.max(0.4, 0.3 + width * 0.03));
+/** Thicker under a wider, heavier deck, and thicker again the higher it holds one up. */
+export function pierColumnRadius(width: number, height = 0): number {
+  return Math.min(0.9, Math.max(0.4, 0.3 + width * 0.03)) + Math.min(0.6, Math.max(0, height - 12) * 0.03);
+}
+
+/** The span between piers under a deck whose underside is `clearance` over the ground. */
+export function pierSpacingFor(clearance: number): number {
+  return Math.min(PIER_SPACING_HIGH, Math.max(PIER_SPACING, clearance * SPAN_PER_CLEARANCE));
 }
 
 /**
@@ -104,6 +115,7 @@ export function placeBridgePiers(
   const undersides = new Float64Array(count);
   const headings = new Float64Array(count);
   const clear = new Uint8Array(count);
+  const spacings = new Float64Array(count);
   const wet = new Uint8Array(count);
   let segment = 0;
   for (let step = 0; step < count; step += 1) {
@@ -121,7 +133,9 @@ export function placeBridgePiers(
     zs[step] = z;
     undersides[step] = underside;
     headings[step] = Math.atan2(b.x - a.x, b.z - a.z);
-    clear[step] = underside - context.groundAt(x, z) >= PIER_MIN_CLEARANCE ? 1 : 0;
+    const clearance = underside - context.groundAt(x, z);
+    clear[step] = clearance >= PIER_MIN_CLEARANCE ? 1 : 0;
+    spacings[step] = pierSpacingFor(clearance);
     wet[step] = context.isWater(x, z) ? 1 : 0;
   }
 
@@ -139,7 +153,6 @@ export function placeBridgePiers(
   }
 
   const columns = columnCount(width);
-  const radius = pierColumnRadius(width);
   const inset = Math.max(1.2, width * 0.15);
   /** The pier at walked step `step`, or null if it cannot stand there. */
   const pierAt = (step: number): BridgePier | null => {
@@ -148,6 +161,7 @@ export function placeBridgePiers(
     // The +offset side, as roadRibbonFrames has it.
     const normalX = -Math.cos(heading);
     const normalZ = Math.sin(heading);
+    const radius = pierColumnRadius(width, undersides[step] - context.groundAt(xs[step], zs[step]));
     const placed: PierColumn[] = [];
     for (let column = 0; column < columns; column += 1) {
       const across = columns === 1 ? 0 : -(width / 2 - inset) + (column * (width - 2 * inset)) / (columns - 1);
@@ -175,16 +189,26 @@ export function placeBridgePiers(
     while (end + 1 < count && clear[end + 1]) end += 1;
     // A run of deck clear of the ground, between where it meets the ground at each end (its
     // abutments). Spans spread evenly over it, so the piers read as engineered rather than
-    // as wherever a fixed interval ran out.
-    const length = (end - start) * STEP;
-    const spans = Math.round(length / PIER_SPACING);
+    // as wherever a fixed interval ran out: evenly by spans rather than by metres, each
+    // step of the walk being the share of a span it is at the height the deck has there,
+    // so the spans lengthen up a ramp.
+    let total = 0;
+    for (let step = start; step < end; step += 1) total += STEP / spacings[step];
+    const spans = Math.round(total);
     let previous = -Infinity;
+    let ideal = start;
+    let walked = 0;
     for (let span = 1; span < spans; span += 1) {
-      const ideal = Math.round(start + (span * (end - start)) / spans);
-      for (let shift = 0; shift <= PIER_SHIFT / STEP; shift += 1) {
+      const due = (span * total) / spans;
+      while (ideal < end && walked + STEP / spacings[ideal] / 2 < due) {
+        walked += STEP / spacings[ideal];
+        ideal += 1;
+      }
+      const spacing = spacings[ideal];
+      for (let shift = 0; shift <= (spacing * PIER_SHIFT) / STEP; shift += 1) {
         // Each side of the ideal in turn, nearest first, and never back onto the last pier.
         for (const step of shift === 0 ? [ideal] : [ideal + shift, ideal - shift]) {
-          if (step < start || step > end || (step - previous) * STEP < PIER_SPACING / 2) continue;
+          if (step < start || step > end || (step - previous) * STEP < spacing / 2) continue;
           const pier = pierAt(step);
           if (!pier) continue;
           piers.push(pier);
@@ -254,7 +278,8 @@ export function createBridgePierMeshes(piers: readonly BridgePier[], castShadow 
     matrix.compose(
       position.set(pier.x, pier.capY - CAP_HEIGHT / 2, pier.z),
       rotation.setFromAxisAngle(up, pier.heading),
-      scale.set(pier.capHalfWidth * 2, CAP_HEIGHT, CAP_DEPTH),
+      // Never narrower than the columns under it.
+      scale.set(pier.capHalfWidth * 2, CAP_HEIGHT, Math.max(CAP_DEPTH, pier.columnRadius * 2 + 0.2)),
     );
     caps.setMatrixAt(index, matrix);
   });
