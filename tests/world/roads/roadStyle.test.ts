@@ -177,8 +177,15 @@ describe('road styling', () => {
     expect(ROAD_FRAGMENT_SHADER).toContain('uPlanks > 0.5 ? 0.0');
     // The bounce reaches faces turned down, and nothing in a tube.
     expect(ROAD_FRAGMENT_SHADER).toMatch(/bounce = structure \* \(1\.0 - uInTunnel\)/);
-    // And the night fill, a grade for asphalt, does not light it cream at midnight.
-    expect(ROAD_FRAGMENT_SHADER).toContain('nightStreetLight(vViewPosition, vec3(0.0, -1.0, 0.0)) * structure');
+    // And neither the night fill nor the lamp pools, graded for asphalt, light it cream.
+    expect(ROAD_FRAGMENT_SHADER).toContain('color * street * structure');
+  });
+
+  it('fades a path\'s edge on its top alone, so a footbridge\'s walls are not holed', () => {
+    // A wall is at the edge (side 1) everywhere, so the fade's footprint there is noise.
+    const fade = ROAD_FRAGMENT_SHADER.indexOf('if (uEdgeFade > 0.5 && geometryNormal.y > 0.45)');
+    expect(fade).toBeGreaterThan(ROAD_FRAGMENT_SHADER.indexOf('vec3 geometryNormal ='));
+    expect(ROAD_FRAGMENT_SHADER.match(/uEdgeFade >/g)).toHaveLength(1);
   });
 
   it('falls back to minor for local/unknown ways', () => {

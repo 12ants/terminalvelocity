@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { createThreeWorld } from '@/world/threeWorld';
 import type { WorldData } from '@/world/types';
 import {
-  CHANNEL_WIDTH, PIER_MIN_CLEARANCE, PIER_SPACING, placeBridgePiers, pierColumnRadius, type PierContext,
+  CHANNEL_WIDTH, PIER_MIN_CLEARANCE, PIER_SPACING, PIER_SPACING_HIGH, placeBridgePiers, pierColumnRadius, pierSpacingFor, type PierContext,
 } from '@/world/roads/bridgePiers';
 
 /** A deck running north along x = 0 from z = 0 to z = `length`, `height` up its whole way. */
@@ -89,6 +89,26 @@ describe('placeBridgePiers', () => {
     const bank: PierContext = { ...dryFlat, groundAt: (x) => (x < 0 ? 2 : 0) };
     const [pier] = placeBridgePiers(points, elevations, thickness, 14, bank);
     expect(pier.columns.map((column) => column.footY).sort()).toEqual([0, 2]);
+  });
+
+  it('spans further the higher the deck, up to a longest span, on thicker columns', () => {
+    const gaps = (height: number) => {
+      const { points, elevations, thickness } = deck(600, height);
+      const piers = placeBridgePiers(points, elevations, thickness, 8, dryFlat);
+      return { gap: piers[1].z - piers[0].z, radius: piers[0].columnRadius };
+    };
+    expect(gaps(6).gap).toBe(PIER_SPACING);
+    expect(gaps(40).gap).toBe(PIER_SPACING_HIGH);
+    expect(gaps(40).radius).toBeGreaterThan(gaps(6).radius);
+    expect(pierSpacingFor(20)).toBe(40);
+  });
+
+  it('lengthens its spans up a ramp', () => {
+    const piers = placeBridgePiers([{ x: 0, z: 0 }, { x: 0, z: 600 }], [0.4, 30.4], [0.4, 0.4], 8, dryFlat);
+    const spans = piers.slice(1).map((pier, index) => pier.z - piers[index].z);
+    expect(spans[0]).toBeLessThan(30);
+    expect(spans[spans.length - 1]).toBeGreaterThan(45);
+    for (let index = 1; index < spans.length; index += 1) expect(spans[index]).toBeGreaterThanOrEqual(spans[index - 1] - 1);
   });
 
   it('spaces piers at the spacing it is named for', () => {
