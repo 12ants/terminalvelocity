@@ -79,6 +79,9 @@ deploy's prefetch step takes about 12 s longer.
 - Finished geometry is not baked: vertices are far larger than outlines. What could follow is
   in `docs/todo/loading-and-streaming.md`.
 - Only the start area (the other map presets' areas are emitted without a bake), at the default settings. Tiles near it also match when streaming.
+- Merged after #69 and #70. #69's area per map preset made each preset's bake replace the
+  last, so only the start's is planned now, and `--shipped` refuses a bake of another area.
+  #70's `scripts/lib/webpDecode.mjs` replaced the decoder written here.
 - Reviewing #68 (deck concrete, parks over cuttings): nothing here bakes decks or park meshes,
   and a merge changes the source hash with the code, so the bake is always the merged code's.
 

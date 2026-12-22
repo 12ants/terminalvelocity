@@ -83,3 +83,6 @@ anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` en
   without waiting for it, and at 150 m/s the pavements and lamps are out of reach in
   16-30% of frames (12% before). Its first build of each snapshot plans every pavement
   from scratch; carrying the plan across snapshots needs the same stable profiles.
+- **Ultra ground is not baked** (2026-12-22, [log](../logs/2026-12-22-precomputed-ground.md)):
+  its z14 tiles are not committed, so High still decodes and grades live. Committing them for
+  the six places would let the same script bake it.

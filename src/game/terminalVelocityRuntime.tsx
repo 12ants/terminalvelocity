@@ -43,7 +43,7 @@ import { lookupPrecomputedArea } from '@/world/providers/areaManifestCache';
 import { markLoadStage } from '@/performance/loadMarks';
 import { loadSurfaceBake } from '@/world/providers/surfaceBakeSource';
 import { cancelSoon, scheduleSoon } from '@/performance/scheduleSoon';
-import { startSnapshotElevation } from '@/world/providers/snapshotGround';
+import { startPlaceElevation, startSnapshotElevation } from '@/world/providers/snapshotGround';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
 import { createLandmarkLayer, type LandmarkLayer } from '@/world/landmarks/landmarkLayer';
@@ -1321,9 +1321,10 @@ export async function resolveWorldData(
   ground: number | GroundGridSpec | null = ELEVATION_CELL_SIZE,
 ): Promise<WorldData> {
   // Alongside the map data rather than after it: the two come from different hosts, and
-  // the precomputed area carries no ground of its own (see WorldData.elevation).
+  // the precomputed area carries no ground of its own (see WorldData.elevation). A named
+  // place's ground is a file of its own per grid (providers/precomputedGround.ts).
   const withElevation = ground !== null
-    ? startSnapshotElevation(WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, corridor, signal, ground)
+    ? startPlaceElevation(WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, corridor, signal, ground)
     : async (data: WorldData) => data;
   const precomputed = await lookupPrecomputedArea(cacheKey, WORLD_ORIGIN, signal);
   sys('stream', () => precomputed ? 'precomputed area found: nothing to fetch or decode' : 'no precomputed area: reading tiles');
@@ -1333,7 +1334,7 @@ export async function resolveWorldData(
   if (!hasMapData(data)) {
     throw new Error('World source returned insufficient map data');
   }
-  sys('stream', () => ground !== null ? `waiting for the elevation tiles (${describeGroundGrid(ground)})` : 'flat world (Hills 0): no elevation fetched');
+  sys('stream', () => ground !== null ? `waiting for the ground (${describeGroundGrid(ground)})` : 'flat world (Hills 0): no elevation fetched');
   return withElevation(data);
 }
 

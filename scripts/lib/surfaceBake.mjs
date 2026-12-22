@@ -4,36 +4,12 @@
 // keeping what the build planned (src/world/roads/surfaceBake.ts). On the ground the game
 // stands it on, at the game's default settings: the plan depends on both.
 
+import { installWebpDecoding } from './webpDecode.mjs';
+
 /** The render budget's scales a first build is caught at: each step pulls in how far paths
  * and doors are planned, down to a floor (renderOptions.ts' MIN_DISTANCE_SCALE), and a slow
  * machine has taken a step or two while it was still loading. */
 const BUDGET_SCALES = [1, 0.85, 0.7];
-
-/** Heights are the pixels of WebP tiles, which Node cannot decode: sharp stands in for the
- * two browser APIs elevationSource.ts decodes with, for as long as `run` takes. The tiles
- * are lossless, so the bytes are the browser's own. */
-export async function withElevationDecoder(run) {
-  const { default: sharp } = await import('sharp');
-  const had = { createImageBitmap: globalThis.createImageBitmap, OffscreenCanvas: globalThis.OffscreenCanvas };
-  globalThis.createImageBitmap = async (blob) => {
-    const pixels = await sharp(Buffer.from(await blob.arrayBuffer())).ensureAlpha().raw().toBuffer();
-    return { pixels, close() {} };
-  };
-  globalThis.OffscreenCanvas = class {
-    getContext() {
-      let drawn;
-      return {
-        drawImage(bitmap) { drawn = bitmap.pixels; },
-        getImageData: () => ({ data: new Uint8ClampedArray(drawn) }),
-      };
-    }
-  };
-  try {
-    return await run();
-  } finally {
-    Object.assign(globalThis, had);
-  }
-}
 
 /** `area` as the game builds it at its default settings: on its ground, generated, and in a
  * scene with the game's fog, which is what says how far the roads are built
@@ -48,9 +24,15 @@ export async function shippedWorld(load, area, center) {
   // by its class.
   const THREE = await import('three');
   const settings = { ...options.DEFAULT_RENDER_OPTIONS };
-  const grounded = await withElevationDecoder(() => startSnapshotElevation(
-    WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, undefined, new AbortController().signal, options.groundGridSpecFor(settings),
-  )(area));
+  const uninstallWebpDecoding = installWebpDecoding();
+  let grounded;
+  try {
+    grounded = await startSnapshotElevation(
+      WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, undefined, new AbortController().signal, options.groundGridSpecFor(settings),
+    )(area);
+  } finally {
+    uninstallWebpDecoding();
+  }
   if (!grounded.elevation) return null;
   const quality = options.resolveEffectiveRenderQuality(settings, 1);
   return {
