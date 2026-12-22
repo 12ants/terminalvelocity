@@ -26,6 +26,7 @@ import {
   UNPAINTED_WEAR,
   PAVEMENT_DECK_DEPTH_BIAS,
   COBBLE_KIND,
+  DECK_CONCRETE_COLOR,
   effectiveRoadKind,
   roadSurfaceOverride,
   ZEBRA_GAP,
@@ -163,6 +164,21 @@ describe('road styling', () => {
     expect(pier.uniforms.uOpacity.value).toBe(1);
     expect(roadMarkingLines(getRoadStyle('pier').markings, 3)).toEqual([]);
     expect(ROAD_FRAGMENT_SHADER).toContain(`vRoadUV.x / ${PIER_PLANK_PITCH.toFixed(3)}`);
+  });
+
+  it('draws a deck\'s walls and underside in concrete, lit by the ground as well as the sky', () => {
+    const cache = new Map<string, THREE.ShaderMaterial>();
+    for (const material of [getOrCreateRoadMaterial('motorway', cache, true), getOrCreateRoadMaterial('residential', cache)]) {
+      expect((material.uniforms.uStructureColor.value as THREE.Color).getHex()).toBe(new THREE.Color(DECK_CONCRETE_COLOR).getHex());
+    }
+    // Told by the face's own normal, so a slab of any builder (a sheet, a ribbon's walls) is
+    // concrete wherever it does not look up; a pier's timber keeps its boards.
+    expect(ROAD_FRAGMENT_SHADER).toContain('1.0 - smoothstep(0.3, 0.6, geometryNormal.y)');
+    expect(ROAD_FRAGMENT_SHADER).toContain('uPlanks > 0.5 ? 0.0');
+    // The bounce reaches faces turned down, and nothing in a tube.
+    expect(ROAD_FRAGMENT_SHADER).toMatch(/bounce = structure \* \(1\.0 - uInTunnel\)/);
+    // And the night fill, a grade for asphalt, does not light it cream at midnight.
+    expect(ROAD_FRAGMENT_SHADER).toContain('nightStreetLight(vViewPosition, vec3(0.0, -1.0, 0.0)) * structure');
   });
 
   it('falls back to minor for local/unknown ways', () => {

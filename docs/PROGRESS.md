@@ -8,6 +8,14 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-19: bridge decks and cuttings, found by screenshot. A deck's walls and underside
+  are concrete, lit by the sun the ground throws back up, where they were asphalt (or a
+  shade of it) and black from the street under every overpass; the asphalt's night fill
+  is kept off them. A cutting wholly inside a park left the park a hole its mound does not
+  draw, so the lawn lay over the trench and only the parapets stood out of it (Slussen); a
+  cut park is now split across each hole. Over the 16 named survey places that was 428
+  holes in 113 landuse polygons. Road survey totals unchanged
+  ([log](logs/2026-12-19-deck-concrete-parks-over-cuttings.md)).
 - 2026-12-19: tunnels and roads. Road paint in a tube is lit by the tube; the tube's light
   combines its fittings as a union and rolls off under white, and its walls are a darker
   cream. A rail tunnel's mouth runs into a 30 m throat that darkens to its end wall, lit by
