@@ -53,6 +53,12 @@ describe('roundWorldData', () => {
     expect(rounded.objects[0].point).toEqual({ x: 0, z: 0.01 });
   });
 
+  it('leaves no floating point tail in the JSON', () => {
+    const at = (x: number) => roundWorldData({ ...sample(), labels: [{ id: 'l', text: '', point: { x, z: 0 } }] }, 1).labels[0].point;
+    // 971 * 0.01 is 9.71000000000000x: digits every deployed area was carrying.
+    expect(JSON.stringify([at(9.712), at(-2573.9689), at(4.5501)].map((point) => point.x))).toBe('[9.71,-2573.97,4.55]');
+  });
+
   it('rounds to a coarser grid at 100cm without dropping any array entries', () => {
     const rounded = roundWorldData(sample(), 100);
     expect(rounded.roads[0].points[0]).toEqual({ x: 1, z: -7 });
