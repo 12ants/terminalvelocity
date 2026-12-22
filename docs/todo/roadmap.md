@@ -1,7 +1,7 @@
 # Roadmap and proposals
 
 The accepted game-systems roadmap and proposals awaiting review. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 ## Accepted game-systems roadmap

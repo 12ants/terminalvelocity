@@ -1,7 +1,7 @@
 # Interface
 
 Boarding the car, the boxman's clips, shadow redraws and the HUD notice. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - The walk to the game's own car's door (`approachPath.ts`) knows only the car's own box. A

@@ -1,7 +1,7 @@
 # Facades
 
 Facade layout, shopfronts and ornament. Part of the [backlog](README.md); anything
-finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+finished moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
 
 From `logs/2026-11-01-stoops-off-the-carriageway.md`
 and the four logs before it:

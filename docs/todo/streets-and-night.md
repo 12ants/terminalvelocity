@@ -1,7 +1,7 @@
 # Streets and night
 
 Pavements, lamps, relief and the night town. Part of the [backlog](README.md); anything
-finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+finished moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
 
 ## Night, pavements and relief, next steps
 

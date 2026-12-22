@@ -1,7 +1,7 @@
 # Rendering
 
 Roads, junctions, water, signals and neon: what is drawn wrong or not at all. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - Road survey findings (2026-10-21, measured on the shipped tile cache; see
@@ -43,7 +43,7 @@ a `logs/` entry.
   - The tile cache mixes OpenFreeMap builds: 11 tiles fetched 2026-10-24 (build of
     2026-10-18) beside the rest from 2026-08-09. Re-fetch from one build.
 - The car still drives through a red without noticing, and there is no cross traffic to
-  be stopped by one — the bus itself now obeys signals (see `docs/PROGRESS.md`), which
+  be stopped by one — the bus itself now obeys signals (see `docs/progress/rendering-roads.md`), which
   was the smaller half of this. Giving the world other vehicles is the larger, still
   entirely open, half.
 - Neon signs carry no lettering. The shader draws a rhythm of strokes, which reads from a

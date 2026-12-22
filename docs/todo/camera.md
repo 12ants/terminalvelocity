@@ -1,7 +1,7 @@
 # Camera
 
 Camera rigs, the opening film and sightlines, with a few items filed beside them. Part of
-the [backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and
+the [backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and
 gets a `logs/` entry.
 
 - The hand-over out of the opening film is a straight move from the shot to the cabin rig,

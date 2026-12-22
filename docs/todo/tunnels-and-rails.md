@@ -2,7 +2,7 @@
 
 What the drivable road tunnels (2026-11-17) leave open, and the rail project that comes
 next. Part of the [backlog](README.md); anything finished moves to
-[`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry. Design:
+[`progress/`](../progress/README.md) and gets a `logs/` entry. Design:
 `superpowers/specs/2026-11-17-drivable-road-tunnels-design.md`.
 
 ## Rails: done 2026-11-18, and what is left

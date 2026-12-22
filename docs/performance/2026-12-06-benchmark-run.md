@@ -45,7 +45,7 @@ commands to reproduce each table are at the end.
 | Node | 26.8.2; Chromium 159 (Playwright's) |
 
 This is a floor, not a typical player's machine: `perf:build`'s Nacka build, which
-[PROGRESS.md](../PROGRESS.md) put at "~8 s" on 2026-12-03 on an unstated machine, takes
+[progress](../progress/changes/2026-12-03-house-load-in-time.md) put at "~8 s" on 2026-12-03 on an unstated machine, takes
 10.4 s warm here. Every Node benchmark ran alone (sequentially, nothing else heavy on the
 machine), so numbers within this file compare; against other files, compare ratios.
 
@@ -123,7 +123,7 @@ runtime's builder budget by speed, the same snapshot restreamed every 520 m.
 | 100 m/s | 11.8 ms | 7 / 3 | 13.3 / 16.4 s | 62% | 23.5 / 99 ms |
 | 150 m/s | 14.0 ms | 11 / 4 | 11.6 / 13.0 s | 74% | 26.2 / 232 ms |
 
-[PROGRESS.md](../PROGRESS.md) records "at 150 m/s a snapshot goes in 1.1 s after it is asked
+[progress](../progress/loading-and-speed.md) records "at 150 m/s a snapshot goes in 1.1 s after it is asked
 for" (2026-11-09, another machine). The 2026-12-01 run above (7.7 s on this machine) shows
 most of the gap is the CPU, and the rest the regression in section 2.
 

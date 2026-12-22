@@ -1,7 +1,7 @@
 # Play
 
 Scripted content, interaction, audio and the ground physics stands on. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - The opening ride is the only scripted content. Timetabled services, or a second route,

@@ -7,7 +7,7 @@ Deployed on Vercel from this repository (`vercel.json`).
 
 [`AGENTS.md`](AGENTS.md) is the long form of everything below, including the source
 layout, and is worth reading in full before a first change.
-[`docs/README.md`](docs/README.md) is the project map, [`docs/PROGRESS.md`](docs/PROGRESS.md)
+[`docs/README.md`](docs/README.md) is the project map, [`docs/progress/`](docs/progress/README.md)
 is what exists, [`docs/todo/`](docs/todo/README.md) is what does not, a file per topic.
 
 ## Where things go
@@ -35,8 +35,9 @@ is what exists, [`docs/todo/`](docs/todo/README.md) is what does not, a file per
   built (where a feature lives, what it covers, how it is tested), ask before building it
   rather than picking a default and reporting it afterwards.
 - **Write a session log** in `docs/logs/` from [`docs/logs/TEMPLATE.md`](docs/logs/TEMPLATE.md)
-  after any nontrivial change, and update `docs/PROGRESS.md` / `docs/todo/` when the
-  state of the project changed.
+  after any nontrivial change, and when the state of the project changed, add a new file to
+  `docs/progress/changes/` and update `docs/todo/`. Progress always goes in separate files,
+  never one running file ([how](docs/progress/README.md)).
 - **Keep comments to the "why."** The house style in `world/` and `game/` explains the
   failure mode a constant or a guard exists to prevent, not what the line does.
 
