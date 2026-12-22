@@ -2109,3 +2109,9 @@ the full suite surfaced (a devMode-gated test gap and a lazy-import timeout; see
   every 30 passes. Main-thread time of the pass 1.8-2.3 to 0.7-0.9 ms (dev build), the same
   image; at 60 fps an estimated 80% of passes cached walking, 58% in a car at 15 m/s
   ([log](logs/2026-12-13-static-shadow-cache.md)).
+- **2026-12-22: the six named places ship their graded ground.** The release build bakes it on
+  the Low, Coarse and Fine grids (`scripts/prefetch-world.mjs`, `providers/precomputedGround.ts`)
+  and a load there reads one 18 kB file (Low) instead of 5-10 terrain tiles (317-752 kB) it then
+  decodes, resamples and grades. Nacka, cold, 20 Mbit/s: ground 139 ms after the map data to
+  5 ms. Ultra, corridors and everywhere else still load live, as does any place whose lattice or
+  streets do not match ([log](logs/2026-12-22-precomputed-ground.md)).

@@ -31,6 +31,7 @@ import {
   elevationTileKeys,
   innerElevationLattice,
   resampleElevationJob,
+  type ElevationLattice,
   type LocalBounds,
   type WorldElevation,
 } from '@/world/terrain/elevation';
@@ -319,6 +320,31 @@ const nextTask = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); 
  * (snapshotGround.ts). */
 export const runOnMainThread: SliceRunner = sliceRunner(SLICE_BUDGET_MS, nextTask);
 
+/** The node lattices a load over `bounds` resamples onto, and the zoom its inner one reads. */
+export interface ElevationLattices {
+  outer: ElevationLattice;
+  inner: ElevationLattice | null;
+  innerZoom: number;
+}
+
+export function elevationLatticesFor(bounds: LocalBounds, options: ElevationLoadOptions): ElevationLattices | null {
+  const outer = elevationLattice(bounds, options.outerCellSize);
+  if (!outer) return null;
+  const center = options.innerCenter ?? {
+    x: (bounds.minX + bounds.maxX) * 0.5,
+    z: (bounds.minZ + bounds.maxZ) * 0.5,
+  };
+  const reach = options.innerReach ?? ELEVATION_INNER_REACH;
+  const inner = options.innerCellSize && options.innerCellSize < options.outerCellSize
+    ? innerElevationLattice(
+      outer,
+      { minX: center.x - reach, maxX: center.x + reach, minZ: center.z - reach, maxZ: center.z + reach },
+      options.innerCellSize,
+    )
+    : null;
+  return { outer, inner, innerZoom: options.innerZoom ?? ELEVATION_INNER_TILE_ZOOM };
+}
+
 /**
  * The elevation grid over `bounds` (local metres around `origin`), or undefined when there
  * is none to be had. When `innerCellSize` is configured, also builds a nested high-res
@@ -333,28 +359,9 @@ export async function loadWorldElevation(
   run: SliceRunner = runOnMainThread,
 ): Promise<WorldElevation | undefined> {
   if (!canDecodeElevation()) return undefined;
-  const options = normalizeLoadOptions(cellOrOptions);
-  const outerLattice = elevationLattice(bounds, options.outerCellSize);
-  if (!outerLattice) return undefined;
-
-  const innerCenter = options.innerCenter ?? {
-    x: (bounds.minX + bounds.maxX) * 0.5,
-    z: (bounds.minZ + bounds.maxZ) * 0.5,
-  };
-  const innerReach = options.innerReach ?? ELEVATION_INNER_REACH;
-  const innerZoom = options.innerZoom ?? ELEVATION_INNER_TILE_ZOOM;
-  const innerLattice = options.innerCellSize && options.innerCellSize < options.outerCellSize
-    ? innerElevationLattice(
-      outerLattice,
-      {
-        minX: innerCenter.x - innerReach,
-        maxX: innerCenter.x + innerReach,
-        minZ: innerCenter.z - innerReach,
-        maxZ: innerCenter.z + innerReach,
-      },
-      options.innerCellSize,
-    )
-    : null;
+  const lattices = elevationLatticesFor(bounds, normalizeLoadOptions(cellOrOptions));
+  if (!lattices) return undefined;
+  const { outer: outerLattice, inner: innerLattice, innerZoom } = lattices;
 
   const outerKeys = elevationTileKeys(origin, outerLattice, ELEVATION_TILE_ZOOM);
   // Request tiles covering the widest smoothing apron we might need (z13 fallback uses apron 2).

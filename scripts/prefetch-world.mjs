@@ -9,10 +9,12 @@
 // Usage: node scripts/prefetch-world.mjs -- [options]   (see --help)
 
 import { createServer } from 'vite';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { parseOptions, usage } from './lib/prefetchOptions.mjs';
 import { roundWorldData, slugify } from './lib/prefetchTransform.mjs';
+import { installWebpDecoding } from './lib/webpDecode.mjs';
 
 const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
 
@@ -73,8 +75,13 @@ async function loadProductionModules(offline) {
     const elevation = await server.ssrLoadModule('/src/world/terrain/elevation.ts');
     const provider = await server.ssrLoadModule('/src/world/providers/maplibreProvider.ts');
     const runtime = await server.ssrLoadModule('/src/game/terminalVelocityRuntime.tsx');
+    const elevationSource = await server.ssrLoadModule('/src/world/providers/elevationSource.ts');
+    const precomputedGround = await server.ssrLoadModule('/src/world/providers/precomputedGround.ts');
+    const gradedStreets = await server.ssrLoadModule('/src/world/terrain/gradedStreets.ts');
+    const renderOptions = await server.ssrLoadModule('/src/world/render/renderOptions.ts');
     return {
       config, geo, elevation, provider, runtime,
+      ground: { elevationSource, precomputedGround, gradedStreets, renderOptions },
       async close() {
         globalThis.fetch = originalFetch;
         await server.close();
@@ -256,6 +263,56 @@ async function committedTiles(outputDir, zoom) {
   return tiles;
 }
 
+/** The ground details baked. Ultra is left to the browser: its z14 tiles are not committed,
+ * so a build could only make it from their z13 parents, which is not the ground a player
+ * on Ultra is given. */
+const BAKED_GROUND_DETAILS = ['low', 'coarse', 'fine'];
+const GROUND_FILE = /\.ground-[a-z]+\.[0-9a-f]+\.bin$/;
+
+/**
+ * One place's ground on each baked grid, graded under `roads` (the very roads the runtime
+ * will hold there), written under areas/ with a hash in the name: the service worker keeps
+ * these files cache-first, so new ground has to be a new file.
+ *
+ * A place short of a tile is left out, with a warning, rather than baked over the hole:
+ * the browser may be able to fetch what this offline build could not.
+ */
+async function bakeGrounds({ slug, center, origin, radius, roads, outputDir, ground }) {
+  const { elevationSource, precomputedGround, gradedStreets, renderOptions } = ground;
+  const streets = gradedStreets.gradingStreets(roads);
+  const entries = [];
+  for (const groundDetail of BAKED_GROUND_DETAILS) {
+    const spec = renderOptions.groundGridSpecFor({ groundDetail, terrain: { elevation: 1 } });
+    const { bounds, options } = elevationSource.snapshotElevationArea(origin, center, radius, undefined, spec);
+    const before = elevationSource.getElevationSourceDiagnostics();
+    const loaded = await elevationSource.loadWorldElevation(origin, bounds, new AbortController().signal, options);
+    const after = elevationSource.getElevationSourceDiagnostics();
+    if (!loaded || after.failures > before.failures || after.parentFallbacks > before.parentFallbacks) {
+      console.warn(`No precomputed ${groundDetail} ground for '${slug}': its elevation tiles are not all committed.`);
+      continue;
+    }
+    const bytes = precomputedGround.encodeGround(gradedStreets.gradeElevationUnderRoads(loaded, roads));
+    const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+    const file = `${slug}.ground-${groundDetail}.${hash}.bin`;
+    await mkdir(resolve(outputDir, 'areas'), { recursive: true });
+    await writeFile(resolve(outputDir, 'areas', file), bytes);
+    entries.push({
+      key: precomputedGround.groundKey(origin, elevationSource.elevationLatticesFor(bounds, options)),
+      streets: precomputedGround.streetsFingerprint(streets),
+      file,
+    });
+  }
+  return entries;
+}
+
+/** Ground files of earlier builds, which no manifest names any more. */
+async function removeStaleGrounds(outputDir, entries) {
+  const kept = new Set(entries.map((entry) => entry.file));
+  for (const file of await readdir(resolve(outputDir, 'areas')).catch(() => [])) {
+    if (GROUND_FILE.test(file) && !kept.has(file)) await rm(resolve(outputDir, 'areas', file));
+  }
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === '--') argv.shift();
@@ -265,7 +322,8 @@ async function main() {
     return;
   }
 
-  const { config, geo, elevation, provider, runtime, close } = await loadProductionModules(options.offline);
+  const { config, geo, elevation, provider, runtime, ground, close } = await loadProductionModules(options.offline);
+  const uninstallWebpDecoding = installWebpDecoding();
   try {
     const origin = options.origin ?? config.START_LOCATION;
     const regions = buildTileRegionDescriptors({ config });
@@ -293,6 +351,7 @@ async function main() {
     const elevationEntries = [];
     const tileEntries = [];
     const areaEntries = [];
+    const groundEntries = [];
 
     for (const area of selected) {
       const keys = area.corridor
@@ -325,7 +384,7 @@ async function main() {
         for (const key of elevationKeys) elevationEntries.push(key);
       }
 
-      if (options.emit !== 'tiles' && !options.dryRun && precomputedSlugs.has(area.slug)) {
+      if (options.emit !== 'tiles' && !options.dryRun && !area.corridor) {
         // Reuses the production pipeline end to end: fetchTileFeatures reads whatever
         // acquireTiles just wrote to disk instead of hitting the network again, because the
         // runtime's own local-tile-first hook (vectorTileSource.ts) checks the same
@@ -334,13 +393,20 @@ async function main() {
         const data = await mapLibreProvider.load(
           area.center, radius, new AbortController().signal, origin, area.corridor, 'foreground',
         );
-        const rounded = roundWorldData(data, options.precisionCm);
-        const key = runtime.worldCacheKey('maplibre', area.center, area.corridor);
-        const file = `${area.slug}.json`;
-        await writeJson(resolve(options.outputDir, 'areas', file), rounded, { compact: true });
-        areaEntries.push({ key, origin, file });
-      } else if (options.emit !== 'tiles' && !options.dryRun && !precomputedSlugs.has(area.slug)) {
-        console.log(`Skipping precomputed WorldData for '${area.slug}': not reachable via any runtime loadWorld call, so no area would ever be generated for it.`);
+        // What the runtime will hold there: the rounded area where one is shipped, else
+        // what it reads from the tiles itself.
+        let held = data;
+        if (precomputedSlugs.has(area.slug)) {
+          held = roundWorldData(data, options.precisionCm);
+          const key = runtime.worldCacheKey('maplibre', area.center, area.corridor);
+          const file = `${area.slug}.json`;
+          await writeJson(resolve(options.outputDir, 'areas', file), held, { compact: true });
+          areaEntries.push({ key, origin, file });
+        }
+        groundEntries.push(...await bakeGrounds({
+          slug: area.slug, center: area.center, origin, radius: radius.terrain,
+          roads: held.roads, outputDir: options.outputDir, ground,
+        }));
       }
     }
 
@@ -373,10 +439,13 @@ async function main() {
       await writeJson(resolve(options.outputDir, 'areas', 'manifest.json'), {
         generatedAt: new Date().toISOString(),
         entries: areaEntries,
+        grounds: groundEntries,
       });
+      await removeStaleGrounds(options.outputDir, groundEntries);
     }
-    console.log(`Wrote ${tileEntries.length} tile reference(s) and ${areaEntries.length} area(s) to ${options.outputDir}`);
+    console.log(`Wrote ${tileEntries.length} tile reference(s), ${areaEntries.length} area(s) and ${groundEntries.length} ground(s) to ${options.outputDir}`);
   } finally {
+    uninstallWebpDecoding();
     await close();
   }
 }
