@@ -360,7 +360,10 @@ export function followCarriageway(
   if (!gaps.length) return false;
   const beside = targets.flatMap((target, index) => (target === null ? [] : [index]));
   const lifted = samples.reduce((count, sample) => count + (liftWeight(sample, base) > 0 ? 1 : 0), 0);
-  const meets = (index: number) => Math.abs(targets[index]! - samples[index].height) <= FOLLOW_MAX_GAP;
+  const meets = (index: number) => {
+    const target = targets[index];
+    return target !== null && Math.abs(target - samples[index].height) <= FOLLOW_MAX_GAP;
+  };
   const sagged = beside.length >= lifted * FOLLOW_WHOLE_SHARE && meets(beside[0]) && meets(beside[beside.length - 1]);
   if (!sagged && gaps[gaps.length >> 1] > FOLLOW_MAX_GAP) return false;
   // How far each sample would move, faded in and out along the path over FOLLOW_EASE: moved
