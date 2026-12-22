@@ -91,6 +91,10 @@ next. Part of the [backlog](README.md); anything finished moves to
 - ~~**On real ground a body stands 5 to 16 cm over the drawn road in a dug approach**~~
   Fixed 2026-12-07 ([log](../logs/2026-12-07-decks-colliders-railings.md)): physics stands
   on the faces a profiled road is drawn with (`setDrawnRoadSurfaces`), not its profile.
+- ~~**A cutting inside a park lay under the lawn**~~: fixed 2026-12-19. The cutting was a
+  hole in the park, which a park's mound does not draw; a cut park is split across its
+  holes ([log](../logs/2026-12-19-deck-concrete-parks-over-cuttings.md)). Seen at Slussen,
+  where a rail cutting's parapets stood on the grass.
 - **A tube under water is measured from the water's surface**, not the lake bed: 2 tunnel
   pieces on the shipped map touch water.
 - **Structure seams** (fixed 2026-12-07, [log](../logs/2026-12-07-tunnel-portal-seams.md)):

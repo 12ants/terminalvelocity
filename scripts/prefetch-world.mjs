@@ -117,25 +117,20 @@ function buildTileRegionDescriptors({ config }) {
 }
 
 /**
- * Slugs of tile regions that are also reachable as a precomputed WorldData area, keyed to
- * match what terminalVelocityRuntime.tsx's loadWorld actually requests on initial load
- * (worldCacheKey('maplibre', START_LOCATION)).
+ * Slugs of tile regions that are also reachable as a precomputed WorldData area: every
+ * TELEPORT_LOCATIONS entry. The start is what loadWorld asks for on a first load, and the
+ * others are what terminalVelocityRuntime.tsx's loadWorldUnder asks for when a map preset is
+ * pressed: a load centred on the place itself, from START_LOCATION as origin (all of them are
+ * within ORIGIN_REACH_METERS of it), so its worldCacheKey is fixed.
+ * tests/game/worldCacheKey.test.ts holds the presets to that.
  *
- * Every TELEPORT_LOCATIONS entry and the opening-ride corridor still get their tiles
- * fetched and committed (see buildTileRegionDescriptors and acquireTiles, keyed by tile
- * coordinate, not by area) because the runtime's local-tile-first hook
- * (vectorTileSource.ts) benefits from any committed tile regardless of area. But
- * terminalVelocityRuntime.tsx's other loadWorld call sites never request a *precomputed-area* key
- * other than this one: teleporting loads through the same START_LOCATION-anchored path
- * (the origin hazard rule pins every load to START_LOCATION as origin, not as center —
- * this is a separate point), the streaming discs are centered on a camera-ahead predicted
- * point that moves continuously, and the bus corridor legs are centered on a moving
- * lookahead point along the route, never on OPENING_RIDE.from directly. None of those keys
- * are fixed, so no precomputed area for them could ever match via lookupPrecomputedArea —
- * generating them was ~45MB of dead payload per deploy that nothing could ever read back.
+ * The opening-ride corridor still gets its tiles committed (vectorTileSource.ts reads any
+ * committed tile, whatever area it was fetched for) but no area: the bus's legs are centred
+ * on a lookahead point moving along the route, never on OPENING_RIDE.from, so no key written
+ * here could match one. The same goes for the streaming discs ahead of the camera.
  */
 function buildPrecomputedAreaSlugs({ config }) {
-  return new Set([slugify(config.START_LOCATION_NAME)]);
+  return new Set(config.TELEPORT_LOCATIONS.map((location) => slugify(location.label)));
 }
 
 function tileIndexPath(outputDir, key) {

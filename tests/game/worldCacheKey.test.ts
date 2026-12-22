@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BUS_CORRIDOR_PAD_METERS, worldCacheKey } from '@/game/terminalVelocityRuntime';
-import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, START_LOCATION, WORLD_DATA_RADIUS } from '@/game/config';
+import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, START_LOCATION, TELEPORT_LOCATIONS, WORLD_DATA_RADIUS } from '@/game/config';
+import { RESTREAM_COVERAGE_SAFE } from '@/game/streamRestream';
+import { originFor } from '@/game/worldOrigin';
+import { lngLatToLocal, localToLngLat } from '@/world/geo';
 
 // Mirrors worldCacheKey's own grid, not a plain decimal round — a raw `.toFixed(3)`
 // only coincidentally matches the quantized value for some coordinates and silently
@@ -39,5 +42,23 @@ describe('worldCacheKey', () => {
     // Narrower than the buildings kept around a radial load: the ribbon is a strip of
     // street the bus is about to pass through, not the city it sees from there.
     expect(BUS_CORRIDOR_PAD_METERS).toBeLessThan(WORLD_DATA_RADIUS.buildings);
+  });
+
+  // scripts/prefetch-world.mjs precomputes an area per map preset, filed under the key of
+  // the preset itself. The runtime asks after a trip through local metres (loadWorldUnder),
+  // so a preset on the edge of a grid cell would never find its area, silently.
+  it.each(TELEPORT_LOCATIONS)('asks for the area precomputed for $label when its map preset is pressed', ({ lng, lat }) => {
+    const place = { lng, lat };
+    expect(originFor(place)).toBe(START_LOCATION);
+    const asked = localToLngLat(START_LOCATION, lngLatToLocal(START_LOCATION, place));
+    expect(worldCacheKey('maplibre', asked)).toBe(worldCacheKey('maplibre', place));
+  });
+
+  it('gives every map preset an area of its own, far enough apart that a hop loads it', () => {
+    expect(new Set(TELEPORT_LOCATIONS.map((place) => worldCacheKey('maplibre', place))).size).toBe(TELEPORT_LOCATIONS.length);
+    const points = TELEPORT_LOCATIONS.map((place) => lngLatToLocal(START_LOCATION, place));
+    points.forEach((a, index) => {
+      for (const b of points.slice(index + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(RESTREAM_COVERAGE_SAFE);
+    });
   });
 });

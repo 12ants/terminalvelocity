@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 
-import { carriedOnDecks, createDeckSheetCache, DECK_SIDE_SHADE, DECK_UNDERSIDE_SHADE, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
+import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildSidewalkIndex, KERB_HEIGHT } from '@/world/roads/sidewalks';
 import type { LocalPoint } from '@/world/types';
 
@@ -67,7 +67,7 @@ describe('deck sheets', () => {
     for (const point of rail) expect(point.lift).toBeGreaterThanOrEqual(RAILING_MIN_LIFT);
   });
 
-  it('draws the slab\'s sides and underside as concrete and its top as the road, kept or not', () => {
+  it('turns the slab\'s sides and underside away from the sky, where the shader draws concrete, kept or not', () => {
     const cache = createDeckSheetCache();
     const ways = () => [deck('span', [{ x: -60, z: 0 }, { x: 60, z: 0 }], 6)];
     for (const [sheet] of [plan(ways(), [], cache), plan(ways(), [], cache)]) {
@@ -75,21 +75,20 @@ describe('deck sheets', () => {
       const normal = geometry.getAttribute('normal');
       const paint = geometry.getAttribute('aRoadPaint');
       let tops = 0;
-      let sides = 0;
+      let undersides = 0;
+      let walls = 0;
       for (let vertex = 0; vertex < normal.count; vertex += 1) {
-        if (normal.getY(vertex) > 0.9) {
-          expect(paint.getZ(vertex)).toBe(1);
-          tops += 1;
-        } else if (normal.getY(vertex) < -0.9) {
-          expect(paint.getZ(vertex)).toBeCloseTo(DECK_UNDERSIDE_SHADE, 5);
-          sides += 1;
-        } else {
-          expect(paint.getZ(vertex)).toBeCloseTo(DECK_SIDE_SHADE, 5);
-          sides += 1;
-        }
+        // One shade throughout: concrete or asphalt is the normal's to say (roadStyle.ts).
+        expect(paint.getZ(vertex)).toBe(1);
+        const y = normal.getY(vertex);
+        if (y > 0.9) tops += 1;
+        else if (y < -0.9) undersides += 1;
+        else if (Math.abs(y) < 0.3) walls += 1;
+        else throw new Error(`a slab face neither up, down nor across: normal y ${y}`);
       }
       expect(tops).toBeGreaterThan(0);
-      expect(sides).toBeGreaterThan(0);
+      expect(undersides).toBeGreaterThan(0);
+      expect(walls).toBeGreaterThan(0);
     }
   });
 
