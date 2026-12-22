@@ -1,7 +1,7 @@
 # Decks cut where they part, a sagging motorway levelled, and a road survey that sees both
 
 Date: 2026-12-22
-Branch: `claude/jolly-tesla-vsvpjb` (open)
+Branch: `claude/jolly-tesla-vsvpjb` (merged to `main` in #74)
 Worktree: none (in place)
 
 ## Scope
@@ -98,4 +98,14 @@ Essingeleden's pairs went from 4 to 0, and its banks from 11 to 1 with them.
 
 ## Verification
 
-VERIFICATION
+```
+pnpm road:survey      # 32 places, before (main at #72) and after: banks 473 to 39, ledges
+                      # 340 to 216, pairs 32 to 20, warps 160 to 165 (all at
+                      # Gullmarsplan), steep 27 to 26; every other count the same.
+                      # Neighbouring places overlap, so some are counted twice
+pnpm test             # 4125 passed, 3 skipped
+pnpm typecheck, lint  # clean; 0 errors
+pnpm perf:build       # builds 1889/1457/1403 ms (main 2253/1205/1199), worst slice
+                      # 23.0/15.3/15.2 ms (main 37.5/13.7/10.8), one run each
+playwright --grep @lean  # 11 of 11 passed (6.7 min)
+```

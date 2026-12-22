@@ -31,6 +31,7 @@ import { fairDeck, fairDeckChain, followCarriageway, reattachEnd } from './deckF
 import { getRoadFamily } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
+import { lowerOverliftedRoadsJob } from './overliftedRoads';
 import { hypot2 } from '@/world/hypot';
 
 interface RoadStructureInfo {
@@ -2411,6 +2412,7 @@ export function* buildRoadElevationProfilesJob(
   if (fairedDecks.length) {
     fairDeckChains(profiles, fairedDecks, fairHolds, (roadId) => baseElevationOf(roadById.get(roadId)!));
     yield;
+    yield* lowerOverliftedRoadsJob(profiles, crossings, { snap: JUNCTION_SNAP_METERS, slope: ROAD_ELEVATION_MAX_SLOPE, clearance: CROSSING_VERTICAL_CLEARANCE });
     yield* levelPairedDecks(profiles, fairedDecks, partners, fairHolds, (roadId) => roadById.get(roadId), crossings, (roadId) => isCarriageway(roadById.get(roadId)!));
     yield* settleOnFairedDecks(profiles, fairedDecks, (roadId) => {
       const road = roadById.get(roadId)!;
@@ -2551,6 +2553,8 @@ const PAIRED_FAR_REACHED = 0.8;
 const PAIRED_FORK_RAISE = 1;
 /** What a hold or a deck over may take off such a raise before it is given up, metres. */
 const PAIRED_FORK_SLACK = 0.1;
+/** How much more steeply than its own line such a deck may dip under what passes over it. */
+const PAIRED_FORK_DIP = 0.08;
 /** How steeply a deck so raised may climb from a place it is held. Between, it is on the
  * other deck's line and as smooth as that. */
 const PAIRED_FAR_GRADE = ROAD_ELEVATION_MAX_SLOPE;
@@ -2703,6 +2707,24 @@ export function* levelPairedDecks(
     }
     return found.length ? found : null;
   };
+  /** How low what passes over `roadId` and how high the ground and what it passes over keep
+   * it, a clearance off each, at each of its samples. */
+  const roomAlong = (roadId: string): { ceiling: number[]; floor: number[] } => {
+    const samples = profiles.get(roadId)!.samples;
+    const ceiling = samples.map(() => Infinity);
+    const floor = samples.map((sample) => Math.min(sample.height, sample.grade ?? -Infinity));
+    for (const { over, overAlong, along } of crossingsOf.get(roadId) ?? []) {
+      const other = profiles.get(over);
+      if (!other) continue;
+      const theirs = sampleRoadElevation(other, overAlong);
+      samples.forEach((sample, index) => {
+        if (Math.abs(sample.distanceAlong - along) > other.width / 2 + PAIRED_OVER_REACH) return;
+        if (theirs > sample.height) ceiling[index] = Math.min(ceiling[index], theirs - CROSSING_VERTICAL_CLEARANCE);
+        else floor[index] = Math.max(floor[index], Math.min(sample.height, theirs + CROSSING_VERTICAL_CLEARANCE));
+      });
+    }
+    return { ceiling, floor };
+  };
   /** What raises a deck to `height` at one end and along the straight line from there to its
    * other; null where that is too steep, or something holds it or passes over on the way. */
   const riseFrom = (roadId: string, end: 0 | 1, height: number): number[] | null => {
@@ -2717,16 +2739,21 @@ export function* levelPairedDecks(
       if (run > 1) steepest = Math.max(steepest, Math.abs(samples[index].height - samples[index - 1].height) / run);
     }
     if (!(length > 1) || Math.abs(height - to.height) / length > steepest) return null;
-    const raise = samples.map((sample) => Math.max(0, height + ((to.height - height) * Math.abs(sample.distanceAlong - from.distanceAlong)) / length - sample.height));
-    const held = (holds.get(roadId)?.pinned ?? []).some((distance) => samples.some((sample, index) => Math.abs(sample.distanceAlong - distance) <= JUNCTION_SNAP_METERS
-      && Math.abs(sample.distanceAlong - from.distanceAlong) > JUNCTION_SNAP_METERS && raise[index] > PAIRED_FORK_SLACK));
-    if (held) return null;
-    // Under what passes over it, dipping to that no more steeply than it runs already.
-    const lengths = samples.slice(1).map((sample, index) => sample.distanceAlong - samples[index].distanceAlong);
-    const room = minTwoPass(underDecks(roadId, raise).map((value, index) => samples[index].height + value), lengths, steepest)
-      .map((limit, index) => Math.max(0, Math.min(raise[index], limit - samples[index].height)));
+    const line = samples.map((sample) => height + ((to.height - height) * Math.abs(sample.distanceAlong - from.distanceAlong)) / length);
     const near = end === 0 ? 0 : last;
-    return raise[near] - room[near] > PAIRED_FORK_SLACK ? null : room;
+    // Under what passes over it, dipping to that and back no more steeply than a ramp, and
+    // over the ground and what it passes over itself. On that line and not on its own where
+    // its own is higher: that is the climb back out of the sag, at up to 44 in 100.
+    const { ceiling, floor } = roomAlong(roadId);
+    const lengths = samples.slice(1).map((sample, index) => sample.distanceAlong - samples[index].distanceAlong);
+    const run = minTwoPass(line.map((value, index) => Math.min(value, ceiling[index])), lengths, Math.abs(height - to.height) / length + PAIRED_FORK_DIP)
+      .map((value, index) => Math.max(value, floor[index]));
+    if (run.some((value, index) => value > Math.max(ceiling[index], samples[index].height) + PAIRED_FORK_SLACK)) return null;
+    if (Math.abs(run[near] - height) > PAIRED_FORK_SLACK || Math.abs(run[last - near] - to.height) > PAIRED_FORK_SLACK) return null;
+    const moved = run.map((value, index) => value - samples[index].height);
+    const held = (holds.get(roadId)?.pinned ?? []).some((distance) => samples.some((sample, index) => Math.abs(sample.distanceAlong - distance) <= JUNCTION_SNAP_METERS
+      && Math.abs(sample.distanceAlong - from.distanceAlong) > JUNCTION_SNAP_METERS && Math.abs(moved[index]) > PAIRED_FORK_SLACK));
+    return held ? null : moved;
   };
   const baseCaps = new Map<string, number[]>();
   for (const [roadId, raise] of raises) {
@@ -2880,7 +2907,7 @@ export function* levelPairedDecks(
   }
   for (const [roadId, values] of eased) {
     const deck = profiles.get(roadId)!;
-    deck.samples = deck.samples.map((sample, index) => (values[index] > 0 ? { ...sample, height: sample.height + values[index] } : sample));
+    deck.samples = deck.samples.map((sample, index) => (values[index] !== 0 ? { ...sample, height: sample.height + values[index] } : sample));
   }
   yield;
 }
