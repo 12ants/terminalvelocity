@@ -78,7 +78,7 @@ deploy's prefetch step takes about 12 s longer.
 - No real GPU or phone was measured. The saving is CPU, so it should count for more there.
 - Finished geometry is not baked: vertices are far larger than outlines. What could follow is
   in `docs/todo/loading-and-streaming.md`.
-- Only the start area, at the default settings. Tiles near it also match when streaming.
+- Only the start area (the other map presets' areas are emitted without a bake), at the default settings. Tiles near it also match when streaming.
 - Reviewing #68 (deck concrete, parks over cuttings): nothing here bakes decks or park meshes,
   and a merge changes the source hash with the code, so the bake is always the merged code's.
 

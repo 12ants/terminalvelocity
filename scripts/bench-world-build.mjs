@@ -129,6 +129,8 @@ async function benchShipped(server, root, runs) {
   const shipped = await shippedWorld(load, JSON.parse(await readFile(resolve(areas, entries[0].file), 'utf8')), START_LOCATION);
   if (!shipped) throw new Error('No ground for the start area');
   const text = await readFile(resolve(areas, surfaces.file), 'utf8');
+  // A bake of another place builds the same world, only planned live: equal fingerprints, no gain.
+  if (JSON.parse(text).landuse?.areaId !== shipped.data.areaId) throw new Error(`${surfaces.file} was not planned from ${entries[0].file}`);
   for (let run = 1; run <= runs; run += 1) {
     const prints = [];
     // Turn about, so neither always has the warmer JIT.

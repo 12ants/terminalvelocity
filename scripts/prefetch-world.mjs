@@ -255,7 +255,7 @@ async function committedTiles(outputDir, zoom) {
 }
 
 /**
- * Plans the area's surfaces and writes them beside it, named by their content. Returns what
+ * Plans the start area's surfaces and writes them beside it, named by their content. Returns what
  * the areas manifest lists them as, which vite.config.ts compiles into the bundle
  * (build-meta.ts), or null. The game plans
  * whatever it has no bake for, so a failure here is a slower first load and not a failed
@@ -366,8 +366,10 @@ async function main() {
         const shipped = { ...rounded, areaId: areaFileName(area.slug, JSON.stringify(rounded)) };
         await writeJson(resolve(options.outputDir, 'areas', file), shipped, { compact: true });
         areaEntries.push({ key, origin, file });
+        // The start's alone: the bundle names one bake, for a first load, and bakeSurfaces plans
+        // round the origin, so another place's would replace it with one that never matches.
         // Read back as the browser will, not as it was in memory: -0 and undefined differ.
-        surfaces = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(shipped)), area.center, { load, buildMeta });
+        if (area.slug === slugify(config.START_LOCATION_NAME)) surfaces = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(shipped)), area.center, { load, buildMeta });
       } else if (options.emit !== 'tiles' && !options.dryRun && !precomputedSlugs.has(area.slug)) {
         console.log(`Skipping precomputed WorldData for '${area.slug}': not reachable via any runtime loadWorld call, so no area would ever be generated for it.`);
       }
