@@ -97,6 +97,11 @@ a `logs/` entry.
     ([log](../logs/2026-12-19-deck-concrete-parks-over-cuttings.md)). Left: a rail
     viaduct's deck and the piers are standard materials lit by the scene alone, so beside
     a road deck (Skanstull) their soffit is darker.
+  - **Two carriageways' rows of piers are out of step** (Essingeleden): each deck's are
+    placed alone, since lining them up would hang on the order the roads are built in.
+  - **The road survey misses a bank across a deck**: it passed Västerbron with its footways
+    5.3 m under the street and joined to it (fixed 2026-12-22). It should measure the drawn
+    sheet's cross-fall ([log](../logs/2026-12-22-footbridge-walls-pier-spans.md)).
   - **A pier through a lower deck** at Gullmarsplan: a column of an upper deck stands
     through the deck under it, which stands where the stacked decks' profiles put it
     (`todo/elevation.md`).
