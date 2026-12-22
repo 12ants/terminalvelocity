@@ -79,6 +79,8 @@ pnpm test             # run as two halves at once: 343 files, 4079 passed, 3 ski
 pnpm road:survey      # named: totals identical to before. centre (22 places): bumps 67 to
                       # 65, warps 71 to 72, the rest identical; only Västerbron and
                       # Marieberg beside it moved
-playwright --grep @lean  # LEAN
-pnpm perf:build       # PERF
+playwright --grep @lean  # 11 of 11 passed (6.7 min)
+pnpm perf:build       # builds 1776/1282/1330 ms (main 2116/1291/1041), worst slice
+                      # 31.3/12.1/12.2 ms (main 27.1/17.6/14.7): noise both ways, one run
+                      # each. Fingerprint 3d3028a1 (main e01b6036): the piers and footways
 ```
