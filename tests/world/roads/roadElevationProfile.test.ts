@@ -22,6 +22,8 @@ import {
   buildRoadElevationProfilesJob,
   prepareRoadElevationQueriesJob,
   TUNNEL_DEPTH,
+  levelPairedDecks,
+  type RoadCrossing,
   type RoadElevationProfile,
 } from '@/world/roads/roadElevationProfile';
 import { buildTerrainIndex, computeTerrainClearance, terrainHeightAt } from '@/world/terrain/terrain';
@@ -981,6 +983,123 @@ describe('paired carriageways landing', () => {
     expect(heightAt(profiles, 'south', 100)).toBeLessThan(heightAt(profiles, 'north', 100) - 1);
     const crossroads = profiles.get('cross-a');
     if (crossroads) expect(sampleRoadElevation(crossroads, 0)).toBeCloseTo(ROAD_BASE_ELEVATION, 2);
+  });
+});
+
+describe('levelPairedDecks', () => {
+  /** A straight bridge along x at `z`, sampled every 5 m, `heightAt` high. */
+  const deckProfile = (roadId: string, z: number, length: number, heightAt: (x: number) => number): RoadElevationProfile => ({
+    roadId,
+    structure: 'bridge',
+    layer: 1,
+    width: 12,
+    samples: Array.from({ length: length / 5 + 1 }, (_, index) => ({
+      distanceAlong: index * 5, point: { x: index * 5, z }, height: heightAt(index * 5), grade: 0,
+    })),
+    unresolvedCrossings: [],
+  });
+  const level = (list: RoadElevationProfile[], crossings: Parameters<typeof levelPairedDecks>[5] = [], pinned: number[] = []) => {
+    const profiles = new Map(list.map((profile) => [profile.roadId, profile]));
+    const partners = new Map([
+      ['high', [{ vertex: 0, partner: 'low', from: 0, to: 1 }]],
+      ['low', [{ vertex: 0, partner: 'high', from: 0, to: 1 }]],
+    ]);
+    const job = levelPairedDecks(profiles, ['high', 'low'], partners, new Map([['low', { pinned }]]), (id) => {
+      const profile = profiles.get(id)!;
+      return { id, kind: 'motorway', width: 12, structure: 'bridge', layer: 1, points: profile.samples.map((sample) => sample.point) };
+    }, crossings);
+    while (!job.next().done) { /* to completion */ }
+    return (x: number) => sampleRoadElevation(profiles.get('low')!, x);
+  };
+  // Gröndal's: level on the hill at each end, 8 m under the other over the valley between.
+  const high = () => deckProfile('high', 0, 600, () => 36);
+  const sagging = () => deckProfile('low', 15, 600, (x) => 36 - 8 * Math.sin((Math.PI * x) / 600));
+
+  it('lifts a carriageway out of a sag deeper than a crossing asks', () => {
+    const low = level([high(), sagging()]);
+    for (let x = 0; x <= 600; x += 20) expect(low(x)).toBeCloseTo(36, 1);
+  });
+
+  it('leaves one beside the other for less than most of its way at its own height there', () => {
+    // The low one's far half bends away: what is beside is more than the clearance under.
+    const low = sagging();
+    for (const sample of low.samples) if (sample.distanceAlong > 300) sample.point = { x: sample.point.x, z: 80 };
+    expect(level([high(), low])(300)).toBeCloseTo(28, 1);
+  });
+
+  it('never lifts one into the clearance of a deck passing over it', () => {
+    const over = deckProfile('over', 0, 100, () => 38);
+    over.width = 10;
+    const crossing: RoadCrossing = {
+      roadId: 'over', otherRoadId: 'low', point: { x: 300, z: 15 }, distanceAlong: 50, otherDistanceAlong: 300, resolution: 'road',
+    };
+    const turned: RoadCrossing = { ...crossing, roadId: 'low', otherRoadId: 'over', distanceAlong: 300, otherDistanceAlong: 50, resolution: 'other' };
+    for (const listed of [crossing, turned]) {
+      expect(level([high(), sagging(), over], [listed])(300)).toBeLessThanOrEqual(38 - CROSSING_VERTICAL_CLEARANCE + 1e-6);
+    }
+  });
+
+  it('puts one sagging a couple of metres on the other\'s line, not part way to it', () => {
+    // Essingeleden's: eased all along at a sixth of the road grade, it stayed 2 m low.
+    const low = level([high(), deckProfile('low', 15, 300, (x) => 36 - 3 * Math.sin((Math.PI * x) / 300))]);
+    for (let x = 0; x <= 300; x += 20) expect(low(x)).toBeCloseTo(36, 1);
+  });
+
+  describe('where it ends in a fork it has sagged to', () => {
+    // Gullmarsplan's: down to 28 m at 400, where it forks into a deck straight on and a slip
+    // road, both back up at 36 m 200 m further.
+    const falling = () => deckProfile('low', 15, 400, (x) => 36 - x / 50);
+    const from = (roadId: string, turn: number) => {
+      const deck = deckProfile(roadId, 15, 200, (x) => 28 + x / 25);
+      for (const sample of deck.samples) sample.point = { x: 400 + sample.point.x, z: 15 + sample.distanceAlong * turn };
+      return deck;
+    };
+    const fork = (extra: RoadElevationProfile[] = [], crossings: RoadCrossing[] = []) => {
+      const on = from('on', 0);
+      const slip = from('slip', 0.4);
+      const profiles = new Map([high(), falling(), on, slip, ...extra].map((profile) => [profile.roadId, profile]));
+      const partners = new Map([['high', [{ vertex: 0, partner: 'low', from: 0, to: 1 }]], ['low', [{ vertex: 0, partner: 'high', from: 0, to: 1 }]]]);
+      const job = levelPairedDecks(profiles, ['high', 'low', 'on', 'slip'], partners, new Map([['low', { pinned: [400] }], ['on', { pinned: [0] }], ['slip', { pinned: [0] }]]), (id) => {
+        const profile = profiles.get(id)!;
+        return { id, kind: 'motorway', width: 12, structure: 'bridge', layer: 1, points: profile.samples.map((sample) => sample.point) };
+      }, crossings);
+      while (!job.next().done) { /* to completion */ }
+      return (id: string, x: number) => sampleRoadElevation(profiles.get(id)!, x);
+    };
+
+    it('brings the decks it forks into up with it, each level to its own far end', () => {
+      const height = fork();
+      for (const x of [100, 200, 300, 400]) expect(height('low', x)).toBeCloseTo(36, 1);
+      for (const id of ['on', 'slip']) for (const x of [0, 50, 100, 200]) expect(height(id, x)).toBeCloseTo(36, 1);
+    });
+
+    it('leaves the fork where it is with anything else attached to it', () => {
+      const street = from('street', -0.4);
+      street.structure = 'ground';
+      const height = fork([street]);
+      expect(height('low', 400)).toBeCloseTo(28, 1);
+      expect(height('slip', 0)).toBeCloseTo(28, 1);
+    });
+
+    it('dips a deck under what passes over it on the way', () => {
+      const over = deckProfile('over', 0, 100, () => 39);
+      const crossing: RoadCrossing = {
+        roadId: 'over', otherRoadId: 'on', point: { x: 500, z: 15 }, distanceAlong: 50, otherDistanceAlong: 100, resolution: 'road',
+      };
+      const height = fork([over], [crossing]);
+      expect(height('on', 0)).toBeCloseTo(36, 1);
+      expect(height('on', 100)).toBeLessThanOrEqual(39 - CROSSING_VERTICAL_CLEARANCE + 1e-6);
+      expect(height('slip', 100)).toBeCloseTo(36, 1);
+    });
+  });
+
+  it('does not lift one half way that is held low in the middle', () => {
+    // A slip road meets it there, so the deck keeps its height at 300 m: raised either side
+    // of that, it would dip to it between two humps.
+    const low = level([high(), sagging()], [], [300]);
+    expect(low(300)).toBeCloseTo(28, 1);
+    // No steeper than a road's ramps on the way down to it.
+    for (let x = 0; x < 600; x += 5) expect(Math.abs(low(x + 5) - low(x)) / 5).toBeLessThan(0.0601);
   });
 });
 
