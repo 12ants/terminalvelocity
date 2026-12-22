@@ -40,6 +40,12 @@ const CLEARANCE_MAX_RAISE = 1;
  * within this of their height, metres: further, and they are a deck above or below it,
  * not the one it is on. */
 const FOLLOW_MAX_GAP = 1.5;
+/** Unless it runs beside one for this share of its lifted samples and is within
+ * FOLLOW_MAX_GAP of it at both ends of that: then the two are one deck, and the path has
+ * only sagged between its ends for want of what lifts the carriageway. Västerbron's
+ * footways met the street at both abutments and lay up to 7 m under it between, and the
+ * deck sheet, which joins them, was a bank sloping up from each parapet. */
+const FOLLOW_WHOLE_SHARE = 0.8;
 /** Half the length of path a follow is faded in and out over, metres. */
 const FOLLOW_EASE = 10;
 /** Spacing of the samples a faired deck carries, metres: the ribbon, the sheet and physics
@@ -351,13 +357,20 @@ export function followCarriageway(
     const target = targets[index];
     return target === null ? [] : [Math.abs(target - sample.height)];
   }).sort((a, b) => a - b);
-  if (!gaps.length || gaps[gaps.length >> 1] > FOLLOW_MAX_GAP) return false;
+  if (!gaps.length) return false;
+  const beside = targets.flatMap((target, index) => (target === null ? [] : [index]));
+  const lifted = samples.reduce((count, sample) => count + (liftWeight(sample, base) > 0 ? 1 : 0), 0);
+  const meets = (index: number) => Math.abs(targets[index]! - samples[index].height) <= FOLLOW_MAX_GAP;
+  const sagged = beside.length >= lifted * FOLLOW_WHOLE_SHARE && meets(beside[0]) && meets(beside[beside.length - 1]);
+  if (!sagged && gaps[gaps.length >> 1] > FOLLOW_MAX_GAP) return false;
   // How far each sample would move, faded in and out along the path over FOLLOW_EASE: moved
   // sample by sample, a path that ran beside a carriageway for part of its length stood
   // 2 m off itself where it left it (Gullmarsplan).
   const shift = samples.map((sample, index) => {
     const target = targets[index];
-    if (target === null || Math.abs(target - sample.height) > FOLLOW_MAX_GAP) return 0;
+    if (target === null) return 0;
+    // A sag is only ever lifted out of: a path that far over its carriageway clears something.
+    if (Math.abs(target - sample.height) > FOLLOW_MAX_GAP && !(sagged && target > sample.height)) return 0;
     return (target - sample.height) * liftWeight(sample, base);
   });
   let moved = false;

@@ -127,6 +127,25 @@ describe('followCarriageway', () => {
     expect(heightAlongSamples(walk.samples, 200)).toBeCloseTo(10, 1);
   });
 
+  it('lifts a sidewalk out of a sag as deep as it is, where it meets its carriageway at both ends', () => {
+    // Västerbron's: level at the abutments, 7 m under the street at the middle of the water.
+    const road = profile('road', deck(400, () => 19));
+    const sag = (x: number) => 19 - 7 * Math.sin((Math.PI * x) / 400);
+    const walk = profile('walk', deck(400, sag, 4, 6));
+    expect(followCarriageway(walk, 0, [road])).toBe(true);
+    for (const sample of walk.samples) expect(sample.height).toBeCloseTo(19, 0);
+    expect(heightAlongSamples(walk.samples, 200)).toBeCloseTo(19, 1);
+  });
+
+  it('leaves a path alone on its deck that never meets the carriageway beside it', () => {
+    const road = profile('road', deck(400, () => 19));
+    const walk = profile('walk', deck(400, () => 12, 4, 6));
+    expect(followCarriageway(walk, 0, [road])).toBe(false);
+    // Nor one that meets it at one end alone, on its way down to somewhere else.
+    const down = profile('down', deck(400, (x) => 19 - x / 40, 4, 6));
+    expect(followCarriageway(down, 0, [road])).toBe(false);
+  });
+
   it('leaves a path alone that runs under a deck on another level', () => {
     const road = profile('road', deck(400, span(400, 10)), 2);
     const walk = profile('walk', deck(400, span(400, 6), 4, 6), 1);
