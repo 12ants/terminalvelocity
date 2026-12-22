@@ -196,6 +196,77 @@ describe('deck sheets', () => {
     expect(sheets).toHaveLength(2);
   });
 
+  describe('a slip road that leaves a deck and falls beside it', () => {
+    // Level with the motorway for 60 m, a metre from its kerb, then down 8 m in 100.
+    const line = (z: number): LocalPoint[] => Array.from({ length: 61 }, (_, index) => ({ x: -150 + index * 5, z }));
+    const main = () => deck('main', line(0), 12, 12, 12);
+    const down = (along: number) => 12 - Math.max(0, Math.min(8, (along - 60) * 0.08));
+    const slip = (): DeckWay => ({ ...deck('slip', line(10), 12, 12, 6), heightAt: down, liftAt: down });
+    /** The steepest a sheet's top is across the ways, which run along x. */
+    const steepestAcross = (surface: number[]) => {
+      let worst = 0;
+      for (let at = 0; at < surface.length; at += 9) {
+        const [ax, ay, az, bx, by, bz, cx, cy, cz] = surface.slice(at, at + 9);
+        const plan = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+        if (Math.abs(plan) < 0.05) continue;
+        worst = Math.max(worst, Math.abs(((by - ay) * (cx - ax) - (bx - ax) * (cy - ay)) / plan));
+      }
+      return worst;
+    };
+
+    it('is one deck with it while the two are level, and one of its own from there', () => {
+      const sheets = plan([main(), slip()]);
+      expect(sheets).toHaveLength(2);
+      const [joined, own] = sheets[0].ways.length === 2 ? sheets : [sheets[1], sheets[0]];
+      expect(joined.ways.map((way) => way.road.id).sort()).toEqual(['main', 'slip']);
+      expect(own.ways.map((way) => way.road.id)).toEqual(['slip']);
+      // The slip road's, end to end: the one stretch from where the other stops.
+      const cut = own.ways[0].stretch!.from;
+      expect(joined.ways.find((way) => way.road.id === 'slip')!.stretch!.to).toBe(cut);
+      expect(cut).toBeGreaterThan(50);
+      expect(cut).toBeLessThan(75);
+      // Not stretched from one to the other, as the one sheet was at four in five.
+      for (const sheet of sheets) expect(steepestAcross(sheet.surface)).toBeLessThan(0.15);
+      expect(topAt(joined.geometry, 100, 0)).toBeCloseTo(12, 1);
+      expect(topAt(own.geometry, 100, 10)).toBeCloseTo(4, 1);
+    });
+
+    it('has no step along it where the one deck hands it to the other, and no parapet across', () => {
+      const sheets = plan([main(), slip()]);
+      const top = (x: number, z: number) => Math.max(...sheets.map((sheet) => topAt(sheet.geometry, x, z) ?? -Infinity));
+      const cut = -150 + sheets.flatMap((sheet) => sheet.ways).find((way) => way.stretch?.cutStart)!.stretch!.from;
+      for (const z of [8, 10, 12]) {
+        for (let x = cut - 20; x < cut + 20; x += 0.5) expect(Math.abs(top(x + 0.5, z) - top(x, z))).toBeLessThan(0.08);
+      }
+      const across = sheets.flatMap((sheet) => sheet.railingLines.flat())
+        .filter((point) => Math.abs(point.x - cut) < 0.45 && point.z > 7.5 && point.z < 12.5);
+      for (const point of across) expect(point.lift).toBe(0);
+    });
+
+    it('is planned the same again out of the cache', () => {
+      const cache = createDeckSheetCache();
+      const first = plan([main(), slip()], [], cache);
+      const again = plan([main(), slip()], [], cache);
+      expect(again.map((sheet) => sheet.surface)).toEqual(first.map((sheet) => sheet.surface));
+      expect(cache.sheets.size).toBe(2);
+    });
+  });
+
+  it('does not chain two decks level nowhere into one by the ways between them', () => {
+    // Two carriageways 5 m apart in height, and a ramp level with each at one end.
+    const ramp: DeckWay = {
+      ...deck('ramp', Array.from({ length: 41 }, (_, index) => ({ x: -100 + index * 5, z: 6.5 })), 10, 10, 3),
+      heightAt: (along) => 10 + Math.max(0, Math.min(5, (along - 60) / 16)),
+    };
+    const sheets = plan([
+      deck('low', [{ x: -100, z: 0 }, { x: 100, z: 0 }], 10, 10, 8),
+      deck('high', [{ x: -100, z: 13 }, { x: 100, z: 13 }], 15, 15, 8),
+      ramp,
+    ]);
+    const together = sheets.filter((sheet) => sheet.ways.some((way) => way.road.id === 'low') && sheet.ways.some((way) => way.road.id === 'high'));
+    expect(together).toEqual([]);
+  });
+
   it('joins two carriageways that each land on a ramp falling away from their end', () => {
     // Each deck's end compared with its own ramp a few metres down it stood apart by the
     // ramp's grade times the distance, and the bridge was two decks with a slit between.

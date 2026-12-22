@@ -13,7 +13,10 @@
  * are deck, and the only edge left to rail is the outside. What is different up here is
  * that two ways one over the other are not one surface. Ways are gathered into a sheet
  * only where they come within reach of each other at the same height, and never into a
- * sheet with a way they pass over or under.
+ * sheet with a way they pass over or under. A way that is level with another for part of
+ * its length and then climbs or falls beside it, as every slip road does, is cut where they
+ * part (splitDivergingJob): the level stretch is in the sheet, and the rest is a deck of
+ * its own.
  *
  * A sheet's height at a point is its ways' heights there, off each one's own profile,
  * weighted by how near each way's centreline is: a way's own in the middle of it, and a
@@ -73,6 +76,19 @@ export interface DeckWay {
    * (surfaceWays.ts's offGradeSpans); the whole way when absent. The rest of the way is on
    * the ground, and the ground's surface draws it. */
   spans?: ReadonlyArray<readonly [number, number]>;
+  /** Set on a stretch of a way cut where it parts from the deck beside it
+   * (splitDivergingJob); the whole way when absent. */
+  stretch?: DeckStretch;
+}
+
+/** The part of a way that is one deck, its `points` and distances its own. */
+export interface DeckStretch {
+  /** From and to, along the way it was cut from. */
+  from: number;
+  to: number;
+  /** Which of its ends are cuts, where the way's next stretch carries straight on. */
+  cutStart: boolean;
+  cutEnd: boolean;
 }
 
 /** A footway mapped on a deck of its own, beside which a street's deck has no sidewalk. */
@@ -369,16 +385,19 @@ interface Nearest {
   outside: number;
 }
 
-/**
- * The sheets `ways` make, each with its geometry. A way no other joins is a sheet of its
- * own: its slab is the same slab, cut from the same outline.
- */
-export function* planDeckSheetsJob(
-  ways: readonly DeckWay[],
-  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache } = {},
-): Generator<void, DeckSheet[], void> {
-  const { cache } = options;
-  if (ways.length === 0) return [];
+/** How far off its strip a way still has a say in a sheet's height, and is looked for: the
+ * widest gap between two that the outline's closing fills. */
+const REACH = 2 * CLOSE_RADIUS;
+
+/** Hands every way within `within` of (x, z), outside its own strip, to `visit`. */
+type NearWays = (
+  x: number, z: number, within: number,
+  visit: (way: number, along: number, across: number, outside: number) => void,
+  only?: ReadonlySet<number>,
+) => void;
+
+/** The ways' segments on a grid, to look up by; null where none has any length. */
+function indexWays(ways: readonly DeckWay[]): NearWays | null {
   const segments: Segment[] = [];
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
   ways.forEach(({ road, points }, way) => {
@@ -409,16 +428,7 @@ export function* planDeckSheetsJob(
       from += length;
     }
   });
-  if (segments.length === 0) return [];
-  const wayBoxes = ways.map(({ points }) => {
-    const box = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
-    for (const point of points) {
-      box.minX = Math.min(box.minX, point.x); box.maxX = Math.max(box.maxX, point.x);
-      box.minZ = Math.min(box.minZ, point.z); box.maxZ = Math.max(box.maxZ, point.z);
-    }
-    return box;
-  });
-  const reach = 2 * CLOSE_RADIUS;
+  if (segments.length === 0) return null;
   const pad = 40;
   minX -= pad; minZ -= pad; maxX += pad; maxZ += pad;
   const columns = Math.floor((maxX - minX) / CELL) + 1;
@@ -427,7 +437,7 @@ export function* planDeckSheetsJob(
   segments.forEach((segment, index) => {
     const bx = segment.ax + segment.dx * segment.length;
     const bz = segment.az + segment.dz * segment.length;
-    const grow = segment.halfWidth + reach;
+    const grow = segment.halfWidth + REACH;
     const fromColumn = Math.max(0, Math.floor((Math.min(segment.ax, bx) - grow - minX) / CELL));
     const toColumn = Math.min(columns - 1, Math.floor((Math.max(segment.ax, bx) + grow - minX) / CELL));
     const fromRow = Math.max(0, Math.floor((Math.min(segment.az, bz) - grow - minZ) / CELL));
@@ -441,18 +451,13 @@ export function* planDeckSheetsJob(
       }
     }
   });
-  yield;
 
   /** Every way within `within` of (x, z) outside its own strip, nearest segment of each. */
   // A hit is handed over as its four numbers, not as a Nearest: this is asked a few times
   // for every vertex of every deck, and the objects were most of what it allocated.
   // `only`, where given, is the ways asked about: a sheet's lookups ask for its own ways
   // only, and a cell at an interchange holds a dozen other decks' segments.
-  const near = (
-    x: number, z: number, within: number,
-    visit: (way: number, along: number, across: number, outside: number) => void,
-    only?: ReadonlySet<number>,
-  ): void => {
+  const near: NearWays = (x, z, within, visit, only) => {
     if (x < minX || x > maxX || z < minZ || z > maxZ) return;
     const cell = cells.get(Math.floor((z - minZ) / CELL) * columns + Math.floor((x - minX) / CELL));
     if (!cell) return;
@@ -474,31 +479,283 @@ export function* planDeckSheetsJob(
       visit(segment.way, segment.from + along, side * distance / segment.halfWidth, outside);
     }
   };
+  return near;
+}
 
-  // Which ways are one deck: joined wherever they come within reach at one height, kept
-  // apart for good where one passes over the other.
-  const links: Array<[number, number]> = [];
-  const apart = new Set<number>();
-  const pairKey = (a: number, b: number) => (a < b ? a * ways.length + b : b * ways.length + a);
-  const linked = new Set<number>();
-  /** Whether (x, z) is near where two ways meet at a node: an end of one on the other.
-   * They are at one height there, and each carries on from the other at its own grade: a
-   * deck and the ramp it lands on, compared beyond the deck's end, stood apart by the ramp's
-   * grade times the distance, 0.33 m eight metres up Västerbron's, and the bridge's two
-   * carriageways, each kept from the other's ramp, were two decks with a slit between them.
-   * Only near the node: a slip road that leaves a deck there can pass under it further on. */
-  const JOINED = 0.75;
-  const NEAR_NODE = 25;
-  const nearNode = (a: number, b: number, x: number, z: number) => {
-    for (const [one, other] of [[a, b], [b, a]]) {
-      const ends = ways[one].points;
-      for (const end of [ends[0], ends[ends.length - 1]]) {
-        if (hypot2(end.x - x, end.z - z) > NEAR_NODE) continue;
-        for (const point of ways[other].points) if (Math.abs(point.x - end.x) <= JOINED && Math.abs(point.z - end.z) <= JOINED) return true;
+/** How steeply a sheet may slope from one of its ways to the next, rise over the distance
+ * between their centrelines. Past it they are two decks at two levels, whatever they were
+ * further along: a slip road level with a motorway where it leaves it and 8 m under it a
+ * hundred metres on was one sheet with it all the way, stretched between the two like a
+ * tent, at up to four in one (Gullmarsplan, Gröndal). */
+const PART_TILT = 0.12;
+/** A stretch shorter than this, either side of a cut, is not worth one, metres. */
+const MIN_STRETCH = 15;
+/** Metres over which a stretch is eased from the sheet's height at a cut to its own. */
+const CUT_EASE = 15;
+
+/** The line a stretch is cut on, square across the way: its middle, the way's direction out
+ * over it, and half the way's width. */
+interface CutLine {
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  half: number;
+}
+
+interface Split {
+  ways: DeckWay[];
+  /** Pairs of the returned ways that are not to be one sheet, as [lower, higher] index. */
+  apart: Array<[number, number]>;
+  /** Each cut: the stretch in the sheet, the one that leaves it, and which end of that. */
+  cuts: Array<{ joined: number; leaving: number; atStart: boolean }>;
+}
+
+function lengthOf(points: readonly LocalPoint[]): number {
+  let length = 0;
+  for (let index = 1; index < points.length; index += 1) length += hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z);
+  return length;
+}
+
+/** The part of `way` from `from` to `to` along it, as a deck way of its own. */
+function stretchOf(way: DeckWay, from: number, to: number, cutStart: boolean, cutEnd: boolean): DeckWay {
+  const points: LocalPoint[] = [];
+  /** Each kept point's index in the way's own, fractional for one put in at a cut. */
+  const at: number[] = [];
+  let walked = 0;
+  for (let index = 0; index < way.points.length; index += 1) {
+    const point = way.points[index];
+    const next = way.points[index + 1];
+    if (walked >= from - 1e-6 && walked <= to + 1e-6) { points.push(point); at.push(index); }
+    if (!next) break;
+    const length = hypot2(next.x - point.x, next.z - point.z);
+    for (const cut of [from, to]) {
+      if (cut <= walked + 1e-6 || cut >= walked + length - 1e-6) continue;
+      const t = (cut - walked) / length;
+      points.push({ x: point.x + (next.x - point.x) * t, z: point.z + (next.z - point.z) * t });
+      at.push(index + t);
+    }
+    walked += length;
+  }
+  const spans = way.spans?.flatMap(([first, last]): Array<readonly [number, number]> => {
+    const start = at.findIndex((index) => index >= first - 1e-9);
+    let end = at.length - 1;
+    while (end >= 0 && at[end] > last + 1e-9) end -= 1;
+    return start >= 0 && end > start ? [[start, end]] : [];
+  });
+  return {
+    ...way,
+    points,
+    heightAt: (along, across) => way.heightAt(from + along, across),
+    liftAt: (along) => way.liftAt(from + along),
+    thicknessAt: (along) => way.thicknessAt(from + along),
+    spans,
+    stretch: { from, to, cutStart, cutEnd },
+  };
+}
+
+/**
+ * The ways with each one cut where it parts from a deck it is level with elsewhere: where
+ * the two, still beside each other, come to stand further apart in height than a sheet
+ * between them should slope (PART_TILT). Of the two, the footway is cut, or the narrower:
+ * the slip road, not the motorway.
+ */
+function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, void> {
+  const near = indexWays(ways);
+  const whole: Split = { ways: ways.slice(), apart: [], cuts: [] };
+  if (!near) return whole;
+  yield;
+  const lengths = ways.map(({ points }) => lengthOf(points));
+  const LEVEL = 1;
+  const PARTED = 2;
+  /** Not level, and not so far apart that a sheet between them is a bank. */
+  const BETWEEN = 3;
+  /** For each way, for each way beside it, how the two stand at each step along the first. */
+  const beside: Array<{ steps: number[]; states: Map<number, Uint8Array> }> = [];
+  /** Ways that overlap at different heights somewhere: never one sheet (planDeckSheetsJob),
+   * so nothing is stretched between them to be cut. */
+  const over = new Set<number>();
+  const key = (a: number, b: number) => (a < b ? a * ways.length + b : b * ways.length + a);
+  for (let way = 0; way < ways.length; way += 1) {
+    const half = ways[way].road.width / 2;
+    const points = straightRuns(ways[way].points);
+    const steps: number[] = [];
+    const places: LocalPoint[] = [];
+    let walked = 0;
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const a = points[index];
+      const b = points[index + 1];
+      const length = hypot2(b.x - a.x, b.z - a.z);
+      const count = Math.max(1, Math.ceil(length / LINK_STEP));
+      for (let step = index === 0 ? 0 : 1; step <= count; step += 1) {
+        const t = step / count;
+        steps.push(walked + length * t);
+        places.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      }
+      walked += length;
+    }
+    const states = new Map<number, Uint8Array>();
+    const nearest = new Map<number, { along: number; across: number; outside: number }>();
+    for (let step = 0; step < steps.length; step += 1) {
+      const { x, z } = places[step];
+      const height = ways[way].heightAt(steps[step], 0);
+      nearest.clear();
+      near(x, z, half + REACH, (other, along, across, outside) => {
+        if (other === way) return;
+        const known = nearest.get(other);
+        if (!known || Math.abs(across) < Math.abs(known.across)) nearest.set(other, { along, across, outside });
+      });
+      for (const [other, { along, across, outside }] of nearest) {
+        const gap = Math.abs(ways[other].heightAt(along, Math.max(-1, Math.min(1, across))) - height);
+        let state = states.get(other);
+        if (!state) states.set(other, state = new Uint8Array(steps.length));
+        const apartBy = Math.max(1, (Math.abs(across) * ways[other].road.width) / 2);
+        state[step] = gap <= SAME_LEVEL ? LEVEL : gap / apartBy > PART_TILT ? PARTED : BETWEEN;
+        if (gap > SAME_LEVEL && outside < half && !meetNear(ways[way], ways[other], x, z)) over.add(key(way, other));
       }
     }
-    return false;
+    beside.push({ steps, states });
+    if (way % 2 === 1) yield;
+  }
+
+  /** Per way: where it is cut, and the stretches between that have parted from which way. */
+  const cutsOf = new Map<number, number[]>();
+  const partings: Array<{ way: number; other: number; from: number; to: number }> = [];
+  const never: Array<[number, number]> = [];
+  const lesser = (a: number, b: number) => {
+    if (!!ways[a].footway !== !!ways[b].footway) return ways[a].footway ? a : b;
+    if (ways[a].road.width !== ways[b].road.width) return ways[a].road.width < ways[b].road.width ? a : b;
+    if (Math.abs(lengths[a] - lengths[b]) > 1e-6) return lengths[a] < lengths[b] ? a : b;
+    return ways[a].road.id < ways[b].road.id ? a : b;
   };
+  for (let way = 0; way < ways.length; way += 1) {
+    const { steps, states } = beside[way];
+    for (const [other, state] of states) {
+      if (over.has(key(way, other))) continue;
+      if (!state.includes(LEVEL)) {
+        // Beside each other and level nowhere, seen from either: chained into one sheet by
+        // the ways that join each to the next, Gullmarsplan's two carriageways, 7.7 m apart
+        // in height, were stretched one up to the other.
+        if (!beside[other].states.get(way)?.includes(LEVEL)) never.push([way, other]);
+        continue;
+      }
+      if (lesser(way, other) !== way) continue;
+      for (let step = 0; step < state.length; step += 1) {
+        if (state[step] !== PARTED) continue;
+        // From where the two were last level to where they next are. Cut only where they had
+        // parted, the sheet was already a metre out of true across the cut, and the road
+        // had a step in it on that side.
+        let first = step;
+        while (first >= 0 && state[first] !== LEVEL) first -= 1;
+        let last = step;
+        while (last < state.length && state[last] !== LEVEL) last += 1;
+        let from = first >= 0 ? steps[first] : 0;
+        let to = last < state.length ? steps[last] : lengths[way];
+        if (from < MIN_STRETCH) from = 0;
+        if (to > lengths[way] - MIN_STRETCH) to = lengths[way];
+        if (to - from >= MIN_STRETCH) {
+          const cuts = cutsOf.get(way) ?? [];
+          cutsOf.set(way, cuts);
+          if (from > 0) cuts.push(from);
+          if (to < lengths[way]) cuts.push(to);
+          partings.push({ way, other, from, to });
+        }
+        step = last;
+      }
+    }
+  }
+  if (!partings.length && !never.length) return whole;
+  yield;
+
+  const out: Split = { ways: [], apart: [], cuts: [] };
+  /** Each way's stretches in the output, in order along it. */
+  const stretches: Array<Array<{ index: number; from: number; to: number }>> = [];
+  for (let way = 0; way < ways.length; way += 1) {
+    const bounds = [0];
+    for (const cut of (cutsOf.get(way) ?? []).sort((a, b) => a - b)) if (cut - bounds[bounds.length - 1] >= MIN_STRETCH) bounds.push(cut);
+    bounds.push(lengths[way]);
+    stretches.push(bounds.slice(1).map((to, at) => {
+      const from = bounds[at];
+      out.ways.push(bounds.length === 2 ? ways[way] : stretchOf(ways[way], from, to, at > 0, at < bounds.length - 2));
+      return { index: out.ways.length - 1, from, to };
+    }));
+  }
+  const parted = new Set<number>();
+  for (const { way, other, from, to } of partings) {
+    for (const stretch of stretches[way]) {
+      const middle = (stretch.from + stretch.to) / 2;
+      if (middle < from || middle > to) continue;
+      parted.add(stretch.index);
+      for (const theirs of stretches[other]) out.apart.push([Math.min(stretch.index, theirs.index), Math.max(stretch.index, theirs.index)]);
+    }
+  }
+  for (const [a, b] of never) {
+    for (const one of stretches[a]) for (const other of stretches[b]) out.apart.push([Math.min(one.index, other.index), Math.max(one.index, other.index)]);
+  }
+  for (const list of stretches) {
+    for (let at = 1; at < list.length; at += 1) {
+      const before = list[at - 1].index;
+      const after = list[at].index;
+      // The two sides of a cut, or the one would bring the other back into the sheet.
+      out.apart.push([before, after]);
+      if (parted.has(after) && !parted.has(before)) out.cuts.push({ joined: before, leaving: after, atStart: true });
+      else if (parted.has(before) && !parted.has(after)) out.cuts.push({ joined: after, leaving: before, atStart: false });
+    }
+  }
+  return out;
+}
+
+/** Whether (x, z) is near where two ways meet at a node: an end of one on the other.
+ * They are at one height there, and each carries on from the other at its own grade: a
+ * deck and the ramp it lands on, compared beyond the deck's end, stood apart by the ramp's
+ * grade times the distance, 0.33 m eight metres up Västerbron's, and the bridge's two
+ * carriageways, each kept from the other's ramp, were two decks with a slit between them.
+ * Only near the node: a slip road that leaves a deck there can pass under it further on. */
+const JOINED = 0.75;
+const NEAR_NODE = 25;
+/** Cosine of the most a road turns from one way into the next and is still one line. */
+const STRAIGHT_ON = Math.cos((15 * Math.PI) / 180);
+function meetNear(a: DeckWay, b: DeckWay, x: number, z: number): boolean {
+  for (const [one, other] of [[a, b], [b, a]]) {
+    const ends = one.points;
+    for (const end of [ends[0], ends[ends.length - 1]]) {
+      if (hypot2(end.x - x, end.z - z) > NEAR_NODE) continue;
+      for (const point of other.points) if (Math.abs(point.x - end.x) <= JOINED && Math.abs(point.z - end.z) <= JOINED) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The sheets `ways` make, each with its geometry. A way no other joins is a sheet of its
+ * own: its slab is the same slab, cut from the same outline.
+ */
+export function* planDeckSheetsJob(
+  given: readonly DeckWay[],
+  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache } = {},
+): Generator<void, DeckSheet[], void> {
+  const { cache } = options;
+  if (given.length === 0) return [];
+  const { ways, apart: parted, cuts: partings } = yield* splitDivergingJob(given);
+  const near = indexWays(ways);
+  if (!near) return [];
+  const reach = REACH;
+  yield;
+  const wayBoxes = ways.map(({ points }) => {
+    const box = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+    for (const point of points) {
+      box.minX = Math.min(box.minX, point.x); box.maxX = Math.max(box.maxX, point.x);
+      box.minZ = Math.min(box.minZ, point.z); box.maxZ = Math.max(box.maxZ, point.z);
+    }
+    return box;
+  });
+  // Which ways are one deck: joined wherever they come within reach at one height, kept
+  // apart for good where one passes over the other.
+  /** Pairs to join, by how many steps along them they are level at. */
+  const links = new Map<number, { a: number; b: number; steps: number }>();
+  const apart = new Set<number>();
+  const pairKey = (a: number, b: number) => (a < b ? a * ways.length + b : b * ways.length + a);
+  for (const [a, b] of parted) apart.add(pairKey(a, b));
   const runs = ways.map(({ points }) => straightRuns(points));
   for (let way = 0; way < ways.length; way += 1) {
     const { road } = ways[way];
@@ -521,8 +778,10 @@ export function* planDeckSheetsJob(
           const key = pairKey(way, foundWay);
           const other = ways[foundWay].heightAt(foundAlong, Math.max(-1, Math.min(1, foundAcross)));
           if (Math.abs(other - height) <= SAME_LEVEL) {
-            if (!linked.has(key)) { linked.add(key); links.push([way, foundWay]); }
-          } else if (outside < half && !apart.has(key) && !nearNode(way, foundWay, x, z)) {
+            const link = links.get(key);
+            if (link) link.steps += 1;
+            else links.set(key, { a: way, b: foundWay, steps: 1 });
+          } else if (outside < half && !apart.has(key) && !meetNear(ways[way], ways[foundWay], x, z)) {
             // One over the other, in plan.
             apart.add(key);
           }
@@ -536,7 +795,9 @@ export function* planDeckSheetsJob(
   }
   const sheetOf = ways.map((_, way) => way);
   const members = ways.map((_, way) => [way]);
-  for (const [a, b] of links) {
+  // The ways that run longest beside each other first, and the ones that only meet end to
+  // end last: where one join shuts out another, the seam is better across the road.
+  for (const { a, b } of [...links.values()].sort((one, other) => other.steps - one.steps)) {
     const into = sheetOf[a];
     const from = sheetOf[b];
     if (into === from) continue;
@@ -547,18 +808,8 @@ export function* planDeckSheetsJob(
   }
   yield;
 
-  const sheets: DeckSheet[] = [];
-  for (const group of members) {
-    if (group.length === 0) continue;
-    const inSheet = new Set(group);
-    /** The way of this sheet whose centreline a point is nearest, in half-widths. */
-    const nearestAt = (x: number, z: number): Nearest | null => {
-      let best: Nearest | null = null;
-      near(x, z, reach + 1, (way, along, across, outside) => {
-        if (!best || Math.abs(across) < Math.abs(best.across)) best = { way, along, across, outside };
-      }, inSheet);
-      return best;
-    };
+  /** A sheet's height at a point: its ways', weighted by how near each one's centreline is. */
+  const sheetHeights = (inSheet: ReadonlySet<number>) => {
     // Per way of the sheet, the nearest of its segments to the point being asked about, in
     // the order the ways were first found: the order their heights are summed in.
     const nearestWays: number[] = [];
@@ -576,7 +827,7 @@ export function* planDeckSheetsJob(
         nearestAcross[at] = across;
       }
     };
-    const heightAt = (x: number, z: number): number => {
+    return (x: number, z: number): number => {
       nearestWays.length = 0;
       nearestAlong.length = 0;
       nearestAcross.length = 0;
@@ -594,6 +845,91 @@ export function* planDeckSheetsJob(
       }
       return weights > 0 ? total / weights : 0;
     };
+  };
+  // A way that runs end to end into one of another sheet ends square on it, as at a cut:
+  // rounded past its end, it lay over the first metres of the other at its own height.
+  const joints = partings.slice();
+  for (let way = 0; way < ways.length; way += 1) {
+    const { points, stretch } = ways[way];
+    const last = points.length - 1;
+    const length = lengthOf(points);
+    const ends = [0, last].map((at) => {
+      const own = ways[way].heightAt(at === 0 ? 0 : length, 0);
+      let met = false;
+      let onto = -1;
+      near(points[at].x, points[at].z, ways[way].road.width / 2, (other, along) => {
+        if (met || other === way || sheetOf[other] === sheetOf[way]) return;
+        const theirs = ways[other].points;
+        const end = [theirs[0], theirs[theirs.length - 1]].findIndex((point) => hypot2(point.x - points[at].x, point.z - points[at].z) <= JOINED);
+        if (end < 0 || Math.abs(ways[other].heightAt(along, 0) - own) > SAME_LEVEL) return;
+        // Straight on, not a corner: square there, the outside of the bend would be open.
+        const inner = points[at === 0 ? 1 : last - 1];
+        const beyond = theirs[end === 0 ? 1 : theirs.length - 2];
+        const ax = points[at].x - inner.x, az = points[at].z - inner.z;
+        const bx = beyond.x - theirs[end === 0 ? 0 : theirs.length - 1].x, bz = beyond.z - theirs[end === 0 ? 0 : theirs.length - 1].z;
+        met = ax * bx + az * bz > STRAIGHT_ON * hypot2(ax, az) * hypot2(bx, bz);
+        onto = other;
+      });
+      // The smaller sheet's way gives, or the later's: the other's end meets this one too.
+      const size = members[sheetOf[way]].length - (met ? members[sheetOf[onto]].length : 0);
+      if (met && (size < 0 || (size === 0 && way > onto))) joints.push({ joined: onto, leaving: way, atStart: at === 0 });
+      return met;
+    });
+    if (!ends[0] && !ends[1]) continue;
+    ways[way] = {
+      ...ways[way],
+      stretch: { from: 0, to: Infinity, ...stretch, cutStart: ends[0] || !!stretch?.cutStart, cutEnd: ends[1] || !!stretch?.cutEnd },
+    };
+  }
+  yield;
+  // A way that carries on out of a sheet starts at the height the sheet has there, which its
+  // other ways have a say in, and is at its own CUT_EASE on: a step across the road else.
+  // Every joint's gap first, off the heights as they were given, and then the easing.
+  const eases = joints.flatMap(({ joined, leaving, atStart }) => {
+    const { points, road } = ways[leaving];
+    const end = atStart ? points[0] : points[points.length - 1];
+    const inner = atStart ? points[1] : points[points.length - 2];
+    const run = hypot2(end.x - inner.x, end.z - inner.z);
+    if (!(run > 1e-6)) return [];
+    // Its +offset kerb is at (-dz, dx) off its direction, as `near` has it.
+    const dx = ((atStart ? inner.x - end.x : end.x - inner.x) / run) * (road.width / 2);
+    const dz = ((atStart ? inner.z - end.z : end.z - inner.z) / run) * (road.width / 2);
+    const theirs = sheetHeights(new Set(members[sheetOf[joined]]));
+    const ours = sheetHeights(new Set(members[sheetOf[leaving]]));
+    const [left, middle, right] = [1, 0, -1].map((across) => {
+      const x = end.x - dz * across;
+      const z = end.z + dx * across;
+      return theirs(x, z) - ours(x, z);
+    });
+    return [{ leaving, atStart, left, middle, right, length: lengthOf(points) }];
+  });
+  for (const { leaving, atStart, left, middle, right, length } of eases) {
+    const { heightAt: own } = ways[leaving];
+    const endAt = atStart ? 0 : length;
+    ways[leaving] = {
+      ...ways[leaving],
+      heightAt: (along, across) => {
+        const fade = 1 - Math.abs(along - endAt) / Math.min(CUT_EASE, length);
+        const height = own(along, across);
+        return fade > 0 ? height + fade * (middle + Math.abs(across) * ((across > 0 ? left : right) - middle)) : height;
+      },
+    };
+  }
+  yield;
+
+  const sheets: DeckSheet[] = [];
+  for (const group of members) {
+    if (group.length === 0) continue;
+    const inSheet = new Set(group);
+    /** The way of this sheet whose centreline a point is nearest, in half-widths. */
+    const nearestAt = (x: number, z: number): Nearest | null => {
+      let best: Nearest | null = null;
+      near(x, z, reach + 1, (way, along, across, outside) => {
+        if (!best || Math.abs(across) < Math.abs(best.across)) best = { way, along, across, outside };
+      }, inSheet);
+      return best;
+    };
+    const heightAt = sheetHeights(inSheet);
 
     // What its sidewalk runs along and keeps clear of, worked out before anything is built:
     // it is part of what makes this the sheet planned last time.
@@ -674,6 +1010,8 @@ export function* planDeckSheetsJob(
         for (const line of ways[way].sidewalks ?? []) for (const point of line) { mixer.mix(point.x); mixer.mix(point.z); }
         for (const [from, to] of ways[way].spans ?? []) { mixer.mix(from); mixer.mix(to); }
         mixer.mix(ways[way].spans ? -2 : -3);
+        const { stretch } = ways[way];
+        mixer.mix(stretch ? 4 + (stretch.cutStart ? 1 : 0) + (stretch.cutEnd ? 2 : 0) : 0);
         mixer.mix(-1);
       }
       for (const other of [...partners].sort((a, b) => a - b)) {
@@ -714,7 +1052,7 @@ export function* planDeckSheetsJob(
     const landing: Array<{ line: readonly LocalPoint[]; width: number; start: boolean; end: boolean }> = [];
     for (const way of group) {
       const width = Math.round((ways[way].road.width / 2 + CLOSE_RADIUS) * 100) / 100;
-      const { points, spans, liftAt } = ways[way];
+      const { points, spans, liftAt, stretch } = ways[way];
       const along = [0];
       for (let index = 1; index < points.length; index += 1) {
         along.push(along[index - 1] + hypot2(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
@@ -722,8 +1060,9 @@ export function* planDeckSheetsJob(
       for (const [from, to] of spans ?? [[0, points.length - 1]]) {
         if (to <= from) continue;
         const line = points.slice(from, to + 1);
-        const start = liftAt(along[from]) <= LANDED;
-        const end = liftAt(along[to]) <= LANDED;
+        // And at a cut, where the way's next stretch takes over on the line.
+        const start = liftAt(along[from]) <= LANDED || (from === 0 && !!stretch?.cutStart);
+        const end = liftAt(along[to]) <= LANDED || (to === points.length - 1 && !!stretch?.cutEnd);
         if (start || end) {
           landing.push({ line, width, start, end });
           continue;
@@ -801,6 +1140,17 @@ export function* planDeckSheetsJob(
     // The sidewalk: the inner DECK_SIDEWALK of the outline, along the stretches of the
     // sheet's ways that have one, butt-ended so it starts on the line the ground's stopped
     // on, and not beside a partner or a footway with a deck of its own.
+    const cutLines = group.flatMap((way): CutLine[] => {
+      const { points, road, stretch } = ways[way];
+      const line = (end: LocalPoint, inner: LocalPoint): CutLine => {
+        const length = hypot2(end.x - inner.x, end.z - inner.z) || 1;
+        return { x: end.x, z: end.z, dx: (end.x - inner.x) / length, dz: (end.z - inner.z) / length, half: road.width / 2 };
+      };
+      return [
+        ...(stretch?.cutStart ? [line(points[0], points[1])] : []),
+        ...(stretch?.cutEnd ? [line(points[points.length - 1], points[points.length - 2])] : []),
+      ];
+    });
     let sidewalk: SidewalkPiece | null = null;
     let sidewalkPolygons: Polygon[] = [];
     // A footway of the sheet beside a carriageway of it is the sidewalk there: its strip,
@@ -832,6 +1182,17 @@ export function* planDeckSheetsJob(
         const footways: Array<ClipPaths[number]> = [];
         for (const footway of beside) footways.push(...bufferPolylines([footway.points], footway.halfWidth + FOOTWAY_BESIDE));
         band = differencePaths(band, footways);
+      }
+      // Nor across the carriageway at a cut, which is an edge of the sheet and not the deck's.
+      if (cutLines.length && band.length) {
+        band = differencePaths(band, ringsToPaths(cutLines.flatMap(({ x, z, dx, dz, half }) => {
+          const wide = half - DECK_SIDEWALK;
+          const deep = DECK_SIDEWALK + 0.2;
+          return wide > 0.1 ? [[
+            { x: x - dz * wide - dx * deep, z: z + dx * wide - dz * deep }, { x: x + dz * wide - dx * deep, z: z - dx * wide - dz * deep },
+            { x: x + dz * wide + dx, z: z - dx * wide + dz }, { x: x - dz * wide + dx, z: z + dx * wide + dz },
+          ]] : [];
+        })));
       }
       // Then the footways' own, which the street's gave way to.
       if (footwaySidewalk) {
@@ -960,7 +1321,10 @@ export function* planDeckSheetsJob(
         // falls across its width had one parapet sunk in it and the other on stilts. On
         // the sidewalk where there is one.
         const kerb = sidewalkPolygons.length && pointInPolygons(sidewalkPolygons, px, pz) ? KERB_HEIGHT : 0;
-        line.push({ x: px, y: heightAt(px, pz) + kerb, z: pz, lift: lift[at] });
+        // None across the road at a cut: the way's next stretch carries it on.
+        const across = cutLines.some((cut) => Math.abs((px - cut.x) * cut.dx + (pz - cut.z) * cut.dz) < RAILING_INSET + 0.2
+          && Math.abs((px - cut.x) * cut.dz - (pz - cut.z) * cut.dx) < cut.half - RAILING_INSET);
+        line.push({ x: px, y: heightAt(px, pz) + kerb, z: pz, lift: across ? 0 : lift[at] });
       }
       lines.push(line);
     }

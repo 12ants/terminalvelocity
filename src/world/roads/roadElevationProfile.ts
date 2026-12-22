@@ -31,6 +31,7 @@ import { fairDeck, fairDeckChain, followCarriageway, reattachEnd } from './deckF
 import { getRoadFamily } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
+import { lowerOverliftedRoadsJob } from './overliftedRoads';
 import { hypot2 } from '@/world/hypot';
 
 interface RoadStructureInfo {
@@ -2411,7 +2412,8 @@ export function* buildRoadElevationProfilesJob(
   if (fairedDecks.length) {
     fairDeckChains(profiles, fairedDecks, fairHolds, (roadId) => baseElevationOf(roadById.get(roadId)!));
     yield;
-    yield* levelPairedDecks(profiles, fairedDecks, partners, fairHolds, (roadId) => roadById.get(roadId));
+    yield* lowerOverliftedRoadsJob(profiles, crossings, { snap: JUNCTION_SNAP_METERS, slope: ROAD_ELEVATION_MAX_SLOPE, clearance: CROSSING_VERTICAL_CLEARANCE });
+    yield* levelPairedDecks(profiles, fairedDecks, partners, fairHolds, (roadId) => roadById.get(roadId), crossings, (roadId) => isCarriageway(roadById.get(roadId)!));
     yield* settleOnFairedDecks(profiles, fairedDecks, (roadId) => {
       const road = roadById.get(roadId)!;
       return { base: baseElevationOf(road), carriageway: isCarriageway(road) };
@@ -2533,6 +2535,29 @@ const PAIRED_MIN_RAISE = 0.01;
  * faired apart but two at their own levels, one carried over something the other passes
  * under. A crossing's clearance: the most a lift handed to one of them asks. */
 const PAIRED_MAX_RAISE = CROSSING_VERTICAL_CLEARANCE;
+/** Unless it runs beside the other for this share of its length: then they are the two
+ * carriageways of one bridge, and the lower has only sagged. Both of Gröndal's cross the
+ * hill at 35 m, and over the valley past it one stayed at 36 and the other fell to 28.7. */
+const PAIRED_WHOLE_SHARE = 0.8;
+/** From this much, metres, such a deck is put on the other's line and eased only by where it
+ * is held. Under it, the gentler easing all along is less of a hump than the gap is a step. */
+const PAIRED_TRACK_RAISE = 1.5;
+/** The most such a deck is raised, metres: past it, the map has drawn two bridges. */
+const PAIRED_FAR_RAISE = 12;
+/** How far past the edges of a deck over it a raised one is held down, metres. */
+const PAIRED_OVER_REACH = 6;
+/** The share of that raise it has to reach, or it is raised as any other pair is. */
+const PAIRED_FAR_REACHED = 0.8;
+/** A deck to be raised this much where it forks takes the two it forks into up with it,
+ * metres: under it, the joint's own easing does. */
+const PAIRED_FORK_RAISE = 1;
+/** What a hold or a deck over may take off such a raise before it is given up, metres. */
+const PAIRED_FORK_SLACK = 0.1;
+/** How much more steeply than its own line such a deck may dip under what passes over it. */
+const PAIRED_FORK_DIP = 0.08;
+/** How steeply a deck so raised may climb from a place it is held. Between, it is on the
+ * other deck's line and as smooth as that. */
+const PAIRED_FAR_GRADE = ROAD_ELEVATION_MAX_SLOPE;
 /** Most passes made settling the raises at the joints of decks run end to end. */
 const PAIRED_JOINT_PASSES = 6;
 
@@ -2549,16 +2574,21 @@ const PAIRED_JOINT_PASSES = 6;
  *
  * Eased back to the deck's own height toward an end where it lands on the street, which
  * holds it; where it runs on into another faired deck (a way cut at a tile's edge), the
- * two are raised alike at the joint, by the lesser of their raises there.
+ * two are raised alike at the joint, by the lesser of their raises there. Never into the
+ * clearance of what passes over it. Exported for its tests.
  */
-function* levelPairedDecks(
+export function* levelPairedDecks(
   profiles: Map<string, RoadElevationProfile>,
   faired: readonly string[],
   partners: ReadonlyMap<string, readonly DeckPartner[]>,
   holds: ReadonlyMap<string, { pinned: number[] }>,
   roadOf: (roadId: string) => WorldRoad | undefined,
+  crossings: readonly RoadCrossing[],
+  isCarriageway: (roadId: string) => boolean = () => true,
 ): Generator<void, void> {
   const fairedIds = new Set(faired);
+  /** Decks raised further than PAIRED_MAX_RAISE, which come on at PAIRED_FAR_GRADE. */
+  const far = new Set<string>();
   /** The height of `deck` beside `point` running along (tx, tz), or null if it is not
    * beside it there. */
   const besideHeight = (deck: RoadElevationProfile, point: LocalPoint, tx: number, tz: number, width: number): number | null => {
@@ -2601,19 +2631,27 @@ function* levelPairedDecks(
     const samples = deck.samples;
     const raise = samples.map(() => 0);
     let any = false;
+    let besideCount = 0;
     for (let index = 0; index < samples.length; index += 1) {
       const a = samples[Math.max(0, index - 1)].point;
       const b = samples[Math.min(samples.length - 1, index + 1)].point;
       const length = hypot2(b.x - a.x, b.z - a.z);
       if (length < 1e-6) continue;
+      let found = false;
       for (const other of beside) {
         const height = besideHeight(other, samples[index].point, (b.x - a.x) / length, (b.z - a.z) / length, deck.width);
         if (height !== null && height - samples[index].height > raise[index]) raise[index] = height - samples[index].height;
+        if (height !== null) found = true;
       }
-      // Past the most, none at all, which the easing below then eases down to.
-      if (raise[index] > PAIRED_MAX_RAISE) raise[index] = 0;
-      if (raise[index] >= PAIRED_MIN_RAISE) any = true;
+      if (found) besideCount += 1;
       work += beside.reduce((sum, other) => sum + other.samples.length, 0);
+    }
+    // Past the most, none at all, which the easing below then eases down to.
+    const most = besideCount >= samples.length * PAIRED_WHOLE_SHARE ? PAIRED_FAR_RAISE : PAIRED_MAX_RAISE;
+    for (let index = 0; index < raise.length; index += 1) {
+      if (raise[index] > most) raise[index] = 0;
+      if (raise[index] >= PAIRED_MIN_RAISE) any = true;
+      if (most > PAIRED_MAX_RAISE && raise[index] > PAIRED_TRACK_RAISE) far.add(roadId);
     }
     if (any) raises.set(roadId, raise);
     if (work > 200_000) {
@@ -2649,6 +2687,74 @@ function* levelPairedDecks(
     }
     joints.set(roadId, list);
   }
+  /** The other decks at the fork `roadId` ends in at `point`, and which end of each is
+   * there; null where anything else meets it, or one is raised a little for its own twin. */
+  const forkedFrom = (roadId: string, point: LocalPoint): Array<{ roadId: string; end: 0 | 1 }> | null => {
+    const found: Array<{ roadId: string; end: 0 | 1 }> = [];
+    for (const [other, profile] of profiles) {
+      if (other === roadId || !isCarriageway(other)) continue;
+      const { samples } = profile;
+      const last = samples.length - 1;
+      for (let index = 0; index <= last; index += 1) {
+        const at = samples[index].point;
+        if (Math.abs(at.x - point.x) > JUNCTION_SNAP_METERS || Math.abs(at.z - point.z) > JUNCTION_SNAP_METERS) continue;
+        // A way that is no deck, or one passing by on another level.
+        if (Math.abs(samples[index].height - samplesOf(roadId)[0].height) > 1 && Math.abs(samples[index].height - samplesOf(roadId).at(-1)!.height) > 1) break;
+        if (!fairedIds.has(other) || (raises.has(other) && !far.has(other)) || (index !== 0 && index !== last)) return null;
+        found.push({ roadId: other, end: index === 0 ? 0 : 1 });
+        break;
+      }
+    }
+    return found.length ? found : null;
+  };
+  /** How low what passes over `roadId` and how high the ground and what it passes over keep
+   * it, a clearance off each, at each of its samples. */
+  const roomAlong = (roadId: string): { ceiling: number[]; floor: number[] } => {
+    const samples = profiles.get(roadId)!.samples;
+    const ceiling = samples.map(() => Infinity);
+    const floor = samples.map((sample) => Math.min(sample.height, sample.grade ?? -Infinity));
+    for (const { over, overAlong, along } of crossingsOf.get(roadId) ?? []) {
+      const other = profiles.get(over);
+      if (!other) continue;
+      const theirs = sampleRoadElevation(other, overAlong);
+      samples.forEach((sample, index) => {
+        if (Math.abs(sample.distanceAlong - along) > other.width / 2 + PAIRED_OVER_REACH) return;
+        if (theirs > sample.height) ceiling[index] = Math.min(ceiling[index], theirs - CROSSING_VERTICAL_CLEARANCE);
+        else floor[index] = Math.max(floor[index], Math.min(sample.height, theirs + CROSSING_VERTICAL_CLEARANCE));
+      });
+    }
+    return { ceiling, floor };
+  };
+  /** What raises a deck to `height` at one end and along the straight line from there to its
+   * other; null where that is too steep, or something holds it or passes over on the way. */
+  const riseFrom = (roadId: string, end: 0 | 1, height: number): number[] | null => {
+    const { samples } = profiles.get(roadId)!;
+    const last = samples.length - 1;
+    const length = samples[last].distanceAlong;
+    const from = end === 0 ? samples[0] : samples[last];
+    const to = end === 0 ? samples[last] : samples[0];
+    let steepest = ROAD_ELEVATION_MAX_SLOPE;
+    for (let index = 1; index <= last; index += 1) {
+      const run = samples[index].distanceAlong - samples[index - 1].distanceAlong;
+      if (run > 1) steepest = Math.max(steepest, Math.abs(samples[index].height - samples[index - 1].height) / run);
+    }
+    if (!(length > 1) || Math.abs(height - to.height) / length > steepest) return null;
+    const line = samples.map((sample) => height + ((to.height - height) * Math.abs(sample.distanceAlong - from.distanceAlong)) / length);
+    const near = end === 0 ? 0 : last;
+    // Under what passes over it, dipping to that and back no more steeply than a ramp, and
+    // over the ground and what it passes over itself. On that line and not on its own where
+    // its own is higher: that is the climb back out of the sag, at up to 44 in 100.
+    const { ceiling, floor } = roomAlong(roadId);
+    const lengths = samples.slice(1).map((sample, index) => sample.distanceAlong - samples[index].distanceAlong);
+    const run = minTwoPass(line.map((value, index) => Math.min(value, ceiling[index])), lengths, Math.abs(height - to.height) / length + PAIRED_FORK_DIP)
+      .map((value, index) => Math.max(value, floor[index]));
+    if (run.some((value, index) => value > Math.max(ceiling[index], samples[index].height) + PAIRED_FORK_SLACK)) return null;
+    if (Math.abs(run[near] - height) > PAIRED_FORK_SLACK || Math.abs(run[last - near] - to.height) > PAIRED_FORK_SLACK) return null;
+    const moved = run.map((value, index) => value - samples[index].height);
+    const held = (holds.get(roadId)?.pinned ?? []).some((distance) => samples.some((sample, index) => Math.abs(sample.distanceAlong - distance) <= JUNCTION_SNAP_METERS
+      && Math.abs(sample.distanceAlong - from.distanceAlong) > JUNCTION_SNAP_METERS && Math.abs(moved[index]) > PAIRED_FORK_SLACK));
+    return held ? null : moved;
+  };
   const baseCaps = new Map<string, number[]>();
   for (const [roadId, raise] of raises) {
     const cap = raise.map((value) => value);
@@ -2662,33 +2768,146 @@ function* levelPairedDecks(
     }
     baseCaps.set(roadId, cap);
   }
+  // Never up into what passes over it, whichever of the two the crossing is listed from.
+  const crossingsOf = new Map<string, Array<{ over: string; overAlong: number; along: number }>>();
+  for (const { roadId, otherRoadId, distanceAlong, otherDistanceAlong } of far.size || raises.size ? crossings : []) {
+    if (roadId === otherRoadId) continue;
+    for (const [id, along, over, overAlong] of [[roadId, distanceAlong, otherRoadId, otherDistanceAlong], [otherRoadId, otherDistanceAlong, roadId, distanceAlong]] as const) {
+      const known = crossingsOf.get(id);
+      if (known) known.push({ over, overAlong, along });
+      else crossingsOf.set(id, [{ over, overAlong, along }]);
+    }
+  }
+  /** `raise` along `roadId`, held under the clearance of every deck over it. */
+  const underDecks = (roadId: string, raise: readonly number[]): number[] => {
+    const cap = raise.slice();
+    const samples = samplesOf(roadId);
+    for (const { over, overAlong, along } of crossingsOf.get(roadId) ?? []) {
+      const deck = profiles.get(over);
+      if (!deck) continue;
+      const above = sampleRoadElevation(deck, overAlong);
+      samples.forEach((sample, index) => {
+        if (above < sample.height || Math.abs(sample.distanceAlong - along) > deck.width / 2 + PAIRED_OVER_REACH) return;
+        cap[index] = Math.min(cap[index], Math.max(0, above - CROSSING_VERTICAL_CLEARANCE - sample.height));
+      });
+    }
+    return cap;
+  };
+  for (const [roadId, cap] of baseCaps) baseCaps.set(roadId, underDecks(roadId, cap));
+
+  // A fork part way over: the deck to be raised runs into two others at a node both of them
+  // start from, at the height it had sagged to, and was held there. They come up with it,
+  // each on a straight line from the raised node to its own far end.
+  /** Decks raised at a fork for another's sake, and whose. */
+  const carried = new Map<string, string>();
+  /** The ends of raised decks whose fork has been seen to. */
+  const forked = new Set<string>();
+  for (const roadId of [...far]) {
+    const samples = samplesOf(roadId);
+    for (const end of [0, 1] as const) {
+      const at = end === 0 ? 0 : samples.length - 1;
+      const wanted = raises.get(roadId)![at] || raises.get(roadId)![end === 0 ? Math.min(1, at + 1) : Math.max(0, at - 1)];
+      if (wanted < PAIRED_FORK_RAISE || forked.has(`${roadId}|${end}`)) continue;
+      const node = samples[at];
+      const others = forkedFrom(roadId, node.point);
+      if (!others) continue;
+      const level = node.height + wanted;
+      // One that is coming up to its own twin needs only to be let go at the fork.
+      const along = others.filter((other) => !far.has(other.roadId));
+      const risen = along.map((other) => riseFrom(other.roadId, other.end, level));
+      if (!risen.every((raise): raise is number[] => raise !== null)) continue;
+      along.forEach((other, index) => {
+        raises.set(other.roadId, risen[index]!);
+        baseCaps.set(other.roadId, risen[index]!);
+        joints.set(other.roadId, []);
+        carried.set(other.roadId, roadId);
+      });
+      const meeting = [{ roadId, end }, ...others.filter((other) => far.has(other.roadId))];
+      for (const one of meeting) {
+        const theirs = samplesOf(one.roadId);
+        const last = theirs.length - 1;
+        const from = theirs[one.end === 0 ? 0 : last];
+        // The pin that was the fork's.
+        theirs.forEach((sample, index) => {
+          if (Math.abs(sample.distanceAlong - from.distanceAlong) > JUNCTION_SNAP_METERS) return;
+          raises.get(one.roadId)![index] = Math.max(0, level - sample.height);
+          baseCaps.get(one.roadId)![index] = Math.max(0, level - sample.height);
+        });
+        for (const other of [...meeting, ...along]) {
+          if (other.roadId === one.roadId || joints.get(one.roadId)!.some((link) => link.end === one.end && link.other === other.roadId)) continue;
+          joints.get(one.roadId)!.push({ end: one.end, other: other.roadId, otherEnd: other.end });
+        }
+        forked.add(`${one.roadId}|${one.end}`);
+      }
+    }
+  }
   const eased = new Map<string, number[]>();
   const endOf = (values: number[], end: 0 | 1) => values[end === 0 ? 0 : values.length - 1];
-  for (let pass = 0; pass < PAIRED_JOINT_PASSES; pass += 1) {
-    let moved = false;
-    for (const roadId of raises.keys()) {
-      const cap = baseCaps.get(roadId)!.slice();
-      for (const end of [0, 1] as const) {
-        let joint = 0;
-        for (const link of joints.get(roadId)!) {
-          if (link.end !== end) continue;
-          const theirs = eased.get(link.other) ?? baseCaps.get(link.other);
-          const own = eased.get(roadId) ?? cap;
-          joint = Math.max(joint, theirs ? Math.min(endOf(own, end), endOf(theirs, link.otherEnd)) : 0);
+  /** `cap` with the deck, so raised, climbing from each place it is held at no more than
+   * PAIRED_FAR_GRADE: on the road's own height and not the raise's, since the raise falls
+   * away as fast as the deck under it climbs back to the other's level. */
+  const fromHeld = (roadId: string, cap: readonly number[]): number[] => {
+    const samples = samplesOf(roadId);
+    const wanted = raises.get(roadId)!;
+    const held = cap.map((value, index) => (index === 0 || index === cap.length - 1 || value === 0 || value < wanted[index] ? samples[index].height + value : Infinity));
+    return minTwoPass(held, lengthsOf.get(roadId)!, PAIRED_FAR_GRADE)
+      .map((limit, index) => Math.max(0, Math.min(cap[index], limit - samples[index].height)));
+  };
+  const settle = () => {
+    eased.clear();
+    for (let pass = 0; pass < PAIRED_JOINT_PASSES; pass += 1) {
+      let moved = false;
+      for (const roadId of raises.keys()) {
+        const cap = baseCaps.get(roadId)!.slice();
+        if (carried.has(roadId)) {
+          eased.set(roadId, cap);
+          continue;
         }
-        const index = end === 0 ? 0 : cap.length - 1;
-        cap[index] = Math.min(cap[index], joint);
+        for (const end of [0, 1] as const) {
+          let joint = 0;
+          for (const link of joints.get(roadId)!) {
+            if (link.end !== end) continue;
+            const theirs = eased.get(link.other) ?? baseCaps.get(link.other);
+            const own = eased.get(roadId) ?? cap;
+            joint = Math.max(joint, theirs ? Math.min(endOf(own, end), endOf(theirs, link.otherEnd)) : 0);
+          }
+          const index = end === 0 ? 0 : cap.length - 1;
+          cap[index] = Math.min(cap[index], joint);
+        }
+        // A far raise is eased only out from where it is held: between, it is the other deck's
+        // line, and a limit on its own slope left the two 2.4 m apart coming off the hill.
+        const next = far.has(roadId) ? fromHeld(roadId, cap) : minTwoPass(cap, lengthsOf.get(roadId)!, PAIRED_EASE_GRADE);
+        const previous = eased.get(roadId);
+        if (!previous || next.some((value, index) => Math.abs(value - previous[index]) > 1e-4)) moved = true;
+        eased.set(roadId, next);
       }
-      const next = minTwoPass(cap, lengthsOf.get(roadId)!, PAIRED_EASE_GRADE);
-      const previous = eased.get(roadId);
-      if (!previous || next.some((value, index) => Math.abs(value - previous[index]) > 1e-4)) moved = true;
-      eased.set(roadId, next);
+      if (!moved) break;
     }
-    if (!moved) break;
+  };
+  settle();
+  // A far raise is for a deck that can take it: one held low part way, by a slip road or a
+  // deck that meets it there, came half way up and down again, a hump where there had been a
+  // sag. It goes back to what any other pair is raised by.
+  const halfway = [...far].filter((roadId) => Math.max(...eased.get(roadId)!) < Math.max(...raises.get(roadId)!) * PAIRED_FAR_REACHED);
+  if (halfway.length) {
+    for (const roadId of halfway) {
+      far.delete(roadId);
+      for (const [other, by] of carried) {
+        if (by !== roadId) continue;
+        carried.delete(other);
+        raises.delete(other);
+        baseCaps.delete(other);
+        joints.delete(other);
+      }
+      joints.set(roadId, joints.get(roadId)!.filter((link) => !raises.has(link.other) || link.other !== roadId));
+      const cap = baseCaps.get(roadId)!;
+      raises.get(roadId)!.forEach((value, index) => { if (value > PAIRED_MAX_RAISE) cap[index] = 0; });
+    }
+    settle();
   }
   for (const [roadId, values] of eased) {
     const deck = profiles.get(roadId)!;
-    deck.samples = deck.samples.map((sample, index) => (values[index] > 0 ? { ...sample, height: sample.height + values[index] } : sample));
+    deck.samples = deck.samples.map((sample, index) => (values[index] !== 0 ? { ...sample, height: sample.height + values[index] } : sample));
   }
   yield;
 }

@@ -8,6 +8,17 @@ detail lives in `logs/`; this is the standing summary.
 
 ## Repository
 
+- 2026-12-22: roads carried far over what they need are let down. Gullmarsplan's trunk road
+  peaked at 58 m and landed twenty metres over its hill, over a road it passes under; it
+  peaks at 46.5 now. A pass on the finished heights that only lowers, to what clears, lands
+  and joins (`overliftedRoads.ts`, [log](logs/2026-12-22-overlifted-roads.md)).
+- 2026-12-22: decks cut where they part. A slip road level with a motorway where it leaves
+  it was one deck sheet with it all the way, stretched between the two like a tent, up to
+  10 m high at Gullmarsplan and Gröndal. It is now cut where the two were last level
+  (`splitDivergingJob` in `bridgeDecks.ts`). Bridge
+  carriageways that sagged 2 to 8 m under their twins at Gröndal, Essingeleden and
+  Gullmarsplan are level with them. `road:survey` counts such banks
+  and pairs, and steps under a wheel ([log](logs/2026-12-22-decks-cut-where-they-part.md)).
 - 2026-12-22: precomputed areas are written under content-hashed names and cached for good,
   and the service worker drops cached areas and tiles their manifest has retired, so a
   returning player no longer keeps the first start area they ever loaded. Vercel compresses
