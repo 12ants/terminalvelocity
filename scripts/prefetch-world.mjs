@@ -27,7 +27,9 @@ const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
 // path-only fetch calls against its origin lets the unmodified production code work as
 // it does in the browser.
 async function loadProductionModules(offline) {
-  const server = await createServer({ appType: 'custom', server: { port: 0, strictPort: false } });
+  // This script writes under vendor/worldcache; watched, a new file there reaches Vite while
+  // the server is closing and prints an ERR_CLOSED_SERVER into the build log.
+  const server = await createServer({ appType: 'custom', server: { port: 0, strictPort: false, watch: { ignored: ['**/vendor/worldcache/**'] } } });
   await server.listen();
   const address = server.httpServer?.address();
   if (!address || typeof address === 'string') throw new Error('Vite dev server did not bind to a port');
