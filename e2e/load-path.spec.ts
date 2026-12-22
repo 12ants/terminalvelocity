@@ -14,9 +14,11 @@ test('the first load stands on the shipped ground, fetches no blob and no tile i
 
   // The blob form is switched off, so neither its GLB nor the Draco decoder it alone needs.
   expect(requests.filter((url) => /blobCharacter|draco_/.test(url))).toEqual([]);
-  // Hills defaults to Real: the start's ground ships with the game, and none is fetched from
-  // Mapterhorn for it.
-  expect(requests.some((url) => /worldcache\/elevation\//.test(url))).toBe(true);
+  // Hills defaults to Real: the start's ground ships with the game, baked where the release
+  // build has run and as terrain tiles where it has not, and none is fetched from Mapterhorn.
+  const baked = requests.some((url) => /worldcache\/areas\/nacka\.ground-/.test(url));
+  const tiles = requests.some((url) => /worldcache\/elevation\/13\//.test(url));
+  expect({ baked, tiles }).toEqual({ baked, tiles: !baked });
   expect(requests.filter((url) => /mapterhorn/.test(url))).toEqual([]);
   // The shipped tiles are read without waiting on openfreemap's TileJSON.
   expect(requests.filter((url) => /openfreemap\.org\/planet/.test(url))).toEqual([]);
@@ -44,7 +46,7 @@ test('a load at Hills 0 fetches no ground, and turning Hills up brings it back u
   // The flat world: feet on the landuse relief's few centimetres, and its elevation grid
   // ignored, so nothing to fetch or resample.
   await expect.poll(feetY, { timeout: 60_000 }).toBeLessThan(2);
-  expect(requests.filter((url) => /worldcache\/elevation\/|mapterhorn/.test(url))).toEqual([]);
+  expect(requests.filter((url) => /worldcache\/elevation\/|\.ground-|mapterhorn/.test(url))).toEqual([]);
 
   await page.keyboard.press('z');
   await page.getByRole('button', { name: 'World settings' }).click();
@@ -53,5 +55,5 @@ test('a load at Hills 0 fetches no ground, and turning Hills up brings it back u
   // The start stands some 31m over the sea on the surveyed ground; the snapshot loaded
   // flat had none to raise, so the same place is loaded again with it.
   await expect.poll(feetY, { timeout: 180_000 }).toBeGreaterThan(10);
-  expect(requests.some((url) => /worldcache\/elevation\//.test(url))).toBe(true);
+  expect(requests.some((url) => /worldcache\/elevation\/|nacka\.ground-/.test(url))).toBe(true);
 });

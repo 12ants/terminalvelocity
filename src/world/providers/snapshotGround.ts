@@ -20,8 +20,43 @@ import {
   type ElevationLoadOptions,
 } from './elevationSource';
 import { groundWorkerClient, type GroundWorkerClient } from './groundWorkerClient';
+import { lookupPrecomputedGround, streetsFingerprint } from './precomputedGround';
 
 type Attach = <T extends { elevation?: WorldElevation; roads?: readonly GradedRoad[] }>(data: T) => Promise<T>;
+
+/**
+ * `startSnapshotElevation` for a load that may be of a place whose ground was baked by the
+ * build: that ground where it is exactly the one wanted, the live one otherwise.
+ *
+ * The live load waits for the manifest to say there is none baked, so the tiles are not
+ * fetched for nothing. The map data's lookup reads the same manifest, once a session, so
+ * that is one request on the first load and none after.
+ */
+export function startPlaceElevation(
+  origin: LngLat,
+  center: LngLat,
+  radius: number,
+  corridor: { from: LngLat; to: LngLat; padMeters: number } | undefined,
+  signal: AbortSignal,
+  cellOrOptions: number | ElevationLoadOptions,
+  client: GroundWorkerClient = groundWorkerClient,
+): Attach {
+  const live = () => startSnapshotElevation(origin, center, radius, corridor, signal, cellOrOptions, client);
+  // A ribbon along a route is centred on wherever the bus is: never baked.
+  if (corridor) return live();
+  const { bounds, options } = snapshotElevationArea(origin, center, radius, corridor, cellOrOptions);
+  const starting = lookupPrecomputedGround(origin, bounds, options, signal)
+    .then((baked) => ({ baked, attach: baked || signal.aborted ? null : live() }));
+
+  return async (data) => {
+    const { baked, attach } = await untilAborted(starting, signal);
+    if (attach) return attach(data);
+    if (baked && streetsFingerprint(gradingStreets(data.roads ?? [])) === baked.streets) {
+      return { ...data, elevation: baked.elevation };
+    }
+    return live()(data);
+  };
+}
 
 /**
  * Starts loading the ground for the snapshot a provider is about to be asked for, so the

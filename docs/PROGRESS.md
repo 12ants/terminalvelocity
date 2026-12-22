@@ -2122,3 +2122,9 @@ the full suite surfaced (a devMode-gated test gap and a lazy-import timeout; see
   teleport's data stage: Gamla Stan 3.3 to 2.0 s and Sergels Torg 2.9 to 1.8 s at 20 Mbit/s,
   about half at 100 Mbit/s. `dist/` grows from 27 to 87 MB raw
   ([log](logs/2026-12-22-precompute-teleport-places.md)).
+- **2026-12-22: the six named places ship their graded ground.** The release build bakes it on
+  the Low, Coarse and Fine grids (`scripts/prefetch-world.mjs`, `providers/precomputedGround.ts`)
+  and a load there reads one 18 kB file (Low) instead of 5-10 terrain tiles (317-752 kB) it then
+  decodes, resamples and grades. Nacka, cold, 20 Mbit/s: ground 139 ms after the map data to
+  5 ms. Ultra, corridors and everywhere else still load live, as does any place whose lattice or
+  streets do not match ([log](logs/2026-12-22-precomputed-ground.md)).

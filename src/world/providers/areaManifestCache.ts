@@ -19,16 +19,25 @@ interface AreaManifestEntry {
   file: string;
 }
 
+/** A place's graded ground on one grid (precomputedGround.ts). */
+export interface GroundManifestEntry {
+  key: string;
+  streets: string;
+  file: string;
+}
+
 interface AreaManifest {
   generatedAt: string;
   entries: AreaManifestEntry[];
+  /** Absent from a manifest written before the ground was precomputed. */
+  grounds?: GroundManifestEntry[];
 }
 
 const MANIFEST_URL = '/worldcache/areas/manifest.json';
 
 let manifestPromise: Promise<AreaManifest | null> | null = null;
 
-function fetchManifest(): Promise<AreaManifest | null> {
+export function fetchAreaManifest(): Promise<AreaManifest | null> {
   if (manifestPromise) return manifestPromise;
   manifestPromise = (async () => {
     try {
@@ -59,7 +68,7 @@ export async function lookupPrecomputedArea(
   origin: LngLat,
   signal: AbortSignal,
 ): Promise<WorldData | null> {
-  const manifest = await fetchManifest();
+  const manifest = await fetchAreaManifest();
   if (!manifest) return null;
   const entry = manifest.entries.find((candidate) => candidate.key === key);
   if (!entry) return null;
