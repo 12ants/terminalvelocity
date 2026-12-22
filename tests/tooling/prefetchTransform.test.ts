@@ -24,10 +24,13 @@ describe('areaFileName', () => {
 
   it('is named so that vercel.json caches it for good, and its manifest not at all', () => {
     const { headers } = JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../vercel.json'), 'utf8')) as { headers: Array<{ source: string }> };
-    const source = headers.find((rule) => rule.source.startsWith('/worldcache/areas/'))!.source;
-    const pattern = new RegExp(`^${source.replace(/:file/, '')}$`);
-    expect(`/worldcache/areas/${areaFileName('sergels-torg', 'a')}`).toMatch(pattern);
-    expect('/worldcache/areas/manifest.json').not.toMatch(pattern);
+    const immutable = headers
+      .filter((rule) => rule.source.startsWith('/worldcache/areas/'))
+      .map((rule) => new RegExp(`^${rule.source.replace(':file', '')}$`));
+    const cachedForGood = (file: string) => immutable.some((pattern) => pattern.test(`/worldcache/areas/${file}`));
+    expect(cachedForGood(areaFileName('sergels-torg', 'a'))).toBe(true);
+    expect(cachedForGood('sergels-torg.ground-fine.c2d26fee240d.bin')).toBe(true);
+    expect(cachedForGood('manifest.json')).toBe(false);
   });
 });
 

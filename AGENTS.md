@@ -102,14 +102,16 @@ its own URL. Nothing is deployed by hand, and no credentials are needed locally.
 [`vercel.json`](vercel.json) holds the whole configuration:
 
 - `buildCommand` is `pnpm run build:release`: `prefetch-world --offline --emit world`
-  (precomputed `WorldData` for every map preset, from the committed tiles, into
-  `vendor/worldcache/areas/`, git-ignored) and then `vite build` into `dist/`. Run it
+  (precomputed `WorldData` for every map preset and graded ground for the six
+  `TELEPORT_LOCATIONS`, from the committed tiles, into `vendor/worldcache/areas/`,
+  git-ignored) and then `vite build` into `dist/`. Run it
   locally to check what Vercel will build.
 - `headers` keep the hashed `/assets/` immutable for a year and the committed tiles
   under `/worldcache/` for a day (only `pnpm prefetch:world` changes them). Vector tiles
   are sent as `application/octet-stream` because Vercel compresses that type and none of
   the protobuf ones (measured 2026-12-22). Files in `/worldcache/areas/` are named
-  `<slug>.<content hash>.json` and immutable for a year; the manifest naming them
+  after their content (`<slug>.<hash>.json`, `<slug>.ground-<detail>.<hash>.bin`) and
+  immutable for a year; the manifest naming them
   revalidates. Anything added there must be listed in that manifest: `prefetch-world` and
   `vendor/sw.js` both delete what it does not name.
 - **No rewrites, deliberately.** The game has no client routes. A single-page-app
@@ -211,7 +213,9 @@ preview grid in `src/world/previewWorld.ts`.
   code reads the grid's own `cellSize`, never `ELEVATION_CELL_SIZE`. The landuse relief
   (Height differences) is off by default since 2026-11-29. A snapshot's ground is fetched,
   decoded, resampled and graded under its streets in the ground worker
-  (`providers/snapshotGround.ts`, `ground.worker.ts`); the main thread only classes the
+  (`providers/snapshotGround.ts`, `ground.worker.ts`), or read whole from the release build's
+  baked file at a named place (`providers/precomputedGround.ts`: Low, Coarse and Fine, and
+  only on a match of origin, lattice and streets); the main thread only classes the
   streets (`terrain/gradedStreets.ts`), since that reads the renderer's road style tables.
 - **Grade separation is measured over the ground, not over the sea.** The road profile
   builder's 6% ramps, deck lifts and crossing clearances are in the relief frame
@@ -227,7 +231,7 @@ preview grid in `src/world/previewWorld.ts`.
   2026-11-07 to 2026-11-28, while the hilly world draws at about two thirds of the flat
   one's frame rate under software WebGL; Real again since), or when no elevation tile could
   be had, a snapshot has no elevation and every builder takes its old path;
-  `pnpm perf:build` (which cannot decode WebP in Node) builds that world, and its
+  `pnpm perf:build` (which decodes no WebP) builds that world, and its
   fingerprint is how a change is checked to leave it alone. The game's default is the hilly
   world, so a change is looked at with Hills on Real as well.
 - **Anything that animates in the world is a pure function of one clock**
