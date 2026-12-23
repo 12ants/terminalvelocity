@@ -114,8 +114,7 @@ const WATER_NORMAL_CHUNK = `
 /**
  * The sky every water material reflects, hung on the material's `userData` the same way
  * as its clock, so the per-build material is the only thing a lighting update has to
- * reach. Deliberately per material rather than one module-level colour: the World Editor
- * preview and the game can both be alive in one page, at different hours.
+ * reach.
  */
 const WATER_SKY_KEY = 'waterSky';
 

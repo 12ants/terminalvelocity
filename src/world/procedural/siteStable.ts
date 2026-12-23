@@ -6,7 +6,7 @@
  * all, at either the geometry (`building`) or semantic (`poi`) layer, so in practice the
  * procedural path is the one that fires today. The OSM-candidate matcher below is kept
  * anyway, against the plausible OSM vocabulary, for any `WorldData` source that does
- * carry it (a future direct-OSM path, or a hand-authored World Editor world).
+ * carry it (a future direct-OSM path).
  *
  * The procedural fallback reuses the exact deterministic-hash pattern `vegetation.ts`
  * uses to scatter trees (`hashed(seed, a, b)`, FNV-1a over a string plus two integers) —

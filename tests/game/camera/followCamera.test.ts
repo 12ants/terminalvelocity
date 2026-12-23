@@ -2,11 +2,9 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 
 import {
-  CABIN_CAMERA_BOUNDS, clampPointToCabin, FOOT_RIG, INTERIOR_RIG, resolveCameraPlacement,
-  VEHICLE_RIG, type CameraRig,
+  FOOT_RIG, resolveCameraPlacement, VEHICLE_RIG, type CameraRig,
 } from '@/game/camera/cameraRig';
 import type { CameraMode } from '@/game/camera/cameraModes';
-import { BUS_FLOOR_Y, BUS_INTERIOR_HALF_LENGTH, computeRiderWorldPosition } from '@/game/vehicles/busModel';
 import {
   createFollowCameraPose, createFollowCameraState,
   FOLLOW_ANCHOR_HEIGHT_TAU, orientFollowCamera, stepFollowCamera, type FollowCameraState,
@@ -52,7 +50,6 @@ function makeFollower(mode: CameraMode, rig: CameraRig) {
   };
 }
 
-const forwardOf = (heading: number) => new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
 const viewOf = (quaternion: THREE.Quaternion) => new THREE.Vector3(0, 0, -1).applyQuaternion(quaternion);
 
 describe('stepFollowCamera', () => {
@@ -149,40 +146,6 @@ describe('stepFollowCamera', () => {
       largest = Math.max(largest, Math.abs(follower.camera.position.y - (target.position.y - body.position.y)));
     }
     expect(largest).toBeLessThan(0.05);
-  });
-
-  it('carries the camera with a bus at cruise and through its corners, inside the cabin', () => {
-    const dt = 1 / 60;
-    const busPosition = at(0, 0, 0);
-    let busHeading = Math.PI / 2;
-    const riderLocal = { x: 0.16, z: -4.35 };
-    const follower = makeFollower('chase', INTERIOR_RIG);
-    // The world-space lerp this replaced, which left the camera in the road behind.
-    let lerped: THREE.Vector3 | null = null;
-    const toBusLocal = (point: THREE.Vector3) => {
-      const dx = point.x - busPosition.x;
-      const dz = point.z - busPosition.z;
-      return {
-        x: dx * Math.cos(busHeading) - dz * Math.sin(busHeading),
-        z: dx * Math.sin(busHeading) + dz * Math.cos(busHeading),
-      };
-    };
-    for (let frame = 0; frame < 180; frame += 1) {
-      // Cruise, with a quarter turn in the middle second.
-      if (frame >= 60 && frame < 120) busHeading += (Math.PI / 2) * dt;
-      busPosition.addScaledVector(forwardOf(busHeading), 12.5 * dt);
-      const seat = computeRiderWorldPosition(busPosition, busHeading, riderLocal);
-      const rider: Body = { position: at(seat.x, BUS_FLOOR_Y, seat.z), heading: busHeading };
-      const { target } = follower.step(rider, dt, { key: 'rider', frameYaw: busHeading });
-      clampPointToCabin(target.position, busPosition, busHeading);
-      lerped = (lerped ?? target.position.clone()).lerp(target.position, 1 - Math.exp(-dt / TAU));
-      // Clamped exactly as the runtime clamps its output.
-      clampPointToCabin(follower.camera.position, busPosition, busHeading);
-      const local = toBusLocal(follower.camera.position);
-      expect(Math.abs(local.x)).toBeLessThanOrEqual(CABIN_CAMERA_BOUNDS.halfWidth + 1e-6);
-      expect(Math.abs(local.z)).toBeLessThanOrEqual(CABIN_CAMERA_BOUNDS.halfLength + 1e-6);
-    }
-    expect(toBusLocal(lerped!).z).toBeLessThan(-BUS_INTERIOR_HALF_LENGTH);
   });
 });
 

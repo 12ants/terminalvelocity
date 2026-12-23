@@ -127,6 +127,10 @@ describe('render options', () => {
     expect(groundCellSizeFor({ groundDetail: 'fine', terrain: REAL })).toBe(COARSE_INNER_ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'ultra', terrain: REAL })).toBe(ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'fine', terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } })).toBeNull();
+    // The tiers' presets: Performance and Balanced low, High ultra.
+    for (const [tier, cell] of [['performance', LOW_ELEVATION_CELL_SIZE], ['balanced', LOW_ELEVATION_CELL_SIZE], ['high', ELEVATION_CELL_SIZE]] as const) {
+      expect(groundCellSizeFor(applyQualityPreset({ ...DEFAULT_RENDER_OPTIONS, terrain: REAL }, tier))).toBe(cell);
+    }
     expect(groundGridSpecFor({ groundDetail: 'coarse', terrain: REAL })).toMatchObject({
       outerCellSize: 32,
       innerCellSize: 16,

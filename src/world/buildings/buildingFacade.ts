@@ -281,8 +281,7 @@ const NAMED_MAX_LIGHTNESS = 0.8;
 
 /**
  * A mapped wall colour as the hex a facade is painted with, or null when `raw` is not
- * a colour. Hex passes through exactly — it is either an OSM tag someone measured or a
- * colour picked in the World Editor, and neither should be second-guessed. A CSS name
+ * a colour. Hex passes through exactly: it is an OSM tag someone measured. A CSS name
  * is graded: the garish primaries become pigments (FACADE_PIGMENTS) and every other
  * name is clamped into NAMED_* so `lime` or `magenta` still reads as painted plaster.
  */

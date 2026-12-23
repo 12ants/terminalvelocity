@@ -464,7 +464,7 @@ describe('Stockholm wall colours', () => {
     expect(hsl(gradeFacadeColour('yellow')!).s).toBeLessThan(0.55);
   });
 
-  it('passes explicit hex through exactly, including World Editor picks outside the named bounds', () => {
+  it('passes explicit hex through exactly, even outside the named bounds', () => {
     expect(gradeFacadeColour('#A05A44')).toBe('#A05A44');
     expect(gradeFacadeColour('a05a44')).toBe('#A05A44');
     expect(gradeFacadeColour('abc')).toBe('#AABBCC');

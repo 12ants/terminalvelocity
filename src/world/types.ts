@@ -141,7 +141,7 @@ export interface WorldArea {
   cover?: string;
   rings: LocalPoint[][];
   /** Multiplier on the trees this landuse kind is scattered with (see vegetation.ts),
-   * 0..2. Absent means 1. No provider sets it; the World Editor's rules do. */
+   * 0..2. Absent means 1. No provider sets it; the world generation settings do. */
   treeDensity?: number;
   /** Water only: per ring, which edges have more water beyond them rather than a shore, edge
    * `i` running from vertex `i` to the next. A polygon cut at a tile seam goes on in the

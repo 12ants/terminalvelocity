@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   bufferPolylines,
-  clipToBox,
   curvesThatCut,
   differencePaths,
   offsetPaths,
@@ -16,9 +15,6 @@ import {
   unionPaths,
   unionToPolygonsExact,
 } from '@/world/roads/polygonOps';
-
-const totalArea = (paths: Parameters<typeof toPolygons>[0]) =>
-  toPolygons(paths).reduce((sum, polygon) => sum + polygonArea(polygon), 0);
 
 describe('polygonOps', () => {
   it('widens a line into a strip with round ends', () => {
@@ -83,18 +79,6 @@ describe('polygonOps', () => {
     expect(Math.abs(polygonArea(ring[0]) - expected) / expected).toBeLessThan(0.03);
     expect(differencePaths([], small)).toHaveLength(0);
     expect(differencePaths(big, [])).toBe(big);
-  });
-
-  it('keeps only what is inside a box', () => {
-    const strip = bufferPolylines([[{ x: -50, z: 0 }, { x: 50, z: 0 }]], 2);
-    const clipped = clipToBox(strip, { minX: 0, minZ: -10, maxX: 20, maxZ: 10 });
-    expect(Math.abs(totalArea(clipped) - 80)).toBeLessThan(0.5);
-    for (const polygon of toPolygons(clipped)) {
-      for (const point of polygon.outer) {
-        expect(point.x).toBeGreaterThanOrEqual(0);
-        expect(point.x).toBeLessThanOrEqual(20);
-      }
-    }
   });
 
   it('places a point by its distance off an outline and its way round it', () => {

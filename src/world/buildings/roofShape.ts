@@ -142,34 +142,6 @@ function roundRoofUse(building: WorldBuilding): boolean {
 }
 
 /**
- * Upper bound on how far a building's roof can reach above its height, from cheap tests
- * alone: anything that could be pitched gets the tallest ridge its class can produce.
- */
-export function roofRiseBound(building: WorldBuilding): number {
-  const explicit = explicitRoofShape(building);
-  if (explicit === 'flat' || explicit === 'other') return 0;
-  if (explicit === 'pyramidal') return PITCHED_EAVE_LIFT + SPIRE_MAX_RISE;
-  if (explicit === 'round') return PITCHED_EAVE_LIFT + ROUND_MAX_RISE;
-  if (explicit !== null) return PITCHED_EAVE_LIFT + PITCHED_MAX_RISE;
-  if (isWorshipBuilding(building)) return PITCHED_EAVE_LIFT + SPIRE_MAX_RISE;
-  if (roundRoofUse(building)) return PITCHED_EAVE_LIFT + ROUND_MAX_RISE;
-  if (building.height <= PITCHED_MAX_HEIGHT) return PITCHED_EAVE_LIFT + PITCHED_MAX_RISE;
-  if (
-    building.height >= MANSARD_MIN_HEIGHT
-    && building.height <= MANSARD_MAX_HEIGHT
-    && building.rings.length === 1
-    && building.rings[0]
-    && building.rings[0].length >= 3
-  ) {
-    const area = polygonArea(building.rings[0]);
-    if (area >= MANSARD_MIN_AREA && area <= MANSARD_MAX_AREA) {
-      return PITCHED_EAVE_LIFT + MANSARD_MAX_RISE;
-    }
-  }
-  return 0;
-}
-
-/**
  * The roof a building gets. A mapped `roof:shape` is honoured where the footprint can
  * carry it (anything unrecognised stays flat); otherwise:
  * - Worship buildings get a pyramidal spire (compact footprints) or gabled roof.

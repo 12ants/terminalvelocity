@@ -847,7 +847,7 @@ export interface ThreeWorld {
   getTunnelPlan(): TunnelPlan | null;
   /**
    * The rail lines the committed build laid, as it laid them: a tunnel trimmed to its
-   * mouths (trimTunnelInterior), under the ids getRoadElevationProfiles has their heights
+   * mouths, under the ids getRoadElevationProfiles has their heights
    * by. What a train runs on. Empty before the first roads-on build.
    */
   getRailways(): readonly WorldRailway[];

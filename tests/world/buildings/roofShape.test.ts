@@ -5,9 +5,7 @@ import {
   inferRoofShape,
   PITCHED_EAVE_LIFT,
   PITCHED_MAX_OVERHANG,
-  PITCHED_MAX_RISE,
   planRoof,
-  roofRiseBound,
   type LinearColor,
   type PitchedRoofData,
 } from '@/world/buildings/roofShape';
@@ -131,14 +129,6 @@ describe('which buildings get a pitched roof', () => {
     }
     expect(gabled / 400).toBeGreaterThan(0.6);
     expect(gabled / 400).toBeLessThan(0.8);
-  });
-
-  it('bounds the rise of anything that could be pitched, and nothing else', () => {
-    expect(roofRiseBound(house('villa', rectangle(10, 8)))).toBeGreaterThanOrEqual(PITCHED_MAX_RISE + PITCHED_EAVE_LIFT);
-    expect(roofRiseBound(house('block', rectangle(10, 8), 19))).toBe(0);
-    expect(roofRiseBound(house('flat', rectangle(10, 8), 5, { appearance: { roofShape: 'flat' } }))).toBe(0);
-    expect(roofRiseBound(house('church', rectangle(30, 14), 18, { appearance: { roofShape: 'gabled' } })))
-      .toBeGreaterThanOrEqual(PITCHED_MAX_RISE);
   });
 });
 

@@ -329,25 +329,6 @@ export interface BusModel {
   dispose(): void;
 }
 
-/**
- * Serialises the bus model to a glTF 2.0 JSON string. All meshes, materials, and
- * canvas-based textures are baked into the document; non-mesh objects (lights, groups
- * without geometry) are omitted because glTF has no equivalent for them.
- */
-export async function exportBusModelToGLTF(model: BusModel): Promise<string> {
-  const { exportObject3D } = await import('./exportObject3D');
-  return (await exportObject3D(model.group, 'gltf')).blob.text();
-}
-
-/**
- * Serialises the bus model to a glTF 2.0 binary (.glb) ArrayBuffer. Suitable for
- * writing to a file or feeding to a 3D engine that prefers the binary container.
- */
-export async function exportBusModelToGLB(model: BusModel): Promise<ArrayBuffer> {
-  const { exportObject3D } = await import('./exportObject3D');
-  return (await exportObject3D(model.group, 'glb')).blob.arrayBuffer();
-}
-
 interface DisplayCanvas {
   canvas: HTMLCanvasElement;
   context: CanvasRenderingContext2D | null;

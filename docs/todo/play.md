@@ -117,7 +117,7 @@ a `logs/` entry.
   internals, including parking a hidden bus at y=-1000 because bodies cannot be disabled.
   It belongs in `physics/rigidBody.ts` as a real body type.
 - Backlog item 15's stable/tranquilizer/horse landed only as pure, unit-tested logic:
-  `src/world/procedural/siteStable.ts`, `src/world/stableStructure.ts`,
+  `src/world/procedural/siteStable.ts`,
   `src/game/vehicles/horseBody.ts`, `src/story/storyRuntime.ts`, and
   `src/story/projects/stable-quest.json`. **The horse half is now wired** — a `horse`
   `PlayerMode`, `loadHorseModel`, `HORSE_RIG`, mount/dismount, gaits, and a refusal to

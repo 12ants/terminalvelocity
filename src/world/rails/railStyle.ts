@@ -4,7 +4,7 @@
  * lifts it by (railAsRoad) and nothing else stands in.
  */
 import { createSpatialGrid } from '@/world/spatialGrid';
-import type { LocalPoint, WorldRailway, WorldRoad } from '@/world/types';
+import type { WorldRailway, WorldRoad } from '@/world/types';
 
 /** Standard gauge: the mainline, the tunnelbana, the light rail and the trams. */
 const STANDARD_GAUGE = 1.435;
@@ -84,48 +84,5 @@ export function createRailCorridorTest(rails: readonly WorldRailway[]): (x: numb
       const t = lengthSq > 1e-12 ? Math.min(1, Math.max(0, ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSq)) : 0;
       return Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z) <= segment.half;
     });
-  };
-}
-
-/** How much of a rail tunnel at each end is kept as it was mapped: the mouth, its cutting's
- * reach into the tagged way where the ground over it is thin, and the dig's ramp. */
-export const RAIL_MOUTH_REACH = 200;
-
-/** The point `along` a polyline. */
-function pointAt(points: readonly LocalPoint[], along: number): LocalPoint {
-  let travelled = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const a = points[index - 1];
-    const b = points[index];
-    const span = Math.hypot(b.x - a.x, b.z - a.z);
-    if (travelled + span >= along) {
-      const t = span > 0 ? (along - travelled) / span : 0;
-      return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
-    }
-    travelled += span;
-  }
-  return points[points.length - 1];
-}
-
-/**
- * A rail tunnel with its middle taken out: each end's RAIL_MOUTH_REACH as it was mapped, and
- * one straight segment under the ground between them. Only a rail tunnel's mouths are built
- * (the tunnel planner's mouthOnly), and profiled whole for their sake, the subway's
- * kilometres under the centre were most of what rails added to a central build. Nothing
- * of the middle is drawn or stood on, so where it runs changes nothing anyone sees.
- */
-export function trimTunnelInterior(rail: WorldRailway): WorldRailway {
-  if (rail.structure !== 'tunnel' || rail.points.length < 3) return rail;
-  const distances = [0];
-  for (let index = 1; index < rail.points.length; index += 1) {
-    distances.push(distances[index - 1] + Math.hypot(rail.points[index].x - rail.points[index - 1].x, rail.points[index].z - rail.points[index - 1].z));
-  }
-  const length = distances[distances.length - 1];
-  if (length <= RAIL_MOUTH_REACH * 2) return rail;
-  const head = rail.points.filter((_, index) => distances[index] < RAIL_MOUTH_REACH);
-  const tail = rail.points.filter((_, index) => distances[index] > length - RAIL_MOUTH_REACH);
-  return {
-    ...rail,
-    points: [...head, pointAt(rail.points, RAIL_MOUTH_REACH), pointAt(rail.points, length - RAIL_MOUTH_REACH), ...tail],
   };
 }

@@ -106,7 +106,7 @@ export function buildRoadGeometry(
   // `terrain` array. A caller building geometry for many roads against one terrain
   // profile — the normal world-build case — builds this once and passes it through
   // rather than paying to rebuild it on every road. Falls back to indexing `terrain`
-  // itself so a caller that only has the plain array (tests, the World Editor preview)
+  // itself so a caller that only has the plain array (tests)
   // still gets a spatial index rather than the old per-point linear scan.
   terrainIndex?: TerrainIndex,
 ): THREE.BufferGeometry {

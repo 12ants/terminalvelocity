@@ -95,11 +95,6 @@ export function channelNameFor(room: string): string {
   return `${CHANNEL_PREFIX}${room}`;
 }
 
-/** The room a channel name stands for, or null for a channel that is not one of ours. */
-export function roomOfChannel(channel: string): string | null {
-  return channel.startsWith(CHANNEL_PREFIX) ? normalizeRoom(channel.slice(CHANNEL_PREFIX.length)) : null;
-}
-
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }

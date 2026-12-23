@@ -113,7 +113,7 @@ interface StoreyGrid {
 
 /**
  * How many storeys a building of `height` has, and how tall each is. An explicit
- * `levels` (OSM `building:levels`, kept in step with height by the World Editor) wins
+ * `levels` (OSM `building:levels`) wins
  * over the OMT estimate. Null when the two cannot describe a real building.
  */
 export function resolveStoreys(height: number, levels?: number): StoreyGrid | null {

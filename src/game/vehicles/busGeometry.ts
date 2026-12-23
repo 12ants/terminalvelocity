@@ -89,11 +89,6 @@ export function computeMaxSteerAngle(wheelbase: number, minTurnRadius: number): 
   return Math.atan(wheelbase / minTurnRadius);
 }
 
-/** Inverse of computeMaxSteerAngle: the rear-axle turn radius a given lock implies. */
-export function computeMinTurnRadius(wheelbase: number, maxSteerAngle: number): number {
-  return wheelbase / Math.tan(maxSteerAngle);
-}
-
 export const BUS_DIMENSIONS: BusDimensions = {
   length: HALF_LENGTH * 2,
   width: HALF_WIDTH * 2,
@@ -170,51 +165,6 @@ export function computeAckermannAngles(
     : { left: -outerAngle, right: -innerAngle };
 }
 
-/** A position and heading in the world's local (x, z) plane. Heading follows the
- * renderer's convention: forward is (sin(heading), 0, cos(heading)). */
-export interface VehiclePose {
-  x: number;
-  z: number;
-  heading: number;
-}
-
-/**
- * One kinematic-bicycle-model integration step: advances the vehicle's REAR axle by
- * `speed * dt` along its current heading, and turns that heading at the rate a front
- * wheel steered by `steerAngle` (relative to the body) would impose — the standard
- * relation yaw-rate = (speed / wheelbase) * tan(steerAngle).
- *
- * This is the ground truth for what "the rear axle cuts inside the front axle" means: it
- * is the rear axle, not the front, whose position is being integrated directly, and the
- * front axle (frontAxleFromRear below) simply sits one wheelbase ahead of it along the
- * body's own heading — never sampled from the road a wheelbase back, which is why it
- * ends up outside the rear axle's own path through a constant-radius turn (see
- * busGeometry.test.ts).
- */
-export function stepBicycleModel(
-  rear: VehiclePose,
-  steerAngle: number,
-  speed: number,
-  wheelbase: number,
-  dt: number,
-): VehiclePose {
-  const yawRate = (speed / wheelbase) * Math.tan(steerAngle);
-  const heading = rear.heading + yawRate * dt;
-  return {
-    x: rear.x + Math.sin(rear.heading) * speed * dt,
-    z: rear.z + Math.cos(rear.heading) * speed * dt,
-    heading,
-  };
-}
-
-/** The front axle position implied by a rear axle pose and the body's wheelbase. */
-export function frontAxleFromRear(rear: VehiclePose, wheelbase: number): { x: number; z: number } {
-  return {
-    x: rear.x + Math.sin(rear.heading) * wheelbase,
-    z: rear.z + Math.cos(rear.heading) * wheelbase,
-  };
-}
-
 /**
  * How far along its own +x (its left) the bus runs off its route's centreline to keep to
  * `side`: right of it where traffic keeps right, left where it keeps left. Only ever the
@@ -223,34 +173,4 @@ export function frontAxleFromRear(rear: VehiclePose, wheelbase: number): { x: nu
  */
 export function laneShift(side: DrivingSide, offset: number): number {
   return side === 'left' ? offset : -offset;
-}
-
-/**
- * Offsets a sampled road point sideways by `laneOffset` along the local perpendicular of
- * `heading`, giving one axle's position on its own side of the carriageway. Pure version
- * of the offset terminalVelocityRuntime applies to keep an 11m bus from straddling both lanes of the
- * road it is routed down.
- */
-export function offsetAlongHeading(
-  point: { x: number; z: number },
-  heading: number,
-  laneOffset: number,
-): VehiclePose {
-  return {
-    x: point.x + Math.cos(heading) * laneOffset,
-    z: point.z - Math.sin(heading) * laneOffset,
-    heading,
-  };
-}
-
-/** Body centre and heading implied by a front and rear axle pose — the midpoint of the
- * chord between them, facing from rear to front. Falls back to the front pose's own
- * heading when the two axles coincide (nothing to take a heading from). */
-export function chassisPoseFromAxles(front: VehiclePose, rear: VehiclePose): VehiclePose {
-  const span = Math.hypot(front.x - rear.x, front.z - rear.z);
-  return {
-    x: (front.x + rear.x) / 2,
-    z: (front.z + rear.z) / 2,
-    heading: span > 1e-6 ? Math.atan2(front.x - rear.x, front.z - rear.z) : front.heading,
-  };
 }

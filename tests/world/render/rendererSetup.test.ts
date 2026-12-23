@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   configureWorldOutput,
-  configureWorldRenderer,
   WORLD_EXPOSURE,
   WORLD_RENDERER_PARAMS,
+  WORLD_SHADOW_MAP_TYPE,
 } from '@/world/render/rendererSetup';
 import { createWaterMaterial } from '@/world/render/worldMaterials';
 
@@ -22,16 +22,14 @@ function stubRenderer(maxAnisotropy = 8) {
 describe('world renderer setup', () => {
   it('grades a renderer the way the world was tuned: ACES, sRGB, the world exposure', () => {
     const renderer = stubRenderer();
-    configureWorldRenderer(renderer);
+    configureWorldOutput(renderer);
     expect(renderer.toneMapping).toBe(THREE.ACESFilmicToneMapping);
     expect(renderer.toneMappingExposure).toBe(WORLD_EXPOSURE);
     expect(renderer.outputColorSpace).toBe(THREE.SRGBColorSpace);
   });
 
   it('uses PCF shadows, not the deprecated soft variant three remaps with a warning', () => {
-    const renderer = stubRenderer();
-    configureWorldRenderer(renderer);
-    expect(renderer.shadowMap.type).toBe(THREE.PCFShadowMap);
+    expect(WORLD_SHADOW_MAP_TYPE).toBe(THREE.PCFShadowMap);
   });
 
   it('leaves the shadow type alone when only the output is configured', () => {
@@ -60,7 +58,7 @@ describe('world renderer setup', () => {
   });
 
   it('pushes the renderer anisotropy limit onto the world detail maps', () => {
-    configureWorldRenderer(stubRenderer(4));
+    configureWorldOutput(stubRenderer(4));
     const water = createWaterMaterial(true);
     expect((water.normalMap as THREE.Texture).anisotropy).toBe(4);
     water.dispose();

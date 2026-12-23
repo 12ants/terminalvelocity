@@ -57,20 +57,6 @@ export type FacadeDoorRecord = Omit<DoorPlacement, 'wallIndex'> & {
   style: DoorStyle;
 };
 
-interface ParentDoorPlacement extends DoorPlacement {
-  partId: string;
-}
-
-interface ParentDoorSelection {
-  doors: ParentDoorPlacement[];
-  outcome: DoorOutcome;
-}
-
-interface DoorParentCandidate {
-  parentId: string;
-  parts: Array<{ partId: string; walls: DoorWallCandidate[] }>;
-}
-
 export const DEFAULT_DOOR_WIDTH = 1.1;
 export const DEFAULT_DOOR_HEIGHT = 2.2;
 export const DEFAULT_DOOR_BOTTOM = 0.02;
@@ -235,78 +221,6 @@ export function selectBuildingDoors(input: {
     doors: [],
     outcome: input.entrances.length > 0 ? 'invalid' : 'omitted',
   };
-}
-
-/** Flatten all parts for one parent so feature order cannot choose the winning wall. */
-export function selectParentDoors(input: {
-  parts: Array<{ partId: string; walls: DoorWallCandidate[] }>;
-  entrances: DoorPoint[];
-  detail: 'balanced' | 'rich';
-  parentId?: string;
-}): ParentDoorSelection {
-  const wallOwners: Array<{ partId: string; wallIndex: number }> = [];
-  const walls: DoorWallCandidate[] = [];
-  for (const part of input.parts) {
-    part.walls.forEach((candidate, wallIndex) => {
-      walls.push(candidate);
-      wallOwners.push({ partId: part.partId, wallIndex });
-    });
-  }
-  const selection = selectBuildingDoors({
-    walls,
-    entrances: input.entrances,
-    detail: input.detail,
-    parentId: input.parentId,
-  });
-  return {
-    outcome: selection.outcome,
-    doors: selection.doors.map(door => ({
-      ...door,
-      partId: wallOwners[door.wallIndex].partId,
-      wallIndex: wallOwners[door.wallIndex].wallIndex,
-    })),
-  };
-}
-
-/** Assign each rendered entrance to one parent before per-parent door selection. */
-export function assignEntrancesToParents(
-  parents: DoorParentCandidate[],
-  entrances: DoorPoint[],
-): Map<string, DoorPoint[]> {
-  const assignments = new Map<string, DoorPoint[]>();
-  const parentIds = new Set(parents.map(parent => parent.parentId));
-  const assign = (parentId: string, entrance: DoorPoint) => {
-    const points = assignments.get(parentId) ?? [];
-    points.push(entrance);
-    assignments.set(parentId, points);
-  };
-
-  for (const entrance of entrances) {
-    if (entrance.parentId) {
-      if (parentIds.has(entrance.parentId)) assign(entrance.parentId, entrance);
-      continue;
-    }
-    let best: { parentId: string; distance: number } | null = null;
-    for (const parent of parents) {
-      for (const part of parent.parts) {
-        for (const wall of part.walls) {
-          if (!isEligible(wall)) continue;
-          const projection = projectPointToWall(entrance, wall);
-          if (!projection) continue;
-          if (
-            !best ||
-            projection.distance < best.distance - 1e-9 ||
-            (Math.abs(projection.distance - best.distance) <= 1e-9 &&
-              parent.parentId.localeCompare(best.parentId) < 0)
-          ) {
-            best = { parentId: parent.parentId, distance: projection.distance };
-          }
-        }
-      }
-    }
-    if (best) assign(best.parentId, entrance);
-  }
-  return assignments;
 }
 
 /** Three fixed size tiers a glazed door pane can land on — a small transom near the

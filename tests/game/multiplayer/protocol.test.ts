@@ -14,7 +14,6 @@ import {
   parseChatPayload,
   parseState,
   parseStatePayload,
-  roomOfChannel,
   vehicleTarget,
   VEHICLE_TARGET,
   type PeerState,
@@ -53,13 +52,8 @@ describe('room codes', () => {
     expect(normalizeRoom(42 as unknown as string)).toBeNull();
   });
 
-  it('round-trips the channel name', () => {
+  it('names the channel of a room', () => {
     expect(channelNameFor('nacka')).toBe('presence-tv-nacka');
-    expect(roomOfChannel('presence-tv-nacka')).toBe('nacka');
-    expect(roomOfChannel('presence-tv-NACKA')).toBe('nacka');
-    expect(roomOfChannel('presence-other')).toBeNull();
-    expect(roomOfChannel('presence-tv-')).toBeNull();
-    expect(roomOfChannel('presence-tv-bad room')).toBeNull();
   });
 
   it('names the client events Apinator requires', () => {

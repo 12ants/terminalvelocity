@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  assignEntrancesToParents,
   glassPaneForDoor,
   projectPointToWall,
   selectBuildingDoors,
-  selectParentDoors,
   snapDoorCenter,
   type DoorWallCandidate,
 } from '@/world/buildings/doorPlacement';
@@ -166,69 +164,6 @@ describe('selectBuildingDoors', () => {
       walls: [wall({ minHeight: 2 })],
     });
     expect(result).toEqual({ doors: [], outcome: 'omitted' });
-  });
-});
-
-describe('selectParentDoors', () => {
-  it('chooses mapped and fallback walls across every part of one parent', () => {
-    const mapped = selectParentDoors({
-      detail: 'balanced',
-      entrances: [{ id: 'mapped', x: 22, y: 0.1 }],
-      parts: [
-        { partId: 'short', walls: [wall({ width: 8, endX: 8 })] },
-        { partId: 'long', walls: [wall({ startX: 20, endX: 34, width: 14 })] },
-      ],
-    });
-    expect(mapped.doors).toEqual([
-      expect.objectContaining({ partId: 'long', wallIndex: 0, source: 'mapped' }),
-    ]);
-
-    const fallback = selectParentDoors({
-      detail: 'balanced',
-      entrances: [],
-      parts: [
-        { partId: 'short', walls: [wall({ width: 8, endX: 8 })] },
-        { partId: 'long', walls: [wall({ startX: 20, endX: 34, width: 14 })] },
-      ],
-    });
-    expect(fallback.doors).toEqual([
-      expect.objectContaining({ partId: 'long', wallIndex: 0, source: 'fallback' }),
-    ]);
-  });
-
-  it('assigns unparented entrances to the globally nearest parent wall', () => {
-    const assignments = assignEntrancesToParents(
-      [
-        { parentId: 'far', parts: [{ partId: 'far-part', walls: [wall()] }] },
-        {
-          parentId: 'near',
-          parts: [{ partId: 'near-part', walls: [wall({ startY: 3, endY: 3 })] }],
-        },
-      ],
-      [{ id: 'entrance', x: 5, y: 2.8 }],
-    );
-
-    expect(assignments.get('near')?.map(point => point.id)).toEqual(['entrance']);
-    expect(assignments.has('far')).toBe(false);
-  });
-
-  it('ignores an ineligible nearer parent when assigning an unparented entrance', () => {
-    const assignments = assignEntrancesToParents(
-      [
-        {
-          parentId: 'raised',
-          parts: [{ partId: 'raised-part', walls: [wall({ minHeight: 1 })] }],
-        },
-        {
-          parentId: 'ground',
-          parts: [{ partId: 'ground-part', walls: [wall({ startY: 1.5, endY: 1.5 })] }],
-        },
-      ],
-      [{ id: 'entrance', x: 5, y: 0.1 }],
-    );
-
-    expect(assignments.get('ground')?.map(point => point.id)).toEqual(['entrance']);
-    expect(assignments.has('raised')).toBe(false);
   });
 });
 
