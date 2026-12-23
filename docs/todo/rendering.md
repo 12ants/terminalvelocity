@@ -63,7 +63,9 @@ a `logs/` entry.
   buildings and lamps on the quay have no reflection.
 - From the light, water, buildings and greenery review
   (2026-12-23, `docs/logs/2026-12-23-walls-and-shores-at-night.md`):
-  - **The sky has no clouds**: by day half of most frames is a plain gradient.
+  - ~~**The sky has no clouds**~~ Done 2026-12-23 ([log](../logs/2026-12-23-clouds.md)). Open
+    from it: their shadows on the ground, their reflection in water and glass, weather that
+    changes how much cloud there is, and their cost on a real GPU.
   - **A shore is drawn across open water** south-east of Gamla Stan (about 18.079, 59.322):
     a straight band of foam and shallows, probably where two mapped waters meet.
   - **A gravel path away from the lamps is pale at night**: it takes the whole flat fill,

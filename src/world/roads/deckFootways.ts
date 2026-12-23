@@ -60,6 +60,15 @@ const FOLLOW_STEP = 4;
  * profile is held to, roadElevationProfile.ts's PATH_ELEVATION_MAX_SLOPE), and a flight. */
 const PATH_GRADE = 0.12;
 const STEPS_GRADE = 0.5;
+/** And down to a street that a footbridge only crosses: at a path's steepest it dropped a
+ * metre and a half to the kerb and climbed straight back. */
+const CROSSING_GRADE = 0.05;
+/** Where it starts and stops being laid on the street a path turns onto its own grade over
+ * this much either way, metres: at one sample it broke from level to a path's steepest, and
+ * where it ran by a dipping street for a few metres the two breaks made a V. */
+const ROUNDED = 10;
+/** This near its grade a path is on the ground, metres. */
+const LANDED = 0.05;
 /** A node moved by less than this moves nothing else, metres. */
 const SETTLED = 0.03;
 /** Two ways within this in height where they share a point are joined there. */
@@ -87,7 +96,7 @@ type Anchors = Map<number, number>;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** `samples` with one at least every FOLLOW_STEP metres. */
-function densified(samples: readonly RoadElevationSample[]): RoadElevationSample[] {
+export function densified(samples: readonly RoadElevationSample[]): RoadElevationSample[] {
   const out: RoadElevationSample[] = [samples[0]];
   for (let index = 1; index < samples.length; index += 1) {
     const a = samples[index - 1];
@@ -119,6 +128,8 @@ export function easeToAnchors(
   anchors: ReadonlyMap<number, number>,
   slope: number,
   floors: readonly number[],
+  /** The slope up from one anchor in particular. */
+  riseAt: (anchor: number) => number = () => slope,
 ): number[] {
   if (!anchors.size) return heights.slice();
   const order = [...anchors.keys()].sort((a, b) => a - b);
@@ -132,15 +143,49 @@ export function easeToAnchors(
     const after = next < order.length ? order[next] : -1;
     for (const at of [before, after]) {
       if (at < 0) continue;
-      const reach = slope * Math.abs(along[at] - along[index]);
-      low = Math.max(low, anchors.get(at)! - reach);
-      high = Math.min(high, anchors.get(at)! + reach);
+      const run = Math.abs(along[at] - along[index]);
+      low = Math.max(low, anchors.get(at)! - slope * run);
+      high = Math.min(high, anchors.get(at)! + riseAt(at) * run);
     }
     if (low > high) {
       const span = along[after] - along[before];
       return lerp(anchors.get(before)!, anchors.get(after)!, span > 1e-9 ? (along[index] - along[before]) / span : 0);
     }
     return Math.max(Math.min(high, Math.max(low, height)), Math.min(floors[index], high));
+  });
+}
+
+/** `heights` as a running mean over ROUNDED either way wherever it is not `held` and an
+ * easing is under way (`moved`), never under `floors`; drawn in toward what is held so it
+ * still meets it. */
+export function roundEasing(
+  along: readonly number[],
+  heights: readonly number[],
+  held: ReadonlySet<number>,
+  moved: (index: number) => boolean,
+  floors: readonly number[],
+): number[] {
+  const order = [...held].sort((a, b) => a - b);
+  let next = 0;
+  return heights.map((height, index) => {
+    while (next < order.length && order[next] < index) next += 1;
+    if (order[next] === index || !moved(index)) return height;
+    // No wider than the nearest held one is far, or the end of the path.
+    let reach = Math.min(ROUNDED, along[index] - along[0], along[along.length - 1] - along[index]);
+    if (next > 0) reach = Math.min(reach, along[index] - along[order[next - 1]]);
+    if (next < order.length) reach = Math.min(reach, along[order[next]] - along[index]);
+    if (reach < 1e-6) return height;
+    let area = 0;
+    let from = index;
+    while (from > 0 && along[from - 1] > along[index] - reach) from -= 1;
+    const at = (metre: number, start: number) => {
+      let s = start;
+      while (s < along.length - 2 && along[s + 1] < metre) s += 1;
+      const span = along[s + 1] - along[s];
+      return lerp(heights[s], heights[s + 1], span > 1e-9 ? Math.max(0, Math.min(1, (metre - along[s]) / span)) : 0);
+    };
+    for (let step = 0; step <= 8; step += 1) area += at(along[index] - reach + (reach * step) / 4, Math.max(0, from - 1)) * (step === 0 || step === 8 ? 0.5 : 1);
+    return Math.max(area / 8, Math.min(floors[index], height));
   });
 }
 
@@ -230,6 +275,8 @@ export function* layDeckFootwaysJob(
 
   // Each path along a lifted street, and where on it it takes the street's height.
   const anchored = new Map<string, Anchors>();
+  /** Those of them where it only crosses the street. */
+  const crossed = new Map<string, Set<number>>();
   let work = 0;
   for (const [roadId, path] of profiles) {
     if (path.tunnel || path.structure === 'tunnel' || path.samples.length < 2 || roleOf(roadId) !== 'path') continue;
@@ -277,6 +324,7 @@ export function* layDeckFootwaysJob(
     // along: the pavement of Gullmarsplan's roundabout passes seven metres over the trunk
     // road, and on its way up to it was within reach of that one's deck.
     const laid = [...anchors];
+    const across = new Set<number>();
     targets.forEach((own, index) => {
       if (anchors.has(index)) return;
       // On over the pavement too: one that ended just past the kerb, on the footway it leads
@@ -287,7 +335,10 @@ export function* layDeckFootwaysJob(
       if (Math.abs(target.height - samples[index].height) > (target.level ? NEAR_GAP : PASSING_GAP)) return;
       const reached = laid.every(([at, height]) => Math.abs(height - target.height)
         <= PATH_GRADE * Math.abs(samples[at].distanceAlong - samples[index].distanceAlong) + LIFTED);
-      if (reached) anchors.set(index, target.height);
+      if (reached) {
+        anchors.set(index, target.height);
+        if (path.structure === 'bridge' && samples[index].height > target.height) across.add(index);
+      }
     });
     // Straight on over a short way between two such stretches, round a corner or over the
     // seam between two carriageways: its own height was a dip there.
@@ -305,6 +356,7 @@ export function* layDeckFootwaysJob(
     if (![...anchors].some(([at, height]) => Math.abs(height - samples[at].height) > SETTLED)) continue;
     path.samples = samples;
     anchored.set(roadId, anchors);
+    if (across.size) crossed.set(roadId, across);
   }
   if (!anchored.size) return;
   yield;
@@ -438,7 +490,22 @@ export function* layDeckFootwaysJob(
       }
       return floor;
     });
-    const eased = easeToAnchors(along, samples.map((sample) => sample.height), anchors, roleOf(roadId) === 'steps' ? STEPS_GRADE : PATH_GRADE, floors);
+    const own = samples.map((sample) => sample.height);
+    const steps = roleOf(roadId) === 'steps';
+    const across = crossed.get(roadId);
+    const broken = easeToAnchors(along, own, anchors, steps ? STEPS_GRADE : PATH_GRADE, floors, across && !steps ? (at) => (across.has(at) ? CROSSING_GRADE : PATH_GRADE) : undefined);
+    const easing = (index: number) => {
+      for (const way of [-1, 1]) {
+        for (let at = index; at >= 0 && at < own.length && Math.abs(along[at] - along[index]) <= ROUNDED; at += way) {
+          if (Math.abs(broken[at] - own[at]) > SETTLED) return true;
+        }
+      }
+      return false;
+    };
+    // Where it has landed it stays: rounded there, its foot stood 0.2 m over the lawn.
+    const held = new Set(anchors.keys());
+    samples.forEach((sample, index) => { if (sample.grade !== undefined && broken[index] - sample.grade < LANDED) held.add(index); });
+    const eased = steps ? broken : roundEasing(along, broken, held, easing, floors);
     path.samples = samples.map((sample, index) => (Math.abs(eased[index] - sample.height) > 1e-4 ? { ...sample, height: eased[index] } : sample));
     for (const [index, others] of meets) {
       const moved = eased[index] - samples[index].height;
