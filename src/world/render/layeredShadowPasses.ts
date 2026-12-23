@@ -134,6 +134,9 @@ function isStaticShadowCaster(object: THREE.Object3D): boolean {
 export interface StaticShadowCache {
   /** The still city or the light changed: the next pass draws the city again. */
   invalidate(): void;
+  /** Only the still city, and nothing copied aside for the bodies to be drawn over: for when
+   * their shadows are not worth a pass a frame. Ask for a pass after changing it. */
+  setStillOnly(stillOnly: boolean): void;
   /** Passes drawn in full and from the cache since install, for diagnostics. */
   counts(): { full: number; cached: number };
   dispose(): void;
@@ -180,6 +183,7 @@ export function installStaticShadowCache(renderer: CacheRenderer): StaticShadowC
   const render = shadowMap.render.bind(shadowMap) as ShadowRender;
   const cached = new Map<THREE.Light, CachedLight>();
   let valid = false;
+  let stillOnly = false;
   let lastType = shadowMap.type;
   let full = 0;
   let reusedCount = 0;
@@ -254,17 +258,18 @@ export function installStaticShadowCache(renderer: CacheRenderer): StaticShadowC
       // The still city alone, cleared first as three always clears; then kept.
       shadowMap.needsUpdate = needsUpdate;
       render([light], still as THREE.Scene, camera);
+      full += 1;
+      if (stillOnly) continue;
       const drawn = shadow.map;
       if (drawn?.depthTexture) {
         const depth = depthTargetFor(light, drawn, entry);
         renderer.copyTextureToTexture(drawn.depthTexture, depth.depthTexture!);
         cached.set(light, { map: drawn, depth, reused: 0, roots: [...still.children] });
       }
-      full += 1;
       shadowMap.needsUpdate = needsUpdate;
       withoutClear(() => render([light], moving as THREE.Scene, camera));
     }
-    valid = true;
+    valid = !stillOnly;
     still.children = [];
     moving.children = [];
     shadowMap.needsUpdate = false;
@@ -272,6 +277,11 @@ export function installStaticShadowCache(renderer: CacheRenderer): StaticShadowC
 
   const cache: StaticShadowCache = {
     invalidate() {
+      valid = false;
+    },
+    setStillOnly(next) {
+      if (next === stillOnly) return;
+      stillOnly = next;
       valid = false;
     },
     counts: () => ({ full, cached: reusedCount }),

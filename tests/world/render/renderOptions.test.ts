@@ -543,6 +543,10 @@ describe('terrain settings', () => {
     expect(at(0.55).shadowRecentre).toBeGreaterThan(0.75);
     expect(at(0.7).shadowMapScale).toBe(1);
     expect(at(0.35).shadowMapScale).toBe(0.5);
+    expect([at(1), at(0.7), at(0.35)].map((quality) => quality.bakedNight)).toEqual([false, false, true]);
+    // Nothing to fall back on, or shadows asked for live.
+    expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, lampLight: 'off' }, 0.35).bakedNight).toBe(false);
+    expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, shadows: 'live' }, 0.35).bakedNight).toBe(false);
     expect(at(0.35).retroLineScale).toBeCloseTo(0.65, 5);
     // A resolution the player fixed stays where they put it.
     expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, resolution: 1 }, 0.35).retroLineScale).toBe(1);

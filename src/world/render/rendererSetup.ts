@@ -7,12 +7,14 @@ import * as THREE from 'three';
 
 import { installRetroToneMapping } from './retroLook';
 import { installShadowEdgeFade } from './shadowEdgeFade';
+import { installUnlitLights } from './unlitLights';
 import { installSpecularOnlyEnvironment } from './skyEnvironment';
 import { setWorldTextureAnisotropy } from './worldMaterials';
 
 // Part of how the world is drawn, like the grade below, and it has to be in place before
 // the renderer compiles its first program, which importing this module sees to.
 installShadowEdgeFade();
+installUnlitLights();
 installRetroToneMapping();
 installSpecularOnlyEnvironment();
 
