@@ -122,10 +122,9 @@ next. Part of the [backlog](README.md); anything finished moves to
   ([log](../logs/2026-12-23-tunnel-junction-walls-and-railings.md)); a strip of sky still
   shows under the higher road's edge, seen from the lower one.
 - **Tunnel mouths at joints** (2026-12-23, [log](../logs/2026-12-23-tunnel-mouths-closed.md)):
-  walls, ground and floors are closed across a portal. Left: 13 gaps in eight areas, most
-  where three ways meet (Norrtull, Tegelbacken) or a rail cutting ends (Sickla -3153, 300);
-  a triangle of water at Slussen (-5849, -1218); a thin line across the road where a ramp
-  becomes a bridge (-6138, -1252); and a ramp at the start that ends in the open (-549, -204).
+  walls, ground and floors are closed across a portal, and a ramp that ends under the ground is
+  closed by a wall ([log](../logs/2026-12-23-wheel-tracks-and-dead-ends.md)). Left: a hairline
+  across the road where a ramp's ribbon meets a deck's (Slussen, -6138, -1252).
 - **End walls**: 25 to 34 per central snapshot, mostly ramps into car parks not mapped
   under a building, and tunnels whose far end is outside the build's range.
 - ~~**Lamps in a cutting**~~: since 2026-12-19 the cutting walls carry lights

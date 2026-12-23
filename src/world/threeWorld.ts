@@ -114,7 +114,7 @@ import { buildCrownIndex, type CrownIndex } from '@/world/terrain/treeCrowns';
 import { isInAnyWater, isInsideAnyBuilding, isPointOnAnyRoad, MAX_ROAD_HALF_WIDTH, roadReaches } from '@/world/roads/roadClearance';
 import { linkPathEndsJob } from '@/world/roads/pathLinks';
 import { bridgePierColliders, createBridgePierMeshes, placeBridgePiers, type BridgePier, type PierContext } from '@/world/roads/bridgePiers';
-import { boundsOfPoints } from './spatialGrid';
+import { boundsOfPoints, createSpatialGrid, type SpatialGrid } from './spatialGrid';
 import type { WorldProp } from '@/world/props/propRegistry';
 import {
   busStopProps,
@@ -160,7 +160,7 @@ import {
   RAIL_CHAIN_REACH_METERS,
   snapshotBoundaryTest,
 } from '@/world/roads/structureReach';
-import { planTunnelsJob, type TunnelPlan, type TunnelWayInput } from '@/world/roads/tunnelPlan';
+import { planTunnelsJob, type TunnelPlan, type TunnelPlanContext, type TunnelWayInput } from '@/world/roads/tunnelPlan';
 import { createTunnelFootprints, tunnelColliders, type TunnelFootprints } from '@/world/roads/tunnelGround';
 import {
   buildTunnelGeometryJob,
@@ -408,10 +408,36 @@ const CUTTING_KEEP_OUT = 0.6;
 /** A railing foot this close in height to a tunnel's floor under it is down in the tunnel:
  * a deck crossing over the cutting stands a headroom higher. */
 const RAILING_DUG_BAND = 1.5;
-/** A road this close in height to a cutting's top, metres, passes over the cutting there, and
- * the parapet along the top is open for it: a deck at grade is no roof to the plan
- * (tunnelPlan.ts's coveredAt), and the parapet ran on across its lanes. */
-const PARAPET_ROAD_BAND = 0.9;
+/** A road this far under a cutting's top or over it, metres, passes over the cutting there,
+ * and the parapet along the top is open for it: a deck at grade is no roof to the plan
+ * (tunnelPlan.ts's coveredAt), and the parapet ran on across its lanes. Over it, by as much
+ * as the railing stands and a slab's depth: it came up through a deck just clear of it. */
+const PARAPET_ROAD_UNDER = 0.9;
+const PARAPET_ROAD_OVER = 1.6;
+
+/** Metres a side of the cells `openRoadsAt` files points in. */
+const OPEN_ROAD_CELL = 4;
+
+/** Whether a road in the open has a point within a pace of (x, z) and near `y` in height: what
+ * a cutting comes out onto. A tunnel left out of the plan is not drawn, so it is none. Filed
+ * on the first question: a build with no cutting's end to ask about pays nothing. */
+function openRoadsAt(profiles: ReadonlyMap<string, RoadElevationProfile>): NonNullable<TunnelPlanContext['roadFrom']> {
+  interface OpenPoint { x: number; z: number; height: number }
+  let grid: SpatialGrid<OpenPoint> | null = null;
+  const filed = (): SpatialGrid<OpenPoint> => {
+    const points: OpenPoint[] = [];
+    for (const profile of profiles.values()) {
+      if (profile.tunnel || profile.structure === 'tunnel') continue;
+      for (const { point, height } of profile.samples) points.push({ x: point.x, z: point.z, height });
+    }
+    return createSpatialGrid(points, (point) => ({ minX: point.x, maxX: point.x, minZ: point.z, maxZ: point.z }), { cellMeters: OPEN_ROAD_CELL });
+  };
+  return (x, z, y) => {
+    grid ??= filed();
+    return grid.anyNear({ minX: x - 1, maxX: x + 1, minZ: z - 1, maxZ: z + 1 }, (near) =>
+      Math.hypot(near.x - x, near.z - z) < 1 && Math.abs(near.height - y) < 1.5);
+  };
+}
 
 /** A build's tunnels as meshes in `target`, and their walls, ceilings and portals as
  * colliders on the bridge layer, which the chase camera's boom casts against too. */
@@ -424,7 +450,7 @@ function* buildTunnelsInto(
   profiles: Map<string, RoadElevationProfile> | null,
 ): Generator<void, readonly CuttingLight[], void> {
   const built = yield* buildTunnelGeometryJob(plan, (x, y, z) => profiles !== null
-    && roadElevationAtPoint(x, z, profiles, 0, y + PARAPET_ROAD_BAND, y - PARAPET_ROAD_BAND) !== null);
+    && roadElevationAtPoint(x, z, profiles, 0, y + PARAPET_ROAD_OVER, y - PARAPET_ROAD_UNDER) !== null);
   const record: WorldInspectionRecord = {
     id: 'tunnels',
     category: 'road',
@@ -3478,6 +3504,7 @@ export function createThreeWorld(
           groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()),
           coveredAt: (x, z, wayId) => isInsideAnyBuilding(x, z, data.buildings) || covered(x, z, wayId),
           buildingAt: (x, z) => isInsideAnyBuilding(x, z, data.buildings),
+          roadFrom: openRoadsAt(builtProfiles),
         });
         if (plan.runs.length) {
           // Each in a slice of its own: together they were the longest of a cold build.

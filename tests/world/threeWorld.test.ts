@@ -1078,11 +1078,15 @@ describe('Three.js world geometry', () => {
     expect(paint).toBeDefined();
     expect(paint.renderOrder).toBeGreaterThan(surfaces[0].renderOrder);
     const position = paint.geometry.getAttribute('position');
-    const near = (z: number) => Array.from({ length: position.count }, (_, index) => position.getZ(index)).some((value) => Math.abs(value - z) < 0.5);
+    // Of lines, not of the wheel tracks under them, which every one of these has.
+    const weight = paint.geometry.getAttribute('aRoadPaint');
+    const near = (z: number, tracks = false) => Array.from({ length: position.count }, (_, index) => index)
+      .some((index) => (weight.getX(index) === 0) === tracks && Math.abs(position.getZ(index) - z) < 0.5);
     expect(near(70)).toBe(true);
     expect(near(100 - 7 + 0.35)).toBe(true);
     expect(near(40)).toBe(true);
     expect(near(10)).toBe(false);
+    expect(near(10 - 1.75 + 1.35, true)).toBe(true);
   });
 
   it('raises a road above a park/landuse mound it runs through instead of being buried inside it', () => {
@@ -3141,10 +3145,10 @@ describe('Three.js world geometry', () => {
     expect(scene.getObjectByName('world:roofs')?.children.length ?? 0).toBe(0);
     // Past the skyline as well: the PS2 look's reaches 850m.
     expect(scene.getObjectByName('world:skyline')?.children.length ?? 0).toBe(0);
-    // The far road, and the footpath out to the far building's door (doorPaving.ts): the
+    // The far road with its wheel tracks, and the footpath out to the far building's door (doorPaving.ts): the
     // paths reach as far as the player can get before the next build, drawn building or not.
     expect(scene.getObjectByName('world:roads')?.children.map((child) => child.name).sort())
-      .toEqual(['world:road-surface:carriageway', 'world:road-surface:paths']);
+      .toEqual(['world:road-paint', 'world:road-surface:carriageway', 'world:road-surface:paths']);
     expect(scene.getObjectByName('world:water')?.children.length).toBeGreaterThanOrEqual(2); // fallback + surface
     expect(scene.getObjectByName('world:parks')?.children.length).toBe(1);
   });
@@ -3620,9 +3624,10 @@ describe('Three.js world geometry', () => {
       world.replace(data);
 
       const roads = scene.getObjectByName('world:roads')?.children ?? [];
-      // One carriageway mesh, plus the railing a tagged bridge this long always gets, which
+      // One carriageway mesh and the wheel tracks on it, plus the railing a tagged bridge this long always gets, which
       // the street layer draws, since it is detail that follows the player.
-      expect(roads).toHaveLength(1);
+      expect(roads).toHaveLength(2);
+      expect(roads.map((child) => child.name)).toContain('world:road-paint:raised');
       const street = scene.getObjectByName('world:street')?.children ?? [];
       expect(street.some((child) => child.name.startsWith('world:railings:'))).toBe(true);
     });
