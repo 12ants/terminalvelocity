@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FALU_RED,
   OCHRE,
-  pickStockholmWallSwatch,
+  pickWallSwatch,
   classifyFacadeArea,
   resolveFacadeColors,
   stableFacadeVariant,
@@ -37,7 +37,7 @@ describe('facade palettes', () => {
 
   it('bands unmapped Stockholm wall colours by height', () => {
     const swatches = (height: number) => new Set(Array.from({ length: 200 }, (_, index) =>
-      pickStockholmWallSwatch(index / 200, height)));
+      pickWallSwatch(index / 200, height)));
     const houses = swatches(5);
     const blocks = swatches(19);
     const towers = swatches(45);
@@ -49,6 +49,6 @@ describe('facade palettes', () => {
     expect(houses.size).toBeGreaterThanOrEqual(5);
     expect(blocks.size).toBeGreaterThanOrEqual(5);
     expect(towers.size).toBeGreaterThanOrEqual(4);
-    expect(pickStockholmWallSwatch(Number.NaN, Number.NaN)).toMatch(/^#[0-9A-F]{6}$/);
+    expect(pickWallSwatch(Number.NaN, Number.NaN)).toMatch(/^#[0-9A-F]{6}$/);
   });
 });

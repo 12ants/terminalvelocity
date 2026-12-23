@@ -72,9 +72,11 @@ a `logs/` entry.
     ([log](../logs/2026-12-23-one-haze.md)).
 - From the places outside Stockholm
   (2026-12-23, `docs/logs/2026-12-23-rivers-that-fall.md`):
-  - **Every place is built as Stockholm**: Falun-red cottages on Santorini, red-brown roofs
-    in Dubai, spruces and pines wherever trees are scattered. Colours, roofs and trees by
-    region would change the look of the rest of the world most.
+  - Walls, roofs and trees follow the region since
+    `docs/logs/2026-12-23-a-look-per-region.md`. Still Swedish everywhere: window shapes and
+    trim, and the green ground, which is wrong in a desert. Office walls stay blue-grey.
+  - A tall building in Oak Park, Chicago (-87.796, 41.892) hangs in the air with nothing
+    under it.
   - **Monuments are office blocks**: the pyramids at Giza and the Eiffel Tower have rows of
     windows, since the tiles say only how tall a building is.
   - A falling river can end up to about a metre over the lake it runs into (Årsta).

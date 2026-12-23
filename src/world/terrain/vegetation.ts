@@ -12,13 +12,17 @@
 import type { LocalPoint, WorldArea, WorldBuilding, WorldObject, WorldRoad } from '@/world/types';
 import { isInAnyWater as inWater, isInsideAnyBuilding, isPointOnAnyRoad, MAX_ROAD_HALF_WIDTH } from '@/world/roads/roadClearance';
 import { boundsOfPoints } from '@/world/spatialGrid';
+import { currentRegion } from '@/world/region';
+import { formFrom, REGIONAL_TREES } from './regionalTrees';
 // One point-in-ring for the whole codebase — see geo.ts. Re-exported because the tree
 // scatter is where callers expect to find it.
 export { pointInRing } from '@/world/geo';
 
 export type TreeKind = 'needleleaf' | 'broadleaf';
-/** What a tree is drawn as: the four that make up most of what grows round Stockholm. */
-export type TreeForm = 'spruce' | 'pine' | 'broadleaf' | 'birch';
+/** What a tree is drawn as: the four that make up most of what grows round Stockholm, and
+ * three for warmer places (regionalTrees.ts says what grows where). `umbrella` is a stone
+ * pine or an acacia, a flat crown on a tall bare trunk. */
+export type TreeForm = 'spruce' | 'pine' | 'broadleaf' | 'birch' | 'palm' | 'cypress' | 'umbrella';
 
 export interface TreePlacement {
   x: number;
@@ -94,16 +98,22 @@ export const TREE_CROWN_SHAPES: Readonly<Record<TreeForm, { outline: 'cone' | 'e
   pine: { outline: 'ellipsoid', base: 0.76, extent: 0.24 },
   broadleaf: { outline: 'ellipsoid', base: 0.7, extent: 0.24 },
   birch: { outline: 'ellipsoid', base: 0.62, extent: 0.37 },
+  palm: { outline: 'ellipsoid', base: 0.83, extent: 0.17 },
+  cypress: { outline: 'ellipsoid', base: 0.53, extent: 0.47 },
+  umbrella: { outline: 'ellipsoid', base: 0.83, extent: 0.17 },
 };
 
 export const treeFormOf = (tree: Pick<TreePlacement, 'kind' | 'form'>): TreeForm =>
   tree.form ?? (tree.kind === 'needleleaf' ? 'spruce' : 'broadleaf');
 
 /** Crown radius over height. */
-const CROWN_SPREAD: Readonly<Record<TreeForm, number>> = { spruce: 0.19, pine: 0.2, broadleaf: 0.34, birch: 0.22 };
-/** Share of a wood's conifers that are pine and of its broadleaves that are birch. */
-const PINE_SHARE = 0.45;
-const BIRCH_SHARE = 0.4;
+const CROWN_SPREAD: Readonly<Record<TreeForm, number>> = {
+  spruce: 0.19, pine: 0.2, broadleaf: 0.34, birch: 0.22, palm: 0.27, cypress: 0.09, umbrella: 0.36,
+};
+/** Kinds no taller than this are bushes, and a bush is a round one everywhere: a palm or a
+ * cypress of a metre and a half reads as a toy. */
+const BUSH_MAX_HEIGHT = 4;
+const WARM_FORMS: ReadonlySet<TreeForm> = new Set(['palm', 'cypress', 'umbrella']);
 
 /** Densest stand any kind can ask for, trees per hectare. */
 const GRID_DENSITY = Math.max(...Object.values(SPECIES).map((species) => species.density))
@@ -402,6 +412,7 @@ export function* scatterTrees(
 ): Generator<void, TreePlacement[]> {
   const { limit = 4_000, groundHeight = () => 0, focus, buildings = [], water = [] } = options;
   if (limit <= 0) return [];
+  const grows = REGIONAL_TREES[currentRegion()];
   // Only the roads that can reach a cell in range. The road grid is built per array, and
   // over a whole terrain-radius road set that build alone was a slice-sized block.
   const reach = MAX_ROAD_CLEARANCE + MAX_ROAD_HALF_WIDTH;
@@ -423,7 +434,7 @@ export function* scatterTrees(
     const bounds = boundsOfPoints(ring);
     if (!bounds || !(bounds.maxX > bounds.minX) || !(bounds.maxZ > bounds.minZ)) return [];
     if (!intersectsFocus(bounds, focus)) return [];
-    return [{ area, species, bounds, share: Math.min(1, (species.density * scale * TREE_DENSITY_FACTOR) / GRID_DENSITY) }];
+    return [{ area, species, bounds, share: Math.min(1, (species.density * scale * grows.densityScale * TREE_DENSITY_FACTOR) / GRID_DENSITY) }];
   });
   // Densest first, so where two kinds overlap the cell takes the denser one's species — a
   // wood inside a park is a wood. Ties by id, never by input order.
@@ -531,11 +542,10 @@ export function* scatterTrees(
       const { species } = scans[candidates.sources[index]];
       const x = (column + (1 - JITTER) / 2 + JITTER * cellHash(column, row, 1)) * GRID_SPACING;
       const z = (row + (1 - JITTER) / 2 + JITTER * cellHash(column, row, 2)) * GRID_SPACING;
-      const kind: TreeKind = cellHash(column, row, 4) < species.needleleafShare ? 'needleleaf' : 'broadleaf';
+      const kind: TreeKind = cellHash(column, row, 4) < species.needleleafShare * grows.coniferScale ? 'needleleaf' : 'broadleaf';
       const lean = 0.45 * cellHash(column, row, 9) + 0.55 * standNoise(x, z, 10);
-      const form: TreeForm = kind === 'needleleaf'
-        ? (lean < PINE_SHARE ? 'pine' : 'spruce')
-        : (lean < BIRCH_SHARE ? 'birch' : 'broadleaf');
+      const planted = formFrom(kind === 'needleleaf' ? grows.conifers : grows.broadleaves, lean);
+      const form: TreeForm = species.maxHeight <= BUSH_MAX_HEIGHT && WARM_FORMS.has(planted) ? 'broadleaf' : planted;
       const age = 0.5 * cellHash(column, row, 5) + 0.5 * standNoise(x, z, 11);
       const grown = species.minHeight + age * (species.maxHeight - species.minHeight);
       const height = species.minHeight >= UNDERGROWTH_MIN_HEIGHT && cellHash(column, row, 12) < UNDERGROWTH_SHARE
@@ -579,7 +589,15 @@ export function generateTrees(
   }
 }
 
-const NEEDLELEAF_GENERA = /pine|spruce|fir|larch|juniper|pinus|picea|abies|larix|juniperus|thuja/;
+const NEEDLELEAF_GENERA = /pine|spruce|fir|larch|juniper|pinus|picea|abies|larix|juniperus|thuja|cupressus|cypress/;
+/** Genera with a form of their own, wherever they stand. Whole words: `palmatum` is a maple. */
+const NAMED_FORMS: ReadonlyArray<readonly [RegExp, TreeForm]> = [
+  [/\b(palm|arecaceae|phoenix|washingtonia|trachycarpus|cocos|roystonea|syagrus|livistona)\b/, 'palm'],
+  [/cupressus|\bcypress\b/, 'cypress'],
+  [/pinus pinea|\bacacia\b|delonix|albizia/, 'umbrella'],
+  [/pin(e|us)/, 'pine'],
+  [/birch|betula/, 'birch'],
+];
 
 /**
  * The individually mapped trees (`natural=tree`), which carry far better data than
@@ -592,6 +610,7 @@ export function mappedTrees(
   groundHeight: (point: LocalPoint) => number = () => 0,
 ): TreePlacement[] {
   const trees: TreePlacement[] = [];
+  const grows = REGIONAL_TREES[currentRegion()];
   for (const object of objects) {
     if (object.kind !== 'tree') continue;
     const tags = object.properties;
@@ -601,9 +620,10 @@ export function mappedTrees(
       : leafType === 'broadleaved' ? 'broadleaf'
         : NEEDLELEAF_GENERA.test(taxon) ? 'needleleaf' : 'broadleaf';
 
-    const form: TreeForm = kind === 'needleleaf'
-      ? (/pin(e|us)/.test(taxon) ? 'pine' : 'spruce')
-      : (/birch|betula/.test(taxon) || (!taxon && hashed(object.id, 3, 0) < 0.2) ? 'birch' : 'broadleaf');
+    const named = NAMED_FORMS.find(([names]) => names.test(taxon))?.[1];
+    const form: TreeForm = named
+      ?? (kind === 'needleleaf' ? formFrom(grows.streetConifers, hashed(object.id, 3, 0))
+        : taxon ? 'broadleaf' : formFrom(grows.streetBroadleaves, hashed(object.id, 3, 0)));
 
     const jitter = hashed(object.id, 0, 0);
     const tagged = Number.parseFloat(String(tags.height));

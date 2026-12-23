@@ -5,12 +5,14 @@
  */
 import * as THREE from 'three';
 
+import { currentRegion } from '@/world/region';
 import { DEPTH_BIAS, withLogDepthBias } from '@/world/render/depthBias';
 import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, type LodFadeUniforms } from '@/world/render/lodFade';
 
 import {
   FACADE_PIGMENTS,
-  pickStockholmWallSwatch,
+  paintsCommercialLocally,
+  pickWallSwatch,
   resolveFacadeColors,
   stableFacadeVariant,
   type FacadeAreaKind,
@@ -216,11 +218,12 @@ export function resolveFacadeProfile(
   const base = buildProfileForFamily(family);
   const height = readBuildingHeight(properties ?? {});
   const mappedWallColor = resolveMappedWallColor(properties, context.identity, height);
-  // An ordinary building (a shop is one with a shopfront) takes a Stockholm wall colour;
-  // the other families and the other schemes keep their palette's own.
-  const stockholmWall = context.colorScheme === 'stockholm-dusk' && (family === 'residential' || family === 'store');
-  const unmappedWallColor = stockholmWall
-    ? pickStockholmWallSwatch(stableUnit(`${context.identity}:swatch`), height)
+  // An ordinary building (a shop is one with a shopfront) takes a wall colour of its
+  // region; the other families and the other schemes keep their palette's own.
+  const localWall = context.colorScheme === 'stockholm-dusk'
+    && (family === 'residential' || family === 'store' || (family === 'commercial' && paintsCommercialLocally(currentRegion())));
+  const unmappedWallColor = localWall
+    ? pickWallSwatch(stableUnit(`${context.identity}:swatch`), height)
     : colors.wallColor;
   return {
     family,

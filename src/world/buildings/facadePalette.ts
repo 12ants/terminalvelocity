@@ -1,6 +1,8 @@
 /** Named facade color palettes plus keyword-based area classification (historic/commercial/etc.) used to pick one. */
 import * as THREE from 'three';
 
+import { currentRegion, type Region } from '@/world/region';
+
 export type FacadeColorScheme =
   | 'stockholm-dusk' | 'nordic-day' | 'night-noir' | 'high-contrast';
 export type FacadeAreaKind =
@@ -49,13 +51,14 @@ interface WallSwatch {
   color: string;
   weight: number;
 }
+type WallBands = ReadonlyArray<{ maxHeight: number; swatches: readonly WallSwatch[] }>;
 
 /**
  * Wall colours for the ~90% of buildings the data says nothing about, banded by height
  * because that is what tells a villa from a stone-city block from a tower here. Every
  * unmapped wall used to be one dusk grey-brown give or take a few percent.
  */
-const STOCKHOLM_WALL_SWATCHES: ReadonlyArray<{ maxHeight: number; swatches: readonly WallSwatch[] }> = [
+const STOCKHOLM_WALL_SWATCHES: WallBands = [
   // Villas and small houses: falu red, white and cream, ochre, pale grey and green.
   {
     maxHeight: 9,
@@ -94,10 +97,73 @@ const STOCKHOLM_WALL_SWATCHES: ReadonlyArray<{ maxHeight: number; swatches: read
   },
 ];
 
-/** A Stockholm wall colour for an unmapped building of `height`, picked by a stable
+/** The same three heights elsewhere: a house, a block, a tower. Broad regional habits, not
+ * surveys: what the eye expects of a street there. */
+const wallBands = (house: WallSwatches, block: WallSwatches, tower: WallSwatches): WallBands => [
+  { maxHeight: 9, swatches: weighted(house) },
+  { maxHeight: 30, swatches: weighted(block) },
+  { maxHeight: Infinity, swatches: weighted(tower) },
+];
+type WallSwatches = Readonly<Record<string, number>>;
+const weighted = (swatches: WallSwatches): WallSwatch[] =>
+  Object.entries(swatches).map(([color, weight]) => ({ color, weight }));
+
+const REGIONAL_WALLS: Readonly<Record<Region, WallBands>> = {
+  nordic: STOCKHOLM_WALL_SWATCHES,
+  // Brick and render, then stone and brick, then concrete.
+  temperate: wallBands(
+    { '#9A5B45': 0.28, '#DAD5C8': 0.26, '#E0D3B0': 0.18, '#C9B493': 0.14, '#B8B2A4': 0.14 },
+    { '#D2C6AC': 0.28, '#DAD5C8': 0.2, '#9A5B45': 0.2, '#C4B08C': 0.16, '#7E5344': 0.08, '#B4B0A6': 0.08 },
+    { '#A9A69E': 0.4, '#C2BEB4': 0.3, '#8F8B84': 0.15, '#A0705A': 0.15 },
+  ),
+  // Dark timber over white render.
+  alpine: wallBands(
+    { '#6B4A33': 0.38, '#8A6243': 0.2, '#DCD8CC': 0.32, '#E0D3B0': 0.1 },
+    { '#DCD8CC': 0.42, '#E0D3B0': 0.2, '#7A563B': 0.2, '#CDB99A': 0.18 },
+    { '#C2BEB4': 0.6, '#A9A69E': 0.4 },
+  ),
+  // Whitewash, cream and sun-worn ochre and rose.
+  mediterranean: wallBands(
+    { '#E2DED2': 0.5, '#E3D6B4': 0.2, '#D8BE8C': 0.14, '#D3A084': 0.09, '#C9B493': 0.07 },
+    { '#E3D6B4': 0.26, '#E2DED2': 0.22, '#D8BE8C': 0.2, '#D3A084': 0.14, '#CDB99A': 0.12, '#C4826A': 0.06 },
+    { '#D6CFBE': 0.5, '#C9BBA0': 0.3, '#B5B2AA': 0.2 },
+  ),
+  // Mud brick, sandstone and plaster the colour of both.
+  desert: wallBands(
+    { '#D2B68C': 0.32, '#C6A57A': 0.22, '#E0D2B4': 0.24, '#DCD6C8': 0.12, '#B58E68': 0.1 },
+    { '#D8C4A0': 0.34, '#C9AE86': 0.24, '#E0D6C0': 0.24, '#BFA080': 0.1, '#CFC8BA': 0.08 },
+    { '#CFC3AA': 0.4, '#B9B3A6': 0.3, '#D8D2C4': 0.3 },
+  ),
+  // Limewash in every colour, stained by the rain, and bare concrete.
+  tropical: wallBands(
+    { '#DCD8C8': 0.26, '#E0CC94': 0.18, '#8FB5AE': 0.12, '#D69C7E': 0.13, '#A9BE96': 0.1, '#B0ACA2': 0.15, '#9DB4C4': 0.06 },
+    { '#D4CFBE': 0.3, '#B4B0A6': 0.22, '#DCC898': 0.16, '#D3A78C': 0.12, '#A8BDB4': 0.1, '#C9B493': 0.1 },
+    { '#C9C6BC': 0.45, '#AFACA4': 0.3, '#D6CFBE': 0.25 },
+  ),
+  // Pale siding and small tile, with dark timber among the houses.
+  eastAsia: wallBands(
+    { '#D8D4CA': 0.34, '#C8BCA6': 0.22, '#B2AEA6': 0.16, '#6E5646': 0.14, '#8C8A86': 0.08, '#D9CBA8': 0.06 },
+    { '#D2CEC4': 0.3, '#C2B6A2': 0.22, '#ABA8A2': 0.2, '#A68672': 0.12, '#DAD6CC': 0.16 },
+    { '#C6C4BE': 0.4, '#A8A8A6': 0.3, '#B6AA98': 0.2, '#8C8C8C': 0.1 },
+  ),
+  // Painted clapboard, then brick and brownstone.
+  northAmerica: wallBands(
+    { '#DCD9D0': 0.32, '#C2BCAC': 0.18, '#A3AEB6': 0.12, '#D8CBA6': 0.14, '#8E5444': 0.14, '#9AA58C': 0.1 },
+    { '#8E5444': 0.26, '#A8705A': 0.16, '#C8B592': 0.2, '#6E4A3E': 0.1, '#B8B2A6': 0.16, '#D4CCB8': 0.12 },
+    { '#C2B69E': 0.3, '#A9A69E': 0.25, '#8A5F4E': 0.2, '#D0CABC': 0.25 },
+  ),
+};
+
+/** Whether hotels and shops-in-a-block are painted as the houses round them are. In the
+ * Nordic palette they have a dusk brown of their own; on Santorini that is a brown hotel
+ * in a white village. */
+export const paintsCommercialLocally = (region: Region): boolean => region !== 'nordic';
+
+/** This region's wall colour for an unmapped building of `height`, picked by a stable
  * 0..1 `unit` against the band's weights. */
-export function pickStockholmWallSwatch(unit: number, height: number): string {
-  const band = STOCKHOLM_WALL_SWATCHES.find(entry => height <= entry.maxHeight) ?? STOCKHOLM_WALL_SWATCHES[0];
+export function pickWallSwatch(unit: number, height: number, region: Region = currentRegion()): string {
+  const bands = REGIONAL_WALLS[region];
+  const band = bands.find(entry => height <= entry.maxHeight) ?? bands[0];
   const total = band.swatches.reduce((sum, swatch) => sum + swatch.weight, 0);
   let remaining = (Number.isFinite(unit) ? Math.min(Math.max(unit, 0), 0.999_999) : 0) * total;
   for (const swatch of band.swatches) {
