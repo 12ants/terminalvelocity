@@ -89,6 +89,13 @@ changed. The sandbox was slow that hour: the lean slice took 7.4 minutes the day
 Looked at on Skeppsholmen (ten works in view) at every level, on Djurgården and in Nacka, at
 noon with the PS2 look off. The full Playwright suite was not run.
 
+## After the merge
+
+This and the [roads-first loading](2026-12-23-roads-first-loading.md) merged minutes apart
+without a conflict, and together they drew most trees as bare trunks. The arrival of trees one
+by one matched each crown mesh to its trees by `kind`, and the meshes are named by form now.
+It matches by `treeFormOf`. The forest road test in `threeWorld.test.ts` caught it on `main`.
+
 ## Follow-ups
 
 In [`docs/todo/rendering.md`](../todo/rendering.md).

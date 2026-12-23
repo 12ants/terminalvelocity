@@ -1753,12 +1753,12 @@ export function createThreeWorld(
     propsOf: (batch, trees, x, z) => treeProps(batch.group, trees, x, z),
     dispose: (batch) => disposeMeshesIn(batch.group),
     prepare: (batch) => prepareCell(batch.group, 'trees'),
-    // Every tree has a trunk; the crowns are a batch a kind, in the order of the trees.
+    // Every tree has a trunk; the crowns are a batch a form, in the order of the trees.
     arriving: (batch, trees) => instancedMeshesIn(batch.group).map((mesh) => {
-      const kind = mesh.name.slice(mesh.name.lastIndexOf(':') + 1);
+      const form = mesh.name.slice(mesh.name.lastIndexOf(':') + 1);
       const itemOf: number[] = [];
       trees.forEach((tree, index) => {
-        if (kind === 'trunks' || tree.kind === kind) itemOf.push(index);
+        if (form === 'trunks' || treeFormOf(tree) === form) itemOf.push(index);
       });
       return { mesh, itemOf };
     }),
