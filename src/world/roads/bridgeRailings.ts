@@ -67,11 +67,27 @@ const POST_SPACING = 2.4;
 export const RAILING_JUNCTION_MARGIN = 0.15;
 
 /** How far over or under a railing's foot another deck may be and still be road carrying on
- * there, metres. It was 0.3, the most two ways of one sheet are apart: two carriageways
- * lying over each other's edges 0.4 to 0.8 m apart, which are one road wherever they are
- * mapped so, had a railing standing in the lanes of the one they touch. More than this is a
- * drop worth a railing. */
-export const RAILING_JUNCTION_LEVEL = 0.9;
+ * there, metres: SEAM_LEVEL wherever it touches the foot, the most two ways of one sheet are
+ * apart, and OVERLAP_LEVEL where the foot stands a lane's edge in on it (OVERLAP_REACH every
+ * way). Two carriageways lying over each other 0.4 to 0.8 m apart are one road wherever they
+ * are mapped so, and at SEAM_LEVEL alone had a railing standing in their lanes. At
+ * OVERLAP_LEVEL alone two decks that only run edge to edge had none along the step between. */
+const SEAM_LEVEL = 0.3;
+const OVERLAP_LEVEL = 0.9;
+const OVERLAP_REACH = 0.6;
+
+/** Whether another deck than `own` carries the road on past a railing's foot at (x, y, z). */
+export function carriesOnPastRailing(x: number, y: number, z: number, profiles: Map<string, RoadElevationProfile>, own: string): boolean {
+  const deckAt = (px: number, pz: number, level: number) =>
+    roadElevationAtPoint(px, pz, profiles, RAILING_JUNCTION_MARGIN, y + level, y - level, own) !== null;
+  if (deckAt(x, z, SEAM_LEVEL)) return true;
+  if (!deckAt(x, z, OVERLAP_LEVEL)) return false;
+  for (let turn = 0; turn < 8; turn += 1) {
+    const angle = (turn * Math.PI) / 4;
+    if (!deckAt(x + Math.cos(angle) * OVERLAP_REACH, z + Math.sin(angle) * OVERLAP_REACH, OVERLAP_LEVEL)) return false;
+  }
+  return true;
+}
 
 /** Half-thickness of a post and of each rail, in meters. */
 const POST_HALF = 0.045;
@@ -559,9 +575,7 @@ export function roadRailingSections(
   if (points.length < 2 || road.width <= 2 * RAILING_INSET) return [];
   const effectiveLifts = railsWholeSpan(road) ? lifts.map((lift) => Math.max(lift, RAILING_FULL_LIFT)) : lifts;
   if (!effectiveLifts.some((lift) => railingHeightForLift(lift) >= MIN_RAILING_HEIGHT)) return [];
-  const inJunction = (x: number, y: number, z: number) => profiles
-    ? roadElevationAtPoint(x, z, profiles, RAILING_JUNCTION_MARGIN, y + RAILING_JUNCTION_LEVEL, y - RAILING_JUNCTION_LEVEL, road.id) !== null
-    : false;
+  const inJunction = (x: number, y: number, z: number) => !!profiles && carriesOnPastRailing(x, y, z, profiles, road.id);
   const crossesJunction = (a: RailPoint, b: RailPoint) => {
     // A way tagged as a bridge whose road dips into a tunnel's cutting or tube, as the
     // ramps down into one under a rebuilt interchange are mapped, is railed for its whole

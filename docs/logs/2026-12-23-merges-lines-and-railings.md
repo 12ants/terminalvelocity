@@ -20,7 +20,8 @@ its edge line is dashed (3 m on, 3 m off) along the joining lane.
 A railing opened only for another deck within 0.3 m of its foot, the most two ways of one sheet
 are apart. Two carriageways lying over each other's edges 0.4 to 0.8 m apart had one standing in
 the lanes. It opens within 0.9 m now (`RAILING_JUNCTION_LEVEL`). At Gullmarsplan this also opens
-a gap between two decks with a visible step of up to 0.9 m and nothing along it.
+a gap between two decks with a visible step of up to 0.9 m and nothing along it (closed the same
+day, [log](2026-12-23-tunnel-junction-walls-and-railings.md)).
 
 ## Footbridges
 

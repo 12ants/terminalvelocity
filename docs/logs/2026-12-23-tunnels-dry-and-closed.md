@@ -37,8 +37,8 @@ covered it from level to there: a strip several metres long at Söderledstunneln
 ## Things left undone
 
 - At Tegelbacken (-7113, -2571) the end of a wall between two tubes stands in the carriageway
-  where they join.
-- At Skanstull (-5815, 321) a ramp has no wall on its outer side.
+  where they join. Fixed the same day
+  ([log](2026-12-23-tunnel-junction-walls-and-railings.md)).
 
 ## Verification
 

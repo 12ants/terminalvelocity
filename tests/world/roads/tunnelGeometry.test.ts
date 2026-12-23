@@ -127,6 +127,30 @@ describe('buildTunnelGeometry', () => {
     }
   });
 
+  it('carries the wall, floor and roof round the outside of a bend between two ways', () => {
+    const tubes = [
+      way('in', [[-40, 0], [0, 0]], { structure: 'tunnel' }),
+      way('out', [[0, 0], [30, 30]], { structure: 'tunnel' }),
+    ];
+    const profiles = buildRoadElevationProfiles(tubes, [], { drivableTunnel: () => true });
+    const result = planTunnels([...profiles.values()].map((profile) => ({ id: profile.roadId, width: profile.width, profile })),
+      { groundAt: () => 0, coveredAt: () => true });
+    expect(result.corners).toHaveLength(1);
+    const geometry = buildTunnelGeometry(result);
+    // Out from the node, away from the turn, short of where the two walls would meet.
+    const outside = { x: 1.6, z: -3.9 };
+    const over = (mesh: THREE.BufferGeometry, down: boolean) => {
+      const from = new THREE.Vector3(outside.x, down ? 100 : -100, outside.z);
+      return new THREE.Raycaster(from, new THREE.Vector3(0, down ? -1 : 1, 0))
+        .intersectObject(new THREE.Mesh(mesh, new THREE.MeshBasicMaterial())).length;
+    };
+    expect(over(geometry.tubeFloors!, true)).toBeGreaterThan(0);
+    expect(over(geometry.ceilings!, false)).toBeGreaterThan(0);
+    const wall = new THREE.Raycaster(new THREE.Vector3(0, result.walls[0].floor[0] + 1, 0), new THREE.Vector3(outside.x, 0, outside.z).normalize())
+      .intersectObject(new THREE.Mesh(geometry.tubeWalls!, new THREE.MeshBasicMaterial()));
+    expect(wall.length).toBeGreaterThan(0);
+  });
+
   it('caps a cutting\'s walls out to where the ground is cut', () => {
     const faces = faceNormals(buildTunnelGeometry(fixture()).cuttingWalls!);
     const caps = faces.filter(({ normal }) => normal.y > 0.99);
@@ -320,7 +344,7 @@ describe('buildTunnelGeometry', () => {
       roadId, points: points.map(([x, z]) => ({ x, z })), heights: points.map(() => y), halfWidth: 5,
     });
     const plan = {
-      runs: [], cuttings: [], sunken: [], tubes: [], walls: [], floors: [], ends: [], lights: [],
+      corners: [], runs: [], cuttings: [], sunken: [], tubes: [], walls: [], floors: [], ends: [], lights: [],
       ceilings: [
         ceiling('main', [[0, 0], [0, 50], [0, 100]], 5),
         // Merging into it: from 3 m off its centreline, inside its roof, out to the side.

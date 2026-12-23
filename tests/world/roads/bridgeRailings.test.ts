@@ -219,6 +219,20 @@ describe('roadRailingSections', () => {
     }
   });
 
+  it('keeps the railing between two decks that only run edge to edge at different heights', () => {
+    const beside = (height: number): Map<string, RoadElevationProfile> => new Map([['beside', {
+      roadId: 'beside', structure: 'bridge', layer: 1, width: 10, unresolvedCrossings: [],
+      samples: [
+        { point: { x: 0, z: 9.6 }, height, distanceAlong: 0 },
+        { point: { x: 40, z: 9.6 }, height, distanceAlong: 40 },
+      ],
+    } satisfies RoadElevationProfile]]);
+    const { road, points, elevations, lifts } = deck(4.5);
+    const facing = (height: number) => roadRailingSections(road, points, elevations, lifts, beside(height)).filter(({ a: foot }) => foot.z > 0);
+    expect(facing(4.67 - 0.7).length).toBeGreaterThan(10);
+    expect(facing(4.67)).toHaveLength(0);
+  });
+
   it.each([0, 0.7, -0.7])('leaves both carriageways open where bridge decks join, %s m apart', (apart) => {
     const profile: RoadElevationProfile = {
       roadId: 'joining-road', structure: 'bridge', layer: 1, width: 8, unresolvedCrossings: [],

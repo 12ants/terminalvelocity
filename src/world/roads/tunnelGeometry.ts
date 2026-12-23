@@ -540,6 +540,23 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   }
   yield;
 
+  for (const corner of plan.corners) {
+    const throat = throatRoads.has(corner.roadId);
+    const [node, a, b] = corner.points;
+    const floorBuilder = corner.kind === 'cutting' ? cuttingFloors : throat ? throatFloors : tubeFloors;
+    const [nodeY, aY, bY] = corner.floor;
+    floorBuilder.quad(
+      new THREE.Vector3(node.x, nodeY, node.z), new THREE.Vector3(a.x, aY, a.z),
+      new THREE.Vector3((a.x + b.x) / 2, (aY + bY) / 2, (a.z + b.z) / 2), new THREE.Vector3(b.x, bY, b.z),
+    );
+    if (!corner.ceiling) continue;
+    const [nodeTop, aTop, bTop] = corner.ceiling;
+    (throat ? throatCeilings : ceilings).quad(
+      new THREE.Vector3(node.x, nodeTop, node.z), new THREE.Vector3(b.x, bTop, b.z),
+      new THREE.Vector3((a.x + b.x) / 2, (aTop + bTop) / 2, (a.z + b.z) / 2), new THREE.Vector3(a.x, aTop, a.z),
+    );
+  }
+
   for (const end of plan.ends) {
     const left = new THREE.Vector3(end.centre.x - end.across.x * end.halfWidth, 0, end.centre.z - end.across.z * end.halfWidth);
     const right = new THREE.Vector3(end.centre.x + end.across.x * end.halfWidth, 0, end.centre.z + end.across.z * end.halfWidth);

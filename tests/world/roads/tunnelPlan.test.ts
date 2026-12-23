@@ -363,4 +363,35 @@ describe('planTunnels', () => {
     expect(result.ends).toEqual([]);
     expect(result.lights).toEqual([]);
   });
+
+  it('runs the walls on the inside of a slight bend between two tubes right up to each other', () => {
+    const { walls } = plan([tunnel('in', [[-61, 0], [0, 0]]), tunnel('out', [[0, 0], [60, 12]])], { ...flat, coveredAt: () => true }).plan;
+    // The inside of the bend is where it turns to, the +z side.
+    const near = ['in', 'out'].map((id) => walls
+      .filter((wall) => wall.roadId === id)
+      .flatMap((wall) => [wall.points[0], wall.points.at(-1)!])
+      .filter((point) => point.z > 2 && Math.abs(point.x) < 4));
+    expect(near.map((points) => points.length)).toEqual([1, 1]);
+    expect(Math.hypot(near[0][0].x - near[1][0].x, near[0][0].z - near[1][0].z)).toBeLessThan(0.6);
+  });
+
+  it('keeps the walls and frame of a tube out of the road it comes out onto', () => {
+    // Joined 1.4 m apart in height, as two service roads under Tegelbacken are.
+    const profile = (id: string, width: number, from: [number, number, number], to: [number, number, number]) => ({
+      id, width, profile: {
+        roadId: id, width, structure: 'tunnel' as const, layer: -1, tunnel: 'tube' as const, unresolvedCrossings: [],
+        samples: [from, to].map(([x, height, z], at) => ({ point: { x, z }, height, distanceAlong: at * Math.hypot(to[0] - from[0], to[2] - from[2]) })),
+      },
+    });
+    const result = planTunnels([
+      profile('road', 7, [0, -4.6, -40], [0, -4.6, 40]),
+      profile('stub', 4.5, [30, -6, 0], [0, -6, 0]),
+    ], { groundAt: () => 0, coveredAt: (x) => x > 1 });
+    const end = result.ends.find((other) => other.roadId === 'stub' && Math.abs(other.centre.x) < 1);
+    expect(end?.kind).toBe('portal');
+    for (const reach of end!.frameHalfWidths!) expect(reach).toBeCloseTo(end!.halfWidth, 6);
+    for (const wall of result.walls.filter((other) => other.roadId === 'stub')) {
+      for (const point of wall.points) expect(point.x).toBeGreaterThanOrEqual(2.5);
+    }
+  });
 });
