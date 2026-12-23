@@ -275,7 +275,7 @@ describe('road styling', () => {
     // On the ground nothing writes depth, and draw order decides as it always has. What a
     // surface laid there is pulled by is the ground's own: a fraction of its distance, to
     // a cap, the same for the carriageway, the paths and the paint on them.
-    const pull = `log2( max( vFragDepth - (min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`;
+    const pull = `log2( max( vFragDepth - min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`;
     for (const kind of ['footway', 'residential', 'motorway', ROAD_PAINT_KIND]) {
       expect(getOrCreateRoadMaterial(kind, cache).fragmentShader).toContain(pull);
     }

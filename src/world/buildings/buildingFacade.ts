@@ -736,8 +736,10 @@ ${ORNAMENT_BIT_GLSL}
     float wh = vWindowMetrics.y;
     float sx = vWindowMetrics.z;
     float sy = vWindowMetrics.w;
-    float columns = vGrid.z;
-    float rows = vGrid.w;
+    // Whole numbers, but blended across the wall like everything a vertex hands over: at a
+    // hair over the count, the empty cell by the corner was a window in some pixels.
+    float columns = floor(vGrid.z + 0.5);
+    float rows = floor(vGrid.w + 0.5);
     float rx = localX - vGrid.x;
     float ry = localY - vGrid.y;
     // Centred so that a surround or a pilaster reaching past the opening still belongs

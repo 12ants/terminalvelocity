@@ -83,24 +83,39 @@ export const GROUND_SURFACE_PULL = { fraction: 0.002, cap: 0.08 } as const;
  * `under` is the bottom of the landuse order over the ground mesh and `landuse` its top, a
  * level being a ninth of a pixel or so; `surface` is what is laid over any of it. What it
  * costs is that much of a pixel of whatever stands on the ground, at its foot.
+ *
+ * Near the horizon a pixel holds more ground than there is between it and the camera, and
+ * the pull put that ground in front of everything: walls right by the player had white
+ * pinpricks along eye level. `SLOPE_PULL_SHARE` is the most of its distance a surface comes
+ * nearer by, reached some 200 m off from eye height, and by its own pixels a little more, so
+ * the order still holds out there. It also holds the edges of a triangle, whose derivatives
+ * are of points outside it and can be anything.
  */
 export const SLOPE_PULL_PIXELS = { under: 0.1, landuse: 1, surface: 1.15 } as const;
+const SLOPE_PULL_SHARE = { base: 0.5, perPixel: 0.1 } as const;
+
+/** What the shader in pulledFragmentDepth takes off a depth whose neighbouring pixel is
+ * `slope` metres off, for a surface pulled by `pixels` of that. */
+export function slopePullAt(depth: number, slope: number, pixels: number): number {
+  return Math.min(slope * pixels, depth * (SLOPE_PULL_SHARE.base + SLOPE_PULL_SHARE.perPixel * pixels));
+}
 
 const VERTEX_HOOK = '#include <logdepthbuf_vertex>';
 const FRAGMENT_HOOK = '#include <logdepthbuf_fragment>';
 
 /**
- * `logdepthbuf_fragment` with the depth it writes pulled `pull` metres nearer, `pull` being
- * GLSL over `vFragDepth`.
+ * `logdepthbuf_fragment` with the depth it writes pulled `pull` metres nearer and by `pixels`
+ * of its slope (SLOPE_PULL_PIXELS), both GLSL, `pull` over `vFragDepth`.
  *
  * In the fragment shader, because a pull with a cap is not linear and a vertex's is
  * blended across its triangle: on the 64 m ground grid a triangle from 30 m behind the
  * camera to 60 m in front of it was pulled 1 mm at 10 m where the pull there is 6 mm, less
  * than a smaller polygon lying under it, and the two traded places as the camera moved.
  */
-function pulledFragmentDepth(pull: string): string {
+function pulledFragmentDepth(pull: string, pixels: string): string {
   return `#ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-    gl_FragDepth = vIsPerspective == 0.0 ? gl_FragCoord.z : log2( max( vFragDepth - ${pull}, 1.0 ) ) * logDepthBufFC * 0.5;
+    gl_FragDepth = vIsPerspective == 0.0 ? gl_FragCoord.z : log2( max( vFragDepth - ${pull}
+      - min( fwidth( vFragDepth ) * ${pixels}, vFragDepth * ( ${SLOPE_PULL_SHARE.base.toFixed(4)} + ${SLOPE_PULL_SHARE.perPixel.toFixed(4)} * ${pixels} ) ), 1.0 ) ) * logDepthBufFC * 0.5;
   #endif`;
 }
 
@@ -124,8 +139,8 @@ export function withGroundSurfacePull(fragmentShader: string): string {
     throw new Error('withGroundSurfacePull needs a fragment shader that includes logdepthbuf_fragment');
   }
   return fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
-    `(min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`
-    + ` + fwidth( vFragDepth ) * ${SLOPE_PULL_PIXELS.surface.toFixed(4)})`,
+    `min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`,
+    SLOPE_PULL_PIXELS.surface.toFixed(4),
   ));
 }
 
@@ -221,9 +236,9 @@ export function withLanduseDepthOrder<T extends THREE.Material>(material: T): T 
     shader.vertexShader = `attribute float ${LANDUSE_ORDER_ATTRIBUTE};\nvarying float vLanduseOrder;\n${
       shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}\n  vLanduseOrder = ${LANDUSE_ORDER_ATTRIBUTE};`)}`;
     shader.fragmentShader = `varying float vLanduseOrder;\n${shader.fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
-      `((min(vFragDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)}) + vFragDepth * ${far.toFixed(6)})`
-      + ` * (${floor.toFixed(4)} + ${(1 - floor).toFixed(4)} * vLanduseOrder)`
-      + ` + fwidth( vFragDepth ) * mix(${SLOPE_PULL_PIXELS.under.toFixed(4)}, ${SLOPE_PULL_PIXELS.landuse.toFixed(4)}, vLanduseOrder))`,
+      `(min(vFragDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)}) + vFragDepth * ${far.toFixed(6)})`
+      + ` * (${floor.toFixed(4)} + ${(1 - floor).toFixed(4)} * vLanduseOrder)`,
+      `mix(${SLOPE_PULL_PIXELS.under.toFixed(4)}, ${SLOPE_PULL_PIXELS.landuse.toFixed(4)}, vLanduseOrder)`,
     ))}`;
   };
   material.customProgramCacheKey = () => `${key()}|landuseOrder`;

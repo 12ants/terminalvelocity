@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   dropOverlappingBuildings, dropOverlappingBuildingsJob, TOWER_INSET,
 } from '@/world/buildings/buildingDuplicates';
+import { resolveBuildingWallColor } from '@/world/buildings/facadeRecords';
 import { ringBounds } from '@/world/geo';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 
@@ -62,6 +63,22 @@ describe('dropOverlappingBuildings', () => {
     // Either winding of the ring insets inward.
     const reversed = dropOverlappingBuildings([podium, building('tower', 60, [...square(0, 0, 10)].reverse())]);
     expect(ringBounds(reversed[1].rings[0]).minX).toBeCloseTo(TOWER_INSET, 6);
+  });
+
+  it('paints a tower the map gives no colour as the building it stands in, down to a coloured one', () => {
+    const coloured = (entry: WorldBuilding, wallColor: string): WorldBuilding => ({ ...entry, appearance: { wallColor } });
+    const outline = coloured(building('outline', 10, square(0, 0, 40)), '#b98674');
+    const wing = building('wing', 20, square(2, 2, 25));
+    const tower = building('tower', 60, square(4, 4, 8));
+    const spire = coloured(building('spire', 80, square(5, 5, 4)), '#335544');
+    const next = building('next', 20, square(60, 0, 20));
+    const [first, ...rest] = dropOverlappingBuildings([outline, wing, tower, spire, next]);
+    expect(rest.map((entry) => resolveBuildingWallColor(entry)).slice(0, 3)).toEqual(['#B98674', '#B98674', '#335544']);
+    expect(rest.map((entry) => entry.partOf?.id)).toEqual(['outline', 'outline', undefined, undefined]);
+    expect(resolveBuildingWallColor(first)).toBe('#B98674');
+    // With no colour mapped anywhere there is nothing to pass on.
+    const plain = dropOverlappingBuildings([building('outline', 10, square(0, 0, 40)), wing, tower]);
+    expect(plain.map((entry) => entry.partOf)).toEqual([undefined, undefined, undefined]);
   });
 
   it('gives the same answer sliced as in one go, and yields along the way on a big input', () => {

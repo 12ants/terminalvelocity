@@ -18,6 +18,11 @@
  * share an edge their walls coincide up to the podium's roof; partyWalls.ts leaves
  * overlapping buildings alone on purpose. With no way to start a building above the
  * ground, the tower is drawn TOWER_INSET inside its own outline instead.
+ *
+ * The two are one building, and the map often gives only the outline its colour: City
+ * Hall's wings and towers, each picking one of its own, came out beige, grey and red on a
+ * brick base. A tower with no colour of its own over a podium with one is told what it is part of
+ * (WorldBuilding.partOf) and painted as that is.
  */
 import { pointInFootprint, ringBounds } from '@/world/geo';
 import { polygonArea } from '@/world/orientedRect';
@@ -158,7 +163,8 @@ export function* dropOverlappingBuildingsJob(buildings: readonly WorldBuilding[]
   });
 
   const dropped = new Uint8Array(footprints.length);
-  const towers = new Uint8Array(footprints.length);
+  // The podium a tower stands in, or -1.
+  const podiums = new Int32Array(footprints.length).fill(-1);
   // Only pairs the box check could not settle are sampled, and only those count toward a
   // yield, which then falls between two pairs.
   let tests = 0;
@@ -179,20 +185,37 @@ export function* dropOverlappingBuildingsJob(buildings: readonly WorldBuilding[]
         if (dropped[innerIndex]) continue;
         const heightOver = inner.building.height - outer.building.height;
         const tower = heightOver > SAME_HEIGHT;
-        if (tower && towers[innerIndex]) continue;
+        if (tower && podiums[innerIndex] >= 0) continue;
         const needed = !tower && heightOver >= -SAME_HEIGHT ? SAME_HEIGHT_COVERAGE : DUPLICATE_COVERAGE;
         const covered = covers(inner, outer, needed);
-        if (covered) (tower ? towers : dropped)[innerIndex] = 1;
+        if (covered && tower) podiums[innerIndex] = inner === first ? cell[b] : cell[a];
+        else if (covered) dropped[innerIndex] = 1;
         if (covered !== null && ++tests % COVERAGE_TESTS_PER_YIELD === 0) yield;
       }
     }
   }
+  // Down through podiums that stand in podiums, each lower than the last, to the first the
+  // map gives a colour. Where it gives none, none is passed on: Globen's two tiers each stand
+  // in another piece of the ring round it, and took a stripe of yellow and one of beige.
+  const partOf = (index: number): WorldBuilding['partOf'] => {
+    let at = index;
+    while (podiums[at] >= 0 && !footprints[at].building.appearance?.wallColor) at = podiums[at];
+    const { id, height, properties, appearance } = footprints[at].building;
+    return at !== index && appearance?.wallColor ? { id, height, properties, appearance } : undefined;
+  };
   const kept: WorldBuilding[] = [];
   footprints.forEach(({ building }, index) => {
     if (dropped[index]) return;
-    kept.push(towers[index]
-      ? { ...building, rings: building.rings.map((ring, ringIndex) => insetRing(ring, ringIndex > 0 ? -TOWER_INSET : TOWER_INSET)) }
-      : building);
+    if (podiums[index] < 0) {
+      kept.push(building);
+      return;
+    }
+    const whole = partOf(index);
+    kept.push({
+      ...building,
+      ...(whole ? { partOf: whole } : {}),
+      rings: building.rings.map((ring, ringIndex) => insetRing(ring, ringIndex > 0 ? -TOWER_INSET : TOWER_INSET)),
+    });
   });
   return kept;
 }
