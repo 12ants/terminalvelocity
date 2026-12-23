@@ -945,10 +945,10 @@ describe('App', () => {
       // on returns to the world the player had set up.
       fireEvent.click(screen.getByRole('switch', { name: 'Landuse elevation' }));
       expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({
-        terrain: { enabled: false, scale: 3, slope: 12, reach: 'all', elevation: 1 },
+        terrain: { enabled: false, scale: 3, slope: 12, reach: 'all', elevation: 0, heights: 'survey' },
       }));
       expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options') ?? '{}').terrain)
-        .toEqual({ enabled: false, scale: 3, slope: 12, reach: 'all', elevation: 1 });
+        .toEqual({ enabled: false, scale: 3, slope: 12, reach: 'all', elevation: 0, heights: 'survey' });
     } finally {
       window.history.replaceState({}, '', previousUrl);
     }
@@ -959,9 +959,9 @@ describe('App', () => {
     revealHud();
     fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
     const relief = screen.getByRole('group', { name: 'Height differences' });
-    // Off by default, over the real ground.
+    // Off by default, over the flat world.
     expect(within(relief).getByRole('button', { name: 'Flat' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(screen.getByRole('group', { name: 'Hills' })).getByRole('button', { name: 'Real' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByRole('group', { name: 'Hills' })).getByRole('button', { name: 'Flat' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(relief).getByRole('button', { name: 'Hilly' }));
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({
       terrain: expect.objectContaining({ enabled: true, scale: 3 }),
@@ -969,7 +969,7 @@ describe('App', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Rising ground' })).getByRole('button', { name: 'Wild' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Slopes' })).getByRole('button', { name: 'Gentle' }));
     expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({
-      terrain: { enabled: true, scale: 3, slope: 12, reach: 'nature', elevation: 1 },
+      terrain: { enabled: true, scale: 3, slope: 12, reach: 'nature', elevation: 0, heights: 'survey' },
     }));
     // Flat switches the relief off and hides what only matters while it is on.
     fireEvent.click(within(relief).getByRole('button', { name: 'Flat' }));
@@ -977,6 +977,20 @@ describe('App', () => {
       terrain: expect.objectContaining({ enabled: false, scale: 3 }),
     }));
     expect(screen.queryByRole('group', { name: 'Slopes' })).not.toBeInTheDocument();
+  });
+
+  it('raises the hills from the survey or only from the heights tagged in OpenStreetMap', () => {
+    render(<App />);
+    revealHud();
+    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    const hills = screen.getByRole('group', { name: 'Hills' });
+    for (const [name, terrain] of [
+      ['OSM peaks', { elevation: 1, heights: 'osm' }], ['Real', { elevation: 1, heights: 'survey' }], ['Flat', { elevation: 0 }],
+    ] as const) {
+      fireEvent.click(within(hills).getByRole('button', { name }));
+      expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({ terrain: expect.objectContaining(terrain) }));
+      expect(within(hills).getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+    }
   });
 
   it('keeps the developer surface out of a normal load', () => {

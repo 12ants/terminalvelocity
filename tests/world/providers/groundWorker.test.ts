@@ -9,9 +9,9 @@ import {
 import { createGroundWorkerClient, type GroundWorkerLike } from '@/world/providers/groundWorkerClient';
 import { createGroundWorkerHandler } from '@/world/providers/groundWorkerHandler';
 import { startSnapshotElevation } from '@/world/providers/snapshotGround';
-import { ELEVATION_TILE_SIZE, type WorldElevation } from '@/world/terrain/elevation';
+import { ELEVATION_TILE_SIZE, elevationSamplerFor, type WorldElevation } from '@/world/terrain/elevation';
 import type { GradedRoad } from '@/world/terrain/gradedStreets';
-import type { LngLat } from '@/world/types';
+import type { LngLat, WorldHeightTag } from '@/world/types';
 
 /** What the snapshot's attach is given and gives back. */
 type Snapshot = { roads: readonly GradedRoad[]; elevation?: WorldElevation };
@@ -196,5 +196,18 @@ describe('the ground worker', () => {
     const handle = createGroundWorkerHandler((response) => answers.push(response));
     handle({ kind: 'grade', id: 7, streets: null });
     expect(answers).toEqual([{ id: 7, ok: false, error: 'no such load' }]);
+  });
+});
+
+describe('ground raised from the height tags in the map', () => {
+  it('asks for no tiles, and keeps a top at its tag under the streets graded over it', async () => {
+    const client = { load: vi.fn(() => null), dispose: vi.fn() };
+    const start = () => startSnapshotElevation(ORIGIN, ORIGIN, 200, undefined, new AbortController().signal, { outerCellSize: 32, tagged: true }, client);
+    const roads = [{ id: 'r', kind: 'residential', width: 8, points: [{ x: -300, z: 5 }, { x: 300, z: 5 }] }];
+    const tagged = await start()<Snapshot & { heights: WorldHeightTag[] }>({ roads, heights: [{ id: 'p', point: { x: 10, z: 10 }, ele: 40 }] });
+    expect(elevationSamplerFor(tagged.elevation, 1)!.heightAt(10, 10)).toBeCloseTo(40, 4);
+    // A place with no tag is the flat world.
+    expect((await start()<Snapshot>({ roads })).elevation).toBeUndefined();
+    expect(client.load).not.toHaveBeenCalled();
   });
 });

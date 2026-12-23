@@ -617,7 +617,9 @@ async function main() {
     for (const [name, [lng, lat]] of places) {
       const center = { lng, lat };
       const local = geo.lngLatToLocal(config.START_LOCATION, center);
-      const renderOptions = applyQualityPreset({ ...DEFAULT_RENDER_OPTIONS }, 'balanced');
+      // On the surveyed ground, not the game's flat default: most of what it counts is how
+      // roads meet a slope.
+      const renderOptions = applyQualityPreset({ ...DEFAULT_RENDER_OPTIONS, terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 1 } }, 'balanced');
       const signal = new AbortController().signal;
       let world = null;
       try {

@@ -129,8 +129,9 @@ describe('the ground a snapshot is loaded with', () => {
       groundGridFor({ ...withHills(1), groundDetail: 'coarse' }),
       groundGridFor({ ...withHills(1), groundDetail: 'fine' }),
       groundGridFor({ ...withHills(1), groundDetail: 'ultra' }),
+      groundGridFor({ ...withHills(1), groundDetail: 'low', terrain: { ...withHills(1).terrain, heights: 'osm' } }),
     ].map((spec) => snapshotCacheKey(key, spec));
-    expect(new Set(nestedKeys).size).toBe(5);
+    expect(new Set(nestedKeys).size).toBe(6);
     expect(snapshotCacheKey(key, groundGridFor({ ...withHills(1), groundDetail: 'low' }))).toBe(`${key}:ground64`);
   });
 });

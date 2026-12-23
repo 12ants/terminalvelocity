@@ -143,7 +143,7 @@ import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
 import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
-import { buildElevatedGroundJob, carveUnderWaterJob, groundFineBounds } from '@/world/terrain/groundMesh';
+import { buildElevatedGroundJob, carveUnderWaterJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
 import { splitGeometryByTilesJob } from '@/world/render/splitGeometryJob';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
 import { createRailCorridorTest, hasBallastBed, railAsRoad } from '@/world/rails/railStyle';
@@ -983,6 +983,12 @@ const UPLOAD_BYTES_PER_FRAME = 4 * 1024 * 1024;
 /** Pumps a staged world waits for a frame to be drawn before it stops waiting for one. */
 const UPLOAD_PATIENCE = 3;
 const STREET_MAX_LEAD_FRACTION = 0.6;
+/** How far the streets are built, in sight lines, before what the player covers until the
+ * next build is added (effectiveRoadDrawReach). At one, a driver at 60 m/s was within sight
+ * of where they stopped by the time the next build went in. */
+const ROAD_SIGHT_REACH = 1.5;
+/** Metres the footpaths are drawn past what a player can cover between two builds. */
+const PATH_REACH_MARGIN = 200;
 /** The sidewalks laid ahead of the street layer are planned again once the player is this
  * share of its reach from where they last were: the tiles ahead are told by which way they
  * are going, and at speed the ring planned a few seconds ago is the one behind them. */
@@ -1377,6 +1383,9 @@ const signTree = (hash: number, tree: TreePlacement): number => {
  * millisecond or two, and the nearest go first. */
 const PROP_CELL_BUDGET_MS = 2;
 
+const instancedMeshesIn = (group: THREE.Object3D): THREE.InstancedMesh[] =>
+  group.children.filter((child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh);
+
 const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number): StreetBuild => {
   const target = new THREE.Group();
   target.name = STREET_LAYER;
@@ -1594,6 +1603,10 @@ export function createThreeWorld(
   /** A previewed build in the scene ahead of its commit (RebuildOptions.preview): its
    * materials are lit and clocked along with the committed world's until it is one. */
   let previewStaging: SurfaceBuild | null = null;
+  /** A first load or a teleport whose roads are not in the scene yet. Every building waits
+   * for them (waitsForRoads), the nearest too: there is no street round the player at all,
+   * and the skyline would take half the frame from the build that is bringing one. */
+  let roadsAwaited = false;
   /** The cells the committed buildings layer draws in full. Their skyline meshes are
    * hidden, so no building is ever drawn twice, and shown again the moment a layer
    * without them is committed, so none is ever missing. */
@@ -1728,7 +1741,11 @@ export function createThreeWorld(
     idsOf: (lamps) => lamps.map((lamp) => lamp.id ?? ''),
     dispose: (batch) => disposeMeshesIn(batch.group),
     prepare: (batch) => prepareCell(batch.group, 'lamps'),
-    onShown: (batch) => revealFade.reveal(batch.group),
+    arriving: (batch, lamps) => {
+      const every = lamps.map((_, index) => index);
+      return instancedMeshesIn(batch.group).map((mesh) => ({ mesh, itemOf: every }));
+    },
+    onArrive: (lamp) => revealFade.markCircle('planted', lamp.x, lamp.z, 0),
   });
   const treeCells = createPropCellLayer<TreePlacement, { group: THREE.Group }>({
     parent: propCellGroup,
@@ -1736,10 +1753,21 @@ export function createThreeWorld(
     propsOf: (batch, trees, x, z) => treeProps(batch.group, trees, x, z),
     dispose: (batch) => disposeMeshesIn(batch.group),
     prepare: (batch) => prepareCell(batch.group, 'trees'),
-    onShown: (batch) => revealFade.reveal(batch.group),
+    // Every tree has a trunk; the crowns are a batch a kind, in the order of the trees.
+    arriving: (batch, trees) => instancedMeshesIn(batch.group).map((mesh) => {
+      const kind = mesh.name.slice(mesh.name.lastIndexOf(':') + 1);
+      const itemOf: number[] = [];
+      trees.forEach((tree, index) => {
+        if (kind === 'trunks' || tree.kind === kind) itemOf.push(index);
+      });
+      return { mesh, itemOf };
+    }),
+    onArrive: (tree) => revealFade.markCircle('planted', tree.x, tree.z, 0),
   });
   let cellPropsVersion = -1;
   let cellRevision = 0;
+  /** Lamps or trees are queued or still coming in: `cellRevision` moves once none are. */
+  let cellsComing = false;
   /** Recollects `props` when a cell has come or gone since it was last collected: a new
    * array, which is what tells the physics layer to adopt it. */
   const refreshProps = () => {
@@ -1754,17 +1782,20 @@ export function createThreeWorld(
     const built = lampCells.pump(deadline, atLeastOne) + treeCells.pump(deadline, atLeastOne && !lampCells.pending());
     if (!built) return;
     refreshProps();
-    if (!lampCells.pending() && !treeCells.pending()) {
-      cellRevision += 1;
-      note('build', () => `lamp and tree cells all in: ${[...lampCells.batches()].length} lamp, ${[...treeCells.batches()].length} tree`);
-    }
+    settlePropCells();
+  };
+  /** Counts the cells in once every one is built and everything in them has arrived. */
+  const settlePropCells = () => {
+    if (!cellsComing || lampCells.pending() || treeCells.pending() || lampCells.arriving() || treeCells.arriving()) return;
+    cellsComing = false;
+    cellRevision += 1;
+    note('build', () => `lamp and tree cells all in: ${[...lampCells.batches()].length} lamp, ${[...treeCells.batches()].length} tree`);
   };
   const flushPropCells = () => {
-    if (!lampCells.pending() && !treeCells.pending()) return;
     lampCells.flush();
     treeCells.flush();
     refreshProps();
-    cellRevision += 1;
+    settlePropCells();
   };
   /** Replayed into a freshly committed world's boards, as the animation time is. */
   let shadowCaster: LightShadowCaster | null = null;
@@ -2304,19 +2335,19 @@ export function createThreeWorld(
   };
 
   /**
-   * disposeRoot for a world swapped in under the street layer on screen: that layer, and
-   * everything the world holds of it (what animates, lights, collides and is stood on), is
-   * taken off the root first and handed back, to go on the new root until the new world's
-   * own street layer replaces it. Null when there is none.
+   * disposeRoot for a world swapped in under layers already on screen: the street layer,
+   * and with `buildings` the buildings layer too, with everything the world holds of them
+   * (what animates, lights, collides and is stood on), are taken off the root first and
+   * handed back, to go on the new root until the new world's own replace them.
    */
-  const disposeRootKeepingStreet = (): THREE.Object3D | null => {
-    const street = root.children.find((child) => child.name === STREET_LAYER) ?? null;
-    street?.removeFromParent();
-    facadeRenderer.dispose();
+  const disposeRootKeeping = (buildings: boolean): THREE.Object3D[] => {
+    const kept = root.children.filter((child) => child.name === STREET_LAYER || (buildings && child.name === BUILDINGS_LAYER));
+    for (const layer of kept) layer.removeFromParent();
+    if (!buildings) facadeRenderer.dispose();
     disposeMeshesIn(root);
     root.removeFromParent();
     waterMaterials = [];
-    return street;
+    return kept;
   };
 
   const clear = () => {
@@ -2400,8 +2431,10 @@ export function createThreeWorld(
     if (sceneLighting) lightShadows?.setNight(sceneLighting.nightFactor);
     signBoards = street.signBoards;
     busStops = street.busStops;
-    lampCells.retarget(street.lampCells ?? new Map(), street.anchor.x, street.anchor.z);
-    treeCells.retarget(street.treeCells ?? new Map(), street.anchor.x, street.anchor.z);
+    const player = { x: anchorX, z: anchorZ };
+    lampCells.retarget(street.lampCells ?? new Map(), street.anchor.x, street.anchor.z, player);
+    treeCells.retarget(street.treeCells ?? new Map(), street.anchor.x, street.anchor.z, player);
+    cellsComing ||= lampCells.pending() > 0 || treeCells.pending() > 0;
     streetProps = street.props;
     cellPropsVersion = -1;
     refreshProps();
@@ -2997,6 +3030,23 @@ export function createThreeWorld(
   const latestSkylineData = (): WorldData | null => queuedData ?? currentData;
 
   /**
+   * Whether a cell with nothing on screen yet has to wait for the roads under it: the
+   * skyline is quick to build and the roads are not, so a snapshot's far blocks used to
+   * stand on bare ground for the seconds its roads took. Only while a build that brings
+   * those roads is under way or waiting; with none coming, a block is better than a gap.
+   */
+  const waitsForRoads = (cell: SkylineCell, distanceSq: number): boolean => {
+    if (!options.roads) return false;
+    if (roadsAwaited) return true;
+    if (!rebuildingAll && !queuedData) return false;
+    // Its colliders are live already: never a wall that cannot be seen.
+    if (distanceSq <= COLLIDER_PRIORITY_RADIUS ** 2) return false;
+    if (!streetContext) return false;
+    const { surfaceCenter, surfaceReach } = streetContext;
+    return Math.hypot((cell.cx + 0.5) * SKYLINE_CELL_METERS - surfaceCenter.x, (cell.cz + 0.5) * SKYLINE_CELL_METERS - surfaceCenter.z) > surfaceReach;
+  };
+
+  /**
    * Draws up the skyline's work lists around the anchor: disposes cells that have gone
    * out of range (or out of the committed snapshot once nothing newer is staged), and
    * separates visible cells with no mesh at all yet (`missingSkylineQueue`, built ahead
@@ -3036,7 +3086,7 @@ export function createThreeWorld(
       if (distanceSq > enterSq || !skylineStale(cell, data, onEdge)) continue;
       const hidden = nearCells.has(cell.key) && !onEdge;
       if (!hidden && !skylineMeshes.has(cell.key)) {
-        missing.push({ cell, distanceSq });
+        if (!waitsForRoads(cell, distanceSq)) missing.push({ cell, distanceSq });
         continue;
       }
       // A near cell is hidden behind the near tier and built last; one on the fade's edge
@@ -3227,13 +3277,14 @@ export function createThreeWorld(
     // anchor as it came to it, so for a fast player the landuse, the ground under it and
     // the roads were each cut round a different place along the way.
     const { x: anchorX, z: anchorZ } = surfaceCentre();
-    note('build', () => `surfaces round ${spot(anchorX, anchorZ)}`);
+    note('build', () => `surfaces round ${spot(anchorX, anchorZ)}, roads out to ${Math.round(effectiveRoadDrawReach(!!staging.groundIn))} m`);
     const { target, anchored, waterMaterials: stagedWaterMaterials } = staging;
     // Water/roads/terrain draw from a much bigger radius than buildings/facades —
     // see MAX_BUILDING_DRAW_DISTANCE's doc comment for why — and are never
     // frustum-culled, only distance-culled, so they keep drawing far down a straight
     // road even when the camera pans away momentarily.
-    const roadDrawReach = effectiveRoadDrawReach();
+    const first = !!staging.groundIn;
+    const roadDrawReach = effectiveRoadDrawReach(first);
     const terrainReach = Math.min(MAX_TERRAIN_DRAW_DISTANCE, roadDrawReach);
     const nearbyParks = data.parks.filter((park) => anyPointWithinDrawDistance(park.rings[0] ?? [], anchorX, anchorZ, terrainReach));
     const nearbyWater = data.water.filter((water) => anyPointWithinDrawDistance(water.rings[0] ?? [], anchorX, anchorZ, terrainReach));
@@ -3241,10 +3292,10 @@ export function createThreeWorld(
     // A footpath is two metres of gravel: past the building distance it is under the fog
     // and a pixel or two wide, and it was more than half of every road this build drew,
     // each one draped, junction-patched and profiled like a street. So it reaches as far
-    // as the scattered trees do, which is as far as the player can get before the next
-    // build, rather than as far as a motorway is worth seeing down. Dropped from every
+    // as the scattered trees do and a little over, which is as far as the player can get
+    // before the next build with some path still ahead of them, rather than as far as a motorway is worth seeing down. Dropped from every
     // stage, not only from drawing, so no junction is patched for an arm that is not there.
-    const pathReach = Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.buildingDistance + ANCHOR_DRIFT);
+    const pathReach = Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.buildingDistance + ANCHOR_DRIFT + (first ? 0 : PATH_REACH_MARGIN));
     const initialRoadIds = new Set<string>();
     for (const road of data.roads) {
       const reach = getRoadFamily(road.kind) === 'path' ? pathReach : roadDrawReach;
@@ -3363,7 +3414,7 @@ export function createThreeWorld(
     const groundSampler = terrainIndex().elevation;
     /** Where this build's ground has its fine lattice (groundMesh.ts): the street layer's
      * pavements are cut on the same one as the roads beside them, wherever it is built. */
-    const fineBounds = groundFineBounds(anchorX, anchorZ);
+    const fineBounds = groundFineBounds(anchorX, anchorZ, groundSampler?.cellSize ?? Infinity);
     // Feed a padded neighborhood of non-path roads into profiling so extended bridges and
     // viaducts see the streets crossing underneath them and their approach ramps cleanly,
     // stabilizing deck heights across restreams.
@@ -3474,7 +3525,7 @@ export function createThreeWorld(
         staging.fogCulled.push(fogCullEntry(ground));
       }
     } else if (options.ground) {
-      const toned = yield* tonedGroundPlaneGeometryJob(density, anchorX, anchorZ);
+      const { geometry: toned, sunk } = yield* tonedGroundPlaneGeometryJob(density, anchorX, anchorZ, options.water ? data.water : []);
       const planeGeometry = cuts ? yield* subtractCutsJob(toned, cuts, planeToWorld(anchorX, anchorZ)) : toned;
       if (planeGeometry !== toned) toned.dispose();
       const ground = new THREE.Mesh(
@@ -3489,10 +3540,10 @@ export function createThreeWorld(
       ground.castShadow = false;
       ground.receiveShadow = true;
       group('ground').add(ground);
-      // A plane with a cutting taken out of it stays where it was built: slid with the
-      // anchor, its hole would slide off the cutting. Its 3km reach either side is far more
+      // A plane with a cutting taken out of it, or sunk under a lake, stays where it was
+      // built: slid with the anchor, its hole would slide off the cutting. Its 3km reach either side is far more
       // than the anchor drifts before the next build lays another.
-      if (planeGeometry === toned) anchored.push(ground);
+      if (planeGeometry === toned && !sunk) anchored.push(ground);
     }
     // In now, ahead of everything laid on it: the landuse, water and roads below are most of
     // a build's time (2.2 s of a 2.6 s surfaces build at Nacka under SwiftShader), and the
@@ -3951,7 +4002,7 @@ export function createThreeWorld(
           }
           let { geometry } = entry;
           if (sampler) {
-            const draped = yield* drapeOnLatticeJob(geometry, sampler, { absolute: true, within: groundFineBounds(anchorX, anchorZ) });
+            const draped = yield* drapeOnLatticeJob(geometry, sampler, { absolute: true, within: fineBounds });
             geometry.dispose();
             geometry = draped;
             facesSinceYield += geometry.getAttribute('position').count / 3 * ROAD_DRAPE_FACE_COST;
@@ -4048,7 +4099,7 @@ export function createThreeWorld(
         if (block) block.push(tile);
         else blocks.set(key, [tile]);
       }
-      const within = groundFineBounds(anchorX, anchorZ);
+      const within = fineBounds;
       for (const tiles of blocks.values()) {
         for (const layer of surfaceLayers) {
           // Tile by tile, in slices: a tile's triangles are cut on every landuse bank under
@@ -4211,7 +4262,7 @@ export function createThreeWorld(
         // by them (latticeDrape.ts): the mound stays exactly its relief over the ground mesh
         // under it however large the polygon.
         const parkGeometry = groundSampler
-          ? yield* buildDrapedParkGeometryJob(park, options.terrain, landSampler ?? groundSampler, groundFineBounds(anchorX, anchorZ))
+          ? yield* buildDrapedParkGeometryJob(park, options.terrain, landSampler ?? groundSampler, fineBounds)
           : buildParkGeometry(park, options.terrain);
         // A large polygon cut on the grid is tens of thousands of triangles across most of
         // a kilometre; in tiles, the part out of view is culled (splitGeometryJob.ts).
@@ -4395,7 +4446,7 @@ export function createThreeWorld(
         if (waterwayGeo && relief.elevation) {
           const draped = yield* drapeOnLatticeJob(waterwayGeo, relief.elevation, {
             absolute: false,
-            within: groundFineBounds(anchorX, anchorZ),
+            within: fineBounds,
           });
           waterwayGeo.dispose();
           waterwayGeo = draped;
@@ -5313,14 +5364,23 @@ export function createThreeWorld(
    * where they stopped. Ahead, no further than its roads still reach past the sight line
    * behind: a player who turns round must not see them end.
    */
-  /** Main-road and bridge draw reach from the build anchor: stays inside groundMesh's
-   * FINE_REACH (1600m) while clearing fog opaque depth plus restream drift without draping
-   * fog-hidden kilometres on short-fog Performance preset. */
-  const effectiveRoadDrawReach = (): number => {
+  /**
+   * How far from where it is built round a build draws its streets and bridges. Well past
+   * what the fog leaves in sight, since the player drives on for a while before the next
+   * build is in: roads must already lie where the skyline puts up the next blocks. In
+   * proportion to that sight, so Performance's short one does not drape kilometres of road
+   * nobody can see; and never past the ground's fine tier, which is what they lie on.
+   *
+   * `first`: a world built over its own ground, after a load or a teleport. There the roads
+   * are waited for, and the farther ones were a third more slices before any showed; a
+   * player who sets off has the next build, with those in it, some 100 m on.
+   */
+  const effectiveRoadDrawReach = (first = false): number => {
     const fogDepth = fogOpaqueDepth(scene.fog as THREE.Fog | THREE.FogExp2 | null);
     if (Number.isFinite(fogDepth)) {
-      const wanted = Math.max(effective.skylineDistance + ANCHOR_DRIFT + 200, Math.ceil(fogDepth) + ANCHOR_DRIFT);
-      return Math.min(1_600, wanted);
+      const wanted = Math.max(effective.skylineDistance * (first ? 1 : ROAD_SIGHT_REACH) + ANCHOR_DRIFT + 200, Math.ceil(fogDepth) + ANCHOR_DRIFT);
+      const cellSize = options.terrain.elevation === 0 ? undefined : currentData?.elevation?.cellSize;
+      return Math.min(groundFineReach(cellSize ?? Infinity), Math.round(wanted));
     }
     return MAX_TERRAIN_DRAW_DISTANCE;
   };
@@ -5458,11 +5518,11 @@ export function createThreeWorld(
    * the new one is, with no frame in between where the city is half missing. That is
    * what makes it safe to spread the work over several frames.
    *
-   * A streamed world goes in before its street layer is built: the ground, roads, water
-   * and buildings are swapped in under the street layer on screen, which stays up until
-   * the new world's own replaces it, built next in the same job. Built first and swapped
-   * in with the rest, it held every streamed world back by a third of its build; while
-   * driving fast, by a few hundred metres. A first world, or one after a teleport, has no
+   * A streamed world goes in roads first: the ground, roads and water are swapped in under
+   * the buildings and the street layer on screen, which stay up until the new world's own
+   * replace them, built next in the same job, the buildings and then the street. Built
+   * first and swapped in with the rest, they held every streamed world's roads back by half
+   * its build; while driving fast, by a few hundred metres. A first world, or one after a teleport, has no
    * street layer near the player to keep up, and builds its own before it goes in, as
    * before.
    */
@@ -5566,9 +5626,14 @@ export function createThreeWorld(
       railways: [],
     };
     staging.target.name = `world:${data.source}`;
-    let renderer: TerminalVelocityFacadeRenderer | null = null;
-    let buildingsLayer: THREE.Group | null = null;
-    let street: StreetBuild | null = null;
+    // Asserted, not annotated: they are set in the layer jobs below, which the compiler does
+    // not follow, and it would take each for null ever after.
+    let renderer = null as TerminalVelocityFacadeRenderer | null;
+    let buildingsLayer = null as THREE.Group | null;
+    let street = null as StreetBuild | null;
+    /** Whether the ground and roads go in by themselves, under the buildings and the street
+     * layer on screen, with this world's own built after them. */
+    let roadsFirst = false;
     let committed = false;
     /** The world on screen, while a previewed build stands in for it. */
     let outOfSight: THREE.Object3D | null = null;
@@ -5600,16 +5665,36 @@ export function createThreeWorld(
         yield* warmShadersJob(layers);
         yield* uploadStagedJob(held);
         for (const layer of layers) staging.target.add(layer);
+        // The roads are the first of them, and what the buildings wait for (waitsForRoads).
+        if (roadsAwaited) {
+          roadsAwaited = false;
+          skylinePlanned = false;
+        }
         revealFade.reveal(staging.target);
         refreshSceneLighting();
         note('build', () => `${what} in after ${scheduler.stepsRun()} slices`);
       };
     }
+    /** Compiles a built layer and puts it in the staged world: into the scene with it, once
+     * it is one filling in over its ground. */
+    const stageLayer = function* (layer: THREE.Object3D, objects: readonly THREE.Object3D[]): BuildJob {
+      revealFade.prepare(layer);
+      yield* warmShadersJob(objects);
+      if (previewStaging !== staging) {
+        staging.target.add(layer);
+        return;
+      }
+      yield* uploadStagedJob(layer);
+      staging.target.add(layer);
+      revealFade.reveal(layer);
+      refreshSceneLighting();
+    };
     try {
       // Before the surfaces, and the seconds they take: this snapshot's colliders are
       // already live, so the cells it brings in get their buildings on screen now rather
       // than when the full build commits.
-      yield* coverSkylineFor(data, computeNearTier());
+      // A world going in over its own ground has its roads to show first (waitsForRoads).
+      if (!preview || streamed) yield* coverSkylineFor(data, computeNearTier());
       const context = yield* buildSurfacesInto(staging, data);
       // Asked now, not when the job began: the player has been moving the whole time the
       // surfaces took.
@@ -5619,69 +5704,66 @@ export function createThreeWorld(
       // 150 m/s into the city, `pnpm perf:stream`), with the player past the end of the
       // last one's roads meanwhile. The lamps and pavements follow it in the same job.
       const keepStreet = streetShownNear() || (streamed && streetLayerUp());
-      if (!keepStreet) {
+      // And under the buildings on screen, for the same reason: they stand where they stood,
+      // and drawing them again held the new roads back by a third of the build.
+      roadsFirst = streamed && keepStreet && root.children.some((child) => child.name === BUILDINGS_LAYER);
+      const near = roadsFirst ? null : computeNearTier();
+      yield* warmShadersJob(previewStaging === staging ? [] : staging.target.children);
+      const buildingsIn = function* (): BuildJob {
+        if (!near) return;
+        const layer = new THREE.Group();
+        layer.name = BUILDINGS_LAYER;
+        buildingsLayer = layer;
+        renderer = createBuildingsRenderer(layer, near.x, near.z);
+        // Lettered round the signs of the street layer it goes in with; under a kept one, the
+        // one built next marks the layer for a rebuild if its signs differ near enough to
+        // matter (rebuildStreetJob).
+        yield* buildBuildingsInto(layer, renderer, near.buildings, street?.signBoards ?? signBoards, staging.roadElevationProfiles, {
+          x: near.x,
+          z: near.z,
+          radius: near.radius,
+        });
+        yield* stageLayer(layer, [layer]);
+        yield* ensureSkylineFor(data, near);
+        staging.builtCounts.buildings = options.buildings || options.facades ? near.buildings.length : 0;
+      };
+      const streetIn = function* (): BuildJob {
+        if (keepStreet) return;
         const { at, from } = streetTarget();
         street = createStreetBuild(at, from, options.streetFurniture ? data.objects.length : 0);
         yield* buildStreetInto(street, context);
-        revealFade.prepare(street.target);
-      }
-      yield* warmShadersJob([
-        ...(previewStaging === staging ? [] : staging.target.children),
-        ...(street?.target.children ?? []),
-        // Compiled with the first build that has it on, which the switch turning it on
-        // starts, rather than on the frame it is first drawn.
-        ...(effective.grassBlades && !grassWarmed ? [grass.group] : []),
-      ]);
-      if (street) {
-        if (previewStaging === staging) {
-          yield* uploadStagedJob(street.target);
-          staging.target.add(street.target);
-          revealFade.reveal(street.target);
-          refreshSceneLighting();
-        } else {
-          staging.target.add(street.target);
-        }
-      }
-
-      const near = computeNearTier();
-      const visible = near.buildings;
-      const layer = new THREE.Group();
-      layer.name = BUILDINGS_LAYER;
-      buildingsLayer = layer;
-      renderer = createBuildingsRenderer(layer, near.x, near.z);
-      // Lettered round the signs of the street layer it goes in with; under a kept one, the
-      // one built next marks the layer for a rebuild if its signs differ near enough to
-      // matter (rebuildStreetJob).
-      yield* buildBuildingsInto(layer, renderer, visible, street?.signBoards ?? signBoards, staging.roadElevationProfiles, {
-        x: near.x,
-        z: near.z,
-        radius: near.radius,
-      });
-      revealFade.prepare(layer);
-      yield* warmShadersJob([layer]);
-      if (previewStaging === staging) {
-        yield* uploadStagedJob(layer);
-        staging.target.add(layer);
-        revealFade.reveal(layer);
+        yield* stageLayer(street.target, [...street.target.children]);
+      };
+      // The houses, then what stands on the pavement in front of them; unless the shops have
+      // neon, whose signs the shop bands are lettered round.
+      if (features.neonSigns) {
+        yield* streetIn();
+        yield* buildingsIn();
       } else {
-        staging.target.add(layer);
+        yield* buildingsIn();
+        yield* streetIn();
       }
-      yield* ensureSkylineFor(data, near);
-      staging.builtCounts.buildings = options.buildings || options.facades ? visible.length : 0;
+      // Compiled with the first build that has it on, which the switch turning it on
+      // starts, rather than on the frame it is first drawn.
+      if (effective.grassBlades && !grassWarmed) yield* warmShadersJob([grass.group]);
       if (previewStaging !== staging) yield* uploadStagedJob(staging.target);
 
-      let kept: THREE.Object3D | null = null;
+      let kept: THREE.Object3D[] = [];
       if (street) disposeRoot();
-      else kept = disposeRootKeepingStreet();
+      else kept = disposeRootKeeping(roadsFirst);
       root = staging.target;
-      if (kept) root.add(kept);
-      facadeRenderer = renderer;
+      for (const layer of kept) root.add(layer);
+      if (renderer) facadeRenderer = renderer;
       roadMaterials = staging.roadMaterials;
       waterMaterials = staging.waterMaterials;
       bridgeColliders = staging.bridgeColliders;
       stairs = staging.stairs;
       fogCulled = staging.fogCulled;
-      builtCounts = { ...staging.builtCounts, objects: builtCounts.objects };
+      builtCounts = {
+        ...staging.builtCounts,
+        buildings: roadsFirst ? builtCounts.buildings : staging.builtCounts.buildings,
+        objects: builtCounts.objects,
+      };
       roadElevationProfiles = staging.roadElevationProfiles;
       tunnelPlan = staging.tunnelPlan;
       tunnelFootprints = staging.tunnelFootprints;
@@ -5692,7 +5774,8 @@ export function createThreeWorld(
       if (!grass.group.parent) scene.add(grass.group);
       if (effective.grassBlades && shaderWarmup) grassWarmed = true;
       note('build', () => `full rebuild swapped in: ${jobTiming()}; ${builtCounts.roads} roads, `
-        + `${builtCounts.parks} parks, ${builtCounts.water} water, ${builtCounts.buildings} buildings near; `
+        + `${builtCounts.parks} parks, ${builtCounts.water} water, `
+        + (roadsFirst ? 'the buildings on screen stay up until its own are built; ' : `${builtCounts.buildings} buildings near; `)
         + (street ? `street round ${spot(street.anchor.x, street.anchor.z)}: ${streetSummary(street)}` : 'the street layer on screen stays up until its own is built'));
       groundAnchored.length = 0;
       groundAnchored.push(...staging.anchored);
@@ -5704,25 +5787,29 @@ export function createThreeWorld(
       revealFade.reveal(root);
       previewStaging = null;
       outOfSight = null;
-      lastNearKey = near.key;
-      lastDetailAnchorX = near.x;
-      lastDetailAnchorZ = near.z;
-      nearCells = near.cells;
-      nearLodX = near.x;
-      nearLodZ = near.z;
-      nearLodRadius = near.radius;
-      applySkylineVisibility();
+      if (near) {
+        lastNearKey = near.key;
+        lastDetailAnchorX = near.x;
+        lastDetailAnchorZ = near.z;
+        nearCells = near.cells;
+        nearLodX = near.x;
+        nearLodZ = near.z;
+        nearLodRadius = near.radius;
+        applySkylineVisibility();
+      }
       skylinePlanned = false;
-      forceRebuild = version !== effectiveVersion;
+      forceRebuild = roadsFirst || version !== effectiveVersion;
       committed = true;
       revision += 1;
       refreshSceneLighting();
       refreshAnimation();
     } finally {
       rebuildingAll = false;
+      roadsAwaited = false;
       staging.surfacePlanning?.cancel();
       if (!committed) {
         note('build', () => `full rebuild abandoned after ${scheduler.stepsRun()} slices`);
+        skylinePlanned = false;
         if (previewStaging === staging) {
           previewStaging = null;
           staging.target.removeFromParent();
@@ -5737,24 +5824,33 @@ export function createThreeWorld(
       }
     }
     if (street || !streetContext) return;
-    // Hand the frame back once after swapping in the new world so the next pump can
-    // fill any missing skyline cells round the player before starting the street layer.
-    yield;
-    // The new world's street layer, as the player moving on would have it rebuilt. From
-    // here a newer snapshot cancels only this.
-    const { at, from } = streetTarget();
+    // What stood on the old world, built again on the new one: the buildings, then the
+    // street layer round where the player has got to. `pendingStreet` from here on, so the
+    // checks in between leave this job to it rather than starting on either themselves.
     pendingStreet = true;
-    yield* rebuildStreetJob(streetContext, at, from);
-    // The buildings went in lettered round the signs of the street layer kept over them; if
-    // this one's differ on a building drawn in full, they follow it now, in the same job,
-    // rather than leaving a band blank or lettered under a sign until the next check.
-    if (!forceRebuild) return;
-    const near = computeNearTier();
-    pendingNearKey = near.key;
-    pendingNearCells = near.cells;
-    // Taken up by this job (see updateVisibleBuildings).
-    forceRebuild = false;
-    yield* rebuildBuildingsJob(near, true);
+    try {
+      // Hand the frame back once after swapping in the new world so the next pump can
+      // fill any missing skyline cells round the player first.
+      yield;
+      const buildingsAgain = function* (): BuildJob {
+        const near = computeNearTier();
+        pendingNearKey = near.key;
+        pendingNearCells = near.cells;
+        // Taken up by this job (see updateVisibleBuildings).
+        forceRebuild = false;
+        yield* rebuildBuildingsJob(near, true);
+      };
+      if (roadsFirst) yield* buildingsAgain();
+      pendingStreet = true;
+      const { at, from } = streetTarget();
+      yield* rebuildStreetJob(streetContext, at, from);
+      // The buildings went in lettered round the signs of the street layer kept over them; if
+      // this one's differ on a building drawn in full, they follow it now, in the same job,
+      // rather than leaving a band blank or lettered under a sign until the next check.
+      if (forceRebuild) yield* buildingsAgain();
+    } finally {
+      pendingStreet = false;
+    }
   }
 
   /**
@@ -5859,6 +5955,7 @@ export function createThreeWorld(
     // that job's own cleanup runs synchronously inside the call.
     scheduler.start(rebuildAllJob(data, rebuild?.queue === true, rebuild?.preview === true));
     rebuildingAll = true;
+    roadsAwaited = rebuild?.preview === true && !rebuild.queue && options.roads;
     if (!rebuild?.incremental) scheduler.flush();
   };
 
@@ -6122,6 +6219,9 @@ export function createThreeWorld(
     setAnimationTime(seconds) {
       animationTime = seconds;
       revealFade.setTime(seconds);
+      lampCells.setTime(seconds);
+      treeCells.setTime(seconds);
+      settlePropCells();
       refreshAnimation();
     },
     setShadowCaster(caster) {

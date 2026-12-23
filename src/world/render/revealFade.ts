@@ -9,7 +9,7 @@
  * only when the material changes between draws, so a value set per object is not seen by
  * the next object drawn with the same material. Instead the world is cut into cells, and
  * a small wrapping texture keeps, per cell and per kind (a channel each for buildings,
- * roads and props), the moment something of that kind first appeared there. A patched
+ * roads, props and what is planted), the moment something of that kind first appeared there. A patched
  * material dissolves in by an ordered dither over REVEAL_SECONDS from that moment.
  *
  * Because the moment is per cell and kept, a rebuild of what is already on screen (the
@@ -23,7 +23,9 @@
  */
 import * as THREE from 'three';
 
-export type RevealKind = 'buildings' | 'roads' | 'props';
+/** `planted` is the lamps and trees: they come in one by one after the rest of the street's
+ * props (propArrivals.ts), over ground those have already marked as seen. */
+export type RevealKind = 'buildings' | 'roads' | 'props' | 'planted';
 
 /** Seconds a cell takes to dissolve in. Long enough to read as a gentle fade at driving
  * speed or on initial reveal, short enough that a walker never waits on it. */
@@ -34,7 +36,7 @@ export const REVEAL_CELL_SIZE = 32;
 export const REVEAL_MAP_CELLS = 128;
 const REVEAL_MAP_EXTENT = REVEAL_CELL_SIZE * REVEAL_MAP_CELLS;
 
-const CHANNEL: Record<RevealKind, number> = { buildings: 0, roads: 1, props: 2 };
+const CHANNEL: Record<RevealKind, number> = { buildings: 0, roads: 1, props: 2, planted: 3 };
 /** A texel no one has marked: revealed since before the clock began, so drawn whole. */
 const NEVER = -1e6;
 
@@ -70,7 +72,8 @@ export function revealKindOf(name: string): RevealKind | null {
   const head = name.slice(6);
   if (/^(buildings|roofs?|rooftop|plinths|building-plinths|neon-signs|skyline)(:|$)/.test(head)) return 'buildings';
   if (/^(roads|road-surface|pavements|rails|rail-sleepers|tunnels|stairs|bridge-piers|platform-markings)(:|$)/.test(head)) return 'roads';
-  if (/^(street-furniture|objects|trees|bus-stops|mailboxes|street-lights|traffic-lights|pedestrian-signals|no-signs|parked-cars|pitch-props)(:|$)/.test(head)) return 'props';
+  if (/^(trees|street-lights)(:|$)/.test(head)) return 'planted';
+  if (/^(street-furniture|objects|bus-stops|mailboxes|traffic-lights|pedestrian-signals|no-signs|parked-cars|pitch-props)(:|$)/.test(head)) return 'props';
   return null;
 }
 
@@ -91,7 +94,7 @@ const REVEAL_PARS_GLSL = `
 `;
 
 function revealFragment(channel: number): string {
-  const component = ['r', 'g', 'b'][channel];
+  const component = ['r', 'g', 'b', 'a'][channel];
   return `
   {
     vec2 revealUv = fract(vRevealXZ / ${REVEAL_MAP_EXTENT.toFixed(1)});

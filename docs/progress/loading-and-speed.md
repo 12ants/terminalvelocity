@@ -63,7 +63,7 @@ Part of the [progress folder](README.md).
 - The blob model and the Draco decoder load only when the blob form is on.
 - Committed tiles load without waiting on openfreemap's TileJSON; the tile manifest is
   written from the tiles on disk and is what decides whether a tile is asked for locally.
-- At Hills 0 (the default until 2026-11-28) a load fetches and resamples no elevation;
+- At Hills Flat (the default since 2026-12-23, and until 2026-11-28) a load fetches and resamples no elevation;
   turning Hills up reloads the place with its ground.
 - react-three-fiber has its own vendor chunk (the main chunk is 748 KB, was 903 KB).
 - The first load's stages are User Timing marks (`terminalvelocity:load:*`).

@@ -51,12 +51,17 @@ export interface TerrainSettings {
   reach: TerrainReach;
   /** Multiplier on the real ground elevation (elevation.ts) under the whole world. 0 is the
    * flat world this game was built on; 1 is the surveyed ground. Independent of `enabled`,
-   * which is only the landuse relief laid over it. The surveyed ground by default, as it was
-   * before 2026-11-07; it was Flat from then to 2026-11-28, because under software WebGL the
-   * hilly world draws at about two thirds of the flat world's frame rate
-   * (docs/logs/2026-11-07-real-elevation-and-title-screen.md). Flat is still a choice. */
+   * which is only the landuse relief laid over it. Flat by default since 2026-12-23, as it
+   * was from 2026-11-07 to 2026-11-28; the surveyed ground is still a choice. */
   elevation: number;
+  /** Where the ground's heights come from while `elevation` is over 0. */
+  heights: HeightSource;
 }
+
+/** The surveyed terrain model (elevation.ts), or only the heights mapped in OpenStreetMap,
+ * over a flat world (taggedHeights.ts). */
+export type HeightSource = 'survey' | 'osm';
+const HEIGHT_SOURCES: readonly HeightSource[] = ['survey', 'osm'];
 
 /**
  * Which kinds of ground stand up from the plane: only the wild ground (woods, rock, heath,
@@ -68,7 +73,7 @@ export interface TerrainSettings {
 export type TerrainReach = 'nature' | 'green' | 'all';
 const TERRAIN_REACHES: readonly TerrainReach[] = ['nature', 'green', 'all'];
 
-export const DEFAULT_TERRAIN_SETTINGS: TerrainSettings = { enabled: true, scale: 1, slope: 6, reach: 'all', elevation: 1 };
+export const DEFAULT_TERRAIN_SETTINGS: TerrainSettings = { enabled: true, scale: 1, slope: 6, reach: 'all', elevation: 0, heights: 'survey' };
 
 /** Bounds the sliders enforce, and the same bounds a stored value is clamped into.
  * `scale` never reaches 0: a polygon collapsed to exactly the ground plane z-fights with
@@ -102,6 +107,9 @@ export function normalizeTerrainSettings(raw: unknown, fallback: TerrainSettings
     elevation: typeof input.elevation === 'number' && Number.isFinite(input.elevation)
       ? clamp(input.elevation, TERRAIN_ELEVATION_RANGE.min, TERRAIN_ELEVATION_RANGE.max)
       : fallback.elevation,
+    heights: typeof input.heights === 'string' && (HEIGHT_SOURCES as readonly string[]).includes(input.heights)
+      ? input.heights as HeightSource
+      : fallback.heights,
   };
 }
 

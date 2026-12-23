@@ -28,8 +28,8 @@ describe('reveal fade', () => {
     expect(revealKindOf('world:skyline:1:2')).toBe('buildings');
     expect(revealKindOf('world:road-surface:asphalt')).toBe('roads');
     expect(revealKindOf('world:pavements')).toBe('roads');
-    expect(revealKindOf('world:trees:crowns')).toBe('props');
-    expect(revealKindOf('world:street-lights')).toBe('props');
+    expect(revealKindOf('world:trees:crowns')).toBe('planted');
+    expect(revealKindOf('world:street-lights')).toBe('planted');
     expect(revealKindOf('world:ground')).toBeNull();
     expect(revealKindOf('world:water-surface:1')).toBeNull();
     expect(revealKindOf('sky')).toBeNull();

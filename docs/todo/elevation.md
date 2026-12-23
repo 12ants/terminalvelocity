@@ -15,10 +15,18 @@ a `logs/` entry.
   Where LiDAR z14/z15 tiles exist, Fine and Ultra resolve steeper banks; Coarse stays on
   shipped z13 tiles offline.
 
+From `logs/2026-12-23-flat-default-and-osm-heights.md`:
+
+- **Only peaks carry a height in the tiles.** OpenMapTiles drops `ele` from every other node
+  (viewpoints, stations, survey points), so OSM peaks raises 32 hills over the shipped
+  Stockholm tiles. More would need another source, such as an Overpass extract at build time.
+- **A tag is a height over the sea, and the flat world is at 0.** Far inland every tagged top
+  is a lone mountain; a base level per place would fit there.
+
 From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 
-- ~~**Turn it on by default again**~~ Done 2026-11-28, asked for before it was cheaper: Hills
-  defaults to Real, and a Flat stored while Flat was the default is moved onto it once. It still
+- ~~**Turn it on by default again**~~ Done 2026-11-28 and undone 2026-12-23, when the flat
+  world became the default again. In between Hills defaulted to Real, and a Flat stored while Flat was the default is moved onto it once. It still
   draws at about two thirds of the flat world's frame rate under software WebGL, below.
 - **Measure it on a GPU.** A hilly build writes about three times the vertices of a flat one
   (landuse 0.66M, roads 0.42M, ground 0.18M at Nacka) and takes 1.6s of build against 0.8s.

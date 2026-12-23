@@ -84,9 +84,10 @@ rtk pnpm test:all    # check + the whole suite: ask first
   (`groundGridSpecFor`); it belongs to the snapshot, so read `sampler.cellSize`, never a
   constant. The landuse relief is off by default since 2026-11-29. The ground is loaded and
   graded in a worker (`providers/snapshotGround.ts`).
-  With the Hills setting at 0 (or no tiles) it is the flat world, byte for byte. Real is the
-  default since 2026-11-28, but `pnpm perf:build` and the unit tests build the flat world
-  (no WebP in Node, no tiles in fixtures), so check a change on real ground too.
+  With the Hills setting at Flat (the default since 2026-12-23, or no tiles) it is the flat
+  world, byte for byte, which `pnpm perf:build` and the unit tests build too, so check a
+  change on real ground (Hills at Real) as well. Hills at OSM peaks raises only the map's
+  `ele` tags over the flat world (`terrain/taggedHeights.ts`).
 - **Anything that animates is a pure function of one clock** (`setAnimationTime`), never
   an accumulator, so a rebuild or a dropped frame changes nothing about what it shows.
 - **Facade shader materials are shared for the world's lifetime** and deliberately not
