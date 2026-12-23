@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { easeToAnchors, layDeckFootwaysJob, type DeckFootwayRole } from '@/world/roads/deckFootways';
+import { easeToAnchors, layDeckFootwaysJob, roundEasing, type DeckFootwayRole } from '@/world/roads/deckFootways';
 import type { RoadCrossing, RoadElevationProfile } from '@/world/roads/roadElevationProfile';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -61,7 +61,7 @@ describe('layDeckFootwaysJob', () => {
       way('under', line(0, 100, 5), 2, 'ground', () => 0.4),
       way('beyond', line(0, 100, 14), 2, 'bridge', () => 7),
     ]);
-    expect(height('under', 90)).toBe(0.4);
+    expect(height('under', 100)).toBe(0.4);
     expect(height('beyond', 50)).toBe(7);
   });
 
@@ -114,5 +114,24 @@ describe('easeToAnchors', () => {
   it('stays over its floor', () => {
     expect(easeToAnchors(along, [5, 5, 5, 5, 5], new Map([[0, 2]]), 0.1, along.map(() => 3.5))[2]).toBe(4);
     expect(easeToAnchors(along, [1, 1, 1, 1, 1], new Map([[0, 2]]), 0.1, along.map(() => 1.5))[4]).toBe(1.5);
+  });
+});
+
+describe('roundEasing', () => {
+  const along = Array.from({ length: 41 }, (_, index) => index);
+  const vee = along.map((at) => Math.abs(at - 20) * 0.12);
+
+  it('rounds a V to less than it was, and leaves what is held', () => {
+    const open = roundEasing(along, vee, new Set(), () => true, along.map(() => -Infinity));
+    expect(open[20]).toBeGreaterThan(0.4);
+    const steepest = (heights: number[]) => Math.max(...heights.slice(1).map((height, index) => Math.abs(height - heights[index])));
+    expect(steepest(open)).toBeLessThanOrEqual(0.12 + 1e-9);
+    const held = roundEasing(along, vee, new Set([20]), () => true, along.map(() => -Infinity));
+    expect(held[20]).toBe(vee[20]);
+    expect(held[0]).toBeCloseTo(vee[0], 9);
+  });
+
+  it('leaves a path alone where nothing was eased', () => {
+    expect(roundEasing(along, vee, new Set(), () => false, along.map(() => -Infinity))).toEqual(vee);
   });
 });

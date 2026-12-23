@@ -27,6 +27,7 @@ import {
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { roadDatum, structureDatumsJob } from './roadDatum';
 import { DECK_CURVE_REACH, deckBends, roundDeckBends } from './deckCurves';
+import { levelMergingRoadsJob } from './mergeLevels';
 import { layDeckFootwaysJob } from './deckFootways';
 import { fairDeck, fairDeckChain, followCarriageway, reattachEnd } from './deckFairing';
 import { getRoadFamily, PIER_KIND } from './roadStyle';
@@ -2419,6 +2420,14 @@ export function* buildRoadElevationProfilesJob(
     yield* settleOnFairedDecks(profiles, fairedDecks, (roadId) => {
       const road = roadById.get(roadId)!;
       return { base: baseElevationOf(road), carriageway: isCarriageway(road) };
+    });
+    yield* levelMergingRoadsJob(profiles, crossings, {
+      snap: JUNCTION_SNAP_METERS,
+      clearance: CROSSING_VERTICAL_CLEARANCE,
+      isCarriageway: (roadId) => {
+        const road = roadById.get(roadId);
+        return !!road && isCarriageway(road);
+      },
     });
     yield* layDeckFootwaysJob(profiles, crossings, {
       snap: JUNCTION_SNAP_METERS,
