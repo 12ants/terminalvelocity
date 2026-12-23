@@ -37,4 +37,10 @@ describe('the PS2 look', () => {
     // A canvas with no height yet falls back to the plain ratio rather than dividing by it.
     expect(worldPixelRatio(true, 0, 2, 1.5)).toBe(1.5);
   });
+
+  it('draws a share of the lines when the frame budget asks, upright phones included', () => {
+    // An upright phone: its 448 lines are under any pixel ratio cap already.
+    expect(Math.floor(worldPixelRatio(true, 844, 3, 0.525, 0.65) * 844)).toBe(Math.floor(RETRO_RENDER_LINES * 0.65));
+    expect(worldPixelRatio(false, 844, 3, 1.5, 0.65)).toBe(1.5);
+  });
 });

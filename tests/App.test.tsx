@@ -59,7 +59,7 @@ const captured: {
   initialInventory?: Inventory;
   initialStamina?: { max: number; collected: readonly number[] };
   onArea?: (area: string) => void;
-  onFps?: (fps: number) => void;
+  onFps?: (fps: number, qualityScale: number) => void;
   onSpeed?: (speed: number) => void;
   onNearby?: (items: Array<{
     name: string;
@@ -2091,7 +2091,7 @@ describe('App', () => {
     revealHud();
     act(() => {
       captured.onSpeed?.(42.4);
-      captured.onFps?.(58.6);
+      captured.onFps?.(58.6, 1);
     });
 
     expect(screen.getByLabelText('42 kilometers per hour')).toBeInTheDocument();
@@ -2099,6 +2099,36 @@ describe('App', () => {
     expect(screen.getByRole('img', { name: /World (loading|ready|error)/ })).toBeInTheDocument();
     // The separate bottom-left status line that repeated the same state in words is gone.
     expect(screen.queryByText(/LIVE ·/)).not.toBeInTheDocument();
+  });
+
+  it('shows the frame rate with the HUD hidden, with the quality once lowered, until switched off', () => {
+    render(<App />);
+    showWorld();
+    act(() => { captured.onFps?.(58.6, 1); });
+    expect(screen.getByLabelText('59 frames per second')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Automatic quality at/)).not.toBeInTheDocument();
+    act(() => { captured.onFps?.(41, 0.7); });
+    expect(screen.getByLabelText('Automatic quality at 70 percent')).toBeInTheDocument();
+
+    revealHud();
+    expect(screen.getAllByLabelText(/frames per second/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Show frame rate' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(window, { key: 'z' });
+    expect(screen.queryByLabelText(/frames per second/)).not.toBeInTheDocument();
+  });
+
+  it('has automatic quality on, and switching it off is saved and handed to the runtime', () => {
+    render(<App />);
+    showWorld();
+    revealHud();
+    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    const auto = screen.getByRole('switch', { name: 'Automatic quality' });
+    expect(auto).toBeChecked();
+    fireEvent.click(auto);
+    expect(auto).not.toBeChecked();
+    expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).autoQuality).toBe(false);
   });
 
   it('drives time of day from the main screen and can cycle it on its own', () => {

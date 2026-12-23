@@ -107,6 +107,7 @@ import {
   shadowQualityFor,
   type EffectiveRenderQuality,
   type GroundGridSpec,
+  budgetedPostPass,
   type RenderOptions,
 } from '@/world/render/renderOptions';
 import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
@@ -568,7 +569,9 @@ interface RuntimeOptions {
   onSpeed: (speed: number) => void;
   /** Smoothed frames per second, for the HUD readout. Fired on the same slow tick as
    * speed — a per-frame number would rerender the HUD every frame to show noise. */
-  onFps: (fps: number) => void;
+  /** The frame rate, and the share of the chosen quality being drawn: 1 unless automatic
+   * quality has lowered it (renderBudget.ts). */
+  onFps: (fps: number, qualityScale: number) => void;
   /** The name of wherever the player currently is — the street they are on, falling back
    * to the starting district when no named road is near. Fired only on change, so the
    * HUD can treat each one as something new to announce. */
@@ -1429,7 +1432,7 @@ function WorldScene({
   const applyResolutionRef = useRef((quality: EffectiveRenderQuality) => {
     appliedQualityRef.current = quality;
     const canvas = gl.domElement;
-    const dpr = worldPixelRatio(quality.retro, canvas.clientHeight, window.devicePixelRatio, quality.pixelRatioCap);
+    const dpr = worldPixelRatio(quality.retro, canvas.clientHeight, window.devicePixelRatio, quality.pixelRatioCap, quality.retroLineScale);
     setCanvasDprRef.current(dpr);
     setDpr(dpr);
     gl.setPixelRatio(dpr);
@@ -2122,7 +2125,8 @@ function WorldScene({
    * castShadow on a mesh changes what the baked shadow map should contain even when the
    * frustum itself hasn't moved. */
   const personCastsShadowRef = useRef(false);
-  const fpsRef = useRef(0);
+  /** The smoothed length of a frame, in seconds, or 0 before the first. */
+  const frameSecondsRef = useRef(0);
   const lastAreaRef = useRef<string | null>(null);
   const keysRef = useRef(new Set<string>());
   const labelsRef = useRef<WorldLabel[]>([]);
@@ -3301,10 +3305,12 @@ function WorldScene({
       // regardless of how little the recentre target has moved.
       shadowNeedsUpdateRef.current = true;
       fogDensityTargetRef.current = fogDensityFor(quality.skylineDistance, quality.retro);
-      postPipelineRef.current().configure(options.postEffects, options.antialias);
+      const post = budgetedPostPass(options, renderBudgetRef.current.getScale());
+      postPipelineRef.current().configure(post.postEffects, post.antialias);
       world.setRenderOptions(options);
     };
-    const applyPostPass = ({ postEffects: effects, antialias }: PostPassOptions) => {
+    const applyPostPass = (options: PostPassOptions) => {
+      const { postEffects: effects, antialias } = budgetedPostPass(options, renderBudgetRef.current.getScale());
       sys('render', () => `post pass: grade ${effects.grade}, bloom ${effects.bloom ? 'on' : 'off'}, `
         + `grain ${effects.filmGrain ? 'on' : 'off'}, aberration ${effects.chromaticAberration ? 'on' : 'off'}, `
         + `antialiasing ${antialias}`);
@@ -7521,7 +7527,7 @@ function WorldScene({
     if (worldChanged) sys('render', () => `shadow map redrawn: world revision ${worldRevision} swapped in`);
     shadowWorldRevisionRef.current = worldRevision;
     const movedEnough = shadowTargetRef.current.distanceToSquared(shadowCandidateRef.current)
-      > SHADOW.recentreThresholdMeters * SHADOW.recentreThresholdMeters;
+      > (appliedQualityRef.current?.shadowRecentre ?? SHADOW.recentreThresholdMeters) ** 2;
     // The bodies that move, redrawn under their casters whenever one has: walking,
     // driving, the bus pulling away, a spawned vehicle settling. And the boxman mid-clip
     // even standing still (a door being opened, a landing), though not breathing at idle.
@@ -7676,15 +7682,25 @@ function WorldScene({
     // The frame's real length, not the simulation's `dt`: capped at 50 ms, that read a frame
     // of a third of a second as a twentieth, and its streaks in time never filled. Capped at
     // a second instead, so the one long gap after a hidden tab is still one slow frame.
-    const budgetChanged = renderBudgetRef.current.sample(Math.max(0, Math.min(rawDelta, 1) - buildExtraMsRef.current / 1000));
+    // Not behind the loading curtain, whose frames are long for the build and hardly drawn:
+    // counted, a phone began play at the lowest quality for a slowness it did not have. And
+    // with automatic quality off nothing is lowered, whatever was before it was switched.
+    const budget = renderBudgetRef.current;
+    const budgetChanged = !control.renderOptions.autoQuality
+      ? budget.reset()
+      : !behindCurtain && budget.sample(Math.max(0, Math.min(rawDelta, 1) - buildExtraMsRef.current / 1000));
     performanceCaptureRef.current.recordFrame(rawDelta * 1000, renderBudgetRef.current.getScale());
     if (budgetChanged) {
       const budgetScale = renderBudgetRef.current.getScale();
       world.setRenderBudgetScale(budgetScale);
       const quality = resolveEffectiveRenderQuality(control.renderOptions, budgetScale);
-      sys('render', () => `frame budget moved to ${budgetScale.toFixed(2)} after sustained ${budgetScale < 1 ? 'slow' : 'fast'} frames: `
+      sys('render', () => `frame budget moved to ${budgetScale.toFixed(2)}, automatic quality ${control.renderOptions.autoQuality ? 'on' : 'off'}: `
         + `pixel ratio cap ${quality.pixelRatioCap.toFixed(2)}`);
       if (control.renderOptions.resolution === 'dynamic') applyResolutionRef.current(quality);
+      // The rest of what is applied from it (the shadows' recentre) follows at any resolution.
+      else appliedQualityRef.current = quality;
+      const post = budgetedPostPass(control.renderOptions, budgetScale);
+      postPipelineRef.current().configure(post.postEffects, post.antialias);
     }
     const fog = scene.fog as THREE.FogExp2 | null;
     if (fog) {
@@ -7755,11 +7771,14 @@ function WorldScene({
 
     // Exponentially smoothed so the readout settles on what the frame rate actually is
     // instead of chasing the jitter of any single frame.
-    if (dt > 0) {
-      const instant = 1 / dt;
-      fpsRef.current = fpsRef.current === 0
-        ? instant
-        : fpsRef.current + (instant - fpsRef.current) * Math.min(1, dt * 3);
+    // The frame's real length, not `dt`: capped at 50 ms, that never read under 20 fps, which
+    // is just where the number matters. Its length is smoothed rather than its rate, or a
+    // few quick frames among slow ones read as a frame rate nobody saw.
+    if (rawDelta > 0) {
+      const seconds = Math.min(rawDelta, 1);
+      frameSecondsRef.current = frameSecondsRef.current === 0
+        ? seconds
+        : frameSecondsRef.current + (seconds - frameSecondsRef.current) * Math.min(1, seconds * 3);
     }
 
     if (Math.floor(time / 250) !== Math.floor((time - dt * 1000) / 250)) {
@@ -7796,7 +7815,10 @@ function WorldScene({
         setBusDisplayText(busModel, lastBusDestinationRef.current ?? DESTINATION_FALLBACK);
       }
       callbacksRef.current.onSpeed(control.speed);
-      callbacksRef.current.onFps(fpsRef.current);
+      callbacksRef.current.onFps(
+        frameSecondsRef.current > 0 ? 1 / frameSecondsRef.current : 0,
+        renderBudgetRef.current.getScale(),
+      );
       if (currentData) {
         const area = resolveCurrentStreet(active.position, currentData.roads, currentData.labels)
           ?? ORIGIN_NAME;
@@ -8258,6 +8280,11 @@ export function createTerminalVelocityRuntime({
         sceneApi?.applyPostPass(options);
         return;
       }
+      // Automatic quality alone rebuilds nothing either: the frame loop reads it, and moves
+      // the budget back to full by itself when it is off.
+      if (options.autoQuality !== previous.autoQuality
+        && (Object.keys(options) as Array<keyof RenderOptions>)
+          .every((key) => key === 'autoQuality' || options[key] === previous[key])) return;
       sceneApi?.applyRenderOptions(options);
     },
     setCameraMode(mode) {

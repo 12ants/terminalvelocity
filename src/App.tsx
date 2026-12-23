@@ -23,6 +23,7 @@ import { ControlLegend } from '@/ui/components/ControlLegend';
 import {
   CAMERA_SETTING_BOUNDS, DEFAULT_CAMERA_SETTINGS, isDefaultCameraSettings, type CameraSettings,
 } from '@/game/camera/cameraSettings';
+import { FrameRate } from '@/ui/components/FrameRate';
 import { HudReadout } from '@/ui/components/HudReadout';
 import { HudAnnounce } from '@/ui/components/HudAnnounce';
 import { HudSpeech, type SpeechLine } from '@/ui/components/HudSpeech';
@@ -232,6 +233,7 @@ export default function App() {
   const startupSettingsRef = useRef(settings);
   const [speed, setSpeed] = useState(0);
   const [fps, setFps] = useState(0);
+  const [qualityScale, setQualityScale] = useState(1);
   const [area, setArea] = useState<string | null>(null);
   const cameraMode = settings.cameraMode;
   const camera = settings.camera;
@@ -651,7 +653,10 @@ export default function App() {
         }
       },
       onSpeed: setSpeed,
-      onFps: setFps,
+      onFps: (nextFps, nextQualityScale) => {
+        setFps(nextFps);
+        setQualityScale(nextQualityScale);
+      },
       onArea: setArea,
       onNearby: setNearby,
       // Fires for arrival and for an explicit stopBusRide alike, so this is the one
@@ -1479,7 +1484,12 @@ export default function App() {
           <Icon name={isFullscreen ? 'fullscreen-exit' : 'fullscreen'} size={18} />
         </button>
       ) : null}
-      {visibility.status ? <HudReadout speed={speed} fps={fps} status={status} /> : null}
+      {visibility.status ? <HudReadout speed={speed} fps={fps} qualityScale={qualityScale} status={status} /> : null}
+      {/* Not gated on HUD visibility, which boots hidden: on a phone, where the frame rate is
+          most in doubt, nobody would find it. Its own switch turns it off. */}
+      {!visibility.status && settings.showFrameRate && !onTitle && worldShown ? (
+        <div className="hud-readout" aria-label="Frame rate"><FrameRate fps={fps} qualityScale={qualityScale} /></div>
+      ) : null}
       <div className="sr-only" aria-live="polite">{status.message}</div>
       {/* The title screen is the app's first sight, with no loading screen in front of it
           (WorldLoading's quiet curtain): it says the city is still loading itself. */}
@@ -1837,10 +1847,25 @@ export default function App() {
             <button role="switch" aria-label="Show nearby information" aria-checked={showNearby} onClick={() => updateSettings({ showNearby: !showNearby })}>{showNearby ? 'On' : 'Off'}</button>
           </div>
           <div className="render-option">
+            <span>Frame rate</span>
+            <button role="switch" aria-label="Show frame rate" aria-checked={settings.showFrameRate} onClick={() => updateSettings({ showFrameRate: !settings.showFrameRate })}>{settings.showFrameRate ? 'On' : 'Off'}</button>
+          </div>
+          <div className="render-option">
             <span>SMS &amp; message toasts</span>
             <button role="switch" aria-label="Show SMS and message toasts" aria-checked={settings.showSmsToast} onClick={() => updateSettings({ showSmsToast: !settings.showSmsToast })}>{settings.showSmsToast ? 'On' : 'Off'}</button>
           </div>
           <h3 className="render-section-title"><Icon name="gauge" size={12} />Quality</h3>
+          <div className="render-option auto-quality">
+            <span>Automatic quality<small>lowers the detail below while the game runs slowly, and raises it again</small></span>
+            <button
+              role="switch"
+              aria-label="Automatic quality"
+              aria-checked={renderOptions.autoQuality}
+              onClick={() => updateRenderOptions({ ...renderOptions, autoQuality: !renderOptions.autoQuality })}
+            >
+              {renderOptions.autoQuality ? 'On' : 'Off'}
+            </button>
+          </div>
           {/* A tier is a preset: pressing one sets every option below it, and changing one
               afterwards shows Custom, which is a state rather than a button to press. */}
           <div className="quality-switch" role="group" aria-label="Render quality">

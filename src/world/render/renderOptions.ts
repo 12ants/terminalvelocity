@@ -18,7 +18,7 @@ import {
 } from '@/world/terrain/elevation';
 import { DEFAULT_WORLD_GENERATION, normalizeWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 
-import { DEFAULT_POST_EFFECTS, normalizePostEffects, type PostEffects } from './colorGrade';
+import { DEFAULT_POST_EFFECTS, normalizePostEffects, postEffectsActive, type PostEffects } from './colorGrade';
 
 /** Which world surfaces to render and at what quality; persisted to localStorage between sessions. */
 export type RenderQuality = 'performance' | 'balanced' | 'high';
@@ -60,6 +60,10 @@ export interface RenderOptions {
   /** The preset last chosen: it set the options in QualityPreset and still decides what no
    * option names (the facade and tree budgets, the pixel ratio). */
   quality: RenderQuality;
+  /** Lets the render budget (renderBudget.ts) lower what these options ask for while frames
+   * run slow, and raise it back. Off draws exactly what they ask for, however slowly. Not a
+   * tier's: pressing one leaves it alone. */
+  autoQuality: boolean;
   ground: boolean;
   parks: boolean;
   water: boolean;
@@ -194,7 +198,7 @@ const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: 
  * 2026-12-09: every surface is cut onto the grid's triangles, and on the nested 16/32 m grid
  * that cutting was much of a load, for hills a car hardly tells apart). */
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
-  quality: 'balanced', ground: true, parks: true, water: true,
+  quality: 'balanced', autoQuality: true, ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
   grass: false, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
@@ -207,7 +211,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
 export const RENDER_OPTIONS_STORAGE_KEY = 'terminalvelocity:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
 const SURFACES = ['ground', 'parks', 'water', 'roads', 'buildings', 'facades', 'streetFurniture'] as const;
-const FLAGS = ['physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'landmarks', 'debugShowHiddenRoads', 'celShaded'] as const;
+const FLAGS = ['autoQuality', 'physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'landmarks', 'debugShowHiddenRoads', 'celShaded'] as const;
 /** Flags a tier sets. Before the tiers were presets they were on in a stored payload while
  * the tier ignored them (Performance drew neither), so a payload from then reads them as
  * the tier's and the player's together. */
@@ -453,8 +457,45 @@ const MIN_DISTANCE_SCALE = 0.75;
  * draws while the skyline handles everything past the immediate neighbourhood. */
 const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.2, medium: 0.32, far: 0.5 };
 
+/** At and under these budget scales more is given up than the counts and distances:
+ * the costliest post effects first, then how closely the sun's shadows follow the player. */
+const CHEAP_POST_SCALE = 0.7;
+const LAZY_SHADOW_SCALE = 0.55;
+/** Metres the shadow frustum may lag the player there. Every recentre draws the whole city
+ * into the map again: at 15 m/s and the usual 0.75 m that is every third frame of a 60fps
+ * drive, and at this about five a second. Still a small part of the map's 105 m reach. */
+const LAZY_SHADOW_RECENTRE = 3;
+/** The least of the PS2 look's lines the budget leaves: about 290 of the 448. */
+const MIN_RETRO_LINE_SCALE = 0.65;
+
+/**
+ * What the post pass runs at a budget scale. MSAA becomes FXAA, never none, and bloom only
+ * goes where something else keeps the pass on: a frame drawn without the pass needs other
+ * programs (postEffects.ts), so switching it off would stop the game to compile them all.
+ */
+export function budgetedPostPass(
+  options: Pick<RenderOptions, 'postEffects' | 'antialias'>,
+  budgetScale: number,
+): Pick<RenderOptions, 'postEffects' | 'antialias'> {
+  const { postEffects, antialias } = options;
+  if (budgetScale > CHEAP_POST_SCALE + 1e-6) return { postEffects, antialias };
+  const withoutBloom = { ...postEffects, bloom: false };
+  const passStays = antialias !== 'off' || postEffectsActive(withoutBloom);
+  return {
+    postEffects: passStays ? withoutBloom : postEffects,
+    antialias: antialias === 'msaa2' || antialias === 'msaa4' ? 'fxaa' : antialias,
+  };
+}
+
 export interface EffectiveRenderQuality {
   pixelRatioCap: number;
+  /** Share of the PS2 look's lines drawn. Its frame is already under the pixel ratio cap
+   * on any screen taller than some 850 CSS pixels, a phone held upright included, so there
+   * the cap alone never made a slow frame any smaller. */
+  retroLineScale: number;
+  /** Metres the shadow frustum may lag before the city is drawn into it again, or null for
+   * the game's own (SHADOW.recentreThresholdMeters). */
+  shadowRecentre: number | null;
   /** The PS2 look (retroLook.ts). */
   retro: boolean;
   shadows: boolean;
@@ -515,6 +556,10 @@ export function resolveEffectiveRenderQuality(
   const full = options.lighting === 'full';
   return {
     pixelRatioCap: tier.pixelRatio * (options.resolution === 'dynamic' ? scale : options.resolution),
+    retroLineScale: options.resolution === 'dynamic'
+      ? Math.min(1, Math.max(MIN_RETRO_LINE_SCALE, scale + 0.3))
+      : 1,
+    shadowRecentre: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_RECENTRE : null,
     retro: options.retro,
     shadows: options.shadows !== 'off',
     liveShadows: options.shadows === 'live',

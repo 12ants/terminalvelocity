@@ -35,6 +35,8 @@ export interface UserSettings {
   /** Run the clock on its own (see timeOfDayPace) instead of holding still. */
   autoTimeOfDay: boolean;
   showNearby: boolean;
+  /** The frame rate in the corner even with the HUD hidden, as it is at every start. */
+  showFrameRate: boolean;
   /** Off by default: the mid-screen SMS/message toast is opt-in, separate from zen mode. */
   showSmsToast: boolean;
   /** Whether enemies come for the walker (combat/enemies.ts). Off by default: the game
@@ -62,6 +64,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   timeOfDay: DEFAULT_TIME_OF_DAY,
   autoTimeOfDay: true,
   showNearby: true,
+  showFrameRate: true,
   showSmsToast: false,
   enemies: false,
   soundEffects: true,
@@ -87,7 +90,7 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
   if (typeof input.timeOfDay === 'number' && Number.isFinite(input.timeOfDay)) {
     settings.timeOfDay = ((input.timeOfDay % 24) + 24) % 24;
   }
-  for (const flag of ['autoTimeOfDay', 'showNearby', 'showSmsToast', 'enemies', 'soundEffects', 'devMode', 'showDevPerf', 'showDevLog', 'showDevState', 'verboseSystemLog'] as const) {
+  for (const flag of ['autoTimeOfDay', 'showNearby', 'showFrameRate', 'showSmsToast', 'enemies', 'soundEffects', 'devMode', 'showDevPerf', 'showDevLog', 'showDevState', 'verboseSystemLog'] as const) {
     if (typeof input[flag] === 'boolean') settings[flag] = input[flag];
   }
   return settings;

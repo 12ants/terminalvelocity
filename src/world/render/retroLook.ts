@@ -81,14 +81,15 @@ export function worldToneMapping(retro: boolean): THREE.ToneMapping {
 
 /**
  * The pixel ratio that draws `cssHeight` CSS pixels in RETRO_RENDER_LINES lines, or the
- * device's own capped at `cap` when the look is off. Never above the cap the quality tier
+ * device's own capped at `cap` when the look is off. `lineScale` is the share of those lines
+ * the frame budget leaves (EffectiveRenderQuality.retroLineScale). Never above the cap the quality tier
  * and the frame budget allow, nor above the device: a phone already near 448 lines keeps
  * its own resolution rather than being upscaled past it.
  */
-export function worldPixelRatio(retro: boolean, cssHeight: number, devicePixelRatio: number, cap: number): number {
+export function worldPixelRatio(retro: boolean, cssHeight: number, devicePixelRatio: number, cap: number, lineScale = 1): number {
   const native = Math.min(devicePixelRatio, cap);
   if (!retro || !(cssHeight > 0)) return native;
   // Half a line past the target: three floors height × ratio, and exactly 448 / height
   // lands one ulp under 448 at about one height in twelve (721px gives 447 lines).
-  return Math.min(native, Math.max(0.2, (RETRO_RENDER_LINES + 0.5) / cssHeight));
+  return Math.min(native, Math.max(0.2, (RETRO_RENDER_LINES * lineScale + 0.5) / cssHeight));
 }

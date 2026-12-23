@@ -91,7 +91,7 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
       {renderOptions.streetFurniture ? (
         <ChoiceRow label="Artworks" hint="how elaborate the sculptures at the map’s art points are" choices={ARTWORKS} value={renderOptions.artworks} onPick={(artworks) => set({ artworks })} />
       ) : null}
-      <ChoiceRow label="Resolution" hint="auto follows the frame rate" choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
+      <ChoiceRow label="Resolution" hint={renderOptions.autoQuality ? 'auto follows the frame rate' : 'auto is 100% with automatic quality off'} choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
       <ChoiceRow label="Antialiasing" hint="FXAA: a cheap blur on edges; MSAA: sampled edges, sharper and costlier" choices={ANTIALIAS} value={renderOptions.antialias} onPick={(antialias) => set({ antialias })} />
       <ChoiceRow label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />
     </div>

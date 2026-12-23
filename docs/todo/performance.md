@@ -59,6 +59,10 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   (`logs/2026-12-13-static-shadow-cache.md`). Left: the re-centre every 0.75 m (and each
   200 ms clock step) still redraws the city, which at driving speed is most passes; keeping
   the depth across one means a texel shift plus a depth offset along the light.
+- **Check automatic quality on a real phone** (2026-12-23,
+  [log](../logs/2026-12-23-automatic-quality.md)): its 45 and 55 fps thresholds and what each
+  level saves are only known under SwiftShader. A battery saver's 30 fps cap also takes it to
+  the lowest level for nothing.
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
   frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
   ranked until this exists.

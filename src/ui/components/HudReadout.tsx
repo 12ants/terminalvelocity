@@ -1,4 +1,5 @@
 import type { RuntimeStatus } from '@/game/terminalVelocityRuntime';
+import { FrameRate } from './FrameRate';
 
 /**
  * The one permanently visible piece of HUD: speed, frame rate, and a single coloured dot
@@ -9,10 +10,12 @@ import type { RuntimeStatus } from '@/game/terminalVelocityRuntime';
 export function HudReadout({
   speed,
   fps,
+  qualityScale,
   status,
 }: {
   speed: number;
   fps: number;
+  qualityScale: number;
   status: RuntimeStatus;
 }) {
   return (
@@ -28,9 +31,7 @@ export function HudReadout({
       <span aria-label={`${Math.round(speed)} kilometers per hour`}>
         {Math.round(speed)}<small>km/h</small>
       </span>
-      <span aria-label={`${Math.round(fps)} frames per second`}>
-        {Math.round(fps)}<small>fps</small>
-      </span>
+      <FrameRate fps={fps} qualityScale={qualityScale} />
     </div>
   );
 }
