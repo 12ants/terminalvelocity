@@ -4196,6 +4196,7 @@ export function createThreeWorld(
       }), {
         surfaceAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
         drivableTunnels,
+        drivingSide: (yield* inferDrivingSideJob(data.roads)) ?? 'right',
         stopLines: crossingStopLines,
       });
       for (const [built, elevated, inTube] of [[paint.ground, false, false], [paint.raised, true, false], [paint.tunnel, true, true]] as const) {

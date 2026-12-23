@@ -360,8 +360,10 @@ export const PAVING_SLAB = 0.6;
 export const PIER_PLANK_PITCH = 0.22;
 const PIER_PLANK_GAP = 0.02;
 
+/** Worn asphalt, some years old: new and wet it is nearly black, and laid that dark over a
+ * whole city it read as a hole in the ground between two pavements. */
 const ASPHALT: RoadStyle = {
-  color: '#303336', edgeFade: false,
+  color: '#474a4b', edgeFade: false,
   lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 1, planks: false, slabs: false, cobble: false,
 };
 
@@ -428,6 +430,26 @@ const ROAD_STYLES: Record<RoadStyleKey, RoadStyle> = {
 
 export function roadMarkingLayout(styleKey: RoadStyleKey): RoadMarkingLayout {
   return ROAD_STYLES[styleKey].markings;
+}
+
+/** A through street of the third rank: one lane each way and the line between them. Its
+ * surface is a street's, so it has no style of its own to hang this on. */
+const THROUGH_STREET_MARKINGS: RoadMarkingLayout = {
+  ...ROAD_STYLES.major.markings, laneWidth: 0, laneHalfWidth: 0, laneDash: 0, laneGap: 0,
+};
+
+/** The lines a way of this kind is painted with: its style's, and a tertiary's own. */
+export function roadMarkingsOf(kind: string): RoadMarkingLayout {
+  return baseRoadKind(kind) === 'tertiary' ? THROUGH_STREET_MARKINGS : ROAD_STYLES[getRoadStyleKey(kind)].markings;
+}
+
+const ROAD_RANKS = ['service', 'minor', 'tertiary', 'secondary', 'primary', 'trunk', 'motorway'];
+
+/** How a carriageway ranks against those it meets, which is what says who gives way: a
+ * service road 0, a motorway 6. A kind not named here is a street. */
+export function roadRank(kind: string): number {
+  const rank = ROAD_RANKS.indexOf(baseRoadKind(kind));
+  return rank < 0 ? 1 : rank;
 }
 
 /**
@@ -582,6 +604,11 @@ const DECK_GROUND_BOUNCE = 0.22;
 /** How much of a lamp's pool a deck's walls take, of what asphalt there would. */
 const DECK_POOL_RESPONSE = 0.12;
 
+/** How much of the night's street light asphalt takes. The lamps and the fill were graded
+ * when it was a darker #303336; at the grey it is by day, whole, a lit street was as pale as
+ * the pavement beside it. */
+const NIGHT_ASPHALT = 0.5;
+
 export const ROAD_FRAGMENT_SHADER = `
   uniform vec3 uColor;
   uniform vec3 uLineColor;
@@ -695,6 +722,10 @@ ${SCENE_LIGHTING_PARS_GLSL}
       float grain = roadNoise(vWorldPosition.xz * 2.7) * 0.65
         + roadNoise(vWorldPosition.xz * 13.0) * 0.35;
       color *= 1.0 + (grain - 0.5) * 0.22 * detailFade;
+      // Laid and relaid at different times: patches metres across, each a little paler or
+      // darker. Without them a wide road was one even sheet from kerb to kerb.
+      float patched = roadNoise(vWorldPosition.xz * 0.11) * 0.6 + roadNoise(vWorldPosition.xz * 0.43 + 17.0) * 0.4;
+      color *= 1.0 + (smoothstep(0.3, 0.7, patched) - 0.5) * 0.12 * detailFade;
       // Wheel tracks: two polished bands where traffic actually runs, roughly halfway
       // out to each kerb.
       float track = exp(-pow((side - 0.46) / 0.17, 2.0));
@@ -810,9 +841,12 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // pools down to DECK_POOL_RESPONSE: the lamps stand on the deck, inside its outer walls.
     // The night sky's ambient stays.
     if (uInTunnel < 0.5) {
-      vec3 street = nightStreetLight(vViewPosition, cambered)
-        - lampPoolLight(vWorldPosition, cambered) * ${DECK_POOL_RESPONSE.toFixed(3)};
-      litColor = max(litColor - color * street * structure * RECIPROCAL_PI, vec3(0.0));
+      vec3 night = nightStreetLight(vViewPosition, cambered);
+      vec3 street = night - lampPoolLight(vWorldPosition, cambered) * ${DECK_POOL_RESPONSE.toFixed(3)};
+      litColor = litColor - color * street * structure * RECIPROCAL_PI;
+      // The road itself takes NIGHT_ASPHALT of it.
+      litColor -= color * night * ${(1 - NIGHT_ASPHALT).toFixed(3)} * uWear * (1.0 - structure) * RECIPROCAL_PI;
+      litColor = max(litColor, vec3(0.0));
     }
     color = litColor;
 
