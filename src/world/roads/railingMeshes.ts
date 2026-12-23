@@ -226,12 +226,21 @@ export function railingCells(entries: readonly RailingEntry[]): RailingEntry[][]
 type RailingBatches = { parapet: RailingBatch | null; guardrail: RailingBatch | null };
 
 /** The railings of `entries`, one batch per look, either null where no section has it. */
-export function* createRailingBatchesJob(entries: readonly RailingEntry[]): Generator<void, RailingBatches, void> {
+/** What railings are drawn with; one set does for every cell of them. */
+export function createRailingMaterials() {
+  return {
+    concrete: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 }),
+    steel: new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.45, metalness: 0.7 }),
+  };
+}
+
+export function* createRailingBatchesJob(
+  entries: readonly RailingEntry[],
+  { concrete, steel } = createRailingMaterials(),
+): Generator<void, RailingBatches, void> {
   const of = (style: RailingLook['style']) => entries
     .filter((entry) => entry.look.style === style)
     .flatMap((entry) => entry.sections.map((section) => ({ section, look: entry.look })));
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.45, metalness: 0.7 });
   const parapets = of('parapet');
   const guardrails = of('guardrail');
   const parapet = yield* batchOfJob('world:railings:parapet', parapets, [

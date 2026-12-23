@@ -242,23 +242,16 @@ describe('road styling', () => {
     expect(getOrCreateRoadMaterial('footway', cache).uniforms.uCamber.value).toBe(0);
   });
 
-  it('caches one material per family regardless of how many kinds map to it', () => {
+  it('draws every class of asphalt with one material, and other surfaces with their own', () => {
     const cache = new Map<string, THREE.ShaderMaterial>();
     const primary = getOrCreateRoadMaterial('primary', cache);
-    const secondary = getOrCreateRoadMaterial('secondary', cache);
-    const residential = getOrCreateRoadMaterial('residential', cache);
-    expect(secondary).toBe(primary);
-    expect(residential).not.toBe(primary);
-    expect(cache.size).toBe(2);
-  });
-
-  it('caches motorway and trunk as one shared highway material, separate from major', () => {
-    const cache = new Map<string, THREE.ShaderMaterial>();
-    const motorway = getOrCreateRoadMaterial('motorway', cache);
-    const trunk = getOrCreateRoadMaterial('trunk', cache);
-    const primary = getOrCreateRoadMaterial('primary', cache);
-    expect(trunk).toBe(motorway);
-    expect(primary).not.toBe(motorway);
+    for (const kind of ['secondary', 'residential', 'motorway', 'trunk']) {
+      expect(getOrCreateRoadMaterial(kind, cache)).toBe(primary);
+    }
+    expect(getOrCreateRoadMaterial('footway', cache)).not.toBe(primary);
+    expect(getOrCreateRoadMaterial('motorway', cache, true)).not.toBe(primary);
+    expect(getOrCreateRoadMaterial('motorway', cache, true)).toBe(getOrCreateRoadMaterial('residential', cache, true));
+    expect(cache.size).toBe(3);
   });
 
   it('lets a carriageway deck win over a pavement deck lying level on it, as on the ground', () => {
