@@ -3153,14 +3153,15 @@ describe('Three.js world geometry', () => {
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);
     // The default options' PS2 look draws buildings to 400m, and the runtime restreams
-    // at 520m: a footpath past 920m can never be walked onto before it is rebuilt.
+    // at 520m: with the 200m kept over, a footpath past 1120m is no use to anyone before the
+    // next build.
     const footpath = (id: string, x: number) => ({ id, kind: 'path', width: 2, points: [{ x, z: 0 }, { x, z: 30 }] });
     const data: WorldData = {
       ...worldData('maplibre'),
       roads: [
         footpath('near-path', 700),
-        footpath('far-path', 1_000),
-        { id: 'far-street', kind: 'residential', width: 6, points: [{ x: 1_000, z: 60 }, { x: 1_000, z: 90 }] },
+        footpath('far-path', 1_150),
+        { id: 'far-street', kind: 'residential', width: 6, points: [{ x: 1_150, z: 60 }, { x: 1_150, z: 90 }] },
       ],
     };
     world.replace(data);
@@ -3723,8 +3724,10 @@ describe('Three.js world geometry', () => {
       const retarget = lines.find((line) => line.startsWith('lamp cells:'));
       expect(retarget).toMatch(/lamp cells: [1-9]\d* kept, [1-9]\d* to build/);
       expect(world.cellRevision()).toBe(cellRevision);
-      while (world.cellRevision() === cellRevision && guard < 100_000) {
+      // Built, and none of the new ones in yet: they come one by one, on the clock.
+      while (!lines.some((line) => line.startsWith('lamp and tree cells all in')) && guard < 100_000) {
         world.pump(0);
+        world.setAnimationTime(guard / 1_000);
         guard += 1;
       }
       expect(world.cellRevision()).toBe(cellRevision + 1);
@@ -3814,11 +3817,32 @@ describe('Three.js world geometry', () => {
 
       while (world.pump(1_000)) { /* its own street layer */ }
       expect(world.getStreetLamps()).not.toBe(lamps);
-      expect(world.revision()).toBe(revision + 2);
+      // The roads, then the buildings on them, then the street layer.
+      expect(world.revision()).toBe(revision + 3);
       expect(scene.getObjectsByProperty('name', 'world:street')).toHaveLength(1);
       expect(scene.getObjectByName('world:street')).not.toBe(street);
       // Built ahead, along the way the player was going since the last one.
       expect(Math.max(...lampXs(world))).toBeGreaterThan(Math.max(...lamps.map((lamp) => lamp.x)));
+    });
+
+    it('puts a streamed world\'s roads in under the buildings on screen, then builds those again', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(longStreet());
+      const layer = scene.getObjectByName('world:buildings-layer');
+      expect(layer).toBeDefined();
+      const revision = world.revision();
+      world.setAnchor(100, 0);
+      world.replace(longStreet(), { incremental: true, queue: true });
+      while (world.revision() === revision && world.pump(0)) { /* to the roads */ }
+      const root = scene.getObjectByName('world:maplibre');
+      expect(scene.getObjectsByProperty('name', 'world:buildings-layer')).toEqual([layer]);
+      expect(layer!.parent).toBe(root);
+      while (world.revision() === revision + 1 && world.pump(0)) { /* to the buildings */ }
+      const again = scene.getObjectsByProperty('name', 'world:buildings-layer');
+      expect(again).toHaveLength(1);
+      expect(again[0]).not.toBe(layer);
+      expect(world.isBuilding()).toBe(true);
     });
 
     it('turns off a knocked-over lamp across bulbs, halos, rig candidates and street rebuilds', () => {
@@ -3895,7 +3919,8 @@ describe('Three.js world geometry', () => {
       expect(world.isBuilding()).toBe(true);
       expect(street!.parent).toBe(scene.getObjectByName('world:maplibre'));
       while (world.pump(1_000)) { /* its own street layer */ }
-      expect(world.revision()).toBe(revision + 2);
+      // The roads, then the buildings on them, then the street layer.
+      expect(world.revision()).toBe(revision + 3);
       expect(Math.min(...lampXs(world))).toBeGreaterThan(400);
     });
 
@@ -4467,6 +4492,49 @@ describe('Three.js world geometry', () => {
       // the full rebuild is still busy — buildings never wait for surfaces to finish.
       expect(world.pump(0)).toBe(true);
       expect(skylineCovers(scene, 1_240, 0)).toBe(true);
+    });
+
+    it('holds a far block back until the roads coming with it are in', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      const road = (id: string, x: number) => ({ id, kind: 'residential', width: 8, points: [{ x, z: 0 }, { x: x + 100, z: 0 }] });
+      const initial = worldOf(block('start', 20));
+      initial.roads.push(road('here', 0));
+      world.replace(initial);
+
+      // Its roads reach 1200 m from the origin: the far block stands past them.
+      world.setAnchor(1_000, 0);
+      const next = worldOf(block('start', 20), block('close', 1_040), block('far', 1_600));
+      next.roads.push(road('here', 0), road('there', 1_500));
+      const revision = world.revision();
+      world.replace(next, { incremental: true, queue: true });
+      while (world.revision() === revision) {
+        world.pump(1);
+        if (world.revision() === revision) expect(skylineCovers(scene, 1_600, 0)).toBe(false);
+      }
+      while (world.pump(1_000) || world.skylinePending()) { /* the buildings, then the rest */ }
+      expect(skylineCovers(scene, 1_600, 0)).toBe(true);
+    });
+
+    it('shows a teleport\'s roads before any of its buildings, the nearest included', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(worldOf(block('start', 20)));
+      world.setAnchor(3_000, 0);
+      const there = worldOf(block('near', 3_040), block('far', 3_400));
+      there.roads.push({ id: 'there', kind: 'residential', width: 8, points: [{ x: 2_900, z: 30 }, { x: 3_500, z: 30 }] });
+      let roadsIn = false;
+      world.setLogSink((_category, message) => { roadsIn ||= message.startsWith('roads in'); });
+      world.replace(there, { incremental: true, preview: true });
+      let guard = 0;
+      while (!roadsIn && guard < 100_000) {
+        world.pump(0);
+        guard += 1;
+        if (!roadsIn) expect(skylineCovers(scene, 3_040, 0) || skylineCovers(scene, 3_400, 0)).toBe(false);
+      }
+      expect(roadsIn).toBe(true);
+      while (world.pump(1_000) || world.skylinePending()) { /* the rest */ }
+      expect(skylineCovers(scene, 3_400, 0)).toBe(true);
     });
 
     it('renders missing skyline cells in a newly entered area while a street layer is building', () => {

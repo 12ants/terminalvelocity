@@ -16,9 +16,9 @@
 //
 // It prints, per snapshot, the time from the request to its data and to its world going
 // in; and per frame how far the player has got from what the world on screen was built
-// round. Roads, landuse and water reach 1200 m from that point (MAX_TERRAIN_DRAW_DISTANCE),
-// so a player past `1200 - sight` of it sees where they stop; "edge in sight" counts those
-// frames, at the default tier's sight line.
+// round. The build log says how far from that point its roads reach, so a player past
+// `reach - sight` of it sees where they stop; "edge in sight" counts those frames, at the
+// default tier's sight line.
 //
 // Usage: pnpm perf:stream -- [--speed <m/s>] [--draw <ms>] [--to <lng,lat>] [--seconds <n>]
 //   --speed    metres a second (default 60; the car's boost tops out at 150)
@@ -161,9 +161,11 @@ async function main() {
     const { predictStreamCenter } = prediction;
     const streamLeadMeters = options.legacy || !prediction.streamLeadMeters ? () => 0 : prediction.streamLeadMeters;
     const { createThreeWorld, MAX_TERRAIN_DRAW_DISTANCE } = await load('/src/world/threeWorld.ts');
-    const { DEFAULT_RENDER_OPTIONS, groundCellSizeFor, resolveEffectiveRenderQuality } = await load('/src/world/render/renderOptions.ts');
+    const { DEFAULT_RENDER_OPTIONS, fogDensityFor, groundCellSizeFor, resolveEffectiveRenderQuality } = await load('/src/world/render/renderOptions.ts');
     const { worldBuildBudgetMs } = await load('/src/game/worldBuildBudget.ts');
-    const THREE = await load('three');
+    // Node's own, which is the one the world is given: Vite's load of it is another module,
+    // whose fog the world does not know for one.
+    const THREE = await import('three');
 
     const origin = config.START_LOCATION;
     const renderOptions = { ...DEFAULT_RENDER_OPTIONS };
@@ -193,7 +195,10 @@ async function main() {
     };
     const cache = createWorldDataCache();
 
-    const world = createThreeWorld(new THREE.Scene());
+    // With the game's fog: how far the roads are built follows it.
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0xffffff, fogDensityFor(effective.skylineDistance, renderOptions.retro));
+    const world = createThreeWorld(scene);
     world.setRenderOptions(renderOptions);
     const lines = [];
     world.setLogSink((_category, message) => lines.push(message));
@@ -214,9 +219,12 @@ async function main() {
     while (world.skylinePending()) world.pump(0);
     console.log(`first world in ${Math.round(performance.now() - firstAt)} ms (${first.elevation ? `${groundCell} m ground` : 'flat'}); `
       + `driving ${(length / 1000).toFixed(1)} km at ${options.speed} m/s, sight line ${Math.round(sight)} m`);
+    const reachOf = (line) => Number(/out to (\d+) m/.exec(line ?? '')?.[1] ?? MAX_TERRAIN_DRAW_DISTANCE);
+    let roadReach = reachOf(lines.find((line) => line.startsWith('surfaces round')));
     lines.length = 0;
 
     let surfaces = { ...player };
+    let pendingReach = roadReach;
     let pendingSurfaces = null;
     let data = { x: player.x, z: player.z };
     let street = { ...player };
@@ -350,7 +358,10 @@ async function main() {
 
       for (const line of lines.splice(0)) {
         if (process.env.STREAM_LOG) console.log(`  [${(now / 1000).toFixed(1)} s, ${Math.round(travelled)} m] ${line}`);
-        if (line.startsWith('surfaces round')) pendingSurfaces = spotOf(line);
+        if (line.startsWith('surfaces round')) {
+          pendingSurfaces = spotOf(line);
+          pendingReach = reachOf(line);
+        }
         if (line.startsWith('full rebuild started')) {
           // Round where the build began, unless it says otherwise (surfaces round, next).
           pendingSurfaces = spotOf(line.split(' round ').pop());
@@ -358,6 +369,7 @@ async function main() {
         }
         if (line.startsWith('full rebuild swapped in')) {
           if (pendingSurfaces) surfaces = pendingSurfaces;
+          roadReach = pendingReach;
           if (buildingSnapshot) {
             buildingSnapshot.swapped = performance.now();
             data = buildingSnapshot.center ?? buildingSnapshot.focus;
@@ -372,7 +384,7 @@ async function main() {
       const lead = (player.x - surfaces.x) * direction.x + (player.z - surfaces.z) * direction.z;
       worstLead = Math.max(worstLead, lead);
       worstBehind = Math.max(worstBehind, -lead);
-      if (lead > MAX_TERRAIN_DRAW_DISTANCE - sight) {
+      if (lead > roadReach - sight) {
         edgeFrames += 1;
         if (process.env.STREAM_LOG && !edgeShown) console.log(`  [${(now / 1000).toFixed(1)} s, ${Math.round(travelled)} m] edge in sight: ${Math.round(lead)} m past ${Math.round(surfaces.x)},${Math.round(surfaces.z)}`);
         edgeShown = true;
@@ -404,8 +416,8 @@ async function main() {
       console.log(`  #${snapshot.request} at ${Math.round(snapshot.focus.x)},${Math.round(snapshot.focus.z)}: ${data}, ${swap}`
         + (snapshot.data !== null ? `, ${Math.round(snapshot.sync)} ms on arrival` : ''));
     }
-    console.log(`  roads and landuse: player up to ${Math.round(worstLead)} m past the point they were built round, `
-      + `their edge in sight (past ${Math.round(MAX_TERRAIN_DRAW_DISTANCE - sight)} m) in ${pct(edgeFrames)} of frames; `
+    console.log(`  roads: player up to ${Math.round(worstLead)} m past the point they were built round, `
+      + `their edge in sight (past ${Math.round(roadReach - sight)} m) in ${pct(edgeFrames)} of frames; `
       + `up to ${Math.round(worstBehind)} m short of it`);
     console.log(`  snapshot data: up to ${Math.round(worstData)} m past its middle, past ${Math.round(config.WORLD_DATA_RADIUS.buildings - sight)} m in ${pct(dataPast)} of frames`);
     console.log(`  street layer: middle up to ${Math.round(worstStreet)} m away, past its ${effective.buildingDistance} m reach in ${pct(streetPast)} of frames`);

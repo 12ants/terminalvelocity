@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { WorldProp } from './propRegistry';
-import { planCellSwap, type PropCell } from './propCells';
+import { instanceArrivals, orderArrivals, shownAt, type Arrivals } from './propArrivals';
+import { planCellSwap, propCellDistanceSq, type PropCell } from './propCells';
 
 /** One cell's drawn batch. */
 export interface CellBatch {
@@ -22,27 +23,41 @@ export interface PropCellLayerOptions<T, B extends CellBatch> {
   /** Called with each batch before it goes into the scene: what has to happen off screen,
    * such as compiling its programs. */
   prepare?(batch: B, cell: PropCell<T>): void;
-  /** Called with each batch as it goes into the scene. */
-  onShown?(batch: B, cell: PropCell<T>): void;
+  /** Which item each instance of a batch's meshes belongs to, ascending within a mesh. With
+   * it a cell's items come in one by one, nearest first (propArrivals.ts); without, a cell
+   * is all there the moment it goes in. */
+  arriving?(batch: B, items: readonly T[]): ReadonlyArray<{ mesh: THREE.InstancedMesh; itemOf: readonly number[] }>;
+  /** Called with each item as it comes in, one already standing in the cell's last batch
+   * excepted. */
+  onArrive?(item: T): void;
 }
 
 interface LiveCell<T, B> {
-  cell: PropCell<T>;
+  /** In the order they arrive, which is the order the batch draws them in. */
+  items: T[];
   batch: B;
   props: WorldProp[];
+  /** Null once every item is in. */
+  arrivals: Arrivals | null;
 }
 
 export interface PropCellLayer<T, B extends CellBatch> {
   /** Moves the layer onto `cells`: drops the cells that have emptied at once, keeps the
-   * unchanged ones, and queues the rest nearest `(anchorX, anchorZ)` first. A changed cell's
+   * unchanged ones, and queues the rest nearest the player first (the anchor, unless told:
+   * the street layer's lies ahead of a moving player). A changed cell's
    * old batch stays up until its new one replaces it, so nothing blinks out meanwhile. */
-  retarget(cells: ReadonlyMap<number, PropCell<T>>, anchorX: number, anchorZ: number): void;
+  retarget(cells: ReadonlyMap<number, PropCell<T>>, anchorX: number, anchorZ: number, player?: { x: number; z: number }): void;
   /** Builds queued cells until `deadline` (performance.now() time), at least one when
    * `atLeastOne`. Returns how many were built. */
   pump(deadline: number, atLeastOne: boolean): number;
-  /** Builds every queued cell. */
+  /** Builds every queued cell, and has everything in at once. */
   flush(): void;
+  /** Queued cells not built yet. */
   pending(): number;
+  /** Brings in the items due by `seconds`, on the world's animation clock. */
+  setTime(seconds: number): void;
+  /** Whether any built cell still has items to come in. */
+  arriving(): boolean;
   /** Bumped whenever a cell goes in or comes out. */
   version(): number;
   batches(): IterableIterator<B>;
@@ -55,7 +70,7 @@ export interface PropCellLayer<T, B extends CellBatch> {
   clear(): void;
 }
 
-export function createPropCellLayer<T, B extends CellBatch>(options: PropCellLayerOptions<T, B>): PropCellLayer<T, B> {
+export function createPropCellLayer<T extends { x: number; z: number }, B extends CellBatch>(options: PropCellLayerOptions<T, B>): PropCellLayer<T, B> {
   const live = new Map<number, LiveCell<T, B>>();
   const signatures = new Map<number, { signature: number }>();
   let queue: PropCell<T>[] = [];
@@ -65,6 +80,12 @@ export function createPropCellLayer<T, B extends CellBatch>(options: PropCellLay
   let propsCache: WorldProp[] | null = null;
   let idIndex: Map<string, { batch: B; index: number }> | null = null;
   let last = { kept: 0, queued: 0, dropped: 0 };
+  let now = 0;
+  let playerX = 0;
+  let playerZ = 0;
+  /** When the front the queued cells' items come in along set off, and from how far out. */
+  let front = { since: 0, from: 0 };
+  const arrivingCells = new Set<LiveCell<T, B>>();
 
   const changed = () => {
     version += 1;
@@ -77,30 +98,68 @@ export function createPropCellLayer<T, B extends CellBatch>(options: PropCellLay
     if (!entry) return;
     entry.batch.group.removeFromParent();
     options.dispose(entry.batch);
+    arrivingCells.delete(entry);
     live.delete(key);
     signatures.delete(key);
   };
 
-  const buildOne = (cell: PropCell<T>) => {
-    const batch = options.build(cell.items, cell);
+  const bringIn = (entry: LiveCell<T, B>, seconds: number) => {
+    const { arrivals } = entry;
+    if (!arrivals) return;
+    const before = arrivals.shown;
+    const shown = shownAt(arrivals, seconds);
+    for (let index = before; index < shown; index += 1) options.onArrive?.(entry.items[index]);
+    if (shown < entry.items.length) return;
+    entry.arrivals = null;
+    arrivingCells.delete(entry);
+  };
+
+  /** A batch's frames are read off its meshes, each part up to its mesh's `count`: asked
+   * for with every instance counted, or an item still to come in would have none. */
+  const propsWhole = (entry: LiveCell<T, B>): WorldProp[] => {
+    const meshes = entry.arrivals?.meshes ?? [];
+    const counts = meshes.map(({ mesh }) => mesh.count);
+    for (const { mesh, itemOf } of meshes) mesh.count = itemOf.length;
+    const props = options.propsOf(entry.batch, entry.items, anchorX, anchorZ);
+    meshes.forEach(({ mesh }, index) => { mesh.count = counts[index]; });
+    return props;
+  };
+
+  const buildOne = (cell: PropCell<T>, atOnce: boolean) => {
+    const before = live.get(cell.key);
+    const standing = before ? before.items.slice(0, before.arrivals?.shown) : [];
+    const { items, times } = options.arriving
+      ? orderArrivals(cell.items, standing, { x: playerX, z: playerZ }, now, front)
+      : { items: cell.items, times: null };
+    const batch = options.build(items, cell);
     options.prepare?.(batch, cell);
     remove(cell.key);
     options.parent.add(batch.group);
-    live.set(cell.key, { cell, batch, props: options.propsOf(batch, cell.items, anchorX, anchorZ) });
+    const entry: LiveCell<T, B> = { items, batch, props: [], arrivals: null };
+    entry.props = propsWhole(entry);
+    if (times) {
+      entry.arrivals = instanceArrivals(options.arriving!(batch, items), times);
+      arrivingCells.add(entry);
+      bringIn(entry, atOnce ? Infinity : now);
+    }
+    live.set(cell.key, entry);
     signatures.set(cell.key, { signature: cell.signature });
-    options.onShown?.(batch, cell);
     changed();
   };
 
   const layer: PropCellLayer<T, B> = {
-    retarget(cells, x, z) {
+    retarget(cells, x, z, player) {
       anchorX = x;
       anchorZ = z;
-      const plan = planCellSwap(signatures, cells, x, z);
+      playerX = player?.x ?? x;
+      playerZ = player?.z ?? z;
+      const plan = planCellSwap(signatures, cells, playerX, playerZ);
+      const nearest = plan.build[0];
+      front = { since: now, from: nearest ? Math.sqrt(propCellDistanceSq(nearest.cx, nearest.cz, playerX, playerZ)) : 0 };
       for (const key of plan.drop) remove(key);
       for (const key of plan.keep) {
         const entry = live.get(key)!;
-        entry.props = options.propsOf(entry.batch, entry.cell.items, x, z);
+        entry.props = propsWhole(entry);
       }
       queue = plan.build;
       last = { kept: plan.keep.length, queued: plan.build.length, dropped: plan.drop.length };
@@ -109,15 +168,21 @@ export function createPropCellLayer<T, B extends CellBatch>(options: PropCellLay
     pump(deadline, atLeastOne) {
       let built = 0;
       while (queue.length && ((atLeastOne && built === 0) || performance.now() < deadline)) {
-        buildOne(queue.shift()!);
+        buildOne(queue.shift()!, false);
         built += 1;
       }
       return built;
     },
     flush() {
-      while (queue.length) buildOne(queue.shift()!);
+      while (queue.length) buildOne(queue.shift()!, true);
+      for (const entry of [...arrivingCells]) bringIn(entry, Infinity);
     },
     pending: () => queue.length,
+    setTime(seconds) {
+      now = seconds;
+      for (const entry of [...arrivingCells]) bringIn(entry, seconds);
+    },
+    arriving: () => arrivingCells.size > 0,
     version: () => version,
     batches() {
       const batches: B[] = [];
@@ -138,7 +203,7 @@ export function createPropCellLayer<T, B extends CellBatch>(options: PropCellLay
       if (!idIndex) {
         idIndex = new Map();
         for (const entry of live.values()) {
-          options.idsOf(entry.cell.items).forEach((itemId, index) => idIndex!.set(itemId, { batch: entry.batch, index }));
+          options.idsOf(entry.items).forEach((itemId, index) => idIndex!.set(itemId, { batch: entry.batch, index }));
         }
       }
       return idIndex.get(id) ?? null;

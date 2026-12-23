@@ -8,7 +8,7 @@
  * built in world coordinates around the build's anchor and stays there until the next
  * build, which comes every restream — well inside its fine reach.
  *
- * Two tiers. Within FINE_REACH of the anchor every grid node is a vertex: that is the
+ * Two tiers. Within `groundFineReach` of the anchor every grid node is a vertex: that is the
  * ground roads, landuse and feet are on. Past it, out to the old plane's reach, a cell is
  * COARSE_STEP grid cells across: under the fog, nothing stands on it but the skyline, and
  * at full density it would be four times the vertices for ground nobody can make out.
@@ -23,14 +23,22 @@ import * as THREE from 'three';
 import { constrainInnerSeam, ElevationSampler, type ElevationGrid } from './elevation';
 import { SURFACE_LAWN_ATTRIBUTE } from './surfacePattern';
 
-/** Metres from the anchor the fine tier reaches: the terrain draw distance and most of a
- * restream past it. */
-const FINE_REACH = 1_600;
+/**
+ * Metres from the anchor the fine tier reaches, which is as far as anything is laid on the
+ * ground: the roads' reach (threeWorld's effectiveRoadDrawReach) is held to it.
+ *
+ * Shorter on a fine grid. Its nodes go by the square of the reach over the cell: on the 64 m
+ * grid the 400 m more are two thousand vertices, on the 8 m one ninety thousand.
+ */
+export function groundFineReach(cellSize: number): number {
+  return cellSize >= 32 ? 2_000 : 1_600;
+}
 /** The box the fine tier covers at least, around an anchor: what is laid on the ground
  * (latticeDrape.ts) is kept inside it, so nothing cut on the fine lattice lies over the
  * coarse ring. */
-export function groundFineBounds(anchorX: number, anchorZ: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
-  return { minX: anchorX - FINE_REACH, maxX: anchorX + FINE_REACH, minZ: anchorZ - FINE_REACH, maxZ: anchorZ + FINE_REACH };
+export function groundFineBounds(anchorX: number, anchorZ: number, cellSize: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  const reach = groundFineReach(cellSize);
+  return { minX: anchorX - reach, maxX: anchorX + reach, minZ: anchorZ - reach, maxZ: anchorZ + reach };
 }
 
 /** Grid cells per coarse cell: keeps the distant ring at 128m over a 32m outer grid. */
@@ -55,11 +63,12 @@ function fineTier(sampler: ElevationSampler, anchorX: number, anchorZ: number) {
   const toRow = (z: number) => (z - sampler.minZ) / cell;
   const snapDown = (value: number) => Math.floor(value / COARSE_STEP) * COARSE_STEP;
   const snapUp = (value: number) => Math.ceil(value / COARSE_STEP) * COARSE_STEP;
+  const reach = groundFineReach(cell);
   return {
-    c0: snapDown(toColumn(anchorX - FINE_REACH)),
-    c1: snapUp(toColumn(anchorX + FINE_REACH)),
-    r0: snapDown(toRow(anchorZ - FINE_REACH)),
-    r1: snapUp(toRow(anchorZ + FINE_REACH)),
+    c0: snapDown(toColumn(anchorX - reach)),
+    c1: snapUp(toColumn(anchorX + reach)),
+    r0: snapDown(toRow(anchorZ - reach)),
+    r1: snapUp(toRow(anchorZ + reach)),
   };
 }
 
@@ -210,10 +219,10 @@ export function* buildElevatedGroundJob(
     }
   }
 
-  const ringC0 = fineC0 - Math.ceil((COARSE_REACH - FINE_REACH) / coarse) * COARSE_STEP;
-  const ringC1 = fineC1 + Math.ceil((COARSE_REACH - FINE_REACH) / coarse) * COARSE_STEP;
-  const ringR0 = fineR0 - Math.ceil((COARSE_REACH - FINE_REACH) / coarse) * COARSE_STEP;
-  const ringR1 = fineR1 + Math.ceil((COARSE_REACH - FINE_REACH) / coarse) * COARSE_STEP;
+  const ringC0 = fineC0 - Math.ceil((COARSE_REACH - groundFineReach(cell)) / coarse) * COARSE_STEP;
+  const ringC1 = fineC1 + Math.ceil((COARSE_REACH - groundFineReach(cell)) / coarse) * COARSE_STEP;
+  const ringR0 = fineR0 - Math.ceil((COARSE_REACH - groundFineReach(cell)) / coarse) * COARSE_STEP;
+  const ringR1 = fineR1 + Math.ceil((COARSE_REACH - groundFineReach(cell)) / coarse) * COARSE_STEP;
   const ringColumns = (ringC1 - ringC0) / COARSE_STEP + 1;
   const ringRows = (ringR1 - ringR0) / COARSE_STEP + 1;
 
