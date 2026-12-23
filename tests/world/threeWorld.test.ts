@@ -187,6 +187,7 @@ describe('Three.js world geometry', () => {
       const before = scene.getObjectByName('world:open');
       world.replace(busyWorld(), { incremental: true, preview: true });
       expect(world.previewing()).toBe(false);
+      expect(world.awaitingRoads()).toBe(true);
 
       let guard = 0;
       while (!world.previewing() && world.pump(0) && guard < 10_000) guard += 1;
@@ -204,12 +205,16 @@ describe('Three.js world geometry', () => {
       expect(world.previewing()).toBe(true);
       expect(staged?.getObjectByName('world:roads')?.children.length).toBeGreaterThan(0);
       expect(staged?.getObjectByName('world:buildings-layer')).toBeUndefined();
+      // The roads do not wait for their paint, which follows with the landuse.
+      expect(world.awaitingRoads()).toBe(false);
+      expect(staged?.getObjectByName('world:road-markings')).toBeUndefined();
 
       while (world.pump(0) && guard < 10_000) guard += 1;
       // Street details and buildings went in over the surfaces, and the build is the world.
       expect(world.previewing()).toBe(false);
       expect(scene.getObjectByName('world:maplibre')).toBe(staged);
       expect(staged?.getObjectByName('world:buildings-layer')).toBeDefined();
+      expect(staged?.getObjectByName('world:road-markings')).toBeDefined();
       expect(worldRoots(scene)).toEqual([staged]);
     });
 
@@ -2351,13 +2356,13 @@ describe('Three.js world geometry', () => {
   it('spends the facade cap on whole buildings nearest-first and boxes the rest, never a roof over missing walls', () => {
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);
-    // Performance tier at the lowest budget caps facades at round(900 * 0.35) = 315
-    // instances. Three 120-sided footprints at increasing distance: the first two fit
-    // (240 walls), the third would not.
+    // Performance tier at the lowest budget caps facades at round(600 * 0.35) = 210
+    // instances. Three 100-sided footprints at increasing distance: the first two fit
+    // (200 walls), the third would not.
     world.setRenderOptions(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
     world.setRenderBudgetScale(0.35);
-    const polygon = (centerX: number) => Array.from({ length: 120 }, (_, index) => {
-      const angle = (index / 120) * Math.PI * 2;
+    const polygon = (centerX: number) => Array.from({ length: 100 }, (_, index) => {
+      const angle = (index / 100) * Math.PI * 2;
       return { x: centerX + Math.cos(angle) * 6, z: Math.sin(angle) * 6 };
     });
     const data = worldData('maplibre');
@@ -2372,7 +2377,7 @@ describe('Three.js world geometry', () => {
       const records = child.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
       for (const record of records.slice(0, child.count)) facadeOwners.set(record.id, (facadeOwners.get(record.id) ?? 0) + 1);
     });
-    expect(facadeOwners).toEqual(new Map([['round-10', 120], ['round-30', 120]]));
+    expect(facadeOwners).toEqual(new Map([['round-10', 100], ['round-30', 100]]));
     // The rest drawn as the skyline draws them, in one mesh that still names each building.
     const fallback = scene.getObjectByName('world:buildings:fallback') as THREE.Mesh;
     const faceRecords = fallback.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
@@ -4146,14 +4151,14 @@ describe('Three.js world geometry', () => {
       const world = createThreeWorld(scene, { ...DEFAULT_WORLD_FEATURES, neonSigns: true });
       world.setRenderOptions({ ...TEST_RENDER_OPTIONS, facadeDistance: 'far' });
       const data = worldData('maplibre');
-      // Inside cell (0, 0) and within the 200m near fade radius from both anchors below.
-      data.buildings[0].rings = [[{ x: 70, z: 0 }, { x: 82, z: 0 }, { x: 82, z: 8 }, { x: 70, z: 8 }]];
-      data.objects.push({ id: 'shop', kind: 'storefront', point: { x: 76, z: -3 }, properties: { class: 'bar' } });
+      // Inside cell (0, 0) and within the 160m near fade radius from both anchors below.
+      data.buildings[0].rings = [[{ x: 34, z: 0 }, { x: 46, z: 0 }, { x: 46, z: 8 }, { x: 34, z: 8 }]];
+      data.objects.push({ id: 'shop', kind: 'storefront', point: { x: 40, z: -3 }, properties: { class: 'bar' } });
       world.replace(data);
       expect(signBoards(scene)).toBe(1);
 
       // Driving west, the street layer leads 240m ahead to (-365, 0), past the sign's 400m
-      // reach, while the building at 195m stays inside the 200m near facade radius.
+      // reach, while the building at 159m stays inside the 160m near facade radius.
       world.setTravelSpeed(200);
       world.setAnchor(-125, 0);
       world.updateVisibleBuildings();
@@ -4199,7 +4204,7 @@ describe('Three.js world geometry', () => {
     it('draws a nearby building in full and a distant one as skyline, never both and never neither', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      // The PS2 look's near tier reaches 200m to a cell's nearest point, its skyline 850m.
+      // The PS2 look's near tier reaches 96m to a cell's nearest point, its skyline 850m.
       world.replace(worldOf(block('near', 20), block('far', 600), block('beyond', 1_100)));
 
       expect(roofOf(scene, 'near')).toBeDefined();
@@ -4224,7 +4229,7 @@ describe('Three.js world geometry', () => {
       expect(facades.length).toBeGreaterThan(0);
       const lod = facades[0].uniforms;
       // The edge: the near tier's distance round the anchor it was chosen round.
-      expect(lod.uLodRadius.value).toBeGreaterThan(100);
+      expect(lod.uLodRadius.value).toBeGreaterThan(90);
       expect((lod.uLodCenter.value as THREE.Vector2).toArray()).toEqual([0, 0]);
       for (const material of facades) expect(material.uniforms.uLodSide.value).toBe(-1);
       // The cell at the origin reaches into the band: its skyline is drawn, fading in, on
@@ -4392,13 +4397,13 @@ describe('Three.js world geometry', () => {
     it('holds a cell in the near tier until the player is well past its edge', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      // The block's cell starts at x = 256: 128m from x = 128, the Balanced retro near reach.
-      world.setAnchor(132, 5);
+      // The block's cell starts at x = 256: 96m from x = 160, the Balanced retro near reach.
+      world.setAnchor(164, 5);
       world.replace(worldOf(block('edge', 300)));
       expect(roofOf(scene, 'edge')).toBeDefined();
 
-      // Past 128m but inside the 32m release margin (160m): stays in the near tier.
-      world.setAnchor(110, 5);
+      // Past 96m but inside the 24m release margin (120m): stays in the near tier.
+      world.setAnchor(145, 5);
       world.updateVisibleBuildings();
       expect(roofOf(scene, 'edge')).toBeDefined();
 
@@ -4409,7 +4414,7 @@ describe('Three.js world geometry', () => {
       expect(skylineCovers(scene, 300, 0)).toBe(true);
 
       // Back inside the margin, but not inside the reach: it stays skyline.
-      world.setAnchor(110, 5);
+      world.setAnchor(145, 5);
       world.updateVisibleBuildings();
       expect(roofOf(scene, 'edge')).toBeUndefined();
     });
@@ -4438,20 +4443,20 @@ describe('Three.js world geometry', () => {
       // A world already on screen, so the next snapshot arrives under it.
       world.replace(worldOf());
 
-      world.replace(worldOf(block('incoming', 100)), { incremental: true });
+      world.replace(worldOf(block('incoming', 60)), { incremental: true });
       // The cover pass is the first thing the new job does; the surfaces and the buildings
       // layer are still ahead of it, so the colliders are live with no facade behind them.
       let pumped = 0;
-      while (!skylineCovers(scene, 100, 0) && pumped < 20) {
+      while (!skylineCovers(scene, 60, 0) && pumped < 20) {
         expect(world.pump(0)).toBe(true);
         pumped += 1;
       }
-      expect(skylineCovers(scene, 100, 0)).toBe(true);
+      expect(skylineCovers(scene, 60, 0)).toBe(true);
       expect(roofOf(scene, 'incoming')).toBeUndefined();
 
       while (world.pump(0)) { /* until the layer is committed */ }
       expect(roofOf(scene, 'incoming')).toBeDefined();
-      expect(skylineCovers(scene, 100, 0)).toBe(false);
+      expect(skylineCovers(scene, 60, 0)).toBe(false);
     });
 
     it('keeps a built skyline cell across a snapshot with the same buildings in it, and redoes it where they changed', () => {
@@ -4640,9 +4645,9 @@ describe('Three.js world geometry', () => {
   });
 
   describe('setRenderBudgetScale', () => {
-    // Without the PS2 look the Balanced near tier reaches 160m at full budget and 120m at
-    // the budget's floor of three quarters (release margin 30m -> 150m). The block's cell
-    // starts at x = 256: 156m from anchor x = 100.
+    // Without the PS2 look the Balanced near tier reaches 120m at full budget and 90m at
+    // the budget's floor of three quarters (release margin 23m -> 113m). The block's cell
+    // starts at x = 256: 116m from anchor x = 140.
     const edgeWorld = (): WorldData => ({
       source: 'maplibre', labels: [], objects: [], roads: [], water: [], parks: [],
       buildings: [{
@@ -4654,7 +4659,7 @@ describe('Three.js world geometry', () => {
     it('pulls the near tier inward under a reduced budget, and the skyline takes over', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.setAnchor(100, 0);
+      world.setAnchor(140, 0);
       world.setRenderOptions({ ...TEST_RENDER_OPTIONS, retro: false });
       world.replace(edgeWorld());
       expect(roofRecordsFor(scene, 'near-edge')).toBeDefined();
@@ -4668,7 +4673,7 @@ describe('Three.js world geometry', () => {
     it('restores the full near tier when the scale returns to 1', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.setAnchor(100, 0);
+      world.setAnchor(140, 0);
       world.setRenderOptions({ ...TEST_RENDER_OPTIONS, retro: false });
       world.replace(edgeWorld());
       world.setRenderBudgetScale(0.5);

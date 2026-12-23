@@ -19,6 +19,7 @@ import { LAMP_POOL_RADIUS, LAMP_POOL_REACH, lampPoolFalloff, lampStrike, NO_SIGN
 import { lampLensPosition, type LampPlacement } from './streetLights';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { NO_SIGN_LIGHT_HEIGHT, type NoSignPlacement } from './noSigns';
+import { withGroundSurfacePull } from '@/world/render/depthBias';
 import { SIGNAL_THROW_LENGTH, signalLightAim, signalLightPosition, type TrafficSignal } from '@/world/roads/trafficLights';
 
 export const MAX_LIGHT_SHADOWS = 3;
@@ -198,7 +199,7 @@ export function createLightShadows(sources: readonly LightShadowSource[]): Light
   const decals = Array.from({ length: MAX_LIGHT_SHADOWS }, (_, index) => {
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX_SHADER,
-      fragmentShader: FRAGMENT_SHADER,
+      fragmentShader: withGroundSurfacePull(FRAGMENT_SHADER),
       uniforms: { uStrength: { value: 0 } },
       transparent: true,
       depthWrite: false,

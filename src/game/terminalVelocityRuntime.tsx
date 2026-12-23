@@ -1231,6 +1231,8 @@ const CURTAIN_BUILD_BUDGET_MS = 12;
 /** Milliseconds per tick of the warm-up and of the curtained build spent finishing the
  * programs they compiled (programPrimer.ts): a program or two, waiting on its link. */
 const CURTAIN_PRIME_BUDGET_MS = 4;
+/** How often a warm-up standing aside for the first roads looks whether they are in. */
+const WARMUP_PAUSE_MS = 50;
 /** In play: only programs already linked are primed, so a frame never waits on one; what
  * is left is the lookup of their uniforms, a fraction of a millisecond each. */
 const FRAME_PRIME_BUDGET_MS = 1;
@@ -5377,6 +5379,13 @@ function WorldScene({
         if (first) {
           first = false;
           postPipelineRef.current().withSceneTarget(() => { gl.compile(scene, get().camera); });
+        } else if (worldRef.current?.awaitingRoads()) {
+          // The map is here and its ground and roads are building on this same thread: they
+          // had half of it until the warm-up was done, which on a phone was most of the
+          // wait for them. What they draw with they compile themselves.
+          // Not kept in `timer`, whose ids are scheduleSoon's: a pump after disposal is a no-op.
+          window.setTimeout(pumpWarmup, WARMUP_PAUSE_MS);
+          return;
         } else {
           const warming = warmup.pump();
           const priming = programPrimerRef.current?.pump(CURTAIN_PRIME_BUDGET_MS, true) ?? false;

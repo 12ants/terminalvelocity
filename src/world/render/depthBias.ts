@@ -69,7 +69,40 @@ export const DEPTH_BIAS = {
  */
 export const GROUND_SURFACE_PULL = { fraction: 0.002, cap: 0.08 } as const;
 
+/**
+ * What is added to those pulls, in pixels: how far the surface's own depth moves across that
+ * many pixels of the screen (`fwidth`), the slope-scaled half of a polygon offset.
+ *
+ * The rasteriser snaps a triangle's corners to a fraction of a pixel (a sixteenth at worst,
+ * the least WebGL allows), so two triangles of one plane disagree about its depth by up to a
+ * sixteenth of what it moves across a pixel. Looking down that is nothing. Along the ground
+ * from eye height a pixel is 13 cm of depth at 10 m and 13 m at 100 m on a 360-line screen,
+ * and the millimetres above were lost in it: whole triangles of landuse went in and out of
+ * the ground under them as the camera moved, worst at the low resolutions a phone draws at.
+ *
+ * `under` is the bottom of the landuse order over the ground mesh and `landuse` its top, a
+ * level being a ninth of a pixel or so; `surface` is what is laid over any of it. What it
+ * costs is that much of a pixel of whatever stands on the ground, at its foot.
+ */
+export const SLOPE_PULL_PIXELS = { under: 0.1, landuse: 1, surface: 1.15 } as const;
+
 const VERTEX_HOOK = '#include <logdepthbuf_vertex>';
+const FRAGMENT_HOOK = '#include <logdepthbuf_fragment>';
+
+/**
+ * `logdepthbuf_fragment` with the depth it writes pulled `pull` metres nearer, `pull` being
+ * GLSL over `vFragDepth`.
+ *
+ * In the fragment shader, because a pull with a cap is not linear and a vertex's is
+ * blended across its triangle: on the 64 m ground grid a triangle from 30 m behind the
+ * camera to 60 m in front of it was pulled 1 mm at 10 m where the pull there is 6 mm, less
+ * than a smaller polygon lying under it, and the two traded places as the camera moved.
+ */
+function pulledFragmentDepth(pull: string): string {
+  return `#ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+    gl_FragDepth = vIsPerspective == 0.0 ? gl_FragCoord.z : log2( max( vFragDepth - ${pull}, 1.0 ) ) * logDepthBufFC * 0.5;
+  #endif`;
+}
 
 /**
  * The `logdepthbuf_vertex` include followed by the bias. Guarded on the same define
@@ -84,15 +117,27 @@ export function logDepthBiasChunk(bias: number): string {
 }
 
 /** `withLogDepthBias` for a surface laid on the ground: pulled by GROUND_SURFACE_PULL
- * rather than by a fraction alone. `vFragDepth` is one more than the view depth, in metres. */
-export function withGroundSurfacePull(vertexShader: string): string {
-  if (!vertexShader.includes(VERTEX_HOOK)) {
-    throw new Error('withGroundSurfacePull needs a vertex shader that includes logdepthbuf_vertex');
+ * rather than by a fraction alone, so a fragment shader's to do (pulledFragmentDepth).
+ * `vFragDepth` is one more than the view depth, in metres. */
+export function withGroundSurfacePull(fragmentShader: string): string {
+  if (!fragmentShader.includes(FRAGMENT_HOOK)) {
+    throw new Error('withGroundSurfacePull needs a fragment shader that includes logdepthbuf_fragment');
   }
-  return vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}
-  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-    vFragDepth -= min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)});
-  #endif`);
+  return fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
+    `(min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`
+    + ` + fwidth( vFragDepth ) * ${SLOPE_PULL_PIXELS.surface.toFixed(4)})`,
+  ));
+}
+
+/** withGroundSurfacePull for a built-in material with no shader hook of its own: anything
+ * thin that lies on the ground (a pitch's lines, a track's bed and rails), which landuse
+ * pulled by most of a pixel would otherwise cover from a few dozen metres off. */
+export function applyGroundSurfacePull<T extends THREE.Material>(material: T): T {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = withGroundSurfacePull(shader.fragmentShader);
+  };
+  material.customProgramCacheKey = () => 'groundSurfacePull';
+  return material;
 }
 
 /**
@@ -158,7 +203,7 @@ export function landusePullAt(depth: number, order = 1): number {
 
 /**
  * Landuse pulled by LANDUSE_PULL, chained after the shader hooks its materials already have
- * (lamp pools, surface patterns), each vertex by its polygon's LANDUSE_ORDER_ATTRIBUTE.
+ * (lamp pools, surface patterns), each fragment by its polygon's LANDUSE_ORDER_ATTRIBUTE.
  * Landuse lies flush with the ground, and two polygons the map overlaps (a park inside a
  * residential blanket, a wood over a nature reserve) lay at one depth and flickered against
  * each other wherever they met; drawn in an order, one is always over the other, and
@@ -169,15 +214,17 @@ export function withLanduseDepthOrder<T extends THREE.Material>(material: T): T 
   const key = material.customProgramCacheKey.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);
-    if (!shader.vertexShader.includes(VERTEX_HOOK)) {
-      throw new Error('withLanduseDepthOrder needs a vertex shader that includes logdepthbuf_vertex');
+    if (!shader.vertexShader.includes(VERTEX_HOOK) || !shader.fragmentShader.includes(FRAGMENT_HOOK)) {
+      throw new Error('withLanduseDepthOrder needs shaders that include logdepthbuf_vertex and logdepthbuf_fragment');
     }
     const { fraction, cap, far, floor } = LANDUSE_PULL;
-    shader.vertexShader = `attribute float ${LANDUSE_ORDER_ATTRIBUTE};\n${shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}
-  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-    vFragDepth -= (min(vFragDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)}) + vFragDepth * ${far.toFixed(6)})
-      * (${floor.toFixed(4)} + ${(1 - floor).toFixed(4)} * ${LANDUSE_ORDER_ATTRIBUTE});
-  #endif`)}`;
+    shader.vertexShader = `attribute float ${LANDUSE_ORDER_ATTRIBUTE};\nvarying float vLanduseOrder;\n${
+      shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}\n  vLanduseOrder = ${LANDUSE_ORDER_ATTRIBUTE};`)}`;
+    shader.fragmentShader = `varying float vLanduseOrder;\n${shader.fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
+      `((min(vFragDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)}) + vFragDepth * ${far.toFixed(6)})`
+      + ` * (${floor.toFixed(4)} + ${(1 - floor).toFixed(4)} * vLanduseOrder)`
+      + ` + fwidth( vFragDepth ) * mix(${SLOPE_PULL_PIXELS.under.toFixed(4)}, ${SLOPE_PULL_PIXELS.landuse.toFixed(4)}, vLanduseOrder))`,
+    ))}`;
   };
   material.customProgramCacheKey = () => `${key()}|landuseOrder`;
   return material;

@@ -275,12 +275,12 @@ describe('road styling', () => {
     // On the ground nothing writes depth, and draw order decides as it always has. What a
     // surface laid there is pulled by is the ground's own: a fraction of its distance, to
     // a cap, the same for the carriageway, the paths and the paint on them.
-    const pull = `vFragDepth -= min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)});`;
+    const pull = `log2( max( vFragDepth - (min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`;
     for (const kind of ['footway', 'residential', 'motorway', ROAD_PAINT_KIND]) {
-      expect(getOrCreateRoadMaterial(kind, cache).vertexShader).toContain(pull);
+      expect(getOrCreateRoadMaterial(kind, cache).fragmentShader).toContain(pull);
     }
     // A pier is a deck over the water, whichever variant draws it.
-    expect(getOrCreateRoadMaterial('pier', cache).vertexShader).not.toContain(pull);
+    expect(getOrCreateRoadMaterial('pier', cache).fragmentShader).not.toContain(pull);
     expect(GROUND_SURFACE_PULL.cap).toBeLessThan(0.2);
   });
 

@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import { createSpatialGrid } from '@/world/spatialGrid';
+import { withGroundSurfacePull } from '@/world/render/depthBias';
 import { getRoadFamily } from './roadStyle';
 import type { DrivingSide } from './drivingSide';
 import type { LocalPoint, WorldRoad } from '@/world/types';
@@ -1008,7 +1009,7 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
   poolGeometry.setAttribute('aPoolColor', new THREE.InstancedBufferAttribute(new Float32Array(headCount * 3), 3));
   const pools = signalLightMesh(
     poolGeometry,
-    signalLightMaterial(SIGNAL_POOL_VERTEX_SHADER, SIGNAL_POOL_FRAGMENT_SHADER, { uThrow: { value: 1 } }),
+    signalLightMaterial(SIGNAL_POOL_VERTEX_SHADER, withGroundSurfacePull(SIGNAL_POOL_FRAGMENT_SHADER), { uThrow: { value: 1 } }),
     headCount,
     'world:traffic-lights:pools',
   );
@@ -1654,7 +1655,7 @@ export function createPedestrianSignals(signals: readonly PedestrianSignal[]): P
   poolGeometry.setAttribute('aPoolColor', new THREE.InstancedBufferAttribute(new Float32Array(signals.length * 3), 3));
   const pools = signalLightMesh(
     poolGeometry,
-    signalLightMaterial(SIGNAL_POOL_VERTEX_SHADER, SIGNAL_POOL_FRAGMENT_SHADER, { uThrow: { value: 0 } }),
+    signalLightMaterial(SIGNAL_POOL_VERTEX_SHADER, withGroundSurfacePull(SIGNAL_POOL_FRAGMENT_SHADER), { uThrow: { value: 0 } }),
     signals.length,
     'world:pedestrian-signals:pools',
   );

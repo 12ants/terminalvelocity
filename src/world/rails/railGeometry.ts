@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three';
 import { hasBallastBed, railCorridorWidth, railGauge, sleeperLength } from './railStyle';
+import { applyGroundSurfacePull } from '@/world/render/depthBias';
 import { sampleRoadElevation, sampleRoadLift, type RoadElevationProfile } from '@/world/roads/roadElevationProfile';
 import type { LocalPoint, WorldRailway } from '@/world/types';
 
@@ -379,12 +380,12 @@ const EMBEDDED_COLOR = 0x4a4c4f;
 export function createRailMaterial(kind: 'bed' | 'rails' | 'embedded' | 'deck'): THREE.MeshStandardMaterial {
   switch (kind) {
     case 'bed':
-      return new THREE.MeshStandardMaterial({ color: BALLAST_COLOR, roughness: 1 });
+      return applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: BALLAST_COLOR, roughness: 1 }));
     case 'rails':
       // Both faces: a rail's sides are wound as they come, and seen from either.
-      return new THREE.MeshStandardMaterial({ color: STEEL_COLOR, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide });
+      return applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: STEEL_COLOR, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide }));
     case 'embedded':
-      return new THREE.MeshStandardMaterial({ color: EMBEDDED_COLOR, roughness: 0.5, metalness: 0.4 });
+      return applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: EMBEDDED_COLOR, roughness: 0.5, metalness: 0.4 }));
     case 'deck':
       return new THREE.MeshStandardMaterial({ color: DECK_COLOR, roughness: 0.92, side: THREE.DoubleSide });
   }
@@ -395,7 +396,7 @@ export function createSleeperMesh(sleepers: readonly RailSleeper[]): THREE.Insta
   if (!sleepers.length) return null;
   const mesh = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, SLEEPER_HEIGHT, SLEEPER_WIDTH),
-    new THREE.MeshStandardMaterial({ color: SLEEPER_COLOR, roughness: 0.9 }),
+    applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: SLEEPER_COLOR, roughness: 0.9 })),
     sleepers.length,
   );
   const matrix = new THREE.Matrix4();

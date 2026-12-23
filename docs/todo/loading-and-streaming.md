@@ -71,6 +71,10 @@ anything finished moves to [`progress/`](../progress/README.md) and gets a `logs
   before it swaps in since the same day (`uploadStagedJob`: empty draw ranges, a few
   megabytes a frame), but under the curtain no frame is drawn for that to ride on. Both
   need a hardware capture to judge.
+- **Before the first ground, 2026-12-23** ([log](../logs/2026-12-23-landuse-flicker-and-roads-sooner.md)):
+  half of what is left between the data and the ground is the road profiles and the tunnels'
+  cuttings, needed only for the holes in it. Ground with no cutting near the player could go
+  in first. Before the roads it is door paving, deck sheets and railings.
 - **The dense city outruns the builder at 100 m/s and over** (2026-11-29,
   `logs/2026-11-29-facades-and-fast-driving.md`).
   A streamed world there is 5-6 s of building, and the roads' end comes into sight in

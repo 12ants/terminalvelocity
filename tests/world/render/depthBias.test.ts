@@ -8,6 +8,7 @@ import {
   LANDUSE_ORDER_ATTRIBUTE,
   landuseOrder,
   landusePullAt,
+  SLOPE_PULL_PIXELS,
   logDepthBiasChunk,
   withLanduseDepthOrder,
   withLogDepthBias,
@@ -99,17 +100,36 @@ describe('landuse depth order', () => {
     expect(landusePullAt(400, 1)).toBeLessThan(0.04);
   });
 
-  it('pulls each vertex by its order after the hooks the material already has', () => {
+  it('keeps every level apart by more than the rasteriser moves a surface, and roads over all', () => {
+    // Two triangles of one plane, their corners each snapped to a sixteenth of a pixel, so
+    // up to half of one out either way.
+    const snap = 1 / 16;
+    const { under, landuse, surface } = SLOPE_PULL_PIXELS;
+    const at = (order: number) => under + (landuse - under) * order;
+    expect(at(0)).toBeGreaterThan(snap);
+    for (let level = 1; level <= LANDUSE_MAX_LEVEL; level += 1) {
+      expect(at(landuseOrder(level, 1e4, 'x')) - at(landuseOrder(level - 1, 1e4, 'x'))).toBeGreaterThan(snap);
+    }
+    expect(surface - at(1)).toBeGreaterThan(snap);
+    // What stands on the ground loses no more than about a pixel of its foot.
+    expect(surface).toBeLessThan(1.5);
+  });
+
+  it('pulls each fragment by its order after the hooks the material already has', () => {
     const material = new THREE.MeshStandardMaterial();
     const calls: string[] = [];
     material.onBeforeCompile = () => { calls.push('lamps'); };
     material.customProgramCacheKey = () => 'lampPools';
     withLanduseDepthOrder(material);
-    const shader = { vertexShader: '#include <common>\nvoid main() {\n#include <logdepthbuf_vertex>\n}', fragmentShader: '', uniforms: {} };
+    const shader = { vertexShader: '#include <common>\nvoid main() {\n#include <logdepthbuf_vertex>\n}', fragmentShader: 'void main() {\n#include <logdepthbuf_fragment>\n}', uniforms: {} };
     material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
     expect(calls).toEqual(['lamps']);
     expect(shader.vertexShader).toContain(`attribute float ${LANDUSE_ORDER_ATTRIBUTE};`);
-    expect(shader.vertexShader).toContain(`* ${LANDUSE_ORDER_ATTRIBUTE}`);
+    // In the fragment shader: a capped pull blended from a triangle's corners is not the
+    // pull at the points between them. And never the renderer's own depth as well as it.
+    expect(shader.vertexShader).toContain(`vLanduseOrder = ${LANDUSE_ORDER_ATTRIBUTE};`);
+    expect(shader.fragmentShader).toContain('fwidth( vFragDepth ) * mix(');
+    expect(shader.fragmentShader).not.toContain('#include <logdepthbuf_fragment>');
     expect(material.customProgramCacheKey()).toBe('lampPools|landuseOrder');
   });
 });
