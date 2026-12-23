@@ -646,6 +646,12 @@ export const ROAD_EDGE_STRIPS = {
   /** Grit and dirt against a kerb: the road's side of it only. */
   gutter: { half: 0.35, middle: -0.33, weight: -2 },
 } as const;
+/** The paint weight of a deck's sloping side where it lies on open ground (bridgeDecks.ts's
+ * paintSlopes): the verge's gravel. */
+export const SLOPE_WEIGHT = -1;
+/** The same where it lies on a road: asphalt to the shader, and still told from the deck's
+ * top by scripts/road-survey.mjs, which looks for decks that tilt. */
+export const SLOPE_ON_ROAD_WEIGHT = -0.0005;
 /** Metres from the camera over which the edges fade out: gone before the tiles they are in
  * are left out (fogCull.ts's EDGE_REACH), and a pixel or two wide by then. */
 export const ROAD_EDGE_FADE = [90, 155] as const;
@@ -749,6 +755,9 @@ ${SCENE_LIGHTING_PARS_GLSL}
     float paintWeight = vRoadPaint.x;
     // Whether this is the gravel along a road, which takes the night's light as asphalt does.
     float verge = step(paintWeight, -0.5) * step(-1.5, paintWeight) * uPaintLine;
+    // And whether it is the sloping side of a low deck, in the same gravel.
+    float slope = clamp(-paintWeight, 0.0, 1.0) * (1.0 - uPaintLine);
+    if (uPaintLine < 0.5) paintWeight = max(paintWeight, 0.0);
     vec3 color = uColor * vRoadPaint.z;
     // A ribbon that stopped at full opacity ended in a hard rectangular lip standing
     // proud of the surface it met. Fading the tip instead lets the last half-width
@@ -796,6 +805,8 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // road folded over the deck's edge, and from the street under it as a black lid.
     float structure = uPlanks > 0.5 ? 0.0 : 1.0 - smoothstep(0.3, 0.6, geometryNormal.y);
     color = mix(color, uStructureColor * (0.94 + 0.12 * roadNoise(vWorldPosition.xz * 0.45 + vWorldPosition.y * 0.3)), structure);
+
+    if (slope > 0.001) color = mix(color, vec3(${VERGE_COLOR.r.toFixed(4)}, ${VERGE_COLOR.g.toFixed(4)}, ${VERGE_COLOR.b.toFixed(4)}) * (0.8 + 0.4 * roadNoise(vWorldPosition.xz * 11.0)), slope * (1.0 - structure));
 
     // Paint, planks and slab joints antialias against their own screen-space footprint: a
     // dash edge or a painted line is a few centimeters wide on a surface that recedes to

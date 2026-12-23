@@ -25,6 +25,7 @@ import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround,
 import { widthTapersJob } from '@/world/roads/widthTapers';
 import { GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
+import { carriagewayReach, nearWays } from '@/world/roads/roadEdges';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
 import { markStaticShadowCaster } from '@/world/render/layeredShadowPasses';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
@@ -224,7 +225,7 @@ import {
 } from '@/world/roads/roadElevationProfile';
 import { planRoadCrossingsJob } from '@/world/roads/roadCrossings';
 import { islandLamp, islandSidewalkPieceJob, type CrossingIsland } from '@/world/roads/crossingIslands';
-import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
+import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { applyGroundSurfacePull, LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
 import { landuseLevelsJob } from '@/world/terrain/landuseLevels';
@@ -3842,8 +3843,16 @@ export function createThreeWorld(
         };
       }));
       yield;
-      const deckSheets = yield* planDeckSheetsJob(deckWays, { footways, cache: deckSheetCache });
+      const onGroundRoad = nearWays(surfaceWays, carriagewayReach);
+      yield;
+      const deckSheets = yield* planDeckSheetsJob(deckWays, {
+        footways,
+        cache: deckSheetCache,
+        slopeAt: (x, z) => !density || densityAt(density, x, z) < PAVEMENT_MIN_DENSITY || onGroundRoad(x, z),
+      });
       for (const sheet of deckSheets) if (sheet.sidewalk) deckSidewalks.push(sheet.sidewalk);
+      for (const sheet of deckSheets) paintSlopes(sheet, onGroundRoad);
+      yield;
       /** Each way that is part of a sheet, with it: the sheets of its stretches, where it is
        * cut (bridgeDecks.ts's splitDivergingJob), each up to how far along the way. */
       const inSheet = new Map<WorldRoad, Array<{ sheet: DeckSheet; to: number }>>();

@@ -52,6 +52,7 @@ import {
   type Polygon,
 } from './polygonOps';
 import { CLOSE_RADIUS, ISLAND, pointInPolygons } from './roadSurface';
+import { SLOPE_ON_ROAD_WEIGHT, SLOPE_WEIGHT } from './roadStyle';
 import { triangulateOnGroundJob } from './roadSurfaceMesh';
 import { buildSidewalkPieceJob, KERB_HEIGHT, type SidewalkPiece } from './sidewalks';
 import type { LocalPoint, WorldRoad } from '@/world/types';
@@ -103,6 +104,9 @@ export interface DeckSheet {
   /** The slab: top, underside and the walls round its outline, with the road shader's
    * attributes of an unpainted surface. */
   geometry: THREE.BufferGeometry;
+  /** Each vertex of the sides that slope down to the ground (FLARE), with the vertex at the
+   * foot of the slope there: for `paintSlopes`. */
+  slopeFeet: ReadonlyMap<number, number>;
   /** The top's triangles, nine numbers each and an even number of them, for the elevation
    * queries (roadElevationProfile.ts's attachRoadSurfaces). */
   surface: number[];
@@ -170,6 +174,33 @@ const ON_CUT = 0.06;
  * far and this much lower, so no light comes through between the two. */
 const JOINT_TONGUE = 0.4;
 const JOINT_DROP = 0.03;
+/** A deck's side is a slope down to the ground, this many metres out for one down, while it
+ * stands no more than FLARE_FULL off it, and by FLARE_NONE it is an upright wall. A ramp that
+ * lands beside a road, or leaves it at a slant, was a slab laid on it: a step a hand high
+ * across the asphalt, with a shadow under it. The heights themselves are left alone, since
+ * levelling a ramp's last decimetres only made the ramp steeper. */
+const FLARE = 3;
+const FLARE_FULL = 0.45;
+const FLARE_NONE = 1.1;
+/** How far under the ground the foot of the slope goes: the lift is known at the way's own
+ * middle, and the ground falls away from there. */
+const FLARE_SINK = 0.12;
+/** Metres between two points of a slope's edge: taken from end to end of a long straight
+ * one, the slope began and ended in a corner. */
+const FLARE_STEP = 1.5;
+/** How far outside a deck's edge what it stands beside is asked for, metres. */
+const SLOPE_PROBE = 0.8;
+/** How far a slope's normals lean up from its own, so it rounds off the deck instead of
+ * folding over a crease into its own shade. */
+const FLARE_ROUND = 1.5;
+
+/** How much of a slope the side of a deck `lift` metres off the ground is, 0 for a wall. */
+function flareShare(lift: number): number {
+  if (!(lift > 0)) return 0;
+  const t = Math.min(1, Math.max(0, (FLARE_NONE - lift) / (FLARE_NONE - FLARE_FULL)));
+  return t * t * (3 - 2 * t);
+}
+
 /** A deck at the same level whose kerb comes within this of a sheet's is its partner: the
  * other carriageway of the same road, or a ramp alongside. The sheet has no sidewalk on the
  * side facing it, as it has none round a gap between two carriageways that are one sheet. */
@@ -182,6 +213,7 @@ interface KeptSheet {
   positions: Float32Array;
   normals: Float32Array;
   index: ArrayLike<number>;
+  slopeFeet: ReadonlyMap<number, number>;
   surface: number[];
   railingLines: RailingLinePoint[][];
   sidewalk: SidewalkPiece | null;
@@ -251,6 +283,17 @@ function setSlabAttributes(geometry: THREE.BufferGeometry, vertices: number): vo
   geometry.setAttribute('aRoadUV', new THREE.BufferAttribute(roadUVs, 3));
   geometry.setAttribute('aRoadSide', new THREE.BufferAttribute(roadSides, 3));
   geometry.setAttribute('aRoadPaint', new THREE.BufferAttribute(paint, 3));
+}
+
+/**
+ * Lays a sheet's slopes in gravel (roadStyle.ts's SLOPE_WEIGHT) wherever their foot is not
+ * on a road (`onRoad`): asphalt spilt out over the grass was a flap of road hanging off the
+ * ramp. Apart from the planning, since a kept sheet's surroundings can change.
+ */
+export function paintSlopes({ geometry, slopeFeet }: Pick<DeckSheet, 'geometry' | 'slopeFeet'>, onRoad: (x: number, z: number) => boolean): void {
+  const position = geometry.getAttribute('position');
+  const paint = geometry.getAttribute('aRoadPaint');
+  for (const [at, foot] of slopeFeet) paint.setX(at, onRoad(position.getX(foot), position.getZ(foot)) ? SLOPE_ON_ROAD_WEIGHT : SLOPE_WEIGHT);
 }
 
 /** The nearest point of `points` to (x, z): how far along it, and how far off it. */
@@ -784,12 +827,16 @@ function meetNear(a: DeckWay, b: DeckWay, x: number, z: number): boolean {
 /**
  * The sheets `ways` make, each with its geometry. A way no other joins is a sheet of its
  * own: its slab is the same slab, cut from the same outline.
+ *
+ * `slopeAt` says where a low deck's side may slope down to the ground (FLARE); anywhere, when
+ * absent. Not among buildings: a street's pavement comes up to the deck there, and the slope
+ * lay over it as a strip of gravel.
  */
 export function* planDeckSheetsJob(
   given: readonly DeckWay[],
-  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache } = {},
+  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache; slopeAt?: (x: number, z: number) => boolean } = {},
 ): Generator<void, DeckSheet[], void> {
-  const { cache } = options;
+  const { cache, slopeAt } = options;
   if (given.length === 0) return [];
   const { ways, apart: parted, cuts: partings } = yield* splitDivergingJob(given);
   const near = indexWays(ways);
@@ -1120,6 +1167,11 @@ export function* planDeckSheetsJob(
           mixer.mix(ways[way].heightAt(along, 1));
           mixer.mix(ways[way].liftAt(along));
           mixer.mix(ways[way].thicknessAt(along));
+          if (slopeAt) {
+            const { x, z } = points[index];
+            const by = road.width / 2 + SLOPE_PROBE;
+            mixer.whole((slopeAt(x - by, z) ? 1 : 0) + (slopeAt(x + by, z) ? 2 : 0) + (slopeAt(x, z - by) ? 4 : 0) + (slopeAt(x, z + by) ? 8 : 0));
+          }
         }
         for (const line of ways[way].sidewalks ?? []) for (const point of line) { mixer.mix(point.x); mixer.mix(point.z); }
         for (const [from, to] of ways[way].spans ?? []) { mixer.mix(from); mixer.mix(to); }
@@ -1153,6 +1205,7 @@ export function* planDeckSheetsJob(
         sheets.push({
           ways: group.map((way) => ways[way]),
           geometry: keptGeometry(kept),
+          slopeFeet: kept.slopeFeet,
           surface: kept.surface,
           railingLines: kept.railingLines,
           heightAt,
@@ -1362,11 +1415,15 @@ export function* planDeckSheetsJob(
     const count = x.length;
     const thickness = new Float64Array(count);
     const lift = new Float64Array(count);
+    /** How far down its sides slope to, or 0 for a side that is a wall: a railed bridge's
+     * always, which may be low over water. */
+    const drop = new Float64Array(count);
     for (let index = 0; index < count; index += 1) {
       const found = nearestAt(x[index], z[index]);
       if (!found) continue;
       const way = ways[found.way];
       thickness[index] = way.thicknessAt(found.along);
+      drop[index] = railsWholeSpan(way.road) ? 0 : way.liftAt(found.along);
       // A tagged bridge is a structure end to end, railed whether or not anything was
       // found for it to clear, once it is long enough to be more than a culvert.
       lift[index] = railsWholeSpan(way.road) ? Math.max(way.liftAt(found.along), RAILING_FULL_LIFT) : way.liftAt(found.along);
@@ -1406,6 +1463,7 @@ export function* planDeckSheetsJob(
     const cutUnder = (a: number, b: number) => cutLines.find((cut) => [a, b].every((at) => (
       Math.abs((x[at] - cut.x) * cut.dx + (z[at] - cut.z) * cut.dz) < ON_CUT
         && Math.abs((x[at] - cut.x) * cut.dz - (z[at] - cut.z) * cut.dx) < cut.half + CLOSE_RADIUS)));
+    const sides: Array<[number, number]> = [];
     for (const [key, used] of uses) {
       if (used > 1_500) continue;
       const low = Math.floor(key / span);
@@ -1427,12 +1485,52 @@ export function* planDeckSheetsJob(
       next.set(a, b);
       if (covered((x[a] + x[b]) / 2, (y[a] + y[b]) / 2, (z[a] + z[b]) / 2)) continue;
       if (thickness[a] + thickness[b] <= MIN_THICKNESS) continue;
-      // A wall on vertices of its own, so it is lit as a wall and the top as a floor.
-      const a0 = push(x[a], y[a], z[a]);
-      const b0 = push(x[b], y[b], z[b]);
-      const b1 = push(x[b], y[b] - thickness[b], z[b]);
-      const a1 = push(x[a], y[a] - thickness[a], z[a]);
-      triangles.push(a0, b1, b0, a0, a1, b1);
+      sides.push([a, b]);
+    }
+    // Out of the deck at each point of its sides, for the foot of a slope: shared by the two
+    // sides that meet there, or a bend would open a wedge between them.
+    const outX = new Float64Array(count);
+    const outZ = new Float64Array(count);
+    for (const [a, b] of sides) {
+      const dx = x[b] - x[a];
+      const dz = z[b] - z[a];
+      const length = hypot2(dx, dz) || 1;
+      for (const at of [a, b]) { outX[at] -= dz / length; outZ[at] += dx / length; }
+    }
+    const slopes: number[] = [];
+    /** Each side vertex that is part of a slope, with how much of one. */
+    const rounded: Array<[number, number]> = [];
+    const sidesFrom = positions.length / 3;
+    for (const [a, b] of sides) {
+      const long = hypot2(x[b] - x[a], z[b] - z[a]);
+      const steps = Math.min(drop[a], drop[b]) < FLARE_NONE && Math.max(drop[a], drop[b]) > 0 ? Math.max(1, Math.ceil(long / FLARE_STEP)) : 1;
+      let before: { top: number; foot: number; share: number } | null = null;
+      for (let step = 0; step <= steps; step += 1) {
+        const t = step / steps;
+        const mix = (values: ArrayLike<number>) => values[a] + (values[b] - values[a]) * t;
+        const px = mix(x), py = mix(y), pz = mix(z);
+        let down = mix(drop);
+        if (step > 0 && step < steps) {
+          const found = nearestAt(px, pz);
+          if (found) down = railsWholeSpan(ways[found.way].road) ? 0 : ways[found.way].liftAt(found.along);
+        }
+        const length = hypot2(mix(outX), mix(outZ)) || 1;
+        const ox = mix(outX) / length, oz = mix(outZ) / length;
+        const share = slopeAt && !slopeAt(px + ox * SLOPE_PROBE, pz + oz * SLOPE_PROBE) ? 0 : flareShare(down);
+        const out = share > 0 ? FLARE * (down + FLARE_SINK) * share : 0;
+        // A wall on vertices of its own, so it is lit as a wall and the top as a floor.
+        const top = push(px, py, pz);
+        const foot = push(px + ox * out, py - (share > 0 ? Math.max(down + FLARE_SINK, mix(thickness) * (1 - share)) : mix(thickness)), pz + oz * out);
+        if (share > 0) rounded.push([top, share], [foot, share]);
+        if (before) {
+          triangles.push(before.top, foot, top, before.top, before.foot, foot);
+          // What is drawn is driven on: a wheel rolls up the slope.
+          if (before.share > 0.3 && share > 0.3) {
+            for (const at of [before.top, foot, top, before.top, before.foot, foot]) slopes.push(positions[at * 3], positions[at * 3 + 1], positions[at * 3 + 2]);
+          }
+        }
+        before = { top, foot, share };
+      }
     }
 
     const geometry = new THREE.BufferGeometry();
@@ -1440,6 +1538,14 @@ export function* planDeckSheetsJob(
     setSlabAttributes(geometry, positions.length / 3);
     geometry.setIndex(triangles);
     geometry.computeVertexNormals();
+    const normal = geometry.getAttribute('normal');
+    for (const [at, share] of rounded) {
+      const nx = normal.getX(at), ny = normal.getY(at) + FLARE_ROUND * share, nz = normal.getZ(at);
+      const length = Math.hypot(nx, ny, nz) || 1;
+      normal.setXYZ(at, nx / length, ny / length, nz / length);
+    }
+    // The sides' vertices were pushed in pairs, a top and its foot.
+    const slopeFeet = new Map(rounded.map(([at]) => [at, (at - sidesFrom) % 2 === 0 ? at + 1 : at]));
     yield;
 
     // The parapet: round each loop of the outline, a little in from the edge.
@@ -1486,9 +1592,11 @@ export function* planDeckSheetsJob(
     for (let at = 0; at < indices.length; at += 1) surface.push(x[indices[at]], y[indices[at]], z[indices[at]]);
     // In pairs, as the queries file them.
     if ((surface.length / 9) % 2 === 1) surface.push(...surface.slice(-9));
+    for (const value of slopes) surface.push(value);
     sheets.push({
       ways: group.map((way) => ways[way]),
       geometry,
+      slopeFeet,
       surface,
       railingLines: lines,
       heightAt,
@@ -1500,6 +1608,7 @@ export function* planDeckSheetsJob(
         positions: geometry.getAttribute('position').array as Float32Array,
         normals: geometry.getAttribute('normal').array as Float32Array,
         index: geometry.getIndex()!.array,
+        slopeFeet,
         surface,
         railingLines: lines,
         sidewalk,

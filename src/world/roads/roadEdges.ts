@@ -217,14 +217,15 @@ function distinct(ring: readonly LocalPoint[]): LocalPoint[] {
   return points;
 }
 
-/** Whether a pavement or a square stands at a point just outside a carriageway. */
-function pavedLookup({ ways, areas }: RoadEdgeSource): (x: number, z: number) => boolean {
+/** Whether a point is within `reachOf` a way's centreline of it, for any of `ways`: null
+ * leaves a way out. */
+export function nearWays(ways: readonly SurfaceWay[], reachOf: (way: SurfaceWay) => number | null): (x: number, z: number) => boolean {
   const cells = new Map<number, Array<{ ax: number; az: number; bx: number; bz: number; reach: number }>>();
   // Keyed by a number, as every grid here is; a world is far inside 2^20 cells of its origin.
   const keyOf = (x: number, z: number) => (Math.floor(x / CELL) + 1_048_576) * 2_097_152 + (Math.floor(z / CELL) + 1_048_576);
   for (const way of ways) {
-    if (way.pavement <= 0 || (way.layer !== 'carriageway' && way.layer !== 'cobble')) continue;
-    const reach = Math.max(way.halfWidth, way.endHalfWidth ?? 0) + KERB_REACH;
+    const reach = reachOf(way);
+    if (reach === null) continue;
     for (let index = 0; index + 1 < way.points.length; index += 1) {
       const a = way.points[index];
       const b = way.points[index + 1];
@@ -239,11 +240,6 @@ function pavedLookup({ ways, areas }: RoadEdgeSource): (x: number, z: number) =>
       }
     }
   }
-  const boxes = areas.map((area) => ({
-    area,
-    minX: Math.min(...area.outer.map(({ x }) => x)), maxX: Math.max(...area.outer.map(({ x }) => x)),
-    minZ: Math.min(...area.outer.map(({ z }) => z)), maxZ: Math.max(...area.outer.map(({ z }) => z)),
-  }));
   return (x, z) => {
     for (const { ax, az, bx, bz, reach } of cells.get(keyOf(x, z)) ?? []) {
       const dx = bx - ax;
@@ -251,7 +247,26 @@ function pavedLookup({ ways, areas }: RoadEdgeSource): (x: number, z: number) =>
       const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
       if (Math.hypot(ax + dx * t - x, az + dz * t - z) <= reach) return true;
     }
-    return boxes.some(({ area, minX, maxX, minZ, maxZ }) => x >= minX && x <= maxX && z >= minZ && z <= maxZ
-      && pointInFootprint({ x, z }, [area.outer as LocalPoint[], ...area.holes as LocalPoint[][]]));
+    return false;
   };
+}
+
+/** Half a way's width at its widest, or null for one that is no carriageway. */
+export function carriagewayReach(way: SurfaceWay): number | null {
+  return way.layer === 'carriageway' || way.layer === 'cobble' ? Math.max(way.halfWidth, way.endHalfWidth ?? 0) : null;
+}
+
+/** Whether a pavement or a square stands at a point just outside a carriageway. */
+function pavedLookup({ ways, areas }: RoadEdgeSource): (x: number, z: number) => boolean {
+  const byKerb = nearWays(ways, (way) => {
+    const half = way.pavement > 0 ? carriagewayReach(way) : null;
+    return half === null ? null : half + KERB_REACH;
+  });
+  const boxes = areas.map((area) => ({
+    area,
+    minX: Math.min(...area.outer.map(({ x }) => x)), maxX: Math.max(...area.outer.map(({ x }) => x)),
+    minZ: Math.min(...area.outer.map(({ z }) => z)), maxZ: Math.max(...area.outer.map(({ z }) => z)),
+  }));
+  return (x, z) => byKerb(x, z) || boxes.some(({ area, minX, maxX, minZ, maxZ }) => x >= minX && x <= maxX && z >= minZ && z <= maxZ
+    && pointInFootprint({ x, z }, [area.outer as LocalPoint[], ...area.holes as LocalPoint[][]]));
 }
