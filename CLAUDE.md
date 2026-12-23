@@ -24,6 +24,8 @@ is what exists, [`docs/todo/`](docs/todo/README.md) is what does not, a file per
 
 - **Use pnpm.** `pnpm-lock.yaml` is the one lockfile; do not add an npm or yarn one.
 - **Branch or worktree before you work.**
+- **A pull request merges itself once Check passes**, and `main` is production. Open it as
+  a draft until it is finished ([how](docs/README.md#continuous-integration)).
 - **Run `pnpm check` and `pnpm test:lean` before claiming something is done**, and report
   the counts. `pnpm check` is lint, type-check and Vitest, the fast loop; `test:lean` adds
   the `@lean` Playwright slice, a few minutes. Vite and Vitest both strip types without
