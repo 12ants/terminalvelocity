@@ -507,10 +507,13 @@ function isClosedLine(line: readonly Position[]): boolean {
 function plazaKind(props: Record<string, unknown>): WorldPlaza['kind'] | null {
   if (String(props.class ?? '') !== 'path') return null;
   const { structure, layer } = normalizeRoadStructure(props);
-  if (structure !== 'ground' || layer !== 0) return null;
+  if (structure !== 'ground') return null;
   const subclass = String(props.subclass ?? '');
-  if (subclass === 'platform') return 'platform';
-  return SQUARE_SUBCLASSES.has(subclass) ? 'square' : null;
+  if (subclass === 'platform') return layer === 0 ? 'platform' : null;
+  // One a layer up is a square over a car park or a street in a tunnel (Globen's, Norra
+  // Stationsgatan's). There is no deck under it here, so what the player stands on is the
+  // ground, and left out it was a block of bare ground between the buildings.
+  return SQUARE_SUBCLASSES.has(subclass) && (layer === 0 || layer === 1) ? 'square' : null;
 }
 
 function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, index: number, origin: LngLat): void {
