@@ -847,7 +847,9 @@ describe('slicing the build', () => {
     };
     // A fixed set of phase boundaries would give the same count either way.
     expect(countYields(corridor(700))).toBeGreaterThan(countYields(corridor(40)));
-  });
+    // 700 roads take 2.6 s on an idle machine, which a full parallel run can stretch past
+    // the default 5 s; a check that gates merges must not fail for that.
+  }, 20_000);
 });
 
 describe('stacked bridge clearance', () => {

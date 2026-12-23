@@ -22,6 +22,9 @@ moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
   of 2026-12-10 (3,726 passed, 1 failed) at `findByRole('dialog')`: the 1 s default
   `findBy` wait, starved by parallel workers on a saturated machine. It passed alone.~~
   Fixed 2026-12-10: `configure({ asyncUtilTimeout: 5000 })` in `src/test/setup.ts`.
+- ~~`roadElevationProfile.test.ts`' "yields more often on more roads" could pass 5 s in a
+  full run (2026-12-23), though it passed alone.~~
+  Fixed 2026-12-23: it has 20 s.
 - No test covers the opening ride end to end. It needs a runtime harness that can fake a
   world-ready transition, which does not exist yet.
 - e2e specs assert structure, not pixels. A screenshot-diff job would catch the class of

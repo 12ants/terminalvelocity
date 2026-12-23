@@ -71,7 +71,9 @@ bundle does not carry MapLibre. Keep any new MapLibre import behind the same laz
 ## Continuous integration
 
 `.github/workflows/check.yml` runs `pnpm check` (lint, typecheck, Vitest) on every pull
-request and every push to `main`. The Playwright suite is not in it: under software WebGL
+request and every push to `main`. A pull request is tested as GitHub's merge of it into
+`main`, as `main` was when the run started; if `main` has moved since, update the branch to
+test it again. The Playwright suite is not in it: under software WebGL
 it takes most of an hour. `pnpm test:coverage` writes a V8 coverage report to `coverage/`
 on demand; it is kept out of `pnpm check` because instrumenting slows the fast loop.
 

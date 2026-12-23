@@ -1,10 +1,13 @@
 name: Check
 
-# The fast gate (`pnpm check`: lint, typecheck, Vitest) on push.
+# The fast gate (`pnpm check`: lint, typecheck, Vitest) on every push to main and every
+# pull request. On a pull request the checkout is GitHub's merge of it into main, as main
+# was when the run started: two branches can each pass alone and break once both are in.
 # The Playwright suite stays out: under software WebGL it takes most of an hour.
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
