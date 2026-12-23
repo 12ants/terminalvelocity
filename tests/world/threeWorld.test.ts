@@ -41,7 +41,7 @@ const createThreeWorld: typeof createWorld = (...args) => {
  */
 /** The scene's world roots: everything the world adds but its skyline, its grass and its
  * lamp and tree cells, which live outside the root so that a rebuild never takes them down. */
-const OUTSIDE_ROOT = new Set(['world:skyline', 'world:grass', 'world:prop-cells']);
+const OUTSIDE_ROOT = new Set(['world:skyline', 'world:skyline-blocks', 'world:grass', 'world:prop-cells']);
 const worldRoots = (scene: THREE.Scene) =>
   scene.children.filter((child) => child.name.startsWith('world:') && !OUTSIDE_ROOT.has(child.name));
 
