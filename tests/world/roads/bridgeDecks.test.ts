@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 
-import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
+import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
+import { SLOPE_ON_ROAD_WEIGHT, SLOPE_WEIGHT } from '@/world/roads/roadStyle';
 import { buildSidewalkIndex, KERB_HEIGHT } from '@/world/roads/sidewalks';
 import type { LocalPoint } from '@/world/types';
 
-function plan(ways: DeckWay[], footways: DeckFootway[] = [], cache?: DeckSheetCache) {
-  const job = planDeckSheetsJob(ways, { footways, cache });
+function plan(ways: DeckWay[], footways: DeckFootway[] = [], cache?: DeckSheetCache, slopeAt?: (x: number, z: number) => boolean) {
+  const job = planDeckSheetsJob(ways, { footways, cache, slopeAt });
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;
@@ -102,6 +103,51 @@ describe('deck sheets', () => {
     for (const point of long) expect(point.lift).toBeGreaterThanOrEqual(RAILING_MIN_LIFT);
     const short = pair(10).flatMap((sheet) => sheet.railingLines.flat());
     expect(short.filter((point) => point.lift >= RAILING_MIN_LIFT)).toEqual([]);
+  });
+
+  it('slopes a low deck\'s sides down to the ground, for wheels too, and walls a high one\'s', () => {
+    const ramp = (height: number): DeckWay => ({
+      ...deck('ramp', [{ x: -30, z: 0 }, { x: 30, z: 0 }], height), road: { id: 'ramp', kind: 'primary_link', width: 10, points: [{ x: -30, z: 0 }, { x: 30, z: 0 }] },
+    });
+    const [low] = plan([ramp(0.3)]);
+    // Half a metre out from the kerb the slope is part of the way down, and it ends in the ground.
+    const beside = topAt(low.geometry, 0, 5.5)!;
+    expect(beside).toBeGreaterThan(0.05);
+    expect(beside).toBeLessThan(0.25);
+    low.geometry.computeBoundingBox();
+    expect(low.geometry.boundingBox!.min.y).toBeLessThan(0);
+    expect(low.geometry.boundingBox!.max.z).toBeLessThan(7);
+    const zs = low.surface.filter((_, index) => index % 3 === 2);
+    expect(Math.max(...zs)).toBeGreaterThan(5.5);
+    expect(low.surface.length % 18).toBe(0);
+
+    // Nor where it is told a pavement comes up to it, from the cache or not.
+    const cache = createDeckSheetCache();
+    for (const [slopes, side] of [[true, 5.5], [false, 5.1], [true, 5.5]] as const) {
+      const [sheet] = plan([ramp(0.3)], [], cache, () => slopes);
+      sheet.geometry.computeBoundingBox();
+      if (slopes) expect(sheet.geometry.boundingBox!.max.z).toBeGreaterThan(side);
+      else expect(sheet.geometry.boundingBox!.max.z).toBeLessThan(side);
+    }
+
+    const [high] = plan([ramp(1.5)]);
+    high.geometry.computeBoundingBox();
+    expect(high.geometry.boundingBox!.max.z).toBeCloseTo(5, 1);
+  });
+
+  it('lays the slope of a low deck in gravel, and in asphalt where it lands on a road', () => {
+    const [sheet] = plan([{
+      ...deck('ramp', [{ x: -30, z: 0 }, { x: 30, z: 0 }], 0.3), road: { id: 'ramp', kind: 'primary_link', width: 10, points: [{ x: -30, z: 0 }, { x: 30, z: 0 }] },
+    }]);
+    paintSlopes(sheet, (_x, z) => z > 0);
+    const position = sheet.geometry.getAttribute('position');
+    const paint = sheet.geometry.getAttribute('aRoadPaint');
+    const weightsOf = (side: number) => new Set([...sheet.slopeFeet.keys()]
+      .filter((at) => Math.abs(position.getX(at)) < 20 && position.getZ(at) * side > 4).map((at) => paint.getX(at)));
+    expect([...weightsOf(1)]).toEqual([Math.fround(SLOPE_ON_ROAD_WEIGHT)]);
+    expect([...weightsOf(-1)]).toEqual([SLOPE_WEIGHT]);
+    // The deck itself is asphalt.
+    for (let at = 0; at < position.count; at += 1) if (!sheet.slopeFeet.has(at)) expect(paint.getX(at)).toBe(0);
   });
 
   it('keeps a footway in the deck it runs along where the last of it is half a metre off', () => {
