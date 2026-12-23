@@ -77,7 +77,11 @@ had no fog, so it built roads to 1200 m rather than what the game does; it has t
 ## Verification
 
 ```
-pnpm check                          # 0 lint errors, types clean, 353 files, 4162 tests passed, 3 skipped
-playwright test --grep @lean        # 11 passed
-playwright test teleport-ground-first
+pnpm check                     # after merging main: 0 lint errors, types clean, 355 files, 4177 tests passed, 3 skipped
+playwright test --grep @lean   # 11 passed, before merging main
 ```
+
+`teleport-ground-first.spec.ts` fails, on `main` as here with the same numbers: it expects the
+feet to land at another height once the new ground is in, and they land at the same one. With
+that line taken out of a copy, the rest of it (ground, roads, surfaces, world, in that order)
+passes. The spec is left as it is.
