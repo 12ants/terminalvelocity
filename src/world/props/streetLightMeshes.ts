@@ -106,50 +106,26 @@ function partMesh(
   return mesh;
 }
 
-export function createStreetLightInstances(lights: readonly LampPlacement[], halos: boolean): StreetLightBatch {
-  const group = new THREE.Group();
-  group.name = 'world:street-lights';
-  if (!lights.length) return { group, setNight: () => {}, setTime: () => {}, setLit: () => {} };
-  const count = lights.length;
+/** What lamps are drawn with but for their halos. Batches given one set share it: every one of
+ * them is then as lit, and as far through its flicker, as the last one told. */
+export interface StreetLightMaterials {
+  materials: { base: THREE.MeshStandardMaterial; metal: THREE.MeshStandardMaterial; bulb: THREE.MeshBasicMaterial };
+  /** The lenses' flicker clock. */
+  time: { value: number };
+}
 
-  const baseGeometry = new THREE.CylinderGeometry(BASE_RADIUS * 0.9, BASE_RADIUS, 1, 8);
-  baseGeometry.translate(0, 0.5, 0);
-  const metalForBases = new THREE.MeshStandardMaterial({ color: 0x24272a, roughness: 0.65, metalness: 0.3 });
-  const bases = partMesh('world:street-lights:bases', baseGeometry, metalForBases, count, true);
-  bases.receiveShadow = true;
+const DARK_LENS = new THREE.Color(BULB_DARK);
 
-  // Unit height with its origin at its base: each instance is scaled to its style's
-  // column, so the placement's surface height *is* the instance's y — on a deck as much
-  // as on the ground.
-  const poleGeometry = new THREE.CylinderGeometry(0.045, 0.09, 1, 6);
-  poleGeometry.translate(0, 0.5, 0);
-  const metal = new THREE.MeshStandardMaterial({ color: 0x2c2f31, roughness: 0.6, metalness: 0.35 });
-  const poles = partMesh('world:street-lights:poles', poleGeometry, metal, count, true);
-  poles.receiveShadow = true;
-
-  // Unit length along +Z from its origin, so an instance rotated to the lamp's facing and
-  // stretched by its outreach runs from the column out over the lane.
-  const armGeometry = new THREE.BoxGeometry(ARM_THICKNESS, ARM_THICKNESS, 1);
-  armGeometry.translate(0, 0, 0.5);
-  const arms = partMesh('world:street-lights:arms', armGeometry, metal, count, true);
-
-  const heads = partMesh('world:street-lights:heads', new THREE.BoxGeometry(1, 1, 1), metal, count, true);
-
-  // Per-lamp brokenness tier and rhythm seed derived from world coordinates, shared with
-  // the halo batch and LampLightRig so lens, halo, and real SpotLight flicker in lockstep.
-  const flickerSpecs = lights.map((lamp) => flickerSpecForPosition(lamp.x, lamp.z, 'street_light'));
-  const flickerData = packFlickerAttributes(flickerSpecs);
-
+export function createStreetLightMaterials(): StreetLightMaterials {
   // A plain MeshBasicMaterial lens is unlit by the scene, which is what a lamp lens
   // wants — cheap and legible from a moving car, unlike a real point light per post
   // (hundreds of those would blow the dynamic-light budget). Its colour is driven from
   // the time of day instead, and per-instance `aLit` switches a knocked-over post back to
   // dark glass without touching any other lamp or recompiling the material.
-  const dark = new THREE.Color(BULB_DARK);
   const timeUniform = { value: 0 };
   const bulbMaterial = new THREE.MeshBasicMaterial({ color: BULB_DARK });
   bulbMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms.uBulbDark = { value: dark };
+    shader.uniforms.uBulbDark = { value: DARK_LENS };
     shader.uniforms.uTime = timeUniform;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aLit;\nattribute vec2 aFlicker;\nvarying float vLit;\nvarying vec2 vFlicker;')
@@ -159,13 +135,59 @@ export function createStreetLightInstances(lights: readonly LampPlacement[], hal
       .replace('#include <color_fragment>', '#include <color_fragment>\nfloat lampFlicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);\ndiffuseColor.rgb = mix(uBulbDark, diffuseColor.rgb, vLit * lampFlicker);');
   };
   bulbMaterial.customProgramCacheKey = () => 'street-light-bulb-lit-v2';
+  return {
+    materials: {
+      base: new THREE.MeshStandardMaterial({ color: 0x24272a, roughness: 0.65, metalness: 0.3 }),
+      metal: new THREE.MeshStandardMaterial({ color: 0x2c2f31, roughness: 0.6, metalness: 0.35 }),
+      bulb: bulbMaterial,
+    },
+    time: timeUniform,
+  };
+}
+
+export function createStreetLightInstances(
+  lights: readonly LampPlacement[],
+  halos: boolean,
+  { materials, time }: StreetLightMaterials = createStreetLightMaterials(),
+): StreetLightBatch {
+  const group = new THREE.Group();
+  group.name = 'world:street-lights';
+  if (!lights.length) return { group, setNight: () => {}, setTime: () => {}, setLit: () => {} };
+  const count = lights.length;
+
+  const baseGeometry = new THREE.CylinderGeometry(BASE_RADIUS * 0.9, BASE_RADIUS, 1, 8);
+  baseGeometry.translate(0, 0.5, 0);
+  const bases = partMesh('world:street-lights:bases', baseGeometry, materials.base, count, true);
+  bases.receiveShadow = true;
+
+  // Unit height with its origin at its base: each instance is scaled to its style's
+  // column, so the placement's surface height *is* the instance's y — on a deck as much
+  // as on the ground.
+  const poleGeometry = new THREE.CylinderGeometry(0.045, 0.09, 1, 6);
+  poleGeometry.translate(0, 0.5, 0);
+  const poles = partMesh('world:street-lights:poles', poleGeometry, materials.metal, count, true);
+  poles.receiveShadow = true;
+
+  // Unit length along +Z from its origin, so an instance rotated to the lamp's facing and
+  // stretched by its outreach runs from the column out over the lane.
+  const armGeometry = new THREE.BoxGeometry(ARM_THICKNESS, ARM_THICKNESS, 1);
+  armGeometry.translate(0, 0, 0.5);
+  const arms = partMesh('world:street-lights:arms', armGeometry, materials.metal, count, true);
+
+  const heads = partMesh('world:street-lights:heads', new THREE.BoxGeometry(1, 1, 1), materials.metal, count, true);
+
+  // Per-lamp brokenness tier and rhythm seed derived from world coordinates, shared with
+  // the halo batch and LampLightRig so lens, halo, and real SpotLight flicker in lockstep.
+  const flickerSpecs = lights.map((lamp) => flickerSpecForPosition(lamp.x, lamp.z, 'street_light'));
+  const flickerData = packFlickerAttributes(flickerSpecs);
+
   const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 8, 6);
   const bulbLit = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1);
   bulbGeometry.setAttribute('aLit', bulbLit);
   bulbGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(flickerData, 2));
   // Never a shadow caster: it is the light source, so casting put a hard blob under every
   // post at a low sun.
-  const bulbs = partMesh('world:street-lights:bulbs', bulbGeometry, bulbMaterial, count, false);
+  const bulbs = partMesh('world:street-lights:bulbs', bulbGeometry, materials.bulb, count, false);
 
   // A direct child with exactly one instance per lamp, written beside the lens, on
   // purpose: the prop registry treats every InstancedMesh in this group as one part per
@@ -242,11 +264,11 @@ export function createStreetLightInstances(lights: readonly LampPlacement[], hal
       // Lens, halo and the pool under the post all follow the one strike curve, so no
       // part of a lamp is ever on while another is off.
       const level = lampStrike(nightFactor);
-      bulbMaterial.color.copy(dark).lerp(lit, level);
+      materials.bulb.color.copy(DARK_LENS).lerp(lit, level);
       if (haloMesh) setLampHaloLevel(haloMesh, level);
     },
     setTime(timeSeconds: number) {
-      timeUniform.value = timeSeconds;
+      time.value = timeSeconds;
       if (haloMesh) setLampHaloTime(haloMesh, timeSeconds);
     },
     setLit(index: number, isLit: boolean) {

@@ -9,6 +9,7 @@
  * not bob in step.
  */
 import * as THREE from 'three';
+import { setInstanceCount } from '@/world/render/instanceCount';
 import { ITEM_CAPACITY, ITEM_HOVER, type PlacedItem } from './staminaItems';
 
 /** Metres either side of the hover height. */
@@ -65,7 +66,7 @@ export function createStaminaItemModel(): StaminaItemModel {
   });
   const mesh = new THREE.InstancedMesh(geometry, material, ITEM_CAPACITY);
   mesh.name = 'stamina-items';
-  mesh.count = 0;
+  setInstanceCount(mesh, 0);
   // The instances move every frame, and an instanced mesh's bounds are computed once from
   // wherever they first stood; culled against those, items placed later would vanish.
   mesh.frustumCulled = false;
@@ -83,7 +84,7 @@ export function createStaminaItemModel(): StaminaItemModel {
         _matrix.compose(_position, _rotation, _scale);
         mesh.setMatrixAt(index, _matrix);
       }
-      mesh.count = count;
+      setInstanceCount(mesh, count);
       mesh.instanceMatrix.needsUpdate = true;
     },
     dispose() {

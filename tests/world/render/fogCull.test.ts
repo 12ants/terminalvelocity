@@ -30,7 +30,7 @@ describe('fog culling', () => {
     const behind = tile(0, 1_500);
     // Off to the side and far away, but at a view depth of only 600m: fog goes by depth.
     const aside = tile(-1_400, -600);
-    const entries = [ahead, farAhead, straddling, behind, aside].map(fogCullEntry);
+    const entries = [ahead, farAhead, straddling, behind, aside].map((mesh) => fogCullEntry(mesh));
     applyFogCull(entries, camera, fog);
     expect(ahead.visible).toBe(true);
     expect(farAhead.visible).toBe(false);
@@ -49,5 +49,43 @@ describe('fog culling', () => {
     expect(far.visible).toBe(false);
     applyFogCull(entries, camera, null);
     expect(far.visible).toBe(true);
+  });
+
+  it('gives up the fine layers past their reach, but no tunnel from inside one', () => {
+    const camera = new THREE.PerspectiveCamera(95, 16 / 9, 0.1, 2_500);
+    camera.position.set(0, 2, 0);
+    camera.lookAt(0, 2, -1);
+    camera.updateMatrixWorld();
+    const [near, far, lines, plain] = [tile(0, -200), tile(0, -500), tile(0, -500), tile(0, -500)];
+    const entries = [fogCullEntry(near, 'tube'), fogCullEntry(far, 'tube'), fogCullEntry(lines, 'lines'), fogCullEntry(plain)];
+    const shown = () => [near, far, lines, plain].map((mesh) => mesh.visible);
+    applyFogCull(entries, camera, fog);
+    expect(shown()).toEqual([true, true, true, true]);
+    applyFogCull(entries, camera, fog, 300);
+    expect(shown()).toEqual([true, false, false, true]);
+    camera.position.set(0, 0, -200);
+    camera.updateMatrixWorld();
+    applyFogCull(entries, camera, fog, 200);
+    expect(shown()).toEqual([true, true, false, true]);
+  });
+
+  it('shows the inside of a tunnel only while a mouth is in view, and says when it is back', () => {
+    const camera = new THREE.PerspectiveCamera(95, 16 / 9, 0.1, 2_500);
+    camera.position.set(0, 2, 0);
+    camera.lookAt(0, 2, -1);
+    camera.updateMatrixWorld();
+    const tube = tile(0, -200);
+    const entries = [fogCullEntry(tube, 'tube')];
+    const ahead = new THREE.Sphere(new THREE.Vector3(0, 0, -100), 5);
+    const behind = new THREE.Sphere(new THREE.Vector3(0, 0, 100), 5);
+    expect(applyFogCull(entries, camera, fog, Infinity, [behind])).toBe(false);
+    expect(tube.visible).toBe(false);
+    expect(applyFogCull(entries, camera, fog, Infinity, [behind, ahead])).toBe(true);
+    expect(tube.visible).toBe(true);
+    expect(applyFogCull(entries, camera, fog, Infinity, [ahead])).toBe(false);
+    camera.position.set(0, 0, -200);
+    camera.updateMatrixWorld();
+    applyFogCull(entries, camera, fog, Infinity, []);
+    expect(tube.visible).toBe(true);
   });
 });

@@ -12,6 +12,7 @@
  * a row of lamps costs the same one draw as a single post.
  */
 import * as THREE from 'three';
+import { setInstanceCount } from '@/world/render/instanceCount';
 
 import type { PropKind } from '@/world/props/propProfiles';
 
@@ -111,7 +112,7 @@ export function createCrashDebris({ random = Math.random }: { random?: () => num
   mesh.frustumCulled = false;
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  mesh.count = 0;
+  setInstanceCount(mesh, 0);
   mesh.setColorAt(0, new THREE.Color());
   group.add(mesh);
 
@@ -178,7 +179,7 @@ export function createCrashDebris({ random = Math.random }: { random?: () => num
         mesh.setColorAt(drawn, bit.colour);
         drawn += 1;
       }
-      mesh.count = drawn;
+      setInstanceCount(mesh, drawn);
       if (drawn) {
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;

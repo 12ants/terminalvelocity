@@ -20,6 +20,7 @@
  *   in the scene while the car is hidden, for the reason setCarShown gives.
  */
 import * as THREE from 'three';
+import { skipTransformsWhileHidden } from '@/world/render/stillTransforms';
 
 /** Wheel radius the physics vehicle's struts are sized against, and the radius the
  * tyre below is actually built at. */
@@ -175,6 +176,7 @@ export function createCarModel(): CarModel {
     if (!(child as THREE.Light).isLight && !targets.includes(child)) shell.add(child);
   }
   group.add(shell);
+  skipTransformsWhileHidden(shell);
   carPresence.set(model, { body: shell, shown: true });
   setCarLights(model, { nightFactor: 0, braking: false, reversing: false, headlights: true });
   return model;

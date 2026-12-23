@@ -59,7 +59,7 @@ import {
 import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
-import { createStreetLightInstances, type StreetLightBatch } from '@/world/props/streetLightMeshes';
+import { createStreetLightInstances, createStreetLightMaterials, type StreetLightBatch } from '@/world/props/streetLightMeshes';
 import { groupIntoCells, hashMix, hashString, propCellDistanceSq, propCellOf, type PropCell } from '@/world/props/propCells';
 import { createPropCellLayer } from '@/world/props/propCellLayer';
 import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from '@/world/roads/bridgeColliders';
@@ -176,7 +176,8 @@ import {
 import { createGroundCuts, openGroundJob, planeToWorld, subtractCutsFromArea, subtractCutsJob, type GroundCuts } from '@/world/terrain/groundCuts';
 import { differenceToPolygons, offsetPaths, ringsToPaths, unionPaths, type Box } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
-import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FogCullEntry } from '@/world/render/fogCull';
+import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FineLayer, type FogCullEntry, type TunnelMouth } from '@/world/render/fogCull';
+import { fixTransforms } from '@/world/render/stillTransforms';
 import { buildPlinthGeometry, type PlinthDoorCutout } from '@/world/buildings/plinths';
 import {
   areaTerrainHeight,
@@ -451,15 +452,24 @@ function* tiledMeshesJob(
   material: THREE.Material,
   tiles: SplitGeometryOptions,
   fogCulled: FogCullEntry[] | undefined,
+  fine?: FineLayer,
 ): Generator<void, THREE.Mesh[], void> {
   if (!fogCulled) return [new THREE.Mesh(geometry, material)];
   const { pieces } = yield* splitGeometryByTilesJob(geometry, tiles);
   if (pieces[0] !== geometry) geometry.dispose();
   return pieces.map((piece) => {
     const mesh = new THREE.Mesh(piece, material);
-    fogCulled.push(fogCullEntry(mesh));
+    fogCulled.push(fogCullEntry(mesh, fine));
     return mesh;
   });
+}
+
+/** Each portal's opening, with the metre or two of frame round it. */
+function tunnelMouthsOf(plan: TunnelPlan): TunnelMouth[] {
+  return plan.ends.filter((end) => end.kind === 'portal').map(({ centre, floor, ceiling, halfWidth }) => new THREE.Sphere(
+    new THREE.Vector3(centre.x, (floor + ceiling) / 2, centre.z),
+    Math.hypot(halfWidth, (ceiling - floor) / 2) + 2,
+  ));
 }
 
 /** A build's tunnels as meshes in `target`, and their walls, ceilings and portals as
@@ -501,7 +511,7 @@ function* buildTunnelsInto(
     // The tube's ceiling is what shades a car in it from the sun the ground over it, which
     // casts nothing (see the ground plane), lets through.
     const receives = kind === 'portal' || kind === 'cutting' || kind === 'cutting-floor' || kind === 'parapet' || kind.startsWith('throat');
-    for (const mesh of yield* tiledMeshesJob(geometry, material, TUNNEL_TILES, fogCulled)) {
+    for (const mesh of yield* tiledMeshesJob(geometry, material, TUNNEL_TILES, fogCulled, TUBE_PARTS.has(kind) ? 'tube' : undefined)) {
       mesh.name = name;
       mesh.castShadow = casts;
       mesh.receiveShadow = receives;
@@ -1016,9 +1026,14 @@ function fileLanduse(
 }
 /** Tiles for a draped ground road bucket. */
 const ROAD_TILES = { tileSize: 384, minTriangles: 2_000 };
+/** Tiles for the bridges and ramps: few and long, so larger ones, or the draws cost what the
+ * triangles left out save. */
+const DECK_TILES = { tileSize: 768, minTriangles: 4_000 };
 /** Tiles for the tunnels' parts. Smaller than the roads': they are dense (a parapet is a
  * hundred triangles a few metres of wall) and only a mouth or two is ever in view. */
 const TUNNEL_TILES = { tileSize: 256, minTriangles: 1_500 };
+/** The parts of a tunnel only seen from outside through its mouths. */
+const TUBE_PARTS: ReadonlySet<TunnelMaterialKind | 'parapet'> = new Set(['wall', 'ceiling', 'floor', 'end', 'throat-wall', 'throat-ceiling', 'throat-floor']);
 /** Tiles for the pavements round the player: about an eighth of the street's reach. */
 const PAVING_TILES = { tileSize: 128, minTriangles: 1_500 };
 /** The road surface is drawn in blocks of this many planner tiles a side (roadSurface.ts):
@@ -1595,6 +1610,8 @@ export function createThreeWorld(
   const lampPoolUniforms = createLampLightUniforms();
   const groundAnchored: THREE.Object3D[] = [];
   let fogCulled: FogCullEntry[] = [];
+  /** The committed tunnels' portals: what their insides are seen through. */
+  let tunnelMouths: TunnelMouth[] = [];
   /** Renders of the scene so far: what a staged world waiting for its buffers to be
    * uploaded watches for (uploadStagedJob). */
   let framesDrawn = 0;
@@ -1604,7 +1621,10 @@ export function createThreeWorld(
   scene.onBeforeRender = function beforeRender(renderer, renderedScene, camera, geometry, material, renderGroup) {
     previousBeforeRender.call(this, renderer, renderedScene, camera, geometry, material, renderGroup);
     framesDrawn += 1;
-    if (fogCulled.length) applyFogCull(fogCulled, camera, scene.fog as THREE.Fog | THREE.FogExp2 | null);
+    if (fogCulled.length && applyFogCull(fogCulled, camera, scene.fog as THREE.Fog | THREE.FogExp2 | null, effective.fineReach, tunnelMouths)) {
+      // The runtime draws the sun's shadows again when this moves.
+      cellRevision += 1;
+    }
     grass.cull(camera);
   };
   /** The road surface's tiles, kept from one snapshot to the next (roadSurface.ts). */
@@ -1821,12 +1841,16 @@ export function createThreeWorld(
       cellsWarmed[kind] = true;
     }
   };
+  /** One set for every lamp cell: with a set each, a street's four or five cells were twenty
+   * changes of material a frame, each sending every light and the fog again. */
+  const lampMaterials = createStreetLightMaterials();
+  for (const material of Object.values(lampMaterials.materials)) sharedMaterials.add(material);
   const lampCells = createPropCellLayer<LampPlacement, StreetLightBatch>({
     parent: propCellGroup,
     // The halos ride the cinematic tier, like the light map: on the performance tier the
     // lamps keep their plain lenses and the frame keeps its overdraw.
     build: (lamps) => {
-      const batch = createStreetLightInstances(lamps, effective.cinematicMaterials);
+      const batch = createStreetLightInstances(lamps, effective.cinematicMaterials, lampMaterials);
       lamps.forEach((lamp, index) => {
         if (lamp.id && brokenLightIds.has(lamp.id)) batch.setLit(index, false);
       });
@@ -4125,11 +4149,13 @@ export function createThreeWorld(
         // all the buckets together about 135ms (mergeGeometriesJob.ts).
         const merged = yield* mergeGeometriesJob(geometries);
         // Draped, a ground bucket is hundreds of thousands of triangles kilometres across;
-        // in tiles, what is out of view is culled (splitGeometryJob.ts).
+        // in tiles, what is out of view is culled (splitGeometryJob.ts). The decks too: every
+        // bridge and ramp in the city was 90 000 triangles in each frame, a fifth of it.
         for (const geometry of geometries) geometry.dispose();
         if (!merged) continue;
-        const split = sampler
-          ? yield* splitGeometryByTilesJob(merged, ROAD_TILES)
+        const tiled = !!sampler || (elevated && !!terrainIndex().elevation);
+        const split = tiled
+          ? yield* splitGeometryByTilesJob(merged, elevated ? DECK_TILES : ROAD_TILES)
           : { pieces: [merged], triangles: null };
         if (split.pieces[0] !== merged) merged.dispose();
         const material = getOrCreateRoadMaterial(effectiveRoadKind(entries[0].road), staging.roadMaterials, elevated, bucket.tunnel === true, effective.celShaded);
@@ -4153,7 +4179,7 @@ export function createThreeWorld(
           const faces = split.triangles?.[piece];
           mesh.userData[INSPECTION_USER_DATA_KEY] = faces ? Array.from(faces, (face) => records[face]) : records;
           roads.add(mesh);
-          if (sampler) staging.fogCulled.push(fogCullEntry(mesh));
+          if (tiled) staging.fogCulled.push(fogCullEntry(mesh));
           if (faces) yield;
         }
         yield;
@@ -4304,7 +4330,7 @@ export function createThreeWorld(
           }
         }
         const material = getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, inTube, effective.celShaded);
-        for (const mesh of yield* tiledMeshesJob(geometry, material, ROAD_TILES, relief.elevation ? staging.fogCulled : undefined)) {
+        for (const mesh of yield* tiledMeshesJob(geometry, material, ROAD_TILES, relief.elevation ? staging.fogCulled : undefined, inTube ? 'tube' : elevated ? 'lines' : undefined)) {
           mesh.name = inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
           mesh.castShadow = false;
           mesh.receiveShadow = true;
@@ -5894,6 +5920,7 @@ export function createThreeWorld(
       };
       roadElevationProfiles = staging.roadElevationProfiles;
       tunnelPlan = staging.tunnelPlan;
+      tunnelMouths = tunnelPlan ? tunnelMouthsOf(tunnelPlan) : [];
       tunnelFootprints = staging.tunnelFootprints;
       railways = staging.railways;
       if (street) adoptStreet(street);
@@ -5911,6 +5938,7 @@ export function createThreeWorld(
       // and water fallback planes have to land where the camera is *now*, not where it
       // was when they were created.
       for (const object of groundAnchored) object.position.set(anchorX, object.position.y, anchorZ);
+      fixTransforms(root, groundAnchored);
       scene.add(root);
       revealFade.reveal(root);
       previewStaging = null;
@@ -5997,6 +6025,7 @@ export function createThreeWorld(
       if (streetContext !== context) return;
       const boards = signBoards;
       disposeStreetLayer();
+      fixTransforms(street.target);
       root.add(street.target);
       revealFade.reveal(street.target);
       adoptStreet(street);
@@ -6044,6 +6073,7 @@ export function createThreeWorld(
       builtCounts = { ...builtCounts, buildings: options.buildings || options.facades ? visible.length : 0 };
       disposeBuildingsLayer();
       facadeRenderer = renderer;
+      fixTransforms(layer);
       root.add(layer);
       revealFade.reveal(layer);
       lastNearKey = near.key;

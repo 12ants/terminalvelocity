@@ -5,6 +5,7 @@
  * its length along +z.
  */
 import * as THREE from 'three';
+import { setInstanceCount } from '@/world/render/instanceCount';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { trainSpec, type TrainCarPlacement } from './trainTimetable';
 
@@ -146,7 +147,7 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
     // Its instances move every frame over a run kilometres long: the bounds three keeps for
     // culling would be stale or the whole run's.
     mesh.frustumCulled = false;
-    mesh.count = 0;
+    setInstanceCount(mesh, 0);
     if (existing) {
       group.remove(existing);
       existing.dispose();
@@ -178,11 +179,11 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
       for (const [kind, list] of byKind) {
         if (!list.length) {
           const mesh = meshes.get(kind);
-          if (mesh) mesh.count = 0;
+          if (mesh) setInstanceCount(mesh, 0);
           const headMesh = headMeshes.get(kind);
-          if (headMesh) headMesh.count = 0;
+          if (headMesh) setInstanceCount(headMesh, 0);
           const tailMesh = tailMeshes.get(kind);
-          if (tailMesh) tailMesh.count = 0;
+          if (tailMesh) setInstanceCount(tailMesh, 0);
           continue;
         }
         const spec = trainSpec(kind);
@@ -218,14 +219,14 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
             tailAt += 1;
           }
         });
-        mesh.count = list.length;
+        setInstanceCount(mesh, list.length);
         mesh.instanceMatrix.needsUpdate = true;
         if (headMesh) {
-          headMesh.count = headAt;
+          setInstanceCount(headMesh, headAt);
           if (headAt > 0) headMesh.instanceMatrix.needsUpdate = true;
         }
         if (tailMesh) {
-          tailMesh.count = tailAt;
+          setInstanceCount(tailMesh, tailAt);
           if (tailAt > 0) tailMesh.instanceMatrix.needsUpdate = true;
         }
       }
