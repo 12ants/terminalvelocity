@@ -18,16 +18,13 @@ export const SKY_RADIUS = 2_400;
 const SKY_VERTEX_SHADER = `
   varying vec3 vDir;
 
-  #include <common>
-  #include <logdepthbuf_pars_vertex>
-
   void main() {
     // The dome is a plain, unrotated sphere centered on the viewer — object-space
     // position already points in the right direction, no need for a world matrix.
     vDir = normalize(position);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-
-    #include <logdepthbuf_vertex>
+    // On the far plane exactly: what a cleared depth buffer holds, and behind all else.
+    gl_Position.z = gl_Position.w;
   }
 `;
 
@@ -44,7 +41,6 @@ export const SKY_FRAGMENT_SHADER = `
 
   #include <common>
   #include <dithering_pars_fragment>
-  #include <logdepthbuf_pars_fragment>
 ${CLOUD_GLSL}
 
   float hash(vec3 p) {
@@ -108,7 +104,6 @@ ${CLOUD_GLSL}
 
     gl_FragColor = vec4(color, 1.0);
 
-    #include <logdepthbuf_fragment>
     // The renderer tone-maps and sRGB-encodes every built-in material in the frame;
     // without these the dome is graded differently from the world in front of it and
     // the horizon reads as a seam rather than a continuation of the fog.
@@ -167,18 +162,17 @@ export function createSkyDome(): SkyDome {
     side: THREE.BackSide,
     // Defines DITHERING for <dithering_fragment>; see the note on it in the shader.
     dithering: true,
-    // Never test or write depth — a skybox has to win against nothing and lose against
-    // everything, unconditionally, which depthTest can't express by itself (Three's
-    // opaque-bucket sort doesn't guarantee draw order by scene position, only by
-    // renderOrder). depthTest:false plus a very low renderOrder below forces the dome
-    // to always draw first, so every other opaque surface (drawn after, with its own
-    // normal depth test) correctly paints over it.
-    depthTest: false,
+    // Drawn last of the opaque surfaces, on the far plane, so it only shades the pixels
+    // nothing else covered: drawn first, as it was, the clouds were worked out for every
+    // pixel the city then painted over. Its shader writes no depth of its own (no
+    // logdepthbuf chunks), which would have to run before the pixel could be rejected.
+    depthTest: true,
     depthWrite: false,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'world:sky-dome';
-  mesh.renderOrder = -1_000;
+  // After every other opaque surface; the transparent ones have a list of their own, after this.
+  mesh.renderOrder = 1_000;
   // A per-instance bounding sphere check would nearly always cull this incorrectly (the
   // camera sits at its center), so skip it — the mesh is cheap enough to always submit.
   mesh.frustumCulled = false;

@@ -7,7 +7,7 @@ import { box, collider } from '@/physics/types';
 import { createPhysicsWorld } from '@/physics/world';
 import { railingProps } from '@/world/props/registerWorldProps';
 import { RAILING_HEIGHT, type RailingLook, type RailingSection } from '@/world/roads/bridgeRailings';
-import { createRailingBatches, GUARDRAIL_POST_HEIGHT } from '@/world/roads/railingMeshes';
+import { createRailingBatches, GUARDRAIL_POST_HEIGHT, railingCells } from '@/world/roads/railingMeshes';
 
 const parapet: RailingLook = { style: 'parapet', height: 1, tone: 1, beams: 1 };
 const guardrail = (beams: 1 | 2): RailingLook => ({ style: 'guardrail', height: 1, tone: 0, beams });
@@ -64,6 +64,23 @@ describe('createRailingBatches', () => {
     const low: RailingSection = { a: { x: 0, y: 1, z: 0, height: RAILING_HEIGHT / 2 }, b: { x: 3, y: 1, z: 0, height: RAILING_HEIGHT / 2 } };
     const blocks = mesh(createRailingBatches([{ id: 'r', look: parapet, sections: [low] }]).parapet!.group, 'blocks');
     expect(instanceBox(blocks, 0).max.y - 1).toBeCloseTo(0.5, 1);
+  });
+});
+
+describe('railingCells', () => {
+  it('files a long road\'s sections by where they stand, each once', () => {
+    const sections = Array.from({ length: 200 }, (_, index) => section(index * 3));
+    const cells = railingCells([
+      { id: 'motorway', look: guardrail(2), sections },
+      { id: 'bridge', look: parapet, sections: [section(6)] },
+    ]);
+    expect(cells.length).toBe(4);
+    expect(cells.flat().filter(({ id }) => id === 'motorway').flatMap((entry) => entry.sections)).toEqual(sections);
+    expect(cells[0].map(({ id }) => id)).toEqual(['motorway', 'bridge']);
+    for (const cell of cells) {
+      const xs = cell.flatMap((entry) => entry.sections.map(({ a }) => a.x));
+      expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(200);
+    }
   });
 });
 

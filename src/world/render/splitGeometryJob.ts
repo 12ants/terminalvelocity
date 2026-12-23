@@ -10,9 +10,12 @@
  * WebGL ran the hilly world at under half the flat world's frame rate.
  *
  * Triangles are filed by centroid on a square grid. A tile with fewer than `minTriangles`
- * goes into one remainder geometry instead of a draw call of its own: the ground's coarse
+ * goes in with its sparse neighbours, in squares of two, four and eight tiles a side, and only
+ * what is too sparse even for those into one remainder geometry: the ground's coarse
  * outer ring (64m cells) is a few dozen triangles per tile, and a few hundred extra draw
- * calls for it would cost more than drawing it whole. Triangle order within a tile is
+ * calls for it would cost more than drawing it whole. All of it in one remainder was the
+ * largest thing in a frame once the dense tiles were culled: 38 000 triangles of streets at
+ * Skeppsholmen, a hundredth of them in view. Triangle order within a tile is
  * kept. Order across tiles is not: three sorts the tiles front to back. A mesh that paints
  * coplanar triangles over each other by their order (a road bucket's junction patches)
  * passes `fileBy` to file everything that overlaps at one place by one point, so it all
@@ -22,6 +25,9 @@ import * as THREE from 'three';
 
 /** Triangles filed or copied between yields: a millisecond or two. */
 const TRIANGLES_PER_SLICE = 20_000;
+
+/** How far sparse tiles are gathered before they go to the remainder: squares of 2^3 tiles. */
+const GATHER_LEVELS = 3;
 
 export interface SplitGeometryOptions {
   /** Metres across a tile. */
@@ -95,17 +101,26 @@ export function* splitGeometryByTilesJob(
     perTile[tile] += 1;
   }
 
-  // Tiles worth a mesh each, then the remainder.
-  const outputOf = new Int32Array(columns * rows);
+  // Tiles worth a mesh each, then squares of sparse ones, then the remainder.
+  const outputOf = new Int32Array(columns * rows).fill(-1);
   let outputs = 0;
-  let remainder = 0;
-  for (let tile = 0; tile < perTile.length; tile += 1) {
-    if (perTile[tile] >= options.minTriangles) {
-      outputOf[tile] = outputs;
+  let remainder = triangleCount;
+  for (let level = 0; level <= GATHER_LEVELS && remainder > 0; level += 1) {
+    const across = ((columns - 1) >> level) + 1;
+    const squareOf = (tile: number) => (Math.floor(tile / columns) >> level) * across + ((tile % columns) >> level);
+    const perSquare = new Int32Array(across * (((rows - 1) >> level) + 1));
+    for (let tile = 0; tile < perTile.length; tile += 1) {
+      if (outputOf[tile] < 0) perSquare[squareOf(tile)] += perTile[tile];
+    }
+    const outputOfSquare = new Int32Array(perSquare.length).fill(-1);
+    for (let square = 0; square < perSquare.length; square += 1) {
+      if (perSquare[square] < options.minTriangles) continue;
+      outputOfSquare[square] = outputs;
       outputs += 1;
-    } else {
-      outputOf[tile] = -1;
-      remainder += perTile[tile];
+      remainder -= perSquare[square];
+    }
+    for (let tile = 0; tile < perTile.length; tile += 1) {
+      if (outputOf[tile] < 0) outputOf[tile] = outputOfSquare[squareOf(tile)];
     }
   }
   const remainderOutput = remainder > 0 ? outputs : -1;

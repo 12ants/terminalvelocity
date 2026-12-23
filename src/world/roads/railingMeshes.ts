@@ -195,6 +195,34 @@ function* batchOfJob(
   return { group, items };
 }
 
+/** Metres across the squares railingCells files sections in. */
+const RAILING_CELL = 192;
+
+/**
+ * `entries` by the square their sections stand in, for a batch a square. A batch is culled as
+ * a unit, and a motorway's railings reach as far as it does: round Kungsgatan the beams of
+ * every section were 136 000 triangles, drawn whichever way the camera faced.
+ */
+export function railingCells(entries: readonly RailingEntry[]): RailingEntry[][] {
+  const cells = new Map<string, RailingEntry[]>();
+  for (const { id, look, sections } of entries) {
+    const own = new Map<string, RailingSection[]>();
+    for (const section of sections) {
+      const key = `${Math.floor((section.a.x + section.b.x) / 2 / RAILING_CELL)},${Math.floor((section.a.z + section.b.z) / 2 / RAILING_CELL)}`;
+      const filed = own.get(key);
+      if (filed) filed.push(section);
+      else own.set(key, [section]);
+    }
+    for (const [key, filed] of own) {
+      const entry = { id, look, sections: filed };
+      const cell = cells.get(key);
+      if (cell) cell.push(entry);
+      else cells.set(key, [entry]);
+    }
+  }
+  return [...cells.values()];
+}
+
 type RailingBatches = { parapet: RailingBatch | null; guardrail: RailingBatch | null };
 
 /** The railings of `entries`, one batch per look, either null where no section has it. */
