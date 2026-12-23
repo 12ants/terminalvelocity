@@ -93,10 +93,19 @@ export interface PlaceTrainOptions {
   shifts?: ReadonlyMap<TrainRun, number>;
 }
 
+/** trainPhase's share of a headway: a hash of an id, asked of every run in reach several
+ * times a frame. */
+const phaseShareOf = new WeakMap<TrainRun, number>();
+
 /** The seconds past the clock at which a run's train 0 passes its anchor, one each headway,
  * keyed to the anchor way's id. */
 export function trainPhase(run: TrainRun, spec: TrainSpec): number {
-  return (hashOf(run.anchor.railId) % 10_000) / 10_000 * spec.headway;
+  let share = phaseShareOf.get(run);
+  if (share === undefined) {
+    share = (hashOf(run.anchor.railId) % 10_000) / 10_000;
+    phaseShareOf.set(run, share);
+  }
+  return share * spec.headway;
 }
 
 /** The timeline a run's trains follow, `options` given. */
@@ -166,7 +175,12 @@ export function placeTrainCars(
         const carRear = carFront - spec.carLength;
         if (carFront > run.length || carRear < 0) continue;
         const placement = placeCar(run, spec, track, carFront - spec.carLength * BOGIE_INSET, carRear + spec.carLength * BOGIE_INSET, near);
-        if (placement) placed.push({ runId: run.id, kind: run.kind, train, car, ...placement, atStop });
+        // Field by field: spreading the placement was the largest part of placing every train,
+        // several times a frame.
+        if (placement) {
+          const { x, y, z, yaw, pitch } = placement;
+          placed.push({ runId: run.id, kind: run.kind, train, car, x, y, z, yaw, pitch, atStop });
+        }
       }
     }
   }

@@ -469,6 +469,10 @@ const LAZY_SHADOW_SCALE = 0.55;
  * into the map again: at 15 m/s and the usual 0.75 m that is every third frame of a 60fps
  * drive, and at this about five a second. Still a small part of the map's 105 m reach. */
 const LAZY_SHADOW_RECENTRE = 3;
+/** At and under the same scale, metres out to which tunnels' insides and the lines on decks
+ * are drawn (fogCull.ts). A lane line is under a tenth of a pixel by there in the frame a
+ * phone draws at that scale, and a tunnel's mouth a few pixels across. */
+const LAZY_FINE_REACH = 300;
 /** The least of the PS2 look's lines the budget leaves: about 290 of the 448. */
 const MIN_RETRO_LINE_SCALE = 0.65;
 
@@ -500,6 +504,9 @@ export interface EffectiveRenderQuality {
   /** Metres the shadow frustum may lag before the city is drawn into it again, or null for
    * the game's own (SHADOW.recentreThresholdMeters). */
   shadowRecentre: number | null;
+  /** Metres out to which tunnels' insides and the lines on decks are drawn; Infinity until the
+   * budget is short. */
+  fineReach: number;
   /** The PS2 look (retroLook.ts). */
   retro: boolean;
   shadows: boolean;
@@ -566,6 +573,7 @@ export function resolveEffectiveRenderQuality(
       ? Math.min(1, Math.max(MIN_RETRO_LINE_SCALE, scale + 0.3))
       : 1,
     shadowRecentre: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_RECENTRE : null,
+    fineReach: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_FINE_REACH : Infinity,
     retro: options.retro,
     shadows: options.shadows !== 'off',
     liveShadows: options.shadows === 'live',

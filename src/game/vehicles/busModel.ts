@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { skipTransformsWhileHidden } from '@/world/render/stillTransforms';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import { applyLogDepthBias, DEPTH_BIAS } from '@/world/render/depthBias';
@@ -1401,6 +1402,7 @@ export function createBusModel(): BusModel {
   }
   group.add(body);
   const presence = { body, shown: true, night: 0, braking: false };
+  skipTransformsWhileHidden(presence.body);
   busPresence.set(model, presence);
 
   busExteriorLamps.set(model, {
