@@ -76,6 +76,17 @@ describe('splitGeometryByTilesJob', () => {
     expect(counts.reduce((sum, count) => sum + count, 0)).toBe(both.index!.count / 3);
   });
 
+  it('gathers sparse neighbours into a square of tiles rather than one remainder as wide as the sheet', () => {
+    // 64 tiles of about 60 triangles: none worth a mesh, but four of them together are.
+    const pieces = split(sheet(2_000, 44), { tileSize: 250, minTriangles: 200 });
+    expect(pieces.length).toBeGreaterThan(8);
+    for (const piece of pieces) {
+      piece.computeBoundingBox();
+      expect(piece.boundingBox!.max.x - piece.boundingBox!.min.x).toBeLessThan(600);
+    }
+    expect(pieces.flatMap(triangles).length).toBe(44 * 44 * 2);
+  });
+
   it('keeps triangle order within a tile', () => {
     const geometry = sheet(500, 62);
     const pieces = split(geometry, { tileSize: 250, minTriangles: 100 });

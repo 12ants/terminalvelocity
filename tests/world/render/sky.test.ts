@@ -75,6 +75,22 @@ describe('sky dome', () => {
   });
 });
 
+describe('sky dome order', () => {
+  it('is drawn after the opaque world and only where nothing covers it', () => {
+    const dome = createSkyDome();
+    const material = materialOf(dome);
+    expect(material.transparent).toBe(false);
+    expect(material.depthTest).toBe(true);
+    expect(material.depthWrite).toBe(false);
+    expect((dome.object as THREE.Mesh).renderOrder).toBeGreaterThan(100);
+    // On the far plane, and with no depth of its own written: that would keep a covered
+    // pixel from being rejected before it is shaded.
+    expect(material.vertexShader).toContain('gl_Position.z = gl_Position.w;');
+    expect(SKY_FRAGMENT_SHADER).not.toContain('logdepthbuf');
+    dome.dispose();
+  });
+});
+
 describe('sky dome placement', () => {
   /** What the renderer does for the dome each frame: world matrices first, then the
    * object's own pre-render hook, then it reads the dome's matrixWorld. */

@@ -73,7 +73,7 @@ import {
   type RailingLook,
   type RailingSection,
 } from '@/world/roads/bridgeRailings';
-import { createRailingBatchesJob } from '@/world/roads/railingMeshes';
+import { createRailingBatchesJob, railingCells } from '@/world/roads/railingMeshes';
 import {
   generateBusStops,
   type BusStopPlacement,
@@ -148,7 +148,7 @@ import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitche
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
-import { splitGeometryByTilesJob } from '@/world/render/splitGeometryJob';
+import { splitGeometryByTilesJob, type SplitGeometryOptions } from '@/world/render/splitGeometryJob';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
 import { createRailCorridorTest, hasBallastBed, railAsRoad } from '@/world/rails/railStyle';
 import { buildRailGeometryJob, createRailMaterial, createSleeperMesh, RAIL_DECK_THICKNESS, type RailGeometryContext } from '@/world/rails/railGeometry';
@@ -439,6 +439,29 @@ function openRoadsAt(profiles: ReadonlyMap<string, RoadElevationProfile>): NonNu
   };
 }
 
+/**
+ * `geometry`, which stands untransformed in the world, as a mesh a tile, each left out of a
+ * frame when it is out of view or under the fog. Takes the geometry over. In one mesh, as the
+ * flat world (no `fogCulled`) still has it, a layer as wide as the snapshot is drawn whole
+ * every frame: the tunnels, their parapets and the paint were 450 000 of the 716 000
+ * triangles in a frame at Skeppsholmen, nearly all of them behind the camera or kilometres off.
+ */
+function* tiledMeshesJob(
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  tiles: SplitGeometryOptions,
+  fogCulled: FogCullEntry[] | undefined,
+): Generator<void, THREE.Mesh[], void> {
+  if (!fogCulled) return [new THREE.Mesh(geometry, material)];
+  const { pieces } = yield* splitGeometryByTilesJob(geometry, tiles);
+  if (pieces[0] !== geometry) geometry.dispose();
+  return pieces.map((piece) => {
+    const mesh = new THREE.Mesh(piece, material);
+    fogCulled.push(fogCullEntry(mesh));
+    return mesh;
+  });
+}
+
 /** A build's tunnels as meshes in `target`, and their walls, ceilings and portals as
  * colliders on the bridge layer, which the chase camera's boom casts against too. */
 function* buildTunnelsInto(
@@ -448,6 +471,7 @@ function* buildTunnelsInto(
   source: WorldData['source'],
   cuttingLightMaterial: THREE.Material,
   profiles: Map<string, RoadElevationProfile> | null,
+  fogCulled?: FogCullEntry[],
 ): Generator<void, readonly CuttingLight[], void> {
   const built = yield* buildTunnelGeometryJob(plan, (x, y, z) => profiles !== null
     && roadElevationAtPoint(x, z, profiles, 0, y + PARAPET_ROAD_OVER, y - PARAPET_ROAD_UNDER) !== null);
@@ -473,14 +497,17 @@ function* buildTunnelsInto(
   ];
   for (const [name, geometry, kind, casts] of parts) {
     if (!geometry) continue;
-    const mesh = new THREE.Mesh(geometry, kind === 'parapet' ? createRailingMaterial() : createTunnelMaterial(kind));
-    mesh.name = name;
+    const material = kind === 'parapet' ? createRailingMaterial() : createTunnelMaterial(kind);
     // The tube's ceiling is what shades a car in it from the sun the ground over it, which
     // casts nothing (see the ground plane), lets through.
-    mesh.castShadow = casts;
-    mesh.receiveShadow = kind === 'portal' || kind === 'cutting' || kind === 'cutting-floor' || kind === 'parapet' || kind.startsWith('throat');
-    mesh.userData[INSPECTION_USER_DATA_KEY] = record;
-    target.add(mesh);
+    const receives = kind === 'portal' || kind === 'cutting' || kind === 'cutting-floor' || kind === 'parapet' || kind.startsWith('throat');
+    for (const mesh of yield* tiledMeshesJob(geometry, material, TUNNEL_TILES, fogCulled)) {
+      mesh.name = name;
+      mesh.castShadow = casts;
+      mesh.receiveShadow = receives;
+      mesh.userData[INSPECTION_USER_DATA_KEY] = record;
+      target.add(mesh);
+    }
   }
   const lights = createTunnelLights(plan.lights);
   if (lights) {
@@ -575,18 +602,12 @@ function* buildRailsInto(
   for (const [name, geometry, kind, casts] of parts) {
     if (!geometry) continue;
     const material = createRailMaterial(kind);
-    const split = fogCulled
-      ? yield* splitGeometryByTilesJob(geometry, ROAD_TILES)
-      : { pieces: [geometry], triangles: null };
-    if (split.pieces[0] !== geometry) geometry.dispose();
-    for (const piece of split.pieces) {
-      const mesh = new THREE.Mesh(piece, material);
+    for (const mesh of yield* tiledMeshesJob(geometry, material, ROAD_TILES, fogCulled)) {
       mesh.name = name;
       mesh.castShadow = casts;
       mesh.receiveShadow = true;
       mesh.userData[INSPECTION_USER_DATA_KEY] = record;
       target.add(mesh);
-      fogCulled?.push(fogCullEntry(mesh));
     }
   }
   yield;
@@ -968,6 +989,11 @@ function fileLanduse(
 }
 /** Tiles for a draped ground road bucket. */
 const ROAD_TILES = { tileSize: 384, minTriangles: 2_000 };
+/** Tiles for the tunnels' parts. Smaller than the roads': they are dense (a parapet is a
+ * hundred triangles a few metres of wall) and only a mouth or two is ever in view. */
+const TUNNEL_TILES = { tileSize: 256, minTriangles: 1_500 };
+/** Tiles for the pavements round the player: about an eighth of the street's reach. */
+const PAVING_TILES = { tileSize: 128, minTriangles: 1_500 };
 /** The road surface is drawn in blocks of this many planner tiles a side (roadSurface.ts):
  * 384m, the buckets' own tile, so a block out of view or under the fog is one mesh not
  * drawn rather than nine. */
@@ -4239,17 +4265,20 @@ export function createThreeWorld(
             continue;
           }
         }
-        const mesh = new THREE.Mesh(geometry, getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, inTube, effective.celShaded));
-        mesh.name = inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        mesh.renderOrder = roadMeshRenderOrder('paint', elevated);
-        roads.add(mesh);
+        const material = getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, inTube, effective.celShaded);
+        for (const mesh of yield* tiledMeshesJob(geometry, material, ROAD_TILES, relief.elevation ? staging.fogCulled : undefined)) {
+          mesh.name = inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          mesh.renderOrder = roadMeshRenderOrder('paint', elevated);
+          roads.add(mesh);
+        }
         yield;
       }
     }
     const wallLights = staging.tunnelPlan
-      ? yield* buildTunnelsInto(group('tunnels'), staging.tunnelPlan, staging.bridgeColliders, data.source, cuttingLightMaterial, builtProfiles)
+      ? yield* buildTunnelsInto(group('tunnels'), staging.tunnelPlan, staging.bridgeColliders, data.source, cuttingLightMaterial, builtProfiles,
+        terrainIndex().elevation ? staging.fogCulled : undefined)
       : [];
     /** How the track is laid, kept for the street layer, which draws its rails and sleepers
      * round the player (buildRailDetailInto); the bed and decks go in with the ground here. */
@@ -4405,19 +4434,28 @@ export function createThreeWorld(
       yield;
       const fallbackGeometry = dry ? yield* subtractCutsJob(sheet, dry, planeToWorld(anchorX, anchorZ)) : sheet;
       if (fallbackGeometry !== sheet) sheet.dispose();
-      const fallback = new THREE.Mesh(
-        fallbackGeometry,
-        new THREE.MeshStandardMaterial({ color: 0x214f64, roughness: 0.3, metalness: 0.12 }),
-      );
-      fallback.name = 'world:water-fallback';
-      fallback.rotation.x = -Math.PI / 2;
-      fallback.position.set(anchorX, FALLBACK_WATER_Y, anchorZ);
-      // Same reasoning as the ground plane it mirrors: a 6km flat sheet has nothing to
-      // cast onto but itself.
-      fallback.castShadow = false;
-      fallback.receiveShadow = true;
-      waterGroup.add(fallback);
-      if (fallbackGeometry === sheet) anchored.push(fallback);
+      const fallbackMaterial = new THREE.MeshStandardMaterial({ color: 0x214f64, roughness: 0.3, metalness: 0.12 });
+      let fallbacks: THREE.Mesh[];
+      if (fallbackGeometry === sheet) {
+        const fallback = new THREE.Mesh(sheet, fallbackMaterial);
+        fallback.rotation.x = -Math.PI / 2;
+        fallback.position.set(anchorX, FALLBACK_WATER_Y, anchorZ);
+        anchored.push(fallback);
+        fallbacks = [fallback];
+      } else {
+        // Cut round every tunnel it is 20 000 triangles, so in tiles, laid where it stands:
+        // it no longer follows the player anyway.
+        fallbackGeometry.rotateX(-Math.PI / 2).translate(anchorX, FALLBACK_WATER_Y, anchorZ);
+        fallbacks = yield* tiledMeshesJob(fallbackGeometry, fallbackMaterial, GROUND_TILES, terrainIndex().elevation ? staging.fogCulled : undefined);
+      }
+      for (const fallback of fallbacks) {
+        fallback.name = 'world:water-fallback';
+        // Same reasoning as the ground plane it mirrors: a 6km flat sheet has nothing to
+        // cast onto but itself.
+        fallback.castShadow = false;
+        fallback.receiveShadow = true;
+        waterGroup.add(fallback);
+      }
       // One water material and one foam material for the whole build, not one pair per
       // polygon (backlog item 10: "one shared shader/material per water style"). Both
       // carry a `uWaterTime` uniform the animation tick writes, and a per-polygon copy
@@ -4782,12 +4820,14 @@ export function createThreeWorld(
     if (nearRailings.length) {
       yield;
       // Instanced, a prop per section, so a car can go through one (railingMeshes.ts).
-      const batches = yield* createRailingBatchesJob(nearRailings.map(({ road, look, sections }) => ({ id: road.id, look, sections })));
-      for (const batch of [batches.parapet, batches.guardrail]) {
-        if (!batch) continue;
-        target.add(batch.group);
-        yield;
-        street.props.push(...railingProps(batch, atX, atZ));
+      for (const cell of railingCells(nearRailings.map(({ road, look, sections }) => ({ id: road.id, look, sections })))) {
+        const batches = yield* createRailingBatchesJob(cell);
+        for (const batch of [batches.parapet, batches.guardrail]) {
+          if (!batch) continue;
+          target.add(batch.group);
+          yield;
+          street.props.push(...railingProps(batch, atX, atZ));
+        }
       }
     }
     // Piers inside the street's reach cast shadows like the railings; those beyond it go in
@@ -4957,22 +4997,24 @@ export function createThreeWorld(
       const geometry = yield* sidewalkGeometryJob(pieces, sampler ? { sampler, within: context.fineBounds } : undefined);
       yield;
       /** A mesh of paving, white: the paving pattern's tint is the colour (withPavingPattern). */
-      const pavingMesh = (pavingGeometry: THREE.BufferGeometry, name: string) => {
-        const mesh = new THREE.Mesh(pavingGeometry, withPavingPattern(withLampPools(
+      const layPaving = function* (pavingGeometry: THREE.BufferGeometry, name: string): Generator<void, void, void> {
+        const material = withPavingPattern(withLampPools(
           groundSurfaceMaterial({ color: 0xffffff, roughness: 0.93, dithering: GROUND_DITHERING }, effective.simpleLighting),
           lampPoolUniforms,
-        )));
-        mesh.name = name;
-        // Ten centimetres of kerb: its shadow would be a dark line along every street
-        // edge in the shadow map, for detail the map is too coarse to draw.
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        target.add(mesh);
-        return mesh;
+        ));
+        // Culled by the view alone: none of it is far enough off to be under the fog.
+        for (const mesh of yield* tiledMeshesJob(pavingGeometry, material, PAVING_TILES, sampler ? [] : undefined)) {
+          mesh.name = name;
+          // Ten centimetres of kerb: its shadow would be a dark line along every street
+          // edge in the shadow map, for detail the map is too coarse to draw.
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          target.add(mesh);
+        }
       };
       let groundIndex: PavementIndex | null = null;
       if (geometry) {
-        pavingMesh(geometry, 'world:pavements');
+        yield* layPaving(geometry, 'world:pavements');
         yield;
         // The platform edges' coping and line, laid on the ground as the paving is.
         const markings = platformMarkingsGeometry(platformsHere, (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief));
@@ -5009,7 +5051,7 @@ export function createThreeWorld(
         yield;
         const deckGeometry = yield* sidewalkGeometryJob(deckPieces);
         if (deckGeometry) {
-          pavingMesh(deckGeometry, 'world:pavements:decks');
+          yield* layPaving(deckGeometry, 'world:pavements:decks');
           yield;
           deckIndex = yield* buildSidewalkIndexJob(deckPieces);
         }
