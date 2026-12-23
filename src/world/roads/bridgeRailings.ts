@@ -76,11 +76,15 @@ const SEAM_LEVEL = 0.3;
 const OVERLAP_LEVEL = 0.9;
 const OVERLAP_REACH = 0.6;
 
-/** Whether another deck than `own` carries the road on past a railing's foot at (x, y, z). */
-export function carriesOnPastRailing(x: number, y: number, z: number, profiles: Map<string, RoadElevationProfile>, own: string): boolean {
+/** Whether another deck than `own` carries the road on past a railing's foot at (x, y, z).
+ * At a `joint` the next deck always begins underfoot, and only where it lies all round the
+ * foot is the railing out in its lanes. */
+export function carriesOnPastRailing(
+  x: number, y: number, z: number, profiles: Map<string, RoadElevationProfile>, own: string, joint = false,
+): boolean {
   const deckAt = (px: number, pz: number, level: number) =>
     roadElevationAtPoint(px, pz, profiles, RAILING_JUNCTION_MARGIN, y + level, y - level, own) !== null;
-  if (deckAt(x, z, SEAM_LEVEL)) return true;
+  if (!joint && deckAt(x, z, SEAM_LEVEL)) return true;
   if (!deckAt(x, z, OVERLAP_LEVEL)) return false;
   for (let turn = 0; turn < 8; turn += 1) {
     const angle = (turn * Math.PI) / 4;
@@ -602,7 +606,9 @@ export function roadRailingSections(
  * decks' outlines cross at a slant it was a block or two standing alone in the road. */
 const MIN_RAILING_RUN = 4;
 
-/** How near the end of a line at a cut `open` is not asked, metres. */
+/** How near the end of a line at a cut `open` is told it is at a joint, metres. A side
+ * street's deck is cut at the middle of the road it ends on: not asked there at all, its
+ * railing ran three metres out into that road (Tegelbacken). */
 const JOINT_REACH = 0.5;
 
 /** `sections` in the runs that follow on from each other, the first and the last of a
@@ -630,7 +636,7 @@ function runsOf(sections: readonly RailingSection[], closed: boolean): RailingSe
 export function* lineRailingSectionsJob(
   lines: ReadonlyArray<readonly RailingLinePoint[]>,
   minLift: number,
-  open: (x: number, y: number, z: number) => boolean = () => false,
+  open: (x: number, y: number, z: number, joint: boolean) => boolean = () => false,
   dropAt?: (x: number, y: number, z: number) => number,
 ): Generator<void, RailingSection[], void> {
   const sections: RailingSection[] = [];
@@ -640,9 +646,8 @@ export function* lineRailingSectionsJob(
     const first = line[0];
     const last = line[line.length - 1];
     const joints = [first, last].filter((point) => point.joint);
-    const shut = joints.length
-      ? (x: number, y: number, z: number) => !joints.some((joint) => hypot2(joint.x - x, joint.z - z) < JOINT_REACH) && open(x, y, z)
-      : open;
+    const shut = (x: number, y: number, z: number) =>
+      open(x, y, z, joints.some((joint) => hypot2(joint.x - x, joint.z - z) < JOINT_REACH));
     const standing = sectionsOf(yield* lineSamplesJob(line, minLift, shut, ramp, SECTION_LENGTH, dropAt));
     const closed = line.length > 2 && hypot2(first.x - last.x, first.z - last.z) < 1e-6;
     for (const run of runsOf(standing, closed)) {

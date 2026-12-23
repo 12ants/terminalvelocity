@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
+  carriesOnPastRailing,
   railingHeightForLift,
   buildLineRailingGeometry,
   lineRailingSectionsJob,
@@ -10,7 +11,7 @@ import {
   SECTION_LENGTH,
   type RailingSection,
 } from '@/world/roads/bridgeRailings';
-import type { RoadElevationProfile } from '@/world/roads/roadElevationProfile';
+import { attachRoadSurfaces, type RoadElevationProfile } from '@/world/roads/roadElevationProfile';
 import type { WorldRoad } from '@/world/types';
 
 /** A straight ten-metre carriageway, plus the deck samples a profile would hand it. */
@@ -323,19 +324,35 @@ describe('lineRailingSectionsJob', () => {
 });
 
 describe('a parapet where decks meet', () => {
+  const far = (sections: RailingSection[]) => Math.max(...sections.flatMap(({ a, b }) => [a.x, b.x]));
   const at = (x: number, joint = false) => ({ x, y: 6, z: 0, lift: 6, ...(joint ? { joint } : {}) });
-  const run = (line: ReturnType<typeof at>[], open: (x: number) => boolean) => {
-    const job = lineRailingSectionsJob([line], 1.2, open);
+  const run = (line: ReturnType<typeof at>[], open: (x: number, joint: boolean) => boolean) => {
+    const job = lineRailingSectionsJob([line], 1.2, (x, _y, _z, joint) => open(x, joint));
     let step = job.next();
     while (!step.done) step = job.next();
     return step.value;
   };
 
   it('stands right up to the joint, though the next deck begins underfoot there', () => {
-    const next = (x: number) => x > 29.9;
-    const far = (sections: RailingSection[]) => Math.max(...sections.flatMap(({ a, b }) => [a.x, b.x]));
+    const next = (x: number, joint: boolean) => !joint && x > 29.9;
     expect(far(run([at(0), at(30, true)], next))).toBeCloseTo(30, 6);
     expect(far(run([at(0), at(30)], next))).toBeLessThan(29);
+  });
+
+  it('stops at the edge of a road the deck ends in the middle of', () => {
+    // A side street's deck along x, cut at x 30, the middle of a road along z that one
+    // section of railing reaches into the middle of.
+    const deck = (x0: number, x1: number, z0: number, z1: number) => [x0, 6, z0, x1, 6, z0, x1, 6, z1, x0, 6, z0, x1, 6, z1, x0, 6, z1];
+    const profiles = new Map<string, RoadElevationProfile>();
+    attachRoadSurfaces(profiles, [
+      { id: 'through', triangles: deck(27.5, 32.5, -40, 40) },
+      { id: 'next', triangles: deck(130, 170, -0.3, 7.7) },
+    ]);
+    const open = (x: number, joint: boolean) => carriesOnPastRailing(x, 6, 0, profiles, 'side', joint);
+    expect(far(run([at(0), at(30, true)], open))).toBeLessThanOrEqual(27.5);
+    expect(far(run([at(0), at(30, true)], open))).toBeGreaterThan(22);
+    // The deck that takes over from it end to end has its own edge there, and it stands.
+    expect(far(run([at(100), at(130, true)], open))).toBeCloseTo(130, 6);
   });
 
   it('leaves out a block or two standing alone between two openings', () => {
