@@ -1527,6 +1527,9 @@ function WorldScene({
    * whether or not anyone is at the wheel: a car pushed into the water, or abandoned in
    * it, sinks the same way one that was driven in does. */
   const carWaterRef = useRef<CarWaterState>(initialCarWaterState());
+  /** Where the car last stood clear of the water, and on which ground and water that was:
+   * parked, it is asked about nothing until one of them changes. */
+  const carDryAtRef = useRef<{ x: number; y: number; z: number; yaw: number; water: unknown; terrain: unknown } | null>(null);
   /** Water surface the sinking car is measured down from — latched when it first goes
    * under rather than re-read while sinking, so the car keeps descending from one datum
    * instead of chasing whichever polygon it happens to drift over. */
@@ -6395,12 +6398,23 @@ function WorldScene({
      * sequence happens after the player has been thrown out of it.
      */
     {
-      const samples = carFootprintSamples(car.position, car.rotation.y, CAR_HALF_WHEELBASE, CAR_HALF_TRACK);
+      const { x: carX, y: carY, z: carZ } = car.position;
+      const carYaw = car.rotation.y;
+      const dryAt = carDryAtRef.current;
+      const stillDry = dryAt !== null && dryAt.x === carX && dryAt.y === carY && dryAt.z === carZ && dryAt.yaw === carYaw
+        && dryAt.water === waterIndexRef.current && dryAt.terrain === terrainIndexRef.current;
+      const samples = carFootprintSamples(car.position, carYaw, CAR_HALF_WHEELBASE, CAR_HALF_TRACK);
       // Measured against the floorpan, not the road: a car is in the water once the water
       // is deeper than the floor it would come in over, so the shallow rim of a shoreline
       // does not drown a car driving past it.
-      const submerged = countSubmergedSamples(samples, (x, z) => surfaceUnderBody(x, z, car.position.y).waterY === null
+      const submerged = stillDry ? 0 : countSubmergedSamples(samples, (x, z) => surfaceUnderBody(x, z, carY).waterY === null
         ? null : waterDepthAt(x, z), CAR_FLOOR_HEIGHT);
+      if (submerged) carDryAtRef.current = null;
+      else if (!stillDry) {
+        carDryAtRef.current = {
+          x: carX, y: carY, z: carZ, yaw: carYaw, water: waterIndexRef.current, terrain: terrainIndexRef.current,
+        };
+      }
       const previousPhase = carWaterRef.current.phase;
       carWaterRef.current = stepCarWaterState(carWaterRef.current, submerged, samples.length, dt);
       const water = carWaterRef.current;

@@ -101,6 +101,10 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
   const group = new THREE.Group();
   group.name = 'trains';
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1 });
+  // Their own in the shadow pass. three's one depth material draws whatever else moves too, and
+  // swapping it between instanced and not has three look its program up again, three times a
+  // frame with a train between two others.
+  const depthMaterial = new THREE.MeshDepthMaterial();
   const headlightMaterial = new THREE.MeshStandardMaterial({
     color: 0xfff2d6,
     emissive: 0xffdfaa,
@@ -144,6 +148,7 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = castShadow;
+    mesh.customDepthMaterial = depthMaterial;
     // Its instances move every frame over a run kilometres long: the bounds three keeps for
     // culling would be stale or the whole run's.
     mesh.frustumCulled = false;
@@ -244,6 +249,7 @@ export function createTrainFleet(initialCapacity = INITIAL_CAPACITY): TrainFleet
         geoPool.clear();
       }
       material.dispose();
+      depthMaterial.dispose();
       headlightMaterial.dispose();
       taillightMaterial.dispose();
     },

@@ -3157,10 +3157,10 @@ describe('Three.js world geometry', () => {
     expect(scene.getObjectByName('world:roofs')?.children.length ?? 0).toBe(0);
     // Past the skyline as well: the PS2 look's reaches 850m.
     expect(scene.getObjectByName('world:skyline')?.children.length ?? 0).toBe(0);
-    // The far road with its wheel tracks and its edges, and the footpath out to the far building's door (doorPaving.ts): the
-    // paths reach as far as the player can get before the next build, drawn building or not.
+    // The far road with its wheel tracks and its edges. No footpath out to the far building's door
+    // (doorPaving.ts): the walking paths are left out by default.
     expect(scene.getObjectByName('world:roads')?.children.map((child) => child.name).sort())
-      .toEqual(['world:road-edges', 'world:road-paint', 'world:road-surface:carriageway', 'world:road-surface:paths']);
+      .toEqual(['world:road-edges', 'world:road-paint', 'world:road-surface:carriageway']);
     expect(scene.getObjectByName('world:water')?.children.length).toBeGreaterThanOrEqual(2); // fallback + surface
     expect(scene.getObjectByName('world:parks')?.children.length).toBe(1);
   });

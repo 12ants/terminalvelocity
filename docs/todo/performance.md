@@ -70,7 +70,8 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **The skyline is some 36 draws of one material** (2026-12-23,
   [log](../logs/2026-12-23-lights-out-are-not-sent.md)), a cell each so that a near cell can be
   hidden. Three's `BatchedMesh` would draw them in one call where the browser has
-  `WEBGL_multi_draw`.
+  `WEBGL_multi_draw`. They are about a tenth of the script's work a frame
+  ([log](../logs/2026-12-23-no-tunnels-or-paths-by-default.md)).
 - **The logarithmic depth buffer turns off early depth rejection** for every surface but the
   sky (2026-12-23, [log](../logs/2026-12-23-draw-what-is-in-view.md)), so a covered pixel is
   shaded anyway. A reversed float depth buffer would bring it back where the browser has
