@@ -458,4 +458,50 @@ describe('planTunnels', () => {
     expect(runs(0.05).map((run) => run.kind)).toEqual(['cutting']);
     expect(runs(0.005)).toEqual([]);
   });
+
+  /** A way of its own profile: [x, height, z] at each point. */
+  const laid = (id: string, width: number, points: Array<[number, number, number]>): TunnelWayInput => {
+    let along = 0;
+    const samples = points.map(([x, height, z], at) => {
+      if (at > 0) along += Math.hypot(x - points[at - 1][0], z - points[at - 1][2]);
+      return { point: { x, z }, height, distanceAlong: along };
+    });
+    return { id, width, profile: { roadId: id, width, structure: 'ground', layer: 0, tunnel: 'approach', unresolvedCrossings: [], samples } };
+  };
+
+  it('closes a cutting that ends under the ground with nothing to run on into', () => {
+    const ramp = laid('ramp', 6, [[0, 0, -60], [0, -4, 0]]);
+    const ends = (context: Partial<TunnelPlanContext>, ways = [ramp]) => planTunnels(ways, { ...flat, ...context }).walls
+      .filter((wall) => wall.points.every((point) => Math.abs(point.z) < 1e-6));
+    const [wall, ...others] = ends({});
+    expect(others).toEqual([]);
+    const reach = 3 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS;
+    expect(wall.points.map((point) => point.x).sort((a, b) => a - b).filter((_, at, all) => at === 0 || at === all.length - 1)).toEqual([-reach, reach]);
+    for (const top of wall.top) expect(top).toBe(0);
+    for (const floor of wall.floor) expect(floor).toBeCloseTo(-4, 6);
+    // It faces back along the ramp: its outside, on side 1, is past the end.
+    expect(wall.side).toBe(1);
+    expect(wall.points[0].x).toBeLessThan(wall.points.at(-1)!.x);
+    // The ground is cut to its back, and no further.
+    const cuttings = toPolygons(planTunnels([ramp], flat).cuttings);
+    expect(pointInPolygons(cuttings, 0, TUNNEL_WALL_THICKNESS - 0.05)).toBe(true);
+    expect(pointInPolygons(cuttings, 0, TUNNEL_WALL_THICKNESS + 0.05)).toBe(false);
+    // Not where a road in the open runs on, or another planned way does.
+    expect(ends({ roadFrom: () => true })).toEqual([]);
+    expect(ends({}, [ramp, laid('on', 6, [[0, -4, 0], [0, -4, 40]])])).toEqual([]);
+  });
+
+  it('keeps a cutting\'s wall up to a road it merges with well over it, and under its lanes', () => {
+    // Ends inside the wide road's kerb, a metre and a half below it.
+    const low = laid('low', 6, [[0, -3, 0], [0, -3, 40]]);
+    const high = laid('high', 12, [[5, -1.5, 0], [5, -1.5, 40]]);
+    const walls = planTunnels([low, high], flat).walls.filter((wall) => wall.roadId === 'low' && wall.points[0].x > 0 && wall.points.length > 1);
+    expect(walls.length).toBeGreaterThan(0);
+    const tops = walls.flatMap((wall) => wall.points.map((point, at) => ({ z: point.z, top: wall.top[at] }))).filter(({ z }) => z < 3 || z > 37);
+    expect(tops.length).toBeGreaterThan(0);
+    for (const { top } of tops) {
+      expect(top).toBeLessThan(-1.5);
+      expect(top).toBeGreaterThan(-1.6);
+    }
+  });
 });

@@ -1,6 +1,6 @@
 /**
  * Road paint: centre lines, lane dividers and edge lines, as thin strips lying on the
- * surface they mark.
+ * surface they mark, and the tracks the wheels wear in each lane, a soft strip under them.
  *
  * The lines used to be painted by the road shader across each way's own width. A way was
  * a ribbon then, and its paint went wherever it did: a slip road's edge line across the
@@ -27,7 +27,7 @@
 import * as THREE from 'three';
 
 import { roadRibbonFrames } from './roadRibbon';
-import { getRoadFamily, PIER_KIND, ROAD_LANES, roadMarkingLines, roadMarkingsOf, roadRank } from './roadStyle';
+import { getRoadFamily, PIER_KIND, ROAD_LANES, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank } from './roadStyle';
 import { taperExtra, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -101,6 +101,16 @@ const MERGING = 0.9;
 const MERGE_DASH = 3;
 /** A painted stretch shorter than this is a scrap between two junctions, not a line. */
 const MIN_STRETCH = 1.5;
+/** A lane's wheel tracks are one strip this far either side of its middle, metres, both
+ * tracks in it (roadStyle.ts's shader). */
+const TRACK_HALF_WIDTH = 1.35;
+/** They fade in over this far from where another road covers them: cars turn there. */
+const TRACK_FADE = 8;
+/** Shorter than this between two junctions there are none. */
+const TRACK_MIN_STRETCH = 10;
+/** And on the ground they are laid straight from bend to bend, this far apart at most: a
+ * strip a lane at the lines' own SAMPLE_STEP was more of a build than every line in it. */
+const TRACK_STEP = 24;
 /** How far before a junction a centre line's dashes warn of it, metres. */
 const WARNING_REACH = 30;
 /** A give-way line's triangles: as wide as this at the junction, this long toward the
@@ -323,7 +333,8 @@ export function* planRoadMarkingsJob(
     if (!takesMarkings(road, context.drivableTunnels)) continue;
     const markings = roadMarkingsOf(road.kind);
     const lines = roadMarkingLines(markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
-    if (lines.length === 0) continue;
+    const lanes = roadLaneCentres(road);
+    if (lines.length === 0 && lanes.length === 0) continue;
     const half = road.width / 2;
     const frames = roadRibbonFrames(road.points as LocalPoint[], road.width);
     // Where the way is sampled: its own points, and between two of them every SAMPLE_STEP.
@@ -333,6 +344,8 @@ export function* planRoadMarkingsJob(
     // The across direction at each sample, a half-width long, as the ribbon's own miter.
     const ox: number[] = [];
     const oz: number[] = [];
+    /** Whether a sample is one of the way's own points. */
+    const corners: boolean[] = [];
     let walked = 0;
     for (let index = 0; index < road.points.length - 1; index += 1) {
       const a = road.points[index];
@@ -342,6 +355,7 @@ export function* planRoadMarkingsJob(
       for (let step = 0; step < steps; step += 1) {
         const t = step / steps;
         alongs.push(walked + length * t);
+        corners.push(step === 0);
         xs.push(a.x + (b.x - a.x) * t);
         zs.push(a.z + (b.z - a.z) * t);
         ox.push(frames[index].offsetX + (frames[index + 1].offsetX - frames[index].offsetX) * t);
@@ -351,17 +365,57 @@ export function* planRoadMarkingsJob(
     }
     const last = road.points.length - 1;
     alongs.push(walked);
+    corners.push(true);
     xs.push(road.points[last].x);
     zs.push(road.points[last].z);
     ox.push(frames[last].offsetX);
     oz.push(frames[last].offsetZ);
-    painted += alongs.length * (lines.length + 1);
+    painted += alongs.length * (lines.length + lanes.length + 1);
 
     const inTube = road.structure === 'tunnel' && context.drivableTunnels?.has(road.id) === true;
     const into = profile ? (inTube ? tunnel : raised) : ground;
     const heightAt = (sample: number, across: number, x: number, z: number) => (profile
       ? profile.heightAt(alongs[sample], across, x, z)
       : context.surfaceAt(x, z)) + PAINT_LIFT;
+    // The wheel tracks first, under the lines: they are strips of one mesh, drawn in order.
+    for (const lane of lanes) {
+      const across = lane / half;
+      const isCovered = (sample: number) => {
+        const unit = Math.hypot(ox[sample], oz[sample]) || 1;
+        const from = Math.max(0, sample - 1);
+        const to = Math.min(alongs.length - 1, sample + 1);
+        const sign = (xs[to] - xs[from]) * oz[sample] - (zs[to] - zs[from]) * ox[sample] >= 0 ? 1 : -1;
+        return covered(way, xs[sample] + ox[sample] * across, zs[sample] + oz[sample] * across, profile ? profile.liftAt(alongs[sample]) : 0,
+          (sign * oz[sample]) / unit, (-sign * ox[sample]) / unit, true) !== CLEAR;
+      };
+      let start = -1;
+      for (let sample = 0; sample <= alongs.length; sample += 1) {
+        const open = sample < alongs.length && !isCovered(sample);
+        if (open && start < 0) start = sample;
+        if (open || start < 0) continue;
+        const end = sample - 1;
+        const [from, to] = [alongs[start], alongs[end]];
+        // At the way's own end the next one's tracks carry on.
+        const fadesIn = start > 0;
+        const fadesOut = end < alongs.length - 1;
+        if (to - from >= TRACK_MIN_STRETCH || (!fadesIn && !fadesOut)) {
+          const fade = Math.min(TRACK_FADE, (to - from) / 2);
+          into.begin();
+          let laid = -Infinity;
+          for (let at = start; at <= end; at += 1) {
+            const inFade = (fadesIn && alongs[at] - from <= fade + SAMPLE_STEP) || (fadesOut && to - alongs[at] <= fade + SAMPLE_STEP);
+            if (at > start && at < end && !profile && !corners[at] && !inFade && alongs[at] - laid < TRACK_STEP) continue;
+            laid = alongs[at];
+            const unit = Math.hypot(ox[at], oz[at]) || 1;
+            const x = xs[at] + ox[at] * across;
+            const z = zs[at] + oz[at] * across;
+            const strength = Math.min(fadesIn ? (laid - from) / fade : 1, fadesOut ? (to - laid) / fade : 1, 1);
+            into.track(x, heightAt(at, across, x, z), z, ox[at] / unit, oz[at] / unit, TRACK_HALF_WIDTH, strength);
+          }
+        }
+        start = -1;
+      }
+    }
     for (const line of lines) {
       const across = line.offset / half;
       const edge = Math.abs(line.offset) > half - markings.edgeInset - 1e-6 && markings.edgeInset > 0;
@@ -668,6 +722,9 @@ class StripBuffer {
   private readonly across: number[] = [];
   private readonly halfLines: number[] = [];
   private readonly halves: number[] = [];
+  /** 1 for paint, 0 for wheel tracks; and how much of either is there. */
+  private readonly weights: number[] = [];
+  private readonly strengths: number[] = [];
   private readonly indices: number[] = [];
   private stripStart = 0;
 
@@ -683,11 +740,22 @@ class StripBuffer {
    * narrowed with it, the shader's across coordinate bent within each triangle, and a
    * give-way tooth came out leaning. */
   pair(x: number, y: number, z: number, sideX: number, sideZ: number, halfLine: number, half = halfLine + STRIP_MARGIN): void {
+    this.put(x, y, z, sideX, sideZ, halfLine, half, 1, 1);
+  }
+
+  /** The same of a lane's wheel tracks, `strength` of them from 0 to 1. */
+  track(x: number, y: number, z: number, sideX: number, sideZ: number, half: number, strength: number): void {
+    this.put(x, y, z, sideX, sideZ, half, half, 0, strength);
+  }
+
+  private put(x: number, y: number, z: number, sideX: number, sideZ: number, halfLine: number, half: number, weight: number, strength: number): void {
     const at = this.positions.length / 3;
     this.positions.push(x + sideX * half, y, z + sideZ * half, x - sideX * half, y, z - sideZ * half);
     this.across.push(1, -1);
     this.halfLines.push(halfLine, halfLine);
     this.halves.push(half, half);
+    this.weights.push(weight, weight);
+    this.strengths.push(strength, strength);
     if (at > this.stripStart) this.indices.push(at - 2, at + 1, at - 1, at - 2, at, at + 1);
   }
 
@@ -700,13 +768,13 @@ class StripBuffer {
     const normals = new Float32Array(count * 3);
     for (let index = 0; index < count; index += 1) {
       // The line's half-width and where across the strip this is, for the shader's
-      // coverage (roadStyle.ts's uPaintLine); opaque along its whole length.
+      // coverage (roadStyle.ts's uPaintLine); a line is opaque along its whole length.
       uvs[index * 3] = this.halfLines[index];
       uvs[index * 3 + 1] = this.across[index];
-      uvs[index * 3 + 2] = 1;
+      uvs[index * 3 + 2] = this.strengths[index];
       // The strip's own half-width, which the across coordinate is a fraction of.
       sides[index * 3 + 1] = this.halves[index];
-      paint[index * 3] = 1;
+      paint[index * 3] = this.weights[index];
       paint[index * 3 + 2] = 1;
       normals[index * 3 + 1] = 1;
     }

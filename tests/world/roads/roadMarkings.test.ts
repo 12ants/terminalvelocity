@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 
 import { planRoadMarkingsJob, takesMarkings, type MarkingWay } from '@/world/roads/roadMarkings';
+import { roadLaneCentres } from '@/world/roads/roadStyle';
 import type { WorldRoad } from '@/world/types';
 
 const SURFACE = 0.05;
@@ -15,16 +16,23 @@ function plan(ways: MarkingWay[]) {
 
 const ground = (road: WorldRoad): MarkingWay => ({ road, profile: null });
 
-/** The middle of every pair of vertices of a paint geometry: points along its lines. */
-function linePoints(geometry: THREE.BufferGeometry | null): Array<{ x: number; y: number; z: number }> {
+interface StripPoint { x: number; y: number; z: number; strength: number }
+
+/** The middle of every pair of vertices of a paint geometry: points along its lines, or
+ * along the wheel tracks under them. */
+function linePoints(geometry: THREE.BufferGeometry | null, tracks = false): StripPoint[] {
   if (!geometry) return [];
   const position = geometry.getAttribute('position');
-  const points: Array<{ x: number; y: number; z: number }> = [];
+  const paint = geometry.getAttribute('aRoadPaint');
+  const uv = geometry.getAttribute('aRoadUV');
+  const points: StripPoint[] = [];
   for (let index = 0; index < position.count; index += 2) {
+    if ((paint.getX(index) === 0) !== tracks) continue;
     points.push({
       x: (position.getX(index) + position.getX(index + 1)) / 2,
       y: (position.getY(index) + position.getY(index + 1)) / 2,
       z: (position.getZ(index) + position.getZ(index + 1)) / 2,
+      strength: uv.getZ(index),
     });
   }
   return points;
@@ -48,8 +56,9 @@ describe('road markings', () => {
     // The strip is wider than the line, which the shader paints within it.
     const position = paint!.getAttribute('position');
     const uv = paint!.getAttribute('aRoadUV');
-    expect(Math.abs(position.getZ(0) - position.getZ(1))).toBeGreaterThan(2 * uv.getX(0) + 0.3);
-    expect(uv.getX(0)).toBeCloseTo(0.06, 6);
+    const last = position.count - 1;
+    expect(Math.abs(position.getZ(last) - position.getZ(last - 1))).toBeGreaterThan(2 * uv.getX(last) + 0.3);
+    expect(uv.getX(last)).toBeCloseTo(0.06, 6);
   });
 
   it('gives a motorway carriageway its lane dividers and a solid line in from each edge', () => {
@@ -191,9 +200,10 @@ describe('road markings', () => {
     expect(over.some((point) => Math.abs(point.z) < 3)).toBe(true);
   });
 
-  it('paints nothing on a street, a path or a tunnel', () => {
+  it('paints no line on a street, and nothing on a path or a tunnel', () => {
     const street: WorldRoad = { id: 'street', kind: 'residential', width: 7, points: [{ x: 0, z: 0 }, { x: 100, z: 0 }] };
-    expect(plan([ground(street)])).toEqual({ ground: null, raised: null, tunnel: null });
+    expect(linePoints(plan([ground(street)]).ground)).toEqual([]);
+    expect(plan([ground({ ...street, kind: 'footway' })])).toEqual({ ground: null, raised: null, tunnel: null });
     expect(plan([])).toEqual({ ground: null, raised: null, tunnel: null });
     expect(takesMarkings(street)).toBe(true);
     expect(takesMarkings({ ...street, kind: 'footway' })).toBe(false);
@@ -257,5 +267,37 @@ describe('road markings', () => {
     expect(Math.min(...points.map((point) => point.z))).toBeCloseTo(0.15, 2);
     expect(Math.max(...points.map((point) => point.z))).toBeCloseTo(4.0, 2);
     for (const point of points) expect(point.y).toBeGreaterThan(0.1);
+  });
+
+  it('wears a pair of wheel tracks in each lane, straight from bend to bend on the ground', () => {
+    const tracks = linePoints(plan([ground(main)]).ground, true);
+    expect([...new Set(tracks.map((point) => Math.round(point.z * 100) / 100))].sort((a, b) => a - b)).toEqual([-2.1, 2.1]);
+    // From one end to the other at full strength: the next way carries them on.
+    expect(Math.min(...tracks.map((point) => point.x))).toBe(0);
+    expect(Math.max(...tracks.map((point) => point.x))).toBe(240);
+    for (const point of tracks) expect(point.strength).toBe(1);
+    expect(tracks.length).toBeLessThan(30);
+  });
+
+  it('fades the wheel tracks out before a road that crosses', () => {
+    const street: WorldRoad = { id: 'cross', kind: 'secondary', width: 8.4, points: [{ x: 120, z: -60 }, { x: 120, z: 60 }] };
+    const tracks = linePoints(plan([ground(main), ground(street)]).ground, true).filter((point) => Math.abs(point.z) < 2.2 && Math.abs(point.x - 120) > 2.2);
+    const nearest = Math.min(...tracks.map((point) => Math.abs(point.x - 120)));
+    expect(nearest).toBeGreaterThan(3.9);
+    for (const point of tracks) {
+      const away = Math.abs(point.x - 120) - nearest;
+      expect(point.strength).toBeCloseTo(Math.min(1, away / 8), 1);
+    }
+  });
+
+  it('wears a narrow street down its middle, and setts and paths not at all', () => {
+    const at = (kind: string, width: number, oneWay = false, surface?: string) => roadLaneCentres({ kind, width, oneway: oneWay ? 1 : 0, surface });
+    expect(at('minor', 4.5)).toEqual([0]);
+    expect(at('minor', 6.5)).toEqual([-1.625, 1.625]);
+    expect(at('minor', 6.5, true)).toEqual([0]);
+    expect(at('motorway', 11.25, true)).toEqual([-3.75, 0, 3.75]);
+    expect(at('path', 3)).toEqual([]);
+    expect(at('minor', 6.5, false, 'gravel')).toEqual([]);
+    expect(at('minor', 6.5, false, 'sett')).toEqual([]);
   });
 });

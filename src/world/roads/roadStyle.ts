@@ -454,7 +454,7 @@ export function roadRank(kind: string): number {
 
 /**
  * Which of its style's lines a way paints: `roadMarkingLines`' layout, and the second
- * component of `aRoadPaint`, the first being how much of the wheel tracks and kerb grime a
+ * component of `aRoadPaint`, the first being how much of the kerb grime a
  * surface carries, the third its shade.
  *
  * - `style`: the style's own layout, a two-way road.
@@ -485,10 +485,9 @@ export function roadPaint(count: number, weight: number, lanes: RoadLanes): Floa
 
 /** How much darker an unpainted surface (the road surface, a crossing) is drawn than its
  * style's colour:
- * what a ribbon's wheel tracks (0.08 at their crest, about 0.3 of that on average across
- * it) and its kerb grime (a quarter darker over the outer 13%) take off it between them,
- * averaged across its width. */
-export const UNPAINTED_WEAR = 0.055;
+ * what a ribbon's kerb grime (a quarter darker over the outer 13%) takes off it, averaged
+ * across its width. The wheel tracks are strips over either (roadMarkings.ts). */
+export const UNPAINTED_WEAR = 0.032;
 
 /** A zebra crossing's stripes and the gaps between them, metres across the street: the
  * Swedish övergångsställe's half-metre bands. */
@@ -532,6 +531,29 @@ export function roadMarkingLines(layout: RoadMarkingLayout, width: number, lanes
     lines.push({ offset: half - layout.edgeInset, halfWidth: layout.edgeHalfWidth, dashed: false });
   }
   return lines.sort((a, b) => a.offset - b.offset);
+}
+
+/** From the middle of a lane to where a car's wheels run on either side, metres. */
+export const WHEEL_TRACK_OFFSET = 0.75;
+/** A two-way street narrower than this is driven down its middle, whichever way. */
+const TWO_LANES_WIDTH = 5.5;
+/** A street of this width a lane, where no paint says how many it has. */
+const UNMARKED_LANE_WIDTH = 4.5;
+
+/** The middle of each lane of a way, metres from its centreline: where it is worn by wheels
+ * (roadMarkings.ts lays the tracks). As its lines divide it, and by its width where it has
+ * none. Empty for a surface with no tracks to show, setts or gravel. */
+export function roadLaneCentres(road: { kind: string; surface?: string; width: number; oneway?: number }): number[] {
+  const { kind, width } = road;
+  if (getRoadStyle(effectiveRoadKind(road)).wear === 0) return [];
+  const oneWay = !!road.oneway;
+  const layout = roadMarkingsOf(kind);
+  const whole = layout.lanesAcross || oneWay;
+  const span = whole ? width : width / 2;
+  if (!whole && layout.centreHalfWidth === 0 && width < TWO_LANES_WIDTH) return [0];
+  const lanes = Math.max(1, Math.floor(span / (layout.laneWidth || (whole ? UNMARKED_LANE_WIDTH : span))));
+  const centres = Array.from({ length: lanes }, (_, lane) => ((lane + 0.5) * span) / lanes);
+  return whole ? centres.map((at) => at - width / 2) : [...centres.map((at) => -at).reverse(), ...centres];
 }
 
 export function getRoadStyle(kind: string): RoadStyle {
@@ -608,6 +630,9 @@ const DECK_POOL_RESPONSE = 0.12;
  * when it was a darker #303336; at the grey it is by day, whole, a lit street was as pale as
  * the pavement beside it. */
 const NIGHT_ASPHALT = 0.5;
+
+/** What the wheels polish asphalt to: its own grey, half as pale. */
+const trackColor = new THREE.Color(ASPHALT.color).multiplyScalar(0.5);
 
 export const ROAD_FRAGMENT_SHADER = `
   uniform vec3 uColor;
@@ -726,16 +751,12 @@ ${SCENE_LIGHTING_PARS_GLSL}
       // darker. Without them a wide road was one even sheet from kerb to kerb.
       float patched = roadNoise(vWorldPosition.xz * 0.11) * 0.6 + roadNoise(vWorldPosition.xz * 0.43 + 17.0) * 0.4;
       color *= 1.0 + (smoothstep(0.3, 0.7, patched) - 0.5) * 0.12 * detailFade;
-      // Wheel tracks: two polished bands where traffic actually runs, roughly halfway
-      // out to each kerb.
-      float track = exp(-pow((side - 0.46) / 0.17, 2.0));
-      color *= 1.0 - track * 0.08 * detailFade * paintWeight * (plate ? 0.0 : 1.0);
       // Grit and road dirt collect against the kerb, so the outer fifth is dirtier and
       // slightly warmer than the running surface. Not a crossing, laid across a street.
       color = mix(color, color * vec3(0.76, 0.75, 0.71), smoothstep(0.74, 1.0, side) * detailFade * paintWeight * (plate ? 0.0 : 1.0));
-      // The road surface has no across coordinate to put tracks or grime at, and laid flat
-      // it was ~5% lighter than the ribbons it meets (a deck, a ramp). What the tracks and the
-      // grime take off a ribbon on average, it takes off evenly, and so does a crossing.
+      // The road surface has no across coordinate to put the grime at, and laid flat it was
+      // lighter than the ribbons it meets (a deck, a ramp). What the grime takes off a ribbon
+      // on average, it takes off evenly, and so does a crossing.
       color *= 1.0 - ${UNPAINTED_WEAR.toFixed(3)} * (plate ? 1.0 : 1.0 - paintWeight) * detailFade;
     }
 
@@ -814,7 +835,15 @@ ${SCENE_LIGHTING_PARS_GLSL}
       // carries, which is as much of each pixel as the line covers. Drawn at its own
       // width, a line 12cm wide was under a pixel from any distance worth driving at and
       // came out as a row of dots. vRoadUV.x is the line's own half-width in metres.
-      alpha *= paintedLine(vRoadUV.y * halfWidth, vRoadUV.x, sidePixel);
+      if (paintWeight > 0.5) {
+        alpha *= paintedLine(vRoadUV.y * halfWidth, vRoadUV.x, sidePixel);
+      } else {
+        // Or a lane's wheel tracks: two bands of polished asphalt, soft enough to need no
+        // filtering, gone before they are a pixel wide.
+        float fromTrack = (abs(vRoadUV.y) * halfWidth - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.26;
+        color = vec3(${trackColor.r.toFixed(4)}, ${trackColor.g.toFixed(4)}, ${trackColor.b.toFixed(4)});
+        alpha *= exp(-fromTrack * fromTrack) * 0.2 * (1.0 - smoothstep(60.0, 140.0, vFogDepth));
+      }
     }
 
     // Cross-fall: tilt the normal toward the crown, away from whichever kerb this
