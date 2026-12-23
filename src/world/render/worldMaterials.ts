@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { DEPTH_BIAS, withLogDepthBias } from './depthBias';
 import type { SceneLighting } from './shaderLighting';
 import { getGrassNormalMap } from './grassTexture';
+import { sceneLighting } from './timeOfDay';
 
 const GRASS_LIKE_KINDS = new Set([
   'park', 'garden', 'grass', 'grassland', 'meadow', 'recreation_ground', 'allotments',
@@ -123,9 +124,40 @@ interface WaterSkyUniforms {
   uWaterZenith: { value: THREE.Color };
 }
 
-/** Copies the sky into a water material made here, and ignores anything else — the same
- * contract as setWaterAnimationTime, so a caller can hand it every water-layer material. */
-export function setWaterSky(material: THREE.Material, sky: Pick<SceneLighting, 'horizonColor' | 'zenithColor'>): void {
+type LevelLight = Pick<SceneLighting, 'sunDirection' | 'sunColor' | 'sunIntensity' | 'skyColor' | 'ambientIntensity'>;
+
+/** What the key light and the sky throw on a level surface. */
+function levelIrradiance(light: LevelLight): THREE.Color {
+  return light.skyColor.clone().multiplyScalar(light.ambientIntensity)
+    .add(light.sunColor.clone().multiplyScalar(light.sunIntensity * Math.max(light.sunDirection.y, 0)));
+}
+
+/** The light the foam's and the shallows' colours were picked under. */
+const NOON_IRRADIANCE = levelIrradiance(sceneLighting(12));
+
+/** Marks the shore's unlit materials, which setWaterSky lights through their colour. */
+const SHORE_LIT_KEY = 'shoreLit';
+
+/**
+ * Lights the foam or the shallows by the hour. Both are MeshBasicMaterials, which no light
+ * reaches: left at their noon colours they were the brightest thing in a night bay, a white
+ * outline round every shore. One tint for the whole material does it, since both lie level
+ * and take the same sun and sky everywhere; never over 1, so noon is as it was authored.
+ */
+function lightShore(material: THREE.MeshBasicMaterial, light: LevelLight): void {
+  const { r, g, b } = levelIrradiance(light);
+  material.color.setRGB(
+    Math.min(1, r / NOON_IRRADIANCE.r),
+    Math.min(1, g / NOON_IRRADIANCE.g),
+    Math.min(1, b / NOON_IRRADIANCE.b),
+  );
+}
+
+/** Copies the hour's sky into a water material made here, lights a shore one by it, and
+ * ignores anything else: the same contract as setWaterAnimationTime, so a caller can hand
+ * it every water-layer material. */
+export function setWaterSky(material: THREE.Material, sky: Pick<SceneLighting, 'horizonColor' | 'zenithColor'> & LevelLight): void {
+  if (material.userData[SHORE_LIT_KEY]) lightShore(material as THREE.MeshBasicMaterial, sky);
   const uniforms = material.userData[WATER_SKY_KEY] as WaterSkyUniforms | undefined;
   if (!uniforms) return;
   uniforms.uWaterHorizon.value.copy(sky.horizonColor);
@@ -247,19 +279,21 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
  * Deliberately *not* animated, unlike the water and the foam either side of it. It stands
  * in for the lake bed, and a bed does not move — giving it the same wash the foam has
  * would turn a shelving beach into a second ring of surf. It also means one fewer uniform
- * write per frame, and no shader patch at all.
+ * write per frame, and no shader patch at all: only its tint follows the hour (lightShore).
  *
  * Its geometry carries a four-component colour (`buildShallowsGeometry`), which is what
  * lets the band fade to fully transparent at its inner edge instead of to another colour;
  * three.js switches the shader onto its alpha path off the attribute's itemSize.
  */
 export function createShallowsMaterial(): THREE.MeshBasicMaterial {
-  return new THREE.MeshBasicMaterial({
+  const material = new THREE.MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
+  material.userData[SHORE_LIT_KEY] = true;
+  return material;
 }
 
 /** How far the foam wash travels along a shoreline per second, and how tightly the bands
@@ -285,6 +319,7 @@ export function createShorelineFoamMaterial(): THREE.MeshBasicMaterial {
     depthWrite: false,
     side: THREE.DoubleSide,
   }));
+  material.userData[SHORE_LIT_KEY] = true;
   const clock = material.userData[WATER_TIME_KEY] as { value: number };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterTime = clock;

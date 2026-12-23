@@ -138,7 +138,7 @@ describe('scene lighting contract', () => {
       // The facade and road shaders have no world-position varying to spare: the lookup
       // has to come from what shadeSurface is already handed.
       expect(LAMP_LIGHT_PARS_GLSL).toContain('cameraPosition + (vec4(viewPosition, 0.0) * viewMatrix).xyz');
-      expect(SCENE_LIGHTING_PARS_GLSL).toContain('nightStreetLight(viewPosition, normal)');
+      expect(SCENE_LIGHTING_PARS_GLSL).toContain('nightStreetLight(viewPosition, normal, nightShare.y)');
       // The flat fill is traded down to the floor only where the map speaks for a street.
       expect(SCENE_LIGHTING_PARS_GLSL).toContain((1 - LAMP_FILL_FLOOR).toFixed(4));
     });

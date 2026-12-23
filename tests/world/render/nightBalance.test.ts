@@ -10,7 +10,14 @@ import {
   streetLampSources,
 } from '@/world/props/lampLightMap';
 import { WORLD_EXPOSURE } from '@/world/render/rendererSetup';
-import { createSceneLightingUniforms, setLampPoolNight, type SceneLighting } from '@/world/render/shaderLighting';
+import {
+  createSceneLightingUniforms,
+  setLampPoolNight,
+  WALL_FILL_FOOT,
+  WALL_FILL_TOP,
+  WALL_NIGHT_SKY,
+  type SceneLighting,
+} from '@/world/render/shaderLighting';
 import { generateStreetLights } from '@/world/props/streetLights';
 import { sceneLighting } from '@/world/render/timeOfDay';
 import type { WorldRoad } from '@/world/types';
@@ -47,9 +54,23 @@ function screenLuminance(kind: string, lighting: SceneLighting, street: THREE.Ve
   const light = toVector(lighting.skyColor).multiplyScalar(lighting.ambientIntensity)
     .addScaledVector(toVector(lighting.sunColor), lighting.sunIntensity * Math.max(0, lighting.sunDirection.y))
     .add(street);
-  const c = acesFilmic(light.multiply(albedo).multiplyScalar(1 / Math.PI));
+  return displayLuminance(light.multiply(albedo).multiplyScalar(1 / Math.PI));
+}
+
+/** Display (sRGB) luminance, 0..1, of a linear colour through the world's tone mapping. */
+function displayLuminance(color: THREE.Vector3): number {
+  const c = acesFilmic(color);
   const encode = (x: number) => (x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055);
   return 0.2126 * encode(c.x) + 0.7152 * encode(c.y) + 0.0722 * encode(c.z);
+}
+
+/** On-screen luminance of pale plaster in the shade of the key light, lit as the facades and
+ * the skyline are (shadeSurfaceWith under wallNightShare), no lamp by. */
+function shadedWall(lighting: SceneLighting, fillShare: number): number {
+  const sky = lighting.ambientIntensity * THREE.MathUtils.lerp(1, WALL_NIGHT_SKY, lighting.nightFactor);
+  const light = toVector(lighting.skyColor).add(toVector(lighting.groundColor)).multiplyScalar(sky / 2)
+    .addScaledVector(toVector(lighting.nightFill), fillShare);
+  return displayLuminance(light.multiply(toVector(new THREE.Color(0xd8d3c8))).multiplyScalar(1 / Math.PI));
 }
 
 /** The night street light the shaders give a point on a lamp-lit street: the floor of the
@@ -107,5 +128,17 @@ describe('night street balance', () => {
     expect(uniforms.uLampPoolIntensity.value).toBe(0);
     const { darkest, brightest } = laneProfile('residential', 8, 12);
     expect(brightest).toBeCloseTo(darkest, 12);
+  });
+
+  it('keeps a pale wall darker at night than in the shade at noon, and darkest above the lamps', () => {
+    const noon = shadedWall(sceneLighting(12), WALL_FILL_FOOT);
+    for (const hours of [22, 0]) {
+      const foot = shadedWall(sceneLighting(hours), WALL_FILL_FOOT);
+      const top = shadedWall(sceneLighting(hours), WALL_FILL_TOP);
+      expect(foot).toBeLessThan(noon * 0.8);
+      expect(top).toBeLessThan(foot);
+      // Dim, not gone: the city still stands against the sky behind it.
+      expect(top).toBeGreaterThan(displayLuminance(toVector(sceneLighting(hours).horizonColor)) * 1.5);
+    }
   });
 });

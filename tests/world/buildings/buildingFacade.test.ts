@@ -194,7 +194,7 @@ describe('getFacadeProfile', () => {
 
   it('lights facades from the shared scene lighting rather than a fixed direction', () => {
     expect(FACADE_FRAGMENT_SHADER).not.toContain('uLightDir');
-    expect(FACADE_FRAGMENT_SHADER).toContain('shadeSurface(albedo, vWorldNormal, shadowMask, vViewPosition)');
+    expect(FACADE_FRAGMENT_SHADER).toContain('shadeSurfaceWith(albedo, vWorldNormal, shadowMask, vViewPosition, uSunResponse, nightShare)');
     expect(FACADE_FRAGMENT_SHADER).toContain('uniform vec3 uSunDirection');
   });
 
@@ -366,7 +366,7 @@ describe('facade response to the sun', () => {
     // Brighter where the light lands, not darker everywhere else.
     // shadeSurface is shadeSurfaceWith at the material's response.
     expect(SCENE_LIGHTING_PARS_GLSL).toContain('shadowMask * sunResponse');
-    expect(SCENE_LIGHTING_PARS_GLSL).toContain('shadeSurfaceWith(albedo, worldNormal, shadowMask, viewPosition, uSunResponse)');
+    expect(SCENE_LIGHTING_PARS_GLSL).toContain('shadeSurfaceWith(albedo, worldNormal, shadowMask, viewPosition, uSunResponse, vec2(1.0))');
     expect(SCENE_LIGHTING_PARS_GLSL).not.toContain('ambient * sunResponse');
     expect(SCENE_LIGHTING_PARS_GLSL).not.toContain('ambient * uSunResponse');
   });

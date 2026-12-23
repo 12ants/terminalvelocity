@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { sceneLighting } from '@/world/render/timeOfDay';
 import {
+  createShallowsMaterial,
   createShorelineFoamMaterial,
   createWaterMaterial,
   landuseMaterialOptions,
@@ -129,7 +131,7 @@ describe('world materials', () => {
     const shader = compiled(material, STANDARD_VERTEX, STANDARD_FRAGMENT);
     const horizon = new THREE.Color(0xd97a4d);
     const zenith = new THREE.Color(0x3a5f85);
-    setWaterSky(material, { horizonColor: horizon, zenithColor: zenith });
+    setWaterSky(material, { ...sceneLighting(18), horizonColor: horizon, zenithColor: zenith });
     expect((shader.uniforms.uWaterHorizon.value as THREE.Color).getHex()).toBe(0xd97a4d);
     expect((shader.uniforms.uWaterZenith.value as THREE.Color).getHex()).toBe(0x3a5f85);
     // Copied, not aliased: a later sky state must not reach in through the caller's object.
@@ -140,8 +142,8 @@ describe('world materials', () => {
   it('keeps each water material on its own sky, so two worlds at two hours do not share one', () => {
     const preview = createWaterMaterial(true);
     const game = createWaterMaterial(true);
-    setWaterSky(preview, { horizonColor: new THREE.Color(0x9db9c6), zenithColor: new THREE.Color(0x4a80b5) });
-    setWaterSky(game, { horizonColor: new THREE.Color(0x050a18), zenithColor: new THREE.Color(0x010412) });
+    setWaterSky(preview, { ...sceneLighting(12), horizonColor: new THREE.Color(0x9db9c6), zenithColor: new THREE.Color(0x4a80b5) });
+    setWaterSky(game, { ...sceneLighting(12), horizonColor: new THREE.Color(0x050a18), zenithColor: new THREE.Color(0x010412) });
     const previewShader = compiled(preview, STANDARD_VERTEX, STANDARD_FRAGMENT);
     const gameShader = compiled(game, STANDARD_VERTEX, STANDARD_FRAGMENT);
     expect((previewShader.uniforms.uWaterHorizon.value as THREE.Color).getHex()).toBe(0x9db9c6);
@@ -170,13 +172,26 @@ describe('world materials', () => {
     material.dispose();
   });
 
+  it('lights the shore by the hour, so foam does not shine white round a night bay', () => {
+    for (const material of [createShorelineFoamMaterial(), createShallowsMaterial()]) {
+      setWaterSky(material, sceneLighting(12));
+      for (const channel of material.color.toArray()) expect(channel).toBeCloseTo(1, 5);
+      setWaterSky(material, sceneLighting(0));
+      for (const channel of material.color.toArray()) {
+        expect(channel).toBeGreaterThan(0.05);
+        expect(channel).toBeLessThan(0.35);
+      }
+      material.dispose();
+    }
+  });
+
   it('leaves a material it did not make alone', () => {
     const plain = new THREE.MeshBasicMaterial();
     expect(() => setWaterAnimationTime(plain, 5)).not.toThrow();
-    expect(() => setWaterSky(plain, { horizonColor: new THREE.Color(), zenithColor: new THREE.Color() })).not.toThrow();
-    // The foam is a water-layer material with a clock but nothing to reflect.
+    expect(() => setWaterSky(plain, { ...sceneLighting(12), horizonColor: new THREE.Color(), zenithColor: new THREE.Color() })).not.toThrow();
     const foam = createShorelineFoamMaterial();
-    expect(() => setWaterSky(foam, { horizonColor: new THREE.Color(), zenithColor: new THREE.Color() })).not.toThrow();
+    // The foam is lit by the sky and reflects none of it.
+    expect(() => setWaterSky(foam, { ...sceneLighting(12), horizonColor: new THREE.Color(), zenithColor: new THREE.Color() })).not.toThrow();
     plain.dispose();
     foam.dispose();
   });
