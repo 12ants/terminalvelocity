@@ -101,6 +101,7 @@ import {
   AUTOSAVE_INTERVAL_MS, clearResume, loadAutosave, loadSaveSlots, prepareLoad, readResume, writeAutosave,
   writeResume, writeSaveSlot, type SavedGame,
 } from '@/game/saveGame';
+import { SpeedTest } from '@/ui/components/SpeedTest';
 import { ResetConfirmDialog } from '@/ui/components/ResetConfirmDialog';
 import { DriverDialogue, type DriverChoice } from '@/ui/components/DriverDialogue';
 import { OPENING_RELEASE_CAMERA, RIDING_HINT } from '@/game/camera/openingCinematic';
@@ -233,6 +234,7 @@ export default function App() {
   const startupSettingsRef = useRef(settings);
   const [speed, setSpeed] = useState(0);
   const [fps, setFps] = useState(0);
+  const [speedTestOpen, setSpeedTestOpen] = useState(false);
   const [qualityScale, setQualityScale] = useState(1);
   const [area, setArea] = useState<string | null>(null);
   const cameraMode = settings.cameraMode;
@@ -1989,6 +1991,8 @@ export default function App() {
         <ResetConfirmDialog onConfirm={confirmReset} onCancel={() => setResetConfirmOpen(false)} />
       )}
 
+      {speedTestOpen ? <SpeedTest runtimeRef={runtimeRef} onClose={() => setSpeedTestOpen(false)} /> : null}
+
       {activeOverlay === 'inventory' && (
         <InventoryPanel
           inventory={inventory ?? initialInventory}
@@ -2162,6 +2166,7 @@ export default function App() {
           autosave={autosave}
           onLoadAutosave={loadAutosaveGame}
           onSettings={() => openOverlay('world', menuButtonRef.current)}
+          onSpeedTest={() => { closeOverlay(); setSpeedTestOpen(true); }}
           onDevTools={devMode ? () => openOverlay('dev', menuButtonRef.current) : undefined}
           onRestart={() => window.location.reload()}
           onClose={closeOverlay}
