@@ -279,6 +279,10 @@ describe('render options', () => {
       expect(shadowQualityFor(quality, false)).toEqual(shadowQualityFor('performance'));
     }
     expect(shadowQualityFor('high', true)).not.toEqual(shadowQualityFor('performance'));
+    // A smaller map keeps its reach, and its penumbra as wide in the world.
+    const [whole, half] = [shadowQualityFor('performance'), shadowQualityFor('performance', true, 0.5)];
+    expect(half).toMatchObject({ mapSize: whole.mapSize / 2, extent: whole.extent });
+    expect(half.radius / half.mapSize).toBeCloseTo(whole.radius / whole.mapSize);
   });
 
   it('thins the fog as the skyline reaches further', () => {
@@ -537,6 +541,8 @@ describe('terrain settings', () => {
     expect(at(0.7).retroLineScale).toBe(1);
     expect(at(0.55).retroLineScale).toBeCloseTo(0.85, 5);
     expect(at(0.55).shadowRecentre).toBeGreaterThan(0.75);
+    expect(at(0.7).shadowMapScale).toBe(1);
+    expect(at(0.35).shadowMapScale).toBe(0.5);
     expect(at(0.35).retroLineScale).toBeCloseTo(0.65, 5);
     // A resolution the player fixed stays where they put it.
     expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, resolution: 1 }, 0.35).retroLineScale).toBe(1);

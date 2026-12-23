@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type * as THREE from 'three';
 
-import { createProgramPrimer } from '@/world/render/programPrimer';
+import { createLinkWatch, createProgramPrimer } from '@/world/render/programPrimer';
 
 const render = { frame: 0 } as THREE.WebGLInfo['render'];
 const program = (ready = true) => ({ getUniforms: vi.fn(), isReady: vi.fn(() => ready) });
@@ -35,5 +35,27 @@ describe('program primer', () => {
 
   it('takes a renderer with no program list yet', () => {
     expect(createProgramPrimer({ info: { programs: null, render } }).pump(1, true)).toBe(false);
+  });
+});
+
+describe('createLinkWatch', () => {
+  it('asks the program where the browser reports links', () => {
+    const { linked } = createLinkWatch(true);
+    expect(linked({ isReady: () => false })).toBe(false);
+    expect(linked({ isReady: () => true })).toBe(true);
+  });
+
+  it('gives a program time where it does not, since three then calls every one ready', () => {
+    let time = 0;
+    const { linked, finished } = createLinkWatch(false, () => time);
+    const program = { isReady: () => true };
+    expect(linked(program)).toBe(false);
+    time = 600;
+    expect(linked(program)).toBe(false);
+    time = 700;
+    expect(linked(program)).toBe(true);
+    const waitedFor = { isReady: () => true };
+    finished(waitedFor);
+    expect(linked(waitedFor)).toBe(true);
   });
 });

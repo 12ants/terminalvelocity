@@ -64,6 +64,9 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   level saves are only known under SwiftShader. A battery saver's 30 fps cap also takes it to
   the lowest level for nothing. Menu > Speed test
   ([log](../logs/2026-12-23-speed-test.md)) now writes a report to read them from.
+- **Fewer triangles at the lowest quality** (2026-12-23,
+  [log](../logs/2026-12-23-what-the-phone-said.md)): a phone drew 350 thousand for a frame of
+  39 thousand pixels. Bridge pillars and road paint are the largest layers.
 - **Night frames still loop over all fifteen spotlights in every pixel** (2026-12-23,
   [log](../logs/2026-12-23-night-lights-by-day.md)); those that are out are no longer sent
   ([log](../logs/2026-12-23-lights-out-are-not-sent.md)). A smaller night set at the lowest
