@@ -15,7 +15,7 @@
  */
 import { railHeadLift } from '@/world/rails/railGeometry';
 import type { RoadStructure } from '@/world/types';
-import { hashOf, pointAt, runPieceAt, type TrainRun } from './trainNetwork';
+import { hashOf, runPieceAt, runPointAt, type TrainRun } from './trainNetwork';
 import { buildTrainTimeline, type TrainTimeline } from './trainSchedule';
 
 export interface TrainSpec {
@@ -110,6 +110,29 @@ export function trainSince(run: TrainRun, train: number, t: number, shift = 0): 
   return t - trainPhase(run, spec) - shift - train * spec.headway;
 }
 
+interface RunBounds { minX: number; maxX: number; minZ: number; maxZ: number }
+const boundsOf = new WeakMap<TrainRun, RunBounds>();
+
+/** Whether no car of a run can be near enough: a car stands between two points of its run,
+ * so never outside its box. Asked before anything is placed, since most of the runs of a
+ * whole snapshot are beyond the fog and were timetabled every frame to be thrown away. */
+function runOutOfReach(run: TrainRun, spec: TrainSpec, near: { x: number; z: number; radius: number }): boolean {
+  let bounds = boundsOf.get(run);
+  if (!bounds) {
+    bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (const { x, z } of run.points) {
+      bounds.minX = Math.min(bounds.minX, x);
+      bounds.maxX = Math.max(bounds.maxX, x);
+      bounds.minZ = Math.min(bounds.minZ, z);
+      bounds.maxZ = Math.max(bounds.maxZ, z);
+    }
+    boundsOf.set(run, bounds);
+  }
+  const dx = Math.max(bounds.minX - near.x, 0, near.x - bounds.maxX);
+  const dz = Math.max(bounds.minZ - near.z, 0, near.z - bounds.maxZ);
+  return Math.hypot(dx, dz) > near.radius + spec.carLength;
+}
+
 /** Every car on `runs` at clock `t`, in seconds. */
 export function placeTrainCars(
   runs: readonly TrainRun[],
@@ -120,6 +143,7 @@ export function placeTrainCars(
   const placed: TrainCarPlacement[] = [];
   for (const run of runs) {
     const spec = trainSpec(run.kind);
+    if (near && runOutOfReach(run, spec, near)) continue;
     const timeline = timelineOf(run, timelines);
     const length = trainLength(spec);
     const phase = trainPhase(run, spec) + (shifts?.get(run) ?? 0);
@@ -131,6 +155,11 @@ export function placeTrainCars(
     for (let train = first; train <= last; train += 1) {
       const since = t - phase - train * spec.headway;
       const front = timeline.frontAt(since);
+      if (near) {
+        // The same for a whole train: none of it is further from its front than it is long.
+        const { x, z } = runPointAt(run, front);
+        if (Math.hypot(x - near.x, z - near.z) > near.radius + length + spec.carLength) continue;
+      }
       const atStop = timeline.atStop(since)?.name ?? null;
       for (let car = 0; car < spec.cars; car += 1) {
         const carFront = front - car * (spec.carLength + spec.gap);
@@ -152,8 +181,8 @@ function placeCar(
   rearAlong: number,
   near: { x: number; z: number; radius: number } | undefined,
 ): Omit<TrainCarPlacement, 'runId' | 'kind' | 'train' | 'car' | 'atStop'> | null {
-  const front = pointAt(run, frontAlong).point;
-  const rear = pointAt(run, rearAlong).point;
+  const front = runPointAt(run, frontAlong);
+  const rear = runPointAt(run, rearAlong);
   const x = (front.x + rear.x) / 2;
   const z = (front.z + rear.z) / 2;
   if (near && Math.hypot(x - near.x, z - near.z) > near.radius + spec.carLength) return null;

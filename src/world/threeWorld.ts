@@ -938,6 +938,31 @@ function faceCountOf(geometry: THREE.BufferGeometry): number {
   return Math.floor((geometry.index ? geometry.index.count : geometry.getAttribute('position').count) / 3);
 }
 
+/** One of the water's three layers, a piece a polygon until they are merged. */
+interface WaterLayer {
+  name: string;
+  material: THREE.Material;
+  renderOrder: number;
+  pieces: Array<{ id: string; geometry: THREE.BufferGeometry }>;
+  records: WorldInspectionRecord[];
+}
+
+/** A water layer as one mesh, named for its polygon when it has but the one. */
+function* waterLayerJob({ name, material, renderOrder, pieces, records }: WaterLayer): Generator<void, THREE.Mesh | null, void> {
+  if (!pieces.length) return null;
+  let geometry: THREE.BufferGeometry | null = pieces[0].geometry;
+  if (pieces.length > 1) {
+    geometry = yield* mergeGeometriesJob(pieces.map((piece) => piece.geometry));
+    for (const piece of pieces) piece.geometry.dispose();
+  }
+  if (!geometry) return null;
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = pieces.length === 1 ? `world:${name}:${pieces[0].id}` : `world:${name}`;
+  mesh.renderOrder = renderOrder;
+  if (records.length) mesh.userData[INSPECTION_USER_DATA_KEY] = records;
+  return mesh;
+}
+
 /**
  * Paints a landuse piece in its polygon's colour and files it under the tile its middle
  * lies in. The tile is the world's, not the polygon's: a tile of the polygon's own split
@@ -4467,6 +4492,12 @@ export function createThreeWorld(
       stagedWaterMaterials.push(waterMaterial, foamMaterial, shallowsMaterial);
       /** The bed and the banks of all the water in this build, one mesh. */
       const basin = createWaterBasin((x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()), groundSampler?.cellSize ?? null);
+      // Every sheet and band is merged at the end into one mesh a layer: a harbour is dozens
+      // of polygons of a few dozen triangles, and drawn one by one they were a quarter of a
+      // phone's draw calls.
+      const surfaces: WaterLayer = { name: 'water-surface', material: waterMaterial, renderOrder: 2, pieces: [], records: [] };
+      const shelves: WaterLayer = { name: 'water-shallows', material: shallowsMaterial, renderOrder: 3, pieces: [], records: [] };
+      const foams: WaterLayer = { name: 'water-shoreline', material: foamMaterial, renderOrder: 4, pieces: [], records: [] };
       for (let index = 0; index < nearbyWater.length; index += 1) {
         const whole = nearbyWater[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
@@ -4482,15 +4513,11 @@ export function createThreeWorld(
         // sheet and get a shore of their own; drawn as water, a road or a house on one
         // stood on a lake.
         const islands = water.rings.slice(1);
-        const surface = new THREE.Mesh(areaGeometry(water.rings[0], waterY, islands), waterMaterial);
-        surface.name = `world:water-surface:${water.id}`;
-        surface.renderOrder = 2;
-        // Transparent and depthWrite:false — writing it into an opaque shadow map made
-        // lakes cast solid black shadows onto the ground plane just beneath them.
-        surface.castShadow = false;
-        surface.receiveShadow = true;
-        surface.userData[INSPECTION_USER_DATA_KEY] = areaRecord(whole, data.source, 'water');
-        waterGroup.add(surface);
+        const surface = areaGeometry(water.rings[0], waterY, islands);
+        surfaces.pieces.push({ id: water.id, geometry: surface });
+        // A record a triangle, as the merged landuse carries.
+        const record = areaRecord(whole, data.source, 'water');
+        for (let face = faceCountOf(surface); face > 0; face -= 1) surfaces.records.push(record);
 
         basin.add(water, waterY);
 
@@ -4498,28 +4525,22 @@ export function createThreeWorld(
         // foam then breaks over. All three offsets are millimetres off the shared datum
         // rather than independent constants, so they cannot drift apart.
         const shallows = buildShallowsGeometry(water.rings[0] ?? [], waterY + 0.0005, WATER_SHELF_WIDTH, islands, water.seams);
-        if (shallows) {
-          const shelf = new THREE.Mesh(shallows, shallowsMaterial);
-          shelf.name = `world:water-shallows:${water.id}`;
-          shelf.renderOrder = 3;
-          shelf.castShadow = false;
-          shelf.receiveShadow = false;
-          waterGroup.add(shelf);
-        }
+        if (shallows) shelves.pieces.push({ id: water.id, geometry: shallows });
 
         // 1cm above the water plane itself — same relative offset as before, now
         // measured from the shared datum instead of a second independent constant.
         const shoreline = buildShorelineGeometry(water.rings[0] ?? [], waterY + 0.001, SHORELINE_WIDTH, islands, water.seams);
-        if (shoreline) {
-          const foam = new THREE.Mesh(shoreline, foamMaterial);
-          foam.name = `world:water-shoreline:${water.id}`;
-          // Above the shallows band it breaks over, and above the surface both sit on.
-          foam.renderOrder = 4;
-          foam.castShadow = false;
-          foam.receiveShadow = false;
-          waterGroup.add(foam);
+        if (shoreline) foams.pieces.push({ id: water.id, geometry: shoreline });
         }
-        }
+      }
+      for (const layer of [surfaces, shelves, foams]) {
+        const mesh = yield* waterLayerJob(layer);
+        if (!mesh) continue;
+        // Transparent and depthWrite:false — writing it into an opaque shadow map made
+        // lakes cast solid black shadows onto the ground plane just beneath them.
+        mesh.castShadow = false;
+        mesh.receiveShadow = layer === surfaces;
+        waterGroup.add(mesh);
       }
       yield;
       const basinGeometry = basin.finish();

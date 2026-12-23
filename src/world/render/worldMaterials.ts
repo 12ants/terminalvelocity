@@ -290,6 +290,9 @@ export function createShallowsMaterial(): THREE.MeshBasicMaterial {
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    // Flat, so one side is all there is to see. Without it three draws a transparent
+    // double-sided mesh twice, looking its program up afresh for each side.
+    forceSinglePass: true,
   });
   material.userData[SHORE_LIT_KEY] = true;
   return material;
@@ -317,6 +320,7 @@ export function createShorelineFoamMaterial(): THREE.MeshBasicMaterial {
     opacity: 0.5,
     depthWrite: false,
     side: THREE.DoubleSide,
+    forceSinglePass: true, // As the shallows.
   }));
   material.userData[SHORE_LIT_KEY] = true;
   const clock = material.userData[WATER_TIME_KEY] as { value: number };

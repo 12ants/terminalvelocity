@@ -35,20 +35,42 @@ function shadowLayerMask(light: THREE.Light): number {
   return shadow?.camera.layers.mask ?? DEFAULT_LAYER_MASK;
 }
 
+function hasShadowMap(light: THREE.Light): boolean {
+  return !!(light as THREE.Light & { shadow?: THREE.LightShadow }).shadow?.map;
+}
+
 export function installLayeredShadowPasses(shadowMap: ShadowMapLike): void {
   if (installed.has(shadowMap)) return;
   installed.add(shadowMap);
   const render = shadowMap.render.bind(shadowMap) as ShadowRender;
   const groups = new Map<number, THREE.Light[]>();
   let lastType = shadowMap.type;
-  shadowMap.render = (lights, scene, camera) => {
+  const lit: THREE.Light[] = [];
+  /** Lights whose maps have missed a pass, being out: drawn when they next come on. */
+  const stale = new Set<THREE.Light>();
+  shadowMap.render = (all, scene, camera) => {
     // A change of map type is handled once, in a call that sees every light: three
     // recreates the maps of only the lights in the call that notices it.
     if (shadowMap.type !== lastType) {
       lastType = shadowMap.type;
-      render(lights, scene, camera);
+      render(all, scene, camera);
       return;
     }
+    // A light that is out casts nothing: the four lamp lights stay in the scene by day at
+    // intensity 0 (their number is compiled into every program), and each cleared its map
+    // and walked the whole scene for casters on every frame anything moved. Not before it has
+    // a map, though: the programs sample one for every light that casts, and with none bound
+    // WebGL refuses the draw, which left the whole city undrawn by day.
+    lit.length = 0;
+    let missed = false;
+    for (const light of all) {
+      if (light.intensity > 0 || !hasShadowMap(light)) {
+        lit.push(light);
+        if (stale.delete(light)) missed = true;
+      } else if (shadowMap.needsUpdate) stale.add(light);
+    }
+    if (missed) shadowMap.needsUpdate = true;
+    const lights = lit;
     let layered = false;
     for (const light of lights) if (shadowLayerMask(light) !== DEFAULT_LAYER_MASK) layered = true;
     if (!layered) {

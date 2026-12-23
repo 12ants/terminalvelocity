@@ -38,6 +38,19 @@ describe('placeTrainCars', () => {
     expect(at(100)).toEqual(first);
   });
 
+  it('leaves out only the cars that are out of reach', () => {
+    const run = longRun();
+    const reach = 400;
+    const { carLength } = trainSpec('rail');
+    for (const t of [0, 77, 150, 1234]) {
+      for (const [x, z] of [[0, 0], [300, 2_000], [0, 6_200], [900, 0]]) {
+        const all = placeTrainCars([run], t, flatTrack);
+        expect(placeTrainCars([run], t, flatTrack, { near: { x, z, radius: reach } }))
+          .toEqual(all.filter((car) => Math.hypot(car.x - x, car.z - z) <= reach + carLength));
+      }
+    }
+  });
+
   it('runs trains a headway apart', () => {
     const run = longRun();
     const spec = trainSpec('rail');

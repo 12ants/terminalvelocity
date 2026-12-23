@@ -293,7 +293,18 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
 
   const raycast: PhysicsWorld['raycast'] = (origin, direction, maxDistance, ignore = null, categoryMask = MASK_ALL) => {
     let best = categoryMask === MASK_ALL ? raycastGround(origin, direction, maxDistance) : null;
+    // The ray's own box first: the camera's boom casts three rays a frame past every building
+    // and prop loaded, and testing each one's slabs was a tenth of a phone's game step. An
+    // endless ray's box is NaN where it does not move, and NaN rules nothing out.
+    const endX = origin.x + direction.x * maxDistance;
+    const endY = origin.y + direction.y * maxDistance;
+    const endZ = origin.z + direction.z * maxDistance;
+    const minX = Math.min(origin.x, endX), maxX = Math.max(origin.x, endX);
+    const minY = Math.min(origin.y, endY), maxY = Math.max(origin.y, endY);
+    const minZ = Math.min(origin.z, endZ), maxZ = Math.max(origin.z, endZ);
     for (const body of all) {
+      const { min, max } = body.aabb;
+      if (max.x < minX || min.x > maxX || max.z < minZ || min.z > maxZ || max.y < minY || min.y > maxY) continue;
       if (body === ignore || !body.colliders.length) continue;
       if ((bodyCategory(body.userData) & categoryMask) === 0) continue;
       const hit = raycastBody(origin, direction, best ? best.distance : maxDistance, body);

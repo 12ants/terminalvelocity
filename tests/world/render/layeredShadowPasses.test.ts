@@ -24,7 +24,7 @@ function fakeShadowMap() {
 }
 
 function light(name: string, layer?: number): THREE.Light {
-  const spot = new THREE.SpotLight();
+  const spot = new THREE.SpotLight(0xffffff, 1);
   spot.name = name;
   if (layer !== undefined) spot.shadow.camera.layers.set(layer);
   return spot;
@@ -62,6 +62,29 @@ describe('installLayeredShadowPasses', () => {
     map.type = THREE.VSMShadowMap;
     map.render([light('sun'), light('lamp', 3)], new THREE.Scene(), new THREE.PerspectiveCamera());
     expect(calls.map((call) => call.lights)).toEqual([['sun', 'lamp']]);
+  });
+
+  it('draws no pass for a light that is out, and catches its map up when it comes on', () => {
+    const { map, calls } = fakeShadowMap();
+    installLayeredShadowPasses(map);
+    const lamp = light('lamp', 3) as THREE.SpotLight;
+    lamp.intensity = 0;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+    // Once, out or not: the programs sample its map, and WebGL refuses a draw without one.
+    map.render([lamp], scene, camera);
+    expect(calls.map((call) => call.lights)).toEqual([['lamp']]);
+    lamp.shadow.map = new THREE.WebGLRenderTarget(1, 1);
+    calls.length = 0;
+    map.needsUpdate = true;
+    map.render([light('sun'), lamp], scene, camera);
+    expect(calls.map((call) => call.lights)).toEqual([['sun']]);
+    // Nothing has moved since, but its map is from before the pass it missed.
+    lamp.intensity = 5;
+    map.render([lamp], scene, camera);
+    expect(calls[1]).toMatchObject({ lights: ['lamp'], needsUpdate: true });
+    map.render([lamp], scene, camera);
+    expect(calls[2]).toMatchObject({ needsUpdate: false });
   });
 
   it('installs once however often it is asked', () => {
