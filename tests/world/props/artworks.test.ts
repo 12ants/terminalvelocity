@@ -58,13 +58,17 @@ describe('sculpting artworks', () => {
       const plan = { seed, form, radius: 1.3, height: 3.6, plinthHeight: form === 'arch' ? 0 : 0.6 };
       const triangles = (['simple', 'detailed', 'intricate'] as const).map((complexity) => {
         const work = run(sculptArtwork(plan, complexity));
+        // Measured first and asked once: an expect a vertex is a second a form.
         let low = Infinity;
+        let top = 0;
+        let reach = 0;
         for (let index = 0; index < work.position.length; index += 3) {
-          const reach = Math.hypot(work.position[index], work.position[index + 2]);
-          expect(reach).toBeLessThanOrEqual(plan.radius + 1e-4);
-          expect(work.position[index + 1]).toBeLessThanOrEqual(plan.height + 1e-4);
+          reach = Math.max(reach, Math.hypot(work.position[index], work.position[index + 2]));
+          top = Math.max(top, work.position[index + 1]);
           low = Math.min(low, work.position[index + 1]);
         }
+        expect(reach).toBeLessThanOrEqual(plan.radius + 1e-4);
+        expect(top).toBeLessThanOrEqual(plan.height + 1e-4);
         expect(low).toBeLessThanOrEqual(1e-4);
         expect(work.normal.every(Number.isFinite)).toBe(true);
         return work.position.length / 9;
