@@ -65,6 +65,21 @@ describe('buildSurfaceGeometry', () => {
     expect(buildSurfaceGeometry([{ outer: [{ x: 0, z: 0 }, { x: 1, z: 0 }], holes: [] }], flat)).toBeNull();
   });
 
+  it('leaves no slit where three points of an outline are nearly in a line across the road', () => {
+    // From the asphalt round Sergels torg: the line from the first point to the third passes
+    // three millimetres from the second.
+    const outer = [
+      { x: 0, z: 0 }, { x: 1.41, z: -11.2 }, { x: 1.54, z: -12.19 }, { x: 1, z: -14 }, { x: 9, z: -9 }, { x: 9, z: -1 },
+    ];
+    for (const ring of [outer, [...outer].reverse()]) {
+      const { list } = triangles(buildSurfaceGeometry([{ outer: ring, holes: [] }], flat)!);
+      const open = new Set<string>();
+      for (const [a, b, c] of list) for (const [from, to] of [[a, b], [b, c], [c, a]]) if (!open.delete(`${to}|${from}`)) open.add(`${from}|${to}`);
+      // Only the outline's own edges have a triangle on one side.
+      expect(open.size).toBe(outer.length);
+    }
+  });
+
   it('leaves a hole open', () => {
     const ring: Polygon = { ...square(0, 0, 30), holes: [square(10, 10, 10).outer.slice().reverse()] };
     const drawn = triangles(buildSurfaceGeometry([ring], flat)!);
