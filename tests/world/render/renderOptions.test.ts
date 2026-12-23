@@ -105,7 +105,7 @@ describe('render options', () => {
     expect(at({ propDensity: 'dense' }).propDensity).toBeGreaterThan(at({ propDensity: 'sparse' }).propDensity);
     // Full facades: a share of the detail distance, tightened to keep fewer blocks in full facades.
     const facades = (facadeDistance: 'near' | 'medium' | 'far') => at({ facadeDistance }).nearBuildingDistance;
-    expect(facades('medium')).toBe(Math.round(at({}).buildingDistance * 0.32));
+    expect(facades('medium')).toBe(Math.round(at({}).buildingDistance * 0.24));
     expect(facades('near')).toBeLessThan(facades('medium'));
     expect(facades('far')).toBeGreaterThan(facades('medium'));
     expect(at({ distantBuildings: 'matched' }).matchedSkyline).toBe(true);
@@ -226,11 +226,11 @@ describe('render options', () => {
       secondaryDetails: false,
     });
     expect(disabled.pixelRatioCap).toBe(1.5);
-    expect(low.facadeInstances).toBe(Math.round(3_500 * 0.35));
+    expect(low.facadeInstances).toBe(Math.round(2_200 * 0.35));
     // The distance stops at three quarters: below it the near buildings' edge came in to
     // a couple of blocks for little saved.
     expect(low.buildingDistance).toBe(Math.round(500 * 0.75));
-    expect(low.nearBuildingDistance).toBe(Math.round(low.buildingDistance * 0.32));
+    expect(low.nearBuildingDistance).toBe(Math.round(low.buildingDistance * 0.24));
     expect(low.secondaryDetails).toBe(false);
   });
 

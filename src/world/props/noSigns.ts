@@ -518,12 +518,17 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
   faceGeometry.setAttribute('aLit', faceLit);
   faceGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(packFlickerAttributes(flickerSpecs, 2), 2));
   group.add(faces);
-  // Shown as soon as the shared atlas is: at once after the first build, which loaded it.
-  const cancelPosters = whenAdAtlasReady((texture) => {
-    faceMaterial.uniforms.uPosters.value = texture;
-    faceMaterial.uniforms.uPosterReady.value = 1;
-  });
-  faceMaterial.addEventListener('dispose', cancelPosters);
+  // Asked for once the boards are drawn, not once they are built: the shader warm-up builds
+  // some at start-up that never are, and its 600 KB of posters came down with the first map
+  // tiles, on the same connection. Shown as soon as the shared atlas is in.
+  let cancelPosters: (() => void) | null = null;
+  faces.onBeforeRender = () => {
+    cancelPosters ??= whenAdAtlasReady((texture) => {
+      faceMaterial.uniforms.uPosters.value = texture;
+      faceMaterial.uniforms.uPosterReady.value = 1;
+    });
+  };
+  faceMaterial.addEventListener('dispose', () => cancelPosters?.());
 
   const glowGeometry = new THREE.PlaneGeometry(1, 1);
   glowGeometry.setAttribute('aSignColor', new THREE.InstancedBufferAttribute(colors, 3));

@@ -964,16 +964,17 @@ export function getOrCreateRoadMaterial(
   if (cached) return cached;
 
   const style = ROAD_STYLES[styleKey];
+  const laidOnGround = !elevated && styleKey !== 'pier';
   const material = new THREE.ShaderMaterial({
     // On the ground: pulled clear of the terrain it lies on, like every surface laid there
     // (GROUND_SURFACE_PULL). A pier is a deck over the water whichever variant draws it.
-    vertexShader: !elevated && styleKey !== 'pier'
-      ? withGroundSurfacePull(ROAD_VERTEX_SHADER)
+    vertexShader: laidOnGround
+      ? ROAD_VERTEX_SHADER
       : withLogDepthBias(ROAD_VERTEX_SHADER, styleKey === 'paint'
         // Paint lies on the surface it marks, a deck's included, which writes depth.
         ? DEPTH_BIAS.decal
         : styleKey === 'path' || styleKey === 'paved' ? PAVEMENT_DECK_DEPTH_BIAS : DEPTH_BIAS.surface),
-    fragmentShader: ROAD_FRAGMENT_SHADER,
+    fragmentShader: laidOnGround ? withGroundSurfacePull(ROAD_FRAGMENT_SHADER) : ROAD_FRAGMENT_SHADER,
     // THREE.UniformsLib.fog supplies fogColor/fogDensity — for built-in material
     // types WebGLPrograms auto-merges that in, but for a plain ShaderMaterial the
     // renderer's per-frame uniform cache is just `material.uniforms` verbatim, so

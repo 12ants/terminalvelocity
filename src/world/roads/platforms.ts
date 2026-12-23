@@ -24,7 +24,7 @@
 import * as THREE from 'three';
 
 import { coverFootprint } from '@/world/buildings/footprintBoxes';
-import { withGroundSurfacePull } from '@/world/render/depthBias';
+import { applyGroundSurfacePull } from '@/world/render/depthBias';
 import { createSpatialGrid } from '@/world/spatialGrid';
 import { railHeadLift } from '@/world/rails/railGeometry';
 import type { LocalPoint, WorldPlaza, WorldRailway, WorldRoad } from '@/world/types';
@@ -333,12 +333,7 @@ export function platformMarkingsGeometry(
 /** The markings' material: their own colours, pulled toward the camera as the paving under
  * them is (depthBias.ts), or the paving, pulled, would draw over them from a few metres off. */
 export function createPlatformMarkingMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = withGroundSurfacePull(shader.vertexShader);
-  };
-  material.customProgramCacheKey = () => 'platform-markings';
-  return material;
+  return applyGroundSurfacePull(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
 }
 
 /** Up, for the boxes' turn about it. */
