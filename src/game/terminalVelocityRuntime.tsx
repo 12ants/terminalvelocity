@@ -46,6 +46,7 @@ import { cancelSoon, scheduleSoon } from '@/performance/scheduleSoon';
 import { startPlaceElevation, startSnapshotElevation } from '@/world/providers/snapshotGround';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
+import { regionAt, setWorldRegion } from '@/world/region';
 import { createLandmarkLayer, type LandmarkLayer } from '@/world/landmarks/landmarkLayer';
 import { CORNER_REACH, fogOpaqueDepth } from '@/world/render/fogCull';
 import { createSkyEnvironment, skyEnvironmentHours } from '@/world/render/skyEnvironment';
@@ -2721,6 +2722,7 @@ function WorldScene({
     scene.environment = skyEnvironment.texture;
     let skyEnvironmentHoursShown = Number.NaN;
 
+    setWorldRegion(regionAt(WORLD_ORIGIN));
     const world = createThreeWorld(scene);
     worldRef.current = world;
     const syncLandmarkSuppression = (triggerWorldRebuild = true) => {

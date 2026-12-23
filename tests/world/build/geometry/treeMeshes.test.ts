@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createTreeInstances } from '@/world/build/geometry/treeMeshes';
 import { TREE_CROWN_SHAPES, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
-const FORMS: TreeForm[] = ['spruce', 'pine', 'broadleaf', 'birch'];
+const FORMS: TreeForm[] = ['spruce', 'pine', 'broadleaf', 'birch', 'palm', 'cypress', 'umbrella'];
 const tree = (form: TreeForm, index: number): TreePlacement => ({
   x: index * 10, y: 3, z: 0, kind: form === 'spruce' || form === 'pine' ? 'needleleaf' : 'broadleaf', form,
   height: 12, radius: 3, yaw: index, tint: (index * 0.37) % 1,
