@@ -13,7 +13,8 @@
  * - **A light per fragment.** Every MeshStandardMaterial and the shared road and facade
  *   shaders (dynamicLightsContribution) light by every spot light in the scene, so the
  *   count is fixed and small, and a lamp switched off by day is intensity 0, never
- *   removed: a change in the number of lights recompiles every program in the scene.
+ *   removed one at a time: a change in the number of lights needs another program for
+ *   every material. nightLights.ts takes all the spotlights out together by day.
  * - **A shadow pass per light.** Each shadow camera sees only LAMP_SHADOW_LAYER, which the
  *   runtime enables on the bodies that move (the player, the bus, the cars). The city does
  *   not move, so the lamps need not shade it, and a pass over the whole city per lamp

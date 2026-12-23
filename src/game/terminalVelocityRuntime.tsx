@@ -114,6 +114,7 @@ import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, ty
 import { installLayeredShadowPasses, installStaticShadowCache, staticShadowCacheOf } from '@/world/render/layeredShadowPasses';
 import { propPoseRevision } from '@/world/props/propRegistry';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
+import { createNightLights, type NightLights } from '@/world/render/nightLights';
 import { createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
 import { samePostEffects } from '@/world/render/colorGrade';
 import { createPostPipeline, postPassSupported, type PostPipeline } from '@/world/render/postEffects';
@@ -2065,6 +2066,8 @@ function WorldScene({
   const lampRigRef = useRef<LampLightRig | null>(null);
   /** Fixed pool of real shadowless SpotLights shared across dynamic vehicles and trains. */
   const vehicleLightRigRef = useRef<VehicleLightRig | null>(null);
+  /** Every spotlight above, in the scene only while one is wanted (nightLights.ts). */
+  const nightLightsRef = useRef<NightLights | null>(null);
   /** The procedural car's headlight toggle (on by default, switched with L while driving). */
   const carHeadlightsRef = useRef(true);
   const busBrakingRef = useRef(false);
@@ -2745,6 +2748,16 @@ function WorldScene({
       postPipelineRef.current().withSceneTarget(() => { gl.compile(object, get().camera, scene); });
     };
     compileStagedRef.current = compileStaged;
+    const compileFor = (object: THREE.Object3D, lights: THREE.Scene) => {
+      postPipelineRef.current().withSceneTarget(() => { gl.compile(object, get().camera, lights); });
+    };
+    nightLightsRef.current = createNightLights({
+      scene,
+      spotlights: [...carModel.headlights, ...busModel.headlights, flashlight, ...lampRig.lights, ...vehicleLightRig.lights],
+      renderer: gl,
+      compile: compileFor,
+      lit: sceneLighting(control.timeOfDay, SUN_PATH).nightFactor > 0,
+    });
     programPrimerRef.current = createProgramPrimer(gl);
     world.setShaderWarmup(compileStaged);
     const removeCaptureAfterRender = addAfterEffect(() => {
@@ -3265,6 +3278,7 @@ function WorldScene({
       setShadowsEnabledRef.current(quality.shadows);
       sunRef.current.castShadow = quality.shadows;
       lampRigRef.current?.setShadows(quality.shadows);
+      nightLightsRef.current?.reset();
       const shadowConfig = shadowQualityFor(quality.shadowTier, true);
       const shadow = sunRef.current.shadow;
       shadow.mapSize.set(shadowConfig.mapSize, shadowConfig.mapSize);
@@ -5225,6 +5239,7 @@ function WorldScene({
       lampRigRef.current = null;
       vehicleLightRigRef.current?.dispose();
       vehicleLightRigRef.current = null;
+      nightLightsRef.current = null;
       landmarkLayer.dispose();
       landmarkLayerRef.current = null;
       if (scene.environment === skyEnvironment.texture) scene.environment = null;
@@ -5348,7 +5363,10 @@ function WorldScene({
       warmupState.phase = 'running';
       markLoadStage('warmup-start');
       sys('render', () => 'shader warm-up started');
-      const warmup = createShaderWarmup(compileStagedRef.current, controlRef.current.renderOptions);
+      const warmup = createShaderWarmup((object) => {
+        compileStagedRef.current(object);
+        nightLightsRef.current?.hold(object);
+      }, controlRef.current.renderOptions);
       warmupState.warmup = warmup;
       let first = true;
       const pumpWarmup = () => {
@@ -7516,6 +7534,16 @@ function WorldScene({
     const worldChanged = worldRevision !== shadowWorldRevisionRef.current;
     if (worldChanged) sys('render', () => `shadow map redrawn: world revision ${worldRevision} swapped in`);
     shadowWorldRevisionRef.current = worldRevision;
+    const nightLights = nightLightsRef.current;
+    if (nightLights) {
+      if (worldChanged) nightLights.refresh();
+      const torch = control.flashlight || (flashlightRef.current?.intensity ?? 0) > 0.01;
+      if (nightLights.update(nightFactorRef.current > 0 || torch, !behindCurtain)) {
+        sys('render', () => `night lights ${nightLights.lit() ? 'in' : 'out of'} the scene`);
+        // The lamps' shadow maps are drawn before the first frame that reads them.
+        shadowNeedsUpdateRef.current = true;
+      }
+    }
     const movedEnough = shadowTargetRef.current.distanceToSquared(shadowCandidateRef.current)
       > (appliedQualityRef.current?.shadowRecentre ?? SHADOW.recentreThresholdMeters) ** 2;
     // The bodies that move, redrawn under their casters whenever one has: walking,
