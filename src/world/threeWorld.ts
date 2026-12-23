@@ -1178,8 +1178,9 @@ interface SurfaceBuild {
   /** Ground/water fallback planes, which have to be re-anchored on commit. */
   anchored: THREE.Object3D[];
   roadMaterials: Map<string, THREE.ShaderMaterial>;
-  /** The build's water and shoreline-foam materials — one pair, shared by every water
-   * polygon in it — held here so the commit can start writing the clock into them. */
+  /** The build's water, shoreline-foam and shallows materials — one set, shared by every
+   * water polygon in it — held here so the commit can start writing the clock and the hour's
+   * light into them. */
   waterMaterials: THREE.Material[];
   bridgeColliders: BridgeCollider[];
   /** Ground layers cut on the elevation grid, shown only nearer than the fog's opaque
@@ -4320,7 +4321,7 @@ export function createThreeWorld(
       const waterMaterial = createWaterMaterial(effective.cinematicMaterials);
       const foamMaterial = createShorelineFoamMaterial();
       const shallowsMaterial = createShallowsMaterial();
-      stagedWaterMaterials.push(waterMaterial, foamMaterial);
+      stagedWaterMaterials.push(waterMaterial, foamMaterial, shallowsMaterial);
       for (let index = 0; index < nearbyWater.length; index += 1) {
         const whole = nearbyWater[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;

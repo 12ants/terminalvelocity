@@ -61,6 +61,13 @@ a `logs/` entry.
   looking down, through a Fresnel term on the rippling normal) but not the city: no
   `WebGLRenderTarget`/mirror-camera pass exists anywhere in this codebase yet, so
   buildings and lamps on the quay have no reflection.
+- From the light, water, buildings and greenery review
+  (2026-12-23, `docs/logs/2026-12-23-walls-and-shores-at-night.md`):
+  - **The sky has no clouds**: by day half of most frames is a plain gradient.
+  - **A shore is drawn across open water** south-east of Gamla Stan (about 18.079, 59.322):
+    a straight band of foam and shallows, probably where two mapped waters meet.
+  - **A gravel path away from the lamps is pale at night**: it takes the whole flat fill,
+    which is set for asphalt.
 - Water sheets have no vertex wave motion. They come from a `ShapeGeometry` with a handful
   of triangles, so there is nothing to displace — doing it properly means tessellating
   them, with its own cost.

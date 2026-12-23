@@ -919,7 +919,7 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // roof as the near tier's roofs are.
     vec3 color = (roof
       ? shadeRoof(albedo, vWorldNormal, shadowMask)
-      : shadeSurfaceWith(albedo, vWorldNormal, shadowMask, vViewPosition, uWallSunResponse)) + emissive;
+      : shadeSurfaceWith(albedo, vWorldNormal, shadowMask, vViewPosition, uWallSunResponse, wallNightShare(vSkyPos.y))) + emissive;
     gl_FragColor = vec4(color, 1.0);
     // Fogged as each tier's own is: a facade before its tone mapping, a MeshStandardMaterial
     // roof after (Three's fog_fragment comes after colorspace_fragment). Mixed in linear light,

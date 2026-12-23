@@ -166,6 +166,25 @@ const LAMP_WALL_FADE = [4, 12] as const;
  * this. */
 const LAMP_UNDER_FADE = [-4, -2] as const;
 
+/**
+ * Share of the flat night fill (SceneLighting.nightFill) a wall takes at its foot, and past
+ * the storeys a street lamp reaches. The fill is set for asphalt, the darkest large surface
+ * in the world, and walls are several times paler: at the full fill every facade stood
+ * brighter at midnight than at noon, evenly up to the top of a tower, round windows that
+ * were dark. A lamp hangs near 5m and throws its light down, so a wall catches it round the
+ * first storeys and the sky's own light is all that is left above the fifth.
+ */
+export const WALL_FILL_FOOT = 0.15;
+export const WALL_FILL_TOP = 0.02;
+/** Metres over a wall's foot between which the one gives way to the other. */
+export const WALL_FILL_FADE = [2, 18] as const;
+/**
+ * Share of the night sky's ambient a wall takes at full night. That ambient is lifted, like
+ * the fill, to keep dark things readable (the ground, trees, vehicles: SKY_STOPS in
+ * timeOfDay.ts), and on pale plaster alone it still drew a tower as though it were floodlit.
+ */
+export const WALL_NIGHT_SKY = 0.3;
+
 const glslFloat = (value: number) => value.toFixed(4);
 
 /**
@@ -287,11 +306,24 @@ ${LAMP_LIGHT_PARS_GLSL}
    * which is exactly zero whenever the fill and the pools are, so daytime fragments skip
    * the position rebuild and the fetch altogether.
    */
-  vec3 nightStreetLight(vec3 viewPosition, vec3 normal) {
+  vec3 nightStreetLight(vec3 viewPosition, vec3 normal, float fillShare) {
     if (uNightFactor <= 0.0) return uNightFill;
     vec3 worldPosition = lampWorldPosition(viewPosition);
     float covered = lampCoverage(worldPosition.xz);
-    return uNightFill * (1.0 - covered * ${glslFloat(1 - LAMP_FILL_FLOOR)}) + lampPoolLight(worldPosition, normal);
+    return uNightFill * fillShare * (1.0 - covered * ${glslFloat(1 - LAMP_FILL_FLOOR)}) + lampPoolLight(worldPosition, normal);
+  }
+  vec3 nightStreetLight(vec3 viewPosition, vec3 normal) {
+    return nightStreetLight(viewPosition, normal, 1.0);
+  }
+
+  /** The shares of the sky's ambient (x) and of the flat fill (y) a wall takes, by metres
+   * over its foot: see WALL_NIGHT_SKY and WALL_FILL_FOOT. By day the first is exactly 1 and
+   * there is no fill to share. */
+  vec2 wallNightShare(float height) {
+    return vec2(
+      mix(1.0, ${glslFloat(WALL_NIGHT_SKY)}, uNightFactor),
+      mix(${glslFloat(WALL_FILL_FOOT)}, ${glslFloat(WALL_FILL_TOP)},
+        smoothstep(${glslFloat(WALL_FILL_FADE[0])}, ${glslFloat(WALL_FILL_FADE[1])}, height)));
   }
 
   /**
@@ -346,19 +378,20 @@ ${LAMP_LIGHT_PARS_GLSL}
     return result;
   }
 
-  vec3 shadeSurfaceWith(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition, float sunResponse);
+  vec3 shadeSurfaceWith(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition, float sunResponse, vec2 nightShare);
   vec3 shadeSurface(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition) {
-    return shadeSurfaceWith(albedo, worldNormal, shadowMask, viewPosition, uSunResponse);
+    return shadeSurfaceWith(albedo, worldNormal, shadowMask, viewPosition, uSunResponse, vec2(1.0));
   }
 /** shadeSurface with the sun's response given per fragment rather than per material: the
  * skyline draws walls (side-lit, as the facades) and roofs (as the MeshStandardMaterial
- * roofs) in one draw. */
-  vec3 shadeSurfaceWith(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition, float sunResponse) {
+ * roofs) in one draw. The night's shares as well: a wall takes less of its light than the
+ * ground does (wallNightShare). */
+  vec3 shadeSurfaceWith(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition, float sunResponse, vec2 nightShare) {
     vec3 normal = normalize(worldNormal);
     // uNightFill and the lamp pools stand in for street lighting (see
     // SceneLighting.nightFill and nightStreetLight) and are zero during the day.
-    vec3 ambient = mix(uGroundColor, uSkyColor, normal.y * 0.5 + 0.5) * uAmbientIntensity
-      + nightStreetLight(viewPosition, normal);
+    vec3 ambient = mix(uGroundColor, uSkyColor, normal.y * 0.5 + 0.5) * uAmbientIntensity * nightShare.x
+      + nightStreetLight(viewPosition, normal, nightShare.y);
     float ndl = max(dot(normal, normalize(uSunDirection)), 0.0);
     // uSunResponse is per material, not per frame — see the note on it in
     // createSceneLightingUniforms. Roads and the ground leave it at 1 so they stay lit
@@ -376,10 +409,10 @@ ${LAMP_LIGHT_PARS_GLSL}
 
   /** Cell-shaded (toon) version of shadeSurface: quantizes the NdotL into discrete bands
    * for a stylized look. Uses 4 bands: shadow, dark, mid, bright. */
-  vec3 shadeSurfaceCelWith(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition, float sunResponse) {
+  vec3 shadeSurfaceCelWith(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition, float sunResponse, vec2 nightShare) {
     vec3 normal = normalize(worldNormal);
-    vec3 ambient = mix(uGroundColor, uSkyColor, normal.y * 0.5 + 0.5) * uAmbientIntensity
-      + nightStreetLight(viewPosition, normal);
+    vec3 ambient = mix(uGroundColor, uSkyColor, normal.y * 0.5 + 0.5) * uAmbientIntensity * nightShare.x
+      + nightStreetLight(viewPosition, normal, nightShare.y);
     float ndl = max(dot(normal, normalize(uSunDirection)), 0.0);
     // Quantize NdotL into 4 bands for cel shading
     float ndlCel = step(0.2, ndl) + step(0.5, ndl) + step(0.8, ndl); // 0, 1, 2, or 3
@@ -390,6 +423,6 @@ ${LAMP_LIGHT_PARS_GLSL}
   }
 
   vec3 shadeSurfaceCel(vec3 albedo, vec3 worldNormal, float shadowMask, vec3 viewPosition) {
-    return shadeSurfaceCelWith(albedo, worldNormal, shadowMask, viewPosition, uSunResponse);
+    return shadeSurfaceCelWith(albedo, worldNormal, shadowMask, viewPosition, uSunResponse, vec2(1.0));
   }
 `;

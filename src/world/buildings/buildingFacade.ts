@@ -1153,9 +1153,10 @@ ${ORNAMENT_BIT_GLSL}
     albedo *= 1.0 - groundContact * 0.3;
 
     float shadowMask = getShadowMask();
+    vec2 nightShare = wallNightShare(vLocalPos.y - ${WALL_BASE_SINK.toFixed(1)});
     vec3 color = uCelShaded > 0.5
-      ? shadeSurfaceCel(albedo, vWorldNormal, shadowMask, vViewPosition)
-      : shadeSurface(albedo, vWorldNormal, shadowMask, vViewPosition);
+      ? shadeSurfaceCelWith(albedo, vWorldNormal, shadowMask, vViewPosition, uSunResponse, nightShare)
+      : shadeSurfaceWith(albedo, vWorldNormal, shadowMask, vViewPosition, uSunResponse, nightShare);
     color += emissive;
     gl_FragColor = vec4(color, 1.0);
 
