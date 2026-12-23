@@ -40,6 +40,9 @@ export type GroundDetail = 'low' | 'coarse' | 'fine' | 'ultra';
 export type LightingModel = 'simple' | 'full';
 /** How often the generated benches and bins stand along a street (streetFurniture.ts). */
 export type PropDensity = 'sparse' | 'normal' | 'dense';
+/** How finely the sculptures at the map's artworks are modelled (props/artworks.ts): not at
+ * all, their masses in a few facets, rounded with a second material, or fully ornamented. */
+export type ArtworkComplexity = 'off' | 'simple' | 'detailed' | 'intricate';
 /** The frame's resolution as a share of the tier's pixel ratio: fixed, or moved by the
  * render budget (renderBudget.ts) between 35% and 100%. */
 export type ResolutionScale = 'dynamic' | 0.5 | 0.75 | 1;
@@ -84,6 +87,7 @@ export interface RenderOptions {
   groundDetail: GroundDetail;
   lighting: LightingModel;
   propDensity: PropDensity;
+  artworks: ArtworkComplexity;
   resolution: ResolutionScale;
   /** Changing it rebuilds nothing: the runtime hands it to the post pass alone. */
   antialias: Antialiasing;
@@ -137,7 +141,7 @@ export const GRASS_AVAILABLE = false;
 export type QualityPreset = Pick<RenderOptions,
   | 'cinematicMaterials' | 'facadeDetails' | 'lampLight' | 'shadows' | 'shadowResolution'
   | 'drawDistance' | 'detailDistance' | 'facadeDistance' | 'distantBuildings' | 'groundDetail'
-  | 'lighting' | 'streetFurniture' | 'propDensity' | 'resolution' | 'celShaded' | 'antialias'>;
+  | 'lighting' | 'streetFurniture' | 'propDensity' | 'artworks' | 'resolution' | 'celShaded' | 'antialias'>;
 
 /** Each tier as it drew before the options were its own: Performance, the default since
  * 2026-11-29, has no shadow map, no baked lamp light and no cinematic materials, sees as
@@ -147,7 +151,7 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
     drawDistance: 'near', detailDistance: 'near', facadeDistance: 'near', distantBuildings: 'simple',
     groundDetail: 'low', lighting: 'simple',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
+    streetFurniture: true, propDensity: 'normal', artworks: 'simple', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
   },
   balanced: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
@@ -156,13 +160,13 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     // FXAA, not MSAA, since 2026-12-14: four samples a pixel were most of the frame at Nacka
     // (0.9 fps against 3.1 under SwiftShader), for edges the PS2 look's hard pixels and
     // dither mostly hide anyway. High keeps them.
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
+    streetFurniture: true, propDensity: 'normal', artworks: 'detailed', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
   },
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
     drawDistance: 'far', detailDistance: 'far', facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'ultra', lighting: 'full',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
+    streetFurniture: true, propDensity: 'normal', artworks: 'intricate', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
   },
 };
 
@@ -179,9 +183,8 @@ export function matchesQualityPreset(options: RenderOptions): boolean {
   return PRESET_KEYS.every((key) => options[key] === preset[key]);
 }
 
-/** The real ground with no landuse relief over it, since 2026-11-29: the mounds were made-up
- * heights over a surveyed ground that already has the hills, and their banks a seam at every
- * polygon edge. The relief is still a choice (Height differences); DEFAULT_TERRAIN_SETTINGS
+/** The flat world (Hills at Flat, since 2026-12-23) with no landuse relief on it, off since
+ * 2026-11-29: the mounds are made-up heights, and their banks a seam at every polygon edge. The relief is still a choice (Height differences); DEFAULT_TERRAIN_SETTINGS
  * stays the relief's own settings for when it is on. */
 const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: false };
 
@@ -219,6 +222,7 @@ const CHOICES = {
   groundDetail: ['low', 'coarse', 'fine', 'ultra'],
   lighting: ['simple', 'full'],
   propDensity: ['sparse', 'normal', 'dense'],
+  artworks: ['off', 'simple', 'detailed', 'intricate'],
   resolution: ['dynamic', 0.5, 0.75, 1],
   antialias: ['off', 'fxaa', 'msaa2', 'msaa4'],
 } as const satisfies Partial<Record<keyof QualityPreset, readonly unknown[]>>;
@@ -266,8 +270,6 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  * is changed, so a stored value that was the default of its day says nothing about what the
  * player wanted; the stamp says which defaults a payload was written under.
  *
- * - Before 1: Hills defaulted to Flat (2026-11-07 to 2026-11-28), so an unstamped Flat is
- *   read as the default of this day. A Flat stored with a stamp is the player's own.
  * - Before 2: quality defaulted to Balanced (until 2026-11-29), so a Balanced stored before
  *   then is read as Performance, today's default, with everything Performance sets. A
  *   Balanced stored since is a choice.
@@ -284,8 +286,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   moved onto Low, the tiers' grid since.
  * - Before 7: Balanced antialiased with MSAA 4x (until 2026-12-14), so a Balanced payload
  *   that matches its tier but for MSAA 4x moves onto FXAA, the tier's since.
+ * - Before 8: Hills defaulted to Real (2026-11-28 to 2026-12-23), so a Real stored before
+ *   then is read as Flat, today's default. Gentle and Steep were picked, and stay.
  */
-export const RENDER_OPTIONS_REVISION = 7;
+export const RENDER_OPTIONS_REVISION = 8;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -295,9 +299,6 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     let options = normalizeRenderOptions(raw);
     const stamp = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).revision : undefined;
     const revision = typeof stamp === 'number' && Number.isFinite(stamp) ? stamp : 0;
-    if (revision < 1 && options.terrain.elevation === 0) {
-      options.terrain = { ...options.terrain, elevation: DEFAULT_TERRAIN_SETTINGS.elevation };
-    }
     if (revision < 2 && options.quality === 'balanced') options = applyQualityPreset(options, 'performance');
     if (revision < 3 && options.terrain.enabled) {
       options.terrain = { ...options.terrain, enabled: DEFAULT_GROUND.enabled };
@@ -319,6 +320,9 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     if (revision < 7 && options.quality === 'balanced' && options.antialias === 'msaa4'
       && matchesQualityPreset({ ...options, antialias: QUALITY_PRESETS.balanced.antialias })) {
       options.antialias = QUALITY_PRESETS.balanced.antialias;
+    }
+    if (revision < 8 && options.terrain.elevation === 1) {
+      options.terrain = { ...options.terrain, elevation: DEFAULT_GROUND.elevation };
     }
     return options;
   } catch {
@@ -365,6 +369,9 @@ export interface GroundGridSpec {
   innerCellSize?: number;
   innerZoom?: number;
   innerReach?: number;
+  /** Raised from the map's own height tags (terrain/taggedHeights.ts), not from terrain
+   * tiles. Its outer grid alone: a smooth hill gains nothing from a finer patch. */
+  tagged?: true;
 }
 
 /**
@@ -373,8 +380,20 @@ export interface GroundGridSpec {
  */
 export function groundGridSpecFor(options: Pick<RenderOptions, 'groundDetail' | 'terrain'>): GroundGridSpec | null {
   if (!(options.terrain.elevation > 0)) return null;
-  if (options.groundDetail === 'low') return { outerCellSize: LOW_ELEVATION_CELL_SIZE };
-  if (options.groundDetail === 'coarse') {
+  if (options.terrain.heights === 'osm') {
+    const { outerCellSize } = surveyGridSpecFor(options.groundDetail);
+    return { outerCellSize: Math.min(outerCellSize, TAGGED_MAX_CELL_SIZE), tagged: true };
+  }
+  return surveyGridSpecFor(options.groundDetail);
+}
+
+/** Low's 64 m cells are wider than a tagged hill's top: grading the streets on them took a
+ * third off it, and the tag put back stood up as a step. */
+const TAGGED_MAX_CELL_SIZE = COARSE_ELEVATION_CELL_SIZE;
+
+function surveyGridSpecFor(groundDetail: RenderOptions['groundDetail']): GroundGridSpec {
+  if (groundDetail === 'low') return { outerCellSize: LOW_ELEVATION_CELL_SIZE };
+  if (groundDetail === 'coarse') {
     return {
       outerCellSize: COARSE_ELEVATION_CELL_SIZE,
       innerCellSize: COARSE_INNER_ELEVATION_CELL_SIZE,
@@ -384,7 +403,7 @@ export function groundGridSpecFor(options: Pick<RenderOptions, 'groundDetail' | 
       innerReach: ELEVATION_COARSE_INNER_REACH,
     };
   }
-  if (options.groundDetail === 'ultra') {
+  if (groundDetail === 'ultra') {
     return {
       outerCellSize: ELEVATION_CELL_SIZE,
       innerCellSize: ULTRA_ELEVATION_CELL_SIZE,

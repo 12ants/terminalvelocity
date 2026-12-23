@@ -90,3 +90,6 @@ anything finished moves to [`progress/`](../progress/README.md) and gets a `logs
 - **Ultra ground is not baked** (2026-12-22, [log](../logs/2026-12-22-precomputed-ground.md)):
   its z14 tiles are not committed, so High still decodes and grades live. Committing them for
   the six places would let the same script bake it.
+- **Roads first, 2026-12-23** ([log](../logs/2026-12-23-roads-first-loading.md)): left: a
+  hardware capture of the first load, whose `built` mark moved later under SwiftShader while
+  the curtain lifts at the same time; and High's 8 m ground still ends its roads at 1600 m.

@@ -220,6 +220,15 @@ export interface WorldPlace {
   canopy?: PlaceRect;
 }
 
+/** A point OpenStreetMap gives a height: its node's `ele` tag. */
+export interface WorldHeightTag {
+  id: string;
+  point: LocalPoint;
+  /** Metres over the sea, as tagged. */
+  ele: number;
+  name?: string;
+}
+
 export interface WorldData {
   source: WorldSource;
   /** The precomputed area file this snapshot was read from, by its content: what the surfaces
@@ -241,6 +250,9 @@ export interface WorldData {
   /** Squares and platforms (WorldPlaza). Absent is none: every older fixture and cached
    * area. */
   plazas?: WorldPlaza[];
+  /** Points whose height is in the map (WorldHeightTag). Absent is none: every older fixture
+   * and cached area. */
+  heights?: WorldHeightTag[];
   /** The ground under the snapshot (terrain/elevation.ts), when it could be loaded. Absent
    * is the flat world: every fixture, the preview grid, and a load whose elevation tiles
    * all failed. Never written into the precomputed area JSON, which is attached to it

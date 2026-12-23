@@ -152,7 +152,7 @@ describe('treeProps', () => {
 
   it('pairs each tree with its own trunk and its own crown', () => {
     const group = batch([
-      { name: 'world:trees:needleleaf', count: 2 },
+      { name: 'world:trees:spruce', count: 2 },
       { name: 'world:trees:broadleaf', count: 1 },
       { name: 'world:trees:trunks', count: 3 },
     ]);
@@ -162,19 +162,19 @@ describe('treeProps', () => {
     // Trunks run in placement order; crowns run per leaf type, which is the whole reason
     // trees cannot go through the uniform path the other batches use.
     expect(props[0].parts.map((part) => [part.mesh.name, part.index])).toEqual([
-      ['world:trees:trunks', 0], ['world:trees:needleleaf', 0],
+      ['world:trees:trunks', 0], ['world:trees:spruce', 0],
     ]);
     expect(props[1].parts.map((part) => [part.mesh.name, part.index])).toEqual([
       ['world:trees:trunks', 1], ['world:trees:broadleaf', 0],
     ]);
     expect(props[2].parts.map((part) => [part.mesh.name, part.index])).toEqual([
-      ['world:trees:trunks', 2], ['world:trees:needleleaf', 1],
+      ['world:trees:trunks', 2], ['world:trees:spruce', 1],
     ]);
   });
 
   it('keeps the crown ordering right even when a distant tree is skipped', () => {
     const group = batch([
-      { name: 'world:trees:needleleaf', count: 2 },
+      { name: 'world:trees:spruce', count: 2 },
       { name: 'world:trees:trunks', count: 2 },
     ]);
     const trees = [
@@ -252,14 +252,13 @@ describe('mappedObjectProps', () => {
   });
 
   it('groups the kinds that share one mesh', () => {
-    const group = batch([{ name: 'world:objects:artwork', count: 3 }]);
+    const group = batch([{ name: 'world:objects:fountain', count: 2 }]);
     const props = mappedObjectProps(group, [
-      object('a', 'artwork', 0),
-      object('s', 'statue', 2),
-      object('c', 'sculpture', 4),
+      object('f', 'fountain', 0),
+      object('d', 'drinking_water', 2),
     ], 0, 0);
-    expect(props).toHaveLength(3);
-    expect(props.every((prop) => prop.kind === 'small-furniture')).toBe(true);
+    expect(props).toHaveLength(2);
+    expect(props.every((prop) => prop.kind === 'fountain')).toBe(true);
   });
 });
 

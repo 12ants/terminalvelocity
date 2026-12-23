@@ -1341,6 +1341,7 @@ export async function resolveWorldData(
 
 function describeGroundGrid(ground: number | GroundGridSpec): string {
   if (typeof ground === 'number') return `${ground}m grid`;
+  if (ground.tagged) return `${ground.outerCellSize}m grid from the map's height tags`;
   if (ground.innerCellSize === undefined) return `${ground.outerCellSize}m grid`;
   return `${ground.innerCellSize}/${ground.outerCellSize}m z${ground.innerZoom} grid`;
 }
@@ -1348,6 +1349,7 @@ function describeGroundGrid(ground: number | GroundGridSpec): string {
 function groundGridKey(ground: number | GroundGridSpec | null): string | null {
   if (ground === null) return null;
   if (typeof ground === 'number') return `${ground}`;
+  if (ground.tagged) return `osm${ground.outerCellSize}`;
   if (ground.innerCellSize === undefined) return `${ground.outerCellSize}`;
   return `${ground.outerCellSize}x${ground.innerCellSize}z${ground.innerZoom}`;
 }
@@ -1376,6 +1378,7 @@ export function snapshotCacheKey(baseKey: string, ground: number | GroundGridSpe
   if (typeof ground === 'number') {
     return ground === ELEVATION_CELL_SIZE ? baseKey : `${baseKey}:ground${ground}`;
   }
+  if (ground.tagged) return `${baseKey}:osm${ground.outerCellSize}`;
   if (
     ground.outerCellSize === ELEVATION_CELL_SIZE
     && ground.innerCellSize === FINE_ELEVATION_CELL_SIZE
@@ -3210,7 +3213,7 @@ function WorldScene({
       sys('render', () => `render options: ${options.quality}, PS2 look ${options.retro ? 'on' : 'off'}, `
         + `shadows ${options.shadows} (${options.shadowResolution}), lamp light ${options.lampLight}, lighting ${options.lighting}, `
         + `distance ${options.drawDistance}/${options.detailDistance}, ground ${options.groundDetail}, props ${options.streetFurniture ? options.propDensity : 'none'}, `
-        + `Hills ${options.terrain.elevation}, resolution ${options.resolution}`);
+        + `Hills ${options.terrain.elevation} (${options.terrain.heights}), resolution ${options.resolution}`);
       physicsDebugRef.current?.setVisible(options.physicsWireframe && isDevModeEnabled());
       // Hills up from 0 over a snapshot loaded flat: there is no ground in it to raise, so
       // the same place is loaded again with its ground, in place once a world is showing.

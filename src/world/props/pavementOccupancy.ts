@@ -39,13 +39,13 @@
  * every lamp candidate asks several questions, tens of thousands of times a build.
  */
 import type { WorldObject } from '@/world/types';
-import { TREE_CROWN_SHAPES, type TreeKind, type TreePlacement } from '@/world/terrain/vegetation';
+import { TREE_CROWN_SHAPES, treeFormOf, type TreePlacement } from '@/world/terrain/vegetation';
 
 type OccupantKind = 'tree' | 'signal' | 'shelter' | 'lamp' | 'deck-lamp' | 'post_box' | 'billboard' | 'object' | 'parked-car' | 'door';
 
 /** A tree's crown as drawn, in metres above the ground the tree stands on. */
 interface Crown {
-  kind: TreeKind;
+  outline: 'cone' | 'ellipsoid';
   bottom: number;
   /** A broadleaf's ellipsoid centre, where it is widest. A cone is widest at its bottom. */
   centre: number;
@@ -111,7 +111,7 @@ const keyOf = (cellX: number, cellZ: number) => (cellZ + CELL_KEY_OFFSET) * CELL
  */
 function crownReachBelow(crown: Crown, height: number): number {
   if (height <= crown.bottom) return 0;
-  if (crown.kind === 'needleleaf' || height >= crown.centre) return crown.radius;
+  if (crown.outline === 'cone' || height >= crown.centre) return crown.radius;
   const below = (crown.centre - height) / (crown.centre - crown.bottom);
   return crown.radius * Math.sqrt(1 - below * below);
 }
@@ -119,24 +119,24 @@ function crownReachBelow(crown: Crown, height: number): number {
 /** How far a crown reaches out at exactly `height`, or zero outside its vertical extent. */
 function crownReachAt(crown: Crown, height: number): number {
   if (height <= crown.bottom || height >= crown.top) return 0;
-  if (crown.kind === 'needleleaf') return crown.radius * ((crown.top - height) / (crown.top - crown.bottom));
+  if (crown.outline === 'cone') return crown.radius * ((crown.top - height) / (crown.top - crown.bottom));
   const off = (height - crown.centre) / (crown.centre - crown.bottom);
   return crown.radius * Math.sqrt(Math.max(0, 1 - off * off));
 }
 
 /** A tree's crown as `createTreeInstances` draws it, from the one table both read. */
 function crownOf(tree: TreePlacement): Crown {
-  const shape = TREE_CROWN_SHAPES[tree.kind];
-  return tree.kind === 'needleleaf'
+  const shape = TREE_CROWN_SHAPES[treeFormOf(tree)];
+  return shape.outline === 'cone'
     ? {
-      kind: 'needleleaf',
+      outline: 'cone',
       bottom: tree.height * shape.base,
       centre: tree.height * shape.base,
       top: tree.height * (shape.base + shape.extent),
       radius: tree.radius,
     }
     : {
-      kind: 'broadleaf',
+      outline: 'ellipsoid',
       bottom: tree.height * (shape.base - shape.extent),
       centre: tree.height * shape.base,
       top: tree.height * (shape.base + shape.extent),
@@ -320,7 +320,7 @@ export class PavementOccupancy {
 
 /**
  * The pavement each kind of mapped object takes, from the sizes createObjectInstances draws
- * it at. Post boxes and trees are absent: the build adds those through their own placements,
+ * it at. Post boxes, trees and artworks are absent: the build adds those through their own placements,
  * which carry what the mailbox and tree batches actually drew. Anything else mapped
  * (an entrance, a shop) is a point on the map, not a thing on the pavement.
  */
@@ -331,9 +331,6 @@ const MAPPED_FOOTPRINTS: Readonly<Record<string, { radius: number; kind: Occupan
   // Not a 'lamp': createObjectInstances draws a surveyed one as a bare pole, with no head
   // and no pool in the light map, so a lit post kept away from it left that stretch dark.
   street_lamp: { radius: 0.15, kind: 'object', top: 4.2 },
-  artwork: { radius: 0.5, kind: 'object', top: 1.8 },
-  statue: { radius: 0.5, kind: 'object', top: 1.8 },
-  sculpture: { radius: 0.5, kind: 'object', top: 1.8 },
   waste_basket: { radius: 0.27, kind: 'object', top: 0.9 },
   bicycle_parking: { radius: 0.4, kind: 'object', top: 0.7 },
   bicycle_rental: { radius: 0.4, kind: 'object', top: 0.7 },

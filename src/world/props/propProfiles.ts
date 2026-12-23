@@ -300,7 +300,7 @@ export function benchColliders(): Collider[] {
   ];
 }
 
-/** Anything short and stubby the world scatters: bins, bollards, small artworks. */
+/** Anything short and stubby the world scatters: bins and bollards. */
 export function smallFurnitureColliders(radius: number, height: number): Collider[] {
   return [collider(box(radius, height / 2, radius), new THREE.Vector3(0, height / 2, 0))];
 }

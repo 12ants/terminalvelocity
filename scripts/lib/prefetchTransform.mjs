@@ -63,6 +63,7 @@ export function roundWorldData(data, precisionCm) {
     parks: data.parks.map((area) => ({ ...area, rings: area.rings.map((ring) => roundRing(ring, precisionMeters)) })),
     labels: data.labels.map((label) => ({ ...label, point: roundPoint(label.point, precisionMeters) })),
     objects: data.objects.map((object) => ({ ...object, point: roundPoint(object.point, precisionMeters) })),
+    ...(data.heights ? { heights: data.heights.map((tag) => ({ ...tag, point: roundPoint(tag.point, precisionMeters) })) } : {}),
     ...(data.railways ? { railways: data.railways.map((rail) => ({ ...rail, points: roundRing(rail.points, precisionMeters) })) } : {}),
     ...(data.plazas ? { plazas: data.plazas.map((plaza) => ({ ...plaza, rings: plaza.rings.map((ring) => roundRing(ring, precisionMeters)) })) } : {}),
   };

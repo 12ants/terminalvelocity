@@ -253,6 +253,8 @@ export interface ElevationLoadOptions {
   innerZoom?: number;
   innerReach?: number;
   innerCenter?: { x: number; z: number };
+  /** From the map's height tags, not from tiles: snapshotGround.ts takes these itself. */
+  tagged?: true;
 }
 
 function normalizeLoadOptions(

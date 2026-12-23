@@ -1,5 +1,6 @@
 import type {
   Antialiasing,
+  ArtworkComplexity,
   DistantBuildings,
   GroundDetail,
   LampLightBake,
@@ -36,6 +37,10 @@ const DISTANT: Choice<DistantBuildings>[] = [{ value: 'simple', label: 'Simple' 
 const PROPS: Choice<'none' | RenderOptions['propDensity']>[] = [
   { value: 'none', label: 'None' }, { value: 'sparse', label: 'Sparse' },
   { value: 'normal', label: 'Normal' }, { value: 'dense', label: 'Dense' },
+];
+const ARTWORKS: Choice<ArtworkComplexity>[] = [
+  { value: 'off', label: 'Off' }, { value: 'simple', label: 'Simple' },
+  { value: 'detailed', label: 'Detailed' }, { value: 'intricate', label: 'Intricate' },
 ];
 const RESOLUTION: Choice<ResolutionScale>[] = [
   { value: 'dynamic', label: 'Auto' }, { value: 0.5, label: '50%' }, { value: 0.75, label: '75%' }, { value: 1, label: '100%' },
@@ -83,6 +88,9 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
         value={renderOptions.streetFurniture ? renderOptions.propDensity : 'none'}
         onPick={(props) => set(props === 'none' ? { streetFurniture: false } : { streetFurniture: true, propDensity: props })}
       />
+      {renderOptions.streetFurniture ? (
+        <ChoiceRow label="Artworks" hint="how elaborate the sculptures at the map’s art points are" choices={ARTWORKS} value={renderOptions.artworks} onPick={(artworks) => set({ artworks })} />
+      ) : null}
       <ChoiceRow label="Resolution" hint="auto follows the frame rate" choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
       <ChoiceRow label="Antialiasing" hint="FXAA: a cheap blur on edges; MSAA: sampled edges, sharper and costlier" choices={ANTIALIAS} value={renderOptions.antialias} onPick={(antialias) => set({ antialias })} />
       <ChoiceRow label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />

@@ -1,0 +1,325 @@
+/**
+ * The trees, as instances: a trunk mesh every tree has one of, and a crown mesh a form
+ * (vegetation.ts' TreeForm), each modelled once and turned, squashed, leant and coloured
+ * per tree. A crown is modelled inside the unit outline its form has in TREE_CROWN_SHAPES,
+ * since the lamps, the pavement and the camera measure trees by that outline and a bough
+ * past it would hang in what they had found clear.
+ */
+import * as THREE from 'three';
+
+import { TREE_CROWN_SHAPES, treeFormOf, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
+
+/** Multi-stop foliage palettes, mixed per instance by a tree's own `tint` so a stand
+ * reads as a mix of ages rather than one repeated model. */
+const FOLIAGE: Readonly<Record<TreeForm, readonly number[]>> = {
+  spruce: [0x24432f, 0x2f5236, 0x3c633c, 0x4a6c40],
+  pine: [0x3b5a3f, 0x4a6a45, 0x5c7848, 0x6b8050],
+  broadleaf: [0x446c34, 0x568040, 0x719648, 0x8a9a40, 0xa17a3c],
+  birch: [0x6a8f3f, 0x7d9f49, 0x95ab50, 0xb0a74a],
+};
+const BARK: Readonly<Record<TreeForm, readonly number[]>> = {
+  spruce: [0x3b2d22, 0x54443a],
+  // The upper trunk of a Scots pine, which is most of what shows under its crown.
+  pine: [0x7d4f33, 0xa0683f],
+  broadleaf: [0x453829, 0x6b5c4b],
+  birch: [0xb9b5aa, 0xdad6cb],
+};
+
+/** Trunk length over height: into the crown, never through its top. */
+const TRUNK_REACH: Readonly<Record<TreeForm, number>> = { spruce: 0.3, pine: 0.86, broadleaf: 0.64, birch: 0.8 };
+
+function samplePalette(
+  palette: readonly number[],
+  t: number,
+  out: THREE.Color,
+  scratchA: THREE.Color,
+  scratchB: THREE.Color,
+): THREE.Color {
+  const scaled = Math.max(0, Math.min(1, t)) * (palette.length - 1);
+  const index = Math.min(palette.length - 2, Math.floor(scaled));
+  scratchA.setHex(palette[index]);
+  scratchB.setHex(palette[index + 1]);
+  return out.copy(scratchA).lerp(scratchB, scaled - index);
+}
+
+/** Deterministic 0..1 hash from two tree scalars so per-instance variation needs no extra fields. */
+function treeHash(a: number, b: number, salt: number): number {
+  const s = Math.sin(a * 12.9898 + b * 78.233 + salt * 37.719) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+type Point = readonly [number, number, number];
+
+/** Triangles with a shade each corner, whose normals lean from the facet's own toward
+ * `centre`-outward: bare facets read as cut stone, and one smooth ball as a balloon. */
+class Foliage {
+  private readonly position: number[] = [];
+  private readonly normal: number[] = [];
+  private readonly color: number[] = [];
+
+  triangle(corners: readonly [Point, Point, Point], shades: readonly [number, number, number], centre: Point, soft: number): void {
+    const [a, b, c] = corners;
+    _face.set(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+      .cross(_edge.set(c[0] - a[0], c[1] - a[1], c[2] - a[2])).normalize();
+    corners.forEach((corner, index) => {
+      _out.set(corner[0] - centre[0], corner[1] - centre[1], corner[2] - centre[2]).normalize().multiplyScalar(soft)
+        .addScaledVector(_face, 1 - soft).normalize();
+      this.position.push(...corner);
+      this.normal.push(_out.x, _out.y, _out.z);
+      // Shade runs green a little less than red and blue: deep foliage is greener, not grey.
+      const shade = shades[index];
+      this.color.push(shade, Math.min(1, shade * 1.04), shade * 0.96);
+    });
+  }
+
+  build(): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.position, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3));
+    return geometry;
+  }
+}
+const _face = new THREE.Vector3();
+const _edge = new THREE.Vector3();
+const _out = new THREE.Vector3();
+
+/** Tiers of drooping boughs, each a ragged skirt with a dark underside, from y 0 to 1. */
+function createSpruceCrown(): THREE.BufferGeometry {
+  const foliage = new Foliage();
+  const tiers = 5;
+  const boughs = 5;
+  for (let tier = 0; tier < tiers; tier += 1) {
+    const from = tier / tiers;
+    const bottom = from * 0.94;
+    const top = Math.min(1, bottom + (tier === tiers - 1 ? 1 : 0.38 - 0.08 * from));
+    const reach = (1 - from) ** 0.88 * 0.98;
+    // Off the axis a touch, tier by tier, so the outline is not a turned chess piece.
+    const wander = 0.035 * (1 - from);
+    const x = Math.cos(tier * 2.4) * wander;
+    const z = Math.sin(tier * 2.4) * wander;
+    const crown: Point = [x, top, z];
+    const heart: Point = [x, bottom + 0.055, z];
+    const rim = Array.from({ length: boughs * 2 }, (_value, at): Point => {
+      const angle = (at / (boughs * 2)) * Math.PI * 2 + tier * 0.9;
+      const tip = at % 2 === 0;
+      const ragged = 1 - 0.14 * treeHash(tier, at, 1);
+      const out = (reach - wander) * (tip ? ragged : 0.66 * ragged);
+      // The tips hang below the notches between them.
+      return [x + Math.cos(angle) * out, bottom + (tip ? 0 : 0.05), z + Math.sin(angle) * out];
+    });
+    rim.forEach((point, at) => {
+      const next = rim[(at + 1) % rim.length];
+      const shadeOf = (index: number) => (index % 2 === 0 ? 1 : 0.7);
+      foliage.triangle([crown, next, point], [0.62, shadeOf(at + 1), shadeOf(at)], [x, bottom - 0.15, z], 0.35);
+      foliage.triangle([heart, point, next], [0.28, 0.45, 0.45], [x, top, z], 0.2);
+    });
+  }
+  return foliage.build();
+}
+
+interface Clump { at: Point; size: Point }
+
+/**
+ * Clumps of leaves on boughs' ends: each a few facets for its mass, and sprays of leaves
+ * standing off it, single triangles facing mostly outward. The sprays are what makes it a
+ * tree; the outline of the masses alone is that of a cut gem. Lit from the crown's middle
+ * out and dark beneath, as a crown shades itself, and pulled in to the unit ball.
+ */
+function leafClumps(foliage: Foliage, clumps: readonly Clump[], sprays: number, spraySize: number, salt: number): void {
+  const inside = (point: THREE.Vector3): Point => {
+    if (point.length() > 1) point.normalize();
+    return [point.x, point.y, point.z];
+  };
+  const shadeAt = (point: Point, own: number) =>
+    Math.min(1, (0.3 + 0.34 * Math.hypot(...point) + 0.2 * (point[1] + 1) / 2 + 0.24 * own));
+  const point = new THREE.Vector3();
+  const out = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const along = new THREE.Vector3();
+  clumps.forEach(({ at, size }, index) => {
+    const ball = new THREE.IcosahedronGeometry(1, 0);
+    ball.rotateX(index * 1.3 + salt).rotateY(index * 2.1);
+    const position = ball.getAttribute('position');
+    // Lit about a point below the clump, so its top is bright and its foot is not.
+    const centre: Point = [at[0] * 0.6, at[1] - size[1] * 0.5, at[2] * 0.6];
+    for (let face = 0; face < position.count; face += 3) {
+      const corners = [0, 1, 2].map((corner) => {
+        point.fromBufferAttribute(position, face + corner);
+        const own = (point.y + 1) / 2;
+        point.set(at[0] + point.x * size[0], at[1] + point.y * size[1], at[2] + point.z * size[2]);
+        const placed = inside(point);
+        return { placed, shade: shadeAt(placed, own) * 0.82 };
+      });
+      foliage.triangle(
+        [corners[0].placed, corners[1].placed, corners[2].placed],
+        [corners[0].shade, corners[1].shade, corners[2].shade], centre, 0.7,
+      );
+    }
+    ball.dispose();
+    for (let spray = 0; spray < sprays; spray += 1) {
+      const y = 1 - (1.75 * (spray + 0.5)) / sprays;
+      const angle = spray * 2.39996 + treeHash(index, spray, salt) * 1.4;
+      const wide = Math.sqrt(Math.max(0, 1 - y * y));
+      out.set(Math.cos(angle) * wide, y, Math.sin(angle) * wide);
+      side.set(-Math.sin(angle), 0.5 * (treeHash(spray, index, salt + 1) - 0.5), Math.cos(angle)).normalize();
+      // Lifted off the clump's face at the tip and tucked into it at the stalk.
+      along.crossVectors(out, side).multiplyScalar(-1).addScaledVector(out, 0.55).normalize();
+      const reach = spraySize * (0.75 + 0.5 * treeHash(spray, index, salt + 2));
+      const corner = (sideways: number, lengthways: number, shade: number) => {
+        point.set(
+          at[0] + out.x * size[0] * 0.93 + (side.x * sideways + along.x * lengthways) * reach,
+          at[1] + out.y * size[1] * 0.93 + (side.y * sideways + along.y * lengthways) * reach,
+          at[2] + out.z * size[2] * 0.93 + (side.z * sideways + along.z * lengthways) * reach,
+        );
+        const placed = inside(point);
+        return { placed, shade: shadeAt(placed, (y + 1) / 2) * shade };
+      };
+      const a = corner(-0.75, -0.4, 0.8);
+      const b = corner(0.75, -0.35, 0.9);
+      const c = corner(0.15, 0.95, 1.12);
+      // Wound to face outward whichever way round the three came out.
+      _face.subVectors(_edge.set(...b.placed), point.set(...a.placed));
+      const facing = _face.cross(_edge.set(...c.placed).sub(point)).dot(out) >= 0;
+      const order = facing ? [a, b, c] : [a, c, b];
+      foliage.triangle(
+        [order[0].placed, order[1].placed, order[2].placed],
+        [Math.min(1, order[0].shade), Math.min(1, order[1].shade), Math.min(1, order[2].shade)], centre, 0.75,
+      );
+    }
+  });
+}
+
+/** A round head of boughs, broadest just under the middle. */
+function createBroadleafCrown(): THREE.BufferGeometry {
+  const foliage = new Foliage();
+  const clumps: Clump[] = [
+    { at: [0.04, 0.5, -0.03], size: [0.46, 0.44, 0.46] },
+    { at: [0, -0.1, 0], size: [0.55, 0.6, 0.55] },
+  ];
+  for (let bough = 0; bough < 5; bough += 1) {
+    const angle = bough * ((Math.PI * 2) / 5) + 0.3 * treeHash(bough, 1, 2);
+    const y = -0.22 + 0.42 * treeHash(bough, 2, 3);
+    clumps.push({ at: [Math.cos(angle) * 0.53, y, Math.sin(angle) * 0.53], size: [0.42, 0.42, 0.42] });
+  }
+  leafClumps(foliage, clumps, 9, 0.24, 3);
+  return foliage.build();
+}
+
+/** Taller and looser: clumps up a spiral, the low ones hanging. */
+function createBirchCrown(): THREE.BufferGeometry {
+  const foliage = new Foliage();
+  const clumps = Array.from({ length: 7 }, (_value, index): Clump => {
+    const t = index / 6;
+    const angle = index * 2.2;
+    const out = 0.42 * (1 - t) ** 0.7;
+    const wide = 0.5 - 0.24 * t;
+    return { at: [Math.cos(angle) * out, -0.6 + 1.28 * t, Math.sin(angle) * out], size: [wide, 0.36 - 0.06 * t, wide] };
+  });
+  leafClumps(foliage, clumps, 9, 0.24, 5);
+  return foliage.build();
+}
+
+/** Flat pads of needles at different heights round the top of a bare trunk. */
+function createPineCrown(): THREE.BufferGeometry {
+  const foliage = new Foliage();
+  leafClumps(foliage, [
+    { at: [0.05, 0.62, 0], size: [0.55, 0.34, 0.52] },
+    { at: [0.42, 0.18, 0.2], size: [0.5, 0.25, 0.46] },
+    { at: [-0.4, 0.28, 0.24], size: [0.5, 0.26, 0.46] },
+    { at: [-0.08, 0.05, -0.46], size: [0.5, 0.23, 0.48] },
+    { at: [0.44, -0.42, -0.26], size: [0.4, 0.18, 0.38] },
+    { at: [-0.4, -0.6, 0.06], size: [0.4, 0.18, 0.36] },
+  ], 7, 0.2, 7);
+  return foliage.build();
+}
+
+const CROWNS: Readonly<Record<TreeForm, () => THREE.BufferGeometry>> = {
+  spruce: createSpruceCrown, pine: createPineCrown, broadleaf: createBroadleafCrown, birch: createBirchCrown,
+};
+
+/** Each crown as first modelled. A batch takes a copy, because a batch's geometry is
+ * disposed with its cell, and there are dozens of cells. */
+const modelled = new Map<TreeForm, THREE.BufferGeometry>();
+function crownGeometry(form: TreeForm): THREE.BufferGeometry {
+  let crown = modelled.get(form);
+  if (!crown) modelled.set(form, crown = CROWNS[form]());
+  return crown.clone();
+}
+
+/** A trunk with a flared foot, tapering all the way up, open where the crown hides it. The
+ * foot's 1.25 is the one treeTrunkRadius measures by. */
+function createTrunk(): THREE.BufferGeometry {
+  const rings: ReadonlyArray<readonly [number, number]> = [[1.25, 0], [0.92, 0.07], [0.74, 0.55], [0.42, 1]];
+  return new THREE.LatheGeometry(rings.map(([radius, y]) => new THREE.Vector2(radius, y)), 6);
+}
+
+/** Leant the same way as its trunk, or the two come apart. */
+function treeTurn(tree: TreePlacement, euler: THREE.Euler, out: THREE.Quaternion): THREE.Quaternion {
+  euler.set(
+    (treeHash(tree.tint, tree.yaw, 4) - 0.5) * 0.08,
+    tree.yaw,
+    (treeHash(tree.tint, tree.yaw, 5) - 0.5) * 0.08,
+    'YXZ',
+  );
+  return out.setFromEuler(euler);
+}
+
+/** One batch of trees: a draw for the trunks and one for each form among them. */
+export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'world:trees';
+  if (!trees.length) return group;
+
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const scale = new THREE.Vector3();
+  const color = new THREE.Color();
+  const from = new THREE.Color();
+  const to = new THREE.Color();
+
+  const batch = (name: string, geometry: THREE.BufferGeometry, roughness: number, vertexColors: boolean, count: number) => {
+    const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ roughness, vertexColors }), count);
+    mesh.name = `world:trees:${name}`;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+
+  for (const form of Object.keys(CROWNS) as TreeForm[]) {
+    const stand = trees.filter((tree) => treeFormOf(tree) === form);
+    if (!stand.length) continue;
+    const crowns = batch(form, crownGeometry(form), 0.92, true, stand.length);
+    const shape = TREE_CROWN_SHAPES[form];
+    stand.forEach((tree, index) => {
+      // Never past 1 across: a crown inside tree.radius cannot intrude on a lamp's clearance.
+      scale.set(
+        tree.radius * (0.8 + 0.2 * treeHash(tree.tint, tree.yaw, 1)),
+        tree.height * shape.extent * (0.88 + 0.12 * treeHash(tree.tint, tree.yaw, 3)),
+        tree.radius * (0.8 + 0.2 * treeHash(tree.tint, tree.yaw, 2)),
+      );
+      // Up the leaning trunk, not straight up from its foot.
+      treeTurn(tree, euler, quaternion);
+      position.set(0, tree.height * shape.base, 0).applyQuaternion(quaternion);
+      position.set(position.x + tree.x, position.y + tree.y, position.z + tree.z);
+      crowns.setMatrixAt(index, matrix.compose(position, quaternion, scale));
+      crowns.setColorAt(index, samplePalette(FOLIAGE[form], tree.tint, color, from, to));
+    });
+    if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+  }
+
+  const trunks = batch('trunks', createTrunk(), 0.95, false, trees.length);
+  trees.forEach((tree, index) => {
+    const form = treeFormOf(tree);
+    const radius = Math.max(0.06, tree.radius * 0.09);
+    scale.set(radius, tree.height * TRUNK_REACH[form], radius);
+    position.set(tree.x, tree.y, tree.z);
+    trunks.setMatrixAt(index, matrix.compose(position, treeTurn(tree, euler, quaternion), scale));
+    trunks.setColorAt(index, samplePalette(BARK[form], treeHash(tree.tint, tree.yaw, 6), color, from, to));
+  });
+  if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
+  return group;
+}

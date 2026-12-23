@@ -18,7 +18,7 @@
  * under an avenue of limes is still in view from the side.
  */
 import { createSpatialGrid, type Bounds, type SpatialGrid } from '@/world/spatialGrid';
-import { TREE_CROWN_SHAPES, type TreePlacement } from './vegetation';
+import { TREE_CROWN_SHAPES, treeFormOf, type TreePlacement } from './vegetation';
 
 interface Vec3Like { x: number; y: number; z: number }
 
@@ -70,10 +70,10 @@ export function buildCrownIndex(trees: readonly TreePlacement[]): CrownIndex {
   const items = new Array<number>(count);
   for (let index = 0; index < count; index += 1) {
     const tree = trees[index];
-    const shape = TREE_CROWN_SHAPES[tree.kind];
+    const shape = TREE_CROWN_SHAPES[treeFormOf(tree)];
     x[index] = tree.x;
     z[index] = tree.z;
-    if (tree.kind === 'needleleaf') {
+    if (shape.outline === 'cone') {
       bottom[index] = tree.y + tree.height * shape.base;
       top[index] = bottom[index] + tree.height * shape.extent * CONE_CORE_HEIGHT;
       radius[index] = tree.radius * CONE_CORE_RADIUS;

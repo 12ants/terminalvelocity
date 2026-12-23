@@ -118,29 +118,34 @@ describe('render options', () => {
   });
 
   it('cuts the ground on the grid the ground detail asks for, and none on the flat world', () => {
-    expect(groundCellSizeFor({ groundDetail: 'low', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(LOW_ELEVATION_CELL_SIZE);
+    const REAL = { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 1 };
+    expect(groundCellSizeFor({ groundDetail: 'low', terrain: REAL })).toBe(LOW_ELEVATION_CELL_SIZE);
     // Low is the one grid, with no finer patch inside it.
-    expect(groundGridSpecFor({ groundDetail: 'low', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toEqual({ outerCellSize: 64 });
-    expect(groundCellSizeFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(COARSE_ELEVATION_CELL_SIZE);
-    expect(groundCellSizeFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(COARSE_INNER_ELEVATION_CELL_SIZE);
-    expect(groundCellSizeFor({ groundDetail: 'ultra', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toBe(ELEVATION_CELL_SIZE);
+    expect(groundGridSpecFor({ groundDetail: 'low', terrain: REAL })).toEqual({ outerCellSize: 64 });
+    expect(groundCellSizeFor({ groundDetail: 'coarse', terrain: REAL })).toBe(COARSE_ELEVATION_CELL_SIZE);
+    expect(groundCellSizeFor({ groundDetail: 'fine', terrain: REAL })).toBe(COARSE_INNER_ELEVATION_CELL_SIZE);
+    expect(groundCellSizeFor({ groundDetail: 'ultra', terrain: REAL })).toBe(ELEVATION_CELL_SIZE);
     expect(groundCellSizeFor({ groundDetail: 'fine', terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } })).toBeNull();
-    expect(groundGridSpecFor({ groundDetail: 'coarse', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
+    expect(groundGridSpecFor({ groundDetail: 'coarse', terrain: REAL })).toMatchObject({
       outerCellSize: 32,
       innerCellSize: 16,
       innerZoom: 13,
     });
-    expect(groundGridSpecFor({ groundDetail: 'fine', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
+    expect(groundGridSpecFor({ groundDetail: 'fine', terrain: REAL })).toMatchObject({
       outerCellSize: 16,
       innerCellSize: 8,
       innerZoom: 13,
     });
-    expect(groundGridSpecFor({ groundDetail: 'ultra', terrain: DEFAULT_RENDER_OPTIONS.terrain })).toMatchObject({
+    expect(groundGridSpecFor({ groundDetail: 'ultra', terrain: REAL })).toMatchObject({
       outerCellSize: 8,
       innerCellSize: 4,
       innerZoom: 14,
     });
     expect(groundGridSpecFor({ groundDetail: 'ultra', terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } })).toBeNull();
+    // The tagged heights on the outer grid alone, and never on Low's 64 m.
+    expect(groundGridSpecFor({ groundDetail: 'low', terrain: { ...REAL, heights: 'osm' } })).toEqual({ outerCellSize: COARSE_ELEVATION_CELL_SIZE, tagged: true });
+    expect(groundGridSpecFor({ groundDetail: 'coarse', terrain: { ...REAL, heights: 'osm' } })).toEqual({ outerCellSize: COARSE_ELEVATION_CELL_SIZE, tagged: true });
+    expect(groundGridSpecFor({ groundDetail: 'coarse', terrain: { ...REAL, elevation: 0, heights: 'osm' } })).toBeNull();
   });
 
   it('defaults the hidden-roads debug override off and normalizes it like any other flag', () => {
@@ -332,9 +337,9 @@ describe('street lamp budget', () => {
 });
 
 describe('terrain settings', () => {
-  it('ships on the real ground with the landuse relief off, which keeps its own settings for when it is on', () => {
+  it('ships on the flat world with the landuse relief off, which keeps its own settings for when it is on', () => {
     expect(DEFAULT_RENDER_OPTIONS.terrain.enabled).toBe(false);
-    expect(DEFAULT_RENDER_OPTIONS.terrain.elevation).toBe(1);
+    expect(DEFAULT_RENDER_OPTIONS.terrain.elevation).toBe(0);
     expect(DEFAULT_RENDER_OPTIONS.terrain).toEqual({ ...DEFAULT_TERRAIN_SETTINGS, enabled: false });
     expect(DEFAULT_TERRAIN_SETTINGS.scale).toBe(1);
     expect(DEFAULT_TERRAIN_SETTINGS.slope).toBeGreaterThan(0);
@@ -356,19 +361,21 @@ describe('terrain settings', () => {
     expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain.enabled).toBe(true);
   });
 
-  it('moves a Flat stored while Flat was the default onto the real ground, once', () => {
+  it('moves a Real stored while Real was the default onto the flat world, once', () => {
     const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
-    // Stored before the stamp: every option was written whenever any one changed.
-    const flatThen = { ...DEFAULT_RENDER_OPTIONS, buildings: false, terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation: 0 } };
-    const moved = loadRenderOptions(stored(flatThen));
-    expect(moved.terrain.elevation).toBe(1);
-    expect(moved.buildings).toBe(false);
-    // Another stored height was picked, and stays.
-    expect(loadRenderOptions(stored({ ...flatThen, terrain: { ...flatThen.terrain, elevation: 2 } })).terrain.elevation).toBe(2);
-    // Flat picked since is saved with the stamp, and stays Flat.
+    const hills = (elevation: number) => ({ ...DEFAULT_RENDER_OPTIONS, buildings: false, terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation } });
+    for (const revision of [undefined, 1, 7]) {
+      const moved = loadRenderOptions(stored({ ...hills(1), revision }));
+      expect(moved.terrain.elevation).toBe(0);
+      expect(moved.buildings).toBe(false);
+      // Any other height was picked, and stays.
+      expect(loadRenderOptions(stored({ ...hills(2), revision })).terrain.elevation).toBe(2);
+      expect(loadRenderOptions(stored({ ...hills(0), revision })).terrain.elevation).toBe(0);
+    }
+    // Real picked since is saved with the stamp, and stays Real, as do the tagged heights.
     const setItem = vi.fn();
-    saveRenderOptions({ setItem }, flatThen);
-    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain.elevation).toBe(0);
+    saveRenderOptions({ setItem }, { ...hills(1), terrain: { ...hills(1).terrain, heights: 'osm' } });
+    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain).toMatchObject({ elevation: 1, heights: 'osm' });
   });
 
   it('moves a Balanced stored while Balanced was the default onto the default of each day since, once', () => {
@@ -456,8 +463,8 @@ describe('terrain settings', () => {
   });
 
   it('round-trips through storage', () => {
-    const stored = JSON.stringify({ ...DEFAULT_RENDER_OPTIONS, terrain: { enabled: false, scale: 2, slope: 3, reach: 'green', elevation: 2 } });
-    expect(normalizeRenderOptions(JSON.parse(stored)).terrain).toEqual({ enabled: false, scale: 2, slope: 3, reach: 'green', elevation: 2 });
+    const stored = JSON.stringify({ ...DEFAULT_RENDER_OPTIONS, terrain: { enabled: false, scale: 2, slope: 3, reach: 'green', elevation: 2, heights: 'survey' } });
+    expect(normalizeRenderOptions(JSON.parse(stored)).terrain).toEqual({ enabled: false, scale: 2, slope: 3, reach: 'green', elevation: 2, heights: 'survey' });
   });
 
   it('repairs a stored value that is out of range or missing', () => {
