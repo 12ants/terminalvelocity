@@ -134,6 +134,7 @@ import {
   type PerformanceCaptureContext,
   type PerformanceCaptureSnapshot,
 } from '@/performance/performanceCapture';
+import { createSpeedTest, speedTestReport } from '@/performance/speedTest';
 import { shadowTexelSize, snapShadowTarget } from '@/world/render/shadowSnap';
 import { NO_SHADOW_LEAD, resolveShadowFocus, shadowLeadOffset, shadowLeadSector } from '@/world/render/shadowLead';
 import { chooseRandomSpawn, isSafeSpawnPoint } from './randomSpawn';
@@ -404,6 +405,12 @@ export interface TerminalVelocityRuntime {
   startPerformanceCapture(): void;
   snapshotPerformanceCapture(): PerformanceCaptureSnapshot | null;
   stopPerformanceCapture(): PerformanceCaptureSnapshot | null;
+  /** Records a minute of play on the player's own device (performance/speedTest.ts). */
+  startSpeedTest(): void;
+  /** Seconds still to record; null while none is. */
+  speedTestLeft(): number | null;
+  /** Ends the recording and hands over its report; null while none is. */
+  finishSpeedTest(): string | null;
   getSpeed(): number;
   /** Where the player currently is, as lng/lat. Pulled rather than pushed — the
    * only consumer is the bus planner, which needs it once when the overlay opens,
@@ -1178,6 +1185,9 @@ interface SceneApi {
   startPerformanceCapture(): void;
   snapshotPerformanceCapture(): PerformanceCaptureSnapshot;
   stopPerformanceCapture(): PerformanceCaptureSnapshot;
+  startSpeedTest(): void;
+  speedTestLeft(): number | null;
+  finishSpeedTest(): string | null;
 }
 
 /** Keeps an imperative debug-capture request made before Canvas has produced its API. */
@@ -1198,6 +1208,7 @@ function createDeferredPerformanceCaptureStart() {
 }
 
 const VISIBILITY_CHECK_INTERVAL_MS = 250;
+const SPEED_TEST_WAIT_MS = 20_000;
 /*
  * Milliseconds per frame handed to the world's incremental builder: WORLD_BUILD_BUDGET_MS
  * at walking and town speeds, rising with the player's speed (worldBuildBudget.ts). A 60fps
@@ -1544,6 +1555,10 @@ function WorldScene({
   const sunOffsetVecRef = useRef(new THREE.Vector3());
   const renderBudgetRef = useRef(createRenderBudget());
   const performanceCaptureRef = useRef(createPerformanceCapture());
+  const speedTestRef = useRef(createSpeedTest());
+  /** When a speed test asked for before its street was built starts regardless; 0 once it has
+   * started. A minute of a half-built world says nothing about a drive. */
+  const speedTestWaitRef = useRef(0);
   const worldDataCacheRef = useRef(createWorldDataCache());
 
   // Car-physics/camera state — plain refs, mutated every frame, not React state.
@@ -5161,6 +5176,33 @@ function WorldScene({
     const snapshotPerformanceCapture = () => performanceCaptureRef.current.snapshot(captureContext());
     const stopPerformanceCapture = () => performanceCaptureRef.current.stop(captureContext());
 
+    const startSpeedTest = () => {
+      const context = gl.getContext();
+      speedTestRef.current.start('createQuery' in context ? context : null);
+      speedTestWaitRef.current = performance.now() + SPEED_TEST_WAIT_MS;
+    };
+    const speedTestLeft = () => speedTestRef.current.left();
+    const finishSpeedTest = () => {
+      const result = speedTestRef.current.finish();
+      if (!result) return null;
+      const { renderOptions, timeOfDay, position } = controlRef.current;
+      const { world: generation } = renderOptions;
+      const browser = navigator as Navigator & { deviceMemory?: number };
+      return speedTestReport(result, {
+        build: __BUILD_TIME__,
+        graphics: captureRendererIdentity(gl.getContext()).renderer,
+        browser: /(?:Firefox|SamsungBrowser|EdgA?|OPR|Chrome|Version)\/[\d.]+/.exec(navigator.userAgent)?.[0] ?? 'unknown browser',
+        cores: browser.hardwareConcurrency || null,
+        memoryGb: browser.deviceMemory ?? null,
+        screen: { width: window.innerWidth, height: window.innerHeight, ratio: window.devicePixelRatio },
+        drawn: { width: gl.domElement.width, height: gl.domElement.height },
+        hour: timeOfDay,
+        place: localToLngLat(WORLD_ORIGIN, position),
+        settings: `${renderOptions.quality}, automatic quality ${renderOptions.autoQuality ? 'on' : 'off'}, shadows ${renderOptions.shadows}, `
+          + `roads ${generation.roads}, tunnels ${generation.tunnels ? 'on' : 'off'}, buildings ${Math.round(generation.buildings * 100)}%`,
+      });
+    };
+
     const applyCloseDriverDialogue = () => setDriverDialogue(false);
     const applyToggleHeadlights = () => {
       const mode = controlRef.current.mode;
@@ -5224,6 +5266,7 @@ function WorldScene({
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
+      startSpeedTest, speedTestLeft, finishSpeedTest,
     });
 
     return () => {
@@ -5417,6 +5460,17 @@ function WorldScene({
     );
     simAccumulatorRef.current = fixedStepsThisFrame.accumulator;
     simTicksRef.current += fixedStepsThisFrame.steps;
+    const speedTest = speedTestRef.current;
+    if (speedTestWaitRef.current && (performance.now() > speedTestWaitRef.current
+      || (drawWorldRef.current && world.streetLayerCoversAnchor()))) speedTestWaitRef.current = 0;
+    if (!speedTestWaitRef.current && speedTest.isRunning()) {
+      speedTest.beginFrame(rawDelta * 1000, {
+        steps: fixedStepsThisFrame.steps,
+        quality: renderBudgetRef.current.getScale(),
+        mode: controlRef.current.mode,
+        speed: groundSpeedRef.current.speed(),
+      });
+    }
 
     // Spend a slice of this frame on whatever the world is still assembling. Kept well
     // under a 60fps frame's 16.7ms so the driving stays smooth while a streamed world
@@ -5445,7 +5499,9 @@ function WorldScene({
       ? Math.max(baseBudget, missingStreetBudget)
       : slowFrameBuildBudget;
     const pumpStarted = performance.now();
+    speedTest.begin('build');
     const building = behindCurtain ? world.isBuilding() : world.pump(buildBudget);
+    speedTest.end('build');
     // The share past the base budget that speed bought the builder, which the render budget
     // below is not to answer: it would pull the building distance and the resolution in for
     // frames made long on purpose, exactly while the world is being built to keep up.
@@ -5609,6 +5665,7 @@ function WorldScene({
     // move once per frame, so a pose set every tick would read as no movement on all but the
     // first, and a tick's delta would overstate the speed.
     if (fixedStepsThisFrame.steps > 0) peerBodiesRef.current?.update(control.board?.solids ?? [], dt);
+    speedTest.begin('ticks');
     for (let fixedStep = 0; fixedStep < fixedStepsThisFrame.steps; fixedStep += 1) {
     const dt = SIMULATION.fixedDt;
     const phaseAtFrameStart = busLifecycleRef.current.phase;
@@ -6717,7 +6774,9 @@ function WorldScene({
         if (result.noRoom) sayRef.current('No room to carry it.');
       }
 
+      speedTest.begin('physics');
       physics.step(dt);
+      speedTest.end('physics');
       applyCollisionsRef.current((simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt);
 
       for (const vehicle of allGtaVehicles()) syncGtaVehicle(vehicle, dt);
@@ -6817,6 +6876,7 @@ function WorldScene({
     for (const vehicle of allGtaVehicles()) recordTick(vehicleHistory(vehicle), vehicle.group);
     recordTick(histories.crtTelevision, crtTelevisionRef.current?.group ?? null);
     } // end fixed-tick loop
+    speedTest.end('ticks');
     // Drawn the leftover fraction of a tick past the previous one, so a display faster than
     // the simulation sees every frame move rather than every other. Before the camera, which
     // frames whatever is drawn.
@@ -8045,8 +8105,10 @@ function WorldScene({
         : Math.max(PREVIEW_FRAME_INTERVAL_MS, (end - now) / PREVIEW_DRAW_SHARE);
       return;
     }
+    speedTestRef.current.beginDraw();
     programPrimerRef.current?.pump(FRAME_PRIME_BUDGET_MS, false);
     drawFrame(state);
+    speedTestRef.current.endDraw(state.gl.info.render.calls, state.gl.info.render.triangles);
   }, 1);
 
   useEffect(() => {
@@ -8356,6 +8418,11 @@ export function createTerminalVelocityRuntime({
       performanceCaptureStart.clear();
       return sceneApi?.stopPerformanceCapture() ?? null;
     },
+    startSpeedTest() {
+      sceneApi?.startSpeedTest();
+    },
+    speedTestLeft: () => sceneApi?.speedTestLeft() ?? null,
+    finishSpeedTest: () => sceneApi?.finishSpeedTest() ?? null,
     getSpeed: () => control.speed,
     getPlayerLngLat: () => localToLngLat(WORLD_ORIGIN, control.position),
     teleportTo(lng, lat) {
