@@ -235,6 +235,26 @@ describe('installStaticShadowCache', () => {
     expect(pass()).toEqual(['city,next-city', 'car']);
   });
 
+  it('draws the still city alone while told to, copying nothing, and the bodies again after', () => {
+    const { renderer, passes, copies } = fakeRenderer();
+    const cache = installStaticShadowCache(renderer);
+    const scene = sceneWith(['city', true], ['car', false]);
+    const light = sun();
+    const pass = () => {
+      passes.length = 0;
+      renderer.shadowMap.needsUpdate = true;
+      renderer.shadowMap.render([light], scene, new THREE.PerspectiveCamera());
+      return passes.map((each) => each.drew);
+    };
+    cache.setStillOnly(true);
+    expect(pass()).toEqual([['city']]);
+    expect(pass()).toEqual([['city']]);
+    expect(copies).toEqual([]);
+    cache.setStillOnly(false);
+    expect(pass()).toEqual([['city'], ['car']]);
+    expect(pass()).toEqual([['car']]);
+  });
+
   it('leaves a pass nobody asked for, and lights it does not cache, as they were', () => {
     const { renderer, passes } = fakeRenderer();
     installStaticShadowCache(renderer);
