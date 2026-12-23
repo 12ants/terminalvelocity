@@ -11,6 +11,7 @@ import {
   groundToneFor,
   type DensityGrid,
 } from '@/world/terrain/groundTone';
+import { openWaterNodesJob } from '@/world/terrain/waterLattice';
 import { SURFACE_LAWN_ATTRIBUTE, lawnInTown, withGroundSurface } from '@/world/terrain/surfacePattern';
 import { createLampLightUniforms, withLampPools } from '@/world/render/shaderLighting';
 import {
@@ -58,19 +59,37 @@ export function groundPlaneGeometry(): THREE.PlaneGeometry {
   return new THREE.PlaneGeometry(GROUND_PLANE_SIZE, GROUND_PLANE_SIZE, GROUND_PLANE_SEGMENTS, GROUND_PLANE_SEGMENTS);
 }
 
+/** How far the plane drops under open water, metres. Lakes lie 2 cm over it, and across the
+ * kilometre-long triangles of an open lake the depth buffer loses that: the ground came up
+ * through the water in pale wedges. Above the fallback water sheet at -0.45. */
+const OPEN_WATER_SINK = 0.3;
+
 /** Plane vertices toned between two yields. All 9 409 in one go were a 16-24 ms slice, the
  * longest the surface build had left. */
 const TONED_VERTICES_PER_YIELD = 1_500;
 
 /** The ground plane, coloured per vertex by how built-up the ground under it is
  * (groundTone.ts), and as sparing with its lawns (surfacePattern.ts). The plane is laid
- * flat by a -90 degree turn about x, so its local y runs along world -z. */
+ * flat by a -90 degree turn about x, so its local y runs along world -z. `sunk` when any of
+ * it drops under open `water`, and so cannot slide with the anchor. */
 export function* tonedGroundPlaneGeometryJob(
   density: DensityGrid | null,
   anchorX: number,
   anchorZ: number,
-): Generator<void, THREE.PlaneGeometry, void> {
+  water: readonly WorldArea[] = [],
+): Generator<void, { geometry: THREE.PlaneGeometry; sunk: boolean }, void> {
   const geometry = groundPlaneGeometry();
+  const side = GROUND_PLANE_SEGMENTS + 1;
+  const open = water.length
+    ? yield* openWaterNodesJob({
+      minX: anchorX - GROUND_PLANE_SIZE / 2,
+      minZ: anchorZ - GROUND_PLANE_SIZE / 2,
+      cellSize: GROUND_PLANE_SIZE / GROUND_PLANE_SEGMENTS,
+      columns: side,
+      rows: side,
+    }, water)
+    : null;
+  let sunk = false;
   const positions = geometry.getAttribute('position');
   const colors = new Float32Array(positions.count * 3);
   const lawns = new Float32Array(positions.count);
@@ -82,11 +101,16 @@ export function* tonedGroundPlaneGeometryJob(
     colors[index * 3 + 1] = color.g;
     colors[index * 3 + 2] = color.b;
     lawns[index] = lawnInTown(cityShare(builtUp));
+    // The plane's vertices run row by row from its north-west corner, as the lattice's do.
+    if (open?.[index]) {
+      positions.setZ(index, -OPEN_WATER_SINK);
+      sunk = true;
+    }
     if (index % TONED_VERTICES_PER_YIELD === TONED_VERTICES_PER_YIELD - 1) yield;
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.setAttribute(SURFACE_LAWN_ATTRIBUTE, new THREE.BufferAttribute(lawns, 1));
-  return geometry;
+  return { geometry, sunk };
 }
 
 /** The bare ground's material: white, so the vertex colours are its tone. The lamps light

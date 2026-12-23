@@ -9,10 +9,11 @@
  * main thread to come back from drawing a frame, and the player stood on the old ground for
  * those seconds after the map data was in. In the worker it waits on nothing drawn.
  */
-import type { LocalBounds, WorldElevation } from '@/world/terrain/elevation';
+import { elevationLattice, type LocalBounds, type WorldElevation } from '@/world/terrain/elevation';
+import { taggedElevationJob, withTaggedTops } from '@/world/terrain/taggedHeights';
 import { gradeElevationUnderStreetsJob } from '@/world/terrain/roadGrading';
 import { gradingStreets, type GradedRoad } from '@/world/terrain/gradedStreets';
-import type { LngLat } from '@/world/types';
+import type { LngLat, WorldArea, WorldHeightTag } from '@/world/types';
 import {
   loadWorldElevation,
   runOnMainThread,
@@ -22,7 +23,14 @@ import {
 import { groundWorkerClient, type GroundWorkerClient } from './groundWorkerClient';
 import { lookupPrecomputedGround, streetsFingerprint } from './precomputedGround';
 
-type Attach = <T extends { elevation?: WorldElevation; roads?: readonly GradedRoad[] }>(data: T) => Promise<T>;
+interface Groundable {
+  elevation?: WorldElevation;
+  roads?: readonly GradedRoad[];
+  heights?: readonly WorldHeightTag[];
+  water?: readonly WorldArea[];
+}
+
+type Attach = <T extends Groundable>(data: T) => Promise<T>;
 
 /**
  * `startSnapshotElevation` for a load that may be of a place whose ground was baked by the
@@ -42,8 +50,9 @@ export function startPlaceElevation(
   client: GroundWorkerClient = groundWorkerClient,
 ): Attach {
   const live = () => startSnapshotElevation(origin, center, radius, corridor, signal, cellOrOptions, client);
-  // A ribbon along a route is centred on wherever the bus is: never baked.
-  if (corridor) return live();
+  // A ribbon along a route is centred on wherever the bus is, and ground raised from the
+  // map's own tags has no tiles to save: neither is baked.
+  if (corridor || (typeof cellOrOptions === 'object' && cellOrOptions.tagged)) return live();
   const { bounds, options } = snapshotElevationArea(origin, center, radius, corridor, cellOrOptions);
   const starting = lookupPrecomputedGround(origin, bounds, options, signal)
     .then((baked) => ({ baked, attach: baked || signal.aborted ? null : live() }));
@@ -76,6 +85,7 @@ export function startSnapshotElevation(
   client: GroundWorkerClient = groundWorkerClient,
 ): Attach {
   const { bounds, options } = snapshotElevationArea(origin, center, radius, corridor, cellOrOptions);
+  if (options.tagged) return attachTaggedGround(bounds, options.outerCellSize, signal);
   const offloaded = signal.aborted ? null : client.load(origin, bounds, options);
   if (!offloaded) return attachOnMainThread(loadOnMainThread(origin, bounds, options, signal), signal);
   const cancel = () => offloaded.cancel();
@@ -120,6 +130,21 @@ function attachOnMainThread(loading: Promise<WorldElevation | undefined>, signal
       ? await runOnMainThread(gradeElevationUnderStreetsJob(elevation, streets), signal)
       : elevation;
     return { ...data, elevation: graded };
+  };
+}
+
+/** The ground the map data itself says (terrain/taggedHeights.ts): nothing to load beside
+ * it, so all of it waits for the data. Here rather than in the worker, which would need the
+ * water sent to it as well as the streets. A place with no height tag stays flat. */
+function attachTaggedGround(bounds: LocalBounds, cellSize: number, signal: AbortSignal): Attach {
+  return async (data) => {
+    if (signal.aborted) throw signal.reason;
+    const lattice = data.heights?.length ? elevationLattice(bounds, cellSize) : null;
+    if (!lattice || !data.heights) return data;
+    const raised = await runOnMainThread(taggedElevationJob(lattice, data.heights, data.water ?? []), signal);
+    if (!raised) return data;
+    const grounded = await attachOnMainThread(Promise.resolve(raised.elevation), signal)(data);
+    return grounded.elevation ? { ...grounded, elevation: withTaggedTops(grounded.elevation, raised.tops) } : grounded;
   };
 }
 

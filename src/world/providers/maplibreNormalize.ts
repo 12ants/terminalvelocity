@@ -20,6 +20,7 @@ import type {
   WaterwayKind,
   WorldBuilding,
   WorldData,
+  WorldHeightTag,
   WorldPlaza,
   WorldRailway,
   WorldWaterway,
@@ -378,6 +379,7 @@ interface NormalizeAccumulator {
   parks: WorldData['parks'];
   labels: WorldData['labels'];
   objects: WorldData['objects'];
+  heights: WorldHeightTag[];
   seen: Set<string>;
   seenPois: Set<string>;
   footprints: Set<string>;
@@ -392,7 +394,7 @@ function createAccumulator(features: readonly MapLibreFeature[]): NormalizeAccum
   for (const feature of features) if (feature.tile) tiles.add(feature.tile);
   return {
     tiles,
-    roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], objects: [], railways: [], plazas: [],
+    roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], objects: [], railways: [], plazas: [], heights: [],
     seen: new Set(), seenPois: new Set(), footprints: new Set(), placedBuildings: new Map(),
     landusePieces: new Map(),
   };
@@ -464,6 +466,7 @@ function finishAccumulator(
     labels, objects: acc.objects, railways: acc.railways,
     ...(acc.waterways.length ? { waterways: acc.waterways } : {}),
     ...(plazas.length ? { plazas } : {}),
+    ...(acc.heights.length ? { heights: acc.heights } : {}),
   };
 }
 
@@ -647,6 +650,14 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
       if (kept.some((piece) => piece.cut.includes(true))) area.seams = kept.map((piece) => (piece.cut.includes(true) ? piece.cut : undefined));
       acc.water.push(area);
     });
+  } else if (feature.layer === 'mountain_peak' && feature.geometry.type === 'Point') {
+    // Without the tag there is no height, and Number(null) or Number('') would make one of 0.
+    const ele = props.ele === undefined || props.ele === null || props.ele === '' ? Number.NaN : Number(props.ele);
+    if (!Number.isFinite(ele)) return;
+    const point = lngLatToLocal(origin, { lng: feature.geometry.coordinates[0], lat: feature.geometry.coordinates[1] });
+    // Neighbouring tiles each carry a copy of a peak near their seam, a pixel or so apart.
+    if (acc.heights.some((tag) => tag.ele === ele && Math.hypot(tag.point.x - point.x, tag.point.z - point.z) < SEAM_COPY_RADIUS)) return;
+    acc.heights.push({ id, point, ele, ...(typeof props.name === 'string' ? { name: props.name } : {}) });
   } else if (feature.layer === 'poi' && feature.geometry.type === 'Point') {
     const point = lngLatToLocal(origin, { lng: feature.geometry.coordinates[0], lat: feature.geometry.coordinates[1] });
     if (props.entrance || props.door) acc.objects.push({ id, kind: 'entrance', point, properties: props });

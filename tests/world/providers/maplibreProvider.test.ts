@@ -457,6 +457,28 @@ describe('buildings across a tile seam', () => {
   });
 });
 
+describe('mapped heights', () => {
+  const peak = (id: number, tile: string, properties: Record<string, unknown>, lng = 18.1) => ({
+    layer: 'mountain_peak', id, tile, properties, geometry: { type: 'Point' as const, coordinates: [lng, 59.3] as [number, number] },
+  });
+
+  it('takes the peaks with a height tag, once each across a tile seam', () => {
+    const { heights } = normalizeMapLibreFeatures([
+      peak(1, '14/9000/4800', { ele: 53, name: 'Skinnarviksberget' }),
+      peak(1, '14/9001/4800', { ele: 53, name: 'Skinnarviksberget' }, 18.10001),
+      peak(2, '14/9000/4800', { name: 'No height' }, 18.11),
+      peak(3, '14/9000/4800', { ele: null }, 18.12),
+      peak(4, '14/9000/4800', { ele: 41 }, 18.13),
+    ], { lng: 18.1, lat: 59.3 });
+    expect(heights?.map(({ ele, name }) => [ele, name])).toEqual([[53, 'Skinnarviksberget'], [41, undefined]]);
+    expect(heights?.[0].point.x).toBeCloseTo(0, 5);
+  });
+
+  it('says nothing of heights where the map has none', () => {
+    expect(normalizeMapLibreFeatures([peak(1, '14/9000/4800', {})], { lng: 18.1, lat: 59.3 })).not.toHaveProperty('heights');
+  });
+});
+
 describe('places', () => {
   const point = (id: number, properties: Record<string, unknown>, lng = 18.1, lat = 59.3) => ({
     layer: 'poi', id, tile: '14/9000/4800', properties,

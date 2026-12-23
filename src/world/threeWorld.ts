@@ -3525,7 +3525,7 @@ export function createThreeWorld(
         staging.fogCulled.push(fogCullEntry(ground));
       }
     } else if (options.ground) {
-      const toned = yield* tonedGroundPlaneGeometryJob(density, anchorX, anchorZ);
+      const { geometry: toned, sunk } = yield* tonedGroundPlaneGeometryJob(density, anchorX, anchorZ, options.water ? data.water : []);
       const planeGeometry = cuts ? yield* subtractCutsJob(toned, cuts, planeToWorld(anchorX, anchorZ)) : toned;
       if (planeGeometry !== toned) toned.dispose();
       const ground = new THREE.Mesh(
@@ -3540,10 +3540,10 @@ export function createThreeWorld(
       ground.castShadow = false;
       ground.receiveShadow = true;
       group('ground').add(ground);
-      // A plane with a cutting taken out of it stays where it was built: slid with the
-      // anchor, its hole would slide off the cutting. Its 3km reach either side is far more
+      // A plane with a cutting taken out of it, or sunk under a lake, stays where it was
+      // built: slid with the anchor, its hole would slide off the cutting. Its 3km reach either side is far more
       // than the anchor drifts before the next build lays another.
-      if (planeGeometry === toned) anchored.push(ground);
+      if (planeGeometry === toned && !sunk) anchored.push(ground);
     }
     // In now, ahead of everything laid on it: the landuse, water and roads below are most of
     // a build's time (2.2 s of a 2.6 s surfaces build at Nacka under SwiftShader), and the

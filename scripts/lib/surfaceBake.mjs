@@ -13,7 +13,7 @@ const BUDGET_SCALES = [1, 0.85, 0.7];
 
 /** `area` as the game builds it at its default settings: on its ground, generated, and in a
  * scene with the game's fog, which is what says how far the roads are built
- * (effectiveRoadDrawReach). Null without the ground. */
+ * (effectiveRoadDrawReach). Null when that ground could not be had. */
 export async function shippedWorld(load, area, center) {
   const options = await load('/src/world/render/renderOptions.ts');
   const { startSnapshotElevation } = await load('/src/world/providers/snapshotGround.ts');
@@ -24,16 +24,20 @@ export async function shippedWorld(load, area, center) {
   // by its class.
   const THREE = await import('three');
   const settings = { ...options.DEFAULT_RENDER_OPTIONS };
-  const uninstallWebpDecoding = installWebpDecoding();
-  let grounded;
-  try {
-    grounded = await startSnapshotElevation(
-      WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, undefined, new AbortController().signal, options.groundGridSpecFor(settings),
-    )(area);
-  } finally {
-    uninstallWebpDecoding();
+  const grid = options.groundGridSpecFor(settings);
+  let grounded = area;
+  // None at the default since 2026-12-23: the flat world, planned as it is.
+  if (grid) {
+    const uninstallWebpDecoding = installWebpDecoding();
+    try {
+      grounded = await startSnapshotElevation(
+        WORLD_ORIGIN, center, WORLD_DATA_RADIUS.terrain, undefined, new AbortController().signal, grid,
+      )(area);
+    } finally {
+      uninstallWebpDecoding();
+    }
+    if (!grounded.elevation) return null;
   }
-  if (!grounded.elevation) return null;
   const quality = options.resolveEffectiveRenderQuality(settings, 1);
   return {
     settings,
@@ -47,8 +51,9 @@ export async function shippedWorld(load, area, center) {
 }
 
 /**
- * The bake of `area` (the area file as the browser will parse it), or null without its
- * ground: a bake of the flat world would match next to nothing of the real one.
+ * The bake of `area` (the area file as the browser will parse it), or null without the
+ * ground the defaults ask for: a bake of the flat world matches next to nothing of the real
+ * one.
  *
  * `load` is a Vite server's ssrLoadModule, `center` where the area is.
  */

@@ -25,10 +25,29 @@ const RELIEF: Choice<number>[] = [
   { value: 0, label: 'Flat' }, { value: 0.5, label: 'Low' }, { value: 1, label: 'Mapped' },
   { value: 3, label: 'Hilly' }, { value: 6, label: 'Steep' },
 ];
-/** The real ground under the world (terrain/elevation.ts), against its surveyed height. */
-const ELEVATION: Choice<number>[] = [
-  { value: 0, label: 'Flat' }, { value: 0.5, label: 'Gentle' }, { value: 1, label: 'Real' }, { value: 2, label: 'Steep' },
+type Hills = 'flat' | 'tagged' | 'gentle' | 'real' | 'steep';
+/** The ground under the world: none, only the heights tagged in OpenStreetMap
+ * (terrain/taggedHeights.ts), or the surveyed ground (terrain/elevation.ts) at a share of
+ * its height. */
+const HILLS: Choice<Hills>[] = [
+  { value: 'flat', label: 'Flat' }, { value: 'tagged', label: 'OSM peaks' },
+  { value: 'gentle', label: 'Gentle' }, { value: 'real', label: 'Real' }, { value: 'steep', label: 'Steep' },
 ];
+const HILLS_SETTINGS: Readonly<Record<Hills, Pick<TerrainSettings, 'elevation' | 'heights'>>> = {
+  flat: { elevation: 0, heights: 'survey' },
+  tagged: { elevation: 1, heights: 'osm' },
+  gentle: { elevation: 0.5, heights: 'survey' },
+  real: { elevation: 1, heights: 'survey' },
+  steep: { elevation: 2, heights: 'survey' },
+};
+
+/** The choice a terrain shows as: a height between the steps, as the nearest. */
+function hillsOf({ elevation, heights }: TerrainSettings): Hills {
+  if (heights === 'osm' && elevation > 0) return 'tagged';
+  const surveyed = HILLS.map(({ value }) => value).filter((value) => value !== 'tagged');
+  const miss = (hills: Hills) => Math.abs(HILLS_SETTINGS[hills].elevation - elevation);
+  return surveyed.reduce((best, hills) => (miss(hills) < miss(best) ? hills : best));
+}
 /** Run of a bank per metre of rise: the gentler, the longer and lower the slope. */
 const SLOPES: Choice<number>[] = [
   { value: 12, label: 'Gentle' }, { value: 6, label: 'Normal' }, { value: 3, label: 'Sharp' },
@@ -84,10 +103,10 @@ export function WorldOptions({ renderOptions, onUpdate }: {
       <ChoiceRow label="Trees" hint="in parks and woods" choices={TREES} value={world.trees} onPick={(trees) => set({ trees })} />
       <ChoiceRow
         label="Hills"
-        hint="the real lie of the land, from Mapterhorn"
-        choices={ELEVATION}
-        value={ELEVATION.reduce((best, choice) => (Math.abs(choice.value - terrain.elevation) < Math.abs(best.value - terrain.elevation) ? choice : best)).value}
-        onPick={(elevation) => setTerrain({ elevation })}
+        hint="flat, only the peaks with a height in OpenStreetMap, or the surveyed land"
+        choices={HILLS}
+        value={hillsOf(terrain)}
+        onPick={(hills) => setTerrain(HILLS_SETTINGS[hills])}
       />
       <ChoiceRow
         label="Height differences"
