@@ -16,6 +16,7 @@
  * marks them climbable) walks up the slope from the eaves rather than standing in the attic.
  */
 import { minAreaOrientedRect, polygonArea, type OrientedRect } from '@/world/orientedRect';
+import { currentRegion, type Region } from '@/world/region';
 import { stableNumber } from '@/world/terrain/terrain';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 
@@ -57,7 +58,6 @@ const MANSARD_MIN_HEIGHT = 10;
 const MANSARD_MAX_HEIGHT = 22;
 const MANSARD_MIN_AREA = 140;
 const MANSARD_MAX_AREA = 900;
-const MANSARD_SHARE = 0.25;
 const MANSARD_MAX_RISE = 3.6;
 /** How much of its oriented rectangle the footprint fills. A roof is built over the
  * rectangle, so a footprint that fills less would have it overhang an L's open corner. */
@@ -65,6 +65,20 @@ const PITCHED_MIN_FILL = 0.88;
 /** Narrowest span that gets a ridge. The rise has a floor (PITCHED_MIN_RISE), so a
  * narrower building would get a roof steeper than any house has. */
 const PITCHED_MIN_SPAN = 4;
+/**
+ * What a region does with an unmapped roof: the share of houses under a flat one, where rain
+ * is rare or the roof is another room, and the share of mid-rise blocks with a mansard.
+ */
+const REGIONAL_SHAPES: Readonly<Record<Region, { flatHouses: number; mansards: number }>> = {
+  nordic: { flatHouses: 0, mansards: 0.25 },
+  temperate: { flatHouses: 0, mansards: 0.3 },
+  alpine: { flatHouses: 0, mansards: 0.1 },
+  mediterranean: { flatHouses: 0.45, mansards: 0 },
+  desert: { flatHouses: 0.95, mansards: 0 },
+  tropical: { flatHouses: 0.4, mansards: 0 },
+  eastAsia: { flatHouses: 0.12, mansards: 0 },
+  northAmerica: { flatHouses: 0.05, mansards: 0.04 },
+};
 const GABLED_SHARE = 0.68;
 const HIPPED_SHARE = 0.24;
 
@@ -161,6 +175,7 @@ export function planRoof(building: WorldBuilding): RoofPlan {
   const roundUse = roundRoofUse(building);
   const area = polygonArea(ring);
 
+  const habits = REGIONAL_SHAPES[currentRegion()];
   if (explicit === null) {
     if (worship) {
       if (area < PITCHED_MIN_AREA || area > 1800) return flat;
@@ -168,6 +183,7 @@ export function planRoof(building: WorldBuilding): RoofPlan {
       if (area < 180 || area > 6000) return flat;
     } else if (building.height <= PITCHED_MAX_HEIGHT) {
       if (flatRoofedUse(building) || area < PITCHED_MIN_AREA || area > PITCHED_MAX_AREA) return flat;
+      if (habits.flatHouses > 0 && stableNumber(`${building.id}:flat-house`) < habits.flatHouses) return flat;
     } else if (
       building.height >= MANSARD_MIN_HEIGHT
       && building.height <= MANSARD_MAX_HEIGHT
@@ -175,7 +191,7 @@ export function planRoof(building: WorldBuilding): RoofPlan {
       && area >= MANSARD_MIN_AREA
       && area <= MANSARD_MAX_AREA
     ) {
-      if (stableNumber(`${building.id}:mansard`) >= MANSARD_SHARE) return flat;
+      if (stableNumber(`${building.id}:mansard`) >= habits.mansards) return flat;
     } else {
       return flat;
     }

@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 
+import { currentRegion, type Region } from '@/world/region';
 import { TREE_CROWN_SHAPES, treeFormOf, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
 /** Multi-stop foliage palettes, mixed per instance by a tree's own `tint` so a stand
@@ -18,6 +19,16 @@ const FOLIAGE: Readonly<Record<TreeForm, readonly number[]>> = {
   pine: [0x547b55, 0x638757, 0x76955c, 0x869d66],
   broadleaf: [0x557f42, 0x67934e, 0x82a856, 0x9bab4e, 0xb48a47],
   birch: [0x6a8f3f, 0x7d9f49, 0x95ab50, 0xb0a74a],
+  palm: [0x5f8a3e, 0x769a48, 0x8fa552, 0xa9a45a],
+  cypress: [0x36583a, 0x426642, 0x4f7348],
+  umbrella: [0x4d7340, 0x628549, 0x7a9653],
+};
+/** Round-crowned trees by region: olives and dusty planes, then the wet tropics' deep green,
+ * which never turns. */
+const REGIONAL_BROADLEAF: Readonly<Partial<Record<Region, readonly number[]>>> = {
+  mediterranean: [0x66794f, 0x7d8d62, 0x8f9c74, 0x6f8c48],
+  desert: [0x6f7c4c, 0x858c5a, 0x9a9a68],
+  tropical: [0x3c7236, 0x4c8740, 0x62994a, 0x7da94f],
 };
 const BARK: Readonly<Record<TreeForm, readonly number[]>> = {
   spruce: [0x3b2d22, 0x54443a],
@@ -25,10 +36,15 @@ const BARK: Readonly<Record<TreeForm, readonly number[]>> = {
   pine: [0x7d4f33, 0xa0683f],
   broadleaf: [0x453829, 0x6b5c4b],
   birch: [0xb9b5aa, 0xdad6cb],
+  palm: [0x7a6a55, 0x9c8b72],
+  cypress: [0x54463a, 0x6d5d4e],
+  umbrella: [0x6b4a36, 0x8c6549],
 };
 
 /** Trunk length over height: into the crown, never through its top. */
-const TRUNK_REACH: Readonly<Record<TreeForm, number>> = { spruce: 0.3, pine: 0.86, broadleaf: 0.64, birch: 0.8 };
+const TRUNK_REACH: Readonly<Record<TreeForm, number>> = {
+  spruce: 0.3, pine: 0.86, broadleaf: 0.64, birch: 0.8, palm: 0.85, cypress: 0.4, umbrella: 0.84,
+};
 
 function samplePalette(
   palette: readonly number[],
@@ -236,8 +252,68 @@ function createPineCrown(): THREE.BufferGeometry {
   return foliage.build();
 }
 
+/** Arched fronds round a small heart, each folded along its rib and drawn from both sides,
+ * since from the street a palm is mostly its undersides. */
+function createPalmCrown(): THREE.BufferGeometry {
+  const foliage = new Foliage();
+  const fronds = 12;
+  for (let frond = 0; frond < fronds; frond += 1) {
+    const angle = frond * 2.39996;
+    // The young ones stand in the middle, the old ones hang under them.
+    const old = frond / (fronds - 1);
+    const lift = 0.62 - 0.72 * old;
+    const reach = 0.72 + 0.2 * old + 0.06 * treeHash(frond, 1, 9);
+    const along = (out: number, y: number, sideways: number): Point => {
+      const inside = 1 / Math.max(1, Math.hypot(out, y, sideways));
+      return [
+        (Math.cos(angle) * out - Math.sin(angle) * sideways) * inside,
+        y * inside,
+        (Math.sin(angle) * out + Math.cos(angle) * sideways) * inside,
+      ];
+    };
+    const rib = [along(0.02, 0, 0), along(reach * 0.4, lift * 0.85, 0), along(reach * 0.75, lift * 0.75 - 0.08, 0), along(reach, lift * 0.4 - 0.34, 0)];
+    for (const side of [1, -1]) {
+      const near = along(reach * 0.36, lift * 0.85 - 0.12, side * 0.17);
+      const far = along(reach * 0.72, lift * 0.75 - 0.24, side * 0.15);
+      const faces: Array<[Point, Point, Point]> = [
+        [rib[0], rib[1], near], [rib[1], rib[2], far], [rib[1], far, near], [rib[2], rib[3], far],
+      ];
+      for (const [a, b, c] of faces) {
+        const upper: [Point, Point, Point] = side > 0 ? [a, c, b] : [a, b, c];
+        const under: [Point, Point, Point] = side > 0 ? [a, b, c] : [a, c, b];
+        foliage.triangle(upper, [0.8, 0.95, 0.9], [0, -0.9, 0], 0.5);
+        foliage.triangle(under, [0.42, 0.5, 0.5], [0, 0.9, 0], 0.4);
+      }
+    }
+  }
+  return foliage.build();
+}
+
+/** A closed flame of foliage from the ground up. */
+function createCypressCrown(): THREE.BufferGeometry {
+  const foliage = new Foliage();
+  const girth = [0.62, 0.84, 0.88, 0.76, 0.52, 0.26];
+  leafClumps(foliage, girth.map((wide, index): Clump => ({
+    at: [0.05 * Math.cos(index * 2.2), -0.72 + index * 0.3, 0.05 * Math.sin(index * 2.2)], size: [wide, 0.3, wide],
+  })), 9, 0.2, 11);
+  return foliage.build();
+}
+
+/** One broad shelf of foliage, flat beneath and domed on top. */
+function createUmbrellaCrown(): THREE.BufferGeometry {
+  const foliage = new Foliage();
+  const clumps: Clump[] = [{ at: [0, 0.35, 0], size: [0.62, 0.5, 0.62] }];
+  for (let bough = 0; bough < 5; bough += 1) {
+    const angle = bough * ((Math.PI * 2) / 5) + 0.4 * treeHash(bough, 4, 2);
+    clumps.push({ at: [Math.cos(angle) * 0.58, 0.02 + 0.16 * treeHash(bough, 5, 3), Math.sin(angle) * 0.58], size: [0.42, 0.36, 0.42] });
+  }
+  leafClumps(foliage, clumps, 9, 0.2, 13);
+  return foliage.build();
+}
+
 const CROWNS: Readonly<Record<TreeForm, () => THREE.BufferGeometry>> = {
   spruce: createSpruceCrown, pine: createPineCrown, broadleaf: createBroadleafCrown, birch: createBirchCrown,
+  palm: createPalmCrown, cypress: createCypressCrown, umbrella: createUmbrellaCrown,
 };
 
 /** Each crown as first modelled. A batch takes a copy, because a batch's geometry is
@@ -296,6 +372,7 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     if (!stand.length) continue;
     const crowns = batch(form, crownGeometry(form), 0.92, true, stand.length);
     const shape = TREE_CROWN_SHAPES[form];
+    const foliage = (form === 'broadleaf' ? REGIONAL_BROADLEAF[currentRegion()] : undefined) ?? FOLIAGE[form];
     stand.forEach((tree, index) => {
       // Never past 1 across: a crown inside tree.radius cannot intrude on a lamp's clearance.
       scale.set(
@@ -308,7 +385,7 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
       position.set(0, tree.height * shape.base, 0).applyQuaternion(quaternion);
       position.set(position.x + tree.x, position.y + tree.y, position.z + tree.z);
       crowns.setMatrixAt(index, matrix.compose(position, quaternion, scale));
-      crowns.setColorAt(index, samplePalette(FOLIAGE[form], tree.tint, color, from, to));
+      crowns.setColorAt(index, samplePalette(foliage, tree.tint, color, from, to));
     });
     if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   }

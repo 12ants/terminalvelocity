@@ -154,7 +154,9 @@ export function treeProps(
 ): WorldProp[] {
   const meshes = new Map(instancedChildren(group).map((mesh) => [mesh.name, mesh]));
   const trunks = meshes.get('world:trees:trunks') ?? null;
-  const nextCrownIndex: Record<TreeForm, number> = { spruce: 0, pine: 0, broadleaf: 0, birch: 0 };
+  const nextCrownIndex: Record<TreeForm, number> = {
+    spruce: 0, pine: 0, broadleaf: 0, birch: 0, palm: 0, cypress: 0, umbrella: 0,
+  };
 
   const registry = createPropRegistry();
   const idOf = placedIds('tree');

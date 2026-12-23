@@ -1,3 +1,4 @@
+import { currentRegion, type Region } from '@/world/region';
 import type { WorldBuilding } from '@/world/types';
 import { isWorshipBuilding, type RoofShape } from './roofShape';
 
@@ -18,12 +19,84 @@ const COPPER_GREEN = '#5F8A78';
 /** Zinc / sheet-metal grey for barrel-vault halls and mansards. */
 const ZINC_SHEET = '#626C74';
 
-/** Unmapped pitched roofs, by share. */
-const PITCHED_ROOF_SWATCHES: ReadonlyArray<{ color: string; share: number }> = [
-  { color: RED_TILE, share: 0.5 },
-  { color: BLACK_SHEET, share: 0.3 },
-  { color: GREY_TILE, share: 0.2 },
-];
+/** Terracotta barrel tile, paler and more orange than the north's. */
+const TERRACOTTA = '#B0694A';
+/** Glazed or smoked clay, blue-grey: Japan's kawara and its neighbours. */
+const KAWARA = '#454D55';
+const SLATE = '#4A5058';
+/** Corrugated sheet, zinc where it is new and rust where it is not. */
+const RUSTED_SHEET = '#8A5A42';
+const BLEACHED_SHEET = '#9AA0A0';
+const ASPHALT_SHINGLE = '#55504C';
+
+/** Where a church's spire is copper gone green. Elsewhere it is roofed as the houses are. */
+const COPPER_SPIRES: ReadonlySet<Region> = new Set(['nordic', 'temperate', 'alpine', 'northAmerica']);
+
+interface RoofSwatch { color: string; share: number }
+interface RegionalRoofs {
+  /** Unmapped pitched roofs, by share. */
+  pitched: readonly RoofSwatch[];
+  /** What `roof:material=tile` is there. */
+  tile: string;
+  /** Unmapped flat roofs, by share. */
+  flat: readonly RoofSwatch[];
+}
+
+const REGIONAL_ROOFS: Readonly<Record<Region, RegionalRoofs>> = {
+  nordic: {
+    pitched: [{ color: RED_TILE, share: 0.5 }, { color: BLACK_SHEET, share: 0.3 }, { color: GREY_TILE, share: 0.2 }],
+    tile: RED_TILE,
+    flat: [{ color: '#46525c', share: 0.34 }, { color: '#79524a', share: 0.33 }, { color: '#8b654d', share: 0.33 }],
+  },
+  temperate: {
+    pitched: [{ color: '#9A5140', share: 0.45 }, { color: SLATE, share: 0.35 }, { color: '#75533F', share: 0.2 }],
+    tile: '#9A5140',
+    flat: [{ color: '#6B6C6B', share: 0.45 }, { color: '#8B8A84', share: 0.3 }, { color: '#565C61', share: 0.25 }],
+  },
+  alpine: {
+    pitched: [{ color: '#6E6A64', share: 0.45 }, { color: '#5B4437', share: 0.35 }, { color: SLATE, share: 0.2 }],
+    tile: '#7B4C3C',
+    flat: [{ color: '#7A7A76', share: 0.6 }, { color: '#5E6366', share: 0.4 }],
+  },
+  mediterranean: {
+    pitched: [{ color: TERRACOTTA, share: 0.6 }, { color: '#A9785A', share: 0.3 }, { color: '#96563F', share: 0.1 }],
+    tile: TERRACOTTA,
+    flat: [{ color: '#CFC9BB', share: 0.4 }, { color: '#B9AE9C', share: 0.35 }, { color: '#AD7C62', share: 0.25 }],
+  },
+  desert: {
+    pitched: [{ color: '#A9785A', share: 0.6 }, { color: '#B79B78', share: 0.4 }],
+    tile: '#A9785A',
+    flat: [{ color: '#C4B090', share: 0.45 }, { color: '#B3A488', share: 0.3 }, { color: '#CFC8B8', share: 0.25 }],
+  },
+  tropical: {
+    pitched: [
+      { color: RUSTED_SHEET, share: 0.32 }, { color: BLEACHED_SHEET, share: 0.28 },
+      { color: '#A0593F', share: 0.28 }, { color: '#5F7F86', share: 0.12 },
+    ],
+    tile: '#A0593F',
+    flat: [{ color: '#A5A299', share: 0.45 }, { color: '#8B8A82', share: 0.35 }, { color: '#B4A68E', share: 0.2 }],
+  },
+  eastAsia: {
+    pitched: [{ color: KAWARA, share: 0.5 }, { color: '#5C5B5A', share: 0.22 }, { color: '#5A4338', share: 0.18 }, { color: '#4E6670', share: 0.1 }],
+    tile: KAWARA,
+    // The green is the waterproofing painted over half the flat roofs of Tokyo and Seoul.
+    flat: [{ color: '#9A9B98', share: 0.5 }, { color: '#7F8482', share: 0.3 }, { color: '#6F8F7C', share: 0.2 }],
+  },
+  northAmerica: {
+    pitched: [{ color: ASPHALT_SHINGLE, share: 0.5 }, { color: '#6A5A4C', share: 0.28 }, { color: '#4A4F55', share: 0.22 }],
+    tile: '#A0593F',
+    flat: [{ color: '#8E8D88', share: 0.4 }, { color: '#5F6163', share: 0.35 }, { color: '#B3B0A8', share: 0.25 }],
+  },
+};
+
+function pickRoof(swatches: readonly RoofSwatch[], roll: number): string {
+  let remaining = roll;
+  for (const swatch of swatches) {
+    remaining -= swatch.share;
+    if (remaining < 0) return swatch.color;
+  }
+  return swatches[swatches.length - 1].color;
+}
 
 /**
  * What a colour word in `roof:colour` means on a roof. Taken literally `red` is a
@@ -59,21 +132,16 @@ function stableNumber(value: string): number {
 
 function pitchedRoofColor(material: string, variation: number): string {
   if (/metal|steel|tin|slate/.test(material)) return BLACK_SHEET;
-  if (/tile|brick|clay/.test(material)) return RED_TILE;
+  if (/tile|brick|clay/.test(material)) return REGIONAL_ROOFS[currentRegion()].tile;
   if (/concrete|eternit/.test(material)) return GREY_TILE;
   if (/copper/.test(material)) return COPPER_GREEN;
-  let remaining = variation;
-  for (const swatch of PITCHED_ROOF_SWATCHES) {
-    remaining -= swatch.share;
-    if (remaining < 0) return swatch.color;
-  }
-  return PITCHED_ROOF_SWATCHES[PITCHED_ROOF_SWATCHES.length - 1].color;
+  return pickRoof(REGIONAL_ROOFS[currentRegion()].pitched, variation);
 }
 
 /**
  * How a roof looks. `shape` is the roof that is actually drawn (see roofShape.ts): a
- * pitched roof is a house roof, so unmapped ones take the tile and sheet colours Swedish
- * villas have, where a flat cap keeps the broader slate/brown bands of a block's roof.
+ * pitched roof is a house roof, so unmapped ones take the tile and sheet colours houses
+ * have in this region, where a flat cap keeps the broader slate/brown bands of a block's roof.
  */
 export function resolveRoofStyle(building: WorldBuilding, shape: RoofShape = 'flat'): RoofStyle {
   const variation = stableNumber(building.id);
@@ -82,7 +150,7 @@ export function resolveRoofStyle(building: WorldBuilding, shape: RoofShape = 'fl
   const explicit = appearance?.roofColor === undefined ? undefined : roofColorFromTag(appearance.roofColor);
   const capLift = 0.035 + variation * 0.012;
   if (shape === 'pyramidal' && !explicit) {
-    const color = isWorshipBuilding(building)
+    const color = isWorshipBuilding(building) && COPPER_SPIRES.has(currentRegion())
       ? (variation < 0.7 ? COPPER_GREEN : BLACK_SHEET)
       : pitchedRoofColor(material, variation);
     return { color, roughness: color === COPPER_GREEN || color === BLACK_SHEET ? 0.58 : 0.84, capLift };
@@ -102,7 +170,7 @@ export function resolveRoofStyle(building: WorldBuilding, shape: RoofShape = 'fl
   const color = explicit
     ?? (material === 'metal' ? '#56646b'
       : /tile|brick/.test(material) ? '#8b5142'
-        : variation < 0.34 ? '#46525c' : variation < 0.67 ? '#79524a' : '#8b654d');
+        : pickRoof(REGIONAL_ROOFS[currentRegion()].flat, variation));
   return {
     color,
     roughness: material === 'metal' ? 0.62 : /tile|brick/.test(material) ? 0.88 : 0.82 + variation * 0.12,
