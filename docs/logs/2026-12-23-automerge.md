@@ -1,7 +1,7 @@
 # Pull requests merge themselves when the check passes
 
 Date: 2026-12-23
-Branch: `claude/project-thread-ifuvrf` (open)
+Branch: `claude/project-thread-ifuvrf` (merged to `main` in #96)
 Worktree: none (in place)
 
 ## Scope
@@ -34,5 +34,8 @@ workflow's own token starts no run. That run merges it, or goes round again.
 ```
 merge step against a stubbed gh   # merges, updates and rechecks, conflict, draft, stale, workflow change
 ```
+
+On #96 itself the job ran on GitHub and left it alone, as a workflow change. The correction
+to this log is the first pull request it has to merge, from a branch one commit behind.
 
 No game code changed; lint, typecheck and Vitest run in the pull request's own check.
