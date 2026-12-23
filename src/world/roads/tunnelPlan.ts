@@ -33,13 +33,17 @@ export const TUNNEL_ROOF = 0.5;
  * beside the road (33 of 269 portals around Slussen).
  */
 export const TUNNEL_MIN_HEADROOM = 2.6;
+/** A tube with its floor under this anywhere has the sea at its level, metres: the sheet
+ * lies at -0.45 (threeWorld.ts's `world:water-fallback`), and a kerb's cross-fall is spare. */
+const SUNKEN_FLOOR = 0;
 /** Kerb to wall face: a tunnel's walls stand off the carriageway, or a car brushing the
  * kerb scrapes the wall. */
 export const TUNNEL_SHOULDER = 1;
 export const TUNNEL_WALL_THICKNESS = 0.4;
-/** Deeper than this under the ground, a road is in a cutting. Shallower is the few
- * centimetres a drape or a class step leaves, which no wall is wanted for. */
-export const CUTTING_MIN_DEPTH = 0.15;
+/** Deeper than this under the ground, a road is in a cutting: anything over the rounding of
+ * two heights that agree. It was 0.15, and between there and level the ground lay over the
+ * road, a strip of grass across both carriageways where Söderledstunneln's ramps start down. */
+export const CUTTING_MIN_DEPTH = 0.005;
 /** A street at grade over a road dug less than this is the junction the dig climbs out to,
  * not a street crossing over it: no street crosses over a road a metre under it. A building
  * over it still roofs it at any depth. */
@@ -137,6 +141,10 @@ export interface TunnelCeiling {
   heights: number[];
   /** Centreline to wall face. */
   halfWidth: number;
+  /** Unit vector across the road at each point, toward the `+1` side: the one the walls are
+   * offset along. Squared to each segment instead, two segments of a bend parted at its
+   * outside, and the sky and the sea showed through a slit every two metres. */
+  across?: LocalPoint[];
   /** A ceiling's height at its -1 and +1 edges, where it meets each wall's top: the road's
    * height at that kerb plus the headroom, as the wall's own top is. Level across at the
    * centre's height, a ceiling over a road with a cross-fall stood clear of the low wall's
@@ -188,6 +196,10 @@ export interface TunnelPlan {
   runs: TunnelRun[];
   /** Footprints the ground is opened over: carriageway, shoulder and wall. */
   cuttings: ClipPaths;
+  /** Footprints of the tubes whose floor lies by or under the sea's level, which the sea
+   * drawn under the ground is opened over. Not every tube's: from a road over the shore that
+   * showed the sky through the sea. */
+  sunken: ClipPaths;
   /** Footprints of the covered stretches, under ground that stays. */
   tubes: ClipPaths;
   walls: TunnelWallLine[];
@@ -308,7 +320,7 @@ function stationsBetween(from: number, to: number, step = STATION_STEP): number[
 }
 
 export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: TunnelPlanContext): Generator<void, TunnelPlan, void> {
-  const plan: TunnelPlan = { runs: [], cuttings: [], tubes: [], walls: [], ceilings: [], floors: [], ends: [], lights: [] };
+  const plan: TunnelPlan = { runs: [], cuttings: [], sunken: [], tubes: [], walls: [], ceilings: [], floors: [], ends: [], lights: [] };
   const usable = ways.filter((way) => way.profile.samples.length >= 2 && lengthOf(way.profile) > 0);
   if (!usable.length) return plan;
 
@@ -532,6 +544,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
 
   const cuttingRings: LocalPoint[][] = [];
   const tubeRings: LocalPoint[][] = [];
+  const sunkenRings: LocalPoint[][] = [];
   for (let wayIndex = 0; wayIndex < usable.length; wayIndex += 1) {
     if (work > STATIONS_PER_YIELD) {
       work = 0;
@@ -558,7 +571,9 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         left.push({ x: station.x - station.dirZ * footprintOffset, z: station.z + station.dirX * footprintOffset });
         right.push({ x: station.x + station.dirZ * footprintOffset, z: station.z - station.dirX * footprintOffset });
       }
-      (run.kind === 'cutting' ? cuttingRings : tubeRings).push([...left, ...right.reverse()]);
+      const ring = [...left, ...right.reverse()];
+      (run.kind === 'cutting' ? cuttingRings : tubeRings).push(ring);
+      if (run.kind === 'tube' && Math.min(...centreHeights) < SUNKEN_FLOOR) sunkenRings.push(ring);
 
       for (const side of [-1, 1] as const) {
         let line: TunnelWallLine | null = null;
@@ -599,10 +614,12 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         }
       }
 
+      const across = stations.map((station) => ({ x: -station.dirZ, z: station.dirX }));
       plan.floors.push({
         roadId: way.id,
         kind: run.kind,
         points: stations.map((station) => ({ x: station.x, z: station.z })),
+        across,
         // Under the lower kerb, so a road lying across a bank keeps its floor under it.
         heights: alongs.map((along) => Math.min(sampleRoadElevation(profile, along, -1), sampleRoadElevation(profile, along, 1)) - FLOOR_DROP),
         halfWidth: wallOffset,
@@ -612,6 +629,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       plan.ceilings.push({
         roadId: way.id,
         points: stations.map((station) => ({ x: station.x, z: station.z })),
+        across,
         heights: centreHeights.map((height, at) => height + headrooms[at]),
         halfWidth: wallOffset,
         edgeHeights: [
@@ -696,6 +714,8 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
   yield;
   plan.walls = plan.walls.filter((wall) => wall.points.length >= 2);
   plan.cuttings = cuttingRings.length ? unionPaths(ringsToPaths(cuttingRings)) : [];
+  yield;
+  plan.sunken = sunkenRings.length ? unionPaths(ringsToPaths(sunkenRings)) : [];
   yield;
   plan.tubes = tubeRings.length ? unionPaths(ringsToPaths(tubeRings)) : [];
   return plan;

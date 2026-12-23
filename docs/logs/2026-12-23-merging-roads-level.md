@@ -1,7 +1,7 @@
 # Roads that merge, level until they have parted
 
 Date: 2026-12-23
-Branch: `claude/project-thread-pmav01` (open)
+Branch: `claude/project-thread-pmav01` (merged to `main`)
 Worktree: none (in place)
 
 ## Scope
