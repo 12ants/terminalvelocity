@@ -40,6 +40,9 @@ export type GroundDetail = 'low' | 'coarse' | 'fine' | 'ultra';
 export type LightingModel = 'simple' | 'full';
 /** How often the generated benches and bins stand along a street (streetFurniture.ts). */
 export type PropDensity = 'sparse' | 'normal' | 'dense';
+/** How finely the sculptures at the map's artworks are modelled (props/artworks.ts): not at
+ * all, their masses in a few facets, rounded with a second material, or fully ornamented. */
+export type ArtworkComplexity = 'off' | 'simple' | 'detailed' | 'intricate';
 /** The frame's resolution as a share of the tier's pixel ratio: fixed, or moved by the
  * render budget (renderBudget.ts) between 35% and 100%. */
 export type ResolutionScale = 'dynamic' | 0.5 | 0.75 | 1;
@@ -84,6 +87,7 @@ export interface RenderOptions {
   groundDetail: GroundDetail;
   lighting: LightingModel;
   propDensity: PropDensity;
+  artworks: ArtworkComplexity;
   resolution: ResolutionScale;
   /** Changing it rebuilds nothing: the runtime hands it to the post pass alone. */
   antialias: Antialiasing;
@@ -137,7 +141,7 @@ export const GRASS_AVAILABLE = false;
 export type QualityPreset = Pick<RenderOptions,
   | 'cinematicMaterials' | 'facadeDetails' | 'lampLight' | 'shadows' | 'shadowResolution'
   | 'drawDistance' | 'detailDistance' | 'facadeDistance' | 'distantBuildings' | 'groundDetail'
-  | 'lighting' | 'streetFurniture' | 'propDensity' | 'resolution' | 'celShaded' | 'antialias'>;
+  | 'lighting' | 'streetFurniture' | 'propDensity' | 'artworks' | 'resolution' | 'celShaded' | 'antialias'>;
 
 /** Each tier as it drew before the options were its own: Performance, the default since
  * 2026-11-29, has no shadow map, no baked lamp light and no cinematic materials, sees as
@@ -147,7 +151,7 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     cinematicMaterials: false, facadeDetails: false, lampLight: 'off', shadows: 'off', shadowResolution: 'low',
     drawDistance: 'near', detailDistance: 'near', facadeDistance: 'near', distantBuildings: 'simple',
     groundDetail: 'low', lighting: 'simple',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
+    streetFurniture: true, propDensity: 'normal', artworks: 'simple', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
   },
   balanced: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'medium',
@@ -156,13 +160,13 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     // FXAA, not MSAA, since 2026-12-14: four samples a pixel were most of the frame at Nacka
     // (0.9 fps against 3.1 under SwiftShader), for edges the PS2 look's hard pixels and
     // dither mostly hide anyway. High keeps them.
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
+    streetFurniture: true, propDensity: 'normal', artworks: 'detailed', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
   },
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
     drawDistance: 'far', detailDistance: 'far', facadeDistance: 'medium', distantBuildings: 'matched',
     groundDetail: 'ultra', lighting: 'full',
-    streetFurniture: true, propDensity: 'normal', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
+    streetFurniture: true, propDensity: 'normal', artworks: 'intricate', resolution: 'dynamic', celShaded: false, antialias: 'msaa4',
   },
 };
 
@@ -219,6 +223,7 @@ const CHOICES = {
   groundDetail: ['low', 'coarse', 'fine', 'ultra'],
   lighting: ['simple', 'full'],
   propDensity: ['sparse', 'normal', 'dense'],
+  artworks: ['off', 'simple', 'detailed', 'intricate'],
   resolution: ['dynamic', 0.5, 0.75, 1],
   antialias: ['off', 'fxaa', 'msaa2', 'msaa4'],
 } as const satisfies Partial<Record<keyof QualityPreset, readonly unknown[]>>;

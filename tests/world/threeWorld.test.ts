@@ -1583,8 +1583,8 @@ describe('Three.js world geometry', () => {
         matrix.decompose(position, rotation, scale);
         return { x: position.x, y: position.y, z: position.z, radius: scale.x, height: scale.y };
       }));
-    const cones = instances('world:trees:needleleaf');
-    const spheres = instances('world:trees:broadleaf');
+    const cones = instances('world:trees:spruce');
+    const spheres = ['broadleaf', 'birch', 'pine'].flatMap((form) => instances(`world:trees:${form}`));
     const trunks = instances('world:trees:trunks');
     expect(cones.length + spheres.length).toBeGreaterThan(40);
     for (const lamp of lamps) {
@@ -2659,7 +2659,7 @@ describe('Three.js world geometry', () => {
     world.replace(data);
 
     expect(scene.getObjectByName('world:objects:tree')).toBeUndefined();
-    expect(scene.getObjectByName('world:trees:needleleaf')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('world:trees:spruce')).toBeInstanceOf(THREE.InstancedMesh);
     expect(scene.getObjectByName('world:trees:broadleaf')).toBeInstanceOf(THREE.InstancedMesh);
     expect(scene.getObjectByName('world:trees:trunks')).toBeInstanceOf(THREE.InstancedMesh);
   });

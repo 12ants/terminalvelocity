@@ -223,4 +223,28 @@ describe('vegetation', () => {
     expect(yields).toBeGreaterThan(20);
     expect(step.value.length).toBeGreaterThan(1_000);
   });
+
+  it('grows a wood in stands of pine, spruce and birch, of uneven heights, the same every time', () => {
+    const wood: WorldArea = { id: 'w', kind: 'forest', rings: [[{ x: 0, z: 0 }, { x: 400, z: 0 }, { x: 400, z: 400 }, { x: 0, z: 400 }]] };
+    const trees = generateTrees([wood]);
+    expect(generateTrees([wood])).toEqual(trees);
+    const count = (form: string) => trees.filter((tree) => tree.form === form).length;
+    for (const form of ['spruce', 'pine', 'broadleaf', 'birch']) expect(count(form)).toBeGreaterThan(trees.length * 0.03);
+    // Undergrowth stands under the kind's own least height.
+    expect(trees.filter((tree) => tree.height < 9).length).toBeGreaterThan(trees.length * 0.05);
+    // A pine's nearest conifer is a pine more often than an even mixture would have it.
+    const conifers = trees.filter((tree) => tree.kind === 'needleleaf');
+    const share = count('pine') / conifers.length;
+    const pines = conifers.filter((tree) => tree.form === 'pine');
+    const beside = pines.filter((pine) => {
+      let nearest = conifers[0];
+      let best = Infinity;
+      for (const other of conifers) {
+        const distance = Math.hypot(other.x - pine.x, other.z - pine.z);
+        if (other !== pine && distance < best) [nearest, best] = [other, distance];
+      }
+      return nearest.form === 'pine';
+    }).length / pines.length;
+    expect(beside).toBeGreaterThan(share + 0.08);
+  });
 });

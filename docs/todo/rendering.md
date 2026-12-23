@@ -181,3 +181,10 @@ a `logs/` entry.
   - The World Editor's preview draws without the pass, and keeps canvas MSAA.
   - Antialiasing (2026-12-12): measure MSAA through the pass against the old canvas MSAA
     on a GPU; FXAA's edge thresholds were not tuned beyond the reference values.
+
+- Artworks and trees (2026-12-23, `docs/logs/2026-12-23-artworks-and-trees.md`), still open:
+  - **Murals and indoor art**: an artwork point inside a building draws nothing. One within a
+    step of an outside wall could be a painted panel on it.
+  - **Far trees are drawn in full.** A cruder crown past a hundred metres or so would pay for
+    the finer near ones.
+  - Nothing measured on a GPU.
