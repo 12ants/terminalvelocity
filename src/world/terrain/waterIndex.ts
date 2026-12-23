@@ -21,6 +21,7 @@ import {
   terrainRampProfile,
   type TerrainIndex,
 } from './terrain';
+import { fallingRivers, type WaterSurfaceAt } from './riverFall';
 import { waterSurfaceHeights } from './waterLevels';
 import type { LocalPoint, WorldArea } from '@/world/types';
 
@@ -35,6 +36,8 @@ interface WaterBody {
   /** The height this polygon's sheet is drawn at, resolved once at build time from the
    * same shared surface datum the renderer uses. */
   surfaceY: number;
+  /** Where the surface is instead on a river that falls along its length (riverFall.ts). */
+  surfaceAt?: WaterSurfaceAt;
 }
 
 export interface WaterIndex {
@@ -53,6 +56,7 @@ const WATER_CELL_METERS = 64;
 export function buildWaterIndex(water: readonly WorldArea[], terrain: TerrainIndex): WaterIndex {
   const bodies: WaterBody[] = [];
   const surfaces = waterSurfaceHeights(water, terrain);
+  const falling = fallingRivers(water, terrain);
   for (const area of water) {
     const outer = area.rings[0];
     if (!outer || outer.length < 3) continue;
@@ -66,6 +70,7 @@ export function buildWaterIndex(water: readonly WorldArea[], terrain: TerrainInd
       holeSeams: holes.map(({ seams }) => seams),
       bounds,
       surfaceY: surfaces.get(area)!,
+      surfaceAt: falling.get(area),
     });
   }
   return {
@@ -129,10 +134,11 @@ export function waterHeightAtXZ(x: number, z: number, index: WaterIndex): number
     // both the cheap early-out and what keeps a repeat visit from re-running the ring test.
     if (x < body.bounds.minX || x > body.bounds.maxX) return;
     if (z < body.bounds.minZ || z > body.bounds.maxZ) return;
-    if (height !== null && body.surfaceY <= height) return;
+    if (height !== null && !body.surfaceAt && body.surfaceY <= height) return;
     if (!pointInRing(_probe, body.outer)) return;
     for (const hole of body.holes) if (pointInRing(_probe, hole)) return;
-    height = body.surfaceY;
+    const surface = body.surfaceAt?.(x, z) ?? body.surfaceY;
+    if (height === null || surface > height) height = surface;
   });
   return height;
 }
@@ -157,9 +163,11 @@ export function waterSampleAtXZ(x: number, z: number, index: WaterIndex): WaterS
   index.grid.forEachNear(_point, (body) => {
     if (x < body.bounds.minX || x > body.bounds.maxX) return;
     if (z < body.bounds.minZ || z > body.bounds.maxZ) return;
-    if (found !== null && body.surfaceY <= found.surface) return;
+    if (found !== null && !body.surfaceAt && body.surfaceY <= found.surface) return;
     if (!pointInRing(_probe, body.outer)) return;
     for (const hole of body.holes) if (pointInRing(_probe, hole)) return;
+    const surface = body.surfaceAt?.(x, z) ?? body.surfaceY;
+    if (found !== null && surface <= found.surface) return;
     // An island's own edge shelves the same way the outer shore does — swimming up to a
     // holm should shallow out, not end at a wall — so the nearest of every ring counts.
     let toShore = distanceToShore(body.outer, body.outerSeams, x, z, WATER_SHELF_WIDTH);
@@ -167,7 +175,7 @@ export function waterSampleAtXZ(x: number, z: number, index: WaterIndex): WaterS
       toShore = Math.min(toShore, distanceToShore(hole, body.holeSeams[index], x, z, WATER_SHELF_WIDTH));
     });
     found = {
-      surface: body.surfaceY,
+      surface,
       depth: WATER_OPEN_DEPTH * terrainRampProfile(toShore / WATER_SHELF_WIDTH),
     };
   });

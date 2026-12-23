@@ -9,6 +9,7 @@ import {
   stairFooting,
   stairTreads,
   stairTreadsJob,
+  TREAD_LIFT,
 } from '@/world/roads/stairways';
 import type { WorldRoad } from '@/world/types';
 
@@ -35,9 +36,17 @@ describe('stairTreads', () => {
       const under = groundUnder(tread, ground);
       expect(tread.top).toBeGreaterThanOrEqual(Math.max(...under));
       // Never more than a riser and a going's climb over the ground at its low end.
-      expect(tread.top - Math.min(...under)).toBeLessThan(STAIR_RISER + 0.2 * tread.depth + 0.03);
+      expect(tread.top - Math.min(...under)).toBeLessThan(STAIR_RISER + 0.2 * tread.depth + TREAD_LIFT + 0.01);
       expect(tread.bottom).toBeLessThan(Math.min(...under));
       if (index > 0) expect(tread.top - treads[index - 1].top).toBeCloseTo(STAIR_RISER, 9);
+    }
+  });
+
+  it('is over the ground across its whole width where the hill runs across it', () => {
+    const across = (_x: number, z: number) => 10 + 0.3 * z;
+    for (const tread of stairTreads([{ x: 0, z: 0 }, { x: 10, z: 0 }], 3, across)) {
+      expect(tread.top).toBeGreaterThan(across(0, 1.5));
+      expect(tread.bottom).toBeLessThan(across(0, -1.5));
     }
   });
 

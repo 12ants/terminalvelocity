@@ -141,6 +141,7 @@ import { createRevealFade } from '@/world/render/revealFade';
 import { pointInRing, ringBounds, ringCentroid } from './geo';
 import { createWaterBasin, WATER_BED_DEPTH } from '@/world/terrain/waterBasin';
 import { WATER_SHELF_WIDTH } from '@/world/terrain/waterIndex';
+import { bentSheet, fallingRivers, fallingRiversJob, withShortEdges } from '@/world/terrain/riverFall';
 import { waterSurfaceHeights } from '@/world/terrain/waterLevels';
 import { waterOpeningFor } from '@/world/terrain/waterOpening';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
@@ -353,7 +354,7 @@ export { MAX_BUILDING_DRAW_DISTANCE, MAX_TERRAIN_DRAW_DISTANCE } from '@/world/b
 function pierWaterDeck(
   roads: readonly WorldRoad[],
   water: readonly WorldArea[],
-  surfaceOf: (water: WorldArea) => number,
+  surfaceOf: (water: WorldArea, x: number, z: number) => number,
 ): { carries: (road: WorldRoad) => boolean; surfaceAt: (x: number, z: number) => number | null } | undefined {
   const piers = roads.filter((road) => road.kind === PIER_KIND).map((road) => ringBounds(road.points));
   if (piers.length === 0) return undefined;
@@ -382,7 +383,7 @@ function pierWaterDeck(
         let onIsland = false;
         for (let ring = 1; ring < area.rings.length && !onIsland; ring += 1) onIsland = pointInRing(probe, area.rings[ring]);
         if (onIsland) continue;
-        const height = surfaceOf(area);
+        const height = surfaceOf(area, x, z);
         if (surface === null || height > surface) surface = height;
       }
       return surface;
@@ -3513,6 +3514,8 @@ export function createThreeWorld(
      * at it, its banks and the pier decks standing over it. */
     let waterSurfaces: Map<WorldArea, number> | null = null;
     const waterSurfaceOf = (water: WorldArea) => (waterSurfaces ??= waterSurfaceHeights(data.water, terrainIndex())).get(water)!;
+    if (data.water.length) yield* fallingRiversJob(data.water, terrainIndex());
+    const riverSurfaceOf = (water: WorldArea) => fallingRivers(data.water, terrainIndex()).get(water);
 
     /** SurfaceBuild.held, from the moment the ground has gone in ahead of the rest. */
     let held: THREE.Group | null = null;
@@ -3552,7 +3555,7 @@ export function createThreeWorld(
         // and was the dominant cost of this step until it was indexed. See
         // docs/performance/2026-09-04-road-elevation-terrain-index.md.
         terrainIndex: terrainIndex(),
-        waterDeck: pierWaterDeck(nearbyRoads, data.water, waterSurfaceOf),
+        waterDeck: pierWaterDeck(nearbyRoads, data.water, (water, x, z) => riverSurfaceOf(water)?.(x, z) ?? waterSurfaceOf(water)),
         drivableTunnel: (road) => drivableTunnels.has(road.id) || isRailTunnel(road),
         boundaryEdge,
         carriageway: (road) => !railIds.has(road.id),
@@ -4539,30 +4542,48 @@ export function createThreeWorld(
         // relative to a mound the water polygon bordered or sat inside. Of the whole
         // polygon, round its real shore: a cutting's edge is no shore to level a lake by.
         const waterY = waterSurfaceOf(whole);
+        // A river that falls: laid flat like the rest, then every corner moved to where the
+        // river is there. Cut short first, so there are corners to bend at.
+        const riverAt = riverSurfaceOf(whole);
+        const alongRiver = (geometry: THREE.BufferGeometry) => {
+          if (!riverAt) return;
+          const at = geometry.getAttribute('position');
+          for (let corner = 0; corner < at.count; corner += 1) {
+            at.setY(corner, at.getY(corner) - waterY + riverAt(at.getX(corner), at.getZ(corner)));
+          }
+        };
         // What is left of it outside the cuttings; itself, where none crosses it.
-        for (const water of cuts ? subtractCutsFromArea(whole, cuts) : [whole]) {
+        for (const piece of cuts ? subtractCutsFromArea(whole, cuts) : [whole]) {
+        const water = riverAt ? withShortEdges(piece) : piece;
         // Islands are land to the water index (waterIndex.ts), so they are cut out of the
         // sheet and get a shore of their own; drawn as water, a road or a house on one
         // stood on a lake.
         const islands = water.rings.slice(1);
-        const surface = areaGeometry(water.rings[0], waterY, islands);
+        const flat = areaGeometry(piece.rings[0], waterY, piece.rings.slice(1));
+        const surface = riverAt ? bentSheet(flat, riverAt) : flat;
         surfaces.pieces.push({ id: water.id, geometry: surface });
         // A record a triangle, as the merged landuse carries.
         const record = areaRecord(whole, data.source, 'water');
         for (let face = faceCountOf(surface); face > 0; face -= 1) surfaces.records.push(record);
 
-        basin.add(water, waterY);
+        basin.add(water, riverAt ?? (() => waterY), !!riverAt);
 
         // The shallows go on first and lowest of the three: the wash of bottom colour the
         // foam then breaks over. All three offsets are millimetres off the shared datum
         // rather than independent constants, so they cannot drift apart.
         const shallows = buildShallowsGeometry(water.rings[0] ?? [], waterY + 0.0005, WATER_SHELF_WIDTH, islands, water.seams);
-        if (shallows) shelves.pieces.push({ id: water.id, geometry: shallows });
+        if (shallows) {
+          alongRiver(shallows);
+          shelves.pieces.push({ id: water.id, geometry: shallows });
+        }
 
         // 1cm above the water plane itself — same relative offset as before, now
         // measured from the shared datum instead of a second independent constant.
         const shoreline = buildShorelineGeometry(water.rings[0] ?? [], waterY + 0.001, SHORELINE_WIDTH, islands, water.seams);
-        if (shoreline) foams.pieces.push({ id: water.id, geometry: shoreline });
+        if (shoreline) {
+          alongRiver(shoreline);
+          foams.pieces.push({ id: water.id, geometry: shoreline });
+        }
         }
       }
       for (const layer of [surfaces, shelves, foams]) {

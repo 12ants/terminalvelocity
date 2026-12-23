@@ -70,6 +70,14 @@ a `logs/` entry.
     a straight band of foam and shallows, probably where two mapped waters meet.
   - ~~**A gravel path away from the lamps is pale at night**~~ Done 2026-12-23
     ([log](../logs/2026-12-23-one-haze.md)).
+- From the places outside Stockholm
+  (2026-12-23, `docs/logs/2026-12-23-rivers-that-fall.md`):
+  - **Every place is built as Stockholm**: Falun-red cottages on Santorini, red-brown roofs
+    in Dubai, spruces and pines wherever trees are scattered. Colours, roofs and trees by
+    region would change the look of the rest of the world most.
+  - **Monuments are office blocks**: the pyramids at Giza and the Eiffel Tower have rows of
+    windows, since the tiles say only how tall a building is.
+  - A falling river can end up to about a metre over the lake it runs into (Årsta).
 - Water sheets have no vertex wave motion. They come from a `ShapeGeometry` with a handful
   of triangles, so there is nothing to displace — doing it properly means tessellating
   them, with its own cost.
