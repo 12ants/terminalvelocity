@@ -39,10 +39,11 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: pascalgn/automerge-action@v0.16.4
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm check
+
+      - uses: pascalgn/automerge-action@v0.16.4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          
