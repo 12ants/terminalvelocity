@@ -119,6 +119,7 @@ import { samePostEffects } from '@/world/render/colorGrade';
 import { createPostPipeline, postPassSupported, type PostPipeline } from '@/world/render/postEffects';
 import { worldPixelRatio, worldToneMapping } from '@/world/render/retroLook';
 import { DEFAULT_TIME_OF_DAY, HOME_SUN_PATH, sceneLighting, skyState, SUN_DISTANCE, sunPathFor } from '@/world/render/timeOfDay';
+import { cloudLight } from '@/world/render/clouds';
 import { createSkyDome } from '@/world/render/sky';
 import { castCrowns } from '@/world/terrain/treeCrowns';
 import { createRenderBudget } from '@/world/render/renderBudget';
@@ -1478,6 +1479,7 @@ function WorldScene({
    * can drive the car's lamps without recomputing the sky. */
   const nightFactorRef = useRef(0);
   const worldRef = useRef<ThreeWorld | null>(null);
+  const skyDomeRef = useRef<ReturnType<typeof createSkyDome> | null>(null);
   const landmarkLayerRef = useRef<LandmarkLayer | null>(null);
   /** The rigid-body simulation everything physical in this scene lives in. */
   const physicsRef = useRef<PhysicsWorld | null>(null);
@@ -2704,6 +2706,7 @@ function WorldScene({
     // the flat scene.background as what's actually visible above the horizon;
     // scene.background/fog stay a matching flat fallback (see applyTimeOfDay).
     const skyDome = createSkyDome();
+    skyDomeRef.current = skyDome;
     scene.add(skyDome.object);
     // What metal and glass reflect: the dome's sky, as an environment map. Reflections
     // only; the HemisphereLight stays the sky's diffuse light (see skyEnvironment.ts).
@@ -3014,6 +3017,7 @@ function WorldScene({
         sunDirection: sky.sunDirection,
         sunColor: sky.sunColor,
         sunGlow: sky.sunGlow,
+        clouds: cloudLight(sky),
       });
       const environmentHours = skyEnvironmentHours(hours);
       if (environmentHours !== skyEnvironmentHoursShown) {
@@ -5223,6 +5227,8 @@ function WorldScene({
       landmarkLayerRef.current = null;
       if (scene.environment === skyEnvironment.texture) scene.environment = null;
       skyEnvironment.dispose();
+      skyDome.dispose();
+      skyDomeRef.current = null;
       world.dispose();
       combat.dispose();
       combatRef.current = null;
@@ -7144,6 +7150,7 @@ function WorldScene({
     // Traffic signals and neon flicker run off the render clock rather than accumulating
     // their own — see ThreeWorld.setAnimationTime.
     world.setAnimationTime(state.clock.elapsedTime);
+    skyDomeRef.current?.setAnimationTime(state.clock.elapsedTime);
     // Whatever the player is throws a shadow in the street lamps' and lit boards' light
     // (lightShadows.ts): sized by body, since a bus shades a wider, taller patch than a pill.
     const shadowSpec = SHADOW_BODIES[control.mode];
