@@ -1,10 +1,13 @@
 /**
- * Sky dome: a gradient (horizon → zenith) backdrop with the sun and its glow, a fading
+ * Sky dome: a gradient (horizon → zenith) backdrop with the sun and its glow, drifting
+ * clouds (clouds.ts), a fading
  * procedural star field and a moon, replacing what used to be a single flat clear color.
  * One large inside-out sphere, recentred on whichever camera is drawing it, so it always
  * surrounds the viewer regardless of how far the world has streamed from the origin.
  */
 import * as THREE from 'three';
+
+import { CLOUD_GLSL, cloudDrift, createCloudTexture, type CloudLight } from './clouds';
 
 /** Comfortably inside WORLD_CAMERA_FAR (rendererSetup.ts) so the dome never gets
  * clipped, but far enough out that nothing in the world reads as "inside" it. The margin
@@ -42,6 +45,7 @@ export const SKY_FRAGMENT_SHADER = `
   #include <common>
   #include <dithering_pars_fragment>
   #include <logdepthbuf_pars_fragment>
+${CLOUD_GLSL}
 
   float hash(vec3 p) {
     p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -100,6 +104,8 @@ export const SKY_FRAGMENT_SHADER = `
     color = mix(color, moonColor, moonDisc * uStarVisibility);
     color += moonColor * moonGlow * uStarVisibility;
 
+    color = cloudsOver(dir, color, uHorizonColor);
+
     gl_FragColor = vec4(color, 1.0);
 
     #include <logdepthbuf_fragment>
@@ -126,16 +132,21 @@ interface SkyDomeState {
   sunColor: THREE.Color;
   /** How strongly the sky scatters light around the sun — see SkyState.sunGlow. */
   sunGlow: number;
+  /** The hour's light on the clouds: cloudLight. */
+  clouds: CloudLight;
 }
 
 interface SkyDome {
   object: THREE.Object3D;
   update(state: SkyDomeState): void;
+  /** Where the clouds have drifted to, off the world's animation clock. */
+  setAnimationTime(seconds: number): void;
   dispose(): void;
 }
 
 export function createSkyDome(): SkyDome {
   const geometry = new THREE.SphereGeometry(SKY_RADIUS, 32, 20);
+  const cloudMap = createCloudTexture();
   const material = new THREE.ShaderMaterial({
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER,
@@ -147,6 +158,11 @@ export function createSkyDome(): SkyDome {
       uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
       uSunColor: { value: new THREE.Color(0xfff0cf) },
       uSunGlow: { value: 0 },
+      uCloudMap: { value: cloudMap },
+      uCloudDrift: { value: new THREE.Vector4() },
+      uCloudLit: { value: new THREE.Color(0xffffff) },
+      uCloudShade: { value: new THREE.Color(0x8a97a3) },
+      uCloudLightDirection: { value: new THREE.Vector3(0, 1, 0) },
     },
     side: THREE.BackSide,
     // Defines DITHERING for <dithering_fragment>; see the note on it in the shader.
@@ -182,7 +198,7 @@ export function createSkyDome(): SkyDome {
 
   return {
     object: mesh,
-    update({ horizonColor, zenithColor, starVisibility, moonDirection, sunDirection, sunColor, sunGlow }) {
+    update({ horizonColor, zenithColor, starVisibility, moonDirection, sunDirection, sunColor, sunGlow, clouds }) {
       (material.uniforms.uHorizonColor.value as THREE.Color).copy(horizonColor);
       (material.uniforms.uZenithColor.value as THREE.Color).copy(zenithColor);
       material.uniforms.uStarVisibility.value = starVisibility;
@@ -190,10 +206,17 @@ export function createSkyDome(): SkyDome {
       (material.uniforms.uSunDirection.value as THREE.Vector3).copy(sunDirection);
       (material.uniforms.uSunColor.value as THREE.Color).copy(sunColor);
       material.uniforms.uSunGlow.value = sunGlow;
+      (material.uniforms.uCloudLit.value as THREE.Color).copy(clouds.lit);
+      (material.uniforms.uCloudShade.value as THREE.Color).copy(clouds.shade);
+      (material.uniforms.uCloudLightDirection.value as THREE.Vector3).copy(clouds.direction);
+    },
+    setAnimationTime(seconds) {
+      cloudDrift(seconds, material.uniforms.uCloudDrift.value as THREE.Vector4);
     },
     dispose() {
       geometry.dispose();
       material.dispose();
+      cloudMap.dispose();
     },
   };
 }

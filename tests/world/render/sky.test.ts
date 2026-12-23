@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { cloudLight } from '@/world/render/clouds';
 import { createSkyDome, SKY_FRAGMENT_SHADER, SKY_RADIUS } from '@/world/render/sky';
 import { skyState } from '@/world/render/timeOfDay';
 import { WORLD_CAMERA_FAR } from '@/world/render/rendererSetup';
@@ -14,6 +15,7 @@ function domeState(hours: number) {
     sunDirection: sky.sunDirection,
     sunColor: sky.sunColor,
     sunGlow: sky.sunGlow,
+    clouds: cloudLight(sky),
   };
 }
 
