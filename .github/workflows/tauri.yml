@@ -1,0 +1,22 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    uses: 12ants/auto/.github/workflows/tauri-build.yml@main
+    with:
+      platforms: 'linux,macos,windows,android,ios'
+      publish_release: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      publish_pages: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    secrets: inherit
