@@ -19,8 +19,10 @@
 import * as THREE from 'three';
 
 import { minAreaOrientedRect } from '@/world/orientedRect';
+import { currentRegion, type Region } from '@/world/region';
 import { getWindUniforms, windGlsl } from '@/world/render/wind';
 import type { LocalPoint } from '@/world/types';
+import { groundCareOf, groundColors, regionalGround, type GroundCare } from './regionalGround';
 
 export interface SurfaceStripes {
   /** Lightness swing either way, as a fraction. */
@@ -130,7 +132,33 @@ const SURFACE_PATTERNS: Readonly<Record<string, SurfacePattern>> = {
 
 /** The pattern for a polygon of this class and cover. Anything unnamed is built ground. */
 export function surfacePatternFor(kind: string, cover?: string): SurfacePattern {
-  return (cover !== undefined ? SURFACE_PATTERNS[cover] : undefined) ?? SURFACE_PATTERNS[kind] ?? BUILT;
+  const named = cover !== undefined && SURFACE_PATTERNS[cover] ? cover : kind;
+  return asGrown(SURFACE_PATTERNS[named] ?? BUILT, groundCareOf(named) ?? 'earth');
+}
+
+/** Thinned patterns by the one they came from: drawing tells two surfaces apart by identity,
+ * so a kind must get the same one each time. */
+const thinned = new Map<Region, Map<SurfacePattern, SurfacePattern>>();
+
+/** `surface` with the grass this region grows (regionalGround.ts); itself where it grows as
+ * much as the table says, and where someone waters it. */
+function asGrown(surface: SurfacePattern, care: GroundCare): SurfacePattern {
+  const { lawnShare, wildTufts } = regionalGround();
+  if (care === 'tended' || care === 'sown' || (lawnShare === 1 && wildTufts === 1)) return surface;
+  const region = currentRegion();
+  let kept = thinned.get(region);
+  if (!kept) thinned.set(region, kept = new Map());
+  let grown = kept.get(surface);
+  if (!grown) {
+    kept.set(surface, grown = {
+      ...surface,
+      lawn: surface.lawn * lawnShare,
+      flecks: surface.flecks * wildTufts,
+      sway: surface.sway * wildTufts,
+      ...(surface.tufts ? { tufts: tufts(surface.tufts.height, surface.tufts.density * wildTufts) } : {}),
+    });
+  }
+  return grown;
 }
 
 /** How much of a yard's lawn the city takes away where it is fully city. Not all of it:
@@ -161,7 +189,8 @@ export function stillSurface(surface: SurfacePattern): SurfacePattern {
 
 /** The bare ground between the polygons (groundTone.ts gives its colour): kept subtle
  * so bare ground and mapped landuse merge without visible boundary jumps. */
-export const GROUND_PATTERN: SurfacePattern = pattern(0.07, 0.18, 0.04, 0.04, { lawn: 0.35, tufts: tufts(0.14, 0.06) });
+const BARE_GROUND = pattern(0.07, 0.18, 0.04, 0.04, { lawn: 0.35, tufts: tufts(0.14, 0.06) });
+export const groundPattern = (): SurfacePattern => asGrown(BARE_GROUND, 'wild');
 
 /** The per-vertex attribute withGroundSurface scales the ground's lawn by: lawnInTown at
  * the vertex, since one ground mesh runs from the suburbs into the stone city. */
@@ -207,6 +236,8 @@ export interface SurfaceUniforms {
   /** (plots per metre along, plots per metre across, share of bare plots) */
   uSurfacePlots: THREE.IUniform<THREE.Vector3>;
   uSurfaceLawn: THREE.IUniform<number>;
+  /** The region's (regionalGround.ts), linear. */
+  uSurfaceLawnColor: THREE.IUniform<THREE.Color>;
   uSurfaceSway: THREE.IUniform<number>;
   uSurfaceNoise: THREE.IUniform<THREE.Texture>;
 }
@@ -225,6 +256,7 @@ export function surfaceUniforms(surface: SurfacePattern, frame: SurfaceFrame | n
     },
     uSurfacePlots: { value: new THREE.Vector3(plots ? 1 / plots.length : 0, plots ? 1 / plots.width : 0, plots?.bare ?? 0) },
     uSurfaceLawn: { value: surface.lawn },
+    uSurfaceLawnColor: { value: groundColors().lawn },
     uSurfaceSway: { value: surface.sway },
     uSurfaceNoise: { value: getSurfaceNoise() },
   };
@@ -398,7 +430,7 @@ const clampSpread = (value: number) => Math.min(2, Math.max(-2, value));
  */
 export function surfaceColorAt(surface: SurfacePattern, lawn: number, at: SurfaceNoise, color: THREE.Color): number {
   const lawnShare = lawn * (1 - smoothstep(-0.5, 0.4, at.spread));
-  color.lerp(LAWN_COLOR, lawnShare);
+  color.lerp(groundColors().lawn, lawnShare);
   const tint = (1 + clampSpread(at.spread) * 0.5 * surface.patches) * (1 + clampSpread(at.clump) * 0.5 * surface.clumps);
   const dry = surface.dry * smoothstep(0.3, 1.5, at.spread);
   const damp = surface.damp * (1 - smoothstep(-1.5, -0.3, at.spread));
@@ -416,10 +448,6 @@ const linear = (hex: number): string => {
   const color = new THREE.Color(hex);
   return `vec3(${color.r.toFixed(4)}, ${color.g.toFixed(4)}, ${color.b.toFixed(4)})`;
 };
-/** The grass a yard's lawn patches go to, sRGB: muted to sit softly with the ground tone. */
-const LAWN_HEX = 0x758865;
-const LAWN_COLOR = new THREE.Color(LAWN_HEX);
-const LAWN = linear(LAWN_HEX);
 /** Turned-over soil in a bare allotment plot, sRGB. */
 const SOIL = linear(0x5e4c39);
 /** Buttercups, daisies, cranesbill and campion: what flowers a Stockholm lawn or bed. */
@@ -454,6 +482,7 @@ uniform vec4 uSurfaceMarks;
 uniform vec4 uSurfaceFrame;
 uniform vec3 uSurfacePlots;
 uniform float uSurfaceLawn;
+uniform vec3 uSurfaceLawnColor;
 uniform float uSurfaceSway;
 uniform sampler2D uSurfaceNoise;
 #ifdef SURFACE_LAWN_ATTRIBUTE
@@ -499,7 +528,7 @@ const SURFACE_FRAGMENT = /* glsl */ `
   #ifdef SURFACE_LAWN_ATTRIBUTE
   lawn *= vSurfaceLawn;
   #endif
-  vec3 surfaceColor = mix(diffuseColor.rgb, ${LAWN}, lawn * (1.0 - smoothstep(-0.5, 0.4, spread)));
+  vec3 surfaceColor = mix(diffuseColor.rgb, uSurfaceLawnColor, lawn * (1.0 - smoothstep(-0.5, 0.4, spread)));
   vec3 surfaceTint = vec3(1.0 + clamp(spread, -2.0, 2.0) * 0.5 * uSurfaceTone.x);
   surfaceTint *= mix(vec3(1.0), ${vec3(DRY_TINT)}, uSurfaceTone.y * smoothstep(0.3, 1.5, spread));
   surfaceTint *= mix(vec3(1.0), ${vec3(DAMP_TINT)}, uSurfaceTone.z * (1.0 - smoothstep(-1.5, -0.3, spread)));
@@ -583,7 +612,7 @@ export function withSurfacePattern<T extends THREE.MeshStandardMaterial | THREE.
 }
 
 /**
- * The bare ground's pattern (GROUND_PATTERN) over a standard or Lambert material, its lawn scaled
+ * The bare ground's pattern (groundPattern) over a standard or Lambert material, its lawn scaled
  * per vertex by the geometry's SURFACE_LAWN_ATTRIBUTE. A geometry without one grows none.
  */
 /** `material`'s lawn scaled per vertex by the geometry's SURFACE_LAWN_ATTRIBUTE, so polygons
@@ -594,5 +623,5 @@ export function withVertexLawn<T extends THREE.MeshStandardMaterial | THREE.Mesh
 }
 
 export function withGroundSurface<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
-  return withVertexLawn(withSurfacePattern(material, GROUND_PATTERN));
+  return withVertexLawn(withSurfacePattern(material, groundPattern()));
 }

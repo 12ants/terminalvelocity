@@ -29,6 +29,7 @@ import * as THREE from 'three';
 
 import { droppedAt, KERB_DROP, withKerbDropVertices, type KerbDrop } from './kerbDrops';
 import { outlinePlace, outlineProbe, type Box, type OutlinePlace, type Polygon } from './polygonOps';
+import { type SquareField, type SquareFields } from './squarePaving';
 import { triangulateOnGroundJob, type SurfaceGround, type SurfaceTriangles } from './roadSurfaceMesh';
 import { hypot2, hypot3 } from '@/world/hypot';
 import type { ElevationSampler } from '@/world/terrain/elevation';
@@ -106,6 +107,9 @@ export interface SidewalkPiece {
   /** Per vertex of `top`, 1 on the sunk outer edge where paving meets the ground and 0
    * elsewhere, used to soften the outer border into the ground. */
   backBlend?: number[];
+  /** Per triangle of `top`, the square it is laid in (squarePaving.ts) or null on plain
+   * pavement. None where the tile has no square. */
+  squares?: Array<SquareField | null>;
 }
 
 /**
@@ -120,8 +124,9 @@ export function buildSidewalkPiece(
   ground: SidewalkGround,
   box: Box,
   drops: readonly KerbDrop[] = [],
+  squares: SquareFields | null = null,
 ): SidewalkPiece {
-  return runJob(buildSidewalkPieceJob(sidewalk, carriageway, ground, box, drops));
+  return runJob(buildSidewalkPieceJob(sidewalk, carriageway, ground, box, drops, squares));
 }
 
 /** Runs a job straight through. */
@@ -139,11 +144,18 @@ export function* buildSidewalkPieceJob(
   ground: SidewalkGround,
   box: Box,
   drops: readonly KerbDrop[] = [],
+  squares: SquareFields | null = null,
 ): Generator<void, SidewalkPiece, void> {
   // A corner on the kerb at each drop's sides and the foot of its ramps, to stand at the
   // drop's height or its own.
   const outline = drops.length ? withKerbDropVertices(sidewalk, drops) : sidewalk;
-  const top = yield* triangulateOnGroundJob(outline, ground.paving, box);
+  // Cut along the squares' outlines as along the ground's bends, so each triangle is wholly
+  // in a square or wholly out of it.
+  const squareLines = squares?.outlinesIn(box) ?? [];
+  const paving: SurfaceGround = squareLines.length
+    ? { heightAt: (px, pz) => ground.paving.heightAt(px, pz), contoursIn: (within) => [...ground.paving.contoursIn(within), ...squareLines] }
+    : ground.paving;
+  const top = yield* triangulateOnGroundJob(outline, paving, box);
   yield;
   const { x, y, z, indices } = top;
   const onKerbLine = outlineProbe(carriageway, KERB_REACH);
@@ -273,7 +285,16 @@ export function* buildSidewalkPieceJob(
   // The caller's own work after a piece (a deck's slab and parapets) starts a slice fresh.
   yield;
   const backBlend = sink > 0 ? Array.from(sunk) : undefined;
-  return { top, faces: kerbFaces.concat(skirts), kerbFaces: kerbFaces.length / 8, stones, behind, along, backBlend };
+  const inSquare: Array<SquareField | null> = [];
+  for (let at = 0; squares && squareLines.length && at < indices.length; at += 3) {
+    if (at > 0 && at % (3 * PLACED_PER_YIELD) === 0) yield;
+    const a = indices[at], b = indices[at + 1], c = indices[at + 2];
+    inSquare.push(squares.at((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3));
+  }
+  return {
+    top, faces: kerbFaces.concat(skirts), kerbFaces: kerbFaces.length / 8, stones, behind, along, backBlend,
+    ...(inSquare.some(Boolean) ? { squares: inSquare } : {}),
+  };
 }
 
 /** Each tile's piece so far, with the ground it was built on: kept by the tile, like its
@@ -288,10 +309,11 @@ export function* tileSidewalkPieceJob(
   ground: SidewalkGround,
   groundSignature: number,
   drops: readonly KerbDrop[] = [],
+  squares: SquareFields | null = null,
 ): Generator<void, SidewalkPiece, void> {
   const known = kept.get(tile);
   if (known && known.signature === groundSignature) return known.piece;
-  const piece = yield* buildSidewalkPieceJob(sidewalk, tile.carriageway, ground, tile.box, drops);
+  const piece = yield* buildSidewalkPieceJob(sidewalk, tile.carriageway, ground, tile.box, drops, squares);
   // Laid meanwhile by another job (the street layer, or the sidewalks laid ahead of it):
   // that one is kept, so what was laid of it already is not laid again for this one.
   const meanwhile = kept.get(tile);
@@ -304,8 +326,9 @@ export function* tileSidewalkPieceJob(
  * The pieces as one geometry for the paving material (pavements.ts's withPavingPattern):
  * `aPave` is the kind of surface in z (0 paving, -1 paving with no kerb in reach, 1 kerb
  * stone, 2 the back's edging), and in x and y a stone's metres along its face, or on the
- * paving its metres along the kerb and behind it, which its slabs are laid by. Null with
- * nothing to draw.
+ * paving its metres along the kerb and behind it, which its slabs are laid by. In a square
+ * (squarePaving.ts) z is -2 less its style, and x and y are metres in the square's own frame.
+ * Null with nothing to draw.
  */
 export function sidewalkGeometry(pieces: readonly SidewalkPiece[], drape?: PavingDrape): THREE.BufferGeometry | null {
   return runJob(sidewalkGeometryJob(pieces, drape));
@@ -451,6 +474,20 @@ function pavingPart(piece: SidewalkPiece): PavingPart {
   const faces = piece.faces.length / 8;
   const stoned = piece.stones ? piece.kerbFaces : 0;
   vertices += piece.top.x.length + (faces - stoned) * 4 + stoned * STONE_VERTICES;
+  // A square's corners are its own: the pavement beside it carries other values at the same
+  // places. One of them per square and place.
+  const squareCorners = new Map<SquareField, Map<number, number>>();
+  let squareVertices = 0;
+  piece.squares?.forEach((square, triangle) => {
+    if (!square) return;
+    let own = squareCorners.get(square);
+    if (!own) squareCorners.set(square, own = new Map());
+    for (let at = triangle * 3; at < triangle * 3 + 3; at += 1) {
+      const index = piece.top.indices[at];
+      if (!own.has(index)) own.set(index, piece.top.x.length + squareVertices++);
+    }
+  });
+  vertices += squareVertices;
   corners += piece.top.indices.length + (faces - stoned) * 6 + stoned * STONE_CORNERS;
   if (piece.stones) {
     for (let face = 0; face < piece.kerbFaces; face += 1) {
@@ -542,7 +579,20 @@ function pavingPart(piece: SidewalkPiece): PavingPart {
     if (Number.isNaN(along)) put(x[at], y[at], z[at], x[at], BEHIND_REACH, -1, blend);
     else put(x[at], y[at], z[at], along, piece.behind ? piece.behind[at] : BEHIND_REACH, 0, blend);
   }
-  for (let at = 0; at < indices.length; at += 1) index[corner++] = base + indices[at];
+  // In the order they were numbered above: a map keeps the order it was filled in only
+  // within one square, so each is put at its own number.
+  for (const [square, own] of squareCorners) {
+    for (const [from, to] of own) {
+      const dx = x[from] - square.x, dz = z[from] - square.z;
+      vertex = base + to;
+      put(x[from], y[from], z[from], dx * square.cos + dz * square.sin, dz * square.cos - dx * square.sin, -2 - square.style, piece.backBlend ? piece.backBlend[from] : 0);
+    }
+  }
+  vertex = base + x.length + squareVertices;
+  for (let at = 0; at < indices.length; at += 1) {
+    const square = piece.squares?.[Math.floor(at / 3)];
+    index[corner++] = base + (square ? squareCorners.get(square)!.get(indices[at])! : indices[at]);
+  }
   const stones = piece.stones;
   for (let at = 0, face = 0; at < piece.faces.length; at += 8, face += 1) {
     const [ax, az, aTop, aFoot, bx, bz, bTop, bFoot] = piece.faces.slice(at, at + 8);

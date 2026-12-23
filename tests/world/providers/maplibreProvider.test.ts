@@ -201,9 +201,14 @@ describe('plazas', () => {
       area(5, { class: 'path', subclass: 'platform', brunnel: 'tunnel' }),
       area(6, { class: 'bridge', brunnel: 'bridge' }),
       area(7, { class: 'pier' }),
+      area(8, { class: 'path', subclass: 'pedestrian', layer: 2 }),
+      area(9, { class: 'path', subclass: 'platform', layer: 1 }),
+      area(10, { class: 'path', subclass: 'pedestrian', layer: 1, brunnel: 'bridge' }),
     ], { lng: 18.1, lat: 59.3 });
     expect(roads).toHaveLength(0);
-    expect(plazas!.map((plaza) => plaza.kind)).toEqual(['square', 'platform', 'square']);
+    // The fourth is a square a layer up, over a car park: paved on the ground. A platform
+    // there is not, nor anything on a bridge.
+    expect(plazas!.map((plaza) => plaza.kind)).toEqual(['square', 'platform', 'square', 'square']);
     // In metres round the origin: 34m by 33m.
     const xs = plazas![0].rings[0].map((point) => point.x);
     expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(34, 0);

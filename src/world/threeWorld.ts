@@ -15,6 +15,7 @@ import { buildFacadeRecord, resolveBuildingDoors, resolveBuildingWallColor, type
 import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
+import { planSquareFields, type SquareFields } from '@/world/roads/squarePaving';
 import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
 import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
@@ -1403,6 +1404,8 @@ interface StreetContext {
   fineBounds: ReturnType<typeof groundFineBounds>;
   /** The ground roads as one surface, or null with roads switched off. */
   surfacePlan: RoadSurfacePlan | null;
+  /** The squares wide enough to be paved as squares (squarePaving.ts). */
+  squareFields: SquareFields | null;
   /** The ground this build opened over tunnel cuttings, which no pavement is laid over. */
   cuts: GroundCuts | null;
   /** The cuttings with a margin round them, which no furniture stands in. */
@@ -3694,6 +3697,7 @@ export function createThreeWorld(
     /** The ground roads as one surface (roadSurface.ts): what the street layer grows its
      * sidewalks from and keeps its furniture off. */
     let surfacePlan: RoadSurfacePlan | null = null;
+    let squareFields: SquareFields | null = null;
     /** The paving and paths grown to the facades and doors (doorPaving.ts), as footways the
      * trees keep off: a walk across a lawn is not a lawn. */
     let pavedWalks: WorldRoad[] = [];
@@ -3916,6 +3920,8 @@ export function createThreeWorld(
         if (plaza.kind !== 'square' || !plaza.rings[0] || !anyPointWithinDrawDistance(plaza.rings[0], focus.x, focus.z, focus.radius + SURFACE_TILE)) continue;
         squares.push({ outer: plaza.rings[0], holes: plaza.rings.slice(1) });
       }
+      squareFields = planSquareFields(squares);
+      yield;
       // A street running into a way that is not drawn ends square at its mouth.
       const visibleSet = new Set(visibleRoads);
       const mouths = passageMouths(visibleRoads, nearbyRoads.filter((road) => !visibleSet.has(road)));
@@ -4813,6 +4819,7 @@ export function createThreeWorld(
       piers,
       fineBounds,
       surfacePlan,
+      squareFields,
       cuts,
       keepOut,
       onTrack,
@@ -4865,7 +4872,8 @@ export function createThreeWorld(
     yield;
     if (polygons.length === 0) return null;
     const drops = tileKerbDrops(tile);
-    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief), drops);
+    const signature = (terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief) + (context.squareFields?.signatureIn(box) ?? 0)) >>> 0;
+    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, signature, drops, context.squareFields);
     yield;
     return piece;
   }

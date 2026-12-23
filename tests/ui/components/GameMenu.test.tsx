@@ -33,7 +33,7 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
     onLoadGame: vi.fn(),
     autosave: null,
     onLoadAutosave: vi.fn(),
-    onSettings: vi.fn(),
+    onSettings: vi.fn(), onSpeedTest: vi.fn(),
     onRestart: vi.fn(),
     onClose: vi.fn(),
     multiplayer: {

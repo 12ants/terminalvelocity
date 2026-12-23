@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 
 import type { LocalPoint, WorldBuilding } from '@/world/types';
+import { groundColors } from './regionalGround';
 
 export interface DensityGrid {
   cellSize: number;
@@ -119,21 +120,18 @@ export function densityAt(grid: DensityGrid | null, x: number, z: number): numbe
   return top * (1 - tz) + bottom * tz;
 }
 
-/** Open country, the suburbs' verge, and the city's worn paving and packed gravel: kept
- * close in tone and low in saturation so transitions across the landscape stay seamless. */
-const OPEN_GROUND = new THREE.Color(0x7c886e);
-const SUBURB_GROUND = new THREE.Color(0x81867b);
-const CITY_GROUND = new THREE.Color(0x7a7b77);
-
 const smoothstep = (edge0: number, edge1: number, value: number) => {
   const t = Math.min(1, Math.max(0, (value - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 };
 
-/** The bare ground's colour at a density, into `target`. */
+/** The bare ground's colour at a density, into `target`: open country, the suburbs' verge, and
+ * the city's worn paving and packed gravel (regionalGround.ts), kept close in tone and low in
+ * saturation so transitions across the landscape stay seamless. */
 export function groundToneFor(density: number, target: THREE.Color): THREE.Color {
-  if (density < 0.08) return target.copy(OPEN_GROUND).lerp(SUBURB_GROUND, density / 0.08);
-  return target.copy(SUBURB_GROUND).lerp(CITY_GROUND, smoothstep(0.12, 0.75, density));
+  const { open, suburb, city } = groundColors();
+  if (density < 0.08) return target.copy(open).lerp(suburb, density / 0.08);
+  return target.copy(suburb).lerp(city, smoothstep(0.12, 0.75, density));
 }
 
 /** Landuse that is built on, rather than planted: these grey with the city round them.
@@ -162,5 +160,5 @@ export function landuseCityShare(kind: string, density: number): number {
 /** A built landuse polygon's colour at the density where it stands, in place. */
 export function toneLanduse(kind: string, color: THREE.Color, density: number): THREE.Color {
   const share = landuseCityShare(kind, density);
-  return share > 0 ? color.lerp(CITY_GROUND, BUILT_LANDUSE_GREYING * share) : color;
+  return share > 0 ? color.lerp(groundColors().city, BUILT_LANDUSE_GREYING * share) : color;
 }
