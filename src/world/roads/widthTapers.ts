@@ -16,6 +16,7 @@
  * and their round ends left a ripple down both kerbs.
  */
 import type { LocalPoint, WorldRoad } from '@/world/types';
+import { PointNodes } from './pointNodes';
 
 /** How far a kerb draws in per metre along the road: 1 in 12, 9 m of road for a street of
  * 6 m that becomes one of 4.5 m. */
@@ -54,7 +55,6 @@ function directionFrom(points: readonly LocalPoint[], at: number, step: 1 | -1):
 }
 
 interface Node {
-  point: LocalPoint;
   arms: Array<{ road: WorldRoad; atStart: boolean | null; x: number; z: number }>;
 }
 
@@ -67,35 +67,20 @@ export function* widthTapersJob(
   narrows: (road: WorldRoad) => boolean,
 ): Generator<void, Map<string, WidthTaper>, void> {
   const tapers = new Map<string, WidthTaper>();
-  // Ends filed under every cell their node reaches into, so a vertex asks its own cell only.
-  // Keyed by a number, as every grid here is; a world is far inside 2^20 m of its origin.
-  const cellKey = (ix: number, iz: number) => (ix + 1_048_576) * 2_097_152 + (iz + 1_048_576);
-  const cells = new Map<number, Node[]>();
-  const nodes: Node[] = [];
-  const nodeAt = (point: LocalPoint) => cells.get(cellKey(Math.floor(point.x), Math.floor(point.z)))
-    ?.find((node) => Math.hypot(node.point.x - point.x, node.point.z - point.z) <= SAME_NODE);
+  const nodes = new PointNodes<Node>(SAME_NODE);
   let worked = 0;
   for (const road of roads) {
     if (++worked % ROADS_PER_YIELD === 0) yield;
     if (road.points.length < 2) continue;
     for (const point of [road.points[0], road.points[road.points.length - 1]]) {
-      if (nodeAt(point)) continue;
-      const node: Node = { point, arms: [] };
-      nodes.push(node);
-      for (let ix = Math.floor(point.x - SAME_NODE); ix <= Math.floor(point.x + SAME_NODE); ix += 1) {
-        for (let iz = Math.floor(point.z - SAME_NODE); iz <= Math.floor(point.z + SAME_NODE); iz += 1) {
-          const known = cells.get(cellKey(ix, iz));
-          if (known) known.push(node);
-          else cells.set(cellKey(ix, iz), [node]);
-        }
-      }
+      nodes.ensure(point, () => ({ arms: [] }));
     }
   }
   for (const road of roads) {
     if (++worked % ROADS_PER_YIELD === 0) yield;
     const last = road.points.length - 1;
     for (let index = 0; index <= last && last > 0; index += 1) {
-      const node = nodeAt(road.points[index]);
+      const node = nodes.at(road.points[index]);
       if (!node) continue;
       // A road through the node is an arm either way, and carries on into itself.
       const back = index > 0 ? directionFrom(road.points, index, -1) : null;
@@ -105,7 +90,7 @@ export function* widthTapersJob(
     }
   }
   yield;
-  for (const { arms } of nodes) {
+  for (const { arms } of nodes.values) {
     for (const arm of arms) {
       if (arm.atStart === null || !narrows(arm.road)) continue;
       let widest = 0;

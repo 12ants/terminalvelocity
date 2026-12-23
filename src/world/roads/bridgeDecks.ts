@@ -136,6 +136,11 @@ const SAME_LEVEL = 0.3;
  * SAME_LEVEL until 2026-12-22: half a metre in the last five of Slussen's footway kept the
  * whole hundred metres of it, level with the street, a deck of its own beside it. */
 const PASSES_OVER = 0.75;
+/** Two decks that never come nearer than this, kerb to kerb, are two bridges, level or not.
+ * The closing fills a gap of up to 5 m (CLOSE_RADIUS), as it does a narrow median on the
+ * ground; between two bridges by the start, 4.3 m apart at one end and more at the other, it
+ * laid a patch of road across part way along, with a parapet round either side of it. */
+const OPEN_GAP = 3.5;
 /** No parapet until the deck stands this far off the ground: a ramp climbing an
  * embankment had a railing from its first half metre. */
 export const RAILING_MIN_LIFT = 1.2;
@@ -666,7 +671,7 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
   /** Not level, and not so far apart that a sheet between them is a bank. */
   const BETWEEN = 3;
   /** For each way, for each way beside it, how the two stand at each step along the first. */
-  const beside: Array<{ steps: number[]; states: Map<number, Uint8Array> }> = [];
+  const beside: Array<{ steps: number[]; states: Map<number, Uint8Array>; gaps: Map<number, number> }> = [];
   /** Ways that overlap at different heights somewhere: never one sheet (planDeckSheetsJob),
    * so nothing is stretched between them to be cut. */
   const over = new Set<number>();
@@ -690,6 +695,8 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
       walked += length;
     }
     const states = new Map<number, Uint8Array>();
+    /** The least gap from kerb to kerb to each way beside it. */
+    const gaps = new Map<number, number>();
     const nearest = new Map<number, { along: number; across: number; outside: number }>();
     for (let step = 0; step < steps.length; step += 1) {
       const { x, z } = places[step];
@@ -704,12 +711,13 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
         const gap = Math.abs(ways[other].heightAt(along, Math.max(-1, Math.min(1, across))) - height);
         let state = states.get(other);
         if (!state) states.set(other, state = new Uint8Array(steps.length));
+        gaps.set(other, Math.min(gaps.get(other) ?? Infinity, outside - half));
         const apartBy = Math.max(1, (Math.abs(across) * ways[other].road.width) / 2);
         state[step] = gap <= SAME_LEVEL ? LEVEL : gap / apartBy > PART_TILT ? PARTED : BETWEEN;
         if (gap > PASSES_OVER && outside < half && !meetNear(ways[way], ways[other], x, z)) over.add(key(way, other));
       }
     }
-    beside.push({ steps, states });
+    beside.push({ steps, states, gaps });
     if (way % 2 === 1) yield;
   }
 
@@ -724,9 +732,13 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
     return ways[a].road.id < ways[b].road.id ? a : b;
   };
   for (let way = 0; way < ways.length; way += 1) {
-    const { steps, states } = beside[way];
+    const { steps, states, gaps } = beside[way];
     for (const [other, state] of states) {
       if (over.has(key(way, other))) continue;
+      if (!ways[way].footway && !ways[other].footway && Math.min(gaps.get(other)!, beside[other].gaps.get(way) ?? Infinity) > OPEN_GAP) {
+        never.push([way, other]);
+        continue;
+      }
       if (!state.includes(LEVEL)) {
         // Beside each other and level nowhere, seen from either: chained into one sheet by
         // the ways that join each to the next, Gullmarsplan's two carriageways, 7.7 m apart
