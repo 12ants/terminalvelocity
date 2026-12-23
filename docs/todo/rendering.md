@@ -68,8 +68,8 @@ a `logs/` entry.
     changes how much cloud there is, and their cost on a real GPU.
   - **A shore is drawn across open water** south-east of Gamla Stan (about 18.079, 59.322):
     a straight band of foam and shallows, probably where two mapped waters meet.
-  - **A gravel path away from the lamps is pale at night**: it takes the whole flat fill,
-    which is set for asphalt.
+  - ~~**A gravel path away from the lamps is pale at night**~~ Done 2026-12-23
+    ([log](../logs/2026-12-23-one-haze.md)).
 - Water sheets have no vertex wave motion. They come from a `ShapeGeometry` with a handful
   of triangles, so there is nothing to displace — doing it properly means tessellating
   them, with its own cost.

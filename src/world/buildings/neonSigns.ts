@@ -401,15 +401,14 @@ const NEON_FRAGMENT_SHADER = `
     // where the tube is throwing light onto it.
     vec3 plate = PLATE_COLOR * uPlateLight;
 
-    // Fog takes an emissive surface's energy away with distance rather than tinting it;
-    // mixing the tube toward the fog colour would make a distant sign glow *brighter*
-    // through the haze. The plate is an ordinary surface and fogs the ordinary way.
-    float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor = vec4(mix(fogColor, plate, transmit) + emission * transmit, 1.0);
+    gl_FragColor = vec4(plate + emission, 1.0);
 
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    // Last, as every surface's: the colour comes graded (skyFog.ts), so the haze a far
+    // tube fades into is never brighter than the sky behind it.
+    gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, exp(-fogDensity * fogDensity * vFogDepth * vFogDepth));
   }
 `;
 

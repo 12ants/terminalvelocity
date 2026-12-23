@@ -630,6 +630,8 @@ const DECK_POOL_RESPONSE = 0.12;
  * when it was a darker #303336; at the grey it is by day, whole, a lit street was as pale as
  * the pavement beside it. */
 const NIGHT_ASPHALT = 0.5;
+/** Share of the flat night fill (not of the lamps' pools) a gravel path or a pier takes. */
+const NIGHT_PATH = 0.15;
 
 /** What the wheels polish asphalt to: its own grey, half as pale. */
 const trackColor = new THREE.Color(ASPHALT.color).multiplyScalar(0.5);
@@ -646,6 +648,7 @@ export const ROAD_FRAGMENT_SHADER = `
   uniform float uSlabs;
   uniform float uCobble;
   uniform float uPaintLine;
+  uniform float uUnlit;
   uniform float uInTunnel;
   uniform vec3 uTunnelLight;
   uniform float uCelShaded;
@@ -871,10 +874,14 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // The night sky's ambient stays.
     if (uInTunnel < 0.5) {
       vec3 night = nightStreetLight(vViewPosition, cambered);
-      vec3 street = night - lampPoolLight(vWorldPosition, cambered) * ${DECK_POOL_RESPONSE.toFixed(3)};
+      vec3 pools = lampPoolLight(vWorldPosition, cambered);
+      vec3 street = night - pools * ${DECK_POOL_RESPONSE.toFixed(3)};
       litColor = litColor - color * street * structure * RECIPROCAL_PI;
       // The road itself takes NIGHT_ASPHALT of it.
       litColor -= color * night * ${(1 - NIGHT_ASPHALT).toFixed(3)} * uWear * (1.0 - structure) * RECIPROCAL_PI;
+      // And a path through a park little of the fill: no street's lamps are near it, and pale
+      // gravel lit as if they were glowed across the dark grass. A lamp that is there counts.
+      litColor -= color * (night - pools) * uUnlit * (1.0 - structure) * RECIPROCAL_PI;
       litColor = max(litColor, vec3(0.0));
     }
     color = litColor;
@@ -898,9 +905,6 @@ ${SCENE_LIGHTING_PARS_GLSL}
 
     gl_FragColor = vec4(color, alpha * uOpacity);
 
-    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
-
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
     // THREE.Color stores values in linear space (ColorManagement); built-in
@@ -908,6 +912,9 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // a custom ShaderMaterial has to opt in explicitly or everything renders
     // far too dark.
     #include <colorspace_fragment>
+    // Last, as three's own: the colour comes graded (skyFog.ts).
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
   }
 `;
 
@@ -991,6 +998,7 @@ export function getOrCreateRoadMaterial(
       uSlabs: { value: style.slabs ? 1 : 0 },
       uCobble: { value: style.cobble ? 1 : 0 },
       uPaintLine: { value: styleKey === 'paint' ? 1 : 0 },
+      uUnlit: { value: styleKey === 'path' || styleKey === 'pier' ? 1 - NIGHT_PATH : 0 },
       // A road in a tube is lit by the tube's lamps, the same at noon and midnight, like
       // the walls beside it (tunnelGeometry.ts) rather than by a sky it cannot see.
       uInTunnel: { value: tunnel ? 1 : 0 },

@@ -1159,9 +1159,6 @@ ${ORNAMENT_BIT_GLSL}
     color += emissive;
     gl_FragColor = vec4(color, 1.0);
 
-    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
-
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
     // THREE.Color stores values in linear space (ColorManagement); built-in
@@ -1169,6 +1166,9 @@ ${ORNAMENT_BIT_GLSL}
     // a custom ShaderMaterial has to opt in explicitly or everything renders
     // far too dark.
     #include <colorspace_fragment>
+    // Last, as three's own: the colour comes graded (skyFog.ts).
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
   }
 `;
 

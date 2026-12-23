@@ -10,11 +10,13 @@ import * as THREE from 'three';
 import { TREE_CROWN_SHAPES, treeFormOf, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
 /** Multi-stop foliage palettes, mixed per instance by a tree's own `tint` so a stand
- * reads as a mix of ages rather than one repeated model. */
+ * reads as a mix of ages rather than one repeated model. Lighter than the needles they
+ * stand for: a crown's own shade (the forms' vertex colours) takes about half of it away,
+ * and a spruce given its real colour stood black in the noon sun. */
 const FOLIAGE: Readonly<Record<TreeForm, readonly number[]>> = {
-  spruce: [0x24432f, 0x2f5236, 0x3c633c, 0x4a6c40],
-  pine: [0x3b5a3f, 0x4a6a45, 0x5c7848, 0x6b8050],
-  broadleaf: [0x446c34, 0x568040, 0x719648, 0x8a9a40, 0xa17a3c],
+  spruce: [0x3a6547, 0x47704c, 0x578052, 0x678a56],
+  pine: [0x547b55, 0x638757, 0x76955c, 0x869d66],
+  broadleaf: [0x557f42, 0x67934e, 0x82a856, 0x9bab4e, 0xb48a47],
   birch: [0x6a8f3f, 0x7d9f49, 0x95ab50, 0xb0a74a],
 };
 const BARK: Readonly<Record<TreeForm, readonly number[]>> = {
