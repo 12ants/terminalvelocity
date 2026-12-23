@@ -4,6 +4,7 @@ import { buildRoadElevationProfiles } from '@/world/roads/roadElevationProfile';
 import { planTunnels, TUNNEL_HEADROOM, TUNNEL_SHOULDER, TUNNEL_WALL_THICKNESS } from '@/world/roads/tunnelPlan';
 import {
   buildTunnelGeometry,
+  buildTunnelGeometryJob,
   tubeLight,
   throatShade,
   createTunnelLights,
@@ -162,6 +163,19 @@ describe('buildTunnelGeometry', () => {
     }
   });
 
+  it('leaves the parapet open where a road runs at its height', () => {
+    const plan = fixture();
+    const job = buildTunnelGeometryJob(plan, (_x, _y, z) => z > -30 && z < -20);
+    let step = job.next();
+    while (!step.done) step = job.next();
+    const across = (geometry: THREE.BufferGeometry) => {
+      const position = geometry.getAttribute('position');
+      return Array.from({ length: position.count }, (_, at) => position.getZ(at)).filter((z) => z > -28.5 && z < -21.5).length;
+    };
+    expect(across(buildTunnelGeometry(plan).parapets!)).toBeGreaterThan(0);
+    expect(across(step.value.parapets!)).toBe(0);
+  });
+
   it('floors the shoulders from under the road\'s edge to the wall, just under the road', () => {
     // Between the kerb and the wall there is no road ribbon: without a floor the sky showed
     // through the shoulder of every cutting and tube. Under the road itself there is none:
@@ -193,7 +207,9 @@ describe('buildTunnelGeometry', () => {
     expect(covers(-shoulder, -30.5)).not.toBeNull();
     expect(covers(WIDTH / 2 - 0.1, 100.5)).not.toBeNull();
     expect(covers(0, 100.5)).toBeNull();
-    expect(covers(-(WIDTH / 2 - 1), -30.5)).toBeNull();
+    // On under the road a way, sinking, and not to its middle.
+    expect(covers(-(WIDTH / 2 - 1), -30.5)!).toBeLessThan(covers(-(WIDTH / 2 - 0.1), -30.5)! - 0.05);
+    expect(covers(-(WIDTH / 2 - 3), -30.5)).toBeNull();
     // Under the tube's road at -6, by a few centimetres.
     const under = covers(shoulder, 100.5)!;
     expect(under).toBeLessThan(-6);

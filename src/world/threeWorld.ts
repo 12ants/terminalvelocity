@@ -408,6 +408,10 @@ const CUTTING_KEEP_OUT = 0.6;
 /** A railing foot this close in height to a tunnel's floor under it is down in the tunnel:
  * a deck crossing over the cutting stands a headroom higher. */
 const RAILING_DUG_BAND = 1.5;
+/** A road this close in height to a cutting's top, metres, passes over the cutting there, and
+ * the parapet along the top is open for it: a deck at grade is no roof to the plan
+ * (tunnelPlan.ts's coveredAt), and the parapet ran on across its lanes. */
+const PARAPET_ROAD_BAND = 0.9;
 
 /** A build's tunnels as meshes in `target`, and their walls, ceilings and portals as
  * colliders on the bridge layer, which the chase camera's boom casts against too. */
@@ -417,8 +421,10 @@ function* buildTunnelsInto(
   colliders: BridgeCollider[],
   source: WorldData['source'],
   cuttingLightMaterial: THREE.Material,
+  profiles: Map<string, RoadElevationProfile> | null,
 ): Generator<void, readonly CuttingLight[], void> {
-  const built = yield* buildTunnelGeometryJob(plan);
+  const built = yield* buildTunnelGeometryJob(plan, (x, y, z) => profiles !== null
+    && roadElevationAtPoint(x, z, profiles, 0, y + PARAPET_ROAD_BAND, y - PARAPET_ROAD_BAND) !== null);
   const record: WorldInspectionRecord = {
     id: 'tunnels',
     category: 'road',
@@ -3851,6 +3857,11 @@ export function createThreeWorld(
           return spot !== null && Math.abs(y - spot.floor) < RAILING_DUG_BAND;
         }
         : undefined;
+      /** How far down a cutting's road is from a railing's foot over it. */
+      const railingDrop = (x: number, y: number, z: number) => {
+        const spot = footprints?.at(x, z);
+        return spot?.kind === 'cutting' ? y - spot.floor : 0;
+      };
       /**
        * A ribbon's geometry: a bridge, a tunnel or a pier end to end, any other road only
        * over the stretches where it leaves the ground (offGradeSpans), since the ground's
@@ -3907,7 +3918,9 @@ export function createThreeWorld(
           // a third of a dense build's railing work, for colliders nothing could touch.
           const railing = !sheeted && roadReaches(road, buildAnchor, pathReach)
             ? roadRailingSections(
-              road, samples.points, samples.elevations, samples.lifts, roadElevationProfiles, samples.tilts, railingDug,
+              road, samples.points, samples.elevations,
+              samples.lifts.map((lift, at) => Math.max(lift, railingDrop(samples.points[at].x, samples.elevations[at], samples.points[at].z))),
+              roadElevationProfiles, samples.tilts, railingDug,
             )
             : [];
           const thickness = deckThicknessProfile(road, samples.lifts);
@@ -3960,7 +3973,7 @@ export function createThreeWorld(
         else byBucket.set(key, { styleKey, elevated: true, entries: [{ road, geometry: sheet.geometry }] });
         if (!sheet.ways.some((way) => roadReaches(way.road, buildAnchor, pathReach))) continue;
         const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_MIN_LIFT, (x, y, z) =>
-          carriesOnPastRailing(x, y, z, roadElevationProfiles, `deck-sheet:${index}`));
+          carriesOnPastRailing(x, y, z, roadElevationProfiles, `deck-sheet:${index}`), railingDrop);
         if (railing.length) {
           // Near any of its ways: tested by one, a sheet whose first way lay out of reach
           // lost its whole parapet, the spans by the player included.
@@ -4209,7 +4222,7 @@ export function createThreeWorld(
       }
     }
     const wallLights = staging.tunnelPlan
-      ? yield* buildTunnelsInto(group('tunnels'), staging.tunnelPlan, staging.bridgeColliders, data.source, cuttingLightMaterial)
+      ? yield* buildTunnelsInto(group('tunnels'), staging.tunnelPlan, staging.bridgeColliders, data.source, cuttingLightMaterial, builtProfiles)
       : [];
     /** How the track is laid, kept for the street layer, which draws its rails and sleepers
      * round the player (buildRailDetailInto); the bed and decks go in with the ground here. */
