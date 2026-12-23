@@ -52,4 +52,16 @@ before, 4,884 after. Not measured on a phone's GPU.
 
 ## Verification
 
-VERIFY
+```
+eslint           # 0 errors
+tsc --noEmit     # clean
+vitest run       # 4311 passed, 3 skipped, 1 failed: it expected squares a layer up to be left
+                 # out; its expectation updated, that file re-run: 38 passed
+playwright @lean # 11 passed
+```
+
+Eight squares photographed at 14:00, two of them at 23:00 as well, beside main at the same spots.
+
+## Follow-ups
+
+None beyond the todo.
