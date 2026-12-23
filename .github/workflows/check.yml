@@ -3,7 +3,7 @@ name: Check
 # The fast gate (`pnpm check`: lint, typecheck, Vitest) on every push to main and every
 # pull request. On a pull request the checkout is GitHub's merge of it into main, as main
 # was when the run started: two branches can each pass alone and break once both are in.
-# A ruleset on main requires the job `check` by name: rename it there as well.
+# The ruleset for main (repository settings) requires the job `check` by name: rename it there as well.
 # The Playwright suite stays out: under software WebGL it takes most of an hour.
 on:
   push:
