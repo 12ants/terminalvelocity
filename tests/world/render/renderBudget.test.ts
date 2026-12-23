@@ -87,4 +87,45 @@ describe('createRenderBudget', () => {
     for (let i = 0; i < 300; i += 1) budget.sample(dtFor(60));
     expect(budget.getScale()).toBe(1);
   });
+
+  it('waits longer before each try at a level the machine cannot hold', () => {
+    const budget = createRenderBudget();
+    // Fast enough one step down, too slow at full: what a middling phone does.
+    let steps = 0;
+    for (let seconds = 0; seconds < 300;) {
+      const dt = dtFor(budget.getScale() === 1 ? 40 : 60);
+      if (budget.sample(dt)) steps += 1;
+      seconds += dt;
+    }
+    // About a round trip every four seconds before, some 140 steps in five minutes.
+    expect(steps).toBeGreaterThan(2);
+    expect(steps).toBeLessThan(22);
+  });
+
+  it('forgets a failed try once a step up has held', () => {
+    const budget = createRenderBudget();
+    const run = (fps: number, seconds: number) => {
+      for (let i = 0; i < seconds * fps; i += 1) budget.sample(dtFor(fps));
+    };
+    run(30, 1.6);
+    run(60, 4);
+    expect(budget.getScale()).toBe(1);
+    run(30, 1.6); // undone at once: the next try waits twice as long
+    run(60, 4);
+    expect(budget.getScale()).toBeCloseTo(0.85, 5);
+    run(60, 20); // up again, and held
+    expect(budget.getScale()).toBe(1);
+    run(30, 1.6);
+    run(60, 4);
+    expect(budget.getScale()).toBe(1);
+  });
+
+  it('goes back to full at once when reset, and says whether that changed anything', () => {
+    const budget = createRenderBudget();
+    expect(budget.reset()).toBe(false);
+    for (let i = 0; i < 500; i += 1) budget.sample(dtFor(15));
+    expect(budget.getScale()).toBeLessThan(0.5);
+    expect(budget.reset()).toBe(true);
+    expect(budget.getScale()).toBe(1);
+  });
 });

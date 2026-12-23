@@ -996,6 +996,8 @@ button:focus-visible,
 }
 
 /* The spawn menu reuses the world panel; each row names the controls under the vehicle. */
+.auto-quality { gap: 12px; margin-bottom: 8px; }
+.auto-quality span small,
 .vehicle-spawn-panel .render-option span small {
   display: block;
   margin-top: 4px;

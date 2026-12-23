@@ -14,6 +14,9 @@
 interface RenderBudget {
   /** Feed one frame's delta time in seconds. Returns true if the scale changed. */
   sample(dtSeconds: number): boolean;
+  /** Back to full scale, with nothing remembered: automatic quality was switched off.
+   * Returns true if the scale changed. */
+  reset(): boolean;
   getScale(): number;
 }
 
@@ -41,6 +44,14 @@ const STEP_UP_AFTER = 180;
 const STEP_DOWN_AFTER_MS = 1_500;
 const STEP_UP_AFTER_MS = 6_000;
 const MIN_TIMED_STREAK = 4;
+/**
+ * A step up that is undone within RELAPSE_MS did not hold, so the next one waits twice as
+ * long, up to MAX_PATIENCE times. Without it a phone fast enough at one level and too slow at
+ * the next went up and down between them every eight seconds for as long as it was played,
+ * rebuilding the near buildings and changing the resolution each time.
+ */
+const RELAPSE_MS = 15_000;
+const MAX_PATIENCE = 16;
 const MIN_SCALE = 0.35;
 const SCALE_STEP = 0.15;
 
@@ -55,6 +66,10 @@ export function createRenderBudget(): RenderBudget {
   let slowRunMs = 0;
   let fastRun = 0;
   let fastRunMs = 0;
+  /** How many times longer than usual the next step up waits, and the time since the last
+   * one, or Infinity once it has held (or there was none). */
+  let patience = 1;
+  let sinceStepUpMs = Infinity;
 
   /** After a step the window still holds the frames from before it, which at a few frames
    * a second would be read as the new scale's for seconds and step again on their account. */
@@ -76,6 +91,13 @@ export function createRenderBudget(): RenderBudget {
       sum += ms;
       if (samples.length > SAMPLE_WINDOW) sum -= samples.shift()!;
       const average = sum / samples.length;
+      if (sinceStepUpMs !== Infinity) {
+        sinceStepUpMs += ms;
+        if (sinceStepUpMs > RELAPSE_MS) {
+          sinceStepUpMs = Infinity;
+          patience = 1;
+        }
+      }
 
       if (average > STEP_DOWN_FRAME_MS) {
         slowStreak += 1;
@@ -104,17 +126,28 @@ export function createRenderBudget(): RenderBudget {
 
       const slow = slowStreak >= STEP_DOWN_AFTER || (slowRun >= MIN_TIMED_STREAK && slowRunMs >= STEP_DOWN_AFTER_MS);
       if (slow && scale > MIN_SCALE) {
+        if (sinceStepUpMs !== Infinity) patience = Math.min(MAX_PATIENCE, patience * 2);
+        sinceStepUpMs = Infinity;
         scale = Math.max(MIN_SCALE, scale - SCALE_STEP);
         restart();
         return true;
       }
-      const fast = fastStreak >= STEP_UP_AFTER || (fastRun >= MIN_TIMED_STREAK && fastRunMs >= STEP_UP_AFTER_MS);
+      const fast = fastStreak >= STEP_UP_AFTER * patience || (fastRun >= MIN_TIMED_STREAK && fastRunMs >= STEP_UP_AFTER_MS * patience);
       if (fast && scale < 1) {
         scale = Math.min(1, scale + SCALE_STEP);
+        sinceStepUpMs = 0;
         restart();
         return true;
       }
       return false;
+    },
+    reset() {
+      const changed = scale !== 1;
+      scale = 1;
+      patience = 1;
+      sinceStepUpMs = Infinity;
+      restart();
+      return changed;
     },
     getScale: () => scale,
   };

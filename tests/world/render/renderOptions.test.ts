@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   applyQualityPreset,
+  budgetedPostPass,
   DEFAULT_RENDER_OPTIONS,
   groundCellSizeFor,
   groundGridSpecFor,
@@ -505,5 +506,34 @@ describe('terrain settings', () => {
     expect(loadRenderOptions(stored({ ...balancedThen, revision: 7 })).antialias).toBe('msaa4');
     expect(loadRenderOptions(stored({ ...balancedThen, drawDistance: 'far', revision: 6 })).antialias).toBe('msaa4');
     expect(loadRenderOptions(stored({ ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'high'), revision: 6 })).antialias).toBe('msaa4');
+  });
+
+  it('has automatic quality on by default, for a stored payload from before it too, and keeps it off once chosen', () => {
+    expect(DEFAULT_RENDER_OPTIONS.autoQuality).toBe(true);
+    expect(normalizeRenderOptions({ quality: 'high' }).autoQuality).toBe(true);
+    const off = normalizeRenderOptions({ ...DEFAULT_RENDER_OPTIONS, autoQuality: false });
+    expect(off.autoQuality).toBe(false);
+    expect(applyQualityPreset(off, 'high').autoQuality).toBe(false);
+    expect(matchesQualityPreset(off)).toBe(true);
+  });
+
+  it('draws fewer PS2 lines and moves the shadows less often as the budget falls', () => {
+    const at = (scale: number) => resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, scale);
+    expect(at(1)).toMatchObject({ retroLineScale: 1, shadowRecentre: null });
+    expect(at(0.7).retroLineScale).toBe(1);
+    expect(at(0.55).retroLineScale).toBeCloseTo(0.85, 5);
+    expect(at(0.55).shadowRecentre).toBeGreaterThan(0.75);
+    expect(at(0.35).retroLineScale).toBeCloseTo(0.65, 5);
+    // A resolution the player fixed stays where they put it.
+    expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, resolution: 1 }, 0.35).retroLineScale).toBe(1);
+  });
+
+  it('gives up bloom and MSAA on a low budget without ever switching the post pass off', () => {
+    const bloom = { ...DEFAULT_RENDER_OPTIONS.postEffects, bloom: true };
+    expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.85)).toEqual({ postEffects: bloom, antialias: 'msaa4' });
+    expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.7))
+      .toEqual({ postEffects: { ...bloom, bloom: false }, antialias: 'fxaa' });
+    // Bloom alone keeps the pass on, and a frame without the pass is other programs.
+    expect(budgetedPostPass({ postEffects: bloom, antialias: 'off' }, 0.35)).toEqual({ postEffects: bloom, antialias: 'off' });
   });
 });
