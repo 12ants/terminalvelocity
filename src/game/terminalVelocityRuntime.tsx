@@ -47,6 +47,7 @@ import { startPlaceElevation, startSnapshotElevation } from '@/world/providers/s
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
 import { createLandmarkLayer, type LandmarkLayer } from '@/world/landmarks/landmarkLayer';
+import { CORNER_REACH, fogOpaqueDepth } from '@/world/render/fogCull';
 import { createSkyEnvironment, skyEnvironmentHours } from '@/world/render/skyEnvironment';
 import { findSuppressedBuildingIds, landmarkColliderBuildings } from '@/world/landmarks/landmarkGeometry';
 import { createShaderWarmup, type ShaderWarmup } from '@/world/render/shaderWarmup';
@@ -752,7 +753,7 @@ function carryDrivenBody(
 
 /** What an on-foot body walks into and stops at: walls, props, trains, and vehicles. */
 const WALKER_SOLIDS = CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS | CATEGORY_CAR | CATEGORY_BUS;
-/** Trains are drawn within this of the player: past the skyline's fog on every tier. */
+/** Trains are drawn within this of the player, or as far as the fog lets them be seen. */
 const TRAIN_REACH = 2_100;
 /** The ridden train's seat over its last car's rail heads: about where a rider's eyes are. */
 const TRAIN_SEAT_LIFT = 2;
@@ -6979,7 +6980,7 @@ function WorldScene({
         state.clock.elapsedTime,
         world,
         (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
-        { x: around.x, z: around.z, radius: TRAIN_REACH },
+        { x: around.x, z: around.z, radius: Math.min(TRAIN_REACH, fogOpaqueDepth(scene.fog) * CORNER_REACH) },
       );
       if (control.mode === 'train') {
         riddenCars = trains.riddenCars();

@@ -18,7 +18,7 @@
  */
 import * as THREE from 'three';
 import { createBody, updateBodyDerived, type RigidBody } from './rigidBody';
-import { collider, sphere, aabbOverlaps, bodyCategory, CATEGORY_BUILDINGS, type Aabb, type SphereShape } from './types';
+import { collider, sphere, bodyCategory, CATEGORY_BUILDINGS, type Aabb, type SphereShape } from './types';
 import { collideBodies } from './collision';
 import { raycastBody } from './raycast';
 import type { PhysicsWorld } from './world';
@@ -117,12 +117,11 @@ export function resolveCharacterMovement(
   for (let pass = 0; pass < RESOLVE_ITERATIONS; pass += 1) {
     let pushed = false;
     const queryAabb = expandAabb(body.aabb, QUERY_MARGIN);
-    for (const other of world.bodies()) {
+    for (const other of world.bodiesWithin(queryAabb)) {
       // Static colliders, bodies the game carries along a path of its own (a train's
       // cars, trainBodies.ts), which stand still for the walker as a wall does, and any
       // loose body the caller names in movingSolids.
-      // Where it stands first: it rules out nearly every body, for the least work.
-      if (other === body || !aabbOverlaps(queryAabb, other.aabb)) continue;
+      if (other === body) continue;
       const category = bodyCategory(other.userData);
       if (other.type !== 'static' && !other.userData.carried && (category & movingSolids) === 0) continue;
       if ((category & categoryMask) === 0) continue;
@@ -182,6 +181,7 @@ export function resolveCharacterCeiling(
 
 const _down = new THREE.Vector3(0, -1, 0);
 const _supportOrigin = new THREE.Vector3();
+const _supportColumn: Aabb = { min: new THREE.Vector3(), max: new THREE.Vector3() };
 
 /**
  * The top of the highest static obstacle straight under (x, z) that a body with its feet at
@@ -210,13 +210,13 @@ export function resolveCharacterSupport(
   movingSolids = 0,
 ): number | null {
   let best: number | null = null;
-  for (const body of world.bodies()) {
+  _supportColumn.min.set(x, -Infinity, z);
+  _supportColumn.max.set(x, feetY + stepReach, z);
+  for (const body of world.bodiesWithin(_supportColumn)) {
     const category = bodyCategory(body.userData);
     if (body.type !== 'static' && !body.userData.carried && (category & movingSolids) === 0) continue;
     if ((category & categoryMask) === 0) continue;
     const aabb = body.aabb;
-    if (x < aabb.min.x || x > aabb.max.x || z < aabb.min.z || z > aabb.max.z) continue;
-    if (aabb.min.y > feetY + stepReach) continue;
     if (best !== null && aabb.max.y <= best) continue;
     _supportOrigin.set(x, aabb.max.y + 0.01, z);
     const hit = raycastBody(_supportOrigin, _down, aabb.max.y - aabb.min.y + 0.02, body);

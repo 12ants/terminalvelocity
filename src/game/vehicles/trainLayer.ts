@@ -51,6 +51,8 @@ export interface TrainLayer {
 /** Milliseconds a frame spends joining a new build's rails into runs (buildTrainRunsJob) and
  * timetabling them: at least one slice a frame, then on while this lasts. */
 const RUNS_BUDGET_MS = 1.5;
+/** Metres of track remembered as under the hill or not before starting over. */
+const HILLS_KEPT = 20_000;
 /** A station this near a car is the one it stands at, for the side a rider steps off. */
 const STATION_SIDE_REACH = 200;
 /** Runs given their stops and timelines between two yields: a long central run checked
@@ -96,6 +98,25 @@ export function createTrainLayer({ budgetMs = RUNS_BUDGET_MS }: { budgetMs?: num
     const unhidden = { ...lastTrack, hidden: () => false };
     return placeTrainCars([ridingRun], lastTime, unhidden, { timelines, shifts }).filter((car) => car.train === riding!.train);
   };
+  let hillsFrom: TunnelFootprints | null = null;
+  const hills = new Map<number, boolean>();
+  /** Whether a tunnel's track at (x, z) is past its mouth, to the metre. Remembered: every car
+   * of every train under the city asked it several times a frame, of the same few metres. */
+  const underHill = (footprints: TunnelFootprints | null, x: number, z: number): boolean => {
+    if (footprints !== hillsFrom || hills.size > HILLS_KEPT) {
+      hills.clear();
+      hillsFrom = footprints;
+    }
+    const column = Math.round(x);
+    const row = Math.round(z);
+    const key = column * 0x1000000 + row;
+    let under = hills.get(key);
+    if (under === undefined) {
+      under = footprints?.at(column, row)?.kind !== 'cutting';
+      hills.set(key, under);
+    }
+    return under;
+  };
   let shown: TrainCarPlacement[] = [];
   let lastTime = 0;
   let lastTrack: TrainTrack | null = null;
@@ -132,7 +153,7 @@ export function createTrainLayer({ budgetMs = RUNS_BUDGET_MS }: { budgetMs?: num
         },
         // As the track itself is skipped (threeWorld's railContext): past a rail tunnel's
         // mouth the line is under the hill.
-        hidden: (_railId, structure, x, z) => structure === 'tunnel' && footprints?.at(x, z)?.kind !== 'cutting',
+        hidden: (_railId, structure, x, z) => structure === 'tunnel' && underHill(footprints, x, z),
       };
       lastTime = t;
       lastTrack = track;
