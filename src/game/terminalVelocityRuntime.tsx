@@ -1522,6 +1522,9 @@ function WorldScene({
   /** Latest time-of-day night factor, mirrored out of applyTimeOfDay so the frame loop
    * can drive the car's lamps without recomputing the sky. */
   const nightFactorRef = useRef(0);
+  const moonlitRef = useRef(false);
+  /** Whether the shadow maps hold the still city alone (bakedNight, by moonlight). */
+  const stillShadowsRef = useRef(false);
   const worldRef = useRef<ThreeWorld | null>(null);
   const skyDomeRef = useRef<ReturnType<typeof createSkyDome> | null>(null);
   const landmarkLayerRef = useRef<LandmarkLayer | null>(null);
@@ -3069,6 +3072,7 @@ function WorldScene({
       const ambient = ambientRef.current;
       sun.color.copy(sky.key.color);
       sun.intensity = sky.key.intensity;
+      moonlitRef.current = sky.key.moon;
       sun.shadow.intensity = sky.key.shadowIntensity;
       ambient.color.copy(sky.ambientSkyColor);
       ambient.groundColor.copy(sky.ambientGroundColor);
@@ -7279,13 +7283,15 @@ function WorldScene({
     // With the lamps' real lights casting shadows the decal would be a second shadow
     // under the same body, so it is left to the tier without shadow maps.
     const lampRig = lampRigRef.current;
-    const realLampShadows = !!lampRig && lampRig.lights[0].castShadow;
+    // At a low automatic quality a lamp's light is its baked pool alone, and so a decal.
+    const bakedNight = appliedQualityRef.current?.bakedNight ?? false;
+    const realLampShadows = !!lampRig && lampRig.lights[0].castShadow && !bakedNight;
     world.setShadowCaster(!realLampShadows && shadowSpec && shadowBody.visible && (control.mode !== 'foot' || boxmanRef.current)
       ? { x: shadowBody.position.x, z: shadowBody.position.z, y: shadowBody.position.y, ...shadowSpec }
       : null);
     if (lampRig) {
       if (lampRig.update(
-        world.getStreetLamps(), active.position.x, active.position.z, nightFactorRef.current,
+        world.getStreetLamps(), active.position.x, active.position.z, bakedNight ? 0 : nightFactorRef.current,
         world.getNoSignBoards(), state.clock.elapsedTime, world.getTrafficSignals(),
       )) {
         shadowNeedsUpdateRef.current = true;
@@ -7659,8 +7665,16 @@ function WorldScene({
     const propPoses = propPoseRevision();
     const propsMoved = propPoses !== shadowPropPosesRef.current;
     shadowPropPosesRef.current = propPoses;
+    // By moonlight a body's shadow hardly shows, and redrawing it costs the phone the whole
+    // map every frame: at a low automatic quality only the city's own stay.
+    const stillShadows = bakedNight && moonlitRef.current;
+    if (stillShadows !== stillShadowsRef.current) {
+      stillShadowsRef.current = stillShadows;
+      staticShadowCacheOf(state.gl.shadowMap)?.setStillOnly(stillShadows);
+      shadowNeedsUpdateRef.current = true;
+    }
     const cityChanged = shadowNeedsUpdateRef.current || worldChanged || movedEnough || propsMoved;
-    if (cityChanged || castersMoved || liveShadows) {
+    if (cityChanged || (castersMoved && !stillShadows) || liveShadows) {
       recordShadowCasters(shadowCasterTrackerRef.current, casters);
       if (cityChanged) {
         // Only here does the frustum move: the city's cached depth (staticShadowCache) is

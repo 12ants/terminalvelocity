@@ -516,6 +516,9 @@ export interface EffectiveRenderQuality {
   shadowRecentre: number | null;
   /** The sides of the sun's and the lamps' shadow maps, against their tier's. */
   shadowMapScale: number;
+  /** At night, the lamps' light and the city's shadows are the baked ones alone: no real
+   * light in the lamps, and nothing that moves drawn into a shadow map. */
+  bakedNight: boolean;
   /** Metres out to which tunnels' insides and the lines on decks are drawn; Infinity until the
    * budget is short. */
   fineReach: number;
@@ -586,6 +589,8 @@ export function resolveEffectiveRenderQuality(
       : 1,
     shadowRecentre: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_RECENTRE : null,
     shadowMapScale: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_MAP_SCALE : 1,
+    // Not where there is no baked light to fall back on, nor for shadows asked for live.
+    bakedNight: scale <= LAZY_SHADOW_SCALE + 1e-6 && options.lampLight !== 'off' && options.shadows !== 'live',
     fineReach: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_FINE_REACH : Infinity,
     retro: options.retro,
     shadows: options.shadows !== 'off',

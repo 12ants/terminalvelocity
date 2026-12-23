@@ -76,6 +76,8 @@ interface KeyLight {
   intensity: number;
   /** LightShadow.intensity for this light: how far its shadows darken what it lights. */
   shadowIntensity: number;
+  /** The moon's, not the sun's. They trade places at an intensity of nothing. */
+  moon: boolean;
 }
 
 export interface SkyState {
@@ -311,6 +313,7 @@ function keyLightAt(hours: number, elevation: number, sunColor: THREE.Color, sun
       color: sunColor.clone(),
       intensity: sunIntensity * THREE.MathUtils.smoothstep(elevation, KEY_SWAP_ELEVATION, SUN_KEY_FULL_ELEVATION),
       shadowIntensity: 1,
+      moon: false,
     };
   }
   return {
@@ -321,6 +324,7 @@ function keyLightAt(hours: number, elevation: number, sunColor: THREE.Color, sun
     intensity: MOON_INTENSITY
       * THREE.MathUtils.smoothstep(-elevation, -KEY_SWAP_ELEVATION, -MOON_KEY_FULL_ELEVATION),
     shadowIntensity: MOON_SHADOW_INTENSITY,
+    moon: true,
   };
 }
 
