@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { applyFogCull, fogCullEntry, fogOpaqueDepth } from '@/world/render/fogCull';
+import { applyFogCull, EDGE_REACH, fogCullEntry, fogOpaqueDepth } from '@/world/render/fogCull';
+import { ROAD_EDGE_FADE } from '@/world/roads/roadStyle';
 
 /** A 100m square of ground centred at (x, z). */
 function tile(x: number, z: number): THREE.Mesh {
@@ -38,6 +39,17 @@ describe('fog culling', () => {
     expect(aside.visible).toBe(true);
     // Behind the camera is the frustum's business; a negative depth is never past the fog.
     expect(behind.visible).toBe(true);
+  });
+
+  it('leaves the roads\' edges out past their own reach, faded out by then, whatever the budget', () => {
+    const camera = new THREE.PerspectiveCamera();
+    camera.updateMatrixWorld();
+    const near = tile(0, -(EDGE_REACH + 40));
+    const far = tile(0, -(EDGE_REACH + 60));
+    const entries = [near, far].map((mesh) => fogCullEntry(mesh, 'edges'));
+    applyFogCull(entries, camera, null);
+    expect([near.visible, far.visible]).toEqual([true, false]);
+    expect(ROAD_EDGE_FADE[1]).toBeLessThan(EDGE_REACH);
   });
 
   it('shows everything again when the fog clears', () => {

@@ -1034,6 +1034,8 @@ function fileLanduse(
 }
 /** Tiles for a draped ground road bucket. */
 const ROAD_TILES = { tileSize: 384, minTriangles: 2_000 };
+/** Tiles for what lies along the roads' edges: drawn no further than EDGE_REACH, so small. */
+const EDGE_TILES = { tileSize: 192, minTriangles: 500 };
 /** Tiles for the bridges and ramps: few and long, so larger ones, or the draws cost what the
  * triangles left out save. */
 const DECK_TILES = { tileSize: 768, minTriangles: 4_000 };
@@ -4333,9 +4335,11 @@ export function createThreeWorld(
         drivableTunnels,
         drivingSide: (yield* inferDrivingSideJob(data.roads)) ?? 'right',
         stopLines: crossingStopLines,
+        edges: { tiles: surfacePlan.tiles, ways: surfaceWays, areas: squares },
       });
-      for (const [built, elevated, inTube] of [[paint.ground, false, false], [paint.raised, true, false], [paint.tunnel, true, true]] as const) {
+      for (const [built, elevated, inTube] of [[paint.ground, false, false], [paint.raised, true, false], [paint.tunnel, true, true], [paint.edges, false, false]] as const) {
         if (!built) continue;
+        const edges = built === paint.edges;
         let geometry = built;
         if (!elevated && relief.elevation) {
           geometry = yield* drapeOnLatticeJob(built, relief.elevation, { absolute: false, within });
@@ -4346,11 +4350,18 @@ export function createThreeWorld(
           }
         }
         const material = getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, inTube, effective.celShaded);
-        for (const mesh of yield* tiledMeshesJob(geometry, material, ROAD_TILES, relief.elevation ? staging.fogCulled : undefined, inTube ? 'tube' : elevated ? 'lines' : undefined)) {
-          mesh.name = inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
+        for (const mesh of yield* tiledMeshesJob(
+          geometry,
+          material,
+          edges ? EDGE_TILES : ROAD_TILES,
+          edges || relief.elevation ? staging.fogCulled : undefined,
+          inTube ? 'tube' : elevated ? 'lines' : edges ? 'edges' : undefined,
+        )) {
+          mesh.name = edges ? 'world:road-edges' : inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
           mesh.castShadow = false;
           mesh.receiveShadow = true;
-          mesh.renderOrder = roadMeshRenderOrder('paint', elevated);
+          // Under every line and track: a line runs over the dirt at a kerb.
+          mesh.renderOrder = roadMeshRenderOrder('paint', elevated) - (edges ? 0.1 : 0);
           markings.add(mesh);
         }
         yield;

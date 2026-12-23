@@ -128,6 +128,9 @@ describe('road markings', () => {
   it('has nobody give way who does not arrive, who runs on into the road, or whom lights stop', () => {
     expect(teeth([...halves, ground(side({ oneway: 1 }))])).toEqual([]);
     expect(teeth([...halves, ground(side({ kind: 'service' }))])).toEqual([]);
+    // Nor in the gap between a divided road's two sides, on its centre line.
+    const otherSide = halves.map(({ road }) => ground({ ...road, id: `${road.id}-back`, points: road.points.map(({ x, z }) => ({ x, z: z + 9.5 })) }));
+    expect(teeth([...halves, ...otherSide, ground(side())]).filter((point) => point.z < 6 && point.z > 3)).toEqual([]);
     // Main road's end carried on by a street: no road runs through.
     expect(teeth([halves[0], ground(side())])).toEqual([]);
     expect(teeth([...halves, ground(side({ kind: 'secondary', width: 8.4 }))]).some((point) => point.x > 120.1)).toBe(false);
@@ -203,8 +206,8 @@ describe('road markings', () => {
   it('paints no line on a street, and nothing on a path or a tunnel', () => {
     const street: WorldRoad = { id: 'street', kind: 'residential', width: 7, points: [{ x: 0, z: 0 }, { x: 100, z: 0 }] };
     expect(linePoints(plan([ground(street)]).ground)).toEqual([]);
-    expect(plan([ground({ ...street, kind: 'footway' })])).toEqual({ ground: null, raised: null, tunnel: null });
-    expect(plan([])).toEqual({ ground: null, raised: null, tunnel: null });
+    expect(plan([ground({ ...street, kind: 'footway' })])).toEqual({ ground: null, raised: null, tunnel: null, edges: null });
+    expect(plan([])).toEqual({ ground: null, raised: null, tunnel: null, edges: null });
     expect(takesMarkings(street)).toBe(true);
     expect(takesMarkings({ ...street, kind: 'footway' })).toBe(false);
     expect(takesMarkings({ ...main, structure: 'tunnel' })).toBe(false);
