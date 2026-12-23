@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { areaGeometry } from '@/world/build/geometry/buildingGeometry';
 import type { WorldArea } from '@/world/types';
+import { bentSheet } from './riverFall';
 import { ringWinding } from './terrain';
 
 /** How far under the surface the drawn bed lies, metres. */
@@ -19,8 +20,9 @@ const BANK_FOOT = new THREE.Color(0x343d3b);
 const BED = new THREE.Color(0x2b4a55);
 
 export interface WaterBasin {
-  /** Adds the bed and the banks of one polygon whose surface is at `surfaceY`. */
-  add(water: Pick<WorldArea, 'rings' | 'seams'>, surfaceY: number): void;
+  /** Adds the bed and the banks of one polygon whose surface is at `surfaceAt`, which
+   * `falls` says is not one level. */
+  add(water: Pick<WorldArea, 'rings' | 'seams'>, surfaceAt: (x: number, z: number) => number, falls?: boolean): void;
   /** All of it as one geometry, or null with no water added. */
   finish(): THREE.BufferGeometry | null;
 }
@@ -40,10 +42,9 @@ export function createWaterBasin(groundAt: (x: number, z: number) => number, cel
   };
   const step = cellSize === null ? Infinity : cellSize / 4;
 
-  const addBank = (ring: WorldArea['rings'][number], seams: readonly boolean[] | undefined, island: boolean, surfaceY: number) => {
+  const addBank = (ring: WorldArea['rings'][number], seams: readonly boolean[] | undefined, island: boolean, surfaceAt: (x: number, z: number) => number) => {
     // +1 where the water lies left of the way the ring runs, seen from above.
     const side = ringWinding(ring) * (island ? -1 : 1);
-    const foot = surfaceY - WATER_BED_DEPTH;
     for (let edge = 0; edge < ring.length; edge += 1) {
       if (seams?.[edge]) continue;
       const a = ring[edge];
@@ -59,10 +60,11 @@ export function createWaterBasin(groundAt: (x: number, z: number) => number, cel
         const t = part / parts;
         const x = a.x + (b.x - a.x) * t;
         const z = a.z + (b.z - a.z) * t;
+        const surfaceY = surfaceAt(x, z);
         // Never below the surface: on a slope the survey puts under the lake's own level, the
         // bank is the lip that holds the water.
         const nextTop = vertex(x, Math.max(surfaceY, groundAt(x, z)), z, nx, 0, nz, BANK_TOP);
-        const nextBottom = vertex(x, foot, z, nx, 0, nz, BANK_FOOT);
+        const nextBottom = vertex(x, surfaceY - WATER_BED_DEPTH, z, nx, 0, nz, BANK_FOOT);
         if (part > 0) {
           // Wound to face the water.
           if (side > 0) indices.push(top, bottom, nextTop, nextTop, bottom, nextBottom);
@@ -75,19 +77,20 @@ export function createWaterBasin(groundAt: (x: number, z: number) => number, cel
   };
 
   return {
-    add({ rings, seams }, surfaceY) {
+    add({ rings, seams }, surfaceAt, falls = false) {
       const [outer, ...islands] = rings;
       if (!outer || outer.length < 3) return;
-      const bed = areaGeometry(outer, surfaceY - WATER_BED_DEPTH, islands);
+      const flat = areaGeometry(outer, falls ? 0 : surfaceAt(outer[0].x, outer[0].z) - WATER_BED_DEPTH, islands);
+      const bed = falls ? bentSheet(flat, surfaceAt, -WATER_BED_DEPTH) : flat;
       const at = bed.getAttribute('position');
       const first = positions.length / 3;
       for (let index = 0; index < at.count; index += 1) vertex(at.getX(index), at.getY(index), at.getZ(index), 0, 1, 0, BED);
       const faces = bed.getIndex();
       if (faces) for (let index = 0; index < faces.count; index += 1) indices.push(first + faces.getX(index));
       bed.dispose();
-      addBank(outer, seams?.[0], false, surfaceY);
+      addBank(outer, seams?.[0], false, surfaceAt);
       islands.forEach((ring, index) => {
-        if (ring.length >= 3) addBank(ring, seams?.[index + 1], true, surfaceY);
+        if (ring.length >= 3) addBank(ring, seams?.[index + 1], true, surfaceAt);
       });
     },
     finish() {

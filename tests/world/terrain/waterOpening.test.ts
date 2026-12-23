@@ -76,7 +76,7 @@ describe('waterOpeningJob', () => {
 describe('createWaterBasin', () => {
   const basinOf = (area: WorldArea) => {
     const basin = createWaterBasin(() => 0, null);
-    basin.add(area, -0.5);
+    basin.add(area, () => -0.5);
     return basin.finish()!;
   };
 

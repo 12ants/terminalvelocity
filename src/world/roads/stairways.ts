@@ -21,6 +21,7 @@
  */
 import * as THREE from 'three';
 
+import { BACK_LIP, KERB_HEIGHT } from '@/world/roads/sidewalks';
 import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -29,8 +30,9 @@ export const STAIR_RISER = 0.16;
 /** The going of a step: the depth of a tread that has a riser at its front. */
 export const STAIR_GOING = 0.3;
 /** How far a tread stands over the highest ground under it, and how far its foot is sunk
- * under the lowest: clear of the ground's own triangles above, no gap below. */
-const TREAD_LIFT = 0.02;
+ * under the lowest: no gap below, and above clear of the pavement a street's steps are laid
+ * through, which came up between them in a row of blades down every hill of San Francisco. */
+export const TREAD_LIFT = KERB_HEIGHT + BACK_LIP + 0.02;
 const TREAD_SINK = 0.3;
 /** A way shorter than this is a single step the path's own drape already shows. */
 const MIN_FLIGHT = 1;
@@ -101,9 +103,11 @@ export function stairTreads(
   }
   const length = lengths[lengths.length - 1];
   if (!(length >= MIN_FLIGHT)) return [];
-  const heightAt = (distance: number) => {
-    const point = pointAlong(points, lengths, distance);
-    return groundAt(point.x, point.z);
+  /** The ground at the middle of the way and at both its sides, `distance` along it: a hill
+   * runs across a flight as well as up it, and buried its high side. */
+  const heightsAt = (distance: number) => {
+    const { x, z, dx, dz } = pointAlong(points, lengths, distance);
+    return [-0.5, 0, 0.5].map((side) => groundAt(x - dz * width * side, z + dx * width * side));
   };
   const count = Math.max(1, Math.round(length / STAIR_GOING));
   const going = length / count;
@@ -112,7 +116,7 @@ export function stairTreads(
   let top = Number.NaN;
   for (let index = 0; index < count; index += 1) {
     const from = index * going;
-    const heights = [heightAt(from), heightAt(from + going / 2), heightAt(from + going)];
+    const heights = [...heightsAt(from), ...heightsAt(from + going / 2), ...heightsAt(from + going)];
     const need = Math.max(...heights) + TREAD_LIFT;
     if (Number.isNaN(top)) top = need;
     else if (need > top) top += STAIR_RISER * Math.ceil((need - top) / STAIR_RISER - 1e-9);
