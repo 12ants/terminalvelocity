@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   getSurfaceNoise,
-  GROUND_PATTERN,
+  groundPattern,
   LAWN_TUFTS,
   lawnInTown,
   SURFACE_NOISE_SPREAD,
@@ -87,7 +87,7 @@ describe('what grows in a surface', () => {
     expect(stillSurface(surfacePatternFor('grass', 'park'))).toBe(surfacePatternFor('grass', 'park'));
     expect(surfacePatternFor('farmland').sway).toBeGreaterThan(0.5);
     expect(surfacePatternFor('grass', 'park').sway).toBe(0);
-    expect(GROUND_PATTERN.sway).toBe(0);
+    expect(groundPattern().sway).toBe(0);
   });
 });
 
@@ -259,7 +259,7 @@ describe('withSurfacePattern', () => {
   it('scales the bare ground\'s lawn by a per-vertex attribute', () => {
     const material = withGroundSurface(new THREE.MeshStandardMaterial({ vertexColors: true }));
     expect(material.defines).toHaveProperty('SURFACE_LAWN_ATTRIBUTE');
-    expect((material.userData[SURFACE_UNIFORMS_KEY] as SurfaceUniforms).uSurfaceLawn.value).toBe(GROUND_PATTERN.lawn);
+    expect((material.userData[SURFACE_UNIFORMS_KEY] as SurfaceUniforms).uSurfaceLawn.value).toBe(groundPattern().lawn);
     const shader = compiled(material);
     expect(shader.vertexShader).toContain('attribute float surfaceLawn;');
     expect(shader.fragmentShader).toContain('lawn *= vSurfaceLawn;');

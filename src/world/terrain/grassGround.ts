@@ -18,7 +18,7 @@ import { boundsOfPoints, createSpatialGrid, type Bounds, type SpatialGrid } from
 import type { WorldArea, WorldBuilding, WorldPlaza, WorldRoad } from '@/world/types';
 import type { GrassGround, GrassSample } from './grassField';
 import {
-  GROUND_PATTERN,
+  groundPattern,
   LAWN_TUFTS,
   lawnInTown,
   surfaceColorAt,
@@ -166,8 +166,8 @@ function createGrassGround(inputs: GrassGroundInputs, areas: SpatialGrid<FiledAr
       chosen.color ??= inputs.areaColor(chosen.area).clone();
       out.color.copy(chosen.color);
     } else if (inputs.bareGround) {
-      surface = GROUND_PATTERN;
-      lawn = GROUND_PATTERN.lawn * lawnInTown(inputs.bareGround.cityShareAt(x, z));
+      surface = groundPattern();
+      lawn = surface.lawn * lawnInTown(inputs.bareGround.cityShareAt(x, z));
       inputs.bareGround.colorAt(x, z, out.color);
     } else {
       return;
