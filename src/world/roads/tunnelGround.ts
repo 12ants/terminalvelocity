@@ -12,7 +12,10 @@
 import * as THREE from 'three';
 import type { BridgeCollider } from './bridgeColliders';
 import { sampleRoadElevation, type RoadElevationProfile } from './roadElevationProfile';
+import { getRoadFamily, PIER_KIND } from './roadStyle';
+import { GRADE_TOLERANCE } from './surfaceWays';
 import {
+  STREET_COVER_MIN_DEPTH,
   TUNNEL_ROOF,
   TUNNEL_SHOULDER,
   TUNNEL_WALL_THICKNESS,
@@ -20,16 +23,31 @@ import {
   type TunnelRunKind,
 } from './tunnelPlan';
 import { createSpatialGrid } from '@/world/spatialGrid';
+import type { LocalPoint, WorldRoad } from '@/world/types';
 
 export interface TunnelSpot {
   kind: TunnelRunKind;
   /** The tunnel road's height across from the point: under the shoulder, it is what a
    * foot or a wheel off the carriageway stands on. */
   floor: number;
+  /** On the tunnel road's own carriageway, not its shoulder or under its wall. */
+  onRoad?: boolean;
+  /** A street at grade is laid over this point of a cutting (streetsAtCuttingsJob): asphalt
+   * to stand on, where the cutting's shoulder and wall reach in under its edge. */
+  street?: true;
 }
 
 export interface TunnelFootprints {
   at(x: number, z: number): TunnelSpot | null;
+}
+
+/** What the streets at grade are where the cuttings come up against them. */
+export interface CuttingStreets {
+  /** A street at grade covers the point. */
+  over(x: number, z: number): boolean;
+  /** The streets that ended over a road dug under them, each as it is laid now: back at the
+   * edge of the cutting, or null with nothing of it left. By road id. */
+  trimmed: Map<string, LocalPoint[] | null>;
 }
 
 interface FootprintSegment {
@@ -49,7 +67,11 @@ interface FootprintSegment {
 
 const FOOTPRINT_CELL = 16;
 
-export function createTunnelFootprints(plan: TunnelPlan, profiles: ReadonlyMap<string, RoadElevationProfile>): TunnelFootprints | null {
+export function createTunnelFootprints(
+  plan: TunnelPlan,
+  profiles: ReadonlyMap<string, RoadElevationProfile>,
+  streets?: CuttingStreets,
+): TunnelFootprints | null {
   const segments: FootprintSegment[] = [];
   for (const run of plan.runs) {
     const profile = profiles.get(run.roadId);
@@ -98,7 +120,147 @@ export function createTunnelFootprints(plan: TunnelPlan, profiles: ReadonlyMap<s
       });
       if (!best) return null;
       const found: FootprintSegment = best;
-      return { kind: found.kind, floor: sampleRoadElevation(found.profile, bestAlong) };
+      const spot: TunnelSpot = {
+        kind: found.kind,
+        floor: sampleRoadElevation(found.profile, bestAlong),
+        onRoad: bestDistance <= found.profile.width / 2,
+      };
+      if (spot.kind === 'cutting' && streets?.over(x, z)) spot.street = true;
+      return spot;
+    },
+  };
+}
+
+/** How finely a street's end is walked back out of a cutting, metres. */
+const TRIM_STEP = 0.5;
+/** A street with less than this left of it outside the cutting is not laid at all. */
+const TRIM_MIN_LEFT = 2;
+/** Two ends this near are one node: each way was smoothed on its own. */
+const SAME_NODE = 0.3;
+/** Streets sorted between two yields of streetsAtCuttingsJob. */
+const STREETS_PER_YIELD = 200;
+
+/** `points` from `length` metres along it on. */
+function withoutFirst(points: readonly LocalPoint[], length: number): LocalPoint[] {
+  let left = length;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const span = Math.hypot(b.x - a.x, b.z - a.z);
+    if (span > left) return [{ x: a.x + (b.x - a.x) * left / span, z: a.z + (b.z - a.z) * left / span }, ...points.slice(index)];
+    left -= span;
+  }
+  return [];
+}
+
+/**
+ * Settles who has the ground where a street at grade and a cutting come together, once for
+ * what is drawn and what is stood on, which each had a rule of their own:
+ *
+ * - A street alongside or crossing the edge of a cutting keeps its whole width. Its asphalt
+ *   was always laid over the cutting's shoulder and wall; a wheel on it fell through to the
+ *   floor, five metres down at Fridhemsplan.
+ * - A street that ends over the dug road itself, with nothing of the ground's to run on
+ *   into, stops at the edge of the cutting. It was laid out to its end, a tongue of asphalt
+ *   in the air over the road (Tegelbacken): the map has them meet, but the one was dug from
+ *   under the other.
+ *
+ * Only under STREET_COVER_MIN_DEPTH, or it is the junction the dig climbs out to.
+ */
+export function* streetsAtCuttingsJob(
+  roads: readonly WorldRoad[],
+  profiles: ReadonlyMap<string, RoadElevationProfile>,
+  footprints: TunnelFootprints,
+  groundAt: (x: number, z: number) => number,
+): Generator<void, CuttingStreets, void> {
+  const dug = (x: number, z: number): TunnelSpot | null => {
+    const spot = footprints.at(x, z);
+    return spot?.kind === 'cutting' && groundAt(x, z) - spot.floor >= STREET_COVER_MIN_DEPTH ? spot : null;
+  };
+  const streets = roads.filter((road) => road.points.length >= 2 && road.structure !== 'bridge' && road.structure !== 'tunnel'
+    && getRoadFamily(road.kind) !== 'path' && road.kind !== PIER_KIND && !profiles.get(road.id)?.tunnel);
+  // The ends standing over a dug road, found first: only they ask who else is at the node.
+  const hanging: Array<{ road: WorldRoad; atStart: boolean; end: LocalPoint; met: boolean }> = [];
+  let sorted = 0;
+  for (const road of streets) {
+    if (++sorted % STREETS_PER_YIELD === 0) yield;
+    for (const atStart of [true, false]) {
+      const end = road.points[atStart ? 0 : road.points.length - 1];
+      if (dug(end.x, end.z)?.onRoad) hanging.push({ road, atStart, end, met: false });
+    }
+  }
+  yield;
+  if (hanging.length) {
+    for (const road of streets) {
+      if (++sorted % STREETS_PER_YIELD === 0) yield;
+      for (const point of road.points) {
+        for (const at of hanging) if (at.road !== road && Math.hypot(at.end.x - point.x, at.end.z - point.z) <= SAME_NODE) at.met = true;
+      }
+    }
+  }
+  const trimmed = new Map<string, LocalPoint[] | null>();
+  for (const { road, atStart, met } of hanging) {
+    if (met) continue;
+    const known = trimmed.get(road.id);
+    if (known === null) continue;
+    const points = (known ?? road.points).slice();
+    if (!atStart) points.reverse();
+    let along = 0;
+    let rest: LocalPoint[] = points;
+    while (rest.length > 1 && dug(rest[0].x, rest[0].z)) {
+      along += TRIM_STEP;
+      rest = withoutFirst(points, along);
+    }
+    // And its round end, which reaches half its width on past its last point.
+    rest = withoutFirst(points, along + road.width / 2);
+    const left = rest.reduce((sum, point, index) => (index ? sum + Math.hypot(point.x - rest[index - 1].x, point.z - rest[index - 1].z) : 0), 0);
+    if (!atStart) rest.reverse();
+    trimmed.set(road.id, left >= TRIM_MIN_LEFT ? rest : null);
+  }
+  yield;
+
+  const segments: Array<{ ax: number; az: number; bx: number; bz: number; half: number; first: boolean; last: boolean }> = [];
+  for (const road of streets) {
+    if (++sorted % STREETS_PER_YIELD === 0) yield;
+    const points = trimmed.get(road.id) ?? (trimmed.has(road.id) ? [] : null);
+    const profile = profiles.get(road.id);
+    // Off its grade it is a ramp, stood on as its own surface.
+    const laid = points ?? (profile ? profile.samples.map((sample) => sample.point) : road.points);
+    const low = (index: number) => {
+      const sample = points || !profile ? null : profile.samples[index];
+      return !sample || sample.grade === undefined || Math.abs(sample.height - sample.grade) <= GRADE_TOLERANCE;
+    };
+    const half = road.width / 2;
+    for (let index = 1; index < laid.length; index += 1) {
+      if (!low(index - 1) || !low(index)) continue;
+      const a = laid[index - 1];
+      const b = laid[index];
+      segments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, half, first: index === 1, last: index === laid.length - 1 });
+    }
+  }
+  yield;
+  const grid = createSpatialGrid(segments, (segment) => ({
+    minX: Math.min(segment.ax, segment.bx) - segment.half,
+    maxX: Math.max(segment.ax, segment.bx) + segment.half,
+    minZ: Math.min(segment.az, segment.bz) - segment.half,
+    maxZ: Math.max(segment.az, segment.bz) + segment.half,
+  }), { cellMeters: FOOTPRINT_CELL });
+  const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+  return {
+    trimmed,
+    over: (x, z) => {
+      box.minX = box.maxX = x;
+      box.minZ = box.maxZ = z;
+      return grid.anyNear(box, (segment) => {
+        const dx = segment.bx - segment.ax;
+        const dz = segment.bz - segment.az;
+        const lengthSq = dx * dx + dz * dz;
+        const along = lengthSq > 1e-12 ? ((x - segment.ax) * dx + (z - segment.az) * dz) / lengthSq : 0;
+        // Not past its own ends: the road a street runs on into may start its dig there.
+        if ((segment.first && along < 0) || (segment.last && along > 1)) return false;
+        const t = Math.min(1, Math.max(0, along));
+        return Math.hypot(segment.ax + dx * t - x, segment.az + dz * t - z) <= segment.half;
+      });
     },
   };
 }
@@ -110,7 +272,7 @@ export function createTunnelFootprints(plan: TunnelPlan, profiles: ReadonlyMap<s
 export function composeGroundHeight(terrain: number, road: number | null, spot: TunnelSpot | null, maxHeight: number): number {
   const open = road === null ? terrain : Math.max(terrain, road);
   if (!spot) return open;
-  if (spot.kind === 'cutting') return road ?? spot.floor;
+  if (spot.kind === 'cutting') return spot.street && maxHeight >= terrain ? open : road ?? spot.floor;
   // Asked from the hill over the tube, or with no height to go by (a spawn, a teleport):
   // the hill. Asked from under it: the tunnel.
   if (maxHeight >= terrain) return open;

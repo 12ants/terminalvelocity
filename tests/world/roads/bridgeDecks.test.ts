@@ -364,6 +364,48 @@ describe('deck sheets', () => {
       expect(tongues).toBeGreaterThan(0);
     });
 
+    it('gives physics the deck run on at the cut too, so no wheel falls through the line', () => {
+      const sheets = plan([main(), slip()]);
+      const cut = -150 + sheets.flatMap((sheet) => sheet.ways).find((way) => way.stretch?.cutStart)!.stretch!.from;
+      // Each sheet by itself reaches in under the other.
+      for (const { surface } of sheets) {
+        const xs = surface.filter((_, at) => at % 3 === 0 && Math.abs(surface[at + 2] - 10) < 3.1 && Math.abs(surface[at] - cut) < 0.6);
+        expect(Math.max(...xs) - cut).toBeGreaterThanOrEqual(-1e-6);
+        expect(Math.min(...xs) - cut).toBeLessThanOrEqual(1e-6);
+        expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.35);
+      }
+    });
+
+    it('leaves no wedge open on the outside of a bend where one deck runs on into another', () => {
+      const turn = (10 * Math.PI) / 180;
+      const on = (along: number, across: number) => ({ x: along * Math.cos(turn) - across * Math.sin(turn), z: along * Math.sin(turn) + across * Math.cos(turn) });
+      // The spur is level with the second and passes over the first: the two are two sheets.
+      const spur = [on(80, -10), on(10, -10), { x: -30, z: -10 }, { x: -60, z: 20 }, { x: -80, z: 40 }];
+      const climbing = (along: number) => 6 + Math.max(0, Math.min(6, (along - 100) * 0.2));
+      const sheets = plan([
+        deck('first', [{ x: -80, z: 0 }, { x: 0, z: 0 }], 6),
+        deck('second', [on(0, 0), on(80, 0)], 6),
+        { ...deck('spur', spur, 6, 6, 6), heightAt: climbing, liftAt: climbing },
+      ]);
+      const sheetOf = (id: string) => sheets.find((sheet) => sheet.ways.some((way) => way.road.id === id))!;
+      expect(sheetOf('first')).not.toBe(sheetOf('second'));
+      const covers = (surface: number[], x: number, z: number) => {
+        for (let at = 0; at < surface.length; at += 9) {
+          const [ax, , az, bx, , bz, cx, , cz] = surface.slice(at, at + 9);
+          const sides = [(bx - ax) * (z - az) - (bz - az) * (x - ax), (cx - bx) * (z - bz) - (cz - bz) * (x - bx), (ax - cx) * (z - cz) - (az - cz) * (x - cx)];
+          if (sides.every((side) => side >= -1e-9) || sides.every((side) => side <= 1e-9)) return true;
+        }
+        return false;
+      };
+      const holes: string[] = [];
+      for (let z = -4.8; z < 4.8; z += 0.2) {
+        for (let x = -1.5; x < 1.5; x += 0.05) {
+          if (![sheetOf('first'), sheetOf('second')].some((sheet) => covers(sheet.surface, x, z))) holes.push(`${x.toFixed(2)},${z.toFixed(1)}`);
+        }
+      }
+      expect(holes).toEqual([]);
+    });
+
     it('is planned the same again out of the cache', () => {
       const cache = createDeckSheetCache();
       const first = plan([main(), slip()], [], cache);

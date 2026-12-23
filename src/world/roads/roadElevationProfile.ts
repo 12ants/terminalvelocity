@@ -2659,8 +2659,10 @@ const PAIRED_WHOLE_SHARE = 0.8;
 /** From this much, metres, such a deck is put on the other's line and eased only by where it
  * is held. Under it, the gentler easing all along is less of a hump than the gap is a step. */
 const PAIRED_TRACK_RAISE = 1.5;
-/** The most such a deck is raised, metres: past it, the map has drawn two bridges. */
-const PAIRED_FAR_RAISE = 12;
+/** The most such a deck is raised, metres: past it, the map has drawn two bridges. At 12,
+ * Gröndal's own two stood on the brink of it, and a metre of levelled ground under one
+ * shore dropped its southbound deck 13 m under the northbound. */
+const PAIRED_FAR_RAISE = 20;
 /** How far past the edges of a deck over it a raised one is held down, metres. */
 const PAIRED_OVER_REACH = 6;
 /** The share of that raise it has to reach, or it is raised as any other pair is. */

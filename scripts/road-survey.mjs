@@ -9,7 +9,9 @@
 // bridge's two carriageways at different heights (pairs), and a bridge's footway parted from
 // its carriageway (footways),
 // street junctions standing off the ground, lifts steeper than a ramp, crossings short of
-// clearance, ground ways sunk under the ground, and NaN heights. Each of the profile fixes
+// clearance, ground ways sunk under the ground, and NaN heights. Every carriageway is then
+// driven end to end, at grade or not, on what physics stands on: jolts (a step or a sharp
+// break of grade under a wheel) and leans (the road tilted from one wheel track to the other). Each of the profile fixes
 // since 2026-12-12 was found by a survey like this one (docs/logs/2026-12-1*-road-*.md),
 // and a change to the profile builder should leave its totals no worse.
 //
@@ -18,11 +20,13 @@
 // second run is offline. Elevation tiles are WebP, which Node cannot decode, so they are
 // decoded once in Playwright's Chromium and the pixels kept beside them.
 //
-// Usage: pnpm road:survey -- [set|place|lng,lat ...] [--radius <m>] [--notes <n>] [--json <file>]
+// Usage: pnpm road:survey -- [set|place|lng,lat ...] [--radius <m>] [--notes <n>] [--played] [--json <file>]
 //   set       named (default), grid, north, south, centre, outer, or all
 //   place     a key of one of the sets, e.g. slussen
 //   --radius  how far from each place to measure, in meters (default 450)
 //   --notes   how many of each place's worst findings to print (default 6)
+//   --played  the world as the game's default settings make it (no tunnels, no paths)
+//             rather than everything on the map
 //   --json    also write every place's counts and findings to <file>, to diff two runs
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -86,12 +90,13 @@ function gridPlaces() {
 }
 
 function parseOptions(argv) {
-  const options = { targets: [], radius: 450, notes: 6, json: null };
+  const options = { targets: [], radius: 450, notes: 6, played: false, json: null };
   for (let index = 0; index < argv.length; index += 1) {
     const option = argv[index];
     if (option === '--') continue;
     if (option === '--radius') options.radius = Number(argv[++index]);
     else if (option === '--notes') options.notes = Number(argv[++index]);
+    else if (option === '--played') options.played = true;
     else if (option === '--json') options.json = argv[++index];
     else if (option.startsWith('--')) throw new Error(`Unknown option ${option}`);
     else options.targets.push(option);
@@ -304,7 +309,7 @@ function deckBanks({ scene, roads, near }) {
 }
 
 function measure({ world, scene, data, center, radius, modules }) {
-  const { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor } = modules;
+  const { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor, composeGroundHeight, terrainHeightAtXZIndexed, terrain } = modules;
   const ground = elevationSamplerFor(data.elevation, 1);
   const groundAt = (point) => (ground ? ground.heightAt(point.x, point.z) : 0);
   const profiles = world.getRoadElevationProfiles();
@@ -335,7 +340,7 @@ function measure({ world, scene, data, center, radius, modules }) {
     return lift;
   };
   const at = (point) => `${Math.round(point.x)},${Math.round(point.z)}`;
-  const counts = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0, footways: 0 };
+  const counts = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0, footways: 0, driven: 0, jolts: 0, leans: 0, leaning: 0 };
   const findings = [];
   const note = (kind, size, text) => findings.push({ kind, size, text });
 
@@ -562,6 +567,73 @@ function measure({ world, scene, data, center, radius, modules }) {
     }
   }
 
+  // Every carriageway driven end to end, on the ground too, on what the physics stands on:
+  // jolts (a step or a break of grade over a few metres) and leans (the road tilted from one
+  // wheel track to the other). The counts above see only decks and profiles.
+  const DRIVE_STRIDE = 0.5;
+  const JOLT = 0.1;
+  const LEAN = 0.08;
+  const support = (x, z, from) => composeGroundHeight(
+    terrainHeightAtXZIndexed(x, z, terrain), profiles.size ? roadElevationAtPoint(x, z, profiles, 0, from) : null,
+    world.getTunnelFootprints()?.at(x, z) ?? null, from);
+  for (const road of drivable) {
+    const profile = profiles.get(road.id);
+    if (road.structure === 'tunnel' || profile?.tunnel) continue;
+    const line = [];
+    for (let index = 1; index < road.points.length; index += 1) {
+      const a = road.points[index - 1];
+      const b = road.points[index];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (length < 1e-6) continue;
+      for (let step = 0; step < length; step += DRIVE_STRIDE) {
+        line.push({ x: a.x + ((b.x - a.x) * step) / length, z: a.z + ((b.z - a.z) * step) / length, ax: -(b.z - a.z) / length, az: (b.x - a.x) / length });
+      }
+    }
+    const lifted = (index) => {
+      const at = line[index];
+      return (roadElevationAtPoint(at.x, at.z, profiles, 0, tracks[1][index] + 0.05) ?? -Infinity) > terrainHeightAtXZIndexed(at.x, at.z, terrain) + 0.05 ? 'raised' : 'ground';
+    };
+    const tracks = [-0.3, 0, 0.3].map((track) => {
+      let last = null;
+      return line.map(({ x, z, ax, az }) => {
+        const px = x + ax * track * road.width;
+        const pz = z + az * track * road.width;
+        const from = last ?? (profile ? sampleRoadElevation(profile, 0) : terrainHeightAtXZIndexed(px, pz, terrain));
+        last = support(px, pz, from + 0.6);
+        return last;
+      });
+    });
+    const REACH = 6;
+    let quiet = -Infinity;
+    let leaning = -Infinity;
+    for (let index = REACH; index < line.length - REACH; index += 1) {
+      if (!near(line[index])) continue;
+      counts.driven += DRIVE_STRIDE;
+      let worst = 0;
+      for (const heights of tracks) {
+        const step = Math.abs(heights[index] - heights[index - 1]) / DRIVE_STRIDE > 0.3 ? 1 : 0;
+        const bend = Math.abs(heights[index + REACH] - 2 * heights[index] + heights[index - REACH]) / (REACH * DRIVE_STRIDE);
+        worst = Math.max(worst, step ? Math.abs(heights[index] - heights[index - 1]) + 1 : bend);
+      }
+      if (worst > JOLT) {
+        if (index - quiet > 20) {
+          counts.jolts += 1;
+          note('jolt', worst, `jolt ${worst > 1 ? `step ${(worst - 1).toFixed(2)}` : `bend ${worst.toFixed(2)}`} ${road.kind}/${road.structure ?? 'ground'} ${lifted(index)}@${at(line[index])}`);
+        }
+        quiet = index;
+      }
+      const lean = Math.abs(tracks[2][index] - tracks[0][index]) / (0.6 * road.width);
+      if (lean > LEAN) {
+        counts.leaning += DRIVE_STRIDE;
+        if (index - leaning > 20) {
+          counts.leans += 1;
+          note('lean', lean, `lean ${lean.toFixed(2)} ${road.kind}/${road.structure ?? 'ground'} ${lifted(index)}@${at(line[index])}`);
+        }
+        leaning = index;
+      }
+    }
+  }
+
   const direction = (road, along) => {
     const cumulative = distanceAlong(road);
     let index = 1;
@@ -613,9 +685,12 @@ async function main() {
     const { getRoadFamily } = await load('/src/world/roads/roadStyle.ts');
     const { findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE } = await load('/src/world/roads/roadElevationProfile.ts');
     const { elevationSamplerFor } = await load('/src/world/terrain/elevation.ts');
+    const { composeGroundHeight } = await load('/src/world/roads/tunnelGround.ts');
+    const { buildGroundIndex, terrainHeightAtXZIndexed } = await load('/src/world/terrain/terrain.ts');
+    const { applyWorldGeneration, DEFAULT_WORLD_GENERATION } = await load('/src/world/worldGeneration.ts');
     const THREE = await load('three');
-    const modules = { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor };
-    const totals = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0, footways: 0, errors: 0, buildMs: 0 };
+    const modules = { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor, composeGroundHeight, terrainHeightAtXZIndexed };
+    const totals = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0, footways: 0, driven: 0, jolts: 0, leans: 0, leaning: 0, errors: 0, buildMs: 0 };
     const report = [];
     for (const [name, [lng, lat]] of places) {
       const center = { lng, lat };
@@ -627,7 +702,8 @@ async function main() {
       let world = null;
       try {
         const attach = startSnapshotElevation(config.START_LOCATION, center, config.WORLD_DATA_RADIUS.terrain, undefined, signal, groundGridSpecFor(renderOptions), { load: () => null });
-        const data = await attach(await createMapLibreProvider().load(center, config.WORLD_DATA_RADIUS, signal, config.START_LOCATION, undefined, 'foreground'));
+        const mapped = await attach(await createMapLibreProvider().load(center, config.WORLD_DATA_RADIUS, signal, config.START_LOCATION, undefined, 'foreground'));
+        const data = options.played ? applyWorldGeneration(mapped, DEFAULT_WORLD_GENERATION) : mapped;
         const scene = new THREE.Scene();
         world = createThreeWorld(scene);
         world.setRenderOptions(renderOptions);
@@ -636,13 +712,14 @@ async function main() {
         world.replace(data, { incremental: true });
         while (world.pump(12)) { /* the loading curtain's pump, to completion */ }
         const buildMs = performance.now() - started;
-        const result = measure({ world, scene, data, center: local, radius: options.radius, modules });
+        const terrain = buildGroundIndex(data.parks, data, renderOptions.terrain);
+        const result = measure({ world, scene, data, center: local, radius: options.radius, modules: { ...modules, terrain } });
         for (const key of Object.keys(result.counts)) totals[key] += result.counts[key];
         totals.buildMs += buildMs;
         report.push({ name, lng, lat, buildMs: Math.round(buildMs), roads: result.roads, ...result.counts, findings: result.findings.map((finding) => finding.text) });
         const c = result.counts;
         const worst = result.findings.slice(0, options.notes).map((finding) => finding.text).join('  ');
-        console.log(`${name.padEnd(18)} ${String(Math.round(buildMs)).padStart(5)}ms ${String(result.roads).padStart(4)} roads  J ${c.junctions} off ${c.offGrade} steps ${c.steps} steep ${c.steep} short ${c.short} buried ${c.buried} nan ${c.nan} bumps ${c.bumps} warps ${c.warps} banks ${c.banks} ledges ${c.ledges} pairs ${c.pairs} footways ${c.footways}${data.elevation ? '' : ' (flat: no elevation)'}${worst ? `  | ${worst}` : ''}`);
+        console.log(`${name.padEnd(18)} ${String(Math.round(buildMs)).padStart(5)}ms ${String(result.roads).padStart(4)} roads  J ${c.junctions} off ${c.offGrade} steps ${c.steps} steep ${c.steep} short ${c.short} buried ${c.buried} nan ${c.nan} bumps ${c.bumps} warps ${c.warps} banks ${c.banks} ledges ${c.ledges} pairs ${c.pairs} footways ${c.footways} jolts ${c.jolts} leans ${c.leans} (${Math.round(c.leaning)} of ${Math.round(c.driven)}m)${data.elevation ? '' : ' (flat: no elevation)'}${worst ? `  | ${worst}` : ''}`);
       } catch (error) {
         totals.errors += 1;
         report.push({ name, lng, lat, error: String(error?.message ?? error) });

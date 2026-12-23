@@ -117,6 +117,11 @@ a `logs/` entry.
     ([log](../logs/2026-12-19-deck-concrete-parks-over-cuttings.md)). Left: a rail
     viaduct's deck and the piers are standard materials lit by the scene alone, so beside
     a road deck (Skanstull) their soffit is darker.
+  - **Ripples across a bridge near its ends** (2026-12-23): where a bridge's two carriageways
+    are over half a metre apart as they come off it (Gröndal -9966,-775; Tegelbacken,
+    Gullmarsplan), each piece of deck blends the two its own way and the joints between
+    pieces show as folds. `levelPairedDecks` levels tagged bridges only; the raised streets
+    that carry them down need the same.
   - **Two carriageways' rows of piers are out of step** (Essingeleden): each deck's are
     placed alone, since lining them up would hang on the order the roads are built in.
   - **A pier through a lower deck** at Gullmarsplan: a column of an upper deck stands
