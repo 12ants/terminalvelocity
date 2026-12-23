@@ -142,9 +142,9 @@ export function withLodFade<T extends THREE.Material>(material: T, uniforms: Lod
  * Patches every mesh material under `root` into the near side of `uniforms`, so lights,
  * trees and props dissolve in and out across the same dithered band as near buildings.
  */
-export function applyLodFade(root: THREE.Object3D, uniforms: LodFadeUniforms): void {
+export function applyLodFade(root: THREE.Object3D, uniforms: LodFadeUniforms, except?: (mesh: THREE.Mesh) => boolean): void {
   root.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
+    if (!(object instanceof THREE.Mesh) || except?.(object)) return;
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     for (const material of materials) withLodFade(material, uniforms);
   });

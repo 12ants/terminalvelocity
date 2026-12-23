@@ -18,15 +18,16 @@ import * as THREE from 'three';
 import { LAST_ROAD_RENDER_ORDER } from '@/world/roads/roadStyle';
 import { GLSL_LIGHT_FLICKER } from '@/world/render/lightFlicker';
 
-/** World radius of a halo, in meters — a glow a couple of lens widths across. */
-export const LAMP_HALO_RADIUS = 0.9;
+/** World radius of a halo, in meters: a glow a couple of lens widths across, in a faint
+ * bloom that is gone by here. */
+export const LAMP_HALO_RADIUS = 1.6;
 /**
  * Smallest radius a halo shrinks to on screen, as a fraction of the viewport's half
- * height — about three pixels on a 1080p screen. Past the distance where LAMP_HALO_RADIUS
+ * height — about five pixels on a 1080p screen, the core of it three. Past the distance where LAMP_HALO_RADIUS
  * would be smaller than this, the halo stops shrinking: a distant lamp stays a point of
  * light instead of dissolving into the dark at exactly the range a driver looks down.
  */
-export const LAMP_HALO_MIN_SCREEN = 0.0055;
+export const LAMP_HALO_MIN_SCREEN = 0.0098;
 /** Meters from the camera over which a halo fades in. Walking under a lamp would
  * otherwise put a screen-filling glow over the frame. */
 const NEAR_FADE = [3, 9] as const;
@@ -109,10 +110,10 @@ const HALO_FRAGMENT_SHADER = `
 
   void main() {
     float r2 = dot(vHaloUv, vHaloUv);
-    // A wide soft skirt under a tight hot core, the shape scattering gives a light seen
-    // through night air; the last factor takes it to exactly zero at the quad's edge so
-    // the square never shows.
-    float glow = (exp(-r2 * 6.0) * 0.45 + exp(-r2 * 40.0)) * max(1.0 - r2, 0.0);
+    // A tight hot core in a soft skirt in a wide faint bloom, the shape scattering gives a
+    // light seen through night air; the last factor takes it to exactly zero at the quad's
+    // edge so the square never shows.
+    float glow = (exp(-r2 * 3.5) * 0.1 + exp(-r2 * 19.0) * 0.42 + exp(-r2 * 126.0)) * max(1.0 - r2, 0.0);
     float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
     // Fog takes energy away with distance instead of mixing toward the fog colour, as
     // the neon signs do: blending an additive glow toward fog would make a far lamp shine

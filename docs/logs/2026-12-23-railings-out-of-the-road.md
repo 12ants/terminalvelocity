@@ -1,7 +1,7 @@
 # Railings out of the road
 
 Date: 2026-12-23
-Branch: `claude/project-thread-pmav01` (open)
+Branch: `claude/project-thread-pmav01` (merged to `main`, PR 121)
 Worktree: none (in place)
 
 ## Scope

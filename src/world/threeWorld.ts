@@ -62,7 +62,7 @@ import {
 import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
-import { createStreetLightInstances, createStreetLightMaterials, type StreetLightBatch } from '@/world/props/streetLightMeshes';
+import { createStreetLightInstances, createStreetLightMaterials, LAMP_HALOS_NAME, type StreetLightBatch } from '@/world/props/streetLightMeshes';
 import { groupIntoCells, hashMix, hashString, propCellDistanceSq, propCellOf, type PropCell } from '@/world/props/propCells';
 import { createPropCellLayer } from '@/world/props/propCellLayer';
 import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from '@/world/roads/bridgeColliders';
@@ -1856,8 +1856,8 @@ export function createThreeWorld(
   const cellsWarmed = { lamps: false, trees: false };
   /** Patched and, the first time, compiled while off screen, so the program warmed is the
    * one that draws it (warmShadersJob). */
-  const prepareCell = (group: THREE.Object3D, kind: keyof typeof cellsWarmed) => {
-    applyLodFade(group, propLodFade);
+  const prepareCell = (group: THREE.Object3D, kind: keyof typeof cellsWarmed, seenFromAfar?: (mesh: THREE.Mesh) => boolean) => {
+    applyLodFade(group, propLodFade, seenFromAfar);
     revealFade.prepare(group);
     fixTransforms(group);
     if (!cellsWarmed[kind] && shaderWarmup) {
@@ -1889,7 +1889,9 @@ export function createThreeWorld(
     propsOf: (batch, lamps, x, z) => streetLightProps(batch.group, lamps, x, z),
     idsOf: (lamps) => lamps.map((lamp) => lamp.id ?? ''),
     dispose: (batch) => disposeMeshesIn(batch.group),
-    prepare: (batch) => prepareCell(batch.group, 'lamps'),
+    // Its glow is not dissolved with the post: past the detail's reach a street's lamps are
+    // points of light over the pools they throw, which stayed there with nothing over them.
+    prepare: (batch) => prepareCell(batch.group, 'lamps', (mesh) => mesh.name === LAMP_HALOS_NAME),
     arriving: (batch, lamps) => {
       const every = lamps.map((_, index) => index);
       return instancedMeshesIn(batch.group).map((mesh) => ({ mesh, itemOf: every }));

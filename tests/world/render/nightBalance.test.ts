@@ -79,7 +79,11 @@ function lampLitStreet(lighting: SceneLighting, x: number, z: number, sources: R
   const light = toVector(lighting.nightFill).multiplyScalar(lighting.nightFactor > 0 ? LAMP_FILL_FLOOR : 1);
   const intensity = LAMP_POOL_PEAK * lampStrike(lighting.nightFactor);
   for (const source of sources) {
-    const falloff = lampPoolFalloff(Math.hypot(x - source.x, z - source.z), source.radius);
+    const { oval } = source;
+    const aside = oval ? (x - source.x) * oval.z - (z - source.z) * oval.x : 0;
+    const along = Math.sqrt(Math.max(0, (x - source.x) ** 2 + (z - source.z) ** 2 - aside ** 2));
+    // An oval pool is a round one squeezed across its length.
+    const falloff = lampPoolFalloff(Math.hypot(along, oval ? (aside * source.radius) / oval.across : aside), source.radius);
     light.add(new THREE.Vector3(source.r, source.g, source.b).multiplyScalar(falloff * intensity));
   }
   return light;

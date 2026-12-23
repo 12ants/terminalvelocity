@@ -45,7 +45,16 @@ const BULB_LIT_GAIN = 2.4;
 /** The halo's colour: the lens's, a little hotter, so its core whites out once tone
  * mapped while the skirt stays sodium. */
 const HALO_GAIN = 1.6;
+/** What a lit lamp throws on its own post, times a vertex's `aGlow`: the metal takes no lamp's
+ * light otherwise, and stood pure black a hand's breadth from its own lens. */
+const POST_GLOW = 0.34;
+/** The rim of a lit globe, against its middle: opal glass is warmest where it is seen edge on.
+ * All one white, a globe was a flat disc. */
+const LENS_RIM = new THREE.Color(0xff9c45).multiplyScalar(1.5);
+/** A main road's columns are galvanised; lanterns are painted. */
+const METAL_COLOR: Readonly<Record<LampStyle, number>> = { arm: 0x70777a, post: 0x23302b, deck: 0x2c2f31 };
 
+export const LAMP_HALOS_NAME = 'world:street-lights:halos';
 /** Radius of the round lens every style scales from, in meters. */
 const LENS_RADIUS = 0.16;
 /**
@@ -54,8 +63,9 @@ const LENS_RADIUS = 0.16;
  * bollard.
  */
 const POLE_GIRTH: Readonly<Record<LampStyle, number>> = { arm: 1.35, post: 1, deck: 0.85 };
-/** Thickness of an outreach arm, in meters. */
+/** Thickness of an outreach arm, and how far down the column it springs from, in meters. */
 const ARM_THICKNESS = 0.07;
+const ARM_RISE = 0.3;
 /**
  * The cast casing at a column's foot, metres tall: what a lamp knocked down leaves
  * standing, the way a breakaway post shears off above its base plate. Low enough that a
@@ -112,6 +122,8 @@ export interface StreetLightMaterials {
   materials: { base: THREE.MeshStandardMaterial; metal: THREE.MeshStandardMaterial; bulb: THREE.MeshBasicMaterial };
   /** The lenses' flicker clock. */
   time: { value: number };
+  /** What lights the metal round a lens (POST_GLOW), black by day. */
+  glow: { value: THREE.Color };
 }
 
 const DARK_LENS = new THREE.Color(BULB_DARK);
@@ -123,32 +135,67 @@ export function createStreetLightMaterials(): StreetLightMaterials {
   // the time of day instead, and per-instance `aLit` switches a knocked-over post back to
   // dark glass without touching any other lamp or recompiling the material.
   const timeUniform = { value: 0 };
+  const glowUniform = { value: new THREE.Color(0) };
+  /** The lamp's own light on its metal: how much falls on each vertex is baked in the
+   * geometry (`withGlow`), so it costs a multiply and no light. */
+  const lampMetal = (parameters: THREE.MeshStandardMaterialParameters) => {
+    const material = new THREE.MeshStandardMaterial(parameters);
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uLampGlow = glowUniform;
+      shader.uniforms.uTime = timeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nattribute float aGlow;\nattribute float aLit;\nattribute vec2 aFlicker;\nuniform float uTime;\nvarying float vGlow;\n${GLSL_LIGHT_FLICKER}`)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow * aLit * lightFlicker(uTime, aFlicker.x, aFlicker.y);');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uLampGlow;\nvarying float vGlow;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uLampGlow * vGlow;');
+    };
+    material.customProgramCacheKey = () => 'street-light-metal-glow';
+    return material;
+  };
   const bulbMaterial = new THREE.MeshBasicMaterial({ color: BULB_DARK });
   bulbMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uBulbDark = { value: DARK_LENS };
     shader.uniforms.uTime = timeUniform;
+    shader.uniforms.uLensRim = { value: LENS_RIM };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aLit;\nattribute vec2 aFlicker;\nvarying float vLit;\nvarying vec2 vFlicker;')
+      .replace('#include <common>', '#include <common>\nattribute float aLit;\nattribute vec2 aFlicker;\nvarying float vLit;\nvarying vec2 vFlicker;\nvarying float vFacing;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvFacing = dot(normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * normal), normalize(-mvPosition.xyz));')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvFlicker = aFlicker;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uBulbDark;\nuniform float uTime;\nvarying float vLit;\nvarying vec2 vFlicker;\n${GLSL_LIGHT_FLICKER}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat lampFlicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);\ndiffuseColor.rgb = mix(uBulbDark, diffuseColor.rgb, vLit * lampFlicker);');
+      .replace('#include <common>', `#include <common>\nuniform vec3 uBulbDark;\nuniform float uTime;\nuniform vec3 uLensRim;\nvarying float vLit;\nvarying vec2 vFlicker;\nvarying float vFacing;\n${GLSL_LIGHT_FLICKER}`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat lampFlicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);\nfloat lensFacing = clamp(vFacing, 0.0, 1.0);\nvec3 lensLit = mix(min(uLensRim, diffuseColor.rgb), diffuseColor.rgb, smoothstep(0.1, 0.75, lensFacing));\ndiffuseColor.rgb = mix(uBulbDark * (0.7 + 0.4 * lensFacing), lensLit, vLit * lampFlicker);');
   };
-  bulbMaterial.customProgramCacheKey = () => 'street-light-bulb-lit-v2';
+  bulbMaterial.customProgramCacheKey = () => 'street-light-bulb-lit-v3';
   return {
     materials: {
-      base: new THREE.MeshStandardMaterial({ color: 0x24272a, roughness: 0.65, metalness: 0.3 }),
-      metal: new THREE.MeshStandardMaterial({ color: 0x2c2f31, roughness: 0.6, metalness: 0.35 }),
+      base: lampMetal({ color: 0x24272a, roughness: 0.65, metalness: 0.3 }),
+      // White: each lamp's own metal is its instances' colour (METAL_COLOR).
+      metal: lampMetal({ color: 0xffffff, roughness: 0.6, metalness: 0.35 }),
       bulb: bulbMaterial,
     },
     time: timeUniform,
+    glow: glowUniform,
   };
+}
+
+/** Bakes on each vertex how much of its lamp's light falls there, 0..1. */
+function withGlow(geometry: THREE.BufferGeometry, glowAt: (position: THREE.Vector3, normal: THREE.Vector3) => number): THREE.BufferGeometry {
+  const { position, normal } = geometry.attributes;
+  const at = new THREE.Vector3();
+  const out = new THREE.Vector3();
+  const glow = new Float32Array(position.count);
+  for (let index = 0; index < glow.length; index += 1) {
+    glow[index] = glowAt(at.fromBufferAttribute(position, index), out.fromBufferAttribute(normal, index));
+  }
+  geometry.setAttribute('aGlow', new THREE.BufferAttribute(glow, 1));
+  return geometry;
 }
 
 export function createStreetLightInstances(
   lights: readonly LampPlacement[],
   halos: boolean,
-  { materials, time }: StreetLightMaterials = createStreetLightMaterials(),
+  { materials, time, glow }: StreetLightMaterials = createStreetLightMaterials(),
 ): StreetLightBatch {
   const group = new THREE.Group();
   group.name = 'world:street-lights';
@@ -157,34 +204,58 @@ export function createStreetLightInstances(
 
   const baseGeometry = new THREE.CylinderGeometry(BASE_RADIUS * 0.9, BASE_RADIUS, 1, 8);
   baseGeometry.translate(0, 0.5, 0);
+  withGlow(baseGeometry, (_, normal) => 0.1 + 0.15 * Math.max(0, normal.y));
   const bases = partMesh('world:street-lights:bases', baseGeometry, materials.base, count, true);
   bases.receiveShadow = true;
 
   // Unit height with its origin at its base: each instance is scaled to its style's
   // column, so the placement's surface height *is* the instance's y — on a deck as much
   // as on the ground.
-  const poleGeometry = new THREE.CylinderGeometry(0.045, 0.09, 1, 6);
+  const poleGeometry = new THREE.CylinderGeometry(0.045, 0.09, 1, 8, 5);
   poleGeometry.translate(0, 0.5, 0);
+  // Its rings crowded toward the top, where the lens's light falls off along it.
+  const polePositions = poleGeometry.attributes.position;
+  for (let index = 0; index < polePositions.count; index += 1) {
+    const up = 1 - (1 - polePositions.getY(index)) ** 2;
+    const taper = (0.09 - 0.045 * up) / (0.09 - 0.045 * polePositions.getY(index));
+    polePositions.setXYZ(index, polePositions.getX(index) * taper, up, polePositions.getZ(index) * taper);
+  }
+  withGlow(poleGeometry, ({ y }) => 0.08 + 0.34 * y ** 10);
   const poles = partMesh('world:street-lights:poles', poleGeometry, materials.metal, count, true);
   poles.receiveShadow = true;
 
   // Unit length along +Z from its origin, so an instance rotated to the lamp's facing and
   // stretched by its outreach runs from the column out over the lane.
-  const armGeometry = new THREE.BoxGeometry(ARM_THICKNESS, ARM_THICKNESS, 1);
+  // Bent: it springs from the column under its top and levels out over the lane.
+  const armGeometry = new THREE.BoxGeometry(ARM_THICKNESS, ARM_THICKNESS, 1, 1, 1, 6);
   armGeometry.translate(0, 0, 0.5);
+  const armPositions = armGeometry.attributes.position;
+  for (let index = 0; index < armPositions.count; index += 1) {
+    armPositions.setY(index, armPositions.getY(index) - ARM_RISE * (1 - armPositions.getZ(index)) ** 2);
+  }
+  withGlow(armGeometry, ({ z }, normal) => (normal.y < -0.5 ? 0.7 : 0.25) * z ** 2 + 0.06);
   const arms = partMesh('world:street-lights:arms', armGeometry, materials.metal, count, true);
 
-  const heads = partMesh('world:street-lights:heads', new THREE.BoxGeometry(1, 1, 1), materials.metal, count, true);
+  // One tapered cap for every style: over a lantern it is a hat, and stretched along an arm
+  // the long luminaire of a road lamp. Lit from under by the lens it shades.
+  const headGeometry = withGlow(new THREE.CylinderGeometry(0.24, 0.5, 1, 12), (_, normal) => (normal.y < -0.5 ? 1 : normal.y > 0.9 ? 0 : 0.12));
+  const heads = partMesh('world:street-lights:heads', headGeometry, materials.metal, count, true);
 
   // Per-lamp brokenness tier and rhythm seed derived from world coordinates, shared with
   // the halo batch and LampLightRig so lens, halo, and real SpotLight flicker in lockstep.
   const flickerSpecs = lights.map((lamp) => flickerSpecForPosition(lamp.x, lamp.z, 'street_light'));
   const flickerData = packFlickerAttributes(flickerSpecs);
 
-  const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 8, 6);
+  const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 14, 10);
   const bulbLit = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1);
   bulbGeometry.setAttribute('aLit', bulbLit);
-  bulbGeometry.setAttribute('aFlicker', new THREE.InstancedBufferAttribute(flickerData, 2));
+  const flicker = new THREE.InstancedBufferAttribute(flickerData, 2);
+  bulbGeometry.setAttribute('aFlicker', flicker);
+  // The very same attributes, so switching the lens off takes its light off the post.
+  for (const { geometry } of [bases, poles, arms, heads]) {
+    geometry.setAttribute('aLit', bulbLit);
+    geometry.setAttribute('aFlicker', flicker);
+  }
   // Never a shadow caster: it is the light source, so casting put a hard blob under every
   // post at a low sun.
   const bulbs = partMesh('world:street-lights:bulbs', bulbGeometry, materials.bulb, count, false);
@@ -194,11 +265,14 @@ export function createStreetLightInstances(
   // lamp (registerWorldProps.ts), so a knocked-over post carries its halo down with it
   // instead of leaving the glow hanging in the air where the lens used to be.
   const haloMesh = halos ? createLampHaloMesh(count, new THREE.Color(BULB_LIT).multiplyScalar(HALO_GAIN), new Float32Array(flickerData)) : null;
-  if (haloMesh) haloMesh.name = 'world:street-lights:halos';
+  if (haloMesh) haloMesh.name = LAMP_HALOS_NAME;
 
   const matrix = new THREE.Matrix4();
   const scale = new THREE.Vector3();
+  const metal = new THREE.Color();
   lights.forEach((lamp, index) => {
+    metal.setHex(METAL_COLOR[lamp.style]);
+    for (const mesh of [poles, arms, heads]) mesh.setColorAt(index, metal);
     const shape = LAMP_SHAPES[lamp.style];
     const girth = POLE_GIRTH[lamp.style];
     matrix.makeRotationY(lamp.yaw);
@@ -258,6 +332,7 @@ export function createStreetLightInstances(
     group.add(haloMesh);
   }
   const lit = new THREE.Color(BULB_LIT).multiplyScalar(BULB_LIT_GAIN);
+  const thrown = new THREE.Color(BULB_LIT).multiplyScalar(POST_GLOW);
   return {
     group,
     setNight(nightFactor: number) {
@@ -265,6 +340,7 @@ export function createStreetLightInstances(
       // part of a lamp is ever on while another is off.
       const level = lampStrike(nightFactor);
       materials.bulb.color.copy(DARK_LENS).lerp(lit, level);
+      glow.value.copy(thrown).multiplyScalar(level);
       if (haloMesh) setLampHaloLevel(haloMesh, level);
     },
     setTime(timeSeconds: number) {
