@@ -26,7 +26,7 @@ export async function shippedWorld(load, area, center) {
   const settings = { ...options.DEFAULT_RENDER_OPTIONS };
   const grid = options.groundGridSpecFor(settings);
   let grounded = area;
-  // None at the default since 2026-12-23: the flat world, planned as it is.
+  // None where the default is the flat world: planned as it is.
   if (grid) {
     const uninstallWebpDecoding = installWebpDecoding();
     try {

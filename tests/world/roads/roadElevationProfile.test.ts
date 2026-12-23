@@ -26,7 +26,7 @@ import {
   type RoadCrossing,
   type RoadElevationProfile,
 } from '@/world/roads/roadElevationProfile';
-import { buildTerrainIndex, computeTerrainClearance, terrainHeightAt, WATER_DROP } from '@/world/terrain/terrain';
+import { buildTerrainIndex, computeTerrainClearance, terrainHeightAt } from '@/world/terrain/terrain';
 import { ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
 import type { WorldArea, WorldRoad } from '@/world/types';
 
@@ -603,9 +603,9 @@ describe('atGradeAround', () => {
 });
 
 describe('piers', () => {
-  // A quay along z = 0 with the water north of it, its surface half a metre down; a pier runs from
+  // A quay along z = 0 with the water north of it, its surface 2cm up; a pier runs from
   // 5m back on the quay 40m out over the water.
-  const surfaceAt = (_x: number, z: number) => (z > 0 ? -WATER_DROP : null);
+  const surfaceAt = (_x: number, z: number) => (z > 0 ? 0.02 : null);
   const pier: WorldRoad = { id: 'jetty', kind: 'pier', width: 3, points: [{ x: 0, z: -5 }, { x: 0, z: 5 }, { x: 0, z: 40 }] };
   const quay: WorldRoad = { id: 'quay', kind: 'residential', width: 8, points: [{ x: -40, z: -5 }, { x: 40, z: -5 }] };
   const build = () => buildRoadElevationProfiles([quay, pier], [], {
@@ -616,10 +616,10 @@ describe('piers', () => {
   it('stands a pier on a deck clear of the water, so a body out on it is not swimming', () => {
     const profiles = build();
     expect(profiles.has('jetty')).toBe(true);
-    // 20m out: the runtime swims a body whose ground is within 10cm of the quay's height.
+    // 20m out: the runtime swims a body whose ground is within 10cm of the water surface.
     const deck = roadElevationAtPoint(0, 20, profiles, 0, 1)!;
-    expect(deck).toBeCloseTo(PIER_FREEBOARD - WATER_DROP, 6);
-    expect(deck).toBeGreaterThan(0.1);
+    expect(deck).toBeCloseTo(0.02 + PIER_FREEBOARD, 6);
+    expect(deck).toBeGreaterThan(0.02 + 0.1);
   });
 
   it('ramps up from the quay in steps a walker\'s feet can find', () => {
@@ -633,7 +633,7 @@ describe('piers', () => {
       expect(ground!).toBeGreaterThan(feet - 0.3);
       feet = ground!;
     }
-    expect(feet).toBeCloseTo(PIER_FREEBOARD - WATER_DROP, 6);
+    expect(feet).toBeCloseTo(0.02 + PIER_FREEBOARD, 6);
   });
 
   it('keeps a two-node jetty clear of the water from the shoreline out, not just at its far end', () => {
@@ -646,7 +646,7 @@ describe('piers', () => {
       waterDeck: { carries: (road) => road.kind === 'pier', surfaceAt },
     });
     for (let z = 0.25; z <= 30; z += 0.25) {
-      expect(roadElevationAtPoint(0, z, profiles, 0, 1)!).toBeGreaterThan(0.1);
+      expect(roadElevationAtPoint(0, z, profiles, 0, 1)!).toBeGreaterThan(0.02 + 0.1);
     }
   });
 

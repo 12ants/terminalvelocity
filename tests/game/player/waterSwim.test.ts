@@ -27,7 +27,7 @@ import {
   swimSurfaceY,
   wadeSpeedFactor,
 } from '@/game/player/waterSwim';
-import { buildTerrainIndex, WATER_DROP } from '@/world/terrain/terrain';
+import { buildTerrainIndex } from '@/world/terrain/terrain';
 import { WATER_SHELF_WIDTH, buildWaterIndex, waterSampleAtXZ } from '@/world/terrain/waterIndex';
 
 describe('carFootprintSamples', () => {
@@ -333,7 +333,7 @@ describe('swimBodyY', () => {
 describe('wading in from the shore', () => {
   // The seam between the two modules: waterIndex's implied bed says how deep it is,
   // waterSwim says what the body does about it. Walking straight out from a beach has to
-  // produce one continuous descent past the bank — no step at the moment
+  // produce one continuous descent — no step at the water's edge, and none at the moment
   // the body lifts off the bottom — which is the whole reason swimSurfaceY is pinned to
   // SWIM_ENTER_DEPTH.
   const index = buildWaterIndex(
@@ -370,20 +370,15 @@ describe('wading in from the shore', () => {
     expect(track[track.length - 1].x).toBeGreaterThan(WATER_SHELF_WIDTH);
   });
 
-  it('descends without a step once it is off the bank, the changeover included', () => {
+  it('descends without a step anywhere, the changeover included', () => {
     const track = walkOut();
-    const wet = track.findIndex(({ x }) => x > 0) + 1;
-    // The bank itself is the one step, and no more than its own height.
-    expect(track[0].y - track[wet].y).toBeLessThan(WATER_DROP + 0.05);
-    for (let index = wet + 1; index < track.length; index += 1) {
+    for (let index = 1; index < track.length; index += 1) {
       expect(Math.abs(track[index].y - track[index - 1].y)).toBeLessThan(0.05);
     }
   });
 
   it('never leaves the body standing above the water it is in', () => {
-    const track = walkOut();
-    // From the tick after it stepped off: the height is of where the tick started.
-    for (const step of track.slice(track.findIndex(({ x }) => x > 0) + 1)) {
+    for (const step of walkOut()) {
       const sample = waterSampleAtXZ(step.x, 0, index);
       if (!sample) continue;
       expect(step.y).toBeLessThanOrEqual(sample.surface + 1e-6);

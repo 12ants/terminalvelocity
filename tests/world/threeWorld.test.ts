@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RAIL_THROAT_DEPTH } from '@/world/roads/tunnelPlan';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildBuildingGeometry, buildRoadGeometry, buildRoofGeometry, buildShallowsGeometry, buildShorelineGeometry, createThreeWorld as createWorld, DEFAULT_WORLD_FEATURES, MAX_BUILDING_DRAW_DISTANCE, MAX_TERRAIN_DRAW_DISTANCE, roadRenderOrder, roadSurfaceElevation } from '@/world/threeWorld';
-import { buildTerrainIndex, computeTerrainClearance, DEFAULT_TERRAIN_SETTINGS, terrainHeightAt, terrainRampProfile, WATER_DROP } from '@/world/terrain/terrain';
+import { buildTerrainIndex, computeTerrainClearance, DEFAULT_TERRAIN_SETTINGS, terrainHeightAt, terrainRampProfile, WATER_SURFACE_EPSILON } from '@/world/terrain/terrain';
 import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/terrain/waterIndex';
 import { buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { buildingColliderDescriptor } from '@/world/buildings/buildingColliders';
@@ -1758,7 +1758,7 @@ describe('Three.js world geometry', () => {
     const clearance = computeTerrainClearance(data.parks, { ...TEST_RENDER_OPTIONS.terrain, slope: 0 });
     const groundHeight = Math.max(...ring.map((p) => terrainHeightAt(p, clearance)));
     expect(groundHeight).toBeGreaterThan(0);
-    expect(waterY).toBeCloseTo(groundHeight - WATER_DROP, 4);
+    expect(waterY).toBeCloseTo(groundHeight + WATER_SURFACE_EPSILON, 4);
   });
 
   it('slopes a landuse polygon\'s edge inward instead of walling it off', () => {

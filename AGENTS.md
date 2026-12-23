@@ -232,12 +232,12 @@ preview grid in `src/world/previewWorld.ts`.
   grid's own triangles so it is parallel to the ground mesh (`terrain/groundMesh.ts`);
   lifting each vertex by the ground under it missed it by up to 15cm between vertices.
 - **The flat world is still there.** With the Hills setting at Flat (the default
-  since 2026-12-23, and from 2026-11-07 to 2026-11-28), or when no elevation tile could
+  from 2026-11-07 to 2026-11-28, and for part of 2026-12-23), or when no elevation tile could
   be had, a snapshot has no elevation and every builder takes its old path;
   `pnpm perf:build` (which decodes no WebP) builds that world, and its
   fingerprint is how a change is checked to leave it alone. Hills on Real, or on OSM peaks
   (`terrain/taggedHeights.ts`: only the map's `ele` tags, over the flat world), stands on an
-  elevation grid, so a change is looked at with Hills on Real as well.
+  elevation grid, so a change is looked at with Hills on Real, the default, as well.
 - **Anything that animates in the world is a pure function of one clock**
   (`setAnimationTime`), never an accumulator. Traffic signals and neon flicker both work
   this way, which is what lets a rebuild, a pause or a dropped frame change nothing about

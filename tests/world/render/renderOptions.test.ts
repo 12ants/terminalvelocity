@@ -337,9 +337,9 @@ describe('street lamp budget', () => {
 });
 
 describe('terrain settings', () => {
-  it('ships on the flat world with the landuse relief off, which keeps its own settings for when it is on', () => {
+  it('ships on the real ground with the landuse relief off, which keeps its own settings for when it is on', () => {
     expect(DEFAULT_RENDER_OPTIONS.terrain.enabled).toBe(false);
-    expect(DEFAULT_RENDER_OPTIONS.terrain.elevation).toBe(0);
+    expect(DEFAULT_RENDER_OPTIONS.terrain.elevation).toBe(1);
     expect(DEFAULT_RENDER_OPTIONS.terrain).toEqual({ ...DEFAULT_TERRAIN_SETTINGS, enabled: false });
     expect(DEFAULT_TERRAIN_SETTINGS.scale).toBe(1);
     expect(DEFAULT_TERRAIN_SETTINGS.slope).toBeGreaterThan(0);
@@ -361,21 +361,22 @@ describe('terrain settings', () => {
     expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain.enabled).toBe(true);
   });
 
-  it('moves a Real stored while Real was the default onto the flat world, once', () => {
+  it('moves a Flat stored while Flat was the default onto the real ground, once', () => {
     const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
     const hills = (elevation: number) => ({ ...DEFAULT_RENDER_OPTIONS, buildings: false, terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation } });
-    for (const revision of [undefined, 1, 7]) {
-      const moved = loadRenderOptions(stored({ ...hills(1), revision }));
-      expect(moved.terrain.elevation).toBe(0);
+    for (const revision of [undefined, 1, 8]) {
+      const moved = loadRenderOptions(stored({ ...hills(0), revision }));
+      expect(moved.terrain.elevation).toBe(1);
       expect(moved.buildings).toBe(false);
-      // Any other height was picked, and stays.
+      // Any other height was picked, and stays, as do the tagged ones.
       expect(loadRenderOptions(stored({ ...hills(2), revision })).terrain.elevation).toBe(2);
-      expect(loadRenderOptions(stored({ ...hills(0), revision })).terrain.elevation).toBe(0);
+      const tagged = { ...hills(1), revision, terrain: { ...hills(1).terrain, heights: 'osm' } };
+      expect(loadRenderOptions(stored(tagged)).terrain).toMatchObject({ elevation: 1, heights: 'osm' });
     }
-    // Real picked since is saved with the stamp, and stays Real, as do the tagged heights.
+    // Flat picked since is saved with the stamp, and stays Flat.
     const setItem = vi.fn();
-    saveRenderOptions({ setItem }, { ...hills(1), terrain: { ...hills(1).terrain, heights: 'osm' } });
-    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain).toMatchObject({ elevation: 1, heights: 'osm' });
+    saveRenderOptions({ setItem }, hills(0));
+    expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).terrain.elevation).toBe(0);
   });
 
   it('moves a Balanced stored while Balanced was the default onto the default of each day since, once', () => {
@@ -396,7 +397,7 @@ describe('terrain settings', () => {
     saveRenderOptions({ setItem }, { ...DEFAULT_RENDER_OPTIONS, quality: 'balanced' });
     expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).quality).toBe('balanced');
     // A Flat stamped by the Hills move's build was chosen then, and the new stamp keeps it.
-    expect(loadRenderOptions(stored({ ...balancedThen, revision: 1, terrain: { ...balancedThen.terrain, elevation: 0 } })).terrain.elevation).toBe(0);
+    expect(loadRenderOptions(stored({ ...balancedThen, revision: 9, terrain: { ...balancedThen.terrain, elevation: 0 } })).terrain.elevation).toBe(0);
   });
 
   it('moves an untouched Performance stored while it was the default onto Balanced, once', () => {

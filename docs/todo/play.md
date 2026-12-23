@@ -89,8 +89,6 @@ a `logs/` entry.
 - ~~Water polygons are not cut into the terrain.~~ Done 2026-12-23: the ground is open over
   them, with a bank and a bed (`terrain/waterOpening.ts`, `waterBasin.ts`). The bed drawn is
   flat, 1.2 m down, and not the shelving one a body wades on (`waterIndex.ts`).
-- **Streams still lie on the ground.** A linear waterway is a ribbon draped on it, and ends
-  half a metre over the lake it runs into since the lakes went down.
 - The bus still drives across water: it is autopiloted along a routed path, so the fix
   belongs in routing (a road crossing water without a bridge tag) rather than in a movement
   state. A car in the water also sinks straight down from where it stopped rather than

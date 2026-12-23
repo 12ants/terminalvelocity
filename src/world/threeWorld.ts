@@ -189,7 +189,7 @@ import {
   terrainHeightAtIndexed,
   terrainHeightAtXZIndexed,
   terrainReliefEnvelopeAtXZIndexed,
-  WATER_DROP,
+  WATER_SURFACE_EPSILON,
   type TerrainClearance,
   type TerrainIndex,
 } from '@/world/terrain/terrain';
@@ -868,7 +868,7 @@ const GROUND_TILES = { tileSize: 512, minTriangles: 1_500 };
 /** Tiles for a landuse polygon cut on the grid. Most are a single tile and stay whole. */
 /** The sheet under everything, seen only past the water the map has: below the beds of the
  * lakes at sea level (waterBasin.ts), or it would lie over them. */
-const FALLBACK_WATER_Y = -WATER_DROP - WATER_BED_DEPTH - 0.3;
+const FALLBACK_WATER_Y = WATER_SURFACE_EPSILON - WATER_BED_DEPTH - 0.3;
 const LANDUSE_TILES = { tileSize: 384, minTriangles: 2_000 };
 
 /** Landuse polygons drawn as one mesh: those of one material variant whose pieces centre

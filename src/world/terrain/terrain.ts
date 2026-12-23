@@ -51,8 +51,8 @@ export interface TerrainSettings {
   reach: TerrainReach;
   /** Multiplier on the real ground elevation (elevation.ts) under the whole world. 0 is the
    * flat world this game was built on; 1 is the surveyed ground. Independent of `enabled`,
-   * which is only the landuse relief laid over it. Flat by default since 2026-12-23, as it
-   * was from 2026-11-07 to 2026-11-28; the surveyed ground is still a choice. */
+   * which is only the landuse relief laid over it. The surveyed ground is the default since
+   * 2026-11-28, but for part of 2026-12-23; the flat world is still a choice. */
   elevation: number;
   /** Where the ground's heights come from while `elevation` is over 0. */
   heights: HeightSource;
@@ -73,7 +73,7 @@ const HEIGHT_SOURCES: readonly HeightSource[] = ['survey', 'osm'];
 export type TerrainReach = 'nature' | 'green' | 'all';
 const TERRAIN_REACHES: readonly TerrainReach[] = ['nature', 'green', 'all'];
 
-export const DEFAULT_TERRAIN_SETTINGS: TerrainSettings = { enabled: true, scale: 1, slope: 6, reach: 'all', elevation: 0, heights: 'survey' };
+export const DEFAULT_TERRAIN_SETTINGS: TerrainSettings = { enabled: true, scale: 1, slope: 6, reach: 'all', elevation: 1, heights: 'survey' };
 
 /** Bounds the sliders enforce, and the same bounds a stored value is clamped into.
  * `scale` never reaches 0: a polygon collapsed to exactly the ground plane z-fights with
@@ -1315,10 +1315,10 @@ function pushBreak(
   if (shifted > 0 && shifted < 1) out.push(shifted);
 }
 
-/** How far under the ground round it a water surface lies, metres: a quay's height. The
- * ground is open over the water (waterOpening.ts) and has a bank down to it
- * (waterBasin.ts). */
-export const WATER_DROP = 0.5;
+/** How far above the shared ground datum a water surface sits: level with its shore, and
+ * clear of what is drawn flush on the ground there. Half a metre under it for a day
+ * (2026-12-23), and put back. The ground is open over the water (waterOpening.ts). */
+export const WATER_SURFACE_EPSILON = 0.02;
 
 /**
  * Water height, tied to the same shared surface datum as everything else that needs "the
@@ -1342,7 +1342,7 @@ export function waterSurfaceHeightAtIndexed(ring: readonly LocalPoint[], index: 
   // steep, and the tallest of it put a lake at the top of its cliffs. The level the water
   // itself was surveyed at is (elevation.ts's waterLevelAt).
   const level = surveyed ?? (index.elevation ? waterLevelAt(ring, index.elevation) : 0);
-  return level + relief - WATER_DROP;
+  return level + relief + WATER_SURFACE_EPSILON;
 }
 
 /**

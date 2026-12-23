@@ -19,7 +19,7 @@ import {
   terrainRampProfile,
   terrainRampWidth,
   TERRAIN_SCALE_RANGE,
-  WATER_DROP,
+  WATER_SURFACE_EPSILON,
   waterSurfaceHeightAtIndexed,
   type TerrainClearance,
   type TerrainSettings,
@@ -53,8 +53,8 @@ describe('normalizeTerrainSettings', () => {
       .toEqual({ enabled: false, scale: 2.5, slope: 10, reach: 'nature', elevation: 0.5, heights: 'osm' });
   });
 
-  it('gives a stored setting from before the real ground existed the default, the flat world, and clamps the rest', () => {
-    expect(normalizeTerrainSettings({ enabled: true, scale: 2, slope: 6, reach: 'all' }).elevation).toBe(0);
+  it('gives a stored setting from before the real ground existed the default, the real ground, and clamps the rest', () => {
+    expect(normalizeTerrainSettings({ enabled: true, scale: 2, slope: 6, reach: 'all' }).elevation).toBe(1);
     expect(normalizeTerrainSettings({ elevation: 9 }).elevation).toBe(2);
     expect(normalizeTerrainSettings({ elevation: -1 }).elevation).toBe(0);
   });
@@ -322,13 +322,13 @@ describe('buildTerrainIndex / terrainHeightAtXZIndexed (backlog item 3: spatial 
 });
 
 describe('waterSurfaceHeightAtIndexed', () => {
-  it("lies a quay's height under the flat ground when nothing raises it nearby", () => {
+  it('sits just above the flat ground datum when nothing raises the ground nearby', () => {
     const index = buildTerrainIndex([]);
     const ring = square(50);
-    expect(waterSurfaceHeightAtIndexed(ring, index)).toBeCloseTo(-WATER_DROP, 5);
+    expect(waterSurfaceHeightAtIndexed(ring, index)).toBeCloseTo(WATER_SURFACE_EPSILON, 5);
   });
 
-  it('goes up with a landuse mound the water polygon borders, instead of a fixed absolute height', () => {
+  it('clears a landuse mound the water polygon borders, instead of a fixed absolute height', () => {
     // A tall forest mound sits right where the water ring's own vertices are, standing
     // in for a pond at the edge of a wood — the case the backlog (docs/todo/play.md) called out as broken
     // ("a pond inside a wood is drawn flat at its own height over a mound that does not
@@ -340,8 +340,8 @@ describe('waterSurfaceHeightAtIndexed', () => {
     expect(groundUnderRing).toBeGreaterThan(0);
 
     const height = waterSurfaceHeightAtIndexed(square(40), index);
-    expect(height).toBeCloseTo(groundUnderRing - WATER_DROP, 5);
-    expect(height).toBeGreaterThan(-WATER_DROP);
+    expect(height).toBeCloseTo(groundUnderRing + WATER_SURFACE_EPSILON, 5);
+    expect(height).toBeGreaterThan(WATER_SURFACE_EPSILON);
   });
 
   it('is a pure function of the ring and index: same input, same output across calls', () => {

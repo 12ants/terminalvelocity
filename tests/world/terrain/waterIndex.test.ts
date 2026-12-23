@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTerrainIndex, terrainClearanceFor, WATER_DROP } from '@/world/terrain/terrain';
+import { buildTerrainIndex, terrainClearanceFor, WATER_SURFACE_EPSILON } from '@/world/terrain/terrain';
 import {
   buildWaterIndex,
   emptyWaterIndex,
@@ -29,7 +29,7 @@ const flatTerrain = buildTerrainIndex([]);
 describe('buildWaterIndex / waterHeightAtXZ', () => {
   it('reports a surface inside a water polygon and nothing outside it', () => {
     const index = buildWaterIndex([water('lake', [square(0, 0, 100)])], flatTerrain);
-    expect(waterHeightAtXZ(50, 50, index)).toBeCloseTo(-WATER_DROP, 6);
+    expect(waterHeightAtXZ(50, 50, index)).toBeCloseTo(WATER_SURFACE_EPSILON, 6);
     // Shore-exit is exactly this: no polygon covers the point at all.
     expect(waterHeightAtXZ(-5, 50, index)).toBeNull();
     expect(waterHeightAtXZ(50, 140, index)).toBeNull();
@@ -46,7 +46,7 @@ describe('buildWaterIndex / waterHeightAtXZ', () => {
     const index = buildWaterIndex([pond], terrain);
     const height = waterHeightAtXZ(30, 30, index);
     expect(height).not.toBeNull();
-    expect(height!).toBeGreaterThan(-WATER_DROP);
+    expect(height!).toBeGreaterThan(WATER_SURFACE_EPSILON);
   });
 
   it('treats an island as land, not as part of the lake around it', () => {

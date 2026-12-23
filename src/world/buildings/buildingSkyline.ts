@@ -25,7 +25,6 @@ import * as THREE from 'three';
 
 import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, type LodFadeUniforms } from '@/world/render/lodFade';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
-import { WATER_DROP } from '@/world/terrain/terrain';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 import {
   FACADE_SUN_RESPONSE,
@@ -159,8 +158,8 @@ export interface SkylineBuilding {
 }
 
 /** Walls run this far into the ground, so a box on a slope or a mound shows no gap
- * under its downhill side, nor one in the water over it. */
-const WALL_SINK = WATER_DROP + 0.4;
+ * under its downhill side. */
+const WALL_SINK = 0.4;
 /** The fallback generic window module when no WorldBuilding is supplied. */
 const SKYLINE_BAY_WIDTH = 3.2;
 const SKYLINE_FLOOR_HEIGHT = 3.1;

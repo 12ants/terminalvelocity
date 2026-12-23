@@ -1,6 +1,7 @@
 /**
- * The map's water as holes in the ground (groundCuts.ts): the water lies WATER_DROP below
- * the ground, and a ground that ran on over it would hide it.
+ * The map's water as holes in the ground (groundCuts.ts): the water lies level with
+ * its shore, and a ground that ran on under it came up through it: by the depth buffer's
+ * error far out, and by the survey's own near a quay.
  *
  * Cut into square cells first. A bay is one outline of thousands of points, and clipping
  * each ground triangle along its shore against all of it took seconds; against the cell it

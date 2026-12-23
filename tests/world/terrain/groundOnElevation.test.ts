@@ -19,7 +19,7 @@ import {
   terrainHeightAtXZIndexed,
   terrainReliefAtXZIndexed,
   waterSurfaceHeightAtIndexed,
-  WATER_DROP,
+  WATER_SURFACE_EPSILON,
 } from '@/world/terrain/terrain';
 import { buildDrapedParkGeometryJob } from '@/world/terrain/terrainGeometry';
 import type { WorldArea, WorldBuilding } from '@/world/types';
@@ -75,7 +75,7 @@ describe('the ground over real elevation', () => {
     const lakeGround = hill((x, z) => (Math.abs(x) < 100 && Math.abs(z) < 100 ? 1 : 25));
     const index = buildTerrainIndex([], undefined, new ElevationSampler(lakeGround, 1));
     const lake = square(-104, -104, 208);
-    expect(waterSurfaceHeightAtIndexed(lake, index)).toBeCloseTo(1 - WATER_DROP, 4);
+    expect(waterSurfaceHeightAtIndexed(lake, index)).toBeCloseTo(1 + WATER_SURFACE_EPSILON, 4);
   });
 });
 
