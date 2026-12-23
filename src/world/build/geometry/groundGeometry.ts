@@ -11,6 +11,7 @@ import {
   groundToneFor,
   type DensityGrid,
 } from '@/world/terrain/groundTone';
+import { leanToRegion } from '@/world/terrain/regionalGround';
 import { SURFACE_LAWN_ATTRIBUTE, lawnInTown, withGroundSurface } from '@/world/terrain/surfacePattern';
 import { createLampLightUniforms, withLampPools } from '@/world/render/shaderLighting';
 import {
@@ -135,8 +136,8 @@ const NEUTRAL_LANDUSE_COLOR = 0x7a886f;
 const LANDUSE_TINT_RANGE = 0.015;
 
 export function landuseColor(area: WorldArea): THREE.Color {
-  const base = (area.cover !== undefined ? LANDUSE_COLORS[area.cover] : undefined) ?? LANDUSE_COLORS[area.kind] ?? NEUTRAL_LANDUSE_COLOR;
-  const color = new THREE.Color(base);
+  const named = area.cover !== undefined && LANDUSE_COLORS[area.cover] !== undefined ? area.cover : area.kind;
+  const color = leanToRegion(named, new THREE.Color(LANDUSE_COLORS[named] ?? NEUTRAL_LANDUSE_COLOR));
   const drift = (stableNumber(area.id) - 0.5) * 2 * LANDUSE_TINT_RANGE;
   return color.offsetHSL(drift * 0.35, drift * 0.6, drift);
 }
