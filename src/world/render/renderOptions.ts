@@ -472,8 +472,13 @@ const CHEAP_POST_SCALE = 0.7;
 const LAZY_SHADOW_SCALE = 0.55;
 /** Metres the shadow frustum may lag the player there. Every recentre draws the whole city
  * into the map again: at 15 m/s and the usual 0.75 m that is every third frame of a 60fps
- * drive, and at this about five a second. Still a small part of the map's 105 m reach. */
-const LAZY_SHADOW_RECENTRE = 3;
+ * drive, and at this two or three a second. Still a small part of the map's 105 m reach. */
+const LAZY_SHADOW_RECENTRE = 6;
+/** What the shadow maps' sides are multiplied by there. A map is copied, loaded and stored
+ * whole every frame a body moves, whatever is drawn into it: at 2048 a side that is over four
+ * million texels, a hundred times the 134x291 frame a phone draws at the lowest scale
+ * (Mali-G57, 2026-12-23), where a texel twice as wide is still well under a pixel. */
+const LAZY_SHADOW_MAP_SCALE = 0.5;
 /** At and under the same scale, metres out to which tunnels' insides and the lines on decks
  * are drawn (fogCull.ts). A lane line is under a tenth of a pixel by there in the frame a
  * phone draws at that scale, and a tunnel's mouth a few pixels across. */
@@ -509,6 +514,8 @@ export interface EffectiveRenderQuality {
   /** Metres the shadow frustum may lag before the city is drawn into it again, or null for
    * the game's own (SHADOW.recentreThresholdMeters). */
   shadowRecentre: number | null;
+  /** The sides of the sun's and the lamps' shadow maps, against their tier's. */
+  shadowMapScale: number;
   /** Metres out to which tunnels' insides and the lines on decks are drawn; Infinity until the
    * budget is short. */
   fineReach: number;
@@ -578,6 +585,7 @@ export function resolveEffectiveRenderQuality(
       ? Math.min(1, Math.max(MIN_RETRO_LINE_SCALE, scale + 0.3))
       : 1,
     shadowRecentre: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_RECENTRE : null,
+    shadowMapScale: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_MAP_SCALE : 1,
     fineReach: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_FINE_REACH : Infinity,
     retro: options.retro,
     shadows: options.shadows !== 'off',
@@ -670,7 +678,11 @@ const SHADOW_QUALITY = {
  * own opt-out: turning it off drops to the `performance` settings (smaller map, tighter
  * frustum, less blur) at any tier, which is the cheapest meaningful lever a player has
  * over frame cost short of changing tier outright.
+ *
+ * `mapScale` is the frame budget's (shadowMapScale): the same reach on a smaller map, with
+ * the penumbra kept as wide in the world and the bias grown with the texel.
  */
-export function shadowQualityFor(quality: RenderQuality, highQualityShadows = true) {
-  return SHADOW_QUALITY[highQualityShadows ? quality : 'performance'];
+export function shadowQualityFor(quality: RenderQuality, highQualityShadows = true, mapScale = 1) {
+  const { mapSize, radius, normalBias, extent } = SHADOW_QUALITY[highQualityShadows ? quality : 'performance'];
+  return { mapSize: mapSize * mapScale, radius: radius * mapScale, normalBias: normalBias / mapScale, extent };
 }

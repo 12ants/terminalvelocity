@@ -164,6 +164,9 @@ export interface LampLightRig {
   ): boolean;
   /** Shadows on or off with the render quality. A change recompiles, like the sun's. */
   setShadows(enabled: boolean): void;
+  /** The lamps' shadow maps at this share of their size. Changed, they are gone until the
+   * next shadow pass. */
+  setShadowMapScale(scale: number): void;
   dispose(): void;
 }
 
@@ -285,6 +288,15 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
     },
     setShadows(enabled) {
       for (const light of lights) light.castShadow = enabled;
+    },
+    setShadowMapScale(scale) {
+      const size = LAMP_SHADOW_MAP * scale;
+      for (const { shadow } of lights) {
+        if (shadow.mapSize.x === size) continue;
+        shadow.mapSize.set(size, size);
+        shadow.map?.dispose();
+        shadow.map = null;
+      }
     },
     dispose() {
       for (const light of lights) {

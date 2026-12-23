@@ -117,7 +117,8 @@ import { installLayeredShadowPasses, installStaticShadowCache, staticShadowCache
 import { propPoseRevision } from '@/world/props/propRegistry';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_EXPOSURE, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createNightLights, type NightLights } from '@/world/render/nightLights';
-import { createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
+import { installProgramGate, type ProgramGate } from '@/world/render/programGate';
+import { createLinkWatch, createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
 import { samePostEffects } from '@/world/render/colorGrade';
 import { createPostPipeline, postPassSupported, type PostPipeline } from '@/world/render/postEffects';
 import { worldPixelRatio, worldToneMapping } from '@/world/render/retroLook';
@@ -1428,6 +1429,36 @@ function WorldScene({
   // Mirrored from the prop like the other callbacks below; declared first, since the
   // resolution closure that calls it is.
   const setCanvasDprRef = useRef(setCanvasDpr);
+  /** Sizes the sun's and the lamps' shadow maps, and drops the ones there are: the next
+   * shadow pass has to draw them all again. */
+  const applyShadowMapsRef = useRef((quality: EffectiveRenderQuality) => {
+    const shadowConfig = shadowQualityFor(quality.shadowTier, true, quality.shadowMapScale);
+    lampRigRef.current?.setShadowMapScale(quality.shadowMapScale);
+    const shadow = sunRef.current.shadow;
+    shadow.mapSize.set(shadowConfig.mapSize, shadowConfig.mapSize);
+    shadow.camera.left = -shadowConfig.extent;
+    shadow.camera.right = shadowConfig.extent;
+    shadow.camera.top = shadowConfig.extent;
+    shadow.camera.bottom = -shadowConfig.extent;
+    // The light sits SUN_DISTANCE from its target, which travels with the car. The
+    // OrthographicCamera defaults (0.5/500) spread the depth range over ten times the
+    // slab that actually holds geometry, and that wasted range is depth precision the
+    // shadow comparison never gets. SHADOW_CAMERA_NEAR clears the tallest building the light can be
+    // behind, SHADOW_CAMERA_FAR reaches just past the ground under the target.
+    shadow.camera.near = SHADOW_CAMERA_NEAR;
+    shadow.camera.far = SHADOW_CAMERA_FAR;
+    shadow.bias = -0.0003;
+    shadow.normalBias = shadowConfig.normalBias;
+    shadow.radius = shadowConfig.radius;
+    shadow.camera.updateProjectionMatrix();
+    // What the frustum has to be snapped to each frame so it stops crawling — see
+    // shadowSnap. Recorded here because this is where extent and mapSize are decided.
+    shadowTexelRef.current = quality.shadows
+      ? shadowTexelSize(shadowConfig.extent, shadowConfig.mapSize)
+      : 0;
+    shadow.map?.dispose();
+    shadow.map = null;
+  });
   /**
    * Sizes the frame and picks its grade for `quality`: the PS2 look's 448 lines, hard
    * pixels and 16-bit colour, or the device's own pixel ratio under the tier's cap.
@@ -2232,6 +2263,7 @@ function WorldScene({
   const compileStagedRef = useRef<(object: THREE.Object3D) => void>(() => {});
   /** Finishes what compileStaged starts, outside the frame that would draw with it. */
   const programPrimerRef = useRef<ProgramPrimer | null>(null);
+  const programGateRef = useRef<ProgramGate | null>(null);
   /** The colour grade, bloom, grain and aberration pass (postEffects.ts), made on first use
    * since applyRenderOptions can come before any effect of this component has run. */
   const postRef = useRef<PostPipeline | null>(null);
@@ -2782,7 +2814,9 @@ function WorldScene({
       compile: compileFor,
       lit: sceneLighting(control.timeOfDay, SUN_PATH).nightFactor > 0,
     });
-    programPrimerRef.current = createProgramPrimer(gl);
+    const links = createLinkWatch(gl.extensions.has('KHR_parallel_shader_compile'));
+    programPrimerRef.current = createProgramPrimer(gl, undefined, links);
+    programGateRef.current = installProgramGate(gl, compileStaged, undefined, links);
     world.setShaderWarmup(compileStaged);
     const removeCaptureAfterRender = addAfterEffect(() => {
       const capture = performanceCaptureRef.current;
@@ -3303,31 +3337,7 @@ function WorldScene({
       sunRef.current.castShadow = quality.shadows;
       lampRigRef.current?.setShadows(quality.shadows);
       nightLightsRef.current?.reset();
-      const shadowConfig = shadowQualityFor(quality.shadowTier, true);
-      const shadow = sunRef.current.shadow;
-      shadow.mapSize.set(shadowConfig.mapSize, shadowConfig.mapSize);
-      shadow.camera.left = -shadowConfig.extent;
-      shadow.camera.right = shadowConfig.extent;
-      shadow.camera.top = shadowConfig.extent;
-      shadow.camera.bottom = -shadowConfig.extent;
-      // The light sits SUN_DISTANCE from its target, which travels with the car. The
-      // OrthographicCamera defaults (0.5/500) spread the depth range over ten times the
-      // slab that actually holds geometry, and that wasted range is depth precision the
-      // shadow comparison never gets. SHADOW_CAMERA_NEAR clears the tallest building the light can be
-      // behind, SHADOW_CAMERA_FAR reaches just past the ground under the target.
-      shadow.camera.near = SHADOW_CAMERA_NEAR;
-      shadow.camera.far = SHADOW_CAMERA_FAR;
-      shadow.bias = -0.0003;
-      shadow.normalBias = shadowConfig.normalBias;
-      shadow.radius = shadowConfig.radius;
-      shadow.camera.updateProjectionMatrix();
-      // What the frustum has to be snapped to each frame so it stops crawling — see
-      // shadowSnap. Recorded here because this is where extent and mapSize are decided.
-      shadowTexelRef.current = quality.shadows
-        ? shadowTexelSize(shadowConfig.extent, shadowConfig.mapSize)
-        : 0;
-      shadow.map?.dispose();
-      shadow.map = null;
+      applyShadowMapsRef.current(quality);
       // The frustum extent/mapSize/tier (and possibly shadows themselves) just changed,
       // and the old map was just disposed — the next frame must render a fresh one
       // regardless of how little the recentre target has moved.
@@ -7801,9 +7811,17 @@ function WorldScene({
       const quality = resolveEffectiveRenderQuality(control.renderOptions, budgetScale);
       sys('render', () => `frame budget moved to ${budgetScale.toFixed(2)}, automatic quality ${control.renderOptions.autoQuality ? 'on' : 'off'}: `
         + `pixel ratio cap ${quality.pixelRatioCap.toFixed(2)}`);
+      const shadowMapScaleBefore = appliedQualityRef.current?.shadowMapScale ?? 1;
       if (control.renderOptions.resolution === 'dynamic') applyResolutionRef.current(quality);
       // The rest of what is applied from it (the shadows' recentre) follows at any resolution.
       else appliedQualityRef.current = quality;
+      if (quality.shadowMapScale !== shadowMapScaleBefore) {
+        applyShadowMapsRef.current(quality);
+        // Asked for here: this frame is still to be drawn, and WebGL refuses every draw of a
+        // program whose shadow map is not there.
+        state.gl.shadowMap.needsUpdate = true;
+        shadowNeedsUpdateRef.current = true;
+      }
       const post = budgetedPostPass(control.renderOptions, budgetScale);
       postPipelineRef.current().configure(post.postEffects, post.antialias);
     }
@@ -8107,7 +8125,9 @@ function WorldScene({
     }
     speedTestRef.current.beginDraw();
     programPrimerRef.current?.pump(FRAME_PRIME_BUDGET_MS, false);
-    drawFrame(state);
+    const gate = programGateRef.current;
+    if (gate) gate.draw(scene, () => drawFrame(state));
+    else drawFrame(state);
     speedTestRef.current.endDraw(state.gl.info.render.calls, state.gl.info.render.triangles);
   }, 1);
 

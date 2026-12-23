@@ -20,6 +20,39 @@ interface PrimableProgram {
   isReady?: () => boolean;
 }
 
+/** How long a link is given where the browser cannot say how it stands. */
+const UNREPORTED_LINK_MS = 700;
+
+export interface LinkWatch {
+  /** Whether a program can be asked about, or drawn with, without waiting for its link. */
+  linked(program: { isReady?: () => boolean }): boolean;
+  /** This program has been waited for already. */
+  finished(program: object): void;
+}
+
+/**
+ * three's own `isReady`
+ * says yes at once where KHR_parallel_shader_compile is missing, and the question after it
+ * then waits for the whole link; there a program is given a while from when it is first seen,
+ * unless something has waited for it, as the curtain does for the opening world's.
+ */
+export function createLinkWatch(
+  reportsLinks: boolean, now: () => number = () => performance.now(),
+): LinkWatch {
+  const seenAt = new WeakMap<object, number>();
+  return {
+    linked(program) {
+      if (reportsLinks) return !program.isReady || program.isReady();
+      const at = seenAt.get(program);
+      if (at === undefined) seenAt.set(program, now());
+      return at !== undefined && now() - at >= UNREPORTED_LINK_MS;
+    },
+    finished(program) {
+      seenAt.set(program, -Infinity);
+    },
+  };
+}
+
 export interface ProgramPrimer {
   /**
    * Primes the renderer's programs not primed yet until `budgetMs` is spent, one at least.
@@ -32,6 +65,7 @@ export interface ProgramPrimer {
 export function createProgramPrimer(
   renderer: { info: Pick<THREE.WebGLInfo, 'programs' | 'render'> },
   now: () => number = () => performance.now(),
+  links: LinkWatch = createLinkWatch(true),
 ): ProgramPrimer {
   const primed = new WeakSet<object>();
   return {
@@ -47,13 +81,14 @@ export function createProgramPrimer(
           break;
         }
         const primable = program as unknown as PrimableProgram;
-        if (!waitForLinks && primable.isReady && !primable.isReady()) {
+        if (!waitForLinks && !links.linked(primable)) {
           left = true;
           continue;
         }
         // Its uniforms are known from here on, so how they are sent can be seen to.
         sendLightsOnceARender(primable.getUniforms(), renderer.info);
         primed.add(program);
+        links.finished(program);
         done += 1;
       }
       return left;
