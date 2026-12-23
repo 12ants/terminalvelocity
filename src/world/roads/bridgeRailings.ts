@@ -66,6 +66,13 @@ const POST_SPACING = 2.4;
  * so the world build can index the deck surfaces at this margin ahead of the railings. */
 export const RAILING_JUNCTION_MARGIN = 0.15;
 
+/** How far over or under a railing's foot another deck may be and still be road carrying on
+ * there, metres. It was 0.3, the most two ways of one sheet are apart: two carriageways
+ * lying over each other's edges 0.4 to 0.8 m apart, which are one road wherever they are
+ * mapped so, had a railing standing in the lanes of the one they touch. More than this is a
+ * drop worth a railing. */
+export const RAILING_JUNCTION_LEVEL = 0.9;
+
 /** Half-thickness of a post and of each rail, in meters. */
 const POST_HALF = 0.045;
 const TOP_RAIL_HALF_WIDTH = 0.05;
@@ -553,7 +560,7 @@ export function roadRailingSections(
   const effectiveLifts = railsWholeSpan(road) ? lifts.map((lift) => Math.max(lift, RAILING_FULL_LIFT)) : lifts;
   if (!effectiveLifts.some((lift) => railingHeightForLift(lift) >= MIN_RAILING_HEIGHT)) return [];
   const inJunction = (x: number, y: number, z: number) => profiles
-    ? roadElevationAtPoint(x, z, profiles, RAILING_JUNCTION_MARGIN, y + 0.3, y - 0.3, road.id) !== null
+    ? roadElevationAtPoint(x, z, profiles, RAILING_JUNCTION_MARGIN, y + RAILING_JUNCTION_LEVEL, y - RAILING_JUNCTION_LEVEL, road.id) !== null
     : false;
   const crossesJunction = (a: RailPoint, b: RailPoint) => {
     // A way tagged as a bridge whose road dips into a tunnel's cutting or tube, as the
