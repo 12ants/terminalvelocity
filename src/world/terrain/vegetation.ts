@@ -17,6 +17,8 @@ import { boundsOfPoints } from '@/world/spatialGrid';
 export { pointInRing } from '@/world/geo';
 
 export type TreeKind = 'needleleaf' | 'broadleaf';
+/** What a tree is drawn as: the four that make up most of what grows round Stockholm. */
+export type TreeForm = 'spruce' | 'pine' | 'broadleaf' | 'birch';
 
 export interface TreePlacement {
   x: number;
@@ -26,6 +28,8 @@ export interface TreePlacement {
    * polygon that placed it. */
   y: number;
   kind: TreeKind;
+  /** Absent, its kind's own: a spruce or a round broadleaf (treeFormOf). */
+  form?: TreeForm;
   /** Meters, trunk base to crown top. */
   height: number;
   /** Crown radius in meters. */
@@ -79,15 +83,27 @@ export const MAX_TREE_DENSITY_SCALE = 2;
 const TREE_DENSITY_FACTOR = 0.38;
 
 /**
- * Each crown's vertical place in its tree, as fractions of the tree's height: a conifer's
- * cone from `base` up through `extent`, a broadleaf's ellipsoid centred at `base` and
- * reaching `extent` above and below it. One table for the renderer that draws them and the
+ * Each crown's vertical place in its tree, as fractions of the tree's height: a spruce's
+ * cone from `base` up through `extent`, any other's ellipsoid centred at `base` and
+ * reaching `extent` above and below it. A pine carries its crown on the top half of a bare
+ * trunk, and a birch's hangs lower and narrower than an oak's. One table for the renderer that draws them and the
  * camera's sightline test that has to see them (treeCrowns.ts), so the two cannot drift.
  */
-export const TREE_CROWN_SHAPES: Readonly<Record<TreeKind, { base: number; extent: number }>> = {
-  needleleaf: { base: 0.18, extent: 0.82 },
-  broadleaf: { base: 0.7, extent: 0.24 },
+export const TREE_CROWN_SHAPES: Readonly<Record<TreeForm, { outline: 'cone' | 'ellipsoid'; base: number; extent: number }>> = {
+  spruce: { outline: 'cone', base: 0.18, extent: 0.82 },
+  pine: { outline: 'ellipsoid', base: 0.76, extent: 0.24 },
+  broadleaf: { outline: 'ellipsoid', base: 0.7, extent: 0.24 },
+  birch: { outline: 'ellipsoid', base: 0.62, extent: 0.37 },
 };
+
+export const treeFormOf = (tree: Pick<TreePlacement, 'kind' | 'form'>): TreeForm =>
+  tree.form ?? (tree.kind === 'needleleaf' ? 'spruce' : 'broadleaf');
+
+/** Crown radius over height. */
+const CROWN_SPREAD: Readonly<Record<TreeForm, number>> = { spruce: 0.19, pine: 0.2, broadleaf: 0.34, birch: 0.22 };
+/** Share of a wood's conifers that are pine and of its broadleaves that are birch. */
+const PINE_SHARE = 0.45;
+const BIRCH_SHARE = 0.4;
 
 /** Densest stand any kind can ask for, trees per hectare. */
 const GRID_DENSITY = Math.max(...Object.values(SPECIES).map((species) => species.density))
@@ -216,6 +232,28 @@ function cellHash(column: number, row: number, salt: number): number {
   hash ^= hash >>> 16;
   return (hash >>> 0) / 4_294_967_296;
 }
+
+/** Metres across a stand: trees of one kind and age grow together. */
+const STAND_METERS = 45;
+
+/** Smooth 0..1 over the ground, a stand's worth apart. What the species and the heights lean
+ * on, so a wood is pines on one rise and young spruce in the next hollow, where a roll a
+ * tree made every spot of it the same even mixture. */
+function standNoise(x: number, z: number, salt: number): number {
+  const column = Math.floor(x / STAND_METERS);
+  const row = Math.floor(z / STAND_METERS);
+  const ease = (t: number) => t * t * (3 - 2 * t);
+  const u = ease(x / STAND_METERS - column);
+  const v = ease(z / STAND_METERS - row);
+  const near = cellHash(column, row, salt) * (1 - u) + cellHash(column + 1, row, salt) * u;
+  const far = cellHash(column, row + 1, salt) * (1 - u) + cellHash(column + 1, row + 1, salt) * u;
+  return near * (1 - v) + far * v;
+}
+
+/** One tree in this many stands in the others' shade, about half their height. */
+const UNDERGROWTH_SHARE = 0.14;
+/** Kinds planted or kept low already grow no undergrowth of their own. */
+const UNDERGROWTH_MIN_HEIGHT = 6;
 
 interface Edge {
   ax: number;
@@ -494,9 +532,16 @@ export function* scatterTrees(
       const x = (column + (1 - JITTER) / 2 + JITTER * cellHash(column, row, 1)) * GRID_SPACING;
       const z = (row + (1 - JITTER) / 2 + JITTER * cellHash(column, row, 2)) * GRID_SPACING;
       const kind: TreeKind = cellHash(column, row, 4) < species.needleleafShare ? 'needleleaf' : 'broadleaf';
-      const height = species.minHeight + cellHash(column, row, 5) * (species.maxHeight - species.minHeight);
-      // Conifers are tall and narrow, broadleaves round and wide.
-      const radius = height * (kind === 'needleleaf' ? 0.2 : 0.34) * (0.8 + cellHash(column, row, 6) * 0.4);
+      const lean = 0.45 * cellHash(column, row, 9) + 0.55 * standNoise(x, z, 10);
+      const form: TreeForm = kind === 'needleleaf'
+        ? (lean < PINE_SHARE ? 'pine' : 'spruce')
+        : (lean < BIRCH_SHARE ? 'birch' : 'broadleaf');
+      const age = 0.5 * cellHash(column, row, 5) + 0.5 * standNoise(x, z, 11);
+      const grown = species.minHeight + age * (species.maxHeight - species.minHeight);
+      const height = species.minHeight >= UNDERGROWTH_MIN_HEIGHT && cellHash(column, row, 12) < UNDERGROWTH_SHARE
+        ? grown * (0.4 + 0.2 * cellHash(column, row, 13))
+        : grown;
+      const radius = height * CROWN_SPREAD[form] * (0.8 + cellHash(column, row, 6) * 0.4);
       if (water.length && inWater(x, z, water)) continue;
       if (roads.length) {
         const clearance = Math.min(MAX_ROAD_CLEARANCE, Math.max(MIN_ROAD_CLEARANCE, radius * ROAD_CLEARANCE_PER_CROWN));
@@ -508,6 +553,7 @@ export function* scatterTrees(
         z,
         y: groundHeight({ x, z }),
         kind,
+        form,
         height,
         radius,
         yaw: cellHash(column, row, 7) * Math.PI * 2,
@@ -555,6 +601,10 @@ export function mappedTrees(
       : leafType === 'broadleaved' ? 'broadleaf'
         : NEEDLELEAF_GENERA.test(taxon) ? 'needleleaf' : 'broadleaf';
 
+    const form: TreeForm = kind === 'needleleaf'
+      ? (/pin(e|us)/.test(taxon) ? 'pine' : 'spruce')
+      : (/birch|betula/.test(taxon) || (!taxon && hashed(object.id, 3, 0) < 0.2) ? 'birch' : 'broadleaf');
+
     const jitter = hashed(object.id, 0, 0);
     const tagged = Number.parseFloat(String(tags.height));
     // `circumference` is trunk girth in meters at breast height; the rule of thumb that
@@ -565,13 +615,14 @@ export function mappedTrees(
       : (kind === 'needleleaf' ? 9 : 7) + jitter * 6;
     const crown = Number.isFinite(girth) && girth > 0
       ? Math.max(1, (girth / Math.PI) * 4)
-      : height * (kind === 'needleleaf' ? 0.22 : 0.36);
+      : height * CROWN_SPREAD[form] * 1.06;
 
     trees.push({
       x: object.point.x,
       z: object.point.z,
       y: groundHeight(object.point),
       kind,
+      form,
       height,
       radius: crown,
       yaw: hashed(object.id, 1, 0) * Math.PI * 2,

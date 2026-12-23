@@ -9,6 +9,7 @@
  * roads) plus matching `polygonOffset` so near-coplanar layers don't z-fight.
  */
 import * as THREE from 'three';
+import { artworkProps, createArtworkGroup, occupyArtworks, planArtworks } from '@/world/props/artworks';
 import { generateStreetFurniture } from '@/world/props/streetFurniture';
 import { buildFacadeRecord, resolveBuildingDoors, resolveBuildingWallColor, type TerminalVelocityFacadeBuilding } from '@/world/buildings/facadeRecords';
 import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/carriagewayIndex';
@@ -103,7 +104,7 @@ import {
 } from '@/world/props/lightShadows';
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
 import { placeDoorway } from '@/world/places/placeLayout';
-import { mappedTrees, scatterTrees, type TreePlacement } from '@/world/terrain/vegetation';
+import { mappedTrees, scatterTrees, treeFormOf, type TreePlacement } from '@/world/terrain/vegetation';
 import type { GrassGround } from '@/world/terrain/grassField';
 import { buildGrassGroundJob } from '@/world/terrain/grassGround';
 import { createGrassLayer } from '@/world/terrain/grassTufts';
@@ -302,12 +303,12 @@ import {
   createBusStopInstances,
   createMailboxInstances,
   createObjectInstances,
-  createTreeInstances,
   GRASS_FILL_BUSY_MS,
   GRASS_FILL_MS,
   TREES_PER_YIELD,
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
+import { createTreeInstances } from '@/world/build/geometry/treeMeshes';
 
 export {
   atGradeCarriagewayTest,
@@ -1369,7 +1370,7 @@ const signTree = (hash: number, tree: TreePlacement): number => {
   h = hashMix(h, tree.radius);
   h = hashMix(h, tree.yaw);
   h = hashMix(h, tree.tint);
-  return hashString(h, tree.kind);
+  return hashString(h, treeFormOf(tree));
 };
 
 /** Milliseconds a pump gives the lamp and tree cells while anything is queued: a cell is a
@@ -4714,6 +4715,10 @@ export function createThreeWorld(
       ? data.objects.filter((object) => withinDrawDistance(object.point, atX, atZ, propBuildRadius))
       : [];
     occupyMappedObjects(occupancy, nearObjects);
+    const artworks = options.streetFurniture && options.artworks !== 'off'
+      ? planArtworks(nearObjects, { roads: streetRoads(), buildings: data.buildings })
+      : [];
+    occupyArtworks(occupancy, artworks);
     // Reserve doorway and stoop approach zones before placing signals, shelters, street
     // lights, benches, mailboxes, no-signs, parked cars, and scattered trees so street
     // props never spawn directly in front of doors.
@@ -5070,6 +5075,13 @@ export function createThreeWorld(
       target.add(objectInstances);
       street.props.push(...mappedObjectProps(objectInstances, objects, atX, atZ, groundAt));
       street.objects = objects.length;
+      if (artworks.length && options.artworks !== 'off') {
+        yield;
+        const artworkGroup = yield* createArtworkGroup(artworks, options.artworks, data.source, groundAt);
+        applyLodFade(artworkGroup, propLodFade);
+        target.add(artworkGroup);
+        street.props.push(...artworkProps(artworks, atX, atZ, groundAt));
+      }
       if (effective.secondaryDetails && (data.parks.length || nearObjects.length)) {
         yield;
         const parkedCars = placeParkedCars({

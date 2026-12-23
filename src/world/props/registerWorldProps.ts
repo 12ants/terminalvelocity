@@ -9,8 +9,8 @@
  * are written: every part mesh in a batch carries the same number of instances per item,
  * laid out item-major.
  *
- * The one exception is trees, whose two crown meshes each hold only the subset of trees
- * of that leaf type, so their instance indices run independently of the trunk's. That is
+ * The one exception is trees, whose crown meshes each hold only the subset of trees of that
+ * form, so their instance indices run independently of the trunk's. That is
  * reconstructed explicitly below.
  */
 import * as THREE from 'three';
@@ -35,7 +35,7 @@ import { LAMP_SHAPES, type LampPlacement } from './streetLights';
 import type { MailboxPlacement } from './mailboxes';
 import type { NoSignPlacement } from './noSigns';
 import type { BusStopPlacement } from '@/world/roads/busStops';
-import type { TreePlacement } from '@/world/terrain/vegetation';
+import { treeFormOf, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 import { PEDESTRIAN_SIGNAL_TOP, type PedestrianSignal, type TrafficSignal } from '@/world/roads/trafficLights';
 import type { WorldObject } from '@/world/types';
 import { withinLocalRadius } from '@/world/geo';
@@ -154,22 +154,19 @@ export function treeProps(
 ): WorldProp[] {
   const meshes = new Map(instancedChildren(group).map((mesh) => [mesh.name, mesh]));
   const trunks = meshes.get('world:trees:trunks') ?? null;
-  const crowns: Record<TreePlacement['kind'], THREE.InstancedMesh | null> = {
-    needleleaf: meshes.get('world:trees:needleleaf') ?? null,
-    broadleaf: meshes.get('world:trees:broadleaf') ?? null,
-  };
-  const nextCrownIndex: Record<TreePlacement['kind'], number> = { needleleaf: 0, broadleaf: 0 };
+  const nextCrownIndex: Record<TreeForm, number> = { spruce: 0, pine: 0, broadleaf: 0, birch: 0 };
 
   const registry = createPropRegistry();
   const idOf = placedIds('tree');
   for (let index = 0; index < trees.length; index += 1) {
     const tree = trees[index];
-    const crownIndex = nextCrownIndex[tree.kind];
-    nextCrownIndex[tree.kind] += 1;
+    const form = treeFormOf(tree);
+    const crownIndex = nextCrownIndex[form];
+    nextCrownIndex[form] += 1;
     if (!withinRadius(tree, anchorX, anchorZ)) continue;
     const parts: PropEntry['parts'] = [];
     if (trunks && index < trunks.count) parts.push({ mesh: trunks, index });
-    const crown = crowns[tree.kind];
+    const crown = meshes.get(`world:trees:${form}`);
     if (crown && crownIndex < crown.count) parts.push({ mesh: crown, index: crownIndex });
     if (!parts.length) continue;
     registry.add({
@@ -201,11 +198,6 @@ const OBJECT_DEFINITIONS: readonly ObjectDefinition[] = [
   { kinds: ['fountain', 'drinking_water'], propKind: 'fountain', colliders: () => smallFurnitureColliders(1.25, 0.58) },
   { kinds: ['bench'], propKind: 'bench', colliders: benchColliders },
   { kinds: ['street_lamp'], propKind: 'street-light', colliders: () => streetLightColliders(4.2) },
-  {
-    kinds: ['artwork', 'statue', 'sculpture'],
-    propKind: 'small-furniture',
-    colliders: () => smallFurnitureColliders(0.45, 1.8),
-  },
   { kinds: ['waste_basket'], propKind: 'small-furniture', colliders: () => smallFurnitureColliders(0.27, 0.89) },
   { kinds: ['flagpole', 'mast'], propKind: 'mast', colliders: () => mastColliders(8) },
   { kinds: ['bollard'], propKind: 'small-furniture', colliders: () => smallFurnitureColliders(0.11, 0.9) },
