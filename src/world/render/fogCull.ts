@@ -38,8 +38,14 @@ export interface FogCullEntry {
 }
 
 /** `tube`: the inside of a tunnel, seen from outside only through its mouths. `lines`: the
- * paint on decks and ramps. */
-export type FineLayer = 'tube' | 'lines';
+ * paint on decks and ramps. `edges`: the gravel and dirt along the roads' edges, which are
+ * more triangles than all the paint and nothing to see from afar, so never drawn past their
+ * own reach. */
+export type FineLayer = 'tube' | 'lines' | 'edges';
+
+/** Metres out to which the `edges` are drawn. Their shader has faded them out by there
+ * (ROAD_EDGE_FADE in roadStyle.ts). */
+export const EDGE_REACH = 160;
 
 /** The view depth past which the fog leaves nothing worth drawing; Infinity with none. */
 export function fogOpaqueDepth(fog: THREE.Fog | THREE.FogExp2 | null): number {
@@ -130,6 +136,8 @@ export function applyFogCull(
     if (visible && entry.fine === 'tube') {
       visible = tubesShown && (tubesWhole || fineReach === Infinity || distanceToEntry(entry) < fineReach);
       if (visible && !entry.object.visible) tubeBack = true;
+    } else if (visible && entry.fine === 'edges') {
+      visible = distanceToEntry(entry) < Math.min(fineReach, EDGE_REACH);
     } else if (visible && entry.fine) {
       visible = fineReach === Infinity || distanceToEntry(entry) < fineReach;
     }

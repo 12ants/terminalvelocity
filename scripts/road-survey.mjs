@@ -262,10 +262,13 @@ function deckBanks({ scene, roads, near }) {
     // The deck materials: the road shader's depth-writing variant (roadStyle.ts).
     if (!mesh.isMesh || !mesh.material?.uniforms?.uStructureColor || !mesh.material.depthWrite) return;
     const position = mesh.geometry.getAttribute('position').array;
+    const paint = mesh.geometry.getAttribute('aRoadPaint')?.array;
     const index = mesh.geometry.index?.array;
     const count = index ? index.length : position.length / 3;
     for (let face = 0; face < count; face += 3) {
       const [a, b, c] = [0, 1, 2].map((corner) => (index ? index[face + corner] : face + corner) * 3);
+      // The side of a low deck, which slopes on purpose (bridgeDecks.ts's paintSlopes).
+      if (paint && (paint[a] < 0 || paint[b] < 0 || paint[c] < 0)) continue;
       const ux = position[b] - position[a], uy = position[b + 1] - position[a + 1], uz = position[b + 2] - position[a + 2];
       const vx = position[c] - position[a], vy = position[c + 1] - position[a + 1], vz = position[c + 2] - position[a + 2];
       const ny = uz * vx - ux * vz;

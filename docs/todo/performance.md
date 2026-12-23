@@ -44,7 +44,7 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **The main chunk is 1,263 KB again** (748 KB after the 2026-11-08 split), and three
   dynamic imports in `multiplayer/remoteAvatars.ts` split nothing because the same modules
   are imported statically.
-- **Draw calls**: water is one mesh a layer since 2026-12-23; the skyline is 37;
+- **Draw calls**: water is one mesh a layer and the skyline one a block since 2026-12-23;
   landuse is one mesh a tile and pattern since 2026-12-13 (56 in view, from 154). A frame at
   Nacka draws 625 calls in the app (shadow pass included).
 - **Roads cost about 5% of a SwiftShader frame** (2026-12-14: hiding every road surface,
@@ -62,16 +62,12 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **Check automatic quality on a real phone** (2026-12-23,
   [log](../logs/2026-12-23-automatic-quality.md)): its 45 and 55 fps thresholds and what each
   level saves are only known under SwiftShader. A battery saver's 30 fps cap also takes it to
-  the lowest level for nothing.
+  the lowest level for nothing. Menu > Speed test
+  ([log](../logs/2026-12-23-speed-test.md)) now writes a report to read them from.
 - **Night frames still loop over all fifteen spotlights in every pixel** (2026-12-23,
   [log](../logs/2026-12-23-night-lights-by-day.md)); those that are out are no longer sent
   ([log](../logs/2026-12-23-lights-out-are-not-sent.md)). A smaller night set at the lowest
   automatic quality would shorten the loop.
-- **The skyline is some 36 draws of one material** (2026-12-23,
-  [log](../logs/2026-12-23-lights-out-are-not-sent.md)), a cell each so that a near cell can be
-  hidden. Three's `BatchedMesh` would draw them in one call where the browser has
-  `WEBGL_multi_draw`. They are about a tenth of the script's work a frame
-  ([log](../logs/2026-12-23-no-tunnels-or-paths-by-default.md)).
 - **The logarithmic depth buffer turns off early depth rejection** for every surface but the
   sky (2026-12-23, [log](../logs/2026-12-23-draw-what-is-in-view.md)), so a covered pixel is
   shaded anyway. A reversed float depth buffer would bring it back where the browser has

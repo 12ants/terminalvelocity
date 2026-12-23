@@ -67,6 +67,8 @@ interface GameMenuProps {
   autosave: SavedGame | null;
   onLoadAutosave: () => void;
   onSettings: () => void;
+  /** Records a minute of play and gives a report on how fast it ran (SpeedTest.tsx). */
+  onSpeedTest: () => void;
   /** Absent outside dev mode. */
   onDevTools?: () => void;
   onRestart: () => void;
@@ -245,6 +247,7 @@ export function GameMenu(props: GameMenuProps) {
         />
       ))}
       <Item icon="settings" label="Settings" onClick={props.onSettings} />
+      <Item icon="gauge" label="Speed test" onClick={props.onSpeedTest} />
       {props.onDevTools ? <Item icon="code" label="Developer tools" onClick={props.onDevTools} /> : null}
       {/* Behind its own section, so restarting is two taps and a stray one on the way to
           Settings does not drop the session. */}

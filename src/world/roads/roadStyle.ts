@@ -361,9 +361,11 @@ export const PIER_PLANK_PITCH = 0.22;
 const PIER_PLANK_GAP = 0.02;
 
 /** Worn asphalt, some years old: new and wet it is nearly black, and laid that dark over a
- * whole city it read as a hole in the ground between two pavements. */
+ * whole city it read as a hole in the ground between two pavements. It reflects a tenth of
+ * the light, as a few winters' does; at #474a4b, two thirds of that, the frame's own grade
+ * took it to black in any shade and its wear, tracks and patches with it. */
 const ASPHALT: RoadStyle = {
-  color: '#474a4b', edgeFade: false,
+  color: '#5a5c5c', edgeFade: false,
   lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 1, planks: false, slabs: false, cobble: false,
 };
 
@@ -628,10 +630,33 @@ const DECK_POOL_RESPONSE = 0.12;
 
 /** How much of the night's street light asphalt takes. The lamps and the fill were graded
  * when it was a darker #303336; at the grey it is by day, whole, a lit street was as pale as
- * the pavement beside it. */
-const NIGHT_ASPHALT = 0.5;
+ * the pavement beside it. Goes down as the grey goes up: the two together are the night's. */
+const NIGHT_ASPHALT = 0.34;
 /** Share of the flat night fill (not of the lamps' pools) a gravel path or a pier takes. */
 const NIGHT_PATH = 0.15;
+
+/**
+ * The strips along a carriageway's edge (roadEdges.ts), drawn in the paint's material: how far
+ * either side of its own middle one reaches, how far out of the road that middle lies, and
+ * the paint weight the shader tells it by.
+ */
+export const ROAD_EDGE_STRIPS = {
+  /** Loose gravel, from a hand's breadth over the asphalt out into the grass. */
+  verge: { half: 0.95, middle: 0.45, weight: -1 },
+  /** Grit and dirt against a kerb: the road's side of it only. */
+  gutter: { half: 0.35, middle: -0.33, weight: -2 },
+} as const;
+/** The paint weight of a deck's sloping side where it lies on open ground (bridgeDecks.ts's
+ * paintSlopes): the verge's gravel. */
+export const SLOPE_WEIGHT = -1;
+/** The same where it lies on a road: asphalt to the shader, and still told from the deck's
+ * top by scripts/road-survey.mjs, which looks for decks that tilt. */
+export const SLOPE_ON_ROAD_WEIGHT = -0.0005;
+/** Metres from the camera over which the edges fade out: gone before the tiles they are in
+ * are left out (fogCull.ts's EDGE_REACH), and a pixel or two wide by then. */
+export const ROAD_EDGE_FADE = [90, 155] as const;
+const VERGE_COLOR = new THREE.Color('#85827a');
+const GUTTER_COLOR = new THREE.Color('#2f2c27');
 
 /** What the wheels polish asphalt to: its own grey, half as pale. */
 const trackColor = new THREE.Color(ASPHALT.color).multiplyScalar(0.5);
@@ -712,6 +737,13 @@ ${SCENE_LIGHTING_PARS_GLSL}
     return smoothstep(-alongPixel, alongPixel, dash.x - phase);
   }
 
+  /** How much is left of the paint here: tyres and snowploughs take it off in flecks. Far off,
+   * where a fleck is under a pixel, their mean. */
+  float paintLeft() {
+    float worn = roadNoise(vWorldPosition.xz * 1.1) * 0.45 + roadNoise(vWorldPosition.xz * 14.0) * 0.55;
+    return mix(1.0 - 0.6 * smoothstep(0.5, 0.75, worn), 0.86, smoothstep(25.0, 70.0, vFogDepth));
+  }
+
   void main() {
     // vRoadUV: x = distance along the road (meters, for dash phase), y = -1..1 across
     // width, z = 0 at the extended tip rising to 1 at the road's own mapped end.
@@ -721,6 +753,11 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // tracks nor kerb grime.
     bool plate = vRoadPaint.y > 2.5;
     float paintWeight = vRoadPaint.x;
+    // Whether this is the gravel along a road, which takes the night's light as asphalt does.
+    float verge = step(paintWeight, -0.5) * step(-1.5, paintWeight) * uPaintLine;
+    // And whether it is the sloping side of a low deck, in the same gravel.
+    float slope = clamp(-paintWeight, 0.0, 1.0) * (1.0 - uPaintLine);
+    if (uPaintLine < 0.5) paintWeight = max(paintWeight, 0.0);
     vec3 color = uColor * vRoadPaint.z;
     // A ribbon that stopped at full opacity ended in a hard rectangular lip standing
     // proud of the surface it met. Fading the tip instead lets the last half-width
@@ -768,6 +805,8 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // road folded over the deck's edge, and from the street under it as a black lid.
     float structure = uPlanks > 0.5 ? 0.0 : 1.0 - smoothstep(0.3, 0.6, geometryNormal.y);
     color = mix(color, uStructureColor * (0.94 + 0.12 * roadNoise(vWorldPosition.xz * 0.45 + vWorldPosition.y * 0.3)), structure);
+
+    if (slope > 0.001) color = mix(color, vec3(${VERGE_COLOR.r.toFixed(4)}, ${VERGE_COLOR.g.toFixed(4)}, ${VERGE_COLOR.b.toFixed(4)}) * (0.8 + 0.4 * roadNoise(vWorldPosition.xz * 11.0)), slope * (1.0 - structure));
 
     // Paint, planks and slab joints antialias against their own screen-space footprint: a
     // dash edge or a painted line is a few centimeters wide on a surface that recedes to
@@ -830,7 +869,7 @@ ${SCENE_LIGHTING_PARS_GLSL}
 
     if (plate) {
       // A zebra crossing's stripes, across the street.
-      color = mix(color, uLineColor, dashed(vec2(${ZEBRA_STRIPE.toFixed(3)}, ${ZEBRA_GAP.toFixed(3)}), alongPixel) * paintWeight);
+      color = mix(color, uLineColor, dashed(vec2(${ZEBRA_STRIPE.toFixed(3)}, ${ZEBRA_GAP.toFixed(3)}), alongPixel) * paintWeight * paintLeft());
     }
 
     if (uPaintLine > 0.5) {
@@ -839,13 +878,27 @@ ${SCENE_LIGHTING_PARS_GLSL}
       // width, a line 12cm wide was under a pixel from any distance worth driving at and
       // came out as a row of dots. vRoadUV.x is the line's own half-width in metres.
       if (paintWeight > 0.5) {
-        alpha *= paintedLine(vRoadUV.y * halfWidth, vRoadUV.x, sidePixel);
-      } else {
+        alpha *= paintedLine(vRoadUV.y * halfWidth, vRoadUV.x, sidePixel) * paintLeft();
+      } else if (paintWeight > -0.5) {
         // Or a lane's wheel tracks: two bands of polished asphalt, soft enough to need no
         // filtering, gone before they are a pixel wide.
         float fromTrack = (abs(vRoadUV.y) * halfWidth - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.26;
         color = vec3(${trackColor.r.toFixed(4)}, ${trackColor.g.toFixed(4)}, ${trackColor.b.toFixed(4)});
         alpha *= exp(-fromTrack * fromTrack) * 0.2 * (1.0 - smoothstep(60.0, 140.0, vFogDepth));
+      } else {
+        // What lies along the road's edge (roadEdges.ts), its outline broken by noise so it is
+        // no second clean line: gravel out over the grass, or dirt against a kerb.
+        alpha *= 1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition));
+        float ragged = roadNoise(vWorldPosition.xz * 0.7) * 0.6 + roadNoise(vWorldPosition.xz * 5.3) * 0.4 - 0.5;
+        if (paintWeight > -1.5) {
+          float out_ = vRoadUV.y * halfWidth + ${ROAD_EDGE_STRIPS.verge.middle.toFixed(3)} + ragged * 0.55;
+          color = vec3(${VERGE_COLOR.r.toFixed(4)}, ${VERGE_COLOR.g.toFixed(4)}, ${VERGE_COLOR.b.toFixed(4)}) * (0.8 + 0.4 * roadNoise(vWorldPosition.xz * 11.0));
+          alpha *= smoothstep(-0.25, 0.1, out_) * (1.0 - smoothstep(0.25, 1.0, out_)) * 0.9;
+        } else {
+          float out_ = vRoadUV.y * halfWidth - ${(-ROAD_EDGE_STRIPS.gutter.middle).toFixed(3)} + ragged * 0.3;
+          color = vec3(${GUTTER_COLOR.r.toFixed(4)}, ${GUTTER_COLOR.g.toFixed(4)}, ${GUTTER_COLOR.b.toFixed(4)});
+          alpha *= smoothstep(-0.6, -0.05, out_) * 0.5;
+        }
       }
     }
 
@@ -877,8 +930,9 @@ ${SCENE_LIGHTING_PARS_GLSL}
       vec3 pools = lampPoolLight(vWorldPosition, cambered);
       vec3 street = night - pools * ${DECK_POOL_RESPONSE.toFixed(3)};
       litColor = litColor - color * street * structure * RECIPROCAL_PI;
-      // The road itself takes NIGHT_ASPHALT of it.
-      litColor -= color * night * ${(1 - NIGHT_ASPHALT).toFixed(3)} * uWear * (1.0 - structure) * RECIPROCAL_PI;
+      // The road itself takes NIGHT_ASPHALT of it, and so does its gravel: whole, the verges
+      // were the brightest thing on the ground.
+      litColor -= color * night * ${(1 - NIGHT_ASPHALT).toFixed(3)} * max(uWear, verge) * (1.0 - structure) * RECIPROCAL_PI;
       // And a path through a park little of the fill: no street's lamps are near it, and pale
       // gravel lit as if they were glowed across the dark grass. A lamp that is there counts.
       litColor -= color * (night - pools) * uUnlit * (1.0 - structure) * RECIPROCAL_PI;
