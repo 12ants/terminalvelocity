@@ -122,6 +122,7 @@ import { DEFAULT_TIME_OF_DAY, HOME_SUN_PATH, sceneLighting, skyState, SUN_DISTAN
 import { cloudLight } from '@/world/render/clouds';
 import { createSkyDome } from '@/world/render/sky';
 import { castCrowns } from '@/world/terrain/treeCrowns';
+import { installDrawOrder } from '@/world/render/drawOrder';
 import { createRenderBudget } from '@/world/render/renderBudget';
 import {
   captureRendererIdentity,
@@ -8135,6 +8136,7 @@ function TerminalVelocityScene({
           // The lamp lights' shadow cameras see only the bodies that move; without this
           // three ignored that and drew the whole near city into each of their maps.
           installLayeredShadowPasses(gl.shadowMap);
+          installDrawOrder(gl);
           // Over the layered passes: the sun's map keeps the still city's depth between the
           // frames when only bodies moved (layeredShadowPasses.ts).
           installStaticShadowCache(gl);

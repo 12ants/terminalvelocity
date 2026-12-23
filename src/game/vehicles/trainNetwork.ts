@@ -366,6 +366,16 @@ function reverseRun(run: TrainRun): TrainRun {
 
 /** The point `along` a run, and the unit direction of travel there. */
 export function pointAt(run: TrainRun, along: number): { point: LocalPoint; direction: LocalPoint } {
+  const { a, b, point } = locate(run, along);
+  return { point, direction: unit(a, b) };
+}
+
+/** The point alone, for the cars placed every frame. */
+export function runPointAt(run: TrainRun, along: number): LocalPoint {
+  return locate(run, along).point;
+}
+
+function locate(run: TrainRun, along: number): { a: LocalPoint; b: LocalPoint; point: LocalPoint } {
   const { distances, points } = run;
   const clamped = Math.min(Math.max(along, 0), run.length);
   let lo = 0;
@@ -379,7 +389,7 @@ export function pointAt(run: TrainRun, along: number): { point: LocalPoint; dire
   const b = points[hi];
   const span = distances[hi] - distances[lo];
   const t = span > 1e-9 ? (clamped - distances[lo]) / span : 0;
-  return { point: { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }, direction: unit(a, b) };
+  return { a, b, point: { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t } };
 }
 
 /** The way under a point `along` a run, and how far along that way's own points it is: what

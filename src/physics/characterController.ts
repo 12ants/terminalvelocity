@@ -121,11 +121,11 @@ export function resolveCharacterMovement(
       // Static colliders, bodies the game carries along a path of its own (a train's
       // cars, trainBodies.ts), which stand still for the walker as a wall does, and any
       // loose body the caller names in movingSolids.
-      if (other === body) continue;
+      // Where it stands first: it rules out nearly every body, for the least work.
+      if (other === body || !aabbOverlaps(queryAabb, other.aabb)) continue;
       const category = bodyCategory(other.userData);
       if (other.type !== 'static' && !other.userData.carried && (category & movingSolids) === 0) continue;
       if ((category & categoryMask) === 0) continue;
-      if (!aabbOverlaps(queryAabb, other.aabb)) continue;
 
       const out: Parameters<typeof collideBodies>[2] = [];
       collideBodies(body, other, out);

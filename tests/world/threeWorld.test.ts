@@ -3030,7 +3030,7 @@ describe('Three.js world geometry', () => {
     expect((shoreline.material as THREE.MeshBasicMaterial).vertexColors).toBe(true);
   });
 
-  it('shares one water material and one foam material across every polygon in a build', () => {
+  it('draws all the water of a build as one mesh a layer', () => {
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);
     const data = worldData('maplibre');
@@ -3044,13 +3044,20 @@ describe('Three.js world geometry', () => {
     }
     world.replace(data);
 
-    // One shader compile and one uniform write for the whole build, not one per polygon —
-    // the water was previously constructing a material per lake.
-    const surfaces = [0, 1, 2, 3].map((index) => scene.getObjectByName(`world:water-surface:pond${index}`) as THREE.Mesh);
-    const foams = [0, 1, 2, 3].map((index) => scene.getObjectByName(`world:water-shoreline:pond${index}`) as THREE.Mesh);
-    expect(new Set(surfaces.map((mesh) => mesh.material)).size).toBe(1);
-    expect(new Set(foams.map((mesh) => mesh.material)).size).toBe(1);
-    expect(surfaces[0].material).not.toBe(foams[0].material);
+    // One draw a layer for the whole build, not three per polygon.
+    const drawn = (layer: string): THREE.Mesh[] => {
+      const meshes: THREE.Mesh[] = [];
+      scene.traverse((object) => { if (object.name.startsWith(`world:water-${layer}`)) meshes.push(object as THREE.Mesh); });
+      return meshes;
+    };
+    for (const layer of ['surface', 'shallows', 'shoreline']) expect(drawn(layer)).toHaveLength(1);
+    const [surface] = drawn('surface');
+    // Still told apart by the inspector: a record a triangle.
+    const records = surface.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
+    expect(records).toHaveLength(surface.geometry.index!.count / 3);
+    expect([...new Set(records.map((record) => record.id))]).toEqual(['pond0', 'pond1', 'pond2', 'pond3']);
+    // And no band is drawn once for each of its sides.
+    for (const layer of ['shallows', 'shoreline']) expect((drawn(layer)[0].material as THREE.Material).forceSinglePass).toBe(true);
   });
 
   it('drives the water clock from setAnimationTime, and replays it into a fresh build', () => {

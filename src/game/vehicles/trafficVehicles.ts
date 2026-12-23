@@ -135,6 +135,38 @@ export interface TrafficSpot {
   modelIndex: number;
 }
 
+interface TrafficSegment { ax: number; az: number; ux: number; uz: number; len: number; width: number }
+
+/** Each map's drivable segments by the cell their middle is in. A cell with no spot for a
+ * car is asked again every quarter of a second, and each time read every road loaded. */
+const segmentsOf = new WeakMap<readonly WorldRoad[], { cell: number; byCell: Map<string, TrafficSegment[]> }>();
+
+function trafficSegments(roads: readonly WorldRoad[], cx: number, cz: number, cell: number): readonly TrafficSegment[] {
+  let index = segmentsOf.get(roads);
+  if (!index || index.cell !== cell) {
+    index = { cell, byCell: new Map() };
+    for (const road of roads) {
+      if (!TRAFFIC_ROAD_KINDS.has(road.kind) || road.structure === 'tunnel') continue;
+      const points = road.points;
+      for (let at = 1; at < points.length; at += 1) {
+        const a = points[at - 1];
+        const b = points[at];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 4) continue;
+        const key = trafficCellKey(Math.floor((a.x + b.x) / 2 / cell), Math.floor((a.z + b.z) / 2 / cell));
+        const segment = { ax: a.x, az: a.z, ux: dx / len, uz: dz / len, len, width: road.width };
+        const filed = index.byCell.get(key);
+        if (filed) filed.push(segment);
+        else index.byCell.set(key, [segment]);
+      }
+    }
+    segmentsOf.set(roads, index);
+  }
+  return index.byCell.get(trafficCellKey(cx, cz)) ?? [];
+}
+
 /**
  * The seeded roadside spot for a cell: a point along a drivable road crossing it, set just
  * off the carriageway, with the model to draw there. Null when no drivable road crosses the
@@ -145,25 +177,7 @@ export function resolveTrafficCellSpot(
   minPlayerDistance: number, cell = TRAFFIC_CELL_SIZE,
 ): TrafficSpot | null {
   const random = seededRandom(trafficHash(cx, cz, 2));
-  const minX = cx * cell;
-  const minZ = cz * cell;
-  const segments: { ax: number; az: number; ux: number; uz: number; len: number; width: number }[] = [];
-  for (const road of roads) {
-    if (!TRAFFIC_ROAD_KINDS.has(road.kind) || road.structure === 'tunnel') continue;
-    const points = road.points;
-    for (let at = 1; at < points.length; at += 1) {
-      const a = points[at - 1];
-      const b = points[at];
-      const midX = (a.x + b.x) / 2;
-      const midZ = (a.z + b.z) / 2;
-      if (midX < minX || midX >= minX + cell || midZ < minZ || midZ >= minZ + cell) continue;
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const len = Math.hypot(dx, dz);
-      if (len < 4) continue;
-      segments.push({ ax: a.x, az: a.z, ux: dx / len, uz: dz / len, len, width: road.width });
-    }
-  }
+  const segments = trafficSegments(roads, cx, cz, cell);
   if (!segments.length) return null;
   const segment = segments[Math.floor(random() * segments.length)];
   const along = (0.15 + random() * 0.7) * segment.len;
