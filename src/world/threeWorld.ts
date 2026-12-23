@@ -64,6 +64,7 @@ import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from
 import {
   createRailingMaterial,
   lineRailingSectionsJob,
+  RAILING_JUNCTION_LEVEL,
   RAILING_JUNCTION_MARGIN,
   railingLookFor,
   roadRailingSections,
@@ -3906,7 +3907,7 @@ export function createThreeWorld(
         else byBucket.set(key, { styleKey, elevated: true, entries: [{ road, geometry: sheet.geometry }] });
         if (!sheet.ways.some((way) => roadReaches(way.road, buildAnchor, pathReach))) continue;
         const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_MIN_LIFT, (x, y, z) =>
-          roadElevationAtPoint(x, z, roadElevationProfiles, RAILING_JUNCTION_MARGIN, y + 0.3, y - 0.3, `deck-sheet:${index}`) !== null);
+          roadElevationAtPoint(x, z, roadElevationProfiles, RAILING_JUNCTION_MARGIN, y + RAILING_JUNCTION_LEVEL, y - RAILING_JUNCTION_LEVEL, `deck-sheet:${index}`) !== null);
         if (railing.length) {
           // Near any of its ways: tested by one, a sheet whose first way lay out of reach
           // lost its whole parapet, the spans by the player included.

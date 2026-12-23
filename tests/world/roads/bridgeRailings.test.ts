@@ -219,12 +219,12 @@ describe('roadRailingSections', () => {
     }
   });
 
-  it('leaves both carriageways open where bridge decks join', () => {
+  it.each([0, 0.7, -0.7])('leaves both carriageways open where bridge decks join, %s m apart', (apart) => {
     const profile: RoadElevationProfile = {
       roadId: 'joining-road', structure: 'bridge', layer: 1, width: 8, unresolvedCrossings: [],
       samples: [
-        { point: { x: 20, z: -20 }, height: 4.67, distanceAlong: 0 },
-        { point: { x: 20, z: 20 }, height: 4.67, distanceAlong: 40 },
+        { point: { x: 20, z: -20 }, height: 4.67 + apart, distanceAlong: 0 },
+        { point: { x: 20, z: 20 }, height: 4.67 + apart, distanceAlong: 40 },
       ],
     };
     const { road, points, elevations, lifts } = deck(4.5);

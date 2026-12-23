@@ -12,8 +12,10 @@
  *
  * A line inside a way's width is tested where it lies, so it stops where another road
  * crosses or joins; an edge line is tested a step outside its own kerb, so it stops for as
- * long as there is more road beside it. A junction, a merge and a roundabout are none of
- * them a case.
+ * long as there is more road beside it. A junction and a roundabout are neither of them a
+ * case. A merge is the one there is: two roads running on together cover each other, and by
+ * the rule alone neither had a line for as long as they overlapped. The main one keeps its
+ * own there, and its edge line is dashed along the lane that joins.
  *
  * Which lines a way has is its style's layout (roadStyle.ts). Pure planning and one merged
  * geometry per build for the ways on the ground and one for those on heights of their own.
@@ -82,6 +84,12 @@ const COVER_INSET = 0.25;
 /** Two ways within this of each other in height are one surface where they overlap; a
  * road crossing over or under covers nothing. */
 const SAME_LEVEL = 0.8;
+/** One-way roads at least this parallel, the same way, merge or part where they overlap
+ * (25 degrees). */
+const MERGING = 0.9;
+/** The main road's edge along a lane that joins it: a dash and a gap this long, metres, about
+ * what the road authority paints between a lane and a slip road's. */
+const MERGE_DASH = 3;
 /** A painted stretch shorter than this is a scrap between two junctions, not a line. */
 const MIN_STRETCH = 1.5;
 /** Over the surface, clear of the last millimetres a bank bends it by between two points
@@ -119,6 +127,12 @@ export function takesMarkings(road: WorldRoad, drivableTunnels?: ReadonlySet<str
   if (road.structure === 'tunnel' && !drivableTunnels?.has(road.id)) return false;
   return getRoadFamily(road.kind) !== 'path';
 }
+
+/** Nothing over a point; only lesser roads merging with the one that asks; or another road. */
+const CLEAR = 0;
+const JOINED = 1;
+const COVERED = 2;
+type Cover = typeof CLEAR | typeof JOINED | typeof COVERED;
 
 interface Segment {
   way: number;
@@ -189,13 +203,22 @@ export function* planRoadMarkingsJob(
   });
   yield;
 
-  /** Whether a way other than `self` covers (x, z), at `lift` over the ground. Within a
+  const lengths = ways.map(() => 0);
+  for (const { way, from, length } of segments) lengths[way] = Math.max(lengths[way], from + length);
+  /** Whether `a` is the main road of two that merge: the wider, or the one that goes on for
+   * longer, as mergeLevels.ts has it. */
+  const leads = (a: number, b: number): boolean => {
+    const more = ways[a].road.width - ways[b].road.width || lengths[a] - lengths[b];
+    return Math.abs(more) > 1e-6 ? more > 0 : ways[a].road.id < ways[b].road.id;
+  };
+  /** What of the ways other than `self`, running (dirX, dirZ) here, covers (x, z), at `lift` over the ground. Within a
    * segment's own length, not round its ends: the way a road carries on into past its last
    * point does not cover the end of it. */
-  const covered = (self: number, x: number, z: number, lift: number): boolean => {
-    if (x < minX || x > maxX || z < minZ || z > maxZ) return false;
+  const covered = (self: number, x: number, z: number, lift: number, dirX: number, dirZ: number): Cover => {
+    if (x < minX || x > maxX || z < minZ || z > maxZ) return CLEAR;
     const cell = cells.get(Math.floor((z - minZ) / CELL) * columns + Math.floor((x - minX) / CELL));
-    if (!cell) return false;
+    if (!cell) return CLEAR;
+    let cover: Cover = CLEAR;
     for (const index of cell) {
       const segment = segments[index];
       if (segment.way === self) continue;
@@ -206,9 +229,12 @@ export function* planRoadMarkingsJob(
       if (Math.abs(px * segment.dz - pz * segment.dx) > segment.halfWidth - COVER_INSET) continue;
       const other = ways[segment.way].profile;
       if (Math.abs((other ? other.liftAt(segment.from + along) : 0) - lift) > SAME_LEVEL) continue;
-      return true;
+      const mine = ways[self].road.oneway;
+      const theirs = ways[segment.way].road.oneway;
+      if (!mine || !theirs || (dirX * segment.dx + dirZ * segment.dz) * mine * theirs < MERGING || !leads(self, segment.way)) return COVERED;
+      cover = JOINED;
     }
-    return false;
+    return cover;
   };
 
   const ground = new StripBuffer();
@@ -265,19 +291,31 @@ export function* planRoadMarkingsJob(
       const edge = Math.abs(line.offset) > half - markings.edgeInset - 1e-6 && markings.edgeInset > 0;
       // An edge line is asked about a step outside its kerb; any other where it lies.
       const probe = edge ? (half + EDGE_PROBE) / half * Math.sign(line.offset) : across;
-      const clear: boolean[] = [];
+      const covers: Cover[] = [];
       for (let sample = 0; sample < alongs.length; sample += 1) {
-        clear.push(!covered(way, xs[sample] + ox[sample] * probe, zs[sample] + oz[sample] * probe, profile ? profile.liftAt(alongs[sample]) : 0));
+        // Its direction, square to the offset, which is to the left of it.
+        const unit = Math.hypot(ox[sample], oz[sample]) || 1;
+        const from = Math.max(0, sample - 1);
+        const to = Math.min(alongs.length - 1, sample + 1);
+        const sign = (xs[to] - xs[from]) * oz[sample] - (zs[to] - zs[from]) * ox[sample] >= 0 ? 1 : -1;
+        covers.push(covered(way, xs[sample] + ox[sample] * probe, zs[sample] + oz[sample] * probe, profile ? profile.liftAt(alongs[sample]) : 0,
+          (sign * oz[sample]) / unit, (-sign * ox[sample]) / unit));
       }
-      const dash = line.dashed ? (edge ? 0 : line.offset === 0 && !road.oneway ? markings.centreDash : markings.laneDash) : 0;
-      const gap = line.offset === 0 && !road.oneway ? markings.centreGap : markings.laneGap;
-      // Each run of clear samples is a stretch of line; a dashed one is cut into its
+      const ownDash = line.dashed ? (edge ? 0 : line.offset === 0 && !road.oneway ? markings.centreDash : markings.laneDash) : 0;
+      const ownGap = line.offset === 0 && !road.oneway ? markings.centreGap : markings.laneGap;
+      /** Which kind of line a sample is on: 0 for none, its own, or an edge along a merge. */
+      const kindAt = (sample: number) => (covers[sample] === COVERED ? 0 : edge && covers[sample] === JOINED ? 2 : 1);
+      // Each run of samples of a kind is a stretch of line; a dashed one is cut into its
       // dashes, counted from the way's own start so they do not shift with the run.
       let start = -1;
       for (let sample = 0; sample <= alongs.length; sample += 1) {
-        const isClear = sample < alongs.length && clear[sample];
-        if (isClear && start < 0) start = sample;
-        if (isClear || start < 0) continue;
+        const kind = sample < alongs.length ? kindAt(sample) : 0;
+        if (start >= 0 && kind === kindAt(start)) continue;
+        const next = kind ? sample : -1;
+        if (start < 0) { start = next; continue; }
+        const joined = kindAt(start) === 2;
+        const dash = joined ? MERGE_DASH : ownDash;
+        const gap = joined ? MERGE_DASH : ownGap;
         const end = sample - 1;
         if (alongs[end] - alongs[start] >= MIN_STRETCH) {
           const strip = (from: number, to: number) => {
@@ -318,7 +356,7 @@ export function* planRoadMarkingsJob(
             strip(alongs[start], alongs[end]);
           }
         }
-        start = -1;
+        start = next;
       }
     }
   }

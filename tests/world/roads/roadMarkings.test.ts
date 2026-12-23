@@ -85,14 +85,35 @@ describe('road markings', () => {
       points: [{ x: 0, z: 40 }, { x: 100, z: 9.05 }, { x: 300, z: 9.05 }],
     };
     const points = linePoints(plan([ground(carriageway), ground(slip)]).ground);
-    // The slip's inner edge line (toward the carriageway) and the carriageway's own edge
-    // line on that side: neither runs between the two where they lie together.
+    // Between the two where they lie together the slip's inner edge line stops, and the
+    // carriageway's own is dashed, for traffic to cross.
     const between = points.filter((point) => point.x > 130 && point.x < 290 && point.z > 5 && point.z < 6.5);
-    expect(between).toEqual([]);
+    expect(between.length).toBeGreaterThan(20);
+    for (const point of between) {
+      expect(point.z).toBeCloseTo(5.45, 2);
+      expect(((point.x % 6) + 6) % 6).toBeLessThanOrEqual(3 + 1e-6);
+    }
     // The slip's outer edge line carries on.
     expect(points.some((point) => point.x > 150 && Math.abs(point.z - (9.05 + 3.25 - 0.35)) < 0.02)).toBe(true);
     // And before they meet, the slip has both.
     expect(points.some((point) => point.x < 60 && point.z > 20)).toBe(true);
+  });
+
+  it('carries the main road\'s lane lines through where a slip road leaves it', () => {
+    const carriageway: WorldRoad = { id: 'carriageway', kind: 'motorway', width: 11.6, oneway: 1, points: [{ x: 0, z: 0 }, { x: 300, z: 0 }] };
+    // From the same node, one in ten off it: over the carriageway's right lanes for 90 m.
+    const slip: WorldRoad = { id: 'slip', kind: 'motorway', width: 6.5, oneway: 1, points: [{ x: 0, z: 0 }, { x: 250, z: 25 }] };
+    for (const ways of [[carriageway, slip], [slip, carriageway]]) {
+      const points = linePoints(plan(ways.map(ground)).ground);
+      for (const divider of [-1.93, 1.93]) {
+        for (let from = 12; from < 280; from += 12) {
+          expect(points.some((point) => Math.abs(point.z - divider) < 0.02 && point.x >= from && point.x <= from + 3.01)).toBe(true);
+        }
+      }
+    }
+    // A road going the other way over it is no merge.
+    const against = linePoints(plan([ground(carriageway), ground({ ...slip, oneway: -1 })]).ground);
+    expect(against.some((point) => Math.abs(point.z - 1.93) < 0.02 && point.x > 14 && point.x < 28)).toBe(false);
   });
 
   it('paints a way on its own heights there, and is not covered by a road it crosses over', () => {
