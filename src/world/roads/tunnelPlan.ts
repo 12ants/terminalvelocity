@@ -33,13 +33,17 @@ export const TUNNEL_ROOF = 0.5;
  * beside the road (33 of 269 portals around Slussen).
  */
 export const TUNNEL_MIN_HEADROOM = 2.6;
+/** A tube with its floor under this anywhere has the sea at its level, metres: the sheet
+ * lies at -0.45 (threeWorld.ts's `world:water-fallback`), and a kerb's cross-fall is spare. */
+const SUNKEN_FLOOR = 0;
 /** Kerb to wall face: a tunnel's walls stand off the carriageway, or a car brushing the
  * kerb scrapes the wall. */
 export const TUNNEL_SHOULDER = 1;
 export const TUNNEL_WALL_THICKNESS = 0.4;
-/** Deeper than this under the ground, a road is in a cutting. Shallower is the few
- * centimetres a drape or a class step leaves, which no wall is wanted for. */
-export const CUTTING_MIN_DEPTH = 0.15;
+/** Deeper than this under the ground, a road is in a cutting: anything over the rounding of
+ * two heights that agree. It was 0.15, and between there and level the ground lay over the
+ * road, a strip of grass across both carriageways where Söderledstunneln's ramps start down. */
+export const CUTTING_MIN_DEPTH = 0.005;
 /** A street at grade over a road dug less than this is the junction the dig climbs out to,
  * not a street crossing over it: no street crosses over a road a metre under it. A building
  * over it still roofs it at any depth. */
@@ -66,6 +70,16 @@ const END_SNAP = 0.75;
 /** Another tunnel's carriageway this close in height to a wall's foot opens the wall:
  * the two are one level, a junction underground. A ramp passing over or under is not. */
 const JOIN_HEIGHT = 0.5;
+/** And within this where the wall stands LANE_INSET or more in from that carriageway's edge:
+ * two ways' profiles may disagree by a metre and more where they join underground, and at
+ * Tegelbacken a wall's end stood in the middle of the road for it. Nearer the edge it stays,
+ * or the corner between the two is open to what is under the world. Only by the end of a way:
+ * two ramps side by side a metre apart in height keep the wall between them. */
+const LANE_INSET = 1;
+const LANE_JOIN_HEIGHT = 2;
+/** A way this near straight on from a tube's end carries it on (45 degrees). One met more
+ * square than that is a road the tube comes out onto, and its portal keeps out of it. */
+const RUNS_ON = Math.SQRT1_2;
 /** A wall standing exactly on another tunnel's wall line, as two tunnel ways' walls do
  * where they meet end to end, is not inside it. */
 const WALL_GAP_INSET = 0.05;
@@ -137,6 +151,10 @@ export interface TunnelCeiling {
   heights: number[];
   /** Centreline to wall face. */
   halfWidth: number;
+  /** Unit vector across the road at each point, toward the `+1` side: the one the walls are
+   * offset along. Squared to each segment instead, two segments of a bend parted at its
+   * outside, and the sky and the sea showed through a slit every two metres. */
+  across?: LocalPoint[];
   /** A ceiling's height at its -1 and +1 edges, where it meets each wall's top: the road's
    * height at that kerb plus the headroom, as the wall's own top is. Level across at the
    * centre's height, a ceiling over a road with a cross-fall stood clear of the low wall's
@@ -184,10 +202,27 @@ export interface TunnelEnd {
   frameHalfWidths?: [number, number];
 }
 
+/** The outside of a bend between two ways that meet at a node: from the node out to where
+ * each one's wall ends. Square-ended, their floors and roofs left it open. */
+export interface TunnelCorner {
+  roadId: string;
+  kind: TunnelRunKind;
+  /** The node, then the two wall ends, counter-clockwise seen from above. */
+  points: [LocalPoint, LocalPoint, LocalPoint];
+  floor: [number, number, number];
+  /** Null in a cutting. */
+  ceiling: [number, number, number] | null;
+}
+
 export interface TunnelPlan {
+  corners: TunnelCorner[];
   runs: TunnelRun[];
   /** Footprints the ground is opened over: carriageway, shoulder and wall. */
   cuttings: ClipPaths;
+  /** Footprints of the tubes whose floor lies by or under the sea's level, which the sea
+   * drawn under the ground is opened over. Not every tube's: from a road over the shore that
+   * showed the sky through the sea. */
+  sunken: ClipPaths;
   /** Footprints of the covered stretches, under ground that stays. */
   tubes: ClipPaths;
   walls: TunnelWallLine[];
@@ -308,7 +343,7 @@ function stationsBetween(from: number, to: number, step = STATION_STEP): number[
 }
 
 export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: TunnelPlanContext): Generator<void, TunnelPlan, void> {
-  const plan: TunnelPlan = { runs: [], cuttings: [], tubes: [], walls: [], ceilings: [], floors: [], ends: [], lights: [] };
+  const plan: TunnelPlan = { corners: [], runs: [], cuttings: [], sunken: [], tubes: [], walls: [], ceilings: [], floors: [], ends: [], lights: [] };
   const usable = ways.filter((way) => way.profile.samples.length >= 2 && lengthOf(way.profile) > 0);
   if (!usable.length) return plan;
 
@@ -397,7 +432,9 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     const station = stationAt(way.profile, along);
     const other = nearestOther(station.x, station.z, wayIndex, END_SNAP);
     if (!other) return { kind: 'end-wall', continuing: -1 };
-    return { kind: kindAt(usable[other.way], other.along) === 'tube' ? 'open' : 'portal', continuing: other.way };
+    const theirs = stationAt(usable[other.way].profile, other.along);
+    const runsOn = Math.abs(station.dirX * theirs.dirX + station.dirZ * theirs.dirZ) >= RUNS_ON;
+    return { kind: kindAt(usable[other.way], other.along) === 'tube' ? 'open' : 'portal', continuing: runsOn ? other.way : -1 };
   };
 
   /** The widest any way's walls stand off its centreline: as far as one can open another's. */
@@ -530,8 +567,12 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     return ceiling;
   };
 
+  /** Where a wall comes to the end of its way: another way's wall may go on from there. */
+  interface WallEnd { way: number; line: TunnelWallLine; last: boolean; point: LocalPoint; node: LocalPoint; floor: number; top: number }
+  const wallEnds: WallEnd[] = [];
   const cuttingRings: LocalPoint[][] = [];
   const tubeRings: LocalPoint[][] = [];
+  const sunkenRings: LocalPoint[][] = [];
   for (let wayIndex = 0; wayIndex < usable.length; wayIndex += 1) {
     if (work > STATIONS_PER_YIELD) {
       work = 0;
@@ -558,18 +599,44 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         left.push({ x: station.x - station.dirZ * footprintOffset, z: station.z + station.dirX * footprintOffset });
         right.push({ x: station.x + station.dirZ * footprintOffset, z: station.z - station.dirX * footprintOffset });
       }
-      (run.kind === 'cutting' ? cuttingRings : tubeRings).push([...left, ...right.reverse()]);
+      const ring = [...left, ...right.reverse()];
+      (run.kind === 'cutting' ? cuttingRings : tubeRings).push(ring);
+      if (run.kind === 'tube' && Math.min(...centreHeights) < SUNKEN_FLOOR) sunkenRings.push(ring);
 
       for (const side of [-1, 1] as const) {
-        let line: TunnelWallLine | null = null;
-        for (let index = 0; index < stations.length; index += 1) {
-          const station = stations[index];
+        const wallAt = (along: number) => {
+          const station = stationAt(profile, along);
           const point = { x: station.x - station.dirZ * wallOffset * side, z: station.z + station.dirX * wallOffset * side };
-          const floor = sampleRoadElevation(profile, alongs[index], side);
+          const floor = sampleRoadElevation(profile, along, side);
           const other = nearestOther(point.x, point.z, wayIndex, widestStrip);
+          const atEnd = Math.min(along, lengthOf(profile) - along) < widestStrip;
           const opened = other !== null
             && other.distance < usable[other.way].width / 2 + TUNNEL_SHOULDER - WALL_GAP_INSET
-            && Math.abs(sampleRoadElevation(usable[other.way].profile, other.along) - floor) < JOIN_HEIGHT;
+            && Math.abs(sampleRoadElevation(usable[other.way].profile, other.along) - floor)
+              < (atEnd && other.distance < usable[other.way].width / 2 - LANE_INSET ? LANE_JOIN_HEIGHT : JOIN_HEIGHT);
+          return { along, station, point, floor, opened };
+        };
+        // Where a wall opens or closes is found by halving, so it runs right up to the wall
+        // of the way it opens to: left at the nearer station, the inside of every slight bend
+        // between two ways had a gap of up to two steps, out to what is under the world.
+        const places: ReturnType<typeof wallAt>[] = [];
+        for (const along of alongs) {
+          const place = wallAt(along);
+          const before = places.at(-1);
+          if (before && before.opened !== place.opened) {
+            let closed = before.opened ? place : before;
+            let open = before.opened ? before : place;
+            for (let step = 0; step < BOUNDARY_ITERATIONS; step += 1) {
+              const mid = wallAt((closed.along + open.along) / 2);
+              if (mid.opened) open = mid;
+              else closed = mid;
+            }
+            if (closed !== before && closed !== place) places.push(closed);
+          }
+          places.push(place);
+        }
+        let line: TunnelWallLine | null = null;
+        for (const [index, { along, station, point, floor, opened }] of places.entries()) {
           if (opened) {
             line = null;
             continue;
@@ -580,7 +647,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           const roofed = run.kind === 'cutting' ? tubeCeilingOver(point.x, point.z, wayIndex, floor) : null;
           const kind: TunnelRunKind = roofed === null ? run.kind : 'tube';
           const top = run.kind === 'tube'
-            ? floor + headrooms[index]
+            ? floor + headroomAt(way, along)
             : Math.max(floor, Math.min(roofed ?? Infinity, context.groundAt(point.x, point.z)));
           if (line && line.kind !== kind) {
             // Where it goes in under the roof or comes out, the two lines share the point.
@@ -596,13 +663,19 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           line.points.push(point);
           line.floor.push(floor);
           line.top.push(top);
+          const last = index === places.length - 1;
+          if ((index === 0 && run.from < 1e-6) || (last && run.to > lengthOf(profile) - 1e-6)) {
+            wallEnds.push({ way: wayIndex, line, last, point, node: { x: station.x, z: station.z }, floor, top });
+          }
         }
       }
 
+      const across = stations.map((station) => ({ x: -station.dirZ, z: station.dirX }));
       plan.floors.push({
         roadId: way.id,
         kind: run.kind,
         points: stations.map((station) => ({ x: station.x, z: station.z })),
+        across,
         // Under the lower kerb, so a road lying across a bank keeps its floor under it.
         heights: alongs.map((along) => Math.min(sampleRoadElevation(profile, along, -1), sampleRoadElevation(profile, along, 1)) - FLOOR_DROP),
         halfWidth: wallOffset,
@@ -612,6 +685,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       plan.ceilings.push({
         roadId: way.id,
         points: stations.map((station) => ({ x: station.x, z: station.z })),
+        across,
         heights: centreHeights.map((height, at) => height + headrooms[at]),
         halfWidth: wallOffset,
         edgeHeights: [
@@ -694,8 +768,52 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     }
   }
   yield;
+  // The outside of a bend at a node: the wall carried across from one way's to the next's.
+  const joined = new Set<WallEnd>();
+  for (const end of wallEnds) {
+    if (joined.has(end)) continue;
+    let next: WallEnd | null = null;
+    let gap = widestStrip * 1.5;
+    for (const other of wallEnds) {
+      if (other.way === end.way || joined.has(other) || other.line.kind !== end.line.kind) continue;
+      // On the same side of the road through the node.
+      if ((other.last === end.last) === (other.line.side === end.line.side)) continue;
+      if (Math.hypot(other.node.x - end.node.x, other.node.z - end.node.z) > END_SNAP) continue;
+      const distance = Math.hypot(other.point.x - end.point.x, other.point.z - end.point.z);
+      if (distance >= gap || Math.abs(other.floor - end.floor) >= JOIN_HEIGHT) continue;
+      next = other;
+      gap = distance;
+    }
+    if (!next || gap < WALL_GAP_INSET) continue;
+    // Not across a third way that leaves between them.
+    const middle = { x: (end.point.x + next.point.x) / 2, z: (end.point.z + next.point.z) / 2 };
+    const across = nearestOther(middle.x, middle.z, -1, widestStrip);
+    if (across && across.distance < usable[across.way].width / 2
+      && Math.abs(sampleRoadElevation(usable[across.way].profile, across.along) - end.floor) < LANE_JOIN_HEIGHT) continue;
+    joined.add(end);
+    joined.add(next);
+    const { line } = end;
+    // Along the way it carries on, as the line's own points run.
+    const [from, to] = end.last ? [end, next] : [next, end];
+    plan.walls.push({
+      roadId: line.roadId, kind: line.kind, side: line.side,
+      points: [from.point, to.point], floor: [from.floor, to.floor], top: [from.top, to.top],
+    });
+    const [first, second] = line.side === 1 ? [to, from] : [from, to];
+    const roof = Math.min(end.top, next.top);
+    plan.corners.push({
+      roadId: line.roadId,
+      kind: line.kind,
+      points: [end.node, second.point, first.point],
+      floor: [Math.min(end.floor, next.floor) - FLOOR_DROP, second.floor - FLOOR_DROP, first.floor - FLOOR_DROP],
+      ceiling: line.kind === 'tube' ? [roof, second.top, first.top] : null,
+    });
+  }
+  yield;
   plan.walls = plan.walls.filter((wall) => wall.points.length >= 2);
   plan.cuttings = cuttingRings.length ? unionPaths(ringsToPaths(cuttingRings)) : [];
+  yield;
+  plan.sunken = sunkenRings.length ? unionPaths(ringsToPaths(sunkenRings)) : [];
   yield;
   plan.tubes = tubeRings.length ? unionPaths(ringsToPaths(tubeRings)) : [];
   return plan;

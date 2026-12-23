@@ -16,9 +16,10 @@
  */
 import * as THREE from 'three';
 import { buildLineRailingGeometryJob, type RailingLinePoint } from './bridgeRailings';
-import type { TunnelCeiling, TunnelPlan, TunnelWallLine } from './tunnelPlan';
+import { TUNNEL_WALL_THICKNESS, type TunnelCeiling, type TunnelPlan, type TunnelWallLine } from './tunnelPlan';
 import { lampStrike } from '@/world/props/lampLightMap';
 import { createSpatialGrid } from '@/world/spatialGrid';
+import type { LocalPoint } from '@/world/types';
 
 /** A cutting shallower than this has no parapet: a kerb-high drop is not one to fence. */
 const PARAPET_MIN_DROP = 1;
@@ -29,6 +30,9 @@ const DIRT_BAND = 1.2;
  * between the two where the road's drawn edge falls short of its mapped width. */
 const FLOOR_UNDER_ROAD = 0.3;
 const DIRT_SHADE = 0.72;
+/** How far a wall's face goes on down past the road's kerb: the floor beside it lies under
+ * the lower kerb, and between the two a line of what is under the world ran along the foot. */
+const WALL_SKIRT = 0.5;
 const LIGHT_SIZE = new THREE.Vector3(0.5, 0.08, 1.4);
 const WALLS_PER_YIELD = 16;
 /** Where two tubes meet underground, how far the later one's ceiling is drawn under the
@@ -154,6 +158,25 @@ function addWallQuad(
   else builder.quad(lowerA, lowerB, upperB, upperA, [shadeLowerA, shadeLowerB, shadeUpperB, shadeUpperA]);
 }
 
+/** The top of a cutting's wall, out to where the ground is cut (TUNNEL_WALL_THICKNESS):
+ * with none, the sky showed through a slit behind the wall along every ramp. */
+function addCoping(builder: Builder, { points, top, side }: TunnelWallLine): void {
+  const outer = points.map((point, index) => {
+    const before = points[Math.max(0, index - 1)];
+    const after = points[Math.min(points.length - 1, index + 1)];
+    const length = Math.hypot(after.x - before.x, after.z - before.z) || 1;
+    const reach = (side * TUNNEL_WALL_THICKNESS) / length;
+    return new THREE.Vector3(point.x - (after.z - before.z) * reach, top[index], point.z + (after.x - before.x) * reach);
+  });
+  for (let index = 1; index < points.length; index += 1) {
+    const a = new THREE.Vector3(points[index - 1].x, top[index - 1], points[index - 1].z);
+    const b = new THREE.Vector3(points[index].x, top[index], points[index].z);
+    // Seen from above, whichever side of the road it is on.
+    if (side === 1) builder.quad(a, outer[index - 1], outer[index], b);
+    else builder.quad(outer[index - 1], a, b, outer[index]);
+  }
+}
+
 /** A wall line as quads from its floor to its top, facing the road: toward `-side`. */
 function addWall(builder: Builder, wall: TunnelWallLine): void {
   for (let index = 1; index < wall.points.length; index += 1) {
@@ -169,6 +192,8 @@ function addWall(builder: Builder, wall: TunnelWallLine): void {
     const bandB = new THREE.Vector3(b.x, Math.min(wall.top[index], wall.floor[index] + DIRT_BAND), b.z);
     const shadeA = DIRT_SHADE + (1 - DIRT_SHADE) * ((bandA.y - footA.y) / DIRT_BAND);
     const shadeB = DIRT_SHADE + (1 - DIRT_SHADE) * ((bandB.y - footB.y) / DIRT_BAND);
+    const under = (foot: THREE.Vector3) => new THREE.Vector3(foot.x, foot.y - WALL_SKIRT, foot.z);
+    addWallQuad(builder, wall.side, under(footA), under(footB), footA, footB, [DIRT_SHADE, DIRT_SHADE, DIRT_SHADE, DIRT_SHADE]);
     addWallQuad(builder, wall.side, footA, footB, bandA, bandB, [DIRT_SHADE, DIRT_SHADE, shadeB, shadeA]);
     if (headA.y > bandA.y + 0.01 || headB.y > bandB.y + 0.01) {
       addWallQuad(builder, wall.side, bandA, bandB, headA, headB, [shadeA, shadeB, 1, 1]);
@@ -409,6 +434,15 @@ function addPortalFrame(builder: Builder, end: TunnelPlan['ends'][number]): void
   }
 }
 
+/** Across the road toward the `+1` side, `reach` long, at both ends of the segment ending at
+ * `index`: the walls' own directions, or square to the segment where none are given. */
+function acrossEnds({ points, across }: TunnelCeiling, index: number, length: number, reach: number): [LocalPoint, LocalPoint] {
+  const a = points[index - 1];
+  const b = points[index];
+  const square = { x: -(b.z - a.z) / length, z: (b.x - a.x) / length };
+  return [across?.[index - 1] ?? square, across?.[index] ?? square].map(({ x, z }) => ({ x: x * reach, z: z * reach })) as [LocalPoint, LocalPoint];
+}
+
 export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, TunnelGeometry, void> {
   const tube = new Builder();
   const cutting = new Builder();
@@ -429,6 +463,7 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
     const wall = plan.walls[index];
     addWall(wall.kind === 'cutting' ? cutting : throatRoads.has(wall.roadId) ? throatWalls : tube, wall);
     if (wall.kind === 'cutting') {
+      addCoping(cutting, wall);
       parapetLines.push(wall.points.map((point, at) => ({ x: point.x, y: wall.top[at], z: point.z, lift: wall.top[at] - wall.floor[at] })));
     }
   }
@@ -452,9 +487,7 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       const b = ceiling.points[index];
       const length = Math.hypot(b.x - a.x, b.z - a.z);
       if (length < 1e-6) continue;
-      // Across toward the +1 side: (-dz, dx), as the plan's walls are offset.
-      const acrossX = (-(b.z - a.z) / length) * ceiling.halfWidth;
-      const acrossZ = ((b.x - a.x) / length) * ceiling.halfWidth;
+      const [acrossA, acrossB] = acrossEnds(ceiling, index, length, ceiling.halfWidth);
       const ya = ceiling.heights[index - 1];
       const yb = ceiling.heights[index];
       // Each edge at its own wall's top (TunnelCeiling.edgeHeights).
@@ -463,15 +496,15 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       // the line of fittings down its middle has vertices to light.
       const vertex = (x: number, y: number, z: number) => new THREE.Vector3(x, drop(x, y, z), z);
       roof.quad(
-        vertex(a.x + acrossX, plus[index - 1], a.z + acrossZ),
+        vertex(a.x + acrossA.x, plus[index - 1], a.z + acrossA.z),
         vertex(a.x, ya, a.z),
         vertex(b.x, yb, b.z),
-        vertex(b.x + acrossX, plus[index], b.z + acrossZ),
+        vertex(b.x + acrossB.x, plus[index], b.z + acrossB.z),
       );
       roof.quad(
         vertex(a.x, ya, a.z),
-        vertex(a.x - acrossX, minus[index - 1], a.z - acrossZ),
-        vertex(b.x - acrossX, minus[index], b.z - acrossZ),
+        vertex(a.x - acrossA.x, minus[index - 1], a.z - acrossA.z),
+        vertex(b.x - acrossB.x, minus[index], b.z - acrossB.z),
         vertex(b.x, yb, b.z),
       );
     }
@@ -485,8 +518,7 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       const b = floor.points[index];
       const length = Math.hypot(b.x - a.x, b.z - a.z);
       if (length < 1e-6) continue;
-      const unitX = -(b.z - a.z) / length;
-      const unitZ = (b.x - a.x) / length;
+      const [unitA, unitB] = acrossEnds(floor, index, length, 1);
       const ya = floor.heights[index - 1];
       const yb = floor.heights[index];
       // A strip each side, from under the road's edge to the wall: none under the road. On
@@ -496,18 +528,34 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
       for (const side of [-1, 1]) {
         const near = side * inner;
         const far = side * floor.halfWidth;
-        const [left, right] = side < 0 ? [far, near] : [near, far];
+        const nearA = new THREE.Vector3(a.x + unitA.x * near, ya, a.z + unitA.z * near);
+        const nearB = new THREE.Vector3(b.x + unitB.x * near, yb, b.z + unitB.z * near);
+        const farA = new THREE.Vector3(a.x + unitA.x * far, ya, a.z + unitA.z * far);
+        const farB = new THREE.Vector3(b.x + unitB.x * far, yb, b.z + unitB.z * far);
         // Seen from above: the ceiling's quad wound the other way.
-        builder.quad(
-          new THREE.Vector3(a.x + unitX * left, ya, a.z + unitZ * left),
-          new THREE.Vector3(a.x + unitX * right, ya, a.z + unitZ * right),
-          new THREE.Vector3(b.x + unitX * right, yb, b.z + unitZ * right),
-          new THREE.Vector3(b.x + unitX * left, yb, b.z + unitZ * left),
-        );
+        if (side < 0) builder.quad(farA, nearA, nearB, farB);
+        else builder.quad(nearA, farA, farB, nearB);
       }
     }
   }
   yield;
+
+  for (const corner of plan.corners) {
+    const throat = throatRoads.has(corner.roadId);
+    const [node, a, b] = corner.points;
+    const floorBuilder = corner.kind === 'cutting' ? cuttingFloors : throat ? throatFloors : tubeFloors;
+    const [nodeY, aY, bY] = corner.floor;
+    floorBuilder.quad(
+      new THREE.Vector3(node.x, nodeY, node.z), new THREE.Vector3(a.x, aY, a.z),
+      new THREE.Vector3((a.x + b.x) / 2, (aY + bY) / 2, (a.z + b.z) / 2), new THREE.Vector3(b.x, bY, b.z),
+    );
+    if (!corner.ceiling) continue;
+    const [nodeTop, aTop, bTop] = corner.ceiling;
+    (throat ? throatCeilings : ceilings).quad(
+      new THREE.Vector3(node.x, nodeTop, node.z), new THREE.Vector3(b.x, bTop, b.z),
+      new THREE.Vector3((a.x + b.x) / 2, (aTop + bTop) / 2, (a.z + b.z) / 2), new THREE.Vector3(a.x, aTop, a.z),
+    );
+  }
 
   for (const end of plan.ends) {
     const left = new THREE.Vector3(end.centre.x - end.across.x * end.halfWidth, 0, end.centre.z - end.across.z * end.halfWidth);

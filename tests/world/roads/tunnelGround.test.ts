@@ -76,7 +76,8 @@ describe('createTunnelFootprints', () => {
     // On the shoulder, by the wall: still in the tunnel.
     expect(footprints.at(WIDTH / 2 + TUNNEL_SHOULDER - 0.1, 100)?.kind).toBe('tube');
     expect(footprints.at(50, 100)).toBeNull();
-    expect(footprints.at(0, -149)).toBeNull();
+    // Past where the road starts down.
+    expect(footprints.at(0, -151)).toBeNull();
   });
 
   it('has no footprints for an empty plan', () => {

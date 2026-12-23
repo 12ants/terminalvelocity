@@ -64,7 +64,7 @@ import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from
 import {
   createRailingMaterial,
   lineRailingSectionsJob,
-  RAILING_JUNCTION_LEVEL,
+  carriesOnPastRailing,
   RAILING_JUNCTION_MARGIN,
   railingLookFor,
   roadRailingSections,
@@ -169,7 +169,7 @@ import {
   type TunnelMaterialKind,
 } from '@/world/roads/tunnelGeometry';
 import { createGroundCuts, planeToWorld, subtractCutsFromArea, subtractCutsJob, type GroundCuts } from '@/world/terrain/groundCuts';
-import { differenceToPolygons, offsetPaths, ringsToPaths, type Box } from '@/world/roads/polygonOps';
+import { differenceToPolygons, offsetPaths, ringsToPaths, unionPaths, type Box } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
 import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FogCullEntry } from '@/world/render/fogCull';
 import { buildPlinthGeometry, type PlinthDoorCutout } from '@/world/buildings/plinths';
@@ -197,7 +197,6 @@ import {
   BRIDGE_DECK_THICKNESS,
   isElevatedRoadProfile,
   prepareRoadElevationQueriesJob,
-  roadElevationAtPoint,
   ROAD_BASE_ELEVATION,
   ROAD_DECK_LIFT,
   ROAD_TERRAIN_CLEARANCE,
@@ -3907,7 +3906,7 @@ export function createThreeWorld(
         else byBucket.set(key, { styleKey, elevated: true, entries: [{ road, geometry: sheet.geometry }] });
         if (!sheet.ways.some((way) => roadReaches(way.road, buildAnchor, pathReach))) continue;
         const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_MIN_LIFT, (x, y, z) =>
-          roadElevationAtPoint(x, z, roadElevationProfiles, RAILING_JUNCTION_MARGIN, y + RAILING_JUNCTION_LEVEL, y - RAILING_JUNCTION_LEVEL, `deck-sheet:${index}`) !== null);
+          carriesOnPastRailing(x, y, z, roadElevationProfiles, `deck-sheet:${index}`));
         if (railing.length) {
           // Near any of its ways: tested by one, a sheet whose first way lay out of reach
           // lost its whole parapet, the spans by the player included.
@@ -4298,8 +4297,12 @@ export function createThreeWorld(
     if (waterGroup) {
       const sheet = groundPlaneGeometry();
       // Opened over the cuttings like the ground over it, or every cutting below sea level
-      // is flooded to it.
-      const fallbackGeometry = cuts ? yield* subtractCutsJob(sheet, cuts, planeToWorld(anchorX, anchorZ)) : sheet;
+      // is flooded to it. Over the tubes that deep too: Tegelbacken's road tunnel, 2 to 3 m
+      // under it, had the sea for a carriageway.
+      const sunken = staging.tunnelPlan?.sunken ?? [];
+      const dry = sunken.length ? createGroundCuts(unionPaths([...staging.tunnelPlan!.cuttings, ...sunken])) : cuts;
+      yield;
+      const fallbackGeometry = dry ? yield* subtractCutsJob(sheet, dry, planeToWorld(anchorX, anchorZ)) : sheet;
       if (fallbackGeometry !== sheet) sheet.dispose();
       const fallback = new THREE.Mesh(
         fallbackGeometry,

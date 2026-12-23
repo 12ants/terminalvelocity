@@ -109,6 +109,59 @@ describe('buildTunnelGeometry', () => {
     expect(Math.abs(Math.max(...left) - Math.max(...right))).toBeCloseTo(1, 2);
   });
 
+  it('closes the floor and the roof of a bend against its walls, with no slit between two stations', () => {
+    const bend = way('tube', Array.from({ length: 13 }, (_, step): [number, number] => {
+      const turn = (step / 12) * (Math.PI / 2);
+      return [40 - 40 * Math.cos(turn), 40 * Math.sin(turn)];
+    }), { structure: 'tunnel' });
+    const profiles = buildRoadElevationProfiles([bend], [], { drivableTunnel: () => true });
+    const result = planTunnels([...profiles.values()].map((profile) => ({ id: profile.roadId, width: profile.width, profile })),
+      { groundAt: () => 0, coveredAt: () => true });
+    const geometry = buildTunnelGeometry(result);
+    for (const surface of [geometry.ceilings!, geometry.tubeFloors!]) {
+      const position = surface.getAttribute('position');
+      const corners = new Set(Array.from({ length: position.count }, (_, at) => `${position.getX(at).toFixed(3)},${position.getZ(at).toFixed(3)}`));
+      for (const wall of result.walls) {
+        for (const point of wall.points) expect(corners).toContain(`${point.x.toFixed(3)},${point.z.toFixed(3)}`);
+      }
+    }
+  });
+
+  it('carries the wall, floor and roof round the outside of a bend between two ways', () => {
+    const tubes = [
+      way('in', [[-40, 0], [0, 0]], { structure: 'tunnel' }),
+      way('out', [[0, 0], [30, 30]], { structure: 'tunnel' }),
+    ];
+    const profiles = buildRoadElevationProfiles(tubes, [], { drivableTunnel: () => true });
+    const result = planTunnels([...profiles.values()].map((profile) => ({ id: profile.roadId, width: profile.width, profile })),
+      { groundAt: () => 0, coveredAt: () => true });
+    expect(result.corners).toHaveLength(1);
+    const geometry = buildTunnelGeometry(result);
+    // Out from the node, away from the turn, short of where the two walls would meet.
+    const outside = { x: 1.6, z: -3.9 };
+    const over = (mesh: THREE.BufferGeometry, down: boolean) => {
+      const from = new THREE.Vector3(outside.x, down ? 100 : -100, outside.z);
+      return new THREE.Raycaster(from, new THREE.Vector3(0, down ? -1 : 1, 0))
+        .intersectObject(new THREE.Mesh(mesh, new THREE.MeshBasicMaterial())).length;
+    };
+    expect(over(geometry.tubeFloors!, true)).toBeGreaterThan(0);
+    expect(over(geometry.ceilings!, false)).toBeGreaterThan(0);
+    const wall = new THREE.Raycaster(new THREE.Vector3(0, result.walls[0].floor[0] + 1, 0), new THREE.Vector3(outside.x, 0, outside.z).normalize())
+      .intersectObject(new THREE.Mesh(geometry.tubeWalls!, new THREE.MeshBasicMaterial()));
+    expect(wall.length).toBeGreaterThan(0);
+  });
+
+  it('caps a cutting\'s walls out to where the ground is cut', () => {
+    const faces = faceNormals(buildTunnelGeometry(fixture()).cuttingWalls!);
+    const caps = faces.filter(({ normal }) => normal.y > 0.99);
+    expect(caps.some(({ centre }) => centre.x > WIDTH / 2 + TUNNEL_SHOULDER)).toBe(true);
+    expect(caps.some(({ centre }) => centre.x < -(WIDTH / 2 + TUNNEL_SHOULDER))).toBe(true);
+    for (const { centre } of caps) {
+      expect(Math.abs(centre.x)).toBeGreaterThan(WIDTH / 2 + TUNNEL_SHOULDER - 1e-6);
+      expect(Math.abs(centre.x)).toBeLessThan(WIDTH / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS + 1e-6);
+    }
+  });
+
   it('floors the shoulders from under the road\'s edge to the wall, just under the road', () => {
     // Between the kerb and the wall there is no road ribbon: without a floor the sky showed
     // through the shoulder of every cutting and tube. Under the road itself there is none:
@@ -154,7 +207,9 @@ describe('buildTunnelGeometry', () => {
     const lit = tubeLight(plan);
     const position = walls.getAttribute('position');
     const color = walls.getAttribute('color');
-    const floor = box(walls).min.y;
+    // The face goes on down past the kerb, under the floor beside it.
+    const skirt = 0.5;
+    const floor = box(walls).min.y + skirt;
     const heights = new Set<number>();
     let feet = 0;
     for (let vertex = 0; vertex < position.count; vertex += 1) {
@@ -163,16 +218,16 @@ describe('buildTunnelGeometry', () => {
       heights.add(over);
       // The dirt, as a shade of the tube's own light there.
       const dirt = color.getX(vertex) / lit(x, y, z);
-      if (over === 0) {
+      if (over <= 0) {
         expect(dirt).toBeLessThan(0.8);
         feet += 1;
       } else {
         expect(dirt).toBeCloseTo(1, 5);
       }
     }
-    // The fixture's tube is level, so its walls stand at three heights: the foot, the top
+    // The fixture's tube is level, so its walls stand at four heights: under the floor, the foot, the top
     // of the band, and the top of the wall.
-    expect([...heights].sort((a, b) => a - b)).toEqual([0, 1.2, TUNNEL_HEADROOM]);
+    expect([...heights].sort((a, b) => a - b)).toEqual([-skirt, 0, 1.2, TUNNEL_HEADROOM]);
     expect(feet).toBeGreaterThan(0);
   });
 
@@ -289,7 +344,7 @@ describe('buildTunnelGeometry', () => {
       roadId, points: points.map(([x, z]) => ({ x, z })), heights: points.map(() => y), halfWidth: 5,
     });
     const plan = {
-      runs: [], cuttings: [], tubes: [], walls: [], floors: [], ends: [], lights: [],
+      corners: [], runs: [], cuttings: [], sunken: [], tubes: [], walls: [], floors: [], ends: [], lights: [],
       ceilings: [
         ceiling('main', [[0, 0], [0, 50], [0, 100]], 5),
         // Merging into it: from 3 m off its centreline, inside its roof, out to the side.

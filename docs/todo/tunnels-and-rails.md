@@ -116,6 +116,11 @@ next. Part of the [backlog](README.md); anything finished moves to
   [log](../logs/2026-12-19-tunnels-roofs-lights-medians.md)). Left: a road at grade under a
   building runs into the facade (the building passages follow-up below).
 - ~~**Road paint in a tube is lit by the sun**~~: lit by the tube since 2026-12-19.
+- **A step under Tegelbacken** (-7116, -2579): two service roads in tubes join 1.4 m apart in
+  height, their profiles disagreeing over 7 m of road. The walls round it are closed and out of
+  the lanes since 2026-12-23
+  ([log](../logs/2026-12-23-tunnel-junction-walls-and-railings.md)); a strip of sky still
+  shows under the higher road's edge, seen from the lower one.
 - **End walls**: 25 to 34 per central snapshot, mostly ramps into car parks not mapped
   under a building, and tunnels whose far end is outside the build's range.
 - ~~**Lamps in a cutting**~~: since 2026-12-19 the cutting walls carry lights
