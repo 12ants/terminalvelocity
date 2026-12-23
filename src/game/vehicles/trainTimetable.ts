@@ -15,7 +15,7 @@
  */
 import { railHeadLift } from '@/world/rails/railGeometry';
 import type { RoadStructure } from '@/world/types';
-import { hashOf, runPieceAt, runPointAt, type TrainRun } from './trainNetwork';
+import { hashOf, runPieceAt, runPointAt, type TrainRun, type TrainRunPiece } from './trainNetwork';
 import { buildTrainTimeline, type TrainTimeline } from './trainSchedule';
 
 export interface TrainSpec {
@@ -62,6 +62,9 @@ export interface TrainTrack {
   baseAt(railId: string, railAlong: number, x: number, z: number): number;
   /** Nothing of the line is drawn here: inside a rail tunnel past its mouth. */
   hidden(railId: string, structure: RoadStructure | undefined, x: number, z: number): boolean;
+  /** Nothing of the whole piece is: asked first, of the one or two pieces a train is on, before
+   * any of its cars are placed. False while it is not known. */
+  buried?(run: TrainRun, piece: TrainRunPiece): boolean;
 }
 
 export interface TrainCarPlacement {
@@ -169,6 +172,7 @@ export function placeTrainCars(
         const { x, z } = runPointAt(run, front);
         if (Math.hypot(x - near.x, z - near.z) > near.radius + length + spec.carLength) continue;
       }
+      if (track.buried && trainBuried(run, front - length, front, track)) continue;
       const atStop = timeline.atStop(since)?.name ?? null;
       for (let car = 0; car < spec.cars; car += 1) {
         const carFront = front - car * (spec.carLength + spec.gap);
@@ -185,6 +189,16 @@ export function placeTrainCars(
     }
   }
   return placed;
+}
+
+/** Whether every piece a train from `rear` to `front` is on is buried. */
+function trainBuried(run: TrainRun, rear: number, front: number, track: TrainTrack): boolean {
+  for (const piece of run.pieces) {
+    if (piece.start + piece.length < rear) continue;
+    if (piece.start > front) break;
+    if (!track.buried!(run, piece)) return false;
+  }
+  return true;
 }
 
 function placeCar(

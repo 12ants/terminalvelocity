@@ -7,7 +7,7 @@ import type * as THREE from 'three';
 import { sampleRoadElevation, type RoadElevationProfile } from '@/world/roads/roadElevationProfile';
 import type { TunnelFootprints } from '@/world/roads/tunnelGround';
 import type { WorldLabel, WorldRailway } from '@/world/types';
-import { buildTrainRunsJob, type TrainRun } from './trainNetwork';
+import { buildTrainRunsJob, runPointAt, type TrainRun, type TrainRunPiece } from './trainNetwork';
 import { createTrainFleet } from './trainModel';
 import { buildTrainTimeline, railwayStations, stopsOnRun, type RailwayStation, type TrainTimeline } from './trainSchedule';
 import { carryRide, findBoardableCar, type TrainRideId } from './trainRide';
@@ -53,6 +53,12 @@ export interface TrainLayer {
 const RUNS_BUDGET_MS = 1.5;
 /** Metres of track remembered as under the hill or not before starting over. */
 const HILLS_KEPT = 20_000;
+/** Metres between two looks at whether a piece of line is under the hill. */
+const PIECE_STEP = 2;
+/** Metres and seconds from the last update within which its cars answer for whether any is
+ * near: further than a train goes in the time. */
+const NEAR_MARGIN = 30;
+const NEAR_SECONDS = 0.5;
 /** A station this near a car is the one it stands at, for the side a rider steps off. */
 const STATION_SIDE_REACH = 200;
 /** Runs given their stops and timelines between two yields: a long central run checked
@@ -95,9 +101,11 @@ export function createTrainLayer({ budgetMs = RUNS_BUDGET_MS }: { budgetMs?: num
   const placeRidden = (): TrainCarPlacement[] => {
     const ridingRun = riding && lastTrack ? runs.find((run) => run.id === riding!.runId) : undefined;
     if (!ridingRun || !lastTrack) return [];
-    const unhidden = { ...lastTrack, hidden: () => false };
+    const unhidden = { ...lastTrack, hidden: () => false, buried: undefined };
     return placeTrainCars([ridingRun], lastTime, unhidden, { timelines, shifts }).filter((car) => car.train === riding!.train);
   };
+  /** By piece of line: nothing of it out from under the hill. */
+  let buriedPieces = new WeakMap<TrainRunPiece, boolean>();
   let hillsFrom: TunnelFootprints | null = null;
   const hills = new Map<number, boolean>();
   /** Whether a tunnel's track at (x, z) is past its mouth, to the metre. Remembered: every car
@@ -105,6 +113,7 @@ export function createTrainLayer({ budgetMs = RUNS_BUDGET_MS }: { budgetMs?: num
   const underHill = (footprints: TunnelFootprints | null, x: number, z: number): boolean => {
     if (footprints !== hillsFrom || hills.size > HILLS_KEPT) {
       hills.clear();
+      if (footprints !== hillsFrom) buriedPieces = new WeakMap();
       hillsFrom = footprints;
     }
     const column = Math.round(x);
@@ -117,8 +126,27 @@ export function createTrainLayer({ budgetMs = RUNS_BUDGET_MS }: { budgetMs?: num
     }
     return under;
   };
+  /** Walked along once a piece, and one piece an update: a long tunnel is a thousand looks. */
+  let mayWalkPiece = false;
+  const pieceBuried = (footprints: TunnelFootprints | null, run: TrainRun, piece: TrainRunPiece): boolean => {
+    if (piece.structure !== 'tunnel') return false;
+    if (footprints !== hillsFrom) underHill(footprints, 0, 0);
+    let buried = buriedPieces.get(piece);
+    if (buried === undefined) {
+      if (!mayWalkPiece) return false;
+      mayWalkPiece = false;
+      buried = true;
+      for (let into = 0; buried && into < piece.length + PIECE_STEP; into += PIECE_STEP) {
+        const { x, z } = runPointAt(run, piece.start + Math.min(into, piece.length));
+        buried = underHill(footprints, x, z);
+      }
+      buriedPieces.set(piece, buried);
+    }
+    return buried;
+  };
   let shown: TrainCarPlacement[] = [];
   let lastTime = 0;
+  let lastNear: { x: number; z: number; radius: number } | null = null;
   let lastTrack: TrainTrack | null = null;
   return {
     group: fleet.group,
@@ -154,16 +182,27 @@ export function createTrainLayer({ budgetMs = RUNS_BUDGET_MS }: { budgetMs?: num
         // As the track itself is skipped (threeWorld's railContext): past a rail tunnel's
         // mouth the line is under the hill.
         hidden: (_railId, structure, x, z) => structure === 'tunnel' && underHill(footprints, x, z),
+        buried: (run, piece) => pieceBuried(footprints, run, piece),
       };
+      mayWalkPiece = true;
       lastTime = t;
       lastTrack = track;
+      lastNear = near ?? null;
       shown = placeTrainCars(runs, t, track, { near, timelines, shifts });
       ridden = placeRidden();
       fleet.update(shown);
     },
     placements: () => shown,
     boardable: (x, z) => findBoardableCar(shown, x, z),
-    placeNear: (t, x, z, radius) => (lastTrack ? placeTrainCars(runs, t, lastTrack, { near: { x, z, radius }, timelines, shifts }) : []),
+    placeNear(t, x, z, radius) {
+      if (!lastTrack) return [];
+      // Asked at every physics tick, and usually there is no train by: the frame's own
+      // placements say so, if they reach this far.
+      const answered = lastNear !== null && Math.abs(t - lastTime) < NEAR_SECONDS
+        && Math.hypot(x - lastNear.x, z - lastNear.z) + radius + NEAR_MARGIN < lastNear.radius;
+      if (answered && !shown.some((car) => Math.hypot(car.x - x, car.z - z) < radius + NEAR_MARGIN)) return [];
+      return placeTrainCars(runs, t, lastTrack, { near: { x, z, radius }, timelines, shifts });
+    },
     ride(id) {
       riding = id;
       ridden = placeRidden();

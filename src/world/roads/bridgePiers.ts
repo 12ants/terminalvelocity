@@ -235,25 +235,32 @@ const PIER_COLOR = 0x8c8880;
 /** Where a column stops: the cap's underside. */
 const columnTop = (pier: BridgePier) => pier.capY - CAP_HEIGHT;
 
+export function createBridgePierMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: PIER_COLOR, roughness: 0.92 });
+}
+
 /**
  * A batch of piers as two instanced draws, columns and caps, in one group the build disposes
  * with the rest of its root. Unlit by the lamp map: a pier stands under its deck, where the
  * pools never reach anyway. `castShadow` is for the near batch only; see the road block in
  * threeWorld.ts.
  */
-export function createBridgePierMeshes(piers: readonly BridgePier[], castShadow = true): THREE.Group {
+export function createBridgePierMeshes(
+  piers: readonly BridgePier[],
+  castShadow = true,
+  material: THREE.Material = createBridgePierMaterial(),
+): THREE.Group {
   const group = new THREE.Group();
   group.name = 'world:bridge-piers';
   const columnCount = piers.reduce((sum, pier) => sum + pier.columns.length, 0);
   if (!columnCount) return group;
-  const material = () => new THREE.MeshStandardMaterial({ color: PIER_COLOR, roughness: 0.92 });
 
   // A unit cylinder standing on its base, so one matrix carries foot, height and radius.
   const columnGeometry = new THREE.CylinderGeometry(1, 1, 1, 12);
   columnGeometry.translate(0, 0.5, 0);
-  const columns = new THREE.InstancedMesh(columnGeometry, material(), columnCount);
+  const columns = new THREE.InstancedMesh(columnGeometry, material, columnCount);
   columns.name = 'world:bridge-piers:columns';
-  const caps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material(), piers.length);
+  const caps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, piers.length);
   caps.name = 'world:bridge-piers:caps';
 
   const matrix = new THREE.Matrix4();

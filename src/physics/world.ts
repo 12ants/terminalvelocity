@@ -588,6 +588,8 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
         // gets manifolds against whatever *is* in its mask (a car pulling out in front of
         // it, say) without a building's static frame fighting the spline that drives it.
         if (!categoriesInteract(pair.a.userData, pair.b.userData)) continue;
+        // Two cars of one train, coupled: neither gives way, whatever is solved for them.
+        if (pair.a.userData.carried && pair.b.userData.carried) continue;
         const before = manifolds.length;
         collideBodies(pair.a, pair.b, manifolds);
         if (manifolds.length > before) continue;
@@ -602,7 +604,9 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
       if (impactListeners.length) reportImpacts(manifolds);
 
       for (const body of dynamics) {
-        if (body.sleeping) continue;
+        // A carried body rides its track, whose bed is under the ground as often as over it: a
+        // train's six contacts were solved every tick to push it off the rails it was put on.
+        if (body.sleeping || body.userData.carried) continue;
         const points: ContactPoint[] = [];
         const normalSum = new THREE.Vector3();
         contactAgainstGround(body, points, normalSum);

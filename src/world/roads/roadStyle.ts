@@ -958,7 +958,10 @@ export function getOrCreateRoadMaterial(
   const styleKey = getRoadStyleKey(kind);
   // Both flags in the key: one taking the other's place handed a tube's paint (elevated and
   // in a tube) the deck paint's sunlit material, or the deck paint the tube's.
-  const cacheKey = `${styleKey}${elevated ? ':deck' : ''}${tunnel ? ':tunnel' : ''}`;
+  // The three classes of asphalt look the same (ROAD_STYLES), and drawn one after another
+  // with a material each they were half of the roads' changes of material.
+  const look = ROAD_STYLES[styleKey].color === ASPHALT.color ? 'asphalt' : styleKey;
+  const cacheKey = `${look}${elevated ? ':deck' : ''}${tunnel ? ':tunnel' : ''}`;
   const fullCacheKey = `${cacheKey}:${celShaded ? 'cel' : 'smooth'}`;
   const cached = materialsMap.get(fullCacheKey);
   if (cached) return cached;

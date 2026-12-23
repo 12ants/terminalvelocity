@@ -73,7 +73,7 @@ import {
   type RailingLook,
   type RailingSection,
 } from '@/world/roads/bridgeRailings';
-import { createRailingBatchesJob, railingCells } from '@/world/roads/railingMeshes';
+import { createRailingBatchesJob, createRailingMaterials, railingCells } from '@/world/roads/railingMeshes';
 import {
   generateBusStops,
   type BusStopPlacement,
@@ -113,7 +113,14 @@ import { setWindTime } from '@/world/render/wind';
 import { buildCrownIndex, type CrownIndex } from '@/world/terrain/treeCrowns';
 import { isInAnyWater, isInsideAnyBuilding, isPointOnAnyRoad, MAX_ROAD_HALF_WIDTH, roadReaches } from '@/world/roads/roadClearance';
 import { linkPathEndsJob } from '@/world/roads/pathLinks';
-import { bridgePierColliders, createBridgePierMeshes, placeBridgePiers, type BridgePier, type PierContext } from '@/world/roads/bridgePiers';
+import {
+  bridgePierColliders,
+  createBridgePierMaterial,
+  createBridgePierMeshes,
+  placeBridgePiers,
+  type BridgePier,
+  type PierContext,
+} from '@/world/roads/bridgePiers';
 import { boundsOfPoints, createSpatialGrid, type SpatialGrid } from './spatialGrid';
 import type { WorldProp } from '@/world/props/propRegistry';
 import {
@@ -1837,6 +1844,7 @@ export function createThreeWorld(
   const prepareCell = (group: THREE.Object3D, kind: keyof typeof cellsWarmed) => {
     applyLodFade(group, propLodFade);
     revealFade.prepare(group);
+    fixTransforms(group);
     if (!cellsWarmed[kind] && shaderWarmup) {
       shaderWarmup(group);
       cellsWarmed[kind] = true;
@@ -1845,7 +1853,11 @@ export function createThreeWorld(
   /** One set for every lamp cell: with a set each, a street's four or five cells were twenty
    * changes of material a frame, each sending every light and the fog again. */
   const lampMaterials = createStreetLightMaterials();
-  for (const material of Object.values(lampMaterials.materials)) sharedMaterials.add(material);
+  /** The same for the street layer's railings and piers. */
+  const railingMaterials = createRailingMaterials();
+  const pierMaterial = createBridgePierMaterial();
+  const streetMaterials = [...Object.values(lampMaterials.materials), ...Object.values(railingMaterials), pierMaterial];
+  for (const material of streetMaterials) sharedMaterials.add(material);
   const lampCells = createPropCellLayer<LampPlacement, StreetLightBatch>({
     parent: propCellGroup,
     // The halos ride the cinematic tier, like the light map: on the performance tier the
@@ -4889,7 +4901,7 @@ export function createThreeWorld(
       yield;
       // Instanced, a prop per section, so a car can go through one (railingMeshes.ts).
       for (const cell of railingCells(nearRailings.map(({ road, look, sections }) => ({ id: road.id, look, sections })))) {
-        const batches = yield* createRailingBatchesJob(cell);
+        const batches = yield* createRailingBatchesJob(cell, railingMaterials);
         for (const batch of [batches.parapet, batches.guardrail]) {
           if (!batch) continue;
           target.add(batch.group);
@@ -4908,8 +4920,8 @@ export function createThreeWorld(
     for (const pier of context.piers) {
       ((pier.x - atX) ** 2 + (pier.z - atZ) ** 2 <= nearPierReachSq ? nearPiers : farPiers).push(pier);
     }
-    if (nearPiers.length) target.add(createBridgePierMeshes(nearPiers, true));
-    if (farPiers.length) target.add(createBridgePierMeshes(farPiers, false));
+    if (nearPiers.length) target.add(createBridgePierMeshes(nearPiers, true, pierMaterial));
+    if (farPiers.length) target.add(createBridgePierMeshes(farPiers, false, pierMaterial));
     /** What stands beside the roads this build, least freedom first, for every placement
      * after it to keep out of: see pavementOccupancy.ts. */
     const occupancy = new PavementOccupancy();
@@ -6479,7 +6491,7 @@ export function createThreeWorld(
       lampCells.clear();
       treeCells.clear();
       propCellGroup.removeFromParent();
-      for (const material of skylineMaterials) material.dispose();
+      for (const material of [...skylineMaterials, ...streetMaterials]) material.dispose();
       grass.dispose();
     },
   };

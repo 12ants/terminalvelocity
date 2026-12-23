@@ -12,6 +12,7 @@
  * or, in play, only of programs the driver says are linked, so the frame never waits for one.
  */
 import type * as THREE from 'three';
+import { sendLightsOnceARender } from './lightUniforms';
 
 /** What of a WebGLProgram this needs: `isReady` is untyped in @types/three. */
 interface PrimableProgram {
@@ -29,7 +30,7 @@ export interface ProgramPrimer {
 }
 
 export function createProgramPrimer(
-  renderer: { info: Pick<THREE.WebGLInfo, 'programs'> },
+  renderer: { info: Pick<THREE.WebGLInfo, 'programs' | 'render'> },
   now: () => number = () => performance.now(),
 ): ProgramPrimer {
   const primed = new WeakSet<object>();
@@ -50,7 +51,8 @@ export function createProgramPrimer(
           left = true;
           continue;
         }
-        primable.getUniforms();
+        // Its uniforms are known from here on, so how they are sent can be seen to.
+        sendLightsOnceARender(primable.getUniforms(), renderer.info);
         primed.add(program);
         done += 1;
       }
