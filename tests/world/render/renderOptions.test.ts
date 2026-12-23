@@ -422,6 +422,16 @@ describe('terrain settings', () => {
     expect(loadRenderOptions({ getItem: () => setItem.mock.calls[0][1] }).quality).toBe('performance');
   });
 
+  it('leaves the walking paths out for a payload stored while every way was laid, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    const then = { ...DEFAULT_RENDER_OPTIONS, world: { ...DEFAULT_RENDER_OPTIONS.world, roads: 'all' as const } };
+    for (const revision of [undefined, 9]) {
+      expect(loadRenderOptions(stored({ ...then, revision })).world.roads).toBe('streets');
+    }
+    expect(loadRenderOptions(stored({ ...then, revision: 10 })).world.roads).toBe('all');
+    expect(loadRenderOptions(stored({ ...then, world: { ...then.world, roads: 'main' as const }, revision: 9 })).world.roads).toBe('main');
+  });
+
   it('moves Performance facade defaults stored before revision 4 onto near and simple, once', () => {
     const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
     // Live shadows make it a customised Performance, which revision 5 leaves on Performance.

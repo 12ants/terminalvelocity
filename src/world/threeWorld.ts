@@ -2302,6 +2302,7 @@ export function createThreeWorld(
     const laid = yield* doorPavingJob(paved, {
       paving,
       clear: (ax, az, bx, bz, inside) => !lineBlocked(ax, az, bx, bz, data.buildings, data.water, inside),
+      footpaths: options.world.roads === 'all',
       pavedAt: (x, z) => !!density && densityAt(density, x, z) >= PAVED_PATH_MIN_DENSITY,
     });
     lastDoorPaving = key ? { key, ways: laid } : null;

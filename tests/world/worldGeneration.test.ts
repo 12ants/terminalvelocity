@@ -27,15 +27,41 @@ const generate = (data: WorldData, patch: Partial<WorldGeneration>) => applyWorl
 const CITY = Array.from({ length: 2000 }, (_, index) => building(`b${index}`, Math.sqrt(30 * (2000 / 30) ** ((index * 7919 % 2000) / 2000))));
 
 describe('applyWorldGeneration', () => {
-  it('hands the map back untouched, the same object, at the defaults', () => {
-    const data = world({ buildings: CITY.slice(0, 5), roads: [road('r', 'path')] });
-    expect(applyWorldGeneration(data, DEFAULT_WORLD_GENERATION)).toBe(data);
+  it('hands the map back untouched, the same object, where nothing is left out', () => {
+    const data = world({ buildings: CITY.slice(0, 5), roads: [road('r', 'path'), { ...road('t', 'primary'), structure: 'tunnel' }] });
+    expect(generate(data, { roads: 'all', tunnels: true })).toBe(data);
+    const streets = world({ buildings: CITY.slice(0, 5), roads: [road('r', 'residential')] });
+    expect(applyWorldGeneration(streets, DEFAULT_WORLD_GENERATION)).toBe(streets);
+  });
+
+  it('leaves the walking paths out by default, and the buildings and their indexes alone', () => {
+    const data = world({ buildings: CITY.slice(0, 5), roads: [road('street', 'residential'), road('walk', 'footway'), road('square', 'pedestrian')] });
+    const generated = applyWorldGeneration(data, DEFAULT_WORLD_GENERATION);
+    expect(generated.roads.map(({ id }) => id)).toEqual(['street', 'square']);
+    expect(generated.buildings).toBe(data.buildings);
+  });
+
+  it('leaves the road and rail tunnels out by default, but for the archways into courtyards', () => {
+    const tunnel = (id: string, kind: string, x = 0): WorldRoad => ({
+      id, kind, width: 8, structure: 'tunnel', points: [{ x, z: 5 }, { x: x + 20, z: 5 }],
+    });
+    const rail = (id: string, structure?: 'tunnel') => ({ id, kind: 'subway', points: [{ x: 0, z: 0 }, { x: 90, z: 0 }], ...(structure ? { structure } : {}) });
+    const data = world({
+      buildings: [building('block', 20)],
+      roads: [road('street', 'residential'), tunnel('archway', 'service'), tunnel('underpass', 'service', 200), tunnel('motorway', 'motorway')],
+      railways: [rail('open'), rail('under', 'tunnel')] as WorldData['railways'],
+    });
+    const generated = applyWorldGeneration(data, DEFAULT_WORLD_GENERATION);
+    expect(generated.roads.map(({ id }) => id)).toEqual(['street', 'archway']);
+    expect(generated.railways?.map(({ id }) => id)).toEqual(['open']);
+    expect(generate(data, { tunnels: true })).toBe(data);
   });
 
   it('lays no cycleways by default, and every one with Cycle paths on', () => {
     const data = world({ roads: [road('street', 'residential'), road('bike', 'cycleway'), road('walk', 'footway')] });
-    expect(applyWorldGeneration(data, DEFAULT_WORLD_GENERATION).roads.map(({ id }) => id)).toEqual(['street', 'walk']);
-    expect(generate(data, { cycleways: true })).toBe(data);
+    expect(applyWorldGeneration(data, DEFAULT_WORLD_GENERATION).roads.map(({ id }) => id)).toEqual(['street']);
+    expect(generate(data, { roads: 'all' }).roads.map(({ id }) => id)).toEqual(['street', 'walk']);
+    expect(generate(data, { roads: 'all', cycleways: true })).toBe(data);
     expect(roadIsLaid('cycleway', 'all', false)).toBe(false);
     expect(roadIsLaid('cycleway', 'all', true)).toBe(true);
   });
@@ -107,8 +133,8 @@ describe('normalizeWorldGeneration', () => {
   it('keeps what is in range, clamps what is not, and falls back on what is not a setting', () => {
     expect(normalizeWorldGeneration(undefined)).toEqual(DEFAULT_WORLD_GENERATION);
     expect(normalizeWorldGeneration({ buildings: 0.5, buildingHeight: 9, roads: 'main', roadWidth: 'wide', trees: -1 })).toEqual({
-      buildings: 0.5, buildingHeight: 2, roads: 'main', roadWidth: 1, trees: 0, cycleways: false,
+      buildings: 0.5, buildingHeight: 2, roads: 'main', roadWidth: 1, trees: 0, cycleways: false, tunnels: false,
     });
-    expect(normalizeWorldGeneration({ roads: 'motorways' }).roads).toBe('all');
+    expect(normalizeWorldGeneration({ roads: 'motorways' }).roads).toBe('streets');
   });
 });

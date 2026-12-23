@@ -15,7 +15,7 @@ const BUILDING_HEIGHTS: Choice<number>[] = [
 const ROADS: Choice<RoadNetwork>[] = [
   { value: 'main', label: 'Main' }, { value: 'streets', label: 'Streets' }, { value: 'all', label: 'All' },
 ];
-const CYCLEWAYS: Choice<'off' | 'on'>[] = [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }];
+const ON_OFF: Choice<'off' | 'on'>[] = [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }];
 const ROAD_WIDTHS: Choice<number>[] = [
   { value: 0.85, label: 'Narrow' }, { value: 1, label: 'Mapped' }, { value: 1.25, label: 'Wide' },
 ];
@@ -58,9 +58,6 @@ const REACHES: Choice<TerrainReach>[] = [
 const TREES: Choice<number>[] = [
   { value: 0, label: 'None' }, { value: 0.5, label: 'Few' }, { value: 1, label: 'Normal' }, { value: 1.6, label: 'Lush' },
 ];
-const LANDMARKS: Choice<'off' | 'on'>[] = [
-  { value: 'off', label: 'Off' }, { value: 'on', label: 'On' },
-];
 
 /**
  * How much of the map the world is generated from, and how (worldGeneration.ts). Every
@@ -87,18 +84,25 @@ export function WorldOptions({ renderOptions, onUpdate }: {
       <ChoiceRow
         label="3D landmarks"
         hint="detailed landmark models from Mapbox"
-        choices={LANDMARKS}
+        choices={ON_OFF}
         value={renderOptions.landmarks ? 'on' : 'off'}
         onPick={(choice) => onUpdate({ ...renderOptions, landmarks: choice === 'on' })}
       />
-      <ChoiceRow label="Roads" hint="main roads, all but footpaths, or every way" choices={ROADS} value={world.roads} onPick={(roads) => set({ roads })} />
+      <ChoiceRow label="Roads" hint="main roads, all but walking paths, or every way" choices={ROADS} value={world.roads} onPick={(roads) => set({ roads })} />
       <ChoiceRow label="Road width" hint="against each road's class" choices={ROAD_WIDTHS} value={world.roadWidth} onPick={(roadWidth) => set({ roadWidth })} />
       <ChoiceRow
         label="Cycle paths"
         hint="the cycleways mapped beside the streets"
-        choices={CYCLEWAYS}
+        choices={ON_OFF}
         value={world.cycleways ? 'on' : 'off'}
         onPick={(choice) => set({ cycleways: choice === 'on' })}
+      />
+      <ChoiceRow
+        label="Tunnels"
+        hint="for roads and trains; without them both stop at the mouth"
+        choices={ON_OFF}
+        value={world.tunnels ? 'on' : 'off'}
+        onPick={(choice) => set({ tunnels: choice === 'on' })}
       />
       <ChoiceRow label="Trees" hint="in parks and woods" choices={TREES} value={world.trees} onPick={(trees) => set({ trees })} />
       <ChoiceRow
