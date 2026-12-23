@@ -48,6 +48,7 @@ import {
   type SkylineGeometryBuild,
   type SkylineWall,
 } from '@/world/buildings/buildingSkyline';
+import { createSkylineBlocks, type SkylineBlockCell } from '@/world/buildings/skylineBlocks';
 import { applyLodFade, createLodFadeUniforms, LOD_FADE_BAND, setLodFade, withLodFade } from '@/world/render/lodFade';
 import { createBuildScheduler, type BuildJob } from './buildScheduler';
 import type { LocalPoint, WorldArea, WorldBuilding, WorldData, WorldRailway, WorldRoad } from './types';
@@ -1770,6 +1771,14 @@ export function createThreeWorld(
   const skylineMaterials = [skylineMaterial, skylineFadeMaterial, nearSkylineMaterial];
   for (const material of skylineMaterials) sharedMaterials.add(material);
   const skylineMeshes = new Map<number, SkylineEntry>();
+  /** The cells only the skyline covers, a block to a draw once they stand still. */
+  const skylineBlockGroup = new THREE.Group();
+  skylineBlockGroup.name = 'world:skyline-blocks';
+  scene.add(skylineBlockGroup);
+  const skylineBlocks = createSkylineBlocks(skylineBlockGroup, skylineMaterial);
+  function* skylineBlockCells(): Generator<SkylineBlockCell, void, void> {
+    for (const { cx, cz, mesh } of skylineMeshes.values()) if (mesh?.visible && mesh.material === skylineMaterial) yield { cx, cz, mesh };
+  }
   let skylineEpoch = 0;
   /** A cell's geometry build in progress, kept across pumps when a dense cell has more
    * buildings than fit SKYLINE_GEOMETRY_SLICE_MS: one central-Stockholm cell cost up to
@@ -3054,6 +3063,7 @@ export function createThreeWorld(
     const entry = skylineMeshes.get(key);
     if (!entry) return;
     if (entry.mesh) {
+      skylineBlocks.release(entry.mesh);
       skylineGroup.remove(entry.mesh);
       entry.mesh.geometry.dispose();
     }
@@ -3127,6 +3137,7 @@ export function createThreeWorld(
     if (nearCells.has(cell.key)) applySkylineVisibility();
     else if (mesh) mesh.visible = true;
     if (mesh && mesh.visible) revealFade.reveal(mesh);
+    skylineBlocks.touch();
     return true;
   };
 
@@ -3143,6 +3154,7 @@ export function createThreeWorld(
     // roofs do not jump brightness through the dither while distant skyline stays free.
     const edgeShadows = effective.shadows && effective.shadowTier !== 'performance';
     skylineFadeMaterial.uniforms.uReceiveShadow.value = edgeShadows ? 1 : 0;
+    skylineBlocks.touch();
     for (const [key, entry] of skylineMeshes) {
       if (!entry.mesh) continue;
       if (!nearCells.has(key)) {
@@ -3151,6 +3163,7 @@ export function createThreeWorld(
         entry.mesh.visible = true;
         continue;
       }
+      skylineBlocks.release(entry.mesh);
       const visibleEdge = fade && nearCellOnEdge(entry.cx, entry.cz, nearLodX, nearLodZ, nearLodRadius);
       if (entry.mesh.material !== skylineFadeMaterial) {
         entry.mesh.material = skylineFadeMaterial;
@@ -6270,6 +6283,8 @@ export function createThreeWorld(
       // sidewalks ahead in whatever is left after them.
       if (!busy) {
         pumpSkyline(deadline, true);
+        // One a pump, once no cell is waiting to be built: each is a copy of up to sixteen.
+        if (!missingSkylineQueue.length && !skylineQueue.length) skylineBlocks.settle(skylineBlockCells());
         pumpSidewalksAhead(deadline);
       }
       // The layers a preview has gained this pump came with materials of their own.
@@ -6509,6 +6524,8 @@ export function createThreeWorld(
       clear();
       for (const key of [...skylineMeshes.keys()]) disposeSkylineEntry(key);
       skylineGroup.removeFromParent();
+      skylineBlocks.dispose();
+      skylineBlockGroup.removeFromParent();
       lampCells.clear();
       treeCells.clear();
       propCellGroup.removeFromParent();
