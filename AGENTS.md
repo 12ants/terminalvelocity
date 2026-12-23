@@ -147,7 +147,7 @@ src/
     multiplayer/         the room: Apinator client, interpolation, remote avatars (docs/multiplayer.md)
   world/                 WorldData model, geo, threeWorld, buildScheduler, previewWorld
     providers/           vector tile fetch/decode (worker) and interpretation
-    procedural/          deterministic rule resolver, sample world, presets
+    procedural/          the sample world the shader warm-up draws, stable siting (not wired in yet)
     terrain/             ground height, water, vegetation, tree crowns
     roads/               road style, the road surface, markings, sidewalks, elevation,
                          bridge decks, signals, stops

@@ -142,7 +142,7 @@ describe('storeyGridProfile', () => {
   });
 
   it('keeps the window on a one-storey wall at any height, not only whole metres', () => {
-    // World Editor height rules and mapped heights land between OMT's whole metres; the
+    // The building height setting and mapped heights land between OMT's whole metres; the
     // exact-fit padding then fell a hair short of the window in floating point and the
     // whole house was drawn blank.
     const modules = [residential, ...Object.values(WINDOW_ARCHETYPES)];

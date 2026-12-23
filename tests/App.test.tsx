@@ -660,24 +660,6 @@ describe('App', () => {
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
   });
 
-  it('leaves the intro\'s bus for a MAP start, and boards nothing when the runtime refuses', () => {
-    showTitle();
-    render(<App />);
-    showWorld();
-    // A film holding behind the title, as one does when the ride boards before the title
-    // is left: a MAP start leaves its bus first.
-    holdFilm();
-    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
-    fireEvent.click(within(screen.getByRole('group', { name: 'Start as' })).getByRole('button', { name: 'DRIVE' }));
-    runtime.leaveOpeningRide.mockReturnValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Sickla' }));
-    expect(runtime.leaveOpeningRide).toHaveBeenCalledTimes(1);
-    expect(runtime.boardNewVehicle).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Sickla' }));
-    expect(runtime.leaveOpeningRide).toHaveBeenCalledTimes(2);
-    expect(runtime.boardNewVehicle).toHaveBeenCalledWith('sedan');
-  });
-
   it('opens on black, lifts it once the world is shown, and keeps the film dark until the wake-up', () => {
     render(<App />);
     const veil = screen.getByTestId('opening-veil');

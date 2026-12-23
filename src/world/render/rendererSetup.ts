@@ -1,12 +1,7 @@
 /**
- * The renderer settings the world is authored against, in one place for both renderers
- * that draw it: the game's react-three-fiber Canvas and the World Editor's preview.
- *
- * The editor used to build its own renderer with none of them — no tone mapping, no log
- * depth buffer, a deprecated shadow type — so every colour, sky and night scene in a rule
- * preview was brighter and more clipped than the same world in play, and every surface
- * layered with a DEPTH_BIAS fell back to polygonOffset settings it was never tuned with.
- * An author comparing rules was comparing them under a different grade from the game's.
+ * The renderer settings the world is authored against: tone mapping, the logarithmic depth
+ * buffer every DEPTH_BIAS is tuned under, the shadow type. A renderer built without them
+ * draws every colour, sky and night scene brighter and more clipped than in play.
  */
 import * as THREE from 'three';
 
@@ -16,7 +11,7 @@ import { installSpecularOnlyEnvironment } from './skyEnvironment';
 import { setWorldTextureAnisotropy } from './worldMaterials';
 
 // Part of how the world is drawn, like the grade below, and it has to be in place before
-// either renderer compiles its first program. Both import this module ahead of that.
+// the renderer compiles its first program, which importing this module sees to.
 installShadowEdgeFade();
 installRetroToneMapping();
 installSpecularOnlyEnvironment();
@@ -32,7 +27,7 @@ export const WORLD_EXPOSURE = 1.05;
  */
 export const WORLD_SHADOW_MAP_TYPE = THREE.PCFShadowMap;
 
-/** Far plane of every camera that draws the world, game and World Editor alike. The sky
+/** Far plane of every camera that draws the world. The sky
  * dome (SKY_RADIUS) and the fog are sized inside it, so it has one owner rather than a
  * literal per camera that could drift below the dome and clip it. */
 export const WORLD_CAMERA_FAR = 2_500;
@@ -67,10 +62,3 @@ export function configureWorldOutput(renderer: WorldOutputTarget): void {
   renderer.toneMappingExposure = WORLD_EXPOSURE;
   setWorldTextureAnisotropy(renderer.capabilities.getMaxAnisotropy());
 }
-
-/** Everything a renderer the caller owns outright needs — the World Editor's. */
-export function configureWorldRenderer(renderer: WorldOutputTarget & { shadowMap: { type: THREE.ShadowMapType } }): void {
-  configureWorldOutput(renderer);
-  renderer.shadowMap.type = WORLD_SHADOW_MAP_TYPE;
-}
-

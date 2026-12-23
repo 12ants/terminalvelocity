@@ -101,7 +101,6 @@ import {
   DEFAULT_RENDER_OPTIONS,
   RENDER_QUALITY,
   fogDensityFor,
-  groundCellSizeFor,
   groundGridSpecFor,
   resolveEffectiveRenderQuality,
   shadowQualityFor,
@@ -1355,16 +1354,6 @@ function groundGridKey(ground: number | GroundGridSpec | null): string | null {
   if (ground.tagged) return `osm${ground.outerCellSize}`;
   if (ground.innerCellSize === undefined) return `${ground.outerCellSize}`;
   return `${ground.outerCellSize}x${ground.innerCellSize}z${ground.innerZoom}`;
-}
-
-/**
- * The ground grid a snapshot loaded under these options needs (groundCellSizeFor), or null
- * for none. At Hills 0 the elevation grid is ignored (the flat world, byte for byte), yet
- * every load fetched, decoded and resampled it on the main thread and held the snapshot back
- * until it had.
- */
-export function groundCellFor(options: RenderOptions): number | null {
-  return groundCellSizeFor(options);
 }
 
 /** The nested elevation grid spec a snapshot loaded under these options needs, or null when flat. */
@@ -7417,7 +7406,7 @@ function WorldScene({
       clampPlacementAboveGround(placement, groundHeightAt, CAMERA.groundClearance);
       // Aboard, the bus is not an obstacle to the camera: the boom goes wherever the rig
       // and the player's dials put it, inside the saloon or out through the shell into the
-      // street. It used to be clamped into the cabin (clampPointToCabin), which pinned a
+      // street. It used to be clamped into the cabin, which pinned a
       // pulled-back or swung-round view against the inside of a wall.
       const aboard = cameraSubject.kind === 'rider' && !!bus;
       const followTau = cameraEaseTau(control.camera.responsiveness);
@@ -8123,8 +8112,7 @@ function TerminalVelocityScene({
     <>
       <Canvas
         gl={{
-          // Shared with the World Editor, so a rule preview is graded and depth-layered
-          // like play — see rendererSetup.
+          // The settings the world is authored against: see rendererSetup.
           ...WORLD_RENDERER_PARAMS,
           antialias: canvasAntialias,
           powerPreference: 'high-performance',

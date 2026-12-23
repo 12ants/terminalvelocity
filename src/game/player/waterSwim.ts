@@ -292,26 +292,6 @@ export function swimSurfaceY(waterHeight: number): number {
   return waterHeight - SWIM_ENTER_DEPTH;
 }
 
-/** True once (x, z) is outside every water polygon — `waterHeightAt` returning null is
- * exactly "no water ring contains this point", which is the shore-exit condition. */
-export function isAtShore(
-  x: number,
-  z: number,
-  waterHeightAt: (x: number, z: number) => number | null,
-): boolean {
-  return waterHeightAt(x, z) === null;
-}
-
-/** How long after being ejected the pill must wait before it may re-enter the car —
- * prevents the ejection point (which sits just outside the car) from being close enough
- * that the same "enter vehicle" input immediately puts the player back in a car that is
- * still sinking. */
-export const REENTRY_COOLDOWN_S = 1.5;
-
-export function reentryAllowed(secondsSinceEjection: number): boolean {
-  return secondsSinceEjection >= REENTRY_COOLDOWN_S;
-}
-
 /** How fast the body settles onto the surface it is floating on, in seconds. Slow enough
  * to read as buoyancy lifting it rather than as a snap to a new height. */
 const SWIM_SURFACE_TAU = 0.25;

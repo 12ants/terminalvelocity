@@ -134,12 +134,6 @@ const boxPath = (box: Box): Paths => [[
   { X: Math.round(box.minX * SCALE), Y: Math.round(box.maxZ * SCALE) },
 ]];
 
-/** The part of `paths` inside `box`. */
-export function clipToBox(paths: ClipPaths, box: Box): ClipPaths {
-  if (paths.length === 0) return [];
-  return clipToPaths('intersection', paths, boxPath(box));
-}
-
 /** The paths without the vertices an offset leaves along a straight. What two layers are
  * both cut from has to be cleaned before either is, or the kerb between them is two lines
  * a centimetre apart with the ground showing in the gap. */

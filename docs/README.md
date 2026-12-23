@@ -20,7 +20,7 @@ budget protects. Working agreements and the command reference are in
 | `src/game/places/` | The places round the player: built, made solid, and played in with E (`placeLayer.ts`, `placeState.ts`). |
 | `src/world/` | The `WorldData` model, geo, spatial index, cache, the preview-grid fallback (`previewWorld.ts`), and `threeWorld.ts` (the scene builder) with `buildScheduler.ts`. |
 | `src/world/providers/` | Data sources. `vectorTileSource.ts` fetches, a Web Worker decodes, `maplibreProvider.ts` interprets; `elevationSource.ts` fetches and decodes the Mapterhorn terrain tiles a snapshot stands on. |
-| `src/world/procedural/` | Deterministic procedural rules, presets, project documents, the sample world. |
+| `src/world/procedural/` | The sample world the shader warm-up draws, and stable siting (not wired in yet). |
 | `src/world/terrain/` | Real elevation (`elevation.ts`, Mapterhorn tiles resampled per snapshot), ground height (`terrainHeightAtXZIndexed`), the ground mesh and the lattice drape that lays everything else on it, the ground's colour (`groundTone.ts`) and the patterns over it and the landuse (`surfacePattern.ts`), the grass blades round the player (`grassTufts.ts`, from `grassField.ts` and `grassGround.ts`), water index, vegetation scatter, tree crowns. |
 | `src/world/roads/` | Road style and inclusion, the one road surface the ways on the ground are joined into (`roadSurface.ts`, laid by `roadSurfaceMesh.ts`), its markings and sidewalks, ribbons for what stands on heights of its own, elevation and grade separation, bridge decks, platforms, traffic signals, bus stops. |
 | `src/world/buildings/` | Facade layout and palette, roofs, doors and doorsteps, neon, facade renderer, colliders. |

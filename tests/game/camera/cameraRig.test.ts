@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-  applyCameraSettings, CABIN_CAMERA_BOUNDS, clampPlacementAboveGround, clampPointToCabin,
+  applyCameraSettings, clampPlacementAboveGround, 
   CAMPER_CABIN_RIG, createBoomOcclusionState, FOOT_RIG, GTA_VEHICLE_RIGS, HORSE_RIG, INTERIOR_RIG, MIN_OCCLUDED_BOOM,
   resolveBoomOcclusion, resolveCameraPlacement, resolveCameraSubject, smootherstep, TRAIN_RIG, VEHICLE_RIG,
   type BoomCaster, type CameraSubjectInput,
@@ -12,7 +12,7 @@ import {
 import {
   CAMERA_SETTING_BOUNDS, DEFAULT_CAMERA_SETTINGS, type CameraSettings,
 } from '@/game/camera/cameraSettings';
-import { BUS_FLOOR_Y, BUS_INTERIOR_HALF_LENGTH, computeRiderWorldPosition } from '@/game/vehicles/busModel';
+import { BUS_FLOOR_Y, BUS_INTERIOR_HALF_LENGTH } from '@/game/vehicles/busModel';
 import type { CameraMode } from '@/game/camera/cameraModes';
 
 /** Facing due north in this renderer's convention: forward = (sin h, 0, cos h). */
@@ -191,50 +191,6 @@ describe('resolveCameraSubject', () => {
       .toMatchObject({ kind: 'car', heading: 0.6, rig: VEHICLE_RIG });
     // No bus to ride: there is nothing aboard to frame.
     expect(subject({ busPresent: false }).kind).toBe('car');
-  });
-});
-
-/** Bus-local coordinates of a world point: the inverse of computeRiderWorldPosition. */
-const toBusLocal = (point: THREE.Vector3, busPosition: THREE.Vector3, busHeading: number) => {
-  const dx = point.x - busPosition.x;
-  const dz = point.z - busPosition.z;
-  const cos = Math.cos(busHeading);
-  const sin = Math.sin(busHeading);
-  return { x: dx * cos - dz * sin, y: point.y - busPosition.y, z: dx * sin + dz * cos };
-};
-
-describe('clampPointToCabin', () => {
-  it('keeps the chase camera behind a rear-seat rider inside the saloon, whichever way the bus faces', () => {
-    for (const busHeading of [0, Math.PI / 2, -Math.PI / 2, Math.PI, 0.4]) {
-      const busPosition = at(40, 0.2, -12);
-      const seat = computeRiderWorldPosition(busPosition, busHeading, { x: 0.88, z: -4.35 });
-      const rider = resolveCameraSubject({
-        mode: 'bus', busPhase: 'driving', busPresent: true, cameraMode: 'chase',
-        busHeading, personHeading: 0, blobHeading: 0, horseHeading: 0, carHeading: 0,
-      });
-      const placement = resolveCameraPlacement(
-        'chase', rider.rig, at(seat.x, BUS_FLOOR_Y + 0.2, seat.z), rider.heading,
-      );
-      // Unclamped, 2.2m behind the rear seat is past the back wall.
-      expect(Math.abs(toBusLocal(placement.position, busPosition, busHeading).z)).toBeGreaterThan(BUS_INTERIOR_HALF_LENGTH);
-
-      clampPointToCabin(placement.position, busPosition, busHeading);
-      const local = toBusLocal(placement.position, busPosition, busHeading);
-      expect(Math.abs(local.x)).toBeLessThanOrEqual(1.05 + 1e-9);
-      expect(Math.abs(local.z)).toBeLessThanOrEqual(5.15 + 1e-9);
-      expect(local.y).toBeLessThanOrEqual(CABIN_CAMERA_BOUNDS.maxY + 1e-9);
-      // Still behind the rider, not pushed past them.
-      expect(local.z).toBeLessThan(-4.35);
-    }
-  });
-
-  it('leaves a point that is already inside exactly where it was', () => {
-    const busPosition = at(5, 0, 5);
-    const inside = computeRiderWorldPosition(busPosition, 1.1, { x: 0.3, z: 2 });
-    const point = at(inside.x, 2, inside.z);
-    const before = point.clone();
-    clampPointToCabin(point, busPosition, 1.1);
-    expect(point.distanceTo(before)).toBeLessThan(1e-9);
   });
 });
 

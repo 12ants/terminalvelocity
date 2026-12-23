@@ -12,7 +12,6 @@
 import * as THREE from 'three';
 
 import type { BusPhase } from '@/game/vehicles/busLifecycle';
-import { BUS_FLOOR_Y, BUS_INTERIOR_HALF_LENGTH, BUS_INTERIOR_HALF_WIDTH } from '@/game/vehicles/busModel';
 import type { CameraMode } from './cameraModes';
 import type { CameraSettings } from './cameraSettings';
 import type { GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
@@ -356,50 +355,6 @@ export function clampPlacementAboveGround(
   const ground = groundHeightAt(placement.position.x, placement.position.z, placement.position.y + clearance);
   placement.position.y = Math.max(placement.position.y, ground + clearance);
   return placement;
-}
-
-/**
- * The box, in bus-local metres, a camera following the rider is kept inside. Inset from
- * the saloon's walls so the near plane (0.1m) never reaches through a wall face, and
- * under the roof with the same margin. Measured from the bus body's origin, whose height
- * is the road it is standing on.
- */
-export const CABIN_CAMERA_BOUNDS = {
-  halfWidth: BUS_INTERIOR_HALF_WIDTH - 0.15,
-  halfLength: BUS_INTERIOR_HALF_LENGTH - 0.15,
-  minY: BUS_FLOOR_Y + 0.3,
-  maxY: BUS_FLOOR_Y + 2.2,
-} as const;
-
-/**
- * Pulls a world point back inside the saloon of a bus at `busPosition` facing
- * `busHeading`, in place. No longer applied to the chase camera, which may leave the bus
- * (2026-10-31); kept as the definition of the cabin's camera-safe box.
- *
- * INTERIOR_RIG's boom is short, but the rider can walk to the back row, 4.35m behind the
- * body's centre, and a 2.2m boom behind that is a metre past the back wall: the camera
- * sat in the street looking at the outside of the bus. Clamped in the bus's own frame
- * (the inverse of computeRiderWorldPosition) rather than in world axes, because the
- * cabin is a box only in that frame.
- */
-export function clampPointToCabin(
-  point: THREE.Vector3,
-  busPosition: THREE.Vector3,
-  busHeading: number,
-): THREE.Vector3 {
-  const cos = Math.cos(busHeading);
-  const sin = Math.sin(busHeading);
-  const dx = point.x - busPosition.x;
-  const dz = point.z - busPosition.z;
-  const { halfWidth, halfLength, minY, maxY } = CABIN_CAMERA_BOUNDS;
-  const localX = THREE.MathUtils.clamp(dx * cos - dz * sin, -halfWidth, halfWidth);
-  const localZ = THREE.MathUtils.clamp(dx * sin + dz * cos, -halfLength, halfLength);
-  const localY = THREE.MathUtils.clamp(point.y - busPosition.y, minY, maxY);
-  return point.set(
-    busPosition.x + localX * cos + localZ * sin,
-    busPosition.y + localY,
-    busPosition.z - localX * sin + localZ * cos,
-  );
 }
 
 /**

@@ -109,7 +109,7 @@ const _point: Bounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
 
 /**
  * The water surface height at (x, z), or null where no water polygon covers the point at
- * all — which is exactly the shore-exit condition `isAtShore` tests for.
+ * all, which is how a swimmer has reached the shore.
  *
  * Overlapping polygons (a bay drawn over the sea it opens into is the common case) resolve
  * to the *highest* surface: that is the sheet actually drawn on top at that point, so it is

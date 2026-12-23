@@ -7,11 +7,11 @@ const rootMock = vi.hoisted(() => {
 
 vi.mock('react-dom/client', () => ({ createRoot: rootMock.createRoot }));
 
-import { createTerminalVelocityRuntime, groundCellFor, groundGridFor, resolveWorldData, snapshotCacheKey, worldCacheKey } from '@/game/terminalVelocityRuntime';
-import { COARSE_ELEVATION_CELL_SIZE, COARSE_INNER_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE, LOW_ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
+import { createTerminalVelocityRuntime, groundGridFor, resolveWorldData, snapshotCacheKey, worldCacheKey } from '@/game/terminalVelocityRuntime';
+import { COARSE_ELEVATION_CELL_SIZE, ELEVATION_CELL_SIZE } from '@/world/terrain/elevation';
 import { resetAreaManifestCache } from '@/world/providers/areaManifestCache';
 import { START_LOCATION } from '@/game/config';
-import { applyQualityPreset, DEFAULT_RENDER_OPTIONS } from '@/world/render/renderOptions';
+import { DEFAULT_RENDER_OPTIONS } from '@/world/render/renderOptions';
 
 type SceneReady = (api: {
   applySource: ReturnType<typeof vi.fn>;
@@ -104,18 +104,6 @@ describe('the ground a snapshot is loaded with', () => {
   const withHills = (elevation: number) => ({
     ...DEFAULT_RENDER_OPTIONS,
     terrain: { ...DEFAULT_RENDER_OPTIONS.terrain, elevation },
-  });
-
-  it('asks for the real ground only when Hills is up, on the grid the ground detail asks for', () => {
-    expect(groundCellFor(withHills(0))).toBeNull();
-    expect(groundCellFor({ ...withHills(0), groundDetail: 'fine' })).toBeNull();
-    expect(groundCellFor({ ...withHills(1), groundDetail: 'coarse' })).toBe(COARSE_ELEVATION_CELL_SIZE);
-    expect(groundCellFor({ ...withHills(1), groundDetail: 'fine' })).toBe(COARSE_INNER_ELEVATION_CELL_SIZE);
-    expect(groundCellFor({ ...withHills(1), groundDetail: 'low' })).toBe(LOW_ELEVATION_CELL_SIZE);
-    // The tiers' presets: Performance and Balanced low, High ultra.
-    expect(groundCellFor(applyQualityPreset(withHills(1), 'performance'))).toBe(LOW_ELEVATION_CELL_SIZE);
-    expect(groundCellFor(applyQualityPreset(withHills(1), 'balanced'))).toBe(LOW_ELEVATION_CELL_SIZE);
-    expect(groundCellFor(applyQualityPreset(withHills(2), 'high'))).toBe(ELEVATION_CELL_SIZE);
   });
 
   it('never files a snapshot under the key a load on other ground reads', () => {

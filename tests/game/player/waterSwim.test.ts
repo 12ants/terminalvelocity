@@ -5,7 +5,6 @@ import {
   CAR_WATER_FULL_SINK_DEPTH,
   CAR_WATER_MIN_SAMPLES_TO_ENTER,
   CAR_WATER_SINKING_TO_SUBMERGED_S,
-  REENTRY_COOLDOWN_S,
   SWIM_ENTER_DEPTH,
   SWIM_MAX_SPEED,
   carFootprintSamples,
@@ -16,8 +15,6 @@ import {
   findEjectionPoint,
   initialCarWaterState,
   initialSwimBody,
-  isAtShore,
-  reentryAllowed,
   settleHeight,
   shouldEjectOccupant,
   stepCarWaterState,
@@ -186,29 +183,6 @@ describe('swim bounds', () => {
     // Wading, the body stands on the implied bed; at SWIM_ENTER_DEPTH its feet are that
     // far under. Matching the two is what makes the changeover a lift-off, not a pop.
     expect(swimSurfaceY(10)).toBeCloseTo(10 - SWIM_ENTER_DEPTH, 6);
-  });
-});
-
-describe('isAtShore', () => {
-  it('is true once the swimmer is outside any water polygon', () => {
-    const waterHeightAt = () => null;
-    expect(isAtShore(0, 0, waterHeightAt)).toBe(true);
-  });
-
-  it('is false while still over water', () => {
-    const waterHeightAt = () => 1.2;
-    expect(isAtShore(0, 0, waterHeightAt)).toBe(false);
-  });
-});
-
-describe('reentryAllowed', () => {
-  it('blocks re-entering the car immediately after ejection', () => {
-    expect(reentryAllowed(0)).toBe(false);
-    expect(reentryAllowed(REENTRY_COOLDOWN_S - 0.01)).toBe(false);
-  });
-
-  it('allows re-entry once the cooldown has elapsed', () => {
-    expect(reentryAllowed(REENTRY_COOLDOWN_S + 0.01)).toBe(true);
   });
 });
 

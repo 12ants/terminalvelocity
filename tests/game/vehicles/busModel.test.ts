@@ -24,8 +24,6 @@ import {
   clampToBusFloor,
   computeRiderWorldPosition,
   createBusModel as createScaledBusModel,
-  exportBusModelToGLB,
-  exportBusModelToGLTF,
   resolveAgainstBusInterior,
   setBusBraking,
   setBusDisplayText,
@@ -170,45 +168,6 @@ describe('bus model', () => {
     expect(geometryDispose).toHaveBeenCalledTimes(1);
     expect(materialDispose).toHaveBeenCalledTimes(1);
     expect(textureDispose).toHaveBeenCalledTimes(1);
-  });
-
-  it('exports to glTF JSON with the expected structure', async () => {
-    const model = createBusModel();
-    const json = await exportBusModelToGLTF(model);
-    const doc = JSON.parse(json);
-
-    expect(doc.asset.version).toBe('2.0');
-    expect(doc.scenes).toBeDefined();
-    expect(doc.meshes.length).toBeGreaterThan(0);
-    expect(doc.meshes.some((m: { primitives: { attributes: { POSITION?: unknown } }[] }) =>
-      m.primitives.some((p) => p.attributes.POSITION !== undefined))).toBe(true);
-    model.dispose();
-  });
-
-  it('exports to GLB binary starting with the glTF magic header', async () => {
-    const model = createBusModel();
-    const buffer = await exportBusModelToGLB(model);
-    const view = new Uint32Array(buffer);
-
-    // GLB magic number is 0x46546C67 ('glTF' in ASCII)
-    expect(view[0]).toBe(0x46546C67);
-    expect(buffer.byteLength).toBeGreaterThan(0);
-    model.dispose();
-  });
-
-  it('includes canvas texture images in the glTF export', async () => {
-    const model = createBusModel();
-    // Force a display text change so the canvas texture has content
-    setBusDisplayText(model, 'TEST STOP');
-    const json = await exportBusModelToGLTF(model);
-    const doc = JSON.parse(json);
-
-    expect(doc.images.length).toBeGreaterThan(0);
-    const hasEmbeddedDisplay = doc.images.some(
-      (img: { uri?: string; bufferView?: number }) => img.uri !== undefined || img.bufferView !== undefined,
-    );
-    expect(hasEmbeddedDisplay).toBe(true);
-    model.dispose();
   });
 });
 

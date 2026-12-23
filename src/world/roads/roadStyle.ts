@@ -30,7 +30,7 @@ const MAJOR_KINDS = new Set(['motorway', 'trunk', 'primary', 'secondary']);
  * straight from it, so a set that named only the OSM tags matched nothing but tertiary
  * roads in the real world: every residential street went without furniture. `street` is
  * the provider's own fallback for a way with no class at all. The OSM names stay for the
- * editor's sample world and for fixtures, which still speak raw `highway` tags.
+ * sample world and for fixtures, which still speak raw `highway` tags.
  */
 export const PEDESTRIAN_STREET_KINDS: ReadonlySet<string> = new Set([
   'minor', 'street', 'residential', 'living_street', 'unclassified', 'tertiary',

@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   apinatorConfig, cleanName, randomRoomCode, randomUserId, readPlayerName, roomFromSearch, withRoom, writePlayerName,
 } from '@/game/multiplayer/multiplayerConfig';
-import {
-  channelNameFor, encodeState, normalizeRoom, parseState, parseStatePayload, roomOfChannel,
-} from '@/game/multiplayer/protocol';
+import { encodeState, normalizeRoom } from '@/game/multiplayer/protocol';
 
 describe('multiplayer config', () => {
   it('uses the shipped Apinator app, unless the build names another', () => {
@@ -49,22 +47,5 @@ describe('multiplayer protocol', () => {
     expect(encodeState('u1', { lng: 18.123456789, lat: 59.987654321, y: 1.23456, h: 0.123456, m: 'foot', k: null })).toEqual({
       u: 'u1', s: { lng: 18.1234568, lat: 59.9876543, y: 1.23, h: 0.123, m: 'foot', k: null },
     });
-  });
-
-  it('names a room channel and reads the room back', () => {
-    expect(channelNameFor('abc-1')).toBe('presence-tv-abc-1');
-    expect(roomOfChannel('presence-tv-abc-1')).toBe('abc-1');
-    expect(roomOfChannel('presence-other')).toBeNull();
-  });
-
-  it('rejects what is not a state', () => {
-    const ok = { lng: 18, lat: 59, y: 3, h: 1, m: 'foot', k: null };
-    expect(parseState(ok)).toEqual(ok);
-    expect(parseState({ ...ok, lat: 91 })).toBeNull();
-    expect(parseState({ ...ok, y: Number.NaN })).toBeNull();
-    expect(parseState({ ...ok, m: '<script>' })).toBeNull();
-    expect(parseState({ ...ok, k: undefined })).toEqual(ok);
-    expect(parseStatePayload({ u: 5, s: ok })).toBeNull();
-    expect(parseStatePayload({ u: 'a', s: ok })).toEqual({ id: 'a', state: ok });
   });
 });

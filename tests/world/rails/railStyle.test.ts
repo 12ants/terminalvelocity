@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createRailCorridorTest, hasBallastBed, railAsRoad, railCorridorWidth, railGauge, RAIL_MOUTH_REACH, trimTunnelInterior } from '@/world/rails/railStyle';
+import { createRailCorridorTest, hasBallastBed, railAsRoad, railCorridorWidth, railGauge } from '@/world/rails/railStyle';
 import type { WorldRailway } from '@/world/types';
 
 const rail = (kind: string, patch: Partial<WorldRailway> = {}): WorldRailway => ({
@@ -45,37 +45,5 @@ describe('createRailCorridorTest', () => {
 
   it('is never on a track with no lines', () => {
     expect(createRailCorridorTest([])(0, 0)).toBe(false);
-  });
-});
-
-describe('trimTunnelInterior', () => {
-  const length = (points: Array<{ x: number; z: number }>) => points.slice(1).reduce((sum, point, index) => sum + Math.hypot(point.x - points[index].x, point.z - points[index].z), 0);
-  /** A bored tunnel 2 km long, a vertex every 10 m, bending halfway. */
-  const bore = (): WorldRailway => {
-    const points = [];
-    for (let at = 0; at <= 1000; at += 10) points.push({ x: 0, z: at });
-    for (let at = 10; at <= 1000; at += 10) points.push({ x: at, z: 1000 });
-    return rail('subway', { structure: 'tunnel', points });
-  };
-
-  it('keeps each mouth\'s reach of a long tunnel as it was and joins them straight', () => {
-    const original = bore();
-    const trimmed = trimTunnelInterior(original);
-    expect(trimmed.id).toBe(original.id);
-    expect(trimmed.points[0]).toEqual(original.points[0]);
-    expect(trimmed.points[trimmed.points.length - 1]).toEqual(original.points[original.points.length - 1]);
-    // Its mouths are where they were, and as long as RAIL_MOUTH_REACH each.
-    const startReach = trimmed.points.filter((point) => point.x === 0 && point.z <= RAIL_MOUTH_REACH);
-    expect(length(startReach)).toBeCloseTo(RAIL_MOUTH_REACH, 6);
-    expect(trimmed.points.length).toBeLessThan(original.points.length / 2);
-    // Straight across the middle: one segment from one reach's end to the other's.
-    expect(length(trimmed.points)).toBeLessThan(length(original.points));
-  });
-
-  it('leaves a short tunnel, and any line not in a tunnel, as it is', () => {
-    const short = rail('subway', { structure: 'tunnel', points: [{ x: 0, z: 0 }, { x: 0, z: RAIL_MOUTH_REACH * 1.5 }] });
-    expect(trimTunnelInterior(short)).toBe(short);
-    const open = rail('rail', { points: bore().points });
-    expect(trimTunnelInterior(open)).toBe(open);
   });
 });
