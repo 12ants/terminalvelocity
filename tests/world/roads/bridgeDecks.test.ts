@@ -104,6 +104,26 @@ describe('deck sheets', () => {
     expect(short.filter((point) => point.lift >= RAILING_MIN_LIFT)).toEqual([]);
   });
 
+  it('keeps a footway in the deck it runs along where the last of it is half a metre off', () => {
+    // Slussen's: level with the street all the way but for its last few metres.
+    const footway: DeckWay = {
+      ...deck('footway', [{ x: -60, z: 7 }, { x: 60, z: 7 }], 6, 6, 2), footway: true,
+      heightAt: (along) => 6 + Math.max(0, along - 115) * 0.1,
+    };
+    expect(plan([deck('street', [{ x: -60, z: 0 }, { x: 60, z: 0 }], 6), footway])).toHaveLength(1);
+  });
+
+  it('gives decks that carry each other on one railing, whichever comes first', () => {
+    const far = deck('b-far', [{ x: 0, z: 0 }, { x: 60, z: 0 }], 6.25);
+    const near = deck('a-near', [{ x: -60, z: 0 }, { x: 0, z: 0 }], 6);
+    // Kept out of one sheet by a way that passes over the one and beside the other.
+    const over = deck('over', [{ x: -30, z: -60 }, { x: -30, z: 60 }], 12);
+    for (const ways of [[far, near, over], [over, near, far]]) {
+      const leads = plan(ways).filter((sheet) => sheet.ways.some((way) => way.road.id !== 'over')).map((sheet) => sheet.lead.id);
+      expect(new Set(leads)).toEqual(new Set(['a-near']));
+    }
+  });
+
   it('keeps a way apart from one it crosses over', () => {
     const sheets = plan([
       deck('low', [{ x: -60, z: 0 }, { x: 60, z: 0 }], 2),
@@ -240,7 +260,30 @@ describe('deck sheets', () => {
       }
       const across = sheets.flatMap((sheet) => sheet.railingLines.flat())
         .filter((point) => Math.abs(point.x - cut) < 0.45 && point.z > 7.5 && point.z < 12.5);
-      for (const point of across) expect(point.lift).toBe(0);
+      // Along the edges, right up to the cut from either side: none turns across the road.
+      expect(across.length).toBeGreaterThan(0);
+      for (const point of across) expect(Math.abs(point.z - 10)).toBeGreaterThan(1);
+    });
+
+    it('has no wall across the road at the cut, and the deck run on under the other instead', () => {
+      const sheets = plan([main(), slip()]);
+      const cut = -150 + sheets.flatMap((sheet) => sheet.ways).find((way) => way.stretch?.cutStart)!.stretch!.from;
+      let tongues = 0;
+      for (const { geometry } of sheets) {
+        const position = geometry.getAttribute('position');
+        const normal = geometry.getAttribute('normal');
+        const index = geometry.getIndex()!;
+        for (let at = 0; at < index.count; at += 3) {
+          const corners = [0, 1, 2].map((corner) => index.getX(at + corner));
+          const mean = (of: (vertex: number) => number) => (of(corners[0]) + of(corners[1]) + of(corners[2])) / 3;
+          const z = mean((vertex) => position.getZ(vertex));
+          if (corners.some((vertex) => Math.abs(position.getX(vertex) - cut) > 0.5) || z < 8 || z > 12) continue;
+          // Lit as a floor, so drawn as asphalt: a wall is drawn as concrete.
+          expect(Math.abs(mean((vertex) => normal.getY(vertex)))).toBeGreaterThan(0.9);
+          tongues += 1;
+        }
+      }
+      expect(tongues).toBeGreaterThan(0);
     });
 
     it('is planned the same again out of the cache', () => {

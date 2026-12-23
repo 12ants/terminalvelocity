@@ -298,6 +298,28 @@ describe('lineRailingSectionsJob', () => {
   });
 });
 
+describe('a parapet where decks meet', () => {
+  const at = (x: number, joint = false) => ({ x, y: 6, z: 0, lift: 6, ...(joint ? { joint } : {}) });
+  const run = (line: ReturnType<typeof at>[], open: (x: number) => boolean) => {
+    const job = lineRailingSectionsJob([line], 1.2, open);
+    let step = job.next();
+    while (!step.done) step = job.next();
+    return step.value;
+  };
+
+  it('stands right up to the joint, though the next deck begins underfoot there', () => {
+    const next = (x: number) => x > 29.9;
+    const far = (sections: RailingSection[]) => Math.max(...sections.flatMap(({ a, b }) => [a.x, b.x]));
+    expect(far(run([at(0), at(30, true)], next))).toBeCloseTo(30, 6);
+    expect(far(run([at(0), at(30)], next))).toBeLessThan(29);
+  });
+
+  it('leaves out a block or two standing alone between two openings', () => {
+    expect(run([at(0), at(30)], (x) => x < 13 || x > 17)).toEqual([]);
+    expect(run([at(0), at(30)], (x) => x < 8).length).toBeGreaterThan(0);
+  });
+});
+
 describe('railingLookFor', () => {
   const looks = (kind: string) => Array.from({ length: 200 }, (_, index) => railingLookFor(`${kind}-${index}`, kind));
 

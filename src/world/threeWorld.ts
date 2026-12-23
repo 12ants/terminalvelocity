@@ -3909,7 +3909,7 @@ export function createThreeWorld(
         if (railing.length) {
           // Near any of its ways: tested by one, a sheet whose first way lay out of reach
           // lost its whole parapet, the spans by the player included.
-          railings.push({ road, look: railingLookFor(road.id, road.kind), sections: railing, along: sheet.ways.map((way) => way.points) });
+          railings.push({ road, look: railingLookFor(sheet.lead.id, sheet.lead.kind), sections: railing, along: sheet.ways.map((way) => way.points) });
         }
         yield;
       }

@@ -231,6 +231,18 @@ describe('platform lines', () => {
     // The open one, and the one in a tunnel, stay paths; the open one says it is a platform.
     expect(roads.map((road) => road.platform ?? false)).toEqual([true, true]);
   });
+
+  it('leaves out a platform a main road runs over, unless a track runs by it', () => {
+    const ring: [number, number][] = [[18.1, 59.3], [18.1006, 59.3], [18.1006, 59.3001], [18.1, 59.3001], [18.1, 59.3]];
+    const across: [number, number][] = [[18.1003, 59.299], [18.1003, 59.301]];
+    const road = (kind: string) => ({ ...way(2, across), properties: { class: kind } });
+    const track = { ...way(3, [[18.1, 59.30005], [18.1006, 59.30005]]), properties: { class: 'rail', subclass: 'subway' } };
+    const kept = (...more: Parameters<typeof normalizeMapLibreFeatures>[0]) => (
+      normalizeMapLibreFeatures([way(1, ring), ...more], { lng: 18.1, lat: 59.3 }).plazas?.length ?? 0);
+    expect(kept(road('motorway'))).toBe(0);
+    expect(kept(road('service'))).toBe(1);
+    expect(kept(road('motorway'), track)).toBe(1);
+  });
 });
 
 describe('piers', () => {

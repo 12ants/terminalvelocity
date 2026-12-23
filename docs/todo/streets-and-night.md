@@ -18,6 +18,9 @@ From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
   kerb. Still none: a lowered kerb across a driveway, which cuts the sidewalk instead.
 - ~~**Sidewalks on bridge decks**~~ Done 2026-11-17: the inner 1.6 m of a street's sheet,
   a kerb over it, from the line the ground's sidewalk now stops on.
+- **Lane lines through a merge** stop and start at each mapped way, so a slip road joining a
+  deck has a gap in its lines and a stub beside it (Gullmarsplan,
+  [log](../logs/2026-12-22-footways-on-their-bridges.md)).
 - ~~**Keep sidewalks off water and out of buildings**~~ (2026-11-16). Measured and left
   alone 2026-11-17: water is noise and the paving in footprints is under the walls.
 - ~~**Paved footways in the city.**~~ Done (2026-11-07), per way by built-up density
