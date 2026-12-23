@@ -138,7 +138,7 @@ const NETWORK_TEMPLATE = 'https://tiles.invalid/{z}/{x}/{y}.pbf';
 /** The x 9019/9020 tile edge. */
 const SEAM_LNG = 18.193359375;
 /** A vertex of Värmdöleden's westbound carriageway in Skuru, east of the seam. */
-const SKURU: LngLat = { lng: 18.205091, lat: 59.316224 };
+const SKURU: LngLat = { lng: 18.205301, lat: 59.31621 };
 /** A vertex of Saltsjöbadsleden's outbound (eastbound) carriageway, 44m from the start. */
 const SALTSJOBADSLEDEN_OUTBOUND: LngLat = { lng: 18.214436, lat: 59.292751 };
 

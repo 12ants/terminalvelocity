@@ -68,6 +68,16 @@ describe('deck sheets', () => {
     for (const point of rail) expect(point.lift).toBeGreaterThanOrEqual(RAILING_MIN_LIFT);
   });
 
+  it('leaves two level bridges with an open gap between them two, and paves nothing across it', () => {
+    // Kerbs 4.3m apart at one end and 8m at the other: the closing would fill the near end.
+    const sheets = plan([
+      deck('east', [{ x: -60, z: 0 }, { x: 60, z: 0 }], 6),
+      deck('west', [{ x: 60, z: 18 }, { x: -60, z: 14.3 }], 6),
+    ]);
+    expect(sheets).toHaveLength(2);
+    for (const sheet of sheets) expect(topAt(sheet.geometry, -50, 7.2)).toBeNull();
+  });
+
   it('turns the slab\'s sides and underside away from the sky, where the shader draws concrete, kept or not', () => {
     const cache = createDeckSheetCache();
     const ways = () => [deck('span', [{ x: -60, z: 0 }, { x: 60, z: 0 }], 6)];

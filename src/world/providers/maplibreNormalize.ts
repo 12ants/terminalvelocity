@@ -29,6 +29,7 @@ import { normalizeBuildingAppearance } from '@/world/normalizeAppearance';
 import { dropOverlappingBuildings, dropOverlappingBuildingsJob } from '@/world/buildings/buildingDuplicates';
 import { settleBuildingParts, settleBuildingPartsJob } from '@/world/buildings/buildingParts';
 import { normalizeRoadStructure } from '@/world/roads/roadElevationProfile';
+import { roundRoadBendsJob } from '@/world/roads/roadCurves';
 import { planPlaces, planPlacesJob } from '@/world/places/placeSites';
 import { unionToPolygonsExact } from '@/world/roads/polygonOps';
 import type { MapLibreFeature } from './vectorTileDecoder';
@@ -545,7 +546,8 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
       id: pieceIndex ? `${id}:${lineIndex}:${pieceIndex}` : `${id}:${lineIndex}`,
       kind,
       width,
-      points: smoothPolyline(piece.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat }))),
+      // As the map has them: rounded once every tile is in (roundRoadBendsJob).
+      points: piece.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat })),
       structure,
       layer,
       ...(oneway === 1 || oneway === -1 ? { oneway } : {}),
@@ -712,6 +714,8 @@ export function normalizeMapLibreFeatures(features: MapLibreFeature[], origin: L
   features.forEach((feature, index) => absorbFeature(acc, feature, index, origin));
   const join = joinLandusePiecesJob(acc);
   while (!join.next().done) { /* no frames to spread it over */ }
+  const round = roundRoadBendsJob(acc.roads);
+  while (!round.next().done) { /* nor here */ }
   const finished = finishAccumulator(acc);
   const { places, buildings } = planPlaces(finished);
   return { ...finished, buildings, places };
@@ -743,6 +747,7 @@ export async function normalizeMapLibreFeaturesInSlices(
   }
   const job = (function* () {
     yield* joinLandusePiecesJob(acc);
+    yield* roundRoadBendsJob(acc.roads);
     return yield* dropOverlappingBuildingsJob(yield* settleBuildingPartsJob(acc.buildings));
   })();
   let step = job.next();

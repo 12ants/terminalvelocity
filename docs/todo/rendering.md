@@ -139,10 +139,11 @@ a `logs/` entry.
     any square on a structure or more than a layer up.
   - ~~**A road into a building passage ends round**~~ Done 2026-11-28: it ends square at the
     passage's mouth (`passageMouths`), where no other street is within reach.
-  - **From the photographs of 2026-12-23** (`logs/2026-12-23-road-edges-and-asphalt.md`): an
-    edge line and its asphalt kink where two ways of different width meet (the slip road at
-    Vikdal); a kerb round a wide bend shows its straight pieces; a deck has
+  - **From the photographs of 2026-12-23** (`logs/2026-12-23-road-edges-and-asphalt.md`): a deck has
     no gutter along its kerbs.
+  - **A way that passes through another's bend end** keeps its corner: `roadCurves.ts` rounds
+    a node only where no carriageway goes through it. The spiral ramp in Sickla lands on
+    itself in a crumpled wall, before and after the bends were rounded.
   - **Gravel and asphalt are two layers.** A gravel path beside a street is not joined to
     it, and ends square on the kerb.
   - **Tunnels, cuttings and footbridges are still ribbons** of their own, overlapping at

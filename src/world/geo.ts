@@ -308,7 +308,7 @@ export function withinLocalCorridor(point: LocalPoint, from: LocalPoint, to: Loc
  * driving distance, and comfortably above the sub-degree wobble that tile coordinate
  * quantization puts into an otherwise dead-straight street.
  */
-const SMOOTH_CORNER_THRESHOLD = Math.cos(0.08);
+const SMOOTH_CORNER_THRESHOLD = 0.08;
 
 /**
  * Corner-cutting (Chaikin, applied per vertex rather than per edge): a vertex that turns
@@ -331,35 +331,43 @@ const SMOOTH_CORNER_THRESHOLD = Math.cos(0.08);
  */
 export function smoothPolyline(points: LocalPoint[], passes = 2): LocalPoint[] {
   let current = points;
-  for (let pass = 0; pass < passes; pass += 1) {
-    if (current.length < 3) break;
-    const smoothed: LocalPoint[] = [current[0]];
-    for (let index = 1; index < current.length - 1; index += 1) {
-      const previous = current[index - 1];
-      const vertex = current[index];
-      const next = current[index + 1];
-      const inX = vertex.x - previous.x;
-      const inZ = vertex.z - previous.z;
-      const outX = next.x - vertex.x;
-      const outZ = next.z - vertex.z;
-      const inLength = hypot2(inX, inZ);
-      const outLength = hypot2(outX, outZ);
-      // A zero-length edge has no direction to compare, so there is no corner to cut.
-      const straight = inLength < 1e-9 || outLength < 1e-9
-        || (inX * outX + inZ * outZ) / (inLength * outLength) >= SMOOTH_CORNER_THRESHOLD;
-      if (straight) {
-        smoothed.push(vertex);
-        continue;
-      }
-      smoothed.push(
-        { x: vertex.x - inX * 0.25, z: vertex.z - inZ * 0.25 },
-        { x: vertex.x + outX * 0.25, z: vertex.z + outZ * 0.25 },
-      );
-    }
-    smoothed.push(current[current.length - 1]);
-    current = smoothed;
-  }
+  for (let pass = 0; pass < passes; pass += 1) current = cutCorners(current, turnsEnough);
   return current;
+}
+
+const turnsEnough = (_inLength: number, _outLength: number, turn: number) => turn > SMOOTH_CORNER_THRESHOLD;
+
+/** One pass of `smoothPolyline`, over the vertices `worthCutting` picks by the lengths of
+ * the edges into and out of each and the angle it turns by, in radians. */
+export function cutCorners(
+  points: LocalPoint[],
+  worthCutting: (inLength: number, outLength: number, turn: number) => boolean,
+): LocalPoint[] {
+  if (points.length < 3) return points;
+  const smoothed: LocalPoint[] = [points[0]];
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const previous = points[index - 1];
+    const vertex = points[index];
+    const next = points[index + 1];
+    const inX = vertex.x - previous.x;
+    const inZ = vertex.z - previous.z;
+    const outX = next.x - vertex.x;
+    const outZ = next.z - vertex.z;
+    const inLength = hypot2(inX, inZ);
+    const outLength = hypot2(outX, outZ);
+    // A zero-length edge has no direction to compare, so there is no corner to cut.
+    if (inLength < 1e-9 || outLength < 1e-9
+      || !worthCutting(inLength, outLength, Math.abs(Math.atan2(inX * outZ - inZ * outX, inX * outX + inZ * outZ)))) {
+      smoothed.push(vertex);
+      continue;
+    }
+    smoothed.push(
+      { x: vertex.x - inX * 0.25, z: vertex.z - inZ * 0.25 },
+      { x: vertex.x + outX * 0.25, z: vertex.z + outZ * 0.25 },
+    );
+  }
+  smoothed.push(points[points.length - 1]);
+  return smoothed;
 }
 
 /** Unweighted centroid of a ring's vertices — good enough to test a building footprint
