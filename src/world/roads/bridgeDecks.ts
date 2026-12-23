@@ -41,6 +41,7 @@ import {
   bufferPolylines,
   differencePaths,
   intersectPaths,
+  isSmallHole,
   offsetPaths,
   outlineProbe,
   polygonArea,
@@ -50,7 +51,7 @@ import {
   type ClipPaths,
   type Polygon,
 } from './polygonOps';
-import { CLOSE_RADIUS, pointInPolygons } from './roadSurface';
+import { CLOSE_RADIUS, ISLAND, pointInPolygons } from './roadSurface';
 import { triangulateOnGroundJob } from './roadSurfaceMesh';
 import { buildSidewalkPieceJob, KERB_HEIGHT, type SidewalkPiece } from './sidewalks';
 import type { LocalPoint, WorldRoad } from '@/world/types';
@@ -203,6 +204,10 @@ export function createDeckSheetCache(): DeckSheetCache {
   return { sheets: new Map() };
 }
 
+/** A small hole whose rim is within this of level is paved over, metres: past it the two
+ * ways round it are on their way apart, and the paving between would be a bank. */
+const SCRAP_LEVEL = 0.8;
+
 /** FNV-1a over whole millimetres, as finely as anything a sheet is built from differs. */
 function signatureMixer() {
   let hash = 0x811c9dc5;
@@ -264,6 +269,29 @@ function closestAlong(points: readonly LocalPoint[], x: number, z: number): { al
     walked += length;
   }
   return best;
+}
+
+/** Length of a way's end its grade there is measured over, metres. */
+const END_GRADE_REACH = 2;
+/** How far past its end a way still has a say in its sheet's height, metres. */
+const END_SAY = 4;
+
+/** One end of a way: where, how far along, which way is out of it, and its grade that way. */
+interface WayEnd { x: number; z: number; along: number; dx: number; dz: number; grade: number }
+
+function wayEnd({ points, heightAt }: DeckWay, atStart: boolean): WayEnd {
+  const length = lengthOf(points);
+  const end = points[atStart ? 0 : points.length - 1];
+  let inner = end;
+  for (let step = 1; step < points.length && inner === end; step += 1) {
+    const point = points[atStart ? step : points.length - 1 - step];
+    if (hypot2(end.x - point.x, end.z - point.z) > 1e-6) inner = point;
+  }
+  const run = hypot2(end.x - inner.x, end.z - inner.z) || 1;
+  const over = Math.min(END_GRADE_REACH, length);
+  const along = atStart ? 0 : length;
+  const grade = over > 1e-6 ? (heightAt(along, 0) - heightAt(atStart ? over : length - over, 0)) / over : 0;
+  return { x: end.x, z: end.z, along, dx: (end.x - inner.x) / run, dz: (end.z - inner.z) / run, grade };
 }
 
 /** `points` with each vertex inside a straight run in plan left out: the same line, the
@@ -854,6 +882,12 @@ export function* planDeckSheetsJob(
         nearestAcross[at] = across;
       }
     };
+    // Past its end a way goes on at the grade it ends at, and has less of a say the further
+    // on. Held level there with all of its say, it lifted the first metres of the way it
+    // carries on into towards its own end's height: a falling ramp stood up to a tenth over
+    // its profile behind the joint, over the paint on it.
+    const ends = new Map<number, [WayEnd, WayEnd]>();
+    for (const way of inSheet) ends.set(way, [wayEnd(ways[way], true), wayEnd(ways[way], false)]);
     return (x: number, z: number): number => {
       nearestWays.length = 0;
       nearestAlong.length = 0;
@@ -866,8 +900,17 @@ export function* planDeckSheetsJob(
         const half = way.road.width / 2;
         const across = nearestAcross[at];
         // Full at the way's centreline, nothing a reach beyond its kerb.
-        const weight = Math.max(1e-4, 1 - Math.min(1, (Math.abs(across) * half) / (half + reach))) ** 2;
-        total += weight * way.heightAt(nearestAlong[at], Math.max(-1, Math.min(1, across)));
+        let weight = Math.max(1e-4, 1 - Math.min(1, (Math.abs(across) * half) / (half + reach))) ** 2;
+        const along = nearestAlong[at];
+        let height = way.heightAt(along, Math.max(-1, Math.min(1, across)));
+        const [start, finish] = ends.get(nearestWays[at])!;
+        const end = along <= 1e-6 ? start : along >= finish.along - 1e-6 ? finish : null;
+        const past = end ? (x - end.x) * end.dx + (z - end.z) * end.dz : 0;
+        if (end && past > 0) {
+          height += end.grade * past;
+          weight = Math.max(1e-8, weight * (1 - Math.min(1, past / END_SAY)));
+        }
+        total += weight * height;
         weights += weight;
       }
       return weights > 0 ? total / weights : 0;
@@ -1186,6 +1229,16 @@ export function* planDeckSheetsJob(
     const joined = byWidth.size > 1 || landing.length > 0 ? unionPaths(strips) : strips;
     yield;
     const polygons = toPolygons(offsetPaths(joined, -CLOSE_RADIUS));
+    // A scrap of a gap is paved on a deck as it is on the ground (ISLAND): where a slip road
+    // runs close beside the main one it left a hole the size of a car in the middle of the
+    // lanes. Only where the deck round it is level enough to be one surface across it.
+    for (const polygon of polygons) {
+      polygon.holes = polygon.holes.filter((hole) => {
+        if (!isSmallHole(hole, ISLAND)) return true;
+        const rim = hole.map((point) => heightAt(point.x, point.z));
+        return Math.max(...rim) - Math.min(...rim) > SCRAP_LEVEL;
+      });
+    }
     yield;
     // Laid on its ways' heights as the ground's surface is laid on the ground, and cut
     // first across each way at the points its profile is sampled at, where its grade

@@ -444,6 +444,25 @@ export interface DeckChainPart {
  * and each part's pins are held.
  */
 export function fairDeckChain(parts: readonly DeckChainPart[], base: number): RoadElevationSample[][] {
+  // A part's pins are only where a carriageway on the ground meets it, so a pin at a joint
+  // is a junction with the ground there, and holds.
+  return reshapeAsOne(parts, (samples, pinned, kept) => fairDeck(samples, base, pinned, kept));
+}
+
+/**
+ * `parts`, laid end to end, given to `reshape` as the one road they are and cut apart again
+ * where they were: each keeps its own direction and distances. `reshape` is also told where
+ * along the whole each joint is.
+ */
+export function reshapeAsOne(
+  parts: readonly DeckChainPart[],
+  reshape: (
+    samples: RoadElevationSample[],
+    pinned: number[],
+    kept: { from: number; to: number }[],
+    joints: number[],
+  ) => RoadElevationSample[],
+): RoadElevationSample[][] {
   const combined: RoadElevationSample[] = [];
   const pinned: number[] = [];
   const kept: { from: number; to: number }[] = [];
@@ -471,9 +490,7 @@ export function fairDeckChain(parts: readonly DeckChainPart[], base: number): Ro
     ranges.push({ from: offset, to: offset + length, length, reversed: part.reversed });
     offset += length;
   }
-  // A part's pins are only where a carriageway on the ground meets it, so a pin at a joint
-  // is a junction with the ground there, and holds.
-  const faired = fairDeck(combined, base, pinned, kept);
+  const faired = reshape(combined, pinned, kept, ranges.slice(1).map((range) => range.from));
   return ranges.map((range, index) => {
     const own = faired.filter((sample) => sample.distanceAlong >= range.from - 1e-6 && sample.distanceAlong <= range.to + 1e-6);
     const first = parts[index].samples[0].distanceAlong;

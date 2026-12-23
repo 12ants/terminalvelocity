@@ -22,6 +22,7 @@ import { MAJOR_PAVEMENT_WIDTH } from './pavements';
 import type { RoadElevationProfile } from './roadElevationProfile';
 import { getRoadFamily, PAVED_FOOTWAY_KIND, PIER_KIND, roadSurfaceOverride } from './roadStyle';
 import { CLOSE_RADIUS, type SurfaceLayer, type SurfaceWay } from './roadSurface';
+import { taperStretch, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
 /** Within this of its own grade a profiled road is on the ground: clear of the few
@@ -48,6 +49,8 @@ export interface SurfaceWayContext {
   /** How far a sidewalk reaches beyond each kerb of this carriageway at this point of it,
    * metres; 0 where it has a verge instead. */
   pavementAt(road: WorldRoad, point: LocalPoint): number;
+  /** The ends a road draws in from a wider one it carries on from, by road id. */
+  tapers?: ReadonlyMap<string, WidthTaper>;
 }
 
 export interface SurfaceWays {
@@ -119,6 +122,12 @@ export function offGradeSpans(profile: RoadElevationProfile, base: number): Arra
     index = end + 1;
   }
   return spans;
+}
+
+function lengthOf(points: readonly LocalPoint[]): number {
+  let length = 0;
+  for (let index = 1; index < points.length; index += 1) length += Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z);
+  return length;
 }
 
 /** The first `length` metres of `points`. */
@@ -346,8 +355,20 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
         ways.push({ points, halfWidth, layer, pavement: 0 });
         continue;
       }
-      for (const piece of pavedPieces(points, (point) => context.pavementAt(road, point))) {
-        ways.push({ points: piece.points, halfWidth, layer, pavement: piece.pavement });
+      const pieces = pavedPieces(points, (point) => context.pavementAt(road, point));
+      for (const piece of pieces) ways.push({ points: piece.points, halfWidth, layer, pavement: piece.pavement });
+      const taper = context.tapers?.get(road.id);
+      if (!taper) continue;
+      // Only where the run at grade has the way's own end in it: past that, a ribbon does.
+      for (const [wide, end, piece] of [
+        [taper.start, road.points[0], pieces[0]],
+        [taper.end, road.points[road.points.length - 1], pieces[pieces.length - 1]],
+      ] as const) {
+        if (wide === undefined || !piece) continue;
+        const from = end === road.points[0] ? piece.points : piece.points.slice().reverse();
+        if (Math.hypot(from[0].x - end.x, from[0].z - end.z) > SAME_END) continue;
+        const stretch = taperStretch(from, wide, halfWidth, lengthOf(road.points));
+        if (stretch) ways.push({ ...stretch, layer, pavement: piece.pavement });
       }
     }
   }

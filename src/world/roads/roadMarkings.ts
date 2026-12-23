@@ -24,11 +24,14 @@ import * as THREE from 'three';
 
 import { roadRibbonFrames } from './roadRibbon';
 import { getRoadFamily, getRoadStyle, PIER_KIND, ROAD_LANES, roadMarkingLines } from './roadStyle';
+import { taperExtra, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
 /** One carriageway, as the paint sees it. */
 export interface MarkingWay {
   road: WorldRoad;
+  /** Where the way draws in from a wider one (widthTapers.ts): its edge lines follow the kerb. */
+  taper?: WidthTaper;
   /**
    * How far the way stands over the ground `along` it, and its surface height at
    * (`along`, `across` from -1 to 1), which is over (x, z): for a way on heights of its
@@ -243,7 +246,7 @@ export function* planRoadMarkingsJob(
   let painted = 0;
   for (let way = 0; way < ways.length; way += 1) {
     if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
-    const { road, profile } = ways[way];
+    const { road, profile, taper } = ways[way];
     if (!takesMarkings(road, context.drivableTunnels)) continue;
     const lines = roadMarkingLines(getRoadStyle(road.kind).markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
     if (lines.length === 0) continue;
@@ -291,14 +294,17 @@ export function* planRoadMarkingsJob(
       const edge = Math.abs(line.offset) > half - markings.edgeInset - 1e-6 && markings.edgeInset > 0;
       // An edge line is asked about a step outside its kerb; any other where it lies.
       const probe = edge ? (half + EDGE_PROBE) / half * Math.sign(line.offset) : across;
+      /** How much further out an edge line lies `along`, as a share of the half-width. */
+      const outAt = (along: number) => (edge && taper ? taperExtra(taper, half, walked, along) / half * Math.sign(line.offset) : 0);
       const covers: Cover[] = [];
       for (let sample = 0; sample < alongs.length; sample += 1) {
         // Its direction, square to the offset, which is to the left of it.
         const unit = Math.hypot(ox[sample], oz[sample]) || 1;
         const from = Math.max(0, sample - 1);
         const to = Math.min(alongs.length - 1, sample + 1);
+        const out = outAt(alongs[sample]);
         const sign = (xs[to] - xs[from]) * oz[sample] - (zs[to] - zs[from]) * ox[sample] >= 0 ? 1 : -1;
-        covers.push(covered(way, xs[sample] + ox[sample] * probe, zs[sample] + oz[sample] * probe, profile ? profile.liftAt(alongs[sample]) : 0,
+        covers.push(covered(way, xs[sample] + ox[sample] * (probe + out), zs[sample] + oz[sample] * (probe + out), profile ? profile.liftAt(alongs[sample]) : 0,
           (sign * oz[sample]) / unit, (-sign * ox[sample]) / unit));
       }
       const ownDash = line.dashed ? (edge ? 0 : line.offset === 0 && !road.oneway ? markings.centreDash : markings.laneDash) : 0;
@@ -330,8 +336,9 @@ export function* planRoadMarkingsJob(
               const ax = ox[sampleIndex] + (ox[next] - ox[sampleIndex]) * t;
               const az = oz[sampleIndex] + (oz[next] - oz[sampleIndex]) * t;
               const unit = Math.hypot(ax, az) || 1;
-              const x = cx + ax * across;
-              const z = cz + az * across;
+              const reach = across + outAt(at);
+              const x = cx + ax * reach;
+              const z = cz + az * reach;
               const y = heightAt(sampleIndex, across, x, z);
               into.pair(x, y, z, ax / unit, az / unit, line.halfWidth);
             };

@@ -74,18 +74,24 @@ export type SurfacePlanResponse =
   | { id: number; ok: true; sidewalks: PackedPolygons[] }
   | { id: number; ok: false; error: string };
 
+/** Numbers a run has in `meta`: half-width, layer, pavement, points, and the half-width it
+ * ends at, NaN for one that keeps its own. */
+const RUN_META = 5;
+
 export function packRuns(runs: readonly SurfaceWay[]): PackedRuns {
   let points = 0;
   for (const run of runs) points += run.points.length;
-  const meta = new Float64Array(runs.length * 4);
+  const meta = new Float64Array(runs.length * RUN_META);
   const coords = new Float64Array(points * 2);
   let at = 0;
   for (let index = 0; index < runs.length; index += 1) {
     const run = runs[index];
-    meta[index * 4] = run.halfWidth;
-    meta[index * 4 + 1] = LAYERS.indexOf(run.layer);
-    meta[index * 4 + 2] = run.pavement;
-    meta[index * 4 + 3] = run.points.length;
+    const from = index * RUN_META;
+    meta[from] = run.halfWidth;
+    meta[from + 1] = LAYERS.indexOf(run.layer);
+    meta[from + 2] = run.pavement;
+    meta[from + 3] = run.points.length;
+    meta[from + 4] = run.endHalfWidth ?? NaN;
     for (const point of run.points) {
       coords[at++] = point.x;
       coords[at++] = point.z;
@@ -97,13 +103,15 @@ export function packRuns(runs: readonly SurfaceWay[]): PackedRuns {
 function unpackRuns({ meta, coords }: PackedRuns): SurfaceWay[] {
   const runs: SurfaceWay[] = [];
   let at = 0;
-  for (let index = 0; index < meta.length; index += 4) {
+  for (let index = 0; index < meta.length; index += RUN_META) {
     const points: LocalPoint[] = [];
     for (let left = meta[index + 3]; left > 0; left -= 1) {
       points.push({ x: coords[at], z: coords[at + 1] });
       at += 2;
     }
-    runs.push({ points, halfWidth: meta[index], layer: LAYERS[meta[index + 1]], pavement: meta[index + 2] });
+    const run: SurfaceWay = { points, halfWidth: meta[index], layer: LAYERS[meta[index + 1]], pavement: meta[index + 2] };
+    if (!Number.isNaN(meta[index + 4])) run.endHalfWidth = meta[index + 4];
+    runs.push(run);
   }
   return runs;
 }

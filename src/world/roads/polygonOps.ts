@@ -159,6 +159,32 @@ export interface SmallHole {
   roundOver: number;
 }
 
+/** Whether a ring is a hole `small` fills. */
+function isSmallRing(path: ClipPaths[number], area: number, small: SmallHole): boolean {
+  if (area > small.area * SCALE * SCALE) return false;
+  const extent = small.extent * SCALE;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let perimeter = 0;
+  for (let at = 0; at < path.length; at += 1) {
+    const point = path[at];
+    const next = path[(at + 1) % path.length];
+    perimeter += hypot2(next.X - point.X, next.Y - point.Y);
+    if (point.X < minX) minX = point.X;
+    if (point.X > maxX) maxX = point.X;
+    if (point.Y < minY) minY = point.Y;
+    if (point.Y > maxY) maxY = point.Y;
+  }
+  if (maxX - minX > extent || maxY - minY > extent) return false;
+  return area <= small.roundOver * SCALE * SCALE || (4 * Math.PI * area) / (perimeter * perimeter) < small.roundness;
+}
+
+/** `isSmallRing` for a hole in metres: for a surface that has a question of its own to ask
+ * of each hole before it goes. */
+export function isSmallHole(hole: readonly LocalPoint[], small: SmallHole): boolean {
+  const [path] = ringsToPaths([hole]);
+  return isSmallRing(path, Math.abs(pathArea(path)), small);
+}
+
 /**
  * The paths without their small holes. Told from an outline by which way round it runs,
  * which the clipper keeps opposite for the two.
@@ -172,25 +198,8 @@ export function fillSmallHoles(paths: ClipPaths, small: SmallHole): ClipPaths {
     if (Math.abs(area) > Math.abs(largest)) largest = area;
     return area;
   });
-  const limit = small.area * SCALE * SCALE;
-  const extent = small.extent * SCALE;
-  const kept = paths.filter((path, index) => {
-    const area = Math.abs(areas[index]);
-    if (Math.sign(areas[index]) === Math.sign(largest) || area > limit) return true;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    let perimeter = 0;
-    for (let at = 0; at < path.length; at += 1) {
-      const point = path[at];
-      const next = path[(at + 1) % path.length];
-      perimeter += hypot2(next.X - point.X, next.Y - point.Y);
-      if (point.X < minX) minX = point.X;
-      if (point.X > maxX) maxX = point.X;
-      if (point.Y < minY) minY = point.Y;
-      if (point.Y > maxY) maxY = point.Y;
-    }
-    if (maxX - minX > extent || maxY - minY > extent) return true;
-    return area > small.roundOver * SCALE * SCALE && (4 * Math.PI * area) / (perimeter * perimeter) >= small.roundness;
-  });
+  const kept = paths.filter((path, index) => Math.sign(areas[index]) === Math.sign(largest)
+    || !isSmallRing(path, Math.abs(areas[index]), small));
   return kept.length === paths.length ? paths : kept;
 }
 
