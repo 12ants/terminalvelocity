@@ -313,16 +313,14 @@ const FACE_FRAGMENT_SHADER = `
     vec3 frame = vec3(0.05, 0.05, 0.055) * uDaylight;
     vec3 color = mix(frame, lit, face);
     color = mix(color, vec3(0.012), ink);
-    // The lit face loses energy into the fog rather than tinting toward it, as the neon
-    // did: mixed toward the fog colour a distant board would glow brighter in the haze.
-    float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    float emissive = face * (1.0 - ink) * night;
-    vec3 surface = mix(fogColor, color * (1.0 - emissive), transmit);
-    gl_FragColor = vec4(surface + color * emissive * transmit, 1.0);
+    gl_FragColor = vec4(color, 1.0);
 
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+    // Last, as every surface's: the colour comes graded (skyFog.ts), so the haze a lit
+    // board fades into is never brighter than the sky behind it.
+    gl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, exp(-fogDensity * fogDensity * vFogDepth * vFogDepth));
   }
 `;
 

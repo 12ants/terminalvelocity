@@ -921,16 +921,15 @@ ${SCENE_LIGHTING_PARS_GLSL}
       ? shadeRoof(albedo, vWorldNormal, shadowMask)
       : shadeSurfaceWith(albedo, vWorldNormal, shadowMask, vViewPosition, uWallSunResponse, wallNightShare(vSkyPos.y))) + emissive;
     gl_FragColor = vec4(color, 1.0);
-    // Fogged as each tier's own is: a facade before its tone mapping, a MeshStandardMaterial
-    // roof after (Three's fog_fragment comes after colorspace_fragment). Mixed in linear light,
-    // the haze lifted a dark roof into a pale one beside the same roof up close.
-    float fogDepth = -vViewPosition.z;
-    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * fogDepth * fogDepth);
-    if (!roof) gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
-    if (roof) gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
+    // Last, as the near tier's walls and roofs are: the colour comes graded (skyFog.ts).
+    // Mixed in linear light, the haze lifted a dark roof into a pale one beside the same
+    // roof up close.
+    float fogDepth = -vViewPosition.z;
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * fogDepth * fogDepth);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
   }
 `;
 
