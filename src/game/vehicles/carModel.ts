@@ -50,7 +50,7 @@ export interface CarModel {
 
 /** Peak headlight intensity at full night, with a daytime floor so dipped beams remain
  * active in tunnels, under bridges and on shaded walls by day. */
-const HEADLIGHT_INTENSITY = 26;
+const HEADLIGHT_INTENSITY = 32;
 const HEADLIGHT_DAY_FACTOR = 0.55;
 const HEADLIGHT_LENS_EMISSIVE = 1.5;
 const HEADLIGHT_LENS_DAY_FACTOR = 0.75;
@@ -150,7 +150,7 @@ export function createCarModel(): CarModel {
 
   const targets: THREE.Object3D[] = [];
   const headlights = [-0.7, 0.7].map((x, index) => {
-    const light = new THREE.SpotLight(0xffe6bd, 0, 55, Math.PI / 8, 0.5, 1.5);
+    const light = new THREE.SpotLight(0xffe6bd, 0, 55, Math.PI / 8, 0.5, 1);
     light.name = index === 0 ? 'car:headlight-left' : 'car:headlight-right';
     light.position.set(x, 0.92, frontZ);
     // Shadow-casting headlights would mean two more shadow maps rendered every frame,

@@ -1177,7 +1177,7 @@ export function createBusModel(): BusModel {
     addMesh(`bus:headlight-lens-${index}`, lensGeometry, headlightLensMaterial, [x, 1.02, 5.51], false);
     // Warm, wide and soft rather than a hard white cone: an old bus runs tungsten sealed
     // beams, and the pool they lay down is the cosiest thing about driving one at night.
-    const light = new THREE.SpotLight(0xffd6a0, 0, 60, Math.PI / 6, 0.65, 1.5);
+    const light = new THREE.SpotLight(0xffd6a0, 0, 60, Math.PI / 6, 0.65, 1);
     light.name = index === 0 ? 'bus:headlight-left' : 'bus:headlight-right';
     light.position.set(x, 1.02, 5.5);
     light.castShadow = false;
@@ -1721,7 +1721,7 @@ const INTERIOR_PANEL_EMISSIVE = 0.17;
 const INTERIOR_DAY_FLOOR = 0.3;
 /** Marker and tail lamps run with the headlights all day, with brake lamps much brighter
  * when the bus slows for a junction or pulls into a stop. */
-const BUS_HEADLIGHT_PEAK = 34;
+const BUS_HEADLIGHT_PEAK = 38;
 const BUS_HEADLIGHT_DAY_FACTOR = 0.55;
 const HEADLIGHT_LENS_PEAK = 1.2;
 const MARKER_EMISSIVE = 1.1;

@@ -263,6 +263,7 @@ import {
 } from '@/world/render/worldMaterials';
 import {
   applyLampLight,
+  BODY_LAMP_UNIFORMS,
   applySceneLighting,
   createLampLightUniforms,
   setLampPoolNight,
@@ -2403,6 +2404,7 @@ export function createThreeWorld(
     for (const material of roadMaterials.values()) applyLampLight(material.uniforms, lampLight);
     for (const material of skylineMaterials) applyLampLight(material.uniforms, lampLight);
     applyLampLight(lampPoolUniforms, lampLight);
+    applyLampLight(BODY_LAMP_UNIFORMS, lampLight);
     lightPreview();
     if (!sceneLighting) return;
     for (const material of facadeMaterials.values()) applySceneLighting(material, sceneLighting);
@@ -2410,6 +2412,7 @@ export function createThreeWorld(
 
     for (const material of skylineMaterials) applySceneLighting(material, sceneLighting);
     setLampPoolNight(lampPoolUniforms, sceneLighting.nightFactor);
+    setLampPoolNight(BODY_LAMP_UNIFORMS, sceneLighting.nightFactor);
     // Water reflects the sky the dome is drawing, so it has to change when the sky does.
     for (const material of waterMaterials) setWaterSky(material, sceneLighting);
     // The lamps are baked, not simulated: what "switching them on" means is repainting

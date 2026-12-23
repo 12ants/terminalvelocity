@@ -2813,6 +2813,7 @@ function WorldScene({
     nightLightsRef.current = createNightLights({
       scene,
       spotlights: [...carModel.headlights, ...busModel.headlights, flashlight, ...lampRig.lights, ...vehicleLightRig.lights],
+      lamps: lampRig.lights,
       renderer: gl,
       compile: compileFor,
       lit: sceneLighting(control.timeOfDay, SUN_PATH).nightFactor > 0,
@@ -7641,7 +7642,7 @@ function WorldScene({
     if (nightLights) {
       if (worldChanged) nightLights.refresh();
       const torch = control.flashlight || (flashlightRef.current?.intensity ?? 0) > 0.01;
-      if (nightLights.update(nightFactorRef.current > 0 || torch, !behindCurtain)) {
+      if (nightLights.update(nightFactorRef.current > 0 || torch, !behindCurtain, bakedNight)) {
         sys('render', () => `night lights ${nightLights.lit() ? 'in' : 'out of'} the scene`);
         // The lamps' shadow maps are drawn before the first frame that reads them.
         shadowNeedsUpdateRef.current = true;
