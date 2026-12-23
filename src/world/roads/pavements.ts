@@ -74,6 +74,17 @@ const KERB_GRIME = 0.35;
 const TACTILE_DEPTH = 0.6;
 const TACTILE_PITCH = 0.1;
 
+/** A square's bands of slabs (squarePaving.ts): this far apart and this wide, metres. The
+ * bands are what is left of the pattern from afar, so they are as wide as real ones get. */
+const SQUARE_FIELD = 7.2;
+const SQUARE_BAND = 0.6;
+/** Granite setts, metres along and across their rows. */
+const SETT_LENGTH = 0.16;
+const SETT_WIDTH = 0.11;
+/** A square's large slabs, metres along and across their rows. */
+const LARGE_SLAB_LENGTH = 1.2;
+const LARGE_SLAB_WIDTH = 0.6;
+
 const PAVING_VERTEX_PARS = /* glsl */ `
 attribute vec3 aPave;
 attribute float aPaveTactile;
@@ -93,6 +104,10 @@ uniform vec3 uTactileColor;
 uniform vec3 uKerbColor;
 uniform vec3 uEdgeColor;
 uniform vec3 uVergeColor;
+uniform vec3 uSettColor;
+uniform vec3 uLargeSlabColor;
+uniform vec3 uPaleBandColor;
+uniform vec3 uDarkBandColor;
 float pavingHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -114,6 +129,38 @@ float pavingJoint(float coord, float period, float halfWidth) {
   float blur = fwidth(coord);
   return (1.0 - smoothstep(halfWidth, halfWidth + blur, distance)) * (1.0 - smoothstep(0.02, 0.09, blur));
 }
+// A square's paving at 'at', metres in its own frame: fields of setts between bands of pale
+// slabs, or ('large' 1) of large slabs between dark bands. Everything finer than a pixel
+// fades to its own mean, so a square seen across its length neither shimmers nor changes shade.
+vec3 squarePaving(vec2 at, float large) {
+  vec2 blur = fwidth(at);
+  float pixel = max(blur.x, blur.y);
+  vec2 field = floor(at / ${SQUARE_FIELD.toFixed(1)});
+  vec2 fromBand = abs(at - (field + 0.5) * ${SQUARE_FIELD.toFixed(1)});
+  vec2 bands = smoothstep(vec2(${((SQUARE_FIELD - SQUARE_BAND) / 2).toFixed(2)}) - blur * 0.5, vec2(${((SQUARE_FIELD - SQUARE_BAND) / 2).toFixed(2)}) + blur * 0.5, fromBand);
+  float band = mix(max(bands.x, bands.y), ${(1 - (1 - SQUARE_BAND / SQUARE_FIELD) ** 2).toFixed(3)}, smoothstep(${(SQUARE_FIELD * 0.15).toFixed(2)}, ${(SQUARE_FIELD * 0.5).toFixed(2)}, pixel));
+
+  // The stones of a field, every other row half a stone on; a band's are its own slabs.
+  vec2 stone = mix(vec2(${SETT_LENGTH.toFixed(2)}, ${SETT_WIDTH.toFixed(2)}), vec2(${LARGE_SLAB_LENGTH.toFixed(2)}, ${LARGE_SLAB_WIDTH.toFixed(2)}), large);
+  stone = mix(stone, vec2(${SQUARE_BAND.toFixed(2)}), step(0.5, band));
+  vec2 grid = at / stone;
+  grid.x += 0.5 * mod(floor(grid.y), 2.0) * step(band, 0.5);
+  vec2 toJoint = (0.5 - abs(fract(grid) - 0.5)) * stone;
+  float smallest = min(stone.x, stone.y);
+  float near = 1.0 - smoothstep(smallest * 0.2, smallest * 0.6, pixel);
+  float halfJoint = smallest * 0.012 + 0.006;
+  vec2 joints = 1.0 - smoothstep(vec2(halfJoint), vec2(halfJoint) + blur, toJoint);
+
+  vec3 color = mix(mix(uSettColor, uLargeSlabColor, large), mix(uPaleBandColor, uDarkBandColor, large), band);
+  // Each field laid from a batch of stone of its own, each stone its own shade.
+  color *= 1.0 + (pavingHash(field + 3.0) - 0.5) * 0.09 * (1.0 - band);
+  color *= 1.0 + (pavingHash(floor(grid) + 11.0) - 0.5) * mix(0.26, 0.1, max(large, step(0.5, band))) * near;
+  color *= 1.0 - mix(0.34, 0.2, max(large, step(0.5, band))) * max(joints.x, joints.y) * near;
+  // Wear: broad worn and dirty stretches, and stains with an edge to them.
+  float worn = pavingNoise(at / 11.0);
+  float stain = smoothstep(0.62, 0.8, pavingNoise(at / 2.7 + 40.0) * 0.7 + worn * 0.3);
+  return color * (0.88 + 0.24 * worn) * (1.0 - 0.2 * stain);
+}
 `;
 const PAVING_FRAGMENT = /* glsl */ `
 {
@@ -122,7 +169,9 @@ const PAVING_FRAGMENT = /* glsl */ `
   // One coherent world-space XZ frame for all sidewalks, plazas and corners so slabs never
   // warp or flip across intersections or triangles.
   vec2 slabFrame = vPaveWorld;
-  if (vPave.z < 0.5) {
+  if (vPave.z < -1.5) {
+    pavingTint = squarePaving(vPave.xy, step(vPave.z, -2.5));
+  } else if (vPave.z < 0.5) {
     float edgeFade = smoothstep(0.35, 1.0, vPaveBlend);
     vec2 slab = floor(slabFrame / ${SLAB.toFixed(2)});
     float tone = 0.97 + pavingHash(slab) * 0.05;
@@ -163,6 +212,12 @@ const VERGE_BLEND_COLOR = 0x7d8076;
 /** Tactile paving: a shade paler than the slabs, as Stockholm's studded warning slabs are;
  * paler still, it read as a white bar painted along the kerb. */
 const TACTILE_COLOR = 0x928f88;
+/** A square's stones. Over a whole square they come to the pavement's own shade, or it would
+ * glow under its lamps at night. */
+const SETT_COLOR = 0x75726b;
+const LARGE_SLAB_COLOR = 0x7f7c76;
+const PALE_BAND_COLOR = 0x949089;
+const DARK_BAND_COLOR = 0x676562;
 
 /**
  * Lays the paving's slabs, the kerb stones and their joints onto a MeshStandardMaterial or
@@ -179,6 +234,10 @@ export function withPavingPattern<T extends THREE.MeshStandardMaterial | THREE.M
     uEdgeColor: { value: new THREE.Color(EDGE_COLOR) },
     uVergeColor: { value: new THREE.Color(VERGE_BLEND_COLOR) },
     uTactileColor: { value: new THREE.Color(TACTILE_COLOR) },
+    uSettColor: { value: new THREE.Color(SETT_COLOR) },
+    uLargeSlabColor: { value: new THREE.Color(LARGE_SLAB_COLOR) },
+    uPaleBandColor: { value: new THREE.Color(PALE_BAND_COLOR) },
+    uDarkBandColor: { value: new THREE.Color(DARK_BAND_COLOR) },
   };
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);

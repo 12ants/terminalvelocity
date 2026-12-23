@@ -136,7 +136,7 @@ a `logs/` entry.
   - **Squares and platforms** (2026-11-27, `logs/2026-11-27-squares-streets-platforms.md`): the map's
     pedestrian areas are paved with the sidewalk and its platforms raised by their track.
     Still dropped: bridge outlines (`class=bridge`, 140 on the tiles), pier areas (127), and
-    any square on a layer or a structure.
+    any square on a structure or more than a layer up.
   - ~~**A road into a building passage ends round**~~ Done 2026-11-28: it ends square at the
     passage's mouth (`passageMouths`), where no other street is within reach.
   - **From the photographs of 2026-12-23** (`logs/2026-12-23-road-edges-and-asphalt.md`): an
@@ -199,8 +199,9 @@ a `logs/` entry.
 - Twelve places photographed (2026-12-23, `docs/logs/2026-12-23-clean-walls.md`), seen and left:
   - **Woods have a bare floor**: single trees on plain green. Undergrowth, stones or a darker
     ground under the crowns would tie them together.
-  - **Wide squares and yards are one flat colour** (Globen, City Hall's court): no joints, stains
-    or furniture near the player.
+  - **Wide yards are one flat colour** (City Hall's court, part of Globen's): the map gives them
+    no pedestrian area, or one on a structure. The mapped squares are paved since 2026-12-23
+    (`docs/logs/2026-12-23-paved-squares.md`), still with no furniture of their own.
   - **No cloud shadows** on the ground.
 
 - Artworks and trees (2026-12-23, `docs/logs/2026-12-23-artworks-and-trees.md`), still open:
