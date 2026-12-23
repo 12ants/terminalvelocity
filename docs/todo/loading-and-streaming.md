@@ -59,7 +59,7 @@ anything finished moves to [`progress/`](../progress/README.md) and gets a `logs
   ground 2.2-3.1 s, built 6.4-7.6 s (Nacka, SwiftShader, warm). Left: the first preview
   frame of each new layer is 1-3 s under SwiftShader (its buffers and draw routines), paid
   once; the roads-only stage now often passes between preview frames. Water goes in with
-  the landuse, so for that moment the ground carved under it shows as a dip.
+  the landuse, so for that moment the ground has holes where the lakes will be.
 - **A teleport's surfaces are slow in play under SwiftShader** (2026-12-09,
   [log](../logs/2026-12-09-teleport-ground-first.md)): ground in 1.8 s after the data, then
   17 s for the surfaces on the in-play share of a slow software frame. Needs a hardware

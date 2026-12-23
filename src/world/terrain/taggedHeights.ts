@@ -4,7 +4,7 @@
  * flat world at 0.
  *
  * A tag is a height at one point and says nothing of the ground round it, so the hill under
- * it is made up: a smooth rise from the flat, wide enough to drive up. The result is an
+ * it is made up: a gentle foot that gets steeper all the way up to the top. The result is an
  * ordinary elevation grid, so the ground mesh, the roads and the physics stand on it as they
  * do on the surveyed one.
  */
@@ -12,8 +12,8 @@ import type { LocalPoint, WorldArea, WorldHeightTag } from '@/world/types';
 import type { ElevationLattice, WorldElevation } from './elevation';
 import { rasterizeWater } from './waterLattice';
 
-/** Metres of foot per metre of height: 10 makes the steepest part of a hill 15%, which the
- * bus climbs. */
+/** Metres of foot per metre of height. With the rise below, 10 makes a hill 30% just under
+ * its top, 7% halfway out and level at the foot. */
 const HILL_RUN = 10;
 /** A hill's foot at most, metres. Past it a mountain gets steeper instead of wider: a foot
  * wider than the snapshot would lift the ground under a player as its peak streamed in. */
@@ -73,7 +73,9 @@ export function* taggedElevationJob(
         const at = row * columns + column;
         const away = Math.hypot(dc, dr) * cellSize / foot;
         if (away >= 1) continue;
-        const rise = 1 - away * away * (3 - 2 * away);
+        // Steepest at the top, as a rock is: a smoothstep was steepest halfway down and
+        // rounded over the summit.
+        const rise = (1 - away) ** 3;
         const height = tag.ele * rise * Math.min(1, shore[at] / shoreRun);
         // The higher of two hills, not their sum.
         if (height > out[at]) out[at] = height;

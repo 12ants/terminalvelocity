@@ -170,3 +170,24 @@ describe('subtractCutsFromArea', () => {
     expect(subtractCutsFromArea(area, cuts())).toEqual([area]);
   });
 });
+
+describe('the seams of a cut area', () => {
+  it('stay seams, and the edges of the cut are shores', () => {
+    const lake: WorldArea = {
+      id: 'lake', kind: 'lake',
+      rings: [[{ x: 0, z: -50 }, { x: 80, z: -50 }, { x: 80, z: 50 }, { x: 0, z: 50 }]],
+      seams: [[false, true, false, true]],
+    };
+    const [left] = subtractCutsFromArea(lake, cuts());
+    const ring = left.rings[0];
+    const flags = left.seams![0]!;
+    expect(flags).toHaveLength(ring.length);
+    ring.forEach((point, index) => {
+      const next = ring[(index + 1) % ring.length];
+      const onBorder = (point.x === 0 && next.x === 0) || (point.x === 80 && next.x === 80);
+      expect(flags[index]).toBe(onBorder);
+    });
+    // The west border either side of the cutting, and the east one.
+    expect(flags.filter(Boolean)).toHaveLength(3);
+  });
+});

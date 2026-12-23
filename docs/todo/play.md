@@ -83,13 +83,12 @@ a `logs/` entry.
 - Water across seams (`WorldArea.seams`, 2026-10-29) leaves some cases open:
   - **An edge is judged at its middle.** One that runs only partly over another water
     polygon is wholly a shore or wholly a seam, whichever its middle is.
-  - **Two copies of one lake can stand at different heights.** Each takes the tallest
-    ground under its own vertices (`waterSurfaceHeightAtIndexed`), and cut at a seam they
-    no longer share them. No step has shown at the seams rendered.
-- Water polygons are not cut into the terrain: a pond inside a wood is drawn flat at its
-  own height over a mound that does not know it is there. `waterIndex.ts` models a shelving
-  bed for gameplay and the shallows band now shades it, but there is still no bed geometry,
-  so a swimmer looking straight down sees the flat ground plane through the water.
+  - ~~**Two copies of one lake can stand at different heights.**~~ Done 2026-12-23 for the
+    surveyed level (`terrain/waterLevels.ts`). With the landuse relief on, each copy still
+    takes the tallest mound round its own vertices.
+- ~~Water polygons are not cut into the terrain.~~ Done 2026-12-23: the ground is open over
+  them, with a bank and a bed (`terrain/waterOpening.ts`, `waterBasin.ts`). The bed drawn is
+  flat, 1.2 m down, and not the shelving one a body wades on (`waterIndex.ts`).
 - The bus still drives across water: it is autopiloted along a routed path, so the fix
   belongs in routing (a road crossing water without a bridge tag) rather than in a movement
   state. A car in the water also sinks straight down from where it stopped rather than

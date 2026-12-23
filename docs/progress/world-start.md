@@ -22,7 +22,7 @@ Part of the [progress folder](README.md).
   from 613 ms to 59 ms. Tunnel parapets build in slices. An outline its parts cover is left
   to them, and a thin part floating over open ground is left out instead of standing as a
   wall across the street (`buildingParts.ts`: Central's walkways, the London Eye's
-  capsules). Landuse is laid on the ground as carved under water, as the ground mesh is, so
+  capsules). Landuse is opened over water as the ground mesh is, so
   Amsterdam's canals are water again on real ground, and a protected area is no longer drawn
   as a park. A hidden way on a lower layer (a station's passage) no longer lifts the
   streets over it, and the open sea loads as sea instead of the preview grid's city. The

@@ -1532,6 +1532,7 @@ function WorldScene({
    * under rather than re-read while sinking, so the car keeps descending from one datum
    * instead of chasing whichever polygon it happens to drift over. */
   const carSinkSurfaceRef = useRef(0);
+  const carSinkFromRef = useRef(0);
   /** Models spawned from the library this session (see spawnedModel.ts). Decoration, not
    * world data: a rebuild leaves them alone, so the runtime holds them itself. */
   const spawnedModelsRef = useRef<SpawnedModel[]>([]);
@@ -1981,20 +1982,22 @@ function WorldScene({
    *
    * The two are asked together because they are one answer, and the swim decision is the
    * gap between them. Inside a water polygon the standing height is the *implied bed*
-   * (waterIndex.ts) rather than the physics ground: the physics ground is the same flat
-   * plane the streets are on, two centimetres under the sheet, so reading it there would
-   * make every lake in the city ankle-deep and nothing would ever swim. The bed rises to
-   * meet the surface — and therefore the land — at the shoreline, so the two agree
-   * exactly where they meet.
+   * (waterIndex.ts) rather than the physics ground: the physics ground runs on under
+   * the lakes at their level, so reading it there would make every lake in the city
+   * ankle-deep and nothing would ever swim. The bed rises to meet the surface, and
+   * therefore the land, at the shoreline.
    *
-   * That does put a wading body below the rendered ground plane, which is what makes it
-   * disappear from the feet up as it walks out: the plane occludes it in place of the
-   * beach this world has no geometry for.
+   * A road or a deck clear of the surface is dry. The bare ground is not, however high: the
+   * survey carries a quay's height a few metres out over the water beside it, where the
+   * ground is not drawn, and a body would walk on air there.
    */
   const surfaceUnderBody = useCallback((x: number, z: number, feetY = Infinity) => {
     const water = waterSampleAtXZ(x, z, waterIndexRef.current);
     const ground = groundHeightAt(x, z, feetY + 0.3);
-    if (!water || ground > water.surface + 0.1) return { standY: ground, waterY: null as number | null };
+    if (!water) return { standY: ground, waterY: null as number | null };
+    if (ground > water.surface + 0.1 && ground > terrainHeightAtXZIndexed(x, z, terrainIndexRef.current) + 0.01) {
+      return { standY: ground, waterY: null as number | null };
+    }
     // In a tunnel under the lake: dry, on the road.
     const tunnel = worldRef.current?.getTunnelFootprints()?.at(x, z) ?? null;
     if (isUnderTubeRoof(tunnel, terrainHeightAtXZIndexed(x, z, terrainIndexRef.current), feetY)) {
@@ -6377,6 +6380,7 @@ function WorldScene({
 
       if (previousPhase === 'dry' && water.phase === 'entering') {
         carSinkSurfaceRef.current = waterSurfaceAt(car.position.x, car.position.z) ?? car.position.y;
+        carSinkFromRef.current = car.position.y;
       }
       if (shouldEjectOccupant(previousPhase, water.phase) && control.mode === 'car') {
         ejectFromSinkingCarRef.current();
@@ -6386,7 +6390,10 @@ function WorldScene({
         // the group is authoritative again and syncCarBodyFromGroup pins the body to it —
         // which is what lets the car be placed straight down rather than fought for by a
         // suspension that has no ground to push against.
-        car.position.y = carSinkSurfaceRef.current - water.sinkDepth;
+        // From where it stood: beside a quay that is over the surface, and it would drop
+        // the difference in one tick.
+        const sunk = water.sinkDepth / CAR_WATER_FULL_SINK_DEPTH;
+        car.position.y = THREE.MathUtils.lerp(carSinkFromRef.current, carSinkSurfaceRef.current - CAR_WATER_FULL_SINK_DEPTH, sunk);
         // Nose first, as a car with its engine over the front axle goes down.
         car.rotation.x = SINKING_CAR_PITCH * (water.sinkDepth / CAR_WATER_FULL_SINK_DEPTH);
       }

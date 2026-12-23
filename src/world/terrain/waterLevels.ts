@@ -1,0 +1,100 @@
+/**
+ * The height each water polygon of a snapshot is drawn at. The renderer and the water index
+ * (waterIndex.ts) both take it from here, or a swimmer floats off the surface.
+ */
+import { pointInRing, ringBounds } from '@/world/geo';
+import type { WorldArea } from '@/world/types';
+import { waterLevelAt } from './elevation';
+import { waterSurfaceHeightAtIndexed, type TerrainIndex } from './terrain';
+
+/** Metres past a seam the water on its other side is looked for. */
+const BEYOND_SEAM = 0.5;
+/** Two waters of different kinds surveyed further apart than this, metres, are not made level:
+ * a river mapped on into the lake it falls to. */
+const LEVEL_TOLERANCE = 1.5;
+
+/**
+ * The surface heights of `water` over `index`. On surveyed ground the pieces a lake is cut
+ * into (WorldArea.seams) are drawn at one level: each has its own from its own samples, and
+ * the difference was a step along the tile border, a dark line kilometres long across open
+ * water. It is the lowest of theirs. What a sample gets wrong is always too high, a quay or a
+ * cliff beside the water, and not only in the small pieces: the tile of Mälaren west of
+ * Stockholm comes out at 7.8 m where the lake lies at 1.
+ */
+export function waterSurfaceHeights(water: readonly WorldArea[], index: TerrainIndex): Map<WorldArea, number> {
+  const levels = index.elevation ? joinedLevels(water, index.elevation) : null;
+  return new Map(water.map((area) => [area, waterSurfaceHeightAtIndexed(area.rings[0] ?? [], index, levels?.get(area))]));
+}
+
+function joinedLevels(water: readonly WorldArea[], elevation: NonNullable<TerrainIndex['elevation']>): Map<WorldArea, number> {
+  const boxes = new Map(water.map((area) => [area, ringBounds(area.rings[0] ?? [])]));
+  const extent = (area: WorldArea) => {
+    const box = boxes.get(area)!;
+    return (box.maxX - box.minX) * (box.maxZ - box.minZ);
+  };
+  const beyond = (area: WorldArea): Set<WorldArea> => {
+    const found = new Set<WorldArea>();
+    area.seams?.forEach((flags, ringIndex) => flags?.forEach((seam, edge) => {
+      if (!seam) return;
+      const ring = area.rings[ringIndex];
+      const a = ring[edge];
+      const b = ring[(edge + 1) % ring.length];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (length < 1e-6) return;
+      const nx = (-(b.z - a.z) / length) * BEYOND_SEAM;
+      const nz = ((b.x - a.x) / length) * BEYOND_SEAM;
+      for (const side of [1, -1]) {
+        const point = { x: (a.x + b.x) / 2 + nx * side, z: (a.z + b.z) / 2 + nz * side };
+        for (const other of water) {
+          const box = boxes.get(other)!;
+          if (other === area || found.has(other)) continue;
+          if (point.x < box.minX || point.x > box.maxX || point.z < box.minZ || point.z > box.maxZ) continue;
+          if (pointInRing(point, other.rings[0])) found.add(other);
+        }
+      }
+    }));
+    return found;
+  };
+  const neighbours = new Map<WorldArea, Set<WorldArea>>(water.map((area) => [area, new Set()]));
+  for (const area of water) {
+    for (const other of beyond(area)) {
+      neighbours.get(area)!.add(other);
+      neighbours.get(other)!.add(area);
+    }
+  }
+  const bySize = [...water].sort((a, b) => extent(b) - extent(a));
+  /** Each piece's whole water: itself and what of its own kind it runs on into. Not rivers,
+   * which fall along their length. */
+  const wholes = new Map<WorldArea, { pieces: WorldArea[]; level: number }>();
+  for (const first of bySize) {
+    if (wholes.has(first)) continue;
+    const whole = { pieces: [first], level: Infinity };
+    wholes.set(first, whole);
+    for (const piece of whole.pieces) {
+      whole.level = Math.min(whole.level, waterLevelAt(piece.rings[0] ?? [], elevation));
+      if (piece.kind === 'river') continue;
+      for (const other of neighbours.get(piece)!) {
+        if (other.kind !== piece.kind || wholes.has(other)) continue;
+        wholes.set(other, whole);
+        whole.pieces.push(other);
+      }
+    }
+  }
+  // Then what opens into it, a dock or a river's mouth, where that is about as high.
+  const levels = new Map<WorldArea, number>();
+  for (const first of bySize) {
+    if (levels.has(first)) continue;
+    const { level, pieces } = wholes.get(first)!;
+    const joined = [...pieces];
+    for (const piece of pieces) levels.set(piece, level);
+    for (const piece of joined) {
+      for (const other of neighbours.get(piece)!) {
+        const beside = wholes.get(other)!;
+        if (levels.has(other) || Math.abs(beside.level - level) > LEVEL_TOLERANCE) continue;
+        for (const part of beside.pieces) levels.set(part, level);
+        joined.push(...beside.pieces);
+      }
+    }
+  }
+  return levels;
+}

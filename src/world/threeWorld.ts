@@ -138,12 +138,15 @@ import {
 } from '@/world/props/osmProps';
 import { createRevealFade } from '@/world/render/revealFade';
 import { pointInRing, ringBounds, ringCentroid } from './geo';
-import { buildWaterIndex, WATER_SHELF_WIDTH, waterSampleAtXZ } from '@/world/terrain/waterIndex';
+import { createWaterBasin, WATER_BED_DEPTH } from '@/world/terrain/waterBasin';
+import { WATER_SHELF_WIDTH } from '@/world/terrain/waterIndex';
+import { waterSurfaceHeights } from '@/world/terrain/waterLevels';
+import { waterOpeningFor } from '@/world/terrain/waterOpening';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
 import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
-import { buildElevatedGroundJob, carveUnderWaterJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
+import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
 import { splitGeometryByTilesJob } from '@/world/render/splitGeometryJob';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
 import { createRailCorridorTest, hasBallastBed, railAsRoad } from '@/world/rails/railStyle';
@@ -169,7 +172,7 @@ import {
   type CuttingLight,
   type TunnelMaterialKind,
 } from '@/world/roads/tunnelGeometry';
-import { createGroundCuts, planeToWorld, subtractCutsFromArea, subtractCutsJob, type GroundCuts } from '@/world/terrain/groundCuts';
+import { createGroundCuts, openGroundJob, planeToWorld, subtractCutsFromArea, subtractCutsJob, type GroundCuts } from '@/world/terrain/groundCuts';
 import { differenceToPolygons, offsetPaths, ringsToPaths, unionPaths, type Box } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
 import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FogCullEntry } from '@/world/render/fogCull';
@@ -186,7 +189,7 @@ import {
   terrainHeightAtIndexed,
   terrainHeightAtXZIndexed,
   terrainReliefEnvelopeAtXZIndexed,
-  waterSurfaceHeightAtIndexed,
+  WATER_SURFACE_EPSILON,
   type TerrainClearance,
   type TerrainIndex,
 } from '@/world/terrain/terrain';
@@ -863,6 +866,9 @@ const AREA_CHUNK = 8;
  * software WebGL, where this was measured, triangles cost far more than calls. */
 const GROUND_TILES = { tileSize: 512, minTriangles: 1_500 };
 /** Tiles for a landuse polygon cut on the grid. Most are a single tile and stay whole. */
+/** The sheet under everything, seen only past the water the map has: below the beds of the
+ * lakes at sea level (waterBasin.ts), or it would lie over them. */
+const FALLBACK_WATER_Y = WATER_SURFACE_EPSILON - WATER_BED_DEPTH - 0.3;
 const LANDUSE_TILES = { tileSize: 384, minTriangles: 2_000 };
 
 /** Landuse polygons drawn as one mesh: those of one material variant whose pieces centre
@@ -3388,18 +3394,10 @@ export function createThreeWorld(
       );
       return terrainIndexCache;
     };
-    /** Each water polygon's surface height, sampled round its whole shore — once per
-     * build, for both the sheet drawn at it and the pier decks standing over it. */
-    const waterSurfaces = new Map<WorldArea, number>();
-    const waterSurfaceOf = (water: WorldArea) => {
-      let surface = waterSurfaces.get(water);
-      if (surface === undefined) {
-        surface = waterSurfaceHeightAtIndexed(water.rings[0] ?? [], terrainIndex());
-        waterSurfaces.set(water, surface);
-      }
-      return surface;
-    };
-
+    /** Each water polygon's surface height, worked out once per build, for the sheet drawn
+     * at it, its banks and the pier decks standing over it. */
+    let waterSurfaces: Map<WorldArea, number> | null = null;
+    const waterSurfaceOf = (water: WorldArea) => (waterSurfaces ??= waterSurfaceHeights(data.water, terrainIndex())).get(water)!;
 
     /** SurfaceBuild.held, from the moment the ground has gone in ahead of the rest. */
     let held: THREE.Group | null = null;
@@ -3483,34 +3481,26 @@ export function createThreeWorld(
         yield;
       }
     }
-    /** The elevation the ground mesh is drawn on, and the landuse laid on it: carved under
-     * the water, where the ground is (carveUnderWaterJob). */
-    let landSampler = groundSampler;
+    /** The ground and the landuse opened over the water, which lies below them. */
+    const overWater = options.water && data.water.length ? yield* waterOpeningFor(data.water) : null;
     if (options.ground && groundSampler) {
       // Real ground: a mesh on the elevation grid itself, fixed where it is built rather
-      // than slid with the anchor like the flat plane (groundMesh.ts). Carved under the
-      // water drawn this build, down to the bed the water index implies.
+      // than slid with the anchor like the flat plane (groundMesh.ts).
       yield;
-      const beds = options.water ? buildWaterIndex(nearbyWater, terrainIndex()) : null;
-      yield;
-      if (beds) landSampler = yield* carveUnderWaterJob(groundSampler, anchorX, anchorZ, (x, z) => waterSampleAtXZ(x, z, beds));
-      const geometry = yield* buildElevatedGroundJob(landSampler ?? groundSampler, {
+      const geometry = yield* buildElevatedGroundJob(groundSampler, {
         anchorX,
         anchorZ,
         toneAt: (x, z, out) => { groundToneFor(densityAt(density, x, z), out); },
         lawnAt: (x, z) => lawnInTown(cityShare(densityAt(density, x, z))),
-        // Carved already.
-        waterAt: () => null,
       });
       // In tiles, so the ground behind the camera is culled (splitGeometryJob.ts).
       const { pieces: split } = yield* splitGeometryByTilesJob(geometry, GROUND_TILES);
       if (split[0] !== geometry) geometry.dispose();
       const pieces: THREE.BufferGeometry[] = [];
       for (const piece of split) {
-        // Open over the cuttings; a tile no cutting reaches comes back as it was.
-        const opened = cuts ? yield* subtractCutsJob(piece, cuts) : piece;
-        if (opened !== piece) piece.dispose();
-        pieces.push(opened);
+        // Open over the cuttings and the water; a tile neither reaches comes back as it was.
+        const opened = yield* openGroundJob(piece, [cuts, overWater]);
+        if (opened.getAttribute('position').count) pieces.push(opened);
       }
       const material = groundMaterial(lampPoolUniforms, effective.surfacePatterns, effective.simpleLighting);
       for (const piece of pieces) {
@@ -3525,9 +3515,8 @@ export function createThreeWorld(
         staging.fogCulled.push(fogCullEntry(ground));
       }
     } else if (options.ground) {
-      const { geometry: toned, sunk } = yield* tonedGroundPlaneGeometryJob(density, anchorX, anchorZ, options.water ? data.water : []);
-      const planeGeometry = cuts ? yield* subtractCutsJob(toned, cuts, planeToWorld(anchorX, anchorZ)) : toned;
-      if (planeGeometry !== toned) toned.dispose();
+      const toned = yield* tonedGroundPlaneGeometryJob(density, anchorX, anchorZ);
+      const planeGeometry = yield* openGroundJob(toned, [cuts, overWater], planeToWorld(anchorX, anchorZ));
       const ground = new THREE.Mesh(
         planeGeometry,
         groundMaterial(lampPoolUniforms, effective.surfacePatterns, effective.simpleLighting),
@@ -3540,10 +3529,10 @@ export function createThreeWorld(
       ground.castShadow = false;
       ground.receiveShadow = true;
       group('ground').add(ground);
-      // A plane with a cutting taken out of it, or sunk under a lake, stays where it was
-      // built: slid with the anchor, its hole would slide off the cutting. Its 3km reach either side is far more
+      // A plane with a cutting or a lake taken out of it stays where it was built: slid with
+      // the anchor, its hole would slide off them. Its 3km reach either side is far more
       // than the anchor drifts before the next build lays another.
-      if (planeGeometry === toned && !sunk) anchored.push(ground);
+      if (planeGeometry === toned) anchored.push(ground);
     }
     // In now, ahead of everything laid on it: the landuse, water and roads below are most of
     // a build's time (2.2 s of a 2.6 s surfaces build at Nacka under SwiftShader), and the
@@ -4255,14 +4244,16 @@ export function createThreeWorld(
         const surfaceFrame = effective.surfacePatterns ? surfaceFrameFor(whole.rings[0] ?? [], surface) : null;
         // What is left of it outside the cuttings; itself, where none crosses it.
         // In outlines with no holes: a park's mound is built from its outline alone.
-        for (const park of cuts ? subtractCutsFromArea(whole, cuts, { withoutHoles: true }) : [whole]) {
+        const dry = cuts ? subtractCutsFromArea(whole, cuts, { withoutHoles: true }) : [whole];
+        // A pool is landuse to some maps and water to others: drawn as either, not neither.
+        for (const park of overWater ? dry.flatMap((left) => subtractCutsFromArea(left, overWater, { withoutHoles: true, graze: true })) : dry) {
         const ring = park.rings[0] ?? [];
         const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
         // Built over flat ground, then cut onto the elevation grid's triangles and lifted
         // by them (latticeDrape.ts): the mound stays exactly its relief over the ground mesh
         // under it however large the polygon.
         const parkGeometry = groundSampler
-          ? yield* buildDrapedParkGeometryJob(park, options.terrain, landSampler ?? groundSampler, fineBounds)
+          ? yield* buildDrapedParkGeometryJob(park, options.terrain, groundSampler, fineBounds)
           : buildParkGeometry(park, options.terrain);
         // A large polygon cut on the grid is tens of thousands of triangles across most of
         // a kilometre; in tiles, the part out of view is culled (splitGeometryJob.ts).
@@ -4362,7 +4353,7 @@ export function createThreeWorld(
       );
       fallback.name = 'world:water-fallback';
       fallback.rotation.x = -Math.PI / 2;
-      fallback.position.set(anchorX, -0.45, anchorZ);
+      fallback.position.set(anchorX, FALLBACK_WATER_Y, anchorZ);
       // Same reasoning as the ground plane it mirrors: a 6km flat sheet has nothing to
       // cast onto but itself.
       fallback.castShadow = false;
@@ -4378,6 +4369,8 @@ export function createThreeWorld(
       const foamMaterial = createShorelineFoamMaterial();
       const shallowsMaterial = createShallowsMaterial();
       stagedWaterMaterials.push(waterMaterial, foamMaterial, shallowsMaterial);
+      /** The bed and the banks of all the water in this build, one mesh. */
+      const basin = createWaterBasin((x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()), groundSampler?.cellSize ?? null);
       for (let index = 0; index < nearbyWater.length; index += 1) {
         const whole = nearbyWater[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
@@ -4402,6 +4395,8 @@ export function createThreeWorld(
         surface.receiveShadow = true;
         surface.userData[INSPECTION_USER_DATA_KEY] = areaRecord(whole, data.source, 'water');
         waterGroup.add(surface);
+
+        basin.add(water, waterY);
 
         // The shallows go on first and lowest of the three: the wash of bottom colour the
         // foam then breaks over. All three offsets are millimetres off the shared datum
@@ -4429,6 +4424,18 @@ export function createThreeWorld(
           waterGroup.add(foam);
         }
         }
+      }
+      yield;
+      const basinGeometry = basin.finish();
+      if (basinGeometry) {
+        const mesh = new THREE.Mesh(basinGeometry, withLampPools(
+          groundSurfaceMaterial({ color: 0xffffff, vertexColors: true, roughness: 1 }, effective.simpleLighting),
+          lampPoolUniforms,
+        ));
+        mesh.name = 'world:water-basin';
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        waterGroup.add(mesh);
       }
       const nearbyWaterways = (data.waterways ?? []).filter((way) => anyPointWithinDrawDistance(
         way.points,

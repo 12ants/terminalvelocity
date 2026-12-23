@@ -183,9 +183,10 @@ export function matchesQualityPreset(options: RenderOptions): boolean {
   return PRESET_KEYS.every((key) => options[key] === preset[key]);
 }
 
-/** The flat world (Hills at Flat, since 2026-12-23) with no landuse relief on it, off since
- * 2026-11-29: the mounds are made-up heights, and their banks a seam at every polygon edge. The relief is still a choice (Height differences); DEFAULT_TERRAIN_SETTINGS
- * stays the relief's own settings for when it is on. */
+/** The surveyed ground (Hills at Real) with no landuse relief over it, off since 2026-11-29:
+ * the mounds are made-up heights, and their banks a seam at every polygon edge. The relief is
+ * still a choice (Height differences); DEFAULT_TERRAIN_SETTINGS stays the relief's own
+ * settings for when it is on. */
 const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: false };
 
 /** Balanced, the default since 2026-12-05: full lighting, the baked sun shadow map and the
@@ -286,10 +287,11 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   moved onto Low, the tiers' grid since.
  * - Before 7: Balanced antialiased with MSAA 4x (until 2026-12-14), so a Balanced payload
  *   that matches its tier but for MSAA 4x moves onto FXAA, the tier's since.
- * - Before 8: Hills defaulted to Real (2026-11-28 to 2026-12-23), so a Real stored before
- *   then is read as Flat, today's default. Gentle and Steep were picked, and stay.
+ * - Before 9: Hills defaulted to Flat until 2026-11-28 and again for part of 2026-12-23 (8),
+ *   so a Flat stored before then is read as Real, today's default. Any other was picked, and
+ *   stays.
  */
-export const RENDER_OPTIONS_REVISION = 8;
+export const RENDER_OPTIONS_REVISION = 9;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -321,7 +323,7 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
       && matchesQualityPreset({ ...options, antialias: QUALITY_PRESETS.balanced.antialias })) {
       options.antialias = QUALITY_PRESETS.balanced.antialias;
     }
-    if (revision < 8 && options.terrain.elevation === 1) {
+    if (revision < 9 && options.terrain.elevation === 0) {
       options.terrain = { ...options.terrain, elevation: DEFAULT_GROUND.elevation };
     }
     return options;

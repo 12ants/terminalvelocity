@@ -53,8 +53,8 @@ describe('normalizeTerrainSettings', () => {
       .toEqual({ enabled: false, scale: 2.5, slope: 10, reach: 'nature', elevation: 0.5, heights: 'osm' });
   });
 
-  it('gives a stored setting from before the real ground existed the default, the flat world, and clamps the rest', () => {
-    expect(normalizeTerrainSettings({ enabled: true, scale: 2, slope: 6, reach: 'all' }).elevation).toBe(0);
+  it('gives a stored setting from before the real ground existed the default, the real ground, and clamps the rest', () => {
+    expect(normalizeTerrainSettings({ enabled: true, scale: 2, slope: 6, reach: 'all' }).elevation).toBe(1);
     expect(normalizeTerrainSettings({ elevation: 9 }).elevation).toBe(2);
     expect(normalizeTerrainSettings({ elevation: -1 }).elevation).toBe(0);
   });

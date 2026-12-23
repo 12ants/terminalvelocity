@@ -2,7 +2,7 @@
  * "Is this point in water, and how high is the surface there?" — the query the swimming
  * pill and the sinking car are driven from.
  *
- * `waterSurfaceHeightAtIndexed` (terrain.ts) already answers what height *one water
+ * `waterSurfaceHeights` (waterLevels.ts) already answers what height *each water
  * polygon's* sheet is drawn at, and that is the number this index stores: rendering and
  * gameplay must agree about where the surface is, or the pill floats at a height the
  * water is not actually drawn at. What is new here is the reverse lookup — from a point
@@ -19,9 +19,9 @@ import { boundsOfPoints, createSpatialGrid, type Bounds, type SpatialGrid } from
 import {
   buildTerrainIndex,
   terrainRampProfile,
-  waterSurfaceHeightAtIndexed,
   type TerrainIndex,
 } from './terrain';
+import { waterSurfaceHeights } from './waterLevels';
 import type { LocalPoint, WorldArea } from '@/world/types';
 
 interface WaterBody {
@@ -52,6 +52,7 @@ const WATER_CELL_METERS = 64;
 
 export function buildWaterIndex(water: readonly WorldArea[], terrain: TerrainIndex): WaterIndex {
   const bodies: WaterBody[] = [];
+  const surfaces = waterSurfaceHeights(water, terrain);
   for (const area of water) {
     const outer = area.rings[0];
     if (!outer || outer.length < 3) continue;
@@ -64,7 +65,7 @@ export function buildWaterIndex(water: readonly WorldArea[], terrain: TerrainInd
       outerSeams: area.seams?.[0],
       holeSeams: holes.map(({ seams }) => seams),
       bounds,
-      surfaceY: waterSurfaceHeightAtIndexed(outer, terrain),
+      surfaceY: surfaces.get(area)!,
     });
   }
   return {
@@ -77,8 +78,8 @@ export function buildWaterIndex(water: readonly WorldArea[], terrain: TerrainInd
  * How deep open water is taken to be, and how far in from the shore it takes to get there.
  *
  * There is no bathymetry in the source: the terrain model (elevation.ts) is flattened over
- * water to the surface's own level, so a water polygon is drawn as a sheet two
- * centimetres over the ground it stands on. Taken literally that means every lake in
+ * water to the surface's own level, so the ground under a lake is no lower than its
+ * shore. Taken literally that means every lake in
  * Stockholm is ankle-deep: nothing could ever swim, and nothing could ever sink.
  *
  * So depth is *derived from what the map does say*, exactly the way terrain.ts derives

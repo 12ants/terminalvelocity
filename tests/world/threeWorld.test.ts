@@ -4613,7 +4613,7 @@ describe('Three.js world geometry', () => {
       const data = worldData('maplibre');
       data.roads.push({ id: 'road', kind: 'residential', width: 8, points: [{ x: 6, z: 4 }, { x: 16, z: 4 }] });
       data.water.push({ id: 'water', kind: 'water', rings: [[{ x: 6, z: 4 }, { x: 10, z: 4 }, { x: 10, z: 8 }]] });
-      data.parks.push({ id: 'park', kind: 'park', rings: [[{ x: 6, z: 4 }, { x: 10, z: 4 }, { x: 10, z: 8 }]] });
+      data.parks.push({ id: 'park', kind: 'park', rings: [[{ x: 12, z: 4 }, { x: 16, z: 4 }, { x: 16, z: 8 }]] });
       world.setAnchor(6, 4);
       world.replace(data);
       const roads = scene.getObjectByName('world:roads');

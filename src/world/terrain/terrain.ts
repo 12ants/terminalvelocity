@@ -51,8 +51,8 @@ export interface TerrainSettings {
   reach: TerrainReach;
   /** Multiplier on the real ground elevation (elevation.ts) under the whole world. 0 is the
    * flat world this game was built on; 1 is the surveyed ground. Independent of `enabled`,
-   * which is only the landuse relief laid over it. Flat by default since 2026-12-23, as it
-   * was from 2026-11-07 to 2026-11-28; the surveyed ground is still a choice. */
+   * which is only the landuse relief laid over it. The surveyed ground is the default since
+   * 2026-11-28, but for part of 2026-12-23; the flat world is still a choice. */
   elevation: number;
   /** Where the ground's heights come from while `elevation` is over 0. */
   heights: HeightSource;
@@ -73,7 +73,7 @@ const HEIGHT_SOURCES: readonly HeightSource[] = ['survey', 'osm'];
 export type TerrainReach = 'nature' | 'green' | 'all';
 const TERRAIN_REACHES: readonly TerrainReach[] = ['nature', 'green', 'all'];
 
-export const DEFAULT_TERRAIN_SETTINGS: TerrainSettings = { enabled: true, scale: 1, slope: 6, reach: 'all', elevation: 0, heights: 'survey' };
+export const DEFAULT_TERRAIN_SETTINGS: TerrainSettings = { enabled: true, scale: 1, slope: 6, reach: 'all', elevation: 1, heights: 'survey' };
 
 /** Bounds the sliders enforce, and the same bounds a stored value is clamped into.
  * `scale` never reaches 0: a polygon collapsed to exactly the ground plane z-fights with
@@ -1315,9 +1315,9 @@ function pushBreak(
   if (shifted > 0 && shifted < 1) out.push(shifted);
 }
 
-/** How far above the shared ground datum a water surface sits — enough to clear the
- * ground plane's own z-fighting jitter band, never so much a pond inside a mound reads
- * as floating above its banks. */
+/** How far above the shared ground datum a water surface sits: level with its shore, and
+ * clear of what is drawn flush on the ground there. Half a metre under it for a day
+ * (2026-12-23), and put back. The ground is open over the water (waterOpening.ts). */
 export const WATER_SURFACE_EPSILON = 0.02;
 
 /**
@@ -1325,13 +1325,14 @@ export const WATER_SURFACE_EPSILON = 0.02;
  * ground here" (roads, trees, the physics floor) instead of a fixed absolute constant.
  *
  * Two parts. The level the water was surveyed at, which over real elevation is the
- * commonest ground height inside the polygon (elevation.ts's waterLevelAt), and 0 on the
+ * commonest ground height inside the polygon (elevation.ts's waterLevelAt), or `surveyed`
+ * where the caller has levelled it with its neighbours (waterLevels.ts), and 0 on the
  * flat world. Over that, the tallest *relief* under any of the ring's own vertices, so the
- * surface clears a landuse mound it borders or sits inside rather than being buried under
- * its bank. A pure function of `index`, so the same world data always yields the same
+ * surface goes up with a landuse mound it borders or sits inside rather than lying at the
+ * bottom of a pit in it. A pure function of `index`, so the same world data always yields the same
  * water height.
  */
-export function waterSurfaceHeightAtIndexed(ring: readonly LocalPoint[], index: TerrainIndex): number {
+export function waterSurfaceHeightAtIndexed(ring: readonly LocalPoint[], index: TerrainIndex, surveyed?: number): number {
   let relief = 0;
   for (const point of ring) {
     const height = terrainReliefAtXZIndexed(point.x, point.z, index);
@@ -1340,7 +1341,7 @@ export function waterSurfaceHeightAtIndexed(ring: readonly LocalPoint[], index: 
   // The real ground under the shore is no use here: it is half land wherever the shore is
   // steep, and the tallest of it put a lake at the top of its cliffs. The level the water
   // itself was surveyed at is (elevation.ts's waterLevelAt).
-  const level = index.elevation ? waterLevelAt(ring, index.elevation) : 0;
+  const level = surveyed ?? (index.elevation ? waterLevelAt(ring, index.elevation) : 0);
   return level + relief + WATER_SURFACE_EPSILON;
 }
 

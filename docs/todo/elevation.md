@@ -25,8 +25,8 @@ From `logs/2026-12-23-flat-default-and-osm-heights.md`:
 
 From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 
-- ~~**Turn it on by default again**~~ Done 2026-11-28 and undone 2026-12-23, when the flat
-  world became the default again. In between Hills defaulted to Real, and a Flat stored while Flat was the default is moved onto it once. It still
+- ~~**Turn it on by default again**~~ Done 2026-11-28 (and again 2026-12-23, after part of
+  a day with the flat world the default). A Flat stored while Flat was the default is moved onto Real once. It still
   draws at about two thirds of the flat world's frame rate under software WebGL, below.
 - **Measure it on a GPU.** A hilly build writes about three times the vertices of a flat one
   (landuse 0.66M, roads 0.42M, ground 0.18M at Nacka) and takes 1.6s of build against 0.8s.

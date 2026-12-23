@@ -15,12 +15,11 @@
  * The coarse ring's inner edge runs along fine nodes, so the two only meet at T-junctions,
  * never overlap.
  *
- * Under water the ground is carved down to the implied bed (waterIndex.ts) rather than
- * left at the lake's surveyed level, where it would show through the water sheet a couple
- * of centimetres above it. This is also the bed the shallows band was drawn to suggest.
+ * It runs on under the lakes at their surveyed level, over the water; the build opens it
+ * there (waterOpening.ts).
  */
 import * as THREE from 'three';
-import { constrainInnerSeam, ElevationSampler, type ElevationGrid } from './elevation';
+import type { ElevationSampler } from './elevation';
 import { SURFACE_LAWN_ATTRIBUTE } from './surfacePattern';
 
 /**
@@ -49,10 +48,6 @@ const COARSE_REACH = 3_000;
  * even on denser inner grids. */
 const VERTICES_PER_SLICE = 4_000;
 const INDICES_PER_SLICE = 16_000;
-/** How far under the bed a carved node goes, so the bed never meets the sheet's own depth
- * band and the shallows read as shallows. */
-const BED_CLEARANCE = 0.05;
-
 const sliceRows = (columns: number, budget: number) => Math.max(4, Math.floor(budget / Math.max(1, columns)));
 
 /** The nodes of the fine tier round an anchor, in the sampler's node indices: on coarse
@@ -72,93 +67,6 @@ function fineTier(sampler: ElevationSampler, anchorX: number, anchorZ: number) {
   };
 }
 
-/**
- * The elevation with the fine tier's nodes under water carved down to the bed, as the
- * ground mesh is drawn: the ground anything lying on it is to follow.
- *
- * When a nested inner grid is present, both tiers are carved consistently and the inner
- * perimeter is re-constrained to outer's edges so lakes and canals crossing the seam keep
- * watertight triangles.
- */
-export function* carveUnderWaterJob(
-  sampler: ElevationSampler,
-  anchorX: number,
-  anchorZ: number,
-  waterAt: ElevatedGroundOptions['waterAt'],
-): Generator<void, ElevationSampler, void> {
-  if (!(sampler.scale > 0)) return sampler;
-  const { c0, c1, r0, r1 } = fineTier(sampler, anchorX, anchorZ);
-  const heights = sampler.heights.slice();
-  const fromColumn = Math.max(0, c0);
-  const toColumn = Math.min(sampler.columns - 1, c1);
-  const fromRow = Math.max(0, r0);
-  const toRow = Math.min(sampler.rows - 1, r1);
-  const outerSlice = sliceRows(toColumn - fromColumn + 1, VERTICES_PER_SLICE);
-  let carved = 0;
-  for (let row = fromRow; row <= toRow; row += 1) {
-    if (row > fromRow && (row - fromRow) % outerSlice === 0) yield;
-    const z = sampler.minZ + row * sampler.cellSize;
-    for (let column = fromColumn; column <= toColumn; column += 1) {
-      const water = waterAt(sampler.minX + column * sampler.cellSize, z);
-      if (!water) continue;
-      const at = row * sampler.columns + column;
-      const bed = (water.surface - water.depth - BED_CLEARANCE) / sampler.scale;
-      if (bed < heights[at]) {
-        heights[at] = bed;
-        carved += 1;
-      }
-    }
-  }
-  const inner = sampler.inner;
-  let innerGrid: ElevationGrid | undefined;
-  let innerCarved = 0;
-  if (inner) {
-    const innerHeights = inner.heights.slice();
-    const minFineX = sampler.minX + c0 * sampler.cellSize;
-    const maxFineX = sampler.minX + c1 * sampler.cellSize;
-    const minFineZ = sampler.minZ + r0 * sampler.cellSize;
-    const maxFineZ = sampler.minZ + r1 * sampler.cellSize;
-    const ic0 = Math.max(0, Math.floor((minFineX - inner.minX) / inner.cellSize));
-    const ic1 = Math.min(inner.columns - 1, Math.ceil((maxFineX - inner.minX) / inner.cellSize));
-    const ir0 = Math.max(0, Math.floor((minFineZ - inner.minZ) / inner.cellSize));
-    const ir1 = Math.min(inner.rows - 1, Math.ceil((maxFineZ - inner.minZ) / inner.cellSize));
-    const innerSlice = sliceRows(ic1 - ic0 + 1, VERTICES_PER_SLICE);
-    for (let row = ir0; row <= ir1; row += 1) {
-      if (row > ir0 && (row - ir0) % innerSlice === 0) yield;
-      const z = inner.minZ + row * inner.cellSize;
-      for (let column = ic0; column <= ic1; column += 1) {
-        const water = waterAt(inner.minX + column * inner.cellSize, z);
-        if (!water) continue;
-        const at = row * inner.columns + column;
-        const bed = (water.surface - water.depth - BED_CLEARANCE) / sampler.scale;
-        if (bed < innerHeights[at]) {
-          innerHeights[at] = bed;
-          innerCarved += 1;
-        }
-      }
-    }
-    innerGrid = {
-      minX: inner.minX,
-      minZ: inner.minZ,
-      cellSize: inner.cellSize,
-      columns: inner.columns,
-      rows: inner.rows,
-      heights: innerHeights,
-    };
-  }
-  if (!carved && !innerCarved) return sampler;
-  const outerGrid: ElevationGrid = {
-    minX: sampler.minX,
-    minZ: sampler.minZ,
-    cellSize: sampler.cellSize,
-    columns: sampler.columns,
-    rows: sampler.rows,
-    heights,
-  };
-  if (innerGrid) constrainInnerSeam(outerGrid, innerGrid);
-  return new ElevationSampler(innerGrid ? { ...outerGrid, inner: innerGrid } : outerGrid, sampler.scale);
-}
-
 export interface ElevatedGroundOptions {
   anchorX: number;
   anchorZ: number;
@@ -167,8 +75,6 @@ export interface ElevatedGroundOptions {
   /** The share of the ground's lawn at a point (surfacePattern.ts's lawnInTown), laid on as
    * the SURFACE_LAWN_ATTRIBUTE; none is laid without it. */
   lawnAt?: (x: number, z: number) => number;
-  /** The water surface and the depth of water over the bed at a point, or null on land. */
-  waterAt: (x: number, z: number) => { surface: number; depth: number } | null;
 }
 
 /**
@@ -253,9 +159,7 @@ export function* buildElevatedGroundJob(
     const z = sampler.minZ + (fineR0 + row) * cell;
     for (let column = 0; column < fineColumns; column += 1) {
       const x = sampler.minX + (fineC0 + column) * cell;
-      let y = sampler.nodeHeight(fineC0 + column, fineR0 + row);
-      const water = options.waterAt(x, z);
-      if (water) y = Math.min(y, water.surface - water.depth - BED_CLEARANCE);
+      const y = sampler.nodeHeight(fineC0 + column, fineR0 + row);
       const vertex = row * fineColumns + column;
       heights[vertex] = y;
       const at = vertex * 3;
@@ -296,8 +200,7 @@ export function* buildElevatedGroundJob(
   }
   yield;
 
-  // Normals from the carved heights, by central difference, so a shore shades as the slope
-  // it is drawn as.
+  // Normals from the heights, by central difference.
   const fineNormSlice = sliceRows(fineColumns, INDICES_PER_SLICE);
   for (let row = 0; row < fineRows; row += 1) {
     if (row > 0 && row % fineNormSlice === 0) yield;
@@ -326,17 +229,12 @@ export function* buildElevatedGroundJob(
     const innerVertSlice = sliceRows(innerCols, VERTICES_PER_SLICE);
     for (let row = 0; row < innerRows; row += 1) {
       if (row > 0 && row % innerVertSlice === 0) yield;
-      const z = inner.minZ + (ir0 + row) * innerCell;
       for (let column = 0; column < innerCols; column += 1) {
-        const x = inner.minX + (ic0 + column) * innerCell;
-        let y = inner.nodeHeight(ic0 + column, ir0 + row);
-        const water = options.waterAt(x, z);
-        if (water) y = Math.min(y, water.surface - water.depth - BED_CLEARANCE);
-        innerHeights[row * innerCols + column] = y;
+        innerHeights[row * innerCols + column] = inner.nodeHeight(ic0 + column, ir0 + row);
       }
     }
-    // Enforce exact linear agreement along all four perimeter edges against the carved outer
-    // fine heights so the seam is watertight even when waterAt carves directly in this call.
+    // Enforce exact linear agreement along all four perimeter edges against the outer fine
+    // heights, so the seam is watertight.
     const holeFineC0 = holeC0 - fineC0;
     const holeFineR0 = holeR0 - fineR0;
     for (const row of [0, innerRows - 1]) {

@@ -1,6 +1,7 @@
 /**
- * Holes in the ground where a road runs below it: a tunnel's cuttings (tunnelPlan.ts),
- * taken out of every layer laid on the ground as it is built.
+ * Holes in the ground where a road runs below it or water lies in it: a tunnel's cuttings
+ * (tunnelPlan.ts) and the map's water (waterOpening.ts), taken out of every layer laid on
+ * the ground as it is built.
  *
  * Cut out of the geometry, not hidden in a shader: a discard per ground pixel would be paid
  * on every frame everywhere, under software WebGL where the hilly world already runs at two
@@ -9,6 +10,8 @@
  * world with no tunnel in it is built exactly as before.
  */
 import * as THREE from 'three';
+import { pointSegmentDistanceSquared } from '@/world/geo';
+import { polygonArea } from '@/world/orientedRect';
 import { differenceToPolygons, ringsToPaths, toPolygons, type ClipPaths, type Polygon } from '@/world/roads/polygonOps';
 import { pointInPolygons } from '@/world/roads/roadSurface';
 import { boundsOfPoints, boundsOverlap, createSpatialGrid, type Bounds } from '@/world/spatialGrid';
@@ -18,6 +21,9 @@ import type { LocalPoint, WorldArea } from '@/world/types';
 const CUT_CELL = 64;
 /** Triangles clipped or copied between yields. */
 const TRIANGLES_PER_SLICE = 2_000;
+/** A clipped triangle's share of a slice, in copied ones. A tunnel clips a few dozen; a
+ * city's shoreline clips thousands. */
+const CLIP_WORK = 40;
 /** Below this XZ area a triangle is a wall standing on the ground (a landuse bank's side),
  * which no XZ outline can clip: it goes or stays whole. */
 const VERTICAL_AREA = 1e-6;
@@ -26,12 +32,13 @@ const VERTICAL_AREA = 1e-6;
 const CORNER_SNAP = 0.011;
 
 export interface GroundCuts {
-  readonly paths: ClipPaths;
   readonly bounds: Bounds;
   contains(x: number, z: number): boolean;
   overlaps(box: Bounds): boolean;
   /** The cut outlines whose bounds meet `box`, as clipper paths. */
   pathsNear(box: Bounds): ClipPaths;
+  /** Whether the cuts are known to take all of `box`; absent, no box is. */
+  covers?(box: Bounds): boolean;
 }
 
 interface CutPiece {
@@ -41,9 +48,13 @@ interface CutPiece {
 }
 
 export function createGroundCuts(paths: ClipPaths): GroundCuts | null {
-  if (paths.length === 0) return null;
+  return paths.length === 0 ? null : groundCutsOf(toPolygons(paths));
+}
+
+/** Cuts along these outlines, which may share edges but not overlap. */
+export function groundCutsOf(polygons: readonly Polygon[]): GroundCuts | null {
   const pieces: CutPiece[] = [];
-  for (const polygon of toPolygons(paths)) {
+  for (const polygon of polygons) {
     const bounds = boundsOfPoints(polygon.outer);
     if (bounds) pieces.push({ polygon, bounds, paths: ringsToPaths([polygon.outer, ...polygon.holes]) });
   }
@@ -58,7 +69,6 @@ export function createGroundCuts(paths: ClipPaths): GroundCuts | null {
   const grid = createSpatialGrid(pieces, (piece) => piece.bounds, { cellMeters: CUT_CELL });
   const point = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   return {
-    paths,
     bounds,
     contains(x, z) {
       if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return false;
@@ -150,6 +160,7 @@ export function* subtractCutsJob(
   // values are bit-identical, without a boxed array of doubles per attribute per mesh.
   const outputs: GrowableFloats[] = names.map(() => new GrowableFloats(Math.max(64, count * 3)));
   let changed = false;
+  let work = 0;
 
   const copyVertex = (vertex: number) => {
     for (let slot = 0; slot < slotCount; slot += 1) {
@@ -198,7 +209,11 @@ export function* subtractCutsJob(
 
   const triangleBox = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   for (let start = 0; start < count; start += 3) {
-    if (start > 0 && start % (TRIANGLES_PER_SLICE * 3) === 0) yield;
+    if (work >= TRIANGLES_PER_SLICE) {
+      work = 0;
+      yield;
+    }
+    work += 1;
     const a = index ? index.getX(start) : start;
     const b = index ? index.getX(start + 1) : start + 1;
     const c = index ? index.getX(start + 2) : start + 2;
@@ -215,6 +230,10 @@ export function* subtractCutsJob(
       copyVertex(c);
       continue;
     }
+    if (cuts.covers?.(triangleBox)) {
+      changed = true;
+      continue;
+    }
     const signedArea = ((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) / 2;
     if (Math.abs(signedArea) < VERTICAL_AREA) {
       if (cuts.contains((ax + bx + cx) / 3, (az + bz + cz) / 3)) {
@@ -226,6 +245,7 @@ export function* subtractCutsJob(
       copyVertex(c);
       continue;
     }
+    work += CLIP_WORK;
     const corners: LocalPoint[] = [{ x: ax, z: az }, { x: bx, z: bz }, { x: cx, z: cz }];
     const pieces = differenceToPolygons(ringsToPaths([corners]), cuts.pathsNear(triangleBox));
     const nearCorner = (point: LocalPoint) => corners.some((corner) => Math.abs(point.x - corner.x) < CORNER_SNAP && Math.abs(point.z - corner.z) < CORNER_SNAP);
@@ -278,22 +298,89 @@ export function subtractCuts(geometry: THREE.BufferGeometry, cuts: GroundCuts, t
   return step.value;
 }
 
-/** What is left of an area outside the cuts, as areas of their own: one, if the cuts miss
- * it, as it was. A piece's seams are dropped, since its rings are new; every edge of one is
- * a shore, the cut's included. */
-export function subtractCutsFromArea<T extends WorldArea>(area: T, cuts: GroundCuts, options: { withoutHoles?: boolean } = {}): T[] {
+/** `geometry` with each of the cuts taken out of it, disposed of where any of them did. */
+export function* openGroundJob(
+  geometry: THREE.BufferGeometry,
+  cuts: ReadonlyArray<GroundCuts | null>,
+  toWorld?: ToWorldXZ,
+): Generator<void, THREE.BufferGeometry, void> {
+  let open = geometry;
+  for (const cut of cuts) {
+    if (!cut) continue;
+    const next = yield* subtractCutsJob(open, cut, toWorld);
+    if (next !== open) open.dispose();
+    open = next;
+  }
+  return open;
+}
+
+/** Below this much ground taken out of an area, m2, a cut only grazes it (`graze`). */
+const GRAZE_AREA = 1;
+/** An edge of a cut area this near an edge of the area it came from is part of that edge:
+ * the clipper rounds to the centimetre. */
+const SAME_EDGE = 0.05;
+
+/**
+ * What is left of an area outside the cuts, as areas of their own: one, if the cuts miss
+ * it, as it was. A piece keeps the seams that are left of the area's (WorldArea.seams), and
+ * the edges the cut made are shores. Dropped, a tunnel that touched a lake anywhere drew a
+ * shore along every tile border across it.
+ *
+ * `graze` hands the area back whole where next to nothing would go: landuse the map draws
+ * along the same nodes as the shore, which the cut would only round.
+ */
+export function subtractCutsFromArea<T extends WorldArea>(
+  area: T,
+  cuts: GroundCuts,
+  options: { withoutHoles?: boolean; graze?: boolean } = {},
+): T[] {
   const bounds = area.rings[0] ? boundsOfPoints(area.rings[0]) : null;
   if (!bounds || !cuts.overlaps(bounds)) return [area];
+  if (cuts.covers?.(bounds)) return [];
   const near = cuts.pathsNear(bounds);
   if (near.length === 0) return [area];
   let pieces = differenceToPolygons(ringsToPaths(area.rings), near, true);
+  if (options.graze) {
+    const left = pieces.reduce((sum, piece) => sum + netArea(piece), 0);
+    if (netArea({ outer: area.rings[0], holes: area.rings.slice(1) }) - left < GRAZE_AREA) return [area];
+    pieces = pieces.filter((piece) => netArea(piece) >= GRAZE_AREA);
+  }
   if (options.withoutHoles) pieces = pieces.flatMap((piece) => withoutHoles(piece, HOLE_SPLITS));
-  return pieces.map((piece, index) => ({
-    ...area,
-    id: `${area.id}:cut${index}`,
-    rings: [piece.outer, ...piece.holes],
-    seams: undefined,
+  const seamEdges = seamEdgesOf(area);
+  return pieces.map((piece, index) => {
+    const rings = [piece.outer, ...piece.holes];
+    return {
+      ...area,
+      id: `${area.id}:cut${index}`,
+      rings,
+      seams: seamEdges.length ? seamsAlong(rings, seamEdges) : undefined,
+    };
+  });
+}
+
+function netArea({ outer, holes }: Polygon): number {
+  return polygonArea(outer) - holes.reduce((sum, hole) => sum + polygonArea(hole), 0);
+}
+
+function seamEdgesOf(area: WorldArea): Array<[LocalPoint, LocalPoint]> {
+  const edges: Array<[LocalPoint, LocalPoint]> = [];
+  area.seams?.forEach((flags, ringIndex) => flags?.forEach((seam, edge) => {
+    const ring = area.rings[ringIndex];
+    if (seam) edges.push([ring[edge], ring[(edge + 1) % ring.length]]);
   }));
+  return edges;
+}
+
+/** WorldArea.seams of `rings`: the edges lying along one of `seamEdges`. */
+function seamsAlong(rings: ReadonlyArray<readonly LocalPoint[]>, seamEdges: ReadonlyArray<[LocalPoint, LocalPoint]>): WorldArea['seams'] {
+  const near = (point: LocalPoint, [a, b]: [LocalPoint, LocalPoint]) => pointSegmentDistanceSquared(point.x, point.z, a, b) < SAME_EDGE * SAME_EDGE;
+  return rings.map((ring) => {
+    const flags = ring.map((point, index) => {
+      const next = ring[(index + 1) % ring.length];
+      return seamEdges.some((edge) => near(point, edge) && near(next, edge));
+    });
+    return flags.includes(true) ? flags : undefined;
+  });
 }
 
 /** How many times one piece may be split to open its holes: a park round a few cuttings. */
