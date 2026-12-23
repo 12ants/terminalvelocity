@@ -29,6 +29,9 @@ const DIRT_BAND = 1.2;
 /** How far a shoulder's floor reaches in under the road's edge, so no sliver of sky shows
  * between the two where the road's drawn edge falls short of its mapped width. */
 const FLOOR_UNDER_ROAD = 0.3;
+/** How far in under the road a shoulder's floor goes on from there, sinking this much. */
+const FLOOR_TUCK_REACH = 2;
+const FLOOR_TUCK_DROP = 0.4;
 const DIRT_SHADE = 0.72;
 /** How far a wall's face goes on down past the road's kerb: the floor beside it lies under
  * the lower kerb, and between the two a line of what is under the world ran along the foot. */
@@ -443,7 +446,11 @@ function acrossEnds({ points, across }: TunnelCeiling, index: number, length: nu
   return [across?.[index - 1] ?? square, across?.[index] ?? square].map(({ x, z }) => ({ x: x * reach, z: z * reach })) as [LocalPoint, LocalPoint];
 }
 
-export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, TunnelGeometry, void> {
+/** `onRoad` says where a road runs at a height: no parapet stands on one. */
+export function* buildTunnelGeometryJob(
+  plan: TunnelPlan,
+  onRoad: (x: number, y: number, z: number) => boolean = () => false,
+): Generator<void, TunnelGeometry, void> {
   const tube = new Builder();
   const cutting = new Builder();
   const ceilings = new Builder();
@@ -535,6 +542,13 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
         // Seen from above: the ceiling's quad wound the other way.
         if (side < 0) builder.quad(farA, nearA, nearB, farB);
         else builder.quad(nearA, farA, farB, nearB);
+        // And on down under the road: where a way is drawn narrower than it is mapped, at a
+        // taper or a bend, the sea lay in a wedge between its edge and the shoulder.
+        const under = side * Math.max(0, inner - FLOOR_TUCK_REACH);
+        const underA = new THREE.Vector3(a.x + unitA.x * under, ya - FLOOR_TUCK_DROP, a.z + unitA.z * under);
+        const underB = new THREE.Vector3(b.x + unitB.x * under, yb - FLOOR_TUCK_DROP, b.z + unitB.z * under);
+        if (side < 0) builder.quad(nearA, underA, underB, nearB);
+        else builder.quad(underA, nearA, nearB, underB);
       }
     }
   }
@@ -595,7 +609,7 @@ export function* buildTunnelGeometryJob(plan: TunnelPlan): Generator<void, Tunne
   const endWalls = ends.build();
   const portalGeometry = portals.build();
   yield;
-  const parapets = parapetLines.length ? yield* buildLineRailingGeometryJob(parapetLines, PARAPET_MIN_DROP) : null;
+  const parapets = parapetLines.length ? yield* buildLineRailingGeometryJob(parapetLines, PARAPET_MIN_DROP, onRoad) : null;
   yield;
   const throatWallGeometry = throatWalls.build();
   const throatCeilingGeometry = throatCeilings.build();
@@ -628,7 +642,11 @@ export function buildTunnelGeometry(plan: TunnelPlan): TunnelGeometry {
 const TUNNEL_WALL_COLOR = 0xb8b1a0;
 const TUNNEL_CEILING_COLOR = 0x37383b;
 const TUNNEL_END_COLOR = 0x2b2c2e;
-const TUNNEL_FLOOR_COLOR = 0x2e2f31;
+/** The shoulders are the road's own asphalt (roadStyle.ts): darker, they were a black strip
+ * along the foot of every wall, in jagged teeth where two ways' shoulders overlapped. The
+ * tube's is warmed as its lamps warm the road there (TUNNEL_ROAD_LIGHT). */
+const TUNNEL_FLOOR_COLOR = 0x4a4b47;
+const CUTTING_FLOOR_COLOR = 0x46494a;
 const CONCRETE_COLOR = 0x9b978e;
 const TUNNEL_LIGHT_COLOR = 0xfff1cf;
 
@@ -642,7 +660,7 @@ export function createTunnelMaterial(kind: TunnelMaterialKind): THREE.Material {
     case 'floor':
       return new THREE.MeshBasicMaterial({ color: TUNNEL_FLOOR_COLOR, vertexColors: true });
     case 'cutting-floor':
-      return new THREE.MeshStandardMaterial({ color: TUNNEL_FLOOR_COLOR, roughness: 0.95 });
+      return new THREE.MeshStandardMaterial({ color: CUTTING_FLOOR_COLOR, roughness: 0.95 });
     case 'end':
       // Either side may face the road: which end of a run it closes decides that.
       // Shaded by the vertex where it closes a rail tunnel's throat (throatShade).

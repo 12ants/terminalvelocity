@@ -268,6 +268,16 @@ describe('lineRailingSectionsJob', () => {
     expect(run(lineRailingSectionsJob([line(() => 1)], 1.2))).toEqual([]);
   });
 
+  it('rails a line level with its ground where the ground under it is dug away', () => {
+    const over = (x: number) => (x > 20 && x < 40 ? 5 : 0);
+    const sections = run(lineRailingSectionsJob([line(() => 0)], 1.2, () => false, over));
+    const along = feet(sections).map((foot) => foot.x);
+    expect(Math.min(...along)).toBeGreaterThan(15);
+    expect(Math.min(...along)).toBeLessThan(24);
+    expect(Math.max(...along)).toBeLessThan(45);
+    expect(Math.max(...along)).toBeGreaterThan(36);
+  });
+
   /** The largest turn, in degrees, between two sections that meet end to end. */
   const worstTurn = (sections: RailingSection[]) => {
     let worst = 0;

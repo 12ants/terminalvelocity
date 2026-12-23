@@ -511,6 +511,7 @@ function* lineSamplesJob(
   open: (x: number, y: number, z: number) => boolean,
   ramp: { start: number; full: number },
   spacing: number,
+  dropAt: (x: number, y: number, z: number) => number = () => 0,
 ): Generator<void, RailPoint[], void> {
   const samples: RailPoint[] = [];
   const heightAt = (lift: number, x: number, y: number, z: number) =>
@@ -521,7 +522,7 @@ function* lineSamplesJob(
       yield;
     }
     lineSamplesSinceYield += 1;
-    samples.push({ x: point.x, y: point.y, z: point.z, height: heightAt(point.lift, point.x, point.y, point.z) });
+    samples.push({ x: point.x, y: point.y, z: point.z, height: heightAt(Math.max(point.lift, dropAt(point.x, point.y, point.z)), point.x, point.y, point.z) });
   }
   return samples;
 }
@@ -622,11 +623,15 @@ function runsOf(sections: readonly RailingSection[], closed: boolean): RailingSe
 }
 
 /** A bridge's railing along lines (a deck sheet's outline, bridgeDecks.ts), as sections:
- * the line walk of buildLineRailingGeometryJob at SECTION_LENGTH, on the bridge ramp. */
+ * the line walk of buildLineRailingGeometryJob at SECTION_LENGTH, on the bridge ramp.
+ * `dropAt` is how far down it is from a foot where the ground a lift is measured from has
+ * been dug away: a street level with the grass either side, on a bridge over a motorway in
+ * a cutting, had no railing five metres over the traffic. */
 export function* lineRailingSectionsJob(
   lines: ReadonlyArray<readonly RailingLinePoint[]>,
   minLift: number,
   open: (x: number, y: number, z: number) => boolean = () => false,
+  dropAt?: (x: number, y: number, z: number) => number,
 ): Generator<void, RailingSection[], void> {
   const sections: RailingSection[] = [];
   const ramp = { start: RAILING_START_LIFT, full: RAILING_FULL_LIFT };
@@ -638,7 +643,7 @@ export function* lineRailingSectionsJob(
     const shut = joints.length
       ? (x: number, y: number, z: number) => !joints.some((joint) => hypot2(joint.x - x, joint.z - z) < JOINT_REACH) && open(x, y, z)
       : open;
-    const standing = sectionsOf(yield* lineSamplesJob(line, minLift, shut, ramp, SECTION_LENGTH));
+    const standing = sectionsOf(yield* lineSamplesJob(line, minLift, shut, ramp, SECTION_LENGTH, dropAt));
     const closed = line.length > 2 && hypot2(first.x - last.x, first.z - last.z) < 1e-6;
     for (const run of runsOf(standing, closed)) {
       let length = 0;

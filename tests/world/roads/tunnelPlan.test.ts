@@ -249,7 +249,7 @@ describe('planTunnels', () => {
         samples: [-40, 40].map((x, at) => ({ distanceAlong: at * 80, point: { x, z: 100 }, height: floor })),
       },
     });
-    const result = planTunnels([...ways, ramp('ramp', tubeFloor + 2), ramp('deep', tubeFloor - 8)], flat);
+    const result = planTunnels([...ways, ramp('ramp', tubeFloor + 2), ramp('deep', tubeFloor - 8), ramp('over', tubeFloor + 4.2)], flat);
     const halfWidth = WIDTH / 2 + TUNNEL_SHOULDER;
     const rampWalls = result.walls.filter((wall) => wall.roadId === 'ramp');
     for (const wall of rampWalls) {
@@ -270,6 +270,8 @@ describe('planTunnels', () => {
     expect(rampWalls.some((wall) => wall.kind === 'tube')).toBe(true);
     // A storey under the tube it is not in it: its walls are a cutting's the whole way.
     expect(result.walls.filter((wall) => wall.roadId === 'deep').every((wall) => wall.kind === 'cutting')).toBe(true);
+    // Nor is one over it, the tube's roof at its feet.
+    expect(result.walls.filter((wall) => wall.roadId === 'over').every((wall) => wall.kind === 'cutting')).toBe(true);
     // Each side is one wall in and out from under the roof, with no gap: the lines share
     // the points where they meet.
     for (const side of [-1, 1]) {
@@ -393,5 +395,67 @@ describe('planTunnels', () => {
     for (const wall of result.walls.filter((other) => other.roadId === 'stub')) {
       for (const point of wall.points) expect(point.x).toBeGreaterThanOrEqual(2.5);
     }
+  });
+
+  it('joins a tube\'s wall to a cutting\'s round the outside of a bend at the portal', () => {
+    const { plan: result } = plan([way('in', [[-150, 0], [0, 0]]), tunnel('tube', [[0, 0], [70, 70], [140, 140]]), way('out', [[140, 140], [240, 240]])]);
+    // It turns toward +z, so the outside of it is -z: from the cutting's wall end there.
+    const reach = WIDTH / 2 + TUNNEL_SHOULDER;
+    const corner = { x: reach * Math.SQRT1_2, z: -reach * Math.SQRT1_2 };
+    const joint = result.walls.find((wall) => wall.points.length === 2
+      && wall.points.some((point) => Math.hypot(point.x, point.z + reach) < 0.7)
+      && wall.points.some((point) => Math.hypot(point.x - corner.x, point.z - corner.z) < 0.7));
+    expect(joint?.kind).toBe('cutting');
+    // The ground goes with it: the wedge between the two square ends is open.
+    const cuttings = toPolygons(result.cuttings);
+    expect(pointInPolygons(cuttings, 1, -3.5)).toBe(true);
+    expect(pointInPolygons(cuttings, -20, 0)).toBe(true);
+    expect(pointInPolygons(cuttings, 20, 20)).toBe(false);
+  });
+
+  it('cuts the ground no wider than the back of the wall round a tight bend', () => {
+    // A slip road's quarter turn, 12 m of radius down its middle.
+    const radius = 12;
+    const samples = Array.from({ length: 25 }, (_, at) => {
+      const turn = (at / 24) * (Math.PI / 2);
+      return { point: { x: radius * Math.cos(turn), z: radius * Math.sin(turn) }, height: -4, distanceAlong: 0 };
+    });
+    for (let at = 1; at < samples.length; at += 1) {
+      const [a, b] = [samples[at - 1], samples[at]];
+      b.distanceAlong = a.distanceAlong + Math.hypot(b.point.x - a.point.x, b.point.z - a.point.z);
+    }
+    const profile = { roadId: 'slip', width: 6, layer: -1, structure: 'ground' as const, tunnel: 'approach' as const, unresolvedCrossings: [], samples };
+    const cuttings = toPolygons(planTunnels([{ id: 'slip', width: 6, profile }], flat).cuttings);
+    const back = 3 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS;
+    for (let turn = 0.1; turn < 1.5; turn += 0.05) {
+      const at = (r: number) => pointInPolygons(cuttings, r * Math.cos(turn), r * Math.sin(turn));
+      expect(at(radius - back - 0.08)).toBe(false);
+      expect(at(radius - back + 0.08)).toBe(true);
+    }
+  });
+
+  it('keeps a road\'s wall shut beside a railway under the hill, which nothing is built of there', () => {
+    const { ways } = tunnelWays([south, tube, north]);
+    const road = ways.find((entry) => entry.id === 'tube')!;
+    // Within the road's wall and as deep, all the way along.
+    const rail: TunnelWayInput = {
+      id: 'rail', width: 4, mouthOnly: true,
+      profile: { ...road.profile, roadId: 'rail', width: 4, samples: road.profile.samples.map((sample) => ({ ...sample, point: { x: 6, z: sample.point.z } })) },
+    };
+    const wallAt = (other: TunnelWayInput) => planTunnels([...ways, other], flat).walls
+      .filter((wall) => wall.roadId === 'tube' && wall.points[0].x > 0)
+      .some((wall) => wall.points.some((point) => Math.abs(point.z - 100) < 2));
+    expect(wallAt(rail)).toBe(true);
+    // A tunnel that is built there does open it.
+    expect(wallAt({ ...rail, mouthOnly: false })).toBe(false);
+  });
+
+  it('opens the ground where only one kerb of a road is under it', () => {
+    const lane = way('lane', [[0, 0], [0, 60]]);
+    const profile = { roadId: 'lane', width: WIDTH, layer: 0, structure: 'ground' as const, tunnel: 'approach' as const, unresolvedCrossings: [],
+      samples: lane.points.map((point) => ({ point, height: 0, distanceAlong: point.z })) };
+    const runs = (slope: number) => planTunnels([{ id: 'lane', width: WIDTH, profile }], { groundAt: (x) => x * slope, coveredAt: () => false }).runs;
+    expect(runs(0.05).map((run) => run.kind)).toEqual(['cutting']);
+    expect(runs(0.005)).toEqual([]);
   });
 });
