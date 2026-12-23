@@ -1,7 +1,7 @@
 # Real elevation
 
 The Mapterhorn ground and what still assumes a flat world. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - ~~**Facades on a slope draw their uphill windows and doors into the hill**~~, and
@@ -56,6 +56,8 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   ([log](../logs/2026-12-22-footways-on-their-bridges.md)).
 - **A footway leaves its street in a bump** of 0.5 to 0.9 m at seven places: it is laid level only
   as far as the street is off the ground. Follow the ramp down past the end of the bridge.
+- **Footways off the level of the bridge beside them** (`road:survey`'s `footways`): one left,
+  2.1 m for 14 m at Gullmarsplan ([log](../logs/2026-12-22-footways-on-their-bridges.md)).
 - ~~**Gullmarsplan's trunk road stood 20 m over the hill it lands on.**~~ Let down
   2026-12-22 on the finished heights (`overliftedRoads.ts`,
   [log](../logs/2026-12-22-overlifted-roads.md)); the lift itself is still made as the next

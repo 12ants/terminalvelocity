@@ -2413,7 +2413,8 @@ export function* buildRoadElevationProfilesJob(
   if (fairedDecks.length) {
     fairDeckChains(profiles, fairedDecks, fairHolds, (roadId) => baseElevationOf(roadById.get(roadId)!));
     yield;
-    yield* lowerOverliftedRoadsJob(profiles, crossings, { snap: JUNCTION_SNAP_METERS, slope: ROAD_ELEVATION_MAX_SLOPE, clearance: CROSSING_VERTICAL_CLEARANCE });
+    yield* lowerOverliftedRoadsJob(profiles, crossings, { snap: JUNCTION_SNAP_METERS, slope: ROAD_ELEVATION_MAX_SLOPE, clearance: CROSSING_VERTICAL_CLEARANCE },
+      (roadId) => isCarriageway(roadById.get(roadId)!));
     yield* levelPairedDecks(profiles, fairedDecks, partners, fairHolds, (roadId) => roadById.get(roadId), crossings, (roadId) => isCarriageway(roadById.get(roadId)!));
     yield* settleOnFairedDecks(profiles, fairedDecks, (roadId) => {
       const road = roadById.get(roadId)!;

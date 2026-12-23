@@ -1,0 +1,72 @@
+# Player and vehicles
+
+Part of the [progress folder](README.md). 
+
+- **New vehicles, rigged Dude, and Bearman enemy** (2026-12-07): replaced the three removed
+  traffic library vehicles with Muscle car, Peugeot 504 (stripping `KHR_materials_transmission`
+  in `fixTrafficMaterial` so glass stays single-pass), and Volkswagen Golf II, and updated
+  moved asset paths (`animals/horse.glb`, `vehicles/winnebago.glb`). Baked
+  `src/assets/models/player/dude.glb` onto the boxman's 14-bone skeleton with all 34 clips
+  (`rigged/dude.glb`) and added Dude to `characterCatalog.ts`. Added Bearman
+  (`src/assets/models/npc/bearman.glb`) as a heavy bruiser enemy type mixed into normal
+  spawns (30% share, cap 2 live, 150 HP, 24 dmg, walks from afar and sprints with axe raised
+  inside 14 m), drawn with pooled `SkeletonUtils.clone` instances driven purely from the
+  clock ([log](../logs/2026-12-07-vehicles-dude-bearman.md)).
+- **The diver is the default body** (2026-12-05). The ambient parked cars seat the walker
+  under their roof (the seat was 0.42 m too high in a hatchback, measured) and draw their
+  unlit, see-through and spec-gloss bodies as lit solid paint
+  (`logs/2026-12-05-reveal-fade-balanced-default-diver.md`).
+- The plain models in `assets/models/vehicles` now appear as ambient parked cars, sparsely
+  streamed along the roads (2026-12-03). They carry no Sketchbook markers, so
+  `trafficVehicles.ts` synthesizes a box hull, a four-wheel layout and a driver's seat from
+  each model's bounding box, normalized to metres; a `'traffic'` kind reuses the gta11
+  rigid body, sedan transmission and seat interaction, so they are drivable like any other
+  car. They live apart from the hand-spawned vehicles and stream in and out within 240 m of
+  the player (target 7), seeded deterministically per 80 m cell so a street keeps the same
+  cars, each stood only where its footprint is clear of buildings, lamps and other bodies;
+  the two models that carry their own wheel nodes (DeLorean, Shenmue) spin and steer them.
+
+- Imported sedan, helicopter and airplane now use authored driver entrances and timed
+  entry/exit clips, visible seated drivers, swinging doors and safe exits that inherit
+  vehicle momentum. The sedan has five automatic gears, spring steering and a rear-wheel
+  handbrake.
+
+- A 1973 Winnebago Chieftain is the fourth spawnable vehicle (2026-11-11). E at its side
+  door steps the player in on foot; the cabin is walked, with its interior doors opening
+  at the walker, and drawn cut away so the camera sees in; E behind the driver's seat sits
+  down and drives; E at the wheel, at a stand, gets up again. Its steering wheel and doors
+  are posed from the model's own clip, track by track (`winnebagoClipParts.ts`), and it
+  drives on the sedan's transmission with its own tune.
+
+- A small low-poly CRT television stands beside the newest sedan (2026-11-29), on its
+  passenger side, playing a clip muted on repeat behind a scanline screen shader. One TV,
+  moved to each sedan spawned (DRIVE start or the vehicle menu), removed with it. A dynamic
+  body a shot knocks about; the sedan and the walker pass over a set this small.
+
+- The boxman (gta11's character) is the default on-foot body, animated from its own clips
+  over this game's walk physics. Since 2026-10-29 (later the same day) A/D turn it and W/S
+  walk it along its facing, so the chase camera behind it looks where it goes; a drag
+  (mouse or the touch look pad) swings the view and, walking forward, turns the walker
+  toward it (`lookControls.ts`). gta11's own camera-relative walk is retired. gta11's sedan, helicopter and airplane can be
+  spawned (N, VEHICLES, touch SPAWN) as real bodies in the physics world, built from the
+  collision and wheel metadata in their GLBs; the aircraft fly by `gtaFlight.ts`. The
+  touch controls are gta11's layout.
+- The boxman plays the rest of its 34 clips the way gta1111's Sketchbook states do
+  (2026-10-31, `stepBoxmanAnimator`):
+  - setting off (`start_forward`) and pulling up (`stop`)
+  - turning on the spot (`rotate_left`/`rotate_right`)
+  - landings: `drop_idle` standing; `drop_running` moving; `drop_running_roll` for a
+    hard landing (under -8 m/s, about a 1.6 m drop)
+  - walking backwards, as the stride played in reverse; the GLB has no back-walk loop
+
+  Getting into the game's own car opens the door and sits down after the walk to it. Getting
+  out stands up and shuts the door, or rolls clear (`drop_running_roll`) above 3 m/s
+  (`vehicleMoves.ts`). The gta11 vehicles board through their own interaction instead
+  (entry above); its clips play through the same animator.
+- Six more bodies for the walker, chosen under Game menu › Player › Character and kept in
+  user settings (2026-12-05): Diver, Hoodie, Old man, Leather jacket, Janitor, T-shirt,
+  from `src/assets/models/player`. Each is baked onto the boxman's own fourteen-bone
+  skeleton with all 34 of its clips (`scripts/rig-characters.mjs`, tuned per model in
+  `scripts/lib/characterRigs.mjs`), so the boxman's loader and animator drive all of them
+  unchanged. The swap is live, keeps the stride, and the old body stays on until the new
+  one has loaded.

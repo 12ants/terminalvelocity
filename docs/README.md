@@ -2,7 +2,7 @@
 
 This is the project map: where code lives, how data flows, and what each performance
 budget protects. Working agreements and the command reference are in
-[`AGENTS.md`](../AGENTS.md). [`PROGRESS.md`](PROGRESS.md) is what has been built and
+[`AGENTS.md`](../AGENTS.md). [`progress/`](progress/README.md) is what has been built and
 [`todo/`](todo/README.md), a file per topic, is what has not.
 
 ## Where things live
@@ -38,7 +38,7 @@ budget protects. Working agreements and the command reference are in
 | `vercel.json`, `vendor/404.html` | The Vercel deployment: a static Vite build with cache headers and no SPA rewrite. See "Deploying" in [`AGENTS.md`](../AGENTS.md#deploying). |
 | `.claude/hooks/session-start.sh` | Runs `scripts/bootstrap.sh --agent` at the start of a Claude Code cloud session. |
 | `vendor/worldcache/` | Offline vector tiles and Mapterhorn elevation tiles (`elevation/`), served as Vite's `publicDir`; refresh with `pnpm prefetch:world`. |
-| `docs/PROGRESS.md` | What exists, by area, each entry linking the log that built it. |
+| `docs/progress/` | What exists: a file per area, and a file per change in `changes/`, each linking the log that built it. Never one running file; see `progress/README.md`. |
 | `docs/todo/` | The backlog: what does not exist yet, a file per topic, indexed and ranked in `todo/README.md`. |
 | `docs/logs/` | One entry per nontrivial change. Write one; see `logs/TEMPLATE.md`. |
 | `docs/performance/` | Measured guides and baselines: what to change for speed, and the numbers behind it. |

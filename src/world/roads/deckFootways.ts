@@ -185,8 +185,8 @@ export function* layDeckFootwaysJob(
     level: boolean;
   }
   /** The height of the street `path` is the pavement of, or crosses, at `sample`, running
-   * (dirX, dirZ). */
-  const streetBeside = (path: RoadElevationProfile, sample: RoadElevationSample, dirX: number, dirZ: number) => {
+   * (dirX, dirZ); a crossing is on the street as far as `past` metres over its kerb. */
+  const streetBeside = (path: RoadElevationProfile, sample: RoadElevationSample, dirX: number, dirZ: number, past = 0) => {
     const { x, z } = sample.point;
     probe.minX = probe.maxX = x;
     probe.minZ = probe.maxZ = z;
@@ -206,7 +206,7 @@ export function* layDeckFootwaysJob(
       const offZ = z - (a.point.z + dz * t);
       const distance = hypot2(offX, offZ);
       const apart = distance - street.width / 2 - path.width / 2;
-      const onto = distance < street.width / 2;
+      const onto = distance < street.width / 2 + past;
       const beside = cosine >= STILL_ALONG && apart <= KERB_REACH && apart >= -KERB_OVERLAP;
       if (!(beside || onto)) return;
       // One it runs along before one it only crosses, whichever kerb is the nearer.
@@ -245,13 +245,13 @@ export function* layDeckFootwaysJob(
     const samples = densified(path.samples);
     work += samples.length;
     if (work > 2_000) { work = 0; yield; }
-    const targets = samples.map((sample, index) => {
-      if (liftOf(sample) <= LIFTED && !box) return null;
+    const targetOf = (index: number, past?: number) => {
       const from = samples[Math.max(0, index - 1)].point;
       const to = samples[Math.min(samples.length - 1, index + 1)].point;
       const length = hypot2(to.x - from.x, to.z - from.z);
-      return length < 1e-6 ? null : streetBeside(path, sample, (to.x - from.x) / length, (to.z - from.z) / length);
-    });
+      return length < 1e-6 ? null : streetBeside(path, samples[index], (to.x - from.x) / length, (to.z - from.z) / length, past);
+    };
+    const targets = samples.map((sample, index) => (liftOf(sample) <= LIFTED && !box ? null : targetOf(index)));
     const anchors: Anchors = new Map();
     const alongAt = (index: number) => !!targets[index] && !targets[index].turning;
     for (let index = 0; index < samples.length; index += 1) {
@@ -277,8 +277,13 @@ export function* layDeckFootwaysJob(
     // along: the pavement of Gullmarsplan's roundabout passes seven metres over the trunk
     // road, and on its way up to it was within reach of that one's deck.
     const laid = [...anchors];
-    targets.forEach((target, index) => {
-      if (!target?.onto || anchors.has(index)) return;
+    targets.forEach((own, index) => {
+      if (anchors.has(index)) return;
+      // On over the pavement too: one that ended just past the kerb, on the footway it leads
+      // to but with no node there, was 0.3 m under it, and so kept out of the bridge's deck:
+      // a pale bar over the asphalt at Skvaltan.
+      const target = own ?? (targets[index - 1]?.onto || targets[index + 1]?.onto ? targetOf(index, KERB_REACH) : null);
+      if (!target?.onto) return;
       if (Math.abs(target.height - samples[index].height) > (target.level ? NEAR_GAP : PASSING_GAP)) return;
       const reached = laid.every(([at, height]) => Math.abs(height - target.height)
         <= PATH_GRADE * Math.abs(samples[at].distanceAlong - samples[index].distanceAlong) + LIFTED);

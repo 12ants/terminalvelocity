@@ -8,7 +8,7 @@ dressed Stockholm generated from OpenStreetMap vector tiles. It is deployed on V
 
 This file is the canonical home of the working agreements and commands. Read
 [`docs/README.md`](docs/README.md) next for the project map, the data-flow diagram and the
-performance model, then [`docs/PROGRESS.md`](docs/PROGRESS.md) for what
+performance model, then [`docs/progress/`](docs/progress/README.md) for what
 exists and [`docs/todo/`](docs/todo/README.md) for what does not, a file per topic.
 
 ## Approach
@@ -28,8 +28,11 @@ exists and [`docs/todo/`](docs/todo/README.md) for what does not, a file per top
 - **Branch or worktree before you work.** Feature branch, or `git worktree add` under
   `.worktrees/`, and merge back deliberately.
 - **Write a session log.** After any nontrivial change, add an entry to `docs/logs/`
-  using [`docs/logs/TEMPLATE.md`](docs/logs/TEMPLATE.md), and update `docs/PROGRESS.md` /
-  the topic file in `docs/todo/` if the state of the project changed.
+  using [`docs/logs/TEMPLATE.md`](docs/logs/TEMPLATE.md), and update the topic file in
+  `docs/todo/` if the state of the project changed.
+- **Write progress to separate files.** Each change that altered the state of the project
+  gets a new file in `docs/progress/changes/`, named like its log; never append to one
+  running file. See [`docs/progress/README.md`](docs/progress/README.md).
 - **Keep comments to the "why."** Code should read clearly enough that comments aren't
   needed for "what": reserve them for non-obvious constraints, invariants, or the reason
   behind a workaround. The existing comments in `world/` and `game/` are the house style:

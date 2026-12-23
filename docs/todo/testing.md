@@ -1,7 +1,7 @@
 # Testing
 
 Test coverage and the e2e harness. Part of the [backlog](README.md); anything finished
-moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
 
 - ~~The dev server Playwright starts watches the whole checkout, `.worktrees/` included, so
   creating a worktree there (the convention in AGENTS.md) during an e2e run full-reloads

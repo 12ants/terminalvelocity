@@ -84,6 +84,14 @@ describe('layDeckFootwaysJob', () => {
     expect(height('crossing', 50, -30)).toBe(4.1);
   });
 
+  it('carries a crossing at the deck on over the pavement it ends on', () => {
+    const height = lay([
+      street(),
+      way('crossing', [{ x: 50, z: -10 }, { x: 50, z: 5 }], 2, 'bridge', ({ z }) => (z > 4 ? 4.1 : 4.4)),
+    ]);
+    expect(height('crossing', 50, 5)).toBeCloseTo(4.5, 5);
+  });
+
   it('stays with the street to the end of the footway where the street bends off', () => {
     const bent = way('street', [{ x: -20, z: -14 }, { x: 0, z: 0 }, { x: 100, z: 0 }], 8, 'bridge', () => 3);
     const height = lay([bent, way('footway', line(-6, 100, 5.5), 2, 'bridge', () => 3.8)]);

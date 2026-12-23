@@ -1,7 +1,7 @@
 # Combat
 
 The enemies and the weapons (`src/game/combat/`, 2026-11-27). Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry. Built in
 `logs/2026-11-27-enemies-and-weapons.md`.
 

@@ -1,7 +1,7 @@
 # Vehicles
 
 The spawnable gta11 vehicles: seats, water, saving, pointer lock. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - Re-run the full browser gate with live map-route access. Cloud validation passed the four

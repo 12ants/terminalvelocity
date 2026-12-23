@@ -31,6 +31,10 @@ bridges on one layer for 20 m or more, 4 m where the path is itself propped up b
 at Gullmarsplan down onto the trunk road seven metres below, and dipped footbridges at
 Centralen to a street they only cross.
 
+A crossing mapped on a bridge keeps the street's height out over the pavement. One at Skvaltan
+ended just past the kerb with no node on the footway there, 0.3 m under it, and was a deck of
+its own: a pale bar across the asphalt.
+
 ## Decks that meet
 
 All in `bridgeDecks.ts`.
@@ -54,14 +58,15 @@ out (`platformsAtStreetLevel`).
 
 ## Measured
 
-`road:survey`, 18 places, before and after:
+`road:survey`, 18 places, main as merged into this branch, with its own footway fix, and after:
 
 | | before | after |
 | --- | --- | --- |
-| ledges (steps under a wheel) | 143 | 83 |
-| banks | 16 | 18 |
-| bumps | 84 | 89 |
-| warps | 97 | 109 |
+| footways parted from their bridge | 14 | 1 |
+| ledges (steps under a wheel) | 144 | 84 |
+| banks | 16 | 14 |
+| bumps | 86 | 89 |
+| warps | 99 | 111 |
 | junctions off grade, steps, steep, short, pairs | 11, 0, 25, 27, 21 | the same |
 
 The new warps are path beside path or path beside street at 4 to 10%; they are counted
@@ -81,11 +86,12 @@ only between ways of one deck, and more ways are one deck now.
 ## Verification
 
 ```
-eslint .                       # 0 errors, 272 warnings
+eslint .                       # 0 errors, 273 warnings
 tsc --noEmit -p .              # clean
-pnpm test                      # 351 files, 4144 passed, 3 skipped
-playwright test --grep @lean   # 11 passed (7.1 min, software WebGL)
+pnpm test                      # 352 files, 4150 passed, 3 skipped
+playwright test --grep @lean   # 11 passed (6.9 min, software WebGL)
 pnpm perf:build                # third build 1299 ms before, 1282 ms after: no change
+                               # (run before main was merged in)
 ```
 
 The full Playwright suite was not run.

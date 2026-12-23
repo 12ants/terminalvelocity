@@ -1,7 +1,7 @@
 # Known gaps
 
 Structural debts: the runtime file, the e2e sandbox, heuristics. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - **`terminalVelocityRuntime.tsx` is still the largest file in the project.** The frame loop mixes

@@ -6,7 +6,8 @@
 // bridge decks humped along their length (bumps) or twisted across it (warps), decks
 // drawn sloping steeply across (banks, off the deck meshes rather than the profiles),
 // steps under the wheels along a deck (ledges, off the surface physics stands on), one
-// bridge's two carriageways at different heights (pairs),
+// bridge's two carriageways at different heights (pairs), and a bridge's footway parted from
+// its carriageway (footways),
 // street junctions standing off the ground, lifts steeper than a ramp, crossings short of
 // clearance, ground ways sunk under the ground, and NaN heights. Each of the profile fixes
 // since 2026-12-12 was found by a survey like this one (docs/logs/2026-12-1*-road-*.md),
@@ -331,7 +332,7 @@ function measure({ world, scene, data, center, radius, modules }) {
     return lift;
   };
   const at = (point) => `${Math.round(point.x)},${Math.round(point.z)}`;
-  const counts = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0 };
+  const counts = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0, footways: 0 };
   const findings = [];
   const note = (kind, size, text) => findings.push({ kind, size, text });
 
@@ -489,6 +490,41 @@ function measure({ world, scene, data, center, radius, modules }) {
     }
   });
 
+  // A footway mapped on a bridge right beside a carriageway's, on its layer, off its level: by
+  // the metre along it, so a long one parted and a short end are told apart.
+  for (const walk of bridges.filter((road) => getRoadFamily(road.kind) === 'path')) {
+    const { samples } = profiles.get(walk.id);
+    let parted = 0;
+    let worst = 0;
+    let where = null;
+    samples.forEach((sample, index) => {
+      if (index === 0 || !near(sample.point)) return;
+      const [ax, az] = lineAt(samples, index);
+      let gap = Infinity;
+      for (const road of decks) {
+        if ((road.layer ?? 0) !== (walk.layer ?? 0)) continue;
+        const theirs = profiles.get(road.id).samples;
+        for (let at = 1; at < theirs.length; at += 1) {
+          const a = theirs[at - 1];
+          const b = theirs[at];
+          const dx = b.point.x - a.point.x;
+          const dz = b.point.z - a.point.z;
+          const length = Math.hypot(dx, dz);
+          if (length < 1e-6) continue;
+          const t = ((sample.point.x - a.point.x) * dx + (sample.point.z - a.point.z) * dz) / (length * length);
+          if (t < 0 || t > 1) continue;
+          const off = Math.hypot(a.point.x + dx * t - sample.point.x, a.point.z + dz * t - sample.point.z);
+          if (off > (road.width + walk.width) / 2 + 3 || Math.abs((dx * ax + dz * az) / length) < 0.97) continue;
+          gap = Math.min(gap, Math.abs(a.height + (b.height - a.height) * t - sample.height));
+        }
+      }
+      if (gap === Infinity || gap < 1) return;
+      parted += sample.distanceAlong - samples[index - 1].distanceAlong;
+      if (gap > worst) { worst = gap; where = sample.point; }
+    });
+    if (parted > 10) { counts.footways += 1; note('footway', worst, `footway ${worst.toFixed(1)}m for ${parted.toFixed(0)}m@${at(where)}`); }
+  }
+
   // Driven, a wheel's track either side of the middle, on what physics stands on: a step up
   // or down between two places LEDGE_STRIDE apart that no grade makes.
   const LEDGE_STRIDE = 0.5;
@@ -576,7 +612,7 @@ async function main() {
     const { elevationSamplerFor } = await load('/src/world/terrain/elevation.ts');
     const THREE = await load('three');
     const modules = { getRoadFamily, findRoadCrossings, sampleRoadElevation, sampleRoadLift, roadElevationAtPoint, CROSSING_VERTICAL_CLEARANCE, elevationSamplerFor };
-    const totals = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0, errors: 0, buildMs: 0 };
+    const totals = { junctions: 0, offGrade: 0, steps: 0, steep: 0, short: 0, buried: 0, nan: 0, bumps: 0, warps: 0, banks: 0, ledges: 0, pairs: 0, footways: 0, errors: 0, buildMs: 0 };
     const report = [];
     for (const [name, [lng, lat]] of places) {
       const center = { lng, lat };
@@ -601,7 +637,7 @@ async function main() {
         report.push({ name, lng, lat, buildMs: Math.round(buildMs), roads: result.roads, ...result.counts, findings: result.findings.map((finding) => finding.text) });
         const c = result.counts;
         const worst = result.findings.slice(0, options.notes).map((finding) => finding.text).join('  ');
-        console.log(`${name.padEnd(18)} ${String(Math.round(buildMs)).padStart(5)}ms ${String(result.roads).padStart(4)} roads  J ${c.junctions} off ${c.offGrade} steps ${c.steps} steep ${c.steep} short ${c.short} buried ${c.buried} nan ${c.nan} bumps ${c.bumps} warps ${c.warps} banks ${c.banks} ledges ${c.ledges} pairs ${c.pairs}${data.elevation ? '' : ' (flat: no elevation)'}${worst ? `  | ${worst}` : ''}`);
+        console.log(`${name.padEnd(18)} ${String(Math.round(buildMs)).padStart(5)}ms ${String(result.roads).padStart(4)} roads  J ${c.junctions} off ${c.offGrade} steps ${c.steps} steep ${c.steep} short ${c.short} buried ${c.buried} nan ${c.nan} bumps ${c.bumps} warps ${c.warps} banks ${c.banks} ledges ${c.ledges} pairs ${c.pairs} footways ${c.footways}${data.elevation ? '' : ' (flat: no elevation)'}${worst ? `  | ${worst}` : ''}`);
       } catch (error) {
         totals.errors += 1;
         report.push({ name, lng, lat, error: String(error?.message ?? error) });

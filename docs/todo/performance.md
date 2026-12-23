@@ -1,7 +1,7 @@
 # Performance
 
 Frame time, build slices, draw calls, shadows, measurement gaps. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 Ranked, with sizes measured on the live deployment, in
@@ -9,7 +9,7 @@ Ranked, with sizes measured on the live deployment, in
 The latest full benchmark run, with what it found, is
 [`performance/2026-12-06-benchmark-run.md`](../performance/2026-12-06-benchmark-run.md).
 The older `performance/*` files linked below were not carried over from an earlier repository;
-their figures survive only as quoted here and in `PROGRESS.md` and `docs/logs/`.
+their figures survive only as quoted here and in `docs/progress/` and `docs/logs/`.
 
 The evidence slice is done — see
 `performance/2026-08-04-baseline.md`. The terrain

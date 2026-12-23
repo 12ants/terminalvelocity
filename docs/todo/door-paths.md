@@ -1,7 +1,7 @@
 # Door paths
 
 Every door should connect to the road network. Part of the [backlog](README.md);
-anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry.
+anything finished moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
 Planned 2026-11-17. Stages one (door choice, wider pavements) and two (footpaths) were
 built the same day (`logs/2026-11-17-door-paths-stage-one.md`,
 `logs/2026-11-17-door-paths-stage-two.md`):

@@ -1,7 +1,7 @@
 # Bus
 
 The bus: its saloon, suspension, blinds and touch controls. Part of the
-[backlog](README.md); anything finished moves to [`PROGRESS.md`](../PROGRESS.md) and gets
+[backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
 - The rear wheel housings are not rider colliders: the rider reaches up to 10.3 cm into

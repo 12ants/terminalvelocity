@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
-import { buildDefine, currentSurfaceBake } from './build-meta.ts';
+import { buildDefine, currentSurfaceBake, startPreloadScript } from './build-meta.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,10 +67,22 @@ function mapboxLandmarksDev(): Plugin {
   };
 }
 
+/** Starts the first load's data with the page (startPreloadScript in build-meta.ts). */
+function startPreload(): Plugin {
+  return {
+    name: 'terminalvelocity:start-preload',
+    apply: 'build',
+    transformIndexHtml() {
+      const script = startPreloadScript(__dirname);
+      return script ? [{ tag: 'script', children: script, injectTo: 'head' }] : [];
+    },
+  };
+}
+
 export default defineConfig(({ command }) => ({
   // Never under the dev server, whose code changes under the bake.
   define: buildDefine(command === 'build' ? currentSurfaceBake(__dirname) : null),
-  plugins: [react(), realtimeAuthDev(), mapboxLandmarksDev()],
+  plugins: [react(), startPreload(), realtimeAuthDev(), mapboxLandmarksDev()],
   publicDir: 'vendor',
   server: {
     port: 3000,

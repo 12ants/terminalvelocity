@@ -3,7 +3,7 @@
 Open work, split by topic on 2026-11-09 from what was `docs/TODO.md` (logs before that
 date still name it). The files are listed roughly in the order their work is worth
 doing; within each, items keep the order they had. Anything finished moves to
-[`PROGRESS.md`](../PROGRESS.md) and gets a `logs/` entry; a done item is
+[`progress/`](../progress/README.md) and gets a `logs/` entry; a done item is
 struck through where it stands until the file is next tidied.
 
 > History before 2026-12-05 is in the git history, not in `logs/`.
