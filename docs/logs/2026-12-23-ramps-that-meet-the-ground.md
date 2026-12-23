@@ -44,7 +44,7 @@ paint weight.
 eslint src/world tests/world/roads scripts  # 0 errors, 271 warnings
 tsc --noEmit                                # clean
 vitest run                                  # 368 files: 4295 passed, 3 skipped
-playwright @lean                            # LEAN
+playwright @lean                            # 11 passed
 road-survey, 8 interchanges                 # every total as before the change
 ```
 
