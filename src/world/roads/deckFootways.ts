@@ -60,6 +60,9 @@ const FOLLOW_STEP = 4;
  * profile is held to, roadElevationProfile.ts's PATH_ELEVATION_MAX_SLOPE), and a flight. */
 const PATH_GRADE = 0.12;
 const STEPS_GRADE = 0.5;
+/** And down to a street that a footbridge only crosses: at a path's steepest it dropped a
+ * metre and a half to the kerb and climbed straight back. */
+const CROSSING_GRADE = 0.05;
 /** Where it starts and stops being laid on the street a path turns onto its own grade over
  * this much either way, metres: at one sample it broke from level to a path's steepest, and
  * where it ran by a dipping street for a few metres the two breaks made a V. */
@@ -125,6 +128,8 @@ export function easeToAnchors(
   anchors: ReadonlyMap<number, number>,
   slope: number,
   floors: readonly number[],
+  /** The slope up from one anchor in particular. */
+  riseAt: (anchor: number) => number = () => slope,
 ): number[] {
   if (!anchors.size) return heights.slice();
   const order = [...anchors.keys()].sort((a, b) => a - b);
@@ -138,9 +143,9 @@ export function easeToAnchors(
     const after = next < order.length ? order[next] : -1;
     for (const at of [before, after]) {
       if (at < 0) continue;
-      const reach = slope * Math.abs(along[at] - along[index]);
-      low = Math.max(low, anchors.get(at)! - reach);
-      high = Math.min(high, anchors.get(at)! + reach);
+      const run = Math.abs(along[at] - along[index]);
+      low = Math.max(low, anchors.get(at)! - slope * run);
+      high = Math.min(high, anchors.get(at)! + riseAt(at) * run);
     }
     if (low > high) {
       const span = along[after] - along[before];
@@ -270,6 +275,8 @@ export function* layDeckFootwaysJob(
 
   // Each path along a lifted street, and where on it it takes the street's height.
   const anchored = new Map<string, Anchors>();
+  /** Those of them where it only crosses the street. */
+  const crossed = new Map<string, Set<number>>();
   let work = 0;
   for (const [roadId, path] of profiles) {
     if (path.tunnel || path.structure === 'tunnel' || path.samples.length < 2 || roleOf(roadId) !== 'path') continue;
@@ -317,6 +324,7 @@ export function* layDeckFootwaysJob(
     // along: the pavement of Gullmarsplan's roundabout passes seven metres over the trunk
     // road, and on its way up to it was within reach of that one's deck.
     const laid = [...anchors];
+    const across = new Set<number>();
     targets.forEach((own, index) => {
       if (anchors.has(index)) return;
       // On over the pavement too: one that ended just past the kerb, on the footway it leads
@@ -327,7 +335,10 @@ export function* layDeckFootwaysJob(
       if (Math.abs(target.height - samples[index].height) > (target.level ? NEAR_GAP : PASSING_GAP)) return;
       const reached = laid.every(([at, height]) => Math.abs(height - target.height)
         <= PATH_GRADE * Math.abs(samples[at].distanceAlong - samples[index].distanceAlong) + LIFTED);
-      if (reached) anchors.set(index, target.height);
+      if (reached) {
+        anchors.set(index, target.height);
+        if (path.structure === 'bridge' && samples[index].height > target.height) across.add(index);
+      }
     });
     // Straight on over a short way between two such stretches, round a corner or over the
     // seam between two carriageways: its own height was a dip there.
@@ -345,6 +356,7 @@ export function* layDeckFootwaysJob(
     if (![...anchors].some(([at, height]) => Math.abs(height - samples[at].height) > SETTLED)) continue;
     path.samples = samples;
     anchored.set(roadId, anchors);
+    if (across.size) crossed.set(roadId, across);
   }
   if (!anchored.size) return;
   yield;
@@ -480,7 +492,8 @@ export function* layDeckFootwaysJob(
     });
     const own = samples.map((sample) => sample.height);
     const steps = roleOf(roadId) === 'steps';
-    const broken = easeToAnchors(along, own, anchors, steps ? STEPS_GRADE : PATH_GRADE, floors);
+    const across = crossed.get(roadId);
+    const broken = easeToAnchors(along, own, anchors, steps ? STEPS_GRADE : PATH_GRADE, floors, across && !steps ? (at) => (across.has(at) ? CROSSING_GRADE : PATH_GRADE) : undefined);
     const easing = (index: number) => {
       for (const way of [-1, 1]) {
         for (let at = index; at >= 0 && at < own.length && Math.abs(along[at] - along[index]) <= ROUNDED; at += way) {
