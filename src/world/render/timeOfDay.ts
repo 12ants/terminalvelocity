@@ -135,14 +135,24 @@ interface SkyStop {
  * flattened every surface it lit. Sun intensity comes down more gently, since it is now
  * doing real work on far more of the frame than it was.
  *
+ * `ambientGround` is the light that comes back up off the ground, not the ground's colour:
+ * under a sun of 2.6 at 48 degrees and the sky, pale paving sends up about two fifths of
+ * what the sky sends down. At the tenth it used to be, a wall facing away from the sun
+ * showed a fifth of its lit side's light and a red one was black at midday. Only walls and
+ * undersides take it; the ground itself faces up, and looks as it did.
+ *
+ * At sunset only the sun is orange. What fills the shade comes from the whole sky, most of it
+ * mauve and blue by then; as orange as the sun, it left one red-brown over everything and
+ * the ground, which the low sun barely grazes, almost black.
+ *
  * Night ambient lifts unlit props and terrain while LAMP_FILL keeps streets readable.
  */
 const SKY_STOPS: SkyStop[] = [
   { elevation: -1, sunColor: 0x2b3a67, sunIntensity: 0.1, background: 0x050a18, zenith: 0x010412, ambientSky: 0xa4b5d2, ambientGround: 0x748198, ambientIntensity: 0.9 },
   { elevation: -0.15, sunColor: 0x35406b, sunIntensity: 0.3, background: 0x112342, zenith: 0x09132b, ambientSky: 0xa8bad2, ambientGround: 0x788498, ambientIntensity: 0.95 },
-  { elevation: 0, sunColor: 0xff7a4d, sunIntensity: 1.5, background: 0xd97a4d, zenith: 0x3a5f85, ambientSky: 0xffb37a, ambientGround: 0x3a2a22, ambientIntensity: 0.7 },
-  { elevation: 0.35, sunColor: 0xffe2ad, sunIntensity: 2.3, background: 0x9db9c6, zenith: 0x4a80b5, ambientSky: 0xcfe6ef, ambientGround: 0x3c4636, ambientIntensity: 0.95 },
-  { elevation: 1, sunColor: 0xfff0cf, sunIntensity: 2.6, background: 0x91aeb7, zenith: 0x2f7fb8, ambientSky: 0xd9f0ff, ambientGround: 0x49513e, ambientIntensity: 1.1 },
+  { elevation: 0, sunColor: 0xff9562, sunIntensity: 1.5, background: 0xd97a4d, zenith: 0x3a5f85, ambientSky: 0xbfaec6, ambientGround: 0x77625e, ambientIntensity: 1 },
+  { elevation: 0.35, sunColor: 0xffe2ad, sunIntensity: 2.3, background: 0x9db9c6, zenith: 0x4a80b5, ambientSky: 0xcfe6ef, ambientGround: 0x9c9382, ambientIntensity: 0.95 },
+  { elevation: 1, sunColor: 0xfff0cf, sunIntensity: 2.6, background: 0x91aeb7, zenith: 0x2f7fb8, ambientSky: 0xd9f0ff, ambientGround: 0xb0a893, ambientIntensity: 1.1 },
 ];
 
 /** How far below the horizon the sun needs to sink before the sky is fully "night" —

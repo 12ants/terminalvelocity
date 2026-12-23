@@ -181,6 +181,13 @@ a `logs/` entry.
   - Antialiasing (2026-12-12): measure MSAA through the pass against the old canvas MSAA
     on a GPU; FXAA's edge thresholds were not tuned beyond the reference values.
 
+- Twelve places photographed (2026-12-23, `docs/logs/2026-12-23-clean-walls.md`), seen and left:
+  - **Woods have a bare floor**: single trees on plain green. Undergrowth, stones or a darker
+    ground under the crowns would tie them together.
+  - **Wide squares and yards are one flat colour** (Globen, City Hall's court): no joints, stains
+    or furniture near the player.
+  - **No cloud shadows** on the ground.
+
 - Artworks and trees (2026-12-23, `docs/logs/2026-12-23-artworks-and-trees.md`), still open:
   - **Murals and indoor art**: an artwork point inside a building draws nothing. One within a
     step of an outside wall could be a painted panel on it.

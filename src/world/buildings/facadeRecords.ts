@@ -941,7 +941,7 @@ function resolveBuildingFacadeProfile(
   areaKind: FacadeAreaKind = buildingAreaKind(building),
   mappedShop = false,
 ): ResolvedFacadeProfile {
-  return resolveFacadeProfile({
+  const resolved = resolveFacadeProfile({
     ...building.properties,
     ...(mappedShop ? { shop: 'yes' } : {}),
     ...(building.appearance ?? {}),
@@ -953,6 +953,8 @@ function resolveBuildingFacadeProfile(
     areaKind,
     colorScheme: 'stockholm-dusk',
   });
+  if (!building.partOf) return resolved;
+  return { ...resolved, profile: { ...resolved.profile, wallColor: resolveBuildingWallColor({ ...building.partOf, rings: [] }) } };
 }
 
 /**
