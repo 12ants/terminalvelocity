@@ -8,7 +8,8 @@
  * dashes of a roundabout's arm through its ring. Now that the ways are one surface
  * (roadSurface.ts) the paint is laid on it by one rule, for every line of every way:
  *
- *     a line is painted only where no other carriageway covers it.
+ *     a line is painted only where no other carriageway covers it,
+ *     and a lesser street that ends on a greater one covers none inside its kerbs.
  *
  * A line inside a way's width is tested where it lies, so it stops where another road
  * crosses or joins; an edge line is tested a step outside its own kerb, so it stops for as
@@ -17,18 +18,24 @@
  * the rule alone neither had a line for as long as they overlapped. The main one keeps its
  * own there, and its edge line is dashed along the lane that joins.
  *
+ * Before a place its centre line does stop at, its dashes are the long ones that warn of it,
+ * and a lesser street ending on a greater one that runs through has a give-way line there.
+ *
  * Which lines a way has is its style's layout (roadStyle.ts). Pure planning and one merged
  * geometry per build for the ways on the ground and one for those on heights of their own.
  */
 import * as THREE from 'three';
 
 import { roadRibbonFrames } from './roadRibbon';
-import { getRoadFamily, getRoadStyle, PIER_KIND, ROAD_LANES, roadMarkingLines } from './roadStyle';
+import { getRoadFamily, PIER_KIND, ROAD_LANES, roadMarkingLines, roadMarkingsOf, roadRank } from './roadStyle';
+import { taperExtra, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
 /** One carriageway, as the paint sees it. */
 export interface MarkingWay {
   road: WorldRoad;
+  /** Where the way draws in from a wider one (widthTapers.ts): its edge lines follow the kerb. */
+  taper?: WidthTaper;
   /**
    * How far the way stands over the ground `along` it, and its surface height at
    * (`along`, `across` from -1 to 1), which is over (x, z): for a way on heights of its
@@ -59,6 +66,8 @@ export interface MarkingContext {
   drivableTunnels?: ReadonlySet<string>;
   /** Optional transverse stop lines to paint on ground approaches. */
   stopLines?: readonly StopLine[];
+  /** The side traffic keeps to; the right when absent. */
+  drivingSide?: 'left' | 'right';
 }
 
 interface RoadMarkings {
@@ -92,6 +101,27 @@ const MERGING = 0.9;
 const MERGE_DASH = 3;
 /** A painted stretch shorter than this is a scrap between two junctions, not a line. */
 const MIN_STRETCH = 1.5;
+/** How far before a junction a centre line's dashes warn of it, metres. */
+const WARNING_REACH = 30;
+/** A give-way line's triangles: as wide as this at the junction, this long toward the
+ * driver they point at, and this far from one to the next, metres. */
+const GIVE_WAY_BASE = 0.5;
+const GIVE_WAY_LENGTH = 0.6;
+const GIVE_WAY_PITCH = 0.75;
+/** Clear of the road given way to by this much, and looked for no further back than this. */
+const GIVE_WAY_CLEAR = 0.4;
+const GIVE_WAY_REACH = 25;
+/** Only on roads of this rank and up does traffic give way at a line (roadRank): a tertiary.
+ * Where two streets meet, it is whoever comes from the right. */
+const GIVE_WAY_TO = 2;
+/** A street meeting the road at less than this runs on into it, a merge (30 degrees). */
+const GIVE_WAY_MAX_ALONG = 0.866;
+/** A street carries on across the road it ends on in another this straight ahead (45 degrees). */
+const CROSSES_ON = 0.7;
+/** How far in a way's direction at its end is taken from, metres. */
+const END_DIRECTION_REACH = 6;
+/** Two ways share a node within this, metres. */
+const SAME_NODE = 0.75;
 /** Over the surface, clear of the last millimetres a bank bends it by between two points
  * of a strip. */
 const PAINT_LIFT = 0.008;
@@ -133,6 +163,8 @@ const CLEAR = 0;
 const JOINED = 1;
 const COVERED = 2;
 type Cover = typeof CLEAR | typeof JOINED | typeof COVERED;
+
+interface EndOn { rank: number; crosses: boolean }
 
 interface Segment {
   way: number;
@@ -203,6 +235,8 @@ export function* planRoadMarkingsJob(
   });
   yield;
 
+  let painted = 0;
+  const ranks = ways.map(({ road }) => roadRank(road.kind));
   const lengths = ways.map(() => 0);
   for (const { way, from, length } of segments) lengths[way] = Math.max(lengths[way], from + length);
   /** Whether `a` is the main road of two that merge: the wider, or the one that goes on for
@@ -211,10 +245,48 @@ export function* planRoadMarkingsJob(
     const more = ways[a].road.width - ways[b].road.width || lengths[a] - lengths[b];
     return Math.abs(more) > 1e-6 ? more > 0 : ways[a].road.id < ways[b].road.id;
   };
+  /** Per way, what each of its ends stands on: the rank of the greater road that runs through
+   * there, and whether a street as small as this one carries on across it. Null for an end
+   * on no such road, or one that runs on along it (a merge, or a road changing class). */
+  const endsOn: Array<[EndOn | null, EndOn | null]> = ways.map(() => [null, null]);
+  for (let way = 0; way < ways.length; way += 1) {
+    const { road, profile } = ways[way];
+    painted += 1;
+    if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
+    for (const atStart of [true, false]) {
+      const end = road.points[atStart ? 0 : road.points.length - 1];
+      const inner = pointFrom(road.points, atStart, END_DIRECTION_REACH);
+      const lift = profile ? profile.liftAt(atStart ? 0 : lengths[way]) : 0;
+      let arms = 0;
+      let rank = 0;
+      let along = false;
+      let crosses = false;
+      for (const at of cells.get(Math.floor((end.z - minZ) / CELL) * columns + Math.floor((end.x - minX) / CELL)) ?? []) {
+        const segment = segments[at];
+        if (segment.way === way) continue;
+        for (const reach of [0, segment.length]) {
+          if (Math.hypot(segment.ax + segment.dx * reach - end.x, segment.az + segment.dz * reach - end.z) > SAME_NODE) continue;
+          const other = ways[segment.way].profile;
+          if (Math.abs((other ? other.liftAt(segment.from + reach) : 0) - lift) > SAME_LEVEL) continue;
+          const turn = (inner.dx * segment.dx + inner.dz * segment.dz) * (reach === 0 ? 1 : -1);
+          if (ranks[segment.way] <= ranks[way]) {
+            if (turn < -CROSSES_ON) crosses = true;
+            continue;
+          }
+          arms += 1;
+          rank = Math.max(rank, ranks[segment.way]);
+          if (Math.abs(turn) > GIVE_WAY_MAX_ALONG) along = true;
+        }
+      }
+      if (arms >= 2 && !along) endsOn[way][atStart ? 0 : 1] = { rank, crosses };
+    }
+  }
+  yield;
   /** What of the ways other than `self`, running (dirX, dirZ) here, covers (x, z), at `lift` over the ground. Within a
    * segment's own length, not round its ends: the way a road carries on into past its last
-   * point does not cover the end of it. */
-  const covered = (self: number, x: number, z: number, lift: number, dirX: number, dirZ: number): Cover => {
+   * point does not cover the end of it. A line `inside` its kerbs runs on past a lesser
+   * street that ends there (endsOn). */
+  const covered = (self: number, x: number, z: number, lift: number, dirX: number, dirZ: number, inside = false): Cover => {
     if (x < minX || x > maxX || z < minZ || z > maxZ) return CLEAR;
     const cell = cells.get(Math.floor((z - minZ) / CELL) * columns + Math.floor((x - minX) / CELL));
     if (!cell) return CLEAR;
@@ -227,6 +299,11 @@ export function* planRoadMarkingsJob(
       const along = px * segment.dx + pz * segment.dz;
       if (along < 0 || along > segment.length) continue;
       if (Math.abs(px * segment.dz - pz * segment.dx) > segment.halfWidth - COVER_INSET) continue;
+      if (inside && ranks[segment.way] < ranks[self]) {
+        const [start, finish] = endsOn[segment.way];
+        const from = segment.from + along;
+        if ((start && !start.crosses && from < ways[self].road.width) || (finish && !finish.crosses && lengths[segment.way] - from < ways[self].road.width)) continue;
+      }
       const other = ways[segment.way].profile;
       if (Math.abs((other ? other.liftAt(segment.from + along) : 0) - lift) > SAME_LEVEL) continue;
       const mine = ways[self].road.oneway;
@@ -240,14 +317,13 @@ export function* planRoadMarkingsJob(
   const ground = new StripBuffer();
   const raised = new StripBuffer();
   const tunnel = new StripBuffer();
-  let painted = 0;
   for (let way = 0; way < ways.length; way += 1) {
     if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
-    const { road, profile } = ways[way];
+    const { road, profile, taper } = ways[way];
     if (!takesMarkings(road, context.drivableTunnels)) continue;
-    const lines = roadMarkingLines(getRoadStyle(road.kind).markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
+    const markings = roadMarkingsOf(road.kind);
+    const lines = roadMarkingLines(markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
     if (lines.length === 0) continue;
-    const { markings } = getRoadStyle(road.kind);
     const half = road.width / 2;
     const frames = roadRibbonFrames(road.points as LocalPoint[], road.width);
     // Where the way is sampled: its own points, and between two of them every SAMPLE_STEP.
@@ -291,15 +367,18 @@ export function* planRoadMarkingsJob(
       const edge = Math.abs(line.offset) > half - markings.edgeInset - 1e-6 && markings.edgeInset > 0;
       // An edge line is asked about a step outside its kerb; any other where it lies.
       const probe = edge ? (half + EDGE_PROBE) / half * Math.sign(line.offset) : across;
+      /** How much further out an edge line lies `along`, as a share of the half-width. */
+      const outAt = (along: number) => (edge && taper ? taperExtra(taper, half, walked, along) / half * Math.sign(line.offset) : 0);
       const covers: Cover[] = [];
       for (let sample = 0; sample < alongs.length; sample += 1) {
         // Its direction, square to the offset, which is to the left of it.
         const unit = Math.hypot(ox[sample], oz[sample]) || 1;
         const from = Math.max(0, sample - 1);
         const to = Math.min(alongs.length - 1, sample + 1);
+        const out = outAt(alongs[sample]);
         const sign = (xs[to] - xs[from]) * oz[sample] - (zs[to] - zs[from]) * ox[sample] >= 0 ? 1 : -1;
-        covers.push(covered(way, xs[sample] + ox[sample] * probe, zs[sample] + oz[sample] * probe, profile ? profile.liftAt(alongs[sample]) : 0,
-          (sign * oz[sample]) / unit, (-sign * ox[sample]) / unit));
+        covers.push(covered(way, xs[sample] + ox[sample] * (probe + out), zs[sample] + oz[sample] * (probe + out), profile ? profile.liftAt(alongs[sample]) : 0,
+          (sign * oz[sample]) / unit, (-sign * ox[sample]) / unit, !edge));
       }
       const ownDash = line.dashed ? (edge ? 0 : line.offset === 0 && !road.oneway ? markings.centreDash : markings.laneDash) : 0;
       const ownGap = line.offset === 0 && !road.oneway ? markings.centreGap : markings.laneGap;
@@ -330,8 +409,9 @@ export function* planRoadMarkingsJob(
               const ax = ox[sampleIndex] + (ox[next] - ox[sampleIndex]) * t;
               const az = oz[sampleIndex] + (oz[next] - oz[sampleIndex]) * t;
               const unit = Math.hypot(ax, az) || 1;
-              const x = cx + ax * across;
-              const z = cz + az * across;
+              const reach = across + outAt(at);
+              const x = cx + ax * reach;
+              const z = cz + az * reach;
               const y = heightAt(sampleIndex, across, x, z);
               into.pair(x, y, z, ax / unit, az / unit, line.halfWidth);
             };
@@ -347,9 +427,15 @@ export function* planRoadMarkingsJob(
           };
           if (dash > 0) {
             const period = dash + gap;
+            // The centre line's dashes and gaps change places where it is about to stop: at
+            // a road that covers it, not at the way's own end, where the next carries it on.
+            const centre = line.offset === 0 && !road.oneway;
+            const warnFrom = centre && start > 0 ? alongs[start] + WARNING_REACH : -Infinity;
+            const warnTo = centre && end < alongs.length - 1 ? alongs[end] - WARNING_REACH : Infinity;
             for (let at = Math.floor(alongs[start] / period) * period; at < alongs[end]; at += period) {
+              const warns = at < warnFrom || at + dash > warnTo;
               const from = Math.max(at, alongs[start]);
-              const to = Math.min(at + dash, alongs[end]);
+              const to = Math.min(at + (warns ? gap : dash), alongs[end]);
               if (to - from > 0.3) strip(from, to);
             }
           } else {
@@ -368,8 +454,7 @@ export function* planRoadMarkingsJob(
     if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
     const { road, profile } = ways[way];
     if (!road.oneway || !takesMarkings(road, context.drivableTunnels)) continue;
-    const style = getRoadStyle(road.kind);
-    if (roadMarkingLines(style.markings, road.width, ROAD_LANES.oneWay).length === 0) continue;
+    if (roadMarkingLines(roadMarkingsOf(road.kind), road.width, ROAD_LANES.oneWay).length === 0) continue;
     const half = road.width / 2;
     const frames = roadRibbonFrames(road.points as LocalPoint[], road.width);
     const inTube = road.structure === 'tunnel' && context.drivableTunnels?.has(road.id) === true;
@@ -465,10 +550,89 @@ export function* planRoadMarkingsJob(
     }
   }
 
+  // The give-way lines, where traffic comes to the end of a street on a greater road that runs
+  // through it: across the lane that arrives, as near the road as nothing covers it. Not
+  // where lights stop it, which have their own line.
+  for (let way = 0; way < ways.length; way += 1) {
+    if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
+    const { road, profile } = ways[way];
+    if (!takesMarkings(road) || road.structure === 'bridge') continue;
+    // The gap through the middle of a divided road: nobody lives between its two sides.
+    if (endsOn[way][0] && endsOn[way][1] && lengths[way] < GIVE_WAY_REACH) continue;
+    const half = road.width / 2;
+    for (const atStart of [true, false]) {
+      // One-way out of the junction: nobody arrives here.
+      if (road.oneway === (atStart ? 1 : -1)) continue;
+      const onto = endsOn[way][atStart ? 0 : 1];
+      if (ranks[way] < 1 || !onto || onto.rank < GIVE_WAY_TO) continue;
+      painted += 1;
+      const end = road.points[atStart ? 0 : road.points.length - 1];
+      const inner = pointFrom(road.points, atStart, END_DIRECTION_REACH);
+      // Toward the junction; the lane arriving lies on the driver's own side of the middle.
+      const dirX = -inner.dx;
+      const dirZ = -inner.dz;
+      const right = context.drivingSide === 'left' ? -1 : 1;
+      const [laneFrom, laneTo] = road.oneway ? [-half + 0.2, half - 0.2] : right > 0 ? [0.2, half - 0.2] : [-half + 0.2, -0.2];
+      const count = Math.floor((laneTo - laneFrom + GIVE_WAY_PITCH - GIVE_WAY_BASE) / GIVE_WAY_PITCH);
+      if (count < 2) continue;
+      const limit = Math.min(GIVE_WAY_REACH, lengths[way] / 2);
+      for (let back = 0; back < limit; back += 0.5) {
+        painted += 3;
+        const at = pointFrom(road.points, atStart, back + GIVE_WAY_CLEAR);
+        const clear = [laneFrom, (laneFrom + laneTo) / 2, laneTo].every((across) => {
+          const lift = profile ? profile.liftAt(atStart ? back : lengths[way] - back) : 0;
+          return covered(way, at.x + dirZ * -across, at.z + dirX * across, lift, dirX, dirZ) === CLEAR;
+        });
+        if (!clear) continue;
+        const stopped = context.stopLines?.some((stop) => Math.hypot(stop.x - end.x, stop.z - end.z) < GIVE_WAY_REACH
+          && stop.dirX * dirX + stop.dirZ * dirZ > 0.5);
+        if (stopped) break;
+        const first = (laneFrom + laneTo - (count - 1) * GIVE_WAY_PITCH) / 2;
+        for (let tooth = 0; tooth < count; tooth += 1) {
+          const across = first + tooth * GIVE_WAY_PITCH;
+          const into = profile ? raised : ground;
+          into.begin();
+          for (const t of [0, 1]) {
+            const x = at.x - dirX * GIVE_WAY_LENGTH * t - dirZ * across;
+            const z = at.z - dirZ * GIVE_WAY_LENGTH * t + dirX * across;
+            const distance = back + GIVE_WAY_CLEAR + GIVE_WAY_LENGTH * t;
+            const side = (atStart ? -1 : 1) * across / half;
+            const y = (profile ? profile.heightAt(atStart ? distance : lengths[way] - distance, side, x, z) : context.surfaceAt(x, z)) + PAINT_LIFT;
+            into.pair(x, y, z, dirZ, -dirX, (GIVE_WAY_BASE / 2) * (1 - t), GIVE_WAY_BASE / 2 + STRIP_MARGIN);
+          }
+        }
+        break;
+      }
+    }
+  }
+
   if (context.stopLines?.length) {
     emitStopLines(ground, context.stopLines, context.surfaceAt);
   }
   return { ground: ground.geometry(), raised: raised.geometry(), tunnel: tunnel.geometry() };
+}
+
+/** The point `distance` in along a polyline from one of its ends, and the unit direction
+ * from that end to it. */
+function pointFrom(points: readonly LocalPoint[], atStart: boolean, distance: number): { x: number; z: number; dx: number; dz: number } {
+  const at = (index: number) => points[atStart ? index : points.length - 1 - index];
+  let left = distance;
+  let { x, z } = at(0);
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = at(index);
+    const b = at(index + 1);
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    if (length < 1e-6) continue;
+    const t = Math.min(1, left / length);
+    x = a.x + (b.x - a.x) * t;
+    z = a.z + (b.z - a.z) * t;
+    left -= length;
+    if (left <= 0) break;
+  }
+  const run = Math.hypot(x - at(0).x, z - at(0).z);
+  if (run > 1e-6) return { x, z, dx: (x - at(0).x) / run, dz: (z - at(0).z) / run };
+  const first = Math.hypot(at(1).x - at(0).x, at(1).z - at(0).z) || 1;
+  return { x, z, dx: (at(1).x - at(0).x) / first, dz: (at(1).z - at(0).z) / first };
 }
 
 const STOP_LINE_HALF_WIDTH = 0.22;
@@ -503,6 +667,7 @@ class StripBuffer {
   private readonly positions: number[] = [];
   private readonly across: number[] = [];
   private readonly halfLines: number[] = [];
+  private readonly halves: number[] = [];
   private readonly indices: number[] = [];
   private stripStart = 0;
 
@@ -513,13 +678,16 @@ class StripBuffer {
 
   /** A pair of vertices either side of (x, y, z) along the unit direction (`sideX`,
    * `sideZ`), for a line `halfLine` either side of it. The strip is STRIP_MARGIN wider
-   * than the line each side: the shader paints the line's share of each pixel within it. */
-  pair(x: number, y: number, z: number, sideX: number, sideZ: number, halfLine: number): void {
+   * than the line each side: the shader paints the line's share of each pixel within it.
+   * A line that narrows along its strip keeps the strip's own `half` as wide throughout:
+   * narrowed with it, the shader's across coordinate bent within each triangle, and a
+   * give-way tooth came out leaning. */
+  pair(x: number, y: number, z: number, sideX: number, sideZ: number, halfLine: number, half = halfLine + STRIP_MARGIN): void {
     const at = this.positions.length / 3;
-    const half = halfLine + STRIP_MARGIN;
     this.positions.push(x + sideX * half, y, z + sideZ * half, x - sideX * half, y, z - sideZ * half);
     this.across.push(1, -1);
     this.halfLines.push(halfLine, halfLine);
+    this.halves.push(half, half);
     if (at > this.stripStart) this.indices.push(at - 2, at + 1, at - 1, at - 2, at, at + 1);
   }
 
@@ -537,7 +705,7 @@ class StripBuffer {
       uvs[index * 3 + 1] = this.across[index];
       uvs[index * 3 + 2] = 1;
       // The strip's own half-width, which the across coordinate is a fraction of.
-      sides[index * 3 + 1] = this.halfLines[index] + STRIP_MARGIN;
+      sides[index * 3 + 1] = this.halves[index];
       paint[index * 3] = 1;
       paint[index * 3 + 2] = 1;
       normals[index * 3 + 1] = 1;

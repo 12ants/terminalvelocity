@@ -77,6 +77,67 @@ describe('road markings', () => {
     expect(points.some((point) => point.x > 210)).toBe(true);
   });
 
+  /** Main road in two halves meeting at x=120, as the map splits it where a street joins. */
+  const halves = [
+    { ...main, id: 'west', points: [{ x: 0, z: 0 }, { x: 120, z: 0 }] },
+    { ...main, id: 'east', points: [{ x: 120, z: 0 }, { x: 240, z: 0 }] },
+  ].map(ground);
+  const side = (patch: Partial<WorldRoad> = {}): WorldRoad => ({
+    id: 'side', kind: 'minor', width: 6, points: [{ x: 120, z: 0 }, { x: 120, z: 60 }], ...patch,
+  });
+  const teeth = (ways: MarkingWay[]) => linePoints(plan(ways).ground).filter((point) => Math.abs(point.z) > 0.5);
+
+  it('carries a main road\'s centre line past a street that ends on it', () => {
+    const centre = linePoints(plan([...halves, ground(side({ oneway: 1 }))]).ground).map((point) => point.x);
+    expect(centre.some((x) => Math.abs(x - 121) < 2)).toBe(true);
+    // One that goes on across it stops the line, though the map ends both halves there.
+    const across = side({ id: 'across', points: [{ x: 120, z: -60 }, { x: 120, z: 0 }], oneway: 1 });
+    const crossed = linePoints(plan([...halves, ground(side({ oneway: 1 })), ground(across)]).ground)
+      .filter((point) => Math.abs(point.z) < 0.01);
+    for (const point of crossed) expect(Math.abs(point.x - 120)).toBeGreaterThan(2.7);
+  });
+
+  it('lengthens the centre line\'s dashes before a junction it stops at', () => {
+    const street: WorldRoad = { id: 'street', kind: 'residential', width: 7, points: [{ x: 120, z: -60 }, { x: 120, z: 60 }] };
+    const phases = linePoints(plan([ground(main), ground(street)]).ground).map((point) => ({ x: point.x, into: point.x % 12 }));
+    expect(phases.some(({ x, into }) => x > 90 && x < 116 && into > 8)).toBe(true);
+    for (const { x, into } of phases) if (x < 80) expect(into).toBeLessThanOrEqual(3 + 1e-6);
+  });
+
+  it('has a street give way to the main road it ends on, across the lane that arrives', () => {
+    const points = teeth([...halves, ground(side())]);
+    expect(points.length).toBeGreaterThanOrEqual(4);
+    for (const point of points) {
+      // Coming down from z=60 a driver on the right is east of the middle.
+      expect(point.x).toBeGreaterThan(120);
+      expect(point.x).toBeLessThan(123);
+      expect(point.z).toBeGreaterThan(4.2 - 0.25);
+      expect(point.z).toBeLessThan(7);
+    }
+  });
+
+  it('has nobody give way who does not arrive, who runs on into the road, or whom lights stop', () => {
+    expect(teeth([...halves, ground(side({ oneway: 1 }))])).toEqual([]);
+    expect(teeth([...halves, ground(side({ kind: 'service' }))])).toEqual([]);
+    // Main road's end carried on by a street: no road runs through.
+    expect(teeth([halves[0], ground(side())])).toEqual([]);
+    expect(teeth([...halves, ground(side({ kind: 'secondary', width: 8.4 }))]).some((point) => point.x > 120.1)).toBe(false);
+    const job = planRoadMarkingsJob([...halves, ground(side())], {
+      surfaceAt: () => SURFACE,
+      stopLines: [{ x: 120, z: 8, dirX: 0, dirZ: -1, acrossStart: 0, acrossEnd: 3 }],
+    });
+    let step = job.next();
+    while (!step.done) step = job.next();
+    // The stop line itself, and no teeth nearer the road.
+    for (const point of linePoints(step.value.ground)) if (Math.abs(point.z) > 0.5) expect(point.z).toBeCloseTo(8, 6);
+  });
+
+  it('gives a tertiary street a centre line and no more', () => {
+    const points = linePoints(plan([ground({ ...main, kind: 'tertiary', width: 8.2 })]).ground);
+    expect(points.length).toBeGreaterThan(20);
+    for (const point of points) expect(Math.abs(point.z)).toBeLessThan(0.01);
+  });
+
   it('stops a slip road\'s edge line where the lane it joins begins, and keeps its outer one', () => {
     const carriageway: WorldRoad = { id: 'carriageway', kind: 'motorway', width: 11.6, oneway: 1, points: [{ x: 0, z: 0 }, { x: 300, z: 0 }] };
     // Alongside, kerb on kerb, from x = 100; before that it comes in from the side.

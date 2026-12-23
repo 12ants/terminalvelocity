@@ -71,7 +71,7 @@ export const CLOSE_RADIUS = 2.5;
  * long to be either. The extent is also what a tile has to see of the ways round itself
  * (reachOf), so that two tiles either side of an island agree on whether it is one.
  */
-const ISLAND: SmallHole = { area: 120, extent: 16, roundness: 0.95, roundOver: 12 };
+export const ISLAND: SmallHole = { area: 120, extent: 16, roundness: 0.95, roundOver: 12 };
 
 /** The same for paths: enough to round where two meet, not enough to pave the lawn
  * between two that run side by side. */
@@ -92,6 +92,9 @@ export type SurfaceLayer = 'carriageway' | 'cobble' | 'paved' | 'gravel' | 'cut'
 export interface SurfaceWay {
   points: readonly LocalPoint[];
   halfWidth: number;
+  /** Half-width at its last point, for a stretch that draws in along itself
+   * (widthTapers.ts); the same all the way when absent. */
+  endHalfWidth?: number;
   layer: SurfaceLayer;
   /** How far a sidewalk reaches beyond each kerb, metres; 0 for none. Only read on a
    * carriageway or cobble street. */
@@ -142,6 +145,7 @@ function signatureOf(runs: readonly SurfaceWay[], areas: readonly SurfaceArea[])
   const mix = (value: number) => { hash = Math.imul(hash ^ (Math.round(value * 100) | 0), 16_777_619) >>> 0; };
   for (const run of runs) {
     mix(run.halfWidth);
+    if (run.endHalfWidth !== undefined) mix(run.endHalfWidth);
     mix(run.pavement);
     mix(run.layer.length);
     mix(run.points.length);
@@ -249,6 +253,20 @@ function* runsByTileJob(ways: readonly SurfaceWay[]): Generator<void, Map<string
     const way = ways[wayIndex];
     if (way.points.length < 2 || !(way.halfWidth > 0)) continue;
     const reach = reachOf(way);
+    if (way.endHalfWidth !== undefined) {
+      // Whole in every tile it can reach: cut, each piece would have to work out its width.
+      const xs = way.points.map((point) => point.x);
+      const zs = way.points.map((point) => point.z);
+      for (let iz = Math.floor((Math.min(...zs) - reach) / SURFACE_TILE); iz <= Math.floor((Math.max(...zs) + reach) / SURFACE_TILE); iz += 1) {
+        for (let ix = Math.floor((Math.min(...xs) - reach) / SURFACE_TILE); ix <= Math.floor((Math.max(...xs) + reach) / SURFACE_TILE); ix += 1) {
+          const key = `${ix},${iz}`;
+          const tile = tiles.get(key);
+          if (tile) tile.runs.push(way);
+          else tiles.set(key, { ix, iz, runs: [way], open: new Map() });
+        }
+      }
+      continue;
+    }
     const points = simplified(way.points);
     for (let segment = 0; segment < points.length - 1; segment += 1) {
       const a = points[segment];
@@ -287,19 +305,46 @@ function* runsByTileJob(ways: readonly SurfaceWay[]): Generator<void, Map<string
 const WAYS_PER_YIELD = 256;
 const TILES_PER_YIELD = 48;
 
+/** The outline of a stretch `from` half-widths wide at its start and `to` at its end, square
+ * at both, wound as the clipper grows an outline. */
+function taperRing(points: readonly LocalPoint[], from: number, to: number): LocalPoint[] {
+  const along = [0];
+  for (let index = 1; index < points.length; index += 1) {
+    along.push(along[index - 1] + Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z));
+  }
+  const left: LocalPoint[] = [];
+  const right: LocalPoint[] = [];
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[Math.max(0, index - 1)];
+    const b = points[Math.min(points.length - 1, index + 1)];
+    const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const half = from + (to - from) * (along[index] / (along[along.length - 1] || 1));
+    const nx = (-(b.z - a.z) / length) * half;
+    const nz = ((b.x - a.x) / length) * half;
+    left.push({ x: points[index].x + nx, z: points[index].z + nz });
+    right.push({ x: points[index].x - nx, z: points[index].z - nz });
+  }
+  return [...right, ...left.reverse()];
+}
+
 /** `runs` widened by `extra` beyond their own width and joined: one offset per width, as
  * the clipper takes one distance a call. */
 function widened(runs: readonly SurfaceWay[], widthOf: (run: SurfaceWay) => number): ClipPaths {
   const byWidth = new Map<number, Array<readonly LocalPoint[]>>();
+  const strips: Array<ClipPaths[number]> = [];
   for (const run of runs) {
+    if (run.endHalfWidth !== undefined) {
+      strips.push(...offsetPaths(ringsToPaths([taperRing(run.points, run.halfWidth, run.endHalfWidth)]), widthOf(run) - run.halfWidth));
+      continue;
+    }
     const width = Math.round(widthOf(run) * 100) / 100;
     const lines = byWidth.get(width);
     if (lines) lines.push(run.points);
     else byWidth.set(width, [run.points]);
   }
-  const strips: Array<ClipPaths[number]> = [];
+  const tapered = strips.length > 0;
   for (const [width, lines] of byWidth) strips.push(...bufferPolylines(lines, width));
-  return byWidth.size > 1 ? unionPaths(strips) : strips;
+  return byWidth.size > 1 || tapered ? unionPaths(strips) : strips;
 }
 
 /** `runs` joined into one outline and closed by `radius`, a slice for the joining and one

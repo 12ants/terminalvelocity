@@ -22,6 +22,7 @@ import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type Surf
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
+import { widthTapersJob } from '@/world/roads/widthTapers';
 import { GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
@@ -201,6 +202,7 @@ import {
   BRIDGE_DECK_THICKNESS,
   isElevatedRoadProfile,
   prepareRoadElevationQueriesJob,
+  roadElevationAtPoint,
   ROAD_BASE_ELEVATION,
   ROAD_DECK_LIFT,
   ROAD_TERRAIN_CLEARANCE,
@@ -1043,6 +1045,10 @@ export const DOORSTEP_STEP_REACH = 0.6;
 /** A deck's sidewalk within this of the deck's height is the one a lamp beside it stands
  * on, not one on a deck over or under it. */
 const DECK_SIDEWALK_REACH = 0.5;
+/** How far a deck's faces can be from the heights they are fitted to, metres, with some to
+ * spare (bridgeDecks.ts's DECK_FIT): paint looks for the face it lies on within this, so
+ * a deck over or under it is never taken for it. */
+const PAINT_FIT = 0.08;
 /** How far over the terrain a pavement still counts as the street's footing for a post or
  * a bench: a street's pavement stands on a road lifted up to ROAD_DECK_LIFT over the
  * ground and a kerb over that; a bridge's sidewalk overhead is a deck, further up. */
@@ -3608,7 +3614,14 @@ export function createThreeWorld(
       // ribbons on heights of their own. A carriageway is cut where built-up ground starts,
       // since only the stretch among buildings takes a pavement.
       const density = densityGridFor(data);
+      const tapers = yield* widthTapersJob(
+        visibleRoads.filter((road) => getRoadFamily(road.kind) !== 'path' && road.kind !== PIER_KIND),
+        // A deck and a tube have parapets and walls along their own width.
+        (road) => road.structure !== 'bridge' && road.structure !== 'tunnel',
+      );
+      yield;
       const { ways: surfaceWays, ribbons, lifted } = yield* surfaceWaysForJob(visibleRoads, {
+        tapers,
         profileOf: (road) => roadElevationProfiles.get(road.id),
         baseElevation: roadSurfaceElevation,
         pavementAt: (road, point) => (density && takesPavement(road) && densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY
@@ -4152,15 +4165,19 @@ export function createThreeWorld(
         const base = roadSurfaceElevation(road);
         return {
           road,
+          taper: tapers.get(road.id),
           profile: profile
             ? {
               liftAt: (along: number) => sampleRoadLift(profile, along, base),
               // A sheet's way is painted on the sheet, which is not the way's own
-              // height near a seam.
+              // height near a seam, and on its faces rather than on the heights they are
+              // fitted to: where the two differ by a few centimetres (bridgeDecks.ts's
+              // DECK_FIT) the asphalt covered the lines.
               heightAt: (along: number, across: number, x: number, z: number) => {
                 const parts = inSheet.get(road);
-                return (parts?.find(({ to }) => along <= to) ?? parts?.[parts.length - 1])?.sheet.heightAt(x, z)
-                  ?? sampleRoadElevation(profile, along, across);
+                const sheet = (parts?.find(({ to }) => along <= to) ?? parts?.[parts.length - 1])?.sheet;
+                const height = sheet ? sheet.heightAt(x, z) : sampleRoadElevation(profile, along, across);
+                return roadElevationAtPoint(x, z, roadElevationProfiles, 0, height + PAINT_FIT, height - PAINT_FIT) ?? height;
               },
             }
             : null,
@@ -4168,6 +4185,7 @@ export function createThreeWorld(
       }), {
         surfaceAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
         drivableTunnels,
+        drivingSide: (yield* inferDrivingSideJob(data.roads)) ?? 'right',
         stopLines: crossingStopLines,
       });
       for (const [built, elevated, inTube] of [[paint.ground, false, false], [paint.raised, true, false], [paint.tunnel, true, true]] as const) {

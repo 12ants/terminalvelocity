@@ -84,6 +84,10 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   ends (the ground in its baseline instead) is the same fill and failed the same way
   (shortfalls 9 to 13). See `logs/2026-12-13-road-snap-levels.md`,
   `logs/2026-12-13-tunnel-stacks-and-slip-crossroads.md` and `logs/2026-12-13-road-seams.md`.
+- **A tunnel's mouth bends in one line across the road.** Raised joints are curved
+  (`roundJointsJob`, 2026-12-23), but rounding this dip raises the tube's floor into its
+  headroom: the approach would have to be dug deeper instead
+  ([log](../logs/2026-12-23-roads-carry-on-into-each-other.md)).
 - **A crossing near a bridge end or a tunnel mouth lifts more than it digs.** Each is a short
   way that cannot reach a clearance within its grade, so it stands short:
   - Riddarholmsbron stands 5.4 m short over Centralbron, whose deck lift holds it 3.5 m

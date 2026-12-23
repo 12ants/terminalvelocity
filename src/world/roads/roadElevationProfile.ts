@@ -26,10 +26,10 @@ import {
 } from '@/world/terrain/terrain';
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { roadDatum, structureDatumsJob } from './roadDatum';
-import { DECK_CURVE_REACH, deckBends, roundDeckBends } from './deckCurves';
+import { DECK_CURVE_REACH, deckBends, roundDeckBends, roundJoint } from './deckCurves';
 import { levelMergingRoadsJob } from './mergeLevels';
 import { layDeckFootwaysJob } from './deckFootways';
-import { fairDeck, fairDeckChain, followCarriageway, reattachEnd } from './deckFairing';
+import { fairDeck, fairDeckChain, reshapeAsOne, followCarriageway, reattachEnd } from './deckFairing';
 import { getRoadFamily, PIER_KIND } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
@@ -2441,6 +2441,8 @@ export function* buildRoadElevationProfilesJob(
       },
     });
   }
+  // Last of what moves a height: everything above settles where two ways' ends stand.
+  if (nodesAt) yield* roundJointsJob(profiles, roads, roadIndexById, cumDist, nodesAt, clearSpans, isCarriageway, baseElevationOf);
   yield* trimJoinedStubs(profiles, (roadId) => baseElevationOf(roadById.get(roadId)!));
   return profiles;
 }
@@ -2544,6 +2546,99 @@ function fairDeckChains(
       kept: holds.get(id)?.kept ?? [],
     })), baseOf(parts[0].roadId));
     parts.forEach(({ roadId: id }, index) => { profiles.get(id)!.samples = results[index]; });
+  }
+}
+
+/** A change of grade between two ways' ends less than this is left alone, as along one way. */
+const JOINT_BEND = 0.02;
+/** How far a way's own grade at its end is measured over, metres. */
+const JOINT_GRADE_REACH = 4;
+/** Joints rounded between two yields. */
+const JOINTS_PER_YIELD = 32;
+
+/**
+ * Rounds the bend where a carriageway off the ground carries on into one other: a bridge
+ * into its ramp, a ramp into the street beyond, one stretch of a cutting into the next. Each way was
+ * shaped with its ends held, so whatever bend is left between two of them stands in one
+ * line across the road at the joint, up to 20 in 100, however smooth each is by itself.
+ *
+ * Only where the two are alone there and level: a third way at the node, a path too, meets
+ * them at the height they have, and is left the road it was fitted to. The same goes for
+ * the nodes along either, which stay where they are.
+ */
+function* roundJointsJob(
+  profiles: Map<string, RoadElevationProfile>,
+  roads: readonly WorldRoad[],
+  roadIndexById: ReadonlyMap<string, number>,
+  cumDist: ReadonlyMap<string, number[]>,
+  nodesAt: NodeLookup,
+  clearSpans: ReadonlyMap<string, readonly { from: number; to: number }[]>,
+  isCarriageway: (road: WorldRoad) => boolean,
+  baseElevationOf: (road: WorldRoad) => number,
+): Generator<void, void, void> {
+  /** The grade leaving `roadId`'s end, upwards positive. */
+  const gradeFrom = (samples: readonly RoadElevationSample[], atStart: boolean): number => {
+    const end = samples[atStart ? 0 : samples.length - 1];
+    for (let step = 1; step < samples.length; step += 1) {
+      const sample = samples[atStart ? step : samples.length - 1 - step];
+      const run = Math.abs(sample.distanceAlong - end.distanceAlong);
+      if (run >= JOINT_GRADE_REACH || step === samples.length - 1) return run > 1e-6 ? (sample.height - end.height) / run : 0;
+    }
+    return 0;
+  };
+  /** The nodes along `roadId` near enough its end to be moved with it, the end's own left out. */
+  const heldNear = (roadId: string, atStart: boolean): number[] => {
+    const position = roadIndexById.get(roadId)!;
+    const points = roads[position].points;
+    const distances = cumDist.get(roadId)!;
+    const end = atStart ? 0 : points.length - 1;
+    const held: number[] = [];
+    for (let step = 1; step < points.length; step += 1) {
+      const vertex = atStart ? step : end - step;
+      if (Math.abs(distances[vertex] - distances[end]) > 2 * DECK_CURVE_REACH) break;
+      if (nodesAt(points[vertex], position, vertex).length > 0) held.push(distances[vertex]);
+    }
+    return held;
+  };
+  // Not a tube: it keeps the depth it was dug to, which is headroom under what it was dug
+  // beneath, and rounding the dip at its mouth would raise its floor.
+  const shaped = (road: WorldRoad) => isCarriageway(road) && road.structure !== 'tunnel';
+  const joints: Array<{ roadId: string; atStart: boolean; otherId: string; otherAtStart: boolean }> = [];
+  for (const [roadId, profile] of profiles) {
+    const position = roadIndexById.get(roadId);
+    if (position === undefined || !shaped(roads[position])) continue;
+    const points = roads[position].points;
+    for (const atStart of [true, false]) {
+      const vertex = atStart ? 0 : points.length - 1;
+      const met = nodesAt(points[vertex], position, vertex);
+      if (met.length !== 1) continue;
+      const other = roads[met[0].roadIndex];
+      const otherAtStart = met[0].vertex === 0;
+      // Once for the pair, and only end to end.
+      if (other.id <= roadId || !shaped(other)) continue;
+      if (!otherAtStart && met[0].vertex !== other.points.length - 1) continue;
+      const next = profiles.get(other.id);
+      if (!next || profile.samples.length < 2 || next.samples.length < 2) continue;
+      const end = profile.samples[atStart ? 0 : profile.samples.length - 1];
+      const start = next.samples[otherAtStart ? 0 : next.samples.length - 1];
+      if (Math.abs(end.height - start.height) > STUB_LEVEL) continue;
+      if (Math.abs(gradeFrom(profile.samples, atStart) + gradeFrom(next.samples, otherAtStart)) <= JOINT_BEND) continue;
+      joints.push({ roadId, atStart, otherId: other.id, otherAtStart });
+    }
+  }
+  yield;
+  // By id, not in the order the roads came in: a short way's two joints reach each other.
+  joints.sort((a, b) => (a.roadId === b.roadId ? Number(b.atStart) - Number(a.atStart) : a.roadId < b.roadId ? -1 : 1));
+  for (let index = 0; index < joints.length; index += 1) {
+    const { roadId, atStart, otherId, otherAtStart } = joints[index];
+    const profile = profiles.get(roadId)!;
+    const next = profiles.get(otherId)!;
+    const base = baseElevationOf(roads[roadIndexById.get(roadId)!]);
+    [profile.samples, next.samples] = reshapeAsOne([
+      { samples: profile.samples, reversed: atStart, pinned: heldNear(roadId, atStart), kept: clearSpans.get(roadId) ?? [] },
+      { samples: next.samples, reversed: !otherAtStart, pinned: heldNear(otherId, otherAtStart), kept: clearSpans.get(otherId) ?? [] },
+    ], (samples, pinned, kept, [joint]) => roundJoint(samples, base, joint, pinned, kept));
+    if ((index + 1) % JOINTS_PER_YIELD === 0) yield;
   }
 }
 

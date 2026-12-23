@@ -207,6 +207,28 @@ describe('deck sheets', () => {
     expect(worst).toBeLessThan(0.15);
   });
 
+  it('stands on a way\'s own height behind the joint it carries on from, not held up to the end before it', () => {
+    // Level to x=0, then falling 1 in 10.
+    const falling: DeckWay = { ...deck('falls', [{ x: 0, z: 0 }, { x: 60, z: 0 }], 10), heightAt: (along) => 10 - along / 10 };
+    const [sheet] = plan([
+      { ...deck('rises', [{ x: -60, z: 0 }, { x: 0, z: 0 }], 10), heightAt: (along) => 16 - along / 10 },
+      falling,
+    ]);
+    for (const x of [1, 3, 5, 8]) expect(sheet.heightAt(x, 0)).toBeCloseTo(10 - x / 10, 2);
+  });
+
+  it('paves a scrap of a gap between two level ways, and leaves one that is as large as a yard', () => {
+    // Two ways parting from one point and meeting again, `gap` between their kerbs midway.
+    const round = (gap: number) => {
+      const bow = (sign: number) => [{ x: -60, z: 0 }, { x: -14, z: 0 }, { x: -5, z: sign * (5 + gap / 2) }, { x: 5, z: sign * (5 + gap / 2) }, { x: 14, z: 0 }, { x: 60, z: 0 }];
+      return plan([deck('one', bow(-1), 8), deck('two', bow(1), 8)]);
+    };
+    const [scrap] = round(7);
+    expect(topAt(scrap.geometry, 0, 0)).toBeCloseTo(8, 6);
+    const [yard] = round(30);
+    expect(topAt(yard.geometry, 0, 0)).toBeNull();
+  });
+
   it('keeps two carriageways whose heights do not line up as decks of their own', () => {
     // A metre apart: blended, the deck tilted one in thirteen across its width.
     const sheets = plan([

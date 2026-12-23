@@ -81,8 +81,8 @@ function ring(cx: number, cz: number, radius: number, count = 24): LocalPoint[] 
   return points;
 }
 
-/** A town over nine tiles: a street grid, a roundabout, a cobbled lane, a gravel path and a
- * street ending at a passage's mouth, so every layer a tile's shapes hold is in it. */
+/** A town over nine tiles: a street grid, a roundabout, a cobbled lane, a gravel path, a street
+ * ending at a passage's mouth and one narrowing along itself, so every layer a tile's shapes hold is in it. */
 function town(): SurfaceWay[] {
   const ways: SurfaceWay[] = [];
   for (let at = 20; at < 384; at += 70) {
@@ -93,6 +93,8 @@ function town(): SurfaceWay[] {
   ways.push(way([{ x: 40, z: 300 }, { x: 140, z: 330 }], 'cobble', 3));
   ways.push(way([{ x: 300, z: 40 }, { x: 330, z: 140 }, { x: 370, z: 160 }], 'gravel', 1.5, 0));
   ways.push(way([{ x: 175, z: 120 }, { x: 175, z: 140 }], 'mouth', 5, 0));
+  // Drawing in from 6 to 3 along itself (widthTapers.ts).
+  ways.push({ ...way([{ x: 100, z: 180 }, { x: 150, z: 185 }], 'carriageway', 6), endHalfWidth: 3 });
   return ways;
 }
 

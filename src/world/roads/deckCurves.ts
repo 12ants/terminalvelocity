@@ -28,6 +28,8 @@ const CURVE_STEP = 2;
 /** The most a crest is lowered, metres: a deck over a crossing was lifted to clear it, and
  * this is well inside the clearance's margin over the tallest vehicle. */
 const MAX_LOWER = 0.15;
+/** The most a dip in a dug road is raised, metres: the headroom in it, by the same measure. */
+const MAX_RAISE = 0.15;
 /** Step the average is taken at, metres. */
 const AVERAGE_STEP = 0.5;
 
@@ -87,10 +89,40 @@ export function roundDeckBends(
   pinned: readonly number[] = [],
   kept: readonly { from: number; to: number }[] = [],
 ): RoadElevationSample[] {
+  return roundAt(samples, baseElevation, deckBends(samples, baseElevation), pinned, kept);
+}
+
+/**
+ * `samples` with the one bend at `joint` rounded the same way: where two ways carry on into
+ * each other, each was rounded with its own end held, which leaves the bend between them.
+ * In a cutting as well as off the ground, but not beside a stretch in `kept` there: its
+ * floor is the headroom under what crosses it, and raised only up to that stretch the dig
+ * would drop into it more steeply than it was let.
+ */
+export function roundJoint(
+  samples: RoadElevationSample[],
+  baseElevation: number,
+  joint: number,
+  pinned: readonly number[] = [],
+  kept: readonly { from: number; to: number }[] = [],
+): RoadElevationSample[] {
+  const at = samples.find((sample) => sample.distanceAlong >= joint - 1e-6);
+  if (at && at.height < (at.grade ?? baseElevation)
+    && kept.some((range) => range.from <= joint + REACH && range.to >= joint - REACH)) return samples;
+  return roundAt(samples, baseElevation, [joint], pinned, kept);
+}
+
+function roundAt(
+  samples: RoadElevationSample[],
+  baseElevation: number,
+  at: readonly number[],
+  pinned: readonly number[],
+  kept: readonly { from: number; to: number }[],
+): RoadElevationSample[] {
   const count = samples.length;
   // One at a junction stays as it is: nothing either side of it can move far enough to
   // round it.
-  const bends = deckBends(samples, baseElevation).filter((at) => !pinned.some((pin) => Math.abs(pin - at) < CURVE_STEP));
+  const bends = at.filter((bend) => !pinned.some((pin) => Math.abs(pin - bend) < CURVE_STEP));
   if (bends.length === 0) return samples;
   const liftOf = (sample: RoadElevationSample) => sample.height - (sample.grade ?? baseElevation);
 
@@ -98,9 +130,9 @@ export function roundDeckBends(
   const start = samples[0].distanceAlong;
   // The samples to carry the curves: the profile's own, and more round each bend.
   const wanted: number[] = [];
-  for (const at of bends) {
+  for (const bend of bends) {
     for (let step = -REACH; step <= REACH; step += CURVE_STEP) {
-      const distance = at + step;
+      const distance = bend + step;
       if (distance > start && distance < start + length) wanted.push(distance);
     }
   }
@@ -144,7 +176,7 @@ export function roundDeckBends(
     );
     if (nearest >= REACH) continue;
     const lift = liftOf(sample);
-    const weight = Math.min(1, Math.max(0, (lift - LIFT_FROM) / LIFT_RAMP));
+    const weight = Math.min(1, Math.max(0, (Math.abs(lift) - LIFT_FROM) / LIFT_RAMP));
     if (weight <= 0) continue;
     // Narrowed towards an end or a junction along it, which stay put.
     let reach = Math.min(REACH, distance - start, start + length - distance);
@@ -158,6 +190,10 @@ export function roundDeckBends(
       weights += w;
     }
     const rounded = lerp(sample.height, total / weights, weight);
+    if (lift < 0) {
+      sample.height = Math.min(Math.max(rounded, sample.height - MAX_LOWER), sample.height + MAX_RAISE, sample.grade ?? baseElevation);
+      continue;
+    }
     const keep = kept.some((range) => distance >= range.from - 1e-6 && distance <= range.to + 1e-6);
     sample.height = keep ? Math.max(rounded, sample.height) : Math.max(rounded, sample.height - MAX_LOWER, sample.grade ?? baseElevation);
   }

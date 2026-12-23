@@ -1073,7 +1073,7 @@ describe('Three.js world geometry', () => {
     expect(surfaces[0].userData[INSPECTION_USER_DATA_KEY]).toMatchObject({ category: 'road', id: 'road-surface:carriageway' });
 
     // The main road's centre line and the motorway's lines are paint of their own, over
-    // the surface: the streets have none.
+    // the surface, and so is the tertiary's centre line: a residential street has none.
     const paint = roadsGroup.children.find((child) => child.name === 'world:road-paint') as THREE.Mesh;
     expect(paint).toBeDefined();
     expect(paint.renderOrder).toBeGreaterThan(surfaces[0].renderOrder);
@@ -1081,8 +1081,8 @@ describe('Three.js world geometry', () => {
     const near = (z: number) => Array.from({ length: position.count }, (_, index) => position.getZ(index)).some((value) => Math.abs(value - z) < 0.5);
     expect(near(70)).toBe(true);
     expect(near(100 - 7 + 0.35)).toBe(true);
+    expect(near(40)).toBe(true);
     expect(near(10)).toBe(false);
-    expect(near(40)).toBe(false);
   });
 
   it('raises a road above a park/landuse mound it runs through instead of being buried inside it', () => {

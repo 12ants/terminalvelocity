@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deckBends, roundDeckBends } from '@/world/roads/deckCurves';
+import { deckBends, roundDeckBends, roundJoint } from '@/world/roads/deckCurves';
 import type { RoadElevationSample } from '@/world/roads/roadElevationProfile';
 
 /** A straight road along x, its height at each distance given, its grade at 0. */
@@ -49,5 +49,35 @@ describe('roundDeckBends', () => {
     expect(rounded.find((sample) => Math.abs(sample.distanceAlong - 46) < 1e-9)?.height).toBe(10);
     // Rounded only on the side away from it, and less than it would be.
     expect(worstBend(rounded)).toBeGreaterThan(worstBend(roundDeckBends(crest, 0)));
+  });
+});
+
+describe('roundJoint', () => {
+  // Two ways laid end to end at 50 m, the second falling 8 in 100.
+  it('rounds the bend at the joint and leaves any other alone', () => {
+    const two = profile([[0, 10], [25, 9], [50, 10], [100, 6]]);
+    const rounded = roundJoint(two, 0, 50);
+    const at = (distance: number) => rounded.find((sample) => Math.abs(sample.distanceAlong - distance) < 1e-9)!.height;
+    expect(at(25)).toBe(9);
+    expect(at(50)).toBeLessThan(10);
+    expect(worstBend(rounded.filter((sample) => sample.distanceAlong > 40))).toBeLessThan(0.05);
+  });
+
+  it('rounds a dig\'s bends too, never by more than the headroom it can spare nor over the ground', () => {
+    const dig = profile([[0, -2], [50, -6], [100, -2]]);
+    const rounded = roundJoint(dig, 0, 50);
+    const lowest = rounded.find((sample) => Math.abs(sample.distanceAlong - 50) < 1e-9)!;
+    expect(lowest.height).toBeGreaterThan(-6);
+    expect(lowest.height).toBeLessThanOrEqual(-5.85 + 1e-9);
+    for (const sample of rounded) expect(sample.height).toBeLessThanOrEqual(0);
+    // Not at all beside a stretch dug to clear something.
+    expect(roundJoint(dig, 0, 50, [], [{ from: 52, to: 60 }])).toBe(dig);
+  });
+
+  it('leaves a joint on the ground, or one another way meets, as it is', () => {
+    const ground = profile([[0, 0], [50, 0], [100, 0.2]]);
+    expect(worstBend(roundJoint(ground, 0, 50))).toBeCloseTo(worstBend(ground), 9);
+    const crested = profile([[0, 10], [50, 10], [100, 6]]);
+    expect(roundJoint(crested, 0, 50, [50])).toBe(crested);
   });
 });
