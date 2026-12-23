@@ -4,16 +4,19 @@
  *
  * Applied to each map snapshot before anything is built from it, so the renderer, the
  * colliders, the props along the roads and the street names all agree: a building left
- * out is not an invisible wall, and a road left out grows no lamps. With every setting at
- * its default the snapshot is passed through untouched, the same object, so a player who
- * never opens the panel gets exactly the map.
+ * out is not an invisible wall, and a road left out grows no lamps. The defaults leave out
+ * the walking paths, the cycleways and the tunnels: they cost a phone more than they show.
+ * With everything the map has asked for, the snapshot is passed through untouched, the same
+ * object.
  *
  * Every choice is stable: a building's place in the order it is dropped in, a tree's
  * chance, come from its own id, so the same setting gives the same city on every load and
  * every streamed snapshot, and raising a setting only adds to what was there.
  */
 import { polygonArea } from './orientedRect';
+import { isInsideAnyBuilding } from './roads/roadClearance';
 import { baseRoadKind } from './roads/roadStyle';
+import { drivableTunnelIds } from './roads/tunnelScope';
 import { MAX_TREE_DENSITY_SCALE } from './terrain/vegetation';
 import type { WorldBuilding, WorldData } from './types';
 
@@ -34,10 +37,13 @@ export interface WorldGeneration {
   /** Whether mapped cycleways are laid. Off by default: Stockholm maps one beside most
    * streets, and drawn they doubled every street with a strip of its own. */
   cycleways: boolean;
+  /** Whether the road and rail tunnels are there, with the cuttings down to them. Off by
+   * default. Without them a road or a line ends where it would have gone under. */
+  tunnels: boolean;
 }
 
 export const DEFAULT_WORLD_GENERATION: WorldGeneration = {
-  buildings: 1, buildingHeight: 1, roads: 'all', roadWidth: 1, trees: 1, cycleways: false,
+  buildings: 1, buildingHeight: 1, roads: 'streets', roadWidth: 1, trees: 1, cycleways: false, tunnels: false,
 };
 
 /** The bounds of each setting, for a stored value from an older build or a hand edit. */
@@ -74,12 +80,14 @@ export function normalizeWorldGeneration(raw: unknown): WorldGeneration {
     roadWidth: clamp(input.roadWidth, WORLD_GENERATION_RANGES.roadWidth, DEFAULT_WORLD_GENERATION.roadWidth),
     trees: clamp(input.trees, WORLD_GENERATION_RANGES.trees, DEFAULT_WORLD_GENERATION.trees),
     cycleways: typeof input.cycleways === 'boolean' ? input.cycleways : DEFAULT_WORLD_GENERATION.cycleways,
+    tunnels: typeof input.tunnels === 'boolean' ? input.tunnels : DEFAULT_WORLD_GENERATION.tunnels,
   };
 }
 
 export function sameWorldGeneration(a: WorldGeneration, b: WorldGeneration): boolean {
   return a.buildings === b.buildings && a.buildingHeight === b.buildingHeight && a.roads === b.roads
-    && a.roadWidth === b.roadWidth && a.trees === b.trees && a.cycleways === b.cycleways;
+    && a.roadWidth === b.roadWidth && a.trees === b.trees && a.cycleways === b.cycleways
+    && a.tunnels === b.tunnels;
 }
 
 /** A stable number in [0, 1) for an id. FNV-1a, with a final mix so that ids differing
@@ -118,12 +126,17 @@ export function roadIsLaid(kind: string, network: RoadNetwork, cycleways = true)
 }
 
 export function applyWorldGeneration(data: WorldData, generation: WorldGeneration): WorldData {
-  // The defaults leave the snapshot as it is, but for its cycleways.
-  const keepsCycleways = generation.cycleways || !data.roads.some((road) => baseRoadKind(road.kind) === 'cycleway');
-  if (keepsCycleways && sameWorldGeneration({ ...generation, cycleways: false }, DEFAULT_WORLD_GENERATION)) return data;
   const { buildings: share, buildingHeight, roads: network, roadWidth, trees, cycleways } = generation;
+  const kept = data.roads.filter((road) => roadIsLaid(road.kind, network, cycleways));
+  // The archways into courtyards are tagged as tunnels too. They stay, for the traffic.
+  const tunnels = generation.tunnels || !kept.some((road) => road.structure === 'tunnel') ? null
+    : drivableTunnelIds(kept, (x, z) => isInsideAnyBuilding(x, z, data.buildings));
+  const railways = generation.tunnels ? data.railways : data.railways?.filter((rail) => rail.structure !== 'tunnel');
+  if (kept.length === data.roads.length && !tunnels?.size && railways?.length === data.railways?.length
+    && share >= 1 && buildingHeight === 1 && roadWidth === 1 && trees === 1) return data;
   // A place's building stays whatever the settings: it is the place, drawn by its layer.
-  const buildings = data.buildings
+  // The same array where none changes, for the indexes kept by it.
+  const buildings = share >= 1 && buildingHeight === 1 ? data.buildings : data.buildings
     .filter((building) => building.place || share >= 1 || buildingRank(building) < share)
     .map((building) => {
       if (buildingHeight === 1 || building.place) return building;
@@ -135,8 +148,8 @@ export function applyWorldGeneration(data: WorldData, generation: WorldGeneratio
         ...(levels ? { appearance: { ...building.appearance, levels: Math.max(1, Math.round(levels * buildingHeight)) } } : {}),
       };
     });
-  const roads = data.roads
-    .filter((road) => roadIsLaid(road.kind, network, cycleways))
+  const roads = kept
+    .filter((road) => !tunnels?.has(road.id))
     .map((road) => (roadWidth === 1 ? road : { ...road, width: road.width * roadWidth }));
   const parks = trees === 1 ? data.parks : data.parks.map((area) => ({
     ...area,
@@ -145,5 +158,5 @@ export function applyWorldGeneration(data: WorldData, generation: WorldGeneratio
   // A surveyed tree stays or goes; there is no planting more of one.
   const objects = trees >= 1 ? data.objects
     : data.objects.filter((object) => object.kind !== 'tree' || unit(object.id, 'tree') < trees);
-  return { ...data, buildings, roads, parks, objects };
+  return { ...data, buildings, roads, parks, objects, ...(railways ? { railways } : {}) };
 }

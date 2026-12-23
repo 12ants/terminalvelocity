@@ -294,8 +294,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  * - Before 9: Hills defaulted to Flat until 2026-11-28 and again for part of 2026-12-23 (8),
  *   so a Flat stored before then is read as Real, today's default. Any other was picked, and
  *   stays.
+ * - Before 10: every mapped way was laid (until 2026-12-23), so a stored 'all' is read as
+ *   today's default, which leaves the walking paths out.
  */
-export const RENDER_OPTIONS_REVISION = 9;
+export const RENDER_OPTIONS_REVISION = 10;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -329,6 +331,9 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     }
     if (revision < 9 && options.terrain.elevation === 0) {
       options.terrain = { ...options.terrain, elevation: DEFAULT_GROUND.elevation };
+    }
+    if (revision < 10 && options.world.roads === 'all') {
+      options.world = { ...options.world, roads: DEFAULT_WORLD_GENERATION.roads };
     }
     return options;
   } catch {

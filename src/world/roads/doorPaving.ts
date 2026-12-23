@@ -101,6 +101,9 @@ export interface DoorPavingContext {
   /** Whether the line between two points crosses no building's wall and no water, the
    * building holding `inside` (just inside the wall the line leaves) aside. */
   clear(ax: number, az: number, bx: number, bz: number, inside: LocalPoint): boolean;
+  /** False where the player has the walking paths left out: a door nothing paved reaches
+   * then has none. */
+  footpaths?: boolean;
   /** Whether a door's footpath at (x, z) is paved, as a city footway is, or gravel.
    * Without it, gravel. */
   pavedAt?(x: number, z: number): boolean;
@@ -418,6 +421,7 @@ export function* doorPavingJob(
         lay(walk);
         continue;
       }
+      if (context.footpaths === false) continue;
       const path = doorFootpath(door, context, laid);
       if (path) lay(path);
       walls += PATH_TURNS.length;

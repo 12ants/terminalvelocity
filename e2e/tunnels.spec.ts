@@ -5,6 +5,9 @@ import { railHeadLift } from '../src/world/rails/railGeometry';
 import { TUNNEL_DEPTH } from '../src/world/roads/roadElevationProfile';
 import { gotoWorldReady } from './worldReady';
 
+/** Tunnels are off by default. */
+const WITH_TUNNELS = { revision: 10, world: { tunnels: true, roads: 'all' } };
+
 /**
  * The real map's tunnels are built and stood in: a tube under the ground round the start,
  * a body asking from inside it stands on its road, and one asking from on top stands on
@@ -18,10 +21,11 @@ import { gotoWorldReady } from './worldReady';
 test('builds the tunnels round the start and stands a body in one on its road @lean', async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 480, height: 360 });
-  await page.addInitScript(({ place }) => {
+  await page.addInitScript(({ place, options }) => {
     localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
     localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
-  }, { place: { lng: START_LOCATION.lng, lat: START_LOCATION.lat } });
+    localStorage.setItem('terminalvelocity:render-options', JSON.stringify(options));
+  }, { place: { lng: START_LOCATION.lng, lat: START_LOCATION.lat }, options: WITH_TUNNELS });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
   const tubes = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__?.tubes() ?? []);
@@ -56,10 +60,11 @@ test('builds the tunnels round the start and stands a body in one on its road @l
 test('draws the rails and sleepers of the track the player stands by, and runs trains on it @lean', async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 480, height: 360 });
-  await page.addInitScript(({ place }) => {
+  await page.addInitScript(({ place, options }) => {
     localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
     localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
-  }, { place: { lng: 18.177676, lat: 59.305737 } });
+    localStorage.setItem('terminalvelocity:render-options', JSON.stringify(options));
+  }, { place: { lng: 18.177676, lat: 59.305737 }, options: WITH_TUNNELS });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
   const track = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__!.track());
@@ -129,10 +134,11 @@ async function boardAStandingTrain(page: Page): Promise<void> {
 test('boards a train standing at a station, rides it, and stays aboard while it moves @lean', async ({ page }) => {
   test.setTimeout(360_000);
   await page.setViewportSize({ width: 480, height: 360 });
-  await page.addInitScript(({ place }) => {
+  await page.addInitScript(({ place, options }) => {
     localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
     localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
-  }, { place: { lng: 18.177676, lat: 59.305737 } });
+    localStorage.setItem('terminalvelocity:render-options', JSON.stringify(options));
+  }, { place: { lng: 18.177676, lat: 59.305737 }, options: WITH_TUNNELS });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
   await boardAStandingTrain(page);
@@ -155,10 +161,11 @@ test('boards a train standing at a station, rides it, and stays aboard while it 
 test('gets off a ridden train at its next station, beside it', async ({ page }) => {
   test.setTimeout(900_000);
   await page.setViewportSize({ width: 480, height: 360 });
-  await page.addInitScript(({ place }) => {
+  await page.addInitScript(({ place, options }) => {
     localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay: 12 }));
     localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
-  }, { place: { lng: 18.177676, lat: 59.305737 } });
+    localStorage.setItem('terminalvelocity:render-options', JSON.stringify(options));
+  }, { place: { lng: 18.177676, lat: 59.305737 }, options: WITH_TUNNELS });
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
   const ridden = () => page.evaluate(() => window.__TERMINALVELOCITY_TUNNELS__!.trains().ridden);
