@@ -36,6 +36,8 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - uses: pascalgn/automerge-action@v0.16.4
+
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm check
