@@ -107,6 +107,16 @@ describe('splatLampLight', () => {
     }
   });
 
+  it('lays an oval pool along its own way, and no further across than told', () => {
+    const map = splatLampLight([warm(0, 0, { radius: 20, oval: { x: 0, z: 1, across: 10 } })], lampLightRect({ x: 0, z: 0 }, 50));
+    const lit = (x: number, z: number) => map.data[texelAt(map, x, z).index];
+    expect(lit(0, 14)).toBeGreaterThan(0);
+    expect(lit(14, 0)).toBe(0);
+    // The same share of the way out is as bright either way (both are a texel's centre).
+    expect(lit(6, 0)).toBeGreaterThan(0);
+    expect(Math.abs(lit(0, 12) - lit(6, 0))).toBeLessThanOrEqual(1);
+  });
+
   it('saturates where pools overlap instead of wrapping around', () => {
     const rect = lampLightRect({ x: 0, z: 0 }, 100);
     const map = splatLampLight([warm(0, 0), warm(0, 0), warm(0, 0)], rect);
