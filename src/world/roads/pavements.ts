@@ -188,8 +188,7 @@ export function withPavingPattern<T extends THREE.MeshStandardMaterial | THREE.M
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPave = aPave;\nvPaveTactile = aPaveTactile;\nvPaveBlend = aPaveBlend;\nvPaveWorld = (modelMatrix * vec4(transformed, 1.0)).xz;');
     // The road surface's own pull, so the kerb and the road beside it are still ordered
     // by where they are, and the paving is as clear of the ground under it as the road is.
-    shader.vertexShader = withGroundSurfacePull(shader.vertexShader);
-    shader.fragmentShader = shader.fragmentShader
+    shader.fragmentShader = withGroundSurfacePull(shader.fragmentShader)
       .replace('#include <common>', `#include <common>\n${PAVING_FRAGMENT_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${PAVING_FRAGMENT}`);
   };

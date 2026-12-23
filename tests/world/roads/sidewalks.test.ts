@@ -295,7 +295,7 @@ describe('sidewalks', () => {
     const shader = {
       uniforms: {} as Record<string, THREE.IUniform>,
       vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <logdepthbuf_vertex>',
-      fragmentShader: '#include <common>\n#include <color_fragment>',
+      fragmentShader: '#include <common>\n#include <color_fragment>\n#include <logdepthbuf_fragment>',
     };
     material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
     expect(shader.vertexShader).toContain('vPaveBlend = aPaveBlend;');

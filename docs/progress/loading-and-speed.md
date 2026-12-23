@@ -141,8 +141,8 @@ Part of the [progress folder](README.md).
   of cancelling on every 250 ms cell-boundary check. Near-tier roof and plinth materials are
   cached and shared across rebuilds (also fixing a bug where `disposeMeshesIn` disposed the
   shared `nearSkylineMaterial`).
-- Overall facade LOD is reduced: `FACADE_DISTANCE_SHARE` tightened to `0.2 / 0.32 / 0.5`,
-  `facadeInstances` lowered to `900 / 3,500 / 6,000`, `MAX_VISIBLE_BUILDINGS` lowered to
+- Overall facade LOD is reduced: `FACADE_DISTANCE_SHARE` tightened to `0.15 / 0.24 / 0.4`,
+  `facadeInstances` lowered to `600 / 2,200 / 4,000`, `MAX_VISIBLE_BUILDINGS` lowered to
   `600`, Performance defaults moved to `facadeDistance: 'near'` and
   `distantBuildings: 'simple'` (`RENDER_OPTIONS_REVISION = 4`), `FACADE_FRAGMENT_SHADER`
   distance-culls fine procedural ornament past 55 m (and skips noise lookups on unlit

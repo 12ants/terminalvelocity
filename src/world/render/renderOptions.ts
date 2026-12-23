@@ -352,9 +352,9 @@ export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: Re
  * ground, landuse and roads in view are most of a frame's vertices, and each 100 m the fog
  * comes in drops a band of them out of every frame. */
 export const RENDER_QUALITY = {
-  performance: { pixelRatio: 1, facadeInstances: 900, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 700 },
-  balanced: { pixelRatio: 1.5, facadeInstances: 3_500, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 2_000 },
-  high: { pixelRatio: 2, facadeInstances: 6_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 3_500 },
+  performance: { pixelRatio: 1, facadeInstances: 600, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 700 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 2_200, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 2_000 },
+  high: { pixelRatio: 2, facadeInstances: 4_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 3_500 },
 } as const;
 
 /** The tier whose distance each ViewDistance is. */
@@ -455,7 +455,11 @@ const MIN_DISTANCE_SCALE = 0.75;
  * facades option: facades, a roof each, shadows and doorsteps. Past it they are the
  * skyline, merged per cell. Tightened so fewer blocks pay for full facades and per-roof
  * draws while the skyline handles everything past the immediate neighbourhood. */
-const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.2, medium: 0.32, far: 0.5 };
+const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.15, medium: 0.24, far: 0.4 };
+/** Share of it out to which lamps, trees and street props are drawn, by the same option.
+ * Farther than the full facades: a block becoming its skyline is still a block, and a lamp
+ * or a bench past its distance is nothing at all. */
+const PROP_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.2, medium: 0.32, far: 0.5 };
 
 /** At and under these budget scales more is given up than the counts and distances:
  * the costliest post effects first, then how closely the sun's shadows follow the player. */
@@ -510,6 +514,8 @@ export interface EffectiveRenderQuality {
   /** Within this, buildings are drawn in full (threeWorld's near tier): facades, roofs,
    * shadows. Measured to the nearest point of a building cell, see buildingSkyline.ts. */
   nearBuildingDistance: number;
+  /** How far from the player street props are drawn, in metres. */
+  propDistance: number;
   /** Out to this, every building is drawn as the merged skyline. Never pulled in by the
    * render budget: a cell is one draw call, and the fog is set by this distance. */
   skylineDistance: number;
@@ -569,6 +575,7 @@ export function resolveEffectiveRenderQuality(
     facadeInstances: Math.max(1, Math.round(tier.facadeInstances * scale)),
     buildingDistance,
     nearBuildingDistance: Math.max(1, Math.round(buildingDistance * FACADE_DISTANCE_SHARE[options.facadeDistance])),
+    propDistance: Math.max(1, Math.round(buildingDistance * PROP_DISTANCE_SHARE[options.facadeDistance])),
     skylineDistance: Math.max(buildingDistance, skylineDistance),
     // Not scaled by the budget: the lamps are baked light, one instanced draw, and a
     // street going dark as the frame rate dips is the wrong thing to give up.

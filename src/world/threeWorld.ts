@@ -216,7 +216,7 @@ import { planRoadCrossingsJob } from '@/world/roads/roadCrossings';
 import { islandLamp, islandSidewalkPieceJob, type CrossingIsland } from '@/world/roads/crossingIslands';
 import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
-import { LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
+import { applyGroundSurfacePull, LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
 import { landuseLevelsJob } from '@/world/terrain/landuseLevels';
 import { polygonArea } from '@/world/orientedRect';
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
@@ -701,6 +701,8 @@ export interface ThreeWorld {
   /** True while a previewed build (RebuildOptions.preview) stands in the scene ahead of
    * its commit: its ground is in, and the rest of it is filling in over it. */
   previewing(): boolean;
+  /** True from the start of a previewed build until its roads are in the scene. */
+  awaitingRoads(): boolean;
   /** Counts every build swapped in, the world's or the buildings layer's alone: what is
    * on screen changed exactly when this did. A staged build changes nothing until then,
    * so the runtime re-renders its baked shadow map on this rather than on isBuilding. */
@@ -1634,10 +1636,10 @@ export function createThreeWorld(
   let anchorX = 0;
   let anchorZ = 0;
   /** Near-building-style dithered spawn-in fade for lights, trees and street props: tracks
-   * the live player anchor at effective.nearBuildingDistance so detail dissolves in and out
+   * the live player anchor at effective.propDistance so detail dissolves in and out
    * smoothly around the player instead of popping at the street-layer edge. */
   const propLodFade = createLodFadeUniforms();
-  const syncPropLodFade = () => setLodFade(propLodFade, anchorX, anchorZ, effective.nearBuildingDistance);
+  const syncPropLodFade = () => setLodFade(propLodFade, anchorX, anchorZ, effective.propDistance);
   syncPropLodFade();
   let travelSpeed = 0;
   let budgetScale = 1;
@@ -2643,7 +2645,7 @@ export function createThreeWorld(
         if ((building.minHeight ?? 0) > 0) continue;
         // 128m cells extend well past nearLodRadius; buildings wholly outside radius + 2m
         // are 100% discarded by lodFade and rendered by the edge skyline cell instead, so
-        // skipping them preserves Performance's 900-wall facade cap for visible buildings.
+        // skipping them preserves Performance's 600-wall facade cap for visible buildings.
         if (nearBounds && Number.isFinite(facadeCutoffSq)) {
           const ring = building.rings[0];
           if (ring && ring.length > 0) {
@@ -4235,6 +4237,17 @@ export function createThreeWorld(
         }
       }
 
+      // A previewed build shows its roads now, ahead of their paint and of the tunnels, the
+      // track, the landuse and the water: those were half of what is left of the surfaces,
+      // and the roads are what the player finds their way by while the rest fills in.
+      let markings = roads;
+      if (held && staging.surfacesIn) {
+        yield* staging.surfacesIn('roads');
+        held = staging.held ?? null;
+        // In a group of its own: what is added to one already in the scene is drawn before
+        // its buffers are up.
+        markings = group('road-markings');
+      }
       // The paint, over the surface: every carriageway's lines where no other covers them
       // (roadMarkings.ts). A way on its own heights is painted on those.
       const onOwnHeights = new Set(ribbons);
@@ -4296,7 +4309,7 @@ export function createThreeWorld(
           mesh.castShadow = false;
           mesh.receiveShadow = true;
           mesh.renderOrder = roadMeshRenderOrder('paint', elevated);
-          roads.add(mesh);
+          markings.add(mesh);
         }
         yield;
       }
@@ -4325,13 +4338,6 @@ export function createThreeWorld(
         isWater: (x, z) => isInAnyWater(x, z, data.water),
         isClear: (x, z, radius) => !isPointOnAnyRoad(x, z, visibleRoads, radius) && !isInsideAnyBuilding(x, z, data.buildings),
       }, staging.bridgeColliders, data.source, staging.fogCulled);
-    }
-    // A previewed build shows its roads now, ahead of the landuse and water: those were 0.6 s
-    // of the surfaces' 2.2 s at Nacka under SwiftShader, and the roads are what the player
-    // finds their way by while the rest of the place fills in.
-    if (held && staging.surfacesIn) {
-      yield* staging.surfacesIn('roads');
-      held = staging.held ?? null;
     }
     const parks = options.parks ? group('parks') : null;
     if (parks) {
@@ -4687,13 +4693,7 @@ export function createThreeWorld(
           markingsGeo = draped;
         }
         if (markingsGeo && markingsGeo.getAttribute('position').count > 0) {
-          const material = new THREE.MeshStandardMaterial({
-            color: 0xf4f2ea,
-            roughness: 0.9,
-            polygonOffset: true,
-            polygonOffsetFactor: -2,
-            polygonOffsetUnits: -2,
-          });
+          const material = applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: 0xf4f2ea, roughness: 0.9 }));
           const mesh = new THREE.Mesh(markingsGeo, material);
           mesh.name = 'world:pitch-markings:lines';
           mesh.castShadow = false;
@@ -4781,15 +4781,15 @@ export function createThreeWorld(
     const { data, visibleRoads, terrainIndex } = context;
     const { target, anchor: streetAnchor } = street;
     const { x: atX, z: atZ } = streetAnchor;
-    // Lights, trees and props dissolve in at effective.nearBuildingDistance (same dithered
-    // ring as near buildings). Build them out past that by the street-rebuild travel margin
+    // Lights, trees and props dissolve in at effective.propDistance (the dithered
+    // ring the near buildings have, farther out). Build them out past that by the street-rebuild travel margin
     // (plus any forward lead) so nothing pops in ahead of the fade band while skipping the
     // distant blocks the fade hides.
     const propBuildRadius = Math.min(
       effective.buildingDistance,
       Math.max(
-        effective.nearBuildingDistance + Math.round(effective.buildingDistance * STREET_REBUILD_FRACTION),
-        Math.round(Math.hypot(atX - anchorX, atZ - anchorZ) + effective.nearBuildingDistance + LOD_FADE_BAND),
+        effective.propDistance + Math.round(effective.buildingDistance * STREET_REBUILD_FRACTION),
+        Math.round(Math.hypot(atX - anchorX, atZ - anchorZ) + effective.propDistance + LOD_FADE_BAND),
       ),
     );
     if (context.rails) {
@@ -6199,6 +6199,7 @@ export function createThreeWorld(
       return scheduler.isBusy() && !rebuildingAll;
     },
     previewing: () => previewStaging !== null,
+    awaitingRoads: () => roadsAwaited,
     streetLayerCoversAnchor: () => streetShownNear(),
     revision: () => revision,
     cellRevision: () => cellRevision,
