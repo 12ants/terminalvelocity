@@ -62,7 +62,7 @@ decks that never come nearer than 3.5 m, kerb to kerb, are now two bridges (`OPE
 eslint src/world tests/world/roads tests/game/vehicles  # 0 errors
 tsc --noEmit                                            # clean
 vitest run                                              # 370 files: 4308 passed, 3 skipped
-playwright @lean                                        # LEAN
+playwright @lean                                        # 11 passed, with main merged in
 road-survey, 16 places                                  # no more build time than before
 ```
 
