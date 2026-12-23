@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { streetLightProps } from '@/world/props/registerWorldProps';
-import { createStreetLightInstances, LAMP_BASE_HEIGHT } from '@/world/props/streetLightMeshes';
+import { createStreetLightInstances, createStreetLightMaterials, LAMP_BASE_HEIGHT } from '@/world/props/streetLightMeshes';
 import { LAMP_SHAPES, lampLensPosition, type LampPlacement } from '@/world/props/streetLights';
 
 /** Three lamps beside a road running along z at x=0, one of each style, all facing it. */
@@ -164,6 +164,23 @@ describe('createStreetLightInstances', () => {
     batch.setLit(1, false);
     expect(Array.from(bulbs.geometry.getAttribute('aLit').array)).toEqual([1, 0, 1]);
     expect(Array.from(halos.geometry.getAttribute('aLit').array)).toEqual([1, 0, 1]);
+  });
+
+  it('throws a lit lamp\'s light on its own post, and takes it off again by day and when it breaks', () => {
+    const lights = createStreetLightMaterials();
+    const batch = createStreetLightInstances(lamps, true, lights);
+    batch.setNight(0);
+    expect(lights.glow.value.getHex()).toBe(0);
+    batch.setNight(1);
+    expect(lights.glow.value.r).toBeGreaterThan(0.1);
+    // Most under the cap, next to the lens, and least at the foot.
+    const most = (name: string) => Math.max(...part(batch.group, name).geometry.getAttribute('aGlow').array);
+    expect(most('heads')).toBeGreaterThan(most('poles'));
+    expect(most('poles')).toBeGreaterThan(most('bases'));
+    batch.setLit(1, false);
+    for (const name of ['bases', 'poles', 'arms', 'heads']) {
+      expect(Array.from(part(batch.group, name).geometry.getAttribute('aLit').array)).toEqual([1, 0, 1]);
+    }
   });
 
   it('gives each lamp bulb and halo matching flicker attributes and advances halo uTime via setTime', () => {

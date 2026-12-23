@@ -19,12 +19,12 @@
 import * as THREE from 'three';
 
 import type { BusStopPlacement } from '@/world/roads/busStops';
-import type { LampPlacement } from './streetLights';
+import type { LampPlacement, LampStyle } from './streetLights';
 import type { NeonSignPlacement } from '@/world/buildings/neonSigns';
 import type { NoSignPlacement } from './noSigns';
 
 /**
- * Target size of one texel, in meters. A pool is LAMP_POOL_RADIUS across in each
+ * Target size of one texel, in meters. A pool is LAMP_POOL_RADIUS or so across in each
  * direction, so this gives it fifteen texels of falloff, which linear filtering turns
  * into a smooth disc; finer would only spend upload and memory on a gradient that was
  * already smooth.
@@ -54,6 +54,17 @@ export const LAMP_MAP_HEIGHT_RANGE = 64;
  * the pool on the post would spend half of it lighting the verge behind. */
 export const LAMP_POOL_RADIUS = 15;
 export const LAMP_POOL_REACH = 2.5;
+/** Each style's own pool, metres: its reach along the road and across it, and how far out its
+ * centre sits. A road lamp hangs 8 m up over the lane behind glass made to throw its light up
+ * and down the road; a lantern stands at half that and shines all round. All of them round
+ * and 15 m, a main road's pools lay on its pavements and left the lanes between them dark. */
+export const LAMP_POOL_SHAPE: Readonly<Record<LampStyle, { along: number; across: number; reach: number }>> = {
+  arm: { along: 21, across: 13, reach: 4.5 },
+  post: { along: 13.5, across: 13.5, reach: 2 },
+  deck: { along: 13.5, across: 13.5, reach: 2 },
+};
+/** The longest any pool reaches from its centre. */
+const LAMP_POOL_LONGEST = Math.max(...Object.values(LAMP_POOL_SHAPE).map(({ along }) => along));
 /** Sodium tone of the street lamps — the bulb's lit colour (streetLightMeshes.ts) and the flat
  * fill's (timeOfDay.ts), so the pool, the lens and the fill between pools agree. */
 const LAMP_POOL_COLOR = 0xffd9a0;
@@ -129,6 +140,9 @@ export interface LampLightSource {
   /** Height of the surface the light lands on — see LAMP_MAP_HEIGHT_RANGE. */
   y: number;
   radius: number;
+  /** Where the pool is longer one way than the other: the way it is longest, a unit vector,
+   * and its half-width across that. `radius` is its reach along it. */
+  oval?: { x: number; z: number; across: number };
   r: number;
   g: number;
   b: number;
@@ -141,17 +155,24 @@ function linearColor(hex: number, intensity: number): { r: number; g: number; b:
   return { r: color.r * intensity, g: color.g * intensity, b: color.b * intensity };
 }
 
-/** A pool per street lamp, centred out over the lane it faces. */
+/** A pool per street lamp, centred out over the lane it faces: long along the road from a road
+ * lamp's luminaire, round from a lantern. */
 export function streetLampSources(lamps: readonly LampPlacement[]): LampLightSource[] {
   const color = linearColor(LAMP_POOL_COLOR, 1);
-  return lamps.map((lamp) => ({
-    ...(lamp.id ? { id: lamp.id } : {}),
-    x: lamp.x + Math.sin(lamp.facing) * LAMP_POOL_REACH,
-    z: lamp.z + Math.cos(lamp.facing) * LAMP_POOL_REACH,
-    y: lamp.y,
-    radius: LAMP_POOL_RADIUS,
-    ...color,
-  }));
+  return lamps.map((lamp) => {
+    const { along, across, reach } = LAMP_POOL_SHAPE[lamp.style];
+    const x = Math.sin(lamp.facing);
+    const z = Math.cos(lamp.facing);
+    return {
+      ...(lamp.id ? { id: lamp.id } : {}),
+      x: lamp.x + x * reach,
+      z: lamp.z + z * reach,
+      y: lamp.y,
+      radius: along,
+      ...(across === along ? {} : { oval: { x: -z, z: x, across } }),
+      ...color,
+    };
+  });
 }
 
 /** A small cool pool under each shelter's tube. */
@@ -212,7 +233,7 @@ export function lampLightRect(
   reach: number,
   texelMeters = LAMP_MAP_TEXEL,
 ): LampLightRect {
-  const padded = 2 * (Math.max(0, reach) + LAMP_POOL_RADIUS + 2 * texelMeters);
+  const padded = 2 * (Math.max(0, reach) + LAMP_POOL_LONGEST + 2 * texelMeters);
   const size = Math.min(LAMP_MAP_MAX_SIZE, Math.max(4, Math.ceil(padded / texelMeters)));
   return { centerX: center.x, centerZ: center.z, extent: padded, size };
 }
@@ -326,13 +347,17 @@ function splatSourceInto(
   const strength = Math.max(red, green, blue);
   const height = Math.min(255, Math.max(0, Math.round(((source.y || 0) / LAMP_MAP_HEIGHT_RANGE) * 255)));
   const inverseRadiusSq = 1 / (bounds.radius * bounds.radius);
+  // How much sooner it ends across an oval than along it, as an addition to `q`.
+  const { oval } = source;
+  const acrossSq = oval ? inverseRadiusSq * ((source.radius / oval.across) ** 2 - 1) : 0;
   for (let row = r0; row <= r1; row += 1) {
     const dz = row - bounds.cz;
     const dzSq = dz * dz;
     const domRow = (row - domRowOffset) * domStride;
     for (let column = c0; column <= c1; column += 1) {
       const dx = column - bounds.cx;
-      const q = (dx * dx + dzSq) * inverseRadiusSq;
+      const aside = oval ? dx * oval.z - dz * oval.x : 0;
+      const q = (dx * dx + dzSq) * inverseRadiusSq + aside * aside * acrossSq;
       if (q >= 1) continue;
       const falloff = (1 - q) * (1 - q);
       const cell = row * mapSize + column;

@@ -33,6 +33,18 @@ describe('lodFade', () => {
     expect(fakeShader.fragmentShader).toContain('lodFade(vLodWorldXZ);');
   });
 
+  it('leaves out what is told to be seen from afar, a lamp\'s glow', () => {
+    const [post, glow] = ['post', 'glow'].map((name) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+      mesh.name = name;
+      return mesh;
+    });
+    const root = new THREE.Group().add(post, glow);
+    applyLodFade(root, createLodFadeUniforms(), (mesh) => mesh.name === 'glow');
+    expect(post.material.customProgramCacheKey()).toContain('lodFade');
+    expect(glow.material.customProgramCacheKey()).not.toContain('lodFade');
+  });
+
   it('patches custom ShaderMaterials via applyLodFade and skips double-patching', () => {
     const uniforms = createLodFadeUniforms();
     const group = new THREE.Group();
