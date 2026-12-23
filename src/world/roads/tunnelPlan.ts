@@ -34,7 +34,7 @@ export const TUNNEL_ROOF = 0.5;
  */
 export const TUNNEL_MIN_HEADROOM = 2.6;
 /** A tube with its floor under this anywhere has the sea at its level, metres: the sheet
- * lies at -0.45 (threeWorld.ts's `world:water-fallback`), and a kerb's cross-fall is spare. */
+ * lies under it (threeWorld.ts's `world:water-fallback`), and a kerb's cross-fall is spare. */
 const SUNKEN_FLOOR = 0;
 /** Kerb to wall face: a tunnel's walls stand off the carriageway, or a car brushing the
  * kerb scrapes the wall. */

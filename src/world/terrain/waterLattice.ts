@@ -1,23 +1,10 @@
 /**
  * Water polygons on a regular node lattice: which nodes lie in one, and which stand round a
- * cell its shore runs through. For ground that has to meet the water
- * (taggedHeights.ts), or keep out of its way (openWaterNodes).
+ * cell its shore runs through. For ground that has to meet the water (taggedHeights.ts).
  */
 import { ringBounds } from '@/world/geo';
 import type { WorldArea } from '@/world/types';
 import type { ElevationLattice } from './elevation';
-
-/** Per node of `lattice`, 1 where every cell round it is open water: no shore in any. */
-export function* openWaterNodesJob(lattice: ElevationLattice, water: readonly WorldArea[]): Generator<void, Uint8Array, void> {
-  const open = new Uint8Array(lattice.columns * lattice.rows);
-  const shored = new Uint8Array(open.length);
-  for (const area of water) {
-    rasterizeWater(lattice, area, (at) => { open[at] = 1; }, (at) => { shored[at] = 1; });
-    yield;
-  }
-  for (let at = 0; at < open.length; at += 1) if (shored[at]) open[at] = 0;
-  return open;
-}
 
 /** Calls `inside` for every node in `area`, and `shore` for each corner of every cell its
  * shore runs through (more than once for most). */

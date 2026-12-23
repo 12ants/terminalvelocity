@@ -264,8 +264,8 @@ describe('water across a tile seam', () => {
   // Tile 14/9000/4800's east edge, and a lake across it, about 230m square, that each tile
   // carries a copy of past its own edge.
   const edge = ((9001 / 2 ** 14) * 360) - 180;
-  const origin = { lng: edge, lat: 59.3 };
-  const square = (west: number, east: number, south = 59.299, north = 59.301) => [[[west, south], [east, south], [east, north], [west, north], [west, south]]];
+  const origin = { lng: edge, lat: 59.5285 };
+  const square = (west: number, east: number, south = 59.5275, north = 59.5295) => [[[west, south], [east, south], [east, north], [west, north], [west, south]]];
   const polygon = (tile: string, coordinates: number[][][], id = 5, layer = 'water') => ({
     layer,
     id,
@@ -295,10 +295,13 @@ describe('water across a tile seam', () => {
     }
   });
 
-  it('keeps a copy whole and every edge a shore on a side whose neighbour was not fetched', () => {
+  it('keeps a copy whole on a side whose neighbour was not fetched, and draws no shore where the map stops', () => {
     const { water } = normalizeMapLibreFeatures([lake('14/9000/4800')], origin);
-    expect(Math.max(...water[0].rings[0].map((point) => point.x))).toBeGreaterThan(100);
-    expect(water[0].seams).toBeUndefined();
+    const ring = water[0].rings[0];
+    const east = Math.max(...ring.map((point) => point.x));
+    expect(east).toBeGreaterThan(100);
+    // The end of the tile's buffer, 110m past its border, is where the data ends, not the lake.
+    expect(water[0].seams![0]!.slice(0, -1)).toEqual(ring.slice(0, -1).map((a, index) => a.x === east && ring[index + 1].x === east));
   });
 
   it('leaves out a copy lying wholly past its own tile edge, where the next tile has it', () => {
@@ -312,7 +315,7 @@ describe('water across a tile seam', () => {
     // bay, laid over its northern half.
     const lakeAlone = polygon('14/9000/4800', square(edge - 0.004, edge - 0.002), 7);
     const bay = polygon('14/9000/4800', square(edge - 0.002, edge - 0.001), 8);
-    const strait = polygon('14/9000/4800', square(edge - 0.0018, edge - 0.0012, 59.3005, 59.302), 9);
+    const strait = polygon('14/9000/4800', square(edge - 0.0018, edge - 0.0012, 59.5290, 59.5305), 9);
     const { water } = normalizeMapLibreFeatures([lakeAlone, bay, strait], origin);
     const byId = (id: number) => water.find((area) => area.id === `maplibre:water:14/9000/4800:${id}:0`)!;
     const sharedX = byId(8).rings[0][0].x;

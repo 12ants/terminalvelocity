@@ -19,7 +19,7 @@ import {
   terrainRampProfile,
   terrainRampWidth,
   TERRAIN_SCALE_RANGE,
-  WATER_SURFACE_EPSILON,
+  WATER_DROP,
   waterSurfaceHeightAtIndexed,
   type TerrainClearance,
   type TerrainSettings,
@@ -322,13 +322,13 @@ describe('buildTerrainIndex / terrainHeightAtXZIndexed (backlog item 3: spatial 
 });
 
 describe('waterSurfaceHeightAtIndexed', () => {
-  it('sits just above the flat ground datum when nothing raises the ground nearby', () => {
+  it("lies a quay's height under the flat ground when nothing raises it nearby", () => {
     const index = buildTerrainIndex([]);
     const ring = square(50);
-    expect(waterSurfaceHeightAtIndexed(ring, index)).toBeCloseTo(WATER_SURFACE_EPSILON, 5);
+    expect(waterSurfaceHeightAtIndexed(ring, index)).toBeCloseTo(-WATER_DROP, 5);
   });
 
-  it('clears a landuse mound the water polygon borders, instead of a fixed absolute height', () => {
+  it('goes up with a landuse mound the water polygon borders, instead of a fixed absolute height', () => {
     // A tall forest mound sits right where the water ring's own vertices are, standing
     // in for a pond at the edge of a wood — the case the backlog (docs/todo/play.md) called out as broken
     // ("a pond inside a wood is drawn flat at its own height over a mound that does not
@@ -340,8 +340,8 @@ describe('waterSurfaceHeightAtIndexed', () => {
     expect(groundUnderRing).toBeGreaterThan(0);
 
     const height = waterSurfaceHeightAtIndexed(square(40), index);
-    expect(height).toBeCloseTo(groundUnderRing + WATER_SURFACE_EPSILON, 5);
-    expect(height).toBeGreaterThan(WATER_SURFACE_EPSILON);
+    expect(height).toBeCloseTo(groundUnderRing - WATER_DROP, 5);
+    expect(height).toBeGreaterThan(-WATER_DROP);
   });
 
   it('is a pure function of the ring and index: same input, same output across calls', () => {

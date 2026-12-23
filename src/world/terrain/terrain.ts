@@ -1315,23 +1315,24 @@ function pushBreak(
   if (shifted > 0 && shifted < 1) out.push(shifted);
 }
 
-/** How far above the shared ground datum a water surface sits — enough to clear the
- * ground plane's own z-fighting jitter band, never so much a pond inside a mound reads
- * as floating above its banks. */
-export const WATER_SURFACE_EPSILON = 0.02;
+/** How far under the ground round it a water surface lies, metres: a quay's height. The
+ * ground is open over the water (waterOpening.ts) and has a bank down to it
+ * (waterBasin.ts). */
+export const WATER_DROP = 0.5;
 
 /**
  * Water height, tied to the same shared surface datum as everything else that needs "the
  * ground here" (roads, trees, the physics floor) instead of a fixed absolute constant.
  *
  * Two parts. The level the water was surveyed at, which over real elevation is the
- * commonest ground height inside the polygon (elevation.ts's waterLevelAt), and 0 on the
+ * commonest ground height inside the polygon (elevation.ts's waterLevelAt), or `surveyed`
+ * where the caller has levelled it with its neighbours (waterLevels.ts), and 0 on the
  * flat world. Over that, the tallest *relief* under any of the ring's own vertices, so the
- * surface clears a landuse mound it borders or sits inside rather than being buried under
- * its bank. A pure function of `index`, so the same world data always yields the same
+ * surface goes up with a landuse mound it borders or sits inside rather than lying at the
+ * bottom of a pit in it. A pure function of `index`, so the same world data always yields the same
  * water height.
  */
-export function waterSurfaceHeightAtIndexed(ring: readonly LocalPoint[], index: TerrainIndex): number {
+export function waterSurfaceHeightAtIndexed(ring: readonly LocalPoint[], index: TerrainIndex, surveyed?: number): number {
   let relief = 0;
   for (const point of ring) {
     const height = terrainReliefAtXZIndexed(point.x, point.z, index);
@@ -1340,8 +1341,8 @@ export function waterSurfaceHeightAtIndexed(ring: readonly LocalPoint[], index: 
   // The real ground under the shore is no use here: it is half land wherever the shore is
   // steep, and the tallest of it put a lake at the top of its cliffs. The level the water
   // itself was surveyed at is (elevation.ts's waterLevelAt).
-  const level = index.elevation ? waterLevelAt(ring, index.elevation) : 0;
-  return level + relief + WATER_SURFACE_EPSILON;
+  const level = surveyed ?? (index.elevation ? waterLevelAt(ring, index.elevation) : 0);
+  return level + relief - WATER_DROP;
 }
 
 /**

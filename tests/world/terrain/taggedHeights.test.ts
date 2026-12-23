@@ -30,13 +30,13 @@ describe('taggedElevationJob', () => {
     expect(groundOf(raise([tag(30, -21, 50)])).heightAt(30, -21)).toBeCloseTo(50, 4);
   });
 
-  it('keeps a hill a bus can climb', () => {
-    const { heights, columns } = raise([tag(0, 0, 80)])!;
-    let steepest = 0;
-    for (let at = 1; at < heights.length; at += 1) {
-      if (at % columns) steepest = Math.max(steepest, Math.abs(heights[at] - heights[at - 1]) / 64);
-    }
-    expect(steepest).toBeLessThan(0.16);
+  it('is steepest at the top and gentler all the way down', () => {
+    const ground = groundOf(raise([tag(32, 32, 80)]));
+    const heights = [64, 128, 192, 256, 320, 384, 448, 512, 576, 640].map((x) => ground.heightAt(x, 32));
+    const slopes = heights.slice(1).map((height, index) => (heights[index] - height) / 64);
+    slopes.slice(1).forEach((slope, index) => expect(slope).toBeLessThan(slopes[index]));
+    expect(slopes[0]).toBeGreaterThan(0.25);
+    expect(slopes[slopes.length - 1]).toBeLessThan(0.08);
   });
 
   it('gives each of two close tops its own height', () => {

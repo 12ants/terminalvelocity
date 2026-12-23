@@ -6,7 +6,7 @@ import { box, collider } from '@/physics/types';
 import { buildingColliderDescriptor } from '@/world/buildings/buildingColliders';
 import { buildPlinthGeometry, PLINTH_MIN_DROP } from '@/world/buildings/plinths';
 import { constrainInnerSeam, ElevationSampler, type WorldElevation } from '@/world/terrain/elevation';
-import { buildElevatedGroundJob, carveUnderWaterJob } from '@/world/terrain/groundMesh';
+import { buildElevatedGroundJob } from '@/world/terrain/groundMesh';
 import { SURFACE_LAWN_ATTRIBUTE } from '@/world/terrain/surfacePattern';
 import { drapeOnLattice } from '@/world/terrain/latticeDrape';
 import {
@@ -19,7 +19,7 @@ import {
   terrainHeightAtXZIndexed,
   terrainReliefAtXZIndexed,
   waterSurfaceHeightAtIndexed,
-  WATER_SURFACE_EPSILON,
+  WATER_DROP,
 } from '@/world/terrain/terrain';
 import { buildDrapedParkGeometryJob } from '@/world/terrain/terrainGeometry';
 import type { WorldArea, WorldBuilding } from '@/world/types';
@@ -75,28 +75,25 @@ describe('the ground over real elevation', () => {
     const lakeGround = hill((x, z) => (Math.abs(x) < 100 && Math.abs(z) < 100 ? 1 : 25));
     const index = buildTerrainIndex([], undefined, new ElevationSampler(lakeGround, 1));
     const lake = square(-104, -104, 208);
-    expect(waterSurfaceHeightAtIndexed(lake, index)).toBeCloseTo(1 + WATER_SURFACE_EPSILON, 4);
+    expect(waterSurfaceHeightAtIndexed(lake, index)).toBeCloseTo(1 - WATER_DROP, 4);
   });
 });
 
 describe('buildElevatedGroundJob', () => {
   const sampler = new ElevationSampler(hill(), 1);
 
-  it("is the sampler's own surface at its nodes, and carved under the water", () => {
+  it("is the sampler's own surface at its nodes", () => {
     const geometry = run(buildElevatedGroundJob(sampler, {
       anchorX: 0,
       anchorZ: 0,
       toneAt: (_x, _z, out) => { out.setRGB(0.5, 0.5, 0.5); },
-      waterAt: (x, z) => (Math.hypot(x, z) < 30 ? { surface: 21, depth: 2 } : null),
     }));
     const position = geometry.getAttribute('position');
     let onNodes = 0;
     for (let index = 0; index < position.count; index += 97) {
       const x = position.getX(index);
       const z = position.getZ(index);
-      if (Math.hypot(x, z) < 30) {
-        expect(position.getY(index)).toBeLessThanOrEqual(21 - 2);
-      } else if (Math.abs(x) < 300 && Math.abs(z) < 300) {
+      if (Math.abs(x) < 300 && Math.abs(z) < 300) {
         expect(position.getY(index)).toBeCloseTo(sampler.heightAt(x, z), 4);
         onNodes += 1;
       }
@@ -108,7 +105,7 @@ describe('buildElevatedGroundJob', () => {
   });
 
   it('lays a share of lawn on every vertex when asked for one, and none when not', () => {
-    const options = { anchorX: 0, anchorZ: 0, toneAt: (_x: number, _z: number, out: THREE.Color) => { out.setRGB(0.5, 0.5, 0.5); }, waterAt: () => null };
+    const options = { anchorX: 0, anchorZ: 0, toneAt: (_x: number, _z: number, out: THREE.Color) => { out.setRGB(0.5, 0.5, 0.5); } };
     const plain = run(buildElevatedGroundJob(sampler, options));
     expect(plain.getAttribute(SURFACE_LAWN_ATTRIBUTE)).toBeUndefined();
     const lawned = run(buildElevatedGroundJob(sampler, { ...options, lawnAt: (x) => (x < 0 ? 1 : 0.5) }));
@@ -118,43 +115,6 @@ describe('buildElevatedGroundJob', () => {
     for (let index = 0; index < position.count; index += 61) {
       expect(lawn.getX(index)).toBe(position.getX(index) < 0 ? 1 : 0.5);
     }
-  });
-});
-
-describe('carveUnderWaterJob', () => {
-  // A canal 24 m across through ground the survey has at street level, 2 m up.
-  const street = new ElevationSampler(hill(() => 2), 1);
-  const canal = (x: number, z: number) => (Math.abs(x) < 12 && Math.abs(z) < 200 ? { surface: 0.5, depth: 1.5 } : null);
-
-  it('lowers the nodes under water to the bed, and no others', () => {
-    const carved = run(carveUnderWaterJob(street, 0, 0, canal));
-    expect(carved).not.toBe(street);
-    expect(carved.nodeHeight(40, 40)).toBeLessThanOrEqual(0.5 - 1.5);
-    expect(carved.nodeHeight(45, 40)).toBe(2);
-    // The survey itself is left as it was.
-    expect(street.nodeHeight(40, 40)).toBe(2);
-  });
-
-  it('gives the sampler back as it was where there is no water', () => {
-    expect(run(carveUnderWaterJob(street, 0, 0, () => null))).toBe(street);
-  });
-
-  it('lays landuse spanning the canal under its surface there', () => {
-    // The canal ring's landuse reaches over the water; on the survey alone it stood a lawn
-    // 1.5 m over the canal.
-    const blanket: WorldArea = { id: 'ring', kind: 'park', rings: [square(-100, -100, 200)] };
-    const carved = run(carveUnderWaterJob(street, 0, 0, canal));
-    const geometry = run(buildDrapedParkGeometryJob(blanket, DEFAULT_TERRAIN_SETTINGS, carved));
-    const position = geometry.getAttribute('position');
-    let inCanal = 0;
-    for (let vertex = 0; vertex < position.count; vertex += 1) {
-      const x = position.getX(vertex);
-      const z = position.getZ(vertex);
-      if (Math.abs(x) > 4 || Math.abs(z) > 90) continue;
-      inCanal += 1;
-      expect(position.getY(vertex)).toBeLessThan(0.5);
-    }
-    expect(inCanal).toBeGreaterThan(0);
   });
 });
 
@@ -298,30 +258,27 @@ describe('nested elevation ground mesh and draped parks', () => {
     return { ...outer, inner };
   }
 
-  it('builds a conformal nested ground mesh with carved canal across the seam and matching draped park', () => {
-    const raw = new ElevationSampler(nestedElevation(), 1);
-    const canal = (x: number, z: number) => (Math.abs(x) < 10 && Math.abs(z) < 120 ? { surface: 11, depth: 2 } : null);
-    const carved = run(carveUnderWaterJob(raw, 0, 0, canal));
-    expect(carved.inner).not.toBeNull();
-    // Perimeter of inner stays watertight against outer even where the canal crosses z = ±64.
+  it('builds a conformal nested ground mesh and a matching draped park', () => {
+    const ground = new ElevationSampler(nestedElevation(), 1);
+    expect(ground.inner).not.toBeNull();
+    // Perimeter of inner is watertight against outer.
     const outerOnly = new ElevationSampler({
-      minX: carved.minX,
-      minZ: carved.minZ,
-      cellSize: carved.cellSize,
-      columns: carved.columns,
-      rows: carved.rows,
-      heights: carved.heights,
+      minX: ground.minX,
+      minZ: ground.minZ,
+      cellSize: ground.cellSize,
+      columns: ground.columns,
+      rows: ground.rows,
+      heights: ground.heights,
     }, 1);
     for (let x = -64; x <= 64; x += 2) {
-      expect(carved.heightAt(x, -64)).toBeCloseTo(outerOnly.heightAt(x, -64), 4);
-      expect(carved.heightAt(x, 64)).toBeCloseTo(outerOnly.heightAt(x, 64), 4);
+      expect(ground.heightAt(x, -64)).toBeCloseTo(outerOnly.heightAt(x, -64), 4);
+      expect(ground.heightAt(x, 64)).toBeCloseTo(outerOnly.heightAt(x, 64), 4);
     }
 
-    const groundGeo = run(buildElevatedGroundJob(carved, {
+    const groundGeo = run(buildElevatedGroundJob(ground, {
       anchorX: 0,
       anchorZ: 0,
       toneAt: (_x, _z, out) => { out.setRGB(0.4, 0.5, 0.4); },
-      waterAt: () => null,
     }));
     const pos = groundGeo.getAttribute('position');
     let checkedInner = 0;
@@ -329,16 +286,16 @@ describe('nested elevation ground mesh and draped parks', () => {
       const x = pos.getX(i);
       const z = pos.getZ(i);
       if (Math.abs(x) <= 64 && Math.abs(z) <= 64 && (Math.abs(x % 8) === 4 || Math.abs(z % 8) === 4)) {
-        expect(pos.getY(i)).toBeCloseTo(carved.heightAt(x, z), 4);
+        expect(pos.getY(i)).toBeCloseTo(ground.heightAt(x, z), 4);
         checkedInner += 1;
       }
     }
     expect(checkedInner).toBeGreaterThan(200);
 
-    // Park spanning across both inner and outer stays tightly parallel to carved ground.
+    // Park spanning across both inner and outer stays tightly parallel to the ground.
     const park: WorldArea = { id: 'span-park', kind: 'wood', rings: [square(-96, -96, 192)] };
-    const parkGeo = run(buildDrapedParkGeometryJob(park, DEFAULT_TERRAIN_SETTINGS, carved));
-    const terrainIdx = buildTerrainIndex(computeTerrainClearance([park]), undefined, carved);
+    const parkGeo = run(buildDrapedParkGeometryJob(park, DEFAULT_TERRAIN_SETTINGS, ground));
+    const terrainIdx = buildTerrainIndex(computeTerrainClearance([park]), undefined, ground);
     const pPos = parkGeo.getAttribute('position');
     let worst = 0;
     for (let i = 0; i < pPos.count; i += 1) {

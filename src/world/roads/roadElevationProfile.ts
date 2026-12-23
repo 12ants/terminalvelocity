@@ -23,6 +23,7 @@ import {
   settleTerrainInBox,
   type TerrainClearance,
   type TerrainIndex,
+  WATER_DROP,
 } from '@/world/terrain/terrain';
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { roadDatum, structureDatumsJob } from './roadDatum';
@@ -493,11 +494,11 @@ const SIDEWALK_SEARCH = 25;
 
 /**
  * How far a pier's deck stands over the water under it. Enough that a body on it is plainly
- * out of the water (the runtime swims a body whose ground is within 10cm of the surface),
- * and no more than a step: a pier whose first vertex is already over the water starts at
- * this height straight off the quay, and a body only finds ground within 30cm of its feet.
+ * out of the water (the runtime swims a body whose ground is no higher than the quay's), and
+ * no more than a step over the quay: a pier whose first vertex is already over the water
+ * starts at this height straight off it, and a body only finds ground within 30cm of its feet.
  */
-export const PIER_FREEBOARD = 0.25;
+export const PIER_FREEBOARD = WATER_DROP + 0.25;
 
 /** How far a bridge deck's underside sits below its top surface, in meters — see
  * `deckThicknessProfile` in `threeWorld.ts`, which extrudes the slab, and

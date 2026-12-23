@@ -8,7 +8,7 @@ Part of the [progress folder](README.md).
   loaded beside the vector tiles and shipped for the teleport areas under
   `vendor/worldcache/elevation/`. The `TerrainIndex` adds it under the landuse relief, so
   physics, trees, props and buildings stand on the hills; the ground is a mesh on the grid
-  itself (`terrain/groundMesh.ts`), carved under water; roads, pavements and landuse are cut
+  itself (`terrain/groundMesh.ts`), opened over the water, which lies 0.5 m below it (`terrain/waterOpening.ts`); roads, pavements and landuse are cut
   onto its triangles (`terrain/latticeDrape.ts`) so they lie exactly on it; road profiles
   are built over the ground and put on a per-road datum, bridges and tunnels spanning
   between their ends (`roads/roadDatum.ts`); water lies at the level surveyed inside it;

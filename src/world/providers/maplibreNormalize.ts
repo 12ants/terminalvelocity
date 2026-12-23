@@ -263,6 +263,31 @@ function clipRingToOwnTile(
   return { ring: [...points, points[0]], cut: [...cut, false] };
 }
 
+/** A tile's own border counts as reached this far short of it: 1e-7 degrees is a centimetre. */
+const TILE_BORDER_SLACK = 1e-7;
+
+/**
+ * Flags the edges of a water ring that run along its own tile's border, or outside it in the
+ * tile's buffer. Where the neighbour is loaded clipRingToOwnTile has cut and flagged them
+ * already; where it is not, the sea ends in a straight line at the edge of what is loaded,
+ * and the foam of a shore was drawn along it. Not for landuse, for which a flagged ring
+ * means that its tile was cut.
+ */
+function flagTileBorder(piece: { ring: Position[]; cut: boolean[] }, tile: string | undefined): void {
+  const bounds = tile ? tileBounds(tile) : null;
+  if (!bounds) return;
+  const { ring, cut } = piece;
+  const beyond: Array<(point: Position) => boolean> = [
+    (p) => p[0] <= bounds.west + TILE_BORDER_SLACK,
+    (p) => p[0] >= bounds.east - TILE_BORDER_SLACK,
+    (p) => p[1] <= bounds.south + TILE_BORDER_SLACK,
+    (p) => p[1] >= bounds.north - TILE_BORDER_SLACK,
+  ];
+  for (let edge = 0; edge < ring.length - 1; edge += 1) {
+    if (!cut[edge] && beyond.some((past) => past(ring[edge]) && past(ring[edge + 1]))) cut[edge] = true;
+  }
+}
+
 const WATER_BEYOND_PROBE = 0.5;
 
 function markInnerWaterEdges(water: WorldData['water']): void {
@@ -646,6 +671,7 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
       const outer = pieces[0];
       if (!outer) return;
       const kept = pieces.filter((piece): piece is NonNullable<typeof piece> => piece !== null);
+      for (const piece of kept) flagTileBorder(piece, feature.tile);
       const area: WorldData['water'][number] = { id: `${id}:${polygonIndex}`, kind, rings: kept.map((piece) => toLocal(piece.ring)) };
       if (kept.some((piece) => piece.cut.includes(true))) area.seams = kept.map((piece) => (piece.cut.includes(true) ? piece.cut : undefined));
       acc.water.push(area);

@@ -50,10 +50,9 @@ export function carFootprintSamples(
 /**
  * How many footprint samples are standing in water deeper than the car's floorpan.
  *
- * Asked as a *depth*, not as a height to compare a world Y against. This world has no
- * elevation model: a water sheet is drawn two centimetres above the same flat ground the
- * car drives on, so "is the water surface above the floorpan" is false in the middle of
- * the Baltic. What is actually known is how far from the shore a point is, which is what
+ * Asked as a *depth*, not as a height to compare a world Y against. The ground
+ * the car drives on runs on over the lakes, above their surface (terrain.ts's WATER_DROP),
+ * so "is the water surface above the floorpan" is false in the middle of the Baltic. What is actually known is how far from the shore a point is, which is what
  * `waterDepthAtXZ` (waterIndex.ts) turns into a depth — and a car is in the water exactly
  * when the water is deeper than the floor it would come in over.
  *
