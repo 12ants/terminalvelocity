@@ -24,12 +24,22 @@ import * as THREE from 'three';
 /** exp(-2.5^2): under 0.2% of a surface's colour is left past this, against the 0.3% the
  * retro look's fog leaves at the skyline's cut (renderOptions.ts). */
 const FOG_CULL_DENSITY_DEPTH = 2.5;
+/** The fog goes by depth, and at the corner of the widest view a depth is this many times as
+ * far off, a little over. */
+export const CORNER_REACH = 1.8;
 
 export interface FogCullEntry {
   object: THREE.Object3D;
   center: THREE.Vector3;
   half: THREE.Vector3;
+  /** What it is given up as when the frame is short, or undefined for never: see
+   * applyFogCull's `fineReach`. */
+  fine?: FineLayer;
 }
+
+/** `tube`: the inside of a tunnel, seen from outside only through its mouths. `lines`: the
+ * paint on decks and ramps. */
+export type FineLayer = 'tube' | 'lines';
 
 /** The view depth past which the fog leaves nothing worth drawing; Infinity with none. */
 export function fogOpaqueDepth(fog: THREE.Fog | THREE.FogExp2 | null): number {
@@ -42,7 +52,7 @@ export function fogOpaqueDepth(fog: THREE.Fog | THREE.FogExp2 | null): number {
  * A mesh's box for fog culling. The mesh has to stand untransformed in the world, as the
  * world's ground layers do: their vertices are in world coordinates.
  */
-export function fogCullEntry(mesh: THREE.Mesh): FogCullEntry {
+export function fogCullEntry(mesh: THREE.Mesh, fine?: FineLayer): FogCullEntry {
   const geometry = mesh.geometry;
   if (!geometry.boundingBox) geometry.computeBoundingBox();
   const box = geometry.boundingBox!;
@@ -50,14 +60,58 @@ export function fogCullEntry(mesh: THREE.Mesh): FogCullEntry {
     object: mesh,
     center: box.getCenter(new THREE.Vector3()),
     half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5),
+    fine,
   };
 }
 
 const eye = new THREE.Vector3();
 const forward = new THREE.Vector3();
 
-/** Shows each entry whose box comes nearer the camera than the fog's opaque depth. */
-export function applyFogCull(entries: readonly FogCullEntry[], camera: THREE.Camera, fog: THREE.Fog | THREE.FogExp2 | null): void {
+/** A tunnel's mouth, as what can be seen through it has to be looked for. */
+export type TunnelMouth = THREE.Sphere;
+
+const frustum = new THREE.Frustum();
+const viewProjection = new THREE.Matrix4();
+
+/** Whether any mouth is on screen, within `reach` of the camera and nearer than the fog. */
+function mouthInView(mouths: readonly TunnelMouth[], camera: THREE.Camera, reach: number): boolean {
+  if (!mouths.length) return false;
+  frustum.setFromProjectionMatrix(
+    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    camera.coordinateSystem,
+    camera.reversedDepth,
+  );
+  return mouths.some((mouth) => eye.distanceTo(mouth.center) - mouth.radius < reach && frustum.intersectsSphere(mouth));
+}
+
+/** Metres from the camera to an entry's box; 0 inside it. */
+function distanceToEntry({ center, half }: FogCullEntry): number {
+  return Math.hypot(
+    Math.max(0, Math.abs(center.x - eye.x) - half.x),
+    Math.max(0, Math.abs(center.y - eye.y) - half.y),
+    Math.max(0, Math.abs(center.z - eye.z) - half.z),
+  );
+}
+
+/**
+ * Shows each entry whose box comes nearer the camera than the fog's opaque depth.
+ *
+ * `fineReach` is how far the fine layers (FineLayer) are drawn, for a machine that cannot
+ * keep up. The insides of tunnels are also left out wherever no mouth is in view: the tubes
+ * under central Stockholm were a tenth of a phone's draws while it stood on the street over
+ * them. From inside a tunnel they are all drawn, since there the bore's far end is what is
+ * looked at, and a tile left out is a hole with the sky in it.
+ *
+ * True when a tunnel's inside has come back: it casts the shadow its road lies in, and a
+ * shadow map drawn while it was hidden has the sun shining down there.
+ */
+export function applyFogCull(
+  entries: readonly FogCullEntry[],
+  camera: THREE.Camera,
+  fog: THREE.Fog | THREE.FogExp2 | null,
+  fineReach = Infinity,
+  mouths: readonly TunnelMouth[] | null = null,
+): boolean {
   const opaque = fogOpaqueDepth(fog);
   eye.setFromMatrixPosition(camera.matrixWorld);
   // The camera looks down its own -Z.
@@ -65,10 +119,21 @@ export function applyFogCull(entries: readonly FogCullEntry[], camera: THREE.Cam
   const reachX = Math.abs(forward.x);
   const reachY = Math.abs(forward.y);
   const reachZ = Math.abs(forward.z);
+  const tubesWhole = entries.some((entry) => entry.fine === 'tube' && distanceToEntry(entry) === 0);
+  const tubesShown = tubesWhole || !mouths || mouthInView(mouths, camera, Math.min(fineReach, opaque * CORNER_REACH));
+  let tubeBack = false;
   for (const entry of entries) {
     const { center, half } = entry;
     const depth = (center.x - eye.x) * forward.x + (center.y - eye.y) * forward.y + (center.z - eye.z) * forward.z
       - (half.x * reachX + half.y * reachY + half.z * reachZ);
-    entry.object.visible = depth < opaque;
+    let visible = depth < opaque;
+    if (visible && entry.fine === 'tube') {
+      visible = tubesShown && (tubesWhole || fineReach === Infinity || distanceToEntry(entry) < fineReach);
+      if (visible && !entry.object.visible) tubeBack = true;
+    } else if (visible && entry.fine) {
+      visible = fineReach === Infinity || distanceToEntry(entry) < fineReach;
+    }
+    entry.object.visible = visible;
   }
+  return tubeBack;
 }

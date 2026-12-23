@@ -12,6 +12,7 @@
  * flash is an unlit additive sprite instead.
  */
 import * as THREE from 'three';
+import { setInstanceCount } from '@/world/render/instanceCount';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { gltfLoader } from '@/game/gltfLoaders';
 import { ENEMY, ENEMY_SPECS, type Enemy, type EnemyMoveState } from './enemies';
@@ -209,7 +210,7 @@ export function createCombatModels(): CombatModels {
   boxes.receiveShadow = true;
   // The instances wander far from the mesh's own origin, which is all its bounds know of.
   boxes.frustumCulled = false;
-  boxes.count = 0;
+  setInstanceCount(boxes, 0);
   for (let i = 0; i < ENEMY_INSTANCES; i += 1) boxes.setColorAt(i, ENEMY_COLOUR);
   group.add(boxes);
 
@@ -294,7 +295,7 @@ export function createCombatModels(): CombatModels {
   const puffMeshes = new THREE.InstancedMesh(own(new THREE.BoxGeometry(0.12, 0.12, 0.12)), puffMaterial, PUFFS);
   puffMeshes.name = 'combat:puffs';
   puffMeshes.frustumCulled = false;
-  puffMeshes.count = 0;
+  setInstanceCount(puffMeshes, 0);
   // Coloured from the start: the instance colour attribute is part of the shader, and one
   // that first appeared on the first hit would recompile it in the middle of a fight.
   for (let i = 0; i < PUFFS; i += 1) puffMeshes.setColorAt(i, FLASH_COLOUR);
@@ -309,7 +310,7 @@ export function createCombatModels(): CombatModels {
   pickupMeshes.name = 'combat:pickups';
   pickupMeshes.castShadow = true;
   pickupMeshes.frustumCulled = false;
-  pickupMeshes.count = 0;
+  setInstanceCount(pickupMeshes, 0);
   group.add(pickupMeshes);
 
   // --- The reticle: a ring drawn over everything, a constant size on screen. ------------
@@ -408,7 +409,7 @@ export function createCombatModels(): CombatModels {
       for (let i = bearmanCount; i < bearmanSlots.length; i += 1) {
         bearmanSlots[i].root.visible = false;
       }
-      boxes.count = boxCount;
+      setInstanceCount(boxes, boxCount);
       boxes.instanceMatrix.needsUpdate = true;
       if (boxes.instanceColor) boxes.instanceColor.needsUpdate = true;
     },
@@ -463,12 +464,14 @@ export function createCombatModels(): CombatModels {
     },
 
     drawEffects(now) {
+      let streaks = 0;
       for (let i = 0; i < TRACERS; i += 1) {
         const tracer = tracers[i];
         const life = tracer ? (now - tracer.bornAt) / TRACER_SECONDS : 1;
         const fade = life >= 0 && life < 1 ? 1 - life : 0;
         const o = i * 6;
         if (fade > 0 && tracer) {
+          streaks += 1;
           tracerPositions.set([tracer.from.x, tracer.from.y, tracer.from.z, tracer.to.x, tracer.to.y, tracer.to.z], o);
         } else {
           tracerPositions.fill(0, o, o + 6);
@@ -476,6 +479,7 @@ export function createCombatModels(): CombatModels {
         // The near end dimmer than the far: a streak toward the hit, not a bar.
         tracerColours.set([fade * 0.5, fade * 0.42, fade * 0.2, fade, fade * 0.86, fade * 0.45], o);
       }
+      tracerLines.visible = streaks > 0;
       tracerGeometry.attributes.position.needsUpdate = true;
       tracerGeometry.attributes.color.needsUpdate = true;
 
@@ -493,7 +497,7 @@ export function createCombatModels(): CombatModels {
         puffMeshes.setColorAt(count, colour.copy(puff.colour).multiplyScalar(1 - life));
         count += 1;
       }
-      puffMeshes.count = count;
+      setInstanceCount(puffMeshes, count);
       puffMeshes.instanceMatrix.needsUpdate = true;
       if (puffMeshes.instanceColor) puffMeshes.instanceColor.needsUpdate = true;
     },
@@ -510,7 +514,7 @@ export function createCombatModels(): CombatModels {
         pickupMeshes.setMatrixAt(count, matrix);
         count += 1;
       }
-      pickupMeshes.count = count;
+      setInstanceCount(pickupMeshes, count);
       pickupMeshes.instanceMatrix.needsUpdate = true;
     },
 

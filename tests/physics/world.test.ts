@@ -4,7 +4,7 @@ import {
   createPhysicsWorld, IMPACT_MIN_SPEED, PROP_STRIKE_MIN_SPEED, type BodyImpact, type PhysicsWorld, type PropStrike,
 } from '@/physics/world';
 import { createBody } from '@/physics/rigidBody';
-import { box, collider, sphere } from '@/physics/types';
+import { box, CATEGORY_ALL, collider, sphere } from '@/physics/types';
 
 function settle(world: PhysicsWorld, seconds: number): void {
   const dt = 1 / 60;
@@ -508,5 +508,49 @@ describe('impacts', () => {
     world.addBody(crate);
     settle(world, 2);
     expect(impacts).toHaveLength(0);
+  });
+});
+
+describe('bodies within a box', () => {
+  const column = (x: number, z: number) => createBody({
+    id: `column:${x}:${z}`, type: 'static', colliders: [collider(box(0.5, 2, 0.5))], position: new THREE.Vector3(x, 2, z),
+  });
+  const bounds = (x: number, z: number, reach: number) => ({
+    min: new THREE.Vector3(x - reach, 0, z - reach), max: new THREE.Vector3(x + reach, 4, z + reach),
+  });
+  const ids = (world: PhysicsWorld, x: number, z: number, reach: number) =>
+    world.bodiesWithin(bounds(x, z, reach)).map((body) => body.id).sort();
+
+  it('finds the same ones before and after they are indexed, each once', () => {
+    const world = createPhysicsWorld();
+    for (let x = -40; x <= 40; x += 8) for (let z = -40; z <= 40; z += 8) world.addBody(column(x, z));
+    const ball = createBody({ id: 'ball', mass: 5, colliders: [collider(sphere(0.5))], position: new THREE.Vector3(1.5, 0.5, 0) });
+    world.addBody(ball);
+    const asked: Array<[number, number, number]> = [[0, 0, 2], [8, -8, 9], [0, 0, 500], [100, 100, 3]];
+    const before = asked.map((at) => ids(world, ...at));
+    world.step(1 / 60);
+    expect(asked.map((at) => ids(world, ...at))).toEqual(before);
+    expect(before[0]).toEqual(['ball', 'column:0:0']);
+    expect(before[2]).toHaveLength(122);
+    expect(before[3]).toEqual([]);
+  });
+
+  it('forgets a body the moment it is removed, and sees one the moment it is added', () => {
+    const world = createPhysicsWorld();
+    const post = column(0, 0);
+    world.addBody(post);
+    world.step(1 / 60);
+    world.removeBody(post);
+    expect(ids(world, 0, 0, 2)).toEqual([]);
+    world.addBody(column(1, 0));
+    expect(ids(world, 0, 0, 2)).toEqual(['column:1:0']);
+  });
+
+  it('casts an endless ray past everything', () => {
+    const world = createPhysicsWorld();
+    world.addBody(column(400, 0));
+    world.step(1 / 60);
+    const hit = world.raycast(new THREE.Vector3(0, 2, 0), new THREE.Vector3(1, 0, 0), Infinity, null, CATEGORY_ALL & ~1);
+    expect(hit?.body.id).toBe('column:400:0');
   });
 });

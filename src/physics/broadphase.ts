@@ -25,6 +25,12 @@ export interface Broadphase {
   setStatic(bodies: RigidBody[]): void;
   /** Every candidate pair among `movers`, and between each mover and the static set. */
   pairs(movers: RigidBody[]): BodyPair[];
+  /**
+   * Every static body in the cells `bounds` lies over, each once, appended to `out`. False,
+   * with nothing appended, when it lies over so many (an endless ray, a NaN bound) that
+   * walking every body is the cheaper answer.
+   */
+  staticsNear(bounds: Aabb, out: RigidBody[]): boolean;
   readonly cellSize: number;
 }
 
@@ -44,8 +50,12 @@ function forEachCell(bounds: Aabb, cellSize: number, visit: (key: number) => voi
   }
 }
 
+/** Cells a query may span before a walk of every body is cheaper: a 100 m square of them. */
+const MAX_QUERY_CELLS = 169;
+
 export function createBroadphase(cellSize = 8): Broadphase {
   const staticCells = new Map<number, RigidBody[]>();
+  const queried = new Set<RigidBody>();
 
   return {
     cellSize,
@@ -83,6 +93,22 @@ export function createBroadphase(cellSize = 8): Broadphase {
         });
       }
       return found;
+    },
+    staticsNear(bounds, out) {
+      const columns = Math.floor(bounds.max.x / cellSize) - Math.floor(bounds.min.x / cellSize) + 1;
+      const rows = Math.floor(bounds.max.z / cellSize) - Math.floor(bounds.min.z / cellSize) + 1;
+      if (!(columns * rows <= MAX_QUERY_CELLS)) return false;
+      queried.clear();
+      forEachCell(bounds, cellSize, (key) => {
+        const bucket = staticCells.get(key);
+        if (!bucket) return;
+        for (const body of bucket) {
+          if (queried.has(body)) continue;
+          queried.add(body);
+          out.push(body);
+        }
+      });
+      return true;
     },
   };
 }

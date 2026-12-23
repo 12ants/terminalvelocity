@@ -94,6 +94,8 @@ export interface PhysicsWorld {
    * world's street furniture when a new one streams in. */
   removeLayer(layer: string): void;
   bodies(): readonly RigidBody[];
+  /** Those of them whose box meets `bounds`, in no particular order. */
+  bodiesWithin(bounds: Aabb): readonly RigidBody[];
   /** The manifolds solved on the last step, for the debug overlay. */
   manifolds(): readonly Manifold[];
   setGroundHeight(height: GroundHeight): void;
@@ -291,6 +293,24 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
     return _normal.set(-dy / (2 * step), 1, -dz / (2 * step)).normalize();
   };
 
+  /**
+   * The bodies whose box meets `bounds`. Asked several times a tick by the walker and the
+   * camera, and a slow phone runs up to eight ticks a frame: walking every wall, lamp and tree
+   * loaded for each was a twelfth of its frame. Until the next step indexes what has just
+   * been added or removed, it is still that walk: indexing here could happen in the middle of
+   * a step, under the lists the step is going through.
+   */
+  const bodiesWithin = (bounds: Aabb): readonly RigidBody[] => {
+    const { min, max } = bounds;
+    const candidates: RigidBody[] = [];
+    const indexed = !staticsDirty && broadphase.staticsNear(bounds, candidates);
+    if (indexed) for (const body of dynamics) candidates.push(body);
+    return (indexed ? candidates : all).filter(({ aabb }) => !(
+      aabb.max.x < min.x || aabb.min.x > max.x || aabb.max.z < min.z || aabb.min.z > max.z
+      || aabb.max.y < min.y || aabb.min.y > max.y
+    ));
+  };
+
   const raycast: PhysicsWorld['raycast'] = (origin, direction, maxDistance, ignore = null, categoryMask = MASK_ALL) => {
     let best = categoryMask === MASK_ALL ? raycastGround(origin, direction, maxDistance) : null;
     // The ray's own box first: the camera's boom casts three rays a frame past every building
@@ -299,12 +319,9 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
     const endX = origin.x + direction.x * maxDistance;
     const endY = origin.y + direction.y * maxDistance;
     const endZ = origin.z + direction.z * maxDistance;
-    const minX = Math.min(origin.x, endX), maxX = Math.max(origin.x, endX);
-    const minY = Math.min(origin.y, endY), maxY = Math.max(origin.y, endY);
-    const minZ = Math.min(origin.z, endZ), maxZ = Math.max(origin.z, endZ);
-    for (const body of all) {
-      const { min, max } = body.aabb;
-      if (max.x < minX || min.x > maxX || max.z < minZ || min.z > maxZ || max.y < minY || min.y > maxY) continue;
+    _rayBox.min.set(Math.min(origin.x, endX), Math.min(origin.y, endY), Math.min(origin.z, endZ));
+    _rayBox.max.set(Math.max(origin.x, endX), Math.max(origin.y, endY), Math.max(origin.z, endZ));
+    for (const body of bodiesWithin(_rayBox)) {
       if (body === ignore || !body.colliders.length) continue;
       if ((bodyCategory(body.userData) & categoryMask) === 0) continue;
       const hit = raycastBody(origin, direction, best ? best.distance : maxDistance, body);
@@ -467,6 +484,7 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
       staticsDirty = true;
     },
     bodies: () => all,
+    bodiesWithin,
     manifolds: () => solved,
     setGroundHeight(height) {
       groundHeight = height;
@@ -531,7 +549,7 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
       if (!(dt > 0)) return;
       // A prop promoted mid-tick stays in the static index until here — the one reindex
       // per step, at the top, before anything reads either list. Nothing between steps
-      // touches the broadphase (raycast walks every body), so there is no second one.
+      // re-indexes (a query walks every body until this has run), so there is no second one.
       if (staticsDirty) reindex();
 
       for (const body of dynamics) integrateVelocity(body, gravity, dt);
@@ -619,6 +637,7 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
 // Scratch for the per-tick ground path: the finite-difference normal and the collider
 // centre it is sampled at. Neither outlives the statement that asks for it.
 const _normal = new THREE.Vector3();
+const _rayBox: Aabb = { min: new THREE.Vector3(), max: new THREE.Vector3() };
 const _centre = new THREE.Vector3();
 const _sweepDirection = new THREE.Vector3();
 const _strikeNormal = new THREE.Vector3();
