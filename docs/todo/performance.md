@@ -63,11 +63,9 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   [log](../logs/2026-12-23-automatic-quality.md)): its 45 and 55 fps thresholds and what each
   level saves are only known under SwiftShader. A battery saver's 30 fps cap also takes it to
   the lowest level for nothing.
-- **Take the night lights out of the scene by day** (2026-12-23,
-  [log](../logs/2026-12-23-less-work-per-frame.md)). A phone read 10 fps at 35% quality, and its
-  processor is the limit. Fourteen lights at intensity 0 are half of all WebGL calls while the
-  camera moves. Their number is compiled into every lit program, so the night's programs must
-  be compiled ahead of dusk.
+- **Night frames still carry all fifteen spotlights** (2026-12-23,
+  [log](../logs/2026-12-23-night-lights-by-day.md)); by day they are out of the scene. A smaller
+  night set at the lowest automatic quality would cut a phone's night frames the same way.
 - **The logarithmic depth buffer turns off early depth rejection** for every surface but the
   sky (2026-12-23, [log](../logs/2026-12-23-draw-what-is-in-view.md)), so a covered pixel is
   shaded anyway. A reversed float depth buffer would bring it back where the browser has
