@@ -45,6 +45,12 @@ Three causes, all a border between two map tiles taken for a shore:
   stood metres over the rest of Riddarfjärden. Pieces that meet at a seam are level with the
   largest (`terrain/waterLevels.ts`); a river keeps its own level above the lake it falls to.
 
+## Trees without crowns
+
+Found on `main` while re-running the tests: lamps and trees arriving one by one (PR 85) matched
+crowns to trees by kind, and PR 87 had just split the crowns by form. Together, spruces, pines
+and birches stood as bare trunks. Matched by form now.
+
 ## Trade-offs and things left undone
 
 - Streams mapped as lines still lie on the ground, half a metre over the lake at their mouth.
