@@ -105,6 +105,9 @@ export interface WorldBuilding {
   rings: LocalPoint[][];
   properties: Record<string, unknown>;
   appearance?: WorldBuildingAppearance;
+  /** The building this one is a part of, for a tower the map gives no colour standing in a
+   * lower building that has one: it is painted as that one is (buildingDuplicates.ts). */
+  partOf?: Pick<WorldBuilding, 'id' | 'height' | 'properties' | 'appearance'>;
   entrances?: WorldEntrance[];
   /** The id of the WorldPlace this building houses. Such a building is drawn and made solid
    * by the place (an enterable shell with its interior), never by the facades, the skyline

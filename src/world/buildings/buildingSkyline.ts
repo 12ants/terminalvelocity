@@ -804,8 +804,9 @@ ${SCENE_LIGHTING_PARS_GLSL}
       float wh = vSkyWindow.y;
       float sx = vSkyWindow.z;
       float sy = vSkyWindow.w;
-      float columns = vSkyGrid.z;
-      float rows = vSkyGrid.w;
+      // Rounded for the same reason as the facade's (buildingFacade.ts).
+      float columns = floor(vSkyGrid.z + 0.5);
+      float rows = floor(vSkyGrid.w + 0.5);
       float rx = x - vSkyGrid.x;
       float ry = y - vSkyGrid.y;
       // Cells centred on their own window, as the facade shader lays them.

@@ -9,6 +9,7 @@ import {
   landuseOrder,
   landusePullAt,
   SLOPE_PULL_PIXELS,
+  slopePullAt,
   logDepthBiasChunk,
   withLanduseDepthOrder,
   withLogDepthBias,
@@ -113,6 +114,20 @@ describe('landuse depth order', () => {
     expect(surface - at(1)).toBeGreaterThan(snap);
     // What stands on the ground loses no more than about a pixel of its foot.
     expect(surface).toBeLessThan(1.5);
+  });
+
+  it('never brings far ground in front of what stands near, and keeps the order out there', () => {
+    // From eye height on a 360-line screen a pixel holds this much ground at `depth`.
+    const slope = (depth: number) => (depth * depth * 0.0035) / 1.7;
+    const { under, landuse, surface } = SLOPE_PULL_PIXELS;
+    for (const depth of [500, 1000, 2500]) {
+      expect(slope(depth) * surface).toBeGreaterThan(depth);
+      expect(depth - slopePullAt(depth, slope(depth), surface)).toBeGreaterThan(depth / 3);
+      expect(slopePullAt(depth, slope(depth), surface)).toBeGreaterThan(slopePullAt(depth, slope(depth), landuse));
+      expect(slopePullAt(depth, slope(depth), landuse)).toBeGreaterThan(slopePullAt(depth, slope(depth), under));
+    }
+    // Where a surface is looked at, the whole of it.
+    expect(slopePullAt(100, slope(100), surface)).toBeCloseTo(slope(100) * surface, 6);
   });
 
   it('pulls each fragment by its order after the hooks the material already has', () => {

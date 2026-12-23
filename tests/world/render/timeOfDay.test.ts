@@ -99,6 +99,25 @@ describe('time of day', () => {
     expect(midnight.backgroundColor.getHex()).toBe(0x050a18);
   });
 
+  it('lights a wall in shade by day with at least a quarter of what its sunlit side gets', () => {
+    const luminance = (color: { r: number; g: number; b: number }) => 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+    for (const hours of [10, 12, 14]) {
+      const sky = skyState(hours);
+      const shade = ((luminance(sky.ambientSkyColor) + luminance(sky.ambientGroundColor)) / 2) * sky.ambientIntensity;
+      // The sun low enough at 48 degrees to give a wall facing it two thirds.
+      const sun = luminance(sky.sunColor) * sky.sunIntensity * Math.cos((48 * Math.PI) / 180);
+      expect(shade / (shade + sun)).toBeGreaterThan(0.25);
+      expect(luminance(sky.ambientGroundColor)).toBeLessThan(luminance(sky.ambientSkyColor) * 0.6);
+    }
+  });
+
+  it('fills the shade at sunset with a cooler light than the sun\'s, and no darker than at night', () => {
+    const sunset = skyState(18);
+    expect(sunset.ambientSkyColor.b / sunset.ambientSkyColor.r).toBeGreaterThan(1);
+    expect(sunset.sunColor.b / sunset.sunColor.r).toBeLessThan(0.2);
+    expect(sunset.ambientIntensity).toBeGreaterThanOrEqual(skyState(0).ambientIntensity);
+  });
+
   it('sun intensity rises and falls smoothly with the sun elevation across the day', () => {
     const samples = Array.from({ length: 96 }, (_, index) => skyState((index / 96) * 24).sunIntensity);
     for (const value of samples) expect(value).toBeGreaterThanOrEqual(0);
