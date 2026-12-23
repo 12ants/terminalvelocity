@@ -79,6 +79,9 @@ const LIFT_SLACK = 0.001;
 
 /** A triangle lower than this over its longest edge, in plan, is three points in a line. */
 const MIN_ALTITUDE = 0.005;
+/** Such a triangle is drawn while its corners are within this height of each other: any flap
+ * it makes is lower than that. */
+const LEVEL_SLIVER = 0.002;
 /** Times a triangle's pieces are split again: a guard, since each split halves an edge. */
 const MAX_SPLIT_DEPTH = 9;
 
@@ -300,12 +303,16 @@ export function* triangulateOnGroundJob(
       // crosses a bank the three are at three heights, and the triangle stood on edge
       // along the kerb as a flap. Left out, the triangle beside it has the run's two ends
       // for an edge, and is split along it like any other that crosses a bank.
+      // Where the three are level it is kept: the run may be off straight by millimetres, or
+      // go across the road from kerb to kerb, and without it that is a slit in the asphalt,
+      // seen as a row of light specks.
       const longest = Math.max(
         (x[b] - x[a]) ** 2 + (z[b] - z[a]) ** 2,
         (x[c] - x[b]) ** 2 + (z[c] - z[b]) ** 2,
         (x[a] - x[c]) ** 2 + (z[a] - z[c]) ** 2,
       );
-      if (turn * turn < MIN_ALTITUDE * MIN_ALTITUDE * longest) continue;
+      if (turn * turn < MIN_ALTITUDE * MIN_ALTITUDE * longest
+        && Math.max(y[a], y[b], y[c]) - Math.min(y[a], y[b], y[c]) > LEVEL_SLIVER) continue;
       // Wound to face up whichever way the outline ran.
       if (turn < 0) emit(a, b, c, 0);
       else emit(a, c, b, 0);

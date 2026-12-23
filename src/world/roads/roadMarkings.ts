@@ -26,8 +26,9 @@
  */
 import * as THREE from 'three';
 
+import { roadEdgesJob, type RoadEdgeSource } from './roadEdges';
 import { roadRibbonFrames } from './roadRibbon';
-import { getRoadFamily, PIER_KIND, ROAD_LANES, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank } from './roadStyle';
+import { getRoadFamily, PIER_KIND, ROAD_LANES, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank, ROAD_EDGE_STRIPS } from './roadStyle';
 import { taperExtra, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -66,6 +67,8 @@ export interface MarkingContext {
   drivableTunnels?: ReadonlySet<string>;
   /** Optional transverse stop lines to paint on ground approaches. */
   stopLines?: readonly StopLine[];
+  /** The ground's carriageways, for the gravel and the gutters along their edges (roadEdges.ts). */
+  edges?: RoadEdgeSource;
   /** The side traffic keeps to; the right when absent. */
   drivingSide?: 'left' | 'right';
 }
@@ -79,6 +82,9 @@ interface RoadMarkings {
    * under it is (roadStyle.ts's uInTunnel). Lit by the sky with the rest of the raised
    * paint, its lines glowed in the noon sun a hundred metres under a hill. */
   tunnel: THREE.BufferGeometry | null;
+  /** The gravel and dirt along the ground's carriageways, apart from the paint so that they
+   * can be left out from afar (fogCull.ts's EDGE_REACH). To be drawn before it. */
+  edges: THREE.BufferGeometry | null;
 }
 
 /** Metres between two tests of whether a line is covered: a kerb line's width, so a road
@@ -121,6 +127,10 @@ const GIVE_WAY_PITCH = 0.75;
 /** Clear of the road given way to by this much, and looked for no further back than this. */
 const GIVE_WAY_CLEAR = 0.4;
 const GIVE_WAY_REACH = 25;
+/** And only where a car has room to wait behind it: this much more of the street uncovered.
+ * Short of it, it is the gap between a divided road's two sides, and the teeth stood on its
+ * centre line. */
+const GIVE_WAY_ROOM = 5;
 /** Only on roads of this rank and up does traffic give way at a line (roadRank): a tertiary.
  * Where two streets meet, it is whoever comes from the right. */
 const GIVE_WAY_TO = 2;
@@ -215,10 +225,10 @@ export function* planRoadMarkingsJob(
     }
   });
   if (segments.length === 0) {
-    if (!context.stopLines?.length) return { ground: null, raised: null, tunnel: null };
+    if (!context.stopLines?.length) return { ground: null, raised: null, tunnel: null, edges: null };
     const ground = new StripBuffer();
     emitStopLines(ground, context.stopLines, context.surfaceAt);
-    return { ground: ground.geometry(), raised: null, tunnel: null };
+    return { ground: ground.geometry(), raised: null, tunnel: null, edges: null };
   }
   yield;
   const pad = 16;
@@ -296,6 +306,7 @@ export function* planRoadMarkingsJob(
    * segment's own length, not round its ends: the way a road carries on into past its last
    * point does not cover the end of it. A line `inside` its kerbs runs on past a lesser
    * street that ends there (endsOn). */
+  // `self` is -1 for the edge of the surface itself, which any way at all covers.
   const covered = (self: number, x: number, z: number, lift: number, dirX: number, dirZ: number, inside = false): Cover => {
     if (x < minX || x > maxX || z < minZ || z > maxZ) return CLEAR;
     const cell = cells.get(Math.floor((z - minZ) / CELL) * columns + Math.floor((x - minX) / CELL));
@@ -309,13 +320,14 @@ export function* planRoadMarkingsJob(
       const along = px * segment.dx + pz * segment.dz;
       if (along < 0 || along > segment.length) continue;
       if (Math.abs(px * segment.dz - pz * segment.dx) > segment.halfWidth - COVER_INSET) continue;
-      if (inside && ranks[segment.way] < ranks[self]) {
+      if (self >= 0 && inside && ranks[segment.way] < ranks[self]) {
         const [start, finish] = endsOn[segment.way];
         const from = segment.from + along;
         if ((start && !start.crosses && from < ways[self].road.width) || (finish && !finish.crosses && lengths[segment.way] - from < ways[self].road.width)) continue;
       }
       const other = ways[segment.way].profile;
       if (Math.abs((other ? other.liftAt(segment.from + along) : 0) - lift) > SAME_LEVEL) continue;
+      if (self < 0) return COVERED;
       const mine = ways[self].road.oneway;
       const theirs = ways[segment.way].road.oneway;
       if (!mine || !theirs || (dirX * segment.dx + dirZ * segment.dz) * mine * theirs < MERGING || !leads(self, segment.way)) return COVERED;
@@ -327,6 +339,21 @@ export function* planRoadMarkingsJob(
   const ground = new StripBuffer();
   const raised = new StripBuffer();
   const tunnel = new StripBuffer();
+  const edges = new StripBuffer();
+  if (context.edges) {
+    const runs = yield* roadEdgesJob(context.edges, (x, z) => covered(-1, x, z, 0, 0, 0) !== CLEAR);
+    for (const { kind, points } of runs) {
+      const { half, middle, weight } = ROAD_EDGE_STRIPS[kind];
+      edges.begin();
+      for (const { x, z, outX, outZ, strength } of points) {
+        const cx = x + outX * middle;
+        const cz = z + outZ * middle;
+        edges.edge(cx, context.surfaceAt(cx, cz) + PAINT_LIFT, cz, outX, outZ, half, weight, strength);
+      }
+      painted += points.length * 2;
+      if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
+    }
+  }
   for (let way = 0; way < ways.length; way += 1) {
     if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
     const { road, profile, taper } = ways[way];
@@ -633,11 +660,11 @@ export function* planRoadMarkingsJob(
       for (let back = 0; back < limit; back += 0.5) {
         painted += 3;
         const at = pointFrom(road.points, atStart, back + GIVE_WAY_CLEAR);
-        const clear = [laneFrom, (laneFrom + laneTo) / 2, laneTo].every((across) => {
-          const lift = profile ? profile.liftAt(atStart ? back : lengths[way] - back) : 0;
-          return covered(way, at.x + dirZ * -across, at.z + dirX * across, lift, dirX, dirZ) === CLEAR;
-        });
-        if (!clear) continue;
+        const lift = profile ? profile.liftAt(atStart ? back : lengths[way] - back) : 0;
+        const clearAt = (point: LocalPoint, across: number) => covered(way, point.x - dirZ * across, point.z + dirX * across, lift, dirX, dirZ) === CLEAR;
+        if (![laneFrom, (laneFrom + laneTo) / 2, laneTo].every((across) => clearAt(at, across))) continue;
+        const room = [0.4, 0.7, 1].every((share) => clearAt(pointFrom(road.points, atStart, Math.min(lengths[way], back + GIVE_WAY_CLEAR + GIVE_WAY_ROOM * share)), (laneFrom + laneTo) / 2));
+        if (!room) continue;
         const stopped = context.stopLines?.some((stop) => Math.hypot(stop.x - end.x, stop.z - end.z) < GIVE_WAY_REACH
           && stop.dirX * dirX + stop.dirZ * dirZ > 0.5);
         if (stopped) break;
@@ -663,7 +690,7 @@ export function* planRoadMarkingsJob(
   if (context.stopLines?.length) {
     emitStopLines(ground, context.stopLines, context.surfaceAt);
   }
-  return { ground: ground.geometry(), raised: raised.geometry(), tunnel: tunnel.geometry() };
+  return { ground: ground.geometry(), raised: raised.geometry(), tunnel: tunnel.geometry(), edges: edges.geometry() };
 }
 
 /** The point `distance` in along a polyline from one of its ends, and the unit direction
@@ -722,7 +749,7 @@ class StripBuffer {
   private readonly across: number[] = [];
   private readonly halfLines: number[] = [];
   private readonly halves: number[] = [];
-  /** 1 for paint, 0 for wheel tracks; and how much of either is there. */
+  /** 1 for paint, 0 for wheel tracks, below that a road's edge (ROAD_EDGE_STRIPS); and how much of either is there. */
   private readonly weights: number[] = [];
   private readonly strengths: number[] = [];
   private readonly indices: number[] = [];
@@ -746,6 +773,11 @@ class StripBuffer {
   /** The same of a lane's wheel tracks, `strength` of them from 0 to 1. */
   track(x: number, y: number, z: number, sideX: number, sideZ: number, half: number, strength: number): void {
     this.put(x, y, z, sideX, sideZ, half, half, 0, strength);
+  }
+
+  /** The same of what lies along a carriageway's edge. */
+  edge(x: number, y: number, z: number, outX: number, outZ: number, half: number, weight: number, strength: number): void {
+    this.put(x, y, z, outX, outZ, half, half, weight, strength);
   }
 
   private put(x: number, y: number, z: number, sideX: number, sideZ: number, halfLine: number, half: number, weight: number, strength: number): void {
