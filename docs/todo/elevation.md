@@ -51,11 +51,11 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   2026-12-22 at Gröndal, Essingeleden and up to the forks at Gullmarsplan
   ([log](../logs/2026-12-22-decks-cut-where-they-part.md)). Left: five short stretches at
   Gullmarsplan, 2.2 to 3.7 m, and service roads at Tegelbacken, 2 to 3 m.
-- **A slip road that ends under its deck** meets it in a seam of 20 to 30% over 2.5 m, three at
-  the start area's motorway junction. Ease it to the deck's height before the nose
-  ([log](../logs/2026-12-22-footways-on-their-bridges.md)).
-- **A footway leaves its street in a bump** of 0.5 to 0.9 m at seven places: it is laid level only
-  as far as the street is off the ground. Follow the ramp down past the end of the bridge.
+- **Two roads that part for different levels while they still overlap** keep a wall or a step
+  between them: `mergeLevels.ts` leaves any pair more than 2.5 m apart before the kerbs part.
+  Gullmarsplan has the most ([log](../logs/2026-12-23-merging-roads-level.md)).
+- **A path that crosses a street on its deck dips to it and back**, up to 0.7 m off its own
+  mean, by Centralen. Bring the whole path down between its landings instead.
 - **Footways off the level of the bridge beside them** (`road:survey`'s `footways`): one left,
   2.1 m for 14 m at Gullmarsplan ([log](../logs/2026-12-22-footways-on-their-bridges.md)).
 - ~~**Gullmarsplan's trunk road stood 20 m over the hill it lands on.**~~ Let down
