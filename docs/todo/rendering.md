@@ -74,7 +74,8 @@ a `logs/` entry.
   (2026-12-23, `docs/logs/2026-12-23-rivers-that-fall.md`):
   - Walls, roofs and trees follow the region since
     `docs/logs/2026-12-23-a-look-per-region.md`. Still Swedish everywhere: window shapes and
-    trim, and the green ground, which is wrong in a desert. Office walls stay blue-grey.
+    trim. Office walls stay blue-grey. (The ground follows since
+    `docs/logs/2026-12-23-ground-per-region.md`.)
   - A tall building in Oak Park, Chicago (-87.796, 41.892) hangs in the air with nothing
     under it.
   - **Monuments are office blocks**: the pyramids at Giza and the Eiffel Tower have rows of
