@@ -5,7 +5,7 @@ import { CATEGORY_BUILDINGS } from '@/physics/types';
 import { createPhysicsWorld } from '@/physics/world';
 import { buildRoadElevationProfiles, sampleRoadElevation } from '@/world/roads/roadElevationProfile';
 import { planTunnels, TUNNEL_HEADROOM, TUNNEL_SHOULDER, TUNNEL_WALL_THICKNESS } from '@/world/roads/tunnelPlan';
-import { composeGroundHeight, createTunnelFootprints, isUnderTubeRoof, tunnelColliders } from '@/world/roads/tunnelGround';
+import { composeGroundHeight, createTunnelFootprints, isUnderTubeRoof, streetsAtCuttingsJob, tunnelColliders } from '@/world/roads/tunnelGround';
 import type { WorldRoad } from '@/world/types';
 
 const WIDTH = 8;
@@ -49,6 +49,57 @@ describe('composeGroundHeight', () => {
     expect(composeGroundHeight(10, -6, { kind: 'tube', floor: -6 }, 11)).toBe(10);
     // Placed with no height to go by (a spawn, a teleport): on top, not in the tube.
     expect(composeGroundHeight(10, -6, { kind: 'tube', floor: -6 }, Infinity)).toBe(10);
+  });
+});
+
+describe('streetsAtCuttingsJob', () => {
+  const settle = (streets: WorldRoad[]) => {
+    const { profiles, plan } = fixture();
+    const job = streetsAtCuttingsJob([...roads, ...streets], profiles, createTunnelFootprints(plan, profiles)!, () => 0);
+    let step = job.next();
+    while (!step.done) step = job.next();
+    return { ...step.value, footprints: createTunnelFootprints(plan, profiles, step.value)! };
+  };
+  // Where the approach is a few metres down, and what the ground is there.
+  const DEEP = -30;
+
+  it('stands on a street laid over the edge of a cutting, and still on the floor beside it', () => {
+    // Its kerb 1.5 m in over the cutting's own edge.
+    const edge = WIDTH / 2 + TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS;
+    const { footprints, trimmed } = settle([way('beside', [[edge + 2.5, -100], [edge + 2.5, 40]])]);
+    expect(trimmed.size).toBe(0);
+    const over = footprints.at(edge - 0.5, DEEP)!;
+    expect(over.kind).toBe('cutting');
+    expect(over.floor).toBeLessThan(-1);
+    expect(composeGroundHeight(0, null, over, 0.6)).toBe(0);
+    // From down on the dug road, that street is overhead.
+    expect(composeGroundHeight(0, over.floor, over, over.floor + 0.6)).toBe(over.floor);
+    const open = footprints.at(0, DEEP)!;
+    expect(open.street).toBeUndefined();
+    expect(composeGroundHeight(0, null, open, 0.6)).toBe(open.floor);
+  });
+
+  it('stops a street that ends over the dug road at the edge of its cutting', () => {
+    const { trimmed, footprints } = settle([way('tongue', [[60, DEEP], [0, DEEP]])]);
+    const left = trimmed.get('tongue')!;
+    expect(left[0]).toEqual({ x: 60, z: DEEP });
+    // Its round end too.
+    const end = left.at(-1)!;
+    expect(footprints.at(end.x - WIDTH / 2 + 0.1, DEEP)).toBeNull();
+    expect(end.x).toBeLessThan(WIDTH * 2 + 2);
+    expect(footprints.at(0, DEEP)!.street).toBeUndefined();
+  });
+
+  it('lays nothing of a street that is all over the dug road', () => {
+    expect(settle([way('scrap', [[2, DEEP - 3], [0, DEEP]])]).trimmed.get('scrap')).toBeNull();
+  });
+
+  it('leaves a street that runs on over the cutting, and one at the junction the dig climbs out to', () => {
+    const { trimmed } = settle([
+      way('one', [[60, DEEP], [0, DEEP]]), way('on', [[0, DEEP], [-60, DEEP]]),
+      way('junction', [[60, -150], [0, -150]]),
+    ]);
+    expect(trimmed.size).toBe(0);
   });
 });
 

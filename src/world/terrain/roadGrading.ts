@@ -378,6 +378,130 @@ function* gradeGridJob(
   return moved;
 }
 
+/** Cells between the places along a street that the settling levels it at. */
+const SETTLE_SPACING = 0.25;
+/** Sweeps over every street. The gain is most of it in the first few. */
+const SETTLE_SWEEPS = 12;
+/** How far a sweep goes toward level across a street, and toward one grade along it. */
+const LEVEL_SHARE = 0.5;
+const GRADE_SHARE = 0.3;
+/** How far each sweep takes a node back to where the grading put it: what keeps a hill with
+ * streets both up and along it a hill. Less, and the last tenth fewer leaning streets cost
+ * half as much ground moved again; at 0.5 half of what is gained is lost. */
+const SETTLE_RETURN = 0.15;
+/** The most the settling moves a node from where it was graded, metres; FLAT_MAX_SHIFT from
+ * the ground as it was still holds. */
+const SETTLE_MAX_SHIFT = 5;
+
+/**
+ * The nodes under the streets moved, a little at a time, to where the triangles over them lie
+ * level across every street and bend least along it. Once a snapshot, in the ground worker,
+ * about a tenth of a second: nothing is drawn or asked that was not before.
+ *
+ * The tiers above set each node to the height of the street nearest it. Right for a street by
+ * itself; but on cells of 64 m every node is near three or four, and a street runs over
+ * triangles whose corners were set by others, leaning up to one in four across its width and
+ * breaking its grade at every edge it crossed. What a wheel feels is the triangles, so here
+ * they are what is asked: at places along each street, how far the ground tilts across it and
+ * how much its grade changes, each a sum over the few nodes there, and those nodes moved the
+ * least that lessens it (a Kaczmarz sweep over a sparse least-squares problem).
+ */
+function* settleGridJob(
+  grid: ElevationGrid,
+  original: Float32Array,
+  lines: readonly GradedLine[],
+): Generator<void, number, void> {
+  const { columns, rows, cellSize, heights } = grid;
+  // Each constraint is up to nine nodes with a share each, flat in two arrays.
+  const starts: number[] = [];
+  const nodeOf: number[] = [];
+  const shareOf: number[] = [];
+  const scale: number[] = [];
+  const row = new Map<number, number>();
+  const add = (x: number, z: number, by: number) => {
+    const u = (x - grid.minX) / cellSize;
+    const v = (z - grid.minZ) / cellSize;
+    const column = Math.floor(u);
+    const line = Math.floor(v);
+    if (column < 0 || line < 0 || column >= columns - 1 || line >= rows - 1) return false;
+    const fx = u - column;
+    const fz = v - line;
+    const at = line * columns + column;
+    // The sampler's own split of the cell (ElevationSampler.heightAt).
+    const share = (node: number, part: number) => { if (part !== 0) row.set(node, (row.get(node) ?? 0) + part * by); };
+    share(at, 1 - Math.max(fx, fz));
+    if (fx >= fz) share(at + 1, fx - fz);
+    else share(at + columns, fz - fx);
+    share(at + columns + 1, Math.min(fx, fz));
+    return true;
+  };
+  const push = (share: number) => {
+    let squares = 0;
+    for (const part of row.values()) squares += part * part;
+    if (squares < 1e-10) return;
+    starts.push(nodeOf.length);
+    for (const [node, part] of row) {
+      nodeOf.push(node);
+      shareOf.push(part);
+    }
+    scale.push(share / squares);
+  };
+  const spacing = SETTLE_SPACING * cellSize;
+  const reach = cellSize / 4;
+  let walked = 0;
+  for (const line of lines) {
+    const { points } = line;
+    let left = spacing / 2;
+    for (let index = 1; index < points.length; index += 1) {
+      const a = points[index - 1];
+      const b = points[index];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (!(length > 0)) continue;
+      const dx = (b.x - a.x) / length;
+      const dz = (b.z - a.z) / length;
+      for (; left <= length; left += spacing) {
+        const x = a.x + dx * left;
+        const z = a.z + dz * left;
+        const half = line.width / 2;
+        row.clear();
+        if (add(x - dz * half, z + dx * half, 1 / (2 * half)) && add(x + dz * half, z - dx * half, -1 / (2 * half))) push(LEVEL_SHARE);
+        row.clear();
+        if (add(x + dx * reach, z + dz * reach, 1 / reach) && add(x - dx * reach, z - dz * reach, 1 / reach) && add(x, z, -2 / reach)) push(GRADE_SHARE);
+      }
+      left -= length;
+    }
+    walked += points.length;
+    if (walked >= SAMPLES_PER_SLICE) {
+      walked = 0;
+      yield;
+    }
+  }
+  if (!starts.length) return 0;
+  starts.push(nodeOf.length);
+  const nodes = Int32Array.from(nodeOf);
+  const shares = Float64Array.from(shareOf);
+  const settled = Float64Array.from(heights);
+  const touched = [...new Set(nodeOf)];
+  for (let sweep = 0; sweep < SETTLE_SWEEPS; sweep += 1) {
+    // The lowest class first, so where two disagree the higher road has the last word.
+    for (let at = scale.length - 1; at >= 0; at -= 1) {
+      let off = 0;
+      for (let part = starts[at]; part < starts[at + 1]; part += 1) off += settled[nodes[part]] * shares[part];
+      off *= scale[at];
+      for (let part = starts[at]; part < starts[at + 1]; part += 1) settled[nodes[part]] -= off * shares[part];
+    }
+    for (const node of touched) {
+      const graded = heights[node];
+      const back = settled[node] + (graded - settled[node]) * SETTLE_RETURN;
+      const near = graded + Math.max(-SETTLE_MAX_SHIFT, Math.min(SETTLE_MAX_SHIFT, back - graded));
+      settled[node] = original[node] + Math.max(-FLAT_MAX_SHIFT, Math.min(FLAT_MAX_SHIFT, near - original[node]));
+    }
+    yield;
+  }
+  for (const node of touched) heights[node] = settled[node];
+  return touched.length;
+}
+
 const withHeights = (grid: ElevationGrid): ElevationGrid => ({ ...grid, heights: grid.heights.slice() });
 
 /**
@@ -441,6 +565,10 @@ export function* gradeElevationUnderStreetsJob(
       }
     }
   }
+  // Highest class first, as the settling expects them.
+  const lines = TIERS.flatMap((_, tier) => joinedLines(streets.filter((street) => street.tier === tier)));
+  const long = lines.filter(({ points }) => points.length > 1);
+  for (let at = 0; at < grids.length; at += 1) moved += yield* settleGridJob(grids[at], originals[at], long);
   if (!moved) return elevation;
   if (inner) constrainInnerSeam(outer, inner);
   return inner ? { ...outer, inner } : outer;

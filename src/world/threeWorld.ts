@@ -172,7 +172,7 @@ import {
   snapshotBoundaryTest,
 } from '@/world/roads/structureReach';
 import { planTunnelsJob, type TunnelPlan, type TunnelPlanContext, type TunnelWayInput } from '@/world/roads/tunnelPlan';
-import { createTunnelFootprints, tunnelColliders, type TunnelFootprints } from '@/world/roads/tunnelGround';
+import { createTunnelFootprints, streetsAtCuttingsJob, tunnelColliders, type TunnelFootprints } from '@/world/roads/tunnelGround';
 import {
   buildTunnelGeometryJob,
   createCuttingLightMaterial,
@@ -3491,7 +3491,7 @@ export function createThreeWorld(
     const drivableTunnels = options.roads
       ? drivableTunnelIds(nearbyRoads, (x, z) => isInsideAnyBuilding(x, z, data.buildings))
       : new Set<string>();
-    const visibleRoads = options.debugShowHiddenRoads
+    let visibleRoads = options.debugShowHiddenRoads
       ? nearbyRoads
       : nearbyRoads.filter((road) => isSurfaceVisible(road, { drivableTunnels }));
     // Track in range, extended across connected rail corridors out to the snapshot's loaded
@@ -3621,7 +3621,18 @@ export function createThreeWorld(
         if (plan.runs.length) {
           // Each in a slice of its own: together they were the longest of a cold build.
           staging.tunnelPlan = plan;
-          staging.tunnelFootprints = createTunnelFootprints(plan, builtProfiles);
+          const footprints = createTunnelFootprints(plan, builtProfiles);
+          const streets = footprints
+            ? yield* streetsAtCuttingsJob(visibleRoads, builtProfiles, footprints, (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()))
+            : undefined;
+          staging.tunnelFootprints = createTunnelFootprints(plan, builtProfiles, streets);
+          // Everything laid along a street from here on is laid along what is left.
+          if (streets?.trimmed.size) {
+            visibleRoads = visibleRoads.flatMap((road) => {
+              const points = streets.trimmed.get(road.id);
+              return points === undefined ? [road] : points ? [{ ...road, points }] : [];
+            });
+          }
           yield;
           cuts = createGroundCuts(plan.cuttings);
           yield;
@@ -3923,8 +3934,9 @@ export function createThreeWorld(
       squareFields = planSquareFields(squares);
       yield;
       // A street running into a way that is not drawn ends square at its mouth.
-      const visibleSet = new Set(visibleRoads);
-      const mouths = passageMouths(visibleRoads, nearbyRoads.filter((road) => !visibleSet.has(road)));
+      // By id: a street trimmed at a cutting is a copy of its own, not a hidden one.
+      const visibleIds = new Set(visibleRoads.map((road) => road.id));
+      const mouths = passageMouths(visibleRoads, nearbyRoads.filter((road) => !visibleIds.has(road.id)));
       yield;
       // Begun here and finished where the surface is drawn, below: in between, the workers
       // plan its tiles while this thread draws the platforms, steps and decks.

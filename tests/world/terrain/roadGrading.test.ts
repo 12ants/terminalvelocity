@@ -83,7 +83,42 @@ describe('gradeElevationUnderRoads', () => {
       motorway,
       { kind: 'residential', width: 8, points: [{ x: 6, z: -150 }, { x: 6, z: 150 }] },
     ]), 1);
-    for (const x of [-20, 0, 6, 12, 30]) expect(crossed.heightAt(x, 0)).toBeCloseTo(alone.heightAt(x, 0), 3);
+    // To the centimetre: the settling hears the side street out before the motorway's last word.
+    for (const x of [-20, 0, 6, 12, 30]) expect(crossed.heightAt(x, 0)).toBeCloseTo(alone.heightAt(x, 0), 2);
+  });
+
+  it('keeps every street of a block on a hillside level across on the coarse default grid', () => {
+    // Cells of 64 m and streets 80 m apart both ways: each node is near several of them, and
+    // on the nearest one's height alone the triangles between leaned across the others.
+    const grid = hillside(64, 13, 13);
+    const at = [-150, -70, 10, 90, 170];
+    const along = (line: number): GradedRoad[] => [street([[-200, line], [200, line]]), street([[line, -200], [line, 200]])];
+    const after = new ElevationSampler(gradeElevationUnderRoads(grid, at.flatMap(along)), 1);
+    const before = new ElevationSampler(grid, 1);
+    const falls = (sampler: ElevationSampler) => at.flatMap((line) => [-120, -40, 30, 110].map((x) => crossFall(sampler, x, line, 4, 0) / 8));
+    const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+    expect(mean(falls(before))).toBeCloseTo(0.2, 2);
+    // Not level: the streets up the hill between them have to climb it.
+    expect(mean(falls(after))).toBeLessThan(0.11);
+    // And the hill is still a hill.
+    expect(after.heightAt(10, 170) - after.heightAt(10, -150)).toBeGreaterThan(50);
+  });
+
+  it('breaks the grade of each of several streets at a slant to the coarse grid less than the ground does', () => {
+    const grid = hummocks(64, 13, 13);
+    for (let node = 0; node < grid.heights.length; node += 1) grid.heights[node] = ((node * 7919) % 11) * 0.6;
+    // Alongside each other 45 m apart, so every node is near two of them, and one across.
+    const offsets = [-65, -20, 25, 70];
+    const net = [...offsets.map((offset) => street([[-300, offset - 150], [300, offset + 150]])), street([[-120, 300], [150, -300]])];
+    const bends = (sampler: ElevationSampler) => {
+      const all: number[] = [];
+      for (const offset of offsets) for (let x = -200; x <= 200; x += 2) {
+        const height = (at: number) => sampler.heightAt(x + at, (x + at) / 2 + offset);
+        all.push(Math.abs(height(4) - 2 * height(0) + height(-4)) / 4);
+      }
+      return all.reduce((sum, value) => sum + value, 0) / all.length;
+    };
+    expect(bends(new ElevationSampler(gradeElevationUnderRoads(grid, net), 1))).toBeLessThan(bends(new ElevationSampler(grid, 1)) / 8);
   });
 
   it('joins ways end to end only where two meet and carry straight on', () => {

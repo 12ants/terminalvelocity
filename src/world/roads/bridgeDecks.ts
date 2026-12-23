@@ -176,7 +176,9 @@ const SIDEWALK_NECK = 0.45;
 const ON_CUT = 0.06;
 /** At a cut the next deck carries the road on, and a sheet has no wall there: its concrete
  * was a pale line across the asphalt. The asphalt runs on under the next one instead, this
- * far and this much lower, so no light comes through between the two. */
+ * far and this much lower, so no light comes through between the two. Further on the outside
+ * of a bend at the joint, by the wedge the two square ends leave open there: 0.8 m of it lay
+ * across Gröndal's motorway bridge. */
 const JOINT_TONGUE = 0.4;
 const JOINT_DROP = 0.03;
 /** A deck's side is a slope down to the ground, this many metres out for one down, while it
@@ -601,6 +603,8 @@ interface CutLine {
   dx: number;
   dz: number;
   half: number;
+  /** `opens` of the end it is at. */
+  open: number;
 }
 
 interface Split {
@@ -978,6 +982,10 @@ export function* planDeckSheetsJob(
   // A way that runs end to end into one of another sheet ends square on it, as at a cut:
   // rounded past its end, it lay over the first metres of the other at its own height.
   const joints = partings.slice();
+  /** How fast the outside of a way's bend onto the next opens at its start and its end:
+   * metres per metre off the centreline, positive on one side of it and negative on the
+   * other (JOINT_TONGUE). */
+  const opens = new Map<number, [number, number]>();
   for (let way = 0; way < ways.length; way += 1) {
     const { points, stretch } = ways[way];
     const last = points.length - 1;
@@ -996,7 +1004,13 @@ export function* planDeckSheetsJob(
         const beyond = theirs[end === 0 ? 1 : theirs.length - 2];
         const ax = points[at].x - inner.x, az = points[at].z - inner.z;
         const bx = beyond.x - theirs[end === 0 ? 0 : theirs.length - 1].x, bz = beyond.z - theirs[end === 0 ? 0 : theirs.length - 1].z;
-        met = ax * bx + az * bz > STRAIGHT_ON * hypot2(ax, az) * hypot2(bx, bz);
+        const on = ax * bx + az * bz;
+        met = on > STRAIGHT_ON * hypot2(ax, az) * hypot2(bx, bz);
+        if (met) {
+          const open = opens.get(way) ?? [0, 0];
+          open[at === 0 ? 0 : 1] = (az * bx - ax * bz) / on;
+          opens.set(way, open);
+        }
         onto = other;
       });
       // The smaller sheet's way gives, or the later's: the other's end meets this one too.
@@ -1189,6 +1203,7 @@ export function* planDeckSheetsJob(
         for (const [from, to] of ways[way].spans ?? []) { mixer.mix(from); mixer.mix(to); }
         mixer.mix(ways[way].spans ? -2 : -3);
         const { stretch } = ways[way];
+        for (const open of opens.get(way) ?? []) mixer.mix(open);
         mixer.mix(stretch ? 4 + (stretch.cutStart ? 1 : 0) + (stretch.cutEnd ? 2 : 0) : 0);
         mixer.mix(-1);
       }
@@ -1340,13 +1355,13 @@ export function* planDeckSheetsJob(
     // on, and not beside a partner or a footway with a deck of its own.
     const cutLines = group.flatMap((way): CutLine[] => {
       const { points, road, stretch } = ways[way];
-      const line = (end: LocalPoint, inner: LocalPoint): CutLine => {
+      const line = (end: LocalPoint, inner: LocalPoint, open: number): CutLine => {
         const length = hypot2(end.x - inner.x, end.z - inner.z) || 1;
-        return { x: end.x, z: end.z, dx: (end.x - inner.x) / length, dz: (end.z - inner.z) / length, half: road.width / 2 };
+        return { x: end.x, z: end.z, dx: (end.x - inner.x) / length, dz: (end.z - inner.z) / length, half: road.width / 2, open };
       };
       return [
-        ...(stretch?.cutStart ? [line(points[0], points[1])] : []),
-        ...(stretch?.cutEnd ? [line(points[points.length - 1], points[points.length - 2])] : []),
+        ...(stretch?.cutStart ? [line(points[0], points[1], opens.get(way)?.[0] ?? 0)] : []),
+        ...(stretch?.cutEnd ? [line(points[points.length - 1], points[points.length - 2], opens.get(way)?.[1] ?? 0)] : []),
       ];
     });
     let sidewalk: SidewalkPiece | null = null;
@@ -1475,6 +1490,9 @@ export function* planDeckSheetsJob(
     const cutUnder = (a: number, b: number) => cutLines.find((cut) => [a, b].every((at) => (
       Math.abs((x[at] - cut.x) * cut.dx + (z[at] - cut.z) * cut.dz) < ON_CUT
         && Math.abs((x[at] - cut.x) * cut.dz - (z[at] - cut.z) * cut.dx) < cut.half + CLOSE_RADIUS)));
+    /** What the asphalt run on under the next deck adds to what is stood on: a wheel on the
+     * line itself fell through to the ground under the bridge. */
+    const tongues: number[] = [];
     const sides: Array<[number, number]> = [];
     for (const [key, used] of uses) {
       if (used > 1_500) continue;
@@ -1489,9 +1507,18 @@ export function* planDeckSheetsJob(
         // the ones along its edges run square up to the cut and stop.
         const a0 = push(x[a], y[a] - JOINT_DROP, z[a]);
         const b0 = push(x[b], y[b] - JOINT_DROP, z[b]);
-        const b1 = push(x[b] + cut.dx * JOINT_TONGUE, y[b] - JOINT_DROP, z[b] + cut.dz * JOINT_TONGUE);
-        const a1 = push(x[a] + cut.dx * JOINT_TONGUE, y[a] - JOINT_DROP, z[a] + cut.dz * JOINT_TONGUE);
+        const [b1, a1] = [b, a].map((at) => {
+          // Two ends cut square and met at a bend leave a wedge open on the outside of it:
+          // across that too, at the grade the deck runs on at.
+          const across = (z[at] - cut.z) * cut.dx - (x[at] - cut.x) * cut.dz;
+          const wedge = Math.max(0, across * cut.open);
+          const reach = JOINT_TONGUE + wedge;
+          const px = x[at] + cut.dx * reach;
+          const pz = z[at] + cut.dz * reach;
+          return push(px, (wedge > ON_CUT ? heightAt(px, pz) : y[at]) - JOINT_DROP, pz);
+        });
         triangles.push(a0, b1, b0, a0, a1, b1);
+        for (const at of [a0, b1, b0, a0, a1, b1]) tongues.push(positions[at * 3], positions[at * 3 + 1], positions[at * 3 + 2]);
         continue;
       }
       next.set(a, b);
@@ -1604,6 +1631,7 @@ export function* planDeckSheetsJob(
     for (let at = 0; at < indices.length; at += 1) surface.push(x[indices[at]], y[indices[at]], z[indices[at]]);
     // In pairs, as the queries file them.
     if ((surface.length / 9) % 2 === 1) surface.push(...surface.slice(-9));
+    for (const value of tongues) surface.push(value);
     for (const value of slopes) surface.push(value);
     sheets.push({
       ways: group.map((way) => ways[way]),
