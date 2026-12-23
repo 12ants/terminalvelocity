@@ -4134,8 +4134,8 @@ export function createThreeWorld(
         if (bucket) bucket.entries.push({ road, geometry: sheet.geometry });
         else byBucket.set(key, { styleKey, elevated: true, entries: [{ road, geometry: sheet.geometry }] });
         if (!sheet.ways.some((way) => roadReaches(way.road, buildAnchor, pathReach))) continue;
-        const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_MIN_LIFT, (x, y, z) =>
-          carriesOnPastRailing(x, y, z, roadElevationProfiles, `deck-sheet:${index}`), railingDrop);
+        const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_MIN_LIFT, (x, y, z, joint) =>
+          carriesOnPastRailing(x, y, z, roadElevationProfiles, `deck-sheet:${index}`, joint), railingDrop);
         if (railing.length) {
           // Near any of its ways: tested by one, a sheet whose first way lay out of reach
           // lost its whole parapet, the spans by the player included.

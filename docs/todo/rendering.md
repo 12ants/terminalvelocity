@@ -121,6 +121,10 @@ a `logs/` entry.
     since `levelPairedApproachesJob` levels the raised streets too. Left where the two
     carriageways are over 1.5 m apart, or where a road runs through one on the ground:
     Gullmarsplan.
+  - **A ramp that coils back past itself is one torn deck** (2026-12-23): a garage ramp at
+    Sickla (-2675,346) comes round under its own start, 2.7 m lower and 1.2 m beside it, and
+    its sheet blends the two into a wall across the lane, with a metre of railing in it. A
+    sheet needs to be cut where a way runs by itself at another height.
   - **Two carriageways' rows of piers are out of step** (Essingeleden): each deck's are
     placed alone, since lining them up would hang on the order the roads are built in.
   - **A pier through a lower deck** at Gullmarsplan: a column of an upper deck stands
