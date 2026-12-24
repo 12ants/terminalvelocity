@@ -20,7 +20,7 @@ import * as THREE from 'three';
 
 import { LAMP_POOL_SHAPE, lampPoolFalloff, lampStrike, NO_SIGN_SPILL_RADIUS } from './lampLightMap';
 import { lampLensPosition, type LampPlacement } from './streetLights';
-import type { BodySilhouettes, SilhouetteRenderer } from './bodySilhouettes';
+import { SILHOUETTE_TILE, type BodySilhouettes, type SilhouetteRenderer } from './bodySilhouettes';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { NO_SIGN_LIGHT_HEIGHT, type NoSignPlacement } from './noSigns';
 import { withGroundSurfacePull } from '@/world/render/depthBias';
@@ -205,6 +205,8 @@ const VERTEX_SHADER = `
 /** The body's outline read back along the line to the light, or a soft patch: either way
  * sharp at the feet and softer away from them, as the penumbra of a light with some width. */
 const FRAGMENT_SHADER = `
+  #define SILHOUETTE_TILE ${SILHOUETTE_TILE.toFixed(1)}
+
   uniform float uStrength;
   uniform float uLength;
   uniform float uClipped;
@@ -223,11 +225,11 @@ const FRAGMENT_SHADER = `
   #include <common>
   #include <logdepthbuf_pars_fragment>
 
-  float outline(vec2 at, vec2 offset) {
+  float outline(vec2 at, vec2 offset, float level) {
     // Never the next tile's body, nor its half texel.
     vec2 uv = at + offset * vec2(uTile.y - uTile.x, 1.0);
     uv.x = clamp(uv.x, uTile.x + 0.004, uTile.y - 0.004);
-    return texture2D(uOutlines, uv).a;
+    return textureLod(uOutlines, uv, level).a;
   }
 
   void main() {
@@ -237,15 +239,19 @@ const FRAGMENT_SHADER = `
       if (vOutline.w > 0.0) {
         vec2 at = vOutline.xy / vOutline.w;
         float soft = min(uSoft.x + uSoft.y * max(vGround.x, 0.0), 0.085);
+        // Texels as wide as the gap between two samples.
+        float level = clamp(log2(soft * SILHOUETTE_TILE * 0.5), 0.0, 3.0);
         vec2 near = vec2(0.5, 0.0) * soft;
         vec2 far = vec2(0.7071, 0.7071) * soft;
-        body = 0.2 * outline(at, vec2(0.0))
-          + 0.125 * (outline(at, near.xy) + outline(at, -near.xy) + outline(at, near.yx) + outline(at, -near.yx))
-          + 0.075 * (outline(at, far) + outline(at, -far) + outline(at, vec2(far.x, -far.y)) + outline(at, vec2(-far.x, far.y)));
+        body = 0.2 * outline(at, vec2(0.0), level)
+          + 0.125 * (outline(at, near.xy, level) + outline(at, -near.xy, level)
+            + outline(at, near.yx, level) + outline(at, -near.yx, level))
+          + 0.075 * (outline(at, far, level) + outline(at, -far, level)
+            + outline(at, vec2(far.x, -far.y), level) + outline(at, vec2(-far.x, far.y), level));
       }
       // The ground close round the feet sees less light from anywhere: between two thin legs
       // the outline alone left them standing a little off their shadow.
-      body = max(body, 0.6 * (1.0 - smoothstep(0.05, uHalfWidth * 1.5, length(vGround))));
+      body = max(body, 0.8 * (1.0 - smoothstep(0.1, uHalfWidth * 2.2, length(vGround))));
     } else {
       // Distance to the line the shadow lies along, so it is round at both ends.
       float reach = uHalfWidth * mix(1.0, uSpread, along);

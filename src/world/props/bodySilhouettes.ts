@@ -49,8 +49,10 @@ export interface BodySilhouettes {
 export function createBodySilhouettes(tiles: number): BodySilhouettes {
   const target = new THREE.WebGLRenderTarget(SILHOUETTE_TILE * tiles, SILHOUETTE_TILE, {
     depthBuffer: false,
-    generateMipmaps: false,
-    minFilter: THREE.LinearFilter,
+    // Read at a coarser level where the edge is softest: a handful of samples eight texels
+    // apart in the full picture lay down a stripe each along a long shadow.
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
     magFilter: THREE.LinearFilter,
   });
   target.texture.name = 'body-silhouettes';

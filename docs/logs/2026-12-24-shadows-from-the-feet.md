@@ -48,7 +48,16 @@ quality, before and after.
 At 35%, 392x855, software rendering: two outlines a frame, 4 draws and 2,310 triangles in
 all, 0.27 ms of script against 4.3 ms for the rest of the drawing. No phone reading.
 
-CHECKS
+That was before the outline was given mipmaps, which took away faint stripes along the
+longest shadows.
+
+```
+eslint .             # 0 errors
+tsc --noEmit         # clean
+vitest run           # 394 files, 4536 passed, 3 skipped (before the mipmaps)
+  props, render and threeWorld again after: 61 files, 780 passed
+playwright @lean     # 11 passed
+```
 
 The full e2e suite was not run.
 
