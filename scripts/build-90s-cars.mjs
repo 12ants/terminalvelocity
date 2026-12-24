@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Models the 90s cars (assets/models/vehicles/car_90s_*.glb) from the numbers in
+ * Models the 90s cars (assets/models/vehicles/car_90s_*, car_saab_9*0, car_lada_*) from the numbers in
  * lib/ninetiesCars.mjs, and writes one GLB each.
  *
  * They are built here rather than in the game so a phone downloads a finished car: the
@@ -38,7 +38,7 @@ mkdirSync(out, { recursive: true });
 for (const name of names.length ? names : Object.keys(NINETIES_CARS)) {
   const car = buildCar(NINETIES_CARS[name]);
   const { bytes, triangles } = await writeCarGlb(car);
-  const file = join(out, `car_90s_${name}.glb`);
+  const file = join(out, `car_${name}.glb`);
   writeFileSync(file, bytes);
   console.log(`${file}: ${triangles} triangles drawn, ${(bytes.length / 1024).toFixed(0)} KB before compression`);
 }

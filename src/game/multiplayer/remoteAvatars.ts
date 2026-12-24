@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { instantiateGtaVehicleScene, readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
-import { instantiateTrafficScene, prepareTrafficModel, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
+import { instantiateTrafficScene, prepareTrafficModel, trafficOfVariant } from '@/game/vehicles/trafficVehicles';
 import { attachGtaVehicleLights, type GtaVehicleLights } from '@/game/vehicles/vehicleLightRig';
 import { prepareWinnebagoScene } from '@/game/vehicles/winnebagoModel';
 import type { RemotePeer } from './multiplayerClient';
@@ -45,7 +45,7 @@ function driverOf(metadata: { seats: Array<{ driver: boolean; position: THREE.Ve
 
 /** The length of the ambient car a `traffic` ride's `variant` names, for its seat count. */
 function trafficLength(variant: number | null): number {
-  return TRAFFIC_MODELS[variant ?? 0]?.length ?? 4.2;
+  return trafficOfVariant(variant).model?.length ?? 4.2;
 }
 
 /** How many people the vehicle a ride shows carries. */
@@ -59,9 +59,9 @@ function rideCapacity(kind: string | null, variant: number | null): number {
 export async function loadVehicleScene(kind: string, variant: number | null = null): Promise<LoadedVehicle | null> {
   if (!MODEL_KINDS.has(kind)) return null;
   if (kind === 'traffic') {
-    const model = TRAFFIC_MODELS[variant ?? 0];
+    const { model, paint } = trafficOfVariant(variant);
     if (!model) return null;
-    const prepared = prepareTrafficModel(await instantiateTrafficScene(model), model);
+    const prepared = prepareTrafficModel(await instantiateTrafficScene(model, paint), model);
     const holder = new THREE.Group();
     holder.add(prepared.scene);
     const lights = attachGtaVehicleLights(holder, 'traffic', prepared.metadata, true);
@@ -124,7 +124,7 @@ function rideBoxFor(mode: string, kind: string | null, variant: number | null = 
 /** A box the size of library model `variant`: its length, with a bus's or a motorhome's
  * width and height once it is long enough to be one. */
 function libraryBox(variant: number | null): [number, number, number] {
-  const length = TRAFFIC_MODELS[variant ?? 0]?.length ?? RIDE_BOXES.traffic[2];
+  const length = trafficOfVariant(variant).model?.length ?? RIDE_BOXES.traffic[2];
   if (length >= 8) return [RIDE_BOXES.bus[0], RIDE_BOXES.bus[1], length];
   if (length >= 5) return [2, 2.4, length];
   return [RIDE_BOXES.traffic[0], RIDE_BOXES.traffic[1], length];

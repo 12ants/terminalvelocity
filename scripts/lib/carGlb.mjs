@@ -5,8 +5,7 @@
  */
 import { deflateSync } from 'node:zlib';
 import { ORIGIN_HEIGHT, SURFACE_NAMES } from './carBody.mjs';
-
-const toLinear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+import { grimeAt, paintSheets, panelPatches, sheetPoint } from './carWear.mjs';
 
 function crc32(bytes) {
   let crc = ~0;
@@ -17,8 +16,8 @@ function crc32(bytes) {
   return ~crc >>> 0;
 }
 
-/** An RGB PNG, one row, one pixel a swatch. */
-function pngRow(pixels) {
+/** A PNG of `channels` bytes a pixel, 3 or 4. */
+function png(width, height, channels, pixels) {
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]);
     const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
@@ -27,12 +26,15 @@ function pngRow(pixels) {
     return Buffer.concat([size, body, sum]);
   };
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(pixels.length, 0);
-  header.writeUInt32BE(1, 4);
-  header.set([8, 2, 0, 0, 0], 8);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, channels === 4 ? 6 : 2, 0, 0, 0], 8);
+  const rows = Array.from({ length: height }, (_, y) => Buffer.concat([
+    Buffer.from([0]), Buffer.from(pixels.subarray(y * width * channels, (y + 1) * width * channels)),
+  ]));
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header),
-    chunk('IDAT', deflateSync(Buffer.from([0, ...pixels.flat()]))), chunk('IEND', Buffer.alloc(0)),
+    chunk('IDAT', deflateSync(Buffer.concat(rows), { level: 9 })), chunk('IEND', Buffer.alloc(0)),
   ]);
 }
 
@@ -45,7 +47,7 @@ export async function writeCarGlb(car) {
     materials: [
       {
         name: 'Car', doubleSided: true,
-        pbrMetallicRoughness: { metallicRoughnessTexture: { index: 0 } },
+        pbrMetallicRoughness: { baseColorTexture: { index: 1 }, metallicRoughnessTexture: { index: 0 } },
       },
       {
         // Dark and thin enough to see the driver through: 90s tint, not a limousine's.
@@ -54,7 +56,12 @@ export async function writeCarGlb(car) {
       },
       { name: 'Lamp', pbrMetallicRoughness: { roughnessFactor: 0.3, metallicFactor: 0 } },
     ],
-    textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9728, minFilter: 9728, wrapS: 33071, wrapT: 33071 }],
+    // Unblended up close, as the textures of the decade's own games were.
+    textures: [{ source: 0, sampler: 0 }, { source: 1, sampler: 1 }],
+    samplers: [
+      { magFilter: 9728, minFilter: 9728, wrapS: 33071, wrapT: 33071 },
+      { magFilter: 9728, minFilter: 9987, wrapS: 33071, wrapT: 33071 },
+    ],
     images: [],
   };
   const view = (data, target) => {
@@ -69,11 +76,10 @@ export async function writeCarGlb(car) {
     gltf.accessors.push({ bufferView: view(data, target), componentType, type, count, ...extra });
     return gltf.accessors.length - 1;
   };
-  const swatches = SURFACE_NAMES.map((name) => {
-    const { rough, metal } = car.surfaces[name];
-    return [255, Math.round(rough * 255), Math.round(metal * 255)];
-  });
-  gltf.images.push({ mimeType: 'image/png', bufferView: view(pngRow(swatches)) });
+  const sheets = paintSheets(car.spec, SURFACE_NAMES.map((name) => car.surfaces[name]));
+  for (const { size, channels, pixels } of [sheets.shine, sheets.color]) {
+    gltf.images.push({ mimeType: 'image/png', bufferView: view(png(size, size, channels, pixels)) });
+  }
 
   let drawn = 0;
   const primitive = (part, material, pivot) => {
@@ -84,12 +90,11 @@ export async function writeCarGlb(car) {
     const [positions, normals, colors, uvs, indices] = [[], [], [], [], []];
     for (const t of triangles) {
       const swatch = SURFACE_NAMES.indexOf(t.surface);
-      const { color } = car.surfaces[t.surface] ?? { color: 0xffffff };
-      const rgb = [color >> 16, (color >> 8) & 255, color & 255].map((v) => toLinear(v / 255));
       t.p.forEach((p, corner) => {
         const position = p.map((v, axis) => Math.fround(v - pivot[axis]));
-        const tint = rgb.map((v) => Math.round(v * t.shade[corner] * 65535));
-        const key = [...position.map((v) => v.toFixed(4)), ...t.normals[corner].map((v) => v.toFixed(2)), ...tint, swatch].join();
+        const tint = (part === 'wheel' ? [1, 1, 1] : grimeAt(p, car.spec)).map((v) => Math.round(v * t.shade[corner] * 65535));
+        const uv = sheetPoint(car.spec, t, corner, swatch);
+        const key = [...position.map((v) => v.toFixed(4)), ...t.normals[corner].map((v) => v.toFixed(2)), ...tint, ...uv.map((v) => v.toFixed(4))].join();
         let index = known.get(key);
         if (index === undefined) {
           index = positions.length / 3;
@@ -97,7 +102,7 @@ export async function writeCarGlb(car) {
           positions.push(...position);
           normals.push(...t.normals[corner]);
           colors.push(...tint, 65535);
-          uvs.push((swatch + 0.5) / SURFACE_NAMES.length, 0.5);
+          uvs.push(...uv);
         }
         indices.push(index);
       });
@@ -129,7 +134,7 @@ export async function writeCarGlb(car) {
   const node = (entry) => { gltf.scenes[0].nodes.push(gltf.nodes.push(entry) - 1); };
 
   const origin = [0, ORIGIN_HEIGHT, 0];
-  node({ name: 'body', mesh: mesh('body', [primitive('body', 0, origin), primitive('glass', 1, origin)]) });
+  node({ name: 'body', extras: { panels: panelPatches(car.spec) }, mesh: mesh('body', [primitive('body', 0, origin), primitive('glass', 1, origin)]) });
   node({
     name: 'door_1', translation: toBody(car.hinge),
     mesh: mesh('door', [primitive('door', 0, car.hinge), primitive('doorGlass', 1, car.hinge)]),
