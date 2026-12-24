@@ -8,6 +8,7 @@
  */
 import * as THREE from 'three';
 
+import { FOLIAGE_MUTING, muteColor } from '@/world/mutedPalette';
 import { applyGroundShadePull } from '@/world/render/depthBias';
 import { currentRegion, type Region } from '@/world/region';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
@@ -466,7 +467,7 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
       position.set(0, tree.height * shape.base, 0).applyQuaternion(quaternion);
       position.set(position.x + tree.x, position.y + tree.y, position.z + tree.z);
       crowns.setMatrixAt(index, matrix.compose(position, quaternion, scale));
-      crowns.setColorAt(index, samplePalette(foliage, tree.tint, color, from, to));
+      crowns.setColorAt(index, muteColor(samplePalette(foliage, tree.tint, color, from, to), FOLIAGE_MUTING));
     });
     if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   }
@@ -594,7 +595,7 @@ export function createFarTreeInstances(trees: readonly TreePlacement[], material
     stand.forEach((tree, index) => {
       position.set(tree.x, tree.y, tree.z);
       mesh.setMatrixAt(index, matrix.compose(position, treeTurn(tree, euler, quaternion), scale.set(tree.radius, tree.height, tree.radius)));
-      mesh.setColorAt(index, samplePalette(foliageOf(treeFormOf(tree)), tree.tint, color, from, to));
+      mesh.setColorAt(index, muteColor(samplePalette(foliageOf(treeFormOf(tree)), tree.tint, color, from, to), FOLIAGE_MUTING));
     });
     group.add(mesh);
   }

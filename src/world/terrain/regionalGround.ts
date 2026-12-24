@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 
+import { GROUND_MUTING, muteColor } from '@/world/mutedPalette';
 import { currentRegion, type Region } from '@/world/region';
 
 /** Who keeps the green: a gardener, a farmer, the rain, or nobody. */
@@ -93,6 +94,7 @@ interface GroundColors {
   city: THREE.Color;
   lawn: THREE.Color;
 }
+const muted = (hex: number) => muteColor(new THREE.Color(hex), GROUND_MUTING);
 const colors = new Map<Region, GroundColors>();
 
 export const regionalGround = (): GroundSpec => REGIONAL_GROUND[currentRegion()];
@@ -105,7 +107,7 @@ export function groundColors(): GroundColors {
   if (!found) {
     const { open, suburb, city, lawn } = REGIONAL_GROUND[region];
     colors.set(region, found = {
-      open: new THREE.Color(open), suburb: new THREE.Color(suburb), city: new THREE.Color(city), lawn: new THREE.Color(lawn),
+      open: muted(open), suburb: muted(suburb), city: muted(city), lawn: muted(lawn),
     });
   }
   return found;

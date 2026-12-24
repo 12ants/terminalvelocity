@@ -16,6 +16,7 @@ import { createRingIndex, type RingIndex } from '@/world/ringIndex';
 import { isInAnyWater, isInsideAnyBuilding, isPointOnAnyRoad } from '@/world/roads/roadClearance';
 import { boundsOfPoints, createSpatialGrid, type Bounds, type SpatialGrid } from '@/world/spatialGrid';
 import type { WorldArea, WorldBuilding, WorldPlaza, WorldRoad } from '@/world/types';
+import { groundBlendAt, type GroundBlend, type GroundTone } from './groundBlend';
 import type { GrassGround, GrassSample } from './grassField';
 import {
   groundPattern,
@@ -36,6 +37,10 @@ export interface GrassGroundInputs {
   /** The share of the city a polygon takes on (groundTone.ts's landuseCityShare), which
    * thins its lawn as it greys its colour. */
   areaCityShare(area: WorldArea): number;
+  /** The ground's map (groundBlend.ts), where there is one, and whether a polygon is drawn
+   * in it. */
+  blend?: GroundBlend | null;
+  areaBlends?(area: WorldArea): boolean;
   /** How high a polygon's mound stands (areaTerrainHeight): of two drawn over one spot,
    * the higher is the one seen. */
   areaHeight(area: WorldArea): number;
@@ -130,7 +135,8 @@ export function* buildGrassGroundJob(inputs: GrassGroundInputs): Generator<void,
 
 function createGrassGround(inputs: GrassGroundInputs, areas: SpatialGrid<FiledArea>, plazas: SpatialGrid<FiledPlaza>): GrassGround {
   const { roads, buildings, water } = inputs;
-  const noise: SurfaceNoise = { spread: 0, clump: 0 };
+  const noise: SurfaceNoise = { spread: 0, clump: 0, warpX: 0, warpZ: 0 };
+  const tone: GroundTone = { r: 0, g: 0, b: 0, lawn: 0 };
   const box: Bounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   let px = 0;
   let pz = 0;
@@ -173,6 +179,11 @@ function createGrassGround(inputs: GrassGroundInputs, areas: SpatialGrid<FiledAr
       return;
     }
     surfaceNoiseAt(x, z, noise);
+    if (inputs.blend && (!chosen || (inputs.areaBlends?.(chosen.area) ?? true))) {
+      groundBlendAt(inputs.blend, x, z, noise.warpX, noise.warpZ, tone);
+      out.color.setRGB(tone.r, tone.g, tone.b, THREE.LinearSRGBColorSpace);
+      lawn = tone.lawn;
+    }
     const lawnShare = surfaceColorAt(surface, lawn, noise, out.color);
     const lawnDensity = lawn > 0 ? smoothstep(LAWN_BLADES_FROM, LAWN_BLADES_FULL, lawnShare) * LAWN_TUFTS.density : 0;
     const planted = surface.tufts;

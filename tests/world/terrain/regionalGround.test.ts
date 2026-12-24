@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { landuseColor } from '@/world/build/geometry/groundGeometry';
+import { GROUND_MUTING, muteColor } from '@/world/mutedPalette';
 import { setWorldRegion, type Region } from '@/world/region';
 import { groundToneFor } from '@/world/terrain/groundTone';
 import { groundPattern, surfacePatternFor, surfaceUniforms } from '@/world/terrain/surfacePattern';
@@ -21,16 +22,17 @@ const inRegion = <T>(region: Region, read: () => T): T => {
 };
 
 describe('regional ground', () => {
-  it('keeps the north as it was', () => {
-    expect(groundToneFor(0, new THREE.Color()).getHex()).toBe(0x7f8d63);
-    expect(groundToneFor(1, new THREE.Color()).getHex()).toBe(0x7a7b77);
-    expect(surfaceUniforms(groundPattern()).uSurfaceLawnColor.value.getHex()).toBe(0x788d58);
+  it('has its own palette in the north, muted and nothing else', () => {
+    const muted = (hex: number) => muteColor(new THREE.Color(hex), GROUND_MUTING).getHex();
+    expect(groundToneFor(0, new THREE.Color()).getHex()).toBe(muted(0x7f8d63));
+    expect(groundToneFor(1, new THREE.Color()).getHex()).toBe(muted(0x7a7b77));
+    expect(surfaceUniforms(groundPattern()).uSurfaceLawnColor.value.getHex()).toBe(muted(0x788d58));
     expect(surfacePatternFor('meadow').tufts?.density).toBe(1);
   });
 
   it('is sand in the desert, and green only where it is watered', () => {
     const bare = inRegion('desert', () => groundToneFor(0, new THREE.Color()));
-    expect(greenness(bare)).toBeLessThan(-0.05);
+    expect(greenness(bare)).toBeLessThan(-0.03);
     for (const kind of ['scrub', 'residential', 'meadow']) expect(greenness(landuseColor(area(kind)))).toBeLessThan(0);
     for (const kind of ['park', 'farmland']) expect(greenness(landuseColor(area(kind)))).toBeGreaterThan(0);
     expect(groundPattern().lawn).toBeLessThan(0.1);
