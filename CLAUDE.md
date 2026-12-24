@@ -45,7 +45,7 @@ is what exists, [`docs/todo/`](docs/todo/README.md) is what does not, a file per
 
 Cloud sessions are set up by a SessionStart hook (`scripts/bootstrap.sh --agent`). If
 something is missing, `rtk pnpm doctor` says what and how to fix it. Deploys are Vercel's:
-every push to `main` goes to production, every other branch gets a preview; see
+every push to `main` goes to production, no other branch is deployed; see
 "Deploying" in AGENTS.md.
 
 ```bash

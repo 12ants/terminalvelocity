@@ -1002,9 +1002,11 @@ describe('Three.js world geometry', () => {
 
     // Carriageways only: the parapet is the street layer's, ordinary opaque geometry in its
     // own material, and plays no part in the road layering this test is about.
-    // The asphalt, not its paint, which is laid over whatever it marks and writes no depth.
+    // The asphalt, not its paint or a deck's gutters, which are laid over whatever they mark
+    // and write no depth.
     const meshes = (scene.getObjectByName('world:roads')?.children ?? [])
-      .filter((child): child is THREE.Mesh => child instanceof THREE.Mesh && !child.name.startsWith('world:road-paint'));
+      .filter((child): child is THREE.Mesh => child instanceof THREE.Mesh
+        && !child.name.startsWith('world:road-paint') && child.name !== 'world:road-edges:raised');
     const materialOf = (mesh: THREE.Mesh) => mesh.material as THREE.ShaderMaterial;
     const decks = meshes.filter((mesh) => materialOf(mesh).depthWrite);
     const grounded = meshes.filter((mesh) => !materialOf(mesh).depthWrite);
@@ -3663,10 +3665,10 @@ describe('Three.js world geometry', () => {
       world.replace(data);
 
       const roads = scene.getObjectByName('world:roads')?.children ?? [];
-      // One carriageway mesh and the wheel tracks on it, plus the railing a tagged bridge this long always gets, which
+      // One carriageway mesh, the wheel tracks on it and the gutters along it, plus the railing a tagged bridge this long always gets, which
       // the street layer draws, since it is detail that follows the player.
-      expect(roads).toHaveLength(2);
-      expect(roads.map((child) => child.name)).toContain('world:road-paint:raised');
+      expect(roads).toHaveLength(3);
+      expect(roads.map((child) => child.name)).toEqual(expect.arrayContaining(['world:road-paint:raised', 'world:road-edges:raised']));
       const street = scene.getObjectByName('world:street')?.children ?? [];
       expect(street.some((child) => child.name.startsWith('world:railings:'))).toBe(true);
     });
