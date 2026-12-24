@@ -1701,7 +1701,7 @@ describe('Three.js world geometry', () => {
     expect(profiles.get('bridge')!.sheeted).toBe(true);
   });
 
-  it('stands a refuge island with a lamp on it halfway across a zebra crossing', () => {
+  it('stands a refuge island with one traffic light on it, and no lamp, halfway across a zebra crossing', () => {
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);
     const data = worldData('maplibre');
@@ -1720,13 +1720,14 @@ describe('Three.js world geometry', () => {
     expect(top).not.toBeNull();
     expect(top!).toBeGreaterThan(0.05);
     expect(world.doorstepSurfaceAt(40, 150, 0) ?? 0).toBeLessThan(0.05);
-    const lamp = world.getStreetLamps().find((candidate) => Math.abs(candidate.z - 150) < 0.01
-      && Math.abs(Math.abs(candidate.x - 40) - ISLAND_POST_OFFSET) < 0.01);
-    expect(lamp?.style).toBe('post');
-    expect(lamp!.y).toBeCloseTo(top!, 2);
-    const prop = world.getProps().find((candidate) => candidate.kind === 'street-light'
-      && Math.hypot(candidate.position.x - lamp!.x, candidate.position.z - lamp!.z) < 0.01);
-    expect(prop?.pieces?.map((piece) => piece.id)).toEqual(['base', 'column', 'head']);
+    const lights = world.getTrafficSignals().filter((light) => Math.abs(light.z - 150) < 0.01);
+    expect(lights).toHaveLength(1);
+    expect(Math.abs(lights[0].x - 40)).toBeCloseTo(ISLAND_POST_OFFSET, 2);
+    expect(lights[0].y).toBeCloseTo(top!, 2);
+    // The only post on it: the street's lamps stand along its kerbs.
+    for (const lamp of world.getStreetLamps()) expect(Math.abs(lamp.z - 150)).toBeGreaterThan(4);
+    const onIsland = world.getProps().filter((prop) => Math.hypot(prop.position.x - 40, prop.position.z - 150) < 3.6);
+    expect(onIsland.map((prop) => prop.kind)).toEqual(['traffic-signal']);
   });
 
   it('stands the benches and bins clear of the lamps the build put up before them', () => {
@@ -2829,7 +2830,7 @@ describe('Three.js world geometry', () => {
     world.replace(data);
 
     expect(scene.getObjectByName('world:traffic-lights')).toBeDefined();
-    expect(scene.getObjectByName('world:traffic-lights:green')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('world:traffic-lights:masts')).toBeInstanceOf(THREE.InstancedMesh);
 
     world.setRenderOptions({ ...TEST_RENDER_OPTIONS, streetLights: false });
     expect(scene.getObjectByName('world:traffic-lights')).toBeUndefined();
@@ -2993,21 +2994,17 @@ describe('Three.js world geometry', () => {
     expect(() => world.setAnimationTime(3)).not.toThrow();
 
     world.replace(data);
-    const lens = scene.getObjectByName('world:traffic-lights:green') as THREE.InstancedMesh;
-    const brightness = (index: number) => {
-      const color = new THREE.Color();
-      lens.getColorAt(index, color);
-      return color.r + color.g + color.b;
-    };
+    const masts = scene.getObjectByName('world:traffic-lights:masts') as THREE.InstancedMesh;
+    /** Which lens of each street's heads is lit, below 0 for none. */
+    const shown = () => [0, 1].map((index) => masts.geometry.getAttribute('aHeads').getX(index));
     // The commit already replayed the clock, so a junction is lit on its first frame
     // rather than showing every lens dark until the next tick.
-    // Two heads to a mast: the second street's front head is instance 2.
-    const first = brightness(0);
-    const second = brightness(2);
-    expect(Math.max(first, second)).toBeGreaterThan(Math.min(first, second));
+    const first = shown();
+    expect(Math.min(...first)).toBeGreaterThanOrEqual(0);
+    expect(first[0]).not.toBe(first[1]);
 
     world.setAnimationTime(17);
-    expect(brightness(0)).not.toBe(first);
+    expect(shown()[0]).not.toBe(first[0]);
   });
 
   it('wires cinematic materials and facade details to their actual scene consumers', () => {
