@@ -83,6 +83,10 @@ The Playwright suite is not in it: under software WebGL
 it takes most of an hour. `pnpm test:coverage` writes a V8 coverage report to `coverage/`
 on demand; it is kept out of `pnpm check` because instrumenting slows the fast loop.
 
+`.github/workflows/pages.yml` builds `pnpm run build:release` with the Pages base path
+(`VITE_BASE`) from `actions/configure-pages` and deploys `dist/` to GitHub Pages on pushes
+to `main` and manual runs.
+
 ## The one-paragraph architecture
 
 `src/game/terminalVelocityRuntime.tsx` owns a react-three-fiber `<Canvas>` and everything inside
