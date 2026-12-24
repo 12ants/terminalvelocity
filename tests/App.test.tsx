@@ -77,6 +77,7 @@ const runtime = {
   setCameraMode: vi.fn(),
   setCameraSettings: vi.fn(),
   setTimeOfDay: vi.fn(),
+  setWeather: vi.fn(),
   setBlobControlScheme: vi.fn(),
   setCharacter: vi.fn(),
   startPerformanceCapture: vi.fn(),
@@ -731,8 +732,8 @@ describe('App', () => {
     // What is on screen is switched here too.
     fireEvent.click(within(menu).getByRole('button', { name: 'Show on screen' }));
     expect(within(within(menu).getByRole('group', { name: 'Show on screen' })).getAllByRole('switch')).toHaveLength(4);
-    // And the music, at the top level.
-    expect(within(menu).getByRole('switch', { name: /^Music/ })).toBeInTheDocument();
+    // And the radio, at the top level.
+    expect(within(menu).getByRole('switch', { name: /^Radio/ })).toBeInTheDocument();
   });
 
   it('spawns from the menu and puts restarting the app behind its own section', () => {
@@ -1589,23 +1590,54 @@ describe('App', () => {
     expect(runtime.stopBusRide).toHaveBeenCalledTimes(1);
   });
 
-  it('plays the music from the start through every mode until the switch or M turns it off', () => {
-    render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
-    const music = () => screen.getByRole('switch', { name: /^Music/ });
-    expect(music()).toBeChecked();
-    act(() => { captured.onMode?.('bus'); });
-    expect(music()).toBeChecked();
-    // The step down leaves it playing.
-    act(() => { captured.onMode?.('foot'); });
-    expect(music()).toBeChecked();
-    // Only the player turns it off, and nothing in play turns it back on.
-    fireEvent.click(music());
-    expect(music()).not.toBeChecked();
-    act(() => { captured.onMode?.('bus'); });
-    expect(music()).not.toBeChecked();
-    pressKey('m');
-    expect(music()).toBeChecked();
+  describe('the radio', () => {
+    const power = () => screen.getByRole('switch', { name: /^Radio/ });
+    const station = (name: RegExp) => screen.getByRole('button', { name });
+
+    it('is on in a new game, at the piano, through every mode until the player turns it off', () => {
+      localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ radioStation: 'puls' }));
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+      expect(power()).toBeChecked();
+      expect(station(/^88\.8/)).toHaveAttribute('aria-pressed', 'true');
+      act(() => { captured.onMode?.('foot'); });
+      expect(power()).toBeChecked();
+      fireEvent.click(power());
+      expect(power()).not.toBeChecked();
+      act(() => { captured.onMode?.('bus'); });
+      expect(power()).not.toBeChecked();
+      pressKey('m');
+      expect(power()).toBeChecked();
+    });
+
+    it('is off after a load, unless it was on in the page the load was made from', () => {
+      sessionStorage.clear();
+      const resume = JSON.stringify({ place: { lng: 18.07, lat: 59.32 }, timeOfDay: 12 });
+      localStorage.setItem('terminalvelocity.resume.v1', resume);
+      const first = render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+      expect(power()).not.toBeChecked();
+      fireEvent.click(power());
+      first.unmount();
+      localStorage.setItem('terminalvelocity.resume.v1', resume);
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+      expect(power()).toBeChecked();
+    });
+
+    it('changes station with comma and period while it is on, and remembers where the dial was left', () => {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+      pressKey('.');
+      expect(station(/^93\.4/)).toHaveAttribute('aria-pressed', 'true');
+      pressKey(',');
+      pressKey(',');
+      expect(station(/^104\.7/)).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(power());
+      pressKey('.');
+      fireEvent.click(power());
+      expect(station(/^104\.7/)).toHaveAttribute('aria-pressed', 'true');
+    });
   });
 
   it('opens the letterbox slowly only on the way out of the opening film', () => {

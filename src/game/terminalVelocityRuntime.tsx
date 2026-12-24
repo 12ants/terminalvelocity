@@ -124,10 +124,12 @@ import { createLinkWatch, createProgramPrimer, type ProgramPrimer } from '@/worl
 import { samePostEffects } from '@/world/render/colorGrade';
 import { createPostPipeline, postPassSupported, type PostPipeline } from '@/world/render/postEffects';
 import { worldPixelRatio, worldToneMapping } from '@/world/render/retroLook';
-import { DEFAULT_TIME_OF_DAY, HOME_SUN_PATH, sceneLighting, skyState, SUN_DISTANCE, sunPathFor } from '@/world/render/timeOfDay';
+import { DEFAULT_TIME_OF_DAY, HOME_SUN_PATH, lightingFrom, sceneLighting, skyState, SUN_DISTANCE, sunPathFor } from '@/world/render/timeOfDay';
 import { cloudLight } from '@/world/render/clouds';
 import { createSkyDome } from '@/world/render/sky';
 import { createSkyFog } from '@/world/render/skyFog';
+import { createRain, type Rain } from '@/world/render/rain';
+import { dayCharacter, weatherAt, weatheredFog, weatheredSky, WEATHERS, type Weather, type WeatherChoice } from '@/world/render/weather';
 import { castCrowns } from '@/world/terrain/treeCrowns';
 import { installDrawOrder } from '@/world/render/drawOrder';
 import { createRenderBudget } from '@/world/render/renderBudget';
@@ -397,6 +399,8 @@ export interface RuntimeStatus {
   groundShown?: boolean;
 }
 
+export interface RuntimeWeather { choice: WeatherChoice; seed: number; day: number }
+
 export interface TerminalVelocityRuntime {
   setSource(source: WorldSource): void;
   setRenderOptions(options: RenderOptions): void;
@@ -405,6 +409,9 @@ export interface TerminalVelocityRuntime {
    * frame; nothing here rebuilds, so this is safe to call from a slider drag. */
   setCameraSettings(settings: CameraSettings): void;
   setTimeOfDay(hours: number): void;
+  /** Which weather, and whose: the session's seed and the days it has run (weather.ts). Fair
+   * until told. */
+  setWeather(weather: RuntimeWeather): void;
   /** Explicit debug capture seam. It is inert unless started by a caller. */
   startPerformanceCapture(): void;
   snapshotPerformanceCapture(): PerformanceCaptureSnapshot | null;
@@ -1077,6 +1084,7 @@ interface RuntimeControl {
   cameraMode: CameraMode;
   camera: CameraSettings;
   timeOfDay: number;
+  weather: RuntimeWeather;
   speed: number;
   /** Local-meter position of whichever body the player currently is — car, pill, or
    * bus. Written once per frame alongside `speed`; `getPlayerLngLat` reads it. */
@@ -2162,6 +2170,8 @@ function WorldScene({
   /** Where the fog is heading, derived from the effective building draw distance. The
    * scene's own density eases toward it — see FOG_TAU. */
   const fogDensityTargetRef = useRef(FOG_DENSITY);
+  const weatherRef = useRef<Readonly<Weather>>(WEATHERS.fair);
+  const rainRef = useRef<Rain | null>(null);
   const shadowTargetRef = useRef(new THREE.Vector3());
   /** Scratch for the snapped candidate target, reused so the "did it move enough to
    * matter" check below doesn't allocate every frame. */
@@ -2789,11 +2799,14 @@ function WorldScene({
     const skyDome = createSkyDome();
     skyDomeRef.current = skyDome;
     scene.add(skyDome.object);
+    const rain = createRain();
+    rainRef.current = rain;
+    scene.add(rain.object);
     // What metal and glass reflect: the dome's sky, as an environment map. Reflections
     // only; the HemisphereLight stays the sky's diffuse light (see skyEnvironment.ts).
     const skyEnvironment = createSkyEnvironment(gl);
     scene.environment = skyEnvironment.texture;
-    let skyEnvironmentHoursShown = Number.NaN;
+    let skyEnvironmentShown = '';
 
     setWorldRegion(regionAt(WORLD_ORIGIN));
     const world = createThreeWorld(scene);
@@ -3086,7 +3099,11 @@ function WorldScene({
     scene.add(sunRef.current.target);
 
     const applyTimeOfDay = (hours: number) => {
-      const sky = skyState(hours, SUN_PATH);
+      const { choice, seed, day } = control.weather;
+      const weather = weatherAt(choice, seed, day, hours);
+      const character = choice === 'changing' ? dayCharacter(seed, day) : undefined;
+      weatherRef.current = weather;
+      const sky = weatheredSky(skyState(hours, SUN_PATH), weather, character);
       // The one directional light is whichever of the sun and the moon is up (see
       // keyLight). Parked on the sun alone it spent every night under the ground.
       sunOffsetVecRef.current.copy(sky.key.offset);
@@ -3108,7 +3125,7 @@ function WorldScene({
       // Facades and roads render through custom ShaderMaterials that Three's own light
       // uniforms never reach — this is what keeps them on the same sun as everything
       // else in the frame.
-      const lighting = sceneLighting(hours, SUN_PATH);
+      const lighting = lightingFrom(sky);
       world.setSceneLighting(lighting);
       skyDome.update({
         horizonColor: sky.backgroundColor,
@@ -3119,11 +3136,18 @@ function WorldScene({
         sunColor: sky.sunColor,
         sunGlow: sky.sunGlow,
         clouds: cloudLight(sky),
+        cover: weather.cover,
       });
+      rain.update(weather.rain, sky.backgroundColor, sky.starVisibility);
       const environmentHours = skyEnvironmentHours(hours);
-      if (environmentHours !== skyEnvironmentHoursShown) {
-        skyEnvironmentHoursShown = environmentHours;
-        const environmentSky = skyState(environmentHours, SUN_PATH);
+      // The weather in it is of the hour it is for, so it is a function of that hour still. The
+      // choice, the day and the seed are what else can change it.
+      const environmentKey = `${environmentHours}:${choice}:${day}:${seed}`;
+      if (environmentKey !== skyEnvironmentShown) {
+        skyEnvironmentShown = environmentKey;
+        const environmentSky = weatheredSky(
+          skyState(environmentHours, SUN_PATH), weatherAt(choice, seed, day, environmentHours), character,
+        );
         skyEnvironment.update({
           horizon: environmentSky.backgroundColor,
           zenith: environmentSky.zenithColor,
@@ -5350,6 +5374,8 @@ function WorldScene({
       skyEnvironment.dispose();
       skyDome.dispose();
       skyDomeRef.current = null;
+      rain.dispose();
+      rainRef.current = null;
       world.dispose();
       combat.dispose();
       combatRef.current = null;
@@ -7314,6 +7340,12 @@ function WorldScene({
     // their own — see ThreeWorld.setAnimationTime.
     world.setAnimationTime(state.clock.elapsedTime);
     skyDomeRef.current?.setAnimationTime(state.clock.elapsedTime);
+    // No roof keeps the rain off, so it is not drawn while the player is under one: aboard the
+    // bus or the camper, in a shop, or down a tunnel with the ground over the camera.
+    const eye = state.camera.position;
+    rainRef.current?.setAnimationTime(state.clock.elapsedTime, boxmanMotionRef.current.indoors === true
+      || !!placesRef.current?.insideAt(active.position.x, active.position.y, active.position.z)
+      || eye.y < terrainHeightAtXZIndexed(eye.x, eye.z, terrainIndexRef.current) - 1);
     // Whatever the player is throws a shadow in the street lamps' and lit boards' light
     // (lightShadows.ts): sized by body, since a bus shades a wider, taller patch than a pill.
     const shadowSpec = SHADOW_BODIES[control.mode];
@@ -7888,7 +7920,7 @@ function WorldScene({
     if (fog) {
       fog.density = THREE.MathUtils.lerp(
         fog.density,
-        fogDensityTargetRef.current,
+        weatheredFog(fogDensityTargetRef.current, weatherRef.current),
         1 - Math.exp(-dt / FOG_TAU),
       );
     }
@@ -8382,6 +8414,7 @@ export function createTerminalVelocityRuntime({
     cameraMode: 'chase',
     camera: { ...DEFAULT_CAMERA_SETTINGS },
     timeOfDay: DEFAULT_TIME_OF_DAY,
+    weather: { choice: 'fair', seed: 0, day: 0 },
     speed: 0,
     // The start until the first frame writes a real one, which puts an early caller there
     // rather than nowhere — see getPlayerLngLat.
@@ -8500,6 +8533,10 @@ export function createTerminalVelocityRuntime({
     setTimeOfDay(hours) {
       control.timeOfDay = hours;
       sceneApi?.applyTimeOfDay(hours);
+    },
+    setWeather(weather) {
+      control.weather = weather;
+      sceneApi?.applyTimeOfDay(control.timeOfDay);
     },
     startPerformanceCapture() {
       performanceCaptureStart.request(() => sceneApi?.startPerformanceCapture());
