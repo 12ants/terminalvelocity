@@ -18,15 +18,13 @@ function BackButton({ label = 'BACK', onClick }: { label?: string; onClick: () =
 type TitleView = 'main' | 'load' | 'multiplayer';
 
 interface TitleScreenProps {
-  /** Whether the world the game starts in is up. NEW GAME and the MAP starts wait for it;
-   * LOAD GAME does not, since a load reloads the page. */
+  /** Whether the world the game starts in is up. The MAP starts and a road trip wait for it;
+   * LOAD GAME does not, since a load reloads the page, and neither does most any NEW GAME. */
   ready: boolean;
-  /** Whether there is saved progress, which NEW GAME erases. */
-  hasProgress: boolean;
-  /** NEW GAME with nothing to erase: the bus intro, here and now. */
-  onStartIntro: () => void;
-  /** NEW GAME over saved progress: erase it and start the intro afresh. */
-  onStartOver: () => void;
+  /** Whether NEW GAME can be taken yet. */
+  newGameReady: boolean;
+  /** NEW GAME: any saved progress erased, and the bus intro. */
+  onNewGame: () => void;
   /** The save slots, which LOAD GAME lists. */
   saveSlots: ReadonlyArray<SavedGame | null>;
   onLoadGame: (slot: number) => void;
@@ -57,7 +55,7 @@ interface TitleScreenProps {
  * afterwards drives the game rather than pressing a button that is no longer there.
  */
 export function TitleScreen({
-  ready, hasProgress, onStartIntro, onStartOver, saveSlots, onLoadGame, autosave, onLoadAutosave, onPickOnMap, onSettings,
+  ready, newGameReady, onNewGame, saveSlots, onLoadGame, autosave, onLoadAutosave, onPickOnMap, onSettings,
   onRoadTrip, playerName, inviteRoom,
 }: TitleScreenProps) {
   const [view, setView] = useState<TitleView>(inviteRoom ? 'multiplayer' : 'main');
@@ -136,11 +134,10 @@ export function TitleScreen({
         type="button"
         className="start-choice is-primary"
         aria-label="New game"
-        disabled={!ready && !hasProgress}
+        disabled={!newGameReady}
         onClick={(event) => {
           event.currentTarget.blur();
-          if (hasProgress) onStartOver();
-          else onStartIntro();
+          onNewGame();
         }}
       >
         <span className="start-choice-label">NEW GAME</span>

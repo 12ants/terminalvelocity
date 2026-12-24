@@ -33,7 +33,7 @@ import { rankNearbyPlaces, type NearbyItem } from './nearbyPlaces';
 import { accumulateFixedSteps } from './fixedTimestep';
 import { createGroundSpeed, FAST_WORLD_BUILD_BUDGET_MS, WORLD_BUILD_BUDGET_MS, worldBuildBudgetMs } from './worldBuildBudget';
 import { createTransformHistory, presentInterpolated, recordTick, restoreSimulated } from './renderInterpolation';
-import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, WORLD_DATA_RADIUS } from './config';
+import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, START_PLACE, WORLD_DATA_RADIUS } from './config';
 import { AT_HOME, ORIGIN_NAME, WORLD_ORIGIN } from './worldOrigin';
 import { nextRideCorridorLeg, resolveBusRoute, type BusRouteResult } from '@/game/vehicles/busCorridor';
 import { nextBlockingSignalStop, type RouteSignalStop } from '@/world/roads/trafficLights';
@@ -667,6 +667,10 @@ interface RuntimeOptions {
    * the player on foot at the start, and no bus and no film until NEW GAME asks for them.
    * Absent, the ride boards as soon as the first world is up, as it always did. */
   deferOpeningRide?: boolean;
+  /** Where the first world is loaded and the player stands in it, within reach of
+   * WORLD_ORIGIN. Absent, the origin itself, which at home is where the opening ride
+   * leaves from. */
+  startPlace?: LngLat;
 }
 
 export type { CameraMode } from '@/game/camera/cameraModes';
@@ -1066,6 +1070,8 @@ const SHADOW_CAMERA_FAR = SUN_DISTANCE + SHADOW_CAMERA_HALF_DEPTH;
 interface RuntimeControl {
   /** See RuntimeOptions.deferOpeningRide. Fixed for the runtime's life. */
   deferOpeningRide: boolean;
+  /** See RuntimeOptions.startPlace, with its point in metres. Fixed for the runtime's life. */
+  start: { place: LngLat; point: LocalPoint };
   source: WorldSource;
   renderOptions: RenderOptions;
   cameraMode: CameraMode;
@@ -2339,6 +2345,8 @@ function WorldScene({
     const carModel = createCar();
     const car = carModel.group;
     carRef.current = car;
+    // What the camera and the streaming follow until the player is placed (standAtStart).
+    car.position.set(control.start.point.x, 0, control.start.point.z);
     carModelRef.current = carModel;
     // In the scene before it is spawned, hidden, so its headlights are already counted
     // when the lit programs compile (setCarShown).
@@ -3162,7 +3170,7 @@ function WorldScene({
         firstLoadMarksRef.current = 'loading';
         markLoadStage('start');
         // Not waited for: a build that starts before it is in plans its surfaces itself.
-        void loadSurfaceBake().then((bake) => {
+        void loadSurfaceBake(center === START_PLACE ? 'title' : 'intro').then((bake) => {
           if (bake && !disposedRef.current) world.setSurfaceBake(bake);
         });
       }
@@ -3285,10 +3293,11 @@ function WorldScene({
     const applySource = (source: WorldSource) => {
       if (!canRelocateWorld(busLifecycleRef.current)) return;
       activeSourceRef.current = source;
-      streamAnchorRef.current.set(0, 0);
+      const { place, point } = controlRef.current.start;
+      streamAnchorRef.current.set(point.x, point.z);
       restreamPositionRef.current = null;
       restreamCentreRef.current = null;
-      loadWorld(source, WORLD_ORIGIN, false);
+      loadWorld(source, place, false);
     };
 
     const retryWorldLoad = () => {
@@ -5058,11 +5067,12 @@ function WorldScene({
      * Nacka, on a road already running west toward the city, and the opening watches the bus from outside until X or WAKE UP
      * puts the camera in the cabin (see openingCinematic.ts).
      *
-     * The route is resolved here, at mount, rather than when the world is ready — it
+     * For a page that boards at once, the route is resolved here, at mount, rather than when the world is ready — it
      * runs over its own corridor fetch (busCorridor) and shares nothing with the
      * streamed world, so making it wait would simply add its latency to the world's
      * instead of hiding it behind it. By the time the first world is on screen this has
-     * usually already settled.
+     * usually already settled. A page that opens on the title resolves none: its NEW GAME
+     * reloads into one that does.
      *
      * Away from home there is no ride to plan: it runs in Nacka, and a page played from
      * another origin only ever starts at the place it was loaded for (worldOrigin.ts), so
@@ -5070,13 +5080,18 @@ function WorldScene({
      */
     const openingRideController = new AbortController();
     openingRideControllerRef.current = openingRideController;
-    const openingRoute: Promise<BusRouteResult> = AT_HOME
-      ? resolveBusRoute(
-        OPENING_RIDE.from,
-        OPENING_RIDE.to,
-        openingRideController.signal,
-      ).catch(() => ({ ok: false as const, reason: 'fetch-failed' as const }))
-      : Promise.resolve({ ok: false as const, reason: 'no-route' as const });
+    let openingRoutePromise: Promise<BusRouteResult> | null = null;
+    const openingRoute = (): Promise<BusRouteResult> => {
+      openingRoutePromise ??= AT_HOME
+        ? resolveBusRoute(
+          OPENING_RIDE.from,
+          OPENING_RIDE.to,
+          openingRideController.signal,
+        ).catch(() => ({ ok: false as const, reason: 'fetch-failed' as const }))
+        : Promise.resolve({ ok: false as const, reason: 'no-route' as const });
+      return openingRoutePromise;
+    };
+    if (!controlRef.current.deferOpeningRide) void openingRoute();
 
     /**
      * Boards the player once the first world is visible. Returns true when it has taken
@@ -5111,7 +5126,7 @@ function WorldScene({
         message: `Boarding the service to ${OPENING_RIDE.destinationName}`,
       });
 
-      void openingRoute.then((route) => {
+      void openingRoute().then((route) => {
         openingRidePhaseRef.current = 'done';
         if (disposedRef.current || openingRideController.signal.aborted) return;
         if (route.ok) {
@@ -5132,14 +5147,16 @@ function WorldScene({
     /** Without the ride the game starts with the boxman on the verge at the start, which
      * is playable; at the wheel of a car nobody had spawned, it was not. */
     function standAtStart() {
-      const settled = settleOnSurface(0, 0);
-      placePerson(0, settled.y, 0, 0);
+      const { x, z } = controlRef.current.start.point;
+      const settled = settleOnSurface(x, z);
+      placePerson(x, settled.y, z, 0);
       personSwimRef.current = { swimming: settled.swimming, vx: 0, vz: 0 };
       setMode('foot');
     }
 
-    /** NEW GAME's ride, held back at the first world (beginOpeningRide). The player is
-     * wherever the title left them, which is the start: the route was planned from there. */
+    /** NEW GAME's ride, held back at the first world (beginOpeningRide), for a page that
+     * could not reload into it: the bus picks the player up wherever the title left them,
+     * and the world is streamed to where it runs. */
     const applyStartOpeningRide = (): boolean => {
       if (openingRidePhaseRef.current !== 'deferred') return false;
       if (controlRef.current.multiplayer) {
@@ -5148,7 +5165,7 @@ function WorldScene({
         return true;
       }
       openingRidePhaseRef.current = 'running';
-      void openingRoute.then((route) => {
+      void openingRoute().then((route) => {
         openingRidePhaseRef.current = 'done';
         if (disposedRef.current || openingRideController.signal.aborted) return;
         if (route.ok) applyStartBusRide(route.path, route.signalStops, true);
@@ -8349,19 +8366,23 @@ function TerminalVelocityScene({
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
   onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
-  onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, onMultiplayer, onChat,
+  onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, startPlace,
+  onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
+  const place = startPlace ?? WORLD_ORIGIN;
+  const start = { place, point: lngLatToLocal(WORLD_ORIGIN, place) };
   const control: RuntimeControl = {
     deferOpeningRide: deferOpeningRide === true,
+    start,
     source: 'maplibre',
     renderOptions: { ...DEFAULT_RENDER_OPTIONS },
     cameraMode: 'chase',
     camera: { ...DEFAULT_CAMERA_SETTINGS },
     timeOfDay: DEFAULT_TIME_OF_DAY,
     speed: 0,
-    // The world origin until the first frame writes a real one, which puts an early
-    // caller at WORLD_ORIGIN rather than nowhere — see getPlayerLngLat.
-    position: { x: 0, z: 0 },
+    // The start until the first frame writes a real one, which puts an early caller there
+    // rather than nowhere — see getPlayerLngLat.
+    position: { ...start.point },
     height: 0,
     heading: 0,
     vehicleKind: null,

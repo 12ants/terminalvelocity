@@ -285,16 +285,13 @@ async function committedTiles(outputDir, zoom) {
 }
 
 /**
- * Plans the start area's surfaces and writes them beside it, named by their content. Returns what
+ * Plans a start area's surfaces and writes them beside it, named by their content. Returns what
  * the areas manifest lists them as, which vite.config.ts compiles into the bundle
  * (build-meta.ts), or null. The game plans whatever it has no bake for, so a failure here is
  * a slower first load and not a failed deploy: said, and left at that.
  */
-async function writeSurfaceBake(outputDir, area, center, { load, buildMeta }) {
+async function writeSurfaceBake(outputDir, area, center, load) {
   const areasDir = resolve(outputDir, 'areas');
-  for (const file of await readdir(areasDir)) {
-    if (/^surfaces\.[0-9a-f]+\.json$/.test(file)) await rm(resolve(areasDir, file));
-  }
   try {
     const bake = await bakeSurfaces(load, area, center);
     if (!bake) throw new Error('no elevation to plan them on');
@@ -302,7 +299,7 @@ async function writeSurfaceBake(outputDir, area, center, { load, buildMeta }) {
     const file = areaFileName('surfaces', text);
     await writeFile(resolve(areasDir, file), text, 'utf8');
     console.log(`Planned ${bake.tiles.length} surface tile(s) into ${file} (${(text.length / 1e6).toFixed(2)} MB)`);
-    return { file, source: buildMeta.surfaceBakeSource(process.cwd()) };
+    return file;
   } catch (error) {
     console.warn(`Surfaces not planned ahead, the game will plan them as it loads: ${error instanceof Error ? error.message : error}`);
     return null;
@@ -397,8 +394,11 @@ async function main() {
     const elevationEntries = [];
     const tileEntries = [];
     const areaEntries = [];
-    let surfaces = null;
-    let start = null;
+    // The two places a first load starts at, each with its area and its surfaces planned
+    // ahead: the title's, and the one NEW GAME's bus leaves from.
+    const startSlugs = { [slugify(config.START_PLACE_NAME)]: 'title', [slugify(config.START_LOCATION_NAME)]: 'intro' };
+    const starts = {};
+    const surfaces = {};
     const groundEntries = [];
 
     for (const area of selected) {
@@ -451,12 +451,13 @@ async function main() {
           const key = runtime.worldCacheKey('maplibre', area.center, area.corridor);
           const file = await writeArea(options.outputDir, area.slug, held);
           areaEntries.push({ key, origin, file });
-          // The start's alone: the bundle names one bake, for a first load, and bakeSurfaces
-          // plans round the origin, so another place's would replace it and never match.
-          if (area.slug === slugify(config.START_LOCATION_NAME)) {
-            start = file;
+          // The starts' alone: only a first load reads a bake.
+          const start = startSlugs[area.slug];
+          if (start) {
+            starts[start] = file;
             // Read back as the browser will, not as it was in memory: -0 and undefined differ.
-            surfaces = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(held)), area.center, { load, buildMeta });
+            const bake = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(held)), area.center, load);
+            if (bake) surfaces[start] = bake;
           }
         }
         groundEntries.push(...await bakeGrounds({
@@ -496,9 +497,10 @@ async function main() {
         generatedAt: new Date().toISOString(),
         entries: areaEntries,
         grounds: groundEntries,
-        ...(surfaces ? { surfaces } : {}),
-        // The area every load from home opens on, for index.html to preload (build-meta.ts).
-        ...(start ? { start } : {}),
+        // Both or neither, which is how build-meta.ts reads them.
+        ...(surfaces.title && surfaces.intro ? { surfaces: { ...surfaces, source: buildMeta.surfaceBakeSource(process.cwd()) } } : {}),
+        // The areas a load from home opens on, for index.html to preload (build-meta.ts).
+        ...(starts.title && starts.intro ? { starts } : {}),
       });
       await removeUnlistedAreas(options.outputDir);
       await removeStaleGrounds(options.outputDir, groundEntries);
