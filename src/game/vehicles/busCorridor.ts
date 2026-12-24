@@ -22,11 +22,10 @@ import {
 } from './busRouting';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
 import {
-  findCrossingSignals,
   findRouteSignalStops,
-  findTrafficSignals,
   type RouteSignalStop,
 } from '@/world/roads/trafficLights';
+import { trafficSignalsOn } from '@/world/roads/crossingSignals';
 import { inferDrivingSide } from '@/world/roads/drivingSide';
 import { lngLatToLocal } from '@/world/geo';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
@@ -35,11 +34,6 @@ import type { LngLat, LocalPoint, WorldDataProvider } from '@/world/types';
 export type BusRouteResult =
   | { ok: true; path: LocalPoint[]; lengthMeters: number; etaSeconds: number; signalStops: RouteSignalStop[] }
   | { ok: false; reason: 'fetch-failed' | 'no-route' };
-
-/** Generous cap on how many signal heads are worth finding across a whole route — well
- * above anything a single ride crosses, unlike the render-side cap in threeWorld.ts,
- * which is deliberately tight because it bounds GPU instances, not route lookups. */
-const ROUTE_SIGNAL_LIMIT = 400;
 
 /** Extra meters fetched beyond the two picks, so a route that has to detour
  * sideways off the direct line still has road data to detour onto. */
@@ -90,9 +84,7 @@ export async function resolveBusRoute(
   // what's ever on screen at once, and the two must agree on where a route actually
   // stops regardless of what happens to be rendered at the time.
   const side = inferDrivingSide(roads) ?? 'right';
-  const junctionSignals = findTrafficSignals(roads, ROUTE_SIGNAL_LIMIT, side);
-  const crossingSignals = findCrossingSignals(roads, junctionSignals, ROUTE_SIGNAL_LIMIT, side);
-  const signalStops = findRouteSignalStops(path, junctionSignals.concat(crossingSignals.vehicleSignals));
+  const signalStops = findRouteSignalStops(path, trafficSignalsOn(roads, side));
   // ETA comes from the same accelerate/brake integration the ride itself runs, not
   // from length / cruise speed, so a corner-heavy route quotes honestly.
   return {

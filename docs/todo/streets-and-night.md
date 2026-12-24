@@ -91,7 +91,8 @@ From `logs/2026-11-28-crashable-street.md`:
 
 - **Islands at big junctions**, not only where the map's footpath crosses a street, and a
   keep-right bollard on an island's nose.
-- **The bus passes 0.12 m from an island lamp's hitbox**; a bus off its line knocks one over.
+- **The bus passes close by an island's lamp and traffic light** (0.12 m from the lamp's hitbox);
+  a bus off its line knocks one over.
 - **Traffic signals could come apart** into pole and head the way lamps do.
 - ~~**A broken lamp still lights its pool**~~: done 2026-12-02 (`logs/2026-12-02-world-and-rendering-pass.md`). Knocking over a street lamp, "no" board, or traffic/pedestrian signal extinguishes its emissive lens/panel, halo, real spot light, shadow decal, and baked `lampLightMap` pool (keeping coverage radius intact) and persists across street rebuilds.
 - **Railing debris mixes concrete and steel**, as the strike does not say which look the
@@ -103,21 +104,13 @@ From `logs/2026-11-28-crashable-street.md`:
   not props in `propRegistry.ts`, so they cannot be knocked over either.~~ Done 2026-12-02:
   `noSignProps` registers colliders and base/screen debris pieces, and knocking a board down
   turns off its glowing faces, real light, shadow decal, and baked pool.
-- Mid-block zebra crossings on major roads now carry paired vehicle and pedestrian traffic
-  signals with stop lines and bus obedience (2026-12-02); signals on quiet residential
-  streets stay unsignalised by design.
+- Traffic lights stand on crossings' islands alone (2026-12-24,
+  [log](../logs/2026-12-24-traffic-lights-at-crossings.md)). A street too narrow for an island,
+  a lone one-way street and a junction no mapped footway crosses have none.
 - Their light on the ground is the lamp light map's, which only the cinematic tier bakes;
   on the performance tier a board glows but throws no pool. Their glow, and the traffic
   signals' halos and pools, compile their programs at the first dusk, not in the warm-up
   (both start hidden, as the lamp halos do).
-- The signals' road throws are flat quads 8 cm over the ground the mast stands on. Where
-  the carriageway is lifted more than that over its verge (a deck, a ramp), the throw is
-  under the road and does not show; a throw over a kerb lies flat through the kerb's step.
-- A junction's walk signals have no crossing painted between them: the zebra planner
-  (`roadCrossings.ts`) places crossings where a mapped footway meets a street, and does
-  not know about the junction's signal search.
-- The far-side and island heads are not read by the bus (`busCorridor.ts` finds its
-  signals itself, without islands), which needs none of them to stop correctly.
 - With the neon off, the shopfronts' own fascia lettering is the only signage, dimmed
   and broken on purpose. Turning neon back on is `DEFAULT_WORLD_FEATURES.neonSigns`.
 - The music starts at the first press anywhere, not with the film itself, because the
