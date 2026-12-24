@@ -62,13 +62,6 @@ const captured: {
   onArea?: (area: string) => void;
   onFps?: (fps: number, qualityScale: number) => void;
   onSpeed?: (speed: number) => void;
-  onNearby?: (items: Array<{
-    name: string;
-    category: string;
-    detail?: string;
-    distance: number;
-    direction: string;
-  }>) => void;
 } = {};
 
 const runtime = {
@@ -123,6 +116,7 @@ const runtime = {
   setEnterButton: vi.fn(),
   setExitBusButton: vi.fn(),
   setTalkButton: vi.fn(),
+  setPlaceTags: vi.fn(),
   setPhonePickupAvailable: vi.fn(),
   setFlashlight: vi.fn(),
   // The runtime announces the close rather than leaving App to assume it.
@@ -184,7 +178,6 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onArea: NonNullable<typeof captured.onArea>;
     onFps: NonNullable<typeof captured.onFps>;
     onSpeed: NonNullable<typeof captured.onSpeed>;
-    onNearby: NonNullable<typeof captured.onNearby>;
   }) => {
     captured.deferOpeningRide = options.deferOpeningRide;
     captured.startPlace = options.startPlace;
@@ -211,7 +204,6 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     captured.onArea = options.onArea;
     captured.onFps = options.onFps;
     captured.onSpeed = options.onSpeed;
-    captured.onNearby = options.onNearby;
     return runtime;
   }),
 }));
@@ -2074,39 +2066,16 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
     expect(screen.getByRole('button', { name: 'Freecam' })).toHaveAttribute('aria-pressed', 'true');
   });
-  it('does not name the street you are on again among the places near it', () => {
+  it('gives the runtime empty place tags, shown with the HUD and the nearby setting', () => {
     render(<App />);
+    const tags = runtime.setPlaceTags.mock.lastCall?.[0] as HTMLElement;
+    expect(tags.querySelectorAll('[data-place-tag]')).toHaveLength(3);
+    expect(tags.hidden).toBe(true);
     revealHud();
-    act(() => {
-      captured.onArea?.('Götgatan');
-      captured.onNearby?.([
-        { name: 'Götgatan', category: 'Road', distance: 5, direction: 'ahead' },
-        { name: 'Medborgarplatsen', category: 'POI', distance: 60, direction: 'left' },
-        { name: 'Folkoperan', category: 'POI', distance: 120, direction: 'right' },
-      ]);
-    });
-    expect(screen.getByText('Medborgarplatsen · Folkoperan')).toBeInTheDocument();
-  });
-
-  it('announces the current area and only the two nearest places, with no panel around them', () => {
-    render(<App />);
-    revealHud();
-    act(() => {
-      captured.onArea?.('Österlånggatan');
-      captured.onNearby?.([
-        { name: 'Storkyrkan', category: 'POI', distance: 40, direction: 'ahead' },
-        { name: 'Stortorget', category: 'POI', distance: 90, direction: 'left' },
-        { name: 'Kungliga slottet', category: 'POI', distance: 210, direction: 'behind' },
-      ]);
-    });
-
-    expect(screen.getByText('Österlånggatan')).toBeInTheDocument();
-    expect(screen.getByText(/Storkyrkan/)).toBeInTheDocument();
-    // Third and beyond are dropped: this is a glance, not a list.
-    expect(screen.queryByText(/Kungliga slottet/)).not.toBeInTheDocument();
-    // No heading, no close button, no distances — the old boxed panel had all three.
-    expect(screen.queryByText('NEARBY')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Hide nearby information' })).not.toBeInTheDocument();
+    expect(tags.hidden).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Show nearby information' }));
+    expect(tags.hidden).toBe(true);
   });
 
   it('lets each announcement go rather than parking it over the world', () => {
