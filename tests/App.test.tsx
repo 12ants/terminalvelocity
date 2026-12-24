@@ -9,7 +9,7 @@ import { isDevModeEnabled } from '@/game/devMode';
 import { clearLog } from '@/game/gameLogger';
 import { createTerminalVelocityRuntime } from '@/game/terminalVelocityRuntime';
 import { BALL, PLAYER_FORMS } from '@/game/gameplayConfig';
-import { START_LOCATION } from '@/game/config';
+import { START_LOCATION, START_PLACE } from '@/game/config';
 import maplibregl from 'maplibre-gl';
 import { USER_SETTINGS_STORAGE_KEY } from '@/game/userSettings';
 import { markStraightToIntro } from '@/game/titleScreen';
@@ -31,6 +31,7 @@ type CameraMode = 'chase' | 'cinematic' | 'freecam';
 // when a bus reaches the end of its path.
 const captured: {
   deferOpeningRide?: boolean;
+  startPlace?: { lng: number; lat: number };
   onStatus?: (status: {
     source: 'maplibre';
     phase: 'loading' | 'ready' | 'error';
@@ -177,6 +178,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     initialInventory?: Inventory;
     initialStamina?: { max: number; collected: readonly number[] };
     deferOpeningRide?: boolean;
+    startPlace?: { lng: number; lat: number };
     onStatus: NonNullable<typeof captured.onStatus>;
     onArea: NonNullable<typeof captured.onArea>;
     onFps: NonNullable<typeof captured.onFps>;
@@ -184,6 +186,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onNearby: NonNullable<typeof captured.onNearby>;
   }) => {
     captured.deferOpeningRide = options.deferOpeningRide;
+    captured.startPlace = options.startPlace;
     captured.onStatus = options.onStatus;
     captured.onMode = options.onMode;
     captured.onCameraMode = options.onCameraMode;
@@ -370,17 +373,33 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'World settings' })).not.toBeInTheDocument();
   });
 
-  it('opens on the title screen with NEW GAME first, and plays the intro only once NEW GAME starts it', () => {
+  it('opens on the title screen on Djurgården with NEW GAME first, which reloads into the intro', () => {
     showTitle();
     render(<App />);
     // Held back: no bus, no film, until NEW GAME asks the runtime for them.
     expect(captured.deferOpeningRide).toBe(true);
+    expect(captured.startPlace).toEqual(START_PLACE);
     showWorld();
     const title = screen.getByRole('navigation', { name: 'Title' });
     const shown = within(title).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
     expect(shown).toEqual(['New game', 'Load game', 'Map', 'Multiplayer', 'Settings']);
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
     fireEvent.click(within(title).getByRole('button', { name: 'New game' }));
+    // The bus leaves from Nacka, which is not the world behind the title: the next page's.
+    expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBe('1');
+    expect(runtime.startOpeningRide).not.toHaveBeenCalled();
+  });
+
+  it('starts the intro where it is when storage refuses to say so to a reload', () => {
+    showTitle();
+    render(<App />);
+    showWorld();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    } finally {
+      setItem.mockRestore();
+    }
     expect(runtime.startOpeningRide).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
     // The film comes up once the ride has boarded, with nothing over it to press.
@@ -392,13 +411,15 @@ describe('App', () => {
   it('boards the intro at once on the reload START OVER makes', () => {
     render(<App />);
     expect(captured.deferOpeningRide).toBe(false);
+    // Where the bus leaves from: the origin.
+    expect(captured.startPlace).toBeUndefined();
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
   });
 
   it('pauses the player behind the title screen', () => {
     showTitle();
     render(<App />);
-    showWorld();
+    holdFilm();
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(true);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(false);
@@ -471,6 +492,7 @@ describe('App', () => {
     expect(screen.getByTestId('title-backdrop')).not.toHaveClass('is-gone');
     expect(screen.getByTestId('opening-veil')).toHaveClass('is-lifted');
     showWorld();
+    holdFilm();
     expect(document.querySelector('.world-curtain')).toBeNull();
     expect(screen.getByTestId('title-backdrop')).not.toHaveClass('is-gone');
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
@@ -520,10 +542,10 @@ describe('App', () => {
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
   });
 
-  it('waits for the world before NEW GAME or MAP can be taken', () => {
+  it('waits for the world before MAP can be taken, and not for NEW GAME, which loads its own', () => {
     showTitle();
     render(<App />);
-    expect(screen.getByRole('button', { name: 'New game' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'New game' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Map' })).toBeDisabled();
     showWorld();
     expect(screen.getByRole('button', { name: 'Map' })).toBeEnabled();
@@ -1304,7 +1326,8 @@ describe('App', () => {
     showTitle();
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
-    expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBeNull();
+    // Reloaded into the intro with the save as it was, not erased.
+    expect(localStorage.getItem(INVENTORY_SAVE_STORAGE_KEY)).not.toBeNull();
   });
 
   it('plays what the fight makes heard, unlocked by a press, and not once switched off', () => {

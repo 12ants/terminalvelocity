@@ -39,6 +39,22 @@ export const START_LOCATION = {
 export const START_LOCATION_NAME = 'Nacka';
 
 /**
+ * Where the player stands when the game opens on its title, and so where a road trip starts:
+ * open grass on Djurgården, with trees round it, a path beside it and a road close by.
+ * NEW GAME is the exception: its bus leaves from START_LOCATION (OPENING_RIDE), whose
+ * world it loads instead.
+ *
+ * A place and not an origin: it is played from START_LOCATION's frame like the rest of
+ * Stockholm, so moving it moves nothing else.
+ *
+ * Picked to be sparse, which is also what makes it quick: no building within 200m and some
+ * thirty within 450m. `tests/game/startPlace.test.ts` holds it to that on the shipped tiles.
+ */
+export const START_PLACE = { lng: 18.13032, lat: 59.3266 } as const;
+
+export const START_PLACE_NAME = 'Djurgården';
+
+/**
  * The ride the game opens on: west through Nacka toward the city to Ryssbergen, ending
  * about 200m from the bonfire camp. The destination is unchanged — only the departure
  * moved, so the story arrives where it always did.
@@ -95,5 +111,6 @@ export const TELEPORT_LOCATIONS = [
   // Beside the phone lying on the plaza (phonePickup.ts), on open paving. The old point,
   // 18.0652 59.3326, was the middle of the fountain round the obelisk.
   { label: 'Sergels Torg', lng: 18.064672, lat: 59.332438 },
-  { label: 'Djurgården', lng: 18.1356, lat: 59.3266 },
+  // The very point the game opens on, so that both are the one precomputed area.
+  { label: START_PLACE_NAME, lng: START_PLACE.lng, lat: START_PLACE.lat },
 ] as const;
