@@ -244,6 +244,9 @@ export interface WorldData {
    * planned with it at deploy are matched to (roads/surfaceBake.ts). Absent on any other. */
   areaId?: string;
   roads: WorldRoad[];
+  /** The footways left out of `roads` by the world settings (worldGeneration.ts), for where
+   * they cross a street. Absent is none. */
+  hiddenWalks?: WorldRoad[];
   buildings: WorldBuilding[];
   water: WorldArea[];
   parks: WorldArea[];

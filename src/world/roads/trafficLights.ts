@@ -1,12 +1,6 @@
 /**
- * Signalised junctions: where to put them, what colour each head is showing right now,
- * and the instanced geometry that draws them.
- *
- * Nothing in the source data says "this junction has lights" — OpenMapTiles drops the
- * `highway=traffic_signals` nodes entirely, and even raw OSM only tags a fraction of
- * them. So the junctions are *found* from the road network instead: a place where a
- * major road meets another road is one, which is close enough to the real distribution
- * that a drive across town passes lights roughly where it should.
+ * Traffic lights: what colour each head is showing right now, and the instanced geometry that
+ * draws them. Where they stand is crossingSignals.ts's.
  *
  * The cycle is pure arithmetic over a shared clock (resolveSignalAspect) rather than per
  * junction state, so nothing has to be ticked, nothing drifts, and a junction that was
@@ -15,21 +9,17 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-import { createSpatialGrid } from '@/world/spatialGrid';
 import { withGroundSurfacePull } from '@/world/render/depthBias';
-import { getRoadFamily } from './roadStyle';
-import type { DrivingSide } from './drivingSide';
-import type { LocalPoint, WorldRoad } from '@/world/types';
+import type { LocalPoint } from '@/world/types';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import { LAMP_HALO_MIN_SCREEN, LAMP_HALO_RENDER_ORDER } from '@/world/props/lampHalos';
-import { isPointOnAnyRoad } from './roadClearance';
+import type { LampLightSource } from '@/world/props/lampLightMap';
 import type { StopLine } from './roadMarkings';
 import { wrapAngle } from '@/world/angle';
-import { ISLAND_LAMP_OFFSET } from './crossingIslands';
 
 type SignalAspect = 'red' | 'amber' | 'green';
 
-/** One signal head, controlling one approach into one junction or zebra crossing. */
+/** One mast on a crossing's refuge island, with a head for each direction of traffic. */
 export interface TrafficSignal {
   /** Stable prop id matching registerWorldProps.ts, assigned when the street layer finalizes signals. */
   id?: string;
@@ -37,23 +27,20 @@ export interface TrafficSignal {
   z: number;
   /** Height of the surface the mast stands on — see BusStopPlacement's own `y`. */
   y?: number;
-  /** Yaw the head faces: back down its own approach, at the driver waiting on it. */
+  /** Yaw of the front head, along the street; the other faces back the other way. */
   yaw: number;
-  /** Which of the junction's two opposed phases this approach belongs to. The two
-   * groups are exactly half a cycle apart, which is what makes crossing traffic red
-   * while this approach is green. */
-  group: 0 | 1;
+  /** At a junction, which of its two opposed phases this street runs in: exactly half a
+   * cycle apart, which is what makes crossing traffic red while this street is green.
+   * Absent at a crossing on its own, which runs its own cycle. */
+  group?: 0 | 1;
   /** Seconds this junction's cycle is shifted by, so neighbouring junctions don't all
    * change together. Derived from position, so it is stable across rebuilds. */
   offsetSeconds: number;
-  /** Junction signal (default) or mid-block zebra crossing signal. */
-  kind?: 'junction' | 'crossing';
-  /** A crossing's mast on the refuge island halfway across it, which carries a head for
-   * each direction of traffic (hasFarSideHead). */
-  island?: boolean;
+  /** The lines traffic waits at for it, one for each approach it controls. */
+  stops: readonly StopLine[];
 }
 
-/** One pedestrian red/green head on a kerb at a signalised zebra crossing. */
+/** One pedestrian red/green head on a crossing's refuge island. */
 export interface PedestrianSignal {
   id?: string;
   x: number;
@@ -113,7 +100,7 @@ function vehicleTiming(phase: number, green: number, amber: number): AspectTimin
 }
 
 function signalAspectTiming(signal: TrafficSignal, timeSeconds: number): AspectTiming<SignalAspect> {
-  return signal.kind === 'crossing'
+  return signal.group === undefined
     ? vehicleTiming(crossingCyclePhase(signal.offsetSeconds, timeSeconds), CROSSING_VEHICLE_GREEN_SECONDS, CROSSING_VEHICLE_AMBER_SECONDS)
     : vehicleTiming(groupPhase(signal.offsetSeconds, signal.group, timeSeconds), SIGNAL_GREEN_SECONDS, SIGNAL_AMBER_SECONDS);
 }
@@ -156,375 +143,24 @@ function pedestrianAspectTiming(
   return { aspect: 'red', previous: 'green', age: sinceWalk >= 0 ? sinceWalk : sinceWalk + SIGNAL_CYCLE_SECONDS };
 }
 
-/** Grid cell size for the "do these roads meet here" test. A little wider than a large
- * junction so the several vertices a junction is drawn with land in one cell, and far
- * narrower than the spacing between real junctions. */
-const JUNCTION_CELL = 14;
-/** Spacing of the points a road is tested at. Half a cell, so a road cannot step over a
- * cell without leaving a sample in it. */
-const JUNCTION_SAMPLE = JUNCTION_CELL / 2;
-/** Junctions closer than this are the same junction seen twice — real signalised
- * crossings in a city centre are rarely closer together than a short block. */
-const MIN_JUNCTION_SPACING = 90;
-/**
- * What makes a junction big enough to be worth signalling.
- *
- * Two major roads crossing is the clearest case and the one every driver recognises. The
- * second case covers the real T-junction where a main road is joined by a substantial
- * side street: still a major, but crossed by something that is at least a proper
- * two-lane carriageway rather than a service road or a driveway.
- *
- * Signalling every place a major met anything at all — the previous rule — put a full
- * set of four heads on every parking entrance and back lane off a main road, which is
- * both wrong and the single densest piece of street furniture in the world.
- */
-const BIG_JUNCTION_CROSS_WIDTH = 9;
-/** How far back from the junction centre a head stands. Roughly where a mast sits on a
- * real two-lane approach. */
-const ARM_SETBACK = 9;
-/** Clearance beyond the approach's own paved edge before planting a mast — the actual
- * side offset is this plus the approach's own half-width, since a fixed offset (the
- * previous approach) sat inside the carriageway on anything wider than an 11m road,
- * which a trunk or motorway approach is. */
-const ARM_SIDE_CLEARANCE = 1.6;
-/** Two approaches whose axes are within this angle are the same street, not a crossing.
- * 35 degrees: a real junction can be well off square, but not nearly parallel. */
-const MIN_AXIS_SEPARATION = 0.61;
-
-/** One road's tangent through a junction cell, the width to clear it by, and whether it
- * is a main road — which is what decides if the junction is big enough to signal. */
-interface JunctionAxis {
-  yaw: number;
-  width: number;
-  major: boolean;
-}
-
-interface JunctionCell {
-  sumX: number;
-  sumZ: number;
-  count: number;
-  /** One entry per distinct road passing through, keyed by road id — a road that
-   * wanders through several vertices only votes once. */
-  axes: Map<string, JunctionAxis>;
-  majors: number;
-}
-
-/** Angle between two undirected axes, folded into 0..PI/2 — a street and the same
- * street reversed are one axis, not two. */
-function axisSeparation(a: number, b: number): number {
-  const delta = Math.abs(a - b) % Math.PI;
-  return Math.min(delta, Math.PI - delta);
-}
-
-/**
- * Integer cell coordinates are offset by this before forming a key, so the key cannot
- * collide while `|cell| < CELL_KEY_OFFSET` — at JUNCTION_CELL meters a cell, thousands of
- * kilometres either side of the origin. A string key cost an allocation per 7m sample of
- * every road in range, tens of thousands of them per rebuild; and a plain `x * K + z`
- * would collide as soon as `z` went negative.
- */
-const CELL_KEY_OFFSET = 1 << 20;
-const CELL_KEY_STRIDE = CELL_KEY_OFFSET * 2;
-
-/** Roads voxelised between two yields of the sliced search. */
-const ROADS_PER_YIELD = 48;
-/** Junction candidates tested between two yields: each tests four heads against the road
- * grid. */
-const CANDIDATES_PER_YIELD = 64;
-
-/** Deterministic 0..1 from a junction's own position, for its cycle offset. */
-function positionSeed(x: number, z: number): number {
-  const hash = Math.imul(Math.round(x * 4) | 0, 374_761_393) ^ Math.imul(Math.round(z * 4) | 0, 668_265_263);
-  return ((hash >>> 0) % 10_007) / 10_007;
-}
-
-/**
- * Finds signalised junctions in a road network and returns one head per approach.
- *
- * Roads are voxelised onto a coarse grid; a cell holding vertices from two or more
- * distinct roads, at least one of them a major road, is a junction. The cells are then
- * taken busiest-first and thinned by distance, so a big multi-way junction drawn as a
- * cluster of cells yields one set of lights rather than five overlapping sets, and a
- * `limit` cut costs the quietest junctions rather than an arbitrary slice.
- *
- * A generator for the world build, where a district's worth of roads is several frames'
- * slices of sampling; `findTrafficSignals` below runs it to the end in one call.
- */
-export function* findTrafficSignalsJob(roads: WorldRoad[], limit: number, side: DrivingSide = 'right'): Generator<void, TrafficSignal[], void> {
-  return (yield* findSignalJunctionsJob(roads, limit, side)).signals;
-}
-
-/** A signalled junction as the search found it: what its walk signals are laid out from. */
-export interface SignalJunction {
-  x: number;
-  z: number;
-  offsetSeconds: number;
-  /** The two crossing streets, in vehicle-group order: `axes[g]` runs in phase `g`. */
-  axes: readonly [{ yaw: number; width: number }, { yaw: number; width: number }];
-}
-
-/** findTrafficSignalsJob with the junctions its heads belong to. */
-export function* findSignalJunctionsJob(
-  roads: WorldRoad[],
-  limit: number,
-  side: DrivingSide = 'right',
-): Generator<void, { signals: TrafficSignal[]; junctions: SignalJunction[] }, void> {
-  const junctions: SignalJunction[] = [];
-  if (limit <= 0) return { signals: [], junctions };
-  const cells = new Map<number, JunctionCell>();
-
-  for (let roadIndex = 0; roadIndex < roads.length; roadIndex += 1) {
-    if (roadIndex > 0 && roadIndex % ROADS_PER_YIELD === 0) yield;
-    const road = roads[roadIndex];
-    const family = getRoadFamily(road.kind);
-    if (family === 'path') continue;
-    // A bridge or a tunnel crosses whatever it meets at another level, so a crossing with
-    // one is no junction. Sampled like any road, a bridge over a main road put signal masts
-    // on the ground under its deck, and the bus, which reads its route's signals from this
-    // same search, stopped on the bridge for a red light below it.
-    if (road.structure === 'bridge' || road.structure === 'tunnel') continue;
-    const points = road.points;
-    for (let index = 0; index < points.length - 1; index += 1) {
-      const a = points[index];
-      const b = points[index + 1];
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const length = Math.hypot(dx, dz);
-      if (length < 1e-6) continue;
-      const yaw = Math.atan2(dx, dz);
-      // Sampled along the segment, not just at its ends: two ways that cross without
-      // sharing a node — a bridge-free crossing in the source data, or any road drawn
-      // as a single straight line through a junction — are still a junction on the
-      // ground, and a vertex-only scan misses every one of them.
-      const steps = Math.ceil(length / JUNCTION_SAMPLE);
-      for (let step = 0; step <= steps; step += 1) {
-        const t = (step / steps) * length;
-        const x = a.x + (dx / length) * t;
-        const z = a.z + (dz / length) * t;
-        const column = Math.round(x / JUNCTION_CELL);
-        const row = Math.round(z / JUNCTION_CELL);
-        // Outside the key's range two far-apart cells would share one key (or a NaN
-        // coordinate would make one); no junction is out there to find anyway.
-        if (!(Math.abs(column) < CELL_KEY_OFFSET && Math.abs(row) < CELL_KEY_OFFSET)) continue;
-        const key = (row + CELL_KEY_OFFSET) * CELL_KEY_STRIDE + (column + CELL_KEY_OFFSET);
-        let cell = cells.get(key);
-        if (!cell) {
-          cell = { sumX: 0, sumZ: 0, count: 0, axes: new Map(), majors: 0 };
-          cells.set(key, cell);
-        }
-        cell.sumX += x;
-        cell.sumZ += z;
-        cell.count += 1;
-        if (cell.axes.has(road.id)) continue;
-        cell.axes.set(road.id, { yaw, width: road.width, major: family === 'major' });
-        if (family === 'major') cell.majors += 1;
-      }
-    }
-  }
-
-  // Busiest first, and "busy" now leads with how many main roads meet here rather than
-  // how many roads of any kind do: with a limit on how many junctions get lights, the
-  // ones that keep them should be the big crossings, not a cluster of back lanes that
-  // happen to converge.
-  const candidates = [...cells.values()]
-    .filter((cell) => cell.axes.size >= 2 && cell.majors >= 1)
-    .sort((a, b) => (b.majors - a.majors) || (b.axes.size - a.axes.size) || (b.count - a.count));
-  yield;
-
-  const signals: TrafficSignal[] = [];
-  const placed: Array<{ x: number; z: number }> = [];
-  const spacingSq = MIN_JUNCTION_SPACING * MIN_JUNCTION_SPACING;
-
-  for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
-    if (candidateIndex > 0 && candidateIndex % CANDIDATES_PER_YIELD === 0) yield;
-    const cell = candidates[candidateIndex];
-    if (signals.length + 4 > limit) break;
-    const x = cell.sumX / cell.count;
-    const z = cell.sumZ / cell.count;
-    if (placed.some((site) => (site.x - x) ** 2 + (site.z - z) ** 2 < spacingSq)) continue;
-
-    // Two crossing axes make the two phases. A cell whose roads all run the same way is
-    // a road splitting or a pair of parallel carriageways, not a junction.
-    //
-    // The main road is always the primary, and the crossing arm has to be substantial in
-    // its own right — another major, or at least a full two-lane carriageway. Both are
-    // taken widest-first so a junction where a main road meets several side streets is
-    // signalled across the biggest of them rather than whichever the data listed first.
-    const axes = [...cell.axes.values()].sort((a, b) => b.width - a.width);
-    const primary = axes.find((axis) => axis.major);
-    if (primary == null) continue;
-    const secondary = axes.find((axis) => (
-      axis !== primary
-      && (axis.major || axis.width >= BIG_JUNCTION_CROSS_WIDTH)
-      && axisSeparation(axis.yaw, primary.yaw) >= MIN_AXIS_SEPARATION
-    ));
-    if (secondary == null) continue;
-
-    const offsetSeconds = positionSeed(x, z) * SIGNAL_CYCLE_SECONDS;
-    const heads: TrafficSignal[] = [];
-    for (const [group, axis] of [[0, primary], [1, secondary]] as const) {
-      // On the near side of the traffic it stops: its right where traffic keeps right.
-      // Along (dirZ, -dirX), the traffic's left, they all stood on the far kerb, as
-      // left-hand traffic has them, Stockholm's included.
-      const sideOffset = (axis.width / 2 + ARM_SIDE_CLEARANCE) * (side === 'right' ? -1 : 1);
-      // Both directions of travel along the axis, each with its own head.
-      for (const facing of [axis.yaw, axis.yaw + Math.PI]) {
-        const dirX = Math.sin(facing);
-        const dirZ = Math.cos(facing);
-        heads.push({
-          // Back from the centre along the approach, and out past its own paved edge.
-          x: x - dirX * ARM_SETBACK + dirZ * sideOffset,
-          z: z - dirZ * ARM_SETBACK - dirX * sideOffset,
-          // Facing back at the traffic it stops, which is the reverse of its approach.
-          yaw: Math.atan2(-dirX, -dirZ),
-          group,
-          offsetSeconds,
-        });
-      }
-    }
-    // A multi-way junction or a road curving through the cell can still put a head back
-    // on pavement even with a width-aware offset; skip the whole junction rather than
-    // draw a partial set — it just reads as one of the many real junctions with no
-    // lights, not as broken geometry.
-    if (heads.some((head) => isPointOnAnyRoad(head.x, head.z, roads, 0))) continue;
-
-    placed.push({ x, z });
-    signals.push(...heads);
-    junctions.push({
-      x, z, offsetSeconds,
-      axes: [{ yaw: primary.yaw, width: primary.width }, { yaw: secondary.yaw, width: secondary.width }],
-    });
-  }
-  return { signals, junctions };
-}
-
-/** Clearance from the paved edge of the street crossed to a walk signal's pole. */
-const JUNCTION_PED_KERB_CLEARANCE = 0.9;
-/** How far out from the edge of the other street a junction's crossing is painted: the
- * crossings sit just outside the box the two streets share. */
-const JUNCTION_CROSSING_SETBACK = 2;
-/** The pole stands beside the crossing, not in it: this far either side along the street. */
-const JUNCTION_PED_ALONG = 1.3;
-/** Nearer than this to a vehicle mast and the two would stand in each other. */
-const JUNCTION_PED_MAST_CLEARANCE = 1.4;
-
-/**
- * Walk signals for signalled junctions: a head at each end of the crossing over every arm,
- * each facing the walkers on the far kerb, and walking with the street the crossing runs
- * alongside (`junctionGroup`). A crossing whose two ends cannot both stand clear of the
- * roads, the vehicle masts and whatever `canPlace` rules out is left without heads rather
- * than given one: a single head looks across at nothing.
- */
-export function* junctionPedestrianSignalsJob(
-  junctions: readonly SignalJunction[],
-  vehicleHeads: readonly TrafficSignal[],
-  roads: WorldRoad[],
-  limit: number,
-  canPlace?: (x: number, z: number) => boolean,
-): Generator<void, PedestrianSignal[], void> {
-  const signals: PedestrianSignal[] = [];
-  const mastClearSq = JUNCTION_PED_MAST_CLEARANCE * JUNCTION_PED_MAST_CLEARANCE;
-  const clear = (px: number, pz: number) => !isPointOnAnyRoad(px, pz, roads, 0)
-    && !vehicleHeads.some((head) => (head.x - px) ** 2 + (head.z - pz) ** 2 < mastClearSq)
-    && !signals.some((head) => (head.x - px) ** 2 + (head.z - pz) ** 2 < mastClearSq)
-    && (!canPlace || canPlace(px, pz));
-  for (let junctionIndex = 0; junctionIndex < junctions.length; junctionIndex += 1) {
-    if (junctionIndex > 0) yield;
-    const junction = junctions[junctionIndex];
-    for (const crossed of [0, 1] as const) {
-      const axis = junction.axes[crossed];
-      const other = junction.axes[1 - crossed];
-      const walksWith = (1 - crossed) as 0 | 1;
-      const dirX = Math.sin(axis.yaw);
-      const dirZ = Math.cos(axis.yaw);
-      // Across the street, to its right-hand edge.
-      const acrossX = dirZ;
-      const acrossZ = -dirX;
-      // Out along the crossed street by the other's half-width, measured square to it: an
-      // off-square junction puts the other street's edge further out along this one.
-      const sin = Math.max(0.5, Math.abs(Math.sin(axis.yaw - other.yaw)));
-      const out = other.width / 2 / sin + JUNCTION_CROSSING_SETBACK;
-      const lateral = axis.width / 2 + JUNCTION_PED_KERB_CLEARANCE;
-      for (const arm of [1, -1]) {
-        if (signals.length + 2 > limit) return signals;
-        const ends: PedestrianSignal[] = [];
-        for (const kerb of [1, -1]) {
-          // Beyond the crossing first, else on the junction side of it, else a little
-          // further back from the kerb.
-          let spot: { x: number; z: number } | null = null;
-          for (const [along, extra] of [[JUNCTION_PED_ALONG, 0], [-JUNCTION_PED_ALONG, 0], [JUNCTION_PED_ALONG, 0.5]]) {
-            const px = junction.x + dirX * arm * (out + along) + acrossX * kerb * (lateral + extra);
-            const pz = junction.z + dirZ * arm * (out + along) + acrossZ * kerb * (lateral + extra);
-            if (clear(px, pz)) {
-              spot = { x: px, z: pz };
-              break;
-            }
-          }
-          if (!spot) break;
-          ends.push({
-            x: spot.x,
-            z: spot.z,
-            yaw: Math.atan2(-acrossX * kerb, -acrossZ * kerb),
-            offsetSeconds: junction.offsetSeconds,
-            junctionGroup: walksWith,
-          });
-        }
-        if (ends.length === 2) signals.push(...ends);
-      }
-    }
-  }
-  return signals;
-}
-
-/** The junctions' walk signals in one call, for tests. */
-export function junctionPedestrianSignals(
-  junctions: readonly SignalJunction[],
-  vehicleHeads: readonly TrafficSignal[],
-  roads: WorldRoad[],
-  limit: number,
-  canPlace?: (x: number, z: number) => boolean,
-): PedestrianSignal[] {
-  const job = junctionPedestrianSignalsJob(junctions, vehicleHeads, roads, limit, canPlace);
-  let step = job.next();
-  while (!step.done) step = job.next();
-  return step.value;
-}
-
-/** The whole search in one call, for the bus corridor and anything else that needs the
- * signals before it can go on. One implementation, so the world build and a route can
- * never disagree about where the lights are. */
-export function findTrafficSignals(roads: WorldRoad[], limit: number, side: DrivingSide = 'right'): TrafficSignal[] {
-  const job = findTrafficSignalsJob(roads, limit, side);
-  let step = job.next();
-  while (!step.done) step = job.next();
-  return step.value;
-}
-
-/** Where a route crosses a signalised approach, and how far along the route that is. */
+/** A stop line on a route, how far along it, and the light traffic waits for there. */
 export interface RouteSignalStop {
   traveledMeters: number;
   signal: TrafficSignal;
 }
 
-/** How close a signal head must sit to a route leg, and how closely that leg's heading
- * must line up with the approach the head controls, to count as "this route passes
- * through this signal". The axis tolerance is comfortably under MIN_AXIS_SEPARATION, so
- * it can never accidentally match the crossing street's head instead of this one's — the
- * two are at least that far apart by construction. */
-const ROUTE_SIGNAL_TOLERANCE = 12;
-const ROUTE_SIGNAL_AXIS_TOLERANCE = 0.4;
+/** How close to a stop line a route leg must run, and how closely their headings must agree,
+ * for the route to be the traffic that waits at it. The route follows the street's own
+ * centreline, where the line is measured from, so a few metres is only for its smoothing. */
+const ROUTE_STOP_TOLERANCE = 5;
+const ROUTE_STOP_AXIS_TOLERANCE = 0.4;
 
-/**
- * Every point along `path` where it passes a signal head facing the direction of
- * travel there, in the order the route reaches them. A head only matches the leg whose
- * heading it actually faces — the opposing head on the same physical approach faces the
- * other way and simply never lines up with any leg of a route travelling this direction,
- * so there is no risk of matching the wrong one of a pair that shares a position.
- */
-export function findRouteSignalStops(path: LocalPoint[], signals: TrafficSignal[]): RouteSignalStop[] {
+/** Every stop line `path` comes up to, in the order it reaches them. A line only takes the
+ * leg heading its own way: the other direction's lies on the crossing's far side. */
+export function findRouteSignalStops(path: LocalPoint[], signals: readonly TrafficSignal[]): RouteSignalStop[] {
   if (path.length < 2 || !signals.length) return [];
   const stops: RouteSignalStop[] = [];
-  const matched = new Set<TrafficSignal>();
+  const matched = new Set<StopLine>();
   let cumulative = 0;
   for (let index = 1; index < path.length; index += 1) {
     const from = path[index - 1];
@@ -534,19 +170,15 @@ export function findRouteSignalStops(path: LocalPoint[], signals: TrafficSignal[
     const legLength = Math.hypot(dx, dz);
     if (legLength > 0) {
       const heading = Math.atan2(dx, dz);
-      for (const head of signals) {
-        if (matched.has(head)) continue;
-        // A head faces back at the traffic it stops (see TrafficSignal.yaw), so the
-        // approach it controls runs the reverse of where the head itself points.
-        const approachHeading = wrapAngle(head.yaw + Math.PI);
-        if (Math.abs(wrapAngle(approachHeading - heading)) > ROUTE_SIGNAL_AXIS_TOLERANCE) continue;
-        const t = Math.min(1, Math.max(0, ((head.x - from.x) * dx + (head.z - from.z) * dz) / (legLength * legLength)));
-        const px = from.x + dx * t;
-        const pz = from.z + dz * t;
-        const distanceSq = (head.x - px) ** 2 + (head.z - pz) ** 2;
-        if (distanceSq > ROUTE_SIGNAL_TOLERANCE ** 2) continue;
-        matched.add(head);
-        stops.push({ traveledMeters: cumulative + t * legLength, signal: head });
+      for (const signal of signals) {
+        for (const line of signal.stops) {
+          if (matched.has(line)) continue;
+          if (Math.abs(wrapAngle(Math.atan2(line.dirX, line.dirZ) - heading)) > ROUTE_STOP_AXIS_TOLERANCE) continue;
+          const t = Math.min(1, Math.max(0, ((line.x - from.x) * dx + (line.z - from.z) * dz) / (legLength * legLength)));
+          if (Math.hypot(line.x - from.x - dx * t, line.z - from.z - dz * t) > ROUTE_STOP_TOLERANCE) continue;
+          matched.add(line);
+          stops.push({ traveledMeters: cumulative + t * legLength, signal });
+        }
       }
     }
     cumulative += legLength;
@@ -576,8 +208,10 @@ export function nextBlockingSignalStop(
 export interface TrafficLightBatch {
   group: THREE.Group;
   /** Repaints only the heads whose aspect actually changed since the last call, so the
-   * steady state costs one comparison per head and no GPU traffic at all. */
-  update(timeSeconds: number): void;
+   * steady state costs one comparison per head and no GPU traffic at all. `onChange` is
+   * told of each mast whose colour is another than it last was, for the light it casts
+   * (lampLightMap.ts). */
+  update(timeSeconds: number, onChange?: (signal: TrafficSignal) => void): void;
   /** Brings the lit lenses, their glow and the light they throw up at dusk (0..1). */
   setNight(nightFactor: number): void;
   /** Switches one signal head on or off when knocked over. */
@@ -614,21 +248,12 @@ const SIGNAL_HALO_RADIUS = 0.8;
 /** How far the glow is drawn toward the camera from the lens, so the lens's hood does not
  * hide its own core. */
 const SIGNAL_HALO_CLEARANCE = 0.25;
-/** The light a head throws onto the road in front of it at night: a wash of the colour it
- * is showing, from the foot of the mast out along its facing, down the approach to the
- * stop line and past it, narrow under the head and widening as it goes, as the beam of a
- * lens tilted down at the traffic falls on the road. */
-export const SIGNAL_THROW_LENGTH = 10;
-const SIGNAL_THROW_WIDTH = 5.4;
-/** From the mast to the throw's middle: it starts a little in front of the mast. */
-const SIGNAL_THROW_REACH = 0.4 + SIGNAL_THROW_LENGTH / 2;
+/** Where on the road a head's light is aimed, out from the mast (lampLightRig.ts). */
+const SIGNAL_LIGHT_REACH = 5;
 /** A walk signal's light: a small round pool at the kerb in front of it. */
 const PED_POOL_RADIUS = 1.6;
 const PED_POOL_REACH = 0.9;
 const PED_POOL_INTENSITY = 0.45;
-/** The far-side head faces into the junction, not down a lane; its light is the dimmer
- * wash a driver sees spilling across the box, not a second stop-line pool. */
-const FAR_SIDE_POOL_SCALE = 0.5;
 /** Clear of the ground and the road ribbons (which write no depth, and so do not hide it). */
 const SIGNAL_POOL_LIFT = 0.08;
 const SIGNAL_POOL_INTENSITY = 0.65;
@@ -651,19 +276,46 @@ const SIGNAL_LIT: Record<SignalAspect, THREE.Color> = {
 
 /**
  * The colour of the light a head casts at `timeSeconds`, into `target`: the aspect's,
- * crossed from the one before over SIGNAL_LIGHT_FADE_SECONDS. What the pool on the road and
- * the real light in the nearest heads (lampLightRig.ts) both show, so the two never
- * disagree for a frame.
+ * crossed from the one before over SIGNAL_LIGHT_FADE_SECONDS: what the real light in the
+ * nearest heads (lampLightRig.ts) shows.
  */
 export function signalLightColor(signal: TrafficSignal, timeSeconds: number, target: THREE.Color): THREE.Color {
   const timing = signalAspectTiming(signal, timeSeconds);
   return target.copy(SIGNAL_LIT[timing.previous]).lerp(SIGNAL_LIT[timing.aspect], fadeIn(timing.age));
 }
 
-/** Where a head's light comes from: the middle of its face, a hand's breadth out in front
- * of it so its own housing never shades what it lights. */
-export function signalLightPosition(signal: TrafficSignal): { x: number; y: number; z: number } {
-  const out = HEAD_FORWARD + HEAD_SPEC.depth / 2 + 0.25;
+/** A traffic light throws the colour it shows round its mast as a board does, longer along
+ * the street, which its two heads face, than across it. */
+export const SIGNAL_SPILL_RADIUS = 11;
+const SIGNAL_SPILL_ACROSS = 7;
+const SIGNAL_SPILL_INTENSITY = 0.9;
+/** The light a traffic light casts at `timeSeconds`, in the units of the lamp light map
+ * (lampLightMap.ts). */
+export function trafficSignalSpill(signal: TrafficSignal, timeSeconds: number): { r: number; g: number; b: number } {
+  // Without the fade: the map changes once a change.
+  const { r, g, b } = SIGNAL_LIT[resolveSignalAspect(signal, timeSeconds)];
+  return { r: r * SIGNAL_SPILL_INTENSITY, g: g * SIGNAL_SPILL_INTENSITY, b: b * SIGNAL_SPILL_INTENSITY };
+}
+
+/** A pool round each traffic light, in the colour it shows at `timeSeconds`; the binding's
+ * `recolor` changes it when the light does. */
+export function trafficSignalSpillSources(signals: readonly TrafficSignal[], timeSeconds: number): LampLightSource[] {
+  return signals.map((signal) => ({
+    ...(signal.id ? { id: signal.id } : {}),
+    x: signal.x,
+    z: signal.z,
+    y: signal.y ?? 0,
+    radius: SIGNAL_SPILL_RADIUS,
+    oval: { x: Math.sin(signal.yaw), z: Math.cos(signal.yaw), across: SIGNAL_SPILL_ACROSS },
+    ...trafficSignalSpill(signal, timeSeconds),
+  }));
+}
+
+/** Where the light of a mast's front head (`side` 1) or the one on its back (-1) comes from:
+ * the middle of its face, a hand's breadth out in front of it so its own housing never
+ * shades what it lights. */
+export function signalLightPosition(signal: TrafficSignal, side: number): { x: number; y: number; z: number } {
+  const out = (HEAD_FORWARD + HEAD_SPEC.depth / 2 + 0.25) * side;
   return {
     x: signal.x + Math.sin(signal.yaw) * out,
     y: (signal.y ?? 0) + HOUSING_Y,
@@ -671,12 +323,12 @@ export function signalLightPosition(signal: TrafficSignal): { x: number; y: numb
   };
 }
 
-/** Where on the ground a head's light is aimed: the middle of its throw. */
-export function signalLightAim(signal: TrafficSignal): { x: number; y: number; z: number } {
+/** Where on the ground that light is aimed: out over the lane it faces. */
+export function signalLightAim(signal: TrafficSignal, side: number): { x: number; y: number; z: number } {
   return {
-    x: signal.x + Math.sin(signal.yaw) * SIGNAL_THROW_REACH,
+    x: signal.x + Math.sin(signal.yaw) * SIGNAL_LIGHT_REACH * side,
     y: signal.y ?? 0,
-    z: signal.z + Math.cos(signal.yaw) * SIGNAL_THROW_REACH,
+    z: signal.z + Math.cos(signal.yaw) * SIGNAL_LIGHT_REACH * side,
   };
 }
 
@@ -758,22 +410,9 @@ const SIGNAL_POOL_FRAGMENT_SHADER = `
   #include <common>
   #include <logdepthbuf_pars_fragment>
 
-  uniform float uThrow;
-
   void main() {
-    float pool;
-    if (uThrow > 0.5) {
-      // Along the throw: y is +1 at the mast's end of the quad, -1 at the far end.
-      float along = (1.0 - vPoolUv.y) * 0.5;
-      // Narrow under the head, widening to the quad's whole width at its far end.
-      float spread = mix(0.32, 1.0, sqrt(along));
-      float across = vPoolUv.x / spread;
-      pool = exp(-across * across * 2.4) * smoothstep(0.0, 0.1, along) * pow(1.0 - along, 1.5)
-        * max(1.0 - vPoolUv.x * vPoolUv.x, 0.0);
-    } else {
-      float r2 = dot(vPoolUv, vPoolUv);
-      pool = exp(-r2 * 3.0) * max(1.0 - r2, 0.0);
-    }
+    float r2 = dot(vPoolUv, vPoolUv);
+    float pool = exp(-r2 * 3.0) * max(1.0 - r2, 0.0);
     float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
     gl_FragColor = vec4(vPoolColor * (pool * ${signalFloat(SIGNAL_POOL_INTENSITY)} * uNight * transmit), 1.0);
 
@@ -932,25 +571,7 @@ function lensGeometry(radius: number): THREE.BufferGeometry {
   return new THREE.CircleGeometry(radius, 14);
 }
 
-/** Collapses an instance to nothing, for a slot a signal has no use for. Kept at the
- * mast's position so the batch's bounds do not reach back to the origin. */
-function hideInstance(matrix: THREE.Matrix4, x: number, y: number, z: number): THREE.Matrix4 {
-  return matrix.makeScale(0, 0, 0).setPosition(x, y, z);
-}
-
-/**
- * Whether a head has a second head on the back of its mast. At a junction the mast stands
- * beyond the crossing from the traffic going the other way along the same street, which
- * is in the same phase: a head facing that way is the far-side signal a driver waiting at
- * the stop line looks across the junction to. A crossing's mast has no such traffic
- * behind it; a back head there would face the wrong carriageway, or none. A mast on a
- * refuge island stands between the two directions, and has a head for each.
- */
-const hasFarSideHead = (signal: TrafficSignal) => signal.kind !== 'crossing' || signal.island === true;
-
-/** Heads per signal: the front one, and the far-side one on its back (hidden where the
- * mast has none, as every mesh of a batch holds the same count per item:
- * registerWorldProps.ts). */
+/** Heads per mast: one for each direction of traffic either side of its island. */
 const HEADS_PER_SIGNAL = 2;
 
 export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch {
@@ -1002,25 +623,8 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
     });
     return signalLightMesh(geometry, material, headCount, `world:traffic-lights:${aspect}-glow`);
   });
-  // And the colour it is showing, thrown onto the road in front of each head: a unit quad
-  // in its own plane, laid flat and sized by its instance, so the shader reads its throw
-  // straight off the quad's x/y. One per head, the far-side one's dimmer.
-  const poolGeometry = new THREE.PlaneGeometry(1, 1);
-  poolGeometry.setAttribute('aPoolColor', new THREE.InstancedBufferAttribute(new Float32Array(headCount * 3), 3));
-  const pools = signalLightMesh(
-    poolGeometry,
-    signalLightMaterial(SIGNAL_POOL_VERTEX_SHADER, withGroundSurfacePull(SIGNAL_POOL_FRAGMENT_SHADER), { uThrow: { value: 1 } }),
-    headCount,
-    'world:traffic-lights:pools',
-  );
-
   const matrix = new THREE.Matrix4();
   const color = new THREE.Color();
-  const poolTurn = new THREE.Quaternion();
-  const poolEuler = new THREE.Euler();
-  const poolAt = new THREE.Vector3();
-  const poolSize = new THREE.Vector3(SIGNAL_THROW_WIDTH, SIGNAL_THROW_LENGTH, 1);
-  const farSide = Uint8Array.from(signals, (signal) => (hasFarSideHead(signal) ? 1 : 0));
   // The lens sits on the housing's face, under its hood.
   const lensOut = HEAD_FORWARD + HEAD_SPEC.depth / 2 + 0.004;
   signals.forEach((signal, index) => {
@@ -1033,17 +637,6 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
     poles.setMatrixAt(index, matrix);
     for (let face = 0; face < HEADS_PER_SIGNAL; face += 1) {
       const head = index * HEADS_PER_SIGNAL + face;
-      if (face > 0 && !farSide[index]) {
-        hideInstance(matrix, signal.x, base + HOUSING_Y, signal.z);
-        housings.setMatrixAt(head, matrix);
-        pools.setMatrixAt(head, matrix);
-        for (let lamp = 0; lamp < lenses.length; lamp += 1) {
-          lenses[lamp].setMatrixAt(head, matrix);
-          halos[lamp].setMatrixAt(head, matrix);
-          lenses[lamp].setColorAt(head, color.setHex(DARK_COLORS[lamp]));
-        }
-        continue;
-      }
       const yaw = signal.yaw + face * Math.PI;
       const dirX = Math.sin(yaw);
       const dirZ = Math.cos(yaw);
@@ -1057,15 +650,11 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
         halos[lamp].setMatrixAt(head, matrix);
         lenses[lamp].setColorAt(head, color.setHex(DARK_COLORS[lamp]));
       });
-      // The quad's +y, the throw's mast end, laid back toward the head.
-      poolTurn.setFromEuler(poolEuler.set(-Math.PI / 2, yaw, 0, 'YXZ'));
-      poolAt.set(signal.x + dirX * SIGNAL_THROW_REACH, base + SIGNAL_POOL_LIFT, signal.z + dirZ * SIGNAL_THROW_REACH);
-      pools.setMatrixAt(head, matrix.compose(poolAt, poolTurn, poolSize));
     }
   });
   poles.instanceMatrix.needsUpdate = true;
   housings.instanceMatrix.needsUpdate = true;
-  for (const mesh of [...lenses, ...halos, pools]) {
+  for (const mesh of [...lenses, ...halos]) {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
@@ -1075,16 +664,15 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
     category: 'object',
     title: 'Traffic signal',
     source: 'runtime',
-    properties: { kind: 'traffic_signals', phase: signal.group === 0 ? 'A' : 'B' },
+    properties: { kind: 'traffic_signals', phase: signal.group === 1 ? 'B' : 'A' },
   } satisfies WorldInspectionRecord));
   poles.userData[INSPECTION_USER_DATA_KEY] = records;
-  // Indexed by instance, and the housings hold a front and a far-side head per signal.
+  // Indexed by instance, and the housings hold two heads per mast.
   housings.userData[INSPECTION_USER_DATA_KEY] = records.flatMap((record) => Array<WorldInspectionRecord>(HEADS_PER_SIGNAL).fill(record));
 
-  group.add(poles, housings, ...lenses, ...halos, pools);
+  group.add(poles, housings, ...lenses, ...halos);
   const lensMaterials = lenses.map((mesh) => mesh.material as THREE.MeshBasicMaterial);
   const haloLit = halos.map((mesh) => mesh.geometry.getAttribute('aLit') as THREE.InstancedBufferAttribute);
-  const poolColors = poolGeometry.getAttribute('aPoolColor') as THREE.InstancedBufferAttribute;
   const litColors = LIT_COLORS.map((hex) => new THREE.Color(hex));
   const from = new THREE.Color();
 
@@ -1100,19 +688,17 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
         lenses[lamp].setColorAt(slot, color.setHex(DARK_COLORS[lamp]));
         haloLit[lamp].setX(slot, 0);
       }
-      poolColors.setXYZ(slot, 0, 0, 0);
       headLight.glow.setXYZW(slot, 0, 0, 0, 0);
     }
   };
   const flush = () => {
     for (const mesh of lenses) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     for (const attribute of haloLit) attribute.needsUpdate = true;
-    poolColors.needsUpdate = true;
     headLight.glow.needsUpdate = true;
   };
   return {
     group,
-    update(timeSeconds: number) {
+    update(timeSeconds, onChange) {
       let touched = false;
       for (let index = 0; index < signals.length; index += 1) {
         if (disabled[index]) {
@@ -1128,16 +714,14 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
         const changed = shown[index] !== aspect;
         if (!changed && settled[index]) continue;
         touched = true;
-        // A hidden far-side slot stays dark: the halo is sized in the shader from the
-        // instance's position alone, so a lit one would draw at the mast with no head.
-        const heads = farSide[index] ? HEADS_PER_SIGNAL : 1;
+        if (changed) onChange?.(signals[index]);
         // A head first painted mid-aspect (a rebuild, a batch coming into range) shows the
         // light it has been showing, not a fade it never made.
         const fade = shown[index] === 255 ? 1 : fadeIn(timing.age);
         shown[index] = aspect;
         settled[index] = fade >= 1 ? 1 : 0;
         from.copy(litColors[ASPECT_ORDER.indexOf(timing.previous)]).lerp(litColors[aspect], fade);
-        for (let face = 0; face < heads; face += 1) {
+        for (let face = 0; face < HEADS_PER_SIGNAL; face += 1) {
           const slot = index * HEADS_PER_SIGNAL + face;
           if (changed) {
             for (let lamp = 0; lamp < lenses.length; lamp += 1) {
@@ -1145,8 +729,6 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
               haloLit[lamp].setX(slot, lamp === aspect ? 1 : 0);
             }
           }
-          const scale = face === 0 ? 1 : FAR_SIDE_POOL_SCALE;
-          poolColors.setXYZ(slot, from.r * scale, from.g * scale, from.b * scale);
           headLight.glow.setXYZW(slot, from.r, from.g, from.b, LAMP_HEIGHTS[aspect] - HOUSING_Y);
         }
       }
@@ -1157,7 +739,7 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
       const boost = 1 + (LENS_NIGHT_BOOST - 1) * night;
       for (const material of lensMaterials) material.color.setRGB(boost, boost, boost);
       headLight.night.value = night;
-      for (const mesh of [...halos, pools]) {
+      for (const mesh of halos) {
         (mesh.material as THREE.ShaderMaterial).uniforms.uNight.value = night;
         // Nothing to add by day, so nothing drawn.
         mesh.visible = night > 0.02;
@@ -1177,362 +759,6 @@ export function createTrafficLights(signals: TrafficSignal[]): TrafficLightBatch
       }
     },
   };
-}
-
-/** A zebra crossing candidate for mid-block traffic signal placement. Matches
- * RoadCrossing.place plus whether a refuge island was placed on it. */
-export interface CrossingSignalSite {
-  id?: string;
-  road: WorldRoad;
-  x: number;
-  z: number;
-  dirX: number;
-  dirZ: number;
-  hasIsland?: boolean;
-  /** The refuge island itself (crossingIslands.ts): its middle, on the street's centreline,
-   * and the direction it was laid along, which its lamp's end is measured by. */
-  island?: { x: number; z: number; dirX: number; dirZ: number };
-}
-
-export interface CrossingSignalOptions {
-  /** Pre-planned crossings from planRoadCrossingsJob (threeWorld.ts). When omitted
-   * (busCorridor.ts), crossings are inferred directly from `roads`. */
-  crossings?: readonly CrossingSignalSite[];
-  /** Optional extra clearance predicate (buildings, water, pavement) used in the world build. */
-  canPlace?: (x: number, z: number) => boolean;
-}
-
-export interface CrossingSignalResult {
-  vehicleSignals: TrafficSignal[];
-  pedestrianSignals: PedestrianSignal[];
-  stopLines: StopLine[];
-}
-
-const CROSSING_STREET_KINDS = new Set(['primary', 'secondary', 'tertiary']);
-const CROSSING_MIN_SIN = Math.sin((60 * Math.PI) / 180);
-const CROSSING_DEDUP_METERS = 8;
-/** Minimum distance from an existing junction signal head so mid-block crossing signals
- * never double-plant poles at a signalised intersection. */
-const CROSSING_JUNCTION_EXCLUSION = 36;
-/** Minimum distance between two distinct signalised zebra crossings. */
-const MIN_CROSSING_SIGNAL_SPACING = 60;
-/** How far upstream of the zebra centre a vehicle signal pole stands (1.5 m half-zebra + 1.5 m). */
-const CROSSING_SIGNAL_SETBACK = 3.0;
-/** How far upstream of the zebra centre the painted stop bar lies. */
-const CROSSING_STOP_LINE_SETBACK = 2.6;
-/** Lateral clearance outside the kerb for crossing poles. */
-const CROSSING_VEHICLE_CLEARANCE = 1.2;
-const CROSSING_PEDESTRIAN_CLEARANCE = 1.0;
-const CROSSING_MEDIAN_MAX = 12;
-const CROSSING_OPPOSED_DOT = -0.7;
-const CROSSING_TERTIARY_MIN_WIDTH = 8;
-const CROSSING_SEGMENTS_PER_YIELD = 512;
-
-function crossingWarrantsSignals(site: CrossingSignalSite): boolean {
-  if (site.road.kind === 'primary' || site.road.kind === 'secondary') return true;
-  return site.road.kind === 'tertiary' && (site.hasIsland === true || site.road.width >= CROSSING_TERTIARY_MIN_WIDTH);
-}
-
-interface CrossingSegment {
-  road: WorldRoad;
-  ax: number;
-  az: number;
-  bx: number;
-  bz: number;
-  along: number;
-}
-
-function crossingSegmentsOf(road: WorldRoad): CrossingSegment[] {
-  const segments: CrossingSegment[] = [];
-  let along = 0;
-  for (let i = 1; i < road.points.length; i += 1) {
-    const a = road.points[i - 1];
-    const b = road.points[i];
-    const len = Math.hypot(b.x - a.x, b.z - a.z);
-    if (len > 1e-6) segments.push({ road, ax: a.x, az: a.z, bx: b.x, bz: b.z, along });
-    along += len;
-  }
-  return segments;
-}
-
-/** Pure road-only fallback matching planRoadCrossingsJob's geometric criteria, used by
- * busCorridor.ts so the bus stops at the same zebra crossing lights the world builds. */
-function* discoverCrossingSitesJob(roads: readonly WorldRoad[]): Generator<void, CrossingSignalSite[], void> {
-  const streets = roads.filter((road) => (
-    CROSSING_STREET_KINDS.has(road.kind)
-    && !road.ramp
-    && road.structure !== 'bridge'
-    && road.structure !== 'tunnel'
-    && (road.layer ?? 0) === 0
-  ));
-  const paths = roads.filter((road) => (
-    getRoadFamily(road.kind) === 'path'
-    && road.structure !== 'bridge'
-    && road.structure !== 'tunnel'
-    && (road.layer ?? 0) === 0
-  ));
-  if (!streets.length || !paths.length) return [];
-  const streetSegments = streets.flatMap(crossingSegmentsOf);
-  const grid = createSpatialGrid(
-    streetSegments,
-    (seg) => ({
-      minX: Math.min(seg.ax, seg.bx), maxX: Math.max(seg.ax, seg.bx),
-      minZ: Math.min(seg.az, seg.bz), maxZ: Math.max(seg.az, seg.bz),
-    }),
-    { cellMeters: 16 },
-  );
-  yield;
-
-  const sites: CrossingSignalSite[] = [];
-  const placed = new Map<WorldRoad, number[]>();
-  let work = 0;
-  for (const path of paths) {
-    for (const seg of crossingSegmentsOf(path)) {
-      work += 1;
-      if (work >= CROSSING_SEGMENTS_PER_YIELD) {
-        work = 0;
-        yield;
-      }
-      const fx = seg.bx - seg.ax;
-      const fz = seg.bz - seg.az;
-      const lenF = Math.hypot(fx, fz);
-      grid.forEachNear(
-        { minX: Math.min(seg.ax, seg.bx), maxX: Math.max(seg.ax, seg.bx), minZ: Math.min(seg.az, seg.bz), maxZ: Math.max(seg.az, seg.bz) },
-        (street) => {
-          const ex = street.bx - street.ax;
-          const ez = street.bz - street.az;
-          const cross = ex * fz - ez * fx;
-          const lenE = Math.hypot(ex, ez);
-          if (Math.abs(cross) < CROSSING_MIN_SIN * lenE * lenF) return;
-          const t = ((seg.ax - street.ax) * fz - (seg.az - street.az) * fx) / cross;
-          const u = ((seg.ax - street.ax) * ez - (seg.az - street.az) * ex) / cross;
-          if (t < 0 || t > 1 || u < 0 || u > 1) return;
-          const alongStreet = street.along + t * lenE;
-          const near = placed.get(street.road);
-          if (near?.some((a) => Math.abs(a - alongStreet) < CROSSING_DEDUP_METERS)) return;
-          sites.push({
-            road: street.road,
-            x: street.ax + ex * t,
-            z: street.az + ez * t,
-            dirX: ex / lenE,
-            dirZ: ez / lenE,
-          });
-          if (near) near.push(alongStreet);
-          else placed.set(street.road, [alongStreet]);
-        },
-      );
-    }
-  }
-  return sites;
-}
-
-/** Pairs opposite one-way crossing sites on a divided road so both carriageways share
- * one signal cycle and spacing group. */
-function groupCrossingSites(sites: readonly CrossingSignalSite[]): CrossingSignalSite[][] {
-  const groups: CrossingSignalSite[][] = [];
-  const taken = new Set<number>();
-  for (let i = 0; i < sites.length; i += 1) {
-    if (taken.has(i)) continue;
-    const a = sites[i];
-    taken.add(i);
-    if (!a.road.oneway) {
-      groups.push([a]);
-      continue;
-    }
-    let bestIndex = -1;
-    let bestApart = Infinity;
-    for (let j = i + 1; j < sites.length; j += 1) {
-      if (taken.has(j)) continue;
-      const b = sites[j];
-      if (!b.road.oneway || b.road === a.road) continue;
-      if (a.dirX * b.dirX + a.dirZ * b.dirZ > CROSSING_OPPOSED_DOT) continue;
-      const apart = Math.hypot(b.x - a.x, b.z - a.z);
-      const maxApart = (a.road.width + b.road.width) / 2 + CROSSING_MEDIAN_MAX;
-      if (apart < 2 || apart > maxApart || apart >= bestApart) continue;
-      bestApart = apart;
-      bestIndex = j;
-    }
-    if (bestIndex >= 0) {
-      taken.add(bestIndex);
-      groups.push([a, sites[bestIndex]]);
-    } else {
-      groups.push([a]);
-    }
-  }
-  return groups;
-}
-
-/**
- * Finds signalised mid-block zebra crossings and emits vehicle heads, pedestrian heads,
- * and painted stop lines. Sliced for the world build; `findCrossingSignals` runs eagerly.
- */
-export function* findCrossingSignalsJob(
-  roads: WorldRoad[],
-  junctionSignals: readonly TrafficSignal[],
-  limit: number,
-  side: DrivingSide = 'right',
-  options: CrossingSignalOptions = {},
-): Generator<void, CrossingSignalResult, void> {
-  const empty: CrossingSignalResult = { vehicleSignals: [], pedestrianSignals: [], stopLines: [] };
-  if (limit <= 0) return empty;
-  const rawSites = options.crossings
-    ? options.crossings.filter(crossingWarrantsSignals)
-    : (yield* discoverCrossingSitesJob(roads)).filter(crossingWarrantsSignals);
-  if (!rawSites.length) return empty;
-
-  const groups = groupCrossingSites(rawSites);
-  const junctionExclSq = CROSSING_JUNCTION_EXCLUSION * CROSSING_JUNCTION_EXCLUSION;
-  const spacingSq = MIN_CROSSING_SIGNAL_SPACING * MIN_CROSSING_SIGNAL_SPACING;
-  const placedSites: Array<{ x: number; z: number }> = [];
-  const vehicleSignals: TrafficSignal[] = [];
-  const pedestrianSignals: PedestrianSignal[] = [];
-  const stopLines: StopLine[] = [];
-  const sideSign = side === 'right' ? 1 : -1;
-
-  const tryPlacePole = (
-    baseX: number,
-    baseZ: number,
-    outX: number,
-    outZ: number,
-  ): { x: number; z: number } | null => {
-    for (const nudge of [0, 0.4, 0.8]) {
-      const px = baseX + outX * nudge;
-      const pz = baseZ + outZ * nudge;
-      if (isPointOnAnyRoad(px, pz, roads, 0)) continue;
-      if (options.canPlace && !options.canPlace(px, pz)) continue;
-      return { x: px, z: pz };
-    }
-    return null;
-  };
-
-  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
-    if (groupIndex > 0 && groupIndex % CANDIDATES_PER_YIELD === 0) yield;
-    const group = groups[groupIndex];
-    let cx = 0;
-    let cz = 0;
-    for (const site of group) {
-      cx += site.x;
-      cz += site.z;
-    }
-    cx /= group.length;
-    cz /= group.length;
-
-    if (junctionSignals.some((head) => (head.x - cx) ** 2 + (head.z - cz) ** 2 < junctionExclSq)) continue;
-    if (placedSites.some((site) => (site.x - cx) ** 2 + (site.z - cz) ** 2 < spacingSq)) continue;
-
-    const offsetSeconds = positionSeed(cx, cz) * SIGNAL_CYCLE_SECONDS;
-    const groupVehicles: TrafficSignal[] = [];
-    const groupPeds: PedestrianSignal[] = [];
-    const groupStops: StopLine[] = [];
-
-    for (const site of group) {
-      const { road, dirX, dirZ } = site;
-      const directions = road.oneway === 1 ? [1] : road.oneway === -1 ? [-1] : [1, -1];
-      const halfWidth = road.width / 2;
-      for (const sign of directions) {
-        const tx = dirX * sign;
-        const tz = dirZ * sign;
-        // Right normal to travel direction (tx, tz) in Three.js Y-up coordinates.
-        const rx = -tz;
-        const rz = tx;
-        const lateral = halfWidth + CROSSING_VEHICLE_CLEARANCE;
-        const spot = tryPlacePole(
-          site.x - tx * CROSSING_SIGNAL_SETBACK + rx * lateral * sideSign,
-          site.z - tz * CROSSING_SIGNAL_SETBACK + rz * lateral * sideSign,
-          rx * sideSign,
-          rz * sideSign,
-        );
-        if (!spot) continue;
-        groupVehicles.push({
-          x: spot.x,
-          z: spot.z,
-          yaw: Math.atan2(-tx, -tz),
-          group: 0,
-          offsetSeconds,
-          kind: 'crossing',
-        });
-        const kerbInset = Math.max(0.35, halfWidth - 0.35);
-        const acrossStart = road.oneway ? -kerbInset : (side === 'right' ? 0.15 : -kerbInset);
-        const acrossEnd = road.oneway ? kerbInset : (side === 'right' ? kerbInset : -0.15);
-        groupStops.push({
-          x: site.x - tx * CROSSING_STOP_LINE_SETBACK,
-          z: site.z - tz * CROSSING_STOP_LINE_SETBACK,
-          dirX: tx,
-          dirZ: tz,
-          acrossStart,
-          acrossEnd,
-        });
-      }
-
-      // Pedestrian red/green heads on each kerb beside the zebra edge (offset along the
-      // street so the pole stands clear of the crossing footpath itself).
-      const rx = -dirZ;
-      const rz = dirX;
-      const pedLateral = halfWidth + CROSSING_PEDESTRIAN_CLEARANCE;
-      const PED_ALONG_OFFSET = 1.9;
-      for (const kerbSide of [-1, 1] as const) {
-        const spot = tryPlacePole(
-          site.x + dirX * PED_ALONG_OFFSET * kerbSide + rx * pedLateral * kerbSide,
-          site.z + dirZ * PED_ALONG_OFFSET * kerbSide + rz * pedLateral * kerbSide,
-          rx * kerbSide,
-          rz * kerbSide,
-        ) ?? tryPlacePole(
-          site.x - dirX * PED_ALONG_OFFSET * kerbSide + rx * pedLateral * kerbSide,
-          site.z - dirZ * PED_ALONG_OFFSET * kerbSide + rz * pedLateral * kerbSide,
-          rx * kerbSide,
-          rz * kerbSide,
-        );
-        if (!spot) continue;
-        groupPeds.push({
-          x: spot.x,
-          z: spot.z,
-          yaw: Math.atan2(-rx * kerbSide, -rz * kerbSide),
-          offsetSeconds,
-        });
-      }
-    }
-
-    // A mast on the refuge island between the two halves of the crossing, at the end of it
-    // the island's lamp does not take: on the centreline, so in the carriageway, which no
-    // other pole may stand in and the road test above would refuse.
-    const island = group.find((site) => site.island)?.island;
-    if (island && groupVehicles.length) {
-      groupVehicles.push({
-        x: island.x - island.dirX * ISLAND_LAMP_OFFSET,
-        z: island.z - island.dirZ * ISLAND_LAMP_OFFSET,
-        // Facing the traffic that reaches this end of the island first; the far-side head
-        // on its back faces the other way's.
-        yaw: Math.atan2(-island.dirX, -island.dirZ),
-        group: 0,
-        offsetSeconds,
-        kind: 'crossing',
-        island: true,
-      });
-    }
-
-    if (!groupVehicles.length) continue;
-    if (vehicleSignals.length + groupVehicles.length > limit) break;
-    placedSites.push({ x: cx, z: cz });
-    vehicleSignals.push(...groupVehicles);
-    pedestrianSignals.push(...groupPeds);
-    stopLines.push(...groupStops);
-  }
-
-  return { vehicleSignals, pedestrianSignals, stopLines };
-}
-
-/** Eager wrapper around findCrossingSignalsJob for busCorridor.ts and unit tests. */
-export function findCrossingSignals(
-  roads: WorldRoad[],
-  junctionSignals: readonly TrafficSignal[],
-  limit: number,
-  side: DrivingSide = 'right',
-  options: CrossingSignalOptions = {},
-): CrossingSignalResult {
-  const job = findCrossingSignalsJob(roads, junctionSignals, limit, side, options);
-  let step = job.next();
-  while (!step.done) step = job.next();
-  return step.value;
 }
 
 const PED_POLE_HEIGHT = 2.6;
@@ -1655,7 +881,7 @@ export function createPedestrianSignals(signals: readonly PedestrianSignal[]): P
   poolGeometry.setAttribute('aPoolColor', new THREE.InstancedBufferAttribute(new Float32Array(signals.length * 3), 3));
   const pools = signalLightMesh(
     poolGeometry,
-    signalLightMaterial(SIGNAL_POOL_VERTEX_SHADER, withGroundSurfacePull(SIGNAL_POOL_FRAGMENT_SHADER), { uThrow: { value: 0 } }),
+    signalLightMaterial(SIGNAL_POOL_VERTEX_SHADER, withGroundSurfacePull(SIGNAL_POOL_FRAGMENT_SHADER), {}),
     signals.length,
     'world:pedestrian-signals:pools',
   );

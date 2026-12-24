@@ -52,9 +52,9 @@ describe('selectLights', () => {
 });
 
 describe('traffic signals on the lamp lights', () => {
-  const head = (x: number, z: number): TrafficSignal => ({ id: `s${x}`, x, z, y: 0, yaw: Math.PI / 2, group: 0, offsetSeconds: 0 });
+  const head = (x: number, z: number): TrafficSignal => ({ id: `s${x}`, x, z, y: 0, yaw: Math.PI / 2, group: 0, offsetSeconds: 0, stops: [] });
 
-  it('lights the nearest heads in the colour they show, from in front of the face, and keeps lamps for the rest', () => {
+  it('lights the nearest heads in the colour they show, on the side the player is on, and keeps lamps for the rest', () => {
     const rig = createLampLightRig();
     const heads = [head(1, 0), head(2, 0), head(3, 0)];
     const lamps = [lamp(8, 0), lamp(9, 0)];
@@ -62,16 +62,21 @@ describe('traffic signals on the lamp lights', () => {
     // The heads stand at x 1..3, the lamps at 8 and 9.
     const onHeads = rig.lights.filter((light) => light.intensity > 0 && light.position.x < 5);
     expect(onHeads).toHaveLength(MAX_SIGNAL_LIGHTS);
-    // Green at 1 s: the light is green, and in front of its head (facing +x).
+    // Green at 1 s: the light is green, and on the player's side of its mast (which faces +x).
     const green = onHeads[0];
     expect(green.color.g).toBeGreaterThan(green.color.r);
-    expect(green.position.x).toBeGreaterThan(1.3);
-    expect(green.target.position.x).toBeGreaterThan(green.position.x);
+    expect(green.position.x).toBeLessThan(0.7);
+    expect(green.target.position.x).toBeLessThan(green.position.x);
     expect(rig.lights.filter((light) => light.intensity > 0)).toHaveLength(4);
     // Red half a cycle on, with nothing moved: the colour follows the aspect every frame.
     const moved = rig.update(lamps, 0, 0, 1, [], SIGNAL_GREEN_SECONDS + 5, heads);
     expect(moved).toBe(false);
     expect(green.color.r).toBeGreaterThan(green.color.g);
+    // Behind them, the light comes round to the head on the back, as a board's does.
+    expect(rig.update(lamps, 5, 0, 1, [], 1, heads)).toBe(true);
+    for (const light of rig.lights.filter((lit) => lit.intensity > 0 && lit.position.x < 5)) {
+      expect(light.target.position.x).toBeGreaterThan(light.position.x);
+    }
     // By day, nothing.
     rig.update([lamp(8, 0)], 0, 0, 0, [], SIGNAL_CYCLE_SECONDS, heads);
     expect(rig.lights.every((light) => light.intensity === 0)).toBe(true);

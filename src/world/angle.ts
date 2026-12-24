@@ -6,3 +6,10 @@
 export function wrapAngle(radians: number): number {
   return Math.atan2(Math.sin(radians), Math.cos(radians));
 }
+
+/** Angle between two undirected axes, folded into 0..pi/2: a street and the same street
+ * reversed are one axis, not two. */
+export function axisSeparation(a: number, b: number): number {
+  const delta = Math.abs(a - b) % Math.PI;
+  return Math.min(delta, Math.PI - delta);
+}

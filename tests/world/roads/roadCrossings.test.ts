@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { CROSSING_KERB_INSET, CROSSING_WIDTH, planRoadCrossings, type RoadCrossingContext } from '@/world/roads/roadCrossings';
+import { refugesOf } from '@/world/roads/crossingIslands';
 import { ROAD_LANES, ZEBRA_GAP, ZEBRA_STRIPE } from '@/world/roads/roadStyle';
 import type { WorldRoad } from '@/world/types';
 
@@ -56,7 +57,7 @@ describe('planRoadCrossings', () => {
     const walk = road('walk', 'path', 2, [[10, -20], [10, 30]]);
     const crossings = planRoadCrossings([eastbound, westbound, walk], context());
     expect(crossings).toHaveLength(2);
-    const islands = crossings.flatMap((crossing) => (crossing.island ? [crossing.island] : []));
+    const islands = refugesOf(crossings).map(({ island }) => island);
     expect(islands).toHaveLength(1);
     expect(islands[0].x).toBeCloseTo(10);
     expect(islands[0].z).toBeCloseTo(5.5);
@@ -68,8 +69,18 @@ describe('planRoadCrossings', () => {
     const eastbound = road('eastbound', 'secondary', 8.4, [[-60, 0], [60, 0]], { oneway: 1 });
     const westbound = road('westbound', 'secondary', 8.4, [[60, 7], [-60, 7]], { oneway: 1 });
     const walk = road('walk', 'path', 2, [[10, -20], [10, 30]]);
-    const islands = planRoadCrossings([eastbound, westbound, walk], context()).flatMap((crossing) => (crossing.island ? [crossing.island] : []));
-    expect(islands.map((island) => [island.x, island.z])).toEqual([[10, 3.5]]);
+    const crossings = planRoadCrossings([eastbound, westbound, walk], context());
+    const refuges = refugesOf(crossings);
+    expect(refuges.map(({ island }) => [island.x, island.z])).toEqual([[10, 3.5]]);
+    // Neither carriageway's stripes run on under the island, over the other's.
+    for (const { geometry } of crossings) expect(covers(geometry, 10, 3.5)).toBe(false);
+    expect(crossings.some(({ geometry }) => covers(geometry, 10, 0))).toBe(true);
+    expect(crossings.some(({ geometry }) => covers(geometry, 10, 7))).toBe(true);
+  });
+
+  it('crosses the street where an undrawn footway does', () => {
+    expect(planRoadCrossings([street], context())).toHaveLength(0);
+    expect(planRoadCrossings([street], context(), [road('footway', 'footway', 2, [[10, -20], [10, 20]])])).toHaveLength(1);
   });
 
   it('leaves a one-way street with no carriageway beside it without an island', () => {
