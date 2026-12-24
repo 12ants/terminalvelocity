@@ -170,7 +170,7 @@ import {
   type CarWaterState,
 } from '@/game/player/waterSwim';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
-import { highlightGeometryForIntersection, INSPECTION_HIGHLIGHT_RENDER_ORDER, recordForIntersection } from './worldInspector';
+import { createWorldInspector, type InspectionHit, type WorldInspector } from './worldInspector';
 import { BUS_DIMENSIONS, BUS_SCALE, laneShift } from '@/game/vehicles/busGeometry';
 import { inferDrivingSide } from '@/world/roads/drivingSide';
 import { createWorldDataCache } from '@/world/worldDataCache';
@@ -537,7 +537,14 @@ export interface TerminalVelocityRuntime {
    * App owns that, as a saved story flag; the runtime only draws it and reports the reach. */
   setPhonePickupAvailable(available: boolean): void;
   setInspectorEnabled(enabled: boolean): void;
+  /** Where the inspector reads: under this point of the page, or the middle of the view
+   * until a pointer has been over it (a touch screen's never is). */
   setInspectorPointer(clientX: number, clientY: number): void;
+  /** A click or tap on the view: the inspector's reading stays on what is there, or lets go
+   * of it when that is what it was held on. */
+  holdInspection(clientX: number, clientY: number): void;
+  /** Lets the reading follow the view again. */
+  releaseInspection(): void;
   retryWorldLoad(): void;
   setInputSourceState(source: PlayerInputSource, state: Partial<PlayerInputState>): void;
   releaseInputSource(source: PlayerInputSource): void;
@@ -573,11 +580,7 @@ export interface TerminalVelocityRuntime {
   dispose(): void;
 }
 
-export interface InspectionHit extends WorldInspectionRecord {
-  distanceMeters: number;
-  screenX: number;
-  screenY: number;
-}
+export type { InspectionHit };
 
 interface RuntimeOptions {
   host: HTMLElement;
@@ -1119,7 +1122,11 @@ interface RuntimeControl {
   /** See setPhonePickupAvailable. */
   phonePickupAvailable: boolean;
   inspectorPointer: { x: number; y: number } | null;
-  inspectorPending: boolean;
+  inspectorMoved: boolean;
+  /** See holdInspection. Its own point: on a touch screen the reading goes back to the middle
+   * of the view once the thing is let go of. */
+  inspectorHold: { x: number; y: number } | null;
+  inspectorRelease: boolean;
   /** Client-space position of a held pointer drag, or null while nothing is held. Blob
    * mode's click-to-move (see blobby's own "mouse hold + move" control) reads this —
    * every other mode ignores it. */
@@ -2333,11 +2340,7 @@ function WorldScene({
    * nextRideCorridorLeg. Reset on every new ride so its first leg fetches promptly
    * rather than inheriting a huge "already covered" distance from the previous one. */
   const busCorridorFetchedAtRef = useRef(Number.NEGATIVE_INFINITY);
-  const raycasterRef = useRef(new THREE.Raycaster());
-  const inspectPointerRef = useRef(new THREE.Vector2());
-  const lastInspectionAtRef = useRef(0);
-  const lastInspectionKeyRef = useRef('');
-  const inspectionHighlightRef = useRef<THREE.Mesh | null>(null);
+  const inspectorRef = useRef<WorldInspector | null>(null);
 
 
   useEffect(() => {
@@ -3063,23 +3066,7 @@ function WorldScene({
     const physicsDebug = createPhysicsDebugRenderer();
     physicsDebugRef.current = physicsDebug;
     scene.add(physicsDebug.object);
-    const inspectionHighlight = new THREE.Mesh(
-      new THREE.BufferGeometry(),
-      new THREE.MeshBasicMaterial({
-        color: 0x5ce0ff,
-        transparent: true,
-        opacity: 0.32,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-      }),
-    );
-    inspectionHighlight.name = 'runtime:inspection-highlight';
-    inspectionHighlight.matrixAutoUpdate = false;
-    inspectionHighlight.visible = false;
-    inspectionHighlight.renderOrder = INSPECTION_HIGHLIGHT_RENDER_ORDER;
-    scene.add(inspectionHighlight);
-    inspectionHighlightRef.current = inspectionHighlight;
+    inspectorRef.current = createWorldInspector(scene);
 
     // sun.target must be in the scene graph for its transform to update — offset
     // (not absolute position) from the car, so the shadow frustum travels with it.
@@ -5643,71 +5630,37 @@ function WorldScene({
     bridgeLayerRef.current?.update(bridgeFocus);
 
     const physics = physicsRef.current;
-    if (control.inspectorEnabled && control.inspectorPending && time - lastInspectionAtRef.current >= 50) {
-      lastInspectionAtRef.current = time;
-      control.inspectorPending = false;
+    if (control.inspectorEnabled && inspectorRef.current) {
+      if (control.inspectorRelease) inspectorRef.current.release();
       const rect = gl.domElement.getBoundingClientRect();
-      const clientX = control.inspectorPointer?.x ?? rect.left + rect.width / 2;
-      const clientY = control.inspectorPointer?.y ?? rect.top + rect.height / 2;
-      inspectPointerRef.current.set(
-        ((clientX - rect.left) / rect.width) * 2 - 1,
-        -((clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycasterRef.current.setFromCamera(inspectPointerRef.current, state.camera);
-      const targets = [
-        ...world.getInspectionTargets(),
-        // Not before it is spawned: the hidden car is in the scene, and a ray takes
-        // invisible meshes as readily as visible ones.
-        ...(carSpawnedRef.current ? [car] : []),
-        ...(bus && busModelRef.current && isBusShown(busModelRef.current) ? [bus] : []),
-        ...(person.visible ? [person] : []),
-        ...(blob.visible ? [blob] : []),
-        horse,
-        ...gtaVehiclesRef.current.map((vehicle) => vehicle.group),
-      ];
-      let hit: InspectionHit | null = null;
-      let highlighted: THREE.Intersection | null = null;
-      try {
-        for (const intersection of raycasterRef.current.intersectObjects(targets, true)) {
-          let inspected: THREE.Object3D | null = intersection.object;
-          while (inspected && !inspected.userData[INSPECTION_USER_DATA_KEY]) inspected = inspected.parent;
-          if (!inspected) continue;
-          const record = recordForIntersection({ ...intersection, object: inspected });
-          if (!record) continue;
-          const active = playerBody(control.mode, bus);
-          hit = {
-            ...record,
-            distanceMeters: Math.round(intersection.point.distanceTo(active?.position ?? car.position)),
-            screenX: clientX,
-            screenY: clientY,
-          };
-          highlighted = intersection;
-          break;
-        }
-      } catch {
-        hit = null;
-      }
-      const helper = inspectionHighlightRef.current;
-      if (helper) {
-        helper.visible = !!highlighted;
-        if (highlighted && highlighted.object instanceof THREE.Mesh) {
-          helper.geometry = highlightGeometryForIntersection(highlighted);
-          helper.matrix.copy(highlighted.object.matrixWorld);
-          if (highlighted.object instanceof THREE.InstancedMesh && highlighted.instanceId !== undefined) {
-            const instanceMatrix = new THREE.Matrix4();
-            highlighted.object.getMatrixAt(highlighted.instanceId, instanceMatrix);
-            helper.matrix.multiply(instanceMatrix);
-          }
-        }
-      }
-      const key = hit ? `${hit.id}:${hit.distanceMeters}` : 'none';
-      if (key !== lastInspectionKeyRef.current) {
-        lastInspectionKeyRef.current = key;
-        callbacksRef.current.onInspection(hit);
-      }
-    }
-    if (!control.inspectorEnabled && inspectionHighlightRef.current?.visible) {
-      inspectionHighlightRef.current.visible = false;
+      const aimed = control.inspectorHold ?? control.inspectorPointer;
+      const ridden = playerBody(control.mode, bus);
+      const hit = inspectorRef.current.update({
+        time,
+        camera: state.camera,
+        aim: aimed
+          ? { x: ((aimed.x - rect.left) / rect.width) * 2 - 1, y: -((aimed.y - rect.top) / rect.height) * 2 + 1 }
+          : { x: 0, y: 0 },
+        moved: control.inspectorMoved,
+        hold: control.inspectorHold !== null,
+        targets: () => [
+          ...world.getInspectionTargets(),
+          car,
+          ...(bus ? [bus] : []),
+          horse,
+          ...gtaVehiclesRef.current.map((vehicle) => vehicle.group),
+        ],
+        excluded: [ridden, person, blob],
+        viewer: ridden.position,
+        world: currentDataRef.current,
+        groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
+      });
+      control.inspectorMoved = false;
+      control.inspectorHold = null;
+      control.inspectorRelease = false;
+      if (hit !== undefined) callbacksRef.current.onInspection(hit);
+    } else {
+      inspectorRef.current?.clear();
     }
     // Bus/car/person movement and bus-lifecycle timing run at a fixed tick, however many
     // (bounded) of them this real frame is owed — see SIMULATION.fixedDt. `dt` here
@@ -7976,7 +7929,7 @@ function WorldScene({
         // because both change continuously — and held at its last value between label
         // points (see lastBusStreetRef), since a long way carries one label per tile and
         // a sign that blanked out in between would spend most of the ride blank.
-        const street = resolveCurrentStreet(bus.position, currentData.roads, currentData.labels);
+        const street = resolveCurrentStreet(bus.position, currentData.roads, currentData.names ?? currentData.labels);
         if (street) lastBusStreetRef.current = street;
         const profile = busProfileRef.current;
         setBusNextStop(
@@ -7992,7 +7945,7 @@ function WorldScene({
         const path = busPathRef.current;
         const destination = path?.length ? path[path.length - 1] : null;
         const destinationName = destination
-          && resolveCurrentStreet(destination, currentData.roads, currentData.labels);
+          && resolveCurrentStreet(destination, currentData.roads, currentData.names ?? currentData.labels);
         if (destinationName) lastBusDestinationRef.current = destinationName;
         setBusDisplayText(busModel, lastBusDestinationRef.current ?? DESTINATION_FALLBACK);
       }
@@ -8002,7 +7955,7 @@ function WorldScene({
         renderBudgetRef.current.getScale(),
       );
       if (currentData) {
-        const area = resolveCurrentStreet(active.position, currentData.roads, currentData.labels)
+        const area = resolveCurrentStreet(active.position, currentData.roads, currentData.names ?? currentData.labels)
           ?? ORIGIN_NAME;
         if (area !== lastAreaRef.current) {
           lastAreaRef.current = area;
@@ -8408,7 +8361,9 @@ export function createTerminalVelocityRuntime({
     // let a player who already has it pick it up again.
     phonePickupAvailable: false,
     inspectorPointer: null,
-    inspectorPending: false,
+    inspectorMoved: false,
+    inspectorHold: null,
+    inspectorRelease: false,
     blobPointer: null,
     blobControlScheme: 'direct',
     character: DEFAULT_CHARACTER,
@@ -8618,7 +8573,7 @@ export function createTerminalVelocityRuntime({
     },
     setInspectorEnabled(enabled) {
       control.inspectorEnabled = enabled;
-      control.inspectorPending = false;
+      control.inspectorHold = null;
       if (!enabled) {
         control.inspectorPointer = null;
         onInspection(null);
@@ -8626,7 +8581,13 @@ export function createTerminalVelocityRuntime({
     },
     setInspectorPointer(clientX, clientY) {
       control.inspectorPointer = { x: clientX, y: clientY };
-      control.inspectorPending = true;
+      control.inspectorMoved = true;
+    },
+    holdInspection(clientX, clientY) {
+      control.inspectorHold = { x: clientX, y: clientY };
+    },
+    releaseInspection() {
+      control.inspectorRelease = true;
     },
     retryWorldLoad() {
       sceneApi?.retryWorldLoad();

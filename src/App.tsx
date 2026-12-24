@@ -40,6 +40,7 @@ import type { LngLat, LocalPoint } from '@/world/types';
 import { START_LOCATION, START_PLACE, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
 import { AT_HOME, WORLD_ORIGIN, isFarFrom } from '@/game/worldOrigin';
 import { lngLatToLocal } from '@/world/geo';
+import { isTap } from '@/ui/tap';
 import { WorldInspectorPanel } from '@/ui/components/WorldInspectorPanel';
 import { WorldLoading } from '@/ui/components/WorldLoading';
 import { useHudVisibility } from '@/ui/hooks/useHudVisibility';
@@ -410,6 +411,8 @@ export default function App() {
   const [worldShown, setWorldShown] = useState(false);
   const [inspectorEnabled, setInspectorEnabled] = useState(false);
   const [inspectionHit, setInspectionHit] = useState<InspectionHit | null>(null);
+  /** A mouse has been over the view since the inspector came on, so it reads under that. */
+  const [inspectorPointed, setInspectorPointed] = useState(false);
   // What the player currently is. The runtime is the authority — it changes this on
   // its own when a bus reaches the end of its route — and announces every change
   // through onMode, which is the single place this mirror is written.
@@ -423,6 +426,7 @@ export default function App() {
   const autoDriveRef = useRef(false);
   /** The mouse drag that aims the view: the pointer it belongs to and where it last was. */
   const lookDragRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const inspectPressRef = useRef<{ x: number; y: number } | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   /** Whether the bus driver is talking to the player. A mirror of the runtime's own state,
    * written only by onDriverDialogue, like `mode`: the runtime ends the conversation by
@@ -1136,6 +1140,7 @@ export default function App() {
   useEffect(() => { showDevPerfRef.current = showDevPerf; }, [showDevPerf]);
   useEffect(() => {
     runtimeRef.current?.setInspectorEnabled(inspectorEnabled);
+    if (!inspectorEnabled) setInspectorPointed(false);
   }, [inspectorEnabled]);
   useEffect(() => {
     if (activeOverlay !== 'inventory') return;
@@ -1248,20 +1253,7 @@ export default function App() {
   );
   useEffect(() => { toggleBlobControlSchemeRef.current = toggleBlobControlScheme; }, [toggleBlobControlScheme]);
 
-  const inspectHere = useCallback(() => {
-    const rect = hostRef.current?.getBoundingClientRect();
-    if (rect) {
-      runtimeRef.current?.setInspectorPointer(
-        rect.left + rect.width / 2,
-        rect.top + rect.height / 2,
-      );
-    }
-  }, []);
-  const toggleBuildingInfo = useCallback(() => {
-    const next = !inspectorEnabled;
-    setInspectorEnabled(next);
-    if (next) inspectHere();
-  }, [inspectorEnabled, inspectHere]);
+  const toggleInspector = useCallback(() => setInspectorEnabled((enabled) => !enabled), []);
   const cycleCamera = useCallback(
     () => chooseCamera(nextCameraMode(cameraModeRef.current)),
     [chooseCamera],
@@ -1412,7 +1404,11 @@ export default function App() {
         data-testid="three-world"
         className="three-world"
         onPointerMove={(event) => {
-          if (inspectorEnabled) runtimeRef.current?.setInspectorPointer(event.clientX, event.clientY);
+          // A finger on the view is looking round, not pointing: there the middle is read.
+          if (inspectorEnabled && event.pointerType !== 'touch') {
+            runtimeRef.current?.setInspectorPointer(event.clientX, event.clientY);
+            setInspectorPointed(true);
+          }
           if (mode === 'blob' && event.buttons !== 0) {
             runtimeRef.current?.setBlobPointer(event.clientX, event.clientY);
           }
@@ -1426,6 +1422,8 @@ export default function App() {
         }}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture?.(event.pointerId);
+          // Where the press began: lookDragRef's own point follows the drag.
+          inspectPressRef.current = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
           // The blob is moved by dragging the view, so for it a drag is not a look.
           if (mode === 'blob') {
             runtimeRef.current?.setBlobPointer(event.clientX, event.clientY);
@@ -1433,10 +1431,14 @@ export default function App() {
           }
           // On foot the left button is the trigger as well as the look drag: held, it fires
           // with whatever is in hand while the drag aims. The runtime ignores it unarmed.
-          if (mode === 'foot' && event.button === 0) runtimeRef.current?.setTrigger(true);
+          // With the inspector out a click is a question, never a shot.
+          if (mode === 'foot' && event.button === 0 && !inspectorEnabled) runtimeRef.current?.setTrigger(true);
           lookDragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
-        onPointerUp={() => {
+        onPointerUp={(event) => {
+          const pressed = inspectPressRef.current;
+          if (inspectorEnabled && pressed && isTap(pressed, event)) runtimeRef.current?.holdInspection(event.clientX, event.clientY);
+          inspectPressRef.current = null;
           lookDragRef.current = null;
           runtimeRef.current?.releaseBlobPointer();
           runtimeRef.current?.setTrigger(false);
@@ -2061,7 +2063,7 @@ export default function App() {
             closeOverlay();
             setPhoneOpen(true);
           }}
-          onToggleInspector={toggleBuildingInfo}
+          onToggleInspector={toggleInspector}
           onClose={closeOverlay}
         />
       )}
@@ -2129,7 +2131,9 @@ export default function App() {
         <WorldInspectorPanel
           hit={inspectionHit}
           touchMode={typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches}
-          onInspectHere={inspectHere}
+          aimed={!inspectorPointed}
+          onRelease={() => runtimeRef.current?.releaseInspection()}
+          onClose={() => setInspectorEnabled(false)}
         />
       )}
 
@@ -2266,7 +2270,6 @@ export default function App() {
           mode={mode}
           cameraMode={cameraMode}
           vehicleKind={vehicleKind}
-          inspectorEnabled={inspectorEnabled}
           onInput={(state) => runtimeRef.current?.setInputSourceState('touch', state)}
           onLook={(dx, dy) => runtimeRef.current?.addLookDelta(dx, dy)}
           onRelease={releaseInput}
@@ -2274,7 +2277,7 @@ export default function App() {
           interact={hint?.startsWith(INTERACT_HINT_PREFIX) ? hint.slice(INTERACT_HINT_PREFIX.length) : null}
           onToggleBlobForm={() => runtimeRef.current?.toggleBlobForm()}
           blobControlScheme={blobControlScheme}
-          onInspectHere={inspectHere}
+          onTap={inspectorEnabled ? (x, y) => runtimeRef.current?.holdInspection(x, y) : undefined}
           weapon={combat?.weapon ?? null}
           onCycleWeapon={() => runtimeRef.current?.cycleWeapon()}
           headlightsOn={headlightsOn}

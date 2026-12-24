@@ -3694,6 +3694,7 @@ export function createThreeWorld(
       for (const piece of pieces) {
         const ground = new THREE.Mesh(piece, material);
         ground.name = 'world:ground-elevated';
+        ground.userData[INSPECTION_USER_DATA_KEY] = GROUND_RECORD;
         // Casts nothing for the reason the flat plane does not: the hills would shadow
         // themselves across the whole shadow map's depth range for a dark smear nobody
         // reads as a hill's shadow at this resolution.
@@ -3711,6 +3712,7 @@ export function createThreeWorld(
       );
       ground.rotation.x = -Math.PI / 2;
       ground.position.set(anchorX, 0, anchorZ);
+      ground.userData[INSPECTION_USER_DATA_KEY] = GROUND_RECORD;
       // A single flat 6km plane is the largest caster in the scene by orders of
       // magnitude and can only ever shadow itself. Leaving it in the caster set spent
       // the shadow map's depth range on it and produced acne across the whole ground.
@@ -6487,6 +6489,8 @@ export function createThreeWorld(
       };
       root.traverse(collect);
       propCellGroup.traverse(collect);
+      // Out past the street tier these are the only houses there are.
+      skylineGroup.traverse(collect);
       return targets;
     },
     setRenderBudgetScale(scale) {
@@ -6526,6 +6530,12 @@ export function createThreeWorld(
     },
   };
 }
+
+/** The bare ground: a thing to point at, and what keeps the inspector from reading a house
+ * through the hill in front of it. */
+const GROUND_RECORD: WorldInspectionRecord = {
+  id: 'ground', category: 'area', title: 'ground', source: 'runtime', properties: { kind: 'ground' },
+};
 
 function buildingRecord(building: WorldBuilding, source: WorldData['source']): WorldInspectionRecord {
   return {

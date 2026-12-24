@@ -145,6 +145,8 @@ const runtime = {
   releaseBlobPointer: vi.fn(),
   setInspectorEnabled: vi.fn(),
   setInspectorPointer: vi.fn(),
+  holdInspection: vi.fn(),
+  releaseInspection: vi.fn(),
   retryWorldLoad: vi.fn(),
   setInputSourceState: vi.fn(),
   releaseInputSource: vi.fn(),
@@ -1281,7 +1283,6 @@ describe('App', () => {
 
     fireEvent.click(within(panel).getByRole('switch', { name: 'Building info' }));
     expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(true);
-    expect(runtime.setInspectorPointer).toHaveBeenCalled();
     expect(screen.getByRole('complementary', { name: 'Rendered world inspector' })).toBeInTheDocument();
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Pull out phone' }));
@@ -1441,6 +1442,24 @@ describe('App', () => {
     expect(screen.getByRole('complementary', { name: 'Rendered world inspector' })).toBeInTheDocument();
     expect(screen.queryByText('📍 Teleport anywhere')).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'Escape' });
+    expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(false);
+  });
+
+  it('holds on to what is clicked with the inspector out, and neither fires nor holds on a drag', () => {
+    render(<App />);
+    revealHud();
+    fireEvent.keyDown(window, { key: 'o' });
+    const view = screen.getByTestId('three-world');
+    runtime.setTrigger.mockClear();
+    fireEvent.pointerDown(view, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(view, { pointerId: 1, clientX: 180, clientY: 100 });
+    fireEvent.pointerUp(view, { pointerId: 1, clientX: 180, clientY: 100 });
+    expect(runtime.holdInspection).not.toHaveBeenCalled();
+    fireEvent.pointerDown(view, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(view, { pointerId: 1, clientX: 103, clientY: 100 });
+    expect(runtime.holdInspection).toHaveBeenCalledWith(103, 100);
+    expect(runtime.setTrigger).not.toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }));
     expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(false);
   });
 

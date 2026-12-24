@@ -6,13 +6,11 @@ import { TouchControls } from '@/ui/components/TouchControls';
 const baseProps = {
   mode: 'car' as const,
   cameraMode: 'chase' as const,
-  inspectorEnabled: false,
   onInput: vi.fn(),
   onRelease: vi.fn(),
   onInteract: vi.fn(),
   onToggleBlobForm: vi.fn(),
   blobControlScheme: 'direct' as const,
-  onInspectHere: vi.fn(),
 };
 
 describe('TouchControls', () => {
@@ -51,6 +49,18 @@ describe('TouchControls', () => {
     rerender(<TouchControls {...baseProps} mode="car" onInput={onInput} onCycleWeapon={onCycleWeapon} weapon="shotgun" />);
     expect(screen.queryByRole('button', { name: 'Fire', hidden: true })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Change weapon', hidden: true })).toBeNull();
+  });
+
+  it('takes a press on the view that did not look round as a tap', () => {
+    const onTap = vi.fn();
+    render(<TouchControls {...baseProps} onLook={vi.fn()} onTap={onTap} />);
+    const pad = screen.getByTestId('touch-look-pad');
+    fireEvent.pointerDown(pad, { pointerId: 3, clientX: 200, clientY: 200 });
+    fireEvent.pointerUp(pad, { pointerId: 3, clientX: 260, clientY: 200 });
+    expect(onTap).not.toHaveBeenCalled();
+    fireEvent.pointerDown(pad, { pointerId: 3, clientX: 200, clientY: 200 });
+    fireEvent.pointerUp(pad, { pointerId: 3, clientX: 202, clientY: 201 });
+    expect(onTap).toHaveBeenCalledWith(202, 201);
   });
 
   it('supports simultaneous boost and movement without keyboard events', () => {

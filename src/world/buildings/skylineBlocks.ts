@@ -17,7 +17,7 @@ import * as THREE from 'three';
  * is behind the camera than is saved in draws. */
 const BLOCK_CELLS = 4;
 /** Where a cell's own mesh waits while its block draws it: the cameras look at layer 0. */
-const DRAWN_BY_BLOCK_LAYER = 31;
+export const DRAWN_BY_BLOCK_LAYER = 31;
 
 export interface SkylineBlockCell {
   cx: number;

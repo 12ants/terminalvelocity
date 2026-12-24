@@ -24,6 +24,13 @@ const NEAREST_LABEL_DISTANCE = 70;
 /** Longest name a dot-matrix sign or the HUD line can show without truncating oddly. */
 const DISPLAY_CHARACTER_LIMIT = 24;
 
+/** A name that knows its street's direction lies on the street's own line, give or take the
+ * tile's simplification of it. */
+const NAME_ON_ROAD_DISTANCE = 6;
+/** Cosine of the most a street may turn from its name: a junction is where names lie on the
+ * wrong road, and the crossing street's runs across it. */
+const SAME_WAY = 0.8;
+
 const STREET_LABEL_CATEGORIES = new Set(['street', 'road']);
 
 function isStreetLabel(label: WorldLabel): boolean {
@@ -102,6 +109,23 @@ function distanceToRoad(point: LocalPoint, road: WorldRoad): number {
   return nearest;
 }
 
+/** Whether the name runs the way the road does at `at`; one without a direction may. */
+function runsWith(road: WorldRoad, at: LocalPoint, label: WorldLabel): boolean {
+  if (!label.along) return true;
+  let nearest = Number.POSITIVE_INFINITY;
+  let turn = 0;
+  for (let index = 1; index < road.points.length; index += 1) {
+    const start = road.points[index - 1];
+    const end = road.points[index];
+    const distance = pointToSegmentDistance(at, start, end);
+    const length = Math.hypot(end.x - start.x, end.z - start.z);
+    if (distance >= nearest || length === 0) continue;
+    nearest = distance;
+    turn = Math.abs((end.x - start.x) * label.along.x + (end.z - start.z) * label.along.z) / length;
+  }
+  return turn >= SAME_WAY;
+}
+
 /** The street label closest to `point`, among those passing `accept`. */
 function nearestLabel(
   point: LocalPoint,
@@ -121,12 +145,13 @@ function nearestLabel(
   return best;
 }
 
-export function resolveCurrentStreet(
+/** The road whose centre line passes nearest `point`, among those passing `accept`. */
+export function nearestRoadTo(
   point: LocalPoint,
-  roads: WorldRoad[],
-  labels: WorldLabel[],
-  maximumDistance = 35,
-): string | null {
+  roads: readonly WorldRoad[],
+  maximumDistance: number,
+  accept?: (road: WorldRoad) => boolean,
+): WorldRoad | null {
   let nearestRoad: WorldRoad | null = null;
   let nearestRoadDistance = maximumDistance;
   const boxes = boxesOf(roads);
@@ -136,22 +161,39 @@ export function resolveCurrentStreet(
     if (point.x < boxes[at] - nearestRoadDistance || point.x > boxes[at + 1] + nearestRoadDistance
       || point.z < boxes[at + 2] - nearestRoadDistance || point.z > boxes[at + 3] + nearestRoadDistance) continue;
     const road = roads[index];
+    if (accept && !accept(road)) continue;
     const distance = distanceToRoad(point, road);
     if (distance <= nearestRoadDistance) {
       nearestRoad = road;
       nearestRoadDistance = distance;
     }
   }
-  // No road underfoot means no street to be on, whatever labels happen to be nearby.
-  if (!nearestRoad) return null;
+  return nearestRoad;
+}
 
+/** The name lying along `road` itself, the nearest to `point` where it carries several. */
+export function streetNameOf(road: WorldRoad, point: LocalPoint, labels: readonly WorldLabel[]): string | null {
   const street = streetLabels(labels);
-  const onThisRoad = nearestLabel(
+  return nearestLabel(
     point,
     street,
     Number.POSITIVE_INFINITY,
-    (label) => distanceToRoad(label.point, nearestRoad) <= LABEL_ASSOCIATION_DISTANCE,
-  );
-  const name = onThisRoad ?? nearestLabel(point, street, NEAREST_LABEL_DISTANCE, () => true);
+    (label) => distanceToRoad(label.point, road) <= (label.along ? NAME_ON_ROAD_DISTANCE : LABEL_ASSOCIATION_DISTANCE)
+      && runsWith(road, label.point, label),
+  ) ?? nearestLabel(point, street, NEAREST_LABEL_DISTANCE, (label) => !!label.along && runsWith(road, point, label));
+}
+
+export function resolveCurrentStreet(
+  point: LocalPoint,
+  roads: WorldRoad[],
+  labels: WorldLabel[],
+  maximumDistance = 35,
+): string | null {
+  const nearestRoad = nearestRoadTo(point, roads, maximumDistance);
+  // No road underfoot means no street to be on, whatever labels happen to be nearby.
+  if (!nearestRoad) return null;
+
+  const name = streetNameOf(nearestRoad, point, labels)
+    ?? nearestLabel(point, streetLabels(labels), NEAREST_LABEL_DISTANCE, () => true);
   return name ? name.slice(0, DISPLAY_CHARACTER_LIMIT) : null;
 }

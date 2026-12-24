@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveCurrentStreet } from '@/game/currentStreet';
+import { resolveCurrentStreet, streetNameOf } from '@/game/currentStreet';
 import type { WorldLabel, WorldRoad } from '@/world/types';
 
 const roads: WorldRoad[] = [{
@@ -83,5 +83,20 @@ describe('resolveCurrentStreet', () => {
     many.push(crossing);
     named.push(crossingLabel);
     expect(resolveCurrentStreet({ x: 1000.5, z: 995 }, many, named)).toBe('Tvärgatan');
+  });
+});
+
+describe('streetNameOf', () => {
+  const name = (text: string, x: number, z: number, along: { x: number; z: number }): WorldLabel => ({ id: text, text, point: { x, z }, category: 'Road', along });
+
+  it('does not take the name of the street that crosses it, however near', () => {
+    const names = [name('Tvärgatan', 0, 1, { x: 0, z: 1 }), name('Långgatan', 60, 0, { x: -1, z: 0 })];
+    expect(streetNameOf(roads[0], { x: 1, z: 0 }, names)).toBe('Långgatan');
+  });
+
+  it('gives a short piece of a street the name lying just past its end', () => {
+    const piece: WorldRoad = { ...roads[0], points: [{ x: 0, z: 0 }, { x: 15, z: 0 }] };
+    expect(streetNameOf(piece, { x: 5, z: 0 }, [name('Långgatan', 50, 0, { x: 1, z: 0 })])).toBe('Långgatan');
+    expect(streetNameOf(piece, { x: 5, z: 0 }, [name('Tvärgatan', 12, 0, { x: 0, z: 1 })])).toBeNull();
   });
 });
