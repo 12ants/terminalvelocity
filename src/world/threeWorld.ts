@@ -88,14 +88,11 @@ import { streamLeadMeters } from './streamPrediction';
 import {
   createPedestrianSignals,
   createTrafficLights,
-  findCrossingSignalsJob,
-  findTrafficSignalsJob,
-  findSignalJunctionsJob,
-  junctionPedestrianSignalsJob,
   PEDESTRIAN_SIGNAL_TOP,
   SIGNAL_FOOTPRINT,
   SIGNAL_TOP,
-  type CrossingSignalSite,
+  trafficSignalSpill,
+  trafficSignalSpillSources,
   type PedestrianSignalBatch,
   type TrafficLightBatch,
   type TrafficSignal,
@@ -224,8 +221,9 @@ import {
   sampleRoadLift,
   type RoadElevationProfile,
 } from '@/world/roads/roadElevationProfile';
-import { planRoadCrossingsJob } from '@/world/roads/roadCrossings';
-import { islandLamp, islandSidewalkPieceJob, type CrossingIsland } from '@/world/roads/crossingIslands';
+import { crossingWalkLine, planRoadCrossingsJob } from '@/world/roads/roadCrossings';
+import { planCrossingSignalsJob, type CrossingSignals } from '@/world/roads/crossingSignals';
+import { islandLamp, islandSidewalkPieceJob, refugesOf, type CrossingIsland } from '@/world/roads/crossingIslands';
 import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { applyGroundSurfacePull, LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
@@ -1131,13 +1129,9 @@ const MAX_VISIBLE_BUILDINGS = 600;
  * player's cell and adjacent blocks without dressing the outer edge of a far near tier. */
 const FACADE_DETAIL_RADIUS = 160;
 
-/** Four heads per junction, so this is 40 signalised junctions in view at once — still
- * more than the densest part of central Stockholm puts inside the building draw
- * distance, kept below the old cap so junctions read as sparse rather than wall-to-wall. */
+/** One mast a crossing: more than the densest part of central Stockholm has crossings inside
+ * the building draw distance. */
 const MAX_TRAFFIC_SIGNALS = 80;
-/** Separate budget for mid-block zebra crossing vehicle heads so crossings never starve
- * signalised road junctions. */
-const MAX_CROSSING_SIGNALS = 40;
 
 /** Neon is one draw call however many there are, so this bounds the placement search and
  * the instance buffers rather than draw cost. */
@@ -1427,8 +1421,8 @@ interface StreetContext {
   /** The refuge islands on the crossings (crossingIslands.ts): laid with the sidewalk, and
    * each with its lamp. */
   islands: readonly CrossingIsland[];
-  /** Every planned ground zebra crossing, kept for crossing traffic lights in the street layer. */
-  crossings: readonly CrossingSignalSite[];
+  /** The traffic lights and walk signals on those islands (crossingSignals.ts). */
+  crossingSignals: CrossingSignals;
   /** What grows where, for the grass round the player (grassGround.ts); null with the
    * blades off. */
   grassGround: GrassGround | null;
@@ -2449,10 +2443,15 @@ export function createThreeWorld(
     setCuttingLightNight(cuttingLightMaterial, sceneLighting.nightFactor);
   };
 
+  /** A traffic light has changed: so has the light it throws on all that stands round it. */
+  const recolorSignal = (signal: TrafficSignal) => {
+    if (signal.id) lampLight?.recolor(signal.id, trafficSignalSpill(signal, animationTime));
+  };
+
   /** Pushes the current clock into whatever animates itself. Safe to call every frame
    * and safe to call with nothing built: both batches no-op when empty. */
   const refreshAnimation = () => {
-    trafficLights?.update(animationTime);
+    trafficLights?.update(animationTime, recolorSignal);
     pedestrianSignals?.update(animationTime);
     neonSigns?.update(animationTime, sceneLighting?.nightFactor ?? 0);
     for (const batch of lampCells.batches()) batch.setTime(animationTime);
@@ -3747,8 +3746,9 @@ export function createThreeWorld(
     const deckSidewalks: SidewalkPiece[] = [];
     /** The refuge islands halfway across the zebra crossings (crossingIslands.ts). */
     const islands: CrossingIsland[] = [];
-    /** Planned ground zebra crossings kept for crossing traffic lights in the street layer. */
-    const crossingSites: CrossingSignalSite[] = [];
+    /** The traffic lights on those islands (crossingSignals.ts), for the street layer to
+     * stand near the player and the paint to stop traffic at. */
+    let crossingSignals: CrossingSignals = { vehicle: [], walk: [] };
     let platformPlans: PlatformPlan[] = [];
     if (roads) {
       // Only clear roads against terrain that's actually being rendered — with parks
@@ -3930,21 +3930,13 @@ export function createThreeWorld(
         surfaceAt,
         groundBreaks,
         focus,
-      });
-      for (const crossing of crossings) {
-        if (crossing.island) islands.push(crossing.island);
-        crossingSites.push({
-          id: crossing.id,
-          road: crossing.place.road,
-          x: crossing.place.x,
-          z: crossing.place.z,
-          dirX: crossing.place.dirX,
-          dirZ: crossing.place.dirZ,
-          hasIsland: crossing.island !== null,
-          ...(crossing.island ? {
-            island: { x: crossing.island.x, z: crossing.island.z, dirX: crossing.island.dirX, dirZ: crossing.island.dirZ },
-          } : {}),
-        });
+      }, data.hiddenWalks);
+      const refuges = refugesOf(crossings);
+      for (const { island } of refuges) islands.push(island);
+      if (options.streetLights && refuges.length) {
+        // The side traffic keeps to, read off the whole snapshot's carriageways, and right
+        // where they say too little to tell.
+        crossingSignals = yield* planCrossingSignalsJob(refuges, (yield* inferDrivingSideJob(data.roads)) ?? 'right');
       }
       // The pavement run on to the facades that stand just behind it, out to the doors set
       // further back, and a footpath to every door it does not reach (doorPaving.ts).
@@ -3967,7 +3959,7 @@ export function createThreeWorld(
       yield;
       // Begun here and finished where the surface is drawn, below: in between, the workers
       // plan its tiles while this thread draws the platforms, steps and decks.
-      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...doorPaving, ...mouths], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
+      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
       staging.surfacePlanning = surfacePlanning;
       // The map's platforms, raised by the track along them (platforms.ts).
       const platformsInRange = [
@@ -4362,19 +4354,6 @@ export function createThreeWorld(
       // The paint, over the surface: every carriageway's lines where no other covers them
       // (roadMarkings.ts). A way on its own heights is painted on those.
       const onOwnHeights = new Set(ribbons);
-      let crossingStopLines;
-      if (options.streetLights && crossingSites.length) {
-        const side = (yield* inferDrivingSideJob(data.roads)) ?? 'right';
-        const junctionHeads = yield* findTrafficSignalsJob(visibleRoads, MAX_TRAFFIC_SIGNALS * 2, side);
-        const crossingResult = yield* findCrossingSignalsJob(
-          visibleRoads,
-          junctionHeads,
-          MAX_CROSSING_SIGNALS * 2,
-          side,
-          { crossings: crossingSites },
-        );
-        crossingStopLines = crossingResult.stopLines;
-      }
       const paint = yield* planRoadMarkingsJob(visibleRoads.filter((road) => takesMarkings(road, drivableTunnels)).map((road) => {
         const profile = onOwnHeights.has(road) ? roadElevationProfiles.get(road.id) : undefined;
         const base = roadSurfaceElevation(road);
@@ -4401,7 +4380,8 @@ export function createThreeWorld(
         surfaceAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
         drivableTunnels,
         drivingSide: (yield* inferDrivingSideJob(data.roads)) ?? 'right',
-        stopLines: crossingStopLines,
+        crossings: crossings.map(({ place }) => place),
+        stopLines: crossingSignals.vehicle.flatMap((signal) => signal.stops),
         edges: { tiles: surfacePlan.tiles, ways: surfaceWays, areas: squares },
       });
       for (const [built, elevated, inTube] of [[paint.ground, false, false], [paint.raised, true, false], [paint.tunnel, true, true], [paint.edges, false, false]] as const) {
@@ -4863,7 +4843,7 @@ export function createThreeWorld(
       deckSidewalks,
       platforms: platformPlans,
       islands,
-      crossings: crossingSites,
+      crossingSignals,
       grassGround,
       pitches,
       cuttingLights: wallLights,
@@ -5220,47 +5200,15 @@ export function createThreeWorld(
     }
     if (options.streetLights && visibleRoads.length) {
       yield;
-      // Signalised junctions ride the street-lighting toggle: they are lights on poles,
-      // they scale with the same budget, and a player turning street lighting off to
-      // claw back frames does not want a second, separate pole budget left running.
+      // The traffic lights ride the street-lighting toggle: they are lights on poles, they
+      // scale with the same budget, and a player turning street lighting off to claw back
+      // frames does not want a second, separate pole budget left running.
       //
-      // Ahead of the lamps and the shelters: a junction's heads stand where the junction
-      // is, so the furniture that can move is what moves.
-      // The side traffic keeps to, read off the whole snapshot's carriageways rather than
-      // the street's few, and right where they say too little to tell.
-      const side = (yield* inferDrivingSideJob(data.roads)) ?? 'right';
-      const { signals: junctionSignals, junctions } = yield* findSignalJunctionsJob(
-        streetRoads(),
-        Math.min(MAX_TRAFFIC_SIGNALS, effective.streetLightInstances),
-        side,
-      );
-      const nearCrossings = context.crossings.filter((site) => withinDrawDistance(site, atX, atZ, propBuildRadius));
-      const canPlaceSignal = (x: number, z: number) => !isInsideAnyBuilding(x, z, data.buildings)
-        && !isInAnyWater(x, z, data.water)
-        && !occupancy.paved(x, z);
-      const crossingResult = nearCrossings.length
-        ? yield* findCrossingSignalsJob(
-          streetRoads(),
-          junctionSignals,
-          Math.min(MAX_CROSSING_SIGNALS, effective.streetLightInstances),
-          side,
-          { crossings: nearCrossings, canPlace: canPlaceSignal },
-        )
-        : { vehicleSignals: [], pedestrianSignals: [], stopLines: [] };
-      // A junction's walk signals, after its own masts and the crossings' so they keep
-      // clear of both. Two per crossing, four crossings a junction: on the same budget as
-      // the vehicle heads, twice over.
-      const junctionWalkSignals = junctions.length
-        ? yield* junctionPedestrianSignalsJob(
-          junctions,
-          junctionSignals.concat(crossingResult.vehicleSignals),
-          streetRoads(),
-          Math.min(MAX_TRAFFIC_SIGNALS * 2, effective.streetLightInstances),
-          canPlaceSignal,
-        )
-        : [];
-      const walkSignals = crossingResult.pedestrianSignals.concat(junctionWalkSignals);
-      const allSignals = junctionSignals.concat(crossingResult.vehicleSignals);
+      // Ahead of the lamps and the shelters, which keep clear of them. Nearest first, so a
+      // budget too small for them all leaves out the farthest.
+      const budget = Math.min(MAX_TRAFFIC_SIGNALS, effective.streetLightInstances);
+      const allSignals = keepNearest(context.crossingSignals.vehicle, streetAnchor, budget, propBuildRadius);
+      const walkSignals = keepNearest(context.crossingSignals.walk, streetAnchor, budget * 2, propBuildRadius);
       if (allSignals.length) {
         const signalIdOf = placedIds('traffic-signal');
         const grounded = standOnGround(allSignals, streetGroundAt).map((signal) => ({ ...signal, id: signalIdOf(signal) }));
@@ -5569,14 +5517,14 @@ export function createThreeWorld(
       .filter((light) => withinDrawDistance(light.pool, atX, atZ, propBuildRadius))
       .map((light) => light.pool);
     if (effective.lampLightTexel > 0
-      && (placedLamps.length || placedStops.length || placedSigns.length || placedNoSigns.length || wallPools.length)) {
+      && (placedLamps.length || placedStops.length || placedSigns.length || placedNoSigns.length || wallPools.length || street.signals.length)) {
       yield;
       const groundAt = (x: number, z: number) => terrainHeightAtXZIndexed(x, z, terrainIndex());
       const activeLamps = street.lamps;
       const activeBoards = street.boards;
       const sources = streetLampSources(activeLamps)
         .concat(shelterLightSources(placedStops), neonSpillSources(placedSigns, groundAt), noSignSpillSources(activeBoards))
-        .concat(cuttingLightSources(wallPools));
+        .concat(cuttingLightSources(wallPools), trafficSignalSpillSources(street.signals, animationTime));
       const map = yield* splatLampLightJob(
         sources,
         lampLightRect(streetAnchor, propBuildRadius, effective.lampLightTexel),

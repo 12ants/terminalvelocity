@@ -128,7 +128,7 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
 - **The bus's speed plan does not know about hills.** `buildRideProfile` (busRouting.ts)
   plans from the route's plan view alone (`LocalPoint`s, no heights), so the bus takes a
   climb and a descent at the speed it would take the same curve on the flat.
-- **Lamp shadow decals and signal pools are flat quads** on whatever the ground is under
+- **Lamp shadow decals and walk signals' pools are flat quads** on whatever the ground is under
   their centre; on a steep street their downhill edge floats.
 - **The far ground past 1.6km is coarse** (64m cells) and water there is still ground
   coloured, as the flat plane always was.

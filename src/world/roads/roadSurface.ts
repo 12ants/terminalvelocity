@@ -85,8 +85,10 @@ const PATH_CLOSE_RADIUS = 1;
  * where it leaves the ground (surfaceWays.ts), laid square across from that line. `mouth`
  * is where neither the carriageway nor its sidewalk goes: the first metres of a hidden way
  * a street runs into (a building passage, a sunken road), so the street ends square at its
- * mouth rather than in a round end out over it (surfaceWays.ts' passageMouths). */
-export type SurfaceLayer = 'carriageway' | 'cobble' | 'paved' | 'gravel' | 'cut' | 'mouth';
+ * mouth rather than in a round end out over it (surfaceWays.ts' passageMouths). `walk` draws
+ * nothing either: it is a zebra crossing's walking line, where the kerb comes down to the
+ * road (kerbDrops.ts). */
+export type SurfaceLayer = 'carriageway' | 'cobble' | 'paved' | 'gravel' | 'cut' | 'mouth' | 'walk';
 
 /** One way, or one stretch of one, as the planner sees it. */
 export interface SurfaceWay {
@@ -766,14 +768,14 @@ export function* tileSidewalkJob(
 }
 
 /**
- * Where the tile's paths meet its kerb: each footway's, paved or gravel, crossing of the
+ * Where the tile's paths and zebra crossings meet its kerb: each one's crossing of the
  * carriageway's closed outline, the line its sidewalk is kerbed on (kerbDrops.ts). The
  * outline before the tile's box cut it, so a seam is no kerb. Kept on the tile.
  */
 export function tileKerbDrops(tile: SurfaceTile): KerbDrop[] {
   const planned = tile as PlannedTile;
   if (planned.drops) return planned.drops;
-  const paths = planned.runs.filter((run) => run.layer === 'paved' || run.layer === 'gravel');
+  const paths = planned.runs.filter((run) => run.layer === 'paved' || run.layer === 'gravel' || run.layer === 'walk');
   planned.drops = paths.length ? kerbDropsFor(paths, pathsToRings(planned.closedCarriageway)) : [];
   return planned.drops;
 }
