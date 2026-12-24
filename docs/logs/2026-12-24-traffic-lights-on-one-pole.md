@@ -69,7 +69,7 @@ along the street's slope, and goes when the mast or the lamp is knocked over.
 ```
 tsc --noEmit            # 0 errors
 eslint                  # 0 errors, 359 warnings
-vitest run              # 394 files, 4491 passed, 3 skipped
+vitest run              # 396 files, 4534 passed, 3 skipped
 playwright --grep @lean # 11 passed
 ```
 
