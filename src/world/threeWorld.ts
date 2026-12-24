@@ -1108,6 +1108,8 @@ const SURFACE_LEAD_MARGIN = 100;
 const UPLOAD_BYTES_PER_FRAME = 4 * 1024 * 1024;
 /** Pumps a staged world waits for a frame to be drawn before it stops waiting for one. */
 const UPLOAD_PATIENCE = 3;
+/** Milliseconds a pump gives to disposing of what has left the scene (retire). */
+const RETIRE_BUDGET_MS = 0.5;
 const STREET_MAX_LEAD_FRACTION = 0.6;
 /** How far the streets are built, in sight lines, before what the player covers until the
  * next build is added (effectiveRoadDrawReach). At one, a driver at 60 m/s was within sight
@@ -2466,19 +2468,45 @@ export function createThreeWorld(
     for (const material of previewStaging?.waterMaterials ?? []) setWaterAnimationTime(material, animationTime);
   };
 
-  const disposeMeshesIn = (object: THREE.Object3D) => {
-    object.traverse((child) => {
-      if (!(child instanceof THREE.Mesh)) return;
-      // An InstancedMesh owns GPU buffers for its matrices and colours on top of its
-      // geometry and material. Rebuilds are frequent enough now (every stream, every
-      // visibility change) that leaking those adds up.
-      if (child instanceof THREE.InstancedMesh) child.dispose();
-      child.geometry.dispose();
-      const materials = Array.isArray(child.material) ? child.material : [child.material];
-      materials.forEach((material) => {
-        if (!sharedMaterials.has(material)) material.dispose();
-      });
+  const disposeMesh = (child: THREE.Object3D) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    // An InstancedMesh owns GPU buffers for its matrices and colours on top of its
+    // geometry and material. Rebuilds are frequent enough now (every stream, every
+    // visibility change) that leaking those adds up.
+    if (child instanceof THREE.InstancedMesh) child.dispose();
+    child.geometry.dispose();
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    materials.forEach((material) => {
+      if (!sharedMaterials.has(material)) material.dispose();
     });
+  };
+  const disposeMeshesIn = (object: THREE.Object3D) => object.traverse(disposeMesh);
+
+  /** What has been swapped out of the scene and is still to be disposed of. */
+  const retired: THREE.Object3D[] = [];
+  const drainRetired = (deadline: number) => {
+    // A few at a time, since a clock read costs about what an empty group does.
+    while (retired.length) {
+      for (let count = 0; count < 8 && retired.length; count += 1) {
+        const object = retired.pop()!;
+        retired.push(...object.children);
+        disposeMesh(object);
+      }
+      if (performance.now() >= deadline) return;
+    }
+  };
+  /**
+   * Disposes of a layer the scene has just swapped for another, over the frames that follow:
+   * a world is hundreds of meshes, each a handful of buffers to delete, and all of them went
+   * in the one frame that also draws the new world for the first time. After it rather than
+   * before, a program both worlds use is also never dropped to be compiled again.
+   *
+   * At once where no frame is being drawn (Node, the tests, behind the curtain): then
+   * nothing waits on it.
+   */
+  const retire = (object: THREE.Object3D) => {
+    if (framesDrawn === 0) disposeMeshesIn(object);
+    else retired.push(object);
   };
 
   /** Drops the current root and everything under it. Deliberately does *not* touch
@@ -2488,8 +2516,8 @@ export function createThreeWorld(
    * freeze the game. Only the final dispose() below clears them. */
   const disposeRoot = () => {
     facadeRenderer.dispose();
-    disposeMeshesIn(root);
     root.removeFromParent();
+    retire(root);
     // These live in the surfaces layer that just went away. A rebuild reassigns them a
     // moment later; anything else must not be left holding meshes off the scene graph.
     trafficLights = null;
@@ -2522,8 +2550,8 @@ export function createThreeWorld(
     const kept = root.children.filter((child) => child.name === STREET_LAYER || (buildings && child.name === BUILDINGS_LAYER));
     for (const layer of kept) layer.removeFromParent();
     if (!buildings) facadeRenderer.dispose();
-    disposeMeshesIn(root);
     root.removeFromParent();
+    retire(root);
     waterMaterials = [];
     return kept;
   };
@@ -2547,8 +2575,8 @@ export function createThreeWorld(
     facadeRenderer.dispose();
     const existing = root.getObjectByName(BUILDINGS_LAYER);
     if (!existing) return;
-    disposeMeshesIn(existing);
     existing.removeFromParent();
+    retire(existing);
   };
 
   /** Tears down the street layer and its baked light, and leaves everything else. The
@@ -2556,8 +2584,8 @@ export function createThreeWorld(
   const disposeStreetLayer = () => {
     const existing = root.children.find((child) => child.name === STREET_LAYER);
     if (existing) {
-      disposeMeshesIn(existing);
       existing.removeFromParent();
+      retire(existing);
     }
     lampLight?.texture.dispose();
     lampLight = null;
@@ -6287,6 +6315,7 @@ export function createThreeWorld(
       }
       // The layers a preview has gained this pump came with materials of their own.
       lightPreview();
+      if (retired.length) drainRetired(performance.now() + RETIRE_BUDGET_MS);
       return busy;
     },
     isBuilding() {
@@ -6526,6 +6555,7 @@ export function createThreeWorld(
       scene.onBeforeRender = previousBeforeRender;
       fogCulled = [];
       clear();
+      drainRetired(Infinity);
       for (const key of [...skylineMeshes.keys()]) disposeSkylineEntry(key);
       skylineGroup.removeFromParent();
       skylineBlocks.dispose();

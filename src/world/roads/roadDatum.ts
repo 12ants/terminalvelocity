@@ -31,6 +31,8 @@ const MAX_SWEEPS = 400;
 const SETTLED = 1e-4;
 /** Road vertices filed or tested between yields. */
 const VERTICES_PER_SLICE = 20_000;
+/** Filing a structure's vertex writes nine cells, and asking after one reads its whole crowd. */
+const FILED_PER_SLICE = 1_500;
 
 interface DatumRoad {
   points: readonly LocalPoint[];
@@ -83,7 +85,13 @@ export function* structureDatumsJob(
   // Filed into its own cell and the eight round it, so a query reads one bucket: the query
   // below runs once for every road vertex in the snapshot, nearly all of them far from any
   // bridge.
+  let filed = 0;
   for (const road of structures) {
+    if (filed > FILED_PER_SLICE) {
+      filed = 0;
+      yield;
+    }
+    filed += roads[road].points.length;
     const first = slotOf.get(road)!;
     roads[road].points.forEach((point, vertex) => {
       roadOfSlot[first + vertex] = road;
@@ -108,6 +116,11 @@ export function* structureDatumsJob(
     }
   };
   for (const road of structures) {
+    if (filed > FILED_PER_SLICE) {
+      filed = 0;
+      yield;
+    }
+    filed += roads[road].points.length;
     const first = slotOf.get(road)!;
     roads[road].points.forEach((point, vertex) => {
       near(point.x, point.z, (other) => {

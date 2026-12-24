@@ -1,7 +1,8 @@
-import type { ChunkKey, LngLat, WorldData } from '@/world/types';
+import type { LngLat, WorldData } from '@/world/types';
+import type { TileBytes } from './decodedTiles';
 import type { BuildingClipArea } from './maplibreNormalize';
-import type { VectorTileDecodeRequest, VectorTileDecodeResponse } from './vectorTileDecodeProtocol';
-import { decodeVectorTile, type MapLibreFeature } from './vectorTileDecoder';
+import type { TileCounts, VectorTileDecodeRequest, VectorTileDecodeResponse } from './vectorTileDecodeProtocol';
+import { addPart } from './worldParts';
 
 export interface DecodeWorkerLike {
   onmessage: ((event: MessageEvent<VectorTileDecodeResponse>) => void) | null;
@@ -12,15 +13,14 @@ export interface DecodeWorkerLike {
 
 interface DecodeClientOptions {
   workerFactory?: () => DecodeWorkerLike;
-  fallback?: typeof decodeVectorTile;
   /** Number of concurrent workers to spawn. Defaults to 2 with the browser worker factory
    * and 1 when a custom workerFactory is passed without specifying poolSize. */
   poolSize?: number;
 }
 
-interface DecodeResult {
-  features: MapLibreFeature[];
-  mode: 'worker' | 'fallback';
+interface DecodeAnswer {
+  world: Record<string, unknown>;
+  tiles?: TileCounts;
 }
 
 interface WorkerSlot {
@@ -29,20 +29,23 @@ interface WorkerSlot {
 }
 
 interface PendingRequest {
-  resolve: (response: VectorTileDecodeResponse) => void;
+  /** The answer so far, and the parts of it still to come. */
+  answer: DecodeAnswer | null;
+  left: number;
+  resolve: (answer: DecodeAnswer) => void;
   reject: (error: Error) => void;
 }
 
 export interface VectorTileDecodeClient {
-  decode(key: ChunkKey, bytes: ArrayBuffer): Promise<DecodeResult>;
-  /** Runs MapLibre feature normalization inside a worker, or returns null when workers are
+  /** Decodes and normalizes tiles inside a worker, which keeps the decoded ones for the next
+   * snapshot, or returns null when workers are
    * unavailable so the caller can fall back to sliced main-thread normalization. */
   normalize(
-    features: MapLibreFeature[],
+    tiles: TileBytes[],
     origin: LngLat,
     clipArea?: BuildingClipArea,
     signal?: AbortSignal,
-  ): Promise<Omit<WorldData, 'source'> | null>;
+  ): Promise<{ normalized: Omit<WorldData, 'source'>; tiles: TileCounts } | null>;
   /** Parses a precomputed area JSON ArrayBuffer inside a worker, falling back to
    * main-thread JSON.parse when workers are unavailable. */
   parseAreaJson(bytes: ArrayBuffer, signal?: AbortSignal): Promise<WorldData>;
@@ -50,6 +53,10 @@ export interface VectorTileDecodeClient {
 }
 
 const DEFAULT_POOL_SIZE = 2;
+/** Parts on their way at once. With one, a part waits out a whole frame whenever the main thread
+ * is busy, and a world of thirty came in seconds late on a slow phone; a few land together
+ * between two frames and are still a small share of one. */
+const PARTS_AHEAD = 3;
 const textDecoder = new TextDecoder();
 
 const defaultWorkerFactory = (): DecodeWorkerLike => {
@@ -61,7 +68,6 @@ export function createVectorTileDecodeClient(
   options: DecodeClientOptions = {},
 ): VectorTileDecodeClient {
   const workerFactory = options.workerFactory ?? defaultWorkerFactory;
-  const fallback = options.fallback ?? decodeVectorTile;
   const targetPoolSize = Math.max(
     1,
     Math.floor(options.poolSize ?? (options.workerFactory ? 1 : DEFAULT_POOL_SIZE)),
@@ -89,8 +95,24 @@ export function createVectorTileDecodeClient(
         worker.onmessage = ({ data }) => {
           const request = slot.pending.get(data.id);
           if (!request) return;
+          if (!data.ok) {
+            slot.pending.delete(data.id);
+            request.reject(new Error(data.error));
+            return;
+          }
+          const ask = () => worker.postMessage({ kind: 'next', id: data.id }, []);
+          if ('head' in data) {
+            request.answer = { world: data.head, tiles: data.tiles };
+            request.left = data.parts;
+            for (let asked = 0; asked < Math.min(PARTS_AHEAD, data.parts); asked += 1) ask();
+          } else if (request.answer) {
+            addPart(request.answer.world, data.part);
+            request.left -= 1;
+            if (request.left >= PARTS_AHEAD) ask();
+          }
+          if (request.left > 0) return;
           slot.pending.delete(data.id);
-          request.resolve(data);
+          if (request.answer) request.resolve(request.answer);
         };
         worker.onerror = (event) => {
           disableSlot(slot, new Error(`Vector tile decode worker failed: ${event.message}`));
@@ -119,21 +141,23 @@ export function createVectorTileDecodeClient(
     message: VectorTileDecodeRequest,
     transfer: Transferable[],
     signal?: AbortSignal,
-  ): Promise<VectorTileDecodeResponse> => {
+  ): Promise<DecodeAnswer> => {
     if (signal?.aborted) return Promise.reject(signal.reason);
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         signal?.removeEventListener('abort', onAbort);
       };
       const onAbort = () => {
-        slot.pending.delete(message.id);
+        if (slot.pending.delete(message.id)) slot.worker.postMessage({ kind: 'drop', id: message.id }, []);
         reject(signal?.reason ?? new Error('Worker request aborted'));
       };
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
       slot.pending.set(message.id, {
-        resolve: (response) => {
+        answer: null,
+        left: 0,
+        resolve: (answer) => {
           cleanup();
-          resolve(response);
+          resolve(answer);
         },
         reject: (error) => {
           cleanup();
@@ -153,27 +177,18 @@ export function createVectorTileDecodeClient(
   };
 
   return {
-    async decode(key, bytes) {
-      const slot = pickSlot();
-      if (!slot) {
-        return { features: fallback(key, bytes), mode: 'fallback' };
-      }
-      const id = nextId;
-      nextId += 1;
-      const response = await dispatch(slot, { id, key, bytes }, [bytes]);
-      if (!response.ok) throw new Error(`Vector tile decode failed: ${response.error}`);
-      if (!('features' in response)) throw new Error('Unexpected worker response for decode');
-      return { features: response.features, mode: 'worker' };
-    },
-    async normalize(features, origin, clipArea, signal) {
+    async normalize(tiles, origin, clipArea, signal) {
       const slot = pickSlot();
       if (!slot) return null;
       const id = nextId;
       nextId += 1;
-      const response = await dispatch(slot, { kind: 'normalize', id, features, origin, clipArea }, [], signal);
-      if (!response.ok) throw new Error(`Vector tile normalize failed: ${response.error}`);
-      if (!('normalized' in response)) throw new Error('Unexpected worker response for normalize');
-      return response.normalized;
+      // The bytes are copied, not transferred: they are the tile cache's (vectorTileSource.ts),
+      // and a few megabytes flat is a millisecond or two.
+      const answer = await dispatch(slot, { kind: 'normalize', id, tiles, origin, clipArea }, [], signal);
+      return {
+        normalized: answer.world as unknown as Omit<WorldData, 'source'>,
+        tiles: answer.tiles ?? { decoded: 0, failed: 0 },
+      };
     },
     async parseAreaJson(bytes, signal) {
       const slot = pickSlot();
@@ -183,10 +198,8 @@ export function createVectorTileDecodeClient(
       }
       const id = nextId;
       nextId += 1;
-      const response = await dispatch(slot, { kind: 'parseAreaJson', id, bytes }, [bytes], signal);
-      if (!response.ok) throw new Error(`Area JSON parse failed: ${response.error}`);
-      if (!('areaData' in response)) throw new Error('Unexpected worker response for parseAreaJson');
-      return response.areaData;
+      const { world } = await dispatch(slot, { kind: 'parseAreaJson', id, bytes }, [bytes], signal);
+      return world as unknown as WorldData;
     },
     reset() {
       if (pool) {

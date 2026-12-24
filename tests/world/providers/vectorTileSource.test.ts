@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  fetchTileFeatures,
+  decodeTilesHere,
+  fetchTiles,
   getTileSourceDiagnostics,
   resetTileSource,
 } from '@/world/providers/vectorTileSource';
@@ -72,18 +73,18 @@ const indexCalls = () => fetchMock.mock.calls.filter(([url]) => url === INDEX_UR
 describe('vector tile source', () => {
   it('fetches the tile index once and reuses it for later loads', async () => {
     const signal = new AbortController().signal;
-    await fetchTileFeatures(keys(2), signal);
-    await fetchTileFeatures(keys(4), signal);
+    await fetchTiles(keys(2), signal);
+    await fetchTiles(keys(4), signal);
 
     // The index is the round trip that used to precede every single world load.
     expect(indexCalls()).toHaveLength(1);
   });
 
-  it('serves a tile it has already decoded without going back to the network', async () => {
+  it('serves a tile it has already fetched without going back to the network', async () => {
     const signal = new AbortController().signal;
-    await fetchTileFeatures(keys(3), signal);
+    await fetchTiles(keys(3), signal);
     const first = tileCalls().length;
-    await fetchTileFeatures(keys(3), signal);
+    await fetchTiles(keys(3), signal);
 
     expect(first).toBe(3);
     expect(tileCalls()).toHaveLength(3);
@@ -91,16 +92,16 @@ describe('vector tile source', () => {
 
   it('only fetches the tiles a second, overlapping load has not already seen', async () => {
     const signal = new AbortController().signal;
-    await fetchTileFeatures(keys(3), signal);
-    await fetchTileFeatures(keys(5), signal);
+    await fetchTiles(keys(3), signal);
+    await fetchTiles(keys(5), signal);
 
     expect(tileCalls()).toHaveLength(5);
   });
 
   it('reports network, fallback decode, and memory-cache paths', async () => {
     const signal = new AbortController().signal;
-    await fetchTileFeatures(keys(2), signal);
-    await fetchTileFeatures(keys(2), signal);
+    decodeTilesHere(await fetchTiles(keys(2), signal));
+    decodeTilesHere(await fetchTiles(keys(2), signal));
 
     expect(getTileSourceDiagnostics()).toEqual({
       cacheHits: 2,
@@ -114,8 +115,8 @@ describe('vector tile source', () => {
 
   it('keeps global cache diagnostics through capture boundaries', async () => {
     const signal = new AbortController().signal;
-    await fetchTileFeatures(keys(2), signal);
-    await fetchTileFeatures(keys(2), signal);
+    await fetchTiles(keys(2), signal);
+    await fetchTiles(keys(2), signal);
     const before = getTileSourceDiagnostics();
     const capture = createPerformanceCapture();
 
@@ -131,7 +132,8 @@ describe('vector tile source', () => {
       return ok(null);
     });
 
-    await expect(fetchTileFeatures(keys(3), new AbortController().signal)).resolves.toEqual([]);
+    const tiles = await fetchTiles(keys(3), new AbortController().signal);
+    expect(tiles.map(({ key }) => key.x)).toEqual([9000, 9002]);
   });
 
   it('reports failure only when no tile at all could be fetched', async () => {
@@ -140,7 +142,7 @@ describe('vector tile source', () => {
         ? ok({ tiles: [TEMPLATE] })
         : { ok: false, status: 503 } as unknown as Response));
 
-    await expect(fetchTileFeatures(keys(3), new AbortController().signal)).rejects.toThrow(/vector tile/i);
+    await expect(fetchTiles(keys(3), new AbortController().signal)).rejects.toThrow(/vector tile/i);
   });
 
   it('retries the tile index after a failed lookup instead of caching the failure', async () => {
@@ -154,13 +156,13 @@ describe('vector tile source', () => {
       return answer(input);
     });
 
-    await expect(fetchTileFeatures(keys(1), new AbortController().signal)).rejects.toThrow(/tile index/i);
-    await expect(fetchTileFeatures(keys(1), new AbortController().signal)).resolves.toEqual([]);
+    await expect(fetchTiles(keys(1), new AbortController().signal)).rejects.toThrow(/tile index/i);
+    await expect(fetchTiles(keys(1), new AbortController().signal)).resolves.toHaveLength(1);
     expect(indexCalls()).toHaveLength(2);
   });
 
   it('does nothing at all for an empty key list', async () => {
-    await expect(fetchTileFeatures([], new AbortController().signal)).resolves.toEqual([]);
+    await expect(fetchTiles([], new AbortController().signal)).resolves.toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -195,7 +197,7 @@ describe('vector tile fetch priority', () => {
 
   it('holds background work to a small share of the connection budget', async () => {
     const pending = gatedFetch();
-    const load = fetchTileFeatures(keys(20), new AbortController().signal, 'background');
+    const load = fetchTiles(keys(20), new AbortController().signal, 'background');
     await settle();
 
     expect(pending).toHaveLength(2);
@@ -204,7 +206,7 @@ describe('vector tile fetch priority', () => {
 
   it('lets foreground work use the full budget', async () => {
     const pending = gatedFetch();
-    const load = fetchTileFeatures(keys(20), new AbortController().signal, 'foreground');
+    const load = fetchTiles(keys(20), new AbortController().signal, 'foreground');
     await settle();
 
     expect(pending).toHaveLength(8);
@@ -214,11 +216,11 @@ describe('vector tile fetch priority', () => {
   it('does not let a background load in flight starve a foreground one', async () => {
     const pending = gatedFetch();
     // Background starts first, exactly as the opening route does at startup.
-    const background = fetchTileFeatures(keys(20), new AbortController().signal, 'background');
+    const background = fetchTiles(keys(20), new AbortController().signal, 'background');
     await settle();
     expect(pending).toHaveLength(2);
 
-    const foreground = fetchTileFeatures(
+    const foreground = fetchTiles(
       Array.from({ length: 20 }, (_, index) => ({ z: 14, x: 100 + index, y: 4818 })),
       new AbortController().signal,
       'foreground',
@@ -241,7 +243,7 @@ describe('local-tile-first fetch', () => {
       throw new Error(`Unexpected fetch: ${input}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    await fetchTileFeatures(keys(1), new AbortController().signal);
+    await fetchTiles(keys(1), new AbortController().signal);
     expect(fetchMock).toHaveBeenCalledWith('/worldcache/tiles/14/9000/4818.pbf', expect.anything());
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('tiles.example'), expect.anything());
   });
@@ -256,8 +258,8 @@ describe('local-tile-first fetch', () => {
       throw new Error(`Unexpected fetch: ${input}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const features = await fetchTileFeatures(keys(1), new AbortController().signal);
-    expect(features).toEqual([]);
+    const tiles = await fetchTiles(keys(1), new AbortController().signal);
+    expect(tiles).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledWith('https://tiles.example/14/9000/4818.pbf', expect.anything());
   });
 
@@ -269,7 +271,7 @@ describe('local-tile-first fetch', () => {
       throw new Error(`Unexpected fetch: ${input}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    await expect(fetchTileFeatures(keys(2), new AbortController().signal)).resolves.toEqual([]);
+    await expect(fetchTiles(keys(2), new AbortController().signal)).resolves.toHaveLength(2);
     expect(indexCalls()).toHaveLength(0);
     expect(getTileSourceDiagnostics().networkFetches).toBe(0);
   });
@@ -283,15 +285,15 @@ describe('local-tile-first fetch', () => {
       throw new Error(`Unexpected fetch: ${input}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    await fetchTileFeatures(keys(2), new AbortController().signal);
+    await fetchTiles(keys(2), new AbortController().signal);
     expect(fetchMock).not.toHaveBeenCalledWith('/worldcache/tiles/14/9001/4818.pbf', expect.anything());
     expect(fetchMock).toHaveBeenCalledWith('https://tiles.example/14/9001/4818.pbf', expect.anything());
   });
 
   it('reads the manifest once per session', async () => {
     const signal = new AbortController().signal;
-    await fetchTileFeatures(keys(2), signal);
-    await fetchTileFeatures(keys(4), signal);
+    await fetchTiles(keys(2), signal);
+    await fetchTiles(keys(4), signal);
     expect(fetchMock.mock.calls.filter(([url]) => url === MANIFEST_URL)).toHaveLength(1);
   });
 
@@ -305,8 +307,8 @@ describe('local-tile-first fetch', () => {
       throw new Error(`Unexpected fetch: ${input}`);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const features = await fetchTileFeatures(keys(1), new AbortController().signal);
-    expect(features).toEqual([]);
+    const tiles = await fetchTiles(keys(1), new AbortController().signal);
+    expect(tiles).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledWith('https://tiles.example/14/9000/4818.pbf', expect.anything());
   });
 });

@@ -48,14 +48,14 @@ async function loadProductionModules(offline) {
     // A path-only URL above is the local-tile-cache rewrite (or any other local dev-server
     // request) and is always allowed. Anything else reaching here is a real network
     // request — the world-data stage's mapLibreProvider.load falls through to exactly this
-    // when a tile isn't in the local cache, same as fetchTileFeatures does in the browser.
+    // when a tile isn't in the local cache, same as fetchTiles does in the browser.
     // --offline is supposed to make that impossible; acquireTiles enforces it for the
     // tile-acquisition stage, but the world-data stage never went through acquireTiles at
     // all under --emit world. This is the one chokepoint every fetch in the process passes
     // through, so it is where the constraint actually gets enforced for both stages.
     if (offline) {
       const url = typeof input === 'string' ? input : (input?.url ?? String(input));
-      // fetchTileFeatures (vectorTileSource.ts) resolves the tiles.openfreemap.org TileJSON
+      // fetchTiles (vectorTileSource.ts) resolves the tiles.openfreemap.org TileJSON
       // index on the first local miss; a run where a tile is listed but missing on disk
       // would trip the offline guard on this one small, stable document before the real
       // problem. Answer it locally instead of forwarding it or rejecting it:
@@ -433,7 +433,7 @@ async function main() {
       }
 
       if (options.emit !== 'tiles' && !options.dryRun && !area.corridor) {
-        // Reuses the production pipeline end to end: fetchTileFeatures reads whatever
+        // Reuses the production pipeline end to end: fetchTiles reads whatever
         // acquireTiles just wrote to disk instead of hitting the network again, because the
         // runtime's own local-tile-first hook (vectorTileSource.ts) checks the same
         // vendor/worldcache/tiles path this script writes to.

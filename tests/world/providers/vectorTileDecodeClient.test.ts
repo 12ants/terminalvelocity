@@ -34,67 +34,96 @@ class FakeWorker implements DecodeWorkerLike {
   }
 }
 
-const key = (x: number) => ({ z: 14, x, y: 4818 });
+const origin = { lng: 18.1, lat: 59.3 };
+const tile = (x: number) => ({ key: { z: 14, x, y: 4818 }, bytes: new ArrayBuffer(4) });
+const nothing = { roads: [], buildings: [], water: [], parks: [], labels: [], objects: [] };
+const tiles = { decoded: 1, failed: 0 };
 
 describe('vector tile decode client', () => {
-  it('transfers buffers and correlates out-of-order responses', async () => {
+  it('correlates out-of-order responses, and keeps the tiles for the next snapshot', async () => {
     const worker = new FakeWorker();
     const client = createVectorTileDecodeClient({ workerFactory: () => worker });
-    const firstBuffer = new ArrayBuffer(4);
-    const secondBuffer = new ArrayBuffer(8);
 
-    const first = client.decode(key(1), firstBuffer);
-    const second = client.decode(key(2), secondBuffer);
-    worker.respond({ id: worker.posts[1].id, ok: true, features: [] });
-    worker.respond({ id: worker.posts[0].id, ok: true, features: [] });
+    const first = client.normalize([tile(1)], origin);
+    const second = client.normalize([tile(2)], origin);
+    worker.respond({ id: worker.posts[1].id, ok: true, head: { name: 'second' }, parts: 0, tiles });
+    worker.respond({ id: worker.posts[0].id, ok: true, head: { name: 'first' }, parts: 0, tiles });
 
-    await expect(first).resolves.toEqual({ features: [], mode: 'worker' });
-    await expect(second).resolves.toEqual({ features: [], mode: 'worker' });
-    expect(worker.transfers).toEqual([[firstBuffer], [secondBuffer]]);
+    await expect(first).resolves.toEqual({ normalized: { name: 'first' }, tiles });
+    await expect(second).resolves.toEqual({ normalized: { name: 'second' }, tiles });
+    // Transferred, the bytes would be gone from the tile cache they came from.
+    expect(worker.transfers).toEqual([[], []]);
   });
 
-  it('rejects an individual malformed tile without disabling the worker', async () => {
+  it('asks for a world a few parts at a time', async () => {
     const worker = new FakeWorker();
     const client = createVectorTileDecodeClient({ workerFactory: () => worker });
-    const failed = client.decode(key(1), new ArrayBuffer(0));
+    const answer = client.normalize([tile(1)], origin);
+    const { id } = worker.posts[0];
+    const asked = () => worker.posts.filter((post) => post.kind === 'next').length;
+    worker.respond({ id, ok: true, head: { ...nothing, roads: [] }, parts: 5, tiles });
+    expect(asked()).toBe(3);
+    const items = ['a', 'b', 'c', 'd', 'e'];
+    const askedAfter = items.map((item) => {
+      worker.respond({ id, ok: true, part: { key: 'roads', items: [item] } });
+      return asked();
+    });
+    // Never more than there are.
+    expect(askedAfter).toEqual([4, 5, 5, 5, 5]);
+    await expect(answer).resolves.toMatchObject({ normalized: { roads: items, water: [] } });
+  });
+
+  it('has the worker drop the parts of a load that was aborted', async () => {
+    const worker = new FakeWorker();
+    const client = createVectorTileDecodeClient({ workerFactory: () => worker });
+    const controller = new AbortController();
+    const answer = client.normalize([tile(1)], origin, undefined, controller.signal);
+    const { id } = worker.posts[0];
+    worker.respond({ id, ok: true, head: nothing, parts: 2, tiles });
+    controller.abort(new Error('moved on'));
+    await expect(answer).rejects.toThrow('moved on');
+    expect(worker.posts.at(-1)).toEqual({ kind: 'drop', id });
+    // One already on its way is nobody's.
+    worker.respond({ id, ok: true, part: { key: 'roads', items: ['a'] } });
+    expect(worker.posts.at(-1)).toEqual({ kind: 'drop', id });
+  });
+
+  it('rejects an individual bad answer without disabling the worker', async () => {
+    const worker = new FakeWorker();
+    const client = createVectorTileDecodeClient({ workerFactory: () => worker });
+    const failed = client.normalize([tile(1)], origin);
     worker.respond({ id: worker.posts[0].id, ok: false, error: 'bad tile' });
 
     await expect(failed).rejects.toThrow('bad tile');
-    void client.decode(key(2), new ArrayBuffer(0));
+    void client.normalize([tile(2)], origin);
     expect(worker.posts).toHaveLength(2);
   });
 
-  it('falls back once worker construction is unavailable', async () => {
-    const fallback = vi.fn(() => []);
+  it('answers null once worker construction is unavailable, and parses on this thread', async () => {
     const factory = vi.fn(() => { throw new Error('unsupported'); });
-    const client = createVectorTileDecodeClient({ workerFactory: factory, fallback });
-
-    await expect(client.decode(key(1), new ArrayBuffer(0)))
-      .resolves.toEqual({ features: [], mode: 'fallback' });
-    await client.decode(key(2), new ArrayBuffer(0));
-
+    const client = createVectorTileDecodeClient({ workerFactory: factory });
+    await expect(client.normalize([tile(1)], origin)).resolves.toBeNull();
+    const bytes = new TextEncoder().encode(JSON.stringify({ source: 'maplibre', ...nothing })).buffer;
+    await expect(client.parseAreaJson(bytes)).resolves.toEqual({ source: 'maplibre', ...nothing });
     expect(factory).toHaveBeenCalledTimes(1);
-    expect(fallback).toHaveBeenCalledTimes(2);
   });
 
-  it('rejects pending work after a fatal crash and falls back thereafter', async () => {
+  it('rejects pending work after a fatal crash and answers null thereafter', async () => {
     const worker = new FakeWorker();
-    const fallback = vi.fn(() => []);
-    const client = createVectorTileDecodeClient({ workerFactory: () => worker, fallback });
-    const pending = client.decode(key(1), new ArrayBuffer(0));
+    const client = createVectorTileDecodeClient({ workerFactory: () => worker });
+    const pending = client.normalize([tile(1)], origin);
 
     worker.crash();
 
     await expect(pending).rejects.toThrow('worker crashed');
-    await expect(client.decode(key(2), new ArrayBuffer(0)))
-      .resolves.toEqual({ features: [], mode: 'fallback' });
+    await expect(client.normalize([tile(2)], origin)).resolves.toBeNull();
     expect(worker.terminated).toBe(true);
   });
 
   it('terminates and rejects pending work on reset', async () => {
     const worker = new FakeWorker();
     const client = createVectorTileDecodeClient({ workerFactory: () => worker });
-    const pending = client.decode(key(1), new ArrayBuffer(0));
+    const pending = client.normalize([tile(1)], origin);
 
     client.reset();
 
@@ -102,49 +131,29 @@ describe('vector tile decode client', () => {
     expect(worker.terminated).toBe(true);
   });
 
-  it('distributes concurrent decodes across a worker pool by least-busy slot', async () => {
+  it('gives concurrent work to the least busy worker, and one after another to the first', async () => {
     const workers = [new FakeWorker(), new FakeWorker()];
     let index = 0;
-    const client = createVectorTileDecodeClient({
-      workerFactory: () => workers[index++],
-      poolSize: 2,
-    });
+    const client = createVectorTileDecodeClient({ workerFactory: () => workers[index++], poolSize: 2 });
 
-    const first = client.decode(key(1), new ArrayBuffer(4));
-    const second = client.decode(key(2), new ArrayBuffer(4));
-    expect(workers[0].posts).toHaveLength(1);
-    expect(workers[1].posts).toHaveLength(1);
-
-    workers[0].respond({ id: workers[0].posts[0].id, ok: true, features: [] });
-    workers[1].respond({ id: workers[1].posts[0].id, ok: true, features: [] });
-    await expect(first).resolves.toEqual({ features: [], mode: 'worker' });
-    await expect(second).resolves.toEqual({ features: [], mode: 'worker' });
+    const first = client.normalize([tile(1)], origin);
+    const second = client.normalize([tile(2)], origin);
+    expect(workers.map((worker) => worker.posts.length)).toEqual([1, 1]);
+    for (const worker of workers) worker.respond({ id: worker.posts[0].id, ok: true, head: nothing, parts: 0, tiles });
+    await Promise.all([first, second]);
+    // The first holds the tiles the last snapshot decoded.
+    void client.normalize([tile(1)], origin);
+    expect(workers.map((worker) => worker.posts.length)).toEqual([2, 1]);
   });
 
-  it('offloads normalize and parseAreaJson to the worker and falls back when unavailable', async () => {
+  it('transfers an area file to be parsed', async () => {
     const worker = new FakeWorker();
     const client = createVectorTileDecodeClient({ workerFactory: () => worker });
-    const origin = { lng: 18.1, lat: 59.3 };
-
-    const normPromise = client.normalize([], origin);
-    expect(worker.posts[0]).toMatchObject({ kind: 'normalize', origin });
-    const normalized = { roads: [], buildings: [], water: [], parks: [], labels: [], objects: [] };
-    worker.respond({ id: worker.posts[0].id, ok: true, normalized });
-    await expect(normPromise).resolves.toEqual(normalized);
-
-    const payload = new TextEncoder().encode(JSON.stringify({ source: 'maplibre', ...normalized })).buffer;
-    const parsePromise = client.parseAreaJson(payload);
-    expect(worker.posts[1]).toMatchObject({ kind: 'parseAreaJson' });
-    expect(worker.transfers[1]).toEqual([payload]);
-    worker.respond({ id: worker.posts[1].id, ok: true, areaData: { source: 'maplibre', ...normalized } });
-    await expect(parsePromise).resolves.toEqual({ source: 'maplibre', ...normalized });
-
-    // Without workers, normalize returns null and parseAreaJson parses on the main thread.
-    const fallbackClient = createVectorTileDecodeClient({
-      workerFactory: () => { throw new Error('unsupported'); },
-    });
-    await expect(fallbackClient.normalize([], origin)).resolves.toBeNull();
-    const fallbackBytes = new TextEncoder().encode(JSON.stringify({ source: 'maplibre', ...normalized })).buffer;
-    await expect(fallbackClient.parseAreaJson(fallbackBytes)).resolves.toEqual({ source: 'maplibre', ...normalized });
+    const payload = new ArrayBuffer(8);
+    const parsed = client.parseAreaJson(payload);
+    expect(worker.posts[0]).toMatchObject({ kind: 'parseAreaJson' });
+    expect(worker.transfers[0]).toEqual([payload]);
+    worker.respond({ id: worker.posts[0].id, ok: true, head: { source: 'maplibre', ...nothing }, parts: 0 });
+    await expect(parsed).resolves.toEqual({ source: 'maplibre', ...nothing });
   });
 });
