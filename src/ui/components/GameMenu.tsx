@@ -6,8 +6,10 @@ import type { BlobControlScheme } from '@/game/player/playerInput';
 import { CHARACTER_IDS, CHARACTERS, type CharacterId } from '@/game/player/characterCatalog';
 import { GTA_VEHICLE_KINDS, GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import type { HudRegion, HudVisibility } from '@/ui/hooks/useHudVisibility';
+import type { SettingId } from '@/ui/settingInfo';
 import { Icon, type IconName } from '@/ui/components/Icon';
 import { SaveSlots } from '@/ui/components/SaveSlots';
+import { SettingRow } from '@/ui/components/SettingRow';
 import type { SavedGame } from '@/game/saveGame';
 import type { ChatMessage, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
@@ -19,6 +21,8 @@ const REGIONS: Array<{ key: HudRegion; label: string }> = [
   { key: 'context', label: 'Places & speech' },
   { key: 'controls', label: 'Controls' },
 ];
+
+const REGION_INFO = { status: 'hudStatus', actions: 'hudActions', context: 'hudContext', controls: 'hudControls' } as const satisfies Record<HudRegion, SettingId>;
 
 type Section = 'travel' | 'vehicles' | 'camera' | 'player' | 'multiplayer' | 'screen' | 'saves' | 'restart';
 
@@ -209,33 +213,37 @@ export function GameMenu(props: GameMenuProps) {
       {section('screen', 'eye', 'Show on screen', (
         <>
           {REGIONS.map(({ key, label }) => (
-            <label key={key} className="game-menu-item game-menu-switch">
-              <span className="game-menu-spacer" aria-hidden="true" />
-              <span className="game-menu-label">{label}</span>
-              <input
-                type="checkbox"
-                role="switch"
-                checked={props.visibility[key]}
-                onChange={(event) => props.onRegion(key, event.target.checked)}
-              />
-            </label>
+            <SettingRow key={key} info={REGION_INFO[key]} label={label}>
+              <label className="game-menu-item game-menu-switch">
+                <span className="game-menu-spacer" aria-hidden="true" />
+                <span className="game-menu-label">{label}</span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={props.visibility[key]}
+                  onChange={(event) => props.onRegion(key, event.target.checked)}
+                />
+              </label>
+            </SettingRow>
           ))}
           <p className="game-menu-note"><kbd>Z</kbd> hides or brings back everything</p>
         </>
       ))}
       {/* At the top level rather than in a section: the one thing in here a player reaches
           for mid-ride. */}
-      <label className="game-menu-item game-menu-switch">
-        <Icon name="music" size={15} />
-        <span className="game-menu-label">Music</span>
-        <kbd>M</kbd>
-        <input
-          type="checkbox"
-          role="switch"
-          checked={props.musicOn}
-          onChange={(event) => props.onMusic(event.target.checked)}
-        />
-      </label>
+      <SettingRow info="music" label="Music">
+        <label className="game-menu-item game-menu-switch">
+          <Icon name="music" size={15} />
+          <span className="game-menu-label">Music</span>
+          <kbd>M</kbd>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={props.musicOn}
+            onChange={(event) => props.onMusic(event.target.checked)}
+          />
+        </label>
+      </SettingRow>
       {section('saves', 'save', 'Save & load', (
         <SaveSlots
           slots={props.saveSlots}

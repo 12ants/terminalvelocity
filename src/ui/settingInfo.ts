@@ -1,0 +1,315 @@
+import type { PostEffects } from '@/world/render/colorGrade';
+
+/** How much a setting changes how fast the game runs, between its cheapest and its dearest
+ * choice. High is half as long again to draw a frame or more, medium a tenth or more (or a
+ * fifth on building the city), low less than that, none nothing. */
+export type Impact = 'none' | 'low' | 'medium' | 'high';
+
+export const IMPACT_LABELS: Readonly<Record<Impact, string>> = {
+  none: 'None', low: 'Small', medium: 'Medium', high: 'Large',
+};
+
+interface SettingInfo {
+  impact: Impact;
+  /** What the setting does, for someone who has never met the word. */
+  what: string;
+  /** What it does to the speed, and when. */
+  cost: string;
+}
+
+/**
+ * What the info symbol beside each setting says. The figures were measured on 2026-12-23
+ * (docs/logs/2026-12-24-what-each-setting-costs.md): one setting changed at a time from the
+ * defaults, at a phone's screen size, drawn by a processor in place of a graphics chip. They
+ * rank the settings; a phone's own shares differ, which the panel's legend says. Whatever
+ * was not measured says so. Measure again before changing a figure.
+ */
+export const SETTING_INFO = {
+  cameraMode: {
+    impact: 'low',
+    what: 'Where you see the game from: behind, from inside, from above and so on.',
+    cost: 'What counts is how much of the city is in view. Not measured on its own.',
+  },
+  cameraDistance: {
+    impact: 'none',
+    what: 'How far behind you the camera sits.',
+    cost: 'The same city is drawn from a few steps nearer or further away.',
+  },
+  cameraPitch: {
+    impact: 'none',
+    what: 'Tilts the camera to look from higher up or lower down.',
+    cost: 'Looking down shows less of the city, but too little less to count on.',
+  },
+  cameraResponse: {
+    impact: 'none',
+    what: 'How tightly the camera follows you: low glides after, high sticks to every move.',
+    cost: 'It only changes how the camera moves. A tight camera can make a low frame rate look more jerky.',
+  },
+  cameraFov: {
+    impact: 'low',
+    what: 'How wide the lens is. Wide feels faster and shows more to the sides.',
+    cost: 'A narrower lens leaves more of the city outside the picture, so there is less to draw. Not measured.',
+  },
+  cameraSpeedEffects: {
+    impact: 'none',
+    what: 'The lens widening and shaking as you go fast. Turn it down if it makes you queasy.',
+    cost: 'It only moves the camera.',
+  },
+  autoTimeOfDay: {
+    impact: 'low',
+    what: 'Lets the day pass by itself instead of standing still.',
+    cost: 'The light and the shadows are worked out again as the sun moves. Not measured.',
+  },
+  timeOfDay: {
+    impact: 'high',
+    what: 'What the clock shows in the game. Change it with the time slider on the screen.',
+    cost: 'Night took about twice as long to draw as day, because of the street lamps, headlights and lit windows. Automatic quality takes some of those lights away when the game runs slowly.',
+  },
+  showNearby: {
+    impact: 'none',
+    what: 'A box with the names of areas and places near you.',
+    cost: 'It is a little text over the picture.',
+  },
+  showFrameRate: {
+    impact: 'none',
+    what: 'Shows how many pictures a second the game draws, and how far automatic quality has lowered the detail. 60 is smooth, under 20 is jerky.',
+    cost: 'Use it to see what the other settings do on your own device.',
+  },
+  showSmsToast: {
+    impact: 'none',
+    what: 'Shows new messages in the middle of the screen as they arrive.',
+    cost: 'It is a little text over the picture.',
+  },
+  autoQuality: {
+    impact: 'high',
+    what: 'Watches the frame rate. While the game runs slowly it lowers the resolution, the shadows, the night lights and the detail far away, down to 35%, and raises them again when it can.',
+    cost: 'The best help a slow device has. Off, everything is drawn as you chose it, however slowly.',
+  },
+  quality: {
+    impact: 'high',
+    what: 'Sets most of the graphics settings below in one press. Custom means you have changed one since.',
+    cost: 'Against Balanced, Performance took about a third less time to draw and High about four times as long. Much of what High costs is its MSAA antialiasing.',
+  },
+  retro: {
+    impact: 'high',
+    what: 'Draws the game like a PlayStation 2: a small picture blown up with hard pixels, fewer colours and thicker fog.',
+    cost: 'It is what keeps the game fast. Without it a picture took about six times as long to draw at a phone’s screen size, because there are so many more pixels.',
+  },
+  cinematicMaterials: {
+    impact: 'low',
+    what: 'Ripples on the water and richer street lamps.',
+    cost: 'Off saved about 7% by day and nothing by night on a city street.',
+  },
+  streetLights: {
+    impact: 'low',
+    what: 'The lamp posts along the streets, and their light at night.',
+    cost: 'Off made no difference we could measure by night, and leaves the streets dark.',
+  },
+  facadeDetails: {
+    impact: 'low',
+    what: 'Balconies, awnings and things on the roofs of the buildings close to you.',
+    cost: 'Off saved less than we could measure.',
+  },
+  groundPatterns: {
+    impact: 'medium',
+    what: 'Paving, mown stripes and patches on the ground. Off, a lawn is one flat green.',
+    cost: 'Off saved about a sixth by day and little by night.',
+  },
+  grass: {
+    impact: 'medium',
+    what: 'Blades of grass around you that move in the wind.',
+    cost: 'More to draw wherever there are lawns. Not measured.',
+  },
+  lighting: {
+    impact: 'medium',
+    what: 'How light falls on the ground and the pavements. Full gives them a sheen, Simple is matt.',
+    cost: 'Simple saved about a sixth by day and 5% by night.',
+  },
+  lampLight: {
+    impact: 'low',
+    what: 'The pools of light under the street lamps at night, worked out once and laid over the street. High has softer edges than Low.',
+    cost: 'Off saved less than we could measure, and it lets the game use cheaper nights when it runs slowly. Leave it on.',
+  },
+  shadows: {
+    impact: 'medium',
+    what: 'Shadows from the sun and the moon. Baked keeps the buildings’ shadows and redraws them only when needed, Live redraws all of them for every picture.',
+    cost: 'Off saved about a tenth. It probably saves more on a phone, whose graphics chip works hard on shadows.',
+  },
+  shadowResolution: {
+    impact: 'low',
+    what: 'How sharp the shadows are and how far from you they reach.',
+    cost: 'None at all while the PS2 look is on, which always uses the smallest. Without it, High took about a tenth longer than Medium.',
+  },
+  drawDistance: {
+    impact: 'medium',
+    what: 'How far you can see before the fog takes over.',
+    cost: 'Near saved about a sixth by day and a twelfth by night. While the PS2 look is on, Far shows no more than Medium.',
+  },
+  detailDistance: {
+    impact: 'low',
+    what: 'How far away lamps, benches, signs and trees are still drawn.',
+    cost: 'Near saved less than we could measure. While the PS2 look is on, Far and Medium are the same.',
+  },
+  facadeDistance: {
+    impact: 'medium',
+    what: 'How far away buildings keep their full fronts, with doors, steps and roofs of their own. Beyond that they get simpler.',
+    cost: 'Far took about a tenth longer than Medium. Near saved less than we could measure.',
+  },
+  distantBuildings: {
+    impact: 'low',
+    what: 'Whether buildings far away keep their own windows and shops, or all share a plain grid.',
+    cost: 'No difference we could measure in drawing or building the city.',
+  },
+  groundDetail: {
+    impact: 'medium',
+    what: 'How finely the hills are shaped. Fine and Ultra follow the real land more closely.',
+    cost: 'Fine took about a seventh longer to draw, and Ultra a fifth to a third longer, with three times as many triangles. A place also took about a third longer to load on Fine and twice as long on Ultra.',
+  },
+  props: {
+    impact: 'low',
+    what: 'Benches, bins and other things along the streets.',
+    cost: 'None saved about a tenth in a park and nothing we could measure on a city street.',
+  },
+  artworks: {
+    impact: 'low',
+    what: 'Statues and sculptures where the map has them, from simple shapes to ornate ones.',
+    cost: 'No difference we could measure. Only a few are ever in view.',
+  },
+  resolution: {
+    impact: 'high',
+    what: 'How many pixels the picture is drawn with before it is stretched over the screen. Fewer is blurrier. Auto follows the frame rate.',
+    cost: 'With the PS2 look off, 50% took a third of the time of 100%. With it on, the picture is already so small that 50% and 75% change nothing on a phone. Auto is the one to have.',
+  },
+  antialias: {
+    impact: 'high',
+    what: 'Smooths jagged edges. FXAA softens them afterwards, MSAA draws the edges several times over.',
+    cost: 'FXAA costs next to nothing. Both kinds of MSAA took more than twice as long with the PS2 look on, which hides most of the difference anyway.',
+  },
+  celShaded: {
+    impact: 'low',
+    what: 'Light in a few hard steps, like a cartoon, on walls and roads.',
+    cost: 'No difference we could measure.',
+  },
+  grade: {
+    impact: 'low',
+    what: 'A colour filter over the whole picture, as films have.',
+    cost: 'Under a twelfth, too close to nothing to measure well. The filters all cost the same.',
+  },
+  bloom: {
+    impact: 'low',
+    what: 'A soft glow around lamps, neon signs and headlights.',
+    cost: 'About 8% by night. Automatic quality turns it off first when the game runs slowly.',
+  },
+  filmGrain: {
+    impact: 'low',
+    what: 'Fine moving noise over the picture, like old film.',
+    cost: 'No difference we could measure.',
+  },
+  chromaticAberration: {
+    impact: 'low',
+    what: 'Red and blue fringes toward the edges of the picture, like a cheap lens.',
+    cost: 'About 5%, close to nothing.',
+  },
+  buildings: {
+    impact: 'medium',
+    what: 'How many of the city’s buildings are there. The smallest disappear first.',
+    cost: 'None saved about a third, in drawing and in building the city. 50% saved nothing: the big buildings that are left fill the view just as much.',
+  },
+  buildingHeight: {
+    impact: 'medium',
+    what: 'Makes every building lower or taller than it really is.',
+    cost: 'Taller took about a quarter longer on a narrow street, where walls take the place of sky.',
+  },
+  landmarks: {
+    impact: 'low',
+    what: 'Detailed models of well-known buildings, downloaded from Mapbox as you come near.',
+    cost: 'Uses some data and memory near a landmark, and nothing elsewhere. Not measured.',
+  },
+  roads: {
+    impact: 'medium',
+    what: 'Which roads are there: only the main ones, all streets, or walking paths as well.',
+    cost: 'Main saved about a seventh in drawing and a third in building the city. All took half as long again to build, with little difference in drawing.',
+  },
+  roadWidth: {
+    impact: 'low',
+    what: 'Makes every road narrower or wider than it really is.',
+    cost: 'No difference we could measure.',
+  },
+  cycleways: {
+    impact: 'low',
+    what: 'The cycle paths beside the streets.',
+    cost: 'About 5% longer to build the city, and no difference we could measure in drawing.',
+  },
+  tunnels: {
+    impact: 'medium',
+    what: 'Tunnels for cars and trains. Without them, roads and rails end where they would go underground.',
+    cost: 'The city took about a fifth longer to build, with 30% more triangles on the street we measured. Drawing took no longer there.',
+  },
+  trees: {
+    impact: 'medium',
+    what: 'How many trees stand in parks and woods.',
+    cost: 'In a park, None saved about a third by day and a quarter by night, and Lush cost a tenth more. On a city street it makes no difference.',
+  },
+  hills: {
+    impact: 'low',
+    what: 'The shape of the land. Real is measured ground, OSM peaks raises only the hilltops the map gives a height for, Flat has no hills.',
+    cost: 'Flat was not faster to draw. Switching to another kind of land loads the place again.',
+  },
+  relief: {
+    impact: 'medium',
+    what: 'Raises parks, woods and rock above the streets, by an amount the game makes up.',
+    cost: 'The city took about a fifth longer to build on Mapped and a third longer on Steep. No difference we could measure in drawing.',
+  },
+  slopes: {
+    impact: 'low',
+    what: 'How gently raised ground runs down to the street.',
+    cost: 'It changes the shape of the banks, not how many there are. Not measured.',
+  },
+  reach: {
+    impact: 'low',
+    what: 'Which ground is raised: only woods and rock, parks too, or every block.',
+    cost: 'All cost no more than Green.',
+  },
+  soundEffects: {
+    impact: 'none',
+    what: 'Shots, hits and being hurt, when enemies are on.',
+    cost: 'Nothing plays until something happens.',
+  },
+  enemies: {
+    impact: 'low',
+    what: 'Red boxes that come after you when you are on foot.',
+    cost: 'A few more things to move and draw while they are near. Not measured.',
+  },
+  devMode: {
+    impact: 'low',
+    what: 'Tools for building the game: a performance monitor, logs and switches for parts of the world.',
+    cost: 'Nothing by itself. The panels and logs it brings cost a little while they are open.',
+  },
+  music: {
+    impact: 'none',
+    what: 'Plays the game’s piano music.',
+    cost: 'Sound is not part of drawing the picture. Not measured.',
+  },
+  hudStatus: {
+    impact: 'none',
+    what: 'Your speed and the time, in the corner of the screen.',
+    cost: 'It is a little text over the picture.',
+  },
+  hudActions: {
+    impact: 'none',
+    what: 'The row of buttons for the things you do most.',
+    cost: 'It is a few buttons over the picture.',
+  },
+  hudContext: {
+    impact: 'none',
+    what: 'The name of the place you are in, and what people say to you.',
+    cost: 'It is a little text over the picture.',
+  },
+  hudControls: {
+    impact: 'none',
+    what: 'The buttons to steer with on a touch screen, or the list of keys on a computer.',
+    cost: 'On a phone, hiding them leaves you with no way to steer.',
+  },
+} as const satisfies Record<string, SettingInfo> & Record<keyof PostEffects, SettingInfo>;
+
+export type SettingId = keyof typeof SETTING_INFO;
