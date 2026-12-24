@@ -30,12 +30,14 @@ Part of the [progress folder](README.md).
   button on the thing already offers (ENTER, MOUNT, GET OFF at the door) is not drawn
   again; only lines that say what is happening stay text. A coarse pointer gets no hint
   button, TouchControls having its own. The whole hint is still announced.
-- Music (`game/audio/`, 2026-11-01): Satie on a felt piano, ported from the 12ants/satie
-  repository (its synth voice and 23 scores; `scripts/import-satie-scores.mjs`
-  regenerates them), scheduled ahead on the audio clock, shuffled with a breath between
-  pieces, faded in and out. On for the opening film (from the first press, the browser's
-  rule) and aboard any bus, off with the step down, and between rides the Music switch at
-  the top of the game menu or M.
+- Radio (`game/audio/`, 2026-12-24), the game's only music: four stations, all made in the
+  browser with nothing to download. Klaver is the Satie on a felt piano ported from the
+  12ants/satie repository (23 scores; `scripts/import-satie-scores.mjs` regenerates them);
+  Natt, Regn and Puls play songs written by rule (`radioSongs.ts`) on a small synth band
+  (`synthBand.ts`). Off at every start, except that a new game opens with Klaver playing. The
+  game menu's Radio row switches it, and while it is on has the stations, the song playing,
+  next song and volume; M switches it, comma and period turn the dial. The station and the
+  volume are saved.
 - Loading curtain with rotating original verse (`loadingPoetry.ts`), the current
   build step and a real progress bar. Streaming updates draw nothing (2026-10-31): the
   world stays playable behind them, and the step is still announced to screen readers.

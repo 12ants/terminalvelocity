@@ -777,6 +777,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .game-menu-nested { margin: 0 0 4px 16px; padding-left: 4px; border-left: 1px solid var(--game-ui-border); }
 .game-menu-nested .game-menu-item { min-height: 32px; font-weight: 600; }
 .game-menu-switch input { width: 34px; height: 18px; margin: 0; accent-color: #7fe09b; cursor: pointer; }
+.game-menu-note { margin: 4px 9px 6px; color: var(--game-ui-muted); font: 600 9px/1.4 ui-monospace, monospace; }
+.game-menu-note kbd { padding: 1px 4px; border: 1px solid rgba(255,255,255,.2); color: #fff; }
 .game-menu .hud-badge { margin: 0; }
 /* The Multiplayer section's form and room readout. */
 .multiplayer-panel { display: grid; gap: 2px; }

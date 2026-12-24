@@ -6,8 +6,10 @@ import { CHARACTER_IDS, CHARACTERS } from '@/game/player/characterCatalog';
 
 function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
   const props: Parameters<typeof GameMenu>[0] = {
-    musicOn: false,
-    onMusic: vi.fn(),
+    radio: {
+      on: false, station: 'klaver', volume: 0.5, title: null,
+      onPower: vi.fn(), onStation: vi.fn(), onVolume: vi.fn(), onNextTrack: vi.fn(),
+    },
     mode: 'foot',
     cameraMode: 'chase',
     onCamera: vi.fn(),

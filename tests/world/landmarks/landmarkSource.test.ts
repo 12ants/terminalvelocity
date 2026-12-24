@@ -41,4 +41,26 @@ describe('world/landmarks/landmarkSource', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(isLandmarkSourceUnavailable()).toBe(true);
   });
+
+  it('falls back to VITE_MAPBOX_ACCESS_TOKEN when a static host answers 404 HTML for the proxy', async () => {
+    vi.stubEnv('VITE_MAPBOX_ACCESS_TOKEN', 'pk.test-token');
+    try {
+      const fetchMock = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response('<html>Not Found</html>', {
+          status: 404,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      const result = await loadLandmarkTile(TILE, ORIGIN, undefined, fetchMock);
+      expect(result).toEqual([]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[1][0])).toContain('https://api.tiles.mapbox.com/3dtiles/v1/');
+      expect(String(fetchMock.mock.calls[1][0])).toContain('access_token=pk.test-token');
+      const diag = getLandmarkSourceDiagnostics();
+      expect(diag.proxyDisabled).toBe(true);
+      expect(diag.unavailable).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

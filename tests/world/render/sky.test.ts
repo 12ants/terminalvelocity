@@ -16,6 +16,7 @@ function domeState(hours: number) {
     sunColor: sky.sunColor,
     sunGlow: sky.sunGlow,
     clouds: cloudLight(sky),
+    cover: 0.35,
   };
 }
 

@@ -5,8 +5,8 @@ import { CAMERA_LABELS, CAMERA_MODES } from '@/game/camera/cameraModes';
 import type { BlobControlScheme } from '@/game/player/playerInput';
 import { CHARACTER_IDS, CHARACTERS, type CharacterId } from '@/game/player/characterCatalog';
 import { Icon, type IconName } from '@/ui/components/Icon';
+import { RadioPanel, type RadioControls } from '@/ui/components/RadioPanel';
 import { SaveSlots } from '@/ui/components/SaveSlots';
-import { SettingRow } from '@/ui/components/SettingRow';
 import type { SavedGame } from '@/game/saveGame';
 import type { ChatMessage, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
@@ -14,9 +14,7 @@ import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
 type Section = 'travel' | 'camera' | 'character' | 'multiplayer' | 'saves' | 'more';
 
 interface GameMenuProps {
-  /** Whether the music is playing, and its switch. */
-  musicOn: boolean;
-  onMusic: (on: boolean) => void;
+  radio: RadioControls;
   mode: PlayerMode;
   cameraMode: CameraMode;
   onCamera: (mode: CameraMode) => void;
@@ -199,19 +197,7 @@ export function GameMenu(props: GameMenuProps) {
       ))}
       {/* At the top level rather than in a section: the one thing in here a player reaches
           for mid-ride. */}
-      <SettingRow info="music" label="Music">
-        <label className="game-menu-item game-menu-switch">
-          <Icon name="music" size={15} />
-          <span className="game-menu-label">Music</span>
-          <kbd>M</kbd>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={props.musicOn}
-            onChange={(event) => props.onMusic(event.target.checked)}
-          />
-        </label>
-      </SettingRow>
+      <RadioPanel {...props.radio} />
       <Item icon="settings" label="Settings" onClick={props.onSettings} />
       {/* Restarting is in here, two presses down, so a stray one on the way to Settings does
           not drop the session. */}

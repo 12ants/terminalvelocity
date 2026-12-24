@@ -9,6 +9,8 @@ import type { UserSettings } from '@/game/userSettings';
 import {
   applyQualityPreset, GRASS_AVAILABLE, matchesQualityPreset, type RenderOptions, type RenderQuality,
 } from '@/world/render/renderOptions';
+import type { WeatherChoice } from '@/world/render/weather';
+import { ChoiceRow, type Choice } from '@/ui/components/ChoiceRow';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
 import { Icon, type IconName } from '@/ui/components/Icon';
 import { ImpactBars } from '@/ui/components/ImpactBars';
@@ -63,6 +65,12 @@ const QUALITY_OPTIONS: ReadonlyArray<{
   { key: 'groundPatterns', label: 'Ground patterns' },
   // Switched off for now (GRASS_AVAILABLE): no switch for what cannot be had.
   ...(GRASS_AVAILABLE ? [{ key: 'grass' as const, label: 'Grass' }] : []),
+];
+
+const WEATHER_CHOICES: Choice<WeatherChoice>[] = [
+  { value: 'changing', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'fair', label: 'Fair' },
+  { value: 'cloudy', label: 'Cloudy' }, { value: 'mist', label: 'Mist' }, { value: 'overcast', label: 'Overcast' },
+  { value: 'rain', label: 'Rain' },
 ];
 
 type CameraDial = 'distance' | 'pitch' | 'responsiveness' | 'fov' | 'speedEffects';
@@ -152,9 +160,11 @@ export function SettingsPanel(props: SettingsPanelProps) {
             onToggle={() => props.onSettings({ soundEffects: !settings.soundEffects })} />
           <SwitchRow info="enemies" label="Enemies" checked={settings.enemies} onToggle={props.onToggleEnemies} />
         </Section>
-        <Section icon="sun" title="Time of day">
+        <Section icon="sun" title="Sky">
           <SwitchRow info="autoTimeOfDay" label="Cycle time of day" name="Cycle time of day automatically" checked={settings.autoTimeOfDay}
             onToggle={() => props.onSettings({ autoTimeOfDay: !settings.autoTimeOfDay })} />
+          <ChoiceRow info="weather" label="Weather" hint="changing makes every day different" choices={WEATHER_CHOICES} columns={4}
+            value={settings.weather} onPick={(weather) => props.onSettings({ weather })} />
           <SettingRow info="timeOfDay" label="Time of day">
             <label className="render-slider">
               <span>Time</span>
