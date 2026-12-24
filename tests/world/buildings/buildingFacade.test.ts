@@ -505,7 +505,8 @@ describe('Stockholm wall colours', () => {
     expect(faluShare).toBeLessThan(0.4);
 
     const blocks = Array.from({ length: 300 }, (_, index) => residential(`block-${index}`, 19).profile.wallColor);
-    expect(blocks.filter(color => Math.abs(hsl(color).h - hsl(FALU_RED).h) < 0.01 && hsl(color).l < 0.4)).toHaveLength(0);
+    // Falu red is at 0.35; brick at its darkest comes down to just under 0.4.
+    expect(blocks.filter(color => Math.abs(hsl(color).h - hsl(FALU_RED).h) < 0.01 && hsl(color).l < 0.38)).toHaveLength(0);
     expect(new Set(blocks).size).toBeGreaterThan(250);
   });
 

@@ -28,7 +28,7 @@ import {
   type FacadeLayout,
   type WindowArchetype,
 } from './facadeLayout';
-import { classifyFacadeArea, type FacadeAreaKind } from './facadePalette';
+import { classifyFacadeArea, quarterUnit, type FacadeAreaKind } from './facadePalette';
 import { courtyardsOf } from './courtyards';
 import { sharedWalls } from './partyWalls';
 import { frontageStrip, resolveAwnings, type AwningRecord, type FrontageClear } from './awnings';
@@ -950,6 +950,7 @@ function resolveBuildingFacadeProfile(
   areaKind: FacadeAreaKind = buildingAreaKind(building),
   mappedShop = false,
 ): ResolvedFacadeProfile {
+  const corner = building.rings[0]?.[0];
   const resolved = resolveFacadeProfile({
     ...building.properties,
     ...(mappedShop ? { shop: 'yes' } : {}),
@@ -961,6 +962,7 @@ function resolveBuildingFacadeProfile(
     areaId: 'nacka-world',
     areaKind,
     colorScheme: 'stockholm-dusk',
+    quarter: corner && quarterUnit(corner.x, corner.z),
   });
   if (!building.partOf) return resolved;
   return { ...resolved, profile: { ...resolved.profile, wallColor: resolveBuildingWallColor({ ...building.partOf, rings: [] }) } };

@@ -61,6 +61,8 @@ interface FacadeContext {
   areaId: string;
   areaKind: FacadeAreaKind;
   colorScheme: FacadeColorScheme;
+  /** The key colour of the quarter it stands in (quarterUnit); left out, the region's whole mix. */
+  quarter?: number;
 }
 
 export interface ResolvedFacadeProfile {
@@ -223,7 +225,7 @@ export function resolveFacadeProfile(
   const localWall = context.colorScheme === 'stockholm-dusk'
     && (family === 'residential' || family === 'store' || (family === 'commercial' && paintsCommercialLocally(currentRegion())));
   const unmappedWallColor = localWall
-    ? pickWallSwatch(stableUnit(`${context.identity}:swatch`), height)
+    ? pickWallSwatch(stableUnit(`${context.identity}:swatch`), height, currentRegion(), context.quarter ?? null)
     : colors.wallColor;
   return {
     family,

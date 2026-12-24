@@ -4,6 +4,7 @@ import {
   FALU_RED,
   OCHRE,
   pickWallSwatch,
+  quarterUnit,
   classifyFacadeArea,
   resolveFacadeColors,
   stableFacadeVariant,
@@ -50,5 +51,30 @@ describe('facade palettes', () => {
     expect(blocks.size).toBeGreaterThanOrEqual(5);
     expect(towers.size).toBeGreaterThanOrEqual(4);
     expect(pickWallSwatch(Number.NaN, Number.NaN)).toMatch(/^#[0-9A-F]{6}$/);
+  });
+
+  it('gives a quarter one key colour, and the next quarter its own', () => {
+    expect(quarterUnit(10, 10)).toBe(quarterUnit(160, 160));
+    // Either side of the origin is another quarter, not the same one mirrored.
+    expect(quarterUnit(10, 10)).not.toBe(quarterUnit(-10, 10));
+    expect(quarterUnit(Number.NaN, 0)).toBe(0);
+    const units = Array.from({ length: 400 }, (_, index) => quarterUnit((index % 20) * 170 + 1, Math.floor(index / 20) * 170 + 1));
+    expect(Math.min(...units)).toBeLessThan(0.05);
+    expect(Math.max(...units)).toBeGreaterThan(0.95);
+    expect(new Set(units).size).toBeGreaterThan(395);
+  });
+
+  it('lets the key colour lead its quarter and leaves the city its mix', () => {
+    const share = (colors: string[], color: string) => colors.filter((c) => c === color).length / colors.length;
+    const street = (quarter: number | null) => Array.from({ length: 400 }, (_, index) =>
+      pickWallSwatch(index / 400, 19, 'nordic', quarter));
+    // The first swatch of the band, so the lowest roll makes it the key.
+    expect(share(street(0), OCHRE)).toBeGreaterThan(share(street(null), OCHRE) * 1.8);
+    // Its quarter still has the others: led, not painted all alike.
+    expect(new Set(street(0)).size).toBeGreaterThanOrEqual(7);
+    const city = Array.from({ length: 100 }, (_, index) => street(index / 100)).flat();
+    for (const color of new Set(street(null))) {
+      expect(Math.abs(share(city, color) - share(street(null), color))).toBeLessThan(0.08);
+    }
   });
 });

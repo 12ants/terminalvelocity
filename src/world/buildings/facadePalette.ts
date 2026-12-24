@@ -82,6 +82,9 @@ const STOCKHOLM_WALL_SWATCHES: WallBands = [
       { color: '#BEB9AF', weight: 0.15 },
       { color: '#9A5B45', weight: 0.13 },
       { color: '#B86E4F', weight: 0.1 },
+      // Across the wheel from the ochres and from the brick: the few that set them off.
+      { color: '#8FA1AB', weight: 0.05 },
+      { color: '#9DAA92', weight: 0.05 },
     ],
   },
   // Towers: concrete and brick.
@@ -159,18 +162,84 @@ const REGIONAL_WALLS: Readonly<Record<Region, WallBands>> = {
  * in a white village. */
 export const paintsCommercialLocally = (region: Region): boolean => region !== 'nordic';
 
-/** This region's wall colour for an unmapped building of `height`, picked by a stable
- * 0..1 `unit` against the band's weights. */
-export function pickWallSwatch(unit: number, height: number, region: Region = currentRegion()): string {
-  const bands = REGIONAL_WALLS[region];
-  const band = bands.find(entry => height <= entry.maxHeight) ?? bands[0];
-  const total = band.swatches.reduce((sum, swatch) => sum + swatch.weight, 0);
+/** Side of a quarter, metres: a few blocks, so a street keeps one key and the next has another. */
+const QUARTER_SIZE = 170;
+
+/** The quarter a building stands in, as a stable 0..1 that picks its key colour. */
+export function quarterUnit(x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 0;
+  const column = Math.floor(x / QUARTER_SIZE);
+  const row = Math.floor(z / QUARTER_SIZE);
+  let hash = Math.imul(column ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(row ^ 0x7f4a7c15, 0xc2b2ae35);
+  hash = Math.imul(hash ^ (hash >>> 15), 0x2c1b3c6d);
+  hash = Math.imul(hash ^ (hash >>> 13), 0x297a2d39);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 4_294_967_296;
+}
+
+/** How much oftener than city-wide a quarter paints its key colour, and its key's
+ * neighbours on the wheel; whites and greys go with anything and keep their share. The
+ * rest become the rare accent. */
+const KEY_SHARE = 4;
+const NEIGHBOUR_SHARE = 1.8;
+const ACCENT_SHARE = 0.35;
+/** Hues this near each other (of 1) are neighbours: some 18 degrees, ochre to salmon. */
+const NEIGHBOUR_HUE = 0.05;
+/** Below this HSL saturation a wall reads as white or grey rather than as a hue. */
+const NEUTRAL_SATURATION = 0.15;
+
+const hslOf = (hex: string) => new THREE.Color(hex).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+
+function keyedShare(color: string, key: string): number {
+  if (color === key) return KEY_SHARE;
+  const own = hslOf(color);
+  if (own.s < NEUTRAL_SATURATION) return 1;
+  const keyed = hslOf(key);
+  if (keyed.s < NEUTRAL_SATURATION) return ACCENT_SHARE;
+  const apart = Math.abs(own.h - keyed.h);
+  return Math.min(apart, 1 - apart) <= NEIGHBOUR_HUE ? NEIGHBOUR_SHARE : ACCENT_SHARE;
+}
+
+/** Each band as every one of its colours would have it as a key. Kept: a build asks once a
+ * building. */
+const keyedBands = new WeakMap<readonly WallSwatch[], ReadonlyMap<string, readonly WallSwatch[]>>();
+
+function keyedSwatches(swatches: readonly WallSwatch[], key: string): readonly WallSwatch[] {
+  let keyed = keyedBands.get(swatches);
+  if (!keyed) {
+    keyed = new Map(swatches.map(({ color: k }) => [
+      k, swatches.map(({ color, weight }) => ({ color, weight: weight * keyedShare(color, k) })),
+    ]));
+    keyedBands.set(swatches, keyed);
+  }
+  return keyed.get(key) ?? swatches;
+}
+
+function pickSwatch(swatches: readonly WallSwatch[], unit: number): string {
+  const total = swatches.reduce((sum, swatch) => sum + swatch.weight, 0);
   let remaining = (Number.isFinite(unit) ? Math.min(Math.max(unit, 0), 0.999_999) : 0) * total;
-  for (const swatch of band.swatches) {
+  for (const swatch of swatches) {
     remaining -= swatch.weight;
     if (remaining < 0) return swatch.color;
   }
-  return band.swatches[band.swatches.length - 1].color;
+  return swatches[swatches.length - 1].color;
+}
+
+/**
+ * This region's wall colour for an unmapped building of `height`, picked by a stable
+ * 0..1 `unit` against the band's weights.
+ *
+ * With a `quarter` (quarterUnit) the weights lean to that quarter's key colour: one colour
+ * leads a street, its neighbours on the wheel follow, and a rare one from across the wheel
+ * sets them off. Rolled alone, every house drew from the whole box and any street was the
+ * same confetti as the next. The key is picked by the same weights, so the city as a whole
+ * keeps much the same mix.
+ */
+export function pickWallSwatch(
+  unit: number, height: number, region: Region = currentRegion(), quarter: number | null = null,
+): string {
+  const bands = REGIONAL_WALLS[region];
+  const { swatches } = bands.find(entry => height <= entry.maxHeight) ?? bands[0];
+  return pickSwatch(quarter === null ? swatches : keyedSwatches(swatches, pickSwatch(swatches, quarter)), unit);
 }
 
 const AREA_KEYWORDS: Array<[FacadeAreaKind, readonly string[]]> = [
