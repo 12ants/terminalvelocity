@@ -55,6 +55,7 @@ tsc --noEmit     # clean
 vitest run       # 385 files, 4430 passed, 3 skipped
                  # then the -0.5 stop's sky was lifted: 4 render files re-run, 66 passed
 playwright @lean # 11 passed, on the final colours
+                 # after merging main (courtyards): 385 files, 4434 passed, 3 skipped
 ```
 
 Djurgården, Riddarholmen, Slussen and Medborgarplatsen photographed at day, sunset, blue hour

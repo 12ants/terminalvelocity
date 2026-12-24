@@ -29,6 +29,7 @@ import {
   type WindowArchetype,
 } from './facadeLayout';
 import { classifyFacadeArea, quarterUnit, type FacadeAreaKind } from './facadePalette';
+import { courtyardsOf } from './courtyards';
 import { sharedWalls } from './partyWalls';
 import { frontageStrip, resolveAwnings, type AwningRecord, type FrontageClear } from './awnings';
 import { resolveBalconies, type BalconyRecord } from './balconies';
@@ -473,7 +474,10 @@ export function resolveBuildingDoors(
 
 export interface BaseFacadeGrid {
   footprint: { center: LocalPoint; winding: 1 | -1 };
+  /** The outline's edges, then every courtyard's. Doors, shops and dressed corners are for the
+   * first `outlineEdges` of them. */
   edges: FootprintEdge[];
+  outlineEdges: number;
   areaKind: FacadeAreaKind;
   resolved: ResolvedFacadeProfile;
   storeys: ReturnType<typeof resolveStoreys>;
@@ -511,8 +515,9 @@ export function solveBaseFacadeGrid(
   const footprint = describeFootprint(raw);
   if (!footprint) return null;
   const points = orientFootprint(raw, footprint.winding);
-  const edges = extractEdges(points);
-  if (!edges) return null;
+  const outline = extractEdges(points);
+  if (!outline) return null;
+  const edges = [...outline, ...courtyardEdges(building)];
   const areaKind = buildingAreaKind(building);
   let resolved = resolveBuildingFacadeProfile(building, areaKind);
   // A block the map has a shop in is flats over a shop, as a `shop=*` tag on it would
@@ -591,6 +596,7 @@ export function solveBaseFacadeGrid(
   return {
     footprint,
     edges,
+    outlineEdges: outline.length,
     areaKind,
     resolved,
     storeys,
@@ -613,7 +619,7 @@ export function buildFacadeRecord(
   const mappedShops = context?.storefronts ?? [];
   const base = solveBaseFacadeGrid(building, mappedShops.length > 0);
   if (!base) return null;
-  const { footprint, edges, areaKind, resolved, storeys, archetype } = base;
+  const { footprint, edges, outlineEdges, areaKind, resolved, storeys, archetype } = base;
   // Without the other buildings there is nothing to stand against.
   const shared = context
     ? sharedWalls(edges.map((edge) => {
@@ -644,7 +650,7 @@ export function buildFacadeRecord(
     });
   }
   const { doors, outcome: doorOutcome, shopWalls } = chooseDoors(
-    doorWallsOf(edges, shared, building.height, resolved.profile.sidePadding),
+    doorWallsOf(edges.slice(0, outlineEdges), shared, building.height, resolved.profile.sidePadding),
     building,
     mappedShops,
     context?.walkables,
@@ -690,15 +696,15 @@ export function buildFacadeRecord(
     unit,
     mapped: shopWalls.size > 0,
   });
-  const corners = dressedCorners(edges);
+  const corners = dressedCorners(edges.slice(0, outlineEdges));
   walls.forEach((wall, wallIndex) => {
     wall.ornament = resolveWallOrnament({
       style: ornamentStyle,
       wall,
       storeyGrid: storeys !== null,
-      corners: corners[wallIndex],
+      corners: corners[wallIndex] ?? { start: false, end: false },
       // Where the map says which walls the shops face, those are the shopfronts.
-      shopfront: shopfront && !wall.shared && (shopWalls.size
+      shopfront: shopfront && wallIndex < outlineEdges && !wall.shared && (shopWalls.size
         ? shopWalls.has(wallIndex)
         : wallTakesShopfront(
           { width: wall.width, hasDoor: wall.door !== undefined },
@@ -989,6 +995,17 @@ function extractEdges(points: LocalPoint[]): FootprintEdge[] | null {
     return { start, end, width: Math.hypot(end.x - start.x, end.z - start.z) };
   });
   return edges.some(edge => !Number.isFinite(edge.width) || edge.width === 0) ? null : edges;
+}
+
+/** The walls round a building's yards, wound the other way from its outline, so that their
+ * outward side is the yard. */
+function courtyardEdges(building: WorldBuilding): FootprintEdge[] {
+  return courtyardsOf(building).flatMap((ring) => {
+    const raw = normalizeFootprint(ring);
+    const described = raw && describeFootprint(raw);
+    if (!raw || !described) return [];
+    return extractEdges(orientFootprint(raw, described.winding > 0 ? -1 : 1)) ?? [];
+  });
 }
 
 function describeFootprint(points: LocalPoint[]): { center: LocalPoint; winding: 1 | -1 } | null {

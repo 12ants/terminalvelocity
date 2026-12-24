@@ -8,7 +8,7 @@
  * wall shared with the next house (a brandvägg) carries straight up as a gable. Where two
  * neighbours are of one height the slope then runs on from the one to the other.
  *
- * Only a house that stands against another gets one. The tiles do not say how old a block
+ * Only a house that stands against another, or round a yard of its own, gets one. The tiles do not say how old a block
  * is, and that is what tells the old city from the freestanding slabs, whose roofs are flat.
  *
  * Pure geometry: no THREE. The slopes are two triangles a wall, over the lid the flat roof
@@ -16,6 +16,7 @@
  */
 import { pointInRing, ringBounds } from '@/world/geo';
 import { polygonArea } from '@/world/orientedRect';
+import { courtyardsOf } from './courtyards';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 
 /** Below is a house's own roof (roofShape.ts); above is a tower, whose top is flat. */
@@ -23,8 +24,10 @@ const BLOCK_MIN_HEIGHT = 9;
 const BLOCK_MAX_HEIGHT = 27;
 const BLOCK_MIN_AREA = 60;
 const BLOCK_MAX_AREA = 2600;
+/** The same round a yard, where the wings are what has a roof each. */
+const BLOCK_MAX_YARD_AREA = 9000;
 /** An outline past this is a whole traced quarter: its roofs are many, not one. */
-const BLOCK_MAX_CORNERS = 40;
+const BLOCK_MAX_CORNERS = 60;
 
 /** How far in the slope runs, tried from the widest: a narrow wing has no room for more. */
 const SLOPE_DEPTHS = [3, 2.2, 1.5] as const;
@@ -45,23 +48,30 @@ const CORNER_CELL = 1;
 /** A neighbour lower than this share of the house is a shed in its yard, not the next house. */
 const NEIGHBOUR_HEIGHT_SHARE = 0.55;
 
-export interface BlockRoof {
-  /** The outline, open and counter-clockwise in x/z (positive shoelace area). */
+/** One closed line of walls: the outline, or a yard's. */
+export interface BlockWalls {
+  /** Open, and wound with the house on its left: the outline's shoelace area is positive, a
+   * yard's negative. */
   ring: LocalPoint[];
   /** Per edge, from corner i to the next: whether it is shared with the next house. */
   party: boolean[];
   /** The eaves' and the deck's corners, one of each to each corner of `ring`. */
   eaves: LocalPoint[];
   deck: LocalPoint[];
+}
+
+export interface BlockRoof {
+  /** The outline first, then the yards. */
+  walls: BlockWalls[];
   /** How far in the slopes run, and how far up. */
   depth: number;
   rise: number;
 }
 
 function eligible(building: WorldBuilding): boolean {
-  if (building.rings.length !== 1 || (building.minHeight ?? 0) > 0 || building.partOf) return false;
+  if ((building.minHeight ?? 0) > 0 || building.partOf) return false;
   if (!(building.height > BLOCK_MIN_HEIGHT) || building.height > BLOCK_MAX_HEIGHT) return false;
-  const corners = building.rings[0].length;
+  const corners = building.rings.reduce((sum, ring) => sum + ring.length, 0);
   return corners >= 3 && corners <= BLOCK_MAX_CORNERS;
 }
 
@@ -189,9 +199,8 @@ function crosses(a: LocalPoint, b: LocalPoint, c: LocalPoint, d: LocalPoint): bo
   return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 }
 
-/** Whether the deck is still the outline, smaller: every edge running its own way, and none
- * across another. */
-function soundDeck(ring: readonly LocalPoint[], deck: readonly LocalPoint[]): boolean {
+/** Whether every edge of the moved line still runs its own way, and none crosses another. */
+function soundLine(ring: readonly LocalPoint[], deck: readonly LocalPoint[]): boolean {
   const count = ring.length;
   for (let index = 0; index < count; index += 1) {
     const next = (index + 1) % count;
@@ -200,11 +209,30 @@ function soundDeck(ring: readonly LocalPoint[], deck: readonly LocalPoint[]): bo
     const along = (deck[next].x - deck[index].x) * ex + (deck[next].z - deck[index].z) * ez;
     if (along < MIN_DECK_EDGE * Math.hypot(ex, ez)) return false;
     for (let other = index + 2; other < count; other += 1) {
-      if (other === index || (other + 1) % count === index) continue;
+      if ((other + 1) % count === index) continue;
       if (crosses(deck[index], deck[next], deck[other], deck[(other + 1) % count])) return false;
     }
   }
-  return signedArea(deck) >= MIN_DECK_AREA;
+  return true;
+}
+
+/** Whether the lines leave a deck between them: the yards' inside the outline's, clear of it
+ * and of each other. */
+function soundDeck(decks: readonly LocalPoint[][]): boolean {
+  let area = 0;
+  for (let a = 0; a < decks.length; a += 1) {
+    area += signedArea(decks[a]);
+    if (a > 0 && !pointInRing(decks[a][0], decks[0])) return false;
+    for (let b = a + 1; b < decks.length; b += 1) {
+      if (a > 0 && (pointInRing(decks[b][0], decks[a]) || pointInRing(decks[a][0], decks[b]))) return false;
+      for (let i = 0; i < decks[a].length; i += 1) {
+        for (let j = 0; j < decks[b].length; j += 1) {
+          if (crosses(decks[a][i], decks[a][(i + 1) % decks[a].length], decks[b][j], decks[b][(j + 1) % decks[b].length])) return false;
+        }
+      }
+    }
+  }
+  return area >= MIN_DECK_AREA;
 }
 
 /** Corners the outline can do without: doubled, or in the middle of a straight wall. Two walls
@@ -233,25 +261,35 @@ function tidy(ring: readonly LocalPoint[], party: readonly boolean[]): { ring: L
   return { ring: points, party: shared };
 }
 
-/** The roof over a block that stands against its neighbours, or null where it has none, or
- * no slope fits its outline. */
+/** `ring` tidied and wound with the house on its left. */
+function wound(outline: readonly LocalPoint[], shared: readonly boolean[], yard: boolean): { ring: LocalPoint[]; party: boolean[] } {
+  const { ring, party } = tidy(outline, shared);
+  if (signedArea(ring) > 0 !== yard) return { ring, party };
+  // Edge i of the reversed ring is the one that led into its corner.
+  return { ring: ring.reverse(), party: party.map((_, index) => party[(2 * party.length - 2 - index) % party.length]) };
+}
+
+/** The roof over a block that stands against its neighbours or round a yard of its own, or
+ * null where it has none, or no slope fits its outline. */
 export function planBlockRoof(building: WorldBuilding): BlockRoof | null {
-  if (!building.partyEdges || !eligible(building)) return null;
+  const yards = courtyardsOf(building);
+  if (!(building.partyEdges || yards.length) || !eligible(building)) return null;
   const outline = building.rings[0];
-  const area = polygonArea(outline);
-  if (area < BLOCK_MIN_AREA || area > BLOCK_MAX_AREA) return null;
-  let { ring, party } = tidy(outline, building.partyEdges);
-  if (ring.length < 3 || !party.includes(false)) return null;
-  if (signedArea(ring) < 0) {
-    ring = ring.reverse();
-    // Edge i of the reversed ring is the one that led into its corner.
-    party = party.map((_, index) => party[(2 * party.length - 2 - index) % party.length]);
-  }
-  const eaves = insetEdges(ring, party.map((shared) => (shared ? 0 : -BLOCK_OVERHANG)));
-  if (!eaves) return null;
+  const area = yards.reduce((sum, yard) => sum - polygonArea(yard), polygonArea(outline));
+  if (area < BLOCK_MIN_AREA || area > (yards.length ? BLOCK_MAX_YARD_AREA : BLOCK_MAX_AREA)) return null;
+  const lines = [
+    wound(outline, building.partyEdges ?? outline.map(() => false), false),
+    ...yards.map((yard) => wound(yard, yard.map(() => false), true)),
+  ];
+  if (lines.some(({ ring }) => ring.length < 3) || !lines[0].party.includes(false)) return null;
+  const moved = (inset: number) => lines.map(({ ring, party }) => insetEdges(ring, party.map((shared) => (shared ? 0 : inset))));
+  const eaves = moved(-BLOCK_OVERHANG);
+  if (eaves.includes(null)) return null;
   for (const depth of SLOPE_DEPTHS) {
-    const deck = insetEdges(ring, party.map((shared) => (shared ? 0 : depth)));
-    if (deck && soundDeck(ring, deck)) return { ring, party, eaves, deck, depth, rise: depth * BLOCK_SLOPE };
+    const decks = moved(depth);
+    if (!decks.every((deck, index) => deck && soundLine(lines[index].ring, deck))) continue;
+    if (!soundDeck(decks as LocalPoint[][])) continue;
+    return { walls: lines.map((line, index) => ({ ...line, eaves: eaves[index]!, deck: decks[index]! })), depth, rise: depth * BLOCK_SLOPE };
   }
   return null;
 }
@@ -261,16 +299,19 @@ export const BLOCK_EAVE_DROP = BLOCK_OVERHANG * BLOCK_SLOPE;
 
 /** Height of the roof over the eave line at the walls, or null outside the outline. */
 export function blockRoofHeight(roof: BlockRoof, x: number, z: number): number | null {
-  if (!pointInRing({ x, z }, roof.ring)) return null;
   let nearest = Infinity;
-  for (let index = 0; index < roof.ring.length; index += 1) {
-    if (roof.party[index]) continue;
-    const a = roof.ring[index];
-    const b = roof.ring[(index + 1) % roof.ring.length];
-    const ex = b.x - a.x;
-    const ez = b.z - a.z;
-    const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / (ex * ex + ez * ez)));
-    nearest = Math.min(nearest, Math.hypot(x - a.x - ex * t, z - a.z - ez * t));
+  for (let line = 0; line < roof.walls.length; line += 1) {
+    const { ring, party } = roof.walls[line];
+    if (pointInRing({ x, z }, ring) !== (line === 0)) return null;
+    for (let index = 0; index < ring.length; index += 1) {
+      if (party[index]) continue;
+      const a = ring[index];
+      const b = ring[(index + 1) % ring.length];
+      const ex = b.x - a.x;
+      const ez = b.z - a.z;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / (ex * ex + ez * ez)));
+      nearest = Math.min(nearest, Math.hypot(x - a.x - ex * t, z - a.z - ez * t));
+    }
   }
   return Math.min(roof.rise, nearest * BLOCK_SLOPE);
 }

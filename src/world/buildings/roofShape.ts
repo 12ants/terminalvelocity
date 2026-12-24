@@ -179,15 +179,17 @@ function roundRoofUse(building: WorldBuilding): boolean {
 export function planRoof(building: WorldBuilding): RoofPlan {
   const flat: RoofPlan = { shape: 'flat', rect: null };
   const ring = building.rings[0];
-  if (building.rings.length !== 1 || !ring || ring.length < 3) return flat;
+  if (!ring || ring.length < 3) return flat;
   if (building.spire) return { shape: 'pyramidal', rect: minAreaOrientedRect(ring), spire: true, rise: building.spire };
   const explicit = explicitRoofShape(building);
   if (explicit === 'flat' || explicit === 'other') return flat;
 
-  if (explicit === null && building.partyEdges && hasBlockRoof(building)) {
+  if (explicit === null && hasBlockRoof(building)) {
     const block = planBlockRoof(building);
     if (block) return { shape: 'block', rect: null, block };
   }
+  // Everything below stands on the outline's rectangle, and would roof its yard over.
+  if (building.rings.length !== 1) return flat;
 
   const worship = isWorshipBuilding(building);
   const roundUse = roundRoofUse(building);
@@ -622,25 +624,28 @@ export function buildBlockRoofData(input: {
   wallTop: number;
   roofColor: LinearColor;
   gableColor: LinearColor;
-  triangulate: (ring: readonly LocalPoint[]) => readonly number[][];
+  triangulate: (outline: readonly LocalPoint[], yards: readonly LocalPoint[][]) => readonly number[][];
 }): PitchedRoofData {
   const { roof, wallTop, roofColor, gableColor } = input;
-  const { ring, party, eaves, deck } = roof;
   const eaveY = wallTop + PITCHED_EAVE_LIFT;
   const deckY = eaveY + roof.rise;
   const builder = createTriangleBuilder();
   const up: Vec3 = [0, 1, 0];
   const at = (point: LocalPoint, y: number): Vec3 => [point.x, y, point.z];
-  for (let index = 0; index < ring.length; index += 1) {
-    const next = (index + 1) % ring.length;
-    if (party[index]) {
-      const outward: Vec3 = [ring[next].z - ring[index].z, 0, ring[index].x - ring[next].x];
-      builder.quad(at(ring[index], wallTop), at(ring[next], wallTop), at(deck[next], deckY), at(deck[index], deckY), outward, gableColor);
-    } else {
-      builder.quad(at(eaves[index], eaveY - BLOCK_EAVE_DROP), at(eaves[next], eaveY - BLOCK_EAVE_DROP), at(deck[next], deckY), at(deck[index], deckY), up, roofColor);
+  for (const { ring, party, eaves, deck } of roof.walls) {
+    for (let index = 0; index < ring.length; index += 1) {
+      const next = (index + 1) % ring.length;
+      if (party[index]) {
+        const outward: Vec3 = [ring[next].z - ring[index].z, 0, ring[index].x - ring[next].x];
+        builder.quad(at(ring[index], wallTop), at(ring[next], wallTop), at(deck[next], deckY), at(deck[index], deckY), outward, gableColor);
+      } else {
+        builder.quad(at(eaves[index], eaveY - BLOCK_EAVE_DROP), at(eaves[next], eaveY - BLOCK_EAVE_DROP), at(deck[next], deckY), at(deck[index], deckY), up, roofColor);
+      }
     }
   }
-  for (const [a, b, c] of input.triangulate(deck)) builder.triangle(at(deck[a], deckY), at(deck[b], deckY), at(deck[c], deckY), up, roofColor);
+  const [outline, ...yards] = roof.walls.map((line) => line.deck);
+  const corners = [outline, ...yards].flat();
+  for (const [a, b, c] of input.triangulate(outline, yards)) builder.triangle(at(corners[a], deckY), at(corners[b], deckY), at(corners[c], deckY), up, roofColor);
   return { rise: roof.rise, bodyFloats: builder.used(), soffits: false, ...builder.finish() };
 }
 
