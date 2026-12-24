@@ -410,7 +410,7 @@ export function sceneLighting(hours: number, path: SunPath = HOME_SUN_PATH): Sce
 }
 
 /** The same, for a sky already worked out: one under some weather (weather.ts). */
-export function lightingFrom(sky: SkyState): SceneLighting {
+export function lightingFrom(sky: SkyState, cloudCover?: number): SceneLighting {
   return {
     sunDirection: sky.key.offset.clone().normalize(),
     sunColor: sky.key.color,
@@ -422,5 +422,6 @@ export function lightingFrom(sky: SkyState): SceneLighting {
     nightFill: new THREE.Color(LAMP_FILL_COLOR).multiplyScalar(LAMP_FILL_STRENGTH * sky.starVisibility),
     horizonColor: sky.backgroundColor,
     zenithColor: sky.zenithColor,
+    cloudCover,
   };
 }

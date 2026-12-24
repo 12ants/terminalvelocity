@@ -1,3 +1,4 @@
+import { cloudDrift, cloudEdge, FAIR_COVER_EDGE, getCloudTexture } from '@/world/render/clouds';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { sceneLighting } from '@/world/render/timeOfDay';
@@ -136,6 +137,39 @@ describe('world materials', () => {
     expect((shader.uniforms.uWaterZenith.value as THREE.Color).getHex()).toBe(0x3a5f85);
     // Copied, not aliased: a later sky state must not reach in through the caller's object.
     expect(shader.uniforms.uWaterHorizon.value).not.toBe(horizon);
+    material.dispose();
+  });
+
+  it('mirrors the clouds where the dome draws them, by one more look at the wave-tier water only', () => {
+    const material = createWaterMaterial(true);
+    const shader = compiled(material, THREE.ShaderLib.standard.vertexShader, THREE.ShaderLib.standard.fragmentShader);
+    expect(shader.fragmentShader).toContain('waterSky = mix( waterSky, uWaterCloud');
+    expect(shader.vertexShader).toContain('vWaterWorld = ');
+    expect(shader.uniforms.uWaterCloudMap.value).toBe(getCloudTexture());
+    // Drifting with the dome's, off the same clock, or a cloud and its reflection part.
+    setWaterAnimationTime(material, 900);
+    expect((shader.uniforms.uWaterCloudDrift.value as THREE.Vector4).toArray()).toEqual(cloudDrift(900, new THREE.Vector4()).toArray());
+    material.dispose();
+  });
+
+  it('mirrors as many clouds as the weather has', () => {
+    const material = createWaterMaterial(true);
+    const shader = compiled(material, STANDARD_VERTEX, STANDARD_FRAGMENT);
+    expect(shader.uniforms.uWaterCloudEdge.value).toBe(FAIR_COVER_EDGE);
+    setWaterSky(material, { ...sceneLighting(12), cloudCover: 1 });
+    expect(shader.uniforms.uWaterCloudEdge.value).toBe(cloudEdge(1));
+    material.dispose();
+  });
+
+  it('mirrors dark clouds at night', () => {
+    const material = createWaterMaterial(true);
+    const shader = compiled(material, STANDARD_VERTEX, STANDARD_FRAGMENT);
+    const brightness = (hour: number) => {
+      setWaterSky(material, sceneLighting(hour));
+      const { r, g, b } = shader.uniforms.uWaterCloud.value as THREE.Color;
+      return (r + g + b) / 3;
+    };
+    expect(brightness(0)).toBeLessThan(brightness(12) * 0.25);
     material.dispose();
   });
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 
+import { CLOUD_HEIGHT, CLOUD_TILE, COVER_SOFTNESS, CURVATURE, FAIR_COVER_EDGE, cloudDrift, cloudEdge, getCloudTexture } from './clouds';
 import { DEPTH_BIAS, withLogDepthBias } from './depthBias';
 import type { SceneLighting } from './shaderLighting';
 import { getGrassNormalMap } from './grassTexture';
@@ -81,6 +82,8 @@ function withWaterClock<T extends THREE.Material>(material: T): T {
 /** Advances a material made here, and ignores anything else — so a caller can hand it
  * every material in a group without first sorting out which ones animate. */
 export function setWaterAnimationTime(material: THREE.Material, seconds: number): void {
+  const sky = material.userData[WATER_SKY_KEY] as WaterSkyUniforms | undefined;
+  if (sky) cloudDrift(seconds, sky.uWaterCloudDrift.value);
   const clock = material.userData[WATER_TIME_KEY] as { value: number } | undefined;
   if (clock) clock.value = seconds;
 }
@@ -100,13 +103,18 @@ export function setWaterAnimationTime(material: THREE.Material, seconds: number)
  * absent and this compiles away to nothing, exactly as the stock include would.
  */
 const WATER_NORMAL_CHUNK = `
+  float waterRuffle = 0.5;
 #ifdef USE_NORMALMAP_TANGENTSPACE
+  // Where the wind is on the water and where it is not: long streaks along it, moving slowly
+  // with it. One sheet of the same ripple from shore to shore was what made a bay a floor.
+  vec2 waterWind = vec2( dot( vWaterWorld, vec2( 0.832, -0.555 ) ), dot( vWaterWorld, vec2( 0.555, 0.832 ) ) );
+  waterRuffle = smoothstep( 0.36, 0.64, texture2D( uWaterCloudMap, waterWind * vec2( ${(1 / 2600).toFixed(6)}, ${(1 / 900).toFixed(6)} ) - vec2( uWaterTime * 0.0004, 0.0 ) ).r );
   vec2 waterDriftA = vec2( uWaterTime * 0.013, uWaterTime * 0.008 );
   vec2 waterDriftB = vec2( uWaterTime * -0.009, uWaterTime * 0.016 );
   vec3 waterN = texture2D( normalMap, vNormalMapUv + waterDriftA ).xyz * 2.0 - 1.0;
   waterN += texture2D( normalMap, vNormalMapUv * 1.7 + waterDriftB ).xyz * 2.0 - 1.0;
   vec3 mapN = normalize( waterN );
-  mapN.xy *= normalScale;
+  mapN.xy *= normalScale * mix( 0.5, 1.5, waterRuffle );
   normal = normalize( tbn * mapN );
 #endif
 `;
@@ -121,6 +129,11 @@ const WATER_SKY_KEY = 'waterSky';
 interface WaterSkyUniforms {
   uWaterHorizon: { value: THREE.Color };
   uWaterZenith: { value: THREE.Color };
+  /** A cloud's colour on the water, between its lit side and its shade. */
+  uWaterCloud: { value: THREE.Color };
+  uWaterCloudDrift: { value: THREE.Vector4 };
+  /** The dome's uCloudEdge: how much of the sky the weather has closed. */
+  uWaterCloudEdge: { value: number };
 }
 
 type LevelLight = Pick<SceneLighting, 'sunDirection' | 'sunColor' | 'sunIntensity' | 'skyColor' | 'ambientIntensity'>;
@@ -155,12 +168,16 @@ function lightShore(material: THREE.MeshBasicMaterial, light: LevelLight): void 
 /** Copies the hour's sky into a water material made here, lights a shore one by it, and
  * ignores anything else: the same contract as setWaterAnimationTime, so a caller can hand
  * it every water-layer material. */
-export function setWaterSky(material: THREE.Material, sky: Pick<SceneLighting, 'horizonColor' | 'zenithColor'> & LevelLight): void {
+export function setWaterSky(material: THREE.Material, sky: Pick<SceneLighting, 'horizonColor' | 'zenithColor' | 'nightFactor' | 'cloudCover'> & LevelLight): void {
   if (material.userData[SHORE_LIT_KEY]) lightShore(material as THREE.MeshBasicMaterial, sky);
   const uniforms = material.userData[WATER_SKY_KEY] as WaterSkyUniforms | undefined;
   if (!uniforms) return;
   uniforms.uWaterHorizon.value.copy(sky.horizonColor);
   uniforms.uWaterZenith.value.copy(sky.zenithColor);
+  uniforms.uWaterCloudEdge.value = sky.cloudCover === undefined ? FAIR_COVER_EDGE : cloudEdge(sky.cloudCover);
+  uniforms.uWaterCloud.value.copy(sky.horizonColor).multiplyScalar(0.72)
+    .add(sky.zenithColor.clone().multiplyScalar(0.2))
+    .add(sky.sunColor.clone().multiplyScalar(sky.sunIntensity * THREE.MathUtils.lerp(0.15, 0.05, sky.nightFactor)));
 }
 
 /**
@@ -192,7 +209,16 @@ const WATER_REFLECTION_CHUNK = `
   vec3 waterToEye = normalize( vViewPosition );
   vec3 waterReflected = transformDirectionByInverseViewMatrix( reflect( -waterToEye, normal ), viewMatrix );
   float waterFresnel = 0.02 + 0.98 * pow( 1.0 - saturate( dot( normal, waterToEye ) ), 5.0 );
-  vec3 waterSky = mix( uWaterHorizon, uWaterZenith, smoothstep( 0.0, 0.6, waterReflected.y ) );
+  // Ruffled water is made of slopes, which look higher up the sky than a calm sheet does.
+  vec3 waterSky = mix( uWaterHorizon, uWaterZenith, smoothstep( 0.0, 0.6, waterReflected.y + ( waterRuffle - 0.5 ) * 0.28 ) );
+#ifdef USE_NORMALMAP_TANGENTSPACE
+  // The dome's clouds (clouds.ts), from its broad noise alone: ripples would break up more.
+  float waterCloudRise = max( waterReflected.y, 0.0 ) + ${CURVATURE.toFixed(3)};
+  vec2 waterCloudAt = ( cameraPosition.xz + waterReflected.xz * ( ${CLOUD_HEIGHT.toFixed(1)} / waterCloudRise ) ) * ${(1 / CLOUD_TILE).toFixed(7)};
+  float waterCloud = textureLod( uWaterCloudMap, waterCloudAt - uWaterCloudDrift.xy, 1.5 + max( 0.0, log2( 0.12 / ( waterCloudRise * waterCloudRise ) ) ) ).r;
+  waterCloud = smoothstep( uWaterCloudEdge - 0.02, uWaterCloudEdge + ${COVER_SOFTNESS.toFixed(3)}, waterCloud ) * smoothstep( 0.025, 0.16, waterReflected.y );
+  waterSky = mix( waterSky, uWaterCloud, waterCloud * 0.85 );
+#endif
   outgoingLight = mix( totalDiffuse + totalEmissiveRadiance, waterSky, waterFresnel * ${WATER_SKY_REFLECTANCE.toFixed(2)} )
     + totalSpecular;
   #include <opaque_fragment>
@@ -231,6 +257,9 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
   const sky: WaterSkyUniforms = {
     uWaterHorizon: { value: new THREE.Color(0x91aeb7) },
     uWaterZenith: { value: new THREE.Color(0x2f7fb8) },
+    uWaterCloud: { value: new THREE.Color(0xc4ccd2) },
+    uWaterCloudDrift: { value: cloudDrift(0, new THREE.Vector4()) },
+    uWaterCloudEdge: { value: FAIR_COVER_EDGE },
   };
   material.userData[WATER_SKY_KEY] = sky;
   // Not applyLogDepthBias: that helper *assigns* onBeforeCompile, and this material needs
@@ -240,18 +269,23 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
     shader.uniforms.uWaterTime = clock;
     shader.uniforms.uWaterHorizon = sky.uWaterHorizon;
     shader.uniforms.uWaterZenith = sky.uWaterZenith;
+    shader.uniforms.uWaterCloud = sky.uWaterCloud;
+    shader.uniforms.uWaterCloudDrift = sky.uWaterCloudDrift;
+    shader.uniforms.uWaterCloudEdge = sky.uWaterCloudEdge;
+    shader.uniforms.uWaterCloudMap = { value: getCloudTexture() };
     shader.vertexShader = withLogDepthBias(shader.vertexShader, DEPTH_BIAS.surface)
-      .replace('void main() {', 'varying float vWaterFacing;\nvoid main() {')
+      .replace('void main() {', 'varying float vWaterFacing;\nvarying vec2 vWaterWorld;\nvoid main() {')
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
         vec3 waterWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+        vWaterWorld = waterWorld.xz;
         vWaterFacing = abs( normalize( cameraPosition - waterWorld ).y );`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         'void main() {',
-        'uniform float uWaterTime;\nuniform vec3 uWaterHorizon;\nuniform vec3 uWaterZenith;\nvarying float vWaterFacing;\nvoid main() {',
+        'uniform float uWaterTime;\nuniform vec3 uWaterHorizon;\nuniform vec3 uWaterZenith;\nuniform vec3 uWaterCloud;\nuniform vec4 uWaterCloudDrift;\nuniform float uWaterCloudEdge;\nuniform sampler2D uWaterCloudMap;\nvarying float vWaterFacing;\nvarying vec2 vWaterWorld;\nvoid main() {',
       )
       .replace('#include <normal_fragment_maps>', WATER_NORMAL_CHUNK)
       // Opacity still follows the view angle per vertex, which is only defensible because
