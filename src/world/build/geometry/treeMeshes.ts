@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 
 import { currentRegion, type Region } from '@/world/region';
+import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import { TREE_CROWN_SHAPES, treeFormOf, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
 /** Multi-stop foliage palettes, mixed per instance by a tree's own `tint` so a stand
@@ -345,6 +346,10 @@ function treeTurn(tree: TreePlacement, euler: THREE.Euler, out: THREE.Quaternion
   return out.setFromEuler(euler);
 }
 
+const TREE_TITLES: Record<string, string> = {
+  spruce: 'Spruce', pine: 'Pine', birch: 'Birch', palm: 'Palm', cypress: 'Cypress', umbrella: 'Stone pine',
+};
+
 /** One batch of trees: a draw for the trunks and one for each form among them. */
 export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
   const group = new THREE.Group();
@@ -365,6 +370,10 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     mesh.name = `world:trees:${name}`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    // One record a batch, not a tree: there are thousands, rebuilt as the player moves.
+    mesh.userData[INSPECTION_USER_DATA_KEY] = {
+      id: mesh.name, category: 'object', title: TREE_TITLES[name] ?? 'Tree', source: 'runtime', properties: { kind: 'tree' },
+    } satisfies WorldInspectionRecord;
     group.add(mesh);
     return mesh;
   };

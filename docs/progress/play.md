@@ -130,8 +130,8 @@ Part of the [progress folder](README.md).
   (`BUS_WHEEL_RADIUS`), front ones included even at full steering lock — the roll axle
   nests inside the steer group, so the two rotations never fight.
 - Seven camera modes including a free-flying camera, each shown by name in the control
-  hint and the touch camera button whenever it changes; a world inspector that raycasts
-  the rendered scene; a teleport overmap; a live bus route planner.
+  hint and the touch camera button whenever it changes; a world inspector that names
+  what the view is aimed at; a teleport overmap; a live bus route planner.
 - Camera placement per rig/mode (`cameraRig.ts`) and the bus strip's nearby-places ranking
   (`nearbyPlaces.ts`) are pure, tested functions extracted out of `terminalVelocityRuntime.tsx`'s
   frame loop — the rest of that loop (bus autopilot, on-foot movement, car physics, the
