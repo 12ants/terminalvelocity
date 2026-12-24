@@ -1,7 +1,7 @@
 /**
  * Refuge islands: a kerbed plateau either side of a zebra crossing (roadCrossings.ts) down
- * the middle of a wide street, with a lamp standing on one of them and the crossing's
- * traffic light on the other (crossingSignals.ts). Somewhere to wait halfway across for the
+ * the middle of a wide street, with the crossing's traffic light standing on one of them
+ * (crossingSignals.ts). Somewhere to wait halfway across for the
  * walker, and, for anyone driving, a post standing in the road itself rather than safely
  * back on the verge.
  *
@@ -15,10 +15,9 @@
  *   and a plateau right across the stripes was a step up and a step down in the middle of
  *   every crossing. Not a collider, like every kerb in this world: a
  *   walker steps up onto it through the pavement index and a wheel rolls through it.
- * - **Its posts:** on the centreline, ISLAND_POST_OFFSET from the crossing's middle: the
- *   lamp on the forward half, the traffic light on the other.
+ * - **Its post:** the traffic light, on the centreline, ISLAND_POST_OFFSET back from the
+ *   crossing's middle. No street lamp: the ones along the kerbs light the crossing.
  */
-import type { LampPlacement } from '@/world/props/streetLights';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import type { Polygon } from './polygonOps';
 import { buildSidewalkPieceJob, KERB_HEIGHT, type SidewalkGround, type SidewalkPiece } from './sidewalks';
@@ -36,9 +35,9 @@ const ISLAND_NOSE = 0.8;
 const ISLAND_NOSE_WIDTH = 0.4;
 /** The carriageway each side of an island has to keep, metres. */
 const ISLAND_MIN_LANE = 3.4;
-/** From the crossing's middle to the post on each half, along the street: where the half is
- * still its whole width, and short of the nose. */
-export const ISLAND_POST_OFFSET = 2.6;
+/** From the crossing's middle to the traffic light, along the street: near enough the gap for
+ * a walker standing in it to reach its button, with its heads clear of the gap. */
+export const ISLAND_POST_OFFSET = 2.25;
 /** Past the outline on every side, so no corner of it lies on the box's edge, which the
  * sidewalk builder treats as a seam into the next tile and leaves without a kerb. */
 const BOX_MARGIN = 1;
@@ -193,18 +192,4 @@ export function* islandSidewalkPieceJob(
   return yield* buildSidewalkPieceJob(outlines, outlines, ground, {
     minX: minX - BOX_MARGIN, minZ: minZ - BOX_MARGIN, maxX: maxX + BOX_MARGIN, maxZ: maxZ + BOX_MARGIN,
   });
-}
-
-/** The island's lamp, standing at `y`: the island's top under it. */
-export function islandLamp(island: CrossingIsland, y: number): LampPlacement {
-  return {
-    x: island.x + island.dirX * ISLAND_POST_OFFSET,
-    z: island.z + island.dirZ * ISLAND_POST_OFFSET,
-    y,
-    yaw: Math.atan2(island.dirX, island.dirZ),
-    // Across the street: a lantern looks the same from every side, so either way will do.
-    facing: Math.atan2(-island.dirZ, island.dirX),
-    onDeck: false,
-    style: 'post',
-  };
 }

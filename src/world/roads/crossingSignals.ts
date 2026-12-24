@@ -1,8 +1,9 @@
 /**
  * Where the traffic lights stand: between the two halves of a zebra crossing, on its refuge
- * island (crossingIslands.ts), and nowhere else. One mast on the half of the island its lamp
- * does not take, with a head for each direction of traffic, and beside it on either half a
- * walk signal for the walkers waiting at the kerb across from it.
+ * island (crossingIslands.ts), and nowhere else. One mast to an island, by the gap people walk
+ * through, with a head for each direction of traffic and a walk signal for the walkers waiting
+ * at either kerb. It is the only post there: a street lamp on the island's other half, and
+ * walk signals on poles of their own, made four posts of one crossing.
  *
  * The lights used to be guessed from the road network as well, four masts to a junction and
  * two more at the kerbs of a crossing, and most stood where nobody crosses.
@@ -20,7 +21,7 @@ import { ISLAND_POST_OFFSET, type Refuge } from './crossingIslands';
 import type { DrivingSide } from './drivingSide';
 import type { StopLine } from './roadMarkings';
 import { refugesOn } from './roadCrossings';
-import { SIGNAL_CYCLE_SECONDS, type PedestrianSignal, type TrafficSignal } from './trafficLights';
+import { SIGNAL_CYCLE_SECONDS, type TrafficSignal } from './trafficLights';
 
 /** Islands nearer than this to each other are one installation: the arms of a junction,
  * whose crossings lie 10 to 20 m out from its middle. */
@@ -28,19 +29,11 @@ const INSTALLATION_REACH = 35;
 /** Two streets within this angle are the same street, not a crossing. 35 degrees: a real
  * junction can be well off square, but not nearly parallel. */
 const MIN_AXIS_SEPARATION = 0.61;
-/** From the crossing's middle to the walk signal on each half of the island: past the edge of
- * the gap, and clear of the post further out. */
-const WALK_SIGNAL_OFFSET = 1.95;
 /** How far upstream of the crossing's middle traffic stops, and the painted bar lies: its
  * half-width and a metre. */
 const STOP_LINE_SETBACK = 2.6;
 /** Installations looked at between two yields of the sliced plan. */
 const REFUGES_PER_YIELD = 64;
-
-export interface CrossingSignals {
-  vehicle: TrafficSignal[];
-  walk: PedestrianSignal[];
-}
 
 /** Deterministic 0..1 from an installation's own position, for its cycle offset. */
 function positionSeed(x: number, z: number): number {
@@ -79,12 +72,12 @@ function* installationsJob(refuges: readonly Refuge[]): Generator<void, Refuge[]
   return installations;
 }
 
-/** The lights and walk signals of every crossing with an island. */
+/** The traffic light of every crossing with an island. */
 export function* planCrossingSignalsJob(
   refuges: readonly Refuge[],
   side: DrivingSide = 'right',
-): Generator<void, CrossingSignals, void> {
-  const signals: CrossingSignals = { vehicle: [], walk: [] };
+): Generator<void, TrafficSignal[], void> {
+  const signals: TrafficSignal[] = [];
   if (!refuges.length) return signals;
   for (const members of yield* installationsJob(refuges)) {
     const centreX = members.reduce((sum, { island }) => sum + island.x, 0) / members.length;
@@ -117,16 +110,6 @@ export function* planCrossingSignalsJob(
       const { island, places } = refuge;
       const { dirX, dirZ } = island;
       const group = isJunction ? phaseOf(refuge) : undefined;
-      for (const half of [1, -1] as const) {
-        signals.walk.push({
-          x: island.x + dirX * WALK_SIGNAL_OFFSET * half,
-          z: island.z + dirZ * WALK_SIGNAL_OFFSET * half,
-          yaw: Math.atan2(-dirZ * half, dirX * half),
-          offsetSeconds,
-          // With the traffic running alongside it, never the traffic it crosses.
-          ...(group === undefined ? {} : { junctionGroup: (1 - group) as 0 | 1 }),
-        });
-      }
       const stops: StopLine[] = [];
       for (const { road, x, z, dirX: alongX, dirZ: alongZ } of places) {
         const reach = Math.max(0.35, road.width / 2 - 0.35);
@@ -142,11 +125,11 @@ export function* planCrossingSignalsJob(
           });
         }
       }
-      signals.vehicle.push({
+      signals.push({
         x: island.x - dirX * ISLAND_POST_OFFSET,
         z: island.z - dirZ * ISLAND_POST_OFFSET,
-        // Toward the traffic that reaches this end of the island first; the head on its back
-        // faces the other way's.
+        // Toward the traffic that reaches this end of the island first, and away from the
+        // crossing; the head on its back faces the other way's.
         yaw: Math.atan2(-dirX, -dirZ),
         ...(group === undefined ? {} : { group }),
         offsetSeconds,
@@ -162,5 +145,5 @@ export function trafficSignalsOn(roads: readonly WorldRoad[], side: DrivingSide 
   const job = planCrossingSignalsJob(refugesOn(roads), side);
   let step = job.next();
   while (!step.done) step = job.next();
-  return step.value.vehicle;
+  return step.value;
 }

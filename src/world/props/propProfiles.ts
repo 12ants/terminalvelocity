@@ -193,12 +193,11 @@ export function streetLightColliders(poleHeight = 4.6): Collider[] {
   return [collider(box(0.09, poleHeight / 2, 0.09), new THREE.Vector3(0, poleHeight / 2, 0))];
 }
 
-/** A signal head: pole plus the housing hung near the top of it. */
-export function trafficSignalColliders(poleHeight = 3.6): Collider[] {
-  const housingHalf = poleHeight < 3 ? 0.36 : 0.58;
+/** A traffic light: the pole, and the heads hung round the top half of it. */
+export function trafficSignalColliders(): Collider[] {
   return [
-    collider(box(0.1, poleHeight / 2, 0.1), new THREE.Vector3(0, poleHeight / 2, 0)),
-    collider(box(0.21, housingHalf, 0.15), new THREE.Vector3(0, poleHeight - 0.45, 0)),
+    collider(box(0.1, 2.1, 0.1), new THREE.Vector3(0, 2.1, 0)),
+    collider(box(0.32, 1.05, 0.42), new THREE.Vector3(0, 3.05, 0)),
   ];
 }
 

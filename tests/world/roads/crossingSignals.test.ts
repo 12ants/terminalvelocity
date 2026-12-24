@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { crossingIslandFor, ISLAND_GAP, ISLAND_LENGTH, islandLamp, refugesOf, type CrossingPlace } from '@/world/roads/crossingIslands';
+import { crossingIslandFor, ISLAND_GAP, ISLAND_LENGTH, refugesOf, type CrossingPlace } from '@/world/roads/crossingIslands';
 import { planCrossingSignalsJob, trafficSignalsOn } from '@/world/roads/crossingSignals';
 import { findRouteSignalStops } from '@/world/roads/trafficLights';
 import type { WorldRoad } from '@/world/types';
@@ -27,29 +27,23 @@ const main = street('main', 'primary', 12, true);
 const side = street('side', 'secondary', 9, false);
 
 describe('planCrossingSignalsJob', () => {
-  it('stands one mast on the raised half of the island its lamp does not take, and nothing at the kerbs', () => {
-    const { vehicle, walk: walkers } = plan([place(main, 0, 0, 1, 0)]);
-    expect(vehicle).toHaveLength(1);
-    const lamp = islandLamp(crossingIslandFor('0', main, 0, 0, 1, 0)!, 0);
-    expect(vehicle[0].x).toBeCloseTo(-lamp.x, 5);
-    for (const post of [...vehicle, ...walkers]) {
-      expect(Math.abs(post.z)).toBeLessThan(1e-9);
-      expect(Math.abs(post.x)).toBeGreaterThan(ISLAND_GAP / 2);
-      expect(Math.abs(post.x)).toBeLessThan(ISLAND_LENGTH / 2);
-    }
-    // One walk signal for the walkers at each kerb, on either side of where they walk.
-    expect(walkers).toHaveLength(2);
-    expect(Math.cos(walkers[0].yaw)).toBeCloseTo(-Math.cos(walkers[1].yaw), 5);
-    expect(Math.abs(Math.cos(walkers[0].yaw))).toBeCloseTo(1, 5);
+  it('stands one mast on a raised half of the island, and nothing else anywhere', () => {
+    const masts = plan([place(main, 0, 0, 1, 0)]);
+    expect(masts).toHaveLength(1);
+    expect(Math.abs(masts[0].z)).toBeLessThan(1e-9);
+    expect(Math.abs(masts[0].x)).toBeGreaterThan(ISLAND_GAP / 2);
+    expect(Math.abs(masts[0].x)).toBeLessThan(ISLAND_LENGTH / 2);
+    // Its front head to the traffic, its push button (on its back) to the crossing.
+    expect(Math.sin(masts[0].yaw) * masts[0].x).toBeGreaterThan(0);
   });
 
   it('puts none in a street too narrow for an island', () => {
-    expect(plan([place(street('lane', 'tertiary', 6, true), 0, 0, 1, 0)]).vehicle).toHaveLength(0);
+    expect(plan([place(street('lane', 'tertiary', 6, true), 0, 0, 1, 0)])).toHaveLength(0);
   });
 
   it('stops each direction before the crossing, on its own half of the street', () => {
     for (const drives of ['right', 'left'] as const) {
-      const { stops } = plan([place(main, 0, 0, 1, 0)], drives).vehicle[0];
+      const { stops } = plan([place(main, 0, 0, 1, 0)], drives)[0];
       expect(stops).toHaveLength(2);
       for (const line of stops) {
         expect(line.x * line.dirX).toBeCloseTo(-2.6, 5);
@@ -63,7 +57,7 @@ describe('planCrossingSignalsJob', () => {
   it('stops both carriageways of a divided road at the one mast in its median', () => {
     const east = street('east', 'primary', 9, true, { oneway: 1 });
     const west = street('west', 'primary', 9, true, { oneway: 1 });
-    const { vehicle } = plan([place(east, 0, 6, 1, 0), place(west, 0, -6, -1, 0)]);
+    const vehicle = plan([place(east, 0, 6, 1, 0), place(west, 0, -6, -1, 0)]);
     expect(vehicle).toHaveLength(1);
     expect(vehicle[0].z).toBeCloseTo(0, 5);
     expect(vehicle[0].stops.map((line) => [line.dirX, line.z])).toEqual([[1, 6], [-1, -6]]);
@@ -71,7 +65,7 @@ describe('planCrossingSignalsJob', () => {
 
   it('runs the arms of a junction in two phases, stopping traffic only on its way in', () => {
     const arms = [place(main, -12, 0, 1, 0), place(main, 12, 0, 1, 0), place(side, 0, -14, 0, 1), place(side, 0, 14, 0, 1)];
-    const { vehicle, walk: walkers } = plan(arms);
+    const vehicle = plan(arms);
     expect(vehicle.map((mast) => mast.group).sort()).toEqual([0, 0, 1, 1]);
     expect(new Set(vehicle.map((mast) => mast.offsetSeconds)).size).toBe(1);
     for (const mast of vehicle) {
@@ -81,16 +75,14 @@ describe('planCrossingSignalsJob', () => {
       // Toward the junction's middle.
       expect(line.x * line.dirX + line.z * line.dirZ).toBeLessThan(0);
     }
-    // Walkers over a street go with the traffic of the other.
-    for (const walker of walkers) expect(walker.junctionGroup).toBe(Math.abs(walker.x) > 1 ? 1 : 0);
     // The same whatever order the map gave them in, which changes from build to build.
     const again = plan(arms.slice().reverse());
     const key = (masts: typeof vehicle) => masts.map((mast) => [mast.x, mast.z, mast.group, mast.offsetSeconds].join()).sort();
-    expect(key(again.vehicle)).toEqual(key(vehicle));
+    expect(key(again)).toEqual(key(vehicle));
   });
 
   it('leaves crossings further along one street on their own cycles', () => {
-    const { vehicle } = plan([place(main, -60, 0, 1, 0), place(main, 60, 0, 1, 0)]);
+    const vehicle = plan([place(main, -60, 0, 1, 0), place(main, 60, 0, 1, 0)]);
     expect(vehicle.map((mast) => mast.group)).toEqual([undefined, undefined]);
     expect(vehicle[0].offsetSeconds).not.toBe(vehicle[1].offsetSeconds);
   });

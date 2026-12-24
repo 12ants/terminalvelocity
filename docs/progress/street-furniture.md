@@ -5,8 +5,9 @@ Part of the [progress folder](README.md).
 - **The street is there to crash through** (2026-11-28).
   - Lamps stand every 20 m (from 30), with the caps half as large again.
   - A refuge island stands halfway across each zebra crossing on a wide two-way street, and
-    in the median of a divided road: two raised halves, one with the lamp and one with the
-    traffic light, and the road's own level between them where people walk (since 2026-12-24).
+    in the median of a divided road: two raised halves, one of them with the crossing's
+    traffic light and no other post, and the road's own level between them where people walk
+    (since 2026-12-24).
   - Standing props are hit by boxes wider than drawn, a lamp's 0.6 m square, and weigh
     what they are drawn as.
   - Lamps (base, column, head), ad boards (two pillars and the panel) and bridge railing

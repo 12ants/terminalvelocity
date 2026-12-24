@@ -142,22 +142,27 @@ Part of the [progress folder](README.md).
   `docs/logs/2026-10-17-bridge-piers-and-grade-separation.md`. See `docs/logs/2026-10-13-cinematic-world-and-camera-pass.md`.
 - **Traffic lights** (`crossingSignals.ts`, `trafficLights.ts`) stand between the two halves
   of a zebra crossing, on its refuge island, and nowhere else (since 2026-12-24,
-  [log](../logs/2026-12-24-traffic-lights-at-crossings.md)). One mast to a crossing with a head
-  each way, and a walk signal on each half of the island. Crossings within 35 m of each other
-  are one installation: over two streets that cross, the arms of a junction in two phases.
-  They cycle green/amber/red as a pure function of one clock, so a light off screen is never
-  out of step. The bus obeys them: `resolveBusRoute` (`busCorridor.ts`) plans the same lights
-  over its own fetched corridor, and the ride autopilot brakes for the nearest ahead stop that
-  isn't green, re-checking every tick. The car and cross traffic remain unaffected.
-  A head is a housing on a bordered backplate with a hood over each flat lens, hung on
-  brackets in front of its mast, one vertex-coloured geometry; the walk lenses carry a
-  standing or walking figure.
-- **Their light** is real, as the ad boards' is. At every quality each mast is a source in the
-  lamps' light map (`lampLightMap.ts`), recoloured in place when its aspect changes, so the
-  colour lies on the road, the walls and whoever walks through it. Nearby (at most two of the
-  lamps' four shadow-casting spot lights) it throws shadows, and on the tier without shadow
-  maps the shadow decals do (`lightShadows.ts`). The lit lens runs past white with a soft glow
-  round it. None of it is drawn by day.
+  [log](../logs/2026-12-24-traffic-lights-at-crossings.md)). One pole to a crossing carries
+  everything ([log](../logs/2026-12-24-traffic-lights-on-one-pole.md)): a head each way along
+  the street, under them a walk signal each way across it, and a push button. No street lamp
+  stands on the island. Crossings within 35 m of each other are one installation: over two
+  streets that cross, the arms of a junction in two phases. They cycle green/amber/red as a
+  pure function of one clock, so a light off screen is never out of step. The bus obeys them:
+  `resolveBusRoute` (`busCorridor.ts`) plans the same lights over its own fetched corridor, and
+  the ride autopilot brakes for the nearest ahead stop that isn't green, re-checking every
+  tick. The car and cross traffic remain unaffected.
+- **How they are drawn** (`trafficLightMeshes.ts`): two draws for all of them by night and one
+  by day. The masts, lenses included, are one instanced mesh; what each shows is two small
+  instanced attributes, from which the shader lights the lens, the figure in a walk lens, the
+  hood round it and the housing's face. The second draw is the glow, which is only there for
+  whoever stands in front of the lens.
+- **Their light** is real, as the ad boards' is. Each lit face is a pool of its own in the
+  lamps' light map (`lampLightMap.ts`), out over the lane or the stripes it faces, recoloured in
+  place when it changes, so the colour lies on the road, the walls and whoever walks through
+  it. Nearby (at most two of the lamps' four shadow-casting spot lights) the heads throw
+  shadows, and on the tier without shadow maps the shadow decals do (`lightShadows.ts`). At
+  night each mast lays its own outline on the ground away from the two street lamps that light
+  it most (`props/mastShadows.ts`). None of it is drawn by day, when the sun does it.
 - Motorways and trunk roads paint as their own tier (`getRoadStyleKey`): a solid, wider,
   whiter centre line and a shade lighter asphalt than primary/secondary, without moving
   either out of the `major` `RoadFamily` that traffic-light and bus-stop placement key

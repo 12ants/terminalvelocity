@@ -1,7 +1,7 @@
 # A railing by the railway
 
 Date: 2026-12-24
-Branch: `claude/project-thread-pmav01` (open)
+Branch: `claude/project-thread-pmav01` (merged to `main`, PR 146)
 Worktree: none (in place)
 
 ## Scope

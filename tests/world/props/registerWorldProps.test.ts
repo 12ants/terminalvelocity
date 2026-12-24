@@ -96,13 +96,10 @@ describe('streetLightProps', () => {
 });
 
 describe('trafficSignalProps', () => {
-  it('makes one prop per head across all five of the batch\'s meshes', () => {
+  it('makes one prop per mast across the batch\'s meshes', () => {
     const group = batch([
-      { name: 'world:traffic-lights:poles', count: 2 },
-      { name: 'world:traffic-lights:housings', count: 2 },
-      { name: 'world:traffic-lights:red', count: 2 },
-      { name: 'world:traffic-lights:amber', count: 2 },
-      { name: 'world:traffic-lights:green', count: 2 },
+      { name: 'world:traffic-lights:masts', count: 2 },
+      { name: 'world:traffic-lights:glows', count: 2 },
     ]);
     const signals: TrafficSignal[] = [
       { x: 0, z: 0, yaw: 0, group: 0, cycle: { offset: 0, period: 40 } } as unknown as TrafficSignal,
@@ -110,7 +107,7 @@ describe('trafficSignalProps', () => {
     ];
     const props = trafficSignalProps(group, signals, 0, 0);
     expect(props).toHaveLength(2);
-    expect(props[0].parts).toHaveLength(5);
+    expect(props[0].parts).toHaveLength(2);
     expect(props[0].colliders).toHaveLength(2);
   });
 });

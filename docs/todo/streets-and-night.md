@@ -91,7 +91,7 @@ From `logs/2026-11-28-crashable-street.md`:
 
 - **Islands at big junctions**, not only where the map's footpath crosses a street, and a
   keep-right bollard on an island's nose.
-- **The bus passes close by an island's lamp and traffic light** (0.12 m from the lamp's hitbox);
+- **The bus passes close by an island's traffic light**;
   a bus off its line knocks one over.
 - **Traffic signals could come apart** into pole and head the way lamps do.
 - ~~**A broken lamp still lights its pool**~~: done 2026-12-02 (`logs/2026-12-02-world-and-rendering-pass.md`). Knocking over a street lamp, "no" board, or traffic/pedestrian signal extinguishes its emissive lens/panel, halo, real spot light, shadow decal, and baked `lampLightMap` pool (keeping coverage radius intact) and persists across street rebuilds.
@@ -109,7 +109,7 @@ From `logs/2026-11-28-crashable-street.md`:
   a lone one-way street and a junction no mapped footway crosses have none.
 - Their light on the ground is the lamp light map's, which only the cinematic tier bakes;
   on the performance tier a board glows but throws no pool. Their glow, and the traffic
-  signals' halos and pools, compile their programs at the first dusk, not in the warm-up
+  signals' glow and shadows, compile their programs at the first dusk, not in the warm-up
   (both start hidden, as the lamp halos do).
 - With the neon off, the shopfronts' own fascia lettering is the only signage, dimmed
   and broken on purpose. Turning neon back on is `DEFAULT_WORLD_FEATURES.neonSigns`.
