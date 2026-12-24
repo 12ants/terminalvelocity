@@ -10,8 +10,8 @@
  */
 export const PROP_CELL_METERS = 256;
 
-export function propCellOf(x: number, z: number): { cx: number; cz: number } {
-  return { cx: Math.floor(x / PROP_CELL_METERS), cz: Math.floor(z / PROP_CELL_METERS) };
+export function propCellOf(x: number, z: number, size = PROP_CELL_METERS): { cx: number; cz: number } {
+  return { cx: Math.floor(x / size), cz: Math.floor(z / size) };
 }
 
 /** A flat integer key, as the skyline's: queried for every placement, so not a string. The
@@ -21,11 +21,11 @@ function propCellKey(cx: number, cz: number): number {
 }
 
 /** Squared metres from (x, z) to the nearest point of a cell; 0 inside it. */
-export function propCellDistanceSq(cx: number, cz: number, x: number, z: number): number {
-  const minX = cx * PROP_CELL_METERS;
-  const minZ = cz * PROP_CELL_METERS;
-  const dx = Math.max(minX - x, 0, x - (minX + PROP_CELL_METERS));
-  const dz = Math.max(minZ - z, 0, z - (minZ + PROP_CELL_METERS));
+export function propCellDistanceSq(cx: number, cz: number, x: number, z: number, size = PROP_CELL_METERS): number {
+  const minX = cx * size;
+  const minZ = cz * size;
+  const dx = Math.max(minX - x, 0, x - (minX + size));
+  const dz = Math.max(minZ - z, 0, z - (minZ + size));
   return dx * dx + dz * dz;
 }
 
@@ -33,6 +33,8 @@ export interface PropCell<T> {
   key: number;
   cx: number;
   cz: number;
+  /** Metres a side. */
+  size: number;
   items: T[];
   /** What stands in the cell, hashed: equal signatures draw the same thing. */
   signature: number;
@@ -71,14 +73,15 @@ export function groupIntoCells<T extends { x: number; z: number }>(
   items: readonly T[],
   sign: (hash: number, item: T) => number,
   salt = 0,
+  size = PROP_CELL_METERS,
 ): Map<number, PropCell<T>> {
   const cells = new Map<number, PropCell<T>>();
   for (const item of items) {
-    const { cx, cz } = propCellOf(item.x, item.z);
+    const { cx, cz } = propCellOf(item.x, item.z, size);
     const key = propCellKey(cx, cz);
     let cell = cells.get(key);
     if (!cell) {
-      cell = { key, cx, cz, items: [], signature: hashMix(FNV_OFFSET, salt) };
+      cell = { key, cx, cz, size, items: [], signature: hashMix(FNV_OFFSET, salt) };
       cells.set(key, cell);
     }
     cell.items.push(item);
@@ -112,6 +115,6 @@ export function planCellSwap<T>(
     if (live.get(cell.key)?.signature === cell.signature) keep.push(cell.key);
     else build.push(cell);
   }
-  build.sort((a, b) => propCellDistanceSq(a.cx, a.cz, x, z) - propCellDistanceSq(b.cx, b.cz, x, z));
+  build.sort((a, b) => propCellDistanceSq(a.cx, a.cz, x, z, a.size) - propCellDistanceSq(b.cx, b.cz, x, z, b.size));
   return { keep, build, drop };
 }

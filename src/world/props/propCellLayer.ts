@@ -155,7 +155,7 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
       playerZ = player?.z ?? z;
       const plan = planCellSwap(signatures, cells, playerX, playerZ);
       const nearest = plan.build[0];
-      front = { since: now, from: nearest ? Math.sqrt(propCellDistanceSq(nearest.cx, nearest.cz, playerX, playerZ)) : 0 };
+      front = { since: now, from: nearest ? Math.sqrt(propCellDistanceSq(nearest.cx, nearest.cz, playerX, playerZ, nearest.size)) : 0 };
       for (const key of plan.drop) remove(key);
       for (const key of plan.keep) {
         const entry = live.get(key)!;

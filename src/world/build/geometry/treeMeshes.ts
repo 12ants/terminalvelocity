@@ -1,12 +1,14 @@
 /**
- * The trees, as instances: a trunk mesh every tree has one of, and a crown mesh a form
- * (vegetation.ts' TreeForm), each modelled once and turned, squashed, leant and coloured
- * per tree. A crown is modelled inside the unit outline its form has in TREE_CROWN_SHAPES,
+ * The trees, as instances. Near the player a tree is a trunk, a crown of its form
+ * (vegetation.ts' TreeForm) and a patch of shade round its roots, each modelled once and
+ * turned, squashed, leant and coloured per tree. Past that it is some ten triangles in one
+ * piece (createFarTreeInstances), so a wood reads as a wood out to the haze. A crown is modelled inside the unit outline its form has in TREE_CROWN_SHAPES,
  * since the lamps, the pavement and the camera measure trees by that outline and a bough
  * past it would hang in what they had found clear.
  */
 import * as THREE from 'three';
 
+import { applyGroundShadePull } from '@/world/render/depthBias';
 import { currentRegion, type Region } from '@/world/region';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import { TREE_CROWN_SHAPES, treeFormOf, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
@@ -41,6 +43,9 @@ const BARK: Readonly<Record<TreeForm, readonly number[]>> = {
   cypress: [0x54463a, 0x6d5d4e],
   umbrella: [0x6b4a36, 0x8c6549],
 };
+
+const foliageOf = (form: TreeForm): readonly number[] =>
+  (form === 'broadleaf' ? REGIONAL_BROADLEAF[currentRegion()] : undefined) ?? FOLIAGE[form];
 
 /** Trunk length over height: into the crown, never through its top. */
 const TRUNK_REACH: Readonly<Record<TreeForm, number>> = {
@@ -106,12 +111,14 @@ const _out = new THREE.Vector3();
 /** Tiers of drooping boughs, each a ragged skirt with a dark underside, from y 0 to 1. */
 function createSpruceCrown(): THREE.BufferGeometry {
   const foliage = new Foliage();
-  const tiers = 5;
-  const boughs = 5;
+  /** Where the line between two tips passes, a quarter turn apart and as ragged as they come. */
+  const NOTCH = 0.68;
+  const tiers = 4;
+  const boughs = 4;
   for (let tier = 0; tier < tiers; tier += 1) {
     const from = tier / tiers;
     const bottom = from * 0.94;
-    const top = Math.min(1, bottom + (tier === tiers - 1 ? 1 : 0.38 - 0.08 * from));
+    const top = Math.min(1, bottom + (tier === tiers - 1 ? 1 : 0.42 - 0.08 * from));
     const reach = (1 - from) ** 0.88 * 0.98;
     // Off the axis a touch, tier by tier, so the outline is not a turned chess piece.
     const wander = 0.035 * (1 - from);
@@ -123,21 +130,25 @@ function createSpruceCrown(): THREE.BufferGeometry {
       const angle = (at / (boughs * 2)) * Math.PI * 2 + tier * 0.9;
       const tip = at % 2 === 0;
       const ragged = 1 - 0.14 * treeHash(tier, at, 1);
-      const out = (reach - wander) * (tip ? ragged : 0.66 * ragged);
-      // The tips hang below the notches between them.
-      return [x + Math.cos(angle) * out, bottom + (tip ? 0 : 0.05), z + Math.sin(angle) * out];
+      const out = (reach - wander) * (tip ? ragged : NOTCH);
+      return [x + Math.cos(angle) * out, bottom, z + Math.sin(angle) * out];
     });
     rim.forEach((point, at) => {
       const next = rim[(at + 1) % rim.length];
       const shadeOf = (index: number) => (index % 2 === 0 ? 1 : 0.7);
       foliage.triangle([crown, next, point], [0.62, shadeOf(at + 1), shadeOf(at)], [x, bottom - 0.15, z], 0.35);
-      foliage.triangle([heart, point, next], [0.28, 0.45, 0.45], [x, top, z], 0.2);
+      // Underneath from tip to tip, past the notch: half the triangles. The notches lie
+      // on those lines and no higher than the tips, or the sky shows through between.
+      if (at % 2 === 0) foliage.triangle([heart, point, rim[(at + 2) % rim.length]], [0.28, 0.45, 0.45], [x, top, z], 0.2);
     });
   }
   return foliage.build();
 }
 
 interface Clump { at: Point; size: Point }
+/** How far into another clump counts as hidden in it, as the square of its own radius: short
+ * of the whole, since the other is a few flat facets inside its round outline. */
+const BURIED = 0.7;
 
 /**
  * Clumps of leaves on boughs' ends: each a few facets for its mass, and sprays of leaves
@@ -156,6 +167,9 @@ function leafClumps(foliage: Foliage, clumps: readonly Clump[], sprays: number, 
   const out = new THREE.Vector3();
   const side = new THREE.Vector3();
   const along = new THREE.Vector3();
+  /** Inside another clump, where nobody sees it: a third of the masses' facets are. */
+  const buried = (placed: Point, own: number) => clumps.some(({ at, size }, index) => index !== own
+    && ((placed[0] - at[0]) / size[0]) ** 2 + ((placed[1] - at[1]) / size[1]) ** 2 + ((placed[2] - at[2]) / size[2]) ** 2 < BURIED);
   clumps.forEach(({ at, size }, index) => {
     const ball = new THREE.IcosahedronGeometry(1, 0);
     ball.rotateX(index * 1.3 + salt).rotateY(index * 2.1);
@@ -170,6 +184,7 @@ function leafClumps(foliage: Foliage, clumps: readonly Clump[], sprays: number, 
         const placed = inside(point);
         return { placed, shade: shadeAt(placed, own) * 0.82 };
       });
+      if (corners.every(({ placed }) => buried(placed, index))) continue;
       foliage.triangle(
         [corners[0].placed, corners[1].placed, corners[2].placed],
         [corners[0].shade, corners[1].shade, corners[2].shade], centre, 0.7,
@@ -195,6 +210,7 @@ function leafClumps(foliage: Foliage, clumps: readonly Clump[], sprays: number, 
         return { placed, shade: shadeAt(placed, (y + 1) / 2) * shade };
       };
       const a = corner(-0.75, -0.4, 0.8);
+      if (buried(a.placed, index)) continue;
       const b = corner(0.75, -0.35, 0.9);
       const c = corner(0.15, 0.95, 1.12);
       // Wound to face outward whichever way round the three came out.
@@ -216,26 +232,26 @@ function createBroadleafCrown(): THREE.BufferGeometry {
     { at: [0.04, 0.5, -0.03], size: [0.46, 0.44, 0.46] },
     { at: [0, -0.1, 0], size: [0.55, 0.6, 0.55] },
   ];
-  for (let bough = 0; bough < 5; bough += 1) {
-    const angle = bough * ((Math.PI * 2) / 5) + 0.3 * treeHash(bough, 1, 2);
+  for (let bough = 0; bough < 4; bough += 1) {
+    const angle = bough * ((Math.PI * 2) / 4) + 0.3 * treeHash(bough, 1, 2);
     const y = -0.22 + 0.42 * treeHash(bough, 2, 3);
-    clumps.push({ at: [Math.cos(angle) * 0.53, y, Math.sin(angle) * 0.53], size: [0.42, 0.42, 0.42] });
+    clumps.push({ at: [Math.cos(angle) * 0.5, y, Math.sin(angle) * 0.5], size: [0.47, 0.45, 0.47] });
   }
-  leafClumps(foliage, clumps, 9, 0.24, 3);
+  leafClumps(foliage, clumps.filter((_clump, index) => index !== 1), 5, 0.3, 3);
   return foliage.build();
 }
 
 /** Taller and looser: clumps up a spiral, the low ones hanging. */
 function createBirchCrown(): THREE.BufferGeometry {
   const foliage = new Foliage();
-  const clumps = Array.from({ length: 7 }, (_value, index): Clump => {
-    const t = index / 6;
+  const clumps = Array.from({ length: 5 }, (_value, index): Clump => {
+    const t = index / 4;
     const angle = index * 2.2;
     const out = 0.42 * (1 - t) ** 0.7;
     const wide = 0.5 - 0.24 * t;
-    return { at: [Math.cos(angle) * out, -0.6 + 1.28 * t, Math.sin(angle) * out], size: [wide, 0.36 - 0.06 * t, wide] };
+    return { at: [Math.cos(angle) * out, -0.6 + 1.28 * t, Math.sin(angle) * out], size: [wide, 0.42 - 0.08 * t, wide] };
   });
-  leafClumps(foliage, clumps, 9, 0.24, 5);
+  leafClumps(foliage, clumps, 5, 0.28, 5);
   return foliage.build();
 }
 
@@ -247,9 +263,8 @@ function createPineCrown(): THREE.BufferGeometry {
     { at: [0.42, 0.18, 0.2], size: [0.5, 0.25, 0.46] },
     { at: [-0.4, 0.28, 0.24], size: [0.5, 0.26, 0.46] },
     { at: [-0.08, 0.05, -0.46], size: [0.5, 0.23, 0.48] },
-    { at: [0.44, -0.42, -0.26], size: [0.4, 0.18, 0.38] },
     { at: [-0.4, -0.6, 0.06], size: [0.4, 0.18, 0.36] },
-  ], 7, 0.2, 7);
+  ], 4, 0.26, 7);
   return foliage.build();
 }
 
@@ -257,7 +272,7 @@ function createPineCrown(): THREE.BufferGeometry {
  * since from the street a palm is mostly its undersides. */
 function createPalmCrown(): THREE.BufferGeometry {
   const foliage = new Foliage();
-  const fronds = 12;
+  const fronds = 9;
   for (let frond = 0; frond < fronds; frond += 1) {
     const angle = frond * 2.39996;
     // The young ones stand in the middle, the old ones hang under them.
@@ -296,7 +311,7 @@ function createCypressCrown(): THREE.BufferGeometry {
   const girth = [0.62, 0.84, 0.88, 0.76, 0.52, 0.26];
   leafClumps(foliage, girth.map((wide, index): Clump => ({
     at: [0.05 * Math.cos(index * 2.2), -0.72 + index * 0.3, 0.05 * Math.sin(index * 2.2)], size: [wide, 0.3, wide],
-  })), 9, 0.2, 11);
+  })), 4, 0.24, 11);
   return foliage.build();
 }
 
@@ -304,11 +319,11 @@ function createCypressCrown(): THREE.BufferGeometry {
 function createUmbrellaCrown(): THREE.BufferGeometry {
   const foliage = new Foliage();
   const clumps: Clump[] = [{ at: [0, 0.35, 0], size: [0.62, 0.5, 0.62] }];
-  for (let bough = 0; bough < 5; bough += 1) {
-    const angle = bough * ((Math.PI * 2) / 5) + 0.4 * treeHash(bough, 4, 2);
-    clumps.push({ at: [Math.cos(angle) * 0.58, 0.02 + 0.16 * treeHash(bough, 5, 3), Math.sin(angle) * 0.58], size: [0.42, 0.36, 0.42] });
+  for (let bough = 0; bough < 4; bough += 1) {
+    const angle = bough * ((Math.PI * 2) / 4) + 0.4 * treeHash(bough, 4, 2);
+    clumps.push({ at: [Math.cos(angle) * 0.58, 0.02 + 0.16 * treeHash(bough, 5, 3), Math.sin(angle) * 0.58], size: [0.44, 0.36, 0.44] });
   }
-  leafClumps(foliage, clumps, 9, 0.2, 13);
+  leafClumps(foliage, clumps, 5, 0.26, 13);
   return foliage.build();
 }
 
@@ -327,12 +342,11 @@ function crownGeometry(form: TreeForm): THREE.BufferGeometry {
 }
 
 /** A trunk with a flared foot, tapering all the way up, open where the crown hides it. The
- * foot's 1.25 is the one treeTrunkRadius measures by. Five sides,
- * shaded round: every tree has one, and at six sides and a ring more the trunks of a park
- * were as many triangles as its spruces. */
+ * foot's 1.25 is the one treeTrunkRadius measures by. Four sides,
+ * shaded round: every tree has one, and it is a pixel or two across for all but the nearest. */
 function createTrunk(): THREE.BufferGeometry {
   const rings: ReadonlyArray<readonly [number, number]> = [[1.25, 0], [0.92, 0.07], [0.42, 1]];
-  return new THREE.LatheGeometry(rings.map(([radius, y]) => new THREE.Vector2(radius, y)), 5);
+  return new THREE.LatheGeometry(rings.map(([radius, y]) => new THREE.Vector2(radius, y)), 4);
 }
 
 /** Leant the same way as its trunk, or the two come apart. */
@@ -350,8 +364,64 @@ const TREE_TITLES: Record<string, string> = {
   spruce: 'Spruce', pine: 'Pine', birch: 'Birch', palm: 'Palm', cypress: 'Cypress', umbrella: 'Stone pine',
 };
 
+/** The shade round a tree's roots, from its trunk out: how dark, and at what share of the
+ * patch's reach. Strongest at the bark, where litter lies and no grass grows. */
+const ROOT_SHADE = [[0, 1], [0.42, 0.62], [1, 0]] as const;
+const ROOT_SIDES = 6;
+/** Metres the patch reaches past the trunk's foot, and the crown's part in it. */
+const ROOT_REACH = { least: 0.8, perCrown: 0.6, most: 3.6 } as const;
+/** Lifted clear of the triangle it lies on, metres: the pull does the rest. */
+const ROOT_LIFT = 0.015;
+
+/** A ragged flat disc, dark in the middle and nothing at its edge. */
+function createRootShade(): THREE.BufferGeometry {
+  const position: number[] = [];
+  const color: number[] = [];
+  const index: number[] = [];
+  ROOT_SHADE.forEach(([out, shade], ring) => {
+    for (let side = 0; side < ROOT_SIDES; side += 1) {
+      const angle = (side / ROOT_SIDES) * Math.PI * 2;
+      const reach = out * (0.72 + 0.28 * treeHash(side, ring, 17));
+      position.push(Math.cos(angle) * reach, 0, Math.sin(angle) * reach);
+      color.push(1, 1, 1, shade);
+      if (ring === 0) continue;
+      const next = (side + 1) % ROOT_SIDES;
+      const [a, b, c, d] = [(ring - 1) * ROOT_SIDES + side, (ring - 1) * ROOT_SIDES + next, ring * ROOT_SIDES + side, ring * ROOT_SIDES + next];
+      // The first ring is a point, so half of its quads are nothing.
+      if (ring > 1) index.push(a, b, c);
+      index.push(b, d, c);
+    }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 4));
+  geometry.setIndex(index);
+  return geometry;
+}
+
+export interface TreeMaterials {
+  crown: THREE.Material;
+  trunk: THREE.Material;
+  roots: THREE.Material;
+  far: THREE.Material;
+}
+
+/** One set for every cell of trees: with a set each, a park's cells were a dozen materials
+ * for the renderer to change between where there are four. */
+export function createTreeMaterials(): TreeMaterials {
+  return {
+    crown: new THREE.MeshStandardMaterial({ roughness: 0.92, vertexColors: true }),
+    trunk: new THREE.MeshStandardMaterial({ roughness: 0.95 }),
+    // Unlit: it only takes light away, by day and under a lamp alike.
+    roots: applyGroundShadePull(new THREE.MeshBasicMaterial({
+      color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false,
+    })),
+    far: new THREE.MeshLambertMaterial({ vertexColors: true }),
+  };
+}
+
 /** One batch of trees: a draw for the trunks and one for each form among them. */
-export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
+export function createTreeInstances(trees: readonly TreePlacement[], materials: TreeMaterials = createTreeMaterials()): THREE.Group {
   const group = new THREE.Group();
   group.name = 'world:trees';
   if (!trees.length) return group;
@@ -365,8 +435,8 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
   const from = new THREE.Color();
   const to = new THREE.Color();
 
-  const batch = (name: string, geometry: THREE.BufferGeometry, roughness: number, vertexColors: boolean, count: number) => {
-    const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ roughness, vertexColors }), count);
+  const batch = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material, count: number) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, count);
     mesh.name = `world:trees:${name}`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -381,9 +451,9 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
   for (const form of Object.keys(CROWNS) as TreeForm[]) {
     const stand = trees.filter((tree) => treeFormOf(tree) === form);
     if (!stand.length) continue;
-    const crowns = batch(form, crownGeometry(form), 0.92, true, stand.length);
+    const crowns = batch(form, crownGeometry(form), materials.crown, stand.length);
     const shape = TREE_CROWN_SHAPES[form];
-    const foliage = (form === 'broadleaf' ? REGIONAL_BROADLEAF[currentRegion()] : undefined) ?? FOLIAGE[form];
+    const foliage = foliageOf(form);
     stand.forEach((tree, index) => {
       // Never past 1 across: a crown inside tree.radius cannot intrude on a lamp's clearance.
       scale.set(
@@ -401,7 +471,7 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   }
 
-  const trunks = batch('trunks', createTrunk(), 0.95, false, trees.length);
+  const trunks = batch('trunks', createTrunk(), materials.trunk, trees.length);
   trees.forEach((tree, index) => {
     const form = treeFormOf(tree);
     const radius = Math.max(0.06, tree.radius * 0.09);
@@ -411,5 +481,122 @@ export function createTreeInstances(trees: TreePlacement[]): THREE.Group {
     trunks.setColorAt(index, samplePalette(BARK[form], treeHash(tree.tint, tree.yaw, 6), color, from, to));
   });
   if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
+  return group;
+}
+
+/** The shade round the roots of `trees`, as one draw for all of them. */
+export function createRootShadeInstances(trees: readonly TreePlacement[], material: THREE.Material): THREE.InstancedMesh {
+  const roots = new THREE.InstancedMesh(createRootShade(), material, trees.length);
+  roots.name = 'world:root-shade';
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const spin = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const slope = new THREE.Vector3();
+  trees.forEach((tree, index) => {
+    const reach = tree.radius * 0.11 + Math.min(ROOT_REACH.most, ROOT_REACH.least + tree.radius * ROOT_REACH.perCrown);
+    scale.set(reach * (0.85 + 0.3 * treeHash(tree.tint, tree.yaw, 7)), 1, reach * (0.85 + 0.3 * treeHash(tree.tint, tree.yaw, 8)));
+    position.set(tree.x, tree.y + ROOT_LIFT, tree.z);
+    slope.set(-(tree.slopeX ?? 0), 1, -(tree.slopeZ ?? 0)).normalize();
+    quaternion.setFromUnitVectors(up, slope).multiply(spin.setFromAxisAngle(up, tree.yaw));
+    roots.setMatrixAt(index, matrix.compose(position, quaternion, scale));
+  });
+  return roots;
+}
+
+/** What a tree is from afar: a cone or a ball on a stick, the ball low or high up. */
+type FarShape = 'cone' | 'round' | 'high';
+const FAR_SHAPE: Readonly<Record<TreeForm, FarShape>> = {
+  spruce: 'cone', cypress: 'cone', broadleaf: 'round', birch: 'round', pine: 'high', palm: 'high', umbrella: 'high',
+};
+/** Where each shape's crown starts, is widest and ends, over the tree's height. */
+const FAR_CROWN: Readonly<Record<FarShape, readonly [foot: number, girth: number, top: number]>> = {
+  cone: [0.16, 0.3, 0.98], round: [0.4, 0.66, 0.96], high: [0.56, 0.76, 0.99],
+};
+/**
+ * A whole tree in eight or twelve triangles, a metre high and one in radius, its trunk three
+ * slivers of them. From where the near trees end a crown is a dozen pixels across, and there
+ * are thousands: so the corners are shared, shaded round, which is a third of the vertices
+ * facets take, and a crown has no underside, which nobody is near enough to stand beneath.
+ * A round one takes two rings: with one it was a kite on a string.
+ */
+function createFarTree(shape: FarShape): THREE.BufferGeometry {
+  const [foot, girth, top] = FAR_CROWN[shape];
+  const position: number[] = [];
+  const normal: number[] = [];
+  const color: number[] = [];
+  const index: number[] = [];
+  const corner = (at: Point, middle: number, shade: number): number => {
+    _out.set(at[0], at[1] - middle, at[2]).normalize();
+    position.push(...at);
+    normal.push(_out.x, _out.y, _out.z);
+    color.push(shade, Math.min(1, shade * 1.04), shade * 0.96);
+    return position.length / 3 - 1;
+  };
+  const ring = (sides: number, y: number, out: number, turn: number, shade: number) => Array.from({ length: sides }, (_value, side) => {
+    const angle = ((side + turn) / sides) * Math.PI * 2;
+    const reach = out * (1 - 0.14 * treeHash(side, y, 19));
+    return corner([Math.cos(angle) * reach, y, Math.sin(angle) * reach], girth, shade);
+  });
+  const sides = shape === 'cone' ? 5 : 3;
+  const crownTop = corner([shape === 'cone' ? 0 : 0.1, top, 0], girth, 0.76);
+  if (shape === 'cone') {
+    const rim = ring(sides, foot, 0.96, 0, 0.52);
+    rim.forEach((at, side) => index.push(crownTop, rim[(side + 1) % sides], at));
+  } else {
+    const low = ring(sides, foot + (girth - foot) * 0.35, 0.96, 0, 0.42);
+    const high = ring(sides, girth + (top - girth) * 0.4, 0.96, 0.5, 0.67);
+    low.forEach((at, side) => {
+      const after = (side + 1) % sides;
+      index.push(at, high[side], low[after], low[after], high[side], high[after], crownTop, high[after], high[side]);
+    });
+  }
+  const trunkTop = corner([0, girth, 0], 0, 0.3);
+  const trunk = ring(3, 0, 0.1, 0, 0.3);
+  trunk.forEach((at, side) => index.push(trunkTop, trunk[(side + 1) % 3], at));
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  geometry.setIndex(index);
+  return geometry;
+}
+
+const modelledFar = new Map<FarShape, THREE.BufferGeometry>();
+
+/** One batch of trees as they are from afar: a draw a shape, with no shadow either way. The
+ * shapes' geometry is shared by every batch, so a batch frees its instances and no more. */
+export function createFarTreeInstances(trees: readonly TreePlacement[], material: THREE.Material): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'world:far-trees';
+  const stands = new Map<FarShape, TreePlacement[]>();
+  for (const tree of trees) {
+    const shape = FAR_SHAPE[treeFormOf(tree)];
+    const stand = stands.get(shape);
+    if (stand) stand.push(tree);
+    else stands.set(shape, [tree]);
+  }
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const scale = new THREE.Vector3();
+  const color = new THREE.Color();
+  const from = new THREE.Color();
+  const to = new THREE.Color();
+  for (const [shape, stand] of stands) {
+    let model = modelledFar.get(shape);
+    if (!model) modelledFar.set(shape, model = createFarTree(shape));
+    const mesh = new THREE.InstancedMesh(model, material, stand.length);
+    mesh.name = `world:far-trees:${shape}`;
+    stand.forEach((tree, index) => {
+      position.set(tree.x, tree.y, tree.z);
+      mesh.setMatrixAt(index, matrix.compose(position, treeTurn(tree, euler, quaternion), scale.set(tree.radius, tree.height, tree.radius)));
+      mesh.setColorAt(index, samplePalette(foliageOf(treeFormOf(tree)), tree.tint, color, from, to));
+    });
+    group.add(mesh);
+  }
   return group;
 }

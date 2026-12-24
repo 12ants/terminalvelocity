@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { createTreeInstances } from '@/world/build/geometry/treeMeshes';
+import { createFarTreeInstances, createRootShadeInstances, createTreeInstances } from '@/world/build/geometry/treeMeshes';
 import { TREE_CROWN_SHAPES, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
 const FORMS: TreeForm[] = ['spruce', 'pine', 'broadleaf', 'birch', 'palm', 'cypress', 'umbrella'];
@@ -29,7 +29,38 @@ describe('tree instances', () => {
       expect(position.getY(index)).toBeLessThanOrEqual(1 + 1e-6);
     }
     // Thousands of these are drawn, twice over with shadows.
-    expect(position.count / 3).toBeLessThan(210);
+    expect(position.count / 3).toBeLessThan(150);
+  });
+
+  it.each(FORMS)('%s: every face of the far tree looks outward and stays in its outline', (form) => {
+    const mesh = createFarTreeInstances([tree(form, 0)], new THREE.MeshBasicMaterial()).children[0] as THREE.InstancedMesh;
+    const position = mesh.geometry.getAttribute('position');
+    const corners = mesh.geometry.index!;
+    expect(corners.count / 3).toBeLessThan(14);
+    const [a, b, c, out] = [0, 1, 2, 3].map(() => new THREE.Vector3());
+    // The last three faces are the trunk's slivers.
+    for (let index = 0; index < corners.count - 9; index += 3) {
+      [a, b, c].forEach((corner, at) => corner.fromBufferAttribute(position, corners.getX(index + at)));
+      for (const corner of [a, b, c]) {
+        expect(Math.hypot(corner.x, corner.z)).toBeLessThanOrEqual(1);
+        expect(corner.y).toBeLessThanOrEqual(1);
+      }
+      out.copy(a).add(b).add(c).divideScalar(3).sub(new THREE.Vector3(0, 0.7, 0));
+      if (form === 'spruce' || form === 'cypress') out.y += 0.45;
+      expect(b.sub(a).cross(c.sub(a)).dot(out)).toBeGreaterThan(0);
+    }
+  });
+
+  it('lays the root shade on the ground it stands on', () => {
+    const roots = createRootShadeInstances([{ ...tree('pine', 0), slopeX: 0.3, slopeZ: -0.1 }], new THREE.MeshBasicMaterial());
+    const matrix = new THREE.Matrix4();
+    roots.getMatrixAt(0, matrix);
+    const position = roots.geometry.getAttribute('position');
+    for (let index = 0; index < position.count; index += 1) {
+      const at = new THREE.Vector3().fromBufferAttribute(position, index).applyMatrix4(matrix);
+      expect(at.y - (3 + 0.3 * at.x - 0.1 * at.z)).toBeCloseTo(0.015, 2);
+    }
+    expect(roots.castShadow).toBe(false);
   });
 
   it('gives each batch its own geometry, since a batch disposes of it with its cell', () => {

@@ -96,26 +96,51 @@ function beforeMain(source: string, code: string): string {
   return `${source.slice(0, match.index)}${code}\n${source.slice(match.index)}`;
 }
 
+/** Which side of the edge a material is drawn on (`uLodSide`). */
+export type LodSide = 'near' | 'far';
+
+/** Metres a whole instance may reach from its own middle: a crown's radius, and room. */
+export const LOD_INSTANCE_REACH = 10;
+
+/**
+ * An instance the fade leaves no pixel of is folded to a point, so it is never rasterised:
+ * the trees of a cell run on for hundreds of metres either side of the edge, and with the
+ * logarithmic depth buffer every pixel of one is shaded before it is thrown away.
+ */
+const FOLD_INSTANCE_GLSL = `
+  #ifdef USE_INSTANCING
+    if (uLodRadius >= 0.0) {
+      float lodAt = distance((modelMatrix * instanceMatrix[3]).xz, uLodCenter);
+      if (uLodSide > 0.0 ? lodAt < uLodRadius - uLodBand - ${LOD_INSTANCE_REACH.toFixed(1)} : lodAt > uLodRadius + ${LOD_INSTANCE_REACH.toFixed(1)}) {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+      }
+    }
+  #endif
+`;
+const FOLD_PARS_GLSL = 'uniform vec2 uLodCenter;\nuniform float uLodRadius;\nuniform float uLodBand;\nuniform float uLodSide;';
+
 /**
  * Brings a built-in material (a near roof's MeshStandardMaterial, or an instanced
- * attachment material) into the near side of the fade, after whatever it already does
- * before compiling. Its program is keyed apart from the unfaded one's.
+ * attachment material) into one side of the fade, after whatever it already does
+ * before compiling. Its program is keyed apart from the unfaded one's. `fold` is for
+ * instances no wider than LOD_INSTANCE_REACH, with a material of three's own.
  */
-export function withLodFade<T extends THREE.Material>(material: T, uniforms: LodFadeUniforms): T {
+export function withLodFade<T extends THREE.Material>(material: T, uniforms: LodFadeUniforms, side: LodSide = 'near', fold = false): T {
   if (lodFadePatched.has(material) || material instanceof THREE.RawShaderMaterial) return material;
   lodFadePatched.add(material);
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);
-    Object.assign(shader.uniforms, uniforms, { uLodSide: { value: -1 } });
+    Object.assign(shader.uniforms, uniforms, { uLodSide: { value: side === 'far' ? 1 : -1 } });
     if (shader.vertexShader.includes('#include <project_vertex>')
       && shader.fragmentShader.includes('#include <clipping_planes_fragment>')) {
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vLodWorldXZ;')
+        .replace('#include <common>', `#include <common>\nvarying vec2 vLodWorldXZ;${fold ? `\n${FOLD_PARS_GLSL}` : ''}`)
         .replace(
           '#include <project_vertex>',
-          '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLodWorldXZ = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;\n#else\nvLodWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;\n#endif',
+          '#include <project_vertex>\n#ifdef USE_INSTANCING\nvLodWorldXZ = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;\n#else\nvLodWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;\n#endif'
+            + (fold ? FOLD_INSTANCE_GLSL : ''),
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nvarying vec2 vLodWorldXZ;\n${LOD_FADE_PARS_GLSL}`)
@@ -133,7 +158,7 @@ export function withLodFade<T extends THREE.Material>(material: T, uniforms: Lod
     shader.vertexShader = vertex;
     shader.fragmentShader = fragment;
   };
-  material.customProgramCacheKey = () => `${key()}|lodFade`;
+  material.customProgramCacheKey = () => `${key()}|lodFade${fold ? 'Fold' : ''}`;
   material.needsUpdate = true;
   return material;
 }
