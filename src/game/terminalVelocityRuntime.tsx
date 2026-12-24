@@ -8612,10 +8612,7 @@ export function createTerminalVelocityRuntime({
     setInspectorEnabled(enabled) {
       control.inspectorEnabled = enabled;
       control.inspectorHold = null;
-      if (!enabled) {
-        control.inspectorPointer = null;
-        onInspection(null);
-      }
+      if (!enabled) onInspection(null);
     },
     setInspectorPointer(clientX, clientY) {
       control.inspectorPointer = { x: clientX, y: clientY };

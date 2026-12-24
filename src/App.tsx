@@ -423,7 +423,7 @@ export default function App() {
   const [worldShown, setWorldShown] = useState(false);
   const [inspectorEnabled, setInspectorEnabled] = useState(false);
   const [inspectionHit, setInspectionHit] = useState<InspectionHit | null>(null);
-  /** A mouse has been over the view since the inspector came on, so it reads under that. */
+  /** A mouse has been over the view, so the inspector reads under that. */
   const [inspectorPointed, setInspectorPointed] = useState(false);
   // What the player currently is. The runtime is the authority — it changes this on
   // its own when a bus reaches the end of its route — and announces every change
@@ -1207,7 +1207,6 @@ export default function App() {
   useEffect(() => { showDevPerfRef.current = showDevPerf; }, [showDevPerf]);
   useEffect(() => {
     runtimeRef.current?.setInspectorEnabled(inspectorEnabled);
-    if (!inspectorEnabled) setInspectorPointed(false);
   }, [inspectorEnabled]);
   useEffect(() => {
     if (activeOverlay !== 'inventory') return;
@@ -1473,7 +1472,8 @@ export default function App() {
         className="three-world"
         onPointerMove={(event) => {
           // A finger on the view is looking round, not pointing: there the middle is read.
-          if (inspectorEnabled && event.pointerType !== 'touch') {
+          // Kept with the inspector away too, so it opens on what the mouse is already on.
+          if (event.pointerType !== 'touch') {
             runtimeRef.current?.setInspectorPointer(event.clientX, event.clientY);
             setInspectorPointed(true);
           }
