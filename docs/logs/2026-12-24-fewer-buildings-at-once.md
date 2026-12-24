@@ -49,7 +49,10 @@ Software rendering at 35% quality, the builds taking turns, median whole frame:
 No phone reading yet. Photographs at Södermalm by day and Hornstull at night compared.
 
 ```
-CHECKS
+pnpm lint       # 0 errors, 349 warnings
+pnpm typecheck  # clean
+pnpm test       # 386 files, 4,427 passed, 3 skipped (main merged in)
+@lean           # 11 passed (before main was merged in)
 ```
 
 The full Playwright suite was not run.
