@@ -3119,7 +3119,7 @@ function WorldScene({
       // Facades and roads render through custom ShaderMaterials that Three's own light
       // uniforms never reach — this is what keeps them on the same sun as everything
       // else in the frame.
-      const lighting = lightingFrom(sky);
+      const lighting = lightingFrom(sky, weather.cover);
       world.setSceneLighting(lighting);
       applyWetness(weather.wet, lighting);
       skyDome.update({
