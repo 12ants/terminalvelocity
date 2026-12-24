@@ -8,7 +8,6 @@ async function openInspector(page: Page): Promise<void> {
   const press = (locator: ReturnType<Page['getByRole']>) => locator.evaluate((button: HTMLButtonElement) => button.click());
   await press(page.getByRole('button', { name: 'Menu', exact: true }));
   const menu = page.getByRole('navigation', { name: 'Game menu' });
-  await press(menu.getByRole('button', { name: 'Player' }));
   await press(menu.getByRole('button', { name: 'Inspect world' }));
 }
 

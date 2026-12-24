@@ -713,7 +713,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   z-index: 41;
   display: flex;
   flex-direction: column;
-  width: min(232px, calc(100vw - 20px));
+  width: min(256px, calc(100vw - 20px));
   max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - 64px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -722,6 +722,26 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   background: var(--game-ui-bg);
   font: 700 11px/1 ui-monospace, monospace;
 }
+.game-menu-tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin-bottom: 4px; }
+.game-menu-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 4px 0;
+  border: 1px solid var(--game-ui-border);
+  color: var(--game-ui-text);
+  background: var(--game-ui-panel);
+  font: 700 9px/1 ui-monospace, monospace;
+  cursor: pointer;
+}
+.game-menu-tile:hover, .game-menu-tile:focus-visible,
+.game-menu-tile[aria-pressed="true"] { border-color: var(--game-ui-accent); color: var(--game-ui-on-accent); background: var(--game-ui-accent); }
+.game-menu .game-menu-tile .hud-badge { position: absolute; top: 4px; right: 4px; }
 .game-menu-item {
   display: flex;
   align-items: center;
@@ -752,9 +772,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .game-menu-nested { margin: 0 0 4px 16px; padding-left: 4px; border-left: 1px solid var(--game-ui-border); }
 .game-menu-nested .game-menu-item { min-height: 32px; font-weight: 600; }
 .game-menu-switch input { width: 34px; height: 18px; margin: 0; accent-color: #7fe09b; cursor: pointer; }
-/* A label over a run of choices inside a section (Player's characters): not a button, so
-   it reads as a caption rather than one more thing to press. */
-.game-menu-subheading { margin: 8px 9px 2px; color: var(--game-ui-muted); font: 700 9px/1.4 ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
 .game-menu-note { margin: 4px 9px 6px; color: var(--game-ui-muted); font: 600 9px/1.4 ui-monospace, monospace; }
 .game-menu-note kbd { padding: 1px 4px; border: 1px solid rgba(255,255,255,.2); color: #fff; }
 .game-menu .hud-badge { margin: 0; }
@@ -779,6 +796,22 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
      better spent on the view. */
   .hud-actions { display: none; }
 }
+
+/* What is open keeps its name and its way out in sight, however far it is scrolled. */
+.world-panel > .panel-top, .world-panel > .panel-heading {
+  position: sticky;
+  /* The panel's own padding, which a sticky box would otherwise stop below. */
+  top: -20px;
+  z-index: 1;
+  margin: -20px -20px 0;
+  padding: 16px 20px 10px;
+  background: #0b0b0b;
+}
+.panel-top .panel-heading { align-items: center; }
+.panel-top .panel-heading h2 { margin: 0; }
+/* A panel beside the game takes the focus itself, not to be pressed but so that Tab starts
+   in it: no ring round the whole of it. */
+[data-game-panel][tabindex]:focus-visible { outline: none; }
 
 button:focus-visible,
 [role="slider"]:focus-visible,
@@ -1010,8 +1043,36 @@ button:focus-visible,
     padding: 16px max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     border-width: 1px 0 0;
   }
+  .world-panel > .panel-top, .world-panel > .panel-heading {
+    top: -16px;
+    margin: -16px calc(-1 * max(14px, env(safe-area-inset-right))) 0 calc(-1 * max(14px, env(safe-area-inset-left)));
+    padding: 12px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+  }
   .action-hint { bottom: max(96px, calc(env(safe-area-inset-bottom) + 84px)); }
   .teleport-presets, .bus-route-bar { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+}
+
+/* On a touch screen a menu leaves the stick and the buttons free, since the game is played
+   on behind it: above them upright, between them on its side. */
+@media (pointer: coarse) {
+  .game-menu kbd { display: none; }
+  .world-panel, .inventory-panel, .game-menu {
+    max-height: max(240px, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 60px - 250px));
+  }
+  .world-panel, .inventory-panel { top: calc(max(10px, env(safe-area-inset-top)) + 50px); bottom: auto; }
+  .world-panel { border-width: 1px 0; }
+  .phone { top: calc(max(10px, env(safe-area-inset-top)) + 50px); bottom: auto; }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  .world-panel, .inventory-panel, .game-menu, .phone {
+    top: max(8px, env(safe-area-inset-top));
+    right: calc(max(20px, env(safe-area-inset-right)) + 134px);
+    bottom: auto;
+    left: auto;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .world-panel, .inventory-panel { width: min(400px, calc(100vw - 300px - env(safe-area-inset-left) - env(safe-area-inset-right))); transform: none; }
+  .world-panel { border-width: 1px; }
 }
 
 /* The spawn menu reuses the world panel; each row names the controls under the vehicle. */

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { useOverlayController } from '@/ui/hooks/useOverlayController';
 
 describe('useOverlayController', () => {
-  it('keeps one overlay open, releases input, and restores trigger focus', () => {
+  it('keeps one overlay open, releases input only for one that covers the game, and restores trigger focus', () => {
     const releaseInput = vi.fn();
     const first = document.createElement('button');
     const second = document.createElement('button');
@@ -12,9 +12,10 @@ describe('useOverlayController', () => {
 
     act(() => result.current.open('world', first));
     expect(result.current.activeOverlay).toBe('world');
+    expect(releaseInput).not.toHaveBeenCalled();
     act(() => result.current.open('map', second));
     expect(result.current.activeOverlay).toBe('map');
-    expect(releaseInput).toHaveBeenCalledTimes(2);
+    expect(releaseInput).toHaveBeenCalledTimes(1);
     act(() => result.current.close());
     expect(document.activeElement).toBe(second);
     first.remove();
