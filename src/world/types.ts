@@ -109,6 +109,12 @@ export interface WorldBuilding {
    * lower building that has one: it is painted as that one is (buildingDuplicates.ts). */
   partOf?: Pick<WorldBuilding, 'id' | 'height' | 'properties' | 'appearance'>;
   entrances?: WorldEntrance[];
+  /** A church tower's spire, metres over `height`, which is then where its walls end: the map
+   * gives one height, to the tip (buildingDuplicates.ts). Absent on everything else. */
+  spire?: number;
+  /** Per edge of the outer ring, from corner i to the next, whether it is the wall between
+   * this house and the one beside it (blockRoofs.ts). Absent where none is. */
+  partyEdges?: readonly boolean[];
   /** The id of the WorldPlace this building houses. Such a building is drawn and made solid
    * by the place (an enterable shell with its interior), never by the facades, the skyline
    * or the building colliders; everything that only needs to keep out of it (pavements,

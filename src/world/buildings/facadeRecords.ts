@@ -572,8 +572,11 @@ export function solveBaseFacadeGrid(
   const baseAppearance = resolveBaseOrnamentAppearance(ornamentStyle, resolved.profile.wallColor, unit);
   const walls = edges.map((edge, edgeIndex) => {
     const outward = outwardNormal((edge.end.x - edge.start.x) / edge.width, (edge.end.z - edge.start.z) / edge.width);
-    const layout = solveFacadeLayout(edge.width, building.height, resolved.profile)
-      ?? solveFacadeColumns(edge.width, resolved.profile);
+    // A bell tower has no storeys to light.
+    const layout = building.spire
+      ? blankFacadeLayout(edge.width)
+      : solveFacadeLayout(edge.width, building.height, resolved.profile)
+        ?? solveFacadeColumns(edge.width, resolved.profile);
     return {
       start: edge.start,
       end: edge.end,

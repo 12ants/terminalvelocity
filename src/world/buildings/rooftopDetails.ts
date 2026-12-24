@@ -7,7 +7,7 @@ import { pointInFootprint } from '@/world/geo';
 import { minAreaOrientedRect, polygonArea } from '@/world/orientedRect';
 import { stableNumber } from '@/world/terrain/terrain';
 import type { WorldBuilding } from '@/world/types';
-import { PITCHED_EAVE_LIFT, pitchedRoofRise, type RoofShape } from './roofShape';
+import { PITCHED_EAVE_LIFT, pitchedRoofRise, planRoof, type RoofShape } from './roofShape';
 
 export interface RooftopPlacement {
   x: number;
@@ -93,6 +93,32 @@ export function collectRooftopDetails(
     const acrossZ = alongX;
     const yaw = Math.atan2(alongZ, alongX);
     const roofY = baseY + building.height + capLift;
+
+    if (roofShape === 'block') {
+      // Stockholm's chimneys stand in rows along the walls between its houses.
+      const roof = planRoof(building).block;
+      roof?.party.forEach((shared, index) => {
+        if (!shared || chimneys.length >= MAX_CHIMNEYS) return;
+        const a = roof.deck[index];
+        const b = roof.deck[(index + 1) % roof.deck.length];
+        const length = Math.hypot(b.x - a.x, b.z - a.z);
+        if (length < 4 || stableNumber(`${building.id}:stack:${index}`) < 0.3) return;
+        const ex = (b.x - a.x) / length;
+        const ez = (b.z - a.z) / length;
+        const t = length * (0.3 + stableNumber(`${building.id}:stack-at:${index}`) * 0.4);
+        const height = 1.3 + stableNumber(`${building.id}:stack-h:${index}`) * 0.7;
+        chimneys.push({
+          x: a.x + ex * t - ez * 0.55,
+          y: baseY + building.height + PITCHED_EAVE_LIFT + roofRise - 0.1 + height / 2,
+          z: a.z + ez * t + ex * 0.55,
+          yaw: Math.atan2(ez, ex),
+          scaleX: 1.7,
+          scaleY: height,
+          scaleZ: 0.7,
+        });
+      });
+      continue;
+    }
 
     if (roofShape === 'pyramidal') {
       if (finials.length < MAX_FINIALS && roofRise > 3.5) {

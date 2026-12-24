@@ -1,4 +1,5 @@
 import { currentRegion, type Region } from '@/world/region';
+import type { RoofCovering } from '@/world/render/roofPattern';
 import type { WorldBuilding } from '@/world/types';
 import { isWorshipBuilding, type RoofShape } from './roofShape';
 
@@ -6,10 +7,12 @@ export interface RoofStyle {
   color: string;
   roughness: number;
   capLift: number;
+  /** What it is laid with, for the pattern (render/roofPattern.ts). */
+  covering: RoofCovering;
 }
 
 /** Red tile, clay or concrete: the roof on most Swedish houses. */
-export const RED_TILE = '#8E3B2E';
+export const RED_TILE = '#8A4635';
 /** Black or anthracite sheet steel, the other common villa roof. */
 export const BLACK_SHEET = '#2F3336';
 /** Grey concrete tile. */
@@ -130,6 +133,16 @@ function stableNumber(value: string): number {
   return (hash >>> 0) / 4_294_967_296;
 }
 
+/** Painted white, as the boards under the roof of nearly every Swedish house are. */
+const WHITE_BOARDS = '#E2DCCE';
+const BOARDED_REGIONS: ReadonlySet<Region> = new Set(['nordic', 'temperate', 'alpine', 'northAmerica']);
+
+/** The colour of the boards along a pitched roof's edges, or null where houses have none: a
+ * tiled roof in the south ends in its own tiles. */
+export function roofTrimColor(building: WorldBuilding): string | null {
+  return BOARDED_REGIONS.has(currentRegion()) && !isWorshipBuilding(building) ? WHITE_BOARDS : null;
+}
+
 function pitchedRoofColor(material: string, variation: number): string {
   if (/metal|steel|tin|slate/.test(material)) return BLACK_SHEET;
   if (/tile|brick|clay/.test(material)) return REGIONAL_ROOFS[currentRegion()].tile;
@@ -144,16 +157,26 @@ function pitchedRoofColor(material: string, variation: number): string {
  * have in this region, where a flat cap keeps the broader slate/brown bands of a block's roof.
  */
 export function resolveRoofStyle(building: WorldBuilding, shape: RoofShape = 'flat'): RoofStyle {
+  const style = roofFinish(building, shape);
+  // Sheet is the smoother of the two in every branch, mapped colours and all.
+  return { ...style, covering: shape === 'flat' ? 'flat' : style.roughness < 0.7 ? 'sheet' : 'tile' };
+}
+
+function roofFinish(building: WorldBuilding, shape: RoofShape): Omit<RoofStyle, 'covering'> {
   const variation = stableNumber(building.id);
   const appearance = building.appearance;
   const material = appearance?.roofMaterial ?? String(building.properties['roof:material'] ?? '').toLowerCase();
   const explicit = appearance?.roofColor === undefined ? undefined : roofColorFromTag(appearance.roofColor);
   const capLift = 0.035 + variation * 0.012;
   if (shape === 'pyramidal' && !explicit) {
-    const color = isWorshipBuilding(building) && COPPER_SPIRES.has(currentRegion())
+    const color = (building.spire || isWorshipBuilding(building)) && COPPER_SPIRES.has(currentRegion())
       ? (variation < 0.7 ? COPPER_GREEN : BLACK_SHEET)
       : pitchedRoofColor(material, variation);
     return { color, roughness: color === COPPER_GREEN || color === BLACK_SHEET ? 0.58 : 0.84, capLift };
+  }
+  // The old city's roofs: tile and black sheet, with a green copper one here and there.
+  if (shape === 'block' && !explicit && !material && currentRegion() === 'nordic' && variation > 0.96) {
+    return { color: COPPER_GREEN, roughness: 0.6, capLift };
   }
   if (shape === 'mansard' && !explicit) {
     const color = variation < 0.16 ? COPPER_GREEN : variation < 0.65 ? BLACK_SHEET : ZINC_SHEET;

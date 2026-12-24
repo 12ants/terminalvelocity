@@ -242,14 +242,16 @@ import {
   withSurfacePattern,
   withVertexLawn,
 } from '@/world/terrain/surfacePattern';
-import { resolveRoofStyle, type RoofStyle } from '@/world/buildings/roofStyle';
+import { resolveRoofStyle, roofTrimColor, type RoofStyle } from '@/world/buildings/roofStyle';
 import {
+  buildBlockRoofData,
   buildPitchedRoofData,
   gableTone,
   planRoof,
   type PitchedRoofData,
   type RoofShape,
 } from '@/world/buildings/roofShape';
+import { withRoofPattern } from '@/world/render/roofPattern';
 import { collectRooftopDetails, type RooftopBuildingInput } from '@/world/buildings/rooftopDetails';
 import {
   createShallowsMaterial,
@@ -1605,13 +1607,16 @@ export function createThreeWorld(
     // resolveRoofStyle jitters roughness continuously per building id; quantizing to 0.05
     // bounds the cache to a handful of shared materials instead of one per building.
     const roughness = Math.round(style.roughness * 20) / 20;
-    const key = pitched ? `pitched:${roughness}` : `flat:${style.color}:${roughness}`;
+    const key = pitched ? `pitched:${style.covering}:${roughness}` : `flat:${style.color}:${roughness}`;
     let material = roofMaterials.get(key);
     if (!material) {
       material = withLodFade(
-        pitched
-          ? new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness, side: THREE.DoubleSide })
-          : new THREE.MeshStandardMaterial({ color: new THREE.Color(style.color), roughness }),
+        withRoofPattern(
+          pitched
+            ? new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness, side: THREE.DoubleSide })
+            : new THREE.MeshStandardMaterial({ color: new THREE.Color(style.color), roughness }),
+          style.covering,
+        ),
         lodFade,
       );
       roofMaterials.set(key, material);
@@ -2101,8 +2106,17 @@ export function createThreeWorld(
       const plan = planRoof(building);
       const style = resolveRoofStyle(building, plan.shape);
       let pitched: PitchedRoofData | null = null;
-      if (plan.rect && plan.shape !== 'flat') {
-        const roofColor = new THREE.Color(style.color);
+      const roofColor = new THREE.Color(style.color);
+      if (plan.block) {
+        pitched = buildBlockRoofData({
+          roof: plan.block,
+          wallTop: building.height,
+          roofColor,
+          gableColor: gableTone(new THREE.Color(wallColorOf(data, building)), roofColor),
+          triangulate: (ring) => THREE.ShapeUtils.triangulateShape(ring.map((point) => new THREE.Vector2(point.x, point.z)), []),
+        });
+      } else if (plan.rect && plan.shape !== 'flat' && plan.shape !== 'block') {
+        const trim = roofTrimColor(building);
         pitched = buildPitchedRoofData({
           ring: building.rings[0],
           rect: plan.rect,
@@ -2111,6 +2125,8 @@ export function createThreeWorld(
           roofColor,
           gableColor: gableTone(new THREE.Color(wallColorOf(data, building)), roofColor),
           ...(plan.spire ? { spire: true } : {}),
+          ...(plan.rise ? { rise: plan.rise } : {}),
+          ...(trim ? { trimColor: new THREE.Color(trim) } : {}),
         });
       }
       roof = { shape: plan.shape, style, pitched };
