@@ -180,6 +180,12 @@ describe('a jump far away', () => {
     expect(readResume(storage)).toEqual({ place: paris, timeOfDay: 9.25, vehicle: 'helicopter' });
   });
 
+  it('arrives in one of the street cars, as DRIVE does anywhere', () => {
+    const storage = memoryStorage();
+    writeResume(storage, { place: paris, timeOfDay: 9.25, vehicle: 'traffic' });
+    expect(readResume(storage)?.vehicle).toBe('traffic');
+  });
+
   it('arrives on foot when the vehicle is not one there is', () => {
     const storage = memoryStorage({
       [RESUME_STORAGE_KEY]: JSON.stringify({ place: paris, timeOfDay: 9.25, vehicle: 'tank' }),

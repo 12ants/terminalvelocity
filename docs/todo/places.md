@@ -19,6 +19,6 @@ The abandoned filling stations, shops and diners off the map (`world/places/`,
 - Past 500 m a place is not drawn at all: the skyline leaves its building out, and the
   place layer builds only within 420 m. Past 80 m its fittings are not drawn, so a lit
   shop seen from further looks empty through its windows.
-- The pumps are dry. If driving ever needs fuel, here is where it would come from.
+- A station's gas is found once and never comes back, like the rest of the loot.
 - The camera's boom stops at a place's walls, so a player inside near a wall is seen from
   close behind; the roof is cut away so the boom can rise, but not over the walls.

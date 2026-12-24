@@ -11,6 +11,7 @@ const ACTION: Record<ItemKind, string | null> = {
   consumable: 'Use',
   weapon: 'Draw',
   ammo: null,
+  fuel: 'Pour',
   key: null,
 };
 

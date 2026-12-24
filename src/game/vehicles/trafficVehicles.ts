@@ -16,6 +16,7 @@ import { box, collider } from '@/physics/types';
 import { CAR_COLORS } from '@/world/props/carColors';
 import type { WorldRoad } from '@/world/types';
 import { liveriesOf, paintCar } from './carPaint';
+import { leftoverFuel } from './fuel';
 import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
 
 export interface TrafficModel {
@@ -186,6 +187,10 @@ export interface TrafficSpot {
   modelIndex: number;
   /** Which of the model's liveries it is in (carPaint.ts). */
   paint: number;
+  /** Litres left in its tank. */
+  fuel: number;
+  /** Whether a gas can was left in it: one car in SPARE_CAN_ODDS. */
+  spareCan: boolean;
 }
 
 interface TrafficSegment { ax: number; az: number; ux: number; uz: number; len: number; width: number }
@@ -220,6 +225,9 @@ function trafficSegments(roads: readonly WorldRoad[], cx: number, cz: number, ce
   return index.byCell.get(trafficCellKey(cx, cz)) ?? [];
 }
 
+/** One ambient car in this many has a gas can in it. */
+const SPARE_CAN_ODDS = 15;
+
 /**
  * The seeded roadside spot for a cell: a point along a drivable road crossing it, set just
  * off the carriageway, with the model to draw there. Null when no drivable road crosses the
@@ -237,13 +245,15 @@ export function resolveTrafficCellSpot(
   const side = random() < 0.5 ? 1 : -1;
   const modelIndex = STREET_MODELS[Math.floor(random() * STREET_MODELS.length)];
   const paint = Math.floor(random() * liveriesOf(TRAFFIC_MODELS[modelIndex]).length);
+  const fuel = leftoverFuel(random());
+  const spareCan = random() * SPARE_CAN_ODDS < 1;
   const offset = segment.width * 0.5 + 1.1;
   const x = segment.ax + segment.ux * along - segment.uz * offset * side;
   const z = segment.az + segment.uz * along + segment.ux * offset * side;
   if (Math.hypot(x - player.x, z - player.z) < minPlayerDistance) return null;
   // Face along the direction of travel on the right, against it on the left.
   const heading = Math.atan2(segment.ux, segment.uz) + (side < 0 ? Math.PI : 0);
-  return { x, z, heading, modelIndex, paint };
+  return { x, z, heading, modelIndex, paint, fuel, spareCan };
 }
 
 const templates = new Map<string, Promise<GLTF>>();
@@ -362,6 +372,8 @@ export interface VisualWheel {
 export const TRAFFIC_WHEEL_RADIUS = 0.34;
 /** The least gap under a library model's hull, metres: about a saloon's sill. */
 const HULL_CLEARANCE = 0.18;
+/** How far the authored cars' collision floor is raised off their sills, metres. */
+const SILL_LIFT = 0.2;
 
 /** How far the seated walker's head rises over the seat, metres: measured on the diver (the
  * default body, every body is scaled to the same 1.75 m) in the driving pose, 1.0 m. */
@@ -391,6 +403,13 @@ export function prepareTrafficModel(root: THREE.Object3D, model: TrafficModel): 
 function prepareAuthoredScene(root: THREE.Object3D): PreparedTrafficScene {
   _box.setFromObject(root).getSize(_size);
   const metadata = readGtaVehicleMetadata(root, 1);
+  // The hull is modelled to the sills. Driven on real ground that is a belly to beach on: the
+  // nose met every bank and kerb before the wheels had begun to climb it.
+  const [body] = metadata.colliders;
+  if (body?.shape.kind === 'box') {
+    body.shape.halfExtents.y -= SILL_LIFT / 2;
+    body.offset.y += SILL_LIFT / 2;
+  }
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     // Glass that cast a shadow left the cabin and its driver black by day, and the lenses
