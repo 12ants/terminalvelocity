@@ -29,6 +29,7 @@ import { roadDatum, structureDatumsJob } from './roadDatum';
 import { DECK_CURVE_REACH, deckBends, roundDeckBends, roundJoint } from './deckCurves';
 import { levelMergingRoadsJob } from './mergeLevels';
 import { levelPairedApproachesJob } from './pairedApproaches';
+import { levelStreetMouthsJob } from './streetMouths';
 import { layDeckFootwaysJob } from './deckFootways';
 import { fairDeck, fairDeckChain, reshapeAsOne, followCarriageway, reattachEnd } from './deckFairing';
 import { getRoadFamily, PIER_KIND } from './roadStyle';
@@ -2435,6 +2436,13 @@ export function* buildRoadElevationProfilesJob(
     yield* levelMergingRoadsJob(profiles, crossings, {
       snap: JUNCTION_SNAP_METERS,
       clearance: CROSSING_VERTICAL_CLEARANCE,
+      isCarriageway: (roadId) => {
+        const road = roadById.get(roadId);
+        return !!road && isCarriageway(road);
+      },
+    });
+    yield* levelStreetMouthsJob(profiles, crossings, {
+      snap: JUNCTION_SNAP_METERS,
       isCarriageway: (roadId) => {
         const road = roadById.get(roadId);
         return !!road && isCarriageway(road);
