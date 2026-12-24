@@ -18,9 +18,10 @@ vendor/worldcache/areas/
 .remember/
 *.tsbuildinfo
 
-# Local secrets (APINATOR_SECRET for the multiplayer auth endpoint)
+# Local secrets (APINATOR_SECRET for the multiplayer auth endpoint, GitHub Actions sync)
 .env.local
 .env.*.local
+.gh.env
 
 # Tiles and decoded elevation the road survey fetched (scripts/road-survey.mjs).
 .cache

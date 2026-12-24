@@ -113,8 +113,8 @@ From `logs/2026-11-28-crashable-street.md`:
   (both start hidden, as the lamp halos do).
 - With the neon off, the shopfronts' own fascia lettering is the only signage, dimmed
   and broken on purpose. Turning neon back on is `DEFAULT_WORLD_FEATURES.neonSigns`.
-- The music starts at the first press anywhere, not with the film itself, because the
+- A new game's music starts at the first press anywhere, not with the film itself, because the
   browser will not start audio before one. An installed app, or a site the browser has
   learnt the player plays sound on, may start it straight away.
-- The music's volume is fixed (`MUSIC_VOLUME`); there is no slider, and the switch is not
-  saved: every ride turns it back on.
+- The radio sounds the same everywhere: it is not muffled outside a car or by a tunnel, and
+  has no speech or jingles between songs.

@@ -19,6 +19,7 @@
  *    load proceeds with the tiles that did arrive, and only a total wipeout is an error.
  */
 import type { ChunkKey } from '@/world/types';
+import { publicAssetUrl } from './publicUrl';
 import { getTileDbCache } from './tileDbCache';
 import { vectorTileDecodeClient } from './vectorTileDecodeClient';
 import type { MapLibreFeature } from './vectorTileDecoder';
@@ -55,7 +56,7 @@ function resolveTileTemplate(): Promise<string> {
   return templatePromise;
 }
 
-const LOCAL_TILE_MANIFEST_URL = '/worldcache/tiles/manifest.json';
+const LOCAL_TILE_MANIFEST_URL = publicAssetUrl('worldcache/tiles/manifest.json');
 
 /**
  * The tiles committed under vendor/worldcache/tiles (scripts/prefetch-world.mjs), or null
@@ -251,7 +252,7 @@ export async function fetchTileFeatures(
         // Committed tiles from scripts/prefetch-world.mjs are served at this path by
         // Vite's publicDir (vendor/). A miss here falls through to IndexedDB and then
         // to the network; the local path is never required to succeed.
-        const localUrl = `/worldcache/tiles/${key.z}/${key.x}/${key.y}.pbf`;
+        const localUrl = publicAssetUrl(`worldcache/tiles/${key.z}/${key.x}/${key.y}.pbf`);
         const tileDb = getTileDbCache();
         let response: Response | undefined;
         try {

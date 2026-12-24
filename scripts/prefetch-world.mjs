@@ -32,7 +32,7 @@ const TILE_INDEX_URL = 'https://tiles.openfreemap.org/planet';
 async function loadProductionModules(offline) {
   // This script writes under vendor/worldcache; watched, a new file there reaches Vite while
   // the server is closing and prints an ERR_CLOSED_SERVER into the build log.
-  const server = await createServer({ appType: 'custom', server: { port: 0, strictPort: false, watch: { ignored: ['**/vendor/worldcache/**'] } } });
+  const server = await createServer({ base: '/', appType: 'custom', server: { port: 0, strictPort: false, watch: { ignored: ['**/vendor/worldcache/**'] } } });
   await server.listen();
   const address = server.httpServer?.address();
   if (!address || typeof address === 'string') throw new Error('Vite dev server did not bind to a port');
