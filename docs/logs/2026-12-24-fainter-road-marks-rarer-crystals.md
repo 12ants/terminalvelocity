@@ -42,7 +42,10 @@ food refill stamina as before.
 ## Verification
 
 ```
-VERIFY
+eslint           # 0 errors
+tsc --noEmit     # clean
+vitest run       # 4428 passed, 3 skipped, with main merged
+playwright @lean # 11 passed, before the last merge of main (#138)
 ```
 
 Photographed at Vikdal and Folkungagatan, at 13:00 and 23:00. Not measured on a phone; no
