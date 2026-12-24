@@ -574,6 +574,16 @@ describe('deck sheets', () => {
       expect(walk.topAt(30, -13.4)).toBeNull();
     });
 
+    it('lays a short one only where it carries on at both ends', () => {
+      const across = [{ x: 0, z: 0 }, { x: 18, z: 0 }];
+      const short: DeckWay = { ...deck('short', across, 6), sidewalks: [across] };
+      expect(plan([short])[0].sidewalk).not.toBeNull();
+      // Asphalt beside its far end, as where a ramp comes in to a street at a slant.
+      const [stub] = plan([short], [], undefined, undefined, (x) => x > 14);
+      expect(stub.sidewalk).toBeNull();
+      expect(stub.paved).toHaveLength(0);
+    });
+
     it('lays none on a deck with no sidewalk, nor beside a footway on a deck of its own', () => {
       const [plain] = plan([deck('road', [{ x: 0, z: 0 }, { x: 80, z: 0 }], 6)]);
       expect(plain.sidewalk).toBeNull();

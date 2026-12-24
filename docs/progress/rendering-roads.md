@@ -80,6 +80,12 @@ Part of the [progress folder](README.md).
     deck (`deckKerbs.ts`, the `narrow` layer), the ground's pavement draws in beside the ramp
     (the `ramp` layer, only as wide as the road), and the back of a pavement tapers where the
     street type changes (`pavementTapers.ts`).
+  - 2026-12-24, after a check of all 1,100 bridge connections on the map: what the clipper and
+    the triangulation lay is added up against what was asked for and any loss made good
+    (`wholeOf`, `halvesOf`); a street or ramp whose end the map leaves within 1.5 m of the
+    road it runs into is joined to it, clear of that road's ends (`roadCurves.ts`); a deck's
+    sidewalk under 25 m is laid only where it carries on at both ends; and the asphalt
+    between two one-way roads that merge or part is hatched (`hatchedAreas.ts`).
 - Superseded 2026-11-16 by the one road surface (top of this section). Ways that run
   side by side are drawn as the one road they make (2026-10-29,
   `roadCorridors.ts`). A pavement beside its street, a footway beside a cycle track and

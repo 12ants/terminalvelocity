@@ -14,7 +14,9 @@
  * every other way that ends there goes with it, so what met still meets. A side street that
  * ends part way along another is moved onto that one's curve the same way, on a vertex of
  * both: it only came near before, and the bus's routes (busRouting.ts) are joined by how
- * near. And a wide bend is
+ * near. So is a street whose end the map leaves a step off the one it runs into, on whatever
+ * layer: with no node to share, its ramp stood 5 m up over the road it joins, closed off
+ * with a parapet. And a wide bend is
  * cut once more than a tight one: how straight its pieces look is told by how far they lie
  * off the arc, which grows with their length.
  */
@@ -45,6 +47,21 @@ const WOBBLE = 0.04;
  * a crossing of a plain bend, which they then held to the ground: 4.9 m of step at the
  * end of a bridge in Sickla. */
 const NODE_ROOM = 1.1;
+/** A street that ends this near the middle of another runs into it, metres: the tiles' own
+ * grid puts what was one point of the map up to a metre apart. */
+const RUNS_INTO = 1.5;
+/** Nor does it when it lies along the other, as a slip road does where the map stops short of
+ * the merge (cosine of 20 degrees), or this near the other's own end, metres, where the two are arms
+ * of one junction: joined there they were held to a height the rest of the junction does
+ * not have, 1 to 2 m off it at Tegelbacken. */
+const ALONG = 0.94;
+const OTHERS_END = 7.5;
+/** And further from it where it goes onto a bridge: held to the ground there the other had
+ * no way left to climb, and lay unrailed on the brink of the motorway its bridge crosses
+ * (local -2949, -6074). */
+const BRIDGE_END = 20;
+/** Cell the loose ends are looked up in, metres. */
+const LOOSE_CELL = 16;
 const ROADS_PER_YIELD = 500;
 
 interface End {
@@ -61,6 +78,9 @@ interface Node {
   ends: End[];
   /** The first carriageway that goes through without ending, and whether a path does. */
   through: { road: WorldRoad | null; path: boolean };
+  /** An end the map left short of the road it runs into (findRunsIntoJob): both are on the
+   * ground, so the layer either has is only the order the map draws them in. */
+  isLoose?: boolean;
 }
 
 const isPath = (road: WorldRoad) => getRoadFamily(road.kind) === 'path';
@@ -106,6 +126,8 @@ function spaced(points: LocalPoint[]): LocalPoint[] {
 /** On one level: what crosses over or under a way at a node does not meet it. */
 const isLevel = (a: WorldRoad, b: WorldRoad) => (
   (a.structure ?? 'ground') === (b.structure ?? 'ground') && (a.layer ?? 0) === (b.layer ?? 0));
+
+const isGround = (road: WorldRoad) => (road.structure ?? 'ground') === 'ground';
 
 /** The point of the piece from `a` to `b` nearest `point`. */
 function nearestOn(a: LocalPoint, b: LocalPoint, point: LocalPoint): LocalPoint {
@@ -194,14 +216,80 @@ export function* roundRoadBendsJob(roads: readonly WorldRoad[]): Generator<void,
     road.points = isPath(road) ? points : spaced(cutCorners(points, isStraight));
   }
   yield;
+  yield* findRunsIntoJob(roads, nodes.values);
+  yield;
   for (const node of nodes.values) {
     const { road: main } = node.through;
-    const sides = main ? node.ends.filter(({ road }) => road !== main && !isPath(road) && isLevel(road, main)) : [];
+    const sides = main ? node.ends.filter(({ road }) => road !== main && !isPath(road) && (node.isLoose || isLevel(road, main))) : [];
     if (!main || sides.length === 0) continue;
     if (++worked % ROADS_PER_YIELD === 0) yield;
     const meeting = vertexNearest(main, node.point);
     for (const { road, atStart } of sides) {
       road.points = atStart ? [meeting, ...road.points.slice(1)] : [...road.points.slice(0, -1), meeting];
+    }
+  }
+}
+
+/** Whether a loose end comes at the piece from `a` to `b` of `road` from the side, clear of
+ * that road's ends by `clear`, metres from its first point and its last. */
+function runsInto(
+  { node, road: ending }: { node: Node; road: WorldRoad }, road: WorldRoad, a: LocalPoint, b: LocalPoint, clear: readonly [number, number],
+): boolean {
+  const { x, z } = node.point;
+  const first = ending.points[0];
+  const last = ending.points[ending.points.length - 1];
+  const isStart = Math.hypot(first.x - x, first.z - z) < Math.hypot(last.x - x, last.z - z);
+  const inner = ending.points[isStart ? 1 : ending.points.length - 2];
+  const [ax, az, bx, bz] = [inner.x - x, inner.z - z, b.x - a.x, b.z - a.z];
+  if (Math.abs(ax * bx + az * bz) > ALONG * Math.hypot(ax, az) * Math.hypot(bx, bz)) return false;
+  return [road.points[0], road.points[road.points.length - 1]].every((end, at) => Math.hypot(end.x - x, end.z - z) >= clear[at]);
+}
+
+/** Gives each street's loose end the way it runs into, where the map has no node for it. */
+function* findRunsIntoJob(roads: readonly WorldRoad[], nodes: readonly Node[]): Generator<void, void, void> {
+  const keyOf = (ix: number, iz: number) => ix * 4_194_304 + iz;
+  const cells = new Map<number, Array<{ node: Node; road: WorldRoad; away: number }>>();
+  for (const node of nodes) {
+    if (node.ends.length !== 1 || node.through.road || node.through.path) continue;
+    const [{ road }] = node.ends;
+    if (isPath(road) || !isGround(road)) continue;
+    const key = keyOf(Math.floor(node.point.x / LOOSE_CELL), Math.floor(node.point.z / LOOSE_CELL));
+    const loose = { node, road, away: RUNS_INTO };
+    const cell = cells.get(key);
+    if (cell) cell.push(loose);
+    else cells.set(key, [loose]);
+  }
+  if (cells.size === 0) return;
+  yield;
+  const ontoBridge: [Set<WorldRoad>, Set<WorldRoad>] = [new Set(), new Set()];
+  for (const { ends } of nodes) {
+    if (!ends.some(({ road }) => road.structure === 'bridge')) continue;
+    for (const { road, atStart } of ends) ontoBridge[atStart ? 0 : 1].add(road);
+  }
+  yield;
+  let worked = 0;
+  for (const road of roads) {
+    if (++worked % ROADS_PER_YIELD === 0) yield;
+    if (isPath(road) || !isGround(road)) continue;
+    const clear: [number, number] = [ontoBridge[0].has(road) ? BRIDGE_END : OTHERS_END, ontoBridge[1].has(road) ? BRIDGE_END : OTHERS_END];
+    for (let index = 1; index < road.points.length; index += 1) {
+      const a = road.points[index - 1];
+      const b = road.points[index];
+      const [fromX, toX] = [Math.floor((Math.min(a.x, b.x) - RUNS_INTO) / LOOSE_CELL), Math.floor((Math.max(a.x, b.x) + RUNS_INTO) / LOOSE_CELL)];
+      const [fromZ, toZ] = [Math.floor((Math.min(a.z, b.z) - RUNS_INTO) / LOOSE_CELL), Math.floor((Math.max(a.z, b.z) + RUNS_INTO) / LOOSE_CELL)];
+      for (let ix = fromX; ix <= toX; ix += 1) {
+        for (let iz = fromZ; iz <= toZ; iz += 1) {
+          for (const loose of cells.get(keyOf(ix, iz)) ?? []) {
+            if (loose.road === road) continue;
+            const at = nearestOn(a, b, loose.node.point);
+            const away = Math.hypot(at.x - loose.node.point.x, at.z - loose.node.point.z);
+            if (away >= loose.away || !runsInto(loose, road, a, b, clear)) continue;
+            loose.away = away;
+            loose.node.through.road = road;
+            loose.node.isLoose = true;
+          }
+        }
+      }
     }
   }
 }

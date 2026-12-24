@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 
+import { GROUND_MUTING, muteColor } from '@/world/mutedPalette';
 import { withGroundSurfacePull } from '@/world/render/depthBias';
 import type { WorldRoad } from '@/world/types';
 import { KERB_STONE_WIDTH } from './sidewalks';
@@ -232,7 +233,7 @@ export function withPavingPattern<T extends THREE.MeshStandardMaterial | THREE.M
     uPavingColor: { value: new THREE.Color(PAVING_COLOR) },
     uKerbColor: { value: new THREE.Color(KERB_COLOR) },
     uEdgeColor: { value: new THREE.Color(EDGE_COLOR) },
-    uVergeColor: { value: new THREE.Color(VERGE_BLEND_COLOR) },
+    uVergeColor: { value: muteColor(new THREE.Color(VERGE_BLEND_COLOR), GROUND_MUTING) },
     uTactileColor: { value: new THREE.Color(TACTILE_COLOR) },
     uSettColor: { value: new THREE.Color(SETT_COLOR) },
     uLargeSlabColor: { value: new THREE.Color(LARGE_SLAB_COLOR) },

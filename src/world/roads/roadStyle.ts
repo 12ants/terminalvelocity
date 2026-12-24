@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 
+import { GROUND_MUTING, muteColor } from '@/world/mutedPalette';
 import { DEPTH_BIAS, withGroundSurfacePull, withLogDepthBias } from '@/world/render/depthBias';
 
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
@@ -662,10 +663,11 @@ export const ROAD_EDGE_FADE = [90, 155] as const;
 const VERGE_STRENGTH = 0.34;
 const GUTTER_STRENGTH = 0.18;
 const TRACK_STRENGTH = 0.09;
-const VERGE_COLOR = new THREE.Color('#85827a');
+const VERGE_COLOR = muteColor(new THREE.Color('#85827a'), GROUND_MUTING);
 /** A low deck's sloping side: worn earth, between the asphalt and the grass it joins. In the
- * verge's pale gravel it was a bright speckled band beside every ramp. */
-const BANK_COLOR = new THREE.Color('#6c7459');
+ * verge's pale gravel it was a bright speckled band beside every ramp. As muted as the ground
+ * beside it, or it stands out from it (mutedPalette.ts). */
+const BANK_COLOR = muteColor(new THREE.Color('#6c7459'), GROUND_MUTING);
 const GUTTER_COLOR = new THREE.Color('#2f2c27');
 
 /** What the wheels polish asphalt to: its own grey, half as pale. */

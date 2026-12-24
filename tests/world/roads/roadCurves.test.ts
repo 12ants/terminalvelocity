@@ -77,6 +77,36 @@ describe('roundRoadBendsJob', () => {
     expect(start(side)).toEqual({ x: 0, z: 0 });
   });
 
+  it('joins a street the map ends a step off the one it runs into', () => {
+    const [main, side] = round(road('main', [[-60, 0], [60, 0]]), road('side', [[40, 30], [10, 1.1]]));
+    expect(last(side).z).toBeCloseTo(0, 6);
+    expect(main.points).toContainEqual(last(side));
+    // Further off it is a dead end beside it.
+    const [, beside] = round(road('main', [[-60, 0], [60, 0]]), road('side', [[40, 30], [10, 2]]));
+    expect(last(beside)).toEqual({ x: 10, z: 2 });
+  });
+
+  it('joins a ramp on a layer of its own to the street it ends on, but not one ending on a bridge', () => {
+    const [main, ramp] = round(road('main', [[-60, 0], [60, 0]]), road('ramp', [[40, 30], [10, 1]], { structure: 'ground', layer: 1 }));
+    expect(last(ramp).z).toBeCloseTo(0, 6);
+    expect(main.points).toContainEqual(last(ramp));
+    const [bridge, under] = round(road('main', [[-60, 0], [60, 0]], { structure: 'bridge', layer: 1 }), road('ramp', [[40, 30], [10, 1]], { structure: 'ground' }));
+    expect(last(under)).toEqual({ x: 10, z: 1 });
+    expect(bridge.points).toHaveLength(2);
+  });
+
+  it('leaves an end that lies along the other road, or by the end of it, where the map has it', () => {
+    const [, slip] = round(road('main', [[-60, 0], [60, 0]]), road('slip', [[60, 9], [10, 1]]));
+    expect(last(slip)).toEqual({ x: 10, z: 1 });
+    const [, arm] = round(road('main', [[-60, 0], [60, 0]]), road('arm', [[56, 40], [56, 1]]));
+    expect(last(arm)).toEqual({ x: 56, z: 1 });
+    // Further from it where the road climbs onto a bridge there.
+    const near = () => road('near', [[45, 40], [45, 1]]);
+    expect(last(round(road('main', [[-60, 0], [60, 0]]), near())[1]).z).toBeCloseTo(0, 6);
+    const [, climbing] = round(road('main', [[-60, 0], [60, 0]]), near(), road('bridge', [[60, 0], [120, 0]], { structure: 'bridge', layer: 1 }));
+    expect(last(climbing)).toEqual({ x: 45, z: 1 });
+  });
+
   it('leaves the shapes of stairs alone', () => {
     const steps = road('steps', [[-20, 0], [0, 0]], { kind: 'path', steps: true });
     const path = road('path', [[0, 0], [20, 12]], { kind: 'path' });
