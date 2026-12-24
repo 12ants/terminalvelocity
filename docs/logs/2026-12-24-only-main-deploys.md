@@ -31,7 +31,16 @@ Merging does not depend on Vercel: the `merge` job in `check.yml` needs only the
 
 ## Verification
 
-CHECKS
+```
+pnpm check               # 0 lint errors, types clean, 385 files, 4434 tests passed, 3 skipped
+playwright --grep @lean  # 11 tests, in two halves at once: 10 passed, 1 failed
+```
+
+The failure was the train boarding spec (`tunnels.spec.ts:134`, still on foot after pressing
+E). It passed when run by itself, with nothing changed.
+
+The patterns were tried with minimatch: `main` deploys, `claude/...` and `feature` do not.
+Pushing this branch made no deployment on Vercel and put no Vercel status on the commit.
 
 ## Follow-ups
 
