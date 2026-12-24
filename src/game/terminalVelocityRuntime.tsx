@@ -1480,7 +1480,10 @@ function WorldScene({
   const applyResolutionRef = useRef((quality: EffectiveRenderQuality) => {
     appliedQualityRef.current = quality;
     const canvas = gl.domElement;
-    const dpr = worldPixelRatio(quality.retro, canvas.clientHeight, window.devicePixelRatio, quality.pixelRatioCap, quality.retroLineScale);
+    // The box round the canvas, not the canvas: R3F sizes the canvas after the window's resize
+    // event, so there its height is still the old one. A phone turned upright drew 978 lines.
+    const height = canvas.parentElement?.clientHeight || canvas.clientHeight;
+    const dpr = worldPixelRatio(quality.retro, height, window.devicePixelRatio, quality.pixelRatioCap, quality.retroLineScale);
     setCanvasDprRef.current(dpr);
     setDpr(dpr);
     gl.setPixelRatio(dpr);
