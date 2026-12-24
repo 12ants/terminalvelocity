@@ -115,7 +115,7 @@ function OpenPhone({
   const unread = unreadCount(inbox);
 
   return (
-    <div className="phone" role="dialog" aria-label="Mobile phone">
+    <div className="phone" data-game-panel role="dialog" aria-label="Mobile phone">
       <div className="phone-shell">
         <div className="phone-antenna" aria-hidden="true" />
         <div className="phone-earpiece" aria-hidden="true" />

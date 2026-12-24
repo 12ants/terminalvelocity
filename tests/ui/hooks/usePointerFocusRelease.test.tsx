@@ -12,6 +12,9 @@ function Harness({ onRandom }: { onRandom: () => void }) {
       <section role="dialog" aria-label="Driver">
         <button type="button">yes</button>
       </section>
+      <nav data-game-panel aria-label="Menu">
+        <button type="button">Travel</button>
+      </nav>
     </>
   );
 }
@@ -66,6 +69,28 @@ describe('usePointerFocusRelease', () => {
     clickWithPointer(yes);
     expect(fireEvent.keyDown(yes, { key: 'Enter' })).toBe(true);
     expect(document.activeElement).toBe(yes);
+  });
+
+  it('keeps the game\'s keys from it for a menu button reached by Tab, and not for one clicked', () => {
+    const game = vi.fn();
+    window.addEventListener('keydown', game);
+    try {
+      render(<Harness onRandom={vi.fn()} />);
+      const travel = screen.getByRole('button', { name: 'Travel' });
+      clickWithPointer(travel);
+      expect(fireEvent.keyDown(travel, { key: ' ' })).toBe(false);
+      expect(game).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(document.body, { key: 'Tab' });
+      travel.focus();
+      game.mockClear();
+      expect(fireEvent.keyDown(travel, { key: ' ' })).toBe(true);
+      expect(game).not.toHaveBeenCalled();
+      fireEvent.keyDown(travel, { key: 'w' });
+      expect(game).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', game);
+    }
   });
 
   it('ignores every other key', () => {

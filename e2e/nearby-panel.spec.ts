@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { gotoWorldReady } from './worldReady';
+import { gotoWorldReady, openSettings } from './worldReady';
 
 /**
  * The switch over the name tags that hover above nearby places (HudPlaceTags). Which places
@@ -9,7 +9,7 @@ import { gotoWorldReady } from './worldReady';
 test('toggles the nearby-information setting', async ({ page }) => {
   await gotoWorldReady(page);
   await page.keyboard.press('z');
-  await page.getByRole('button', { name: 'World settings' }).click();
+  await openSettings(page, 'Screen');
   const toggle = page.getByRole('switch', { name: 'Show nearby information' });
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('.hud-place-tags')).toBeVisible();

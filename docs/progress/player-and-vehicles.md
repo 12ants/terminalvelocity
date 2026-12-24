@@ -16,8 +16,9 @@ Part of the [progress folder](README.md).
   under their roof (the seat was 0.42 m too high in a hatchback, measured) and draw their
   unlit, see-through and spec-gloss bodies as lit solid paint
   (`logs/2026-12-05-reveal-fade-balanced-default-diver.md`).
-- The plain models in `assets/models/vehicles` now appear as ambient parked cars, sparsely
-  streamed along the roads (2026-12-03). They carry no Sketchbook markers, so
+- Library models in `assets/models/vehicles` appear as ambient parked cars, sparsely streamed
+  along the roads (2026-12-03); since 2026-12-24 only the twelve 90s cars do, in worn and
+  patched-up liveries ([log](../logs/2026-12-24-saabs-ladas-and-rust.md)). The plain ones carry no Sketchbook markers, so
   `trafficVehicles.ts` synthesizes a box hull, a four-wheel layout and a driver's seat from
   each model's bounding box, normalized to metres; a `'traffic'` kind reuses the gta11
   rigid body, sedan transmission and seat interaction, so they are drivable like any other

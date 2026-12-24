@@ -271,6 +271,12 @@ async function startRide() {
   fireEvent.click(await screen.findByRole('button', { name: 'Go' }));
 }
 
+/** Opens the settings from the action bar, at one of their tabs. */
+function openSettings(tab: 'Game' | 'Screen' | 'Camera' | 'Graphics' | 'Look' | 'World') {
+  fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+  fireEvent.click(within(screen.getByRole('group', { name: 'Settings sections' })).getByRole('button', { name: tab }));
+}
+
 /** Opens the world settings panel and returns its camera-mode buttons. */
 function cameraButtons(): HTMLButtonElement[] {
   const group = screen.getByRole('group', { name: 'Camera mode' });
@@ -714,38 +720,92 @@ describe('App', () => {
     fireEvent.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
     const menu = screen.getByRole('navigation', { name: 'Game menu' });
+    // What is opened mid-ride is one press away.
+    const tiles = within(within(menu).getByRole('group', { name: 'Quick actions' })).getAllByRole('button');
+    expect(tiles.map((tile) => tile.textContent)).toEqual(['Map', 'Vehicles', 'Inspect']);
     // Closed sections show only their headings.
-    expect(within(menu).queryByRole('button', { name: 'Map' })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole('button', { name: 'Random place' })).not.toBeInTheDocument();
     fireEvent.click(within(menu).getByRole('button', { name: 'Travel' }));
-    expect(within(menu).getByRole('button', { name: 'Map' })).toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: 'Random place' })).toBeInTheDocument();
     // Opening another closes the first.
     fireEvent.click(within(menu).getByRole('button', { name: 'Camera' }));
-    expect(within(menu).queryByRole('button', { name: 'Map' })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole('button', { name: 'Random place' })).not.toBeInTheDocument();
     fireEvent.click(within(menu).getByRole('button', { name: 'Freecam' }));
     expect(runtime.setCameraMode).toHaveBeenLastCalledWith('freecam');
-    // What is on screen is switched here too.
-    fireEvent.click(within(menu).getByRole('button', { name: 'Show on screen' }));
-    expect(within(within(menu).getByRole('group', { name: 'Show on screen' })).getAllByRole('switch')).toHaveLength(4);
-    // And the radio, at the top level.
+    // The radio is at the top level.
     expect(within(menu).getByRole('switch', { name: /^Radio/ })).toBeInTheDocument();
   });
 
-  it('spawns from the menu and puts restarting the app behind its own section', () => {
+  it('opens the garage from the menu, and puts restarting the app behind More', () => {
     render(<App />);
     showWorld();
     fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
     const menu = screen.getByRole('navigation', { name: 'Game menu' });
-    fireEvent.click(within(menu).getByRole('button', { name: 'Vehicles' }));
-    fireEvent.click(within(menu).getByRole('button', { name: 'Helicopter' }));
-    expect(runtime.spawnVehicle).toHaveBeenCalledWith('helicopter', undefined);
-    // Spawning closes the menu.
-    expect(screen.queryByRole('navigation', { name: 'Game menu' })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole('button', { name: 'Restart app' })).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole('button', { name: 'More' }));
+    expect(within(menu).getByRole('button', { name: 'Restart app' })).toBeInTheDocument();
 
+    fireEvent.click(within(menu).getByRole('button', { name: 'Vehicles' }));
+    expect(screen.queryByRole('navigation', { name: 'Game menu' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Spawn Helicopter' }));
+    expect(runtime.spawnVehicle).toHaveBeenCalledWith('helicopter', undefined);
+    expect(screen.queryByRole('dialog', { name: 'Spawn a vehicle' })).not.toBeInTheDocument();
+  });
+
+  it('switches what is on screen from the settings', () => {
+    render(<App />);
+    revealHud();
+    openSettings('Screen');
+    expect(screen.getByRole('switch', { name: 'Speed & clock' })).toBeChecked();
+    fireEvent.click(screen.getByRole('switch', { name: 'Action bar' }));
+    expect(screen.queryByRole('navigation', { name: 'Game actions' })).not.toBeInTheDocument();
+  });
+
+  it('plays on under a menu, which a press on the view closes and a drag or a control does not', () => {
+    render(<App />);
+    showWorld();
+    act(() => { captured.onMode?.('foot'); });
+    const view = screen.getByTestId('three-world');
+    const press = (target: Element, dragTo = 100) => {
+      fireEvent.pointerDown(target, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+      fireEvent.pointerMove(target, { pointerId: 1, buttons: 1, clientX: dragTo, clientY: 100 });
+      fireEvent.pointerUp(target, { pointerId: 1, clientX: dragTo, clientY: 100 });
+    };
+    const menu = () => screen.queryByRole('navigation', { name: 'Game menu' });
     fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
-    const again = screen.getByRole('navigation', { name: 'Game menu' });
-    expect(within(again).queryByRole('button', { name: 'Restart now' })).not.toBeInTheDocument();
-    fireEvent.click(within(again).getByRole('button', { name: 'Restart app' }));
-    expect(within(again).getByRole('button', { name: 'Restart now' })).toBeInTheDocument();
+    expect(runtime.setInputPaused).toHaveBeenLastCalledWith(false);
+
+    runtime.addLookDelta.mockClear();
+    press(view, 160);
+    expect(runtime.addLookDelta).toHaveBeenCalled();
+    expect(menu()).toBeInTheDocument();
+    press(within(menu()!).getByRole('button', { name: 'Travel' }));
+    expect(menu()).toBeInTheDocument();
+
+    // The click that closes a menu does not also fire what is in hand.
+    runtime.setTrigger.mockClear();
+    press(view);
+    expect(menu()).not.toBeInTheDocument();
+    expect(runtime.setTrigger).not.toHaveBeenCalledWith(true);
+    press(view);
+    expect(runtime.setTrigger).toHaveBeenCalledWith(true);
+  });
+
+  it('closes one thing per Escape, and opens the menu when there is nothing to close', () => {
+    render(<App />);
+    revealHud();
+    openSettings('Game');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset all settings and restart' }));
+    pressKey('Escape');
+    expect(screen.queryByRole('dialog', { name: 'Reset all settings' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'World settings panel' })).toBeInTheDocument();
+    pressKey('Escape');
+    expect(screen.queryByRole('dialog', { name: 'World settings panel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Game menu' })).not.toBeInTheDocument();
+    pressKey('Escape');
+    expect(screen.getByRole('navigation', { name: 'Game menu' })).toBeInTheDocument();
+    pressKey('Escape');
+    expect(screen.queryByRole('navigation', { name: 'Game menu' })).not.toBeInTheDocument();
   });
 
   it('keeps fullscreen in the corner after the film too', () => {
@@ -770,9 +830,12 @@ describe('App', () => {
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(true);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Teleport anywhere' })).not.toBeInTheDocument();
-    expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(false);
     expect(mapButton).toHaveFocus();
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(false);
+    // One press, one thing: the inspector under the map takes another.
+    expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(false);
   });
 
   it('renders the Three.js stage and discoverable primary actions', () => {
@@ -797,7 +860,7 @@ describe('App', () => {
     try {
       render(<App />);
       revealHud();
-      fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+      openSettings('Graphics');
       fireEvent.click(screen.getByRole('button', { name: 'Performance' }));
       fireEvent.click(screen.getByRole('button', { name: 'Close world settings' }));
       fireEvent.click(screen.getByRole('button', { name: 'Developer tools' }));
@@ -815,7 +878,7 @@ describe('App', () => {
   it('exposes and persists every effective rendering control', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Graphics');
 
     for (const label of ['Cinematic materials', 'Street lights', 'Facade details']) {
       fireEvent.click(screen.getByRole('switch', { name: label }));
@@ -836,7 +899,7 @@ describe('App', () => {
   it('sets every graphics option, shows the tier as Custom once one is changed, and a tier puts them all back', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Graphics');
     const quality = screen.getByRole('group', { name: 'Render quality' });
     const pressed = (name: string) => within(quality).getByRole('button', { name }).getAttribute('aria-pressed');
     expect(pressed('Balanced')).toBe('true');
@@ -882,7 +945,7 @@ describe('App', () => {
   it('sets what the world is generated from in the settings panel, and keeps it', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('World');
     const pick = (group: string, choice: string) => fireEvent.click(
       within(screen.getByRole('group', { name: group })).getByRole('button', { name: choice }),
     );
@@ -912,7 +975,7 @@ describe('App', () => {
     // Simulate a message arrival the way the SMS ticker would: drive the phone
     // open/close path is out of scope here, so this test only proves the switch's
     // wiring — that App reads showSmsToast rather than always rendering the toast.
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Screen');
     const toggle = screen.getByRole('switch', { name: 'Show SMS and message toasts' });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(toggle);
@@ -957,7 +1020,7 @@ describe('App', () => {
   it('sets the height differences from the player\'s own world settings', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('World');
     const relief = screen.getByRole('group', { name: 'Height differences' });
     // Off by default, over the real ground.
     expect(within(relief).getByRole('button', { name: 'Flat' })).toHaveAttribute('aria-pressed', 'true');
@@ -982,7 +1045,7 @@ describe('App', () => {
   it('raises the hills from the survey or only from the heights tagged in OpenStreetMap', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('World');
     const hills = screen.getByRole('group', { name: 'Hills' });
     for (const [name, terrain] of [
       ['OSM peaks', { elevation: 1, heights: 'osm' }], ['Real', { elevation: 1, heights: 'survey' }], ['Flat', { elevation: 0 }],
@@ -1490,7 +1553,7 @@ describe('App', () => {
     expect(screen.getByText('GET OFF', { selector: '.control-hint span' })).toBeInTheDocument();
     expect(screen.queryByText('DRIVE')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Camera');
     // The ride starts on whichever shot the runtime picked, and the camera stays switchable.
     for (const button of cameraButtons()) expect(button).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cinematic' })).toHaveAttribute('aria-pressed', 'true');
@@ -1524,7 +1587,7 @@ describe('App', () => {
     expect(screen.getByText('DRIVE')).toBeInTheDocument();
     expect(screen.queryByText('GET OFF', { selector: '.control-hint span' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Camera');
     for (const button of cameraButtons()) expect(button).toBeEnabled();
   });
 
@@ -1538,7 +1601,7 @@ describe('App', () => {
 
     expect(screen.getByText('WALK')).toBeInTheDocument();
     expect(screen.queryByText('GET OFF', { selector: '.control-hint span' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Camera');
     expect(screen.getByRole('button', { name: 'Chase' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -2082,7 +2145,7 @@ describe('App', () => {
     // decision — C continues from there rather than from whatever the HUD last asked for.
     fireEvent.keyDown(window, { key: 'c' });
     expect(runtime.setCameraMode).toHaveBeenLastCalledWith('freecam');
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Camera');
     expect(screen.getByRole('button', { name: 'Freecam' })).toHaveAttribute('aria-pressed', 'true');
   });
   it('gives the runtime empty place tags, shown with the HUD and the nearby setting', () => {
@@ -2092,7 +2155,7 @@ describe('App', () => {
     expect(tags.hidden).toBe(true);
     revealHud();
     expect(tags.hidden).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Screen');
     fireEvent.click(screen.getByRole('switch', { name: 'Show nearby information' }));
     expect(tags.hidden).toBe(true);
   });
@@ -2138,7 +2201,7 @@ describe('App', () => {
 
     revealHud();
     expect(screen.getAllByLabelText(/frames per second/)).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Screen');
     fireEvent.click(screen.getByRole('switch', { name: 'Show frame rate' }));
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'z' });
@@ -2149,7 +2212,7 @@ describe('App', () => {
     render(<App />);
     showWorld();
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Graphics');
     const auto = screen.getByRole('switch', { name: 'Automatic quality' });
     expect(auto).toBeChecked();
     fireEvent.click(auto);
@@ -2243,7 +2306,7 @@ describe('App', () => {
   it('drives the camera dials into the runtime and remembers them across a session', () => {
     const first = render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Camera');
 
     fireEvent.change(screen.getByLabelText('Camera distance'), { target: { value: '1.6' } });
     fireEvent.change(screen.getByLabelText('Camera field of view'), { target: { value: '70' } });
@@ -2272,7 +2335,7 @@ describe('App', () => {
   it('offers a reset that is disabled until a dial has actually been moved', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Camera');
 
     const reset = screen.getByRole('button', { name: 'Reset camera settings' });
     expect(reset).toBeDisabled();

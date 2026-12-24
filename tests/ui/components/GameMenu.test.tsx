@@ -6,8 +6,6 @@ import { CHARACTER_IDS, CHARACTERS } from '@/game/player/characterCatalog';
 
 function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
   const props: Parameters<typeof GameMenu>[0] = {
-    visibility: { status: true, actions: true, context: true, controls: true },
-    onRegion: vi.fn(),
     radio: {
       on: false, station: 'klaver', volume: 0.5, title: null,
       onPower: vi.fn(), onStation: vi.fn(), onVolume: vi.fn(), onNextTrack: vi.fn(),
@@ -18,9 +16,7 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
     onMap: vi.fn(),
     onBus: vi.fn(),
     onRandomPlace: vi.fn(),
-    onSpawnCar: vi.fn(),
-    onSpawnVehicle: vi.fn(),
-    onClearVehicles: vi.fn(),
+    onVehicles: vi.fn(),
     onToggleBlobForm: vi.fn(),
     blobControlScheme: 'direct',
     onToggleBlobControlScheme: vi.fn(),
@@ -28,7 +24,6 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
     onCharacter: vi.fn(),
     inspectorEnabled: false,
     onInspector: vi.fn(),
-    onInventory: vi.fn(),
     phoneUnread: 0,
     saveSlots: [null, null, null],
     onSaveGame: vi.fn(() => true),
@@ -37,7 +32,6 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
     onLoadAutosave: vi.fn(),
     onSettings: vi.fn(), onSpeedTest: vi.fn(),
     onRestart: vi.fn(),
-    onClose: vi.fn(),
     multiplayer: {
       room: null,
       status: null,
@@ -57,9 +51,9 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
 }
 
 describe('GameMenu character choice', () => {
-  it('lists every character under Player, the worn one pressed', () => {
+  it('lists every character under Character, the worn one pressed', () => {
     renderMenu({ character: 'diver' });
-    fireEvent.click(screen.getByRole('button', { name: /Player/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Character' }));
     const list = screen.getByRole('group', { name: 'Character' });
     const buttons = within(list).getAllByRole('button');
     expect(buttons.map((button) => button.textContent)).toEqual(CHARACTER_IDS.map((id) => CHARACTERS[id].label));
@@ -70,7 +64,7 @@ describe('GameMenu character choice', () => {
 
   it('asks for the character pressed', () => {
     const props = renderMenu();
-    fireEvent.click(screen.getByRole('button', { name: /Player/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Character' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Character' })).getByRole('button', { name: 'Janitor' }));
     expect(props.onCharacter).toHaveBeenCalledWith('janitor');
   });

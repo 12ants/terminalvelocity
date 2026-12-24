@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { railCorridorWidth } from '@/world/rails/railStyle';
 import { RAIL_THROAT_DEPTH } from '@/world/roads/tunnelPlan';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildBuildingGeometry, buildRoadGeometry, buildRoofGeometry, buildShallowsGeometry, buildShorelineGeometry, createThreeWorld as createWorld, DEFAULT_WORLD_FEATURES, MAX_BUILDING_DRAW_DISTANCE, MAX_TERRAIN_DRAW_DISTANCE, roadRenderOrder, roadSurfaceElevation } from '@/world/threeWorld';
@@ -532,7 +533,7 @@ describe('Three.js world geometry', () => {
       expect(scene.getObjectByName('world:grass')).toBe(grass);
 
       const near = scene.getObjectByName('world:grass:near') as THREE.Mesh;
-      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <lights_fragment_end>' };
+      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>' };
       (near.material as THREE.Material).onBeforeCompile(shader as never, null as never);
       const field = (shader.uniforms.uGrassField.value as THREE.DataTexture).image.data as Uint16Array;
       const size = (shader.uniforms.uGrassField.value as THREE.DataTexture).image.width;
@@ -4773,6 +4774,23 @@ describe('ways side by side', () => {
     const decks = (scene.getObjectByName('world:roads')!.children as THREE.Mesh[])
       .filter((mesh) => (mesh.material as THREE.ShaderMaterial).depthWrite);
     expect(decks.some((mesh) => coversPoint(mesh.geometry, 0, 7.5))).toBe(true);
+  });
+
+  it('stands a railing between a road and the railway level with it on one bridge', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const data = worldData('maplibre');
+    data.buildings = [];
+    data.roads.push({ id: 'road', kind: 'residential', width: 8, structure: 'bridge', layer: 1, points: [{ x: -60, z: 0 }, { x: 60, z: 0 }] });
+    // The track's bed laps half a metre in under the road's edge, as the map has them.
+    const z = 3.5 + railCorridorWidth('subway') / 2;
+    data.railways = [{ id: 'track', kind: 'subway', structure: 'bridge', layer: 1, points: [{ x: -60, z }, { x: 60, z }] }];
+    world.replace(data);
+    const profiles = world.getRoadElevationProfiles();
+    expect(Math.abs(roadElevationAtPoint(0, z, profiles)! - roadElevationAtPoint(0, 0, profiles)!)).toBeLessThan(0.3);
+    const posts = railingPosts(world);
+    expect(posts.filter((post) => post.z < -3).length).toBeGreaterThan(30);
+    expect(posts.filter((post) => post.z > 3 && post.z < 4).length).toBeGreaterThan(30);
   });
 
   it('draws a path beside a street as a surface of its own, and keeps lamps off the carriageway', () => {

@@ -54,4 +54,11 @@ times a second, and one tile of Sodermalm holds 2,548 places.
 
 ## Verification
 
-VERIFY
+```
+eslint, tsc            # clean
+vitest                 # 396 files, 4554 passed, 3 skipped
+playwright @lean       # 11 passed
+world-inspector.spec   # 2 passed; it had stopped at the title screen on main
+```
+
+Looked at on Medborgarplatsen, on a computer and an emulated phone.

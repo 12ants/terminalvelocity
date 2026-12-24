@@ -159,7 +159,7 @@ import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
 import { splitGeometryByTilesJob, type SplitGeometryOptions } from '@/world/render/splitGeometryJob';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
-import { createRailCorridorTest, hasBallastBed, railAsRoad } from '@/world/rails/railStyle';
+import { createRailCorridorTest, createTrackCrossingTest, hasBallastBed, railAsRoad } from '@/world/rails/railStyle';
 import { buildRailGeometryJob, createRailMaterial, createSleeperMesh, RAIL_DECK_THICKNESS, type RailGeometryContext } from '@/world/rails/railGeometry';
 import {
   BRIDGE_CHAIN_EXTENSION_METERS,
@@ -273,6 +273,7 @@ import {
   withLampPools,
   type SceneLighting,
 } from '@/world/render/shaderLighting';
+import { WET_GLOSS } from '@/world/render/wetness';
 import {
   createLampLightBinding,
   lampCoverageRadius,
@@ -4145,6 +4146,9 @@ export function createThreeWorld(
         else byBucket.set(key, { styleKey, elevated, tunnel: inTube, entries });
       }
       const gutters: EdgePoint[][] = [];
+      const bedded = nearbyRails.filter((rail) => hasBallastBed(rail.kind));
+      const beddedRails = new Set(bedded.map((rail) => rail.id));
+      const crossesTrack = createTrackCrossingTest(bedded);
       // The sheets, with the decks, and each one's parapet round its outline: open where
       // another road's surface carries on at the deck's own height, off the end of it.
       for (let index = 0; index < deckSheets.length; index += 1) {
@@ -4157,8 +4161,12 @@ export function createThreeWorld(
         if (bucket) bucket.entries.push({ road, geometry: sheet.geometry });
         else byBucket.set(key, { styleKey, elevated: true, entries: [{ road, geometry: sheet.geometry }] });
         if (!sheet.ways.some((way) => roadReaches(way.road, buildAnchor, pathReach))) continue;
+        const own = `deck-sheet:${index}`;
         const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_MIN_LIFT, (x, y, z, joint) =>
-          carriesOnPastRailing(x, y, z, roadElevationProfiles, `deck-sheet:${index}`, joint), railingDrop);
+          carriesOnPastRailing(x, y, z, roadElevationProfiles, own, joint)
+          // A railway's deck level with the road's is not more road, but where the road crosses it.
+          && (beddedRails.size === 0 || carriesOnPastRailing(x, y, z, roadElevationProfiles, own, joint, beddedRails)
+            || crossesTrack(sheet.ways, x, z)), railingDrop);
         if (railing.length) {
           // Near any of its ways: tested by one, a sheet whose first way lay out of reach
           // lost its whole parapet, the spans by the player included.
@@ -5157,6 +5165,7 @@ export function createThreeWorld(
         const material = withPavingPattern(withLampPools(
           groundSurfaceMaterial({ color: 0xffffff, roughness: 0.93, dithering: GROUND_DITHERING }, effective.simpleLighting),
           lampPoolUniforms,
+          WET_GLOSS.paved,
         ));
         // Culled by the view alone: none of it is far enough off to be under the fog.
         for (const mesh of yield* tiledMeshesJob(pavingGeometry, material, PAVING_TILES, sampler ? [] : undefined)) {
