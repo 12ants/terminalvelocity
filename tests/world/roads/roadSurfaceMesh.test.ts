@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ringsToPaths, type Polygon } from '@/world/roads/polygonOps';
+import { polygonArea, ringsToPaths, type Polygon } from '@/world/roads/polygonOps';
 import { buildSurfaceGeometry, mergedTriangles, tileTriangles, triangulateOnGround, type SurfaceGround } from '@/world/roads/roadSurfaceMesh';
 
 const square = (x0: number, z0: number, size: number): Polygon => ({
@@ -138,5 +138,30 @@ describe('buildSurfaceGeometry', () => {
     const both = mergedTriangles([first, first]);
     expect(both.x).toHaveLength(first.x.length * 2);
     expect(Math.max(...both.indices)).toBe(both.x.length - 1);
+  });
+
+  it('covers a piece whose holes touch each other and its outline', () => {
+    const ring = (points: Array<[number, number]>) => points.map(([x, z]) => ({ x, z }));
+    // As a bridge on Djurgarden was cut across its ways: triangulated whole it had a corner bare.
+    const piece = {
+      outer: ring([[-1.16, -4.04], [-0.99, -3.38], [-4.03, -2.46], [-3.78, -1.31], [-4.69, -1.08], [-4.51, -0.41], [-14.94, 2.46], [-15.69, -1.05], [-13.97, -1.52], [-14.01, -1.64], [-11.94, -2.08], [-11.96, -2.15], [-1.54, -5.3], [-1.24, -4.32], [-4.23, -3.41], [-4.2, -3.26]]),
+      holes: [
+        ring([[-4.23, -3.41], [-4.3, -3.72], [-5.36, -3.49], [-5.25, -3.1]]),
+        ring([[-5.36, -3.49], [-5.46, -3.86], [-11.81, -2.11]]),
+        ring([[-11.72, -1.35], [-11.66, -1.16], [-7.46, -2.43]]),
+        ring([[-7.46, -2.43], [-5.22, -3], [-5.25, -3.1]]),
+        ring([[-13.97, -1.52], [-13.76, -0.83], [-11.72, -1.35], [-11.94, -2.08]]),
+        ring([[-11.38, -0.23], [-11.66, -1.16], [-13.68, -0.55], [-13.76, -0.83], [-13.27, 1.11], [-4.69, -1.08], [-4.99, -2.17]]),
+        ring([[-5.22, -3], [-4.99, -2.17], [-4.03, -2.46], [-4.2, -3.26]]),
+      ],
+    };
+    const { x, z, indices } = triangulateOnGround([piece], flat);
+    let covered = 0;
+    for (let at = 0; at < indices.length; at += 3) {
+      const [a, b, c] = indices.slice(at, at + 3);
+      covered += Math.abs((x[b] - x[a]) * (z[c] - z[a]) - (z[b] - z[a]) * (x[c] - x[a])) / 2;
+    }
+    expect(covered).toBeCloseTo(polygonArea(piece), 0);
+    expect(Math.abs(covered - polygonArea(piece))).toBeLessThan(0.2);
   });
 });

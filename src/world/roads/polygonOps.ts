@@ -556,6 +556,25 @@ export function wholeOf(subject: ClipPaths, pieces: Polygon[]): Polygon[] {
   return sound;
 }
 
+/** `polygon` in two, cut across the middle of its longer side, with nothing cleaned: a piece
+ * the triangulation cannot make out whole is simpler by half (roadSurfaceMesh.ts). */
+export function halvesOf(polygon: Polygon): Polygon[] {
+  const box: Box = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+  for (const { x, z } of polygon.outer) {
+    box.minX = Math.min(box.minX, x); box.maxX = Math.max(box.maxX, x);
+    box.minZ = Math.min(box.minZ, z); box.maxZ = Math.max(box.maxZ, z);
+  }
+  const middleX = Math.round((box.minX + box.maxX) * SCALE / 2) / SCALE;
+  const middleZ = Math.round((box.minZ + box.maxZ) * SCALE / 2) / SCALE;
+  const parts: Box[] = box.maxX - box.minX > box.maxZ - box.minZ
+    ? [{ ...box, maxX: middleX }, { ...box, minX: middleX }]
+    : [{ ...box, maxZ: middleZ }, { ...box, minZ: middleZ }];
+  const halves: Polygon[] = [];
+  const paths = polygonPaths(polygon.outer, polygon.holes);
+  for (const part of parts) treePolygons(clipToExPolygons('intersection', paths, boxPath(part)), halves);
+  return halves;
+}
+
 /** Cell of the grid an outline's segments are looked up in, metres. */
 const OUTLINE_CELL = 4;
 
