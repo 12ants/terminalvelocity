@@ -50,10 +50,10 @@ Software rendering at 35% quality, the builds taking turns, fastest quarter of w
 No phone reading yet. Photographs at Hornstull and Djurgården compared.
 
 ```
-pnpm lint       # LINT
+pnpm lint       # 0 errors, 361 warnings
 pnpm typecheck  # clean
-pnpm test       # TESTS
-@lean           # LEAN
+pnpm test       # 404 files, 4,623 passed, 3 skipped (main merged in)
+@lean           # 11 passed (before main was merged in)
 ```
 
 The full Playwright suite was not run.
