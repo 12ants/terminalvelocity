@@ -13,7 +13,7 @@ test('draws the PS2 look in 448 lines and keeps it there', async ({ page }) => {
   // WebGL to hide a ratio that R3F threw away on the next Canvas render (the shadow toggle
   // that follows the first resize is one), and on a fast machine it never rescales at all.
   await page.addInitScript(() => {
-    localStorage.setItem('terminalvelocity:render-options', JSON.stringify({ dynamicResolution: false }));
+    localStorage.setItem('terminalvelocity:render-options', JSON.stringify({ autoQuality: false }));
   });
   await page.setViewportSize({ width: 1280, height: 720 });
   await gotoWorldReady(page, '/');
@@ -30,5 +30,10 @@ test('draws the PS2 look in 448 lines and keeps it there', async ({ page }) => {
   // The device's own ratio (1 in headless Chromium) under the balanced tier's 1.5 cap.
   await expect.poll(() => frame(page)).toEqual({ height: 720, imageRendering: '' });
   await retro.click();
+  await expect.poll(() => frame(page)).toEqual({ height: 448, imageRendering: 'pixelated' });
+
+  // Turned upright, as a phone is: the ratio has to come from the new height, not from the
+  // canvas's, which is still the old one when the window says it has been resized.
+  await page.setViewportSize({ width: 600, height: 1100 });
   await expect.poll(() => frame(page)).toEqual({ height: 448, imageRendering: 'pixelated' });
 });
