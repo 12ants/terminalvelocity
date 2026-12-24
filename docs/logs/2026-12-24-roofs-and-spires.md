@@ -58,8 +58,8 @@ a phone.
 ```
 eslint           # 0 errors
 tsc --noEmit     # clean
-vitest run       # 4402 passed, 3 skipped
-playwright @lean # LEAN
+vitest run       # 4424 passed, 3 skipped (with main merged)
+playwright @lean # 11 passed, six of them before the last merge of main (#131)
 ```
 
 Before and after photographed at Gamla stan, Södermalm and Nacka at 14:00.
