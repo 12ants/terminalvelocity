@@ -15,11 +15,14 @@ const HOW_TO: Record<GtaVehicleKind, string> = {
 };
 
 const LIBRARY_NAMES = libraryModelNames();
+/** The 90s cars first: they are what the streets are parked with. */
+const LIBRARY_ORDER = TRAFFIC_MODELS.map((model, index) => ({ model, index }))
+  .sort((a, b) => Number(b.model.authored ?? false) - Number(a.model.authored ?? false));
 
 /**
  * The vehicle spawn menu: the game's own car and the horse, which are recalled rather than
- * duplicated, gta11's vehicles, and every model in the vehicle library (the cars, motorhomes
- * and buses that otherwise only stand parked along the streets), any number of which can be
+ * duplicated, gta11's vehicles, and every model in the vehicle library (the 90s
+ * cars parked along the streets, then the cars, motorhomes and buses found only here), any number of which can be
  * parked. Each spawn lands in front of the player; E gets in.
  */
 export function VehicleSpawnMenu({
@@ -61,7 +64,7 @@ export function VehicleSpawnMenu({
             </button>
           </div>
         ))}
-        {TRAFFIC_MODELS.map((model, index) => (
+        {LIBRARY_ORDER.map(({ model, index }) => (
           <div className="render-option" key={model.file}>
             <span>{LIBRARY_NAMES[index]}<small>{HOW_TO.traffic} · {seatCapacity('traffic', model.length)} seats</small></span>
             <button type="button" aria-label={`Spawn ${LIBRARY_NAMES[index]}`} onClick={() => onSpawnVehicle('traffic', index)}>

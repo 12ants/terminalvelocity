@@ -27,6 +27,12 @@ const RESTITUTION_THRESHOLD = 1;
 /** Ceiling on the correction velocity, so a body that somehow starts deeply embedded
  * (a prop that streamed in inside the car) is pushed out briskly rather than fired. */
 const MAX_CORRECTION_SPEED = 3;
+/** Ceiling on a warm start, as the speed one contact's seed may change the pair by, m/s:
+ * several times what a tick of gravity asks of a resting contact. A body wedged between two
+ * that push opposite ways (a car set down over a lamp post, held down by it and up by the
+ * road) has no converged impulse: each tick's was seeded into the next, larger every time,
+ * and when the post came free the car left the city. */
+const MAX_WARM_START_SPEED = 2;
 
 /** Effective mass of a constraint along `direction` at arms `rA`/`rB`. */
 function effectiveMass(
@@ -132,7 +138,11 @@ export function solveContacts(
   // would compute the same correction it would from cold. A contact that no longer exists
   // or is new gets `?? 0`, which is the correct cold-start value.
   for (const manifold of manifolds) {
-    const seed = Math.max(0, previousImpulses.get(`${manifold.a.id}:${manifold.b.id}`) ?? 0);
+    const inverseMass = manifold.a.invMass + manifold.b.invMass;
+    if (inverseMass <= 0) continue;
+    const seed = THREE.MathUtils.clamp(
+      previousImpulses.get(`${manifold.a.id}:${manifold.b.id}`) ?? 0, 0, MAX_WARM_START_SPEED / inverseMass,
+    );
     if (seed <= 0) continue;
     for (const contact of manifold.points) {
       contact.normalImpulse = seed;
