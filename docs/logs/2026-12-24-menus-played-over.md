@@ -48,3 +48,15 @@ nothing open it opens the menu.
 In Chromium at 1280x720 and as a Pixel 7 both ways up: with the settings open the walker
 walked about 10 m by W or the stick, and a press on the view closed them.
 
+```
+pnpm lint --quiet   # clean
+pnpm typecheck      # clean
+pnpm vitest run     # 390 files, 4467 passed, 3 skipped
+@lean Playwright    # 11 passed (two shards)
+```
+
+Before the last merge with `main`: `nearby-panel`, `retro-look`, `camera-modes` and the
+desktop `hud-mobile` specs passed. The three `hud-mobile` touch layouts and both
+`world-inspector` specs failed waiting for the Menu button on `/`, which the title screen
+hides ([testing](../todo/testing.md)). `world-generation` and `load-path`'s settings steps
+were edited for the tabs; `world-generation` was not run.
