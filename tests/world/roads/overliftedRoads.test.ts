@@ -84,6 +84,29 @@ describe('lowerOverliftedRoadsJob', () => {
     for (let x = 0; x <= 300; x += 25) expect(height('span', x)).toBe(40);
   });
 
+  it('lets down what was lifted only to meet it, onto the ground', () => {
+    // 4 m up at the end the bridge's street comes down to, and on level ground from there.
+    const on = () => way('on', 600, 900, 'ground', (x) => 20 + Math.max(0, 4 - (x - 600) * 0.06), () => 20);
+    const held = () => way('street', 200, 600, 'ground', (x) => 24 + Math.max(0, 16 - (x - 200) * 0.06), ground);
+    const height = lower([bridge(), held(), on(), under()], [crossing]);
+    for (let x = 600; x <= 900; x += 20) expect(height('on', x)).toBeCloseTo(20, 1);
+    expect(height('street', 600)).toBeCloseTo(20, 1);
+  });
+
+  it('leaves a ramp that joins it low as it is', () => {
+    const ramp = () => way('ramp', 600, 700, 'ground', (x) => 20 + Math.max(0, 2 - (x - 600) * 0.04), () => 20);
+    const held = () => way('street', 200, 600, 'ground', (x) => 22 + Math.max(0, 18 - (x - 200) * 0.06), ground);
+    const height = lower([bridge(), held(), ramp(), under()], [crossing]);
+    expect(height('ramp', 600)).toBe(22);
+    expect(height('street', 600)).toBe(22);
+  });
+
+  it('is laid on a line of its own, not on the lumps of the one it comes down from', () => {
+    const lumpy = way('street', 200, 600, 'ground', (x) => 20 + Math.max(0, 20 - (x - 200) * 0.06) + (x === 260 ? 1 : 0), ground);
+    const height = lower([bridge(), lumpy, under()], [crossing]);
+    expect(Math.abs(height('street', 260) - (height('street', 255) + height('street', 265)) / 2)).toBeLessThan(0.05);
+  });
+
   it('stays up where it runs into a road that is not coming down', () => {
     // A street on the ground, no lift of its own, meets the propped-up one at its far end.
     const fixed = way('fixed', 200, 150, 'ground', () => 40, () => 40);
