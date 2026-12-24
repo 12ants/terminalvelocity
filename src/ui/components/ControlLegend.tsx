@@ -29,6 +29,8 @@ interface ControlLegendActions {
   onHeadlights?: () => void;
   /** U: auto drive / autopilot destination picker, or disengage when active. */
   onAutoDrive?: () => void;
+  /** M: the radio on or off. */
+  onRadio?: () => void;
 }
 
 /**
@@ -72,6 +74,7 @@ export function ControlLegend({
   enemiesOn = false,
   headlightsOn = true,
   autoDriveOn = false,
+  radioStation = null,
 }: {
   mode: PlayerMode;
   cameraMode: CameraMode;
@@ -84,15 +87,19 @@ export function ControlLegend({
   enemiesOn?: boolean;
   headlightsOn?: boolean;
   autoDriveOn?: boolean;
+  /** The station playing, or null while the radio is off. */
+  radioStation?: string | null;
 }) {
   const camera = <Key keys="C" label={`CAMERA · ${CAMERA_LABELS[cameraMode].toUpperCase()}`} onPress={actions.onCamera} />;
   const hide = <Key keys="Z" label="HIDE HUD" onPress={actions.onHideHud} />;
+  const radio = <Key keys="M" label={radioStation ? `RADIO · ${radioStation.toUpperCase()}` : 'RADIO'} onPress={actions.onRadio} />;
   if (mode === 'bus') {
     return (
       <div className="control-hint">
         <Key keys="WASD" label="WALK" />
         <Key keys="B" label="GET OFF" onPress={actions.onBus} />
         {camera}
+        {radio}
         {hide}
       </div>
     );
@@ -172,6 +179,7 @@ export function ControlLegend({
       {body}
       {camera}
       <Key keys="B" label="BUS" onPress={actions.onBus} />
+      {radio}
       {hide}
     </div>
   );

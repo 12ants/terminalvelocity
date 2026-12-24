@@ -8,6 +8,7 @@ import { GTA_VEHICLE_KINDS, GTA_VEHICLES, type GtaVehicleKind } from '@/game/veh
 import type { HudRegion, HudVisibility } from '@/ui/hooks/useHudVisibility';
 import type { SettingId } from '@/ui/settingInfo';
 import { Icon, type IconName } from '@/ui/components/Icon';
+import { RadioPanel, type RadioControls } from '@/ui/components/RadioPanel';
 import { SaveSlots } from '@/ui/components/SaveSlots';
 import { SettingRow } from '@/ui/components/SettingRow';
 import type { SavedGame } from '@/game/saveGame';
@@ -29,9 +30,7 @@ type Section = 'travel' | 'vehicles' | 'camera' | 'player' | 'multiplayer' | 'sc
 interface GameMenuProps {
   visibility: HudVisibility;
   onRegion: (region: HudRegion, visible: boolean) => void;
-  /** Whether the music is playing, and its switch. */
-  musicOn: boolean;
-  onMusic: (on: boolean) => void;
+  radio: RadioControls;
   mode: PlayerMode;
   cameraMode: CameraMode;
   onCamera: (mode: CameraMode) => void;
@@ -231,19 +230,7 @@ export function GameMenu(props: GameMenuProps) {
       ))}
       {/* At the top level rather than in a section: the one thing in here a player reaches
           for mid-ride. */}
-      <SettingRow info="music" label="Music">
-        <label className="game-menu-item game-menu-switch">
-          <Icon name="music" size={15} />
-          <span className="game-menu-label">Music</span>
-          <kbd>M</kbd>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={props.musicOn}
-            onChange={(event) => props.onMusic(event.target.checked)}
-          />
-        </label>
-      </SettingRow>
+      <RadioPanel {...props.radio} />
       {section('saves', 'save', 'Save & load', (
         <SaveSlots
           slots={props.saveSlots}

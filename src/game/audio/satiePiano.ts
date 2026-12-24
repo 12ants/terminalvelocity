@@ -12,6 +12,8 @@
  * and costs nothing in a test environment without Web Audio.
  */
 
+import type { RadioVoice } from './synthBand';
+
 const NOTE_TO_SEMITONE: Readonly<Record<string, number>> = {
   C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6,
   G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11,
@@ -39,15 +41,14 @@ const REVERB_SECONDS = 3.2;
 const REVERB_DECAY = 2;
 const REVERB_LEVEL = 0.35;
 
-export interface SatiePiano {
-  /** Where the piano's sound comes out, for the caller to route to its own gain. */
-  output: GainNode;
-  /** Strikes `note` at context time `start`. */
-  play(note: string, velocity: number, duration: number, start: number): void;
-}
+/** Kept per context: the radio makes a piano for every song it leaves early, and filling
+ * six seconds of noise each time is a dropped frame. */
+const impulses = new WeakMap<BaseAudioContext, AudioBuffer>();
 
 /** A stereo impulse of decaying noise: the salon, without a recording of one. */
 function reverbImpulse(context: BaseAudioContext): AudioBuffer {
+  const cached = impulses.get(context);
+  if (cached) return cached;
   const length = Math.floor(context.sampleRate * REVERB_SECONDS);
   const impulse = context.createBuffer(2, length, context.sampleRate);
   for (let channel = 0; channel < 2; channel += 1) {
@@ -56,10 +57,11 @@ function reverbImpulse(context: BaseAudioContext): AudioBuffer {
       data[index] = (Math.random() * 2 - 1) * Math.exp(-(index / length) * REVERB_DECAY);
     }
   }
+  impulses.set(context, impulse);
   return impulse;
 }
 
-export function createSatiePiano(context: BaseAudioContext): SatiePiano {
+export function createSatiePiano(context: BaseAudioContext): RadioVoice {
   const output = context.createGain();
   const felt = context.createBiquadFilter();
   felt.type = 'lowpass';
