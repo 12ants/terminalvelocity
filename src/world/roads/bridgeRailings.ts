@@ -165,6 +165,11 @@ const WALK_STEP = 0.25;
  * a straight railing hundreds of metres long tested as one was its length squared. */
 const MAX_PIECE = 24;
 
+/** Points measured against a run being tried, between two yields. A long deck's outline
+ * smoothed in one step held a phone's frame for 80 ms while the world streamed in. */
+const WALKED_PER_YIELD = 12_000;
+let walkedSinceYield = 0;
+
 /** `line` without the points it doubles back at (SPIKE_TURN), nor those on top of the
  * one before. */
 function withoutSpikes<T extends { x: number; z: number }>(line: readonly T[]): T[] {
@@ -195,7 +200,7 @@ function withoutSpikes<T extends { x: number; z: number }>(line: readonly T[]): 
  * along the line where it falls. A rounded corner's points lie on the line's own
  * segments, so a point's height there is the deck's. The ends stay where they were.
  */
-function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly T[], spacing: number): T[] {
+function* smoothRunJob<T extends { x: number; y: number; z: number }>(line: readonly T[], spacing: number): Generator<void, T[], void> {
   if (line.length < 2) return line.slice();
   const keys = Object.keys(line[0]).filter((key) => typeof (line[0] as Record<string, unknown>)[key] === 'number') as Array<keyof T>;
   const mix = (a: T, b: T, t: number): T => {
@@ -255,6 +260,7 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     const b = walked[to];
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
     const length2 = dx * dx + dy * dy + dz * dz;
+    walkedSinceYield += to - from;
     for (let index = from + 1; index < to; index += 1) {
       const p = walked[index];
       const t = length2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / length2)) : 0;
@@ -291,6 +297,10 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     return withinSag(from, to) && straight(from, to) && follows(piece, from, to);
   };
   while (breaks[breaks.length - 1] < last) {
+    if (walkedSinceYield >= WALKED_PER_YIELD) {
+      walkedSinceYield = 0;
+      yield;
+    }
     const from = breaks[breaks.length - 1];
     let to = from + 1;
     while (to < last && along[to + 1] - along[from] <= MAX_PIECE
@@ -316,6 +326,14 @@ function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly
     out.push(walked[to]);
   }
   return out;
+}
+
+/** `smoothRunJob` in one go. */
+function smoothRun<T extends { x: number; y: number; z: number }>(line: readonly T[], spacing: number): T[] {
+  const job = smoothRunJob(line, spacing);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
 }
 
 /**
@@ -521,7 +539,7 @@ function* lineSamplesJob(
   const samples: RailPoint[] = [];
   const heightAt = (lift: number, x: number, y: number, z: number) =>
     (lift >= minLift && !open(x, y, z) ? railingHeightForLift(lift, ramp.start, ramp.full) : 0);
-  for (const point of smoothRun(line, spacing)) {
+  for (const point of yield* smoothRunJob(line, spacing)) {
     if (lineSamplesSinceYield >= POSTS_PER_YIELD) {
       lineSamplesSinceYield = 0;
       yield;

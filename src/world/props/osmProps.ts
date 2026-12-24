@@ -403,6 +403,19 @@ function buildPlaygroundGeometries(kind: PlaygroundEquipmentKind): { frame: THRE
   }
 }
 
+/** Whether a ring's box lies wholly past `radius` of `anchor`. Asked before a playground's
+ * rectangle is fitted: every one in the snapshot was fitted for each street layer. */
+function outsideRadius(ring: readonly LocalPoint[], anchor: LocalPoint, radius: number): boolean {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const { x, z } of ring) {
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+  }
+  const dx = Math.max(minX - anchor.x, 0, anchor.x - maxX);
+  const dz = Math.max(minZ - anchor.z, 0, anchor.z - maxZ);
+  return dx * dx + dz * dz > radius * radius;
+}
+
 /**
  * Places varied, non-overlapping playground equipment inside mapped `playground` polygons
  * within `radius` of `anchor`.
@@ -416,7 +429,7 @@ export function placePlaygroundEquipment(context: ParkedCarContext): PlaygroundE
     if (placements.length >= limit) break;
     if (area.kind !== 'playground') continue;
     const outer = area.rings[0];
-    if (!outer || outer.length < 3 || polygonArea(outer) < 12) continue;
+    if (!outer || outer.length < 3 || outsideRadius(outer, context.anchor, context.radius) || polygonArea(outer) < 12) continue;
 
     const rect = minAreaOrientedRect(outer);
     const alongX = Math.cos(rect.angle);

@@ -23,7 +23,7 @@ import {
   type BuildingClipArea,
 } from './maplibreNormalize';
 import { vectorTileDecodeClient } from './vectorTileDecodeClient';
-import { fetchTileFeatures } from './vectorTileSource';
+import { decodeTilesHere, fetchTiles, noteWorkerDecodes } from './vectorTileSource';
 
 export type { MapLibreFeature } from './vectorTileSource';
 export {
@@ -53,7 +53,7 @@ export function createMapLibreProvider(): WorldDataProvider {
   return {
     source: 'maplibre',
     async load(center, radius, signal, origin = center, corridor, priority = corridor ? 'background' : 'foreground'): Promise<WorldData> {
-      const features = await fetchTileFeatures(
+      const tiles = await fetchTiles(
         tileKeysFor(center, radius, corridor),
         signal,
         priority,
@@ -72,14 +72,18 @@ export function createMapLibreProvider(): WorldDataProvider {
       // are unavailable or fail mid-request.
       let workerNormalized: Omit<WorldData, 'source'> | null = null;
       try {
-        workerNormalized = await vectorTileDecodeClient.normalize(features, origin, clipArea, signal);
+        const answer = await vectorTileDecodeClient.normalize(tiles, origin, clipArea, signal);
+        if (answer) {
+          noteWorkerDecodes(answer.tiles);
+          workerNormalized = answer.normalized;
+        }
       } catch (error) {
         if (signal.aborted) throw error;
       }
       if (workerNormalized) {
         return mergeWithPreview('maplibre', workerNormalized);
       }
-      const normalized = await normalizeMapLibreFeaturesInSlices(features, origin, signal);
+      const normalized = await normalizeMapLibreFeaturesInSlices(decodeTilesHere(tiles), origin, signal);
       const buildings = clipBuildingsToArea(normalized.buildings, clipArea);
       const kept = new Set(buildings.flatMap((building) => (building.place ? [building.id] : [])));
       return mergeWithPreview('maplibre', {

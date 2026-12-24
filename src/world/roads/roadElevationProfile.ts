@@ -2787,6 +2787,11 @@ export function* levelPairedDecks(
       }
       if (found) besideCount += 1;
       work += beside.reduce((sum, other) => sum + other.samples.length, 0);
+      // In here, not between decks: one long deck beside another is all of it.
+      if (work > PAIRED_WORK_PER_YIELD) {
+        work = 0;
+        yield;
+      }
     }
     // Past the most, none at all, which the easing below then eases down to.
     const most = besideCount >= samples.length * PAIRED_WHOLE_SHARE ? PAIRED_FAR_RAISE : PAIRED_MAX_RAISE;
@@ -2796,10 +2801,6 @@ export function* levelPairedDecks(
       if (most > PAIRED_MAX_RAISE && raise[index] > PAIRED_TRACK_RAISE) far.add(roadId);
     }
     if (any) raises.set(roadId, raise);
-    if (work > 200_000) {
-      work = 0;
-      yield;
-    }
   }
   if (!raises.size) return;
   // Each end is held at its own height unless it runs on into another faired deck, where
@@ -2944,6 +2945,7 @@ export function* levelPairedDecks(
     return cap;
   };
   for (const [roadId, cap] of baseCaps) baseCaps.set(roadId, underDecks(roadId, cap));
+  yield;
 
   // A fork part way over: the deck to be raised runs into two others at a node both of them
   // start from, at the height it had sagged to, and was held there. They come up with it,
@@ -2953,6 +2955,8 @@ export function* levelPairedDecks(
   /** The ends of raised decks whose fork has been seen to. */
   const forked = new Set<string>();
   for (const roadId of [...far]) {
+    // Each reads every carriageway for what is at its forks.
+    yield;
     const samples = samplesOf(roadId);
     for (const end of [0, 1] as const) {
       const at = end === 0 ? 0 : samples.length - 1;
@@ -3034,7 +3038,9 @@ export function* levelPairedDecks(
       if (!moved) break;
     }
   };
+  yield;
   settle();
+  yield;
   // A far raise is for a deck that can take it: one held low part way, by a slip road or a
   // deck that meets it there, came half way up and down again, a hump where there had been a
   // sag. It goes back to what any other pair is raised by.
@@ -3095,6 +3101,8 @@ export function* levelPairedDecks(
 
 /** Profiles visited between yields in settleOnFairedDecks. */
 const SETTLE_PROFILES_PER_YIELD = 64;
+/** Samples of paired decks measured against each other between yields (levelPairedDecks). */
+const PAIRED_WORK_PER_YIELD = 30_000;
 /** A way's end within this of a faired deck, horizontally, and this far from it in height,
  * met the deck before it was faired, rather than passing over or under it. */
 const SETTLE_END_LEVEL = 1.5;
@@ -3170,7 +3178,11 @@ function* settleOnFairedDecks(
         box.minZ = Math.min(box.minZ, sample.point.z); box.maxZ = Math.max(box.maxZ, sample.point.z);
       }
       grid.forEachNear(box, ({ deck }) => { if (deck !== profile) near.add(deck); });
-      if (near.size) followCarriageway(profile, info.base, [...near]);
+      if (near.size) {
+        followCarriageway(profile, info.base, [...near]);
+        // Each is measured against every sample of its decks, so it is a step of its own.
+        yield;
+      }
     }
     // Each end that met a deck along it: at the deck's height where it meets it now. A
     // deck's own ends are held where they were (fairDeck), so a way meeting one there

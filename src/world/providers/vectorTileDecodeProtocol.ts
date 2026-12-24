@@ -1,18 +1,13 @@
-import type { ChunkKey, LngLat, WorldData } from '@/world/types';
+import type { LngLat } from '@/world/types';
+import type { TileBytes } from './decodedTiles';
 import type { BuildingClipArea } from './maplibreNormalize';
-import type { MapLibreFeature } from './vectorTileDecoder';
+import type { WorldPart } from './worldParts';
 
 export type VectorTileDecodeRequest =
   | {
-    kind?: 'decode';
-    id: number;
-    key: ChunkKey;
-    bytes: ArrayBuffer;
-  }
-  | {
     kind: 'normalize';
     id: number;
-    features: MapLibreFeature[];
+    tiles: TileBytes[];
     origin: LngLat;
     clipArea?: BuildingClipArea;
   }
@@ -20,10 +15,21 @@ export type VectorTileDecodeRequest =
     kind: 'parseAreaJson';
     id: number;
     bytes: ArrayBuffer;
-  };
+  }
+  /** The last part is in: send the next. Asked for one at a time, so they never pile up into
+   * the one long task they were split out of. */
+  | { kind: 'next'; id: number }
+  /** Nobody wants the parts left. */
+  | { kind: 'drop'; id: number };
 
+/** What a normalize had to decode for it (decodedTiles.ts). */
+export interface TileCounts {
+  decoded: number;
+  failed: number;
+}
+
+/** Either answer is a WorldData: its head first, then `parts` parts (worldParts.ts). */
 export type VectorTileDecodeResponse =
-  | { id: number; ok: true; features: MapLibreFeature[] }
-  | { id: number; ok: true; normalized: Omit<WorldData, 'source'> }
-  | { id: number; ok: true; areaData: WorldData }
+  | { id: number; ok: true; head: Record<string, unknown>; parts: number; tiles?: TileCounts }
+  | { id: number; ok: true; part: WorldPart }
   | { id: number; ok: false; error: string };

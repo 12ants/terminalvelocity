@@ -105,6 +105,9 @@ function humpOf(along: readonly number[], heights: readonly number[]): number {
   return worst;
 }
 
+/** Road ends looked round for a merge between yields. */
+const ENDS_PER_YIELD = 250;
+
 export function* levelMergingRoadsJob(
   profiles: Map<string, RoadElevationProfile>,
   crossings: readonly RoadCrossing[],
@@ -198,7 +201,10 @@ export function* levelMergingRoadsJob(
   // Each merge, the widest roads' first: what a ramp takes from a motorway, the ramp that
   // leaves it takes from the ramp.
   const merges: Array<{ main: Leg; slip: Leg; width: number }> = [];
+  let asked = 0;
   for (const cell of ends.values()) {
+    asked += cell.length;
+    if (asked > ENDS_PER_YIELD) { asked = 0; yield; }
     for (const end of cell) {
       if (buried(end.roadId)) continue;
       const mine = profiles.get(end.roadId)!;
