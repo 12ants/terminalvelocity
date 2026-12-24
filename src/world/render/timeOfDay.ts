@@ -148,14 +148,26 @@ interface SkyStop {
  * mauve and blue by then; as orange as the sun, it left one red-brown over everything and
  * the ground, which the low sun barely grazes, almost black.
  *
+ * Each hour is a pair of opposites, which is what makes either half read as colour at all:
+ * the light is warm and what fills its shadows is the hue across the wheel from it. Noon is
+ * cream against sky blue, the golden hour gold against periwinkle, sunset orange against
+ * blue and violet, and by the blue hour (-0.15) the lamps' amber is the only warm thing left in an indigo
+ * street. Until 2026-12-24 the whole horizon was the sun's orange at sunset, and with no
+ * blue anywhere in the frame it read as brown. The haze is a peach now, which leaves the
+ * orange to the sun's own side of the sky (SkyState.sunGlow). The stop at 0.15 is there
+ * because a straight mix of that peach and the day's blue passes through grey, and the one at
+ * -0.5 so that the blue hour's sky is gone by full night, when a wall has to stand against it.
+ *
  * Night ambient lifts unlit props and terrain while LAMP_FILL keeps streets readable.
  */
 const SKY_STOPS: SkyStop[] = [
-  { elevation: -1, sunColor: 0x2b3a67, sunIntensity: 0.1, background: 0x050a18, zenith: 0x010412, ambientSky: 0xa4b5d2, ambientGround: 0x748198, ambientIntensity: 0.9 },
-  { elevation: -0.15, sunColor: 0x35406b, sunIntensity: 0.3, background: 0x112342, zenith: 0x09132b, ambientSky: 0xa8bad2, ambientGround: 0x788498, ambientIntensity: 0.95 },
-  { elevation: 0, sunColor: 0xff9562, sunIntensity: 1.5, background: 0xd97a4d, zenith: 0x3a5f85, ambientSky: 0xbfaec6, ambientGround: 0x77625e, ambientIntensity: 1 },
-  { elevation: 0.35, sunColor: 0xffe2ad, sunIntensity: 2.3, background: 0x9db9c6, zenith: 0x4a80b5, ambientSky: 0xcfe6ef, ambientGround: 0x9c9382, ambientIntensity: 0.95 },
-  { elevation: 1, sunColor: 0xfff0cf, sunIntensity: 2.6, background: 0x91aeb7, zenith: 0x2f7fb8, ambientSky: 0xd9f0ff, ambientGround: 0xb0a893, ambientIntensity: 1.1 },
+  { elevation: -1, sunColor: 0x2b3a67, sunIntensity: 0.1, background: 0x060d22, zenith: 0x020616, ambientSky: 0xa1b2d2, ambientGround: 0x708096, ambientIntensity: 0.9 },
+  { elevation: -0.5, sunColor: 0x2f3d69, sunIntensity: 0.2, background: 0x081129, zenith: 0x030a1e, ambientSky: 0xa1b2d2, ambientGround: 0x708096, ambientIntensity: 0.9 },
+  { elevation: -0.15, sunColor: 0x46508a, sunIntensity: 0.3, background: 0x2f4a72, zenith: 0x10264c, ambientSky: 0xa8b8e0, ambientGround: 0x7a83a0, ambientIntensity: 0.95 },
+  { elevation: 0, sunColor: 0xff9058, sunIntensity: 1.6, background: 0xde9a78, zenith: 0x2d6196, ambientSky: 0xb2aedb, ambientGround: 0x77686f, ambientIntensity: 1.15 },
+  { elevation: 0.15, sunColor: 0xffbd78, sunIntensity: 2, background: 0xcdb8a8, zenith: 0x3f6fa9, ambientSky: 0xbfcbec, ambientGround: 0x8b8078, ambientIntensity: 1.05 },
+  { elevation: 0.35, sunColor: 0xffdca0, sunIntensity: 2.3, background: 0xa8c1ce, zenith: 0x3f7bb8, ambientSky: 0xc8e0f5, ambientGround: 0xa0937d, ambientIntensity: 0.95 },
+  { elevation: 1, sunColor: 0xffedc4, sunIntensity: 2.6, background: 0x9abac9, zenith: 0x2c78ba, ambientSky: 0xd0e8ff, ambientGround: 0xb3a68a, ambientIntensity: 1.1 },
 ];
 
 /** How far below the horizon the sun needs to sink before the sky is fully "night" —

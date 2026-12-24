@@ -107,20 +107,24 @@ export function groundMaterial(
  * Muted landuse/leisure/landcover palette anchored close to the bare ground tones
  * (groundTone.ts) so parks, woods, yards, fields and rock read as gentle tonal shifts
  * across one continuous landscape rather than sharp patchwork polygons.
+ *
+ * What parts the kinds is temperature, not lightness: open grass leans to the yellow of the
+ * sun on it and woods to the blue of their own shade, so a wood reads as deeper than the
+ * meadow before it at the same tone.
  */
 const LANDUSE_COLORS: Record<string, number> = {
-  park: 0x74886b, garden: 0x73856c, grass: 0x78896d, meadow: 0x7a8a6d, grassland: 0x7b896b,
-  flowerbed: 0x708466, shrubbery: 0x6d7d63,
-  forest: 0x647762, wood: 0x677964, scrub: 0x707e66, heath: 0x7f826a,
-  recreation_ground: 0x75866c, village_green: 0x77896e, dog_park: 0x76876d,
-  cemetery: 0x727e70, grave_yard: 0x727e70, allotments: 0x78846c,
-  orchard: 0x718364, vineyard: 0x778466, farmland: 0x8a896e, farmyard: 0x878273,
-  pitch: 0x6b846b, track: 0x837668, golf_course: 0x718669, playground: 0x7d8571,
+  park: 0x799360, garden: 0x778e63, grass: 0x7f9362, meadow: 0x829562, grassland: 0x859460,
+  flowerbed: 0x768f5b, shrubbery: 0x617e57,
+  forest: 0x587759, wood: 0x5a785a, scrub: 0x657e5b, heath: 0x7f826a,
+  recreation_ground: 0x7a9062, village_green: 0x7c9364, dog_park: 0x7b9163,
+  cemetery: 0x727e70, grave_yard: 0x727e70, allotments: 0x808d63,
+  orchard: 0x798f58, vineyard: 0x828f5b, farmland: 0x918f67, farmyard: 0x878273,
+  pitch: 0x6b846b, track: 0x837668, golf_course: 0x75915e, playground: 0x7d8571,
   swimming_pool: 0x3b9ab2,
   stadium: 0x778073, sports_centre: 0x778073,
-  wetland: 0x6f7c71, marsh: 0x6f7c71, sand: 0x9c9680, beach: 0x9f9984,
+  wetland: 0x66796c, marsh: 0x66796c, sand: 0xa39a79, beach: 0xa69d7d,
   bare_rock: 0x84837e, rock: 0x84837e, scree: 0x83817c, quarry: 0x847f77, brownfield: 0x838076,
-  bog: 0x6f7c71, swamp: 0x6f7c71,
+  bog: 0x66796c, swamp: 0x66796c,
   residential: 0x85867d, suburb: 0x85867d, neighbourhood: 0x85867d, quarter: 0x85867d,
   commercial: 0x84807b, retail: 0x86807b,
   industrial: 0x807f7b, railway: 0x797a77, military: 0x808073,

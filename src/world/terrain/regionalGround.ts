@@ -47,7 +47,7 @@ interface GroundSpec {
 }
 
 const NORDIC: GroundSpec = {
-  open: 0x7c886e, suburb: 0x81867b, city: 0x7a7b77, lawn: 0x758865, lawnShare: 1, wildTufts: 1, leans: {},
+  open: 0x7f8d63, suburb: 0x838873, city: 0x7a7b77, lawn: 0x788d58, lawnShare: 1, wildTufts: 1, leans: {},
 };
 
 const REGIONAL_GROUND: Readonly<Record<Region, GroundSpec>> = {

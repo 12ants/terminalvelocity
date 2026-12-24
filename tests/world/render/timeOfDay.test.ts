@@ -97,7 +97,7 @@ describe('time of day', () => {
     expect(midnight.ambientIntensity).toBeGreaterThanOrEqual(0.9);
     expect(midnight.ambientSkyColor.r).toBeGreaterThan(0.35);
     expect(midnight.ambientGroundColor.r).toBeGreaterThan(0.15);
-    expect(midnight.backgroundColor.getHex()).toBe(0x050a18);
+    expect(midnight.backgroundColor.getHex()).toBe(0x060d22);
   });
 
   it('lights a wall in shade by day with at least a quarter of what its sunlit side gets', () => {

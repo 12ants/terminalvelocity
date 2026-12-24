@@ -22,9 +22,9 @@ const inRegion = <T>(region: Region, read: () => T): T => {
 
 describe('regional ground', () => {
   it('keeps the north as it was', () => {
-    expect(groundToneFor(0, new THREE.Color()).getHex()).toBe(0x7c886e);
+    expect(groundToneFor(0, new THREE.Color()).getHex()).toBe(0x7f8d63);
     expect(groundToneFor(1, new THREE.Color()).getHex()).toBe(0x7a7b77);
-    expect(surfaceUniforms(groundPattern()).uSurfaceLawnColor.value.getHex()).toBe(0x758865);
+    expect(surfaceUniforms(groundPattern()).uSurfaceLawnColor.value.getHex()).toBe(0x788d58);
     expect(surfacePatternFor('meadow').tufts?.density).toBe(1);
   });
 
