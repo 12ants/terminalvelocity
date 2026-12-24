@@ -608,8 +608,10 @@ const MIN_RAILING_RUN = 4;
 
 /** How near the end of a line at a cut `open` is told it is at a joint, metres. A side
  * street's deck is cut at the middle of the road it ends on: not asked there at all, its
- * railing ran three metres out into that road (Tegelbacken). */
-const JOINT_REACH = 0.5;
+ * railing ran three metres out into that road (Tegelbacken). As far as the next deck's
+ * rounded end laps over this one: at 0.5 a deck cut in a bend stood a metre and a half bare
+ * on the outside of it (the ramp at Sickla). */
+const JOINT_REACH = 1.5;
 
 /** How far short of an opening a railing stops, and the shortest piece worth standing there,
  * metres. */
