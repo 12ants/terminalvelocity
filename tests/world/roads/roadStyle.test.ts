@@ -321,7 +321,8 @@ describe('road styling', () => {
     // so a road looked identical at noon and midnight and the car's own shadow — which
     // almost always lands on a road — was invisible.
     expect(ROAD_FRAGMENT_SHADER).not.toContain('uLightDir');
-    expect(ROAD_FRAGMENT_SHADER).toContain('shadeSurface(color, cambered, getShadowMask(), vViewPosition)');
+    expect(ROAD_FRAGMENT_SHADER).toContain('shadeSurface(color, cambered, shadowMask, vViewPosition)');
+    expect(ROAD_FRAGMENT_SHADER).toContain('shadowMask = getShadowMask();');
     expect(ROAD_VERTEX_SHADER).toContain('#include <shadowmap_vertex>');
 
     const material = getOrCreateRoadMaterial('primary', new Map<string, THREE.ShaderMaterial>());

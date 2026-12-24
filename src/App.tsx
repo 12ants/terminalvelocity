@@ -145,7 +145,7 @@ const NEW_GAME_CLOCK_HOURS = 1 / 60;
 const WEATHER_LABELS: Choice<WeatherChoice>[] = [
   { value: 'changing', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'fair', label: 'Fair' },
   { value: 'cloudy', label: 'Cloudy' }, { value: 'mist', label: 'Mist' }, { value: 'overcast', label: 'Overcast' },
-  { value: 'rain', label: 'Rain' },
+  { value: 'rain', label: 'Rain' }, { value: 'clearing', label: 'After rain' },
 ];
 /** How long NEW GAME holds black before the picture fades in. */
 const NEW_GAME_BLACK_HOLD_MS = 4000;

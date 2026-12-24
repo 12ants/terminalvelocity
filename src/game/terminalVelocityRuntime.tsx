@@ -118,6 +118,7 @@ import { propPoseRevision } from '@/world/props/propRegistry';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_EXPOSURE, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createFewLights, FEW_LIGHTS, type FewLights } from '@/world/render/fewLights';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
+import { applyWetness } from '@/world/render/wetness';
 import { createNightLights, type NightLights } from '@/world/render/nightLights';
 import { installProgramGate, type ProgramGate } from '@/world/render/programGate';
 import { createLinkWatch, createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
@@ -129,7 +130,7 @@ import { cloudLight } from '@/world/render/clouds';
 import { createSkyDome } from '@/world/render/sky';
 import { createSkyFog } from '@/world/render/skyFog';
 import { createRain, type Rain } from '@/world/render/rain';
-import { dayCharacter, weatherAt, weatheredFog, weatheredSky, WEATHERS, type Weather, type WeatherChoice } from '@/world/render/weather';
+import { dayCharacter, rainbow, weatherAt, weatheredFog, weatheredSky, WEATHERS, type Weather, type WeatherChoice } from '@/world/render/weather';
 import { castCrowns } from '@/world/terrain/treeCrowns';
 import { installDrawOrder } from '@/world/render/drawOrder';
 import { createRenderBudget } from '@/world/render/renderBudget';
@@ -3127,6 +3128,7 @@ function WorldScene({
       // else in the frame.
       const lighting = lightingFrom(sky);
       world.setSceneLighting(lighting);
+      applyWetness(weather.wet, lighting);
       skyDome.update({
         horizonColor: sky.backgroundColor,
         zenithColor: sky.zenithColor,
@@ -3137,6 +3139,7 @@ function WorldScene({
         sunGlow: sky.sunGlow,
         clouds: cloudLight(sky),
         cover: weather.cover,
+        rainbow: rainbow(weather, sky),
       });
       rain.update(weather.rain, sky.backgroundColor, sky.starVisibility);
       const environmentHours = skyEnvironmentHours(hours);

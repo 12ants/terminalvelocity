@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { DEPTH_BIAS, withGroundSurfacePull, withLogDepthBias } from '@/world/render/depthBias';
 
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
+import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 
 type RoadFamily = 'path' | 'minor' | 'major';
 
@@ -678,6 +679,7 @@ export const ROAD_FRAGMENT_SHADER = `
   uniform vec3 uTunnelLight;
   uniform float uCelShaded;
   uniform vec3 uStructureColor;
+  uniform float uWetGloss;
   // Declared directly (not via the <fog_pars_fragment> chunk) — the chunk's
   // conditionally-declared uniforms were being dropped from this program's
   // active-uniform list, which crashes WebGLRenderer's per-frame fog refresh.
@@ -699,8 +701,7 @@ export const ROAD_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}
-
+${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}
   float roadHash(vec2 p) {
     vec2 wrapped = fract(p * vec2(127.31, 311.7));
     wrapped += dot(wrapped, wrapped + 41.17);
@@ -905,11 +906,22 @@ ${SCENE_LIGHTING_PARS_GLSL}
     // Cross-fall: tilt the normal toward the crown, away from whichever kerb this
     // fragment is nearer. See ROAD_CAMBER.
     vec3 cambered = normalize(vWorldNormal - vRoadSide * (vRoadUV.y * uCamber));
+    // Rain darkens a road and leaves water in its hollows. Not in a tube, nor on a deck's
+    // walls and underside.
+    float wetness = 0.0;
+    float puddle = 0.0;
+    if (uWetness > 0.0) {
+      wetness = (1.0 - structure) * (1.0 - uInTunnel);
+      puddle = wetPuddle(vWorldPosition.xz) * wetness * uWetGloss;
+      color *= mix(1.0, wetTint(puddle), wetness);
+    }
+    float shadowMask = 1.0;
+    if (uInTunnel < 0.5) shadowMask = getShadowMask();
     vec3 litColor = uInTunnel > 0.5
       ? color * uTunnelLight
       : (uCelShaded > 0.5
-          ? shadeSurfaceCel(color, cambered, getShadowMask(), vViewPosition)
-          : shadeSurface(color, cambered, getShadowMask(), vViewPosition));
+          ? shadeSurfaceCel(color, cambered, shadowMask, vViewPosition)
+          : shadeSurface(color, cambered, shadowMask, vViewPosition));
     // What lights a soffit by day is the sunlit ground round the bridge, which the
     // hemisphere's fixed ground colour stands for far too darkly: a concrete underside came
     // out black at noon. A share of the sun the ground throws back up, to the faces turned
@@ -948,6 +960,7 @@ ${SCENE_LIGHTING_PARS_GLSL}
     vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
     float grazing = pow(1.0 - clamp(dot(viewDirection, cambered), 0.0, 1.0), 5.0);
     color += uSkyColor * uAmbientIntensity * grazing * 0.09 * uWear * (1.0 - uInTunnel);
+    if (wetness > 0.0) color += wetness * wetShine(vWorldPosition, cambered, viewDirection, uWetGloss, puddle, shadowMask);
 
     // A deck writes depth (see getOrCreateRoadMaterial's 'elevated' variant), and a depth
     // write happens whatever the fragment's alpha is — so the see-through fringe the tip
@@ -1047,6 +1060,8 @@ export function getOrCreateRoadMaterial(
       // Paths are a worn line through grass, not a built carriageway — nothing crowned
       // them, so they stay flat. `wear` already means "is this a paved surface".
       uCamber: { value: ROAD_CAMBER * style.wear },
+      // Asphalt shines most; a gravel path drinks the rain, and paint lies on wet asphalt.
+      uWetGloss: { value: styleKey === 'paint' || style.wear > 0 ? 1 : style.slabs || style.cobble || style.planks ? WET_GLOSS.paved : WET_GLOSS.soil },
       // Only the depth-writing deck variant clips; a ground ribbon keeps its full soft
       // fade because nothing it writes can occlude anything. See the fragment shader.
       // Paint on a deck is laid over it like paint on the ground: it writes no depth, so
@@ -1092,6 +1107,8 @@ export function getOrCreateRoadMaterial(
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  // Put in after the merge above, which copies: these are the one shared set.
+  Object.assign(material.uniforms, WET_UNIFORMS);
   materialsMap.set(fullCacheKey, material);
   return material;
 }

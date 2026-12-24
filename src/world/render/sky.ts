@@ -36,6 +36,7 @@ export const SKY_FRAGMENT_SHADER = `
   uniform vec3 uSunDirection;
   uniform vec3 uSunColor;
   uniform float uSunGlow;
+  uniform float uRainbow;
 
   varying vec3 vDir;
 
@@ -102,6 +103,16 @@ ${CLOUD_GLSL}
 
     color = cloudsOver(dir, color, uHorizonColor);
 
+    // The rainbow, in front of the clouds, where the rain it stands in is: red outside at
+    // 42 degrees round the point opposite the sun, violet inside, and the sky a little
+    // paler within it. Broader than a real one, which is thinner than a pixel of the PS2 look.
+    if (uRainbow > 0.0 && dir.y > 0.0) {
+      float across = (degrees(acos(clamp(-sunMu, -1.0, 1.0))) - 38.0) / 4.5;
+      vec3 bands = max(vec3(0.0), 1.0 - abs(vec3(across) - vec3(0.8, 0.5, 0.22)) / vec3(0.24, 0.26, 0.24));
+      color += (bands * 0.25 + 0.035 * step(across, 0.5) * smoothstep(-6.0, 0.4, across))
+        * uRainbow * smoothstep(0.0, 0.06, dir.y);
+    }
+
     gl_FragColor = vec4(color, 1.0);
 
     // The renderer tone-maps and sRGB-encodes every built-in material in the frame;
@@ -131,6 +142,8 @@ interface SkyDomeState {
   clouds: CloudLight;
   /** How closed the sky is, 0..1 (Weather.cover). */
   cover: number;
+  /** How strong a rainbow stands opposite the sun, 0..1. */
+  rainbow: number;
 }
 
 interface SkyDome {
@@ -155,6 +168,7 @@ export function createSkyDome(): SkyDome {
       uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
       uSunColor: { value: new THREE.Color(0xfff0cf) },
       uSunGlow: { value: 0 },
+      uRainbow: { value: 0 },
       uCloudMap: { value: cloudMap },
       uCloudDrift: { value: new THREE.Vector4() },
       uCloudLit: { value: new THREE.Color(0xffffff) },
@@ -195,7 +209,7 @@ export function createSkyDome(): SkyDome {
 
   return {
     object: mesh,
-    update({ horizonColor, zenithColor, starVisibility, moonDirection, sunDirection, sunColor, sunGlow, clouds, cover }) {
+    update({ horizonColor, zenithColor, starVisibility, moonDirection, sunDirection, sunColor, sunGlow, clouds, cover, rainbow }) {
       (material.uniforms.uHorizonColor.value as THREE.Color).copy(horizonColor);
       (material.uniforms.uZenithColor.value as THREE.Color).copy(zenithColor);
       material.uniforms.uStarVisibility.value = starVisibility;
@@ -207,6 +221,7 @@ export function createSkyDome(): SkyDome {
       (material.uniforms.uCloudShade.value as THREE.Color).copy(clouds.shade);
       (material.uniforms.uCloudLightDirection.value as THREE.Vector3).copy(clouds.direction);
       material.uniforms.uCloudEdge.value = cloudEdge(cover);
+      material.uniforms.uRainbow.value = rainbow;
     },
     setAnimationTime(seconds) {
       cloudDrift(seconds, material.uniforms.uCloudDrift.value as THREE.Vector4);
