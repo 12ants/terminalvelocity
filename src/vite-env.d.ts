@@ -5,7 +5,7 @@ declare const __BUILD_TIME__: string;
 
 /** The file of surfaces planned at deploy, under /worldcache/areas/, or null without one
  * (build-meta.ts). */
-declare const __SURFACE_BAKE__: string | null;
+declare const __SURFACE_BAKE__: { title: string; intro: string } | null;
 
 interface ImportMetaEnv {
   /** The Apinator app key and cluster multiplayer connects to; see multiplayerConfig.ts

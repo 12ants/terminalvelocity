@@ -120,17 +120,19 @@ function fingerprint(scene, world, layer = null) {
 
 async function benchShipped(server, root, runs) {
   const load = (module) => server.ssrLoadModule(module);
-  const { START_LOCATION } = await load('/src/game/config.ts');
+  const { START_PLACE, START_LOCATION } = await load('/src/game/config.ts');
+  const { lngLatToLocal } = await load('/src/world/geo.ts');
+  const anchor = lngLatToLocal(START_LOCATION, START_PLACE);
   const { createThreeWorld } = await load('/src/world/threeWorld.ts');
   const { openSurfaceBake } = await load('/src/world/roads/surfaceBake.ts');
   const areas = resolve(root, 'vendor/worldcache/areas');
-  const { entries, surfaces } = JSON.parse(await readFile(resolve(areas, 'manifest.json'), 'utf8'));
+  const { starts, surfaces } = JSON.parse(await readFile(resolve(areas, 'manifest.json'), 'utf8'));
   if (!surfaces) throw new Error('No surfaces planned ahead: run `pnpm build:release` first');
-  const shipped = await shippedWorld(load, JSON.parse(await readFile(resolve(areas, entries[0].file), 'utf8')), START_LOCATION);
+  const shipped = await shippedWorld(load, JSON.parse(await readFile(resolve(areas, starts.title), 'utf8')), START_PLACE);
   if (!shipped) throw new Error('No ground for the start area');
-  const text = await readFile(resolve(areas, surfaces.file), 'utf8');
+  const text = await readFile(resolve(areas, surfaces.title), 'utf8');
   // A bake of another place builds the same world, only planned live: equal fingerprints, no gain.
-  if (JSON.parse(text).landuse?.areaId !== shipped.data.areaId) throw new Error(`${surfaces.file} was not planned from ${entries[0].file}`);
+  if (JSON.parse(text).landuse?.areaId !== shipped.data.areaId) throw new Error(`${surfaces.title} was not planned from ${starts.title}`);
   for (let run = 1; run <= runs; run += 1) {
     const prints = [];
     // Turn about, so neither always has the warmer JIT.
@@ -138,7 +140,7 @@ async function benchShipped(server, root, runs) {
       const scene = shipped.createScene();
       const world = createThreeWorld(scene);
       world.setRenderOptions(shipped.settings);
-      world.setAnchor(0, 0);
+      world.setAnchor(anchor.x, anchor.z);
       const started = performance.now();
       if (baked) world.setSurfaceBake(openSurfaceBake(JSON.parse(text)));
       world.replace(shipped.data, { incremental: true });

@@ -2,6 +2,10 @@
 
 Part of the [progress folder](README.md). 
 
+- The title, road trips and rooms start on open grass on Djurgården, `START_PLACE`
+  (18.13032, 59.3266), since 2026-12-24. NEW GAME's bus still leaves from Nacka, which is
+  still the origin, and reloads the page into its own world. See
+  `docs/logs/2026-12-24-start-on-djurgarden.md`.
 - Anywhere in the world (2026-11-17): the title's MAP and the map in play take a place
   anywhere on the globe, walking, driving or flying. Every LocalPoint is measured from
   `WORLD_ORIGIN` (`game/worldOrigin.ts`), chosen once per page: `START_LOCATION` within

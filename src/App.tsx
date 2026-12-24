@@ -37,7 +37,7 @@ import { formatClock } from '@/game/formatClock';
 const OverMap = lazy(async () => ({ default: (await import('@/ui/components/OverMap')).OverMap }));
 const BusOverMap = lazy(async () => ({ default: (await import('@/ui/components/BusOverMap')).BusOverMap }));
 import type { LngLat, LocalPoint } from '@/world/types';
-import { START_LOCATION, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
+import { START_LOCATION, START_PLACE, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
 import { AT_HOME, WORLD_ORIGIN, isFarFrom } from '@/game/worldOrigin';
 import { lngLatToLocal } from '@/world/geo';
 import { WorldInspectorPanel } from '@/ui/components/WorldInspectorPanel';
@@ -231,6 +231,7 @@ export default function App() {
     return straightToIntro ? { ...loaded, timeOfDay: NEW_GAME_CLOCK_HOURS } : loaded;
   });
   const straightToIntroRef = useRef(straightToIntro);
+  const resumeAtBootRef = useRef(resume !== null);
   const startupSourceRef = useRef(source);
   const startupRenderOptionsRef = useRef(renderOptions);
   const startupSettingsRef = useRef(settings);
@@ -726,6 +727,11 @@ export default function App() {
       // The intro is NEW GAME's: held back for the title screen, and for a load's resume,
       // which goes straight to the saved place. Only START OVER's reload boards it at once.
       deferOpeningRide: !straightToIntroRef.current,
+      // The title opens on Djurgården. The intro's own page starts where its bus leaves, but
+      // a room rides no bus, and everyone in it starts at the one place. A load's resume
+      // is on its way somewhere else, from the origin.
+      startPlace: AT_HOME && !resumeAtBootRef.current && (!straightToIntroRef.current || multiplayerSessionRef.current)
+        ? START_PLACE : undefined,
     });
     runtimeRef.current = runtime;
     runtime.setEnterButton(enterButtonRef.current);
@@ -1160,9 +1166,15 @@ export default function App() {
    * by themselves some seconds after the camera has come in (openingSeat.ts). */
   const wakeUp = useCallback(() => chooseCamera(OPENING_RELEASE_CAMERA), [chooseCamera]);
 
-  /** NEW GAME with nothing to erase: the bus intro, which nothing else plays. Back on the
-   * title from the intro's own TITLE SCREEN, the film is already holding: back to it. */
+  /** NEW GAME with nothing to erase: the bus intro, which nothing else plays. It leaves from
+   * Nacka and the title's world is Djurgården's, so the page reloads into it. Not for a room,
+   * which has no intro and starts where the title is, nor back on the title from the
+   * intro's own TITLE SCREEN, where the film is already holding: back to it. */
   const startIntro = useCallback(() => {
+    if (!openingHeldRef.current && !multiplayerSessionRef.current && markStraightToIntro(sessionStorage)) {
+      window.location.reload();
+      return;
+    }
     if (!(openingHeldRef.current || runtimeRef.current?.startOpeningRide())) return;
     setTitleOpen(false);
     beginNewGame();
@@ -1561,9 +1573,9 @@ export default function App() {
       {onTitle && activeOverlay !== 'world' && !titleMapOpen ? (
         <TitleScreen
           ready={openingHeld || worldShown}
-          hasProgress={hasSavedProgress}
-          onStartIntro={startIntro}
-          onStartOver={startNewGame}
+          // A new game that reloads has no use for the world behind the title.
+          newGameReady={openingHeld || worldShown || hasSavedProgress || !multiplayerRoom}
+          onNewGame={hasSavedProgress ? startNewGame : startIntro}
           saveSlots={saveSlots}
           onLoadGame={loadGame}
           autosave={autosave}
