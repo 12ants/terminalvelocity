@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createRailCorridorTest, hasBallastBed, railAsRoad, railCorridorWidth, railGauge } from '@/world/rails/railStyle';
+import { createRailCorridorTest, createTrackCrossingTest, hasBallastBed, railAsRoad, railCorridorWidth, railGauge } from '@/world/rails/railStyle';
 import type { WorldRailway } from '@/world/types';
 
 const rail = (kind: string, patch: Partial<WorldRailway> = {}): WorldRailway => ({
@@ -45,5 +45,17 @@ describe('createRailCorridorTest', () => {
 
   it('is never on a track with no lines', () => {
     expect(createRailCorridorTest([])(0, 0)).toBe(false);
+  });
+
+  it('tells a road that crosses a track near a point from one that runs along it', () => {
+    const crosses = createTrackCrossingTest([rail('subway')]);
+    const over = { points: [{ x: -30, z: 40 }, { x: 30, z: 44 }] };
+    const along = { points: [{ x: 5, z: 0 }, { x: 5, z: 100 }] };
+    expect(crosses([over], 2, 38)).toBe(true);
+    expect(crosses([along], 2, 38)).toBe(false);
+    expect(crosses([along, over], 2, 38)).toBe(true);
+    // The same road, further along the track than its crossing is wide.
+    expect(crosses([over], 2, 70)).toBe(false);
+    expect(createTrackCrossingTest([])([over], 2, 38)).toBe(false);
   });
 });
