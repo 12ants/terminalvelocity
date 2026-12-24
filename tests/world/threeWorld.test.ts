@@ -2376,13 +2376,13 @@ describe('Three.js world geometry', () => {
   it('spends the facade cap on whole buildings nearest-first and boxes the rest, never a roof over missing walls', () => {
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);
-    // Performance tier at the lowest budget caps facades at round(600 * 0.35) = 210
-    // instances. Three 100-sided footprints at increasing distance: the first two fit
-    // (200 walls), the third would not.
+    // Performance tier at the lowest budget caps facades at round(400 * 0.35) = 140
+    // instances. Three 60-sided footprints at increasing distance: the first two fit
+    // (120 walls), the third would not.
     world.setRenderOptions(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
     world.setRenderBudgetScale(0.35);
-    const polygon = (centerX: number) => Array.from({ length: 100 }, (_, index) => {
-      const angle = (index / 100) * Math.PI * 2;
+    const polygon = (centerX: number) => Array.from({ length: 60 }, (_, index) => {
+      const angle = (index / 60) * Math.PI * 2;
       return { x: centerX + Math.cos(angle) * 6, z: Math.sin(angle) * 6 };
     });
     const data = worldData('maplibre');
@@ -2397,7 +2397,7 @@ describe('Three.js world geometry', () => {
       const records = child.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
       for (const record of records.slice(0, child.count)) facadeOwners.set(record.id, (facadeOwners.get(record.id) ?? 0) + 1);
     });
-    expect(facadeOwners).toEqual(new Map([['round-10', 100], ['round-30', 100]]));
+    expect(facadeOwners).toEqual(new Map([['round-10', 60], ['round-30', 60]]));
     // The rest drawn as the skyline draws them, in one mesh that still names each building.
     const fallback = scene.getObjectByName('world:buildings:fallback') as THREE.Mesh;
     const faceRecords = fallback.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
@@ -4231,13 +4231,13 @@ describe('Three.js world geometry', () => {
     it('draws a nearby building in full and a distant one as skyline, never both and never neither', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      // The PS2 look's near tier reaches 96m to a cell's nearest point, its skyline 600m.
-      world.replace(worldOf(block('near', 20), block('far', 600), block('beyond', 1_100)));
+      // The PS2 look's near tier reaches 96m to a cell's nearest point, its skyline 450m.
+      world.replace(worldOf(block('near', 20), block('far', 450), block('beyond', 1_100)));
 
       expect(roofOf(scene, 'near')).toBeDefined();
       expect(skylineCovers(scene, 20, 0)).toBe(false);
       expect(roofOf(scene, 'far')).toBeUndefined();
-      expect(skylineCovers(scene, 600, 0)).toBe(true);
+      expect(skylineCovers(scene, 450, 0)).toBe(true);
       expect(roofOf(scene, 'beyond')).toBeUndefined();
       expect(skylineCovers(scene, 1_100, 0)).toBe(false);
     });
@@ -4245,7 +4245,7 @@ describe('Three.js world geometry', () => {
     it('dissolves the near tier into the skyline across a band inside its edge, once the edge has its skyline', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('near', 20), block('edge', 150, 100), block('far', 600)));
+      world.replace(worldOf(block('near', 20), block('edge', 150, 100), block('far', 450)));
       const roof = roofOf(scene, 'near') as THREE.Mesh;
       const roofMaterial = roof.material as THREE.Material;
       expect(roofMaterial.customProgramCacheKey()).toContain('lodFade');
@@ -4267,7 +4267,7 @@ describe('Three.js world geometry', () => {
       expect(sides.some((uniforms) => uniforms.uLodSide.value === 0)).toBe(true);
       // Never both and never neither, pixel for pixel: the near building is inside the band.
       expect(skylineCovers(scene, 20, 0)).toBe(false);
-      expect(skylineCovers(scene, 600, 0)).toBe(true);
+      expect(skylineCovers(scene, 450, 0)).toBe(true);
     });
 
     it('matches each building\'s own facade window grid in both Matched and Simple skyline modes', () => {
@@ -4275,13 +4275,13 @@ describe('Three.js world geometry', () => {
         const scene = new THREE.Scene();
         const world = createThreeWorld(scene);
         world.setRenderOptions({ ...TEST_RENDER_OPTIONS, distantBuildings });
-        world.replace(worldOf(block('far', 600, 0, 30)));
+        world.replace(worldOf(block('far', 450, 0, 30)));
         const [mesh] = skylineMeshes(scene);
         const grid = mesh.geometry.getAttribute('aSkyGrid');
         const windows = mesh.geometry.getAttribute('aSkyWindow');
         return { columns: grid.getZ(0), rows: grid.getW(0), spacingX: windows.getZ(0), spacingY: windows.getW(0) };
       };
-      const record = buildFacadeRecord(block('far', 600, 0, 30))!;
+      const record = buildFacadeRecord(block('far', 450, 0, 30))!;
       const wall = record.walls[0];
       const matched = gridOf('matched');
       expect([matched.columns, matched.rows]).toEqual([wall.layout.columns, wall.layout.rows]);
@@ -4396,7 +4396,7 @@ describe('Three.js world geometry', () => {
     it('casts no shadow from the skyline and lights its windows by the hour', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('far', 600)));
+      world.replace(worldOf(block('far', 450)));
       const [mesh] = skylineMeshes(scene);
       expect(mesh.castShadow).toBe(false);
       // Lit as the facades are, from the same hour (applySceneLighting).
@@ -4449,19 +4449,19 @@ describe('Three.js world geometry', () => {
     it('keeps a cell\'s skyline on screen until the near tier that replaces it is committed', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      const data = worldOf(block('far', 600));
+      const data = worldOf(block('far', 450));
       for (let index = 0; index < 120; index += 1) data.buildings.push(block(`row-${index}`, 560 + (index % 10) * 6, 20 + Math.floor(index / 10) * 9, 9));
       world.replace(data);
-      expect(skylineCovers(scene, 600, 0)).toBe(true);
+      expect(skylineCovers(scene, 450, 0)).toBe(true);
 
-      world.setAnchor(600, 0);
+      world.setAnchor(450, 0);
       world.updateVisibleBuildings({ incremental: true });
       expect(world.pump(0)).toBe(true);
-      expect(skylineCovers(scene, 600, 0)).toBe(true);
+      expect(skylineCovers(scene, 450, 0)).toBe(true);
       expect(roofOf(scene, 'far')).toBeUndefined();
       while (world.pump(1)) { /* until the layer is committed */ }
       expect(roofOf(scene, 'far')).toBeDefined();
-      expect(skylineCovers(scene, 600, 0)).toBe(false);
+      expect(skylineCovers(scene, 450, 0)).toBe(false);
     });
 
     it('draws the cells a streamed snapshot brings in before its world build commits, not just its colliders', () => {
@@ -4489,28 +4489,28 @@ describe('Three.js world geometry', () => {
     it('keeps a built skyline cell across a snapshot with the same buildings in it, and redoes it where they changed', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('a', 400), block('b', 600)));
+      world.replace(worldOf(block('a', 300), block('b', 450)));
       const before = new Map(skylineMeshes(scene).map((mesh) => [mesh.name, mesh]));
 
-      world.replace(worldOf(block('a', 400), block('c', 600, 30)));
+      world.replace(worldOf(block('a', 300), block('c', 450, 30)));
       const after = new Map(skylineMeshes(scene).map((mesh) => [mesh.name, mesh]));
       const cellOf = (x: number) => `world:skyline:${Math.floor(x / 128)}:0`;
-      expect(after.get(cellOf(400))).toBe(before.get(cellOf(400)));
-      expect(after.get(cellOf(600))).toBeDefined();
-      expect(after.get(cellOf(600))).not.toBe(before.get(cellOf(600)));
-      expect(skylineCovers(scene, 600, 30)).toBe(true);
+      expect(after.get(cellOf(300))).toBe(before.get(cellOf(300)));
+      expect(after.get(cellOf(450))).toBeDefined();
+      expect(after.get(cellOf(450))).not.toBe(before.get(cellOf(450)));
+      expect(skylineCovers(scene, 450, 30)).toBe(true);
     });
 
     it('builds the skyline in what is left of the frame once the world itself is built', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('near', 20), block('far', 600), block('farther', -600)), { incremental: true });
+      world.replace(worldOf(block('near', 20), block('far', 450), block('farther', -450)), { incremental: true });
       // A spent budget: the pump that finishes the world builds one cell and no more.
       while (world.pump(0)) { /* the world first */ }
       expect(world.skylinePending()).toBeGreaterThan(0);
       while (world.skylinePending()) world.pump(0);
-      expect(skylineCovers(scene, 600, 0)).toBe(true);
-      expect(skylineCovers(scene, -600, 0)).toBe(true);
+      expect(skylineCovers(scene, 450, 0)).toBe(true);
+      expect(skylineCovers(scene, -450, 0)).toBe(true);
     });
 
     it('renders missing skyline cells for a newly entered queued snapshot before surfaces finish', () => {
@@ -4548,16 +4548,16 @@ describe('Three.js world geometry', () => {
 
       // Its roads reach 1200 m from the origin: the far block stands past them.
       world.setAnchor(1_000, 0);
-      const next = worldOf(block('start', 20), block('close', 1_040), block('far', 1_600));
+      const next = worldOf(block('start', 20), block('close', 1_040), block('far', 1_450));
       next.roads.push(road('here', 0), road('there', 1_500));
       const revision = world.revision();
       world.replace(next, { incremental: true, queue: true });
       while (world.revision() === revision) {
         world.pump(1);
-        if (world.revision() === revision) expect(skylineCovers(scene, 1_600, 0)).toBe(false);
+        if (world.revision() === revision) expect(skylineCovers(scene, 1_450, 0)).toBe(false);
       }
       while (world.pump(1_000) || world.skylinePending()) { /* the buildings, then the rest */ }
-      expect(skylineCovers(scene, 1_600, 0)).toBe(true);
+      expect(skylineCovers(scene, 1_450, 0)).toBe(true);
     });
 
     it('shows a teleport\'s roads before any of its buildings, the nearest included', () => {
@@ -4645,7 +4645,7 @@ describe('Three.js world geometry', () => {
     it('draws no skyline when both the box style and facades are off', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('far', 600)));
+      world.replace(worldOf(block('far', 450)));
       expect(skylineMeshes(scene)).toHaveLength(1);
       world.setRenderOptions({ ...TEST_RENDER_OPTIONS, buildings: false, facades: false });
       expect(skylineMeshes(scene)).toHaveLength(0);
