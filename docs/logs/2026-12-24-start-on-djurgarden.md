@@ -47,5 +47,13 @@ the title's and the intro's, and the page picks by the flag NEW GAME leaves.
 ## Verification
 
 ```
-RESULTS
+eslint .            # 0 errors
+tsc --noEmit        # clean
+vitest run          # 383 files, 4,398 passed, 3 skipped, with main merged in
+playwright @lean    # 11 passed
+start-screen (first two), opening-cinematic (NEW GAME), load-path, stamina-save,
+ball-form, nearby-panel   # passed
+bench-world-build --shipped   # planned at deploy 1.27-1.42 s, live 1.53-2.44 s, same world
 ```
+
+The full Playwright suite was not run.
