@@ -155,6 +155,25 @@ export function applyGroundSurfacePull<T extends THREE.Material>(material: T): T
   return material;
 }
 
+/** What a patch of shade on the open ground is pulled by: between landuse (LANDUSE_PULL),
+ * which it has to lie over, and the roads and pavements, which it has to go under. */
+const GROUND_SHADE_PULL = { fraction: 0.0013, cap: 0.045, pixels: 1.08 } as const;
+
+/** applyGroundSurfacePull for a patch of shade on the ground (a tree's roots). */
+export function applyGroundShadePull<T extends THREE.Material>(material: T): T {
+  material.onBeforeCompile = (shader) => {
+    if (!shader.fragmentShader.includes(FRAGMENT_HOOK)) {
+      throw new Error('applyGroundShadePull needs a fragment shader that includes logdepthbuf_fragment');
+    }
+    const { fraction, cap, pixels } = GROUND_SHADE_PULL;
+    shader.fragmentShader = shader.fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
+      `min(vFragDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)})`, pixels.toFixed(4),
+    ));
+  };
+  material.customProgramCacheKey = () => 'groundShadePull';
+  return material;
+}
+
 /**
  * Rewrites a shader source of ours to carry the bias. The source has to already include
  * `logdepthbuf_vertex`; without it there is no depth for the bias to apply to and this

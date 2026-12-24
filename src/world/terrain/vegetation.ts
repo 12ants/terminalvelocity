@@ -41,6 +41,10 @@ export interface TreePlacement {
   yaw: number;
   /** 0..1 position within the foliage palette, so a stand of trees is not one colour. */
   tint: number;
+  /** The ground's rise a metre along x and along z, for the shade at its roots to lie on.
+   * Asked only for the trees near the player; absent, level. */
+  slopeX?: number;
+  slopeZ?: number;
 }
 
 interface Species {
@@ -79,12 +83,12 @@ export const MAX_TREE_DENSITY_SCALE = 2;
 
 /**
  * What the table's densities are thinned by, for every kind. The real counts per hectare
- * read as a wall from the ground and put the most instances into every shadow pass; a
- * third fewer still reads as the same wood, and the scatter, the instance buffers and the
- * shadow casters all shrink with it. Taken off `share` rather than the table, so the
+ * read as a wall from the ground and put the most instances into every shadow pass; about
+ * half still reads as the same wood. It was 0.38 while every tree was drawn at two hundred
+ * triangles; since 2026-12-24 they are half that near the player and about ten past it. Taken off `share` rather than the table, so the
  * scatter grid (GRID_SPACING) and the minimum gap between two trunks do not move.
  */
-const TREE_DENSITY_FACTOR = 0.38;
+const TREE_DENSITY_FACTOR = 0.55;
 
 /**
  * Each crown's vertical place in its tree, as fractions of the tree's height: a spruce's

@@ -219,8 +219,9 @@ a `logs/` entry.
 - Artworks and trees (2026-12-23, `docs/logs/2026-12-23-artworks-and-trees.md`), still open:
   - **Murals and indoor art**: an artwork point inside a building draws nothing. One within a
     step of an outside wall could be a painted panel on it.
-  - **Far trees are drawn in full.** A cruder crown past a hundred metres or so would pay for
-    the finer near ones.
+  - ~~**Far trees are drawn in full.**~~ Done 2026-12-24 (`logs/2026-12-24-trees-to-the-haze.md`).
+    Still open: a far tree is not cleared for a lamp or bench, so a few vanish as the player
+    nears them, and none of this is timed on a phone.
   - Nothing measured on a GPU.
 
 - Roofs and spires (2026-12-24, `docs/logs/2026-12-24-roofs-and-spires.md`), still open:

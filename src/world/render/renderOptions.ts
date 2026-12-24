@@ -357,9 +357,9 @@ export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: Re
  * ground, landuse and roads in view are most of a frame's vertices, and each 100 m the fog
  * comes in drops a band of them out of every frame. */
 export const RENDER_QUALITY = {
-  performance: { pixelRatio: 1, facadeInstances: 600, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 700 },
-  balanced: { pixelRatio: 1.5, facadeInstances: 2_200, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 2_000 },
-  high: { pixelRatio: 2, facadeInstances: 4_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 3_500 },
+  performance: { pixelRatio: 1, facadeInstances: 600, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 2_200 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 2_200, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 5_000 },
+  high: { pixelRatio: 2, facadeInstances: 4_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 8_000 },
 } as const;
 
 /** The tier whose distance each ViewDistance is. */
@@ -457,6 +457,11 @@ export const RETRO_SKYLINE_DISTANCE = 600;
  * pop-in a player sees, while the frame time it saved was small next to the facade cap's;
  * the cap and the resolution still go all the way down. */
 const MIN_DISTANCE_SCALE = 0.75;
+
+/** The lowest the budget pulls the tree count to, as a fraction of the tier's. Most of them
+ * are the far trees' ten or so triangles (treeMeshes.ts), and a third of the count left a
+ * phone's hills bare. */
+const MIN_TREE_SCALE = 0.6;
 
 /** Share of the building distance within which buildings are drawn in full, by the Full
  * facades option: facades, a roof each, shadows and doorsteps. Past it they are the
@@ -611,7 +616,7 @@ export function resolveEffectiveRenderQuality(
     // Not scaled by the budget: the lamps are baked light, one instanced draw, and a
     // street going dark as the frame rate dips is the wrong thing to give up.
     streetLightInstances: options.streetLights ? tier.streetLightInstances : 0,
-    treeInstances: Math.max(0, Math.round(tier.treeInstances * scale)),
+    treeInstances: Math.round(tier.treeInstances * Math.max(MIN_TREE_SCALE, scale)),
     secondaryDetails: options.facadeDetails && scale >= 0.6,
     cinematicMaterials: options.cinematicMaterials,
     lampLightTexel: options.lampLight === 'off' ? 0 : LAMP_LIGHT_TEXEL[options.lampLight],
