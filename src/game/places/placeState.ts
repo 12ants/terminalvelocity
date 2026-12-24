@@ -155,7 +155,7 @@ const LINES: Record<Exclude<PlaceSpotKind, 'door' | 'lights'>, readonly string[]
     'A stack of paper hats. Nobody coming back for them.',
   ],
   pump: [
-    'Dry. The tanks are empty.',
+    'Dry. This one is empty.',
     'The nozzle clicks. Nothing comes.',
     'The screen is dead. So is the pump.',
   ],
@@ -233,6 +233,45 @@ export function spotLoot(id: string, kind: PlaceKind, spot: PlaceSpot): { stacks
   return null;
 }
 
+/** Where a station's gas is certain to be: its first pump, or with no forecourt its shelves,
+ * or its till. A player who limps in on a dry tank must not leave as they came. */
+function sureGasSpot(layout: PlaceLayout): PlaceSpot | null {
+  for (const kind of ['pump', 'shelves', 'till'] as const) {
+    const spot = layout.spots.find((candidate) => candidate.kind === kind);
+    if (spot) return spot;
+  }
+  return null;
+}
+/** The chance of any other pump having some left, and of a can on a shelf elsewhere. */
+const PUMP_GAS_CHANCE = 0.45;
+const SHELF_GAS_CHANCE = 0.03;
+
+/** The gas in a spot: cans filled at a station's pumps, and once in a while one on a shelf
+ * in a shop or a diner. As fixed as the rest of the loot. */
+export function gasLoot(id: string, kind: PlaceKind, spot: PlaceSpot, layout: PlaceLayout): { stacks: ItemStack[]; line: string } | null {
+  const roll = hash(`${id}:${spot.id}`, 11);
+  if (kind === 'fuel') {
+    if (sureGasSpot(layout)?.id === spot.id) {
+      return {
+        stacks: [{ item: 'gas-can', count: 2 }],
+        line: spot.kind === 'pump' ? 'The pump coughs, and runs. Two cans full.' : 'Two gas cans in the corner. Both full.',
+      };
+    }
+    if (spot.kind !== 'pump' || roll >= PUMP_GAS_CHANCE) return null;
+    return { stacks: [{ item: 'gas-can', count: 1 }], line: 'A trickle, and then nothing. One can full.' };
+  }
+  if (spot.kind !== 'shelves' || roll >= SHELF_GAS_CHANCE) return null;
+  return { stacks: [{ item: 'gas-can', count: 1 }], line: 'A gas can on the bottom shelf. It sloshes.' };
+}
+
+/** Everything a spot holds besides its place's find. */
+function spotHoldings(id: string, kind: PlaceKind, spot: PlaceSpot, layout: PlaceLayout) {
+  const gas = gasLoot(id, kind, spot, layout);
+  const loot = spotLoot(id, kind, spot);
+  if (!gas || !loot) return gas ?? loot;
+  return { stacks: [...gas.stacks, ...loot.stacks], line: `${gas.line} ${loot.line}` };
+}
+
 /** Puts what was found in the player's pockets, all of it or none: whether it went in. */
 export type TakeItems = (stacks: readonly ItemStack[]) => boolean;
 
@@ -281,7 +320,7 @@ export function pressSpot(
     // The find's spot keeps whatever else it holds too, handed over with the find: a diner's
     // kitchen is both where its cola is and the one place a shotgun can be, and a find spot
     // that rolled nothing else left the shotgun nowhere to be found.
-    const extra = spotLoot(id, kind, spot);
+    const extra = spotHoldings(id, kind, spot, layout);
     const stacks = [{ item: find.item, count: 1 }, ...(extra?.stacks ?? [])];
     if (!take(stacks)) return { line: NO_ROOM, took: NOTHING };
     state.found = true;
@@ -289,7 +328,7 @@ export function pressSpot(
     return { line: extra ? `${find.line} ${extra.line}` : find.line, took: stacks };
   }
   if (again) return { line: 'Nothing else here.', took: NOTHING };
-  const loot = spotLoot(id, kind, spot);
+  const loot = spotHoldings(id, kind, spot, layout);
   if (loot) {
     if (!take(loot.stacks)) return { line: NO_ROOM, took: NOTHING };
     state.searched.add(spot.id);

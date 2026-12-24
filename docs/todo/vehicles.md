@@ -14,6 +14,15 @@ a `logs/` entry.
   canvas, so it cannot simply be on).
 - Spawned vehicles are not saved across a reload.
 
+## Gas (2026-12-24)
+
+- The rates and tank sizes (`fuel.ts`) are worked out, not played: tune them on a phone.
+- Tanks are not saved across a reload, as the vehicles are not, and are not shared in
+  multiplayer. A can taken from a parked car is remembered only until the page reloads.
+- Gas already searched for in an older save's stations is not there: their pumps read tried.
+- A parked car that streams out and back has its first tank again.
+- Auto drive does not look at the gauge before it sets off.
+
 ## Ambient parked cars
 
 - **The car-park box cars are not drivable.** The `world:parked-cars` instances

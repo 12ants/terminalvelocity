@@ -14,6 +14,7 @@ export const START_MODES: ReadonlyArray<{ id: StartMode; label: string }> = [
 /** The vehicle each start parks and boards there, none on foot. */
 export const START_MODE_VEHICLE: Readonly<Record<StartMode, GtaVehicleKind | null>> = {
   foot: null,
-  drive: 'sedan',
+  // One of the cars the streets are parked with, a different one each time.
+  drive: 'traffic',
   fly: 'helicopter',
 };

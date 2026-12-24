@@ -16,6 +16,12 @@ Part of the [progress folder](README.md).
   under their roof (the seat was 0.42 m too high in a hatchback, measured) and draw their
   unlit, see-through and spec-gloss bodies as lit solid paint
   (`logs/2026-12-05-reveal-fade-balanced-default-diver.md`).
+- **Vehicles run on gas** (2026-12-24, `game/vehicles/fuel.ts`): a tank per vehicle, burnt by
+  the throttle, a gauge with a button (or G) that pours a carried can in, and an engine that
+  stops when it is empty. A full car goes about ten minutes flat out; a parked one is found
+  with 15 to 65 per cent. DRIVE hands out one of the street cars, a different one each time.
+  Their wheels meet the ground as 0.8 m spheres and their hulls are clear of it, so they
+  cross rough ground that used to beach them ([log](../logs/2026-12-24-gas-and-bigger-wheels.md)).
 - Library models in `assets/models/vehicles` appear as ambient parked cars, sparsely streamed
   along the roads (2026-12-03); since 2026-12-24 only the twelve 90s cars do, in worn and
   patched-up liveries ([log](../logs/2026-12-24-saabs-ladas-and-rust.md)). The plain ones carry no Sketchbook markers, so
@@ -41,7 +47,7 @@ Part of the [progress folder](README.md).
 
 - A small low-poly CRT television stands beside the newest sedan (2026-11-29), on its
   passenger side, playing a clip muted on repeat behind a scanline screen shader. One TV,
-  moved to each sedan spawned (DRIVE start or the vehicle menu), removed with it. A dynamic
+  moved to each sedan spawned (the vehicle menu), removed with it. A dynamic
   body a shot knocks about; the sedan and the walker pass over a set this small.
 
 - The boxman (gta11's character) is the default on-foot body, animated from its own clips

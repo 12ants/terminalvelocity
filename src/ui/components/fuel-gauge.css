@@ -1,0 +1,58 @@
+/* The tank, where the ball's stamina meter stands: the two are never up together. */
+.fuel-gauge {
+  position: fixed;
+  left: 50%;
+  bottom: 124px;
+  z-index: 24;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  color: var(--game-ui-text);
+  font: 700 9px/1 ui-monospace, monospace;
+  letter-spacing: .14em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+}
+.fuel-row { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.fuel-track {
+  width: 96px;
+  height: 10px;
+  padding: 1px;
+  border: 1px solid var(--game-ui-border);
+  outline: 1px solid rgba(0, 0, 0, .6);
+  background: var(--game-ui-bg);
+}
+.fuel-fill { height: 100%; background: var(--game-ui-accent); transition: width .2s linear; }
+.fuel-gauge.is-low .fuel-fill { background: #ff8a76; }
+.fuel-gauge.is-low .fuel-label { color: #ff8a76; }
+.fuel-hint { margin: 0; letter-spacing: .06em; }
+.fuel-pour {
+  pointer-events: auto;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--game-ui-border);
+  background: var(--game-ui-bg);
+  color: var(--game-ui-text);
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+/* Spoken lines stand where the gauge does, and the first of them is said on getting in. */
+body:has(.fuel-gauge) .hud-speech { bottom: 196px; }
+/* Over the stick, clear of the buttons on the right: centred, the pour button lay under them. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .fuel-gauge {
+    left: max(20px, env(safe-area-inset-left));
+    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 126px);
+    transform: none;
+    align-items: flex-start;
+  }
+  body:has(.fuel-gauge) .hud-speech { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 260px); }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  .fuel-gauge { bottom: max(52px, calc(env(safe-area-inset-bottom) + 40px)); }
+  body:has(.fuel-gauge) .hud-speech { bottom: 124px; }
+}
+@media (pointer: coarse) { .fuel-key { display: none; } }

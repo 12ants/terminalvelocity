@@ -5,7 +5,7 @@
  */
 import type { WeaponKind } from '@/game/combat/weapons';
 
-export type ItemKind = 'consumable' | 'weapon' | 'ammo' | 'key';
+export type ItemKind = 'consumable' | 'weapon' | 'ammo' | 'fuel' | 'key';
 
 export type ItemId =
   | 'energy-drink'
@@ -18,6 +18,7 @@ export type ItemId =
   | 'shotgun'
   | 'pistol-rounds'
   | 'shotgun-shells'
+  | 'gas-can'
   | 'phone';
 
 export interface ItemDef {
@@ -81,6 +82,10 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   'shotgun-shells': {
     id: 'shotgun-shells', kind: 'ammo', label: 'SHOTGUN SHELLS', stack: 200, ammoFor: 'shotgun',
     description: 'For the shotgun.',
+  },
+  'gas-can': {
+    id: 'gas-can', kind: 'fuel', label: 'GAS CAN', stack: 5,
+    description: 'Ten litres. Pour it in from the driver\'s seat, or standing by the vehicle.',
   },
   phone: {
     id: 'phone', kind: 'key', label: 'PHONE', stack: 1,
