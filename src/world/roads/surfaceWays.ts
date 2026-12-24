@@ -35,6 +35,10 @@ export const GRADE_TOLERANCE = 0.05;
 const PAVEMENT_BRIDGE = 30;
 /** A paved stretch shorter than this is a stub between two verges, not a pavement. */
 const PAVEMENT_MIN_RUN = 8;
+/** Nor is one shorter than this many times its own width, where it reaches neither end of its
+ * road: a ramp that touches the ground for 9 m at Gullmarsplan had a slab 8 m deep beside it,
+ * and nothing leading to it. */
+const PAVEMENT_MIN_SHARE = 1.5;
 /** An end of a lifted stretch within this of the ground is where a street leaves it. One
  * higher is a deck joining a deck; a cut there would take out the sidewalk under it. */
 const END_AT_GROUND = 1;
@@ -350,13 +354,19 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
         }
       }
     }
+    const [firstPoint, lastPoint] = profile && ribbons[ribbons.length - 1] === road
+      ? [profile.samples[0].point, profile.samples[profile.samples.length - 1].point] : [road.points[0], road.points[road.points.length - 1]];
     for (const points of runs) {
       if (!isCarriageway) {
         ways.push({ points, halfWidth, layer, pavement: 0 });
         continue;
       }
       const pieces = pavedPieces(points, (point) => context.pavementAt(road, point));
-      for (const piece of pieces) ways.push({ points: piece.points, halfWidth, layer, pavement: piece.pavement });
+      for (const piece of pieces) {
+        const inside = piece.points[0] !== firstPoint && piece.points[piece.points.length - 1] !== lastPoint;
+        if (inside && lengthOf(piece.points) < PAVEMENT_MIN_SHARE * piece.pavement) piece.pavement = 0;
+        ways.push({ points: piece.points, halfWidth, layer, pavement: piece.pavement });
+      }
       const taper = context.tapers?.get(road.id);
       if (!taper) continue;
       // Only where the run at grade has the way's own end in it: past that, a ribbon does.

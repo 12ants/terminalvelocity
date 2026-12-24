@@ -125,6 +125,22 @@ describe('surfaceWaysFor', () => {
     expect(stub.ways[0].pavement).toBe(0);
   });
 
+  it('lays no pavement where a ramp touches the ground for less than half as far again as one is wide', () => {
+    // Down at one place between two rises: all of the run paved, 3 m long and then 6.
+    const at = (xs: number[]) => xs.map((x) => ({ x, z: 0 }));
+    const touching = (length: number) => {
+      const way = road('ramp', 'primary', at([0, 20, 20 + length / 2, 20 + length, 40]));
+      return surfaceWaysFor([way], context({ ramp: profileOf(way, [2, 1, 0, 1, 2]) }, () => true))
+        .ways.filter((piece) => piece.pavement > 0).map((piece) => piece.points.map((point) => point.x));
+    };
+    expect(touching(3)).toEqual([]);
+    expect(touching(6)).toEqual([[20, 23, 26]]);
+    // At its own end the next street may carry it on.
+    const landing = road('landing', 'primary', at([0, 3, 20]));
+    expect(surfaceWaysFor([landing], context({ landing: profileOf(landing, [0, 1, 2]) }, () => true))
+      .ways.filter((piece) => piece.pavement > 0)).toHaveLength(1);
+  });
+
   it('skips roads with nothing to draw', () => {
     const { ways, ribbons } = surfaceWaysFor([
       road('a', 'residential', []),

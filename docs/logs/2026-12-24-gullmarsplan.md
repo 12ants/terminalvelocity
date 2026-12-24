@@ -7,7 +7,7 @@ Worktree: a scratch one for the surveys, removed
 ## Scope
 
 Gullmarsplan was the weakest of the 40 surveyed places: four levels of road on a hill, with 24
-of the 42 ledges along a deck. Five faults, each fixed as a rule and not for the place.
+of the 42 ledges along a deck. Six faults, each fixed as a rule and not for the place.
 
 ## What was wrong, and the rule
 
@@ -28,6 +28,9 @@ of the 42 ledges along a deck. Five faults, each fixed as a rule and not for the
   level while one overlaps the other (`mergeLevels.ts`; they were left alone altogether). Where
   one carriageway is on the ground and its twin beside it is not, the twin comes down to it
   (`pairedApproaches.ts`). A road passing under a merge no longer holds it.
+- **A slab 8 m deep beside the road.** Lowered, the ramp touches the ground for 9 m, and got a
+  pavement for just that far. A stretch of pavement shorter than 1.5 times its width that
+  reaches neither end of its road is left out (`surfaceWays.ts`): 21 at the 40 places.
 
 ## Trade-offs and things left undone
 
@@ -52,6 +55,6 @@ The four passes take as long as before: 75 ms a place, 73 and 78 after in two ru
 of the largest places, and the longest slice of each is unchanged.
 
 ```
-pnpm check       # 0 errors, 379 files, 4375 passed, 3 skipped
+pnpm check       # 0 errors, 382 files, 4402 passed, 3 skipped
 playwright @lean # 11 passed
 ```
