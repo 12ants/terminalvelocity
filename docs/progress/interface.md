@@ -2,6 +2,11 @@
 
 Part of the [progress folder](README.md). 
 
+- Names of nearby places hover over them (2026-12-24, `game/placeTags.ts`,
+  `game/placeTagLayer.ts`, `HudPlaceTags`): at most three tags, each with what the place is
+  and how far, a line down to the place, and room made when two would overlap. DOM elements
+  moved by the runtime, so nothing is added to the scene. They show with the HUD on, and the
+  "Nearby areas & POIs" switch turns them off. The top line names only the street you are on.
 - E reaches further, and its floating buttons stay on screen (2026-11-29). Every press-E
   interaction has a longer reach: the car 6 m (was 4.5), a spawned vehicle's door 3.5 m
   (2.4, and the walker is carried there at no more than a run), the camper's door 2.6 m,
@@ -79,8 +84,8 @@ Part of the [progress folder](README.md).
 - A faint fullscreen button sits in the top-left corner from the loading screen on, above
   the loading curtain, and never moves; the speed readout steps right to clear it. The
   top-right corner holds the game menu
-  (2026-10-31, `GameMenu.tsx`). The menu is a narrow column of sections that open one at
-  a time: travel, vehicles, camera, player, what is on screen, settings, and restart app.
+  (2026-10-31, `GameMenu.tsx`). The menu has Map,
+  Vehicles, Phone and Inspect at its top, then sections that open one at a time (2026-12-24).
   On a touch screen it replaces the action bar. Touch controls show only what does
   something now: the interact button only while E would, named by its prompt. The look
   pad covers the whole screen under every other piece of HUD; it was the right half, on

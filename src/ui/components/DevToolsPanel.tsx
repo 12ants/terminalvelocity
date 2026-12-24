@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import type { RenderOptions } from '@/world/render/renderOptions';
 import { TERRAIN_SCALE_RANGE, TERRAIN_SLOPE_RANGE } from '@/world/terrain/terrain';
 import type { UserSettings } from '@/game/userSettings';
+import { Icon } from './Icon';
 import { ModelLibrary } from './ModelLibrary';
 import type { RemoteModel } from '@/world/modelLibrary';
 
@@ -48,10 +49,10 @@ export function DevToolsPanel({
   };
 
   return (
-    <section ref={panelRef} className="world-panel" role="dialog" aria-modal="true" aria-label="Developer tools panel">
+    <section ref={panelRef} className="world-panel" data-game-panel tabIndex={-1} role="dialog" aria-label="Developer tools panel">
       <div className="panel-heading">
         <div><small>DEVELOPER</small><h2>Dev tools</h2></div>
-        <button onClick={onClose} aria-label="Close developer tools">×</button>
+        <button onClick={onClose} aria-label="Close developer tools"><Icon name="close" size={18} /></button>
       </div>
       <ModelLibrary
         onSpawn={onSpawnModel}

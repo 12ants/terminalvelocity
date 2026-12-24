@@ -1,5 +1,11 @@
 import { expect, type Page } from '@playwright/test';
 
+/** Opens the settings from the action bar (Z shows it), at one of their tabs. */
+export async function openSettings(page: Page, tab: 'Game' | 'Screen' | 'Camera' | 'Graphics' | 'Look' | 'World'): Promise<void> {
+  await page.getByRole('button', { name: 'World settings' }).click();
+  await page.getByRole('group', { name: 'Settings sections' }).getByRole('button', { name: tab }).click();
+}
+
 /**
  * How long the first world build is allowed to take before a spec gives up.
  *

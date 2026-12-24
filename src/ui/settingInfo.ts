@@ -67,13 +67,13 @@ export const SETTING_INFO = {
   },
   timeOfDay: {
     impact: 'high',
-    what: 'What the clock shows in the game. Change it with the time slider on the screen.',
+    what: 'What the clock shows in the game. Setting it stops the clock there.',
     cost: 'Night took about twice as long to draw as day, because of the street lamps, headlights and lit windows. Automatic quality takes some of those lights away when the game runs slowly.',
   },
   showNearby: {
     impact: 'none',
-    what: 'A box with the names of areas and places near you.',
-    cost: 'It is a little text over the picture.',
+    what: 'Name tags that hover over the places near you, with what each one is and how far away. They show while the HUD is on.',
+    cost: 'At most three small tags over the picture.',
   },
   showFrameRate: {
     impact: 'none',

@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { seatCapacity } from '@/game/multiplayer/vehicleSeats';
 import { GTA_VEHICLE_KINDS, GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { libraryModelNames, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
+import { Icon } from '@/ui/components/Icon';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 
 /** What each vehicle is flown or driven with, as the menu tells it before you get in. */
@@ -40,10 +41,10 @@ export function VehicleSpawnMenu({
   const panelRef = useRef<HTMLElement>(null);
   useDialogFocus(panelRef, onClose, true);
   return (
-    <section ref={panelRef} className="world-panel vehicle-spawn-panel" role="dialog" aria-modal="true" aria-label="Spawn a vehicle">
+    <section ref={panelRef} className="world-panel vehicle-spawn-panel" data-game-panel tabIndex={-1} role="dialog" aria-label="Spawn a vehicle">
       <div className="panel-heading">
         <div><small>GARAGE</small><h2>Spawn a vehicle</h2></div>
-        <button onClick={onClose} aria-label="Close vehicle menu">×</button>
+        <button onClick={onClose} aria-label="Close vehicle menu"><Icon name="close" size={18} /></button>
       </div>
       <p>Parks in front of you. Walk up to it and press E, or tap ENTER, to get in.</p>
       <div className="render-options">

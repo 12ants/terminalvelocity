@@ -29,7 +29,8 @@ import type { CameraMode } from '@/game/camera/cameraModes';
 import {
   cameraEaseTau, DEFAULT_CAMERA_SETTINGS, fovForAspect, playerLensFov, type CameraSettings,
 } from '@/game/camera/cameraSettings';
-import { rankNearbyPlaces, type NearbyItem } from './nearbyPlaces';
+import { createPlaceTagLayer, type PlaceTagLayer } from './placeTagLayer';
+import { rankNearbyPlaces } from './nearbyPlaces';
 import { accumulateFixedSteps } from './fixedTimestep';
 import { createGroundSpeed, FAST_WORLD_BUILD_BUDGET_MS, WORLD_BUILD_BUDGET_MS, worldBuildBudgetMs } from './worldBuildBudget';
 import { createTransformHistory, presentInterpolated, recordTick, restoreSimulated } from './renderInterpolation';
@@ -541,6 +542,9 @@ export interface TerminalVelocityRuntime {
    * rider stands close enough to talk (busDriver.ts). Placed like the ENTER button; its
    * press is E's (toggleVehicle). Null detaches it. */
   setTalkButton(element: HTMLElement | null): void;
+  /** The HUD's empty place tags (HudPlaceTags), filled and kept over their places while
+   * the element is not `hidden`. */
+  setPlaceTags(element: HTMLElement | null): void;
   /** Whether the phone lies on Sergels torg to be picked up: true until the player has it.
    * App owns that, as a saved story flag; the runtime only draws it and reports the reach. */
   setPhonePickupAvailable(available: boolean): void;
@@ -600,7 +604,6 @@ interface RuntimeOptions {
    * to the starting district when no named road is near. Fired only on change, so the
    * HUD can treat each one as something new to announce. */
   onArea: (area: string) => void;
-  onNearby: (items: NearbyItem[]) => void;
   /** Fired on every change of what the player currently is. The runtime decides
    * some of these on its own from inside useFrame (a bus reaching the end of its
    * path sets the player down), so App.tsx cannot infer the mode from its own
@@ -682,7 +685,6 @@ interface RuntimeOptions {
 }
 
 export type { CameraMode } from '@/game/camera/cameraModes';
-export type { NearbyItem } from './nearbyPlaces';
 
 /** The player's body as the room sees it. */
 function localPeerState(control: RuntimeControl): PeerState {
@@ -1125,6 +1127,8 @@ interface RuntimeControl {
   exitBusButton: HTMLElement | null;
   /** See setTalkButton. */
   talkButton: HTMLElement | null;
+  /** See setPlaceTags. */
+  placeTags: PlaceTagLayer | null;
   /** See setPhonePickupAvailable. */
   phonePickupAvailable: boolean;
   inspectorPointer: { x: number; y: number } | null;
@@ -1437,7 +1441,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -7882,6 +7886,9 @@ function WorldScene({
       }
       placeFloatingButton(talkButton, anchor, 'TALK');
     }
+    // The canvas's size as R3F keeps it: reading it off the element after the buttons above
+    // were moved would force a layout every frame.
+    control.placeTags?.place(state.camera, state.size.width, state.size.height);
 
 
     // Render budget: sampled every frame (cheap), but the near-tier re-scan is
@@ -8044,11 +8051,20 @@ function WorldScene({
           callbacksRef.current.onArea(area);
         }
       }
-      const nearby = rankNearbyPlaces(labelsRef.current, active.position.x, active.position.z, activeHeading);
-      callbacksRef.current.onNearby(nearby);
-      // The saloon's proximity strip runs off the same scan as the HUD, ranked the same
-      // way, so the two never disagree about what is worth pointing out.
-      if (bus && busModelRef.current && isBusShown(busModelRef.current)) setBusProximity(busModelRef.current, nearby);
+      // From the camera in freecam, which has left the player somewhere behind.
+      control.placeTags?.refresh(
+        labelsRef.current,
+        control.cameraMode === 'freecam' ? state.camera.position : active.position,
+        lastAreaRef.current,
+        state.camera,
+        (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
+      );
+      if (bus && busModelRef.current && isBusShown(busModelRef.current)) {
+        setBusProximity(
+          busModelRef.current,
+          rankNearbyPlaces(labelsRef.current, active.position.x, active.position.z, activeHeading),
+        );
+      }
     }
 
     if (control.cameraMode !== 'freecam' && activeSourceRef.current === 'maplibre' && time - lastStreamCheckRef.current > STREAM_CHECK_INTERVAL_MS) {
@@ -8336,7 +8352,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onNearby' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -8402,7 +8418,7 @@ function TerminalVelocityScene({
 }
 
 export function createTerminalVelocityRuntime({
-  host, onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
+  host, onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
   onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
   onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, startPlace,
   onMultiplayer, onChat,
@@ -8440,6 +8456,7 @@ export function createTerminalVelocityRuntime({
     enterButton: null,
     exitBusButton: null,
     talkButton: null,
+    placeTags: null,
     // Not until App says so: lying on the plaza before App has read the saved story would
     // let a player who already has it pick it up again.
     phonePickupAvailable: false,
@@ -8462,7 +8479,7 @@ export function createTerminalVelocityRuntime({
   // Every callback listed: onSpeech, once left out, threw from inside the frame loop at a
   // pill's first line, and onStamina would at the first frame.
   const callbacks = {
-    onStatus, onSpeed, onFps, onArea, onNearby, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
+    onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
     onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
     onPlaceMemory, onInventory,
   };
@@ -8652,6 +8669,9 @@ export function createTerminalVelocityRuntime({
     },
     setTalkButton(element) {
       control.talkButton = element;
+    },
+    setPlaceTags(element) {
+      control.placeTags = element ? createPlaceTagLayer(element) : null;
     },
     setPhonePickupAvailable(available) {
       control.phonePickupAvailable = available;
