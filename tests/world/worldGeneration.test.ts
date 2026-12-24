@@ -41,6 +41,12 @@ describe('applyWorldGeneration', () => {
     expect(generated.buildings).toBe(data.buildings);
   });
 
+  it('still hands on the walks it leaves undrawn, for the crossings people walk over', () => {
+    const data = world({ roads: [road('street', 'residential'), road('walk', 'footway'), road('track', 'track')] });
+    expect(applyWorldGeneration(data, DEFAULT_WORLD_GENERATION).hiddenWalks?.map(({ id }) => id)).toEqual(['walk']);
+    expect(generate(data, { roads: 'all' }).hiddenWalks).toBeUndefined();
+  });
+
   it('leaves the road and rail tunnels out by default, but for the archways into courtyards', () => {
     const tunnel = (id: string, kind: string, x = 0): WorldRoad => ({
       id, kind, width: 8, structure: 'tunnel', points: [{ x, z: 5 }, { x: x + 20, z: 5 }],

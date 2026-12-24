@@ -54,7 +54,7 @@ describe('resolveBusRoute', () => {
   it('reports signalised stops the route crosses', async () => {
     const provider = stubProvider(emptyWorld([
       { id: 'main', kind: 'primary', width: 14, points: [{ x: -60, z: 0 }, { x: 300, z: 0 }] },
-      { id: 'side', kind: 'residential', width: 9, points: [{ x: 0, z: -60 }, { x: 0, z: 60 }] },
+      { id: 'walk', kind: 'footway', width: 2, points: [{ x: 100, z: -20 }, { x: 100, z: 20 }] },
     ]));
 
     const result = await resolveBusRoute(at(-60, 0), at(300, 0), new AbortController().signal, provider);

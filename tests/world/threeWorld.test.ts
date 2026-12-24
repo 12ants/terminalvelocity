@@ -19,7 +19,7 @@ import { windAt } from '@/world/render/wind';
 import { ORNAMENT_BITS } from '@/world/buildings/facadeOrnament';
 import { FOOTPRINT_GAP, treeTrunkRadius } from '@/world/props/pavementOccupancy';
 import { generateStreetLights, LAMP_FOOTPRINT, LAMP_MIN_SEPARATION, LAMP_SHAPES, STREET_LAMP_SPACING } from '@/world/props/streetLights';
-import { ISLAND_LAMP_OFFSET } from '@/world/roads/crossingIslands';
+import { ISLAND_POST_OFFSET } from '@/world/roads/crossingIslands';
 import { MAILBOX_FOOTPRINT } from '@/world/props/mailboxes';
 import { PROP_REGISTRATION_RADIUS } from '@/world/props/registerWorldProps';
 import { mappedTrees } from '@/world/terrain/vegetation';
@@ -1470,11 +1470,12 @@ describe('Three.js world geometry', () => {
     const data = worldData('maplibre');
     const mound = [{ x: -400, z: -400 }, { x: 400, z: -400 }, { x: 400, z: 400 }, { x: -400, z: 400 }];
     data.parks.push({ id: 'wood', kind: 'forest', rings: [mound] });
-    // Two main roads crossing, which is what earns a signalised junction and a shelter,
+    // A main road, which is what earns a shelter, with a zebra crossing and so a traffic light,
     // plus a back lane, which is what earns a post box.
     data.roads.push({ id: 'main', kind: 'primary', width: 14, points: [{ x: -300, z: 0 }, { x: 300, z: 0 }] });
     data.roads.push({ id: 'cross', kind: 'primary', width: 12, points: [{ x: 0, z: -300 }, { x: 0, z: 300 }] });
     data.roads.push({ id: 'lane', kind: 'residential', width: 7, points: [{ x: -300, z: 60 }, { x: 300, z: 60 }] });
+    data.roads.push({ id: 'walk', kind: 'footway', width: 2, points: [{ x: 60, z: -30 }, { x: 60, z: 30 }] });
     world.replace(data);
 
     // Ground level well inside the wood — what everything standing there is measured from.
@@ -1710,12 +1711,14 @@ describe('Three.js world geometry', () => {
     let guard = 0;
     while (world.pump(0) && guard < 10_000) guard += 1;
 
-    // Stood on at the crossing's middle, a kerb over the road.
-    const top = world.doorstepSurfaceAt(40, 150, 0);
+    // Stood on either side of the crossing's middle, a kerb over the road; the middle itself,
+    // where people walk, is the road.
+    const top = world.doorstepSurfaceAt(40 + ISLAND_POST_OFFSET, 150, 0);
     expect(top).not.toBeNull();
     expect(top!).toBeGreaterThan(0.05);
+    expect(world.doorstepSurfaceAt(40, 150, 0) ?? 0).toBeLessThan(0.05);
     const lamp = world.getStreetLamps().find((candidate) => Math.abs(candidate.z - 150) < 0.01
-      && Math.abs(Math.abs(candidate.x - 40) - ISLAND_LAMP_OFFSET) < 0.01);
+      && Math.abs(Math.abs(candidate.x - 40) - ISLAND_POST_OFFSET) < 0.01);
     expect(lamp?.style).toBe('post');
     expect(lamp!.y).toBeCloseTo(top!, 2);
     const prop = world.getProps().find((candidate) => candidate.kind === 'street-light'
@@ -2812,13 +2815,13 @@ describe('Three.js world geometry', () => {
     expect(scene.getObjectByName('world:bus-stops')).toBeUndefined();
   });
 
-  it('signals a junction of two crossing roads, on the street-lighting toggle', () => {
+  it('stands a traffic light on the island of a crossing, on the street-lighting toggle', () => {
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);
     const data = worldData('maplibre');
     data.roads.push(
       { id: 'main', kind: 'primary', width: 14, points: [{ x: -80, z: 0 }, { x: 80, z: 0 }] },
-      { id: 'side', kind: 'residential', width: 9, points: [{ x: 0, z: -80 }, { x: 0, z: 80 }] },
+      { id: 'walk', kind: 'footway', width: 2, points: [{ x: 20, z: -30 }, { x: 20, z: 30 }] },
     );
     world.replace(data);
 
@@ -2979,7 +2982,9 @@ describe('Three.js world geometry', () => {
     const data = worldData('maplibre');
     data.roads.push(
       { id: 'main', kind: 'primary', width: 14, points: [{ x: -80, z: 0 }, { x: 80, z: 0 }] },
-      { id: 'side', kind: 'residential', width: 9, points: [{ x: 0, z: -80 }, { x: 0, z: 80 }] },
+      { id: 'side', kind: 'secondary', width: 9, points: [{ x: 0, z: -80 }, { x: 0, z: 80 }] },
+      { id: 'over-main', kind: 'footway', width: 2, points: [{ x: 14, z: -10 }, { x: 14, z: 10 }] },
+      { id: 'over-side', kind: 'footway', width: 2, points: [{ x: -10, z: 16 }, { x: 10, z: 16 }] },
     );
     // Before any world exists at all: setAnimationTime must be safe to call every frame.
     expect(() => world.setAnimationTime(3)).not.toThrow();
@@ -2993,10 +2998,9 @@ describe('Three.js world geometry', () => {
     };
     // The commit already replayed the clock, so a junction is lit on its first frame
     // rather than showing every lens dark until the next tick.
-    // Two heads to a signal (front and far side): signal 2, the crossing street's first,
-    // has its front head at instance 4.
+    // Two heads to a mast: the second street's front head is instance 2.
     const first = brightness(0);
-    const second = brightness(4);
+    const second = brightness(2);
     expect(Math.max(first, second)).toBeGreaterThan(Math.min(first, second));
 
     world.setAnimationTime(17);

@@ -25,7 +25,7 @@
  *
  * The lit "no" boards (noSigns.ts) and the traffic signals' heads (trafficLights.ts) share
  * the same lights rather than adding their own, which would recompile every program and
- * add shadow passes: the four go to whichever lamps, boards or heads are nearest, the heads
+ * add shadow passes: the four go to whichever lamps, boards or masts are nearest, the masts
  * taking at most MAX_SIGNAL_LIGHTS of them. On a board a light takes the board's colour and shines out from the
  * face on the player's side, so a body passing one is washed in it and shades the pavement.
  */
@@ -65,18 +65,18 @@ const BOARD_LIGHT_PENUMBRA = 0.85;
 /** How far out in front of the face, on the ground, the light is aimed. */
 const BOARD_LIGHT_AIM = 6;
 /**
- * A signal head's light: a lens a fraction of a lamp's, so three quarters of its candela over a
- * shorter reach, in the colour the head shows (signalLightColor). Enough that a body
- * waiting at a red stands in red and lays a shadow back from the mast, which is the
- * moment the junction reads as lit by its signals.
+ * A traffic light's: two thirds of a board's, in the colour it shows (signalLightColor),
+ * over the same reach. At a quarter of a board's it was there to measure and not to see: a
+ * body waiting at a red should stand in red and lay a shadow back from the mast, which is
+ * the moment the crossing reads as lit by its signals.
  */
-const SIGNAL_LIGHT_INTENSITY = 9;
-const SIGNAL_LIGHT_RANGE = 16;
-const SIGNAL_LIGHT_ANGLE = 0.85;
-const SIGNAL_LIGHT_PENUMBRA = 0.8;
-/** How many of the lights the heads may take. A junction is four masts and their far-side
- * heads standing among its lamps: ranked by distance alone, every light in reach of one
- * went to the signals and the street lamps round it stopped shading anything. */
+const SIGNAL_LIGHT_INTENSITY = 24;
+const SIGNAL_LIGHT_RANGE = 20;
+const SIGNAL_LIGHT_ANGLE = 1.15;
+const SIGNAL_LIGHT_PENUMBRA = 0.85;
+/** How many of the lights the traffic lights may take. A junction is four masts standing
+ * among its lamps: ranked by distance alone, every light in reach of one went to the
+ * signals and the street lamps round it stopped shading anything. */
 export const MAX_SIGNAL_LIGHTS = 2;
 
 /**
@@ -149,7 +149,7 @@ export interface LampLightRig {
   /** Adds the lights and their targets to `parent`. */
   attach(parent: THREE.Object3D): void;
   /** Moves the lights onto the lamps and lit boards nearest (x, z). True if any light moved
-   * to another lamp or board, or to a board's other face, which the baked shadow map needs
+   * to another lamp, board or traffic light, or to its other face, which the baked shadow map needs
    * to be redrawn for. When `timeSeconds` is given, each light's intensity follows its
    * fixture's flicker curve in lockstep with its mesh and halo. */
   update(
@@ -219,9 +219,9 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
     light.position.set(board.x + normalX * off, ground + NO_SIGN_LIGHT_HEIGHT, board.z + normalZ * off);
     light.target.position.set(board.x + normalX * BOARD_LIGHT_AIM, ground, board.z + normalZ * BOARD_LIGHT_AIM);
   };
-  const onSignal = (light: THREE.SpotLight, signal: TrafficSignal) => {
-    const from = signalLightPosition(signal);
-    const aim = signalLightAim(signal);
+  const onSignal = (light: THREE.SpotLight, signal: TrafficSignal, side: number) => {
+    const from = signalLightPosition(signal, side);
+    const aim = signalLightAim(signal, side);
     light.distance = SIGNAL_LIGHT_RANGE;
     light.angle = SIGNAL_LIGHT_ANGLE;
     light.penumbra = SIGNAL_LIGHT_PENUMBRA;
@@ -243,15 +243,21 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
         const lamp = pick?.group === 0 ? lamps[pick.index] : null;
         const board = pick?.group === 1 ? boards[pick.index] : null;
         const signal = pick?.group === 2 ? signals[pick.index] : null;
+        // A board or a mast lights the side the player is on: crossing in front of it to its
+        // back turns its light round.
+        const faced = board ?? signal;
+        const side = faced
+          ? ((x - faced.x) * Math.sin(faced.yaw) + (z - faced.z) * Math.cos(faced.yaw) >= 0 ? 1 : -1)
+          : 0;
         if (signal) {
           // Every frame, not on assignment: the colour changes with the aspect, and fades.
           signalLightColor(signal, timeSeconds ?? 0, light.color);
           light.intensity = SIGNAL_LIGHT_INTENSITY * nightFactor * (pick?.weight ?? 0);
-          if (signal === assigned[slot]) return;
+          if (signal === assigned[slot] && side === assignedSide[slot]) return;
           assigned[slot] = signal;
-          assignedSide[slot] = 0;
+          assignedSide[slot] = side;
           moved = true;
-          onSignal(light, signal);
+          onSignal(light, signal, side);
           light.target.updateMatrixWorld();
           return;
         }
@@ -266,11 +272,6 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
           }
         }
         light.intensity = pick ? (board ? BOARD_LIGHT_INTENSITY : LAMP_LIGHT_INTENSITY) * nightFactor * pick.weight * flicker : 0;
-        // A board lights the side the player is on: crossing in front of it to its back
-        // turns its light round.
-        const side = board
-          ? ((x - board.x) * Math.sin(board.yaw) + (z - board.z) * Math.cos(board.yaw) >= 0 ? 1 : -1)
-          : 0;
         const source = lamp ?? board;
         if (source === assigned[slot] && side === assignedSide[slot]) return;
         assigned[slot] = source;

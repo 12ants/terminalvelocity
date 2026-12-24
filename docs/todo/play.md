@@ -19,9 +19,9 @@ a `logs/` entry.
 - ~~Street furniture is placed per kind, against the road network only.~~ Done 2026-10-18:
   every generator asks one pavement-occupancy index per build (`pavementOccupancy.ts`), and
   the building half of the entry was already stale (`isPavementClear` has tested footprints
-  for a while). What is still per kind: traffic signals stand where their junction puts
-  them and only add themselves to the index; the bus corridor reads them from its own
-  search, so moving a head would move a stop line the bus brakes for. And the order in
+  for a while). What is still per kind: traffic lights stand where their crossing's island
+  puts them and only add themselves to the index; the bus plans its stops by the same rule,
+  so moving a head would move a stop line the bus brakes for. And the order in
   which two crowding shelters, post boxes or benches on different roads are walked still
   decides which stands. Only the lamps walk in an order of the roads' own geometry, so a
   restream can still swap which of two such stands at a tile seam.
@@ -35,10 +35,8 @@ a `logs/` entry.
 - Bus shelters, post boxes and traffic signals now stand on the terrain under them
   (`standOnGround` in `threeWorld.ts`), mesh and collision frame alike. Shelters and post
   boxes skip any stretch of road lifted off the ground (2026-10-17, `sampleRoadLift`), and
-  the signal search skips bridges and tunnels, so a grade-separated crossing is no junction.
-  What is still missing is **signals at a junction between two lifted ramps**: the signal
-  search runs on raw roads, before any profile exists, so a junction up on ramps still
-  stands its masts at ground level. The objection recorded here — that a
+  a crossing, with its lights, is only laid where both ways are on the ground.
+  The objection recorded here — that a
   point query answers with the highest deck covering the point, and would hoist a shelter
   under a viaduct onto it — no longer holds on its own: `roadElevationAtPoint` now takes a
   `maxHeight` and answers with the highest surface at or below it. What is still missing is
