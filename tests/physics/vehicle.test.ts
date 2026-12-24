@@ -61,6 +61,24 @@ describe('suspension', () => {
     }
   });
 
+  it('feels a kerb ahead of the hub once a wheel rolls as a larger sphere, and only while it rolls', () => {
+    /** A front strut's length with a kerb 0.4 m ahead of its hub. */
+    const strut = (rollRadius: number | undefined, speed: number) => {
+      const { world, vehicle } = onGround();
+      drive(vehicle, world, 2, { forward: 0, turn: 0 });
+      const front = vehicle.wheels.reduce((a, b) => (a.spec.connection.z > b.spec.connection.z ? a : b));
+      const kerb = vehicle.chassis.position.z + front.spec.connection.z + 0.4;
+      world.setGroundHeight((_x, z) => (z > kerb ? 0.25 : 0));
+      front.spec.rollRadius = rollRadius;
+      vehicle.chassis.linearVelocity.z = speed;
+      world.step(1 / 60);
+      return front.suspensionLength;
+    };
+    const flat = strut(undefined, 3);
+    expect(strut(0.8, 3)).toBeLessThan(flat - 0.05);
+    expect(strut(0.8, 0)).toBeCloseTo(flat, 1);
+  });
+
   it('compresses only the strut whose own wheel is on a bump', () => {
     const world = createPhysicsWorld();
     // A kerb under the front wheel at (-1.08, 1.35) and nothing under the other three.

@@ -355,6 +355,9 @@ import {
 } from '@/game/vehicles/winnebagoCabin';
 import { liveriesOf } from '@/game/vehicles/carPaint';
 import {
+  burnFuel, dryControls, fuelReading, pourCan, REFUEL_MAX_SPEED, sameFuelReading, TANKS, type FuelReading,
+} from '@/game/vehicles/fuel';
+import {
   createGtaVehicle, createTrafficVehicle, gtaVehicleDisplayLabel, gtaVehicleLightSource, gtaVehicleSpeed,
   markGtaVehicleEntered, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle,
   wreckGtaVehicle, type GtaVehicle,
@@ -364,7 +367,7 @@ import {
   type VehicleLightRig, type VehicleLightSource,
 } from '@/game/vehicles/vehicleLightRig';
 import {
-  instantiateTrafficScene, prepareTrafficModel, resolveTrafficCellSpot, trafficCellHasCar, trafficCellKey,
+  instantiateTrafficScene, prepareTrafficModel, resolveTrafficCellSpot, STREET_MODELS, trafficCellHasCar, trafficCellKey,
   TRAFFIC_CELL_SIZE, TRAFFIC_DESPAWN_RADIUS, TRAFFIC_MIN_PLAYER_DISTANCE, TRAFFIC_MODELS, TRAFFIC_SPAWN_INTERVAL_MS,
   TRAFFIC_SPAWN_RADIUS, TRAFFIC_TARGET, type TrafficSpot,
 } from '@/game/vehicles/trafficVehicles';
@@ -589,6 +592,8 @@ export interface TerminalVelocityRuntime {
   toggleHeadlights(): void;
   /** Uses what is in an inventory slot: eats or drinks a consumable, draws a weapon. */
   useItem(slot: number): void;
+  /** Pours a carried gas can into the vehicle being driven. */
+  refuel(): void;
   /** Throws away what is in an inventory slot. */
   dropItem(slot: number): void;
   dispose(): void;
@@ -662,6 +667,8 @@ interface RuntimeOptions {
   /** What the player carries (inventory/), fired whenever it changes: a find, a shot, an
    * item used or dropped. App shows it and saves it; the runtime is its only writer. */
   onInventory: (inventory: Inventory) => void;
+  /** The tank of the vehicle being driven, on a change the gauge can show; null out of one. */
+  onFuel: (reading: FuelReading | null) => void;
   /** What a previous session carried (inventorySave.ts). Absent, the new-game inventory. */
   initialInventory?: Inventory;
   /** The multiplayer room's connection and who is in it (setMultiplayer), on every change;
@@ -1169,6 +1176,8 @@ interface RuntimeControl {
   /** Inventory slots asked to be used or dropped and not yet: applied once a frame, by the
    * scene, which is the inventory's one writer. */
   inventoryRequests: Array<{ action: 'use' | 'drop'; slot: number }>;
+  /** Set by a press on POUR, and taken once a frame with the inventory's other requests. */
+  refuelRequested: boolean;
   /** Read once, when the scene mounts. See RuntimeOptions.initialInventory. */
   initialInventory: Inventory | null;
   /** Read as each place is first met. See RuntimeOptions.initialPlaces. */
@@ -1450,7 +1459,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -1772,6 +1781,49 @@ function WorldScene({
   const inventoryRef = useRef<Inventory>(control.initialInventory ?? newGameInventory());
   /** The inventory App was last told of, so onInventory fires on change alone. */
   const inventoryReportedRef = useRef<Inventory | null>(null);
+  /** The game's own car's tank, litres; the spawned vehicles carry theirs (GtaVehicle.fuel). */
+  const carFuelRef = useRef(TANKS.car.litres);
+  const fuelReportedRef = useRef<FuelReading | null>(null);
+  /** The ambient cars whose gas can has been taken, by GtaVehicle.spareCan: the street fills
+   * up with the same cars again, and not with their cans. */
+  const spareCansTakenRef = useRef(new Set<string>());
+
+  /** Pours one can into the vehicle being driven, or on foot into the one within reach. */
+  const pourGas = () => {
+    const mode = controlRef.current.mode;
+    const person = personRef.current;
+    const vehicle = mode === 'vehicle' ? activeVehicleRef.current
+      : mode === 'foot' && person ? nearestGtaVehicleInReach(
+        [...gtaVehiclesRef.current, ...trafficVehiclesRef.current], person.position,
+      )?.vehicle ?? null : null;
+    if (mode !== 'car' && !vehicle) {
+      sayRef.current('Nothing here to pour it into.');
+      return;
+    }
+    if (vehicle?.wrecked) {
+      sayRef.current('Gas will not fix this one.');
+      return;
+    }
+    const speed = vehicle ? vehicle.body.linearVelocity.length() : Math.abs(velocityRef.current);
+    if (speed > REFUEL_MAX_SPEED) {
+      sayRef.current('Stop first.');
+      return;
+    }
+    const filled = pourCan(vehicle?.kind ?? 'car', vehicle ? vehicle.fuel : carFuelRef.current);
+    if (filled === null) {
+      sayRef.current('The tank is full enough.');
+      return;
+    }
+    const left = spend(inventoryRef.current, 'gas-can');
+    if (!left) {
+      sayRef.current('No gas to pour.');
+      return;
+    }
+    inventoryRef.current = left;
+    if (vehicle) vehicle.fuel = filled;
+    else carFuelRef.current = filled;
+    sayRef.current('That should get me somewhere.');
+  };
   /**
    * Using what is in a slot. A consumable is spent and gives back its share of stamina
    * and its health; a weapon is drawn, as its number key would, and only on foot, where
@@ -1793,6 +1845,10 @@ function WorldScene({
     if (item.kind === 'weapon' && item.weapon) {
       if (controlRef.current.mode !== 'foot') sayRef.current('Not from here.');
       else combat.selectWeapon(item.weapon);
+      return;
+    }
+    if (item.kind === 'fuel') {
+      pourGas();
       return;
     }
     if (item.kind === 'ammo' && item.ammoFor) {
@@ -4017,6 +4073,12 @@ function WorldScene({
         setHint('GETTING IN…');
         activeVehicleRef.current = spawned.vehicle;
         markGtaVehicleEntered(spawned.vehicle);
+        // Left in the car if there is no room for it, to be taken another time.
+        if (spawned.vehicle.spareCan && takeItems([{ item: 'gas-can', count: 1 }])) {
+          spareCansTakenRef.current.add(spawned.vehicle.spareCan);
+          spawned.vehicle.spareCan = null;
+          sayRef.current('A gas can on the back seat. Full.');
+        }
         callbacksRef.current.onVehicleKind(spawned.vehicle.kind);
         callbacksRef.current.onHeadlights?.(spawned.vehicle.headlightsOn);
         setMode('vehicle');
@@ -4512,7 +4574,10 @@ function WorldScene({
       vehicleCounterRef.current += 1;
       const vehicle = createTrafficVehicle(
         prepared.scene, `traffic-${vehicleCounterRef.current}`, prepared.metadata, prepared.visualWheels, model.file,
-        { headlightsOn: false, entered: false, paint: spot.paint },
+        {
+          headlightsOn: false, entered: false, paint: spot.paint, fuel: spot.fuel,
+          spareCan: spot.spareCan && !spareCansTakenRef.current.has(cellKey) ? cellKey : null,
+        },
       );
       placeGtaVehicle(vehicle, spot.x, groundY, spot.z, spot.heading);
       scene.add(vehicle.group);
@@ -5071,7 +5136,8 @@ function WorldScene({
      */
     const applyBoardNewVehicle = async (kind: GtaVehicleKind): Promise<boolean> => {
       if (controlRef.current.mode !== 'foot') return false;
-      if (!(await applySpawnVehicle(kind))) return false;
+      const model = kind === 'traffic' ? STREET_MODELS[Math.floor(Math.random() * STREET_MODELS.length)] : undefined;
+      if (!(await applySpawnVehicle(kind, model))) return false;
       if (controlRef.current.mode !== 'foot') return false;
       const vehicle = gtaVehiclesRef.current.at(-1);
       const entrance = vehicle?.metadata.seats.find((seat) => seat.driver)?.entrances[0];
@@ -6443,16 +6509,28 @@ function WorldScene({
       const carForward = autoCar ? autoCar.forward : input.forward;
       const carTurn = autoCar ? autoCar.turn : input.turn;
       const carBoost = autoCar ? autoCar.boost : input.boost;
+      let engineForward = carForward;
+      let engineBoost = carBoost;
+      if (vehicle && !drowning) {
+        const before = carFuelRef.current;
+        const wanted = { forward: carForward, turn: carTurn, boost: carBoost, brake: carHandbrake, climb: 0 };
+        carFuelRef.current = burnFuel('car', before, wanted, dt);
+        if (carFuelRef.current <= 0) {
+          if (before > 0) sayRef.current('Out of gas.');
+          clearAutoDrive();
+          ({ forward: engineForward, boost: engineBoost } = dryControls('car', wanted, vehicle.forwardSpeed()));
+        }
+      }
       if (vehicle) {
         applyCarControls(vehicle, {
           // A flooded engine takes no more input, and the wheel goes with it (backlog
           // item 10's "removes drive control"). The call still happens: it is also what
           // applies aerodynamic drag and zeroes last tick's engine force, and skipping it
           // would leave the car coasting on whatever demand it was last given.
-          forward: drowning ? 0 : carForward,
+          forward: drowning ? 0 : engineForward,
           turn: drowning ? 0 : carTurn,
           brake: drowning ? false : carHandbrake,
-          boost: drowning ? false : carBoost,
+          boost: drowning ? false : engineBoost,
         }, dt);
         if (drowning) {
           // "Damps motion": water is not a road, and a dead car should stop in it rather
@@ -6761,6 +6839,15 @@ function WorldScene({
           }
         }
         if (!riddenControls) riddenControls = gtaControls(input, ridden.kind);
+        if (!ridden.wrecked) {
+          const before = ridden.fuel;
+          ridden.fuel = burnFuel(ridden.kind, before, riddenControls, dt);
+          if (ridden.fuel <= 0) {
+            if (before > 0) sayRef.current('Out of gas.');
+            clearAutoDrive();
+            riddenControls = dryControls(ridden.kind, riddenControls, ridden.gear?.forwardSpeed() ?? 0);
+          }
+        }
       }
       for (const vehicle of allGtaVehicles()) {
         stepGtaVehicle(vehicle, vehicle === ridden ? riddenControls : null, -physics.gravity.y, dt);
@@ -7432,6 +7519,19 @@ function WorldScene({
         else applyInventoryUse(request.slot, combat);
       }
       control.inventoryRequests.length = 0;
+      if (control.refuelRequested) {
+        control.refuelRequested = false;
+        pourGas();
+      }
+      const driven = control.mode === 'vehicle' ? activeVehicleRef.current : null;
+      const cans = countOf(inventoryRef.current, 'gas-can');
+      const gauge = control.mode === 'car' ? fuelReading('car', carFuelRef.current, cans)
+        : driven && !driven.wrecked && vehicleInteractionRef.current?.state.phase === 'driving'
+          ? fuelReading(driven.kind, driven.fuel, cans) : null;
+      if (!sameFuelReading(fuelReportedRef.current, gauge)) {
+        fuelReportedRef.current = gauge;
+        callbacksRef.current.onFuel(gauge);
+      }
       const showWeapon = control.mode === 'foot' && !control.seat && !insideBusRef.current && !vehicleInteractionRef.current
         && !camperCabinRef.current
         && walkerCanFight(control.cameraMode, ballRef.current.active, personSwimRef.current.swimming, boxmanMotionRef.current.climbing, false);
@@ -8325,7 +8425,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -8393,7 +8493,7 @@ function TerminalVelocityScene({
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
   onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
-  onPlaceMemory, onInventory, initialStamina, initialPlaces, initialInventory, deferOpeningRide, startPlace,
+  onPlaceMemory, onInventory, onFuel, initialStamina, initialPlaces, initialInventory, deferOpeningRide, startPlace,
   onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
   const place = startPlace ?? WORLD_ORIGIN;
@@ -8448,6 +8548,7 @@ export function createTerminalVelocityRuntime({
     enemies: false,
     weaponRequests: [],
     inventoryRequests: [],
+    refuelRequested: false,
     initialInventory: initialInventory ?? null,
     initialPlaces: initialPlaces ?? null,
   };
@@ -8456,7 +8557,7 @@ export function createTerminalVelocityRuntime({
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
     onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
-    onPlaceMemory, onInventory,
+    onPlaceMemory, onInventory, onFuel,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();
   let sceneApi: SceneApi | null = null;
@@ -8724,6 +8825,9 @@ export function createTerminalVelocityRuntime({
     )),
     useItem(slot) {
       control.inventoryRequests.push({ action: 'use', slot });
+    },
+    refuel() {
+      control.refuelRequested = true;
     },
     dropItem(slot) {
       control.inventoryRequests.push({ action: 'drop', slot });

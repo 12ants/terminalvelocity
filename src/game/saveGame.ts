@@ -222,7 +222,8 @@ export function writeResume(storage: Pick<Storage, 'setItem'>, resume: Resume): 
 }
 
 const isVehicleKind = (value: unknown): value is GtaVehicleKind =>
-  (GTA_VEHICLE_KINDS as readonly unknown[]).includes(value);
+  // The street's cars are off the spawn menu's list, and are what DRIVE hands out.
+  value === 'traffic' || (GTA_VEHICLE_KINDS as readonly unknown[]).includes(value);
 
 /** The place a load left to resume at, or null. Only read: React may run a state
  * initializer twice, so the removal is its own call, clearResume, made once the app has

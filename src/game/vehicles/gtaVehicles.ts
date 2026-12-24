@@ -27,6 +27,7 @@ import {
   createFlightState, NO_CONTROLS, stepAirplane, stepHelicopter, type FlightState, type GtaVehicleControls,
 } from './gtaFlight';
 import { isCarBraking } from './carModel';
+import { TANKS } from './fuel';
 import {
   attachGtaVehicleLights, updateGtaVehicleLights, type GtaVehicleLights, type VehicleLightSource,
 } from './vehicleLightRig';
@@ -44,6 +45,8 @@ interface GearSetup {
   grip: number;
   /** How far above its wheel node a strut is mounted, metres. */
   mount: number;
+  /** WheelSpec.rollRadius, where the wheels roll as larger ones than are drawn. */
+  roll?: number;
 }
 
 /** Sketchbook's own wheel radius and rest length per vehicle, in metres. */
@@ -59,7 +62,7 @@ const GEAR: Partial<Record<GtaVehicleKind, GearSetup>> = {
   // Winnebago's is: at rest the hub is where prepareTrafficScene put it, a tyre's radius
   // over the model's floor. With the sedan's mount a tall model's hubs stood that much
   // higher than the springs could reach, and a bus rested on its hull.
-  traffic: { radius: TRAFFIC_WHEEL_RADIUS, rest: 0.35, travel: 0.22, grip: 1.6, mount: 0.35 - REST_SAG },
+  traffic: { radius: TRAFFIC_WHEEL_RADIUS, rest: 0.35, travel: 0.28, grip: 1.6, mount: 0.35 - REST_SAG, roll: 0.8 },
 };
 
 /** The brake a parked sedan sits on, N: enough to hold it on any slope this world has. */
@@ -113,6 +116,10 @@ export interface GtaVehicle {
   modelFile: string | null;
   /** Which of that model's liveries it is in (carPaint.ts), so a room can show the same car. */
   paint: number;
+  /** Gas in the tank, litres (fuel.ts). */
+  fuel: number;
+  /** What a gas can lying in it is known by, until someone takes it; null for none. */
+  spareCan: string | null;
   /** Shot to pieces (combat/health.ts): drawn burnt out, and no longer boarded. */
   wrecked: boolean;
   /** Emissive exterior lamp meshes attached to `group`. */
@@ -147,6 +154,7 @@ function gearSpec(
     handbraked: !steered,
     brakeShare: 1 / wheels,
     grip: setup.grip,
+    rollRadius: setup.roll,
     rollInfluence: 0.25,
   };
 }
@@ -173,6 +181,9 @@ export interface CreateTrafficVehicleOptions {
   entered?: boolean;
   /** Livery the scene was painted in; 0 for a model with one look. */
   paint?: number;
+  /** Litres in the tank; full when not given. */
+  fuel?: number;
+  spareCan?: string | null;
 }
 
 /**
@@ -299,6 +310,8 @@ function buildGtaVehicle(
     visualWheels,
     modelFile,
     paint: options.paint ?? 0,
+    fuel: options.fuel ?? TANKS[kind].litres,
+    spareCan: options.spareCan ?? null,
     wrecked: false,
     lights,
     headlightsOn,

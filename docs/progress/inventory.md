@@ -11,5 +11,8 @@ Part of the [progress folder](README.md).
   spots hold ammunition. Boxes drop it too, to be walked over.
 - **Ammunition is spent.** A shot spends a round, an empty gun clicks, and the combat HUD
   shows what is left.
+- **Gas cans** (2026-12-24) come from filling stations, and rarely from a shop's or diner's
+  shelves or a parked car. POUR, in the inventory or on the gauge, empties one into the
+  vehicle driven or stood by.
 - The phone shows as a key item. The inventory is saved across reloads, away from home
   too, and in save slots; NEW GAME resets it.
