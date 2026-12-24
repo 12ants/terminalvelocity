@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+
+import type { RoadCrossing, RoadElevationProfile } from '@/world/roads/roadElevationProfile';
+import { levelStreetMouthsJob } from '@/world/roads/streetMouths';
+
+/** A raised way from (x0, z0) to (x1, z1), sampled every 5 m, over ground at 0. */
+function way(roadId: string, [x0, z0]: [number, number], [x1, z1]: [number, number], heightAt: (along: number) => number, width = 8): RoadElevationProfile {
+  const length = Math.hypot(x1 - x0, z1 - z0);
+  const steps = Math.round(length / 5);
+  return {
+    roadId, structure: 'bridge', layer: 1, width, unresolvedCrossings: [],
+    samples: Array.from({ length: steps + 1 }, (_, step) => {
+      const t = step / steps;
+      return { distanceAlong: length * t, point: { x: x0 + (x1 - x0) * t, z: z0 + (z1 - z0) * t }, height: heightAt(length * t), grade: 0 };
+    }),
+  };
+}
+
+function level(list: RoadElevationProfile[], crossings: RoadCrossing[] = []) {
+  const profiles = new Map(list.map((profile) => [profile.roadId, profile]));
+  const job = levelStreetMouthsJob(profiles, crossings, { snap: 0.75, isCarriageway: (roadId) => !roadId.startsWith('path') });
+  while (!job.next().done) { /* to completion */ }
+  return (roadId: string, along: number) => {
+    const { samples } = profiles.get(roadId)!;
+    const at = Math.max(1, samples.findIndex((sample) => sample.distanceAlong >= along - 1e-9));
+    const [a, b] = [samples[at - 1], samples[at]];
+    return a.height + ((b.height - a.height) * (along - a.distanceAlong)) / (b.distanceAlong - a.distanceAlong);
+  };
+}
+
+/** A flat bridge 10 m wide along x, 6 m up, and a street down off the middle of it. */
+const bridge = () => way('bridge', [-100, 0], [100, 0], () => 6, 10);
+const side = (length = 60, slope = 0.07) => way('side', [0, 0], [0, length], (along) => 6 - along * slope);
+
+describe('levelStreetMouthsJob', () => {
+  it('meets a raised road level at its edge, and eases back to its own height', () => {
+    const height = level([bridge(), side()]);
+    for (const along of [0, 2.5, 5]) expect(height('side', along)).toBeCloseTo(6, 6);
+    expect(height('side', 60)).toBeCloseTo(6 - 60 * 0.07, 6);
+    let before = height('side', 5);
+    for (let along = 6; along <= 60; along += 1) {
+      const here = height('side', along);
+      expect(before - here).toBeLessThanOrEqual(0.105 + 1e-6);
+      expect(here).toBeGreaterThanOrEqual(6 - along * 0.07 - 1e-6);
+      before = here;
+    }
+    // The road through is not moved.
+    for (let along = 0; along <= 200; along += 5) expect(height('bridge', along)).toBe(6);
+  });
+
+  it('follows the road through where that climbs past the mouth of a slanting street', () => {
+    const climbing = way('bridge', [-100, 0], [100, 0], (along) => 4 + along * 0.04, 10);
+    const slanting = way('side', [0, 0], [40, 40], () => 8);
+    // 5 m out from the middle is as far along: there the bridge is 0.2 m higher.
+    expect(level([climbing, slanting])('side', Math.hypot(5, 5))).toBeCloseTo(8.2, 6);
+  });
+
+  it('makes no street steeper than it was where it is steep already', () => {
+    const height = level([bridge(), side(60, 0.12)]);
+    for (let along = 0; along <= 60; along += 5) expect(height('side', along)).toBeCloseTo(6 - along * 0.12, 6);
+  });
+
+  it('stops at the next junction, and under what crosses it', () => {
+    const next = way('next', [-50, 30], [50, 30], () => 6 - 30 * 0.07);
+    expect(level([bridge(), side(), next])('side', 30)).toBeCloseTo(6 - 30 * 0.07, 6);
+    const over = way('over', [-50, 25], [50, 25], () => 12);
+    const crossing: RoadCrossing = { roadId: 'over', otherRoadId: 'side', distanceAlong: 50, otherDistanceAlong: 25, point: { x: 0, z: 25 }, resolution: 'road' };
+    expect(level([bridge(), side(), over], [crossing])('side', 20)).toBeCloseTo(6 - 20 * 0.07, 6);
+  });
+
+  it('leaves a slip road, a path and a street on the ground', () => {
+    const slip = way('slip', [0, 0], [60, 20], (along) => 6 - along * 0.05);
+    expect(level([bridge(), slip])('slip', 10)).toBeCloseTo(5.5, 6);
+    const path = { ...side(), roadId: 'path' };
+    expect(level([bridge(), path])('path', 5)).toBeCloseTo(6 - 5 * 0.07, 6);
+  });
+});

@@ -611,6 +611,41 @@ const MIN_RAILING_RUN = 4;
  * railing ran three metres out into that road (Tegelbacken). */
 const JOINT_REACH = 0.5;
 
+/** How far short of an opening a railing stops, and the shortest piece worth standing there,
+ * metres. */
+const OPENING_CLEAR = 0.1;
+const SHORTEST_PIECE = 0.5;
+
+/** `samples` with one put in where the railing comes to an opening, so it runs right up to
+ * it: only whole sections stood, and up to three metres of bare edge were left beside every
+ * road that joined. */
+function upToOpenings(samples: readonly RailPoint[], open: (x: number, y: number, z: number) => boolean): RailPoint[] {
+  const out: RailPoint[] = [];
+  const reach = (stands: RailPoint, opens: RailPoint): RailPoint | null => {
+    if (stands.height < MIN_RAILING_HEIGHT || opens.height > 0 || !open(opens.x, opens.y, opens.z)) return null;
+    const mix = (t: number): RailPoint => ({
+      x: lerp(stands.x, opens.x, t), y: lerp(stands.y, opens.y, t), z: lerp(stands.z, opens.z, t), height: stands.height,
+    });
+    let clear = 0;
+    let shut = 1;
+    for (let step = 0; step < 6; step += 1) {
+      const t = (clear + shut) / 2;
+      const { x, y, z } = mix(t);
+      if (open(x, y, z)) shut = t;
+      else clear = t;
+    }
+    const length = hypot2(opens.x - stands.x, opens.z - stands.z);
+    return clear * length - OPENING_CLEAR >= SHORTEST_PIECE ? mix(clear - OPENING_CLEAR / length) : null;
+  };
+  samples.forEach((sample, index) => {
+    const before = index > 0 ? samples[index - 1] : null;
+    const end = before && (reach(before, sample) ?? reach(sample, before));
+    if (end) out.push(end);
+    out.push(sample);
+  });
+  return out;
+}
+
 /** `sections` in the runs that follow on from each other, the first and the last of a
  * `closed` line's joined where it comes round. */
 function runsOf(sections: readonly RailingSection[], closed: boolean): RailingSection[][] {
@@ -648,7 +683,7 @@ export function* lineRailingSectionsJob(
     const joints = [first, last].filter((point) => point.joint);
     const shut = (x: number, y: number, z: number) =>
       open(x, y, z, joints.some((joint) => hypot2(joint.x - x, joint.z - z) < JOINT_REACH));
-    const standing = sectionsOf(yield* lineSamplesJob(line, minLift, shut, ramp, SECTION_LENGTH, dropAt));
+    const standing = sectionsOf(upToOpenings(yield* lineSamplesJob(line, minLift, shut, ramp, SECTION_LENGTH, dropAt), shut));
     const closed = line.length > 2 && hypot2(first.x - last.x, first.z - last.z) < 1e-6;
     for (const run of runsOf(standing, closed)) {
       let length = 0;
