@@ -31,7 +31,7 @@
  */
 import * as THREE from 'three';
 
-import { LAMP_POOL_REACH } from './lampLightMap';
+import { LAMP_POOL_SHAPE } from './lampLightMap';
 import { NO_SIGN_LIGHT_HEIGHT, NO_SIGN_SHAPE, type NoSignPlacement } from './noSigns';
 import { lampLensPosition, type LampPlacement } from './streetLights';
 import { evaluateLightFlicker, flickerSpecForPosition, flickerSpecForSeed } from '@/world/render/lightFlicker';
@@ -201,9 +201,9 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
     light.penumbra = LAMP_LIGHT_PENUMBRA;
     light.position.set(lens.x, lens.y, lens.z);
     light.target.position.set(
-      lamp.x + Math.sin(lamp.facing) * LAMP_POOL_REACH,
+      lamp.x + Math.sin(lamp.facing) * LAMP_POOL_SHAPE[lamp.style].reach,
       lamp.y,
-      lamp.z + Math.cos(lamp.facing) * LAMP_POOL_REACH,
+      lamp.z + Math.cos(lamp.facing) * LAMP_POOL_SHAPE[lamp.style].reach,
     );
   };
   const onBoard = (light: THREE.SpotLight, board: NoSignPlacement, side: number) => {

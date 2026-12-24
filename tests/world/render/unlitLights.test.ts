@@ -15,7 +15,8 @@ describe('unlit lights', () => {
       return chunk.slice(from, chunk.indexOf('unroll_loop_end', from));
     });
     expect(points).toContain('if ( directLight.visible ) RE_Direct(');
-    expect(spots).toContain('if ( directLight.visible ) RE_Direct(');
+    // Lifted at a graze first, and the block closed after the call.
+    expect(spots).toMatch(/if \( directLight\.visible \) \{ directLight\.color \*= [^;]+; RE_Direct\([^;]+; \}/);
     expect(suns).toContain('RE_Direct(');
     expect(suns).not.toContain('if ( directLight.visible ) RE_Direct(');
   });
