@@ -363,7 +363,7 @@ describe('road styling', () => {
     expect(ROAD_FRAGMENT_SHADER).toContain(`color *= 1.0 - ${UNPAINTED_WEAR.toFixed(3)} * (plate ? 1.0 : 1.0 - paintWeight) * detailFade;`);
     // A crossing is painted, but worn by neither tracks nor grime: its edges are no kerb.
     // Nor the road surface, which is unpainted and has no kerb side of its own.
-    expect(ROAD_FRAGMENT_SHADER).toContain('smoothstep(0.74, 1.0, side) * detailFade * paintWeight * (plate ? 0.0 : 1.0)');
+    expect(ROAD_FRAGMENT_SHADER).toContain('smoothstep(0.42, 0.78, patched) * detailFade * paintWeight * (plate ? 0.0 : 1.0)');
   });
 
   it('carries each vertex\'s paint weight, lane layout and shade', () => {

@@ -11,7 +11,7 @@ Part of the [progress folder](README.md).
 - Buildings reach as far as the roads do (2026-11-01, `buildingSkyline.ts`). Past the near
   tier (200 m with the PS2 look, 250 m balanced) every building is part of the skyline:
   one merged mesh per 128 m cell, a box and its roof in its facade's colours, with a
-  window grid lit at night, out to 850 m (PS2 look) or 650/1000/1200 m by tier. The fog
+  window grid lit at night, out to 600 m (PS2 look) or 650/1000/1200 m by tier. The fog
   follows the skyline instead of the near distance. The near tier is chosen by distance
   alone, a cell at a time with a release margin, so turning the camera rebuilds nothing,
   and its facade batches build in slices. A budget change no longer rebuilds the whole

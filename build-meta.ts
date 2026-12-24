@@ -70,6 +70,15 @@ const RESUME_KEY = 'terminalvelocity.resume.v1';
 const INTRO_KEY = 'terminalvelocity:straight-to-intro';
 
 /**
+ * Normalizes a Vite base path to start and end with `/`. Empty input resolves to `/`,
+ * matching Vercel and local dev.
+ */
+export function normalizeBasePath(base?: string): string {
+  const cleaned = (base?.trim() ?? '').replace(/^\/+|\/+$/g, '');
+  return cleaned ? `/${cleaned}/` : '/';
+}
+
+/**
  * The inline script that starts the first load's data with the page, or null when there is
  * no precomputed start area. The area is some 1.25 MB on the wire and was not asked for
  * until the bundle had downloaded and run and the manifest had come back.
@@ -81,11 +90,12 @@ const INTRO_KEY = 'terminalvelocity:straight-to-intro';
  * `crossorigin` is what makes the preload match the game's own fetch; without it the file
  * is downloaded twice. Low priority, so that a server that heeds it sends the scripts first.
  */
-export function startPreloadScript(root: string): string | null {
+export function startPreloadScript(root: string, base = '/'): string | null {
   try {
     const { starts } = JSON.parse(readFileSync(resolve(root, AREAS, 'manifest.json'), 'utf8')) as { starts?: StartFiles };
     if (!starts || ![starts.title, starts.intro].every((file) => existsSync(resolve(root, AREAS, file)))) return null;
-    const url = (file: string) => JSON.stringify(`/worldcache/areas/${file}`);
+    const prefix = normalizeBasePath(base);
+    const url = (file: string) => JSON.stringify(`${prefix}worldcache/areas/${file}`);
     return `try{if(!localStorage.getItem(${JSON.stringify(RESUME_KEY)}))for(const u of [${url('manifest.json')},`
       + `sessionStorage.getItem(${JSON.stringify(INTRO_KEY)})==="1"&&!new URLSearchParams(location.search).get("room")?${url(starts.intro)}:${url(starts.title)}]){`
       + 'const l=document.createElement("link");l.rel="preload";l.as="fetch";l.crossOrigin="anonymous";l.fetchPriority="low";l.href=u;document.head.append(l)}}catch{}';

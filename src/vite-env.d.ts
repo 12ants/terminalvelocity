@@ -12,4 +12,7 @@ interface ImportMetaEnv {
    * for the defaults. Public values: the secret is server-side only. */
   readonly VITE_APINATOR_APP_KEY?: string;
   readonly VITE_APINATOR_CLUSTER?: string;
+  /** Optional public Mapbox token used directly by landmarkSource.ts on static hosts
+   * without /api/mapbox/landmarks (e.g. GitHub Pages). */
+  readonly VITE_MAPBOX_ACCESS_TOKEN?: string;
 }

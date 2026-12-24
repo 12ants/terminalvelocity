@@ -19,18 +19,26 @@
 const SHELL_CACHE = 'terminalvelocity-shell-v2';
 const WORLD_CACHE = 'terminalvelocity-worldcache-v1';
 const KEEP_CACHES = new Set([SHELL_CACHE, WORLD_CACHE]);
-const SHELL = ['/', '/manifest.webmanifest', '/favicon.ico', '/icon-192.png', '/icon-512.png'];
+// Derive the app's base path from where the worker itself is registered (`/` on Vercel,
+// `/<repo>/` on GitHub Pages) so one static sw.js works at any subpath.
+const BASE = new URL('./', self.registration?.scope ?? self.location?.href ?? `${self.location.origin}/`).pathname;
+const ASSETS_PREFIX = `${BASE}assets/`;
+const WORLD_PREFIX = `${BASE}worldcache/`;
+const WORLD_TILES = `${WORLD_PREFIX}tiles/`;
+const WORLD_ELEVATION = `${WORLD_PREFIX}elevation/`;
+const WORLD_AREAS = `${WORLD_PREFIX}areas/`;
+const SHELL = [BASE, `${BASE}manifest.webmanifest`, `${BASE}favicon.ico`, `${BASE}icon-192.png`, `${BASE}icon-512.png`];
 
 function isWorldCacheAsset(pathname) {
   return (
-    pathname.startsWith('/worldcache/tiles/')
-    || pathname.startsWith('/worldcache/elevation/')
-    || pathname.startsWith('/worldcache/areas/')
+    pathname.startsWith(WORLD_TILES)
+    || pathname.startsWith(WORLD_ELEVATION)
+    || pathname.startsWith(WORLD_AREAS)
   ) && !pathname.endsWith('/manifest.json');
 }
 
 function isWorldCacheManifest(pathname) {
-  return pathname.startsWith('/worldcache/') && pathname.endsWith('/manifest.json');
+  return pathname.startsWith(WORLD_PREFIX) && pathname.endsWith('/manifest.json');
 }
 
 /**
@@ -43,7 +51,7 @@ function isWorldCacheManifest(pathname) {
 async function dropRetired(cache, pathname, manifestText) {
   const folder = pathname.slice(0, -'manifest.json'.length);
   let retired = (file) => !manifestText.includes(`"${file}"`);
-  if (folder !== '/worldcache/areas/') {
+  if (folder !== WORLD_AREAS) {
     const previous = await cache.match(pathname);
     if (previous && await previous.text() === manifestText) return;
     retired = () => true;
@@ -100,11 +108,11 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            void caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy));
+            void caches.open(SHELL_CACHE).then((cache) => cache.put(BASE, copy));
           }
           return response;
         })
-        .catch(() => caches.match('/').then((cached) => cached ?? Response.error())),
+        .catch(() => caches.match(BASE).then((cached) => cached ?? Response.error())),
     );
     return;
   }
@@ -131,7 +139,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.pathname.startsWith('/assets/') || SHELL.includes(url.pathname)) {
+  if (url.pathname.startsWith(ASSETS_PREFIX) || SHELL.includes(url.pathname)) {
     event.respondWith(
       caches.match(request).then((cached) => cached ?? fetch(request).then((response) => {
         if (response.ok) {

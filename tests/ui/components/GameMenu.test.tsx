@@ -8,8 +8,10 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
   const props: Parameters<typeof GameMenu>[0] = {
     visibility: { status: true, actions: true, context: true, controls: true },
     onRegion: vi.fn(),
-    musicOn: false,
-    onMusic: vi.fn(),
+    radio: {
+      on: false, station: 'klaver', volume: 0.5, title: null,
+      onPower: vi.fn(), onStation: vi.fn(), onVolume: vi.fn(), onNextTrack: vi.fn(),
+    },
     mode: 'foot',
     cameraMode: 'chase',
     onCamera: vi.fn(),

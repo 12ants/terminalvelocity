@@ -9,10 +9,12 @@ import { createTerminalVelocityRuntime, type CameraMode, type InspectionHit, typ
 import type { WorldSource } from '@/world/types';
 import { applyQualityPreset, GRASS_AVAILABLE, loadRenderOptions, matchesQualityPreset, saveRenderOptions, type RenderOptions, type RenderQuality } from '@/world/render/renderOptions';
 import { advanceTimeOfDay } from '@/world/render/timeOfDay';
+import { dayCharacter, type WeatherChoice } from '@/world/render/weather';
 import { loadUserSettings, saveUserSettings, type UserSettings } from '@/game/userSettings';
 import { CAMERA_LABELS, CAMERA_MODES, nextCameraMode } from '@/game/camera/cameraModes';
 import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
-import { createSatieMusic, type SatieMusic } from '@/game/audio/satieMusic';
+import { createRadio, type Radio } from '@/game/audio/radio';
+import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel, type RadioStationId } from '@/game/audio/radioStations';
 import { createCombatSounds, type CombatSounds } from '@/game/audio/combatSounds';
 import { loadInventory, saveInventory } from '@/game/inventory/inventorySave';
 import { InventoryPanel } from '@/ui/components/InventoryPanel';
@@ -108,10 +110,11 @@ import { DriverDialogue, type DriverChoice } from '@/ui/components/DriverDialogu
 import { OPENING_RELEASE_CAMERA, RIDING_HINT } from '@/game/camera/openingCinematic';
 import { TitleScreen } from '@/ui/components/StartScreen';
 import { START_MODE_VEHICLE, START_MODES, type StartMode } from '@/game/startModes';
-import { markStraightToIntro, takeStraightToIntro } from '@/game/titleScreen';
+import { keepRadioOn, markStraightToIntro, takeStraightToIntro, wasRadioOn } from '@/game/titleScreen';
 import { WorldOptions } from '@/ui/components/WorldOptions';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
 import { ImpactBars } from '@/ui/components/ImpactBars';
+import { ChoiceRow, type Choice } from '@/ui/components/ChoiceRow';
 import { SettingRow } from '@/ui/components/SettingRow';
 import { LookOptions } from '@/ui/components/LookOptions';
 import { CAMP_ENABLED, HORSE_ENABLED } from '@/game/features';
@@ -141,6 +144,11 @@ const ZEN_HIDDEN_HINTS: ReadonlySet<string> = new Set([RIDING_HINT]);
  * up while one is, named by the rest. */
 /** The clock a new game starts at: 00:01, in the hours timeOfDay is kept in. */
 const NEW_GAME_CLOCK_HOURS = 1 / 60;
+const WEATHER_LABELS: Choice<WeatherChoice>[] = [
+  { value: 'changing', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'fair', label: 'Fair' },
+  { value: 'cloudy', label: 'Cloudy' }, { value: 'mist', label: 'Mist' }, { value: 'overcast', label: 'Overcast' },
+  { value: 'rain', label: 'Rain' },
+];
 /** How long NEW GAME holds black before the picture fades in. */
 const NEW_GAME_BLACK_HOLD_MS = 4000;
 const INTERACT_HINT_PREFIX = 'E · ';
@@ -229,13 +237,17 @@ export default function App() {
     const loaded = loadUserSettings(localStorage);
     if (resume) return { ...loaded, timeOfDay: resume.timeOfDay };
     // NEW GAME over saved progress reloads into the intro, which starts at the new-game clock.
-    return straightToIntro ? { ...loaded, timeOfDay: NEW_GAME_CLOCK_HOURS } : loaded;
+    return straightToIntro
+      ? { ...loaded, timeOfDay: NEW_GAME_CLOCK_HOURS, radioStation: OPENING_STATION }
+      : loaded;
   });
   const straightToIntroRef = useRef(straightToIntro);
   const resumeAtBootRef = useRef(resume !== null);
   const startupSourceRef = useRef(source);
   const startupRenderOptionsRef = useRef(renderOptions);
   const startupSettingsRef = useRef(settings);
+  /** The settings as they are now, for handlers that outlive a render. */
+  const settingsRef = useRef(settings);
   const [speed, setSpeed] = useState(0);
   const [fps, setFps] = useState(0);
   const [speedTestOpen, setSpeedTestOpen] = useState(false);
@@ -550,37 +562,71 @@ export default function App() {
   /** The opening film is up, waiting for X or the corner button (openingCinematic.ts).
    * Mirrored from onOpeningHold, like `mode`. */
   const [openingHeld, setOpeningHeld] = useState(false);
-  /** Whether the Satie plays (satieMusic.ts): on from the app's start, piece after piece,
-   * until the menu's switch (or M) turns it off. Nothing in play switches it on its own. */
-  const [musicOn, setMusicOn] = useState(true);
-  const musicRef = useRef<SatieMusic | null>(null);
+  /** Whether the radio (radio.ts), the game's only music, is on: off at every start until
+   * the player turns it on, except that a new game opens with its piano playing. A page
+   * reloaded by a load or a far jump keeps it as it was. */
+  const [radioOn, setRadioOn] = useState(() => (resume ? wasRadioOn(sessionStorage) : straightToIntro));
+  const [radioTitle, setRadioTitle] = useState<string | null>(null);
+  const radioRef = useRef<Radio | null>(null);
+  const radioOnRef = useRef(radioOn);
+  useEffect(() => {
+    radioOnRef.current = radioOn;
+    keepRadioOn(sessionStorage, radioOn);
+  }, [radioOn]);
   /** The fight's sounds (combatSounds.ts), played as the runtime reports them. */
   const combatSoundsRef = useRef<CombatSounds | null>(null);
   useEffect(() => {
-    const music = createSatieMusic();
-    musicRef.current = music;
+    const radio = createRadio({
+      station: startupSettingsRef.current.radioStation,
+      volume: startupSettingsRef.current.radioVolume,
+      onTitle: setRadioTitle,
+    });
+    radioRef.current = radio;
     const combatSounds = createCombatSounds();
     combatSoundsRef.current = combatSounds;
     // The browser holds audio back until the page is pressed; any press lets it go.
     const unlock = () => {
-      music.unlock();
+      radio.unlock();
       combatSounds.unlock();
     };
     const events = ['pointerdown', 'keydown', 'touchend'] as const;
     for (const type of events) window.addEventListener(type, unlock, { capture: true });
     return () => {
       for (const type of events) window.removeEventListener(type, unlock, { capture: true });
-      music.dispose();
-      if (musicRef.current === music) musicRef.current = null;
+      radio.dispose();
+      if (radioRef.current === radio) radioRef.current = null;
       combatSounds.dispose();
       if (combatSoundsRef.current === combatSounds) combatSoundsRef.current = null;
     };
   }, []);
   useEffect(() => { combatSoundsRef.current?.setEnabled(settings.soundEffects); }, [settings.soundEffects]);
-  // The Satie waits for the game to start: not over the title menu, but on from NEW GAME,
-  // a MAP start or a resumed save, whichever takes the title away.
-  const musicPlaying = musicOn && !(titleOpen && !resume);
-  useEffect(() => { musicRef.current?.setPlaying(musicPlaying); }, [musicPlaying]);
+  // Silent over the title menu, whatever the switch says, and back when it goes.
+  const titleShown = titleOpen && !resume;
+  const titleShownRef = useRef(titleShown);
+  const radioPlaying = radioOn && !titleShown;
+  const radioPlayedRef = useRef(false);
+  useEffect(() => {
+    // Only the player's own switch, in play, is quick: the opening and the title fade.
+    const switched = titleShownRef.current === titleShown && radioPlayedRef.current;
+    titleShownRef.current = titleShown;
+    radioPlayedRef.current = true;
+    radioRef.current?.setPlaying(radioPlaying, switched ? 'quick' : 'slow');
+  }, [radioPlaying, titleShown]);
+  useEffect(() => { radioRef.current?.setStation(settings.radioStation); }, [settings.radioStation]);
+  useEffect(() => { radioRef.current?.setVolume(settings.radioVolume); }, [settings.radioVolume]);
+  /** The radio from the keyboard, which has no panel open to show what it did. */
+  const toggleRadio = useCallback(() => {
+    if (titleShownRef.current) return;
+    const on = !radioOnRef.current;
+    setRadioOn(on);
+    notify(on ? `Radio: ${stationLabel(settingsRef.current.radioStation)}` : 'Radio off');
+  }, [notify]);
+  const turnRadioDial = useCallback((steps: number) => {
+    if (!radioOnRef.current || titleShownRef.current) return;
+    const radioStation = stationAlong(settingsRef.current.radioStation, steps);
+    updateSettings({ radioStation });
+    notify(`Radio: ${stationLabel(radioStation)}`);
+  }, [notify, updateSettings]);
   /** The hand-over out of the film is under way: the letterbox opens as slowly as the
    * camera leaves (see .is-opening in index.css), and only then. */
   const [openingLeaving, setOpeningLeaving] = useState(false);
@@ -601,7 +647,8 @@ export default function App() {
     }, NEW_GAME_BLACK_HOLD_MS);
   }, []);
   const beginNewGame = useCallback(() => {
-    updateSettings({ timeOfDay: NEW_GAME_CLOCK_HOURS });
+    updateSettings({ timeOfDay: NEW_GAME_CLOCK_HOURS, radioStation: OPENING_STATION });
+    setRadioOn(true);
     setNewGameVeil('black');
     holdNewGameBlack();
   }, [updateSettings, holdNewGameBlack]);
@@ -793,7 +840,6 @@ export default function App() {
    * clock step never fired at all once cycling became the default, and nothing reached
    * storage until the page was left.
    */
-  const settingsRef = useRef(settings);
   const saveTimerRef = useRef<number | null>(null);
   useEffect(() => {
     settingsRef.current = settings;
@@ -1023,7 +1069,24 @@ export default function App() {
     return () => { if (timer !== null) window.clearTimeout(timer); };
   }, [worldShown, resume]);
 
-  useEffect(() => { runtimeRef.current?.setTimeOfDay(timeOfDay); }, [timeOfDay]);
+  /** What makes this session's days and weather its own, and how many days it has run. */
+  const [skySeed] = useState(() => Math.floor(Math.random() * 0x1_0000_0000));
+  const skyDayRef = useRef(0);
+  const skyHourRef = useRef(timeOfDay);
+  const weather = settings.weather;
+  useEffect(() => {
+    runtimeRef.current?.setWeather({ choice: weather, seed: skySeed, day: skyDayRef.current });
+  }, [weather, skySeed]);
+  useEffect(() => {
+    // The running clock wraps at midnight and says nothing of it. A slider dragged from
+    // evening to morning stops the clock, so it stays in its day.
+    if (settingsRef.current.autoTimeOfDay && skyHourRef.current - timeOfDay > 12) {
+      skyDayRef.current += 1;
+      runtimeRef.current?.setWeather({ choice: settingsRef.current.weather, seed: skySeed, day: skyDayRef.current });
+    }
+    skyHourRef.current = timeOfDay;
+    runtimeRef.current?.setTimeOfDay(timeOfDay);
+  }, [timeOfDay, skySeed]);
   useEffect(() => { runtimeRef.current?.setCameraMode(cameraMode); }, [cameraMode]);
   useEffect(() => { runtimeRef.current?.setCameraSettings(camera); }, [camera]);
   useEffect(() => { runtimeRef.current?.setBlobControlScheme(blobControlScheme); }, [blobControlScheme]);
@@ -1046,12 +1109,14 @@ export default function App() {
     const timer = window.setInterval(
       () => setSettings((current) => ({
         ...current,
-        timeOfDay: advanceTimeOfDay(current.timeOfDay, stepMs / 1000),
+        timeOfDay: advanceTimeOfDay(
+          current.timeOfDay, stepMs / 1000, weather === 'changing' ? dayCharacter(skySeed, skyDayRef.current).pace : undefined,
+        ),
       })),
       stepMs,
     );
     return () => window.clearInterval(timer);
-  }, [settings.autoTimeOfDay, worldShown]);
+  }, [settings.autoTimeOfDay, worldShown, weather, skySeed]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -1101,8 +1166,10 @@ export default function App() {
       if (key === 'n') toggleOverlay('vehicles');
       // I is the inventory, in any mode: a drink can be had on the bus.
       if (key === 'i') toggleOverlay('inventory');
-      // M is the music's switch.
-      if (key === 'm') setMusicOn((on) => !on);
+      // M is the radio's switch, comma and period its dial.
+      if (key === 'm') toggleRadio();
+      if (key === ',') turnRadioDial(-1);
+      if (key === '.') turnRadioDial(1);
       // The phone. T opens and closes it; F works the torch whether or not it is open,
       // because fumbling a menu open to find a light is exactly what you do not want to
       // be doing on an unlit street.
@@ -1133,7 +1200,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [devMode, toggleAll, toggleOverlay, updateSettings]);
+  }, [devMode, toggleAll, toggleOverlay, toggleRadio, turnRadioDial, updateSettings]);
 
   useEffect(() => { cameraModeRef.current = cameraMode; }, [cameraMode]);
   useEffect(() => { blobControlSchemeRef.current = blobControlScheme; }, [blobControlScheme]);
@@ -1392,7 +1459,8 @@ export default function App() {
     onInventory: () => toggleOverlay('inventory'),
     onHeadlights: () => runtimeRef.current?.toggleHeadlights(),
     onAutoDrive: () => handleAutoDriveAction(),
-  }), [cycleCamera, handleAutoDriveAction, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies]);
+    onRadio: toggleRadio,
+  }), [cycleCamera, handleAutoDriveAction, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies, toggleRadio]);
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
   const onTitle = titleOpen && !resume;
@@ -1704,6 +1772,7 @@ export default function App() {
           enemiesOn={settings.enemies}
           headlightsOn={headlightsOn}
           autoDriveOn={autoDriveOn}
+          radioStation={radioOn ? RADIO_STATIONS[settings.radioStation].name : null}
         />
       ) : null}
 
@@ -1875,6 +1944,7 @@ export default function App() {
               </button>
             </div>
           </SettingRow>
+          <ChoiceRow info="weather" label="Weather" hint="changing makes every day different" choices={WEATHER_LABELS} columns={4} value={weather} onPick={(next) => updateSettings({ weather: next })} />
           <SettingRow info="timeOfDay" label="Time of day">
             <div className="render-option">
               <span>Time of day</span>
@@ -2181,8 +2251,16 @@ export default function App() {
         <GameMenu
           visibility={visibility}
           onRegion={setRegion}
-          musicOn={musicOn}
-          onMusic={setMusicOn}
+          radio={{
+            on: radioOn,
+            station: settings.radioStation,
+            volume: settings.radioVolume,
+            title: radioTitle,
+            onPower: setRadioOn,
+            onStation: (radioStation: RadioStationId) => updateSettings({ radioStation }),
+            onVolume: (radioVolume) => updateSettings({ radioVolume }),
+            onNextTrack: () => radioRef.current?.nextTrack(),
+          }}
           mode={mode}
           cameraMode={cameraMode}
           onCamera={chooseCamera}
