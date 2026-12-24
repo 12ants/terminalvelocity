@@ -132,6 +132,8 @@ export interface SkylineWall {
  * switch between the two. */
 export interface SkylineBuilding {
   ring: readonly LocalPoint[];
+  /** Its open yards (courtyards.ts), which a flat lid leaves out. */
+  yards?: readonly (readonly LocalPoint[])[];
   /** Ground under it (threeWorld's baseYFor). */
   baseY: number;
   /** The lowest ground under any corner, which the walls are carried down to; absent is
@@ -317,40 +319,43 @@ export function simpleSkylineWalls(building: WorldBuilding): { walls: SkylineWal
  * Fallback generic walls for hand-crafted SkylineBuilding fixtures or elevated minHeight
  * parts where no full WorldBuilding record is used.
  */
-export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'height' | 'minHeight' | 'wallColor' | 'id'>): SkylineWall[] {
-  const { ring, height, wallColor } = building;
+export function genericSkylineWalls(building: Pick<SkylineBuilding, 'ring' | 'yards' | 'height' | 'minHeight' | 'wallColor' | 'id'>): SkylineWall[] {
+  const { height, wallColor } = building;
   const minHeight = building.minHeight && building.minHeight > 0 ? Math.min(building.minHeight, height - 0.5) : 0;
   const spanHeight = Math.max(0.5, height - minHeight);
-  const outwardSign = signedArea(ring) > 0 ? 1 : -1;
   const frameColor = frameFor(wallColor);
   const walls: SkylineWall[] = [];
-  for (let index = 0; index < ring.length; index += 1) {
-    const a = ring[index];
-    const b = ring[(index + 1) % ring.length];
-    const length = Math.hypot(b.x - a.x, b.z - a.z);
-    if (length < 1e-3) continue;
-    const layout = solveFacadeLayout(length, spanHeight, GENERIC_PROFILE) ?? blankFacadeLayout(length);
-    walls.push({
-      start: a,
-      end: b,
-      outwardX: ((b.z - a.z) / length) * outwardSign,
-      outwardZ: (-(b.x - a.x) / length) * outwardSign,
-      startX: layout.startX,
-      startY: layout.startY,
-      columns: layout.columns,
-      rows: layout.rows,
-      windowWidth: GENERIC_PROFILE.windowWidth,
-      windowHeight: GENERIC_PROFILE.windowHeight,
-      spacingX: GENERIC_PROFILE.windowSpacingX,
-      spacingY: GENERIC_PROFILE.windowSpacingY,
-      litColumn: -1,
-      shopTop: 0,
-      shopCode: 0,
-      frameWidth: DEFAULT_FRAME_WIDTH,
-      wallSeedKey: 0,
-      wallColor,
-      frameColor,
-    });
+  for (const ring of [building.ring, ...(building.yards ?? [])]) {
+    // A yard's walls face into it.
+    const outwardSign = signedArea(ring) > 0 === (ring === building.ring) ? 1 : -1;
+    for (let index = 0; index < ring.length; index += 1) {
+      const a = ring[index];
+      const b = ring[(index + 1) % ring.length];
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      if (length < 1e-3) continue;
+      const layout = solveFacadeLayout(length, spanHeight, GENERIC_PROFILE) ?? blankFacadeLayout(length);
+      walls.push({
+        start: a,
+        end: b,
+        outwardX: ((b.z - a.z) / length) * outwardSign,
+        outwardZ: (-(b.x - a.x) / length) * outwardSign,
+        startX: layout.startX,
+        startY: layout.startY,
+        columns: layout.columns,
+        rows: layout.rows,
+        windowWidth: GENERIC_PROFILE.windowWidth,
+        windowHeight: GENERIC_PROFILE.windowHeight,
+        spacingX: GENERIC_PROFILE.windowSpacingX,
+        spacingY: GENERIC_PROFILE.windowSpacingY,
+        litColumn: -1,
+        shopTop: 0,
+        shopCode: 0,
+        frameWidth: DEFAULT_FRAME_WIDTH,
+        wallSeedKey: 0,
+        wallColor,
+        frameColor,
+      });
+    }
   }
   if (building.id) {
     const lit = litWindowFor(building.id, walls.map((wall) => ({ layout: { columns: wall.columns, rows: wall.rows } as FacadeLayout })));
@@ -490,9 +495,11 @@ function addUndersideCap(out: Buffers, building: SkylineBuilding): void {
 }
 
 function addFlatRoof(out: Buffers, building: SkylineBuilding): void {
-  const { ring, baseY, height, roofColor, capLift } = building;
-  const contour = ring.map((point) => new THREE.Vector2(point.x, point.z));
-  const triangles = THREE.ShapeUtils.triangulateShape(contour, []);
+  const { baseY, height, roofColor, capLift, yards = [] } = building;
+  const contours = [building.ring, ...yards].map((outline) => outline.map((point) => new THREE.Vector2(point.x, point.z)));
+  // Drops each contour's closing point, so the corners are read back off the contours.
+  const triangles = THREE.ShapeUtils.triangulateShape(contours[0], contours.slice(1));
+  const ring = contours.flatMap((contour) => contour.map((point) => ({ x: point.x, z: point.y })));
   const y = baseY + height + capLift;
   for (const [i0, i1, i2] of triangles) {
     const p0 = ring[i0];

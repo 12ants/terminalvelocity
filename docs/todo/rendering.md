@@ -221,6 +221,8 @@ a `logs/` entry.
   - Nothing measured on a GPU.
 
 - Roofs and spires (2026-12-24, `docs/logs/2026-12-24-roofs-and-spires.md`), still open:
-  - **A building with a courtyard cut out of it has a flat lid**, 82 round Gamla stan.
+  - ~~A building with a courtyard cut out of it has a flat lid~~: open since 2026-12-24
+    ([log](../logs/2026-12-24-open-courtyards.md)). No way in is drawn: the tiles carry no
+    passages.
   - **No dormers**: old roofs have rows of them toward the street.
   - Not measured on a phone.
