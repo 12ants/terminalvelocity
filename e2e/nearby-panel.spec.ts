@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { gotoWorldReady } from './worldReady';
+import { gotoWorldReady, openSettings } from './worldReady';
 
 /**
  * The boxed "What is nearby" panel this spec used to drive no longer exists: it was
@@ -11,7 +11,7 @@ import { gotoWorldReady } from './worldReady';
 test('toggles the nearby-information setting', async ({ page }) => {
   await gotoWorldReady(page);
   await page.keyboard.press('z');
-  await page.getByRole('button', { name: 'World settings' }).click();
+  await openSettings(page, 'Screen');
   const toggle = page.getByRole('switch', { name: 'Show nearby information' });
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await toggle.click();

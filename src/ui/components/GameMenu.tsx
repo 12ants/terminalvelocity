@@ -4,9 +4,6 @@ import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import { CAMERA_LABELS, CAMERA_MODES } from '@/game/camera/cameraModes';
 import type { BlobControlScheme } from '@/game/player/playerInput';
 import { CHARACTER_IDS, CHARACTERS, type CharacterId } from '@/game/player/characterCatalog';
-import { GTA_VEHICLE_KINDS, GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
-import type { HudRegion, HudVisibility } from '@/ui/hooks/useHudVisibility';
-import type { SettingId } from '@/ui/settingInfo';
 import { Icon, type IconName } from '@/ui/components/Icon';
 import { SaveSlots } from '@/ui/components/SaveSlots';
 import { SettingRow } from '@/ui/components/SettingRow';
@@ -14,21 +11,9 @@ import type { SavedGame } from '@/game/saveGame';
 import type { ChatMessage, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
 
-/** Each HUD region named for what is in it. */
-const REGIONS: Array<{ key: HudRegion; label: string }> = [
-  { key: 'status', label: 'Speed & clock' },
-  { key: 'actions', label: 'Action bar' },
-  { key: 'context', label: 'Places & speech' },
-  { key: 'controls', label: 'Controls' },
-];
-
-const REGION_INFO = { status: 'hudStatus', actions: 'hudActions', context: 'hudContext', controls: 'hudControls' } as const satisfies Record<HudRegion, SettingId>;
-
-type Section = 'travel' | 'vehicles' | 'camera' | 'player' | 'multiplayer' | 'screen' | 'saves' | 'restart';
+type Section = 'travel' | 'camera' | 'character' | 'multiplayer' | 'saves' | 'more';
 
 interface GameMenuProps {
-  visibility: HudVisibility;
-  onRegion: (region: HudRegion, visible: boolean) => void;
   /** Whether the music is playing, and its switch. */
   musicOn: boolean;
   onMusic: (on: boolean) => void;
@@ -44,13 +29,8 @@ interface GameMenuProps {
   /** Aircraft fly a straight line rather than drive a road route, and the row says so. */
   flying?: boolean;
   onRandomPlace: () => void;
-  onSpawnCar: () => void;
-  onSpawnVehicle: (kind: GtaVehicleKind) => void;
-  /** Brings the horse. Optional so a menu without one simply leaves the row out. */
-  onSpawnHorse?: () => void;
-  /** Opens the garage, which lists every vehicle, the library's cars and buses too. */
-  onOpenGarage?: () => void;
-  onClearVehicles: () => void;
+  /** Opens the garage (VehicleSpawnMenu.tsx), which lists every vehicle and removes them. */
+  onVehicles: () => void;
   onToggleBlobForm: () => void;
   blobControlScheme: BlobControlScheme;
   onToggleBlobControlScheme: () => void;
@@ -61,8 +41,6 @@ interface GameMenuProps {
   onInspector: () => void;
   /** Absent until the phone has been found. */
   onPhone?: () => void;
-  /** What the player carries (InventoryPanel.tsx). */
-  onInventory: () => void;
   phoneUnread: number;
   saveSlots: ReadonlyArray<SavedGame | null>;
   /** Whether the save was written. */
@@ -76,7 +54,6 @@ interface GameMenuProps {
   /** Absent outside dev mode. */
   onDevTools?: () => void;
   onRestart: () => void;
-  onClose: () => void;
   /** The multiplayer room this page is in, its state, and the panel's actions. */
   multiplayer: {
     room: string | null;
@@ -105,10 +82,25 @@ function Item({ icon, label, onClick, pressed, hint }: {
   );
 }
 
+/** One of the big buttons at the top: a symbol over a word. */
+function Tile({ icon, label, name = label, onClick, pressed, children }: {
+  icon: IconName; label: string; name?: string; onClick: () => void; pressed?: boolean; children?: ReactNode;
+}) {
+  return (
+    <button type="button" className="game-menu-tile" aria-label={name} aria-pressed={pressed} onClick={onClick}>
+      <Icon name={icon} size={20} />
+      <span>{label}</span>
+      {children}
+    </button>
+  );
+}
+
 /**
  * The game menu, behind the button in the top-right corner: everything that is not a
- * control held in the hand, in sections that open one at a time, so the menu is a short
- * list until a section is asked for. It is the touch screen's way to everything the
+ * control held in the hand. The things opened mid-ride are buttons at the top, one press
+ * away; the rest is in sections that open one at a time, so the menu is a short list until
+ * a section is asked for. What is set once and left (what shows on screen, sound, graphics)
+ * is in the settings (SettingsPanel.tsx), not here. It is the touch screen's way to everything the
  * keyboard has a key for, and the desktop's way to everything without one.
  */
 export function GameMenu(props: GameMenuProps) {
@@ -139,10 +131,19 @@ export function GameMenu(props: GameMenuProps) {
   };
 
   return (
-    <nav className="game-menu" aria-label="Game menu">
-      {section('travel', 'map', 'Travel', (
+    <nav className="game-menu" data-game-panel aria-label="Game menu">
+      <div className="game-menu-tiles" role="group" aria-label="Quick actions">
+        <Tile icon="map" label="Map" onClick={props.onMap} />
+        <Tile icon="car" label="Vehicles" onClick={props.onVehicles} />
+        {props.onPhone ? (
+          <Tile icon="phone" label="Phone" name={props.phoneUnread ? `Phone, ${props.phoneUnread} unread` : 'Phone'} onClick={props.onPhone}>
+            {props.phoneUnread ? <span className="hud-badge" aria-hidden="true">{props.phoneUnread}</span> : null}
+          </Tile>
+        ) : null}
+        <Tile icon="inspect" label="Inspect" name="Inspect world" pressed={props.inspectorEnabled} onClick={props.onInspector} />
+      </div>
+      {section('travel', 'bus', 'Travel', (
         <>
-          <Item icon="map" label="Map" onClick={props.onMap} />
           <Item icon="bus" label={mode === 'bus' ? 'Get off the bus' : 'Bus route'} onClick={props.onBus} hint={<kbd>B</kbd>} />
           {props.onAutoDrive ? (
             <Item
@@ -158,17 +159,6 @@ export function GameMenu(props: GameMenuProps) {
           <Item icon="dice" label="Random place" onClick={props.onRandomPlace} />
         </>
       ))}
-      {section('vehicles', 'car', 'Vehicles', (
-        <>
-          <Item label="Car" onClick={props.onSpawnCar} />
-          {GTA_VEHICLE_KINDS.map((kind) => (
-            <Item key={kind} label={GTA_VEHICLES[kind].label} onClick={() => props.onSpawnVehicle(kind)} />
-          ))}
-          {props.onSpawnHorse && <Item label="Horse" onClick={props.onSpawnHorse} />}
-          {props.onOpenGarage && <Item label="All vehicles…" onClick={props.onOpenGarage} />}
-          <Item icon="close" label="Remove spawned" onClick={props.onClearVehicles} />
-        </>
-      ))}
       {section('camera', 'camera', 'Camera', (
         <>
           {CAMERA_MODES.map((value) => (
@@ -176,7 +166,7 @@ export function GameMenu(props: GameMenuProps) {
           ))}
         </>
       ))}
-      {section('player', 'player', 'Player', (
+      {section('character', 'player', 'Character', (
         <>
           {PLAYER_FORMS.blob && (mode === 'foot' || mode === 'blob') ? (
             <Item icon="blob" label={mode === 'blob' ? 'Back to normal' : 'Become blob'} onClick={props.onToggleBlobForm} hint={<kbd>G</kbd>} />
@@ -188,46 +178,24 @@ export function GameMenu(props: GameMenuProps) {
               hint={<kbd>V</kbd>}
             />
           ) : null}
-          <Item icon="backpack" label="Inventory" onClick={props.onInventory} hint={<kbd>I</kbd>} />
-          {props.onPhone ? (
-            <Item
-              icon="phone"
-              label="Phone"
-              onClick={props.onPhone}
-              hint={props.phoneUnread ? <span className="hud-badge">{props.phoneUnread}</span> : <kbd>T</kbd>}
-            />
-          ) : null}
-          <Item icon="inspect" label="Inspect world" pressed={props.inspectorEnabled} onClick={props.onInspector} hint={<kbd>O</kbd>} />
-          <div className="game-menu-subheading" id="game-menu-character">Character</div>
-          <div role="group" aria-labelledby="game-menu-character">
-            {CHARACTER_IDS.map((id) => (
-              <Item key={id} label={CHARACTERS[id].label} pressed={props.character === id} onClick={() => props.onCharacter(id)} />
-            ))}
-          </div>
+          {CHARACTER_IDS.map((id) => (
+            <Item key={id} label={CHARACTERS[id].label} pressed={props.character === id} onClick={() => props.onCharacter(id)} />
+          ))}
         </>
-      ), props.phoneUnread && props.onPhone ? <span className="hud-badge">{props.phoneUnread}</span> : undefined)}
+      ))}
       {section('multiplayer', 'players', 'Multiplayer', <MultiplayerPanel {...props.multiplayer} />,
         props.multiplayer.room && props.multiplayer.status?.connection === 'connected'
           ? <span className="hud-badge" aria-label={`${props.multiplayer.status.peers.length + 1} in the room`}>{props.multiplayer.status.peers.length + 1}</span>
           : undefined)}
-      {section('screen', 'eye', 'Show on screen', (
-        <>
-          {REGIONS.map(({ key, label }) => (
-            <SettingRow key={key} info={REGION_INFO[key]} label={label}>
-              <label className="game-menu-item game-menu-switch">
-                <span className="game-menu-spacer" aria-hidden="true" />
-                <span className="game-menu-label">{label}</span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={props.visibility[key]}
-                  onChange={(event) => props.onRegion(key, event.target.checked)}
-                />
-              </label>
-            </SettingRow>
-          ))}
-          <p className="game-menu-note"><kbd>Z</kbd> hides or brings back everything</p>
-        </>
+      {section('saves', 'save', 'Save & load', (
+        <SaveSlots
+          slots={props.saveSlots}
+          onSave={(slot) => { if (props.onSaveGame(slot)) setJustSaved(slot); }}
+          onLoad={props.onLoadGame}
+          justSaved={justSaved}
+          autosave={props.autosave}
+          onLoadAutosave={props.onLoadAutosave}
+        />
       ))}
       {/* At the top level rather than in a section: the one thing in here a player reaches
           for mid-ride. */}
@@ -244,23 +212,15 @@ export function GameMenu(props: GameMenuProps) {
           />
         </label>
       </SettingRow>
-      {section('saves', 'save', 'Save & load', (
-        <SaveSlots
-          slots={props.saveSlots}
-          onSave={(slot) => { if (props.onSaveGame(slot)) setJustSaved(slot); }}
-          onLoad={props.onLoadGame}
-          justSaved={justSaved}
-          autosave={props.autosave}
-          onLoadAutosave={props.onLoadAutosave}
-        />
-      ))}
       <Item icon="settings" label="Settings" onClick={props.onSettings} />
-      <Item icon="gauge" label="Speed test" onClick={props.onSpeedTest} />
-      {props.onDevTools ? <Item icon="code" label="Developer tools" onClick={props.onDevTools} /> : null}
-      {/* Behind its own section, so restarting is two taps and a stray one on the way to
-          Settings does not drop the session. */}
-      {section('restart', 'restart', 'Restart app', (
-        <Item icon="restart" label="Restart now" onClick={props.onRestart} />
+      {/* Restarting is in here, two presses down, so a stray one on the way to Settings does
+          not drop the session. */}
+      {section('more', 'menu', 'More', (
+        <>
+          <Item icon="gauge" label="Speed test" onClick={props.onSpeedTest} />
+          {props.onDevTools ? <Item icon="code" label="Developer tools" onClick={props.onDevTools} /> : null}
+          <Item icon="restart" label="Restart app" onClick={props.onRestart} />
+        </>
       ))}
     </nav>
   );
