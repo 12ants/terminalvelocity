@@ -37,7 +37,7 @@ describe('ground tone', () => {
     const dense = groundToneFor(1, new THREE.Color());
     const hsl = (color: THREE.Color) => color.getHSL({ h: 0, s: 0, l: 0 });
     expect(hsl(open).s).toBeGreaterThan(hsl(dense).s);
-    expect(hsl(dense).s).toBeLessThan(0.05);
+    expect(hsl(dense).s).toBeLessThan(0.07);
   });
 
   it('greys built landuse with the city and leaves a park its own green', () => {

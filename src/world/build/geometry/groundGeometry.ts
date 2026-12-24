@@ -11,7 +11,9 @@ import {
   groundToneFor,
   type DensityGrid,
 } from '@/world/terrain/groundTone';
-import { leanToRegion } from '@/world/terrain/regionalGround';
+import { GROUND_MUTING, muteColor } from '@/world/mutedPalette';
+import type { GroundBlendUniforms } from '@/world/terrain/groundBlend';
+import { groundCareOf, leanToRegion } from '@/world/terrain/regionalGround';
 import { SURFACE_LAWN_ATTRIBUTE, lawnInTown, withGroundSurface } from '@/world/terrain/surfacePattern';
 import { createLampLightUniforms, withLampPools } from '@/world/render/shaderLighting';
 import {
@@ -97,10 +99,11 @@ export function groundMaterial(
   lampPoolUniforms: ReturnType<typeof createLampLightUniforms>,
   surfacePatterns: boolean,
   simpleLighting: boolean,
+  ground: GroundBlendUniforms | null = null,
 ): GroundSurfaceMaterial {
   const parameters = { color: 0xffffff, vertexColors: true, roughness: 1, dithering: GROUND_DITHERING };
   const material = withLampPools(groundSurfaceMaterial(parameters, simpleLighting), lampPoolUniforms);
-  return surfacePatterns ? withGroundSurface(material) : material;
+  return surfacePatterns ? withGroundSurface(material, ground) : material;
 }
 
 /**
@@ -142,6 +145,7 @@ const LANDUSE_TINT_RANGE = 0.015;
 export function landuseColor(area: WorldArea): THREE.Color {
   const named = area.cover !== undefined && LANDUSE_COLORS[area.cover] !== undefined ? area.cover : area.kind;
   const color = leanToRegion(named, new THREE.Color(LANDUSE_COLORS[named] ?? NEUTRAL_LANDUSE_COLOR));
+  if (groundCareOf(named)) muteColor(color, GROUND_MUTING);
   const drift = (stableNumber(area.id) - 0.5) * 2 * LANDUSE_TINT_RANGE;
   return color.offsetHSL(drift * 0.35, drift * 0.6, drift);
 }
