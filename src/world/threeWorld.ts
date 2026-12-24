@@ -4471,6 +4471,10 @@ export function createThreeWorld(
       // The paint, over the surface: every carriageway's lines where no other covers them
       // (roadMarkings.ts). A way on its own heights is painted on those.
       const onOwnHeights = new Set(ribbons);
+      const sheetUnder = (road: WorldRoad, along: number) => {
+        const parts = inSheet.get(road);
+        return (parts?.find(({ to }) => along <= to) ?? parts?.[parts.length - 1])?.sheet;
+      };
       const paint = yield* planRoadMarkingsJob(visibleRoads.filter((road) => takesMarkings(road, drivableTunnels)).map((road) => {
         const profile = onOwnHeights.has(road) ? roadElevationProfiles.get(road.id) : undefined;
         const base = roadSurfaceElevation(road);
@@ -4485,16 +4489,20 @@ export function createThreeWorld(
               // fitted to: where the two differ by a few centimetres (bridgeDecks.ts's
               // DECK_FIT) the asphalt covered the lines.
               heightAt: (along: number, across: number, x: number, z: number) => {
-                const parts = inSheet.get(road);
-                const sheet = (parts?.find(({ to }) => along <= to) ?? parts?.[parts.length - 1])?.sheet;
+                const sheet = sheetUnder(road, along);
                 const height = sheet ? sheet.heightAt(x, z) : sampleRoadElevation(profile, along, across);
                 return roadElevationAtPoint(x, z, roadElevationProfiles, 0, height + PAINT_FIT, height - PAINT_FIT) ?? height;
+              },
+              reachesTo: (along: number, x: number, z: number) => {
+                const height = sheetUnder(road, along)?.heightAt(x, z);
+                return height !== undefined && roadElevationAtPoint(x, z, roadElevationProfiles, 0, height + PAINT_FIT, height - PAINT_FIT) !== null;
               },
             }
             : null,
         };
       }), {
         surfaceAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
+        pavedAt: (x, z) => !!surfacePlan && onCarriageway(surfacePlan, x, z),
         drivableTunnels,
         drivingSide: (yield* inferDrivingSideJob(data.roads)) ?? 'right',
         crossings: crossings.map(({ place }) => place),

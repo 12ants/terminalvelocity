@@ -170,6 +170,10 @@ export const DECK_SIDEWALK = 1.6;
 const FOOTWAY_BESIDE = 3;
 /** A piece of deck sidewalk smaller than this is a corner's sliver, not a sidewalk. */
 const MIN_SIDEWALK_AREA = 6;
+/** And a sidewalk shorter than this is laid only where it carries on at both its ends,
+ * metres: across a short bridge. What a ramp has room for between two roads that meet it
+ * was a slab of stone in the lanes, on the way from nowhere to nowhere. */
+const MIN_SIDEWALK_LENGTH = 25;
 /** Half the narrowest a deck's sidewalk is let be, metres. Cut out by the ways' own strips
  * it narrowed to nothing along a kerb that closed in on the deck's edge, and stood out in
  * points and slivers over the carriageway wherever two strips crossed at a slant. */
@@ -1184,6 +1188,8 @@ export function* planDeckSheetsJob(
     // a gap between two roads, which on the ground are one carriageway a little further on.
     // No sidewalk there until the ground's asphalt has parted, or its end lay across that.
     const carriesOn: LocalPoint[][] = [];
+    /** The middle of the sidewalk at each such end, a little in on the deck. */
+    const pavedOn: LocalPoint[] = [];
     const noses: LocalPoint[][] = [];
     /** What was found, as a number: part of what makes the sheet the one planned last time. */
     let ends = 1;
@@ -1222,6 +1228,7 @@ export function* planDeckSheetsJob(
           } else {
             const at = (across: number, inwards: number) => ({ x: x - dz * across * side - dx * inwards, z: z + dx * across * side - dz * inwards });
             carriesOn.push([at(0, 0), at(outer, 0), at(outer, 2 * SIDEWALK_NECK), at(0, 2 * SIDEWALK_NECK)]);
+            pavedOn.push(at(halfWidth - DECK_SIDEWALK / 2, SIDEWALK_NECK));
           }
           ends = Math.imul(ends, 31) + Math.ceil(back);
         }
@@ -1539,7 +1546,9 @@ export function* planDeckSheetsJob(
       // carriageways, a paved island with nothing round it.
       const byEdge = outlineProbe(polygons, 0.5);
       sidewalkPolygons = toPolygons(band).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_AREA
-        && polygon.outer.some((point) => byEdge(point.x, point.z)));
+        && polygon.outer.some((point) => byEdge(point.x, point.z))
+        && (footwaySidewalk || polygonArea(polygon) >= MIN_SIDEWALK_LENGTH * DECK_SIDEWALK
+          || pavedOn.filter((point) => pointInPolygons([polygon], point.x, point.z)).length >= 2));
       yield;
       if (sidewalkPolygons.length) {
         // Flat at a kerb's height over the deck, its kerb on the inner edge and its back

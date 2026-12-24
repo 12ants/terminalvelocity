@@ -10,10 +10,12 @@ import {
   partitionPolygons,
   partitionPolygonsJob,
   polygonArea,
+  polygonPaths,
   type Polygon,
   toPolygons,
   unionPaths,
   unionToPolygonsExact,
+  wholeOf,
 } from '@/world/roads/polygonOps';
 
 describe('polygonOps', () => {
@@ -204,5 +206,18 @@ describe('unionToPolygonsExact', () => {
     expect(joined).toHaveLength(2);
     expect(joined.map((polygon) => polygon.holes.length).sort()).toEqual([0, 1]);
     expect(unionToPolygonsExact([])).toEqual([]);
+  });
+
+  it('lays what a partition lost, and drops the piece that is its own hole', () => {
+    const square = (x: number, z: number, size: number) => [{ x, z }, { x: x + size, z }, { x: x + size, z: z + size }, { x, z: z + size }];
+    const subject = polygonPaths(square(0, 0, 10), [square(2, 2, 1)]);
+    const left = { outer: [{ x: 0, z: 0 }, { x: 5, z: 0 }, { x: 5, z: 10 }, { x: 0, z: 10 }], holes: [square(2, 2, 1)] };
+    // As the clipper gave it at Tegelbacken: an outline with itself for a hole.
+    const pinched = { outer: square(6, 6, 3), holes: [square(6, 6, 3)] };
+    const whole = wholeOf(subject, [left, pinched]);
+    expect(whole).not.toContain(pinched);
+    expect(whole.reduce((sum, piece) => sum + polygonArea(piece), 0)).toBeCloseTo(99, 1);
+    // A partition that lost nothing is handed back as it was.
+    expect(wholeOf(polygonPaths(left.outer, left.holes), [left])).toEqual([left]);
   });
 });

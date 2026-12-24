@@ -531,7 +531,29 @@ function partitionSubject(subject: ClipPaths, curves: ClipPaths): Polygon[] {
       strictlySimple: true,
     }), pieces);
   }
-  return pieces;
+  return wholeOf(subject, pieces);
+}
+
+/** Square metres a partition may be out by, from pieces rounded to the centimetre. */
+const LOST_AREA = 0.25;
+
+/**
+ * The pieces of `subject` with whatever they leave out of it put back, uncut.
+ *
+ * Where several curves and the outline cross within a few centimetres the strictly simple
+ * clip can give a piece its own outline again as a hole, and the piece beside it goes with
+ * it: a hole the size of a car in the middle of a junction at Tegelbacken, seen through to
+ * the ground 3 m below. Whatever was lost is what the good pieces do not cover.
+ */
+export function wholeOf(subject: ClipPaths, pieces: Polygon[]): Polygon[] {
+  const sound = pieces.filter((piece) => polygonArea(piece) > 0);
+  // Signed, so a hole's ring takes its own area off.
+  let missing = Math.abs(subject.reduce((sum, ring) => sum + pathArea(ring), 0)) / SCALE ** 2;
+  for (const piece of sound) missing -= polygonArea(piece);
+  if (missing <= LOST_AREA) return sound;
+  const laid = sound.flatMap(({ outer, holes }) => polygonPaths(outer, holes));
+  sound.push(...differenceToPolygons(subject, laid).filter((piece) => polygonArea(piece) > LOST_AREA));
+  return sound;
 }
 
 /** Cell of the grid an outline's segments are looked up in, metres. */

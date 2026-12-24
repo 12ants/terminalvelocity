@@ -21,6 +21,9 @@
  * Before a place its centre line does stop at, its dashes are the long ones that warn of it,
  * and a lesser street ending on a greater one that runs through has a give-way line there.
  *
+ * Between two carriageways that merge or part, the asphalt that is neither's is hatched
+ * (hatchedAreas.ts).
+ *
  * No line runs through a zebra crossing: it stops short of the stripes and goes on past them.
  *
  * Which lines a way has is its style's layout (roadStyle.ts). Pure planning and one merged
@@ -29,6 +32,7 @@
 import * as THREE from 'three';
 
 import type { CrossingPlace } from './crossingIslands';
+import { CHEVRON_HALF_LENGTH, hatchedAreasJob, type PaintSegment } from './hatchedAreas';
 import { CROSSING_WIDTH } from './roadCrossings';
 import { roadEdgesJob, type EdgePoint, type RoadEdgeSource } from './roadEdges';
 import { roadRibbonFrames } from './roadRibbon';
@@ -47,7 +51,12 @@ export interface MarkingWay {
    * own, a deck or a ramp. Null for a way on the ground, which is painted at
    * `MarkingContext.surfaceAt`.
    */
-  profile: { liftAt(along: number): number; heightAt(along: number, across: number, x: number, z: number): number } | null;
+  profile: {
+    liftAt(along: number): number;
+    heightAt(along: number, across: number, x: number, z: number): number;
+    /** Whether the deck the way is on is there at (x, z), beside the way at `along`. */
+    reachesTo?(along: number, x: number, z: number): boolean;
+  } | null;
 }
 
 /** Transverse stop bar painted across approaching lane(s) before a signalised crossing. */
@@ -77,6 +86,9 @@ export interface MarkingContext {
   edges?: RoadEdgeSource;
   /** The gutters along the decks' kerbs and parapets, on their own heights (deckEdges.ts). */
   deckGutters?: ReadonlyArray<readonly EdgePoint[]>;
+  /** Whether the ground is asphalt at (x, z): where a hatched area may lie (hatchedAreas.ts).
+   * None is painted when absent. */
+  pavedAt?(x: number, z: number): boolean;
   /** The side traffic keeps to; the right when absent. */
   drivingSide?: 'left' | 'right';
 }
@@ -208,18 +220,6 @@ const NO_BREAKS: readonly number[] = [];
 
 interface EndOn { rank: number; crosses: boolean }
 
-interface Segment {
-  way: number;
-  ax: number;
-  az: number;
-  dx: number;
-  dz: number;
-  length: number;
-  /** Distance along its way at its start. */
-  from: number;
-  halfWidth: number;
-}
-
 /**
  * Plans and builds the paint for `ways`: the lines each one's style gives it, and of
  * those what no other way of `ways` covers. Every carriageway in range has to be given,
@@ -230,7 +230,7 @@ export function* planRoadMarkingsJob(
   context: MarkingContext,
 ): Generator<void, RoadMarkings, void> {
   // Every way's segments in a grid, for the one question asked of them.
-  const segments: Segment[] = [];
+  const segments: PaintSegment[] = [];
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
   ways.forEach(({ road }, way) => {
     let from = 0;
@@ -681,6 +681,41 @@ export function* planRoadMarkingsJob(
       start = -1;
     }
   }
+
+  // The wedge of asphalt between two carriageways that merge or part.
+  const near = (x: number, z: number, reach: number): PaintSegment[] => {
+    const found: PaintSegment[] = [];
+    const [fromRow, toRow] = [Math.max(0, Math.floor((z - reach - minZ) / CELL)), Math.min(rows - 1, Math.floor((z + reach - minZ) / CELL))];
+    const [fromColumn, toColumn] = [Math.max(0, Math.floor((x - reach - minX) / CELL)), Math.min(columns - 1, Math.floor((x + reach - minX) / CELL))];
+    for (let row = fromRow; row <= toRow; row += 1) {
+      for (let column = fromColumn; column <= toColumn; column += 1) {
+        for (const at of cells.get(row * columns + column) ?? []) found.push(segments[at]);
+      }
+    }
+    return found;
+  };
+  const liftOf = (way: number, along: number) => ways[way].profile?.liftAt(along) ?? 0;
+  const chevrons = yield* hatchedAreasJob(ways, lengths, {
+    near,
+    sameLevel: (way, along, other, otherAlong) => Math.abs(liftOf(way, along) - liftOf(other, otherAlong)) <= SAME_LEVEL,
+    bare: (way, along, x, z) => {
+      const { profile } = ways[way];
+      if (!(profile ? profile.reachesTo?.(along, x, z) : context.pavedAt?.(x, z))) return false;
+      return covered(-1, x, z, liftOf(way, along), 0, 0) === CLEAR;
+    },
+  });
+  for (const { way, points, dirX, dirZ } of chevrons) {
+    painted += points.length;
+    if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
+    const { profile } = ways[way];
+    const into = profile ? raised : ground;
+    into.begin();
+    // Laid from the left line to the right one, so its side points back for the strip to face up.
+    for (const { x, z, along } of points) {
+      into.pair(x, (profile ? profile.heightAt(along, 0, x, z) : context.surfaceAt(x, z)) + PAINT_LIFT, z, -dirX, -dirZ, CHEVRON_HALF_LENGTH);
+    }
+  }
+  yield;
 
   // The give-way lines, where traffic comes to the end of a street on a greater road that runs
   // through it: across the lane that arrives, as near the road as nothing covers it. Not
