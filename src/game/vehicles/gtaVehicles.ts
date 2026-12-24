@@ -253,7 +253,7 @@ function buildGtaVehicle(
     gear = createRaycastVehicle({
       chassis: body,
       wheels: metadata.wheels.map((wheel) => gearSpec(
-        wheel.position, wheel.steered, driven, setup, definition.mass, metadata.wheels.length,
+        wheel.position, wheel.steered, driven, { ...setup, radius: wheel.radius ?? setup.radius }, definition.mass, metadata.wheels.length,
       )),
       steerRate: 3.4,
     });
