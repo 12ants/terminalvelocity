@@ -592,6 +592,10 @@ function indexWays(ways: readonly DeckWay[]): NearWays | null {
 const PART_TILT = 0.12;
 /** A stretch shorter than this, either side of a cut, is not worth one, metres. */
 const MIN_STRETCH = 15;
+/** A way comes back past itself where two places this far apart along it, metres, are within
+ * reach of each other: nearer, it is one bend, and there is no cutting it in two there with
+ * MIN_STRETCH either side. */
+const COIL = 2 * MIN_STRETCH;
 /** Metres over which a stretch is eased from the sheet's height at a cut to its own. */
 const CUT_EASE = 15;
 
@@ -663,6 +667,10 @@ function stretchOf(way: DeckWay, from: number, to: number, cutStart: boolean, cu
  * the two, still beside each other, come to stand further apart in height than a sheet
  * between them should slope (PART_TILT). Of the two, the footway is cut, or the narrower:
  * the slip road, not the motorway.
+ *
+ * And a way that comes round beside itself at another height is cut between the two: a garage
+ * ramp at Sickla that coils under its own start was one deck, its height the mean of the two,
+ * and stood as a wall 2 m high across its own lane.
  */
 function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, void> {
   const near = indexWays(ways);
@@ -676,6 +684,9 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
   const BETWEEN = 3;
   /** For each way, for each way beside it, how the two stand at each step along the first. */
   const beside: Array<{ steps: number[]; states: Map<number, Uint8Array>; gaps: Map<number, number> }> = [];
+  /** Per way that comes round beside itself at another height: from where to where along it
+   * each time, as many as there are steps there. */
+  const coils = new Map<number, Array<{ from: number; to: number }>>();
   /** Ways that overlap at different heights somewhere: never one sheet (planDeckSheetsJob),
    * so nothing is stretched between them to be cut. */
   const over = new Set<number>();
@@ -707,7 +718,15 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
       const height = ways[way].heightAt(steps[step], 0);
       nearest.clear();
       near(x, z, half + REACH, (other, along, across, outside) => {
-        if (other === way) return;
+        if (other === way) {
+          if (steps[step] - along < COIL) return;
+          const apartBy = Math.max(1, Math.abs(across) * half);
+          if (Math.abs(ways[way].heightAt(along, Math.max(-1, Math.min(1, across))) - height) / apartBy <= PART_TILT) return;
+          const found = coils.get(way);
+          if (found) found.push({ from: along, to: steps[step] });
+          else coils.set(way, [{ from: along, to: steps[step] }]);
+          return;
+        }
         const known = nearest.get(other);
         if (!known || Math.abs(across) < Math.abs(known.across)) nearest.set(other, { along, across, outside });
       });
@@ -778,8 +797,23 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
       }
     }
   }
-  if (!partings.length && !never.length) return whole;
+  if (!partings.length && !never.length && !coils.size) return whole;
   yield;
+  // As few cuts as part every such pair, each in the middle of what the pairs it parts share:
+  // half way round a coil, where the road is furthest from itself.
+  for (const [way, pairs] of coils) {
+    const cuts = cutsOf.get(way) ?? [];
+    cutsOf.set(way, cuts);
+    pairs.sort((a, b) => a.to - b.to);
+    let from = -Infinity;
+    let to = -Infinity;
+    for (const pair of pairs) {
+      if (pair.from < to) { from = Math.max(from, pair.from); continue; }
+      if (to > -Infinity) cuts.push((from + to) / 2);
+      ({ from, to } = pair);
+    }
+    cuts.push((from + to) / 2);
+  }
 
   const out: Split = { ways: [], apart: [], cuts: [] };
   /** Each way's stretches in the output, in order along it. */
@@ -793,6 +827,10 @@ function* splitDivergingJob(ways: readonly DeckWay[]): Generator<void, Split, vo
       out.ways.push(bounds.length === 2 ? ways[way] : stretchOf(ways[way], from, to, at > 0, at < bounds.length - 2));
       return { index: out.ways.length - 1, from, to };
     }));
+  }
+  for (const way of coils.keys()) {
+    const own = stretches[way];
+    own.forEach((one, at) => own.slice(at + 1).forEach((next) => out.apart.push([one.index, next.index])));
   }
   const parted = new Set<number>();
   for (const { way, other, from, to } of partings) {
