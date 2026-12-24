@@ -4020,6 +4020,7 @@ export function roadElevationAtPoint(
   maxHeight = Infinity,
   minHeight = -Infinity,
   excludeRoadId?: string,
+  excludeRoadIds?: ReadonlySet<string>,
 ): number | null {
   let best: number | null = null;
   const { grid, roadIds, triangles, boxes } = surfaceQuadIndex(profiles, margin);
@@ -4033,7 +4034,7 @@ export function roadElevationAtPoint(
   // cell; and taking the maximum would be idempotent if it were not.
   grid.forEachNear(_queryBox, (quad) => {
     if (x < boxes[quad * 4] || x > boxes[quad * 4 + 1] || z < boxes[quad * 4 + 2] || z > boxes[quad * 4 + 3]) return;
-    if (roadIds[quad] === excludeRoadId) return;
+    if (roadIds[quad] === excludeRoadId || excludeRoadIds?.has(roadIds[quad])) return;
     for (let i = quad * 18; i < quad * 18 + 18; i += 9) {
       const height = triangleHeightAt(x, z, triangles, i);
       if (height !== null && height <= maxHeight && height >= minHeight && (best === null || height > best)) best = height;
