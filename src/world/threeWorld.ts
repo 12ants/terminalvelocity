@@ -26,7 +26,8 @@ import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround,
 import { widthTapersJob } from '@/world/roads/widthTapers';
 import { GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
-import { carriagewayReach, nearWays } from '@/world/roads/roadEdges';
+import { deckGutters } from '@/world/roads/deckEdges';
+import { carriagewayReach, nearWays, type EdgePoint } from '@/world/roads/roadEdges';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
 import { markStaticShadowCaster } from '@/world/render/layeredShadowPasses';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
@@ -4141,6 +4142,7 @@ export function createThreeWorld(
         if (bucket) bucket.entries.push(...entries);
         else byBucket.set(key, { styleKey, elevated, tunnel: inTube, entries });
       }
+      const gutters: EdgePoint[][] = [];
       // The sheets, with the decks, and each one's parapet round its outline: open where
       // another road's surface carries on at the deck's own height, off the end of it.
       for (let index = 0; index < deckSheets.length; index += 1) {
@@ -4160,6 +4162,12 @@ export function createThreeWorld(
           // lost its whole parapet, the spans by the player included.
           railings.push({ road, look: railingLookFor(sheet.lead.id, sheet.lead.kind), sections: railing, along: sheet.ways.map((way) => way.points) });
         }
+        yield;
+        // On the sheet's faces, as its paint is.
+        gutters.push(...deckGutters((x, z) => {
+          const height = sheet.heightAt(x, z);
+          return roadElevationAtPoint(x, z, roadElevationProfiles, 0, height + PAINT_FIT, height - PAINT_FIT) ?? height;
+        }, railing, sheet.sidewalk));
         yield;
       }
 
@@ -4383,10 +4391,13 @@ export function createThreeWorld(
         crossings: crossings.map(({ place }) => place),
         stopLines: crossingSignals.vehicle.flatMap((signal) => signal.stops),
         edges: { tiles: surfacePlan.tiles, ways: surfaceWays, areas: squares },
+        deckGutters: gutters,
       });
-      for (const [built, elevated, inTube] of [[paint.ground, false, false], [paint.raised, true, false], [paint.tunnel, true, true], [paint.edges, false, false]] as const) {
+      for (const [built, elevated, inTube] of [
+        [paint.ground, false, false], [paint.raised, true, false], [paint.tunnel, true, true], [paint.edges, false, false], [paint.raisedEdges, true, false],
+      ] as const) {
         if (!built) continue;
-        const edges = built === paint.edges;
+        const edges = built === paint.edges || built === paint.raisedEdges;
         let geometry = built;
         if (!elevated && relief.elevation) {
           geometry = yield* drapeOnLatticeJob(built, relief.elevation, { absolute: false, within });
@@ -4404,7 +4415,7 @@ export function createThreeWorld(
           edges || relief.elevation ? staging.fogCulled : undefined,
           inTube ? 'tube' : edges ? 'edges' : 'lines',
         )) {
-          mesh.name = edges ? 'world:road-edges' : inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
+          mesh.name = edges ? `world:road-edges${elevated ? ':raised' : ''}` : inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
           mesh.castShadow = false;
           mesh.receiveShadow = true;
           // Under every line and track: a line runs over the dirt at a kerb.

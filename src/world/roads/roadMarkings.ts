@@ -30,7 +30,7 @@ import * as THREE from 'three';
 
 import type { CrossingPlace } from './crossingIslands';
 import { CROSSING_WIDTH } from './roadCrossings';
-import { roadEdgesJob, type RoadEdgeSource } from './roadEdges';
+import { roadEdgesJob, type EdgePoint, type RoadEdgeSource } from './roadEdges';
 import { roadRibbonFrames } from './roadRibbon';
 import { getRoadFamily, PIER_KIND, ROAD_LANES, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank, ROAD_EDGE_STRIPS } from './roadStyle';
 import { taperExtra, type WidthTaper } from './widthTapers';
@@ -75,6 +75,8 @@ export interface MarkingContext {
   stopLines?: readonly StopLine[];
   /** The ground's carriageways, for the gravel and the gutters along their edges (roadEdges.ts). */
   edges?: RoadEdgeSource;
+  /** The gutters along the decks' kerbs and parapets, on their own heights (deckEdges.ts). */
+  deckGutters?: ReadonlyArray<readonly EdgePoint[]>;
   /** The side traffic keeps to; the right when absent. */
   drivingSide?: 'left' | 'right';
 }
@@ -91,6 +93,8 @@ interface RoadMarkings {
   /** The gravel and dirt along the ground's carriageways, apart from the paint so that they
    * can be left out from afar (fogCull.ts's EDGE_REACH). To be drawn before it. */
   edges: THREE.BufferGeometry | null;
+  /** The dirt along the decks' edges, apart likewise. */
+  raisedEdges: THREE.BufferGeometry | null;
 }
 
 /** The shortest piece of a line worth painting. */
@@ -243,10 +247,10 @@ export function* planRoadMarkingsJob(
     }
   });
   if (segments.length === 0) {
-    if (!context.stopLines?.length) return { ground: null, raised: null, tunnel: null, edges: null };
+    if (!context.stopLines?.length) return { ground: null, raised: null, tunnel: null, edges: null, raisedEdges: null };
     const ground = new StripBuffer();
     emitStopLines(ground, context.stopLines, context.surfaceAt);
-    return { ground: ground.geometry(), raised: null, tunnel: null, edges: null };
+    return { ground: ground.geometry(), raised: null, tunnel: null, edges: null, raisedEdges: null };
   }
   yield;
   const pad = 16;
@@ -366,6 +370,14 @@ export function* planRoadMarkingsJob(
   const raised = new StripBuffer();
   const tunnel = new StripBuffer();
   const edges = new StripBuffer();
+  const raisedEdges = new StripBuffer();
+  for (const points of context.deckGutters ?? []) {
+    const { half, middle, weight } = ROAD_EDGE_STRIPS.gutter;
+    raisedEdges.begin();
+    for (const { x, y, z, outX, outZ, strength } of points) raisedEdges.edge(x + outX * middle, y! + PAINT_LIFT, z + outZ * middle, outX, outZ, half, weight, strength);
+    painted += points.length * 2;
+    if (painted >= SAMPLES_PER_YIELD) { painted = 0; yield; }
+  }
   if (context.edges) {
     const runs = yield* roadEdgesJob(context.edges, (x, z) => covered(-1, x, z, 0, 0, 0) !== CLEAR);
     for (const { kind, points } of runs) {
@@ -729,7 +741,7 @@ export function* planRoadMarkingsJob(
   if (context.stopLines?.length) {
     emitStopLines(ground, context.stopLines, context.surfaceAt);
   }
-  return { ground: ground.geometry(), raised: raised.geometry(), tunnel: tunnel.geometry(), edges: edges.geometry() };
+  return { ground: ground.geometry(), raised: raised.geometry(), tunnel: tunnel.geometry(), edges: edges.geometry(), raisedEdges: raisedEdges.geometry() };
 }
 
 /** How far along a polyline its point nearest (x, z) lies. */

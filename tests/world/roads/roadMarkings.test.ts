@@ -225,8 +225,8 @@ describe('road markings', () => {
   it('paints no line on a street, and nothing on a path or a tunnel', () => {
     const street: WorldRoad = { id: 'street', kind: 'residential', width: 7, points: [{ x: 0, z: 0 }, { x: 100, z: 0 }] };
     expect(linePoints(plan([ground(street)]).ground)).toEqual([]);
-    expect(plan([ground({ ...street, kind: 'footway' })])).toEqual({ ground: null, raised: null, tunnel: null, edges: null });
-    expect(plan([])).toEqual({ ground: null, raised: null, tunnel: null, edges: null });
+    expect(plan([ground({ ...street, kind: 'footway' })])).toEqual({ ground: null, raised: null, tunnel: null, edges: null, raisedEdges: null });
+    expect(plan([])).toEqual({ ground: null, raised: null, tunnel: null, edges: null, raisedEdges: null });
     expect(takesMarkings(street)).toBe(true);
     expect(takesMarkings({ ...street, kind: 'footway' })).toBe(false);
     expect(takesMarkings({ ...main, structure: 'tunnel' })).toBe(false);
