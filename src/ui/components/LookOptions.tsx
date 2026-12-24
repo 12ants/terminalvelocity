@@ -22,11 +22,11 @@ export function LookOptions({ renderOptions, onUpdate }: {
   const post = renderOptions.postEffects;
   const setPost = (patch: Partial<PostEffects>) => onUpdate({ ...renderOptions, postEffects: { ...post, ...patch } });
   const effect = (key: Effect, label: string, hint: string) => (
-    <ChoiceRow label={label} hint={hint} choices={ON_OFF} value={post[key] ? 'on' : 'off'} onPick={(value) => setPost({ [key]: value === 'on' })} />
+    <ChoiceRow info={key} label={label} hint={hint} choices={ON_OFF} value={post[key] ? 'on' : 'off'} onPick={(value) => setPost({ [key]: value === 'on' })} />
   );
   return (
     <div className="world-options">
-      <ChoiceRow label="Color grade" hint="the whole frame's colour; teal is teal shadows, orange lights" choices={GRADES} value={post.grade} onPick={(grade) => setPost({ grade })} />
+      <ChoiceRow info="grade" label="Color grade" hint="the whole frame's colour; teal is teal shadows, orange lights" choices={GRADES} value={post.grade} onPick={(grade) => setPost({ grade })} />
       {effect('bloom', 'Bloom', 'glow round lamps, neon and headlights')}
       {effect('filmGrain', 'Film grain', 'fine moving grain over the frame')}
       {effect('chromaticAberration', 'Chromatic aberration', 'colour fringes toward the edges')}

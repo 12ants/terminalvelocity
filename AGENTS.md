@@ -108,7 +108,7 @@ its own URL. Nothing is deployed by hand, and no credentials are needed locally.
 
 - `buildCommand` is `pnpm run build:release`: `prefetch-world --offline --emit world`
   (precomputed `WorldData` for every map preset and graded ground for the six
-  `TELEPORT_LOCATIONS`, from the committed tiles, with the start area's surface planning
+  `TELEPORT_LOCATIONS`, from the committed tiles, with both start areas' surface planning
   done ahead, `scripts/lib/surfaceBake.mjs`, into `vendor/worldcache/areas/`,
   git-ignored) and then `vite build` into `dist/`. Run it
   locally to check what Vercel will build.

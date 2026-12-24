@@ -67,6 +67,10 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
 - **Fewer triangles at the lowest quality** (2026-12-23,
   [log](../logs/2026-12-23-what-the-phone-said.md)): a phone drew 350 thousand for a frame of
   39 thousand pixels. Bridge pillars and road paint are the largest layers.
+- **Turning a phone to portrait draws 978 lines in place of the PS2 look's 448** (2026-12-24,
+  [log](../logs/2026-12-24-what-each-setting-costs.md)), nearly five times the pixels, until
+  the resolution is next applied: `applyResolutionRef` reads the canvas's height on the
+  window's resize, before R3F has given it the new one. Read the host element's instead.
 - **Night frames still loop over all fifteen spotlights in every pixel** (2026-12-23,
   [log](../logs/2026-12-23-night-lights-by-day.md)); those that are out are no longer sent
   ([log](../logs/2026-12-23-lights-out-are-not-sent.md)). A smaller night set at the lowest
