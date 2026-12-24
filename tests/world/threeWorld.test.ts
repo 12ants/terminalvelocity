@@ -532,7 +532,7 @@ describe('Three.js world geometry', () => {
       expect(scene.getObjectByName('world:grass')).toBe(grass);
 
       const near = scene.getObjectByName('world:grass:near') as THREE.Mesh;
-      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <lights_fragment_end>' };
+      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>' };
       (near.material as THREE.Material).onBeforeCompile(shader as never, null as never);
       const field = (shader.uniforms.uGrassField.value as THREE.DataTexture).image.data as Uint16Array;
       const size = (shader.uniforms.uGrassField.value as THREE.DataTexture).image.width;
