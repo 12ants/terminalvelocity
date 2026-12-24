@@ -101,10 +101,10 @@ describe('the pattern worked out on the CPU', () => {
     const size = getSurfaceNoise().image.width;
     // At a texel's centre the clumps are that texel; a clump tile is 3.1 m * 16 cells.
     const tile = 3.1 * 16;
-    const at = surfaceNoiseAt((5.5 / size - 0.57) * tile, (9.5 / size - 0.57) * tile, { spread: 0, clump: 0 });
+    const at = surfaceNoiseAt((5.5 / size - 0.57) * tile, (9.5 / size - 0.57) * tile, { spread: 0, clump: 0, warpX: 0, warpZ: 0 });
     expect(at.clump).toBeCloseTo((data[(9 * size + 5) * 4 + 1] / 255 - 0.5) / SURFACE_NOISE_SPREAD, 3);
     // Half way between two texels, half of each.
-    const between = surfaceNoiseAt((6 / size - 0.57) * tile, (9.5 / size - 0.57) * tile, { spread: 0, clump: 0 });
+    const between = surfaceNoiseAt((6 / size - 0.57) * tile, (9.5 / size - 0.57) * tile, { spread: 0, clump: 0, warpX: 0, warpZ: 0 });
     const mean = ((data[(9 * size + 5) * 4 + 1] + data[(9 * size + 6) * 4 + 1]) / 2 / 255 - 0.5) / SURFACE_NOISE_SPREAD;
     expect(between.clump).toBeCloseTo(mean, 3);
   });
@@ -113,14 +113,14 @@ describe('the pattern worked out on the CPU', () => {
     const base = new THREE.Color(0.3, 0.3, 0.25);
     const yard = surfacePatternFor('residential');
     const low = base.clone();
-    expect(surfaceColorAt(yard, yard.lawn, { spread: -2, clump: 0 }, low)).toBeCloseTo(yard.lawn, 6);
+    expect(surfaceColorAt(yard, yard.lawn, { spread: -2, clump: 0, warpX: 0, warpZ: 0 }, low)).toBeCloseTo(yard.lawn, 6);
     expect(low.g).toBeGreaterThan(low.r);
     const high = base.clone();
-    expect(surfaceColorAt(yard, yard.lawn, { spread: 2, clump: 0 }, high)).toBe(0);
+    expect(surfaceColorAt(yard, yard.lawn, { spread: 2, clump: 0, warpX: 0, warpZ: 0 }, high)).toBe(0);
     const meadow = surfacePatternFor('meadow');
     const green = new THREE.Color(0.2, 0.3, 0.12);
     const dry = green.clone();
-    surfaceColorAt(meadow, 0, { spread: 2, clump: 0 }, dry);
+    surfaceColorAt(meadow, 0, { spread: 2, clump: 0, warpX: 0, warpZ: 0 }, dry);
     expect(dry.r / dry.g).toBeGreaterThan(green.r / green.g);
   });
 });

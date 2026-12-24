@@ -9,8 +9,8 @@
  * the colour instead, which survives a 448-line frame where a bump does not.
  *
  * In world space, like the paving's weathering (roads/pavements.ts): no UVs, and the broad
- * patches run on across a polygon's edge onto the verge beside it, so the seam is a change
- * of colour rather than a change of pattern too. The noise is one small shared tile
+ * patches run on across a polygon's edge onto the verge beside it, so the seam is no change
+ * of pattern; the colour itself runs across it from a map of the ground (groundBlend.ts). The noise is one small shared tile
  * (getSurfaceNoise); the plots and flowers are hashed per cell. Every detail finer than the
  * broad patches fades with the pixel's footprint, so nothing turns to shimmer as it
  * recedes. One program for every landuse polygon and the ground; the pattern is in each
@@ -22,6 +22,7 @@ import { minAreaOrientedRect } from '@/world/orientedRect';
 import { currentRegion, type Region } from '@/world/region';
 import { getWindUniforms, windGlsl } from '@/world/render/wind';
 import type { LocalPoint } from '@/world/types';
+import { BLEND_WARP, createGroundBlendUniforms, GROUND_BLEND_PARS_GLSL, type GroundBlendUniforms } from './groundBlend';
 import { groundCareOf, groundColors, regionalGround, type GroundCare } from './regionalGround';
 
 export interface SurfaceStripes {
@@ -197,7 +198,7 @@ export const groundPattern = (): SurfacePattern => asGrown(BARE_GROUND, 'wild');
 export const SURFACE_LAWN_ATTRIBUTE = 'surfaceLawn';
 
 /** The per-vertex attributes withVertexPatterns reads a pattern from: (patches, dry, damp,
- * clumps), and (flecks, lawn, sway, nothing). */
+ * clumps), and (flecks, lawn, sway, how far it takes the ground's map: uSurfaceBlend). */
 export const SURFACE_TONE_ATTRIBUTE = 'surfaceTone';
 export const SURFACE_GROWTH_ATTRIBUTE = 'surfaceGrowth';
 
@@ -206,7 +207,7 @@ export const SURFACE_GROWTH_ATTRIBUTE = 'surfaceGrowth';
  * and plots, which want a frame of the polygon's own. Every part of a pattern is a share of
  * one, so sixteen bits a part are more than the eye asks, in half the bytes of floats.
  */
-export function layVertexPattern(geometry: THREE.BufferGeometry, surface: SurfacePattern): void {
+export function layVertexPattern(geometry: THREE.BufferGeometry, surface: SurfacePattern, blended = true): void {
   const count = geometry.getAttribute('position').count;
   const lay = (name: string, parts: readonly number[]) => {
     const value = parts.map((part) => Math.round(Math.min(1, Math.max(0, part)) * 65_535));
@@ -215,7 +216,7 @@ export function layVertexPattern(geometry: THREE.BufferGeometry, surface: Surfac
     geometry.setAttribute(name, new THREE.BufferAttribute(values, 4, true));
   };
   lay(SURFACE_TONE_ATTRIBUTE, [surface.patches, surface.dry, surface.damp, surface.clumps]);
-  lay(SURFACE_GROWTH_ATTRIBUTE, [surface.flecks, surface.lawn, surface.sway, 0]);
+  lay(SURFACE_GROWTH_ATTRIBUTE, [surface.flecks, surface.lawn, surface.sway, blended ? 1 : 0]);
 }
 
 /** Where a pattern's stripes and plots are laid from: the polygon's own lines. */
@@ -262,9 +263,12 @@ export interface SurfaceUniforms {
   uSurfaceLawnColor: THREE.IUniform<THREE.Color>;
   uSurfaceSway: THREE.IUniform<number>;
   uSurfaceNoise: THREE.IUniform<THREE.Texture>;
+  /** How far the surface takes its colour and lawn from the ground's map (groundBlend.ts)
+   * rather than its own, 0..1. */
+  uSurfaceBlend: THREE.IUniform<number>;
 }
 
-export function surfaceUniforms(surface: SurfacePattern, frame: SurfaceFrame | null = null): SurfaceUniforms {
+export function surfaceUniforms(surface: SurfacePattern, frame: SurfaceFrame | null = null, blended = true): SurfaceUniforms {
   // Stripes and plots need a frame to be laid in; without one they are left off.
   const stripes = frame ? surface.stripes : undefined;
   const plots = frame ? surface.plots : undefined;
@@ -281,6 +285,7 @@ export function surfaceUniforms(surface: SurfacePattern, frame: SurfaceFrame | n
     uSurfaceLawnColor: { value: groundColors().lawn },
     uSurfaceSway: { value: surface.sway },
     uSurfaceNoise: { value: getSurfaceNoise() },
+    uSurfaceBlend: { value: blended ? 1 : 0 },
   };
 }
 
@@ -418,6 +423,9 @@ function noiseTexel(channel: 0 | 1, u: number, v: number): number {
 export interface SurfaceNoise {
   spread: number;
   clump: number;
+  /** Metres the ground's map is read off to the side by (groundBlend.ts). */
+  warpX: number;
+  warpZ: number;
 }
 
 const COS_TURN = Math.cos(BROAD_SECOND_TURN);
@@ -430,8 +438,11 @@ const SIN_TURN = Math.sin(BROAD_SECOND_TURN);
  */
 export function surfaceNoiseAt(x: number, z: number, out: SurfaceNoise): SurfaceNoise {
   const second = 1 / (BROAD_TILE * BROAD_SECOND_SCALE);
-  const broad = noiseTexel(0, x / BROAD_TILE, z / BROAD_TILE) * BROAD_WEIGHTS[0]
-    + noiseTexel(0, (COS_TURN * x + SIN_TURN * z) * second + 0.31, (-SIN_TURN * x + COS_TURN * z) * second + 0.31) * BROAD_WEIGHTS[1];
+  const one = noiseTexel(0, x / BROAD_TILE, z / BROAD_TILE);
+  const other = noiseTexel(0, (COS_TURN * x + SIN_TURN * z) * second + 0.31, (-SIN_TURN * x + COS_TURN * z) * second + 0.31);
+  const broad = one * BROAD_WEIGHTS[0] + other * BROAD_WEIGHTS[1];
+  out.warpX = (one - 0.5) * BLEND_WARP;
+  out.warpZ = (other - 0.5) * BLEND_WARP;
   out.spread = (broad - 0.5) / BROAD_SPREAD;
   out.clump = (noiseTexel(1, x / CLUMP_TILE + 0.57, z / CLUMP_TILE + 0.57) - 0.5) / SURFACE_NOISE_SPREAD;
   return out;
@@ -517,7 +528,8 @@ uniform float uSurfaceLawn;
 uniform vec3 uSurfaceLawnColor;
 uniform float uSurfaceSway;
 uniform sampler2D uSurfaceNoise;
-#ifdef SURFACE_LAWN_ATTRIBUTE
+uniform float uSurfaceBlend;
+${GROUND_BLEND_PARS_GLSL}#ifdef SURFACE_LAWN_ATTRIBUTE
 varying float vSurfaceLawn;
 #endif
 #ifdef SURFACE_PATTERN_ATTRIBUTES
@@ -550,8 +562,11 @@ const SURFACE_FRAGMENT = /* glsl */ `
 {
   vec2 surfaceAt = vSurfaceWorld;
   float metresPerPixel = length(fwidth(surfaceAt));
-  float broad = texture2D(uSurfaceNoise, surfaceAt * ${glslFloat(1 / BROAD_TILE)}).r * ${glslFloat(BROAD_WEIGHTS[0])}
-    + texture2D(uSurfaceNoise, ${BROAD_TURN} * surfaceAt * ${glslFloat(1 / (BROAD_TILE * BROAD_SECOND_SCALE))} + 0.31).r * ${glslFloat(BROAD_WEIGHTS[1])};
+  vec2 layings = vec2(
+    texture2D(uSurfaceNoise, surfaceAt * ${glslFloat(1 / BROAD_TILE)}).r,
+    texture2D(uSurfaceNoise, ${BROAD_TURN} * surfaceAt * ${glslFloat(1 / (BROAD_TILE * BROAD_SECOND_SCALE))} + 0.31).r
+  );
+  float broad = dot(layings, vec2(${BROAD_WEIGHTS.map(glslFloat).join(', ')}));
   float clumpFade = surfaceVisible(metresPerPixel * ${glslFloat(1 / CLUMP_SIZE)});
   float fleckBlur = metresPerPixel * ${glslFloat(1 / FLECK_CELL)};
   float fleckFade = surfaceVisible(fleckBlur);
@@ -565,16 +580,29 @@ const SURFACE_FRAGMENT = /* glsl */ `
   float flecks = vSurfaceGrowth.x;
   float lawn = vSurfaceGrowth.y;
   float sway = vSurfaceGrowth.z;
+  float blend = vSurfaceGrowth.w;
   #else
   vec4 tone = uSurfaceTone;
   float flecks = uSurfaceMarks.w;
   float lawn = uSurfaceLawn;
   float sway = uSurfaceSway;
+  float blend = uSurfaceBlend;
   #endif
   #ifdef SURFACE_LAWN_ATTRIBUTE
   lawn *= vSurfaceLawn;
   #endif
-  vec3 surfaceColor = mix(diffuseColor.rgb, uSurfaceLawnColor, lawn * (1.0 - smoothstep(-0.5, 0.4, spread)));
+  vec3 ownColor = diffuseColor.rgb;
+  blend *= uGroundBlendFrame.w;
+  if (blend > 0.0) {
+    vec2 blendAt = (surfaceAt + (layings - 0.5) * ${glslFloat(BLEND_WARP)} - uGroundBlendFrame.xy) * uGroundBlendFrame.z;
+    // Its last few texels give way to the surface's own colour: the ground runs on past it.
+    vec2 toEdge = abs(blendAt - 0.5);
+    blend *= 1.0 - smoothstep(0.485, 0.498, max(toEdge.x, toEdge.y));
+    vec4 blended = textureLod(uGroundBlend, blendAt, 0.0);
+    ownColor = mix(ownColor, blended.rgb, blend);
+    lawn = mix(lawn, blended.a, blend);
+  }
+  vec3 surfaceColor = mix(ownColor, uSurfaceLawnColor, lawn * (1.0 - smoothstep(-0.5, 0.4, spread)));
   vec3 surfaceTint = vec3(1.0 + clamp(spread, -2.0, 2.0) * 0.5 * tone.x);
   surfaceTint *= mix(vec3(1.0), ${vec3(DRY_TINT)}, tone.y * smoothstep(0.3, 1.5, spread));
   surfaceTint *= mix(vec3(1.0), ${vec3(DAMP_TINT)}, tone.z * (1.0 - smoothstep(-1.5, -0.3, spread)));
@@ -638,13 +666,16 @@ export function withSurfacePattern<T extends THREE.MeshStandardMaterial | THREE.
   material: T,
   surface: SurfacePattern,
   frame: SurfaceFrame | null = null,
+  ground: GroundBlendUniforms | null = null,
+  blended = true,
 ): T {
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
-  const uniforms = surfaceUniforms(surface, frame);
+  const uniforms = surfaceUniforms(surface, frame, blended);
+  const groundMap = ground ?? createGroundBlendUniforms();
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);
-    Object.assign(shader.uniforms, uniforms, getWindUniforms());
+    Object.assign(shader.uniforms, uniforms, groundMap, getWindUniforms());
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${SURFACE_VERTEX_PARS}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${SURFACE_VERTEX}`);
@@ -660,8 +691,11 @@ export function withSurfacePattern<T extends THREE.MeshStandardMaterial | THREE.
 /** A surface over `material` whose pattern is each vertex's own (layVertexPattern), so that
  * every polygon without stripes or plots can share a material and a mesh: a material a
  * pattern, a town's landuse was a fifth of all a phone's draws. */
-export function withVertexPatterns<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
-  withSurfacePattern(material, BARE_GROUND);
+export function withVertexPatterns<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(
+  material: T,
+  ground: GroundBlendUniforms | null = null,
+): T {
+  withSurfacePattern(material, BARE_GROUND, null, ground);
   material.defines = { ...material.defines, SURFACE_PATTERN_ATTRIBUTES: '' };
   return material;
 }
@@ -670,8 +704,11 @@ export function withVertexPatterns<T extends THREE.MeshStandardMaterial | THREE.
  * The bare ground's pattern (groundPattern) over a standard or Lambert material, its lawn scaled
  * per vertex by the geometry's SURFACE_LAWN_ATTRIBUTE. A geometry without one grows none.
  */
-export function withGroundSurface<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
-  withSurfacePattern(material, groundPattern());
+export function withGroundSurface<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(
+  material: T,
+  ground: GroundBlendUniforms | null = null,
+): T {
+  withSurfacePattern(material, groundPattern(), null, ground);
   material.defines = { ...material.defines, SURFACE_LAWN_ATTRIBUTE: '' };
   return material;
 }

@@ -228,6 +228,7 @@ import { islandSidewalkPieceJob, refugesOf, type CrossingIsland } from '@/world/
 import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { applyGroundSurfacePull, LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
+import { buildGroundBlendJob, createGroundBlendUniforms, hasOwnEdge, showGroundBlend, type BlendArea, type GroundBlend } from '@/world/terrain/groundBlend';
 import { landuseLevelsJob } from '@/world/terrain/landuseLevels';
 import { polygonArea } from '@/world/orientedRect';
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
@@ -237,6 +238,7 @@ import {
   surfaceFrameFor,
   surfaceInTown,
   surfacePatternFor,
+  groundPattern,
   stillSurface,
   withSurfacePattern,
   withVertexPatterns,
@@ -1006,6 +1008,7 @@ function fileLanduse(
   material: THREE.Material,
   record: WorldInspectionRecord,
   surface: SurfacePattern | null,
+  blended: boolean,
 ): void {
   const position = geometry.getAttribute('position');
   if (!position?.count) {
@@ -1013,7 +1016,7 @@ function fileLanduse(
     return;
   }
   const colors = new Float32Array(position.count * 3);
-  if (surface) layVertexPattern(geometry, surface);
+  if (surface) layVertexPattern(geometry, surface, blended);
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -1042,6 +1045,9 @@ function fileLanduse(
   const faces = faceCountOf(geometry);
   for (let face = 0; face < faces; face += 1) bucket.records.push(record);
 }
+/** How far a planted or built polygon's colour goes toward the bare ground's round it: the
+ * land is one landscape, and a wood in it a deeper part rather than another colour. */
+const LANDUSE_GROUND_SHARE = 0.38;
 /** Tiles for a draped ground road bucket. */
 const ROAD_TILES = { tileSize: 384, minTriangles: 2_000 };
 /** Tiles for what lies along the roads' edges: drawn no further than EDGE_REACH, so small. */
@@ -3683,6 +3689,24 @@ export function createThreeWorld(
 
     const density = densityGridFor(data);
     const groundSampler = terrainIndex().elevation;
+    /** This build's map of the ground's colour, drawn with the landuse below. */
+    const groundBlend = createGroundBlendUniforms();
+    let blendMap: GroundBlend | null = null;
+    /** A polygon's colour, before its pattern: greyed with the city it stands in, or brought
+     * toward the ground round it. */
+    const landuseTones = new Map<WorldArea, { tone: THREE.Color; cityShare: number }>();
+    const landuseToneOf = (area: WorldArea) => {
+      let found = landuseTones.get(area);
+      if (!found) {
+        const ring = area.rings[0] ?? [];
+        const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
+        const builtUp = densityAt(density, centre.x, centre.z);
+        const tone = toneLanduse(area.kind, landuseColor(area), builtUp);
+        if (!hasOwnEdge(area.kind, area.cover)) tone.lerp(groundToneFor(builtUp, new THREE.Color()), LANDUSE_GROUND_SHARE);
+        landuseTones.set(area, found = { tone, cityShare: landuseCityShare(area.kind, builtUp) });
+      }
+      return found;
+    };
     /** Where this build's ground has its fine lattice (groundMesh.ts): the street layer's
      * pavements are cut on the same one as the roads beside them, wherever it is built. */
     const fineBounds = groundFineBounds(anchorX, anchorZ, groundSampler?.cellSize ?? Infinity);
@@ -3787,7 +3811,7 @@ export function createThreeWorld(
         const opened = yield* openGroundJob(piece, [cuts, overWater]);
         if (opened.getAttribute('position').count) pieces.push(opened);
       }
-      const material = groundMaterial(lampPoolUniforms, effective.surfacePatterns, effective.simpleLighting);
+      const material = groundMaterial(lampPoolUniforms, effective.surfacePatterns, effective.simpleLighting, groundBlend);
       for (const piece of pieces) {
         const ground = new THREE.Mesh(piece, material);
         ground.name = 'world:ground-elevated';
@@ -3805,7 +3829,7 @@ export function createThreeWorld(
       const planeGeometry = yield* openGroundJob(toned, [cuts, overWater], planeToWorld(anchorX, anchorZ));
       const ground = new THREE.Mesh(
         planeGeometry,
-        groundMaterial(lampPoolUniforms, effective.surfacePatterns, effective.simpleLighting),
+        groundMaterial(lampPoolUniforms, effective.surfacePatterns, effective.simpleLighting, groundBlend),
       );
       ground.rotation.x = -Math.PI / 2;
       ground.position.set(anchorX, 0, anchorZ);
@@ -4561,7 +4585,6 @@ export function createThreeWorld(
     }
     const parks = options.parks ? group('parks') : null;
     if (parks) {
-      const parkGroundColor = new THREE.Color();
       // A polygon's material is its colour and its kind's grass normal map: so the polygons
       // that share the map are drawn together, a mesh a tile and variant, with the colour and
       // the surface pattern in the vertices (layVertexPattern). One mesh and one material each, they were about 480 draws in view at Nacka, the most of any layer,
@@ -4570,6 +4593,32 @@ export function createThreeWorld(
       const landuseBuckets = new Map<string, LanduseBucket>();
       const landuseVariants = new Map<string, THREE.Material>();
       const landuseLevels = nearbyParks.length ? yield* landuseLevelsFor(data) : null;
+      const orderOf = (area: WorldArea) => landuseOrder(
+        landuseLevels?.get(area) ?? 0,
+        (area.rings[0]?.length ?? 0) >= 3 ? Math.abs(polygonArea(area.rings[0])) : 0,
+        area.id,
+      );
+      if (effective.surfacePatterns) {
+        const blendAreas: BlendArea[] = [];
+        for (let index = 0; index < nearbyParks.length; index += 1) {
+          if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
+          const area = nearbyParks[index];
+          if (hasOwnEdge(area.kind, area.cover)) continue;
+          const { tone, cityShare: share } = landuseToneOf(area);
+          const { lawn } = surfaceInTown(surfacePatternFor(area.kind, area.cover), share);
+          blendAreas.push({ rings: area.rings, order: orderOf(area), tone: { r: tone.r, g: tone.g, b: tone.b, lawn } });
+        }
+        const bare = new THREE.Color();
+        const bareLawn = groundPattern().lawn;
+        blendMap = yield* buildGroundBlendJob(blendAreas, anchorX, anchorZ, (x, z, out) => {
+          const builtUp = densityAt(density, x, z);
+          groundToneFor(builtUp, bare);
+          out.r = bare.r;
+          out.g = bare.g;
+          out.b = bare.b;
+          out.lawn = bareLawn * lawnInTown(cityShare(builtUp));
+        });
+      }
       for (let index = 0; index < nearbyParks.length; index += 1) {
         const whole = nearbyParks[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
@@ -4581,8 +4630,6 @@ export function createThreeWorld(
         const dry = cuts ? subtractCutsFromArea(whole, cuts, { withoutHoles: true }) : [whole];
         // A pool is landuse to some maps and water to others: drawn as either, not neither.
         for (const park of overWater ? dry.flatMap((left) => subtractCutsFromArea(left, overWater, { withoutHoles: true, graze: true })) : dry) {
-        const ring = park.rings[0] ?? [];
-        const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
         // Built over flat ground, then cut onto the elevation grid's triangles and lifted
         // by them (latticeDrape.ts): the mound stays exactly its relief over the ground mesh
         // under it however large the polygon.
@@ -4595,19 +4642,13 @@ export function createThreeWorld(
         if (pieces[0] !== parkGeometry) parkGeometry.dispose();
         // Its place among the landuse drawn over itself (withLanduseDepthOrder): the whole
         // polygon's level and size, so its pieces and a cutting's leftovers keep one order.
-        const order = landuseOrder(
-          landuseLevels?.get(whole) ?? 0,
-          ring.length >= 3 ? Math.abs(polygonArea(whole.rings[0] ?? ring)) : 0,
-          whole.id,
-        );
+        const order = orderOf(whole);
         for (const piece of pieces) {
           const count = piece.getAttribute('position')?.count ?? 0;
           piece.setAttribute(LANDUSE_ORDER_ATTRIBUTE, new THREE.BufferAttribute(new Float32Array(count).fill(order), 1));
         }
-        const builtUp = densityAt(density, centre.x, centre.z);
-        const baseTone = toneLanduse(park.kind, landuseColor(park), builtUp);
-        groundToneFor(builtUp, parkGroundColor);
-        const tone = landuseCityShare(park.kind, builtUp) > 0 ? baseTone : baseTone.lerp(parkGroundColor, 0.18);
+        const { tone, cityShare: townShare } = landuseToneOf(whole);
+        const blended = !hasOwnEdge(whole.kind, whole.cover);
         const landuse = { color: tone, ...landuseMaterialOptions(park.kind, effective.retro) };
         const record = areaRecord(whole, data.source, 'area');
         if (!surfaceFrame) {
@@ -4615,16 +4656,16 @@ export function createThreeWorld(
           let material = landuseVariants.get(variant);
           if (!material) {
             const lit = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
-            material = withLanduseDepthOrder(effective.surfacePatterns ? withVertexPatterns(lit) : lit);
+            material = withLanduseDepthOrder(effective.surfacePatterns ? withVertexPatterns(lit, groundBlend) : lit);
             landuseVariants.set(variant, material);
           }
-          const laid = effective.surfacePatterns ? surfaceInTown(surface, landuseCityShare(park.kind, builtUp)) : null;
-          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record, laid);
+          const laid = effective.surfacePatterns ? surfaceInTown(surface, townShare) : null;
+          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record, laid, blended);
           continue;
         }
         const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
         const material = withLanduseDepthOrder(
-          withSurfacePattern(lit, surfaceInTown(surface, landuseCityShare(park.kind, builtUp)), surfaceFrame),
+          withSurfacePattern(lit, surfaceInTown(surface, townShare), surfaceFrame, groundBlend, blended),
         );
         for (const piece of pieces) {
           const mesh = new THREE.Mesh(piece, material);
@@ -4661,6 +4702,12 @@ export function createThreeWorld(
         }
         yield;
       }
+    }
+    if (blendMap) {
+      const texture = showGroundBlend(groundBlend, blendMap);
+      // Freed with the world it was drawn for, whose meshes are what the disposals walk.
+      const holder = [...(group('parks').children), ...group('ground').children].find((child) => child instanceof THREE.Mesh);
+      if (holder instanceof THREE.Mesh) (holder.geometry as THREE.BufferGeometry).addEventListener('dispose', () => texture.dispose());
     }
     const waterGroup = options.water ? group('water') : null;
     if (waterGroup) {
@@ -4882,18 +4929,13 @@ export function createThreeWorld(
     let grassGround: GrassGround | null = null;
     if (effective.grassBlades) {
       yield;
-      // Each polygon's colour and share of the city as its material is drawn with: at its
-      // own middle, worked out the first time the grass is asked about it.
-      const builtUpAt = (area: WorldArea) => {
-        const ring = area.rings[0] ?? [];
-        const centre = ring.length ? ringCentroid(ring) : { x: 0, z: 0 };
-        return densityAt(density, centre.x, centre.z);
-      };
       const open = keepOut;
       grassGround = yield* buildGrassGroundJob({
         areas: options.parks ? nearbyParks : [],
-        areaColor: (area) => toneLanduse(area.kind, landuseColor(area), builtUpAt(area)),
-        areaCityShare: (area) => landuseCityShare(area.kind, builtUpAt(area)),
+        areaColor: (area) => landuseToneOf(area).tone,
+        areaCityShare: (area) => landuseToneOf(area).cityShare,
+        blend: blendMap,
+        areaBlends: (area) => !hasOwnEdge(area.kind, area.cover),
         areaHeight: (area) => areaTerrainHeight(area, options.terrain),
         bareGround: options.ground
           ? {
