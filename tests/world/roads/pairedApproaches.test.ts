@@ -35,8 +35,8 @@ describe('levelPairedApproachesJob', () => {
   it('brings the lower carriageway of a raised road up to the other', () => {
     const height = level([way('main-east', 0, 200, 0, long), way('main-west', 200, 0, 11, short)]);
     for (let x = 0; x <= 60; x += 5) expect(height('main-west', x)).toBeCloseTo(long(x), 2);
-    // The higher one stays where it is, and so does the ground.
-    for (let x = 0; x <= 200; x += 5) expect(height('main-east', x)).toBe(long(x));
+    // The higher one stays where it is while both are up, and so does the ground.
+    for (let x = 0; x <= 60; x += 5) expect(height('main-east', x)).toBe(long(x));
     expect(height('main-west', 110)).toBe(0);
     // Down to the ground without a step.
     for (let x = 5; x <= 200; x += 5) expect(Math.abs(height('main-west', x) - height('main-west', x - 5))).toBeLessThanOrEqual(0.09 * 5 + 1e-6);
@@ -74,5 +74,30 @@ describe('levelPairedApproachesJob', () => {
     over.samples = over.samples.map((sample) => ({ ...sample, point: { x: 40, z: 8 + sample.distanceAlong } }));
     const height = level([way('main-east', 0, 200, 0, long), way('main-west', 0, 200, 11, short), over], { crossings: [crossing] });
     expect(height('main-west', 40)).toBeCloseTo(short(40) + 0.1, 6);
+  });
+
+  describe('where one has landed before the other', () => {
+    // The short one is on the ground from 103 m, the long one from 120, side by side.
+    const gap = (height: ReturnType<typeof level>, x: number, id = 'main-east') => Math.abs(height(id, x) - height('main-west', x));
+
+    it('lets the other down to it, with no step on the way', () => {
+      const height = level([way('main-east', 0, 200, 0, long), way('main-west', 0, 200, 11, short)]);
+      for (let x = 105; x <= 200; x += 5) expect(gap(height, x)).toBeLessThan(0.05);
+      for (let x = 5; x <= 200; x += 5) expect(Math.abs(height('main-east', x) - height('main-east', x - 5))).toBeLessThanOrEqual(0.09 * 5 + 1e-6);
+    });
+
+    it('over every piece it is cut into', () => {
+      const height = level([way('main-one', 0, 105, 0, long), way('main-two', 105, 200, 0, long), way('main-west', 0, 200, 11, short)]);
+      expect(height('main-one', 105)).toBeCloseTo(height('main-two', 105), 6);
+      expect(gap(height, 105, 'main-two')).toBeLessThan(0.05);
+      expect(height('main-one', 95)).toBeLessThan(long(95) - 0.1);
+    });
+
+    it('but holds it where another raised road meets it', () => {
+      const side = way('side', 0, 50, 0, () => long(110));
+      side.samples = side.samples.map((sample) => ({ ...sample, point: { x: 110, z: -sample.distanceAlong } }));
+      const height = level([way('main-east', 0, 200, 0, long), way('main-west', 0, 200, 11, short), side]);
+      expect(height('main-east', 110)).toBe(long(110));
+    });
   });
 });

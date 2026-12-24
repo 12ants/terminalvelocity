@@ -1,6 +1,6 @@
 // scripts/lib/surfaceBake.mjs
 //
-// Plans the starting area's surfaces at deploy, by building the world the game would and
+// Plans a starting area's surfaces at deploy, by building the world the game would and
 // keeping what the build planned (src/world/roads/surfaceBake.ts). On the ground the game
 // stands it on, at the game's default settings: the plan depends on both.
 
@@ -59,6 +59,9 @@ export async function shippedWorld(load, area, center) {
  */
 export async function bakeSurfaces(load, area, center) {
   const { createThreeWorld } = await load('/src/world/threeWorld.ts');
+  const { WORLD_ORIGIN } = await load('/src/game/worldOrigin.ts');
+  const { lngLatToLocal } = await load('/src/world/geo.ts');
+  const anchor = lngLatToLocal(WORLD_ORIGIN, center);
   const { mergeSurfaceBakes } = await load('/src/world/roads/surfaceBake.ts');
   const shipped = await shippedWorld(load, area, center);
   if (!shipped) return null;
@@ -66,7 +69,7 @@ export async function bakeSurfaces(load, area, center) {
     const world = createThreeWorld(shipped.createScene());
     world.setRenderOptions(shipped.settings);
     world.setRenderBudgetScale(scale);
-    world.setAnchor(0, 0);
+    world.setAnchor(anchor.x, anchor.z);
     world.replace(shipped.data);
     const bake = world.surfaceBakeFile();
     world.dispose();

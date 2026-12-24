@@ -16,7 +16,7 @@ test('the first load stands on the shipped ground, fetches no blob and no tile i
   expect(requests.filter((url) => /blobCharacter|draco_/.test(url))).toEqual([]);
   // Hills defaults to Real: the start's ground ships with the game, baked where the release
   // build has run and as terrain tiles where it has not, and none is fetched from Mapterhorn.
-  const baked = requests.some((url) => /worldcache\/areas\/nacka\.ground-/.test(url));
+  const baked = requests.some((url) => /worldcache\/areas\/djurg-rden\.ground-/.test(url));
   const tiles = requests.some((url) => /worldcache\/elevation\/13\//.test(url));
   expect({ baked, tiles }).toEqual({ baked, tiles: !baked });
   expect(requests.filter((url) => /mapterhorn/.test(url))).toEqual([]);

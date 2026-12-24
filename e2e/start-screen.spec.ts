@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { WORLD_READY_TIMEOUT } from './worldReady';
+import { WORLD_READY_TIMEOUT, leaveTitleForIntro } from './worldReady';
 
 const snapshot = (page: Page) => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get() ?? null);
 
@@ -26,7 +26,7 @@ test('the title screen comes first, and only NEW GAME plays the bus intro', asyn
   test.setTimeout(480_000);
   await gotoTitleScreen(page);
   const title = page.getByRole('navigation', { name: 'Title' });
-  await expect(title.getByRole('button')).toHaveText([/NEW GAME/, /LOAD GAME/, /MAP/, /SETTINGS/]);
+  await expect(title.getByRole('button')).toHaveText([/NEW GAME/, /LOAD GAME/, /MAP/, /ROAD TRIP|MULTIPLAYER/, /SETTINGS/]);
   // No bus behind the title: the player waits on foot at the start.
   expect((await snapshot(page))?.mode).toBe('foot');
   expect((await snapshot(page))?.phase).toBe('hidden');
@@ -34,7 +34,9 @@ test('the title screen comes first, and only NEW GAME plays the bus intro', asyn
   // Nothing of the world behind the title, and no loading screen in front of it.
   await expect(page.getByTestId('title-backdrop')).not.toHaveClass(/is-gone/);
   await expect(page.locator('.loading-verse')).toHaveCount(0);
-  await title.getByRole('button', { name: 'New game' }).click();
+  // On Djurgården, some 3 km north-west of the origin the bus leaves from.
+  expect((await snapshot(page))?.person.x ?? 0).toBeLessThan(-2_000);
+  await leaveTitleForIntro(page);
   await expect(page.getByRole('navigation', { name: 'Title' })).toHaveCount(0);
   // Aboard and asleep in the seat until WAKE UP is pressed.
   await expect.poll(async () => (await snapshot(page))?.mode, { timeout: 90_000 }).toBe('bus');
@@ -50,8 +52,8 @@ test('MAP walks the player off from a preset place, with no intro', async ({ pag
   await page.getByRole('dialog').getByRole('button', { name: 'Gamla Stan' }).click();
   await expect(page.getByRole('navigation', { name: 'Title' })).toHaveCount(0);
   await expect.poll(async () => (await snapshot(page))?.mode, { timeout: 30_000 }).toBe('foot');
-  // Gamla Stan is some 6 km west of the origin, where the player waited.
-  expect((await snapshot(page))?.person.x ?? 0).toBeLessThan(-2_000);
+  // Gamla Stan is some 6 km west of the origin, twice as far as where the player waited.
+  expect((await snapshot(page))?.person.x ?? 0).toBeLessThan(-5_000);
   expect((await snapshot(page))?.phase).toBe('hidden');
   await expect(page.getByRole('button', { name: /wake up/i })).toHaveCount(0);
   await expect(page.locator('main.terminalvelocity-shell')).not.toHaveClass(/is-cinematic/);

@@ -88,7 +88,14 @@ playwright @lean   # 11 passed
 The panel and the menu were looked at in Chromium at 392x855 with touch and at 1280x800. The
 full e2e suite was not run.
 
-## Follow-ups
+## Turning a phone upright
 
-- Turning a phone from landscape to portrait leaves the picture at 978 lines instead of 448, found
-  while measuring and not fixed here ([todo](../todo/performance.md)).
+Found while measuring: from landscape to portrait the PS2 look drew 978 lines in place of 448,
+nearly five times the pixels, until the resolution was next applied. `applyResolutionRef` read
+the canvas's height on the window's resize, before R3F had given it the new one. It reads the
+height of the box round it now. Checked in `e2e/retro-look.spec.ts`, and at a phone's size:
+978 lines before, 448 after, both ways round.
+
+That spec was failing on `main` before this: automatic quality lowered the picture to 291 lines
+under software rendering, which its stored `dynamicResolution: false` no longer prevents. It
+switches automatic quality off instead.

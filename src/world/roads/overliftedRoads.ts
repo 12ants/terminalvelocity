@@ -27,6 +27,15 @@ const OVERLIFT = 6;
 /** What a road may stand over the least it needs before it is let down, metres: the rest of
  * the build shapes a deck by less than this. */
 const SPARE = 1;
+/** Or this share of what the least stands over the ground, where that is less: a road with
+ * nothing under it lies on the ground, not a metre over it for as far as it was let down. */
+const SPARE_SHARE = 0.5;
+/** A road on the ground that joins one let down where it stands this far over its grade,
+ * metres, was lifted to meet it, */
+const CARRIED = 0.3;
+/** and comes down with it if it stands this far over it anywhere: lower, it is a ramp's foot,
+ * and let down by itself it left the carriageway beside it. */
+const HELD_UP = 3;
 /** Kept over a crossing's clearance besides, for the rest of what rounding takes off. */
 const CREST_ROOM = 0.4;
 /** How far past the edges of a road under a deck the deck keeps its clearance, metres. */
@@ -35,6 +44,8 @@ const UNDER_REACH = 4;
 const JOIN_LEVEL = 0.75;
 /** Half the length of road the lowering is averaged over, metres, to round its ends. */
 const ROUND_REACH = 15;
+/** Let down by this much all round, metres, a road is laid on the new line outright. */
+const WELL_INSIDE = 2;
 
 interface Way {
   profile: RoadElevationProfile;
@@ -58,35 +69,31 @@ export function* lowerOverliftedRoadsJob(
   const { snap, slope, clearance } = limits;
   const ways = new Map<string, Way>();
   const follows = (roadId: string, profile: RoadElevationProfile) => profile.structure === 'bridge' && !isCarriageway(roadId);
-  for (const [roadId, profile] of profiles) {
-    if (profile.tunnel || profile.structure === 'tunnel' || profile.samples.length < 2 || follows(roadId, profile)) continue;
-    if (!profile.samples.some((sample) => sample.grade !== undefined && sample.height - sample.grade > OVERLIFT)) continue;
+  const add = (roadId: string, profile: RoadElevationProfile) => {
     ways.set(roadId, {
       profile,
       along: profile.samples.map((sample) => sample.distanceAlong),
       height: profile.samples.map((sample) => sample.height),
       least: profile.samples.map((sample) => (profile.structure === 'bridge' ? -Infinity : Math.min(sample.height, sample.grade ?? sample.height))),
     });
+  };
+  const stands = (profile: RoadElevationProfile, over: number) => profile.samples.some((sample) => sample.grade !== undefined && sample.height - sample.grade > over);
+  const lets = (roadId: string, profile: RoadElevationProfile) => !profile.tunnel && profile.structure !== 'tunnel' && profile.samples.length >= 2 && !follows(roadId, profile);
+  for (const [roadId, profile] of profiles) {
+    if (lets(roadId, profile) && stands(profile, OVERLIFT)) add(roadId, profile);
   }
   if (!ways.size) return;
   yield;
 
   // The nodes: every point of an overlifted way, with whatever else has a point there at its
-  // height. Two ways' points are filed by the snap, and looked up in the cells around.
+  // height. Every way's points are filed by the snap, and looked up in the cells around.
   const cellOf = (value: number) => Math.floor(value / snap);
   const cells = new Map<number, Array<{ roadId: string; index: number; point: LocalPoint; height: number }>>();
   const keyOf = (column: number, row: number) => column * 0x4000000 + row;
-  const wanted = new Set<number>();
-  for (const { profile } of ways.values()) {
-    for (const { point } of profile.samples) {
-      for (let column = -1; column <= 1; column += 1) for (let row = -1; row <= 1; row += 1) wanted.add(keyOf(cellOf(point.x) + column, cellOf(point.z) + row));
-    }
-  }
   for (const [roadId, profile] of profiles) {
     if (follows(roadId, profile)) continue;
     profile.samples.forEach(({ point, height }, index) => {
       const key = keyOf(cellOf(point.x), cellOf(point.z));
-      if (!wanted.has(key)) return;
       const cell = cells.get(key);
       if (cell) cell.push({ roadId, index, point, height });
       else cells.set(key, [{ roadId, index, point, height }]);
@@ -94,7 +101,7 @@ export function* lowerOverliftedRoadsJob(
   }
   yield;
   const meeting = (roadId: string, index: number) => {
-    const { point, height } = ways.get(roadId)!.profile.samples[index];
+    const { point, height } = profiles.get(roadId)!.samples[index];
     const found: Array<{ roadId: string; index: number }> = [];
     for (let column = -1; column <= 1; column += 1) {
       for (let row = -1; row <= 1; row += 1) {
@@ -106,6 +113,20 @@ export function* lowerOverliftedRoadsJob(
     }
     return found;
   };
+  // And whatever was lifted to meet one of them, and to meet that: Nynäsvägen stood 3.6 m over
+  // the ground for 200 m south of Gullmarsplan, held up by a bridge that had come down.
+  for (const roadId of ways.keys()) {
+    const { samples } = profiles.get(roadId)!;
+    samples.forEach((sample, index) => {
+      if (sample.height - (sample.grade ?? sample.height) < CARRIED) return;
+      for (const other of meeting(roadId, index)) {
+        const profile = profiles.get(other.roadId)!;
+        if (ways.has(other.roadId) || profile.structure !== 'ground' || !lets(other.roadId, profile) || !stands(profile, HELD_UP)) continue;
+        add(other.roadId, profile);
+      }
+    });
+  }
+  yield;
   const meetings = new Map<string, Map<number, Array<{ roadId: string; index: number }>>>();
   for (const [roadId, way] of ways) {
     const own = new Map<number, Array<{ roadId: string; index: number }>>();
@@ -181,9 +202,13 @@ export function* lowerOverliftedRoadsJob(
   }
 
   for (const [roadId, { profile, along, height, least }] of ways) {
-    const drop = height.map((value, index) => Math.max(0, value - least[index] - SPARE));
+    const drop = height.map((value, index) => {
+      const spare = Math.min(SPARE, SPARE_SHARE * (least[index] - (profile.samples[index].grade ?? -Infinity)));
+      return Math.max(0, value - least[index] - spare);
+    });
     if (!drop.some((value) => value > 1e-3)) continue;
     const joined = [...meetings.get(roadId)!.keys()];
+    const lowered = height.map((value, index) => value - drop[index]);
     profile.samples = profile.samples.map((sample, index) => {
       // How far it comes down is averaged, not where it comes down to: that way it fades out
       // where the lowering does, and SPARE is over what it takes off a clearance beside it.
@@ -192,9 +217,24 @@ export function* lowerOverliftedRoadsJob(
       let reach = Math.min(ROUND_REACH, along[index] - along[0], along[along.length - 1] - along[index]);
       for (const at of joined) reach = Math.min(reach, Math.abs(along[at] - along[index]));
       const by = averaged(along, drop, index, reach);
-      return by > 1e-3 ? { ...sample, height: sample.height - by } : sample;
+      if (by <= 1e-3) return sample;
+      // Well inside the lowering nothing is left of the line it stood on, and it is laid on
+      // the new one: coming down by an average, it kept every lump of the hill it had been
+      // carried over, 1 m in 4 at Gullmarsplan.
+      const inside = Math.min(1, leastWithin(along, drop, along[index] - reach, along[index] + reach) / WELL_INSIDE);
+      const onLine = averaged(along, lowered, index, reach);
+      const height = sample.height - by;
+      // Never under the least: over a brow an average cuts into what the road has to clear.
+      return { ...sample, height: Math.max(Math.min(sample.height, least[index]), height + (onLine - height) * inside) };
     });
   }
+}
+
+/** The least of `values` at the samples from `from` to `to` along. */
+function leastWithin(along: readonly number[], values: readonly number[], from: number, to: number): number {
+  let least = Infinity;
+  for (let at = 0; at < along.length; at += 1) if (along[at] >= from - 1e-6 && along[at] <= to + 1e-6) least = Math.min(least, values[at]);
+  return least;
 }
 
 /** The height of `profile` at `distance` along it. */
