@@ -415,6 +415,40 @@ describe('deck sheets', () => {
     });
   });
 
+  describe('a ramp that comes round beside its own start', () => {
+    // Out along z = 0, round a half circle, and back a metre from its own kerb, falling 6 in 100.
+    const RADIUS = 3.5;
+    const out = (length: number): LocalPoint[] => Array.from({ length: length / 5 + 1 }, (_, index) => ({ x: index * 5, z: 0 }));
+    const round = (length: number): LocalPoint[] => [
+      ...out(length),
+      ...Array.from({ length: 11 }, (_, index) => {
+        const turn = ((index + 1) / 12) * Math.PI;
+        return { x: length + RADIUS * Math.sin(turn), z: RADIUS * (1 - Math.cos(turn)) };
+      }),
+      ...out(length).reverse().map(({ x }) => ({ x, z: 2 * RADIUS })),
+    ];
+    const ramp = (length: number): DeckWay => ({ ...deck('ramp', round(length), 8, 8, 6), heightAt: (along) => 8 - along * 0.06, liftAt: (along) => 8 - along * 0.06 });
+
+    it('is two decks, each at its own height, and no wall between', () => {
+      const sheets = plan([ramp(40)]);
+      expect(sheets).toHaveLength(2);
+      const length = 80 + RADIUS * Math.PI;
+      const tops = (x: number, z: number) => sheets.map((sheet) => topAt(sheet.geometry, x, z)).filter((y): y is number => y !== null);
+      for (const x of [2, 10, 20]) {
+        for (const z of [-2, 0, 2]) expect(Math.max(...tops(x, z))).toBeCloseTo(8 - x * 0.06, 1);
+        for (const z of [5, 7, 9]) expect(Math.min(...tops(x, z))).toBeCloseTo(8 - (length - x) * 0.06, 0);
+      }
+      // Cut half way round, where it is furthest from itself, and driven over without a step.
+      const cut = sheets.flatMap((sheet) => sheet.ways).find((way) => way.stretch?.cutStart)!.stretch!.from;
+      expect(Math.abs(cut - length / 2)).toBeLessThan(4);
+    });
+
+    it('is one deck where it bends back at one height', () => {
+      const level: DeckWay = { ...ramp(40), heightAt: () => 8, liftAt: () => 8 };
+      expect(plan([level])).toHaveLength(1);
+    });
+  });
+
   it('does not chain two decks level nowhere into one by the ways between them', () => {
     // Two carriageways 5 m apart in height, and a ramp level with each at one end.
     const ramp: DeckWay = {
