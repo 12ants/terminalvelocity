@@ -336,7 +336,10 @@ describe('a parapet where decks meet', () => {
   it('stands right up to the joint, though the next deck begins underfoot there', () => {
     const next = (x: number, joint: boolean) => !joint && x > 29.9;
     expect(far(run([at(0), at(30, true)], next))).toBeCloseTo(30, 6);
-    expect(far(run([at(0), at(30)], next))).toBeLessThan(29);
+    // Anywhere else it runs up to the road that carries on, and stops clear of it.
+    const short = far(run([at(0), at(30)], next));
+    expect(short).toBeLessThan(29.9);
+    expect(short).toBeGreaterThan(29.5);
   });
 
   it('stops at the edge of a road the deck ends in the middle of', () => {
@@ -350,7 +353,7 @@ describe('a parapet where decks meet', () => {
     ]);
     const open = (x: number, joint: boolean) => carriesOnPastRailing(x, 6, 0, profiles, 'side', joint);
     expect(far(run([at(0), at(30, true)], open))).toBeLessThanOrEqual(27.5);
-    expect(far(run([at(0), at(30, true)], open))).toBeGreaterThan(22);
+    expect(far(run([at(0), at(30, true)], open))).toBeGreaterThanOrEqual(27);
     // The deck that takes over from it end to end has its own edge there, and it stands.
     expect(far(run([at(100), at(130, true)], open))).toBeCloseTo(130, 6);
   });
