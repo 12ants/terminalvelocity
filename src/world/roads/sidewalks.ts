@@ -116,7 +116,10 @@ export interface SidewalkPiece {
  * One tile's sidewalk from its outlines: `sidewalk` laid on the ground, its corners on the
  * edge of `carriageway` raised to the kerb, a kerb face along that edge and a skirt along
  * the back. `box` is the tile's own: an edge of the paving on it carries on in the next
- * tile and gets neither. Over each of `drops` the kerb is lowered (kerbDrops.ts).
+ * tile and gets neither. Over each of `drops` the kerb is lowered (kerbDrops.ts). `ramps` are
+ * the outlines of what climbs out of the street beside the paving: along them it is no back,
+ * let down into a lawn, but stands as high as at the kerb, level with the sidewalk that goes
+ * on up the ramp. Let down, all of the paving there went with it, under the ground.
  */
 export function buildSidewalkPiece(
   sidewalk: readonly Polygon[],
@@ -125,8 +128,9 @@ export function buildSidewalkPiece(
   box: Box,
   drops: readonly KerbDrop[] = [],
   squares: SquareFields | null = null,
+  ramps: readonly Polygon[] = [],
 ): SidewalkPiece {
-  return runJob(buildSidewalkPieceJob(sidewalk, carriageway, ground, box, drops, squares));
+  return runJob(buildSidewalkPieceJob(sidewalk, carriageway, ground, box, drops, squares, ramps));
 }
 
 /** Runs a job straight through. */
@@ -145,6 +149,7 @@ export function* buildSidewalkPieceJob(
   box: Box,
   drops: readonly KerbDrop[] = [],
   squares: SquareFields | null = null,
+  ramps: readonly Polygon[] = [],
 ): Generator<void, SidewalkPiece, void> {
   // A corner on the kerb at each drop's sides and the foot of its ramps, to stand at the
   // drop's height or its own.
@@ -160,12 +165,20 @@ export function* buildSidewalkPieceJob(
   const { x, y, z, indices } = top;
   const onKerbLine = outlineProbe(carriageway, KERB_REACH);
   const onOwnEdge = outlineProbe(sidewalk, OUTLINE_REACH);
+  const onRamp = ramps.length ? outlineProbe(ramps, KERB_REACH) : null;
+  const beside = new Uint8Array(x.length);
   const lowered = droppedAt(drops);
   const kerb = new Uint8Array(x.length);
   const foot = new Float64Array(x.length);
   yield;
   for (let index = 0; index < x.length; index += 1) {
-    if (!onKerbLine(x[index], z[index])) continue;
+    if (!onKerbLine(x[index], z[index])) {
+      if (onRamp?.(x[index], z[index])) {
+        beside[index] = 1;
+        y[index] = Math.max(y[index], ground.roadAt(x[index], z[index]) + KERB_HEIGHT);
+      }
+      continue;
+    }
     kerb[index] = 1;
     const road = ground.roadAt(x[index], z[index]);
     foot[index] = road - KERB_FOOT;
@@ -213,7 +226,7 @@ export function* buildSidewalkPieceJob(
   const sunk = new Uint8Array(x.length);
   if (sink > 0) {
     for (const index of backEdges) {
-      if (kerb[index] || sunk[index]) continue;
+      if (kerb[index] || beside[index] || sunk[index]) continue;
       sunk[index] = 1;
       y[index] -= sink;
     }
@@ -310,10 +323,11 @@ export function* tileSidewalkPieceJob(
   groundSignature: number,
   drops: readonly KerbDrop[] = [],
   squares: SquareFields | null = null,
+  ramps: readonly Polygon[] = [],
 ): Generator<void, SidewalkPiece, void> {
   const known = kept.get(tile);
   if (known && known.signature === groundSignature) return known.piece;
-  const piece = yield* buildSidewalkPieceJob(sidewalk, tile.carriageway, ground, tile.box, drops, squares);
+  const piece = yield* buildSidewalkPieceJob(sidewalk, tile.carriageway, ground, tile.box, drops, squares, ramps);
   // Laid meanwhile by another job (the street layer, or the sidewalks laid ahead of it):
   // that one is kept, so what was laid of it already is not laid again for this one.
   const meanwhile = kept.get(tile);

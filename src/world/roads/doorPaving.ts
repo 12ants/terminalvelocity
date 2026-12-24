@@ -83,7 +83,7 @@ export function* buildPavingGridJob(ways: readonly SurfaceWay[]): Generator<void
   const capsules: Array<Capsule<PavingTag>> = [];
   for (const way of ways) {
     // A taper lies over the first metres of a way that is here itself.
-    if (way.layer === 'cut' || way.layer === 'mouth' || way.endHalfWidth !== undefined) continue;
+    if (way.layer === 'cut' || way.layer === 'ramp' || way.layer === 'mouth' || way.endHalfWidth !== undefined) continue;
     const tag: PavingTag = way.layer === 'gravel' ? 'path' : way.layer === 'paved' || way.pavement > 0 ? 'paving' : 'street';
     const reach = way.halfWidth + (way.layer === 'carriageway' ? way.pavement : 0);
     for (let index = 1; index < way.points.length; index += 1) {

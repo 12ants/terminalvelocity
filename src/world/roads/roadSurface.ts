@@ -88,7 +88,7 @@ const PATH_CLOSE_RADIUS = 1;
  * mouth rather than in a round end out over it (surfaceWays.ts' passageMouths). `walk` draws
  * nothing either: it is a zebra crossing's walking line, where the kerb comes down to the
  * road (kerbDrops.ts). */
-export type SurfaceLayer = 'carriageway' | 'cobble' | 'paved' | 'gravel' | 'cut' | 'mouth' | 'walk';
+export type SurfaceLayer = 'carriageway' | 'cobble' | 'paved' | 'gravel' | 'cut' | 'mouth' | 'walk' | 'narrow' | 'ramp';
 
 /** One way, or one stretch of one, as the planner sees it. */
 export interface SurfaceWay {
@@ -440,6 +440,12 @@ function* tileShapesJob(runs: readonly SurfaceWay[], box: Box): Generator<void, 
     closedCarriageway = differencePaths(closedCarriageway, mouths.flatMap((run) => bufferPolylines([run.points], run.halfWidth, 'butt')));
     yield;
   }
+  // After the closing, which would fill a wedge this thin along a kerb straight back in.
+  const narrows = ofLayer(runs, 'narrow');
+  if (narrows.length && closedCarriageway.length) {
+    closedCarriageway = differencePaths(closedCarriageway, widened(narrows, (run) => run.halfWidth));
+    yield;
+  }
   const carriageway = toPolygons(closedCarriageway, box);
   yield;
   const cobble = cobbleRuns.length
@@ -751,7 +757,7 @@ export function* tileSidewalkJob(
   // kerb and a disc of paving at the foot of every ramp; cut there, it ends square.
   const cuts: ClipPaths[number][] = [];
   for (const run of runs) {
-    if (run.layer === 'cut' || run.layer === 'mouth') cuts.push(...bufferPolylines([run.points], run.halfWidth, 'butt'));
+    if (run.layer === 'cut' || run.layer === 'ramp' || run.layer === 'mouth') cuts.push(...bufferPolylines([run.points], run.halfWidth, 'butt'));
   }
   const clear = cuts.length ? [...closedCarriageway, ...cuts] : closedCarriageway;
   const laid = differencePaths(band, clear);
@@ -775,9 +781,18 @@ export function* tileSidewalkJob(
 export function tileKerbDrops(tile: SurfaceTile): KerbDrop[] {
   const planned = tile as PlannedTile;
   if (planned.drops) return planned.drops;
-  const paths = planned.runs.filter((run) => run.layer === 'paved' || run.layer === 'gravel' || run.layer === 'walk');
+  // A strip whose width falls along it is a street's own pavement (pavementTapers.ts).
+  const paths = planned.runs.filter((run) => run.endHalfWidth === undefined
+    && (run.layer === 'paved' || run.layer === 'gravel' || run.layer === 'walk'));
   planned.drops = paths.length ? kerbDropsFor(paths, pathsToRings(planned.closedCarriageway)) : [];
   return planned.drops;
+}
+
+/** The outlines of the ramps a tile's streets climb out on, which its paving stands beside
+ * (sidewalks.ts). */
+export function tileRamps(tile: SurfaceTile): Polygon[] {
+  const ramps = (tile as PlannedTile).runs.filter((run) => run.layer === 'ramp');
+  return ramps.length ? toPolygons(unionPaths(ramps.flatMap((run) => bufferPolylines([run.points], run.halfWidth, 'butt')))) : [];
 }
 
 /** Whether (x, z) is inside the ring, by crossing count. */

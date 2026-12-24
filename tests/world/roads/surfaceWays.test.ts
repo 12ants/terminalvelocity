@@ -49,24 +49,27 @@ describe('surfaceWaysFor', () => {
       road('b', 'primary', line(0, 50), { structure: 'tunnel' }),
       road('c', PIER_KIND, line(0, 50)),
     ], context());
-    expect(ways.filter((way) => way.layer !== 'cut')).toHaveLength(0);
+    expect(ways.filter((way) => way.layer !== 'ramp')).toHaveLength(0);
     expect(ribbons.map((way) => way.id)).toEqual(['a', 'b', 'c']);
     // The bridge and the tunnel are off the ground end to end; the pier is no street.
     expect(lifted.map((stretch) => stretch.road.id)).toEqual(['a', 'b']);
   });
 
-  it('cuts a street\'s sidewalk square where it carries on over a bridge, from the abutment', () => {
+  it('cuts a street\'s sidewalk off the road that carries on over a bridge, from the abutment', () => {
     const bridge = road('bridge', 'residential', line(0, 60), { structure: 'bridge' });
     // Down at the ground at its west end, joining another deck 3m up at its east end.
-    const { ways } = surfaceWaysFor([bridge], context({ bridge: profileOf(bridge, [0, 1.5, 3, 3, 3, 3, 3]) }));
-    const cuts = ways.filter((way) => way.layer === 'cut');
+    const { ways, landings } = surfaceWaysFor([bridge], context({ bridge: profileOf(bridge, [0, 1.5, 3, 3, 3, 3, 3]) }));
+    const cuts = ways.filter((way) => way.layer === 'ramp');
     expect(cuts).toHaveLength(1);
     const [cut] = cuts;
-    // From the abutment into the bridge, as wide as the road and the widest sidewalk.
+    // From the abutment into the bridge, past the widest sidewalk's round end, and only as
+    // wide as the road: beside it that round end stays, drawing the pavement in.
     expect(cut.points[0]).toEqual({ x: 0, z: 0 });
     expect(cut.points[cut.points.length - 1].x).toBeGreaterThan(10);
-    expect(cut.points[cut.points.length - 1].x).toBeLessThan(25);
-    expect(cut.halfWidth).toBeGreaterThan(4 + 6);
+    expect(cut.points[cut.points.length - 1].x).toBeLessThan(35);
+    expect(cut.halfWidth).toBe(4);
+    // The one joint where the street's kerbs are to meet the deck's.
+    expect(landings.map(({ points, halfWidth }) => [points[0].x, points[1].x, halfWidth])).toEqual([[0, 10, 4]]);
   });
 
   it('gives it only the stretches of a ramp that are on the ground, one point into the climb', () => {
@@ -74,19 +77,20 @@ describe('surfaceWaysFor', () => {
     //                                  0  10 20 30   40   50   60 70 80
     const profile = profileOf(ramp, [0, 0, 0, 0.8, 2.4, 0.9, 0, 0, 0]);
     const { ways: all, ribbons, lifted } = surfaceWaysFor([ramp], context({ ramp: profile }));
-    const ways = all.filter((way) => way.layer !== 'cut');
+    const ways = all.filter((way) => way.layer !== 'ramp');
     expect(ribbons).toEqual([ramp]);
     expect(ways).toHaveLength(2);
     expect(ways[0].points.map((point) => point.x)).toEqual([0, 10, 20, 30]);
     expect(ways[1].points.map((point) => point.x)).toEqual([50, 60, 70, 80]);
     // Nothing on the ground under the lifted middle.
     for (const way of ways) expect(way.points.some((point) => point.x === 40)).toBe(false);
-    // Off the ground from where each run stops, and cut there both ways, into the climb.
-    expect(lifted.map((stretch) => stretch.points.map((point) => point.x))).toEqual([[30, 40, 50]]);
-    const cuts = all.filter((way) => way.layer === 'cut');
-    expect(cuts.map((cut) => cut.points[0].x).sort((a, b) => a - b)).toEqual([30, 50]);
-    expect(cuts.find((cut) => cut.points[0].x === 30)!.points[1].x).toBe(40);
-    expect(cuts.find((cut) => cut.points[0].x === 50)!.points[1].x).toBe(40);
+    // Off the ground from the last point at grade either side, where the deck is drawn from,
+    // and cut there both ways, into the climb.
+    expect(lifted.map((stretch) => stretch.points.map((point) => point.x))).toEqual([[20, 30, 40, 50, 60]]);
+    const cuts = all.filter((way) => way.layer === 'ramp');
+    expect(cuts.map((cut) => cut.points[0].x).sort((a, b) => a - b)).toEqual([20, 60]);
+    expect(cuts.find((cut) => cut.points[0].x === 20)!.points[1].x).toBe(30);
+    expect(cuts.find((cut) => cut.points[0].x === 60)!.points[1].x).toBe(50);
   });
 
   it('treats a profiled road that never leaves its grade as a plain street', () => {

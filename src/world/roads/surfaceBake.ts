@@ -181,7 +181,7 @@ export function openSurfaceBake(file: SurfaceBakeFile): SurfaceBake {
 const KEY_RESOLUTION = 10_000;
 
 const LAYER_CODES: Readonly<Record<SurfaceLayer, number>> = {
-  carriageway: 1, cobble: 2, paved: 3, gravel: 4, cut: 5, mouth: 6, walk: 7,
+  carriageway: 1, cobble: 2, paved: 3, gravel: 4, cut: 5, mouth: 6, walk: 7, narrow: 8, ramp: 9,
 };
 
 /** What the door paving is worked out from beyond the area file itself (threeWorld.ts'

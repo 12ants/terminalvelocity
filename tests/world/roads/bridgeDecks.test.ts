@@ -6,8 +6,8 @@ import { SLOPE_ON_ROAD_WEIGHT, SLOPE_WEIGHT } from '@/world/roads/roadStyle';
 import { buildSidewalkIndex, KERB_HEIGHT } from '@/world/roads/sidewalks';
 import type { LocalPoint } from '@/world/types';
 
-function plan(ways: DeckWay[], footways: DeckFootway[] = [], cache?: DeckSheetCache, slopeAt?: (x: number, z: number) => boolean) {
-  const job = planDeckSheetsJob(ways, { footways, cache, slopeAt });
+function plan(ways: DeckWay[], footways: DeckFootway[] = [], cache?: DeckSheetCache, slopeAt?: (x: number, z: number) => boolean, roadAt?: (x: number, z: number) => boolean) {
+  const job = planDeckSheetsJob(ways, { footways, cache, slopeAt, roadAt });
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;
@@ -535,6 +535,23 @@ describe('deck sheets', () => {
       expect(walk.topAt(15, 4.2)).toBeNull();
       // And none across the deck's own round end at x = 80 either.
       expect(walk.topAt(82, 0)).toBeNull();
+    });
+
+    it('ends square where a pavement carries on, and further in where a road lies beside the end', () => {
+      // On the ground, asphalt beside the end on the north side as far as x = 30: the gap
+      // between two roads, not yet open.
+      const roadAt = (x: number, z: number) => z > 5 && x < 30;
+      const cache = createDeckSheetCache();
+      const [open] = plan([street(20, 80)], [], cache);
+      const [closed] = plan([street(20, 80)], [], cache, undefined, roadAt);
+      const [before, after] = [open, closed].map((sheet) => buildSidewalkIndex([sheet.sidewalk!]));
+      // Into its corners, on either side: rounded, each left a notch of deck.
+      for (const z of [-4.55, -3.25, 5.15, 3.85]) expect(before.topAt(20.3, z), `${z}`).not.toBeNull();
+      expect(after.topAt(20.3, -4.55)).not.toBeNull();
+      expect(after.topAt(24, 4.4)).toBeNull();
+      expect(after.topAt(28, 4.4)).toBeNull();
+      expect(after.topAt(34, 4.5)).not.toBeNull();
+      expect(closed.paved.length).toBeGreaterThan(0);
     });
 
     it('lays none round the gap between the two carriageways of one bridge', () => {

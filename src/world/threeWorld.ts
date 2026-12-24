@@ -17,10 +17,12 @@ import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { planSquareFields, type SquareFields } from '@/world/roads/squarePaving';
 import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
-import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
+import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileRamps, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
+import { deckKerbsJob } from '@/world/roads/deckKerbs';
+import { pavementTapersJob } from '@/world/roads/pavementTapers';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
 import { widthTapersJob } from '@/world/roads/widthTapers';
@@ -3901,7 +3903,7 @@ export function createThreeWorld(
         (road) => road.structure !== 'bridge' && road.structure !== 'tunnel',
       );
       yield;
-      const { ways: surfaceWays, ribbons, lifted } = yield* surfaceWaysForJob(visibleRoads, {
+      const { ways: surfaceWays, ribbons, lifted, landings } = yield* surfaceWaysForJob(visibleRoads, {
         tapers,
         profileOf: (road) => roadElevationProfiles.get(road.id),
         baseElevation: roadSurfaceElevation,
@@ -3987,8 +3989,12 @@ export function createThreeWorld(
       const deckSheets = yield* planDeckSheetsJob(deckWays, {
         footways,
         cache: deckSheetCache,
+        roadAt: onGroundRoad,
         slopeAt: (x, z) => !density || densityAt(density, x, z) < PAVEMENT_MIN_DENSITY || onGroundRoad(x, z),
       });
+      // The street's own kerbs, closed in to meet the sidewalks the decks were given.
+      const kerbWedges = yield* deckKerbsJob(landings, deckSheets, surfaceWays);
+      const pavementTapers = yield* pavementTapersJob(surfaceWays);
       for (const sheet of deckSheets) if (sheet.sidewalk) deckSidewalks.push(sheet.sidewalk);
       for (const sheet of deckSheets) paintSlopes(sheet, onGroundRoad);
       yield;
@@ -4056,7 +4062,7 @@ export function createThreeWorld(
       yield;
       // Begun here and finished where the surface is drawn, below: in between, the workers
       // plan its tiles while this thread draws the platforms, steps and decks.
-      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
+      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...kerbWedges, ...pavementTapers, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
       staging.surfacePlanning = surfacePlanning;
       // The map's platforms, raised by the track along them (platforms.ts).
       const platformsInRange = [
@@ -5006,7 +5012,7 @@ export function createThreeWorld(
     if (polygons.length === 0) return null;
     const drops = tileKerbDrops(tile);
     const signature = (terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief) + (context.squareFields?.signatureIn(box) ?? 0)) >>> 0;
-    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, signature, drops, context.squareFields);
+    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, signature, drops, context.squareFields, tileRamps(tile));
     yield;
     return piece;
   }
