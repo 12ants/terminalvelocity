@@ -20,6 +20,10 @@ const square = (cx: number, cz: number, half: number, height: number, id = 'b'):
   ]],
 });
 
+/** A square with four items round it, where most have none: they are that rare. */
+const X = 136;
+const Z = -43;
+
 describe('stamina item placement', () => {
   it('keys every square with its own integer, negative squares included', () => {
     const seen = new Map<number, string>();
@@ -52,42 +56,48 @@ describe('stamina item placement', () => {
       }
     }
     // About the chance's share of 10 000 squares hold one.
-    expect(offered / 10_000).toBeGreaterThan(ITEM_CELL_CHANCE - 0.03);
-    expect(offered / 10_000).toBeLessThan(ITEM_CELL_CHANCE + 0.03);
+    expect(offered / 10_000).toBeGreaterThan(ITEM_CELL_CHANCE * 0.6);
+    expect(offered / 10_000).toBeLessThan(ITEM_CELL_CHANCE * 1.4);
+  });
+
+  it('is extremely rare: a couple to a square kilometre', () => {
+    const perSquareKilometre = ITEM_CELL_CHANCE * (1000 / ITEM_CELL_METERS) ** 2;
+    expect(perSquareKilometre).toBeGreaterThan(0.5);
+    expect(perSquareKilometre).toBeLessThan(3);
   });
 
   it('places the same items around a square whichever way the player arrived', () => {
-    const fromWest = placeItemsAround(3, -2, new Set(), openGround);
-    const fromEast = placeItemsAround(3, -2, new Set(), openGround);
+    const fromWest = placeItemsAround(X, Z, new Set(), openGround);
+    const fromEast = placeItemsAround(X, Z, new Set(), openGround);
     expect(fromWest).toEqual(fromEast);
     expect(fromWest.length).toBeGreaterThan(0);
     expect(fromWest.length).toBeLessThanOrEqual(ITEM_CAPACITY);
     // The squares overlapping two neighbouring patches agree on what is in them.
-    const shifted = placeItemsAround(4, -2, new Set(), openGround);
-    const shared = fromWest.filter((item) => itemCell(item.x) >= 4 - ITEM_REACH_CELLS);
+    const shifted = placeItemsAround(X + 1, Z, new Set(), openGround);
+    const shared = fromWest.filter((item) => itemCell(item.x) >= X + 1 - ITEM_REACH_CELLS);
     for (const item of shared) expect(shifted).toContainEqual(item);
   });
 
   it('never puts an item in water', () => {
-    const all = placeItemsAround(0, 0, new Set(), openGround);
+    const all = placeItemsAround(X, Z, new Set(), openGround);
     const wet = new Set(all.slice(0, 3).map((item) => `${item.x},${item.z}`));
-    const dry = placeItemsAround(0, 0, new Set(), { ...openGround, isWater: (x, z) => wet.has(`${x},${z}`) });
+    const dry = placeItemsAround(X, Z, new Set(), { ...openGround, isWater: (x, z) => wet.has(`${x},${z}`) });
     expect(dry).toHaveLength(all.length - 3);
     for (const item of dry) expect(wet.has(`${item.x},${item.z}`)).toBe(false);
   });
 
   it('leaves out what has been collected', () => {
-    const all = placeItemsAround(0, 0, new Set(), openGround);
-    const left = placeItemsAround(0, 0, new Set([all[0].key]), openGround);
+    const all = placeItemsAround(X, Z, new Set(), openGround);
+    const left = placeItemsAround(X, Z, new Set([all[0].key]), openGround);
     expect(left).toHaveLength(all.length - 1);
     expect(left.map((item) => item.key)).not.toContain(all[0].key);
   });
 
   it('puts an item that falls inside a building on its roof, at the collider\'s height', () => {
-    const items = placeItemsAround(0, 0, new Set(), openGround);
+    const items = placeItemsAround(X, Z, new Set(), openGround);
     const target = items[0];
     const buildings = [square(target.x, target.z, 4, 12, 'tower'), square(target.x + 300, target.z, 4, 3, 'far')];
-    const placed = placeItemsAround(0, 0, new Set(), {
+    const placed = placeItemsAround(X, Z, new Set(), {
       ...openGround,
       roofsAt: (points) => roofsForItems(points, buildings, []),
     });

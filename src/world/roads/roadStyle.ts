@@ -487,9 +487,10 @@ export function roadPaint(count: number, weight: number, lanes: RoadLanes): Floa
 
 /** How much darker an unpainted surface (the road surface, a crossing) is drawn than its
  * style's colour:
- * what a ribbon's kerb grime (a quarter darker over the outer 13%) takes off it, averaged
- * across its width. The wheel tracks are strips over either (roadMarkings.ts). */
-export const UNPAINTED_WEAR = 0.032;
+ * what a ribbon's kerb grime (a tenth darker over the outer 13%, in patches) takes off it, averaged
+ * across its width and over the stretches that have none. The wheel tracks are strips over
+ * either (roadMarkings.ts). */
+export const UNPAINTED_WEAR = 0.005;
 
 /** A zebra crossing's stripes and the gaps between them, metres across the street: the
  * Swedish övergångsställe's half-metre bands. */
@@ -647,7 +648,7 @@ export const ROAD_EDGE_STRIPS = {
   gutter: { half: 0.35, middle: -0.33, weight: -2 },
 } as const;
 /** The paint weight of a deck's sloping side where it lies on open ground (bridgeDecks.ts's
- * paintSlopes): the verge's gravel. */
+ * paintSlopes): earth. */
 export const SLOPE_WEIGHT = -1;
 /** The same where it lies on a road: asphalt to the shader, and still told from the deck's
  * top by scripts/road-survey.mjs, which looks for decks that tilt. */
@@ -655,7 +656,15 @@ export const SLOPE_ON_ROAD_WEIGHT = -0.0005;
 /** Metres from the camera over which the edges fade out: gone before the tiles they are in
  * are left out (fogCull.ts's EDGE_REACH), and a pixel or two wide by then. */
 export const ROAD_EDGE_FADE = [90, 155] as const;
+/** The most any of it covers what is under it, where it lies thickest. leonel asked for all
+ * three to be very subtle (2026-12-24): at 0.9, 0.5 and 0.2 they outlined every street. */
+const VERGE_STRENGTH = 0.34;
+const GUTTER_STRENGTH = 0.18;
+const TRACK_STRENGTH = 0.09;
 const VERGE_COLOR = new THREE.Color('#85827a');
+/** A low deck's sloping side: worn earth, between the asphalt and the grass it joins. In the
+ * verge's pale gravel it was a bright speckled band beside every ramp. */
+const BANK_COLOR = new THREE.Color('#6c7459');
 const GUTTER_COLOR = new THREE.Color('#2f2c27');
 
 /** What the wheels polish asphalt to: its own grey, half as pale. */
@@ -744,6 +753,13 @@ ${SCENE_LIGHTING_PARS_GLSL}
     return mix(1.0 - 0.6 * smoothstep(0.5, 0.75, worn), 0.86, smoothstep(25.0, 70.0, vFogDepth));
   }
 
+  /** 0-1: how much of what traffic leaves (gravel, dirt, wheel tracks) lies here. None on
+   * most of a street and a little on the rest, in stretches of no set length: the same all
+   * along, it read as lines drawn beside the road rather than as wear. */
+  float leftHere() {
+    return smoothstep(0.42, 0.78, roadNoise(vWorldPosition.xz * 0.06 + 5.0) * 0.6 + roadNoise(vWorldPosition.xz * 0.27 + 31.0) * 0.4);
+  }
+
   void main() {
     // vRoadUV: x = distance along the road (meters, for dash phase), y = -1..1 across
     // width, z = 0 at the extended tip rising to 1 at the road's own mapped end.
@@ -755,7 +771,7 @@ ${SCENE_LIGHTING_PARS_GLSL}
     float paintWeight = vRoadPaint.x;
     // Whether this is the gravel along a road, which takes the night's light as asphalt does.
     float verge = step(paintWeight, -0.5) * step(-1.5, paintWeight) * uPaintLine;
-    // And whether it is the sloping side of a low deck, in the same gravel.
+    // And whether it is the sloping side of a low deck, in earth.
     float slope = clamp(-paintWeight, 0.0, 1.0) * (1.0 - uPaintLine);
     if (uPaintLine < 0.5) paintWeight = max(paintWeight, 0.0);
     vec3 color = uColor * vRoadPaint.z;
@@ -792,8 +808,9 @@ ${SCENE_LIGHTING_PARS_GLSL}
       float patched = roadNoise(vWorldPosition.xz * 0.11) * 0.6 + roadNoise(vWorldPosition.xz * 0.43 + 17.0) * 0.4;
       color *= 1.0 + (smoothstep(0.3, 0.7, patched) - 0.5) * 0.12 * detailFade;
       // Grit and road dirt collect against the kerb, so the outer fifth is dirtier and
-      // slightly warmer than the running surface. Not a crossing, laid across a street.
-      color = mix(color, color * vec3(0.76, 0.75, 0.71), smoothstep(0.74, 1.0, side) * detailFade * paintWeight * (plate ? 0.0 : 1.0));
+      // slightly warmer than the running surface, in the patches that are the older ones.
+      // Not a crossing, laid across a street.
+      color = mix(color, color * vec3(0.9, 0.895, 0.875), smoothstep(0.74, 1.0, side) * smoothstep(0.42, 0.78, patched) * detailFade * paintWeight * (plate ? 0.0 : 1.0));
       // The road surface has no across coordinate to put the grime at, and laid flat it was
       // lighter than the ribbons it meets (a deck, a ramp). What the grime takes off a ribbon
       // on average, it takes off evenly, and so does a crossing.
@@ -806,7 +823,7 @@ ${SCENE_LIGHTING_PARS_GLSL}
     float structure = uPlanks > 0.5 ? 0.0 : 1.0 - smoothstep(0.3, 0.6, geometryNormal.y);
     color = mix(color, uStructureColor * (0.94 + 0.12 * roadNoise(vWorldPosition.xz * 0.45 + vWorldPosition.y * 0.3)), structure);
 
-    if (slope > 0.001) color = mix(color, vec3(${VERGE_COLOR.r.toFixed(4)}, ${VERGE_COLOR.g.toFixed(4)}, ${VERGE_COLOR.b.toFixed(4)}) * (0.8 + 0.4 * roadNoise(vWorldPosition.xz * 11.0)), slope * (1.0 - structure));
+    if (slope > 0.001) color = mix(color, vec3(${BANK_COLOR.r.toFixed(4)}, ${BANK_COLOR.g.toFixed(4)}, ${BANK_COLOR.b.toFixed(4)}) * (0.88 + 0.16 * roadNoise(vWorldPosition.xz * 1.3) + 0.08 * roadNoise(vWorldPosition.xz * 11.0)), slope * (1.0 - structure));
 
     // Paint, planks and slab joints antialias against their own screen-space footprint: a
     // dash edge or a painted line is a few centimeters wide on a surface that recedes to
@@ -881,23 +898,24 @@ ${SCENE_LIGHTING_PARS_GLSL}
         alpha *= paintedLine(vRoadUV.y * halfWidth, vRoadUV.x, sidePixel) * paintLeft();
       } else if (paintWeight > -0.5) {
         // Or a lane's wheel tracks: two bands of polished asphalt, soft enough to need no
-        // filtering, gone before they are a pixel wide.
-        float fromTrack = (abs(vRoadUV.y) * halfWidth - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.26;
+        // filtering, gone before they are a pixel wide. They wander a little, as drivers do.
+        float wander = (roadNoise(vWorldPosition.xz * 0.13) - 0.5) * 0.3;
+        float fromTrack = (abs(vRoadUV.y * halfWidth + wander) - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.26;
         color = vec3(${trackColor.r.toFixed(4)}, ${trackColor.g.toFixed(4)}, ${trackColor.b.toFixed(4)});
-        alpha *= exp(-fromTrack * fromTrack) * 0.2 * (1.0 - smoothstep(60.0, 140.0, vFogDepth));
+        alpha *= exp(-fromTrack * fromTrack) * ${TRACK_STRENGTH.toFixed(3)} * leftHere() * (1.0 - smoothstep(60.0, 140.0, vFogDepth));
       } else {
         // What lies along the road's edge (roadEdges.ts), its outline broken by noise so it is
         // no second clean line: gravel out over the grass, or dirt against a kerb.
-        alpha *= 1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition));
+        alpha *= leftHere() * (1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition)));
         float ragged = roadNoise(vWorldPosition.xz * 0.7) * 0.6 + roadNoise(vWorldPosition.xz * 5.3) * 0.4 - 0.5;
         if (paintWeight > -1.5) {
           float out_ = vRoadUV.y * halfWidth + ${ROAD_EDGE_STRIPS.verge.middle.toFixed(3)} + ragged * 0.55;
           color = vec3(${VERGE_COLOR.r.toFixed(4)}, ${VERGE_COLOR.g.toFixed(4)}, ${VERGE_COLOR.b.toFixed(4)}) * (0.8 + 0.4 * roadNoise(vWorldPosition.xz * 11.0));
-          alpha *= smoothstep(-0.25, 0.1, out_) * (1.0 - smoothstep(0.25, 1.0, out_)) * 0.9;
+          alpha *= smoothstep(-0.25, 0.1, out_) * (1.0 - smoothstep(0.25, 1.0, out_)) * ${VERGE_STRENGTH.toFixed(3)};
         } else {
           float out_ = vRoadUV.y * halfWidth - ${(-ROAD_EDGE_STRIPS.gutter.middle).toFixed(3)} + ragged * 0.3;
           color = vec3(${GUTTER_COLOR.r.toFixed(4)}, ${GUTTER_COLOR.g.toFixed(4)}, ${GUTTER_COLOR.b.toFixed(4)});
-          alpha *= smoothstep(-0.6, -0.05, out_) * 0.5;
+          alpha *= smoothstep(-0.6, -0.05, out_) * ${GUTTER_STRENGTH.toFixed(3)};
         }
       }
     }
