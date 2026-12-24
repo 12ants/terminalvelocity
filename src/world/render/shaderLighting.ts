@@ -64,6 +64,8 @@ export interface SceneLighting {
   horizonColor: THREE.Color;
   /** The sky straight up, what that surface reflects looking down on it. */
   zenithColor: THREE.Color;
+  /** How closed the sky is (Weather.cover), whose clouds water mirrors. Fair without. */
+  cloudCover?: number;
 }
 
 /**

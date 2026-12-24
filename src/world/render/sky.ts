@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 
-import { CLOUD_GLSL, cloudDrift, cloudEdge, createCloudTexture, FAIR_COVER_EDGE, type CloudLight } from './clouds';
+import { CLOUD_GLSL, cloudDrift, cloudEdge, FAIR_COVER_EDGE, getCloudTexture, type CloudLight } from './clouds';
 
 /** Comfortably inside WORLD_CAMERA_FAR (rendererSetup.ts) so the dome never gets
  * clipped, but far enough out that nothing in the world reads as "inside" it. The margin
@@ -143,7 +143,6 @@ interface SkyDome {
 
 export function createSkyDome(): SkyDome {
   const geometry = new THREE.SphereGeometry(SKY_RADIUS, 32, 20);
-  const cloudMap = createCloudTexture();
   const material = new THREE.ShaderMaterial({
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER,
@@ -155,7 +154,7 @@ export function createSkyDome(): SkyDome {
       uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
       uSunColor: { value: new THREE.Color(0xfff0cf) },
       uSunGlow: { value: 0 },
-      uCloudMap: { value: cloudMap },
+      uCloudMap: { value: getCloudTexture() },
       uCloudDrift: { value: new THREE.Vector4() },
       uCloudLit: { value: new THREE.Color(0xffffff) },
       uCloudShade: { value: new THREE.Color(0x8a97a3) },
@@ -214,7 +213,6 @@ export function createSkyDome(): SkyDome {
     dispose() {
       geometry.dispose();
       material.dispose();
-      cloudMap.dispose();
     },
   };
 }
