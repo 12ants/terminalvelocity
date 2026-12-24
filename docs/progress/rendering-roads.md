@@ -76,6 +76,10 @@ Part of the [progress folder](README.md).
     outer edge, a kerb over the deck, from that same line, walked on and railed on; not
     round a median gap, facing another deck within 12 m, or beside a mapped footway deck.
     Deck sheets are kept across streamed snapshots (`DeckSheetCache`).
+  - 2026-12-24: the street's kerbs close in to that sidewalk's over the last 20 m before the
+    deck (`deckKerbs.ts`, the `narrow` layer), the ground's pavement draws in beside the ramp
+    (the `ramp` layer, only as wide as the road), and the back of a pavement tapers where the
+    street type changes (`pavementTapers.ts`).
 - Superseded 2026-11-16 by the one road surface (top of this section). Ways that run
   side by side are drawn as the one road they make (2026-10-29,
   `roadCorridors.ts`). A pavement beside its street, a footway beside a cycle track and

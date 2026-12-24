@@ -25,6 +25,9 @@ a `logs/` entry.
     carriageways are one surface and there is no strip or double line (see the road
     surface entry below). Still open: each carriageway keeps its own lane dividers, so
     the lanes where the two overlap can be narrower than the outer ones.
+  - A street that dips under a bridge steps 1.5 m wider each side where its cutting's walls
+    begin (Hötorget, Sergels torg; `docs/logs/2026-12-24-pavements-onto-bridges.md`). The
+    kerbs could open out to the walls as they close in to a deck's (`deckKerbs.ts`).
   - Footpaths and platforms that run out over water are drawn as gravel on the lake (24
     on the map); they could become piers.
   - ~~Every road crossing a tile edge is drawn twice for ~39 m.~~ Done 2026-10-29: each

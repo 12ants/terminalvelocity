@@ -15,14 +15,16 @@
  * Where a carriageway leaves the ground, its sidewalk must stop: the surface ends there
  * like a dead end, and a dead end's sidewalk goes round it, across the road that carries
  * on up the ramp. So each end of a lifted stretch that is down at the ground gets a cut
- * (the `cut` layer): its first metres, as wide as the road and a pavement either side,
- * which the sidewalk is laid round, square across the line where it leaves.
+ * (the `ramp` layer): its first metres, as wide as the road, which the sidewalk is laid
+ * round. The round end is left either side of it, so a pavement wider than the deck's own
+ * sidewalk (bridgeDecks.ts) draws in beside the ramp. Until 2026-12-24 the cut took a
+ * pavement's width either side as well, and it stopped square, on bare ground.
  */
 import { MAJOR_PAVEMENT_WIDTH } from './pavements';
 import type { RoadElevationProfile } from './roadElevationProfile';
 import { getRoadFamily, PAVED_FOOTWAY_KIND, PIER_KIND, roadSurfaceOverride } from './roadStyle';
 import { CLOSE_RADIUS, type SurfaceLayer, type SurfaceWay } from './roadSurface';
-import { taperStretch, type WidthTaper } from './widthTapers';
+import { firstMetres, taperStretch, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
 /** Within this of its own grade a profiled road is on the ground: clear of the few
@@ -67,6 +69,9 @@ export interface SurfaceWays {
    * surface's sidewalk is cut: what a deck's own sidewalk runs along (bridgeDecks.ts).
    * `raised` is a stretch that stands over its grade somewhere, not one only dug. */
   lifted: Array<{ road: WorldRoad; points: LocalPoint[]; raised: boolean }>;
+  /** Where a street on the ground runs on into a raised stretch: the stretch's points from
+   * that joint on, and half its road's width (deckKerbs.ts). */
+  landings: Array<{ points: LocalPoint[]; halfWidth: number }>;
 }
 
 function surfaceLayerOf(road: WorldRoad): SurfaceLayer {
@@ -78,9 +83,11 @@ function surfaceLayerOf(road: WorldRoad): SurfaceLayer {
   return road.kind === PAVED_FOOTWAY_KIND ? 'paved' : 'gravel';
 }
 
-/** The stretches between the runs at grade: from the point each run ends at, one into the
- * climb, to the point the next starts at, with whether each end is down at a run. A road
- * that starts or ends off the ground has a stretch to that end, open there. */
+/** The stretches between the runs at grade, each from the last sample at grade to the next,
+ * with whether each end is down at a run: as far as the deck is drawn (offGradeSpans), so
+ * that its sidewalk begins with it. Begun where the ground's surface stops, one sample into
+ * the climb, the metres of deck between lay over the pavement beside the road with none of
+ * its own. A road that starts or ends off the ground has a stretch to that end, open there. */
 function liftedStretches(profile: RoadElevationProfile, base: number): Array<{ points: LocalPoint[]; fromGround: boolean; toGround: boolean; raised: boolean }> {
   const { samples } = profile;
   const atGrade = samples.map((sample) => Math.abs(sample.height - (sample.grade ?? base)) <= GRADE_TOLERANCE);
@@ -90,9 +97,7 @@ function liftedStretches(profile: RoadElevationProfile, base: number): Array<{ p
     if (atGrade[index]) { index += 1; continue; }
     let end = index;
     while (end + 1 < samples.length && !atGrade[end + 1]) end += 1;
-    // The runs either side reach one sample into the climb: the stretch starts and ends on
-    // those samples, so it begins where the surface stops.
-    const stretch = samples.slice(index, end + 1);
+    const stretch = samples.slice(Math.max(0, index - 1), end + 2);
     stretches.push({
       points: stretch.map((sample) => sample.point),
       fromGround: index > 0,
@@ -134,33 +139,17 @@ function lengthOf(points: readonly LocalPoint[]): number {
   return length;
 }
 
-/** The first `length` metres of `points`. */
-function firstMetres(points: readonly LocalPoint[], length: number): LocalPoint[] {
-  const out: LocalPoint[] = [points[0]];
-  let left = length;
-  for (let index = 1; index < points.length && left > 0; index += 1) {
-    const a = points[index - 1];
-    const b = points[index];
-    const span = Math.hypot(b.x - a.x, b.z - a.z);
-    if (span <= left) {
-      out.push(b);
-      left -= span;
-      continue;
-    }
-    const t = left / span;
-    out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
-    left = 0;
-  }
-  return out;
-}
-
-/** The cut at the start of `points`, a road `halfWidth` either side of it. */
-function cutAt(points: readonly LocalPoint[], halfWidth: number): SurfaceWay | null {
-  const reach = halfWidth + CUT_REACH;
-  // Past the round end of a sidewalk that reach wide, and the closing beyond it.
-  const along = firstMetres(points, reach + 2 * CLOSE_RADIUS);
+/** The cut at the start of `points`, a road `halfWidth` either side of it: the road itself
+ * where it is a ramp, and the pavement goes on beside it and draws in; that and the widest
+ * pavement either side where it is a hole in a wall. */
+function cutAt(points: readonly LocalPoint[], halfWidth: number, layer: 'cut' | 'ramp'): SurfaceWay | null {
+  if (points.length < 2) return null;
+  // Past the round end of the widest sidewalk, and the closing beyond it; and that end is a
+  // point further on where the surface runs one sample into the climb.
+  const [from, next] = points;
+  const along = firstMetres(points, halfWidth + CUT_REACH + 2 * CLOSE_RADIUS + Math.hypot(next.x - from.x, next.z - from.z));
   if (along.length < 2) return null;
-  return { points: along, halfWidth: reach, layer: 'cut', pavement: 0 };
+  return { points: along, halfWidth: layer === 'cut' ? halfWidth + CUT_REACH : halfWidth, layer, pavement: 0 };
 }
 
 /** Two ends this near are one place: the map's shared node, a few centimetres apart after
@@ -239,7 +228,7 @@ export function passageMouths(visible: readonly WorldRoad[], hidden: readonly Wo
       const along = firstMetres(end.into, reach);
       if (along.length >= 2) mouths.push({ points: along, halfWidth: reach, layer: 'mouth', pavement: 0 });
       // And the sidewalk round the end, wider than the carriageway's: cut square too.
-      const cut = cutAt(end.into, half);
+      const cut = cutAt(end.into, half, 'cut');
       if (cut) mouths.push(cut);
     }
   }
@@ -318,14 +307,18 @@ const ROADS_PER_YIELD = 400;
 export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: SurfaceWayContext): Generator<void, SurfaceWays, void> {
   const ways: SurfaceWay[] = [];
   const ribbons: WorldRoad[] = [];
-  const lifted: Array<{ road: WorldRoad; points: LocalPoint[]; raised: boolean }> = [];
+  const lifted: SurfaceWays['lifted'] = [];
+  const landings: SurfaceWays['landings'] = [];
   /** Cuts at the ends of a lifted stretch that are down at the ground. */
-  const cut = (points: readonly LocalPoint[], halfWidth: number, fromGround: boolean, toGround: boolean) => {
+  const cut = (points: readonly LocalPoint[], halfWidth: number, fromGround: boolean, toGround: boolean, raised: boolean) => {
     if (points.length < 2) return;
-    const start = fromGround ? cutAt(points, halfWidth) : null;
-    const end = toGround ? cutAt(points.slice().reverse(), halfWidth) : null;
+    const start = fromGround ? cutAt(points, halfWidth, 'ramp') : null;
+    const end = toGround ? cutAt(points.slice().reverse(), halfWidth, 'ramp') : null;
     if (start) ways.push(start);
     if (end) ways.push(end);
+    if (!raised) return;
+    if (start) landings.push({ points: points.slice(), halfWidth });
+    if (end) landings.push({ points: points.slice().reverse(), halfWidth });
   };
   let sorted = 0;
   for (const road of roads) {
@@ -344,7 +337,7 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
         const liftAt = (index: number) => (samples ? Math.abs(samples[index].height - (samples[index].grade ?? base)) : 0);
         const points = samples ? samples.map((sample) => sample.point) : road.points.slice();
         lifted.push({ road, points, raised: road.structure === 'bridge' });
-        cut(points, road.width / 2, liftAt(0) <= END_AT_GROUND, liftAt(points.length - 1) <= END_AT_GROUND);
+        cut(points, road.width / 2, liftAt(0) <= END_AT_GROUND, liftAt(points.length - 1) <= END_AT_GROUND, road.structure === 'bridge');
       }
       continue;
     }
@@ -362,7 +355,7 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
         if (isCarriageway) {
           for (const stretch of liftedStretches(profile, base)) {
             lifted.push({ road, points: stretch.points, raised: stretch.raised });
-            cut(stretch.points, halfWidth, stretch.fromGround, stretch.toGround);
+            cut(stretch.points, halfWidth, stretch.fromGround, stretch.toGround, stretch.raised);
           }
         }
       }
@@ -395,5 +388,5 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
       }
     }
   }
-  return { ways, ribbons, lifted };
+  return { ways, ribbons, lifted, landings };
 }

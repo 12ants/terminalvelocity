@@ -42,7 +42,7 @@ export interface WidthTaper {
 }
 
 /** Unit direction from `points[at]` along the way, `step` a vertex at a time. */
-function directionFrom(points: readonly LocalPoint[], at: number, step: 1 | -1): { x: number; z: number } | null {
+export function directionFrom(points: readonly LocalPoint[], at: number, step: 1 | -1): { x: number; z: number } | null {
   const from = points[at];
   let x = 0, z = 0;
   for (let index = at + step; index >= 0 && index < points.length; index += step) {
@@ -128,7 +128,7 @@ export function taperExtra(taper: WidthTaper | undefined, halfWidth: number, len
 }
 
 /** The first `length` metres of `points`. */
-function firstMetres(points: readonly LocalPoint[], length: number): LocalPoint[] {
+export function firstMetres(points: readonly LocalPoint[], length: number): LocalPoint[] {
   const out: LocalPoint[] = [points[0]];
   let left = length;
   for (let index = 1; index < points.length && left > 0; index += 1) {

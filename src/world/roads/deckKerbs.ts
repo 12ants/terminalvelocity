@@ -1,0 +1,255 @@
+/**
+ * Where a street climbs onto a deck with a sidewalk of its own, the street's kerbs close in
+ * to meet the deck's.
+ *
+ * On the ground the pavement lies outside the road's width; on a deck there is nothing
+ * outside it, so the sidewalk is taken off the carriageway (bridgeDecks.ts's
+ * DECK_SIDEWALK). Laid end to end the two kerbs were 1.6 m apart, and the deck's began as a
+ * stub of stone standing out in the road, at the foot of nearly every ramp of the 40 places
+ * surveyed 2026-12-24. The rule, whatever the road and the bridge:
+ *
+ *     a kerb that carries on over a joint never steps; it closes in by TAPER_GRADE.
+ *
+ * Laid as a wedge along the kerb (the `narrow` layer): taken out of the carriageway, so the
+ * pavement beside it grows into it and the gutter follows. Read off the sidewalk the deck
+ * was really given, side by side, so the side facing the other half of a dual carriageway,
+ * or a footbridge of its own, keeps its kerb where it was. It stops short of a side street,
+ * whose mouth it would otherwise pave.
+ */
+import type { LocalPoint } from '@/world/types';
+import { DECK_SIDEWALK, type DeckSheet } from './bridgeDecks';
+import { PointNodes } from './pointNodes';
+import { CLOSE_RADIUS, pointInPolygons, type SurfaceWay } from './roadSurface';
+import type { SurfaceWays } from './surfaceWays';
+import { TAPER_GRADE } from './widthTapers';
+
+type Landing = SurfaceWays['landings'][number];
+
+/** Two points this near are one node of the map, a few centimetres apart after each way was
+ * smoothed on its own. */
+const SAME_NODE = 0.3;
+/** Two ways carry on into each other when they turn less than this between them, as in
+ * widthTapers.ts. */
+const CARRIES_ON = Math.cos((30 * Math.PI) / 180);
+/** Where past the joint the deck is asked for its sidewalk, metres: its end is rounded or cut
+ * a little off the line, and a bend there leaves a wedge. */
+const DECK_PROBES = [1, 2.5, 4];
+/** A wedge with less road than this to close in over is a step with a slant on it: the
+ * street has a junction right at the joint, and the corner there is the kerb's own end. */
+const MIN_LENGTH = 4;
+/** A kerb this near the deck's is the same kerb. */
+const MIN_STEP = 0.15;
+/** Metres between two points of the wedge: a kerb round a bend follows the bend. */
+const STEP = 3;
+/** Cell the vertices near a joint are sorted out by, metres: more than any wedge is long. */
+const CELL = 64;
+const WAYS_PER_YIELD = 400;
+
+/** One piece of a street's surface through a node: which vertex of it lies there. */
+interface Pass {
+  way: SurfaceWay;
+  index: number;
+}
+
+const isStreet = (way: SurfaceWay) => (way.layer === 'carriageway' || way.layer === 'cobble') && way.endHalfWidth === undefined;
+
+function towards(from: LocalPoint, to: LocalPoint): { x: number; z: number } {
+  const length = Math.hypot(to.x - from.x, to.z - from.z) || 1;
+  return { x: (to.x - from.x) / length, z: (to.z - from.z) / length };
+}
+
+/** The vertex of `pass` next to its own that lies on in the direction of `heading`, if its
+ * way carries on that way: a step along its points. */
+function onwards({ way, index }: Pass, heading: { x: number; z: number }): 1 | -1 | null {
+  const node = way.points[index];
+  for (const step of [1, -1] as const) {
+    const next = way.points[index + step];
+    if (!next) continue;
+    const on = towards(node, next);
+    if (on.x * heading.x + on.z * heading.z >= CARRIES_ON) return step;
+  }
+  return null;
+}
+
+/** The street back from a joint: its centreline from there, up to `reach` metres of it, how
+ * wide it is and the ways it is made of. Through a node where it only carries on; up to the
+ * mouth of the first street that joins it, and to where its pavement stops. */
+function streetBack(landing: Landing, passes: PointNodes<Pass[]>, reach: number): { points: LocalPoint[]; length: number; halfWidth: number; ways: Set<SurfaceWay> } | null {
+  const points: LocalPoint[] = [landing.points[0]];
+  const ways = new Set<SurfaceWay>();
+  let heading = towards(landing.points[1], landing.points[0]);
+  let length = 0;
+  let halfWidth = 0;
+  while (length < reach) {
+    const node = points[points.length - 1];
+    let next: { pass: Pass; step: 1 | -1 } | null = null;
+    /** The widest street that joins here, half of it: its mouth is no place for a kerb. */
+    let joining = 0;
+    for (const pass of passes.at(node) ?? []) {
+      const step = onwards(pass, heading);
+      if (step && !next) next = { pass, step };
+      // Not the piece just come along, which ends here.
+      else if (step || !onwards(pass, { x: -heading.x, z: -heading.z })) joining = Math.max(joining, pass.way.halfWidth);
+    }
+    if (joining) {
+      length -= joining + 2 * CLOSE_RADIUS;
+      break;
+    }
+    if (!next || !(next.pass.way.pavement > 0) || (halfWidth && Math.abs(next.pass.way.halfWidth - halfWidth) > MIN_STEP)) break;
+    const { pass: { way, index }, step } = next;
+    halfWidth ||= way.halfWidth;
+    ways.add(way);
+    const to = way.points[index + step];
+    length += Math.hypot(to.x - node.x, to.z - node.z);
+    heading = towards(node, to);
+    points.push(to);
+  }
+  return halfWidth ? { points, length: Math.min(length, reach), halfWidth, ways } : null;
+}
+
+/** The line `offsetAt` metres to the side of `points`, over its first `length` metres. */
+function besideLine(points: readonly LocalPoint[], length: number, side: 1 | -1, offsetAt: (along: number) => number): LocalPoint[] {
+  const out: LocalPoint[] = [];
+  let along = 0;
+  for (let index = 1; index < points.length && along < length; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const span = Math.hypot(b.x - a.x, b.z - a.z);
+    if (span < 1e-6) continue;
+    const used = Math.min(span, length - along);
+    const pieces = Math.max(1, Math.ceil(used / STEP));
+    for (let piece = out.length ? 1 : 0; piece <= pieces; piece += 1) {
+      const t = (used * piece) / pieces;
+      // Mitred at a bend: square to the direction the two segments share there.
+      const after = piece === pieces && used === span && index + 1 < points.length ? towards(b, points[index + 1]) : null;
+      const here = towards(a, b);
+      const dx = here.x + (after?.x ?? here.x);
+      const dz = here.z + (after?.z ?? here.z);
+      const norm = Math.hypot(dx, dz) || 1;
+      const offset = offsetAt(along + t) * side;
+      out.push({ x: a.x + here.x * t - (dz / norm) * offset, z: a.z + here.z * t + (dx / norm) * offset });
+    }
+    along += used;
+  }
+  return out;
+}
+
+/**
+ * The wedges that close the ground's kerbs in to the decks', for the surface to be planned
+ * with (roadSurface.ts). `ways` are the ways it is planned from.
+ */
+export function* deckKerbsJob(landings: readonly Landing[], sheets: readonly DeckSheet[], ways: readonly SurfaceWay[]): Generator<void, SurfaceWay[], void> {
+  const wedges: SurfaceWay[] = [];
+  const paved = sheets.filter((sheet) => sheet.paved.length > 0);
+  if (landings.length === 0 || paved.length === 0) return wedges;
+  const boxes = paved.map((sheet) => {
+    const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (const { outer } of sheet.paved) {
+      for (const { x, z } of outer) {
+        box.minX = Math.min(box.minX, x);
+        box.maxX = Math.max(box.maxX, x);
+        box.minZ = Math.min(box.minZ, z);
+        box.maxZ = Math.max(box.maxZ, z);
+      }
+    }
+    return box;
+  });
+  const onDeckSidewalk = (x: number, z: number) => boxes.some((box, index) => x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ
+    && pointInPolygons(paved[index].paved, x, z));
+
+  /** Each joint, with the sides of it whose deck has a sidewalk. */
+  const joints: Array<{ landing: Landing; sides: Array<1 | -1> }> = [];
+  for (const landing of landings) {
+    const [joint, next] = landing.points;
+    const on = towards(joint, next);
+    // Seen going back down the street, which is how its wedge is laid.
+    const sides = ([1, -1] as const).filter((side) => DECK_PROBES.some((probe) => {
+      const across = (landing.halfWidth - DECK_SIDEWALK / 2) * side;
+      return onDeckSidewalk(joint.x + on.x * probe + on.z * across, joint.z + on.z * probe - on.x * across);
+    }));
+    if (sides.length) joints.push({ landing, sides });
+  }
+  yield;
+  if (joints.length === 0) return wedges;
+
+  // Only the vertices near a joint are filed: a snapshot has tens of thousands.
+  const cellOf = (x: number, z: number) => (Math.floor(x / CELL) + 1_048_576) * 2_097_152 + Math.floor(z / CELL) + 1_048_576;
+  const near = new Set<number>();
+  for (const { landing: { points: [joint] } } of joints) {
+    for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) near.add(cellOf(joint.x + dx * CELL, joint.z + dz * CELL));
+  }
+  const passes = new PointNodes<Pass[]>(SAME_NODE);
+  const beside: SurfaceWay[] = [];
+  for (let at = 0; at < ways.length; at += 1) {
+    if (at % WAYS_PER_YIELD === WAYS_PER_YIELD - 1) yield;
+    const way = ways[at];
+    if (!isStreet(way)) continue;
+    let filed = false;
+    way.points.forEach((point, index) => {
+      if (!near.has(cellOf(point.x, point.z))) return;
+      passes.ensure(point, () => []).push({ way, index });
+      filed = true;
+    });
+    if (filed) beside.push(way);
+  }
+  yield;
+
+  for (const { landing, sides } of joints) {
+    const deckKerb = landing.halfWidth - DECK_SIDEWALK;
+    // Long enough for the widest street there is; cut to what this one needs below.
+    const back = streetBack(landing, passes, (DECK_SIDEWALK + landing.halfWidth) / TAPER_GRADE);
+    if (!back) continue;
+    // Beside the taper that widens a narrower street to the deck (widthTapers.ts), if there
+    // is one: the wedge covers from the deck's kerb out to whichever is wider.
+    const wide = Math.max(back.halfWidth, landing.halfWidth);
+    const step = Math.max(Math.abs(back.halfWidth - deckKerb), wide - back.halfWidth);
+    const length = Math.min(step / TAPER_GRADE, back.length);
+    if (step < MIN_STEP || length < MIN_LENGTH) continue;
+    for (const side of sides) {
+      const kerbAt = (along: number) => deckKerb + (back.halfWidth - deckKerb) * Math.min(1, along / length);
+      const outerAt = (along: number) => wide + (back.halfWidth - wide) * Math.min(1, along / length) + EDGE;
+      const line = besideLine(back.points, length, side, (along) => (kerbAt(along) + outerAt(along)) / 2);
+      if (line.length < 2) continue;
+      // Not where another carriageway lies along this one, or so near that the surface
+      // closes the gap: there is no kerb between them.
+      const covered = GAP_PROBES.some((by) => {
+        const line = besideLine(back.points, length, side, () => back.halfWidth + by);
+        return beside.some((way) => !back.ways.has(way) && line.some((point) => distanceTo(way.points, point) < way.halfWidth - OVERLAP));
+      });
+      if (covered) continue;
+      wedges.push({
+        points: line,
+        halfWidth: (outerAt(0) - kerbAt(0)) / 2,
+        endHalfWidth: (outerAt(length) - kerbAt(length)) / 2,
+        layer: 'narrow',
+        pavement: 0,
+      });
+    }
+  }
+  return wedges;
+}
+
+/** How far another carriageway comes in over the kerb before it is one with this one, metres:
+ * the street's own next piece round a bend comes a little way in as well. */
+const OVERLAP = 0.4;
+
+/** How far out from the kerb another carriageway is looked for: as far as the surface closes a
+ * gap between two (twice CLOSE_RADIUS). */
+const GAP_PROBES = [0, CLOSE_RADIUS, 2 * CLOSE_RADIUS];
+
+/** How far past the carriageway's own edge a wedge reaches, so no sliver of asphalt is left
+ * along it. */
+const EDGE = 0.05;
+
+function distanceTo(points: readonly LocalPoint[], { x, z }: LocalPoint): number {
+  let nearest = Infinity;
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const dx = points[index].x - a.x;
+    const dz = points[index].z - a.z;
+    const lengthSq = dx * dx + dz * dz;
+    const t = lengthSq > 1e-12 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSq)) : 0;
+    nearest = Math.min(nearest, Math.hypot(a.x + dx * t - x, a.z + dz * t - z));
+  }
+  return nearest;
+}

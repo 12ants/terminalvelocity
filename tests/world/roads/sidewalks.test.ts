@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { withPavingPattern } from '@/world/roads/pavements';
-import { planRoadSurface, planTileSidewalk } from '@/world/roads/roadSurface';
+import { planRoadSurface, planTileSidewalk, tileRamps } from '@/world/roads/roadSurface';
 import {
   BACK_LIP, BACK_SINK, KERB_HEIGHT, KERB_STONE_LIP, KERB_STONE_WIDTH, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, tileSidewalkPieceJob,
   type SidewalkGround, type SidewalkPiece,
@@ -74,6 +74,28 @@ function verticesOf(piece: ReturnType<typeof street>): number {
 }
 
 describe('sidewalks', () => {
+  it('stands level with the ramp it lies beside, and is let down to the ground everywhere else', () => {
+    // A street ending at x = 64, its sidewalk going on round the end either side of a ramp.
+    const plan = planRoadSurface([
+      { points: [{ x: 14, z: 60 }, { x: 64, z: 60 }], halfWidth: 4, layer: 'carriageway', pavement: 5.8 },
+      { points: [{ x: 64, z: 60 }, { x: 90, z: 60 }], halfWidth: 4, layer: 'ramp', pavement: 0 },
+    ]);
+    const [tile] = plan.tiles;
+    const lay = (ramps: Parameters<typeof buildSidewalkPiece>[6]) => buildSidewalkPiece(planTileSidewalk(tile), tile.carriageway, {
+      ...ground, backSink: BACK_SINK,
+    }, tile.box, [], null, ramps);
+    expect(tileRamps(tile)).toHaveLength(1);
+    // Beside the ramp: under the ground without it known, a kerb over the road with.
+    expect(topOfAll([lay([])], 68, 64.02)!).toBeLessThan(GROUND + 0.001);
+    const piece = lay(tileRamps(tile));
+    expect(topOfAll([piece], 68, 64.02)!).toBeGreaterThan(ROAD + KERB_HEIGHT - 0.01);
+    // Its outer edge still goes down into the lawn.
+    const { top } = piece;
+    for (let index = 0; index < top.x.length; index += 1) {
+      if (Math.hypot(top.x[index] - 64, top.z[index] - 60) > 9.7 && top.x[index] > 64 && Math.abs(top.z[index] - 60) > 4.05) expect(top.y[index]).toBeCloseTo(GROUND + BACK_LIP - BACK_SINK, 6);
+    }
+  });
+
   it('raises the paving to the kerb along the carriageway and lets it down to the ground behind', () => {
     const { top } = street();
     let kerb = 0;
