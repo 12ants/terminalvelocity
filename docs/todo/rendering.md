@@ -219,3 +219,8 @@ a `logs/` entry.
   - **Far trees are drawn in full.** A cruder crown past a hundred metres or so would pay for
     the finer near ones.
   - Nothing measured on a GPU.
+
+- Roofs and spires (2026-12-24, `docs/logs/2026-12-24-roofs-and-spires.md`), still open:
+  - **A building with a courtyard cut out of it has a flat lid**, 82 round Gamla stan.
+  - **No dormers**: old roofs have rows of them toward the street.
+  - Not measured on a phone.

@@ -25,9 +25,10 @@
  * (WorldBuilding.partOf) and painted as that is.
  */
 import { pointInFootprint, ringBounds } from '@/world/geo';
-import { polygonArea } from '@/world/orientedRect';
+import { minAreaOrientedRect, polygonArea } from '@/world/orientedRect';
 import { insetRing } from '@/world/terrain/terrain';
 import type { WorldBuilding } from '@/world/types';
+import { markPartyEdgesJob } from './blockRoofs';
 
 /** Share of the smaller footprint the other must cover to count as the same ground. A seam
  * copy clipped at a tile's buffer covers all of it; an annex that only leans on a bigger
@@ -44,6 +45,19 @@ export const TOWER_INSET = 0.1;
 /** Heights within this are one height: the tiles round render_height the same way, but a
  * building and its part are often tagged a few centimetres apart. */
 const SAME_HEIGHT = 0.5;
+/** A tower this many times as high as it is wide, and at least this high, is a church's: no
+ * block of flats in the city passes 4, and its spires run from 5 to 13. They were drawn as
+ * a narrow block of flats 90 m high, windows and all, over the roofs of Gamla stan. */
+const SPIRE_SLENDERNESS = 4.6;
+const SPIRE_MIN_HEIGHT = 34;
+/** A thinner one is a mast, a pillar or a chimney. */
+const SPIRE_MIN_AREA = 36;
+/** Longest side over shortest. Tyska kyrkan's and Klara's towers are mapped 2.3 to 1. */
+const SPIRE_MAX_ASPECT = 2.4;
+/** Share of the whole height that is spire. */
+const SPIRE_SHARE = 0.42;
+/** Of what stands over the building it rises from, the most that is spire: the rest is wall. */
+const SPIRE_SHARE_OVER_PODIUM = 0.8;
 /** Sample points across the smaller footprint's box, per side. */
 const SAMPLES = 8;
 /** Grid cell, metres: about a city block, so a cell holds a few dozen footprints. */
@@ -203,19 +217,46 @@ export function* dropOverlappingBuildingsJob(buildings: readonly WorldBuilding[]
     const { id, height, properties, appearance } = footprints[at].building;
     return at !== index && appearance?.wallColor ? { id, height, properties, appearance } : undefined;
   };
+  const slender: number[] = [];
+  footprints.forEach(({ building, area }, index) => {
+    if (dropped[index] || (building.minHeight ?? 0) > 0 || building.rings.length !== 1
+      || building.height < SPIRE_MIN_HEIGHT || !(area >= SPIRE_MIN_AREA)
+      || building.height < SPIRE_SLENDERNESS * Math.sqrt(area)) return;
+    // Slender both ways: a thin slab is a screen or a lift shaft.
+    const { halfWidth, halfDepth } = minAreaOrientedRect(building.rings[0]);
+    if (Math.max(halfWidth, halfDepth) <= SPIRE_MAX_ASPECT * Math.min(halfWidth, halfDepth)) slender.push(index);
+  });
+  const withSpire = (building: WorldBuilding, index: number): WorldBuilding => {
+    if (!slender.includes(index)) return building;
+    const own = footprints[index];
+    let under = podiums[index] >= 0 ? footprints[podiums[index]].building.height : 0;
+    for (const other of slender) {
+      if (other === index) continue;
+      const beside = footprints[other];
+      const [inner, outer] = own.area < beside.area ? [own, beside] : [beside, own];
+      const middle = { x: (inner.minX + inner.maxX) / 2, z: (inner.minZ + inner.maxZ) / 2 };
+      if (!pointInFootprint(middle, outer.building.rings)) continue;
+      // A tower another rises from is no spire itself: City Hall's, under its lantern.
+      if (beside.building.height > building.height) return building;
+      under = Math.max(under, beside.building.height);
+    }
+    const spire = Math.min(building.height * SPIRE_SHARE, (building.height - under) * SPIRE_SHARE_OVER_PODIUM);
+    return { ...building, height: building.height - spire, spire };
+  };
   const kept: WorldBuilding[] = [];
   footprints.forEach(({ building }, index) => {
     if (dropped[index]) return;
     if (podiums[index] < 0) {
-      kept.push(building);
+      kept.push(withSpire(building, index));
       return;
     }
     const whole = partOf(index);
     kept.push({
-      ...building,
+      ...withSpire(building, index),
       ...(whole ? { partOf: whole } : {}),
       rings: building.rings.map((ring, ringIndex) => insetRing(ring, ringIndex > 0 ? -TOWER_INSET : TOWER_INSET)),
     });
   });
-  return kept;
+  // Here, once a fetch: what is drawn and what is stood on both read it off the building.
+  return yield* markPartyEdgesJob(kept);
 }

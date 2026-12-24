@@ -167,6 +167,8 @@ describe('buildingSkyline', () => {
       positions: new Float32Array([0, 15, 0, 20, 15, 0, 10, 19, 10]),
       normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
       colors: new Float32Array([0.6, 0.2, 0.1, 0.6, 0.2, 0.1, 0.6, 0.2, 0.1]),
+      bodyFloats: 9,
+      soffits: true,
     };
     const geometry = buildSkylineGeometry([building(square(0, 0, 20), { baseY: 5, pitched })])!;
     const position = geometry.getAttribute('position');
@@ -288,6 +290,8 @@ describe('buildingSkyline', () => {
       positions: new Float32Array([0, 15, 0, 10, 15, 10, 20, 15, 0]),
       normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
       colors: new Float32Array([0.6, 0.2, 0.1, 0.6, 0.2, 0.1, 0.6, 0.2, 0.1]),
+      bodyFloats: 9,
+      soffits: true,
     };
     const geometry = buildSkylineGeometry([building(square(0, 0, 20), { baseY: 5, pitched })])!;
     const roofFaces = triangles(geometry).filter((face) => face.roof);
