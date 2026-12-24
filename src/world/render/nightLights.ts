@@ -14,6 +14,10 @@
  * against a stand-in scene that holds the other set's lights: the live scene is never
  * touched, and three keeps both programs with the material. The switch waits until they
  * are ready.
+ *
+ * A low automatic quality has a third set: at night, but without the street lamps' own
+ * lights, which are out there (bakedNight in renderOptions.ts). Left in at 0 they still cost
+ * every vertex in the world four shadow coordinates and every lit pixel four lights.
  */
 import * as THREE from 'three';
 
@@ -38,15 +42,21 @@ export interface NightLights {
   /** Something every lit program is compiled for has changed (the shadows): begin again. */
   reset(): void;
   /**
-   * Called each frame: the set wanted, and whether there is time to prepare the other.
-   * True on the frame the lights go in or out.
+   * Called each frame: the set wanted, whether there is time to prepare the other, and
+   * whether the lamps' lights are to stay out of a lit one. True on the frame lights go in
+   * or out.
    */
-  update(wantLit: boolean, mayPrepare: boolean): boolean;
+  update(wantLit: boolean, mayPrepare: boolean, withoutLamps?: boolean): boolean;
 }
+
+/** By day, at night, and at night without the lamps' own lights. */
+type LightSet = 'day' | 'night' | 'lampless';
 
 export interface NightLightsOptions {
   scene: THREE.Scene;
   spotlights: readonly THREE.Light[];
+  /** Those of them that a low quality leaves out. */
+  lamps?: readonly THREE.Light[];
   renderer: { info: { programs: readonly unknown[] | null } };
   /** renderer.compile, in the render target the world is drawn to. */
   compile: (object: THREE.Object3D, lights: THREE.Scene) => void;
@@ -56,12 +66,19 @@ export interface NightLightsOptions {
 }
 
 export function createNightLights({
-  scene, spotlights, renderer, compile, lit: opensLit, now = () => performance.now(),
+  scene, spotlights, lamps = [], renderer, compile, lit: opensLit, now = () => performance.now(),
 }: NightLightsOptions): NightLights {
   const spots = new Set<THREE.Object3D>(spotlights);
   const held: THREE.Object3D[] = [];
-  let lit = opensLit;
-  const show = () => { for (const light of spotlights) light.visible = lit; };
+  const lampSet = new Set(lamps);
+  const lightsOf: Record<LightSet, readonly THREE.Light[]> = {
+    day: [], night: spotlights, lampless: spotlights.filter((light) => !lampSet.has(light)),
+  };
+  let current: LightSet = opensLit ? 'night' : 'day';
+  const show = () => {
+    const shown = new Set(lightsOf[current]);
+    for (const light of spotlights) light.visible = shown.has(light);
+  };
   show();
 
   /** The other set's lights, as three's compile asks a scene for them. */
@@ -69,8 +86,12 @@ export function createNightLights({
   const others: THREE.Object3D[] = [];
   standIn.traverseVisible = (visit) => { for (const light of others) visit(light); };
 
-  /** Materials with both programs. One disposed and made again is another object. */
-  let prepared = new WeakSet<THREE.Material>();
+  /** Materials with each set's program. One disposed and made again is another object. */
+  const nonePrepared = (): Record<LightSet, WeakSet<THREE.Material>> => (
+    { day: new WeakSet(), night: new WeakSet(), lampless: new WeakSet() });
+  let prepared = nonePrepared();
+  /** The set being made ready. */
+  let target: LightSet = opensLit ? 'day' : 'night';
   let queue: THREE.Object3D[] | null = null;
   let stale = true;
   let linking: LinkingProgram[] = [];
@@ -86,7 +107,7 @@ export function createNightLights({
     const visit = (object: THREE.Object3D) => {
       let fresh = false;
       for (const material of materialsOf(object)) {
-        if (prepared.has(material) || seen.has(material)) continue;
+        if (prepared[target].has(material) || seen.has(material)) continue;
         seen.add(material);
         fresh = true;
       }
@@ -108,7 +129,7 @@ export function createNightLights({
     if (!queue?.length) return;
     others.length = 0;
     scene.traverseVisible((object) => { if ((object as THREE.Light).isLight && !spots.has(object)) others.push(object); });
-    if (!lit) others.push(...spotlights);
+    others.push(...lightsOf[target]);
     standIn.fog = scene.fog;
     standIn.environment = scene.environment;
     standIn.background = scene.background;
@@ -117,7 +138,10 @@ export function createNightLights({
       const object = queue.pop()!;
       const before = renderer.info.programs?.length ?? 0;
       compile(object, standIn);
-      for (const material of materialsOf(object)) prepared.add(material);
+      for (const material of materialsOf(object)) {
+        prepared[target].add(material);
+        prepared[current].add(material); // Drawn in it already.
+      }
       const programs = renderer.info.programs ?? [];
       if (programs.length > before) {
         linking.push(...programs.slice(before) as LinkingProgram[]);
@@ -129,7 +153,7 @@ export function createNightLights({
   };
 
   return {
-    lit: () => lit,
+    lit: () => current !== 'day',
     hold(root) {
       held.push(root);
       stale = true;
@@ -138,14 +162,24 @@ export function createNightLights({
       stale = true;
     },
     reset() {
-      prepared = new WeakSet();
+      prepared = nonePrepared();
       stale = true;
     },
-    update(wantLit, mayPrepare) {
-      const wanted = wantLit !== lit;
-      if (wanted || mayPrepare) prepare(wanted);
+    update(wantLit, mayPrepare, withoutLamps = false) {
+      const night: LightSet = withoutLamps && lamps.length ? 'lampless' : 'night';
+      const want = wantLit ? night : 'day';
+      const wanted = want !== current;
+      const next = wanted ? want : current === 'day' ? night : 'day';
+      if (next !== target) {
+        target = next;
+        stale = true;
+      }
+      // Dusk will not wait. Losing the lamps' lights will: they are at 0 already, and a
+      // phone that has just dropped its quality has no time for a burst of links.
+      const hurry = wanted && wantLit !== (current !== 'day');
+      if (hurry || mayPrepare) prepare(hurry);
       if (!wanted || stale || queue?.length || linking.length) return false;
-      lit = wantLit;
+      current = want;
       show();
       return true;
     },

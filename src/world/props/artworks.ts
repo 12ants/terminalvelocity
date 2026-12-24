@@ -183,7 +183,10 @@ const CELL_METERS = 96;
  * metallic it is, so granite and polished steel are the one program and the one draw. */
 function createArtworkMaterial(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
-  material.onBeforeCompile = (shader) => {
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aFinish;\nvarying vec2 vFinish;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFinish = aFinish;');
@@ -192,7 +195,7 @@ function createArtworkMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= vFinish.x;')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= vFinish.y;');
   };
-  material.customProgramCacheKey = () => 'artwork-finish';
+  material.customProgramCacheKey = () => `${key()}|artwork-finish`;
   return material;
 }
 

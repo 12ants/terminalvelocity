@@ -97,4 +97,40 @@ describe('createNightLights', () => {
     lights.update(true, false);
     expect(compiled).toHaveLength(4);
   });
+
+  it('leaves the lamps out of a lit scene at a low quality, without hurrying', () => {
+    const scene = new THREE.Scene();
+    const [lamp, headlight] = [new THREE.SpotLight(), new THREE.SpotLight()];
+    const meshes = [0, 1].map(() => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()));
+    scene.add(lamp, headlight, ...meshes);
+    const programs: object[] = [];
+    const compiledFor: THREE.Object3D[][] = [];
+    let time = 0;
+    const lights = createNightLights({
+      scene, spotlights: [lamp, headlight], lamps: [lamp], lit: true, now: () => time,
+      renderer: { info: { programs } },
+      compile(_object, standIn) {
+        const seen: THREE.Object3D[] = [];
+        standIn.traverseVisible((light) => seen.push(light));
+        compiledFor.push(seen);
+        programs.push({});
+      },
+    });
+    // One program at a time, though the set is wanted now, and none without time for it.
+    expect(lights.update(true, false, true)).toBe(false);
+    expect(compiledFor).toHaveLength(0);
+    expect(lights.update(true, true, true)).toBe(false);
+    expect(compiledFor).toEqual([[headlight]]);
+    time += 1_000;
+    let switched = false;
+    for (let frame = 0; frame < 3 && !switched; frame += 1) switched = lights.update(true, true, true);
+    expect(switched).toBe(true);
+    expect([lamp.visible, headlight.visible, lights.lit()]).toEqual([false, true, true]);
+    // Back at full quality without a new program for what had one.
+    time += 1_000;
+    expect(lights.update(true, false, false)).toBe(false);
+    lights.update(true, true, false);
+    expect([lamp.visible, headlight.visible]).toEqual([true, true]);
+    expect(compiledFor).toHaveLength(2);
+  });
 });

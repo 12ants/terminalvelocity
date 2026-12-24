@@ -19,10 +19,12 @@ import {
   LAMP_FILL_FLOOR,
   LAMP_MAP_HEIGHT_RANGE,
   LAMP_MAP_RANGE,
+  LAMP_MAP_TEXEL,
   LAMP_POOL_PEAK,
   lampStrike,
   type LampLightBinding,
 } from '@/world/props/lampLightMap';
+import { SPOT_FACING_GLSL } from './unlitLights';
 
 export interface SceneLighting {
   /** World-space direction from a surface toward the key light (normalized). That is
@@ -230,6 +232,30 @@ export const LAMP_LIGHT_PARS_GLSL = `
 `;
 
 /**
+ * The same pools on a thing that stands in them: the player, a car, a tree, a roof. The map
+ * has no direction, and light that is even all round reads as no light at all on a small
+ * body, so the way to the lamp is taken from which way the pool gets brighter: the side
+ * turned to it is lit and the far side is not.
+ */
+const LAMP_BODY_LIGHT_GLSL = `
+  vec3 lampBodyLight(vec3 worldPosition, vec3 worldNormal) {
+    if (uLampPoolIntensity <= 0.0 || uLampMapRect.z <= 0.0) return vec3(0.0);
+    // Undoes lampPoolLight's own split between up and sideways.
+    vec3 pool = lampPoolLight(worldPosition, vec3(0.0, 1.0, 0.0));
+    if (pool.r + pool.g + pool.b <= 0.0) return vec3(0.0);
+    vec2 uv = (worldPosition.xz - uLampMapRect.xy) * uLampMapRect.z + 0.5;
+    float stride = ${glslFloat(LAMP_MAP_TEXEL)} * uLampMapRect.z;
+    const vec3 each = vec3(1.0);
+    vec2 rise = vec2(
+      dot(texture2D(uLampMap, uv + vec2(stride, 0.0)).rgb - texture2D(uLampMap, uv - vec2(stride, 0.0)).rgb, each),
+      dot(texture2D(uLampMap, uv + vec2(0.0, stride)).rgb - texture2D(uLampMap, uv - vec2(0.0, stride)).rgb, each));
+    // Little rise, as right under a lamp: from straight above, no side favoured.
+    vec2 toLamp = rise / (length(rise) + 0.05);
+    return pool * clamp(0.4 + 0.45 * worldNormal.y + 0.45 * dot(worldNormal.xz, toLamp), 0.0, 1.0);
+  }
+`;
+
+/**
  * How hard the pools hit the ground and landuse, relative to a road. The palette makes
  * every verge several times paler than the asphalt beside it, so the daytime map reads at
  * a glance; under one lamp that turned a pool that reads as light on the lane into a hot
@@ -280,6 +306,40 @@ export function withLampPools<T extends THREE.MeshStandardMaterial | THREE.MeshL
   return material;
 }
 
+/** How hard the pools hit a body, on the ground's scale (LAMP_POOL_GROUND_RESPONSE). */
+const LAMP_POOL_BODY_RESPONSE = 0.6;
+
+/** What every plain lit material reads the lamps by. One set for the page, held by
+ * reference: a car or the player outlives any world build, and the world points this at
+ * each build's map. */
+export const BODY_LAMP_UNIFORMS = createLampLightUniforms();
+
+function readBodyLampPools(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }): void {
+  Object.assign(shader.uniforms, BODY_LAMP_UNIFORMS);
+  shader.fragmentShader = shader.fragmentShader
+    .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${LAMP_BODY_LIGHT_GLSL}`)
+    .replace(STANDARD_LIGHTS_HOOK, `${STANDARD_LIGHTS_HOOK}
+  reflectedLight.directDiffuse += lampBodyLight(
+    lampWorldPosition(-vViewPosition),
+    transformNormalByInverseViewMatrix(normal, viewMatrix)
+  ) * BRDF_Lambert(material.diffuseColor) * ${glslFloat(LAMP_POOL_BODY_RESPONSE)};
+`);
+}
+
+/**
+ * Has every MeshStandardMaterial and MeshLambertMaterial read the lamps' pools unless it
+ * says otherwise. On the prototype rather than material by material: the player, the
+ * vehicles, props, roofs and loaded models are made in some thirty files, and each one
+ * forgotten stood dark beside a lit wall. A material with an onBeforeCompile of its own
+ * replaces this one, as withLampPools does, or chains it, as lodFade.ts does.
+ */
+export function installBodyLampPools(): void {
+  for (const { prototype } of [THREE.MeshStandardMaterial, THREE.MeshLambertMaterial]) {
+    prototype.onBeforeCompile = readBodyLampPools;
+    prototype.customProgramCacheKey = () => 'bodyLampPools';
+  }
+}
+
 /**
  * Uniform declarations plus `shadeSurface`, the shared surface-shading function.
  *
@@ -299,7 +359,7 @@ export const SCENE_LIGHTING_PARS_GLSL = `
   uniform float uNightFactor;
   uniform vec3 uNightFill;
   uniform float uSunResponse;
-${LAMP_LIGHT_PARS_GLSL}
+${LAMP_LIGHT_PARS_GLSL}${SPOT_FACING_GLSL}
   /**
    * Street light at night: the flat fill, traded down to LAMP_FILL_FLOOR wherever a lamp
    * map speaks for the street, plus the lamps' own pools there. Gated on the night factor,
@@ -370,7 +430,7 @@ ${LAMP_LIGHT_PARS_GLSL}
               spotLightShadows[ i ].shadowBias, spotLightShadows[ i ].shadowRadius, vSpotLightCoord[ i ]
             );
           #endif
-          result += light.color * max(dot(normal, worldLightDir), 0.0);
+          result += light.color * spotFacing(dot(normal, worldLightDir));
         }
       }
       #pragma unroll_loop_end
