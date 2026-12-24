@@ -6,10 +6,8 @@ import {
   ISLAND_LENGTH,
   ISLAND_POST_OFFSET,
   ISLAND_WIDTH,
-  islandLamp,
   islandOutlines,
   islandSidewalkPieceJob,
-  type CrossingIsland,
 } from '@/world/roads/crossingIslands';
 import { CROSSING_WIDTH } from '@/world/roads/roadCrossings';
 import { KERB_HEIGHT, type SidewalkPiece } from '@/world/roads/sidewalks';
@@ -99,16 +97,9 @@ describe('islandSidewalkPieceJob', () => {
   });
 });
 
-describe('islandLamp', () => {
-  const island: CrossingIsland = crossingIslandFor('i', street('secondary', 8.4), 10, 0, 1, 0)!;
-
-  it('stands a post-top lamp on the centreline, past the stripes', () => {
-    const lamp = islandLamp(island, 0.14);
-    expect(lamp.style).toBe('post');
-    expect(lamp.onDeck).toBe(false);
-    expect(lamp.y).toBe(0.14);
-    expect(lamp.z).toBeCloseTo(0);
-    expect(lamp.x - 10).toBeCloseTo(ISLAND_POST_OFFSET);
+describe('the post on an island', () => {
+  it('stands past the gap people walk through and short of the nose', () => {
+    expect(ISLAND_POST_OFFSET).toBeGreaterThan(ISLAND_GAP / 2 + 0.3);
     expect(ISLAND_POST_OFFSET).toBeGreaterThan(CROSSING_WIDTH / 2 + 0.3);
     expect(ISLAND_POST_OFFSET).toBeLessThan(ISLAND_LENGTH / 2);
   });
