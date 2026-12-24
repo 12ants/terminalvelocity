@@ -175,18 +175,20 @@ export function attachGtaVehicleLights(
   let beamAngle = DEFAULT_HEADLIGHT_ANGLE;
 
   if (handling === 'car') {
-    const headY = bounds.min.y + THREE.MathUtils.clamp(height * 0.38, 0.52, 0.98);
+    let headY = bounds.min.y + THREE.MathUtils.clamp(height * 0.38, 0.52, 0.98);
     const tailY = bounds.min.y + THREE.MathUtils.clamp(height * 0.41, 0.56, 1.04);
     const reverseY = tailY - THREE.MathUtils.clamp(height * 0.09, 0.11, 0.18);
-    const headHalfX = THREE.MathUtils.clamp(width * 0.34, 0.45, 0.95);
+    let headHalfX = THREE.MathUtils.clamp(width * 0.34, 0.45, 0.95);
     const tailHalfX = THREE.MathUtils.clamp(width * 0.36, 0.48, 0.98);
     const reverseHalfX = THREE.MathUtils.clamp(width * 0.2, 0.26, 0.56);
     const frontZ = bounds.max.z + 0.02;
     const rearZ = bounds.min.z - 0.02;
+    // A model with lenses of its own has those lit; boxes over them would hide them.
+    const ownLamps = metadata.lamps?.length ? metadata.lamps : null;
 
     const headW = THREE.MathUtils.clamp(width * 0.18, 0.26, 0.42);
     const headH = THREE.MathUtils.clamp(height * 0.09, 0.13, 0.2);
-    for (const side of [1, -1] as const) {
+    for (const side of ownLamps ? [] : [1, -1] as const) {
       const lens = new THREE.Mesh(SHARED_LENS_BOX, headlightLensMaterial);
       lens.name = side > 0 ? 'gta-vehicle:headlight-left' : 'gta-vehicle:headlight-right';
       lens.scale.set(headW, headH, 1);
@@ -202,7 +204,7 @@ export function attachGtaVehicleLights(
     });
     const tailW = THREE.MathUtils.clamp(width * 0.17, 0.24, 0.4);
     const tailH = THREE.MathUtils.clamp(height * 0.1, 0.14, 0.22);
-    for (const side of [1, -1] as const) {
+    for (const side of ownLamps ? [] : [1, -1] as const) {
       const lens = new THREE.Mesh(SHARED_LENS_BOX, tailLensMaterial);
       lens.name = side > 0 ? 'gta-vehicle:taillight-left' : 'gta-vehicle:taillight-right';
       lens.scale.set(tailW, tailH, 1);
@@ -216,12 +218,27 @@ export function attachGtaVehicleLights(
       emissiveIntensity: 0,
       toneMapped: false,
     });
-    for (const side of [1, -1] as const) {
+    for (const side of ownLamps ? [] : [1, -1] as const) {
       const lens = new THREE.Mesh(SHARED_LENS_BOX, reverseLensMaterial);
       lens.name = side > 0 ? 'gta-vehicle:reverselight-left' : 'gta-vehicle:reverselight-right';
       lens.scale.set(tailW * 0.55, tailH * 0.65, 1);
       lens.position.set(centerX + side * reverseHalfX, reverseY, rearZ);
       lampsGroup.add(lens);
+    }
+
+    if (ownLamps) {
+      const materials = { head: headlightLensMaterial, tail: tailLensMaterial, reverse: reverseLensMaterial };
+      const lens = new THREE.Box3();
+      for (const { mesh, role } of ownLamps) {
+        mesh.material = materials[role];
+        if (role !== 'head') continue;
+        // The beams leave from the middle of the lenses, which the model has where its
+        // nose is, not at a share of its height.
+        mesh.geometry.computeBoundingBox();
+        lens.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld).applyMatrix4(_invRoot);
+        headY = (lens.min.y + lens.max.y) / 2;
+        headHalfX = lens.max.x * 0.75;
+      }
     }
 
     leftOrigin = new THREE.Vector3(centerX + headHalfX, headY, frontZ);
@@ -406,6 +423,8 @@ export interface VehicleLightRig {
     playerX: number,
     playerZ: number,
     nightFactor: number,
+    /** Fewer pairs than there are, where the scene has room for no more. */
+    maxPairs?: number,
   ): void;
   dispose(): void;
 }
@@ -440,10 +459,10 @@ export function createVehicleLightRig(pairCount = VEHICLE_LIGHT_RIG_PAIRS): Vehi
     attach(parent) {
       for (const light of lights) parent.add(light, light.target);
     },
-    update(sources, playerX, playerZ, nightFactor) {
+    update(sources, playerX, playerZ, nightFactor, maxPairs = pairs.length) {
       const night = Math.max(0, Math.min(1, nightFactor));
       const beamScale = BEAM_DAY_FACTOR + (1 - BEAM_DAY_FACTOR) * night;
-      const picks = selectVehicleLightSources(sources, playerX, playerZ, pairs.length);
+      const picks = selectVehicleLightSources(sources, playerX, playerZ, Math.min(pairs.length, maxPairs));
 
       for (let slot = 0; slot < pairs.length; slot += 1) {
         const [left, right] = pairs[slot];

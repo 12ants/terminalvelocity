@@ -14,7 +14,7 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { gltfLoader } from '@/game/gltfLoaders';
 import { box, collider } from '@/physics/types';
 import type { WorldRoad } from '@/world/types';
-import type { GtaVehicleMetadata } from './gtaVehicleModel';
+import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
 
 export interface TrafficModel {
   /** File name under assets/models/vehicles. */
@@ -27,6 +27,9 @@ export interface TrafficModel {
   seatForward?: number;
   /** Leftward fraction of width from centre for the driver's seat (default 0.16). */
   seatSide?: number;
+  /** Built for this game by scripts/build-90s-cars.mjs: in metres, nose to +z, and marked
+   * the way the sedan is, with wheels that turn, a driver's door and its own lamps. */
+  authored?: boolean;
 }
 
 /** The model library the ambient cars are drawn from. Cars first, so a street fills with
@@ -47,6 +50,13 @@ export const TRAFFIC_MODELS: readonly TrafficModel[] = [
   { file: 'rv_generic.glb', label: 'Motorhome', length: 6.0 },
   { file: 'rv_ps1_spec.glb', label: 'Motorhome', length: 5.6 },
   { file: 'bus_sl_red.glb', label: 'SL bus', length: 11.0, seatForward: 0.37, seatSide: 0.24 },
+  // Last, because a room names a car by its place in this list (multiplayer/protocol.ts).
+  { file: 'car_90s_saloon.glb', label: '90s saloon', length: 4.7, authored: true },
+  { file: 'car_90s_estate.glb', label: '90s estate', length: 4.75, authored: true },
+  { file: 'car_90s_executive.glb', label: '90s executive', length: 4.82, authored: true },
+  { file: 'car_90s_hatch.glb', label: '90s hot hatch', length: 4.02, authored: true },
+  { file: 'car_90s_coupe.glb', label: '90s coupé', length: 4.48, authored: true },
+  { file: 'car_90s_compact.glb', label: '90s compact', length: 3.72, authored: true },
 ];
 
 /**
@@ -323,10 +333,26 @@ export interface TrafficSceneOptions {
 }
 
 export function prepareTrafficModel(root: THREE.Object3D, model: TrafficModel): PreparedTrafficScene {
+  if (model.authored) return prepareAuthoredScene(root);
   return prepareTrafficScene(root, model.length, {
     seatForward: model.seatForward,
     seatSide: model.seatSide,
   });
+}
+
+/** A car built for this game is already in metres in the body's frame: its markers are read
+ * as the sedan's are, and nothing about it is guessed. */
+function prepareAuthoredScene(root: THREE.Object3D): PreparedTrafficScene {
+  _box.setFromObject(root).getSize(_size);
+  const metadata = readGtaVehicleMetadata(root, 1);
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    // Glass that cast a shadow left the cabin and its driver black by day, and the lenses
+    // lie on bodywork that already casts one: both are draws the shadow map can do without.
+    const glass = !Array.isArray(object.material) && object.material.transparent;
+    if (glass || object.userData.data === 'lamp') object.castShadow = false;
+  });
+  return { scene: root, metadata, length: _size.z, width: _size.x, height: _size.y, visualWheels: [] };
 }
 
 /**

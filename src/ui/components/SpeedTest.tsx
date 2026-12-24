@@ -29,12 +29,15 @@ export function SpeedTest({ runtimeRef, onClose }: {
     runtime.startSpeedTest();
     const timer = window.setInterval(() => {
       const remaining = runtime.speedTestLeft();
-      if (remaining === null) return;
-      if (remaining > 0) setLeft(Math.ceil(remaining));
-      else {
-        window.clearInterval(timer);
-        setReport(runtime.finishSpeedTest());
+      if (remaining !== null) {
+        setLeft(Math.ceil(remaining));
+        return;
       }
+      // Null too before the scene is there to be measured.
+      const finished = runtime.finishSpeedTest();
+      if (finished === null) return;
+      window.clearInterval(timer);
+      setReport(finished);
     }, POLL_MS);
     return () => {
       window.clearInterval(timer);
@@ -57,7 +60,7 @@ export function SpeedTest({ runtimeRef, onClose }: {
   if (report === null) {
     return (
       <div className="speed-test-recording" role="status" aria-label="Speed test">
-        <span>Drive around: <b>{left} s</b></span>
+        {left > 0 ? <span>Drive around: <b>{left} s</b></span> : <span>Timing the picture. It will flicker.</span>}
         <button type="button" onClick={onClose}>Cancel</button>
       </div>
     );

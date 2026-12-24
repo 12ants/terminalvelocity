@@ -12,37 +12,38 @@ export const DEFAULT_TIME_OF_DAY = 0;
 
 /**
  * How fast the clock runs when it is cycling on its own, before timeOfDayPace: at this
- * rate throughout, a full day every four minutes.
+ * rate throughout, a full day every four minutes. Nothing runs at it: see the paces below.
  */
 export const TIME_CYCLE_HOURS_PER_SECOND = 24 / 240;
 
 /**
- * The clock's pace by night, dawn and dusk, and in full day, as multiples of
- * TIME_CYCLE_HOURS_PER_SECOND. At one even pace the city spent a bare minute and a half
- * of every four in the dark: the lamps, the lit windows and the long light at either end
- * of the day are what the game looks most like itself in, and they went by quickest
- * relative to how much there is to see in them. Halved, a night and its two twilights
- * last twice as long; the day runs a little quicker so the whole cycle stays under seven
- * minutes rather than doubling.
+ * The clock's pace by night, in the golden hours and in full day, as multiples of
+ * TIME_CYCLE_HOURS_PER_SECOND. A whole day takes about eighteen minutes, and half of it is
+ * the long light while the sun is low or has just set: four to five minutes at each end,
+ * against five of night and four of day. Until 2026-12-24 a day took under seven, and each
+ * sunset a minute and a half.
  */
-export const NIGHT_CLOCK_PACE = 0.5;
-export const DAY_CLOCK_PACE = 1.25;
-/** The sun's orbital phase (sunElevation) across which the pace changes from the night's
- * to the day's: from just above the horizon, where dawn is still red, to where the
- * palette has gone over to daylight (SKY_STOPS' 0.35 stop). A ramp, not a switch, so the
- * clock never visibly lurches. */
-const CLOCK_PACE_DAY_FROM = 0.12;
-const CLOCK_PACE_DAY_TO = 0.5;
+export const NIGHT_CLOCK_PACE = 0.3;
+export const GOLDEN_CLOCK_PACE = 0.16;
+export const DAY_CLOCK_PACE = 0.3;
+/** The sun's orbital phases (sunElevation) across which the pace changes: into the golden
+ * hours from the night, done before the last of the dusk is gone (SKY_STOPS' -0.15 stop), and
+ * out of them into the day, begun once the light has lost most of its red. Ramps, not
+ * switches, so the clock never visibly lurches. */
+const GOLDEN_FROM_NIGHT = [-0.45, -0.2] as const;
+const GOLDEN_TO_DAY = [0.2, 0.5] as const;
 
 /** How fast the clock runs at `hours`, as a multiple of TIME_CYCLE_HOURS_PER_SECOND. */
 export function timeOfDayPace(hours: number): number {
-  const day = THREE.MathUtils.smoothstep(sunElevation(hours), CLOCK_PACE_DAY_FROM, CLOCK_PACE_DAY_TO);
-  return THREE.MathUtils.lerp(NIGHT_CLOCK_PACE, DAY_CLOCK_PACE, day);
+  const elevation = sunElevation(hours);
+  const golden = THREE.MathUtils.lerp(
+    NIGHT_CLOCK_PACE, GOLDEN_CLOCK_PACE, THREE.MathUtils.smoothstep(elevation, ...GOLDEN_FROM_NIGHT));
+  return THREE.MathUtils.lerp(golden, DAY_CLOCK_PACE, THREE.MathUtils.smoothstep(elevation, ...GOLDEN_TO_DAY));
 }
 
 /** Longest stretch advanceTimeOfDay integrates at one pace, seconds. The App steps the
- * clock 0.2s at a time, so this only ever splits a long step (a test, a resumed tab). */
-const PACE_SUBSTEP_SECONDS = 0.25;
+ * clock 0.5s at a time, so this only ever splits a long step (a test, a resumed tab). */
+const PACE_SUBSTEP_SECONDS = 0.5;
 
 /**
  * Advances the clock by `seconds` of real time at timeOfDayPace, wrapping across
