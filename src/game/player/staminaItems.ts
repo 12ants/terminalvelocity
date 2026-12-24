@@ -18,15 +18,17 @@ import { roofSurfaceHeight } from '@/world/buildings/roofVolumes';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 import type { TerrainClearance, TerrainIndex } from '@/world/terrain/terrain';
 
-/** Side of one square, in metres: about a city block, so a walk down any street passes
- * a few and a roof is a reasonable climb away from the next one. */
+/** Side of one square, in metres: about a city block. Saved items are known by their square,
+ * so another size would hand every save's items back. */
 export const ITEM_CELL_METERS = 48;
 /** Squares placed on each side of the player's own: a 5 x 5 patch, out to 96 to 144 m. */
 export const ITEM_REACH_CELLS = 2;
 /** Most items placed at once, which is what the instanced mesh is sized for. */
 export const ITEM_CAPACITY = (2 * ITEM_REACH_CELLS + 1) ** 2;
-/** Share of squares that hold an item at all. Not every block: finding one is the point. */
-export const ITEM_CELL_CHANCE = 0.4;
+/** Share of squares that hold an item at all: one in 250, so two or so to a square
+ * kilometre, and most trips pass none. It was 0.4 until 2026-12-24, one on nearly every
+ * street. Lowering it only takes items away, so what a save has collected stays right. */
+export const ITEM_CELL_CHANCE = 0.004;
 /** How far inside its square an item is drawn, so two neighbouring squares' items are never
  * closer than twice this. */
 export const ITEM_CELL_MARGIN = 6;
