@@ -229,7 +229,12 @@ const spread = (values: readonly number[]): string => `${ms(quantile(values, 0.5
 const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 /** The report as plain text: read by a person first, so in words, one fact to a line. */
-export function speedTestReport({ frames, gpu, heap, pauses }: SpeedTestResult, device: SpeedTestDevice): string {
+export function speedTestReport(
+  { frames, gpu, heap, pauses }: SpeedTestResult,
+  device: SpeedTestDevice,
+  /** Lines of its own to end on (drawProbe.ts). */
+  after: readonly string[] = [],
+): string {
   const seconds = frames.reduce((sum, frame) => sum + frame.ms, 0) / 1000;
   const head = [
     'Terminal Velocity speed test',
@@ -282,5 +287,6 @@ export function speedTestReport({ frames, gpu, heap, pauses }: SpeedTestResult, 
     ...(heap ? [`Memory ${Math.round(heap.startMb)} MB, at most ${Math.round(heap.peakMb)} MB, ${heap.cleanUps} clean-ups`] : []),
     ...(pauses ? [`Left out: ${pauses} gaps over ${PAUSE_MS / 1000} s`] : []),
     `Slowest: ${slowest.map(({ frame, start }) => `${clock(start)} ${Math.round(frame.ms)} ms (building ${ms(frame.parts.build)}, ticks ${ms(frame.parts.ticks)}, drawing ${ms(frame.parts.draw)})`).join('; ')}`,
+    ...(after.length ? ['', ...after] : []),
   ].join('\n');
 }

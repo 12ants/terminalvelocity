@@ -246,7 +246,7 @@ export function createStreetLightInstances(
   const flickerSpecs = lights.map((lamp) => flickerSpecForPosition(lamp.x, lamp.z, 'street_light'));
   const flickerData = packFlickerAttributes(flickerSpecs);
 
-  const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 14, 10);
+  const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 10, 6);
   const bulbLit = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1);
   bulbGeometry.setAttribute('aLit', bulbLit);
   const flicker = new THREE.InstancedBufferAttribute(flickerData, 2);
