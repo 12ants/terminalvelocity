@@ -326,10 +326,12 @@ function crownGeometry(form: TreeForm): THREE.BufferGeometry {
 }
 
 /** A trunk with a flared foot, tapering all the way up, open where the crown hides it. The
- * foot's 1.25 is the one treeTrunkRadius measures by. */
+ * foot's 1.25 is the one treeTrunkRadius measures by. Five sides,
+ * shaded round: every tree has one, and at six sides and a ring more the trunks of a park
+ * were as many triangles as its spruces. */
 function createTrunk(): THREE.BufferGeometry {
-  const rings: ReadonlyArray<readonly [number, number]> = [[1.25, 0], [0.92, 0.07], [0.74, 0.55], [0.42, 1]];
-  return new THREE.LatheGeometry(rings.map(([radius, y]) => new THREE.Vector2(radius, y)), 6);
+  const rings: ReadonlyArray<readonly [number, number]> = [[1.25, 0], [0.92, 0.07], [0.42, 1]];
+  return new THREE.LatheGeometry(rings.map(([radius, y]) => new THREE.Vector2(radius, y)), 5);
 }
 
 /** Leant the same way as its trunk, or the two come apart. */
