@@ -123,8 +123,9 @@ a `logs/` entry.
     Gullmarsplan.
   - ~~**A ramp that coils back past itself is one torn deck.**~~ Done 2026-12-24: a way is cut
     where it runs beside itself at another height
-    ([log](../logs/2026-12-24-a-ramp-past-itself.md)). Left: 2 m without a railing at the
-    top of Sickla's (-2676,346), where it bends onto the bridge it comes off.
+    ([log](../logs/2026-12-24-a-ramp-past-itself.md)). The 2 m without a railing at the
+    top of Sickla's (-2676,346) are down to under one
+    ([log](../logs/2026-12-24-gutters-over-the-bridges.md)).
   - **Two carriageways' rows of piers are out of step** (Essingeleden): each deck's are
     placed alone, since lining them up would hang on the order the roads are built in.
   - **A pier through a lower deck** at Gullmarsplan: a column of an upper deck stands
@@ -147,8 +148,8 @@ a `logs/` entry.
     any square on a structure or more than a layer up.
   - ~~**A road into a building passage ends round**~~ Done 2026-11-28: it ends square at the
     passage's mouth (`passageMouths`), where no other street is within reach.
-  - **From the photographs of 2026-12-23** (`logs/2026-12-23-road-edges-and-asphalt.md`): a deck has
-    no gutter along its kerbs.
+  - ~~**A deck has no gutter along its kerbs.**~~ Done 2026-12-24
+    ([log](../logs/2026-12-24-gutters-over-the-bridges.md)).
   - **A way that passes through another's bend end** keeps its corner: `roadCurves.ts` rounds
     a node only where no carriageway goes through it. The spiral ramp in Sickla lands on
     itself in a crumpled wall, before and after the bends were rounded.

@@ -26,6 +26,8 @@ export interface EdgePoint {
   outZ: number;
   /** 0 at an end where the road goes on, so the strip dies away there instead of stopping. */
   strength: number;
+  /** The surface's height there, for an edge that is not on the ground. */
+  y?: number;
 }
 
 export interface EdgeRun {
@@ -55,6 +57,8 @@ const MIN_RUN = 2;
  * point every metre round a curve, and with all of them the edges alone were more triangles
  * than every line painted on the roads. */
 const STRAIGHT = 0.06;
+/** And on a deck no further from it in height than this: any more and the strip is under the asphalt. */
+const LEVEL = 0.01;
 /** A corner's offset grows by no more than this. */
 const MITER_LIMIT = 1.6;
 const CELL = 16;
@@ -164,7 +168,7 @@ export function* roadEdgesJob(
 }
 
 /** The strength of `line` from nothing at its first point to whole FADE along its first side. */
-function fadeStart(line: EdgePoint[]): void {
+export function fadeStart(line: EdgePoint[]): void {
   const [a, b] = line;
   const length = Math.hypot(b.x - a.x, b.z - a.z);
   if (length > FADE * 1.5) {
@@ -178,7 +182,7 @@ function fadeStart(line: EdgePoint[]): void {
 }
 
 /** `line` without the points that do not bend it: Douglas-Peucker, by a stack. */
-function bends(line: EdgePoint[]): EdgePoint[] {
+export function bends(line: EdgePoint[]): EdgePoint[] {
   const keep = new Uint8Array(line.length);
   keep[0] = 1;
   keep[line.length - 1] = 1;
@@ -195,6 +199,8 @@ function bends(line: EdgePoint[]): EdgePoint[] {
       const { x, z, strength } = line[index];
       const t = length2 > 0 ? Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / length2)) : 0;
       let off = Math.hypot(a.x + dx * t - x, a.z + dz * t - z);
+      const { y } = line[index];
+      if (y !== undefined) off = Math.max(off, (Math.abs(a.y! + (line[to].y! - a.y!) * t - y) * STRAIGHT) / LEVEL);
       // Where it has faded in to whole is a bend of its strength.
       if (strength !== line[index - 1].strength || strength !== line[index + 1].strength) off += 1;
       if (off > worst) { worst = off; at = index; }
