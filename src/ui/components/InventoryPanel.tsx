@@ -71,8 +71,9 @@ export function InventoryPanel({
     <section
       ref={panelRef}
       className="inventory-panel"
+      data-game-panel
+      tabIndex={-1}
       role="dialog"
-      aria-modal="true"
       aria-label="Inventory"
     >
       <div className="inventory-header">

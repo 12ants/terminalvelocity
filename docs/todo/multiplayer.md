@@ -36,7 +36,7 @@ Ordered roughly by what a room of friends would ask for first.
 - **A hit that lands while its victim is not looking.** Hits ride the shooter's next state
   frame; a dropped frame drops them.
 - **Chat and finding friends.** Done in the menu and the map's markers. Open: a chat box
-  that is usable while driving (it lives in the game menu, with the game paused), friend
+  that is usable while driving (it lives in the game menu), friend
   markers that move while the map is open, and a marker on the minimap or compass.
 - **Shared world state.** Time of day, traffic, enemies, places and quests are each
   player's own. Any of these needs an authority rule first.

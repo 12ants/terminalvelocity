@@ -28,3 +28,5 @@ a `logs/` entry.
   the world's ground is in, so the city shows behind the menu; the camera there is the
   player's at the start, pitched down at the meadow, so what shows is mostly patterned
   ground. A framed view (the skyline, the water) would make it worth seeing.
+- The garage (`VehicleSpawnMenu.tsx`) tells a touch screen which keyboard keys drive each
+  vehicle. It should name the touch buttons there.
