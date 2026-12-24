@@ -1002,9 +1002,11 @@ describe('Three.js world geometry', () => {
 
     // Carriageways only: the parapet is the street layer's, ordinary opaque geometry in its
     // own material, and plays no part in the road layering this test is about.
-    // The asphalt, not its paint, which is laid over whatever it marks and writes no depth.
+    // The asphalt, not its paint or a deck's gutters, which are laid over whatever they mark
+    // and write no depth.
     const meshes = (scene.getObjectByName('world:roads')?.children ?? [])
-      .filter((child): child is THREE.Mesh => child instanceof THREE.Mesh && !child.name.startsWith('world:road-paint'));
+      .filter((child): child is THREE.Mesh => child instanceof THREE.Mesh
+        && !child.name.startsWith('world:road-paint') && child.name !== 'world:road-edges:raised');
     const materialOf = (mesh: THREE.Mesh) => mesh.material as THREE.ShaderMaterial;
     const decks = meshes.filter((mesh) => materialOf(mesh).depthWrite);
     const grounded = meshes.filter((mesh) => !materialOf(mesh).depthWrite);
@@ -3663,10 +3665,10 @@ describe('Three.js world geometry', () => {
       world.replace(data);
 
       const roads = scene.getObjectByName('world:roads')?.children ?? [];
-      // One carriageway mesh and the wheel tracks on it, plus the railing a tagged bridge this long always gets, which
+      // One carriageway mesh, the wheel tracks on it and the gutters along it, plus the railing a tagged bridge this long always gets, which
       // the street layer draws, since it is detail that follows the player.
-      expect(roads).toHaveLength(2);
-      expect(roads.map((child) => child.name)).toContain('world:road-paint:raised');
+      expect(roads).toHaveLength(3);
+      expect(roads.map((child) => child.name)).toEqual(expect.arrayContaining(['world:road-paint:raised', 'world:road-edges:raised']));
       const street = scene.getObjectByName('world:street')?.children ?? [];
       expect(street.some((child) => child.name.startsWith('world:railings:'))).toBe(true);
     });
@@ -4231,7 +4233,7 @@ describe('Three.js world geometry', () => {
     it('draws a nearby building in full and a distant one as skyline, never both and never neither', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      // The PS2 look's near tier reaches 96m to a cell's nearest point, its skyline 850m.
+      // The PS2 look's near tier reaches 96m to a cell's nearest point, its skyline 600m.
       world.replace(worldOf(block('near', 20), block('far', 600), block('beyond', 1_100)));
 
       expect(roofOf(scene, 'near')).toBeDefined();
@@ -4489,28 +4491,28 @@ describe('Three.js world geometry', () => {
     it('keeps a built skyline cell across a snapshot with the same buildings in it, and redoes it where they changed', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('a', 600), block('b', 800)));
+      world.replace(worldOf(block('a', 400), block('b', 600)));
       const before = new Map(skylineMeshes(scene).map((mesh) => [mesh.name, mesh]));
 
-      world.replace(worldOf(block('a', 600), block('c', 800, 30)));
+      world.replace(worldOf(block('a', 400), block('c', 600, 30)));
       const after = new Map(skylineMeshes(scene).map((mesh) => [mesh.name, mesh]));
       const cellOf = (x: number) => `world:skyline:${Math.floor(x / 128)}:0`;
-      expect(after.get(cellOf(600))).toBe(before.get(cellOf(600)));
-      expect(after.get(cellOf(800))).toBeDefined();
-      expect(after.get(cellOf(800))).not.toBe(before.get(cellOf(800)));
-      expect(skylineCovers(scene, 800, 30)).toBe(true);
+      expect(after.get(cellOf(400))).toBe(before.get(cellOf(400)));
+      expect(after.get(cellOf(600))).toBeDefined();
+      expect(after.get(cellOf(600))).not.toBe(before.get(cellOf(600)));
+      expect(skylineCovers(scene, 600, 30)).toBe(true);
     });
 
     it('builds the skyline in what is left of the frame once the world itself is built', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('near', 20), block('far', 600), block('farther', -700)), { incremental: true });
+      world.replace(worldOf(block('near', 20), block('far', 600), block('farther', -600)), { incremental: true });
       // A spent budget: the pump that finishes the world builds one cell and no more.
       while (world.pump(0)) { /* the world first */ }
       expect(world.skylinePending()).toBeGreaterThan(0);
       while (world.skylinePending()) world.pump(0);
       expect(skylineCovers(scene, 600, 0)).toBe(true);
-      expect(skylineCovers(scene, -700, 0)).toBe(true);
+      expect(skylineCovers(scene, -600, 0)).toBe(true);
     });
 
     it('renders missing skyline cells for a newly entered queued snapshot before surfaces finish', () => {
