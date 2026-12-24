@@ -46,7 +46,8 @@ describe('the ground map', () => {
     const wood: BlendArea = { rings: [square(0, 0, 200), square(120, 0, 30)], order: 1, tone: WOOD };
     const yard: BlendArea = { rings: [square(-100, 0, 40)], order: 2, tone: YARD };
     const one = draw([wood, yard]);
-    expect(one.data).toEqual(draw([yard, wood]).data);
+    // As buffers: toEqual walks the million bytes one by one, for seconds.
+    expect(Buffer.compare(one.data, draw([yard, wood]).data)).toBe(0);
     expect(at(one, -100, 0).r).toBeCloseTo(YARD.r, 1);
     expect(at(one, 120, 0).g).toBeCloseTo(BASE.g, 1);
     expect(at(one, 0, 0).g).toBeCloseTo(WOOD.g, 1);
