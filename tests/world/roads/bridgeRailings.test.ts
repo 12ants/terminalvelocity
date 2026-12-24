@@ -336,6 +336,8 @@ describe('a parapet where decks meet', () => {
   it('stands right up to the joint, though the next deck begins underfoot there', () => {
     const next = (x: number, joint: boolean) => !joint && x > 29.9;
     expect(far(run([at(0), at(30, true)], next))).toBeCloseTo(30, 6);
+    // Nor does the next deck's round end stop it, lapping a metre back over this one.
+    expect(far(run([at(0), at(30, true)], (x, joint) => !joint && x > 28.8))).toBeCloseTo(30, 6);
     // Anywhere else it runs up to the road that carries on, and stops clear of it.
     const short = far(run([at(0), at(30)], next));
     expect(short).toBeLessThan(29.9);
