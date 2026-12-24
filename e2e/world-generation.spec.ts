@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gotoWorldReady } from './worldReady';
+import { gotoWorldReady, openSettings } from './worldReady';
 
 /** A "built/input" row of the performance monitor's World build section: what the last
  * build drew of what the world handed it. */
@@ -27,7 +27,7 @@ test('the world settings choose how many buildings and which roads the world is 
   const roads = await counts(page, 'Roads');
 
   await page.keyboard.press('z');
-  await page.getByRole('button', { name: 'World settings' }).click();
+  await openSettings(page, 'World');
   const choose = (group: string, choice: string) => page.getByRole('group', { name: group })
     .getByRole('button', { name: choice }).click();
 

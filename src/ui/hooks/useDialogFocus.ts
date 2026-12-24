@@ -9,6 +9,11 @@ const FOCUSABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+/**
+ * Focus for a dialog. One that covers the game keeps it: the first control has it, Tab goes
+ * round inside. A panel beside the game (`data-game-panel`) takes it on the panel itself,
+ * so Tab starts there but Space is still a jump and not the first button, and lets it go.
+ */
 export function useDialogFocus(
   dialogRef: RefObject<HTMLElement | null>,
   onClose: () => void,
@@ -18,8 +23,9 @@ export function useDialogFocus(
     if (!active) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const initial = dialog.querySelector<HTMLElement>(FOCUSABLE);
-    (initial ?? dialog).focus();
+    const besideGame = dialog.hasAttribute('data-game-panel');
+    const initial = besideGame ? null : dialog.querySelector<HTMLElement>(FOCUSABLE);
+    (initial ?? dialog).focus({ preventScroll: true });
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -28,7 +34,7 @@ export function useDialogFocus(
         onClose();
         return;
       }
-      if (event.key !== 'Tab') return;
+      if (event.key !== 'Tab' || besideGame) return;
       const focusable = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)];
       if (!focusable.length) {
         event.preventDefault();
