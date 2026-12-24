@@ -4,7 +4,7 @@
  * lifts it by (railAsRoad) and nothing else stands in.
  */
 import { createSpatialGrid } from '@/world/spatialGrid';
-import type { WorldRailway, WorldRoad } from '@/world/types';
+import type { LocalPoint, WorldRailway, WorldRoad } from '@/world/types';
 
 /** Standard gauge: the mainline, the tunnelbana, the light rail and the trams. */
 const STANDARD_GAUGE = 1.435;
@@ -47,6 +47,41 @@ export function railAsRoad(rail: WorldRailway): WorldRoad {
     points: rail.points,
     structure: rail.structure ?? 'ground',
     layer: rail.layer ?? 0,
+  };
+}
+
+/** How near a point a road has to cross a track to be crossing it there, metres: a wide
+ * road's half across a double track, and the slant of one that crosses at an angle. */
+const CROSSING_REACH = 15;
+
+/**
+ * Whether one of `ways` crosses a track near (x, z), rather than running along beside it. For
+ * the railing of a bridge that carries both: it stands between a road and the track along it,
+ * and not across a road that goes over the track.
+ */
+export function createTrackCrossingTest(
+  rails: readonly WorldRailway[],
+): (ways: ReadonlyArray<{ readonly points: readonly LocalPoint[] }>, x: number, z: number) => boolean {
+  const segments = rails.flatMap(({ points }) => points.slice(1).map((b, index) => ({ a: points[index], b })));
+  if (!segments.length) return () => false;
+  const grid = createSpatialGrid(segments, ({ a, b }) => ({
+    minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x), minZ: Math.min(a.z, b.z), maxZ: Math.max(a.z, b.z),
+  }), { cellMeters: 32 });
+  return (ways, x, z) => {
+    const box = { minX: x - CROSSING_REACH, maxX: x + CROSSING_REACH, minZ: z - CROSSING_REACH, maxZ: z + CROSSING_REACH };
+    return ways.some(({ points }) => points.some((d, index) => {
+      if (index === 0) return false;
+      const c = points[index - 1];
+      if (Math.max(c.x, d.x) < box.minX || Math.min(c.x, d.x) > box.maxX || Math.max(c.z, d.z) < box.minZ || Math.min(c.z, d.z) > box.maxZ) return false;
+      return grid.anyNear(box, ({ a, b }) => {
+        const cross = (b.x - a.x) * (d.z - c.z) - (b.z - a.z) * (d.x - c.x);
+        if (Math.abs(cross) < 1e-9) return false;
+        const t = ((c.x - a.x) * (d.z - c.z) - (c.z - a.z) * (d.x - c.x)) / cross;
+        const u = ((c.x - a.x) * (b.z - a.z) - (c.z - a.z) * (b.x - a.x)) / cross;
+        return t >= 0 && t <= 1 && u >= 0 && u <= 1
+          && Math.hypot(a.x + (b.x - a.x) * t - x, a.z + (b.z - a.z) * t - z) <= CROSSING_REACH;
+      });
+    }));
   };
 }
 

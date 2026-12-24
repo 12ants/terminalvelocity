@@ -76,14 +76,15 @@ const SEAM_LEVEL = 0.3;
 const OVERLAP_LEVEL = 0.9;
 const OVERLAP_REACH = 0.6;
 
-/** Whether another deck than `own` carries the road on past a railing's foot at (x, y, z).
- * At a `joint` the next deck always begins underfoot, and only where it lies all round the
- * foot is the railing out in its lanes. */
+/** Whether another deck than `own`, and than those of `besides`, carries the road on past a
+ * railing's foot at (x, y, z). At a `joint` the next deck always begins underfoot, and only
+ * where it lies all round the foot is the railing out in its lanes. */
 export function carriesOnPastRailing(
   x: number, y: number, z: number, profiles: Map<string, RoadElevationProfile>, own: string, joint = false,
+  besides?: ReadonlySet<string>,
 ): boolean {
   const deckAt = (px: number, pz: number, level: number) =>
-    roadElevationAtPoint(px, pz, profiles, RAILING_JUNCTION_MARGIN, y + level, y - level, own) !== null;
+    roadElevationAtPoint(px, pz, profiles, RAILING_JUNCTION_MARGIN, y + level, y - level, own, besides) !== null;
   if (!joint && deckAt(x, z, SEAM_LEVEL)) return true;
   if (!deckAt(x, z, OVERLAP_LEVEL)) return false;
   for (let turn = 0; turn < 8; turn += 1) {
