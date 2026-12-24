@@ -117,9 +117,14 @@ function trim(): THREE.BufferGeometry {
 
   // The deep grey bumpers of the decade, wrapped round the corners.
   for (const end of [1, -1]) {
-    const x = end > 0 ? 2.2 : -2.26;
-    const inner = end > 0 ? 1.82 : -1.82;
-    const ring: Point[] = [[inner, 0.2, HALF + PROUD], [x, 0.2, HALF - 0.08], [x, 0.2, 0.08 - HALF], [inner, 0.2, -HALF - PROUD]];
+    const x = end > 0 ? 2.24 : -2.3;
+    // Clear of the body's square corner, then cut across it.
+    const corner = end > 0 ? 2.14 : -2.2;
+    const inner = end > 0 ? 1.7 : -1.68;
+    const ring: Point[] = [
+      [inner, 0.2, HALF + PROUD], [corner, 0.2, HALF + PROUD], [x, 0.2, HALF - 0.1],
+      [x, 0.2, 0.1 - HALF], [corner, 0.2, -HALF - PROUD], [inner, 0.2, -HALF - PROUD],
+    ];
     for (let index = 0; index < ring.length - 1; index += 1) {
       const [p, q] = [ring[index], ring[index + 1]];
       const face: Point[] = [p, q, [q[0], 0.52, q[2]], [p[0], 0.52, p[2]]];

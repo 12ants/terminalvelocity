@@ -9,6 +9,8 @@ import {
 } from '@/game/vehicles/trafficVehicles';
 import { liveriesOf } from '@/game/vehicles/carPaint';
 import { createTrafficVehicle, gtaVehicleDisplayLabel, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle } from '@/game/vehicles/gtaVehicles';
+import { createBody } from '@/physics/rigidBody';
+import { box, collider } from '@/physics/types';
 import { createPhysicsWorld } from '@/physics/world';
 import { crashVehicleDamage } from '@/game/combat/crashDamage';
 import type { GtaVehicleControls } from '@/game/vehicles/gtaFlight';
@@ -255,6 +257,29 @@ describe('the 90s cars', () => {
       seen.add(`${spot.modelIndex}#${spot.paint}`);
     }
     expect(seen.size).toBe(cars.length * 8);
+  });
+
+  it('are pushed off a lamp post they are set down over, not fired out of the city', async () => {
+    const model = cars.find((car) => car.file === 'car_lada_samara.glb')!;
+    const world = createPhysicsWorld();
+    world.setGroundHeight(() => 0);
+    const prepared = prepareTrafficModel(await parse(model.file), model);
+    const vehicle = createTrafficVehicle(prepared.scene, 'on-a-post', prepared.metadata, prepared.visualWheels, model.file);
+    placeGtaVehicle(vehicle, 0, 0, 0, 0);
+    world.addBody(createBody({
+      id: 'post', type: 'static', position: new THREE.Vector3(0, 0, 0.65),
+      colliders: [collider(box(0.12, 3, 0.12), new THREE.Vector3(0, 3, 0))],
+    }));
+    world.addBody(vehicle.body);
+    world.addVehicle(vehicle.gear!);
+    let fastest = 0;
+    for (let tick = 0; tick < 180; tick += 1) {
+      stepGtaVehicle(vehicle, { ...DRIVE, forward: 0 }, 9.81, 1 / 60);
+      world.step(1 / 60);
+      syncGtaVehicle(vehicle, 1 / 60);
+      fastest = Math.max(fastest, vehicle.body.linearVelocity.length());
+    }
+    expect(fastest).toBeLessThan(12);
   });
 
   for (const model of cars) {
