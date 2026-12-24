@@ -290,9 +290,9 @@ export const SETTING_INFO = {
     what: 'Tools for building the game: a performance monitor, logs and switches for parts of the world.',
     cost: 'Nothing by itself. The panels and logs it brings cost a little while they are open.',
   },
-  music: {
+  radio: {
     impact: 'none',
-    what: 'Plays the game’s piano music.',
+    what: 'Music while you play, from four stations. It is off until you turn it on, except in a new game.',
     cost: 'Sound is not part of drawing the picture. Not measured.',
   },
   hudStatus: {
