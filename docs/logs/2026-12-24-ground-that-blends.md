@@ -56,8 +56,8 @@ thousand). Nothing was measured on a phone.
 ```
 eslint          # 0 errors, 361 warnings
 tsc --noEmit    # clean
-vitest run      # 403 files, 4604 passed, 3 skipped
-@lean           # LEAN_RESULT
+vitest run      # 406 files, 4630 passed, 3 skipped (with main merged)
+@lean           # 11 passed
 ```
 
 ## Follow-ups
