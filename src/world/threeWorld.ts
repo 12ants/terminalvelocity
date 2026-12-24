@@ -4982,12 +4982,17 @@ export function createThreeWorld(
     // Piers inside the street's reach cast shadows like the railings; those beyond it go in
     // a batch of their own that does not, since a batch is drawn into the shadow map as a
     // unit and nothing out there is in the map's reach anyway. Without the far ones a
-    // bridge seen across a bay floated until the player came within it.
+    // bridge seen across a bay floated until the player came within it. None past the sight
+    // line, plus the most a layer leads the player and the way to the next one: the roads reach half as far again, and
+    // the piers under them were drawn in full behind the fog.
     const nearPiers: BridgePier[] = [];
     const farPiers: BridgePier[] = [];
     const nearPierReachSq = effective.buildingDistance ** 2;
+    const farPierReachSq = (effective.skylineDistance + effective.buildingDistance * (STREET_REBUILD_FRACTION + STREET_MAX_LEAD_FRACTION)) ** 2;
     for (const pier of context.piers) {
-      ((pier.x - atX) ** 2 + (pier.z - atZ) ** 2 <= nearPierReachSq ? nearPiers : farPiers).push(pier);
+      const distanceSq = (pier.x - atX) ** 2 + (pier.z - atZ) ** 2;
+      if (distanceSq <= nearPierReachSq) nearPiers.push(pier);
+      else if (distanceSq <= farPierReachSq) farPiers.push(pier);
     }
     if (nearPiers.length) target.add(createBridgePierMeshes(nearPiers, true, pierMaterial));
     if (farPiers.length) target.add(createBridgePierMeshes(farPiers, false, pierMaterial));

@@ -202,7 +202,7 @@ export function createStreetLightInstances(
   if (!lights.length) return { group, setNight: () => {}, setTime: () => {}, setLit: () => {} };
   const count = lights.length;
 
-  const baseGeometry = new THREE.CylinderGeometry(BASE_RADIUS * 0.9, BASE_RADIUS, 1, 8);
+  const baseGeometry = new THREE.CylinderGeometry(BASE_RADIUS * 0.9, BASE_RADIUS, 1, 6);
   baseGeometry.translate(0, 0.5, 0);
   withGlow(baseGeometry, (_, normal) => 0.1 + 0.15 * Math.max(0, normal.y));
   const bases = partMesh('world:street-lights:bases', baseGeometry, materials.base, count, true);
@@ -211,7 +211,9 @@ export function createStreetLightInstances(
   // Unit height with its origin at its base: each instance is scaled to its style's
   // column, so the placement's surface height *is* the instance's y — on a deck as much
   // as on the ground.
-  const poleGeometry = new THREE.CylinderGeometry(0.045, 0.09, 1, 8, 5);
+  // Open: its foot is in the base and its top under the cap. Few sides on every part: a
+  // street in view is a hundred lamps, and a post is a pixel or two across.
+  const poleGeometry = new THREE.CylinderGeometry(0.045, 0.09, 1, 6, 5, true);
   poleGeometry.translate(0, 0.5, 0);
   // Its rings crowded toward the top, where the lens's light falls off along it.
   const polePositions = poleGeometry.attributes.position;
@@ -227,7 +229,7 @@ export function createStreetLightInstances(
   // Unit length along +Z from its origin, so an instance rotated to the lamp's facing and
   // stretched by its outreach runs from the column out over the lane.
   // Bent: it springs from the column under its top and levels out over the lane.
-  const armGeometry = new THREE.BoxGeometry(ARM_THICKNESS, ARM_THICKNESS, 1, 1, 1, 6);
+  const armGeometry = new THREE.BoxGeometry(ARM_THICKNESS, ARM_THICKNESS, 1, 1, 1, 4);
   armGeometry.translate(0, 0, 0.5);
   const armPositions = armGeometry.attributes.position;
   for (let index = 0; index < armPositions.count; index += 1) {
@@ -238,7 +240,7 @@ export function createStreetLightInstances(
 
   // One tapered cap for every style: over a lantern it is a hat, and stretched along an arm
   // the long luminaire of a road lamp. Lit from under by the lens it shades.
-  const headGeometry = withGlow(new THREE.CylinderGeometry(0.24, 0.5, 1, 12), (_, normal) => (normal.y < -0.5 ? 1 : normal.y > 0.9 ? 0 : 0.12));
+  const headGeometry = withGlow(new THREE.CylinderGeometry(0.24, 0.5, 1, 8), (_, normal) => (normal.y < -0.5 ? 1 : normal.y > 0.9 ? 0 : 0.12));
   const heads = partMesh('world:street-lights:heads', headGeometry, materials.metal, count, true);
 
   // Per-lamp brokenness tier and rhythm seed derived from world coordinates, shared with
@@ -246,7 +248,7 @@ export function createStreetLightInstances(
   const flickerSpecs = lights.map((lamp) => flickerSpecForPosition(lamp.x, lamp.z, 'street_light'));
   const flickerData = packFlickerAttributes(flickerSpecs);
 
-  const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 10, 6);
+  const bulbGeometry = new THREE.SphereGeometry(LENS_RADIUS, 8, 5);
   const bulbLit = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1);
   bulbGeometry.setAttribute('aLit', bulbLit);
   const flicker = new THREE.InstancedBufferAttribute(flickerData, 2);
