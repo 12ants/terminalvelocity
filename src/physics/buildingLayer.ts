@@ -111,7 +111,8 @@ function sameCollider(a: BuildingColliderDescriptor, b: BuildingColliderDescript
   const r = a.roof;
   const t = b.roof;
   return r.centerX === t.centerX && r.centerZ === t.centerZ && r.alongX === t.alongX && r.alongZ === t.alongZ
-    && r.halfLong === t.halfLong && r.halfSpan === t.halfSpan && r.baseY === t.baseY && r.height === t.height;
+    && r.halfLong === t.halfLong && r.halfSpan === t.halfSpan && r.baseY === t.baseY && r.height === t.height
+    && r.block?.party.join() === t.block?.party.join();
 }
 
 export function createBuildingLayer(world: PhysicsWorld, options: BuildingLayerOptions = {}): BuildingLayer {

@@ -37,6 +37,7 @@ import {
 import { DOOR_PALETTE, doorSwatchIndex } from './doorStyle';
 import { blankFacadeLayout, solveFacadeLayout, type FacadeLayout } from './facadeLayout';
 import { ORNAMENT_BITS, ORNAMENT_METRICS, packOrnament, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
+import type { PitchedRoofData } from './roofShape';
 import { litWindowFor, solveBaseFacadeGrid, type TerminalVelocityFacadeBuilding } from './facadeRecords';
 
 /** Side of a skyline cell, metres. Small enough that the near tier's edge (whole cells
@@ -147,7 +148,7 @@ export interface SkylineBuilding {
   capLift: number;
   /** A pitched roof's triangles in the building's frame (y from its base), or null for
    * a flat cap. */
-  pitched: { positions: Float32Array; normals: Float32Array; colors: Float32Array } | null;
+  pitched: Pick<PitchedRoofData, 'positions' | 'normals' | 'colors' | 'bodyFloats' | 'soffits'> | null;
   /** Its walls as its facade lays them out (Matched or Simple shared base grid). Absent,
    * the footprint's own edges take the generic module. */
   walls?: readonly SkylineWall[];
@@ -510,10 +511,10 @@ function addFlatRoof(out: Buffers, building: SkylineBuilding): void {
 const pitchedColor = new THREE.Color();
 
 function addPitchedRoof(out: Buffers, building: SkylineBuilding): void {
-  const { positions, normals, colors } = building.pitched!;
+  const { positions, normals, colors, bodyFloats, soffits } = building.pitched!;
   // Emit underside soffit backfaces first so overhanging eaves match near pitched roofs'
   // DoubleSide material without turning backface culling off on walls.
-  for (let tri = 0; tri + 8 < positions.length; tri += 9) {
+  for (let tri = 0; soffits && tri + 8 < bodyFloats; tri += 9) {
     for (const offset of [0, 6, 3]) {
       const idx = tri + offset;
       pitchedColor.setRGB(colors[idx], colors[idx + 1], colors[idx + 2]);
@@ -525,7 +526,7 @@ function addPitchedRoof(out: Buffers, building: SkylineBuilding): void {
       ));
     }
   }
-  for (let index = 0; index < positions.length; index += 3) {
+  for (let index = 0; index < bodyFloats; index += 3) {
     pitchedColor.setRGB(colors[index], colors[index + 1], colors[index + 2]);
     out.index.push(pushVertex(
       out,

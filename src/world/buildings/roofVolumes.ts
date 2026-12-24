@@ -19,7 +19,9 @@
  * it hides a sliver of the subject at most.
  */
 import { pitchedRoofRise, planRoof, PITCHED_EAVE_LIFT } from './roofShape';
+import { ringBounds } from '@/world/geo';
 import type { WorldBuilding } from '@/world/types';
+import { blockRoofHeight, type BlockRoof } from './blockRoofs';
 
 interface Vec3Like { x: number; y: number; z: number }
 
@@ -35,13 +37,29 @@ export interface RoofVolume {
   baseY: number;
   /** From `baseY` to the ridge. */
   height: number;
+  /** A block's roof, which is no prism: the rest is then the box it stands in. */
+  block?: BlockRoof;
 }
 
 /** The roof volume over `building` standing on ground `groundY`, or null when its roof is
  * flat (the collider's top already is the roof). */
 export function roofVolumeFor(building: WorldBuilding, groundY: number): RoofVolume | null {
   const plan = planRoof(building);
-  if (plan.shape === 'flat' || !plan.rect) return null;
+  if (plan.block) {
+    const bounds = ringBounds(plan.block.ring);
+    return {
+      centerX: (bounds.minX + bounds.maxX) / 2,
+      centerZ: (bounds.minZ + bounds.maxZ) / 2,
+      alongX: 1,
+      alongZ: 0,
+      halfLong: (bounds.maxX - bounds.minX) / 2,
+      halfSpan: (bounds.maxZ - bounds.minZ) / 2,
+      baseY: groundY + Math.max(building.height, 0.5),
+      height: PITCHED_EAVE_LIFT + plan.block.rise,
+      block: plan.block,
+    };
+  }
+  if (plan.shape === 'flat' || plan.shape === 'block' || !plan.rect) return null;
   const { rect } = plan;
   // The ridge runs along the rectangle's long side, as buildPitchedRoofData draws it.
   const widthIsLong = rect.halfWidth >= rect.halfDepth;
@@ -56,9 +74,12 @@ export function roofVolumeFor(building: WorldBuilding, groundY: number): RoofVol
     halfLong: widthIsLong ? rect.halfWidth : rect.halfDepth,
     halfSpan,
     baseY: groundY + Math.max(building.height, 0.5),
-    height: PITCHED_EAVE_LIFT + pitchedRoofRise(halfSpan, plan.shape, plan.spire === true),
+    height: PITCHED_EAVE_LIFT + (plan.rise ?? pitchedRoofRise(halfSpan, plan.shape, plan.spire === true)),
   };
 }
+
+/** Metres between two looks along a ray through a block's roof. */
+const BLOCK_RAY_STEP = 0.4;
 
 /**
  * Distance along a ray to where it enters `volume`, or null when it does not within
@@ -96,6 +117,16 @@ export function raycastRoofVolume(
   if (!clip(du, volume.halfLong - ou)) return null;
   if (!clip(-du, volume.halfLong + ou)) return null;
   if (!clip(-dy, oy)) return null;
+  if (volume.block) {
+    if (!clip(dy, volume.height - oy) || !clip(dv, volume.halfSpan - ov) || !clip(-dv, volume.halfSpan + ov)) return null;
+    // Walked in steps: an outline of a dozen slopes has no short answer, and the box above
+    // leaves a few metres of ray over the one or two blocks a sightline crosses.
+    for (let t = enter; t <= exit; t += BLOCK_RAY_STEP) {
+      const surface = blockRoofHeight(volume.block, origin.x + direction.x * t, origin.z + direction.z * t);
+      if (surface !== null && oy + dy * t <= PITCHED_EAVE_LIFT + surface) return t;
+    }
+    return null;
+  }
   // y + slope * v <= height, and y - slope * v <= height: the two pitches.
   if (!clip(dy + slope * dv, volume.height - oy - slope * ov)) return null;
   if (!clip(dy - slope * dv, volume.height - oy + slope * ov)) return null;
@@ -108,6 +139,11 @@ export function raycastRoofVolume(
  * stands on.
  */
 export function roofSurfaceHeight(volume: RoofVolume, x: number, z: number): number | null {
+  if (volume.block) {
+    const over = blockRoofHeight(volume.block, x, z);
+    // The lift is left out at the eaves, as it is under a pitched roof's.
+    return over === null ? null : volume.baseY + over * (volume.height / volume.block.rise);
+  }
   const dx = x - volume.centerX;
   const dz = z - volume.centerZ;
   const u = dx * volume.alongX + dz * volume.alongZ;

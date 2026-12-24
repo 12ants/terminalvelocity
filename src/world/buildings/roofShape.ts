@@ -19,9 +19,11 @@ import { minAreaOrientedRect, polygonArea, type OrientedRect } from '@/world/ori
 import { currentRegion, type Region } from '@/world/region';
 import { stableNumber } from '@/world/terrain/terrain';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
+import { BLOCK_EAVE_DROP, planBlockRoof, type BlockRoof } from './blockRoofs';
 
-export type RoofShape = 'flat' | 'gabled' | 'hipped' | 'skillion' | 'mansard' | 'pyramidal' | 'round';
-export type PitchedRoofShape = Exclude<RoofShape, 'flat'>;
+export type RoofShape = 'flat' | 'gabled' | 'hipped' | 'skillion' | 'mansard' | 'pyramidal' | 'round' | 'block';
+/** The shapes built over the footprint's rectangle. A 'block' follows its outline (blockRoofs.ts). */
+export type PitchedRoofShape = Exclude<RoofShape, 'flat' | 'block'>;
 
 interface RoofPlan {
   shape: RoofShape;
@@ -29,6 +31,10 @@ interface RoofPlan {
   rect: OrientedRect | null;
   /** True when this pyramidal roof is a tall church/landmark spire. */
   spire?: boolean;
+  /** Its height over the walls, where the building says (WorldBuilding.spire). */
+  rise?: number;
+  /** A 'block' roof's own plan; it has no rectangle. */
+  block?: BlockRoof;
 }
 
 /** Linear-space colour, as THREE.Color stores it. */
@@ -46,6 +52,12 @@ export interface PitchedRoofData {
   colors: Float32Array;
   /** Ridge height over the eaves. */
   rise: number;
+  /** Floats of `positions` that are the roof itself. Past them are the boards along its
+   * edges, a few centimetres thick, which only the near tier draws. */
+  bodyFloats: number;
+  /** Whether its undersides are worth drawing far off: under a house's eaves they are, under
+   * a block's, five floors up, they are not. */
+  soffits: boolean;
 }
 
 /** Taller than this is a block, not a house: two storeys and a bit (OMT rounds levels up). */
@@ -168,8 +180,14 @@ export function planRoof(building: WorldBuilding): RoofPlan {
   const flat: RoofPlan = { shape: 'flat', rect: null };
   const ring = building.rings[0];
   if (building.rings.length !== 1 || !ring || ring.length < 3) return flat;
+  if (building.spire) return { shape: 'pyramidal', rect: minAreaOrientedRect(ring), spire: true, rise: building.spire };
   const explicit = explicitRoofShape(building);
   if (explicit === 'flat' || explicit === 'other') return flat;
+
+  if (explicit === null && building.partyEdges && hasBlockRoof(building)) {
+    const block = planBlockRoof(building);
+    if (block) return { shape: 'block', rect: null, block };
+  }
 
   const worship = isWorshipBuilding(building);
   const roundUse = roundRoofUse(building);
@@ -205,7 +223,7 @@ export function planRoof(building: WorldBuilding): RoofPlan {
   if (2 * halfSpan < PITCHED_MIN_SPAN) return flat;
 
   if (explicit !== null) {
-    return { shape: explicit, rect, ...(explicit === 'pyramidal' && worship ? { spire: true } : {}) };
+    return { shape: explicit as PitchedRoofShape, rect, ...(explicit === 'pyramidal' && worship ? { spire: true } : {}) };
   }
   if (worship) {
     return halfLong / halfSpan <= 2
@@ -225,6 +243,19 @@ export function planRoof(building: WorldBuilding): RoofPlan {
       ? 'hipped'
       : 'skillion';
   return { shape, rect };
+}
+
+/** Regions whose old blocks stand under sloping roofs. */
+const BLOCK_ROOF_REGIONS: ReadonlySet<Region> = new Set(['nordic', 'temperate', 'alpine']);
+/** Share of the houses standing wall to wall that have one. The rest were built since. */
+const BLOCK_ROOF_SHARE = 0.85;
+
+function hasBlockRoof(building: WorldBuilding): boolean {
+  return BLOCK_ROOF_REGIONS.has(currentRegion())
+    && !flatRoofedUse(building)
+    && !isWorshipBuilding(building)
+    && !roundRoofUse(building)
+    && stableNumber(`${building.id}:block-roof`) < BLOCK_ROOF_SHARE;
 }
 
 /** Ridge height over the eaves for a roof spanning `2 * halfSpan`. The one formula the drawn
@@ -280,6 +311,10 @@ export function buildPitchedRoofData(input: {
   roofColor: LinearColor;
   gableColor: LinearColor;
   spire?: boolean;
+  /** Ridge height over the eaves, in place of pitchedRoofRise's. */
+  rise?: number;
+  /** Colour of the boards along a gabled or hipped roof's edges. Absent, it has none. */
+  trimColor?: LinearColor;
 }): PitchedRoofData {
   const { rect, shape, wallTop } = input;
   const widthIsLong = rect.halfWidth >= rect.halfDepth;
@@ -289,7 +324,7 @@ export function buildPitchedRoofData(input: {
   const sin = Math.sin(rect.angle);
   const along = widthIsLong ? { x: cos, z: sin } : { x: -sin, z: cos };
   const across = { x: -along.z, z: along.x };
-  const rise = pitchedRoofRise(halfSpan, shape, input.spire === true);
+  const rise = input.rise ?? pitchedRoofRise(halfSpan, shape, input.spire === true);
   const slope = rise / halfSpan;
   const eaveY = wallTop + PITCHED_EAVE_LIFT;
   const ridgeY = eaveY + rise;
@@ -554,7 +589,59 @@ export function buildPitchedRoofData(input: {
     }
   }
 
-  return { ...builder.finish(), rise };
+  const bodyFloats = builder.used();
+  if (input.trimColor && (shape === 'gabled' || shape === 'hipped')) {
+    const trim = input.trimColor;
+    const endU = halfLong + (shape === 'gabled' ? VERGE_OVERHANG : EAVE_OVERHANG);
+    const board = (from: Vec3, to: Vec3, facing: Vec3) => builder.quad(
+      [from[0], from[1] + TRIM_LIP, from[2]], [to[0], to[1] + TRIM_LIP, to[2]],
+      [to[0], to[1] - TRIM_DROP, to[2]], [from[0], from[1] - TRIM_DROP, from[2]],
+      facing, trim,
+    );
+    for (const side of [1, -1]) {
+      const end: Vec3 = [along.x * side, 0, along.z * side];
+      board(fromUV(-endU, side * eaveV, eaveEdgeY), fromUV(endU, side * eaveV, eaveEdgeY), [across.x * side, 0, across.z * side]);
+      if (shape === 'gabled') {
+        for (const half of [1, -1]) board(fromUV(side * endU, 0, ridgeY), fromUV(side * endU, half * eaveV, eaveEdgeY), end);
+      } else {
+        board(fromUV(side * endU, eaveV, eaveEdgeY), fromUV(side * endU, -eaveV, eaveEdgeY), end);
+      }
+    }
+  }
+  return { ...builder.finish(), rise, bodyFloats, soffits: true };
+}
+
+/** The boards along a roof's edges: how far they stand over the tiles, and hang under them. */
+const TRIM_LIP = 0.03;
+const TRIM_DROP = 0.19;
+
+/** The triangles of a block's roof (blockRoofs.ts): a slope or a gable to each wall, and the
+ * deck between them. `triangulate` is the caller's, as this module knows no THREE. */
+export function buildBlockRoofData(input: {
+  roof: BlockRoof;
+  wallTop: number;
+  roofColor: LinearColor;
+  gableColor: LinearColor;
+  triangulate: (ring: readonly LocalPoint[]) => readonly number[][];
+}): PitchedRoofData {
+  const { roof, wallTop, roofColor, gableColor } = input;
+  const { ring, party, eaves, deck } = roof;
+  const eaveY = wallTop + PITCHED_EAVE_LIFT;
+  const deckY = eaveY + roof.rise;
+  const builder = createTriangleBuilder();
+  const up: Vec3 = [0, 1, 0];
+  const at = (point: LocalPoint, y: number): Vec3 => [point.x, y, point.z];
+  for (let index = 0; index < ring.length; index += 1) {
+    const next = (index + 1) % ring.length;
+    if (party[index]) {
+      const outward: Vec3 = [ring[next].z - ring[index].z, 0, ring[index].x - ring[next].x];
+      builder.quad(at(ring[index], wallTop), at(ring[next], wallTop), at(deck[next], deckY), at(deck[index], deckY), outward, gableColor);
+    } else {
+      builder.quad(at(eaves[index], eaveY - BLOCK_EAVE_DROP), at(eaves[next], eaveY - BLOCK_EAVE_DROP), at(deck[next], deckY), at(deck[index], deckY), up, roofColor);
+    }
+  }
+  for (const [a, b, c] of input.triangulate(deck)) builder.triangle(at(deck[a], deckY), at(deck[b], deckY), at(deck[c], deckY), up, roofColor);
+  return { rise: roof.rise, bodyFloats: builder.used(), soffits: false, ...builder.finish() };
 }
 
 type Vec3 = [number, number, number];
@@ -641,6 +728,7 @@ function createTriangleBuilder() {
   };
   return {
     triangle,
+    used: () => used,
     quad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, facing: Vec3, color: LinearColor) {
       triangle(a, b, c, facing, color);
       triangle(a, c, d, facing, color);
