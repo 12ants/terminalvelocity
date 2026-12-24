@@ -49,7 +49,7 @@ function renderedSceneReady(): SceneReady {
 function createRuntime() {
   return createTerminalVelocityRuntime({
     host: document.createElement('div'),
-    onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(), onNearby: vi.fn(),
+    onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
     onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
     onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
     onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onInventory: vi.fn(),
@@ -162,7 +162,7 @@ describe('runtime performance capture readiness', () => {
     const onInventory = vi.fn();
     const runtime = createTerminalVelocityRuntime({
       host: document.createElement('div'),
-      onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(), onNearby: vi.fn(),
+      onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
       onStamina, onPickup, onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
       onInspection: vi.fn(), onCombat, onCombatSound: vi.fn(), onInventory,
@@ -193,7 +193,7 @@ describe('runtime performance capture readiness', () => {
     const initialInventory = [{ item: 'crowbar' as const, count: 1 }, ...Array(11).fill(null)];
     const runtime = createTerminalVelocityRuntime({
       host: document.createElement('div'),
-      onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(), onNearby: vi.fn(),
+      onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
       onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
       onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onInventory: vi.fn(), initialInventory,
@@ -226,7 +226,7 @@ describe('runtime performance capture readiness', () => {
     const initialStamina = { max: 150, collected: [3, 7] };
     const base = {
       host: document.createElement('div'),
-      onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(), onNearby: vi.fn(),
+      onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
       onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
       onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onInventory: vi.fn(),
