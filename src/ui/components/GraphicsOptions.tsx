@@ -64,11 +64,12 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
   const set = (patch: Partial<RenderOptions>) => onUpdate({ ...renderOptions, ...patch });
   return (
     <div className="world-options">
-      <ChoiceRow label="Lighting" hint="ground and pavements: plain, or with sheen and patterns" choices={LIGHTING} value={renderOptions.lighting} onPick={(lighting) => set({ lighting })} />
-      <ChoiceRow label="Lamp light" hint="street lamps' pools, baked into a light map" choices={LAMP_LIGHT} value={renderOptions.lampLight} onPick={(lampLight) => set({ lampLight })} />
-      <ChoiceRow label="Shadows" hint="baked: redrawn when something moves; live: every frame" choices={SHADOWS} value={renderOptions.shadows} onPick={(shadows) => set({ shadows })} />
+      <ChoiceRow info="lighting" label="Lighting" hint="ground and pavements: plain, or with sheen and patterns" choices={LIGHTING} value={renderOptions.lighting} onPick={(lighting) => set({ lighting })} />
+      <ChoiceRow info="lampLight" label="Lamp light" hint="street lamps' pools, baked into a light map" choices={LAMP_LIGHT} value={renderOptions.lampLight} onPick={(lampLight) => set({ lampLight })} />
+      <ChoiceRow info="shadows" label="Shadows" hint="baked: redrawn when something moves; live: every frame" choices={SHADOWS} value={renderOptions.shadows} onPick={(shadows) => set({ shadows })} />
       {renderOptions.shadows !== 'off' ? (
         <ChoiceRow
+          info="shadowResolution"
           label="Shadow detail"
           hint={renderOptions.retro ? 'the PS2 look always draws the smallest' : 'the shadow map’s size and reach'}
           choices={SHADOW_RESOLUTION}
@@ -76,12 +77,13 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
           onPick={(shadowResolution) => set({ shadowResolution })}
         />
       ) : null}
-      <ChoiceRow label="Draw distance" hint="how far the city is seen, and where the fog closes" choices={DISTANCES} value={renderOptions.drawDistance} onPick={(drawDistance) => set({ drawDistance })} />
-      <ChoiceRow label="Detail distance" hint="lamps, benches and signs along the streets" choices={DISTANCES} value={renderOptions.detailDistance} onPick={(detailDistance) => set({ detailDistance })} />
-      <ChoiceRow label="Full facades" hint="how much of that the buildings are drawn in full" choices={DISTANCES} value={renderOptions.facadeDistance} onPick={(facadeDistance) => set({ facadeDistance })} />
-      <ChoiceRow label="Distant buildings" hint="each one's own windows and shop, or a plain grid" choices={DISTANT} value={renderOptions.distantBuildings} onPick={(distantBuildings) => set({ distantBuildings })} />
-      <ChoiceRow label="Ground detail" hint="hills grid: 64m, 16/32m, 8/16m or 4/8m; reloads the place" choices={GROUND} value={renderOptions.groundDetail} onPick={(groundDetail) => set({ groundDetail })} />
+      <ChoiceRow info="drawDistance" label="Draw distance" hint="how far the city is seen, and where the fog closes" choices={DISTANCES} value={renderOptions.drawDistance} onPick={(drawDistance) => set({ drawDistance })} />
+      <ChoiceRow info="detailDistance" label="Detail distance" hint="lamps, benches and signs along the streets" choices={DISTANCES} value={renderOptions.detailDistance} onPick={(detailDistance) => set({ detailDistance })} />
+      <ChoiceRow info="facadeDistance" label="Full facades" hint="how much of that the buildings are drawn in full" choices={DISTANCES} value={renderOptions.facadeDistance} onPick={(facadeDistance) => set({ facadeDistance })} />
+      <ChoiceRow info="distantBuildings" label="Distant buildings" hint="each one's own windows and shop, or a plain grid" choices={DISTANT} value={renderOptions.distantBuildings} onPick={(distantBuildings) => set({ distantBuildings })} />
+      <ChoiceRow info="groundDetail" label="Ground detail" hint="hills grid: 64m, 16/32m, 8/16m or 4/8m; reloads the place" choices={GROUND} value={renderOptions.groundDetail} onPick={(groundDetail) => set({ groundDetail })} />
       <ChoiceRow
+        info="props"
         label="Props"
         hint="benches and bins along the streets"
         choices={PROPS}
@@ -89,11 +91,11 @@ export function GraphicsOptions({ renderOptions, onUpdate }: {
         onPick={(props) => set(props === 'none' ? { streetFurniture: false } : { streetFurniture: true, propDensity: props })}
       />
       {renderOptions.streetFurniture ? (
-        <ChoiceRow label="Artworks" hint="how elaborate the sculptures at the map’s art points are" choices={ARTWORKS} value={renderOptions.artworks} onPick={(artworks) => set({ artworks })} />
+        <ChoiceRow info="artworks" label="Artworks" hint="how elaborate the sculptures at the map’s art points are" choices={ARTWORKS} value={renderOptions.artworks} onPick={(artworks) => set({ artworks })} />
       ) : null}
-      <ChoiceRow label="Resolution" hint={renderOptions.autoQuality ? 'auto follows the frame rate' : 'auto is 100% with automatic quality off'} choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
-      <ChoiceRow label="Antialiasing" hint="FXAA: a cheap blur on edges; MSAA: sampled edges, sharper and costlier" choices={ANTIALIAS} value={renderOptions.antialias} onPick={(antialias) => set({ antialias })} />
-      <ChoiceRow label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />
+      <ChoiceRow info="resolution" label="Resolution" hint={renderOptions.autoQuality ? 'auto follows the frame rate' : 'auto is 100% with automatic quality off'} choices={RESOLUTION} value={renderOptions.resolution} onPick={(resolution) => set({ resolution })} />
+      <ChoiceRow info="antialias" label="Antialiasing" hint="FXAA: a cheap blur on edges; MSAA: sampled edges, sharper and costlier" choices={ANTIALIAS} value={renderOptions.antialias} onPick={(antialias) => set({ antialias })} />
+      <ChoiceRow info="celShaded" label="Cell shading" hint="toon-style lighting with hard edges" choices={CEL_SHADED} value={renderOptions.celShaded ? 'on' : 'off'} onPick={(celShaded) => set({ celShaded: celShaded === 'on' })} />
     </div>
   );
 }

@@ -243,6 +243,28 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .world-choice { display: grid; gap: 5px; }
 .world-choice-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: #cbd3ce; font: 600 10px/1.2 ui-monospace, monospace; }
 .world-choice-label small { color: #87948e; font: 500 9px/1.2 ui-monospace, monospace; }
+.world-choice-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.setting-row-main { display: flex; align-items: center; gap: 4px; }
+.setting-row-main > :first-child { flex: 1; min-width: 0; }
+.world-panel > .setting-row + .setting-row, .world-panel > .setting-row + .render-options { margin-top: 6px; }
+/* The symbol beside a setting: how much it costs as bars, and the way to the explanation. */
+.setting-info { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 5px; min-width: 40px; min-height: 26px; padding: 0 4px; border: 0; color: var(--game-ui-muted); background: none; cursor: pointer; }
+.setting-info:hover, .setting-info[aria-expanded="true"] { color: var(--game-ui-text); }
+.impact-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 10px; }
+.impact-bars i { width: 3px; height: 4px; background: rgba(255,255,255,.2); }
+.impact-bars i:nth-child(2) { height: 7px; }
+.impact-bars i:nth-child(3) { height: 10px; }
+.impact-low .lit { background: #7fe09b; }
+.impact-medium .lit { background: #f2c14e; }
+.impact-high .lit { background: #ff765f; }
+.setting-note { margin: 4px 0 6px; padding: 9px 10px; border-left: 2px solid var(--game-ui-border); background: rgba(255,255,255,.05); color: var(--game-ui-text); font: 500 12px/1.5 system-ui, sans-serif; }
+.setting-note p { margin: 0; }
+.setting-note p + p { margin-top: 6px; }
+.world-panel > .setting-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 14px 0 0; color: var(--game-ui-text); font: 600 10px/1.2 ui-monospace, monospace; }
+.setting-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.setting-legend small { flex-basis: 100%; color: var(--game-ui-muted); font: 500 10px/1.4 ui-monospace, monospace; }
+/* The menu's own switches cost nothing, and its column is too narrow to spend on saying so. */
+.game-menu .impact-none { display: none; }
 .choice-switch { display: grid; gap: 6px; }
 .choice-switch button { min-width: 0; padding: 9px 2px; border: 1px solid #36413f; border-radius: 4px; color: #aeb9b3; background: #202928; cursor: pointer; font: 700 9px/1 ui-monospace, monospace; }
 .model-library { display: grid; gap: 6px; }
@@ -253,6 +275,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .model-library-note { margin: 0; color: #87948e; font: 600 9px/1.45 ui-monospace, monospace; }
 .model-library-note code { color: #a9b6af; }
 .render-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* A row that carries an info symbol takes the full width: half of it has no room for one. */
+.render-options > .setting-row { grid-column: 1 / -1; }
 .render-option { display: flex; align-items: center; justify-content: space-between; padding: 8px 9px; border: 1px solid #303a38; border-radius: 4px; color: #cbd3ce; font: 600 10px/1 ui-monospace, monospace; }
 .render-option button { min-width: 42px; padding: 5px 7px; border: 0; border-radius: 3px; color: #101817; background: #7fe09b; cursor: pointer; font: 700 9px/1 ui-monospace, monospace; }
 .render-option button[aria-checked="false"] { color: #aab6af; background: #293231; }
@@ -985,6 +1009,7 @@ button:focus-visible,
   .panel-heading button, .source-switch button, .quality-switch button,
   .camera-switch button, .render-option button, .btn-close, .preset-btn { min-width: 44px; min-height: 44px; }
   .choice-switch button { min-height: 44px; }
+  .setting-info { min-width: 48px; min-height: 40px; }
   .world-panel {
     top: auto; right: 0; bottom: 0; left: 0; width: 100%;
     max-height: min(78dvh, calc(100dvh - env(safe-area-inset-top) - 56px));

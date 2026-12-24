@@ -110,6 +110,8 @@ import { START_MODE_VEHICLE, START_MODES, type StartMode } from '@/game/startMod
 import { markStraightToIntro, takeStraightToIntro } from '@/game/titleScreen';
 import { WorldOptions } from '@/ui/components/WorldOptions';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
+import { ImpactBars } from '@/ui/components/ImpactBars';
+import { SettingRow } from '@/ui/components/SettingRow';
 import { LookOptions } from '@/ui/components/LookOptions';
 import { CAMP_ENABLED, HORSE_ENABLED } from '@/game/features';
 import { StaminaHud } from '@/ui/components/StaminaHud';
@@ -1755,78 +1757,96 @@ export default function App() {
             <div><small>SETTINGS</small><h2>World &amp; camera</h2></div>
             <button onClick={closeOverlay} aria-label="Close world settings"><Icon name="close" size={18} /></button>
           </div>
+          <p className="setting-legend">
+            <span><ImpactBars impact="low" />small</span>
+            <span><ImpactBars impact="medium" />medium</span>
+            <span><ImpactBars impact="high" />large</span>
+            <small>How much a setting affects the speed of the game. Press the symbol beside one to read more. The figures come from a test computer, so your device will differ.</small>
+          </p>
           <h3 className="render-section-title"><Icon name="camera" size={12} />Camera</h3>
-          <div className="camera-switch" role="group" aria-label="Camera mode">
-            {CAMERA_MODES.map((value) => (
-              <button
-                key={value}
-                aria-pressed={cameraMode === value}
-                onClick={() => chooseCamera(value)}
-              >
-                {CAMERA_LABELS[value]}
-              </button>
-            ))}
-          </div>
+          <SettingRow info="cameraMode" label="Camera mode">
+            <div className="camera-switch" role="group" aria-label="Camera mode">
+              {CAMERA_MODES.map((value) => (
+                <button
+                  key={value}
+                  aria-pressed={cameraMode === value}
+                  onClick={() => chooseCamera(value)}
+                >
+                  {CAMERA_LABELS[value]}
+                </button>
+              ))}
+            </div>
+          </SettingRow>
           <div className="render-options">
             {/* One dial per row, each a transform on whichever body rig is active — see
                 cameraSettings.ts for why these are relative rather than absolute metres.
                 Each input spreads its own bounds, so a slider cannot offer a value
                 normalizeCameraSettings would clamp away. */}
-            <label className="render-slider">
-              <span>Distance</span>
-              <input
-                type="range"
-                aria-label="Camera distance"
-                {...CAMERA_SETTING_BOUNDS.distance}
-                value={camera.distance}
-                onChange={(event) => updateCamera({ distance: Number(event.target.value) })}
-              />
-              <output>{camera.distance.toFixed(2)}x</output>
-            </label>
-            <label className="render-slider">
-              <span>Pitch</span>
-              <input
-                type="range"
-                aria-label="Camera pitch"
-                {...CAMERA_SETTING_BOUNDS.pitch}
-                value={camera.pitch}
-                onChange={(event) => updateCamera({ pitch: Number(event.target.value) })}
-              />
-              <output>{camera.pitch > 0 ? `+${camera.pitch}` : camera.pitch}&deg;</output>
-            </label>
-            <label className="render-slider">
-              <span>Response</span>
-              <input
-                type="range"
-                aria-label="Camera responsiveness"
-                {...CAMERA_SETTING_BOUNDS.responsiveness}
-                value={camera.responsiveness}
-                onChange={(event) => updateCamera({ responsiveness: Number(event.target.value) })}
-              />
-              <output>{Math.round(camera.responsiveness * 100)}%</output>
-            </label>
-            <label className="render-slider">
-              <span>Field of view</span>
-              <input
-                type="range"
-                aria-label="Camera field of view"
-                {...CAMERA_SETTING_BOUNDS.fov}
-                value={camera.fov}
-                onChange={(event) => updateCamera({ fov: Number(event.target.value) })}
-              />
-              <output>{camera.fov}&deg;</output>
-            </label>
-            <label className="render-slider">
-              <span>Speed effects</span>
-              <input
-                type="range"
-                aria-label="Camera speed effects"
-                {...CAMERA_SETTING_BOUNDS.speedEffects}
-                value={camera.speedEffects}
-                onChange={(event) => updateCamera({ speedEffects: Number(event.target.value) })}
-              />
-              <output>{Math.round(camera.speedEffects * 100)}%</output>
-            </label>
+            <SettingRow info="cameraDistance" label="Distance">
+              <label className="render-slider">
+                <span>Distance</span>
+                <input
+                  type="range"
+                  aria-label="Camera distance"
+                  {...CAMERA_SETTING_BOUNDS.distance}
+                  value={camera.distance}
+                  onChange={(event) => updateCamera({ distance: Number(event.target.value) })}
+                />
+                <output>{camera.distance.toFixed(2)}x</output>
+              </label>
+            </SettingRow>
+            <SettingRow info="cameraPitch" label="Pitch">
+              <label className="render-slider">
+                <span>Pitch</span>
+                <input
+                  type="range"
+                  aria-label="Camera pitch"
+                  {...CAMERA_SETTING_BOUNDS.pitch}
+                  value={camera.pitch}
+                  onChange={(event) => updateCamera({ pitch: Number(event.target.value) })}
+                />
+                <output>{camera.pitch > 0 ? `+${camera.pitch}` : camera.pitch}&deg;</output>
+              </label>
+            </SettingRow>
+            <SettingRow info="cameraResponse" label="Response">
+              <label className="render-slider">
+                <span>Response</span>
+                <input
+                  type="range"
+                  aria-label="Camera responsiveness"
+                  {...CAMERA_SETTING_BOUNDS.responsiveness}
+                  value={camera.responsiveness}
+                  onChange={(event) => updateCamera({ responsiveness: Number(event.target.value) })}
+                />
+                <output>{Math.round(camera.responsiveness * 100)}%</output>
+              </label>
+            </SettingRow>
+            <SettingRow info="cameraFov" label="Field of view">
+              <label className="render-slider">
+                <span>Field of view</span>
+                <input
+                  type="range"
+                  aria-label="Camera field of view"
+                  {...CAMERA_SETTING_BOUNDS.fov}
+                  value={camera.fov}
+                  onChange={(event) => updateCamera({ fov: Number(event.target.value) })}
+                />
+                <output>{camera.fov}&deg;</output>
+              </label>
+            </SettingRow>
+            <SettingRow info="cameraSpeedEffects" label="Speed effects">
+              <label className="render-slider">
+                <span>Speed effects</span>
+                <input
+                  type="range"
+                  aria-label="Camera speed effects"
+                  {...CAMERA_SETTING_BOUNDS.speedEffects}
+                  value={camera.speedEffects}
+                  onChange={(event) => updateCamera({ speedEffects: Number(event.target.value) })}
+                />
+                <output>{Math.round(camera.speedEffects * 100)}%</output>
+              </label>
+            </SettingRow>
             <div className="render-option">
               <span>Camera defaults</span>
               <button
@@ -1840,70 +1860,86 @@ export default function App() {
             </div>
           </div>
           <h3 className="render-section-title"><Icon name="sun" size={12} />Sky</h3>
-          <div className="render-option">
-            <span>Cycle time of day</span>
-            <button
-              role="switch"
-              aria-label="Cycle time of day automatically"
-              aria-checked={settings.autoTimeOfDay}
-              onClick={() => updateSettings({ autoTimeOfDay: !settings.autoTimeOfDay })}
-            >
-              {settings.autoTimeOfDay ? 'On' : 'Off'}
-            </button>
-          </div>
-          <div className="render-option">
-            <span>Time of day</span>
-            <span className="time-of-day-readout">{formatClock(timeOfDay)}</span>
-          </div>
+          <SettingRow info="autoTimeOfDay" label="Cycle time of day">
+            <div className="render-option">
+              <span>Cycle time of day</span>
+              <button
+                role="switch"
+                aria-label="Cycle time of day automatically"
+                aria-checked={settings.autoTimeOfDay}
+                onClick={() => updateSettings({ autoTimeOfDay: !settings.autoTimeOfDay })}
+              >
+                {settings.autoTimeOfDay ? 'On' : 'Off'}
+              </button>
+            </div>
+          </SettingRow>
+          <SettingRow info="timeOfDay" label="Time of day">
+            <div className="render-option">
+              <span>Time of day</span>
+              <span className="time-of-day-readout">{formatClock(timeOfDay)}</span>
+            </div>
+          </SettingRow>
           <h3 className="render-section-title"><Icon name="pin" size={12} />On screen</h3>
-          <div className="render-option">
-            <span>Nearby areas &amp; POIs</span>
-            <button role="switch" aria-label="Show nearby information" aria-checked={showNearby} onClick={() => updateSettings({ showNearby: !showNearby })}>{showNearby ? 'On' : 'Off'}</button>
-          </div>
-          <div className="render-option">
-            <span>Frame rate</span>
-            <button role="switch" aria-label="Show frame rate" aria-checked={settings.showFrameRate} onClick={() => updateSettings({ showFrameRate: !settings.showFrameRate })}>{settings.showFrameRate ? 'On' : 'Off'}</button>
-          </div>
-          <div className="render-option">
-            <span>SMS &amp; message toasts</span>
-            <button role="switch" aria-label="Show SMS and message toasts" aria-checked={settings.showSmsToast} onClick={() => updateSettings({ showSmsToast: !settings.showSmsToast })}>{settings.showSmsToast ? 'On' : 'Off'}</button>
-          </div>
+          <SettingRow info="showNearby" label="Nearby areas and POIs">
+            <div className="render-option">
+              <span>Nearby areas &amp; POIs</span>
+              <button role="switch" aria-label="Show nearby information" aria-checked={showNearby} onClick={() => updateSettings({ showNearby: !showNearby })}>{showNearby ? 'On' : 'Off'}</button>
+            </div>
+          </SettingRow>
+          <SettingRow info="showFrameRate" label="Frame rate">
+            <div className="render-option">
+              <span>Frame rate</span>
+              <button role="switch" aria-label="Show frame rate" aria-checked={settings.showFrameRate} onClick={() => updateSettings({ showFrameRate: !settings.showFrameRate })}>{settings.showFrameRate ? 'On' : 'Off'}</button>
+            </div>
+          </SettingRow>
+          <SettingRow info="showSmsToast" label="SMS and message toasts">
+            <div className="render-option">
+              <span>SMS &amp; message toasts</span>
+              <button role="switch" aria-label="Show SMS and message toasts" aria-checked={settings.showSmsToast} onClick={() => updateSettings({ showSmsToast: !settings.showSmsToast })}>{settings.showSmsToast ? 'On' : 'Off'}</button>
+            </div>
+          </SettingRow>
           <h3 className="render-section-title"><Icon name="gauge" size={12} />Quality</h3>
-          <div className="render-option auto-quality">
-            <span>Automatic quality<small>lowers the detail below while the game runs slowly, and raises it again</small></span>
-            <button
-              role="switch"
-              aria-label="Automatic quality"
-              aria-checked={renderOptions.autoQuality}
-              onClick={() => updateRenderOptions({ ...renderOptions, autoQuality: !renderOptions.autoQuality })}
-            >
-              {renderOptions.autoQuality ? 'On' : 'Off'}
-            </button>
-          </div>
+          <SettingRow info="autoQuality" label="Automatic quality">
+            <div className="render-option auto-quality">
+              <span>Automatic quality<small>lowers the detail below while the game runs slowly, and raises it again</small></span>
+              <button
+                role="switch"
+                aria-label="Automatic quality"
+                aria-checked={renderOptions.autoQuality}
+                onClick={() => updateRenderOptions({ ...renderOptions, autoQuality: !renderOptions.autoQuality })}
+              >
+                {renderOptions.autoQuality ? 'On' : 'Off'}
+              </button>
+            </div>
+          </SettingRow>
           {/* A tier is a preset: pressing one sets every option below it, and changing one
               afterwards shows Custom, which is a state rather than a button to press. */}
-          <div className="quality-switch" role="group" aria-label="Render quality">
-            {QUALITIES.map(({ value, label }) => (
-              <button key={value} aria-pressed={renderOptions.quality === value && matchesQualityPreset(renderOptions)}
-                onClick={() => updateRenderOptions(applyQualityPreset(renderOptions, value))}>
-                {label}
-              </button>
-            ))}
-            <button type="button" disabled aria-pressed={!matchesQualityPreset(renderOptions)}>Custom</button>
-          </div>
+          <SettingRow info="quality" label="Render quality">
+            <div className="quality-switch" role="group" aria-label="Render quality">
+              {QUALITIES.map(({ value, label }) => (
+                <button key={value} aria-pressed={renderOptions.quality === value && matchesQualityPreset(renderOptions)}
+                  onClick={() => updateRenderOptions(applyQualityPreset(renderOptions, value))}>
+                  {label}
+                </button>
+              ))}
+              <button type="button" disabled aria-pressed={!matchesQualityPreset(renderOptions)}>Custom</button>
+            </div>
+          </SettingRow>
           <div className="render-options">
             {QUALITY_OPTIONS.map(({ key, label }) => (
-              <div className="render-option" key={key}>
-                <span>{label}</span>
-                <button
-                  role="switch"
-                  aria-label={label}
-                  aria-checked={renderOptions[key]}
-                  onClick={() => updateRenderOptions({ ...renderOptions, [key]: !renderOptions[key] })}
-                >
-                  {renderOptions[key] ? 'On' : 'Off'}
-                </button>
-              </div>
+              <SettingRow info={key} label={label} key={key}>
+                <div className="render-option">
+                  <span>{label}</span>
+                  <button
+                    role="switch"
+                    aria-label={label}
+                    aria-checked={renderOptions[key]}
+                    onClick={() => updateRenderOptions({ ...renderOptions, [key]: !renderOptions[key] })}
+                  >
+                    {renderOptions[key] ? 'On' : 'Off'}
+                  </button>
+                </div>
+              </SettingRow>
             ))}
           </div>
           <h3 className="render-section-title"><Icon name="gauge" size={12} />Graphics</h3>
@@ -1913,34 +1949,40 @@ export default function App() {
           <h3 className="render-section-title"><Icon name="map" size={12} />World</h3>
           <WorldOptions renderOptions={renderOptions} onUpdate={updateRenderOptions} />
           <h3 className="render-section-title"><Icon name="settings" size={12} />Game</h3>
-          <div className="render-option">
-            <span>Sound effects</span>
-            <button
-              role="switch"
-              aria-label="Sound effects"
-              aria-checked={settings.soundEffects}
-              onClick={() => updateSettings({ soundEffects: !settings.soundEffects })}
-            >
-              {settings.soundEffects ? 'On' : 'Off'}
-            </button>
-          </div>
-          <div className="render-option">
-            <span>Enemies</span>
-            <button role="switch" aria-label="Enemies" aria-checked={settings.enemies} onClick={toggleEnemies}>
-              {settings.enemies ? 'On' : 'Off'}
-            </button>
-          </div>
-          <div className="render-option">
-            <span>Developer mode</span>
-            <button
-              role="switch"
-              aria-label="Developer mode"
-              aria-checked={devMode}
-              onClick={toggleDevMode}
-            >
-              {devMode ? 'On' : 'Off'}
-            </button>
-          </div>
+          <SettingRow info="soundEffects" label="Sound effects">
+            <div className="render-option">
+              <span>Sound effects</span>
+              <button
+                role="switch"
+                aria-label="Sound effects"
+                aria-checked={settings.soundEffects}
+                onClick={() => updateSettings({ soundEffects: !settings.soundEffects })}
+              >
+                {settings.soundEffects ? 'On' : 'Off'}
+              </button>
+            </div>
+          </SettingRow>
+          <SettingRow info="enemies" label="Enemies">
+            <div className="render-option">
+              <span>Enemies</span>
+              <button role="switch" aria-label="Enemies" aria-checked={settings.enemies} onClick={toggleEnemies}>
+                {settings.enemies ? 'On' : 'Off'}
+              </button>
+            </div>
+          </SettingRow>
+          <SettingRow info="devMode" label="Developer mode">
+            <div className="render-option">
+              <span>Developer mode</span>
+              <button
+                role="switch"
+                aria-label="Developer mode"
+                aria-checked={devMode}
+                onClick={toggleDevMode}
+              >
+                {devMode ? 'On' : 'Off'}
+              </button>
+            </div>
+          </SettingRow>
           <div className="render-option">
             <span>Reset all settings and restart</span>
             <button type="button" aria-label="Reset all settings and restart" onClick={() => setResetConfirmOpen(true)}>
