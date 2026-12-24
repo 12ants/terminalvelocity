@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gotoWorldReady } from './worldReady';
+import { gotoWorldReady, openSettings } from './worldReady';
 
 /** The drawing buffer's height and the canvas's upscaling, which is the PS2 look as the
  * page actually draws it. */
@@ -23,7 +23,7 @@ test('draws the PS2 look in 448 lines and keeps it there', async ({ page }) => {
   expect(await frame(page)).toEqual({ height: 448, imageRendering: 'pixelated' });
 
   await page.keyboard.press('z');
-  await page.getByRole('button', { name: 'World settings' }).click();
+  await openSettings(page, 'Graphics');
   const retro = page.getByRole('switch', { name: 'PS2 look' });
   await retro.click();
   await expect(retro).toHaveAttribute('aria-checked', 'false');

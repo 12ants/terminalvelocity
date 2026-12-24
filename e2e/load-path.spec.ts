@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gotoWorldReady } from './worldReady';
+import { gotoWorldReady, openSettings } from './worldReady';
 
 /** Every URL the page asks for, in order, from before the first navigation. */
 function recordRequests(page: Page): string[] {
@@ -49,7 +49,7 @@ test('a load at Hills 0 fetches no ground, and turning Hills up brings it back u
   expect(requests.filter((url) => /worldcache\/elevation\/|\.ground-|mapterhorn/.test(url))).toEqual([]);
 
   await page.keyboard.press('z');
-  await page.getByRole('button', { name: 'World settings' }).click();
+  await openSettings(page, 'World');
   await page.getByRole('group', { name: 'Hills' }).getByRole('button', { name: 'Real' }).click();
 
   // The start stands some 31m over the sea on the surveyed ground; the snapshot loaded

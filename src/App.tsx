@@ -7,11 +7,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createTerminalVelocityRuntime, type CameraMode, type InspectionHit, type TerminalVelocityRuntime, type PlayerMode, type RuntimeStatus } from '@/game/terminalVelocityRuntime';
 import type { WorldSource } from '@/world/types';
-import { applyQualityPreset, GRASS_AVAILABLE, loadRenderOptions, matchesQualityPreset, saveRenderOptions, type RenderOptions, type RenderQuality } from '@/world/render/renderOptions';
+import { loadRenderOptions, saveRenderOptions, type RenderOptions } from '@/world/render/renderOptions';
 import { advanceTimeOfDay } from '@/world/render/timeOfDay';
-import { dayCharacter, type WeatherChoice } from '@/world/render/weather';
+import { dayCharacter } from '@/world/render/weather';
 import { loadUserSettings, saveUserSettings, type UserSettings } from '@/game/userSettings';
-import { CAMERA_LABELS, CAMERA_MODES, nextCameraMode } from '@/game/camera/cameraModes';
+import { nextCameraMode } from '@/game/camera/cameraModes';
 import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
 import { createRadio, type Radio } from '@/game/audio/radio';
 import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel, type RadioStationId } from '@/game/audio/radioStations';
@@ -22,9 +22,7 @@ import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { Icon } from '@/ui/components/Icon';
 import { readHintPrompt } from '@/ui/hintPrompt';
 import { ControlLegend } from '@/ui/components/ControlLegend';
-import {
-  CAMERA_SETTING_BOUNDS, DEFAULT_CAMERA_SETTINGS, isDefaultCameraSettings, type CameraSettings,
-} from '@/game/camera/cameraSettings';
+import type { CameraSettings } from '@/game/camera/cameraSettings';
 import { FrameRate } from '@/ui/components/FrameRate';
 import { HudReadout } from '@/ui/components/HudReadout';
 import { HudAnnounce } from '@/ui/components/HudAnnounce';
@@ -32,7 +30,6 @@ import { HudPlaceTags } from '@/ui/components/HudPlaceTags';
 import { HudSpeech, type SpeechLine } from '@/ui/components/HudSpeech';
 import { HudNotice, type HudNoticeLine } from '@/ui/components/HudNotice';
 import { TimeOfDayBar } from '@/ui/components/TimeOfDayBar';
-import { formatClock } from '@/game/formatClock';
 // Both overlays pull in maplibre-gl, which the rest of the game never touches — the
 // renderer only ever consumes vector tiles as data (see README "Where the world comes
 // from"). Deferring the import keeps that ~200kB out of the bundle the player waits on
@@ -46,7 +43,8 @@ import { lngLatToLocal } from '@/world/geo';
 import { WorldInspectorPanel } from '@/ui/components/WorldInspectorPanel';
 import { WorldLoading } from '@/ui/components/WorldLoading';
 import { useHudVisibility } from '@/ui/hooks/useHudVisibility';
-import { useOverlayController } from '@/ui/hooks/useOverlayController';
+import { coversGame, useOverlayController } from '@/ui/hooks/useOverlayController';
+import { useOutsidePress } from '@/ui/hooks/useOutsidePress';
 import { useFullscreen } from '@/ui/hooks/useFullscreen';
 import { usePointerFocusRelease } from '@/ui/hooks/usePointerFocusRelease';
 import { HudActions } from '@/ui/components/HudActions';
@@ -104,6 +102,7 @@ import {
   AUTOSAVE_INTERVAL_MS, clearResume, loadAutosave, loadSaveSlots, prepareLoad, readResume, writeAutosave,
   writeResume, writeSaveSlot, type SavedGame,
 } from '@/game/saveGame';
+import { SettingsPanel, type SettingsTab } from '@/ui/components/SettingsPanel';
 import { SpeedTest } from '@/ui/components/SpeedTest';
 import { ResetConfirmDialog } from '@/ui/components/ResetConfirmDialog';
 import { DriverDialogue, type DriverChoice } from '@/ui/components/DriverDialogue';
@@ -111,12 +110,6 @@ import { OPENING_RELEASE_CAMERA, RIDING_HINT } from '@/game/camera/openingCinema
 import { TitleScreen } from '@/ui/components/StartScreen';
 import { START_MODE_VEHICLE, START_MODES, type StartMode } from '@/game/startModes';
 import { keepRadioOn, markStraightToIntro, takeStraightToIntro, wasRadioOn } from '@/game/titleScreen';
-import { WorldOptions } from '@/ui/components/WorldOptions';
-import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
-import { ImpactBars } from '@/ui/components/ImpactBars';
-import { ChoiceRow, type Choice } from '@/ui/components/ChoiceRow';
-import { SettingRow } from '@/ui/components/SettingRow';
-import { LookOptions } from '@/ui/components/LookOptions';
 import { CAMP_ENABLED, HORSE_ENABLED } from '@/game/features';
 import { StaminaHud } from '@/ui/components/StaminaHud';
 import { CombatHud } from '@/ui/components/CombatHud';
@@ -144,38 +137,12 @@ const ZEN_HIDDEN_HINTS: ReadonlySet<string> = new Set([RIDING_HINT]);
  * up while one is, named by the rest. */
 /** The clock a new game starts at: 00:01, in the hours timeOfDay is kept in. */
 const NEW_GAME_CLOCK_HOURS = 1 / 60;
-const WEATHER_LABELS: Choice<WeatherChoice>[] = [
-  { value: 'changing', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'fair', label: 'Fair' },
-  { value: 'cloudy', label: 'Cloudy' }, { value: 'mist', label: 'Mist' }, { value: 'overcast', label: 'Overcast' },
-  { value: 'rain', label: 'Rain' }, { value: 'clearing', label: 'After rain' },
-];
 /** How long NEW GAME holds black before the picture fades in. */
 const NEW_GAME_BLACK_HOLD_MS = 4000;
 const INTERACT_HINT_PREFIX = 'E · ';
 /** What E does on foot, as the key legend names it. */
 const FOOT_INTERACT_LABEL = HORSE_ENABLED ? 'ENTER CAR / MOUNT HORSE' : 'ENTER CAR';
 
-const QUALITIES: Array<{ value: RenderQuality; label: string }> = [
-  { value: 'performance', label: 'Performance' },
-  { value: 'balanced', label: 'Balanced' },
-  { value: 'high', label: 'High' },
-];
-// Quality tier, camera mode, time of day and what the world is generated from are the
-// player surface — visible on every load. Physics wireframe, the performance monitor and
-// game log, per-surface toggles and the terrain sliders are developer tools and only
-// render in dev mode (see devMode.ts).
-const QUALITY_OPTIONS: Array<{
-  key: keyof Pick<RenderOptions, 'retro' | 'cinematicMaterials' | 'streetLights' | 'facadeDetails' | 'groundPatterns' | 'grass'>;
-  label: string;
-}> = [
-  { key: 'retro', label: 'PS2 look' },
-  { key: 'cinematicMaterials', label: 'Cinematic materials' },
-  { key: 'streetLights', label: 'Street lights' },
-  { key: 'facadeDetails', label: 'Facade details' },
-  { key: 'groundPatterns', label: 'Ground patterns' },
-  // Switched off for now (GRASS_AVAILABLE): no switch for what cannot be had.
-  ...(GRASS_AVAILABLE ? [{ key: 'grass' as const, label: 'Grass' }] : []),
-];
 // The story projects evaluated live by item 11's engine. Just terminalvelocity-opening for now —
 // a second authored project (e.g. item 15's stable quest) would simply join this array.
 /** How long a load's resume waits for the opening ride to be leavable: a few seconds, far
@@ -257,7 +224,6 @@ export default function App() {
   const [area, setArea] = useState<string | null>(null);
   const cameraMode = settings.cameraMode;
   const camera = settings.camera;
-  const cameraIsDefault = isDefaultCameraSettings(camera);
   const blobControlScheme = settings.blobControlScheme;
   const timeOfDay = settings.timeOfDay;
   const showNearby = settings.showNearby;
@@ -268,6 +234,10 @@ export default function App() {
   // Mirrors of state read inside the mount-only keydown effect below, which would
   // otherwise close over stale values — refs always read fresh regardless of when
   // the closure was created.
+  const phoneOpenRef = useRef(false);
+  const inspectorEnabledRef = useRef(false);
+  /** Past the title and the opening film, where there is a game to have a menu over. */
+  const inPlayRef = useRef(false);
   const cameraModeRef = useRef(cameraMode);
   const blobControlSchemeRef = useRef(blobControlScheme);
   const showDevPerfRef = useRef(showDevPerf);
@@ -685,8 +655,7 @@ export default function App() {
   }, []);
   const { activeOverlay, open: openOverlay, close: closeOverlay, toggle: toggleOverlay } =
     useOverlayController(releaseInput);
-  const worldDialogRef = useRef<HTMLElement>(null);
-  useDialogFocus(worldDialogRef, closeOverlay, activeOverlay === 'world');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('game');
   const devDialogRef = useRef<HTMLElement>(null);
   useDialogFocus(devDialogRef, closeOverlay, activeOverlay === 'dev');
 
@@ -1127,8 +1096,11 @@ export default function App() {
         setInspectorEnabled((enabled) => !enabled);
       }
       if (event.key === 'Escape') {
-        setInspectorEnabled(false);
-        setPhoneOpen(false);
+        // One press, one thing, the topmost first; with nothing to close it is the menu's key.
+        if (event.defaultPrevented) return;
+        if (phoneOpenRef.current) setPhoneOpen(false);
+        else if (inspectorEnabledRef.current) setInspectorEnabled(false);
+        else if (inPlayRef.current) toggleOverlay('hud');
         return;
       }
       if (key === 'b') {
@@ -1214,8 +1186,9 @@ export default function App() {
   useEffect(() => {
     // The title screen too: nothing holds the player behind it now the intro waits for
     // NEW GAME, and a key meant for the menu walked them off the kerb.
-    runtimeRef.current?.setInputPaused(activeOverlay !== null || (titleOpen && !resume));
-  }, [activeOverlay, titleOpen, resume]);
+    // Otherwise only under what covers the game (coversGame): the menus are played over.
+    runtimeRef.current?.setInputPaused(coversGame(activeOverlay) || resetConfirmOpen || (titleOpen && !resume));
+  }, [activeOverlay, resetConfirmOpen, titleOpen, resume]);
 
   const updateRenderOptions = (next: RenderOptions) => {
     setRenderOptions(next);
@@ -1474,6 +1447,20 @@ export default function App() {
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
   const onTitle = titleOpen && !resume;
+  useEffect(() => { phoneOpenRef.current = phoneOpen; }, [phoneOpen]);
+  useEffect(() => { inspectorEnabledRef.current = inspectorEnabled; }, [inspectorEnabled]);
+  useEffect(() => { inPlayRef.current = !onTitle && !openingHeld; }, [onTitle, openingHeld]);
+
+  /** A menu, panel or the phone is up beside the game, to be closed by a press on the view. */
+  const panelOpen = phoneOpen || (activeOverlay !== null && !coversGame(activeOverlay));
+  useOutsidePress(panelOpen || resetConfirmOpen, () => {
+    if (resetConfirmOpen) {
+      setResetConfirmOpen(false);
+      return;
+    }
+    closeOverlay();
+    setPhoneOpen(false);
+  });
 
   return (
     <main className={cameraMode === 'cinematic' ? 'terminalvelocity-shell is-cinematic' : 'terminalvelocity-shell'}>
@@ -1503,7 +1490,8 @@ export default function App() {
           }
           // On foot the left button is the trigger as well as the look drag: held, it fires
           // with whatever is in hand while the drag aims. The runtime ignores it unarmed.
-          if (mode === 'foot' && event.button === 0) runtimeRef.current?.setTrigger(true);
+          // Not while a menu is up, where a click on the view closes it: R still fires.
+          if (mode === 'foot' && event.button === 0 && !panelOpen) runtimeRef.current?.setTrigger(true);
           lookDragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
         onPointerUp={() => {
@@ -1824,257 +1812,26 @@ export default function App() {
       ) : null}
 
       {activeOverlay === 'world' && (
-        <section ref={worldDialogRef} className="world-panel" role="dialog" aria-modal="true" aria-label="World settings panel">
-          <div className="panel-heading">
-            <div><small>SETTINGS</small><h2>World &amp; camera</h2></div>
-            <button onClick={closeOverlay} aria-label="Close world settings"><Icon name="close" size={18} /></button>
-          </div>
-          <p className="setting-legend">
-            <span><ImpactBars impact="low" />small</span>
-            <span><ImpactBars impact="medium" />medium</span>
-            <span><ImpactBars impact="high" />large</span>
-            <small>How much a setting affects the speed of the game. Press the symbol beside one to read more. The figures come from a test computer, so your device will differ.</small>
-          </p>
-          <h3 className="render-section-title"><Icon name="camera" size={12} />Camera</h3>
-          <SettingRow info="cameraMode" label="Camera mode">
-            <div className="camera-switch" role="group" aria-label="Camera mode">
-              {CAMERA_MODES.map((value) => (
-                <button
-                  key={value}
-                  aria-pressed={cameraMode === value}
-                  onClick={() => chooseCamera(value)}
-                >
-                  {CAMERA_LABELS[value]}
-                </button>
-              ))}
-            </div>
-          </SettingRow>
-          <div className="render-options">
-            {/* One dial per row, each a transform on whichever body rig is active — see
-                cameraSettings.ts for why these are relative rather than absolute metres.
-                Each input spreads its own bounds, so a slider cannot offer a value
-                normalizeCameraSettings would clamp away. */}
-            <SettingRow info="cameraDistance" label="Distance">
-              <label className="render-slider">
-                <span>Distance</span>
-                <input
-                  type="range"
-                  aria-label="Camera distance"
-                  {...CAMERA_SETTING_BOUNDS.distance}
-                  value={camera.distance}
-                  onChange={(event) => updateCamera({ distance: Number(event.target.value) })}
-                />
-                <output>{camera.distance.toFixed(2)}x</output>
-              </label>
-            </SettingRow>
-            <SettingRow info="cameraPitch" label="Pitch">
-              <label className="render-slider">
-                <span>Pitch</span>
-                <input
-                  type="range"
-                  aria-label="Camera pitch"
-                  {...CAMERA_SETTING_BOUNDS.pitch}
-                  value={camera.pitch}
-                  onChange={(event) => updateCamera({ pitch: Number(event.target.value) })}
-                />
-                <output>{camera.pitch > 0 ? `+${camera.pitch}` : camera.pitch}&deg;</output>
-              </label>
-            </SettingRow>
-            <SettingRow info="cameraResponse" label="Response">
-              <label className="render-slider">
-                <span>Response</span>
-                <input
-                  type="range"
-                  aria-label="Camera responsiveness"
-                  {...CAMERA_SETTING_BOUNDS.responsiveness}
-                  value={camera.responsiveness}
-                  onChange={(event) => updateCamera({ responsiveness: Number(event.target.value) })}
-                />
-                <output>{Math.round(camera.responsiveness * 100)}%</output>
-              </label>
-            </SettingRow>
-            <SettingRow info="cameraFov" label="Field of view">
-              <label className="render-slider">
-                <span>Field of view</span>
-                <input
-                  type="range"
-                  aria-label="Camera field of view"
-                  {...CAMERA_SETTING_BOUNDS.fov}
-                  value={camera.fov}
-                  onChange={(event) => updateCamera({ fov: Number(event.target.value) })}
-                />
-                <output>{camera.fov}&deg;</output>
-              </label>
-            </SettingRow>
-            <SettingRow info="cameraSpeedEffects" label="Speed effects">
-              <label className="render-slider">
-                <span>Speed effects</span>
-                <input
-                  type="range"
-                  aria-label="Camera speed effects"
-                  {...CAMERA_SETTING_BOUNDS.speedEffects}
-                  value={camera.speedEffects}
-                  onChange={(event) => updateCamera({ speedEffects: Number(event.target.value) })}
-                />
-                <output>{Math.round(camera.speedEffects * 100)}%</output>
-              </label>
-            </SettingRow>
-            <div className="render-option">
-              <span>Camera defaults</span>
-              <button
-                type="button"
-                aria-label="Reset camera settings"
-                disabled={cameraIsDefault}
-                onClick={() => updateCamera(DEFAULT_CAMERA_SETTINGS)}
-              >
-                Reset
-              </button>
-            </div>
-          </div>
-          <h3 className="render-section-title"><Icon name="sun" size={12} />Sky</h3>
-          <SettingRow info="autoTimeOfDay" label="Cycle time of day">
-            <div className="render-option">
-              <span>Cycle time of day</span>
-              <button
-                role="switch"
-                aria-label="Cycle time of day automatically"
-                aria-checked={settings.autoTimeOfDay}
-                onClick={() => updateSettings({ autoTimeOfDay: !settings.autoTimeOfDay })}
-              >
-                {settings.autoTimeOfDay ? 'On' : 'Off'}
-              </button>
-            </div>
-          </SettingRow>
-          <ChoiceRow info="weather" label="Weather" hint="changing makes every day different" choices={WEATHER_LABELS} columns={4} value={weather} onPick={(next) => updateSettings({ weather: next })} />
-          <SettingRow info="timeOfDay" label="Time of day">
-            <div className="render-option">
-              <span>Time of day</span>
-              <span className="time-of-day-readout">{formatClock(timeOfDay)}</span>
-            </div>
-          </SettingRow>
-          <h3 className="render-section-title"><Icon name="pin" size={12} />On screen</h3>
-          <SettingRow info="showNearby" label="Nearby areas and POIs">
-            <div className="render-option">
-              <span>Nearby areas &amp; POIs</span>
-              <button role="switch" aria-label="Show nearby information" aria-checked={showNearby} onClick={() => updateSettings({ showNearby: !showNearby })}>{showNearby ? 'On' : 'Off'}</button>
-            </div>
-          </SettingRow>
-          <SettingRow info="showFrameRate" label="Frame rate">
-            <div className="render-option">
-              <span>Frame rate</span>
-              <button role="switch" aria-label="Show frame rate" aria-checked={settings.showFrameRate} onClick={() => updateSettings({ showFrameRate: !settings.showFrameRate })}>{settings.showFrameRate ? 'On' : 'Off'}</button>
-            </div>
-          </SettingRow>
-          <SettingRow info="showSmsToast" label="SMS and message toasts">
-            <div className="render-option">
-              <span>SMS &amp; message toasts</span>
-              <button role="switch" aria-label="Show SMS and message toasts" aria-checked={settings.showSmsToast} onClick={() => updateSettings({ showSmsToast: !settings.showSmsToast })}>{settings.showSmsToast ? 'On' : 'Off'}</button>
-            </div>
-          </SettingRow>
-          <h3 className="render-section-title"><Icon name="gauge" size={12} />Quality</h3>
-          <SettingRow info="autoQuality" label="Automatic quality">
-            <div className="render-option auto-quality">
-              <span>Automatic quality<small>lowers the detail below while the game runs slowly, and raises it again</small></span>
-              <button
-                role="switch"
-                aria-label="Automatic quality"
-                aria-checked={renderOptions.autoQuality}
-                onClick={() => updateRenderOptions({ ...renderOptions, autoQuality: !renderOptions.autoQuality })}
-              >
-                {renderOptions.autoQuality ? 'On' : 'Off'}
-              </button>
-            </div>
-          </SettingRow>
-          {/* A tier is a preset: pressing one sets every option below it, and changing one
-              afterwards shows Custom, which is a state rather than a button to press. */}
-          <SettingRow info="quality" label="Render quality">
-            <div className="quality-switch" role="group" aria-label="Render quality">
-              {QUALITIES.map(({ value, label }) => (
-                <button key={value} aria-pressed={renderOptions.quality === value && matchesQualityPreset(renderOptions)}
-                  onClick={() => updateRenderOptions(applyQualityPreset(renderOptions, value))}>
-                  {label}
-                </button>
-              ))}
-              <button type="button" disabled aria-pressed={!matchesQualityPreset(renderOptions)}>Custom</button>
-            </div>
-          </SettingRow>
-          <div className="render-options">
-            {QUALITY_OPTIONS.map(({ key, label }) => (
-              <SettingRow info={key} label={label} key={key}>
-                <div className="render-option">
-                  <span>{label}</span>
-                  <button
-                    role="switch"
-                    aria-label={label}
-                    aria-checked={renderOptions[key]}
-                    onClick={() => updateRenderOptions({ ...renderOptions, [key]: !renderOptions[key] })}
-                  >
-                    {renderOptions[key] ? 'On' : 'Off'}
-                  </button>
-                </div>
-              </SettingRow>
-            ))}
-          </div>
-          <h3 className="render-section-title"><Icon name="gauge" size={12} />Graphics</h3>
-          <GraphicsOptions renderOptions={renderOptions} onUpdate={updateRenderOptions} />
-          <h3 className="render-section-title"><Icon name="camera" size={12} />Look</h3>
-          <LookOptions renderOptions={renderOptions} onUpdate={updateRenderOptions} />
-          <h3 className="render-section-title"><Icon name="map" size={12} />World</h3>
-          <WorldOptions renderOptions={renderOptions} onUpdate={updateRenderOptions} />
-          <h3 className="render-section-title"><Icon name="settings" size={12} />Game</h3>
-          <SettingRow info="soundEffects" label="Sound effects">
-            <div className="render-option">
-              <span>Sound effects</span>
-              <button
-                role="switch"
-                aria-label="Sound effects"
-                aria-checked={settings.soundEffects}
-                onClick={() => updateSettings({ soundEffects: !settings.soundEffects })}
-              >
-                {settings.soundEffects ? 'On' : 'Off'}
-              </button>
-            </div>
-          </SettingRow>
-          <SettingRow info="enemies" label="Enemies">
-            <div className="render-option">
-              <span>Enemies</span>
-              <button role="switch" aria-label="Enemies" aria-checked={settings.enemies} onClick={toggleEnemies}>
-                {settings.enemies ? 'On' : 'Off'}
-              </button>
-            </div>
-          </SettingRow>
-          <SettingRow info="devMode" label="Developer mode">
-            <div className="render-option">
-              <span>Developer mode</span>
-              <button
-                role="switch"
-                aria-label="Developer mode"
-                aria-checked={devMode}
-                onClick={toggleDevMode}
-              >
-                {devMode ? 'On' : 'Off'}
-              </button>
-            </div>
-          </SettingRow>
-          <div className="render-option">
-            <span>Reset all settings and restart</span>
-            <button type="button" aria-label="Reset all settings and restart" onClick={() => setResetConfirmOpen(true)}>
-              Reset
-            </button>
-          </div>
-          {devMode ? (
-            <dl className="pipeline-list">
-              <div><dt>Map stack</dt><dd>MapLibre / OSM, Mapterhorn elevation</dd></div>
-              <div><dt>World state</dt><dd>{status.phase}</dd></div>
-              <div><dt>Active source</dt><dd>{source}</dd></div>
-            </dl>
-          ) : null}
-          <p className="world-panel-credit">
-            Live OpenStreetMap data via MapLibre vector tiles, decoded into one local world
-            that Three.js renders. Ground elevation © Mapterhorn and its sources
-            (mapterhorn.com/attribution).
-          </p>
-        </section>
+        <SettingsPanel
+          tab={settingsTab}
+          onTab={setSettingsTab}
+          settings={settings}
+          onSettings={updateSettings}
+          onToggleEnemies={toggleEnemies}
+          visibility={visibility}
+          onRegion={setRegion}
+          cameraMode={cameraMode}
+          onCameraMode={chooseCamera}
+          onCamera={updateCamera}
+          renderOptions={renderOptions}
+          onRenderOptions={updateRenderOptions}
+          devMode={devMode}
+          onToggleDevMode={toggleDevMode}
+          worldSource={source}
+          worldPhase={status.phase}
+          onReset={() => setResetConfirmOpen(true)}
+          onClose={closeOverlay}
+        />
       )}
 
       {devMode && activeOverlay === 'dev' && (
@@ -2248,8 +2005,6 @@ export default function App() {
 
       {activeOverlay === 'hud' ? (
         <GameMenu
-          visibility={visibility}
-          onRegion={setRegion}
           radio={{
             on: radioOn,
             station: settings.radioStation,
@@ -2280,20 +2035,16 @@ export default function App() {
           autoDriveOn={autoDriveOn}
           flying={mode === 'vehicle' && (vehicleKind === 'helicopter' || vehicleKind === 'airplane')}
           onRandomPlace={() => { closeOverlay(); spawnRandomPlace(); }}
-          onSpawnCar={() => { closeOverlay(); spawnCar(); }}
-          onSpawnVehicle={spawnVehicle}
-          onSpawnHorse={summonHorse}
-          onOpenGarage={() => toggleOverlay('vehicles')}
-          onClearVehicles={clearVehicles}
+          onVehicles={() => openOverlay('vehicles', menuButtonRef.current)}
           onToggleBlobForm={() => { closeOverlay(); runtimeRef.current?.toggleBlobForm(); }}
           blobControlScheme={blobControlScheme}
           onToggleBlobControlScheme={toggleBlobControlScheme}
           character={settings.character}
           onCharacter={chooseCharacter}
           inspectorEnabled={inspectorEnabled}
-          onInspector={() => setInspectorEnabled((enabled) => !enabled)}
+          // Out of the way of the pointing it is for.
+          onInspector={() => { closeOverlay(); setInspectorEnabled((enabled) => !enabled); }}
           onPhone={hasPhone ? () => { closeOverlay(); setPhoneOpen((open) => !open); } : undefined}
-          onInventory={() => openOverlay('inventory')}
           phoneUnread={unreadCount(inbox)}
           saveSlots={saveSlots}
           onSaveGame={saveGame}
@@ -2304,7 +2055,6 @@ export default function App() {
           onSpeedTest={() => { closeOverlay(); setSpeedTestOpen(true); }}
           onDevTools={devMode ? () => openOverlay('dev', menuButtonRef.current) : undefined}
           onRestart={() => window.location.reload()}
-          onClose={closeOverlay}
           multiplayer={{
             room: multiplayerRoom,
             status: multiplayerStatus,

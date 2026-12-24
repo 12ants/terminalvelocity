@@ -41,6 +41,8 @@ moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
   Fixed 2026-12-03: the two desktop specs now use `gotoWorldReady`. The three touch
   layouts still open `/` because their route aborts tile fetches, so the world never
   reaches ready; that spec needs its own route that allows the tile requests.
+  Both `world-inspector.spec.ts` specs fail the same way (seen 2026-12-24): they wait on `/`
+  for the Menu button without starting a game.
 - `e2e/street-follow.spec.ts` (`@lean`, 2026-11-09) takes 1.4-1.6 min, most of it a street
   rebuild advancing about one slice per software-rendered frame. A spec-only way to give
   the build more of each frame, or a lighter scene to draw while it builds, would bring it

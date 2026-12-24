@@ -67,7 +67,7 @@ export const SETTING_INFO = {
   },
   timeOfDay: {
     impact: 'high',
-    what: 'What the clock shows in the game. Change it with the time slider on the screen.',
+    what: 'What the clock shows in the game. Setting it stops the clock there.',
     cost: 'Night took about twice as long to draw as day, because of the street lamps, headlights and lit windows. Automatic quality takes some of those lights away when the game runs slowly.',
   },
   showNearby: {
