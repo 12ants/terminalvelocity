@@ -17,7 +17,7 @@ function compiled(material: THREE.Material) {
   const shader = {
     uniforms: {} as Record<string, THREE.IUniform>,
     vertexShader: ['#include <common>', 'void main() {', '#include <beginnormal_vertex>', '#include <begin_vertex>', '#include <project_vertex>', '}'].join('\n'),
-    fragmentShader: ['#include <common>', 'void main() {', '#include <normal_fragment_begin>', '#include <color_fragment>', '#include <lights_fragment_end>', '}'].join('\n'),
+    fragmentShader: ['#include <common>', 'void main() {', '#include <normal_fragment_begin>', '#include <color_fragment>', '#include <lights_physical_fragment>', '#include <lights_fragment_end>', '}'].join('\n'),
   };
   material.onBeforeCompile(shader as never, null as never);
   return shader;
