@@ -406,6 +406,8 @@ export interface VehicleLightRig {
     playerX: number,
     playerZ: number,
     nightFactor: number,
+    /** Fewer pairs than there are, where the scene has room for no more. */
+    maxPairs?: number,
   ): void;
   dispose(): void;
 }
@@ -440,10 +442,10 @@ export function createVehicleLightRig(pairCount = VEHICLE_LIGHT_RIG_PAIRS): Vehi
     attach(parent) {
       for (const light of lights) parent.add(light, light.target);
     },
-    update(sources, playerX, playerZ, nightFactor) {
+    update(sources, playerX, playerZ, nightFactor, maxPairs = pairs.length) {
       const night = Math.max(0, Math.min(1, nightFactor));
       const beamScale = BEAM_DAY_FACTOR + (1 - BEAM_DAY_FACTOR) * night;
-      const picks = selectVehicleLightSources(sources, playerX, playerZ, pairs.length);
+      const picks = selectVehicleLightSources(sources, playerX, playerZ, Math.min(pairs.length, maxPairs));
 
       for (let slot = 0; slot < pairs.length; slot += 1) {
         const [left, right] = pairs[slot];

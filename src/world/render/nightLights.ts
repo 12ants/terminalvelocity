@@ -15,9 +15,10 @@
  * touched, and three keeps both programs with the material. The switch waits until they
  * are ready.
  *
- * A low automatic quality has a third set: at night, but without the street lamps' own
- * lights, which are out there (bakedNight in renderOptions.ts). Left in at 0 they still cost
- * every vertex in the world four shadow coordinates and every lit pixel four lights.
+ * A low automatic quality has a third set for the night: a few lights that stand in for all
+ * the others (fewLights.ts). The street lamps' own are out there (bakedNight in
+ * renderOptions.ts), and left in at 0 they still cost every vertex in the world four shadow
+ * coordinates and every lit pixel four lights.
  */
 import * as THREE from 'three';
 
@@ -43,20 +44,19 @@ export interface NightLights {
   reset(): void;
   /**
    * Called each frame: the set wanted, whether there is time to prepare the other, and
-   * whether the lamps' lights are to stay out of a lit one. True on the frame lights go in
-   * or out.
+   * whether a lit one is to be the few. True on the frame lights go in or out.
    */
-  update(wantLit: boolean, mayPrepare: boolean, withoutLamps?: boolean): boolean;
+  update(wantLit: boolean, mayPrepare: boolean, few?: boolean): boolean;
 }
 
-/** By day, at night, and at night without the lamps' own lights. */
-type LightSet = 'day' | 'night' | 'lampless';
+/** By day, at night, and at night with the few. */
+type LightSet = 'day' | 'night' | 'few';
 
 export interface NightLightsOptions {
   scene: THREE.Scene;
   spotlights: readonly THREE.Light[];
-  /** Those of them that a low quality leaves out. */
-  lamps?: readonly THREE.Light[];
+  /** What stands in for all of them at a low quality. */
+  fewLights?: readonly THREE.Light[];
   renderer: { info: { programs: readonly unknown[] | null } };
   /** renderer.compile, in the render target the world is drawn to. */
   compile: (object: THREE.Object3D, lights: THREE.Scene) => void;
@@ -66,18 +66,15 @@ export interface NightLightsOptions {
 }
 
 export function createNightLights({
-  scene, spotlights, lamps = [], renderer, compile, lit: opensLit, now = () => performance.now(),
+  scene, spotlights, fewLights = [], renderer, compile, lit: opensLit, now = () => performance.now(),
 }: NightLightsOptions): NightLights {
-  const spots = new Set<THREE.Object3D>(spotlights);
+  const spots = new Set<THREE.Light>([...spotlights, ...fewLights]);
   const held: THREE.Object3D[] = [];
-  const lampSet = new Set(lamps);
-  const lightsOf: Record<LightSet, readonly THREE.Light[]> = {
-    day: [], night: spotlights, lampless: spotlights.filter((light) => !lampSet.has(light)),
-  };
+  const lightsOf: Record<LightSet, readonly THREE.Light[]> = { day: [], night: spotlights, few: fewLights };
   let current: LightSet = opensLit ? 'night' : 'day';
   const show = () => {
     const shown = new Set(lightsOf[current]);
-    for (const light of spotlights) light.visible = shown.has(light);
+    for (const light of spots) light.visible = shown.has(light);
   };
   show();
 
@@ -88,7 +85,7 @@ export function createNightLights({
 
   /** Materials with each set's program. One disposed and made again is another object. */
   const nonePrepared = (): Record<LightSet, WeakSet<THREE.Material>> => (
-    { day: new WeakSet(), night: new WeakSet(), lampless: new WeakSet() });
+    { day: new WeakSet(), night: new WeakSet(), few: new WeakSet() });
   let prepared = nonePrepared();
   /** The set being made ready. */
   let target: LightSet = opensLit ? 'day' : 'night';
@@ -128,7 +125,7 @@ export function createNightLights({
     }
     if (!queue?.length) return;
     others.length = 0;
-    scene.traverseVisible((object) => { if ((object as THREE.Light).isLight && !spots.has(object)) others.push(object); });
+    scene.traverseVisible((object) => { if ((object as THREE.Light).isLight && !spots.has(object as THREE.Light)) others.push(object); });
     others.push(...lightsOf[target]);
     standIn.fog = scene.fog;
     standIn.environment = scene.environment;
@@ -165,8 +162,8 @@ export function createNightLights({
       prepared = nonePrepared();
       stale = true;
     },
-    update(wantLit, mayPrepare, withoutLamps = false) {
-      const night: LightSet = withoutLamps && lamps.length ? 'lampless' : 'night';
+    update(wantLit, mayPrepare, few = false) {
+      const night: LightSet = few && fewLights.length ? 'few' : 'night';
       const want = wantLit ? night : 'day';
       const wanted = want !== current;
       const next = wanted ? want : current === 'day' ? night : 'day';
@@ -174,7 +171,7 @@ export function createNightLights({
         target = next;
         stale = true;
       }
-      // Dusk will not wait. Losing the lamps' lights will: they are at 0 already, and a
+      // Dusk will not wait. Going between the two nights will: a
       // phone that has just dropped its quality has no time for a burst of links.
       const hurry = wanted && wantLit !== (current !== 'day');
       if (hurry || mayPrepare) prepare(hurry);

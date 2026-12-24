@@ -24,6 +24,7 @@ import {
   lampStrike,
   type LampLightBinding,
 } from '@/world/props/lampLightMap';
+import { MATTE_UNIFORMS } from './matteShading';
 import { SPOT_FACING_GLSL } from './unlitLights';
 
 export interface SceneLighting {
@@ -296,7 +297,7 @@ export function withLampPools<T extends THREE.MeshStandardMaterial | THREE.MeshL
     if (!shader.fragmentShader.includes(STANDARD_PARS_HOOK) || !shader.fragmentShader.includes(STANDARD_LIGHTS_HOOK)) {
       throw new Error('withLampPools needs a fragment shader with the common and lights_fragment_end chunks');
     }
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms, MATTE_UNIFORMS);
     shader.fragmentShader = shader.fragmentShader
       .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}`)
       .replace(STANDARD_LIGHTS_HOOK, `${STANDARD_LIGHTS_HOOK}\n${LAMP_POOL_STANDARD_FRAGMENT}`);
@@ -315,7 +316,7 @@ const LAMP_POOL_BODY_RESPONSE = 0.6;
 export const BODY_LAMP_UNIFORMS = createLampLightUniforms();
 
 function readBodyLampPools(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }): void {
-  Object.assign(shader.uniforms, BODY_LAMP_UNIFORMS);
+  Object.assign(shader.uniforms, BODY_LAMP_UNIFORMS, MATTE_UNIFORMS);
   shader.fragmentShader = shader.fragmentShader
     .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${LAMP_BODY_LIGHT_GLSL}`)
     .replace(STANDARD_LIGHTS_HOOK, `${STANDARD_LIGHTS_HOOK}
