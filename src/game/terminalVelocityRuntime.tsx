@@ -1040,9 +1040,9 @@ export type PlayerMode = 'car' | 'bus' | 'foot' | 'blob' | 'horse' | 'vehicle' |
 
 /** Half-width and height of the shadow each body throws in a lamp's light — rough boxes,
  * since the shadow is a soft decal, not a silhouette. The blob has none while it is off. */
-const SHADOW_BODIES: Partial<Record<PlayerMode, { radius: number; height: number }>> = {
-  foot: { radius: BOXMAN_SHADOW_RADIUS, height: BOXMAN_HEIGHT },
-  horse: { radius: 0.55, height: 1.7 },
+const SHADOW_BODIES: Partial<Record<PlayerMode, { radius: number; height: number; reach?: number; outlined?: boolean }>> = {
+  foot: { radius: BOXMAN_SHADOW_RADIUS, height: BOXMAN_HEIGHT, outlined: true },
+  horse: { radius: 0.55, height: 1.7, reach: 1.5, outlined: true },
   car: { radius: 0.95, height: 1.5 },
   vehicle: { radius: 0.95, height: 1.5 },
   bus: { radius: 1.3, height: 3.2 },
@@ -7314,16 +7314,31 @@ function WorldScene({
     // (lightShadows.ts): sized by body, since a bus shades a wider, taller patch than a pill.
     const shadowSpec = SHADOW_BODIES[control.mode];
     const shadowBody = playerBody(control.mode, bus);
-    // With the lamps' real lights casting shadows the decal would be a second shadow
-    // under the same body, so it is left to the tier without shadow maps.
     const lampRig = lampRigRef.current;
     // At a low automatic quality a lamp's light is its baked pool alone, and so a decal.
     const bakedNight = appliedQualityRef.current?.bakedNight ?? false;
     MATTE_UNIFORMS.uMatteShading.value = appliedQualityRef.current?.matteShading ? 1 : 0;
     const realLampShadows = !!lampRig && lampRig.lights[0].castShadow && !bakedNight;
-    world.setShadowCaster(!realLampShadows && shadowSpec && shadowBody.visible && (control.mode !== 'foot' || boxmanRef.current)
-      ? { x: shadowBody.position.x, z: shadowBody.position.z, y: shadowBody.position.y, ...shadowSpec }
-      : null);
+    // Where the lamps' real lights cast shadows, those of the boards and traffic lights are
+    // enough. A lamp's is a tenth of the light of its own pool and its shadow does not show,
+    // so the pool's is drawn along with it: the two are one outline from one point.
+    if (shadowSpec && shadowBody.visible && (control.mode !== 'foot' || boxmanRef.current)
+      && (shadowSpec.outlined || !realLampShadows)) {
+      const { x, y, z } = shadowBody.position;
+      world.setShadowCaster({
+        x, y, z,
+        radius: shadowSpec.radius,
+        height: shadowSpec.height,
+        reach: shadowSpec.reach,
+        body: shadowSpec.outlined ? shadowBody : undefined,
+        groundAt: (atX, atZ) => Math.max(
+          groundHeightAt(atX, atZ, y + 0.5),
+          world.doorstepSurfaceAt(atX, atZ, y) ?? -Infinity,
+        ),
+        limit: bakedNight ? 2 : undefined,
+        poolOnly: realLampShadows,
+      });
+    } else world.setShadowCaster(null);
     if (lampRig) {
       if (lampRig.update(
         world.getStreetLamps(), active.position.x, active.position.z, bakedNight ? 0 : nightFactorRef.current,
@@ -8150,6 +8165,7 @@ function WorldScene({
   /** The scene to the screen, through the post pass when any of its options is on. On the
    * same clock as setAnimationTime, so the grain is a function of it like the rest. */
   const drawFrame = (state: { gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera; clock: THREE.Clock }) => {
+    worldRef.current?.drawShadowOutlines(state.gl);
     const post = postRef.current;
     if (post?.active()) post.render(state.scene, state.camera, state.clock.elapsedTime);
     else state.gl.render(state.scene, state.camera);

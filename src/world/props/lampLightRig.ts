@@ -31,6 +31,7 @@
  */
 import * as THREE from 'three';
 
+import { SILHOUETTE_LAYER } from './bodySilhouettes';
 import { LAMP_POOL_SHAPE } from './lampLightMap';
 import { NO_SIGN_LIGHT_HEIGHT, NO_SIGN_SHAPE, type NoSignPlacement } from './noSigns';
 import { lampLensPosition, type LampPlacement } from './streetLights';
@@ -312,5 +313,8 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
 /** Lets `object` and everything under it be shaded by the lamp lights, beside whatever
  * layers it already draws on. Cheap enough to run over the few moving bodies now and then. */
 export function enableLampShadows(object: THREE.Object3D): void {
-  object.traverse((child) => child.layers.enable(LAMP_SHADOW_LAYER));
+  object.traverse((child) => {
+    child.layers.enable(LAMP_SHADOW_LAYER);
+    if (child.castShadow) child.layers.enable(SILHOUETTE_LAYER);
+  });
 }

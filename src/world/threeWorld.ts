@@ -100,8 +100,9 @@ import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
 import { createNoSigns, generateNoSigns, type NoSignBatch, type NoSignPlacement } from '@/world/props/noSigns';
 import {
-  createLightShadows, lampShadowSources, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
+  createLightShadows, lampShadowSources, MAX_LIGHT_SHADOWS, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
 } from '@/world/props/lightShadows';
+import { createBodySilhouettes, type SilhouetteRenderer } from '@/world/props/bodySilhouettes';
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
 import { placeDoorway } from '@/world/places/placeLayout';
 import { mappedTrees, scatterTrees, treeFormOf, type TreePlacement } from '@/world/terrain/vegetation';
@@ -837,6 +838,8 @@ export interface ThreeWorld {
    * remembered across rebuilds like the animation time.
    */
   setShadowCaster(caster: LightShadowCaster | null): void;
+  /** Draws the outlines those shadows are cut from: once a frame, before the scene is. */
+  drawShadowOutlines(renderer: SilhouetteRenderer): void;
   getInspectionTargets(): THREE.Object3D[];
   /**
    * Collision frames for everything standing on this world's pavements, for the physics
@@ -1948,6 +1951,8 @@ export function createThreeWorld(
   };
   /** Replayed into a freshly committed world's boards, as the animation time is. */
   let shadowCaster: LightShadowCaster | null = null;
+  // The world's rather than a street layer's, which is replaced every hundred metres.
+  const silhouettes = createBodySilhouettes(MAX_LIGHT_SHADOWS);
   /** Slice estimate for the build currently in flight — see estimateBuildSteps. */
   let estimatedSteps = 1;
   let inputCounts = emptyBuildCounts();
@@ -5534,7 +5539,7 @@ export function createThreeWorld(
       street.lampLight = createLampLightBinding(map);
       // The same lights, as things a body can stand in the way of (lightShadows.ts).
       street.lightShadows = createLightShadows(lampShadowSources(activeLamps)
-        .concat(signShadowSources(activeBoards), trafficSignalShadowSources(street.signals)));
+        .concat(signShadowSources(activeBoards), trafficSignalShadowSources(street.signals)), silhouettes);
       target.add(street.lightShadows.group);
       street.mastShadows = createMastShadows(planMastShadows(street.signals, lampShadowSources(activeLamps)), streetGroundAt);
       target.add(street.mastShadows.group);
@@ -6449,6 +6454,9 @@ export function createThreeWorld(
       shadowCaster = caster;
       lightShadows?.setCaster(caster);
     },
+    drawShadowOutlines(renderer) {
+      lightShadows?.drawOutlines(renderer);
+    },
     getProps: () => props,
     getTreeCrowns: () => treeCrowns,
     getStreetLamps: () => streetLamps,
@@ -6508,6 +6516,7 @@ export function createThreeWorld(
       return missingSkylineQueue.length + skylineQueue.length;
     },
     dispose() {
+      silhouettes.dispose();
       revealFade.dispose();
       queuedData = null;
       brokenLightIds.clear();

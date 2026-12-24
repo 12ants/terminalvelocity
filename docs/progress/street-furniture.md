@@ -146,8 +146,8 @@ Part of the [progress folder](README.md).
   own colour, and a 7.5 m pool of it baked into the lamp light map. Until the atlas has
   loaded a face says "no" in black on that colour, as every board did before. Four instanced draws, at most 40 boards a build, on the street-furniture toggle.
   The street lamps' and boards' lights shade whatever the player is at night (`lightShadows.ts`:
-  up to three soft ground decals projected from each light's height, as strong as the baked
-  pool at that spot; `ThreeWorld.setShadowCaster`, sized per body in the runtime).
+  up to three ground decals, on foot the body's outline from the light (`bodySilhouettes.ts`),
+  softer away from the feet, as strong as the baked pool at that spot; `ThreeWorld.setShadowCaster`, sized per body in the runtime).
 - Bus shelters (`world/busStops.ts`) are placed procedurally along primary/secondary/
   tertiary roads, 320m apart and alternating sides, the same way street lamps are —
   glass panels between metal corner bars, an arched roof, a wooden bench, and a
