@@ -77,6 +77,7 @@ const runtime = {
   setCameraMode: vi.fn(),
   setCameraSettings: vi.fn(),
   setTimeOfDay: vi.fn(),
+  setWeather: vi.fn(),
   setBlobControlScheme: vi.fn(),
   setCharacter: vi.fn(),
   startPerformanceCapture: vi.fn(),

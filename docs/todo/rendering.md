@@ -63,6 +63,9 @@ a `logs/` entry.
   buildings and lamps on the quay have no reflection.
 - From the light, water, buildings and greenery review
   (2026-12-23, `docs/logs/2026-12-23-walls-and-shores-at-night.md`):
+  - **Rain wets nothing** ([weather](../logs/2026-12-24-days-that-differ.md), 2026-12-24): asphalt
+    that mirrors the lamps, and the sound of it. Nor is there snow, and its cost on a real GPU is
+    not known.
   - ~~**The sky has no clouds**~~ Done 2026-12-23 ([log](../logs/2026-12-23-clouds.md)). Open
     from it: their shadows on the ground, their reflection in water and glass, weather that
     changes how much cloud there is, and their cost on a real GPU.
