@@ -1,4 +1,4 @@
-/** Ranks a world's labels by proximity and heading relative to one point, for the HUD's nearby-places list. */
+/** Ranks a world's labels by proximity and heading relative to one point, for the bus's proximity strip. */
 import type { WorldLabel } from '@/world/types';
 
 export interface NearbyItem {
@@ -37,8 +37,7 @@ export function rankNearbyPlaces(labels: WorldLabel[], originX: number, originZ:
 
 /**
  * Keeps the best-ranked label of each name. A street carries a label per tile and per
- * segment, so one road could fill the whole list and the HUD's "two nearest" read
- * "Per Hallströms väg · Per Hallströms väg".
+ * segment, so one road could fill the whole strip.
  */
 function firstOfEachName() {
   const seen = new Set<string>();
