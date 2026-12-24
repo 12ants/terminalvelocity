@@ -15,7 +15,7 @@
  */
 import * as THREE from 'three';
 
-import { LAMP_POOL_RADIUS, LAMP_POOL_REACH, lampPoolFalloff, lampStrike, NO_SIGN_SPILL_RADIUS } from './lampLightMap';
+import { LAMP_POOL_SHAPE, lampPoolFalloff, lampStrike, NO_SIGN_SPILL_RADIUS } from './lampLightMap';
 import { lampLensPosition, type LampPlacement } from './streetLights';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { NO_SIGN_LIGHT_HEIGHT, type NoSignPlacement } from './noSigns';
@@ -79,9 +79,9 @@ export function lampShadowSources(lamps: readonly LampPlacement[]): LightShadowS
       x: lens.x,
       z: lens.z,
       lightY: lens.y,
-      poolX: lamp.x + Math.sin(lamp.facing) * LAMP_POOL_REACH,
-      poolZ: lamp.z + Math.cos(lamp.facing) * LAMP_POOL_REACH,
-      radius: LAMP_POOL_RADIUS,
+      poolX: lamp.x + Math.sin(lamp.facing) * LAMP_POOL_SHAPE[lamp.style].reach,
+      poolZ: lamp.z + Math.cos(lamp.facing) * LAMP_POOL_SHAPE[lamp.style].reach,
+      radius: LAMP_POOL_SHAPE[lamp.style].along,
     };
   });
 }

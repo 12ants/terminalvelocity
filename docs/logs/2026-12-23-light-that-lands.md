@@ -58,8 +58,8 @@ No phone reading yet.
 ```
 eslint .             # 0 errors
 tsc --noEmit         # clean
-vitest run           # 378 files, 4356 passed, 3 skipped
-playwright @lean     # LEAN
+vitest run           # 378 files, 4360 passed, 3 skipped
+playwright @lean     # 11 passed
 ```
 
 The full e2e suite was not run.

@@ -49,11 +49,8 @@ export const LAMP_MAP_RANGE = 2;
  */
 export const LAMP_MAP_HEIGHT_RANGE = 64;
 
-/** Reach of one street lamp's pool, in meters, and how far its centre sits out from the
- * post toward the lane. Real luminaires hang their head over the carriageway; centring
- * the pool on the post would spend half of it lighting the verge behind. */
+/** A round pool's reach, in meters, as the map's margin and texel are sized by. */
 export const LAMP_POOL_RADIUS = 15;
-export const LAMP_POOL_REACH = 2.5;
 /** Each style's own pool, metres: its reach along the road and across it, and how far out its
  * centre sits. A road lamp hangs 8 m up over the lane behind glass made to throw its light up
  * and down the road; a lantern stands at half that and shines all round. All of them round
