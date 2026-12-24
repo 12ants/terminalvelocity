@@ -73,7 +73,7 @@ export function revealKindOf(name: string): RevealKind | null {
   if (/^(buildings|roofs?|rooftop|plinths|building-plinths|neon-signs|skyline)(:|$)/.test(head)) return 'buildings';
   if (/^(roads|road-surface|pavements|rails|rail-sleepers|tunnels|stairs|bridge-piers|platform-markings)(:|$)/.test(head)) return 'roads';
   if (/^(trees|street-lights)(:|$)/.test(head)) return 'planted';
-  if (/^(street-furniture|objects|bus-stops|mailboxes|traffic-lights|pedestrian-signals|no-signs|parked-cars|pitch-props)(:|$)/.test(head)) return 'props';
+  if (/^(street-furniture|objects|bus-stops|mailboxes|traffic-lights|no-signs|parked-cars|pitch-props)(:|$)/.test(head)) return 'props';
   return null;
 }
 

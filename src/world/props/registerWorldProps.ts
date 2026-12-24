@@ -36,7 +36,7 @@ import type { MailboxPlacement } from './mailboxes';
 import type { NoSignPlacement } from './noSigns';
 import type { BusStopPlacement } from '@/world/roads/busStops';
 import { treeFormOf, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
-import { PEDESTRIAN_SIGNAL_TOP, type PedestrianSignal, type TrafficSignal } from '@/world/roads/trafficLights';
+import type { TrafficSignal } from '@/world/roads/trafficLights';
 import type { WorldObject } from '@/world/types';
 import { withinLocalRadius } from '@/world/geo';
 import { objectYaw } from './streetFurniture';
@@ -108,10 +108,10 @@ function collectUniform<T extends Placed>(
 }
 
 /**
- * The four batches that follow one layout: a fixed number of instances per placement, in
+ * The batches that follow one layout: a fixed number of instances per placement, in
  * placement order, and a collision frame that is the same for every instance of the kind.
  * They differed only in the kind's name and its collider factory, so they are one factory
- * rather than four bodies that have to be kept in step by hand.
+ * rather than a body each that have to be kept in step by hand.
  */
 function uniformProps<T extends Placed & { yaw: number }>(
   kind: PropKind,
@@ -141,7 +141,6 @@ export const streetLightProps = uniformProps<LampPlacement>('street-light',
   (lamp) => streetLightColliders(LAMP_SHAPES[lamp.style].poleHeight),
   (lamp) => streetLightPieces(lamp.style, lamp.facing - lamp.yaw));
 export const trafficSignalProps = uniformProps<TrafficSignal>('traffic-signal', () => trafficSignalColliders());
-export const pedestrianSignalProps = uniformProps<PedestrianSignal>('traffic-signal', () => trafficSignalColliders(PEDESTRIAN_SIGNAL_TOP));
 export const mailboxProps = uniformProps<MailboxPlacement>('mailbox', mailboxColliders);
 export const busStopProps = uniformProps<BusStopPlacement>('bus-stop', busStopColliders);
 export const noSignProps = uniformProps<NoSignPlacement>('no-sign', noSignColliders, noSignPieces);
