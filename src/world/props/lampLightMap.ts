@@ -266,9 +266,10 @@ export interface LampLightMap {
   /** See lampCoverageRadius. 0 means the map speaks for nothing and the flat fill is
    * left exactly as it was. */
   coverageRadius: number;
-  /** Sources baked into `data`, retained so knocking over one lamp re-splats only its
-   * own dirty texel rect without corrupting overlapping pools or alpha heights. */
-  sources: readonly LampLightSource[];
+  /** Sources baked into `data`, retained so knocking over one lamp, or a traffic light's
+   * change, re-splats only its own dirty texel rect without corrupting overlapping pools or
+   * alpha heights. */
+  sources: LampLightSource[];
   /** 1 while active, 0 once knocked over. */
   active: Uint8Array;
 }
@@ -396,7 +397,7 @@ export function* splatLampLightJob(
     if (!bounds) continue;
     splatSourceInto(source, bounds, data, dominance, size, 0, 0, size, 1, size - 2, 1, size - 2);
   }
-  return { data, rect, coverageRadius: Math.max(0, coverageRadius), sources, active };
+  return { data, rect, coverageRadius: Math.max(0, coverageRadius), sources: sources.slice(), active };
 }
 
 /** The whole splat in one call, for anything outside the sliced world build. */
@@ -411,22 +412,33 @@ export function splatLampLight(
   return step.value;
 }
 
+/** The texels a change to the map wrote. */
+interface DirtyTexels {
+  c0: number;
+  c1: number;
+  r0: number;
+  r1: number;
+}
+
 /**
- * Removes every active source matching `id` by clearing and re-splatting only its own
- * texel rectangle from the remaining active sources. Leaves `coverageRadius` untouched so
- * knocking lamps down makes the street darker rather than reverting it to flat night fill.
+ * Changes every active source called `id`: to `color`, or with none out of the map. Clears
+ * its own texel rectangle and re-splats it from the active sources that reach it. Leaves
+ * `coverageRadius` untouched so knocking lamps down makes the street darker rather than
+ * reverting it to flat night fill. Null where nothing in the map changed.
  */
-function extinguishLampLight(map: LampLightMap, id: string): boolean {
+function relightSource(map: LampLightMap, id: string, color: { r: number; g: number; b: number } | null): DirtyTexels | null {
   const { rect, data, sources, active } = map;
   let dirtyC0 = rect.size;
   let dirtyC1 = -1;
   let dirtyR0 = rect.size;
   let dirtyR1 = -1;
-  let matched = false;
   for (let i = 0; i < sources.length; i += 1) {
     if (!active[i] || sources[i].id !== id) continue;
-    active[i] = 0;
-    matched = true;
+    if (color) {
+      const { r, g, b } = sources[i];
+      if (r === color.r && g === color.g && b === color.b) continue;
+      sources[i] = { ...sources[i], ...color };
+    } else active[i] = 0;
     const bounds = sourceTexelBounds(sources[i], rect);
     if (!bounds) continue;
     if (bounds.c0 < dirtyC0) dirtyC0 = bounds.c0;
@@ -434,7 +446,7 @@ function extinguishLampLight(map: LampLightMap, id: string): boolean {
     if (bounds.r0 < dirtyR0) dirtyR0 = bounds.r0;
     if (bounds.r1 > dirtyR1) dirtyR1 = bounds.r1;
   }
-  if (!matched || dirtyC0 > dirtyC1 || dirtyR0 > dirtyR1) return matched;
+  if (dirtyC0 > dirtyC1 || dirtyR0 > dirtyR1) return null;
   const width = dirtyC1 - dirtyC0 + 1;
   const height = dirtyR1 - dirtyR0 + 1;
   for (let row = dirtyR0; row <= dirtyR1; row += 1) {
@@ -452,7 +464,7 @@ function extinguishLampLight(map: LampLightMap, id: string): boolean {
       dirtyC0, dirtyC1, dirtyR0, dirtyR1,
     );
   }
-  return true;
+  return { c0: dirtyC0, c1: dirtyC1, r0: dirtyR0, r1: dirtyR1 };
 }
 
 /**
@@ -462,8 +474,10 @@ function extinguishLampLight(map: LampLightMap, id: string): boolean {
 export interface LampLightBinding {
   texture: THREE.Texture;
   rect: THREE.Vector4;
-  /** Removes a knocked-over source's pool in place and flags the texture for re-upload. */
+  /** Removes a knocked-over source's pool in place. False when it lit nothing. */
   extinguish(id: string): boolean;
+  /** Gives a source another colour, in place. False when it had it already. */
+  recolor(id: string, color: { r: number; g: number; b: number }): boolean;
 }
 
 export function createLampLightBinding(map: LampLightMap): LampLightBinding {
@@ -479,13 +493,26 @@ export function createLampLightBinding(map: LampLightMap): LampLightBinding {
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.needsUpdate = true;
+  // Only the rows of texels that changed are sent again: a traffic light changes somewhere
+  // in view a few times a second, and the whole map is up to 4 MB. Not before the first
+  // upload, which must be of the whole.
+  let uploaded = false;
+  texture.onUpdate = () => { uploaded = true; };
+  const relight = (id: string, color: { r: number; g: number; b: number } | null) => {
+    const dirty = relightSource(map, id, color);
+    if (!dirty) return false;
+    if (uploaded) {
+      for (let row = dirty.r0; row <= dirty.r1; row += 1) {
+        texture.addUpdateRange((row * rect.size + dirty.c0) * 4, (dirty.c1 - dirty.c0 + 1) * 4);
+      }
+    }
+    texture.needsUpdate = true;
+    return true;
+  };
   return {
     texture,
     rect: new THREE.Vector4(rect.centerX, rect.centerZ, 1 / rect.extent, map.coverageRadius),
-    extinguish(id: string) {
-      if (!extinguishLampLight(map, id)) return false;
-      texture.needsUpdate = true;
-      return true;
-    },
+    extinguish: (id) => relight(id, null),
+    recolor: relight,
   };
 }

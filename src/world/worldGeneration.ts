@@ -59,6 +59,10 @@ const MAIN_ROADS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertia
 /** Ways for feet, bikes and tractors. Piers are not among them: a pier is the walkway out
  * over the water, a structure more than a road, and stays under every setting. */
 const PATHS = new Set(['path', 'track', 'footway', 'cycleway', 'bridleway', 'steps']);
+/** The ways a street is crossed by on foot. What planRoadCrossings needs of the paths that
+ * are not laid: without them no street had a zebra crossing. Not the cycleways, tracks or
+ * steps. */
+export const CROSSED_ON_FOOT: ReadonlySet<string> = new Set(['footway', 'path', 'pedestrian']);
 /** No building is made shorter than this by the height setting: a storey. */
 const MIN_BUILDING_HEIGHT = 3;
 /** The footprint, in square metres, of a building that is dropped in the same order as any
@@ -128,6 +132,7 @@ export function roadIsLaid(kind: string, network: RoadNetwork, cycleways = true)
 export function applyWorldGeneration(data: WorldData, generation: WorldGeneration): WorldData {
   const { buildings: share, buildingHeight, roads: network, roadWidth, trees, cycleways } = generation;
   const kept = data.roads.filter((road) => roadIsLaid(road.kind, network, cycleways));
+  const hiddenWalks = data.roads.filter((road) => CROSSED_ON_FOOT.has(road.kind) && !roadIsLaid(road.kind, network));
   // The archways into courtyards are tagged as tunnels too. They stay, for the traffic.
   const tunnels = generation.tunnels || !kept.some((road) => road.structure === 'tunnel') ? null
     : drivableTunnelIds(kept, (x, z) => isInsideAnyBuilding(x, z, data.buildings));
@@ -158,5 +163,9 @@ export function applyWorldGeneration(data: WorldData, generation: WorldGeneratio
   // A surveyed tree stays or goes; there is no planting more of one.
   const objects = trees >= 1 ? data.objects
     : data.objects.filter((object) => object.kind !== 'tree' || unit(object.id, 'tree') < trees);
-  return { ...data, buildings, roads, parks, objects, ...(railways ? { railways } : {}) };
+  return {
+    ...data, buildings, roads, parks, objects,
+    ...(railways ? { railways } : {}),
+    ...(hiddenWalks.length ? { hiddenWalks } : {}),
+  };
 }

@@ -13,7 +13,7 @@ import type { IntPoint } from './clipperNative';
 import type { Box, ClipPaths, Polygon } from './polygonOps';
 import { tileShapes, tileSidewalkJob, type SidewalkInputs, type SurfaceLayer, type SurfaceWay, type TileShapes } from './roadSurface';
 
-const LAYERS: readonly SurfaceLayer[] = ['carriageway', 'cobble', 'paved', 'gravel', 'cut', 'mouth'];
+const LAYERS: readonly SurfaceLayer[] = ['carriageway', 'cobble', 'paved', 'gravel', 'cut', 'mouth', 'walk'];
 
 /** Per run: half width, layer (its index in LAYERS), pavement, point count; then the
  * points of every run in turn, x then z. */

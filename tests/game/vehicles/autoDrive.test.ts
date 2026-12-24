@@ -158,7 +158,7 @@ describe('airplane auto drive', () => {
 
 describe('auto drive helpers and signals', () => {
   it('brakes when approaching a red traffic signal', () => {
-    const signal: TrafficSignal = { x: 0, z: 100, yaw: Math.PI, group: 0, offsetSeconds: 0 };
+    const signal: TrafficSignal = { x: 0, z: 100, yaw: Math.PI, group: 0, offsetSeconds: 0, stops: [] };
     // Find a clock time when the signal is red.
     let redTime = 0;
     while (resolveSignalAspect(signal, redTime) === 'green') redTime += 1;
@@ -345,7 +345,7 @@ describe('ground auto drive going round', () => {
 
   it('queues behind a car waiting at a red light rather than going round it', () => {
     // A light that stays red through the seconds it arrives and would decide to pass.
-    const signal: TrafficSignal = { x: 0, z: 130, yaw: Math.PI, group: 0, offsetSeconds: 0 };
+    const signal: TrafficSignal = { x: 0, z: 130, yaw: Math.PI, group: 0, offsetSeconds: 0, stops: [] };
     const redThrough = () => {
       for (let t = 6; t <= 20; t += 0.25) if (resolveSignalAspect(signal, t) === 'green') return false;
       return true;
