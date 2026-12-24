@@ -17,6 +17,7 @@ import type { GradingStreet } from '@/world/terrain/roadGrading';
 import type { LngLat } from '@/world/types';
 import { fetchAreaManifest } from './areaManifestCache';
 import { elevationLatticesFor, type ElevationLattices, type ElevationLoadOptions } from './elevationSource';
+import { publicAssetUrl } from './publicUrl';
 
 export interface PrecomputedGround {
   elevation: WorldElevation;
@@ -99,7 +100,7 @@ export async function lookupPrecomputedGround(
   const entry = manifest.grounds.find((candidate) => candidate.key === key);
   if (!entry) return null;
   try {
-    const response = await fetch(`/worldcache/areas/${entry.file}`, { signal });
+    const response = await fetch(publicAssetUrl(`worldcache/areas/${entry.file}`), { signal });
     if (!response.ok) return null;
     const elevation = decodeGround(await response.arrayBuffer(), lattices);
     return elevation && { elevation, streets: entry.streets };
