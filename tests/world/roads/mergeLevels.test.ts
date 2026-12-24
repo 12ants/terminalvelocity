@@ -56,9 +56,24 @@ describe('levelMergingRoadsJob', () => {
     for (let x = 5; x <= 300; x += 5) expect(Math.abs(height('slip', x) - height('slip', x - 5))).toBeLessThanOrEqual(0.08 * 5 + 1e-6);
   });
 
-  it('leaves two that part for different levels', () => {
+  it('keeps two that part for different levels together only while the one overlaps the other', () => {
     const height = level([...split(), slip(0.03)]);
-    expect(height('slip', 100)).toBeCloseTo(5, 1);
+    for (let x = 0; x <= 40; x += 5) expect(height('slip', x)).toBeCloseTo(8, 1);
+    // Down to its own level from there, and not down along the other to where they part.
+    expect(height('slip', 240)).toBeCloseTo(8 - 240 * 0.03, 1);
+    for (let x = 5; x <= 300; x += 5) expect(Math.abs(height('slip', x) - height('slip', x - 5))).toBeLessThanOrEqual(0.08 * 5 + 1e-6);
+  });
+
+  it('is not held by a road that passes under it', () => {
+    // Its own point right under one of the slip road's, six metres down.
+    const under = way('under', [{ x: 60, z: -50 }, { x: 60, z: 6 }, { x: 60, z: 80 }], 8, () => 1);
+    const height = level([...split(), way('slip', [{ x: 0, z: 0 }, { x: 60, z: 6 }, { x: 300, z: 30 }], 6, ({ x }) => 8 - x * 0.007), under]);
+    expect(height('slip', 60)).toBeCloseTo(8, 1);
+  });
+
+  it('leaves the node where it is, however short the stretch', () => {
+    const height = level([...split(), slip(0.06)]);
+    expect(height('slip', 0)).toBe(8);
   });
 
   it('leaves a road met part way at the height it is met at', () => {
