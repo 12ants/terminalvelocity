@@ -48,12 +48,32 @@ and local dev serve from `/`. Shipping the workflow alone would have broken ever
   to relative URLs so one static manifest and service worker work at both `/` and
   `/<repo>/`.
 
+## GitHub Actions secrets from `.gh.env`
+
+Synced the keys in `.gh.env` (`APINATOR_APP_ID`, `APINATOR_KEY`, `APINATOR_SECRET`,
+`APINATOR_CLUSTER`, `VITE_MAPBOX_ACCESS_TOKEN`, `MAPBOX_ACCESS_TOKEN`) to GitHub Actions
+repository secrets via `gh secret set -f .gh.env` and added `.gh.env` to `.gitignore`.
+
+In `.github/workflows/pages.yml`, only the client-safe build-time values are wired into
+`pnpm run build:release`:
+
+- `VITE_MAPBOX_ACCESS_TOKEN` (`secrets.VITE_MAPBOX_ACCESS_TOKEN || secrets.MAPBOX_ACCESS_TOKEN`)
+- `VITE_APINATOR_APP_KEY` (`secrets.APINATOR_KEY`)
+- `VITE_APINATOR_CLUSTER` (`secrets.APINATOR_CLUSTER`)
+
+Server-only credentials (`APINATOR_SECRET`, `APINATOR_APP_ID`) are deliberately omitted
+so they are never bundled into static assets.
+
+Also updated `src/world/landmarks/landmarkSource.ts` so a `404` HTML response from
+`/api/mapbox/landmarks` (what GitHub Pages returns via `404.html`) disables the proxy and
+falls back to `VITE_MAPBOX_ACCESS_TOKEN` instead of marking every tile empty.
+
 ## Trade-offs and things left undone
 
 - GitHub Pages is static hosting, so Vercel serverless endpoints (`/api/realtime/auth` for
-  multiplayer and `/api/mapbox/landmarks` for Mapbox 3D landmarks) do not run there. Both
-  degrade cleanly on 404 (single-player play works without them, and landmarks still
-  support a build-time `VITE_MAPBOX_ACCESS_TOKEN` fallback if supplied).
+  multiplayer and `/api/mapbox/landmarks` for Mapbox 3D landmarks) do not run there.
+  Landmarks fall back directly to Mapbox using `VITE_MAPBOX_ACCESS_TOKEN`; multiplayer
+  auth still requires a server endpoint for `APINATOR_SECRET`.
 - GitHub Pages does not support custom per-path `Cache-Control` or `Content-Type` headers
   like `vercel.json`; the service worker (`vendor/sw.js`) still caches `/worldcache/` and
   `/assets/` locally after first fetch.

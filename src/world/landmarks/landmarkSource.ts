@@ -56,8 +56,7 @@ let activeFetches = 0;
 const fetchQueue: Array<() => void> = [];
 
 function readClientToken(): string {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  return (env?.VITE_MAPBOX_ACCESS_TOKEN ?? '').trim();
+  return (import.meta.env.VITE_MAPBOX_ACCESS_TOKEN ?? '').trim();
 }
 
 function rememberRaw(key: LandmarkTileKey, data: ArrayBuffer | null): void {
@@ -173,12 +172,10 @@ async function fetchRawTile(
       try {
         const proxyUrl = `/api/mapbox/landmarks?z=${tile.z}&x=${tile.x}&y=${tile.y}`;
         const response = await fetchImpl(proxyUrl, { signal });
-        if (response.status === 204 || response.status === 404) {
-          diagnostics.emptyTiles += 1;
-          rememberRaw(key, null);
-          return null;
-        }
-        if (response.status === 503) {
+        const contentType = response.headers.get('content-type') ?? '';
+        // Static hosts (e.g. GitHub Pages) have no /api/mapbox/landmarks route and answer
+        // 404 with 404.html; treat that like an unconfigured proxy rather than an empty tile.
+        if (response.status === 503 || (response.status === 404 && contentType.includes('text/html'))) {
           diagnostics.proxyDisabled = true;
           if (!clientToken) {
             diagnostics.unavailable = true;
@@ -188,8 +185,12 @@ async function fetchRawTile(
           if (!diagnostics.unavailable) rememberRaw(key, direct);
           return direct;
         }
+        if (response.status === 204 || response.status === 404) {
+          diagnostics.emptyTiles += 1;
+          rememberRaw(key, null);
+          return null;
+        }
         if (response.ok) {
-          const contentType = response.headers.get('content-type') ?? '';
           // A dev server / SPA fallback without the middleware can answer HTML with 200.
           if (contentType.includes('text/html')) {
             diagnostics.proxyDisabled = true;

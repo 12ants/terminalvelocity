@@ -48,6 +48,11 @@ jobs:
         env:
           # base_path is "/<repo>" for a project site and "" when a custom domain is set.
           VITE_BASE: ${{ steps.pages.outputs.base_path }}/
+          # Client-safe build-time config only; server-only secrets (APINATOR_SECRET,
+          # APINATOR_APP_ID) must never be embedded in the static bundle.
+          VITE_MAPBOX_ACCESS_TOKEN: ${{ secrets.VITE_MAPBOX_ACCESS_TOKEN || secrets.MAPBOX_ACCESS_TOKEN }}
+          VITE_APINATOR_APP_KEY: ${{ secrets.APINATOR_KEY }}
+          VITE_APINATOR_CLUSTER: ${{ secrets.APINATOR_CLUSTER }}
         run: pnpm run build:release
 
       - name: Upload Pages artifact
