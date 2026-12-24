@@ -140,30 +140,24 @@ Part of the [progress folder](README.md).
   bridge, and the bus no longer stops on one for a red light below), and no shelter or post
   box stands at street level beside a bridge's lifted approach ramp. See
   `docs/logs/2026-10-17-bridge-piers-and-grade-separation.md`. See `docs/logs/2026-10-13-cinematic-world-and-camera-pass.md`.
-- Signalised junctions are found in the road network itself (`trafficLights.ts`) —
-  no source data marks them — and cycle green/amber/red as a pure function of one clock,
-  so nothing is ticked and a junction off screen is never out of step. The bus obeys
-  them: `resolveBusRoute` (`busCorridor.ts`) finds every signal its own fetched corridor
-  crosses independently of what's currently rendered, and the ride autopilot layers a
-  braking ceiling for the nearest ahead stop that isn't green on top of its existing
-  route-profile and requested-stop limits, re-checking the live aspect every tick so a
-  red that turns green before the bus arrives doesn't stop it needlessly. The car and
-  cross traffic remain unaffected by signals. At night (2026-11-01) the lit lens runs past
-  white, a soft glow comes up round it (one additive batch per lens position, only the lit
-  heads drawn), and each head throws the colour it shows onto the road over its stop line
-  as an additive pool that changes with the aspect; none of it is drawn by day.
-  Since 2026-12-18 (`docs/logs/2026-12-18-traffic-lights.md`) a head is a housing on a
-  bordered backplate with a hood over each flat lens, hung on brackets in front of its
-  mast, one vertex-coloured geometry; every junction mast carries a far-side head on its
-  back for the traffic beyond the junction; signalled junctions have walk signals at both
-  ends of each crossing (green for the first 8 s of the parallel traffic's green), the
-  walk lenses carry a standing or walking figure; a refuge island on a signalled crossing
-  has a mast with a head each way. The light cast is a soft throw down the approach lane
-  (the far-side head's dimmer, a walk signal's a small kerb pool) that fades 0.35 s
-  between colours as the lens snaps, and the lit lens lights its own hood and face. Like the
-  street lamps they cast real light and shadow: the vehicle heads share the lamps' four
-  shadow-casting spot lights (at most two of them), lit in the colour each head shows,
-  and join the shadow decals on the tier without shadow maps.
+- **Traffic lights** (`crossingSignals.ts`, `trafficLights.ts`) stand between the two halves
+  of a zebra crossing, on its refuge island, and nowhere else (since 2026-12-24,
+  [log](../logs/2026-12-24-traffic-lights-at-crossings.md)). One mast to a crossing with a head
+  each way, and a walk signal on each half of the island. Crossings within 35 m of each other
+  are one installation: over two streets that cross, the arms of a junction in two phases.
+  They cycle green/amber/red as a pure function of one clock, so a light off screen is never
+  out of step. The bus obeys them: `resolveBusRoute` (`busCorridor.ts`) plans the same lights
+  over its own fetched corridor, and the ride autopilot brakes for the nearest ahead stop that
+  isn't green, re-checking every tick. The car and cross traffic remain unaffected.
+  A head is a housing on a bordered backplate with a hood over each flat lens, hung on
+  brackets in front of its mast, one vertex-coloured geometry; the walk lenses carry a
+  standing or walking figure.
+- **Their light** is real, as the ad boards' is. At every quality each mast is a source in the
+  lamps' light map (`lampLightMap.ts`), recoloured in place when its aspect changes, so the
+  colour lies on the road, the walls and whoever walks through it. Nearby (at most two of the
+  lamps' four shadow-casting spot lights) it throws shadows, and on the tier without shadow
+  maps the shadow decals do (`lightShadows.ts`). The lit lens runs past white with a soft glow
+  round it. None of it is drawn by day.
 - Motorways and trunk roads paint as their own tier (`getRoadStyleKey`): a solid, wider,
   whiter centre line and a shade lighter asphalt than primary/secondary, without moving
   either out of the `major` `RoadFamily` that traffic-light and bus-stop placement key

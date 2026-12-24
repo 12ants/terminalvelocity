@@ -5,6 +5,7 @@ import {
   createLightShadows, lampShadowSources, lightShadow, MAX_LIGHT_SHADOWS, signShadowSources,
   trafficSignalShadowSources, type LightShadowSource,
 } from '@/world/props/lightShadows';
+import { fixTransforms } from '@/world/render/stillTransforms';
 
 const lamp: LightShadowSource = { x: 0, z: 0, lightY: 8, poolX: 0, poolZ: 2.5, radius: 15 };
 const body = { x: 0, z: 6, y: 0, radius: 0.3, height: 1.75 };
@@ -42,25 +43,34 @@ describe('shadow sources', () => {
 });
 
 describe('traffic signal shadows', () => {
-  it('lights from the head, over its throw down the lane, and shades lighter than a lamp', () => {
-    const [source] = trafficSignalShadowSources([{ id: 'sig', x: 0, z: 0, y: 0.1, yaw: 0, group: 0, offsetSeconds: 0 }]);
+  it('lights from the head, both ways along the street, as strong as a lamp', () => {
+    const [source] = trafficSignalShadowSources([{ id: 'sig', x: 0, z: 0, y: 0.1, yaw: 0, group: 0, offsetSeconds: 0, stops: [] }]);
     expect(source.id).toBe('sig');
     expect(source.lightY).toBeGreaterThan(3);
-    // Facing +z: the pool is out along it.
-    expect(source.poolZ).toBeGreaterThan(3);
-    const standing = { x: 0.5, z: 4, y: 0.1, radius: 0.3, height: 1.75 };
-    const fromSignal = lightShadow(source, standing);
-    const fromLamp = lightShadow({ ...source, strength: undefined }, standing);
-    expect(fromSignal).not.toBeNull();
-    expect(fromSignal!.strength).toBeCloseTo(fromLamp!.strength * 0.45, 5);
-    // Away from the head.
-    expect(fromSignal!.dirZ).toBeGreaterThan(0);
+    for (const z of [4, -4]) {
+      const shadow = lightShadow(source, { x: 0.5, z, y: 0.1, radius: 0.3, height: 1.75 });
+      expect(shadow!.strength).toBeGreaterThan(0.5);
+      // Away from the head.
+      expect(Math.sign(shadow!.dirZ)).toBe(Math.sign(z));
+    }
   });
 });
 
 describe('createLightShadows', () => {
   const batch = () => createLightShadows([lamp, { ...lamp, x: 4, poolX: 4 }, { ...lamp, x: -4, poolX: -4 }, { ...lamp, x: 8, poolX: 8 }]);
   const visible = (b: ReturnType<typeof batch>) => b.group.children.filter((child) => child.visible).length;
+
+  it('moves with what throws them in a world whose transforms are fixed', () => {
+    const lights = batch();
+    fixTransforms(lights.group);
+    lights.setNight(1);
+    lights.setCaster(body);
+    lights.group.updateMatrixWorld();
+    const [first] = lights.group.children;
+    const at = new THREE.Vector3().setFromMatrixPosition(first.matrixWorld);
+    expect([at.x, at.z]).toEqual([body.x, body.z]);
+    expect(first.matrixWorld.determinant()).not.toBeCloseTo(1, 1);
+  });
 
   it('draws the strongest few, only at night and only near a light', () => {
     const lights = batch();

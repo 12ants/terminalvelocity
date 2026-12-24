@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 
+import type { CrossingPlace } from '@/world/roads/crossingIslands';
 import { planRoadMarkingsJob, takesMarkings, type MarkingWay } from '@/world/roads/roadMarkings';
 import { roadLaneCentres } from '@/world/roads/roadStyle';
 import type { WorldRoad } from '@/world/types';
 
 const SURFACE = 0.05;
 
-function plan(ways: MarkingWay[]) {
-  const job = planRoadMarkingsJob(ways, { surfaceAt: () => SURFACE });
+function plan(ways: MarkingWay[], crossings: CrossingPlace[] = []) {
+  const job = planRoadMarkingsJob(ways, { surfaceAt: () => SURFACE, crossings });
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;
@@ -59,6 +60,24 @@ describe('road markings', () => {
     const last = position.count - 1;
     expect(Math.abs(position.getZ(last) - position.getZ(last - 1))).toBeGreaterThan(2 * uv.getX(last) + 0.3);
     expect(uv.getX(last)).toBeCloseTo(0.06, 6);
+  });
+
+  it('leaves a zebra crossing free of every line, a divided road\'s middle one included', () => {
+    const east: WorldRoad = { ...main, id: 'east', oneway: 1 };
+    const west: WorldRoad = { ...main, id: 'west', oneway: 1, points: [{ x: 240, z: 7 }, { x: 0, z: 7 }] };
+    const at = (road: WorldRoad, x: number, z: number): CrossingPlace => ({ road, x, z, dirX: 1, dirZ: 0 });
+    const free = (points: StripPoint[], x: number) => points.filter((point) => Math.abs(point.x - x) < 1.7);
+    // 121 lies in a dash; the crossing cuts it and leaves the rest of the line alone.
+    const single = [linePoints(plan([ground(main)]).ground), linePoints(plan([ground(main)], [at(main, 121, 0)]).ground)];
+    expect(free(single[0], 121).length).toBeGreaterThan(0);
+    expect(free(single[1], 121)).toHaveLength(0);
+    expect(single[1].filter(({ x }) => x < 110)).toEqual(single[0].filter(({ x }) => x < 110));
+    const divided = linePoints(plan([ground(east), ground(west)], [at(east, 121, 0), at(west, 121, 7)]).ground);
+    expect(free(divided, 121)).toHaveLength(0);
+    // The double line runs up to the crossing and on from it.
+    const middle = divided.filter(({ z }) => Math.abs(z - 3.5) < 0.5).map(({ x }) => x);
+    expect(Math.max(...middle.filter((x) => x < 121))).toBeCloseTo(119.2, 5);
+    expect(Math.min(...middle.filter((x) => x > 121))).toBeCloseTo(122.8, 5);
   });
 
   it('gives a motorway carriageway its lane dividers and a solid line in from each edge', () => {

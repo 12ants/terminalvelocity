@@ -21,11 +21,15 @@
  * Before a place its centre line does stop at, its dashes are the long ones that warn of it,
  * and a lesser street ending on a greater one that runs through has a give-way line there.
  *
+ * No line runs through a zebra crossing: it stops short of the stripes and goes on past them.
+ *
  * Which lines a way has is its style's layout (roadStyle.ts). Pure planning and one merged
  * geometry per build for the ways on the ground and one for those on heights of their own.
  */
 import * as THREE from 'three';
 
+import type { CrossingPlace } from './crossingIslands';
+import { CROSSING_WIDTH } from './roadCrossings';
 import { roadEdgesJob, type RoadEdgeSource } from './roadEdges';
 import { roadRibbonFrames } from './roadRibbon';
 import { getRoadFamily, PIER_KIND, ROAD_LANES, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank, ROAD_EDGE_STRIPS } from './roadStyle';
@@ -65,6 +69,8 @@ export interface MarkingContext {
   surfaceAt(x: number, z: number): number;
   /** Tunnels drawn in a tube, which take paint like any carriageway (takesMarkings). */
   drivableTunnels?: ReadonlySet<string>;
+  /** The zebra crossings, which every line of their streets leaves open. */
+  crossings?: readonly CrossingPlace[];
   /** Optional transverse stop lines to paint on ground approaches. */
   stopLines?: readonly StopLine[];
   /** The ground's carriageways, for the gravel and the gutters along their edges (roadEdges.ts). */
@@ -87,9 +93,16 @@ interface RoadMarkings {
   edges: THREE.BufferGeometry | null;
 }
 
+/** The shortest piece of a line worth painting. */
+const MIN_DASH = 0.3;
+/** The same of what a crossing leaves of one. */
+const MIN_CUT_DASH = 1;
 /** Metres between two tests of whether a line is covered: a kerb line's width, so a road
  * joining between two of them is not missed, and how close a line stops to what covers it. */
 const SAMPLE_STEP = 2;
+/** How far either side of a crossing's middle its street's lines stop: a little short of the
+ * stripes, and inside the island's halves where there is one. */
+const CROSSING_BREAK = CROSSING_WIDTH / 2 + 0.3;
 /** How far outside its own kerb an edge line is tested: clear of the kerb, inside any lane
  * beside it. */
 const EDGE_PROBE = 0.6;
@@ -184,6 +197,11 @@ const JOINED = 1;
 const COVERED = 2;
 type Cover = typeof CLEAR | typeof JOINED | typeof COVERED;
 
+/** A point of a divided road's middle line, and the unit across there. */
+interface Middle { x: number; z: number; y: number; ax: number; az: number }
+
+const NO_BREAKS: readonly number[] = [];
+
 interface EndOn { rank: number; crosses: boolean }
 
 interface Segment {
@@ -255,6 +273,14 @@ export function* planRoadMarkingsJob(
   });
   yield;
 
+  /** Per street, how far along it each of its crossings lies. */
+  const breaksOf = new Map<WorldRoad, number[]>();
+  for (const { road, x, z } of context.crossings ?? []) {
+    const along = alongOf(road.points, x, z);
+    const breaks = breaksOf.get(road);
+    if (breaks) breaks.push(along);
+    else breaksOf.set(road, [along]);
+  }
   let painted = 0;
   const ranks = ways.map(({ road }) => roadRank(road.kind));
   const lengths = ways.map(() => 0);
@@ -361,6 +387,7 @@ export function* planRoadMarkingsJob(
     const markings = roadMarkingsOf(road.kind);
     const lines = roadMarkingLines(markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
     const lanes = roadLaneCentres(road);
+    const breaks = breaksOf.get(road) ?? NO_BREAKS;
     if (lines.length === 0 && lanes.length === 0) continue;
     const half = road.width / 2;
     const frames = roadRibbonFrames(road.points as LocalPoint[], road.width);
@@ -479,6 +506,9 @@ export function* planRoadMarkingsJob(
         const end = sample - 1;
         if (alongs[end] - alongs[start] >= MIN_STRETCH) {
           const strip = (from: number, to: number) => {
+            for (const [a, b] of openStretches(from, to, breaks)) stripBetween(a, b);
+          };
+          const stripBetween = (from: number, to: number) => {
             into.begin();
             const put = (sampleIndex: number, at: number) => {
               // Between two samples: both ends of the stretch are samples, a dash's are not.
@@ -517,7 +547,7 @@ export function* planRoadMarkingsJob(
               const warns = at < warnFrom || at + dash > warnTo;
               const from = Math.max(at, alongs[start]);
               const to = Math.min(at + (warns ? gap : dash), alongs[end]);
-              if (to - from > 0.3) strip(from, to);
+              if (to - from > MIN_DASH) strip(from, to);
             }
           } else {
             strip(alongs[start], alongs[end]);
@@ -541,7 +571,7 @@ export function* planRoadMarkingsJob(
     const inTube = road.structure === 'tunnel' && context.drivableTunnels?.has(road.id) === true;
     const into = profile ? (inTube ? tunnel : raised) : ground;
     /** Each sample's median point and the unit across there, or null with no partner. */
-    const middles: Array<{ x: number; z: number; y: number; ax: number; az: number } | null> = [];
+    const middles: Array<Middle | null> = [];
     const alongs: number[] = [];
     let walked = 0;
     for (let index = 0; index < road.points.length - 1; index += 1) {
@@ -619,11 +649,20 @@ export function* planRoadMarkingsJob(
       const end = sample - 1;
       if (alongs[end] - alongs[start] >= MEDIAN_MIN_STRETCH) {
         for (const offset of [-MEDIAN_LINE_OFFSET, MEDIAN_LINE_OFFSET]) {
-          into.begin();
-          for (let at = start; at <= end; at += 1) {
-            const middle = middles[at];
-            if (!middle) continue;
-            into.pair(middle.x + middle.ax * offset, middle.y, middle.z + middle.az * offset, middle.ax, middle.az, MEDIAN_LINE_HALF_WIDTH);
+          for (const [from, to] of openStretches(alongs[start], alongs[end], breaksOf.get(road) ?? NO_BREAKS)) {
+            into.begin();
+            const put = (a: Middle, b: Middle, t: number) => into.pair(
+              a.x + (b.x - a.x) * t + a.ax * offset, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t + a.az * offset,
+              a.ax, a.az, MEDIAN_LINE_HALF_WIDTH,
+            );
+            for (let at = start; at < end; at += 1) {
+              const [a, b] = [middles[at], middles[at + 1]];
+              if (!a || !b || alongs[at + 1] <= from || alongs[at] >= to) continue;
+              const span = alongs[at + 1] - alongs[at];
+              put(a, b, Math.max(0, (from - alongs[at]) / span));
+              // A sample's own pair is the next span's first.
+              if (at + 1 === end || alongs[at + 1] >= to) put(a, b, Math.min(1, (to - alongs[at]) / span));
+            }
           }
         }
       }
@@ -691,6 +730,35 @@ export function* planRoadMarkingsJob(
     emitStopLines(ground, context.stopLines, context.surfaceAt);
   }
   return { ground: ground.geometry(), raised: raised.geometry(), tunnel: tunnel.geometry(), edges: edges.geometry() };
+}
+
+/** How far along a polyline its point nearest (x, z) lies. */
+function alongOf(points: readonly LocalPoint[], x: number, z: number): number {
+  let best = Infinity;
+  let found = 0;
+  let walked = 0;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const a = points[index];
+    const b = points[index + 1];
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    if (length < 1e-6) continue;
+    const on = Math.max(0, Math.min(length, ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / length));
+    const away = Math.hypot(a.x + ((b.x - a.x) * on) / length - x, a.z + ((b.z - a.z) * on) / length - z);
+    if (away < best) { best = away; found = walked + on; }
+    walked += length;
+  }
+  return found;
+}
+
+/** What of a line's stretch `from` to `to` lies outside the crossings at `breaks`. */
+function openStretches(from: number, to: number, breaks: readonly number[]): Array<[number, number]> {
+  let open: Array<[number, number]> = [[from, to]];
+  for (const at of breaks) {
+    if (at + CROSSING_BREAK <= from || at - CROSSING_BREAK >= to) continue;
+    open = open.flatMap(([a, b]): Array<[number, number]> => [[a, Math.min(b, at - CROSSING_BREAK)], [Math.max(a, at + CROSSING_BREAK), b]]);
+  }
+  // A dash cut to a stub beside the stripes reads as one more of them.
+  return open.length > 1 || open[0][0] !== from || open[0][1] !== to ? open.filter(([a, b]) => b - a > MIN_CUT_DASH) : open;
 }
 
 /** The point `distance` in along a polyline from one of its ends, and the unit direction
