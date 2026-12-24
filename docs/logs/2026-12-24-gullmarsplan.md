@@ -1,7 +1,7 @@
 # Gullmarsplan on its hill
 
 Date: 2026-12-24
-Branch: `claude/project-thread-pmav01` (open)
+Branch: `claude/project-thread-pmav01` (merged to `main`, PR 130)
 Worktree: a scratch one for the surveys, removed
 
 ## Scope
