@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import type { SkyState } from './timeOfDay';
 
 /** Metres up the layer hangs: the base of a summer cumulus. */
-const CLOUD_HEIGHT = 1_300;
+export const CLOUD_HEIGHT = 1_300;
 /** Metres a tile of the noise covers. It repeats, but a second repeat starts so near the
  * horizon that the haze has it. */
 export const CLOUD_TILE = 6_500;
@@ -25,11 +25,11 @@ export const CLOUD_TILE = 6_500;
 const DETAIL_SCALE = 5.3;
 /** Added to the sine of the view's height, so the plane does not run to infinity at the
  * horizon and the far clouds flatten as a curved layer's do. */
-const CURVATURE = 0.09;
+export const CURVATURE = 0.09;
 /** Where the noise becomes cloud, and how much further to its solid middle. The noise has a
  * mean of 0.5, and at this edge about a third of the sky is covered. */
 export const FAIR_COVER_EDGE = 0.53;
-const COVER_SOFTNESS = 0.17;
+export const COVER_SOFTNESS = 0.17;
 const DETAIL_WEIGHT = 0.22;
 /** The edge by how closed the sky is (Weather.cover): bare, as fair weather has it, broken, and
  * so low that every bit of the noise is cloud. */
@@ -97,7 +97,12 @@ export function cloudNoise(size = NOISE_SIZE): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export function createCloudTexture(): THREE.DataTexture {
+let cloudTexture: THREE.DataTexture | null = null;
+
+/** The noise tile, one for the page: the dome draws the clouds from it and the water mirrors
+ * them (worldMaterials.ts). Never disposed, as the wave map is not. */
+export function getCloudTexture(): THREE.DataTexture {
+  if (cloudTexture) return cloudTexture;
   const texture = new THREE.DataTexture(cloudNoise(), NOISE_SIZE, NOISE_SIZE, THREE.RedFormat, THREE.UnsignedByteType);
   texture.colorSpace = THREE.NoColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
@@ -106,6 +111,7 @@ export function createCloudTexture(): THREE.DataTexture {
   texture.minFilter = THREE.LinearMipmapNearestFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
+  cloudTexture = texture;
   return texture;
 }
 

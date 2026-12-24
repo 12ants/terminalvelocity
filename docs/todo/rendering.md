@@ -67,10 +67,10 @@ a `logs/` entry.
     Open from it: housefronts, cars and headlights in the reflections, rings where drops land, dry
     ground under bridges, the sound of rain, snow, and the cost of rain and wet streets on a real GPU.
   - ~~**The sky has no clouds**~~ Done 2026-12-23 ([log](../logs/2026-12-23-clouds.md)). Open
-    from it: their shadows on the ground, their reflection in water and glass, weather that
-    changes how much cloud there is, and their cost on a real GPU.
-  - **A shore is drawn across open water** south-east of Gamla Stan (about 18.079, 59.322):
-    a straight band of foam and shallows, probably where two mapped waters meet.
+    from it: their shadows on the ground, their reflection in glass (water has it since
+    2026-12-24, [log](../logs/2026-12-24-clouds-in-the-water.md)), and their cost on a real GPU.
+  - ~~A shore is drawn across open water south-east of Gamla Stan~~: gone when looked for on
+    2026-12-24; the edge there is a tile's, and is flagged as a seam.
   - ~~**A gravel path away from the lamps is pale at night**~~ Done 2026-12-23
     ([log](../logs/2026-12-23-one-haze.md)).
 - From the places outside Stockholm
