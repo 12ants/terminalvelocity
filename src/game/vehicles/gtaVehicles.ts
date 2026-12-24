@@ -111,6 +111,8 @@ export interface GtaVehicle {
   visualWheels: VisualWheel[];
   /** The model file an ambient car was drawn from; null for the gta11 vehicles. */
   modelFile: string | null;
+  /** Which of that model's liveries it is in (carPaint.ts), so a room can show the same car. */
+  paint: number;
   /** Shot to pieces (combat/health.ts): drawn burnt out, and no longer boarded. */
   wrecked: boolean;
   /** Emissive exterior lamp meshes attached to `group`. */
@@ -169,6 +171,8 @@ export interface CreateTrafficVehicleOptions {
   /** Ambient roadside cars start dark until entered; Garage-spawned library models default to true. */
   headlightsOn?: boolean;
   entered?: boolean;
+  /** Livery the scene was painted in; 0 for a model with one look. */
+  paint?: number;
 }
 
 /**
@@ -294,6 +298,7 @@ function buildGtaVehicle(
     camper,
     visualWheels,
     modelFile,
+    paint: options.paint ?? 0,
     wrecked: false,
     lights,
     headlightsOn,

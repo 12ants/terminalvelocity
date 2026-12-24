@@ -270,6 +270,7 @@ import {
   withLampPools,
   type SceneLighting,
 } from '@/world/render/shaderLighting';
+import { WET_GLOSS } from '@/world/render/wetness';
 import {
   createLampLightBinding,
   lampCoverageRadius,
@@ -5158,6 +5159,7 @@ export function createThreeWorld(
         const material = withPavingPattern(withLampPools(
           groundSurfaceMaterial({ color: 0xffffff, roughness: 0.93, dithering: GROUND_DITHERING }, effective.simpleLighting),
           lampPoolUniforms,
+          WET_GLOSS.paved,
         ));
         // Culled by the view alone: none of it is far enough off to be under the fog.
         for (const mesh of yield* tiledMeshesJob(pavingGeometry, material, PAVING_TILES, sampler ? [] : undefined)) {

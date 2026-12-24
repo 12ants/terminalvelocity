@@ -70,7 +70,7 @@ const QUALITY_OPTIONS: ReadonlyArray<{
 const WEATHER_CHOICES: Choice<WeatherChoice>[] = [
   { value: 'changing', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'fair', label: 'Fair' },
   { value: 'cloudy', label: 'Cloudy' }, { value: 'mist', label: 'Mist' }, { value: 'overcast', label: 'Overcast' },
-  { value: 'rain', label: 'Rain' },
+  { value: 'rain', label: 'Rain' }, { value: 'clearing', label: 'After rain' },
 ];
 
 type CameraDial = 'distance' | 'pitch' | 'responsiveness' | 'fov' | 'speedEffects';

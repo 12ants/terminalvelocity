@@ -62,8 +62,8 @@ export const SETTING_INFO = {
   },
   weather: {
     impact: 'low',
-    what: 'Changing lets clear sky, clouds, mist and rain come and go, and gives each day its own length and sunset. Pick one to keep it.',
-    cost: 'Only rain adds anything to draw, and it is little. Mist can make the game a bit faster, since less of the city shows. Not measured.',
+    what: 'Changing lets clear sky, clouds, mist and rain come and go, and gives each day its own length and sunset. Rain leaves the streets wet for a while. Pick one to keep it.',
+    cost: 'Rain adds a little to draw, and wet streets made a night frame about 4% slower when tested without a graphics chip. Mist can make the game a bit faster, since less of the city shows.',
   },
   timeOfDay: {
     impact: 'high',

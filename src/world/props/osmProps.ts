@@ -12,6 +12,8 @@ import { minAreaOrientedRect, polygonArea } from '@/world/orientedRect';
 import { isInAnyWater, isInsideAnyBuilding, isPointOnAnyRoad } from '@/world/roads/roadClearance';
 import { stableNumber } from '@/world/terrain/terrain';
 import type { LocalPoint, WorldArea, WorldBuilding, WorldData, WorldObject, WorldRoad } from '@/world/types';
+import { CAR_COLORS } from './carColors';
+import { parkedCarGeometry } from './parkedCarMesh';
 import type { PavementOccupancy } from './pavementOccupancy';
 import { objectYaw } from './streetFurniture';
 
@@ -157,11 +159,8 @@ const CAR_BAY_WIDTH = 2.75;
 const CAR_ROW_SPACING = 16;
 const CAR_CLEAR_RADIUS = 1.9;
 
-/** Muted Nordic street car palette (silvers, greys, dark blues, burgundy, white, black). */
-const PARKED_CAR_COLORS: readonly number[] = [
-  0x2c3238, 0x4b535c, 0x8d959c, 0xc9cdd0, 0xd8dad6,
-  0x28405c, 0x6b2f32, 0x3b4e43, 0x6b665c, 0x1e2226,
-];
+/** What the still cars are painted in: the same paints as the ones in the streets. */
+const PARKED_CAR_COLORS: readonly number[] = Object.values(CAR_COLORS);
 
 export interface ParkedCarContext {
   parks: readonly WorldArea[];
@@ -274,32 +273,22 @@ export function placeParkedCars(context: ParkedCarContext): ParkedCarPlacement[]
   return placements;
 }
 
-/** Builds a 3-draw-call InstancedMesh group for static low-poly parked sedans. */
+/** The still cars as two instanced draws, paintwork and trim (parkedCarMesh.ts). */
 export function createParkedCarInstances(cars: readonly ParkedCarPlacement[]): THREE.Group | null {
   if (!cars.length) return null;
   const group = new THREE.Group();
   group.name = 'world:parked-cars';
+  const geometry = parkedCarGeometry();
 
-  // Lower body with per-instance paint color.
-  const bodyGeo = new THREE.BoxGeometry(4.2, 0.68, 1.76);
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.25 });
-  const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, cars.length);
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.6, metalness: 0.1 });
+  const bodies = new THREE.InstancedMesh(geometry.body, bodyMat, cars.length);
   bodies.name = 'world:parked-cars:body';
   bodies.castShadow = true;
   bodies.receiveShadow = true;
 
-  // Tinted cabin / greenhouse.
-  const cabinGeo = new THREE.BoxGeometry(2.15, 0.54, 1.52);
-  const cabinMat = new THREE.MeshStandardMaterial({ color: 0x1e252c, roughness: 0.25, metalness: 0.35 });
-  const cabins = new THREE.InstancedMesh(cabinGeo, cabinMat, cars.length);
-  cabins.name = 'world:parked-cars:cabin';
-  cabins.castShadow = true;
-
-  // Dark undercarriage + wheels silhouette.
-  const chassisGeo = new THREE.BoxGeometry(3.65, 0.34, 1.82);
-  const chassisMat = new THREE.MeshStandardMaterial({ color: 0x191b1d, roughness: 0.9 });
-  const chassis = new THREE.InstancedMesh(chassisGeo, chassisMat, cars.length);
-  chassis.name = 'world:parked-cars:chassis';
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.5, metalness: 0.1 });
+  const trims = new THREE.InstancedMesh(geometry.trim, trimMat, cars.length);
+  trims.name = 'world:parked-cars:trim';
 
   const matrix = new THREE.Matrix4();
   const quat = new THREE.Quaternion();
@@ -309,29 +298,17 @@ export function createParkedCarInstances(cars: readonly ParkedCarPlacement[]): T
   const color = new THREE.Color();
 
   cars.forEach((car, index) => {
-    const cos = Math.cos(car.yaw);
-    const sin = Math.sin(car.yaw);
     quat.setFromAxisAngle(up, -car.yaw);
-
-    pos.set(car.x, car.y + 0.58, car.z);
-    matrix.compose(pos, quat, unit);
+    matrix.compose(pos.set(car.x, car.y, car.z), quat, unit);
     bodies.setMatrixAt(index, matrix);
+    trims.setMatrixAt(index, matrix);
     bodies.setColorAt(index, color.setHex(car.color));
-
-    pos.set(car.x - cos * 0.18, car.y + 1.14, car.z - sin * 0.18);
-    matrix.compose(pos, quat, unit);
-    cabins.setMatrixAt(index, matrix);
-
-    pos.set(car.x, car.y + 0.22, car.z);
-    matrix.compose(pos, quat, unit);
-    chassis.setMatrixAt(index, matrix);
   });
 
   bodies.instanceMatrix.needsUpdate = true;
   if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
-  cabins.instanceMatrix.needsUpdate = true;
-  chassis.instanceMatrix.needsUpdate = true;
-  group.add(bodies, cabins, chassis);
+  trims.instanceMatrix.needsUpdate = true;
+  group.add(bodies, trims);
   return group;
 }
 

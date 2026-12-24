@@ -7,7 +7,10 @@ import {
   fixTrafficMaterial, libraryModelNames, prepareTrafficModel, prepareTrafficScene, resolveTrafficCellSpot, SEATED_HEAD_HEIGHT, trafficCellHasCar, trafficHash,
   TRAFFIC_MODELS, trafficModelLabel,
 } from '@/game/vehicles/trafficVehicles';
+import { liveriesOf } from '@/game/vehicles/carPaint';
 import { createTrafficVehicle, gtaVehicleDisplayLabel, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle } from '@/game/vehicles/gtaVehicles';
+import { createBody } from '@/physics/rigidBody';
+import { box, collider } from '@/physics/types';
 import { createPhysicsWorld } from '@/physics/world';
 import { crashVehicleDamage } from '@/game/combat/crashDamage';
 import type { GtaVehicleControls } from '@/game/vehicles/gtaFlight';
@@ -236,13 +239,61 @@ describe('the 90s cars', () => {
     return scene;
   };
 
-  it('are six, and leave every older car its place in the list a room names it by', () => {
-    expect(cars).toHaveLength(6);
-    expect(TRAFFIC_MODELS.slice(-6)).toEqual(cars);
+  it('are twelve, and leave every older car its place in the list a room names it by', () => {
+    expect(cars).toHaveLength(12);
+    expect(TRAFFIC_MODELS.slice(-12)).toEqual(cars);
     expect(TRAFFIC_MODELS.findIndex((model) => model.file === 'bus_sl_red.glb')).toBe(14);
   });
 
+  it('are all that is parked in the streets, in every colour they come in', () => {
+    // One street, a segment to each of a thousand cells along it.
+    const street = Array.from({ length: 1000 }, (_, at) => ({
+      id: `r${at}`, kind: 'residential', width: 8, points: [{ x: at * 80 + 5, z: 40 }, { x: at * 80 + 75, z: 40 }],
+    })) as unknown as WorldRoad[];
+    const seen = new Set<string>();
+    for (let cx = 0; cx < street.length; cx += 1) {
+      const spot = resolveTrafficCellSpot(street, cx, 0, { x: -900, z: 0 }, 18, 80)!;
+      expect(TRAFFIC_MODELS[spot.modelIndex].authored).toBe(true);
+      seen.add(`${spot.modelIndex}#${spot.paint}`);
+    }
+    expect(seen.size).toBe(cars.length * 8);
+  });
+
+  it('are pushed off a lamp post they are set down over, not fired out of the city', async () => {
+    const model = cars.find((car) => car.file === 'car_lada_samara.glb')!;
+    const world = createPhysicsWorld();
+    world.setGroundHeight(() => 0);
+    const prepared = prepareTrafficModel(await parse(model.file), model);
+    const vehicle = createTrafficVehicle(prepared.scene, 'on-a-post', prepared.metadata, prepared.visualWheels, model.file);
+    placeGtaVehicle(vehicle, 0, 0, 0, 0);
+    world.addBody(createBody({
+      id: 'post', type: 'static', position: new THREE.Vector3(0, 0, 0.65),
+      colliders: [collider(box(0.12, 3, 0.12), new THREE.Vector3(0, 3, 0))],
+    }));
+    world.addBody(vehicle.body);
+    world.addVehicle(vehicle.gear!);
+    let fastest = 0;
+    for (let tick = 0; tick < 180; tick += 1) {
+      stepGtaVehicle(vehicle, { ...DRIVE, forward: 0 }, 9.81, 1 / 60);
+      world.step(1 / 60);
+      syncGtaVehicle(vehicle, 1 / 60);
+      fastest = Math.max(fastest, vehicle.body.linearVelocity.length());
+    }
+    expect(fastest).toBeLessThan(12);
+  });
+
   for (const model of cars) {
+    it(`gives ${model.file} five colours and three patched-up looks its own sheet has panels for`, async () => {
+      const liveries = liveriesOf(model);
+      expect(liveries).toHaveLength(8);
+      let panels: Record<string, number[]> = {};
+      (await parse(model.file)).traverse((object) => { if (object.userData.panels) panels = object.userData.panels; });
+      for (const { patches } of liveries.slice(5)) {
+        const odd = patches.filter(({ panel }) => panels[panel]);
+        expect(odd.length).toBeGreaterThanOrEqual(3);
+      }
+    });
+
     it(`reads ${model.file} as the sedan is read, and stands it on its tyres`, async () => {
       const prepared = prepareTrafficModel(await parse(model.file), model);
       const { metadata } = prepared;
@@ -280,7 +331,8 @@ describe('the 90s cars', () => {
       expect(new THREE.Box3().setFromObject(lamp('tail')).max.z).toBeLessThan(0);
       const { leftOrigin, rightOrigin } = vehicle.lights;
       expect(leftOrigin.x).toBeGreaterThan(0.3);
-      expect(rightOrigin.x).toBeCloseTo(-leftOrigin.x);
+      // Mirrored but for the dents.
+      expect(Math.abs(rightOrigin.x + leftOrigin.x)).toBeLessThan(0.03);
       expect(leftOrigin.z).toBeGreaterThan(prepared.length * 0.45);
     });
   }

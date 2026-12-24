@@ -7,12 +7,15 @@
  * `door`/`doorGlass` swing with the driver's door, `head`/`tail`/`reverse` are the lamp
  * lenses the game lights, `wheel` is one wheel about its own hub. Whoever is drawn a dozen
  * at a time on a phone has to be few draws, so every solid surface shares one material:
- * its colour is in the vertices and its shine in a strip of swatches (carGlb.mjs).
+ * its colour and shine are in a small sheet (carWear.mjs) and its shade in the vertices.
  */
+
+import { seededRandom, valueNoise } from './carWear.mjs';
 
 /** What a surface is made of: linear work happens in the renderer, these are sRGB hex. */
 const SURFACES = {
-  paint: { color: 0xffffff, rough: 0.3, metal: 0 },
+  // Drawn from the wear sheet, over whichever colour the game sprays it (carWear.mjs).
+  paint: { color: 0xffffff, rough: 0.5, metal: 0 },
   plastic: { color: 0x33363a, rough: 0.75, metal: 0 },
   black: { color: 0x0c0d0f, rough: 0.6, metal: 0 },
   gap: { color: 0x050506, rough: 1, metal: 0 },
@@ -102,7 +105,7 @@ function bodyLines(car) {
   const archRadius = car.tyre + ARCH_GAP;
   const edge = curve(car.edge);
   const [frontCorner, rearCorner] = [car.corner, car.rearCorner ?? car.corner];
-  const rowsMid = [0.19, 0.3, 0.47, 0.545, 0.62, 0.74];
+  const rowsMid = [0.19, 0.3, 0.47, 0.545, 0.62, 0.74].map((y) => y + (car.lift ?? 0));
   // How far each row stands in from the widest line, and how far it reaches past the ends:
   // the sills tuck under, the bumpers stand proud of the lamps, the bonnet's edge is back.
   const inset = [0.075, 0.03, 0.004, 0, 0.004, 0.012, 0.045];
@@ -176,6 +179,8 @@ const mirror = (p) => [-p[0], p[1], p[2]];
 
 function buildWall(car, lines, sink, stations) {
   const { quad } = sink;
+  // A bright bumper is a bar across a painted end; a plastic one is the whole lower end.
+  const onBumper = (j) => (car.bumpers === 'chrome' ? j === 2 : j <= 2);
   const isShut = (a, b) => car.doors.some((z) => Math.abs((a.z + b.z) / 2 - z) < SHUT * 0.6);
   const [doorFront, doorRear] = car.doors;
   for (let i = 1; i < stations.length; i += 1) {
@@ -188,7 +193,7 @@ function buildWall(car, lines, sink, stations) {
     for (let j = 0; j < 6; j += 1) {
       let surface = 'paint';
       if (j === 2 && !pastAxles && car.strip === 'plastic') surface = 'plastic';
-      if (j <= 2 && pastAxles) surface = car.bumpers === 'paint' ? 'paint' : 'plastic';
+      if (onBumper(j) && pastAxles) surface = car.bumpers;
       if (j === 3) surface = pastAxles && (cornerFront || cornerRear) ? 'gap' : 'paint';
       let part = 'body';
       if (j === 4 && cornerFront) surface = 'amber';
@@ -230,21 +235,24 @@ function buildFascia(car, lines, sink, stations, end) {
     return [x * u, y, z + end * bow * (1 - u * u)];
   };
   const out = [0, 0, end];
-  const bumper = car.bumpers === 'paint' ? 'paint' : 'plastic';
+  const bumper = car.bumpers;
+  const onBumper = (j) => (bumper === 'chrome' ? j === 2 : j <= 2);
   for (let k = 1; k < columns.length; k += 1) {
     const [u0, u1] = [columns[k - 1], columns[k]];
     const u = Math.abs(u0 + u1) / 2;
     for (let j = 0; j < 6; j += 1) {
-      let surface = j <= 2 ? bumper : 'paint';
+      let surface = onBumper(j) ? bumper : 'paint';
       let part = 'body';
       if (end > 0) {
         if (j === 1 && u < lampU) surface = 'gap';
-        if (j === 3) surface = car.bumpers === 'paint' ? 'gap' : 'plastic';
-        if (j === 4 && u > lampU) { surface = 'white'; part = 'head'; }
+        if (j === 3) surface = bumper === 'plastic' ? 'plastic' : 'gap';
+        if (j === 4 && u > lampU) {
+          surface = spec.round ? 'gap' : 'white';
+          part = spec.round ? 'body' : 'head';
+        }
         if (j === 4 && u < lampU && spec.grille !== 'none') surface = 'gap';
       } else {
-        if (j === 0) surface = bumper;
-        if (j === 3) surface = car.bumpers === 'paint' ? 'gap' : 'plastic';
+        if (j === 3) surface = bumper === 'plastic' ? 'plastic' : 'gap';
         if (j === 4 && u > lampU) {
           part = u > (1 + lampU) / 2 ? 'tail' : 'reverse';
           surface = part === 'tail' ? 'red' : 'white';
@@ -276,6 +284,17 @@ function buildFascia(car, lines, sink, stations, end) {
     for (const t of [0.24, 0.48, 0.72]) strip(t, t + 0.09, bar, 0.006);
     if (spec.grille === 'chrome') { strip(0.93, 1.03, 'chrome', 0.01); strip(-0.03, 0.06, 'chrome', 0.01); }
     if (spec.grille === 'red') { strip(0.92, 1.02, 'red', 0.01); strip(-0.02, 0.07, 'red', 0.01); }
+  }
+  if (spec.round) {
+    for (const side of [-1, 1]) {
+      const u = side * (1 + lampU) * 0.49;
+      const c = proud(mix3(at(u, 4), at(u, 5), 0.5), 0.02);
+      const p = (i, r) => add(c, [Math.cos((i * Math.PI) / 5) * r, Math.sin((i * Math.PI) / 5) * r, 0]);
+      for (let s = 0; s < 10; s += 1) {
+        tri('head', 'white', c, p(s, 0.088), p(s + 1, 0.088), out);
+        quad('body', 'chrome', p(s, 0.088), p(s + 1, 0.088), p(s + 1, 0.104), p(s, 0.104), out);
+      }
+    }
   }
   if (spec.fogs) {
     for (const side of [-1, 1]) {
@@ -526,7 +545,8 @@ function buildDetails(car, lines, sink, seat) {
   // Floor and underside.
   const inner = car.halfWidth - ARCH_DEPTH - 0.09;
   const [zf, zr] = [car.axles[0] - lines.archRadius, car.axles[1] + lines.archRadius];
-  const plane = (x, y, z0, z1, surface, up) => quad('body', surface, [-x, y, z0], [x, y, z0], [x, y, z1], [-x, y, z1], [0, up, 0]);
+  const lift = car.lift ?? 0;
+  const plane = (x, y0, z0, z1, surface, up) => { const y = y0 + lift;  quad('body', surface, [-x, y, z0], [x, y, z0], [x, y, z1], [-x, y, z1], [0, up, 0]); };
   plane(inner, 0.2, -lines.half + 0.16, lines.half - 0.2, 'gap', -1);
   plane(car.halfWidth - 0.08, 0.195, zr, zf, 'gap', -1);
   plane(car.halfWidth - 0.1, 0.27, zr - 0.35, zf + 0.05, 'dash', 1);
@@ -612,6 +632,33 @@ function buildWheel(car, { quad, tri }) {
   for (let i = 0; i < 8; i += 1) {
     const p = (k) => [w + 0.008, Math.cos((k * Math.PI) / 4) * rimRadius * 0.24, Math.sin((k * Math.PI) / 4) * rimRadius * 0.24];
     tri('wheel', metal, [w + 0.014, 0, 0], p(i), p(i + 1), [1, 0, 0]);
+  }
+}
+
+/**
+ * Pushes the bodywork out of true: a slow ripple over every panel, and a few knocks in the
+ * paint. A point moves by where it is alone, so panels that met still do.
+ */
+function dentPanels(triangles, car) {
+  const random = seededRandom(car.plate);
+  const half = car.length / 2;
+  const knocks = Array.from({ length: Math.round(2 + car.wear * 5) }, () => ({
+    at: [(random() < 0.5 ? -1 : 1) * car.halfWidth, 0.35 + random() * 0.5, (random() * 2 - 1) * half],
+    reach: 0.12 + random() * 0.16,
+    deep: (0.012 + random() * 0.022) * (0.4 + car.wear),
+  }));
+  const ripple = 0.003 + car.wear * 0.006;
+  for (const t of triangles) {
+    // Not the wheels or the cabin, and not the lenses, which would leave their sockets.
+    if (t.part === 'wheel') continue;
+    t.p = t.p.map(([x, y, z]) => {
+      let inward = (valueNoise(x * 2.3, y * 3.1, z * 2.3, 5) - 0.5) * 2 * ripple;
+      for (const { at, reach, deep } of knocks) {
+        inward += deep * Math.exp(-((x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2) / reach ** 2);
+      }
+      const lift = (valueNoise(x * 2.1, y * 2, z * 2.6, 9) - 0.5) * 2 * ripple;
+      return [x - Math.sign(x) * Math.min(Math.abs(x), 1) * inward, y + (y > 0.6 ? lift : 0), z - Math.sign(z) * inward * smooth(half * 0.75, half, Math.abs(z))];
+    });
   }
 }
 
@@ -722,17 +769,19 @@ export function buildCar(car) {
   buildTop(car, lines, sink, stations, front, rear);
   buildDetails(car, lines, sink, seat);
   buildWheel(car, sink);
+  dentPanels(sink.triangles, car);
   smoothNormals(sink.triangles);
   bakeShade(sink.triangles);
 
-  const surfaces = { ...SURFACES, paint: { ...SURFACES.paint, color: car.paint, metal: car.paintMetal } };
   const hingeZ = car.doors[0] - SHUT;
+  const hullTop = 0.87 + (car.lift ?? 0);
   const roofFrom = car.glass[0][1] + 0.1;
   const roofTo = car.glass[car.glass.length - 1][1] - 0.1;
   return {
     name: car.plate,
     triangles: sink.triangles,
-    surfaces,
+    surfaces: SURFACES,
+    spec: car,
     tyre: car.tyre,
     seat: [seat.x, seat.y, seat.z],
     // Out from the seat as the sedan's is, on the road, a stride clear of the door.
@@ -742,10 +791,10 @@ export function buildCar(car) {
       side, steered: z > 0, position: [side * (car.halfWidth - 0.125), car.tyre, z],
     }))),
     hull: [
-      { centre: [0, 0.54, 0], half: [car.halfWidth * 0.94, 0.33, lines.half * 0.96] },
+      { centre: [0, 0.54 + (car.lift ?? 0), 0], half: [car.halfWidth * 0.94, 0.33, lines.half * 0.96] },
       {
-        centre: [0, (0.87 + car.roof - 0.03) / 2, (roofFrom + roofTo) / 2],
-        half: [car.halfWidth - car.tumble * 0.75, (car.roof - 0.03 - 0.87) / 2, (roofFrom - roofTo) / 2],
+        centre: [0, (hullTop + car.roof - 0.03) / 2, (roofFrom + roofTo) / 2],
+        half: [car.halfWidth - car.tumble * 0.75, (car.roof - 0.03 - hullTop) / 2, (roofFrom - roofTo) / 2],
       },
     ],
   };

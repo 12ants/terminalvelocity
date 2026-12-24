@@ -65,7 +65,16 @@ describe('osmProps', () => {
 
     const group = createParkedCarInstances(cars);
     expect(group).not.toBeNull();
-    expect(group!.children).toHaveLength(3);
+    expect(group!.children).toHaveLength(2);
+    for (const mesh of group!.children as THREE.InstancedMesh[]) {
+      expect(mesh.count).toBe(cars.length);
+      // Forty of them stand in one car park: cheap, on the ground, and as big as a bay.
+      expect(mesh.geometry.getAttribute('position').count / 3).toBeLessThan(200);
+    }
+    const size = new THREE.Box3().setFromBufferAttribute((group!.children[1] as THREE.InstancedMesh).geometry.getAttribute('position') as THREE.BufferAttribute);
+    expect(size.min.y).toBeGreaterThanOrEqual(0);
+    expect(size.min.y).toBeLessThan(0.05);
+    expect(size.max.x - size.min.x).toBeLessThan(4.7);
     const props = parkedCarProps(group!, cars, 0, 0);
     expect(props).toHaveLength(cars.length);
     for (let index = 0; index < cars.length; index += 1) {
