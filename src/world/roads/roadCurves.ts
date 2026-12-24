@@ -14,9 +14,9 @@
  * every other way that ends there goes with it, so what met still meets. A side street that
  * ends part way along another is moved onto that one's curve the same way, on a vertex of
  * both: it only came near before, and the bus's routes (busRouting.ts) are joined by how
- * near. So is a street whose end the map leaves a step off the one it runs into, or gives a
- * layer of its own there: with no node to share, its ramp stood 5 m up over the road it
- * joins, closed off with a parapet. And a wide bend is
+ * near. So is a street whose end the map leaves a step off the one it runs into, on whatever
+ * layer: with no node to share, its ramp stood 5 m up over the road it joins, closed off
+ * with a parapet. And a wide bend is
  * cut once more than a tight one: how straight its pieces look is told by how far they lie
  * off the arc, which grows with their length.
  */
@@ -50,6 +50,12 @@ const NODE_ROOM = 1.1;
 /** A street that ends this near the middle of another runs into it, metres: the tiles' own
  * grid puts what was one point of the map up to a metre apart. */
 const RUNS_INTO = 1.5;
+/** Nor does it when it lies along the other, as a slip road does where the map stops short of
+ * the merge (cosine of 20 degrees), or this near the other's own end, metres, where the two are arms
+ * of one junction: joined there they were held to a height the rest of the junction does
+ * not have, 1 to 2 m off it at Tegelbacken. */
+const ALONG = 0.94;
+const OTHERS_END = 7.5;
 /** Cell the loose ends are looked up in, metres. */
 const LOOSE_CELL = 16;
 const ROADS_PER_YIELD = 500;
@@ -68,6 +74,9 @@ interface Node {
   ends: End[];
   /** The first carriageway that goes through without ending, and whether a path does. */
   through: { road: WorldRoad | null; path: boolean };
+  /** An end the map left short of the road it runs into (findRunsIntoJob): both are on the
+   * ground, so the layer either has is only the order the map draws them in. */
+  isLoose?: boolean;
 }
 
 const isPath = (road: WorldRoad) => getRoadFamily(road.kind) === 'path';
@@ -114,9 +123,6 @@ function spaced(points: LocalPoint[]): LocalPoint[] {
 const isLevel = (a: WorldRoad, b: WorldRoad) => (
   (a.structure ?? 'ground') === (b.structure ?? 'ground') && (a.layer ?? 0) === (b.layer ?? 0));
 
-/** What ends at a node of a way meets it: on its level, or both on the ground, where a
- * layer is only the order the map draws them in. */
-const isMet = (ending: WorldRoad, through: WorldRoad) => isLevel(ending, through) || (isGround(ending) && isGround(through));
 const isGround = (road: WorldRoad) => (road.structure ?? 'ground') === 'ground';
 
 /** The point of the piece from `a` to `b` nearest `point`. */
@@ -210,7 +216,7 @@ export function* roundRoadBendsJob(roads: readonly WorldRoad[]): Generator<void,
   yield;
   for (const node of nodes.values) {
     const { road: main } = node.through;
-    const sides = main ? node.ends.filter(({ road }) => road !== main && !isPath(road) && isMet(road, main)) : [];
+    const sides = main ? node.ends.filter(({ road }) => road !== main && !isPath(road) && (node.isLoose || isLevel(road, main))) : [];
     if (!main || sides.length === 0) continue;
     if (++worked % ROADS_PER_YIELD === 0) yield;
     const meeting = vertexNearest(main, node.point);
@@ -218,6 +224,19 @@ export function* roundRoadBendsJob(roads: readonly WorldRoad[]): Generator<void,
       road.points = atStart ? [meeting, ...road.points.slice(1)] : [...road.points.slice(0, -1), meeting];
     }
   }
+}
+
+/** Whether a loose end comes at the piece from `a` to `b` of `road` from the side, clear of
+ * that road's ends. */
+function runsInto({ node, road: ending }: { node: Node; road: WorldRoad }, road: WorldRoad, a: LocalPoint, b: LocalPoint): boolean {
+  const { x, z } = node.point;
+  const first = ending.points[0];
+  const last = ending.points[ending.points.length - 1];
+  const isStart = Math.hypot(first.x - x, first.z - z) < Math.hypot(last.x - x, last.z - z);
+  const inner = ending.points[isStart ? 1 : ending.points.length - 2];
+  const [ax, az, bx, bz] = [inner.x - x, inner.z - z, b.x - a.x, b.z - a.z];
+  if (Math.abs(ax * bx + az * bz) > ALONG * Math.hypot(ax, az) * Math.hypot(bx, bz)) return false;
+  return [road.points[0], road.points[road.points.length - 1]].every((end) => Math.hypot(end.x - x, end.z - z) >= OTHERS_END);
 }
 
 /** Gives each street's loose end the way it runs into, where the map has no node for it. */
@@ -251,9 +270,10 @@ function* findRunsIntoJob(roads: readonly WorldRoad[], nodes: readonly Node[]): 
             if (loose.road === road) continue;
             const at = nearestOn(a, b, loose.node.point);
             const away = Math.hypot(at.x - loose.node.point.x, at.z - loose.node.point.z);
-            if (away >= loose.away) continue;
+            if (away >= loose.away || !runsInto(loose, road, a, b)) continue;
             loose.away = away;
             loose.node.through.road = road;
+            loose.node.isLoose = true;
           }
         }
       }

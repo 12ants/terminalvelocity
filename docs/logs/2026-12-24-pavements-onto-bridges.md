@@ -1,7 +1,7 @@
 # Pavements that carry on over a bridge
 
 Date: 2026-12-24
-Branch: `claude/project-thread-pmav01` (open)
+Branch: `claude/project-thread-pmav01` (merged to `main`, PR 156)
 Worktree: none (in place)
 
 ## Scope

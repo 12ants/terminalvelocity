@@ -87,11 +87,19 @@ describe('roundRoadBendsJob', () => {
   });
 
   it('joins a ramp on a layer of its own to the street it ends on, but not one ending on a bridge', () => {
-    const [main, ramp] = round(road('main', [[-60, 0], [0, 0], [60, 4]]), road('ramp', [[40, 30], [0, 0]], { structure: 'ground', layer: 1 }));
+    const [main, ramp] = round(road('main', [[-60, 0], [60, 0]]), road('ramp', [[40, 30], [10, 1]], { structure: 'ground', layer: 1 }));
+    expect(last(ramp).z).toBeCloseTo(0, 6);
     expect(main.points).toContainEqual(last(ramp));
     const [bridge, under] = round(road('main', [[-60, 0], [60, 0]], { structure: 'bridge', layer: 1 }), road('ramp', [[40, 30], [10, 1]], { structure: 'ground' }));
     expect(last(under)).toEqual({ x: 10, z: 1 });
     expect(bridge.points).toHaveLength(2);
+  });
+
+  it('leaves an end that lies along the other road, or by the end of it, where the map has it', () => {
+    const [, slip] = round(road('main', [[-60, 0], [60, 0]]), road('slip', [[60, 9], [10, 1]]));
+    expect(last(slip)).toEqual({ x: 10, z: 1 });
+    const [, arm] = round(road('main', [[-60, 0], [60, 0]]), road('arm', [[56, 40], [56, 1]]));
+    expect(last(arm)).toEqual({ x: 56, z: 1 });
   });
 
   it('leaves the shapes of stairs alone', () => {

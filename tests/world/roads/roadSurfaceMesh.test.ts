@@ -163,5 +163,8 @@ describe('buildSurfaceGeometry', () => {
     }
     expect(covered).toBeCloseTo(polygonArea(piece), 0);
     expect(Math.abs(covered - polygonArea(piece))).toBeLessThan(0.2);
+    // Not cut for it: a corner that is on no neighbour's outline is a slit beside them.
+    const corners = new Set([piece.outer, ...piece.holes].flat().map((point) => `${point.x},${point.z}`));
+    expect(x.length).toBe(corners.size);
   });
 });

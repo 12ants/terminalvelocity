@@ -85,9 +85,12 @@ const LEVEL_SLIVER = 0.002;
 /** Times a triangle's pieces are split again: a guard, since each split halves an edge. */
 const MAX_SPLIT_DEPTH = 9;
 
-/** Square metres a piece's triangles may differ from it by, and how many times one that
- * does is cut in two. */
+/** Square metres a piece's triangles may differ from it by; how many ways round one that
+ * does is tried, by how much each, radians; and how many times it is then cut in two. */
 const AREA_SLACK = 0.1;
+const MAX_TURNS = 5;
+const TURN = 1;
+const ORIGIN = new THREE.Vector2();
 const MAX_CUTS = 5;
 
 /** Vertices are told apart to the centimetre the outlines are in (polygonOps.ts), within
@@ -301,20 +304,28 @@ export function* triangulateOnGroundJob(
       add(hole, ring);
       holes.push(ring);
     }
-    const faces = THREE.ShapeUtils.triangulateShape(contour, holes);
     // An outline that touches itself, or a hole that touches it, is more than the
     // triangulation can always make out: it left a corner of the piece bare, water seen
-    // through a bridge, or ran a triangle over the bay beside it.
-    if (cut < MAX_CUTS) {
+    // through a bridge, or ran a triangle over the bay beside it. It goes by what lies
+    // furthest to one side, so the same piece turned a little mostly comes out whole. Cutting
+    // it is the last resort: the cut's own corners are on no neighbour's outline, and rounded
+    // to the centimetre they left a slit along it.
+    const whole = polygonArea(piece);
+    let faces: number[][] = [];
+    let isWhole = false;
+    for (let turned = 0; turned < MAX_TURNS && !isWhole; turned += 1) {
+      if (turned > 0) for (const ring of [contour, ...holes]) for (const point of ring) point.rotateAround(ORIGIN, TURN);
+      faces = THREE.ShapeUtils.triangulateShape(contour, holes);
       let covered = 0;
       for (const [p, q, t] of faces) {
         const [a, b, c] = [ids[p], ids[q], ids[t]];
         covered += Math.abs((x[b] - x[a]) * (z[c] - z[a]) - (z[b] - z[a]) * (x[c] - x[a])) / 2;
       }
-      if (Math.abs(covered - polygonArea(piece)) > AREA_SLACK) {
-        for (const half of halvesOf(piece)) queue.push({ piece: half, cut: cut + 1 });
-        continue;
-      }
+      isWhole = Math.abs(covered - whole) <= AREA_SLACK;
+    }
+    if (!isWhole && cut < MAX_CUTS) {
+      for (const half of halvesOf(piece)) queue.push({ piece: half, cut: cut + 1 });
+      continue;
     }
     for (const face of faces) {
       if (due()) yield;
