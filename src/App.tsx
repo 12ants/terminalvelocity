@@ -1,11 +1,11 @@
 /**
  * Root UI shell for the Terminal Velocity game: hosts the Three.js canvas (owned by
  * terminalVelocityRuntime) and the HUD chrome around it (speed readout, world/camera
- * settings panel, nearby-places box, teleport overlay, dev performance/log panels).
+ * settings panel, place tags, teleport overlay, dev performance/log panels).
  * This component owns no rendering itself — it only reflects/drives runtime state.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createTerminalVelocityRuntime, type CameraMode, type InspectionHit, type NearbyItem, type TerminalVelocityRuntime, type PlayerMode, type RuntimeStatus } from '@/game/terminalVelocityRuntime';
+import { createTerminalVelocityRuntime, type CameraMode, type InspectionHit, type TerminalVelocityRuntime, type PlayerMode, type RuntimeStatus } from '@/game/terminalVelocityRuntime';
 import type { WorldSource } from '@/world/types';
 import { loadRenderOptions, saveRenderOptions, type RenderOptions } from '@/world/render/renderOptions';
 import { advanceTimeOfDay } from '@/world/render/timeOfDay';
@@ -26,6 +26,7 @@ import type { CameraSettings } from '@/game/camera/cameraSettings';
 import { FrameRate } from '@/ui/components/FrameRate';
 import { HudReadout } from '@/ui/components/HudReadout';
 import { HudAnnounce } from '@/ui/components/HudAnnounce';
+import { HudPlaceTags } from '@/ui/components/HudPlaceTags';
 import { HudSpeech, type SpeechLine } from '@/ui/components/HudSpeech';
 import { HudNotice, type HudNoticeLine } from '@/ui/components/HudNotice';
 import { TimeOfDayBar } from '@/ui/components/TimeOfDayBar';
@@ -170,6 +171,8 @@ export default function App() {
   /** The GET OFF button the runtime floats on the bus door — see setExitBusButton. */
   const exitBusButtonRef = useRef<HTMLButtonElement | null>(null);
   const talkButtonRef = useRef<HTMLButtonElement | null>(null);
+  /** The name tags the runtime keeps over nearby places; see setPlaceTags. */
+  const placeTagsRef = useRef<HTMLDivElement | null>(null);
   // WorldSource has one live value, so this never changes at runtime — kept as state
   // rather than a constant because it still flows through onStatus, the pipeline
   // readout and the runtime the same way a selectable source would.
@@ -240,7 +243,6 @@ export default function App() {
   const showDevPerfRef = useRef(showDevPerf);
   const chooseCameraRef = useRef<(next: CameraMode) => void>(() => {});
   const toggleBlobControlSchemeRef = useRef<() => void>(() => {});
-  const [nearby, setNearby] = useState<NearbyItem[]>([]);
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [flashlight, setFlashlight] = useState(false);
   const [inbox, setInbox] = useState<PhoneMessage[]>([]);
@@ -679,7 +681,6 @@ export default function App() {
         setQualityScale(nextQualityScale);
       },
       onArea: setArea,
-      onNearby: setNearby,
       // Fires for arrival and for an explicit stopBusRide alike, so this is the one
       // place the mode mirror is written — no polling of getMode() needed.
       onMode: (next) => {
@@ -753,6 +754,7 @@ export default function App() {
     runtime.setEnterButton(enterButtonRef.current);
     runtime.setExitBusButton(exitBusButtonRef.current);
     runtime.setTalkButton(talkButtonRef.current);
+    runtime.setPlaceTags(placeTagsRef.current);
     runtime.setPhonePickupAvailable(!hasPhoneRef.current);
     performanceBridge?.setRuntime(runtime);
     runtime.setRenderOptions(startupRenderOptionsRef.current);
@@ -1762,7 +1764,8 @@ export default function App() {
         />
       ) : null}
 
-      {visibility.context && <HudAnnounce area={area} nearby={showNearby ? nearby : []} />}
+      {visibility.context && <HudAnnounce area={area} />}
+      <HudPlaceTags ref={placeTagsRef} shown={visibility.context && showNearby} />
       {/* Not gated either: a line is said in answer to the player's own press (E · LISTEN,
           E · SEARCH THE SHELVES), and in zen mode, the default, the press answered nothing. */}
       <HudSpeech speech={speech} />
