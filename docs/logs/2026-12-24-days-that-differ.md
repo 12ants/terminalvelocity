@@ -51,7 +51,8 @@ the bus, in a shop or underground.
 eslint           # 0 errors
 tsc --noEmit     # clean
 vitest run       # 386 files, 4447 passed, 3 skipped
-playwright @lean # 11 passed
+playwright @lean # 11 passed, before merging main (crossings)
+vitest run       # after merging it: 387 files, 4440 passed, 3 skipped
 ```
 
 Photographed at Riddarholmen in clear, mist, overcast and rain at 14:00, 18:00 and 22:00, and at a
