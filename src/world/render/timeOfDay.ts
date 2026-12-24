@@ -33,12 +33,16 @@ export const DAY_CLOCK_PACE = 0.3;
 const GOLDEN_FROM_NIGHT = [-0.45, -0.2] as const;
 const GOLDEN_TO_DAY = [0.2, 0.5] as const;
 
+/** One day's own pace against the usual, by part of the day (weather.ts, dayCharacter). */
+export interface PaceScale { night: number; golden: number; day: number }
+const EVEN_PACE: Readonly<PaceScale> = { night: 1, golden: 1, day: 1 };
+
 /** How fast the clock runs at `hours`, as a multiple of TIME_CYCLE_HOURS_PER_SECOND. */
-export function timeOfDayPace(hours: number): number {
+export function timeOfDayPace(hours: number, scale: Readonly<PaceScale> = EVEN_PACE): number {
   const elevation = sunElevation(hours);
   const golden = THREE.MathUtils.lerp(
-    NIGHT_CLOCK_PACE, GOLDEN_CLOCK_PACE, THREE.MathUtils.smoothstep(elevation, ...GOLDEN_FROM_NIGHT));
-  return THREE.MathUtils.lerp(golden, DAY_CLOCK_PACE, THREE.MathUtils.smoothstep(elevation, ...GOLDEN_TO_DAY));
+    NIGHT_CLOCK_PACE * scale.night, GOLDEN_CLOCK_PACE * scale.golden, THREE.MathUtils.smoothstep(elevation, ...GOLDEN_FROM_NIGHT));
+  return THREE.MathUtils.lerp(golden, DAY_CLOCK_PACE * scale.day, THREE.MathUtils.smoothstep(elevation, ...GOLDEN_TO_DAY));
 }
 
 /** Longest stretch advanceTimeOfDay integrates at one pace, seconds. The App steps the
@@ -50,12 +54,12 @@ const PACE_SUBSTEP_SECONDS = 0.5;
  * midnight. Integrated in short substeps, so one long step lands where many short ones
  * would rather than carrying the pace it started at across a dawn.
  */
-export function advanceTimeOfDay(hours: number, seconds: number): number {
+export function advanceTimeOfDay(hours: number, seconds: number, scale?: Readonly<PaceScale>): number {
   let advanced = hours;
   let remaining = Math.max(0, seconds);
   while (remaining > 0) {
     const step = Math.min(PACE_SUBSTEP_SECONDS, remaining);
-    advanced += step * TIME_CYCLE_HOURS_PER_SECOND * timeOfDayPace(advanced);
+    advanced += step * TIME_CYCLE_HOURS_PER_SECOND * timeOfDayPace(advanced, scale);
     remaining -= step;
   }
   return ((advanced % 24) + 24) % 24;
@@ -402,7 +406,11 @@ const LAMP_FILL_COLOR = 0xffd9a0;
 const LAMP_FILL_STRENGTH = 2.3;
 
 export function sceneLighting(hours: number, path: SunPath = HOME_SUN_PATH): SceneLighting {
-  const sky = skyState(hours, path);
+  return lightingFrom(skyState(hours, path));
+}
+
+/** The same, for a sky already worked out: one under some weather (weather.ts). */
+export function lightingFrom(sky: SkyState): SceneLighting {
   return {
     sunDirection: sky.key.offset.clone().normalize(),
     sunColor: sky.key.color,

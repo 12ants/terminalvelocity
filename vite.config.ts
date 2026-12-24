@@ -1,8 +1,9 @@
 import react from '@vitejs/plugin-react';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
-import { buildDefine, currentSurfaceBake, startPreloadScript } from './build-meta.ts';
+import { buildDefine, currentSurfaceBake, normalizeBasePath, startPreloadScript } from './build-meta.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -69,17 +70,33 @@ function mapboxLandmarksDev(): Plugin {
 
 /** Starts the first load's data with the page (startPreloadScript in build-meta.ts). */
 function startPreload(): Plugin {
+  let base = '/';
+  let outDir = 'dist';
   return {
     name: 'terminalvelocity:start-preload',
     apply: 'build',
+    configResolved(config) {
+      base = config.base;
+      outDir = config.build.outDir;
+    },
     transformIndexHtml() {
-      const script = startPreloadScript(__dirname);
+      const script = startPreloadScript(__dirname, base);
       return script ? [{ tag: 'script', children: script, injectTo: 'head' }] : [];
+    },
+    closeBundle() {
+      // vendor/404.html is copied verbatim from publicDir; point its link at the subpath
+      // when deploying under one (e.g. GitHub Pages) while leaving root deploys untouched.
+      if (base === '/') return;
+      const notFoundPath = path.resolve(__dirname, outDir, '404.html');
+      if (!existsSync(notFoundPath)) return;
+      const html = readFileSync(notFoundPath, 'utf8');
+      writeFileSync(notFoundPath, html.replace('href="/"', `href="${base}"`), 'utf8');
     },
   };
 }
 
 export default defineConfig(({ command }) => ({
+  base: normalizeBasePath(process.env.VITE_BASE),
   // Never under the dev server, whose code changes under the bake.
   define: buildDefine(command === 'build' ? currentSurfaceBake(__dirname) : null),
   plugins: [react(), startPreload(), realtimeAuthDev(), mapboxLandmarksDev()],

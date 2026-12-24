@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RESUME_STORAGE_KEY } from '@/game/saveGame';
 import { markStraightToIntro, takeStraightToIntro } from '@/game/titleScreen';
-import { startPreloadScript } from '../../build-meta';
+import { normalizeBasePath, startPreloadScript } from '../../build-meta';
 
 const AREA = 'djurgarden.aaaaaaaaaa.json';
 const INTRO_AREA = 'nacka.bbbbbbbbbb.json';
@@ -28,10 +28,22 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-const run = () => {
-  new Function(startPreloadScript(root)!)();
+const run = (base?: string) => {
+  new Function(startPreloadScript(root, base)!)();
   return [...document.head.querySelectorAll('link')];
 };
+
+describe('normalizeBasePath', () => {
+  it('normalizes empty, root, and subpath values with single leading and trailing slashes', () => {
+    expect(normalizeBasePath()).toBe('/');
+    expect(normalizeBasePath('')).toBe('/');
+    expect(normalizeBasePath('/')).toBe('/');
+    expect(normalizeBasePath('//')).toBe('/');
+    expect(normalizeBasePath('/terminalvelocity')).toBe('/terminalvelocity/');
+    expect(normalizeBasePath('terminalvelocity/')).toBe('/terminalvelocity/');
+    expect(normalizeBasePath('/terminalvelocity//')).toBe('/terminalvelocity/');
+  });
+});
 
 describe('the start area\'s preload', () => {
   it('asks for the manifest and the area it names, as the game\'s own fetch will', () => {
@@ -42,6 +54,14 @@ describe('the start area\'s preload', () => {
       expect(link.as).toBe('fetch');
       expect(link.crossOrigin).toBe('anonymous');
     }
+  });
+
+  it('prefixes preload links with the configured base path on subpath deploys', () => {
+    const links = run('/terminalvelocity/');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/terminalvelocity/worldcache/areas/manifest.json',
+      `/terminalvelocity/worldcache/areas/${AREA}`,
+    ]);
   });
 
   it('asks for the intro\'s area on the reload NEW GAME makes, and leaves its flag for the game', () => {

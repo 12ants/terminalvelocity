@@ -60,6 +60,11 @@ export const SETTING_INFO = {
     what: 'Lets the day pass by itself instead of standing still.',
     cost: 'The light and the shadows are worked out again as the sun moves. Not measured.',
   },
+  weather: {
+    impact: 'low',
+    what: 'Changing lets clear sky, clouds, mist and rain come and go, and gives each day its own length and sunset. Pick one to keep it.',
+    cost: 'Only rain adds anything to draw, and it is little. Mist can make the game a bit faster, since less of the city shows. Not measured.',
+  },
   timeOfDay: {
     impact: 'high',
     what: 'What the clock shows in the game. Change it with the time slider on the screen.',
@@ -285,9 +290,9 @@ export const SETTING_INFO = {
     what: 'Tools for building the game: a performance monitor, logs and switches for parts of the world.',
     cost: 'Nothing by itself. The panels and logs it brings cost a little while they are open.',
   },
-  music: {
+  radio: {
     impact: 'none',
-    what: 'Plays the game’s piano music.',
+    what: 'Music while you play, from four stations. It is off until you turn it on, except in a new game.',
     cost: 'Sound is not part of drawing the picture. Not measured.',
   },
   hudStatus: {

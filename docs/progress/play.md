@@ -36,8 +36,8 @@ Part of the [progress folder](README.md).
 - Crouch (**X**, or BALL on touch) curls the pill or blob into a low-poly ball that rolls
   at 7.2 m/s (10.5 boosted), spins by the distance it covers, and climbs any wall it is
   pushed into at 3 m/s on stamina: 100 to start, 25/s drained climbing, 20/s back after a
-  1 s rest, and a climb needs 25 to begin. Glowing crystals, at most one per 48 m square
-  (hashed, deterministic, on roofs inside footprints, never in water), each add 25 to the
+  1 s rest, and a climb needs 25 to begin. Glowing crystals, in one 48 m square of
+  250 since 2026-12-24 (about two to a square kilometre; hashed, deterministic, on roofs inside footprints, never in water), each add 25 to the
   maximum (cap 250) and refill it. The maximum and the collected crystals are saved across
   a reload, scoped to the origin the item ids are measured from (`staminaSave.ts`,
   `terminalvelocity.stamina.v1`, throttled, flushed on pagehide). The pill's and blob's jump-climb is

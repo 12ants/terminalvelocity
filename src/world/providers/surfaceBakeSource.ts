@@ -8,6 +8,7 @@
  * are null under `vite` and in the tests, where the code changes under a bake.
  */
 import { openSurfaceBake, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
+import { publicAssetUrl } from './publicUrl';
 
 /** The bake, or null for any reason there is none: never a rejection, never a failed load. */
 export async function loadSurfaceBake(
@@ -17,7 +18,7 @@ export async function loadSurfaceBake(
   if (!name) return null;
   try {
     // Behind the area and its ground, which the world cannot be built without.
-    const response = await fetch(`/worldcache/areas/${name}`, { priority: 'low' });
+    const response = await fetch(publicAssetUrl(`worldcache/areas/${name}`), { priority: 'low' });
     if (!response.ok) return null;
     return openSurfaceBake(await response.json() as SurfaceBakeFile);
   } catch {

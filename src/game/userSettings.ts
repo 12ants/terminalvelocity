@@ -16,7 +16,10 @@ import { isCameraMode, type CameraMode } from '@/game/camera/cameraModes';
 import { DEFAULT_CAMERA_SETTINGS, normalizeCameraSettings, type CameraSettings } from '@/game/camera/cameraSettings';
 import { DEFAULT_CHARACTER, isCharacterId, type CharacterId } from '@/game/player/characterCatalog';
 import { isBlobControlScheme, type BlobControlScheme } from '@/game/player/playerInput';
+import { DEFAULT_RADIO_VOLUME } from '@/game/audio/radio';
+import { isRadioStationId, OPENING_STATION, type RadioStationId } from '@/game/audio/radioStations';
 import { DEFAULT_TIME_OF_DAY } from '@/world/render/timeOfDay';
+import { WEATHER_CHOICES, type WeatherChoice } from '@/world/render/weather';
 
 export interface UserSettings {
   cameraMode: CameraMode;
@@ -34,6 +37,8 @@ export interface UserSettings {
   timeOfDay: number;
   /** Run the clock on its own (see timeOfDayPace) instead of holding still. */
   autoTimeOfDay: boolean;
+  /** The weather: left to change, or held at one kind (weather.ts). */
+  weather: WeatherChoice;
   showNearby: boolean;
   /** The frame rate in the corner even with the HUD hidden, as it is at every start. */
   showFrameRate: boolean;
@@ -43,8 +48,13 @@ export interface UserSettings {
    * is a quiet one until the player asks for a fight. */
   enemies: boolean;
   /** Whether the fight is heard: shots, hits, the walker hurt (combatSounds.ts). The
-   * music has its own switch. */
+   * radio has its own switch. */
   soundEffects: boolean;
+  /** Where the radio's dial was left, and how loud. Not whether it was on: it is off at
+   * every start but a new game's (App). */
+  radioStation: RadioStationId;
+  /** 0..1. */
+  radioVolume: number;
   /** Dev mode, switched from the HUD; `?dev=1` switches it on at load as well. */
   devMode: boolean;
   /** Developer-only floating panels, shown only while dev mode is on. */
@@ -63,11 +73,14 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   character: DEFAULT_CHARACTER,
   timeOfDay: DEFAULT_TIME_OF_DAY,
   autoTimeOfDay: true,
+  weather: 'changing',
   showNearby: true,
   showFrameRate: true,
   showSmsToast: false,
   enemies: false,
   soundEffects: true,
+  radioStation: OPENING_STATION,
+  radioVolume: DEFAULT_RADIO_VOLUME,
   devMode: false,
   showDevPerf: false,
   showDevLog: false,
@@ -87,9 +100,14 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
   settings.camera = normalizeCameraSettings(input.camera);
   if (isBlobControlScheme(input.blobControlScheme)) settings.blobControlScheme = input.blobControlScheme;
   if (isCharacterId(input.character)) settings.character = input.character;
+  if (isRadioStationId(input.radioStation)) settings.radioStation = input.radioStation;
+  if (typeof input.radioVolume === 'number' && Number.isFinite(input.radioVolume)) {
+    settings.radioVolume = Math.max(0, Math.min(1, input.radioVolume));
+  }
   if (typeof input.timeOfDay === 'number' && Number.isFinite(input.timeOfDay)) {
     settings.timeOfDay = ((input.timeOfDay % 24) + 24) % 24;
   }
+  if ((WEATHER_CHOICES as readonly unknown[]).includes(input.weather)) settings.weather = input.weather as WeatherChoice;
   for (const flag of ['autoTimeOfDay', 'showNearby', 'showFrameRate', 'showSmsToast', 'enemies', 'soundEffects', 'devMode', 'showDevPerf', 'showDevLog', 'showDevState', 'verboseSystemLog'] as const) {
     if (typeof input[flag] === 'boolean') settings[flag] = input[flag];
   }
