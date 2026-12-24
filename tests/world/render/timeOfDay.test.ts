@@ -97,7 +97,7 @@ describe('time of day', () => {
     expect(midnight.ambientIntensity).toBeGreaterThanOrEqual(0.9);
     expect(midnight.ambientSkyColor.r).toBeGreaterThan(0.35);
     expect(midnight.ambientGroundColor.r).toBeGreaterThan(0.15);
-    expect(midnight.backgroundColor.getHex()).toBe(0x050a18);
+    expect(midnight.backgroundColor.getHex()).toBe(0x060d22);
   });
 
   it('lights a wall in shade by day with at least a quarter of what its sunlit side gets', () => {
@@ -117,6 +117,24 @@ describe('time of day', () => {
     expect(sunset.ambientSkyColor.b / sunset.ambientSkyColor.r).toBeGreaterThan(1);
     expect(sunset.sunColor.b / sunset.sunColor.r).toBeLessThan(0.2);
     expect(sunset.ambientIntensity).toBeGreaterThanOrEqual(skyState(0).ambientIntensity);
+  });
+
+  it('parts the low sun from the sky over it, and leaves the haze no redder than a peach', () => {
+    const warmth = (color: { r: number; b: number }) => color.r / color.b;
+    for (const hours of [6, 7, 17, 18]) {
+      const sky = skyState(hours);
+      expect(warmth(sky.sunColor)).toBeGreaterThan(3);
+      expect(warmth(sky.zenithColor)).toBeLessThan(0.5);
+      expect(warmth(sky.ambientSkyColor)).toBeLessThan(0.8);
+      // The haze is all round the horizon; as orange as the sun it left the frame no blue.
+      expect(warmth(sky.backgroundColor)).toBeLessThan(4);
+    }
+  });
+
+  it('keeps a blue hour after the sunset, gone by full night', () => {
+    const blueHour = skyState(19.75).backgroundColor;
+    expect(blueHour.b).toBeGreaterThan(blueHour.r * 2);
+    expect(blueHour.b).toBeGreaterThan(skyState(22).backgroundColor.b * 3);
   });
 
   it('sun intensity rises and falls smoothly with the sun elevation across the day', () => {
