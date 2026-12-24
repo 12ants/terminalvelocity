@@ -2136,7 +2136,7 @@ describe('App', () => {
     expect(tags.hidden).toBe(true);
     revealHud();
     expect(tags.hidden).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    openSettings('Screen');
     fireEvent.click(screen.getByRole('switch', { name: 'Show nearby information' }));
     expect(tags.hidden).toBe(true);
   });
