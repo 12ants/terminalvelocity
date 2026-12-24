@@ -79,18 +79,20 @@ export function WorldOptions({ renderOptions, onUpdate }: {
   const slope = SLOPES.reduce((best, choice) => (Math.abs(choice.value - terrain.slope) < Math.abs(best.value - terrain.slope) ? choice : best)).value;
   return (
     <div className="world-options">
-      <ChoiceRow label="Buildings" hint="how many stand; the smallest go first" choices={BUILDINGS} value={world.buildings} onPick={(buildings) => set({ buildings })} />
-      <ChoiceRow label="Building height" hint="against the mapped heights" choices={BUILDING_HEIGHTS} value={world.buildingHeight} onPick={(buildingHeight) => set({ buildingHeight })} />
+      <ChoiceRow info="buildings" label="Buildings" hint="how many stand; the smallest go first" choices={BUILDINGS} value={world.buildings} onPick={(buildings) => set({ buildings })} />
+      <ChoiceRow info="buildingHeight" label="Building height" hint="against the mapped heights" choices={BUILDING_HEIGHTS} value={world.buildingHeight} onPick={(buildingHeight) => set({ buildingHeight })} />
       <ChoiceRow
+        info="landmarks"
         label="3D landmarks"
         hint="detailed landmark models from Mapbox"
         choices={ON_OFF}
         value={renderOptions.landmarks ? 'on' : 'off'}
         onPick={(choice) => onUpdate({ ...renderOptions, landmarks: choice === 'on' })}
       />
-      <ChoiceRow label="Roads" hint="main roads, all but walking paths, or every way" choices={ROADS} value={world.roads} onPick={(roads) => set({ roads })} />
-      <ChoiceRow label="Road width" hint="against each road's class" choices={ROAD_WIDTHS} value={world.roadWidth} onPick={(roadWidth) => set({ roadWidth })} />
+      <ChoiceRow info="roads" label="Roads" hint="main roads, all but walking paths, or every way" choices={ROADS} value={world.roads} onPick={(roads) => set({ roads })} />
+      <ChoiceRow info="roadWidth" label="Road width" hint="against each road's class" choices={ROAD_WIDTHS} value={world.roadWidth} onPick={(roadWidth) => set({ roadWidth })} />
       <ChoiceRow
+        info="cycleways"
         label="Cycle paths"
         hint="the cycleways mapped beside the streets"
         choices={ON_OFF}
@@ -98,14 +100,16 @@ export function WorldOptions({ renderOptions, onUpdate }: {
         onPick={(choice) => set({ cycleways: choice === 'on' })}
       />
       <ChoiceRow
+        info="tunnels"
         label="Tunnels"
         hint="for roads and trains; without them both stop at the mouth"
         choices={ON_OFF}
         value={world.tunnels ? 'on' : 'off'}
         onPick={(choice) => set({ tunnels: choice === 'on' })}
       />
-      <ChoiceRow label="Trees" hint="in parks and woods" choices={TREES} value={world.trees} onPick={(trees) => set({ trees })} />
+      <ChoiceRow info="trees" label="Trees" hint="in parks and woods" choices={TREES} value={world.trees} onPick={(trees) => set({ trees })} />
       <ChoiceRow
+        info="hills"
         label="Hills"
         hint="flat, only the peaks with a height in OpenStreetMap, or the surveyed land"
         choices={HILLS}
@@ -113,6 +117,7 @@ export function WorldOptions({ renderOptions, onUpdate }: {
         onPick={(hills) => setTerrain(HILLS_SETTINGS[hills])}
       />
       <ChoiceRow
+        info="relief"
         label="Height differences"
         hint="how far the ground rises; drawn and driven alike"
         choices={RELIEF}
@@ -121,8 +126,9 @@ export function WorldOptions({ renderOptions, onUpdate }: {
       />
       {terrain.enabled ? (
         <>
-          <ChoiceRow label="Slopes" hint="how a rise meets the flat" choices={SLOPES} value={slope} onPick={(next) => setTerrain({ slope: next })} />
+          <ChoiceRow info="slopes" label="Slopes" hint="how a rise meets the flat" choices={SLOPES} value={slope} onPick={(next) => setTerrain({ slope: next })} />
           <ChoiceRow
+            info="reach"
             label="Rising ground"
             hint="woods and rock only, the parks too, or every block"
             choices={REACHES}
