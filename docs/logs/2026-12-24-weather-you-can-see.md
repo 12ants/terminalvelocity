@@ -64,4 +64,15 @@ weigh more. Not measured on a phone, nor was dry against the build before.
 
 ## Verification
 
-VERIFY
+```
+eslint           # 0 errors
+tsc --noEmit     # clean
+vitest run       # 391 files, 4471 passed, 3 skipped, 1 timed out: working out the wetness had made
+                 # weatherAt slow. It now looks back only near a rainy spell, and that file passes
+playwright @lean # 11 passed
+```
+
+After that run only the strength of the lamps' reflections was turned down. Photographed at
+Hornstull in rain and after it at noon, dusk and 22:00, before and after, and the rainbow at
+Riddarholmen. Mist, overcast and clear were checked by tests this time, not photographed; nor was
+the PS2 look, a phone, or changing weather as it dries.

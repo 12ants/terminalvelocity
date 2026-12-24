@@ -54,7 +54,7 @@ const LAMP_HEIGHTS = [3.5, 8] as const;
 /** Metres past which a mirrored ray meets no lamp: near the horizon it would sweep the town. */
 const LAMP_REACH = 55;
 /** How bright a lamp's mirror image is, against the pool it throws. */
-const LAMP_SHINE = 0.45;
+const LAMP_SHINE = 0.3;
 
 /** Needs LAMP_LIGHT_PARS_GLSL before it, for the lamps' map. */
 export const WET_PARS_GLSL = `
