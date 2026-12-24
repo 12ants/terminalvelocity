@@ -447,8 +447,10 @@ export function groundCellSizeFor(options: Pick<RenderOptions, 'groundDetail' | 
 export const RETRO_BUILDING_DISTANCE = 400;
 /** How far buildings are drawn at all with the PS2 look on. Short of the plain look's,
  * under its thicker fog, but far past the street detail: the city reads as far as its
- * roads do rather than stopping a few blocks out while the street lights carry on. */
-export const RETRO_SKYLINE_DISTANCE = 850;
+ * roads do rather than stopping a few blocks out while the street lights carry on.
+ * 850 until 2026-12-24: the fog, and so the ground, roads and landuse behind it, come in
+ * with this, which is a tenth of a phone's frame for blocks a pixel or two high. */
+export const RETRO_SKYLINE_DISTANCE = 600;
 
 /** The lowest the render budget pulls the building distance to, as a fraction of the
  * tier's. Below this the near buildings' edge came in to a couple of blocks, which is a
