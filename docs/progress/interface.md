@@ -2,6 +2,11 @@
 
 Part of the [progress folder](README.md). 
 
+- Names of nearby places hover over them (2026-12-24, `game/placeTags.ts`,
+  `game/placeTagLayer.ts`, `HudPlaceTags`): at most three tags, each with what the place is
+  and how far, a line down to the place, and room made when two would overlap. DOM elements
+  moved by the runtime, so nothing is added to the scene. They show with the HUD on, and the
+  "Nearby areas & POIs" switch turns them off. The top line names only the street you are on.
 - E reaches further, and its floating buttons stay on screen (2026-11-29). Every press-E
   interaction has a longer reach: the car 6 m (was 4.5), a spawned vehicle's door 3.5 m
   (2.4, and the walker is carried there at no more than a run), the camper's door 2.6 m,

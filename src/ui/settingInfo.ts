@@ -67,8 +67,8 @@ export const SETTING_INFO = {
   },
   showNearby: {
     impact: 'none',
-    what: 'A box with the names of areas and places near you.',
-    cost: 'It is a little text over the picture.',
+    what: 'Name tags that hover over the places near you, with what each one is and how far away. They show while the HUD is on.',
+    cost: 'At most three small tags over the picture.',
   },
   showFrameRate: {
     impact: 'none',
