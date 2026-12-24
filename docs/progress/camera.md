@@ -26,7 +26,8 @@ Part of the [progress folder](README.md).
   by the timed wake-up: the start screen (`ui/components/StartScreen.tsx`, 2026-11-06) was how to play: WAKE UP
   rides the bus as above; WALK, DRIVE and FLY take the player off it at once
   (`leaveOpeningRide`: the bus is retired on the spot, the player stands at the kerb end of
-  the alight walk, camera on chase), and DRIVE and FLY then park a sedan or helicopter and
+  the alight walk, camera on chase), and DRIVE and FLY then park a street car (the sedan
+  until 2026-12-24) or helicopter and
   put the player through E's own entry at its driver's door (`boardNewVehicle`). A column
   of choices, centred, square-cornered on a dim black ground in a dim white, faded in from
   11 s into the film, WAKE UP flashing white for under a second every 4.8 s, and a dim

@@ -519,7 +519,7 @@ describe('App', () => {
 
   it.each([
     ['Walk', null],
-    ['Drive', 'sedan'],
+    ['Drive', 'traffic'],
     ['Fly', 'helicopter'],
   ] as const)('%s starts at a place picked from the map, with no intro', async (name, vehicle) => {
     showTitle();
@@ -592,7 +592,7 @@ describe('App', () => {
     // Still on the map to try again.
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sickla' }));
     expect(runtime.leaveOpeningRide).toHaveBeenCalledTimes(2);
-    expect(runtime.boardNewVehicle).toHaveBeenCalledWith('sedan');
+    expect(runtime.boardNewVehicle).toHaveBeenCalledWith('traffic');
   });
 
   it('erases saved progress on NEW GAME without asking, and erases only the progress', () => {

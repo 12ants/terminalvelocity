@@ -54,6 +54,14 @@ export interface WheelSpec {
   /** Peak lateral grip as a multiple of the load the strut is carrying. */
   grip: number;
   /**
+   * Radius the wheel meets the ground with, metres, when it is more than the drawn tyre's.
+   * One ray under the hub feels nothing of a kerb or a step in the ground until it is on top
+   * of it, and then all of it at once. This is a sphere standing on the same spot as the
+   * tyre: two more rays, ahead of the hub and behind, find what it would already be rolling
+   * up. Undefined is the single ray.
+   */
+  rollRadius?: number;
+  /**
    * 0..1: how much of the lateral tyre force is allowed to roll the body.
    *
    * Applying friction at the contact patch — a wheel radius below the centre of mass —
@@ -182,6 +190,34 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
     return chassis.linearVelocity.dot(_forward);
   };
 
+  /**
+   * What the wheel's sphere (WheelSpec.rollRadius) stands on: the hit under the hub, or one
+   * ahead or behind that the sphere would touch first, with its distance measured as if it
+   * were under the hub. Standing still there is nothing to roll over, so a parked car costs
+   * one ray a wheel as it always did.
+   */
+  const rollingContact = (
+    wheel: Wheel, connection: THREE.Vector3, down: THREE.Vector3, reach: number, castRay: CastRay, under: RayHit | null,
+  ): RayHit | null => {
+    const { rollRadius, suspensionRest, maxTravel } = wheel.spec;
+    if (!rollRadius || chassis.linearVelocity.lengthSq() < ROLLING_SPEED * ROLLING_SPEED) return under;
+    const offset = rollRadius * ROLL_PROBE_SHARE;
+    // How far the sphere's surface has risen by there.
+    const rise = rollRadius - Math.sqrt(rollRadius * rollRadius - offset * offset);
+    _heading.set(Math.sin(wheel.steer), 0, Math.cos(wheel.steer)).applyQuaternion(chassis.quaternion);
+    let best = under;
+    for (const side of PROBE_SIDES) {
+      _probe.copy(connection).addScaledVector(_heading, side * offset);
+      const hit = castRay(_probe, down, reach - rise, chassis);
+      // Nearer than the strut can fold is a wall, which is the hull's to meet: taken as
+      // ground, it would throw the wheel up.
+      if (!hit || hit.distance < suspensionRest - maxTravel) continue;
+      const distance = hit.distance + rise;
+      if (!best || distance < best.distance) best = { ...hit, distance };
+    }
+    return best;
+  };
+
   return {
     chassis,
     wheels,
@@ -216,7 +252,7 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
 
         const connection = _connection.copy(spec.connection).applyQuaternion(chassis.quaternion).add(chassis.position);
         const reach = spec.suspensionRest + spec.maxTravel + spec.radius;
-        const hit = castRay(connection, down, reach, chassis);
+        const hit = rollingContact(wheel, connection, down, reach, castRay, castRay(connection, down, reach, chassis));
 
         const previousLength = wheel.suspensionLength;
         if (hit) {
@@ -356,6 +392,14 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
   };
 }
 
+/** Slower than this, m/s, a wheel is standing rather than rolling. */
+const ROLLING_SPEED = 0.3;
+/** How far out along its sphere a wheel's front and back rays are, as a share of the radius. */
+const ROLL_PROBE_SHARE = 0.6;
+const PROBE_SIDES = [1, -1] as const;
+
+const _probe = new THREE.Vector3();
+const _heading = new THREE.Vector3();
 const _arm = new THREE.Vector3();
 const _angular = new THREE.Vector3();
 const _down = new THREE.Vector3();

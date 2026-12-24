@@ -226,7 +226,7 @@ describe('render options', () => {
       secondaryDetails: false,
     });
     expect(disabled.pixelRatioCap).toBe(1.5);
-    expect(low.facadeInstances).toBe(Math.round(2_200 * 0.35));
+    expect(low.facadeInstances).toBe(Math.round(1_400 * 0.35));
     // The distance stops at three quarters: below it the near buildings' edge came in to
     // a couple of blocks for little saved.
     expect(low.buildingDistance).toBe(Math.round(500 * 0.75));

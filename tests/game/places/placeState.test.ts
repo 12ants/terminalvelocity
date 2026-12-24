@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOOR_AJAR, doorOpenness, initialPlaceState, spotLoot, spotPrompt, tubeLevel, pressSpot } from '@/game/places/placeState';
+import { DOOR_AJAR, doorOpenness, initialPlaceState, gasLoot, spotLoot, spotPrompt, tubeLevel, pressSpot } from '@/game/places/placeState';
 import { ITEMS } from '@/game/inventory/items';
 
 /** Pockets with room for anything, and pockets with room for nothing. */
@@ -142,14 +142,39 @@ describe('searching', () => {
     expect(pressSpot(subject.id, 'diner', till, layout, state, 0, take).took).toEqual([{ item: 'glucose', count: 1 }]);
   });
 
-  it('never fills a tank: the pumps are dry', () => {
-    const subject = place('fuel', 'place:fuel:pumps');
-    const layout = placeLayout(subject);
-    const state = initialPlaceState(subject.id, layout);
-    for (const pump of layout.spots.filter((spot) => spot.kind === 'pump')) {
-      expect(spotPrompt(pump, layout, state, 0)).toBe('E · TRY THE PUMP');
-      expect(pressSpot(subject.id, 'fuel', pump, layout, state, 0, take).took).toEqual([]);
+  it('has gas at every filling station, once: two cans at one pump, and one at some of the others', () => {
+    let others = 0;
+    for (let index = 0; index < 60; index += 1) {
+      const subject = place('fuel', `place:fuel:pumps:${index}`);
+      const layout = placeLayout(subject);
+      const state = initialPlaceState(subject.id, layout);
+      const pumps = layout.spots.filter((spot) => spot.kind === 'pump');
+      const took = pumps.map((pump) => {
+        expect(spotPrompt(pump, layout, state, 0)).toBe('E · TRY THE PUMP');
+        return pressSpot(subject.id, 'fuel', pump, layout, state, 0, take).took;
+      });
+      expect(took[0]).toEqual([{ item: 'gas-can', count: 2 }]);
+      for (const cans of took.slice(1)) if (cans.length) others += 1;
+      for (const pump of pumps) expect(pressSpot(subject.id, 'fuel', pump, layout, state, 1, take).took).toEqual([]);
     }
+    expect(others / 180).toBeGreaterThan(0.3);
+    expect(others / 180).toBeLessThan(0.6);
+  });
+
+  it('has a gas can on a shelf elsewhere only once in a long while', () => {
+    let shelves = 0;
+    let cans = 0;
+    for (let index = 0; index < 400; index += 1) {
+      const subject = place('shop', `place:shop:gas:${index}`);
+      const layout = placeLayout(subject);
+      for (const spot of layout.spots) {
+        const gas = gasLoot(subject.id, 'shop', spot, layout);
+        if (spot.kind !== 'shelves') expect(gas).toBeNull();
+        else { shelves += 1; if (gas) cans += 1; }
+      }
+    }
+    expect(cans).toBeGreaterThan(0);
+    expect(cans / shelves).toBeLessThan(0.06);
   });
 
   it('leaves a find where it is when there is no room for it, to be had later', () => {
