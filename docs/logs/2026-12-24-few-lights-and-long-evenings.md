@@ -53,8 +53,8 @@ at sunset match. No phone reading yet.
 ```
 eslint .             # 0 errors
 tsc --noEmit         # clean
-vitest run           # VITEST
-playwright @lean     # LEAN
+vitest run           # 382 files, 4372 passed, 3 skipped
+playwright @lean     # 11 passed
 ```
 
 The full e2e suite was not run.
