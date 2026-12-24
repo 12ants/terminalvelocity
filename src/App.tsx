@@ -9,6 +9,7 @@ import { createTerminalVelocityRuntime, type CameraMode, type InspectionHit, typ
 import type { WorldSource } from '@/world/types';
 import { applyQualityPreset, GRASS_AVAILABLE, loadRenderOptions, matchesQualityPreset, saveRenderOptions, type RenderOptions, type RenderQuality } from '@/world/render/renderOptions';
 import { advanceTimeOfDay } from '@/world/render/timeOfDay';
+import { dayCharacter, type WeatherChoice } from '@/world/render/weather';
 import { loadUserSettings, saveUserSettings, type UserSettings } from '@/game/userSettings';
 import { CAMERA_LABELS, CAMERA_MODES, nextCameraMode } from '@/game/camera/cameraModes';
 import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
@@ -111,6 +112,7 @@ import { markStraightToIntro, takeStraightToIntro } from '@/game/titleScreen';
 import { WorldOptions } from '@/ui/components/WorldOptions';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
 import { ImpactBars } from '@/ui/components/ImpactBars';
+import { ChoiceRow, type Choice } from '@/ui/components/ChoiceRow';
 import { SettingRow } from '@/ui/components/SettingRow';
 import { LookOptions } from '@/ui/components/LookOptions';
 import { CAMP_ENABLED, HORSE_ENABLED } from '@/game/features';
@@ -140,6 +142,11 @@ const ZEN_HIDDEN_HINTS: ReadonlySet<string> = new Set([RIDING_HINT]);
  * up while one is, named by the rest. */
 /** The clock a new game starts at: 00:01, in the hours timeOfDay is kept in. */
 const NEW_GAME_CLOCK_HOURS = 1 / 60;
+const WEATHER_LABELS: Choice<WeatherChoice>[] = [
+  { value: 'changing', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'fair', label: 'Fair' },
+  { value: 'cloudy', label: 'Cloudy' }, { value: 'mist', label: 'Mist' }, { value: 'overcast', label: 'Overcast' },
+  { value: 'rain', label: 'Rain' },
+];
 /** How long NEW GAME holds black before the picture fades in. */
 const NEW_GAME_BLACK_HOLD_MS = 4000;
 const INTERACT_HINT_PREFIX = 'E · ';
@@ -1019,7 +1026,24 @@ export default function App() {
     return () => { if (timer !== null) window.clearTimeout(timer); };
   }, [worldShown, resume]);
 
-  useEffect(() => { runtimeRef.current?.setTimeOfDay(timeOfDay); }, [timeOfDay]);
+  /** What makes this session's days and weather its own, and how many days it has run. */
+  const [skySeed] = useState(() => Math.floor(Math.random() * 0x1_0000_0000));
+  const skyDayRef = useRef(0);
+  const skyHourRef = useRef(timeOfDay);
+  const weather = settings.weather;
+  useEffect(() => {
+    runtimeRef.current?.setWeather({ choice: weather, seed: skySeed, day: skyDayRef.current });
+  }, [weather, skySeed]);
+  useEffect(() => {
+    // The running clock wraps at midnight and says nothing of it. A slider dragged from
+    // evening to morning stops the clock, so it stays in its day.
+    if (settingsRef.current.autoTimeOfDay && skyHourRef.current - timeOfDay > 12) {
+      skyDayRef.current += 1;
+      runtimeRef.current?.setWeather({ choice: settingsRef.current.weather, seed: skySeed, day: skyDayRef.current });
+    }
+    skyHourRef.current = timeOfDay;
+    runtimeRef.current?.setTimeOfDay(timeOfDay);
+  }, [timeOfDay, skySeed]);
   useEffect(() => { runtimeRef.current?.setCameraMode(cameraMode); }, [cameraMode]);
   useEffect(() => { runtimeRef.current?.setCameraSettings(camera); }, [camera]);
   useEffect(() => { runtimeRef.current?.setBlobControlScheme(blobControlScheme); }, [blobControlScheme]);
@@ -1042,12 +1066,14 @@ export default function App() {
     const timer = window.setInterval(
       () => setSettings((current) => ({
         ...current,
-        timeOfDay: advanceTimeOfDay(current.timeOfDay, stepMs / 1000),
+        timeOfDay: advanceTimeOfDay(
+          current.timeOfDay, stepMs / 1000, weather === 'changing' ? dayCharacter(skySeed, skyDayRef.current).pace : undefined,
+        ),
       })),
       stepMs,
     );
     return () => window.clearInterval(timer);
-  }, [settings.autoTimeOfDay, worldShown]);
+  }, [settings.autoTimeOfDay, worldShown, weather, skySeed]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -1873,6 +1899,7 @@ export default function App() {
               </button>
             </div>
           </SettingRow>
+          <ChoiceRow info="weather" label="Weather" hint="changing makes every day different" choices={WEATHER_LABELS} columns={4} value={weather} onPick={(next) => updateSettings({ weather: next })} />
           <SettingRow info="timeOfDay" label="Time of day">
             <div className="render-option">
               <span>Time of day</span>
