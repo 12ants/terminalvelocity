@@ -196,6 +196,28 @@ export const groundPattern = (): SurfacePattern => asGrown(BARE_GROUND, 'wild');
  * the vertex, since one ground mesh runs from the suburbs into the stone city. */
 export const SURFACE_LAWN_ATTRIBUTE = 'surfaceLawn';
 
+/** The per-vertex attributes withVertexPatterns reads a pattern from: (patches, dry, damp,
+ * clumps), and (flecks, lawn, sway, nothing). */
+export const SURFACE_TONE_ATTRIBUTE = 'surfaceTone';
+export const SURFACE_GROWTH_ATTRIBUTE = 'surfaceGrowth';
+
+/**
+ * Lays `surface` in a geometry's vertices, for withVertexPatterns: all of it but the stripes
+ * and plots, which want a frame of the polygon's own. Every part of a pattern is a share of
+ * one, so sixteen bits a part are more than the eye asks, in half the bytes of floats.
+ */
+export function layVertexPattern(geometry: THREE.BufferGeometry, surface: SurfacePattern): void {
+  const count = geometry.getAttribute('position').count;
+  const lay = (name: string, parts: readonly number[]) => {
+    const value = parts.map((part) => Math.round(Math.min(1, Math.max(0, part)) * 65_535));
+    const values = new Uint16Array(count * 4);
+    for (let at = 0; at < values.length; at += 1) values[at] = value[at % 4];
+    geometry.setAttribute(name, new THREE.BufferAttribute(values, 4, true));
+  };
+  lay(SURFACE_TONE_ATTRIBUTE, [surface.patches, surface.dry, surface.damp, surface.clumps]);
+  lay(SURFACE_GROWTH_ATTRIBUTE, [surface.flecks, surface.lawn, surface.sway, 0]);
+}
+
 /** Where a pattern's stripes and plots are laid from: the polygon's own lines. */
 export interface SurfaceFrame {
   /** Unit vector the stripes step along, x and z. */
@@ -466,12 +488,22 @@ varying vec2 vSurfaceWorld;
 attribute float ${SURFACE_LAWN_ATTRIBUTE};
 varying float vSurfaceLawn;
 #endif
+#ifdef SURFACE_PATTERN_ATTRIBUTES
+attribute vec4 ${SURFACE_TONE_ATTRIBUTE};
+attribute vec4 ${SURFACE_GROWTH_ATTRIBUTE};
+varying vec4 vSurfaceTone;
+varying vec4 vSurfaceGrowth;
+#endif
 `;
 
 const SURFACE_VERTEX = /* glsl */ `
 vSurfaceWorld = (modelMatrix * vec4(transformed, 1.0)).xz;
 #ifdef SURFACE_LAWN_ATTRIBUTE
 vSurfaceLawn = ${SURFACE_LAWN_ATTRIBUTE};
+#endif
+#ifdef SURFACE_PATTERN_ATTRIBUTES
+vSurfaceTone = ${SURFACE_TONE_ATTRIBUTE};
+vSurfaceGrowth = ${SURFACE_GROWTH_ATTRIBUTE};
 #endif
 `;
 
@@ -487,6 +519,10 @@ uniform float uSurfaceSway;
 uniform sampler2D uSurfaceNoise;
 #ifdef SURFACE_LAWN_ATTRIBUTE
 varying float vSurfaceLawn;
+#endif
+#ifdef SURFACE_PATTERN_ATTRIBUTES
+varying vec4 vSurfaceTone;
+varying vec4 vSurfaceGrowth;
 #endif
 ${windGlsl(SURFACE_NOISE_SPREAD)}// For the plots and the flowers, which want one random number per cell. No sin(): its
 // argument here is a world coordinate kilometres out, where some GPUs lose enough precision
@@ -524,19 +560,29 @@ const SURFACE_FRAGMENT = /* glsl */ `
 
   float spread = (broad - 0.5) * ${glslFloat(1 / BROAD_SPREAD)};
   // The lawn goes in first, so the patches, the dry and the damp go over it as over the rest.
+  #ifdef SURFACE_PATTERN_ATTRIBUTES
+  vec4 tone = vSurfaceTone;
+  float flecks = vSurfaceGrowth.x;
+  float lawn = vSurfaceGrowth.y;
+  float sway = vSurfaceGrowth.z;
+  #else
+  vec4 tone = uSurfaceTone;
+  float flecks = uSurfaceMarks.w;
   float lawn = uSurfaceLawn;
+  float sway = uSurfaceSway;
+  #endif
   #ifdef SURFACE_LAWN_ATTRIBUTE
   lawn *= vSurfaceLawn;
   #endif
   vec3 surfaceColor = mix(diffuseColor.rgb, uSurfaceLawnColor, lawn * (1.0 - smoothstep(-0.5, 0.4, spread)));
-  vec3 surfaceTint = vec3(1.0 + clamp(spread, -2.0, 2.0) * 0.5 * uSurfaceTone.x);
-  surfaceTint *= mix(vec3(1.0), ${vec3(DRY_TINT)}, uSurfaceTone.y * smoothstep(0.3, 1.5, spread));
-  surfaceTint *= mix(vec3(1.0), ${vec3(DAMP_TINT)}, uSurfaceTone.z * (1.0 - smoothstep(-1.5, -0.3, spread)));
+  vec3 surfaceTint = vec3(1.0 + clamp(spread, -2.0, 2.0) * 0.5 * tone.x);
+  surfaceTint *= mix(vec3(1.0), ${vec3(DRY_TINT)}, tone.y * smoothstep(0.3, 1.5, spread));
+  surfaceTint *= mix(vec3(1.0), ${vec3(DAMP_TINT)}, tone.z * (1.0 - smoothstep(-1.5, -0.3, spread)));
 
-  if (uSurfaceTone.w > 0.0 && clumpFade > 0.0) {
+  if (tone.w > 0.0 && clumpFade > 0.0) {
     // The finest mip: the clumps fade out before a texel of their tile is under a pixel.
     float clump = (textureLod(uSurfaceNoise, surfaceAt * ${glslFloat(1 / CLUMP_TILE)} + 0.57, 0.0).g - 0.5) * ${glslFloat(1 / SURFACE_NOISE_SPREAD)};
-    surfaceTint *= 1.0 + clamp(clump, -2.0, 2.0) * 0.5 * uSurfaceTone.w * clumpFade;
+    surfaceTint *= 1.0 + clamp(clump, -2.0, 2.0) * 0.5 * tone.w * clumpFade;
   }
 
   surfaceColor *= surfaceTint;
@@ -560,10 +606,10 @@ const SURFACE_FRAGMENT = /* glsl */ `
     }
   }
 
-  if (uSurfaceMarks.w > 0.0 && fleckFade > 0.0) {
+  if (flecks > 0.0 && fleckFade > 0.0) {
     vec2 fleckAt = surfaceAt * ${glslFloat(1 / FLECK_CELL)};
     vec2 fleckCell = floor(fleckAt);
-    if (surfaceHash(fleckCell + 41.0) < uSurfaceMarks.w) {
+    if (surfaceHash(fleckCell + 41.0) < flecks) {
       // Off the cell's centre, so the flowers do not stand in a grid.
       vec2 inCell = fract(fleckAt) - 0.5 - (vec2(surfaceHash(fleckCell + 5.1), surfaceHash(fleckCell + 9.7)) - 0.5) * 0.7;
       float bloom = 1.0 - smoothstep(0.12, 0.12 + fleckBlur, length(inCell));
@@ -575,8 +621,8 @@ const SURFACE_FRAGMENT = /* glsl */ `
 
   // A gust pressing long grass flat shows its paler side, rolling downwind across the field:
   // the wind where the blades are too far off to be drawn bending (grassTufts.ts).
-  if (uSurfaceSway > 0.0) {
-    surfaceColor *= 1.0 + clamp(windGust(surfaceAt), -1.5, 2.0) * ${glslFloat(GUST_SHEEN)} * uSurfaceSway * uWind.z;
+  if (sway > 0.0) {
+    surfaceColor *= 1.0 + clamp(windGust(surfaceAt), -1.5, 2.0) * ${glslFloat(GUST_SHEEN)} * sway * uWind.z;
   }
 
   diffuseColor.rgb = surfaceColor;
@@ -611,17 +657,21 @@ export function withSurfacePattern<T extends THREE.MeshStandardMaterial | THREE.
   return material;
 }
 
+/** A surface over `material` whose pattern is each vertex's own (layVertexPattern), so that
+ * every polygon without stripes or plots can share a material and a mesh: a material a
+ * pattern, a town's landuse was a fifth of all a phone's draws. */
+export function withVertexPatterns<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
+  withSurfacePattern(material, BARE_GROUND);
+  material.defines = { ...material.defines, SURFACE_PATTERN_ATTRIBUTES: '' };
+  return material;
+}
+
 /**
  * The bare ground's pattern (groundPattern) over a standard or Lambert material, its lawn scaled
  * per vertex by the geometry's SURFACE_LAWN_ATTRIBUTE. A geometry without one grows none.
  */
-/** `material`'s lawn scaled per vertex by the geometry's SURFACE_LAWN_ATTRIBUTE, so polygons
- * that differ only in how city their ground is (lawnInTown) can share a material and a mesh. */
-export function withVertexLawn<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
+export function withGroundSurface<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
+  withSurfacePattern(material, groundPattern());
   material.defines = { ...material.defines, SURFACE_LAWN_ATTRIBUTE: '' };
   return material;
-}
-
-export function withGroundSurface<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T): T {
-  return withVertexLawn(withSurfacePattern(material, groundPattern()));
 }

@@ -14,7 +14,7 @@ import { applyQualityPreset, DEFAULT_RENDER_OPTIONS } from '@/world/render/rende
 import { streamLeadMeters } from '@/world/streamPrediction';
 import { sceneLighting } from '@/world/render/timeOfDay';
 import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
-import { SURFACE_LAWN_ATTRIBUTE, SURFACE_UNIFORMS_KEY, surfacePatternFor, type SurfaceUniforms } from '@/world/terrain/surfacePattern';
+import { SURFACE_GROWTH_ATTRIBUTE, SURFACE_LAWN_ATTRIBUTE, SURFACE_TONE_ATTRIBUTE, SURFACE_UNIFORMS_KEY, surfacePatternFor, type SurfaceUniforms } from '@/world/terrain/surfacePattern';
 import { windAt } from '@/world/render/wind';
 import { ORNAMENT_BITS } from '@/world/buildings/facadeOrnament';
 import { FOOTPRINT_GAP, treeTrunkRadius } from '@/world/props/pavementOccupancy';
@@ -388,27 +388,38 @@ describe('Three.js world geometry', () => {
             colors.set(record.id, new THREE.Color(color.getX(corner), color.getY(corner), color.getZ(corner)));
           });
         }
-        return { world, ground, parks, materials, meshes, colors };
+        /** A merged polygon's pattern attribute, at its first corner. */
+        const laid = (id: string, name: string) => {
+          for (const mesh of meshes) {
+            const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }[];
+            const face = Array.isArray(records) ? records.findIndex((record) => record.id === id) : -1;
+            if (face < 0) continue;
+            return new THREE.Vector4().fromBufferAttribute(
+              mesh.geometry.getAttribute(name) as THREE.BufferAttribute, mesh.geometry.index ? mesh.geometry.index.getX(face * 3) : face * 3,
+            );
+          }
+          throw new Error(`${id} is in no merged mesh`);
+        };
+        return { world, ground, parks, materials, meshes, colors, laid };
       };
 
-      const { world, ground, parks, materials, colors } = build('balanced');
+      const { world, ground, parks, materials, colors, laid } = build('balanced');
       const groundMaterial = ground.material as THREE.MeshStandardMaterial;
       expect(groundMaterial.customProgramCacheKey()).toContain('|surface');
       expect(groundMaterial.defines).toHaveProperty('SURFACE_LAWN_ATTRIBUTE');
       expect(ground.geometry.getAttribute(SURFACE_LAWN_ATTRIBUTE)?.count).toBe(ground.geometry.getAttribute('position').count);
       const uniforms = (id: string) => materials.get(id)?.userData[SURFACE_UNIFORMS_KEY] as SurfaceUniforms;
-      expect(uniforms('meadow').uSurfaceTone.value.y).toBe(surfacePatternFor('meadow').dry);
-      expect(uniforms('verge').uSurfaceTone.value.y).toBe(surfacePatternFor('grass').dry);
+      expect(laid('meadow', SURFACE_TONE_ATTRIBUTE).y).toBeCloseTo(surfacePatternFor('meadow').dry, 4);
+      expect(laid('verge', SURFACE_TONE_ATTRIBUTE).y).toBeCloseTo(surfacePatternFor('grass').dry, 4);
       const pitch = uniforms('pitch');
       expect(pitch.uSurfaceMarks.value.x).toBeGreaterThan(0);
       expect(Math.abs(pitch.uSurfaceFrame.value.y)).toBeCloseTo(1, 5);
       // The meadow is not the verge's colour either.
       expect(colors.get('meadow')!.equals(colors.get('verge')!)).toBe(false);
-      // Drawn together only where their patterns and maps are the same: the meadow and the
-      // verge differ in pattern, so each has a mesh; the pitch has a frame, so a mesh of its own.
-      expect(materials.get('meadow')).not.toBe(materials.get('verge'));
+      // Drawn together, whatever their patterns; the pitch has a frame, so a mesh of its own.
+      expect(materials.get('meadow')).toBe(materials.get('verge'));
       expect(parks.has('pitch')).toBe(true);
-      expect(materials.get('meadow')!.defines).toHaveProperty('SURFACE_LAWN_ATTRIBUTE');
+      expect(materials.get('meadow')!.defines).toHaveProperty('SURFACE_PATTERN_ATTRIBUTES');
       world.dispose();
 
       expect(groundMaterial).toBeInstanceOf(THREE.MeshStandardMaterial);
@@ -458,27 +469,27 @@ describe('Three.js world geometry', () => {
       const square = (x: number, z: number, size: number) => [[{ x, z }, { x: x + size, z }, { x: x + size, z: z + size }, { x, z: z + size }]];
       const data = worldData('maplibre');
       data.parks.push(
-        { id: 'verge-a', kind: 'grass', rings: square(0, 0, 30) },
-        { id: 'verge-b', kind: 'grass', rings: square(50, 0, 30) },
-        { id: 'verge-c', kind: 'grass', rings: square(100, 0, 30) },
+        { id: 'yard-a', kind: 'residential', rings: square(0, 0, 30) },
+        { id: 'yard-b', kind: 'residential', rings: square(50, 0, 30) },
+        { id: 'yard-c', kind: 'residential', rings: square(100, 0, 30) },
       );
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
       world.setRenderOptions({ ...TEST_RENDER_OPTIONS, groundPatterns: true });
       world.replace(data);
       const meshes = (scene.getObjectByName('world:parks')?.children ?? []) as THREE.Mesh[];
-      const verges = meshes.filter((mesh) => {
+      const yards = meshes.filter((mesh) => {
         const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }[];
-        return Array.isArray(records) && records.some((record) => record.id.startsWith('verge-'));
+        return Array.isArray(records) && records.some((record) => record.id.startsWith('yard-'));
       });
-      expect(verges).toHaveLength(1);
-      const lawn = verges[0].geometry.getAttribute(SURFACE_LAWN_ATTRIBUTE);
-      expect(lawn.count).toBe(verges[0].geometry.getAttribute('position').count);
+      expect(yards).toHaveLength(1);
+      const yardLawn = surfacePatternFor('residential').lawn;
+      const lawn = yards[0].geometry.getAttribute(SURFACE_GROWTH_ATTRIBUTE);
+      expect(lawn.count).toBe(yards[0].geometry.getAttribute('position').count);
       for (let index = 0; index < lawn.count; index += 1) {
-        expect(lawn.getX(index)).toBeGreaterThan(0.69);
-        expect(lawn.getX(index)).toBeLessThanOrEqual(1);
+        expect(lawn.getY(index)).toBeGreaterThanOrEqual(0.69 * yardLawn);
+        expect(lawn.getY(index)).toBeLessThanOrEqual(yardLawn + 1e-4);
       }
-      expect((verges[0].material as THREE.Material).defines).toHaveProperty('SURFACE_LAWN_ATTRIBUTE');
       world.dispose();
     });
 
@@ -492,7 +503,9 @@ describe('Three.js world geometry', () => {
             const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string } | { id: string }[];
             return (Array.isArray(records) ? records : [records]).some((record) => record.id === 'meadow');
           })!;
-        return ((meadow.material as THREE.Material).userData[SURFACE_UNIFORMS_KEY] as SurfaceUniforms).uSurfaceSway.value;
+        const records = meadow.userData[INSPECTION_USER_DATA_KEY] as { id: string }[];
+        const face = records.findIndex((record) => record.id === 'meadow');
+        return meadow.geometry.getAttribute(SURFACE_GROWTH_ATTRIBUTE).getZ(meadow.geometry.index ? meadow.geometry.index.getX(face * 3) : face * 3);
       };
 
       // By default: no blades, and no gusts across the meadow either.
@@ -2476,7 +2489,8 @@ describe('Three.js world geometry', () => {
     // No landuse kind casts: they all rise by well under a metre now, and a shadow from
     // a bank that low is a dark rim traced along every polygon edge in the world.
     const parks = groupNames('world:parks');
-    expect(parks.map((mesh) => mesh.castShadow)).toEqual([false, false]);
+    expect(parks.length).toBeGreaterThan(0);
+    expect(parks.every((mesh) => !mesh.castShadow)).toBe(true);
   });
 
   it('drives every custom shader material from one time-of-day lighting state', () => {
@@ -3336,7 +3350,7 @@ describe('Three.js world geometry', () => {
       expect(world.getTunnelFootprints()).toBeNull();
     });
 
-    it('cuts the cutting out of the flat ground and the water under it', () => {
+    it('cuts the cutting out of the flat ground, and out of the water under it', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
       world.replace(tunnelWorld());
@@ -3345,9 +3359,18 @@ describe('Three.js world geometry', () => {
       expect(ground.length).toBeGreaterThan(0);
       expect(ground.some((mesh) => meshCovers(mesh, 0, -30))).toBe(false);
       expect(ground.some((mesh) => meshCovers(mesh, 50, -30))).toBe(true);
-      const water = scene.getObjectByName('world:water-fallback') as THREE.Mesh;
-      expect(meshCovers(water, 0, -30)).toBe(false);
-      expect(meshCovers(water, 50, -30)).toBe(true);
+      // The sea lies only where the ground is open over water, and this world has none.
+      expect(scene.getObjectByName('world:water-fallback')).toBeUndefined();
+
+      const flooded = tunnelWorld();
+      flooded.water.push({ id: 'lake', kind: 'lake', rings: [[{ x: -200, z: -140 }, { x: 200, z: -140 }, { x: 200, z: -10 }, { x: -200, z: -10 }]] });
+      const wet = new THREE.Scene();
+      createThreeWorld(wet).replace(flooded);
+      const sea = meshesIn(wet, 'world:water').filter((mesh) => mesh.name === 'world:water-fallback');
+      expect(sea.some((mesh) => meshCovers(mesh, 0.7, -31))).toBe(false);
+      expect(sea.some((mesh) => meshCovers(mesh, 50.3, -31))).toBe(true);
+      // Not out under the dry land.
+      expect(sea.some((mesh) => meshCovers(mesh, 1_000.3, 1_000.7))).toBe(false);
       // Over the tube the ground stays (off the plane's own grid lines, which a point on
       // would be covered by no triangle's inside).
       expect(ground.some((mesh) => meshCovers(mesh, 1.3, 101.7))).toBe(true);
