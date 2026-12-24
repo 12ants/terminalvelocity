@@ -35,11 +35,12 @@ describe('changing weather', () => {
   it('rains only out of a closed sky, some of the time, and hardly ever over a desert', () => {
     const wet = (region?: 'desert') => [1, 2, 3, 4].flatMap((seed) => HOURS.map((clock) =>
       weatherAt('changing', seed, Math.floor(clock / 24), clock % 24, region))).filter((weather) => weather.rain > 0);
-    for (const weather of wet()) expect(weather.cover).toBeGreaterThan(0.6);
-    const share = wet().length / (4 * HOURS.length);
+    const here = wet();
+    for (const weather of here) expect(weather.cover).toBeGreaterThan(0.6);
+    const share = here.length / (4 * HOURS.length);
     expect(share).toBeGreaterThan(0.04);
     expect(share).toBeLessThan(0.2);
-    expect(wet('desert').length).toBeLessThan(wet().length / 3);
+    expect(wet('desert').length).toBeLessThan(here.length / 3);
   });
 
   it('holds still at a chosen kind', () => {

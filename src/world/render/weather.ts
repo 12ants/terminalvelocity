@@ -107,6 +107,9 @@ export function weatherAt(
   // How wet the ground is follows from the rain there has been, not from a store of it, so
   // that dragging the clock back dries it again.
   let wet = now.wet;
+  // The ground dries within a spell, so only this one and those beside it can have wet it.
+  const spell = Math.floor(clock / WEATHER_SPELL_HOURS);
+  if (![spell - 1, spell, spell + 1].some((index) => kindOfSpell(seed, index, region) === 'rain')) return now;
   for (let since = 0; since < DRYING_HOURS; since += DRYING_STEP) {
     const rain = since === 0 ? now.rain : spellAt(seed, clock - since, region).rain;
     wet = Math.max(wet, Math.min(1, rain * 1.6) * smooth(1 - since / DRYING_HOURS));
