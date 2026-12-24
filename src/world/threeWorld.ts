@@ -184,7 +184,7 @@ import {
   type CuttingLight,
   type TunnelMaterialKind,
 } from '@/world/roads/tunnelGeometry';
-import { createGroundCuts, openGroundJob, planeToWorld, subtractCutsFromArea, subtractCutsJob, type GroundCuts } from '@/world/terrain/groundCuts';
+import { createGroundCuts, openGroundJob, planeToWorld, subtractCutsFromArea, subtractCutsJob, trianglesOver, type GroundCuts } from '@/world/terrain/groundCuts';
 import { differenceToPolygons, offsetPaths, ringsToPaths, unionPaths, type Box } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
 import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FineLayer, type FogCullEntry, type TunnelMouth } from '@/world/render/fogCull';
@@ -234,13 +234,14 @@ import { polygonArea } from '@/world/orientedRect';
 import { buildDensityGrid, cityShare, densityAt, groundToneFor, landuseCityShare, toneLanduse, type DensityGrid } from '@/world/terrain/groundTone';
 import {
   lawnInTown,
-  SURFACE_LAWN_ATTRIBUTE,
+  layVertexPattern,
   surfaceFrameFor,
   surfaceInTown,
   surfacePatternFor,
   stillSurface,
   withSurfacePattern,
-  withVertexLawn,
+  withVertexPatterns,
+  type SurfacePattern,
 } from '@/world/terrain/surfacePattern';
 import { resolveRoofStyle, roofTrimColor, type RoofStyle } from '@/world/buildings/roofStyle';
 import {
@@ -1001,7 +1002,7 @@ function fileLanduse(
   variant: string,
   material: THREE.Material,
   record: WorldInspectionRecord,
-  lawn?: number,
+  surface: SurfacePattern | null,
 ): void {
   const position = geometry.getAttribute('position');
   if (!position?.count) {
@@ -1009,7 +1010,7 @@ function fileLanduse(
     return;
   }
   const colors = new Float32Array(position.count * 3);
-  if (lawn !== undefined) geometry.setAttribute(SURFACE_LAWN_ATTRIBUTE, new THREE.BufferAttribute(new Float32Array(position.count).fill(lawn), 1));
+  if (surface) layVertexPattern(geometry, surface);
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -4456,17 +4457,13 @@ export function createThreeWorld(
     const parks = options.parks ? group('parks') : null;
     if (parks) {
       const parkGroundColor = new THREE.Color();
-      // A polygon's material is its colour and its kind's grass normal map, and with the
-      // surface patterns the pattern's uniforms: so the polygons that share all of those are
-      // drawn together, a mesh a tile and variant with the colour in the vertices (and, with
-      // the patterns, the town's share of the lawn: lawnInTown, per vertex). One mesh and one
-      // material each, they were about 480 draws in view at Nacka, the most of any layer,
-      // and 154 of 380 with the patterns, each polygon's own. Only a pattern with stripes or
+      // A polygon's material is its colour and its kind's grass normal map: so the polygons
+      // that share the map are drawn together, a mesh a tile and variant, with the colour and
+      // the surface pattern in the vertices (layVertexPattern). One mesh and one material each, they were about 480 draws in view at Nacka, the most of any layer,
+      // and still 39 of a phone's 210 in town with a material a pattern. Only a pattern with stripes or
       // plots has a frame of its polygon's own, which keeps a mesh a polygon.
       const landuseBuckets = new Map<string, LanduseBucket>();
       const landuseVariants = new Map<string, THREE.Material>();
-      // Patterns by their content, numbered: a mesh's name carries the number, not the pattern.
-      const patternNumbers = new Map<string, number>();
       const landuseLevels = nearbyParks.length ? yield* landuseLevelsFor(data) : null;
       for (let index = 0; index < nearbyParks.length; index += 1) {
         const whole = nearbyParks[index];
@@ -4509,23 +4506,15 @@ export function createThreeWorld(
         const landuse = { color: tone, ...landuseMaterialOptions(park.kind, effective.retro) };
         const record = areaRecord(whole, data.source, 'area');
         if (!surfaceFrame) {
-          const grass = landuse.normalMap ? `grass:${landuse.normalScale?.x ?? 1}` : 'plain';
-          let variant = grass;
-          if (effective.surfacePatterns) {
-            const content = JSON.stringify(surface);
-            if (!patternNumbers.has(content)) patternNumbers.set(content, patternNumbers.size);
-            variant = `${grass}|pattern${patternNumbers.get(content)}`;
-          }
+          const variant = landuse.normalMap ? `grass:${landuse.normalScale?.x ?? 1}` : 'plain';
           let material = landuseVariants.get(variant);
           if (!material) {
             const lit = withLampPools(groundSurfaceMaterial({ ...landuse, color: 0xffffff, vertexColors: true }, effective.simpleLighting), lampPoolUniforms);
-            material = withLanduseDepthOrder(
-              effective.surfacePatterns ? withVertexLawn(withSurfacePattern(lit, surface, null)) : lit,
-            );
+            material = withLanduseDepthOrder(effective.surfacePatterns ? withVertexPatterns(lit) : lit);
             landuseVariants.set(variant, material);
           }
-          const lawn = effective.surfacePatterns ? lawnInTown(landuseCityShare(park.kind, builtUp)) : undefined;
-          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record, lawn);
+          const laid = effective.surfacePatterns ? surfaceInTown(surface, landuseCityShare(park.kind, builtUp)) : null;
+          for (const piece of pieces) fileLanduse(landuseBuckets, piece, tone, variant, material, record, laid);
           continue;
         }
         const lit = withLampPools(groundSurfaceMaterial(landuse, effective.simpleLighting), lampPoolUniforms);
@@ -4570,7 +4559,13 @@ export function createThreeWorld(
     }
     const waterGroup = options.water ? group('water') : null;
     if (waterGroup) {
-      const sheet = groundPlaneGeometry();
+      const plane = groundPlaneGeometry();
+      // Under the ground nobody sees it, and it was shaded there all the same: every surface
+      // writes its own depth (the logarithmic buffer), so no pixel of it was skipped for the
+      // ground in front, and a third of a phone's frame on open land was sea under the grass.
+      // Only what lies where the ground is open over the water is laid.
+      const sheet = options.ground ? trianglesOver(plane, overWater, planeToWorld(anchorX, anchorZ)) : plane;
+      if (sheet !== plane) plane.dispose();
       // Opened over the cuttings like the ground over it, or every cutting below sea level
       // is flooded to it. Over the tubes that deep too: Tegelbacken's road tunnel, 2 to 3 m
       // under it, had the sea for a carriageway.
@@ -4580,18 +4575,21 @@ export function createThreeWorld(
       const fallbackGeometry = dry ? yield* subtractCutsJob(sheet, dry, planeToWorld(anchorX, anchorZ)) : sheet;
       if (fallbackGeometry !== sheet) sheet.dispose();
       const fallbackMaterial = new THREE.MeshStandardMaterial({ color: 0x214f64, roughness: 0.3, metalness: 0.12 });
-      let fallbacks: THREE.Mesh[];
-      if (fallbackGeometry === sheet) {
-        const fallback = new THREE.Mesh(sheet, fallbackMaterial);
+      let fallbacks: THREE.Mesh[] = [];
+      if (fallbackGeometry === plane) {
+        const fallback = new THREE.Mesh(plane, fallbackMaterial);
         fallback.rotation.x = -Math.PI / 2;
         fallback.position.set(anchorX, FALLBACK_WATER_Y, anchorZ);
         anchored.push(fallback);
         fallbacks = [fallback];
-      } else {
+      } else if (fallbackGeometry.getAttribute('position').count) {
         // Cut round every tunnel it is 20 000 triangles, so in tiles, laid where it stands:
         // it no longer follows the player anyway.
         fallbackGeometry.rotateX(-Math.PI / 2).translate(anchorX, FALLBACK_WATER_Y, anchorZ);
         fallbacks = yield* tiledMeshesJob(fallbackGeometry, fallbackMaterial, GROUND_TILES, terrainIndex().elevation ? staging.fogCulled : undefined);
+      } else {
+        fallbackGeometry.dispose();
+        fallbackMaterial.dispose();
       }
       for (const fallback of fallbacks) {
         fallback.name = 'world:water-fallback';

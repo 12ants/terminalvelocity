@@ -257,7 +257,8 @@ export function createBridgePierMeshes(
 
   // A unit cylinder standing on its base, so one matrix carries foot, height and radius. Open:
   // its foot is in the ground and its top in the cap, and the ends were half its triangles.
-  const columnGeometry = new THREE.CylinderGeometry(1, 1, 1, 12, 1, true);
+  // Eight sides, shaded round: a viaduct is five hundred of them, mostly far down the road.
+  const columnGeometry = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
   columnGeometry.translate(0, 0.5, 0);
   const columns = new THREE.InstancedMesh(columnGeometry, material, columnCount);
   columns.name = 'world:bridge-piers:columns';

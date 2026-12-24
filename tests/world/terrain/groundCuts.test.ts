@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { createGroundCuts, planeToWorld, subtractCuts, subtractCutsFromArea, type GroundCuts } from '@/world/terrain/groundCuts';
+import { createGroundCuts, planeToWorld, subtractCuts, subtractCutsFromArea, trianglesOver, type GroundCuts } from '@/world/terrain/groundCuts';
 import { ringsToPaths } from '@/world/roads/polygonOps';
 import { pointInRing } from '@/world/geo';
 import type { WorldArea } from '@/world/types';
@@ -189,5 +189,18 @@ describe('the seams of a cut area', () => {
     });
     // The west border either side of the cutting, and the east one.
     expect(flags.filter(Boolean)).toHaveLength(3);
+  });
+});
+
+describe('trianglesOver', () => {
+  it('keeps the triangles a cut may reach, whole, and nothing with no cuts', () => {
+    const grid = xzGrid(80, 10);
+    const kept = triangles(trianglesOver(grid, cuts()));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(triangles(grid).length / 4);
+    // All of the square is still covered.
+    const inside = kept.filter((triangle) => triangle.every((corner) => Math.abs(corner.x) <= 10 && Math.abs(corner.z) <= 10));
+    expect(inside.reduce((sum, triangle) => sum + xzArea(triangle), 0)).toBeGreaterThanOrEqual(400 - 1e-6);
+    expect(triangles(trianglesOver(grid, null))).toEqual([]);
   });
 });

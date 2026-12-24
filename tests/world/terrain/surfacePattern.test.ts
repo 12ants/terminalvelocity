@@ -5,8 +5,11 @@ import {
   getSurfaceNoise,
   groundPattern,
   LAWN_TUFTS,
+  layVertexPattern,
   lawnInTown,
+  SURFACE_GROWTH_ATTRIBUTE,
   SURFACE_NOISE_SPREAD,
+  SURFACE_TONE_ATTRIBUTE,
   SURFACE_UNIFORMS_KEY,
   surfaceFrameFor,
   surfaceInTown,
@@ -17,6 +20,7 @@ import {
   surfaceUniforms,
   withGroundSurface,
   withSurfacePattern,
+  withVertexPatterns,
   type SurfaceUniforms,
 } from '@/world/terrain/surfacePattern';
 import { getWindUniforms } from '@/world/render/wind';
@@ -263,5 +267,38 @@ describe('withSurfacePattern', () => {
     const shader = compiled(material);
     expect(shader.vertexShader).toContain('attribute float surfaceLawn;');
     expect(shader.fragmentShader).toContain('lawn *= vSurfaceLawn;');
+  });
+});
+
+describe('a pattern in the vertices', () => {
+  it('lays a pattern on every vertex as the uniforms would have it', () => {
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    const surface = surfacePatternFor('residential');
+    layVertexPattern(geometry, surface);
+    const tone = geometry.getAttribute(SURFACE_TONE_ATTRIBUTE);
+    const growth = geometry.getAttribute(SURFACE_GROWTH_ATTRIBUTE);
+    for (let at = 0; at < geometry.getAttribute('position').count; at += 1) {
+      expect(tone.getX(at)).toBeCloseTo(surface.patches, 4);
+      expect(tone.getY(at)).toBeCloseTo(surface.dry, 4);
+      expect(tone.getZ(at)).toBeCloseTo(surface.damp, 4);
+      expect(tone.getW(at)).toBeCloseTo(surface.clumps, 4);
+      expect(growth.getX(at)).toBeCloseTo(surface.flecks, 4);
+      expect(growth.getY(at)).toBeCloseTo(surface.lawn, 4);
+      expect(growth.getZ(at)).toBeCloseTo(surface.sway, 4);
+    }
+  });
+
+  it('holds every kind the map has: a part above one would be clipped', () => {
+    for (const kind of ['grass', 'wood', 'sand', 'farmland', 'residential', 'industrial', 'park', 'wetland', 'cemetery', 'railway']) {
+      const { patches, dry, damp, clumps, flecks, lawn, sway } = surfacePatternFor(kind);
+      for (const part of [patches, dry, damp, clumps, flecks, lawn, sway]) {
+        expect([kind, part >= 0 && part <= 1]).toEqual([kind, true]);
+      }
+    }
+  });
+
+  it('reads the pattern from the vertices only where it is asked to', () => {
+    expect(withVertexPatterns(new THREE.MeshStandardMaterial()).defines).toHaveProperty('SURFACE_PATTERN_ATTRIBUTES');
+    expect(withGroundSurface(new THREE.MeshStandardMaterial()).defines).not.toHaveProperty('SURFACE_PATTERN_ATTRIBUTES');
   });
 });
