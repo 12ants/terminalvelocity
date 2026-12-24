@@ -30,8 +30,10 @@ const HEADING = 8;
 const NODE_LEVEL = 0.75;
 /** Further apart than this the two are on their way to different levels, metres: one goes
  * down to a tunnel or up over the other. Eased toward it for as far as that went, it was a
- * bank between the two where there had been a wall. */
+ * bank between the two where there had been a wall; so such a pair is level only while the
+ * one lies over the other's edge, to where their kerbs are OVERLAP apart. */
 const MOST = 2.5;
+const OVERLAP = 0.5;
 /** Less than this apart they are left, metres. */
 const LEAST = 0.03;
 /** The main road beside the node may be this far off its own height there, metres. */
@@ -112,7 +114,7 @@ export function* levelMergingRoadsJob(
   const keyOf = (column: number, row: number) => column * 0x4000000 + row;
   const ends = new Map<number, End[]>();
   /** Every point of every carriageway, to tell a node a third road runs through. */
-  const points = new Map<number, Array<{ roadId: string; point: LocalPoint }>>();
+  const points = new Map<number, Array<{ roadId: string; point: LocalPoint; height: number }>>();
   const file = <T>(cells: Map<number, T[]>, point: LocalPoint, entry: T) => {
     const key = keyOf(cellOf(point.x), cellOf(point.z));
     const cell = cells.get(key);
@@ -136,10 +138,14 @@ export function* levelMergingRoadsJob(
     const last = samples.length - 1;
     file(ends, samples[0].point, { roadId, forward: true, point: samples[0].point, height: samples[0].height });
     file(ends, samples[last].point, { roadId, forward: false, point: samples[last].point, height: samples[last].height });
-    for (const { point } of samples) file(points, point, { roadId, point });
+    for (const { point, height } of samples) file(points, point, { roadId, point, height });
     work += samples.length;
     if (work > 8_000) { work = 0; yield; }
   }
+
+  /** What else is at a point on its own level: a road passing under a deck can have a point of
+   * its own right below one of the deck's. */
+  const joined = (point: LocalPoint, height: number) => around(points, point).filter((entry) => Math.abs(entry.height - height) <= NODE_LEVEL);
 
   const buried = (roadId: string) => {
     const profile = profiles.get(roadId)!;
@@ -165,7 +171,7 @@ export function* levelMergingRoadsJob(
   const onward = (leg: Leg, alone: boolean): Leg | null => {
     const { point, height } = farEnd(leg);
     const others = around(ends, point).filter((end) => end.roadId !== leg.roadId && Math.abs(end.height - height) <= NODE_LEVEL);
-    if (alone && new Set(around(points, point).map((entry) => entry.roadId)).size !== 2) return null;
+    if (alone && new Set(joined(point, height).map((entry) => entry.roadId)).size !== 2) return null;
     const back = headingOf({ roadId: leg.roadId, forward: !leg.forward });
     let best: Leg | null = null;
     let straightest = MERGING;
@@ -246,6 +252,9 @@ export function* levelMergingRoadsJob(
     }
     /** The stretch of each main road's way the two touch along. */
     const along = new Map<string, [number, number]>();
+    /** Between the two roads' kerbs at the last place asked about, metres: under 0, they
+     * overlap. */
+    let kerbs = 0;
     const besideAt = ({ roadId, sample }: Step): number | null => {
       const { x, z } = sample.point;
       let distance = Infinity;
@@ -267,6 +276,7 @@ export function* levelMergingRoadsJob(
           const off = hypot2(offX, offZ);
           if (off > reach || off >= distance) continue;
           distance = off;
+          kerbs = off - (reach - PARTED);
           const across = (dz * offX - dx * offZ >= 0 ? -1 : 1) * Math.min(1, off / (street.width / 2));
           const at = a.distanceAlong + (b.distanceAlong - a.distanceAlong) * t;
           height = sampleRoadElevation(street, at, across);
@@ -284,18 +294,21 @@ export function* levelMergingRoadsJob(
     const wanted: number[] = [];
     let lifted = false;
     let split = false;
+    let overlapping = 0;
     for (const step of steps) {
       const height = besideAt(step);
       if (height === null) break;
       if (Math.abs(height - step.sample.height) > MOST) { split = true; break; }
       wanted.push(height - step.sample.height);
+      if (kerbs < OVERLAP) overlapping = wanted.length;
       if (Math.abs(step.sample.height - (step.sample.grade ?? step.sample.height)) > LIFTED) lifted = true;
     }
     if (work > 40_000) { work = 0; yield; }
+    if (split) wanted.length = overlapping;
     // At the node the nearest of the main road can be another part of one that loops back over
     // it: moved to that, the slip road left whatever else is there half a metre to a metre off.
     const node = profiles.get(main.roadId)!.samples.at(main.forward ? 0 : -1)!;
-    if (!lifted || split || Math.abs(wanted[0] - (node.height - steps[0].sample.height)) > ASIDE) continue;
+    if (!lifted || wanted.length < 2 || Math.abs(wanted[0] - (node.height - steps[0].sample.height)) > ASIDE) continue;
     // The main road stays there too: moved after for a merge of its own, it left this one.
     const keep = (roadId: string, stretch: [number, number]) => {
       const list = level.get(roadId);
@@ -314,7 +327,7 @@ export function* levelMergingRoadsJob(
     const theirs = new Set([...own, ...mains.map((leg) => leg.roadId)]);
     steps.forEach(({ roadId, sample }, at) => {
       // A road that joins part way is met where it is.
-      if (at > 0 && around(points, sample.point).some((entry) => !(at < wanted.length ? theirs : own).has(entry.roadId))) low[at] = high[at] = 0;
+      if (at > 0 && joined(sample.point, sample.height).some((entry) => !(at < wanted.length ? theirs : own).has(entry.roadId))) low[at] = high[at] = 0;
       if (level.get(roadId)?.some(([from, to]) => sample.distanceAlong >= from && sample.distanceAlong <= to)) low[at] = high[at] = 0;
       for (const { along, other, otherAlong } of crossingsOf.get(roadId) ?? []) {
         const deck = profiles.get(other);
@@ -342,11 +355,11 @@ export function* levelMergingRoadsJob(
     const least = spread(low.map((value) => -value)).map((value) => -value);
     const distances = steps.map((step) => step.along);
     const heights = steps.map(({ sample }) => sample.height);
-    // To the nose; or, where that makes a hump, half as far, and so on: the overlap nearest
-    // the node is the part that is driven across.
+    // To the nose; or, where that makes a hump, three quarters as far, and so on: the overlap
+    // nearest the node is the part that is driven across.
     let move: number[] | null = null;
     const humped = Math.max(HUMP, humpOf(distances, heights));
-    for (let reach = wanted.length; reach > 1 && !move; reach = reach >> 1) {
+    for (let reach = wanted.length; reach > 1 && !move; reach = Math.floor(reach * 0.75)) {
       const tried = steps.map((_, at) => (at < reach ? Math.max(least[at], Math.min(most[at], wanted[at])) : 0));
       for (let at = reach; at < tried.length; at += 1) {
         const left = Math.sign(tried[at - 1]) * Math.max(0, Math.abs(tried[at - 1]) - give[at]);
@@ -357,8 +370,10 @@ export function* levelMergingRoadsJob(
         if (distances[at] < nose - ROUNDED) return value;
         let sum = 0;
         let count = 0;
+        // Never across the node, which stays where the two meet.
+        const over = Math.min(ROUNDED, distances[at]);
         for (const way of [-1, 1]) {
-          for (let near = way < 0 ? at : at + 1; near >= 0 && near < tried.length && Math.abs(distances[near] - distances[at]) <= ROUNDED; near += way) {
+          for (let near = way < 0 ? at : at + 1; near >= 0 && near < tried.length && Math.abs(distances[near] - distances[at]) <= over; near += way) {
             sum += tried[near];
             count += 1;
           }

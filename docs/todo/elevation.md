@@ -59,9 +59,10 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   2026-12-22 at Gröndal, Essingeleden and up to the forks at Gullmarsplan
   ([log](../logs/2026-12-22-decks-cut-where-they-part.md)). Left: five short stretches at
   Gullmarsplan, 2.2 to 3.7 m, and service roads at Tegelbacken, 2 to 3 m.
-- **Two roads that part for different levels while they still overlap** keep a wall or a step
-  between them: `mergeLevels.ts` leaves any pair more than 2.5 m apart before the kerbs part.
-  Gullmarsplan has the most ([log](../logs/2026-12-23-merging-roads-level.md)). Letting every
+- **Two roads that part for different levels while they still overlap** are level only to where
+  their kerbs part (2026-12-24, [log](../logs/2026-12-24-gullmarsplan.md)), and shorter than
+  that where the ramp after it would be too steep: a step of what is left stays there.
+  Gullmarsplan has the most. Letting every
   road of the knot give a little was tried and dropped: steps went, ramps steepened to 28%
   ([log](../logs/2026-12-23-merges-lines-and-railings.md)).
 - ~~**A path that crosses a street on its deck dips to it and back.**~~ Eased 2026-12-23: a
@@ -70,7 +71,8 @@ From `logs/2026-11-07-real-elevation-and-title-screen.md`:
   2.1 m for 14 m at Gullmarsplan ([log](../logs/2026-12-22-footways-on-their-bridges.md)).
 - ~~**Gullmarsplan's trunk road stood 20 m over the hill it lands on.**~~ Let down
   2026-12-22 on the finished heights (`overliftedRoads.ts`,
-  [log](../logs/2026-12-22-overlifted-roads.md)); the lift itself is still made as the next
+  [log](../logs/2026-12-22-overlifted-roads.md)), and 2026-12-24 what had been lifted to
+  meet it, which lies on the ground ([log](../logs/2026-12-24-gullmarsplan.md)); the lift itself is still made as the next
   item says.
 - **Gullmarsplan's roundabout decks pass 10 m under Nynäsvägen.** Johanneshovsbron's deck
   (layer 4) is filled at about 23 m over its datum all along. Its datum is not a straight
