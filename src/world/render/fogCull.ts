@@ -38,7 +38,7 @@ export interface FogCullEntry {
 }
 
 /** `tube`: the inside of a tunnel, seen from outside only through its mouths. `lines`: the
- * paint on decks and ramps. `edges`: the gravel and dirt along the roads' edges, which are
+ * paint on the roads. `edges`: the gravel and dirt along the roads' edges, which are
  * more triangles than all the paint and nothing to see from afar, so never drawn past their
  * own reach. */
 export type FineLayer = 'tube' | 'lines' | 'edges';

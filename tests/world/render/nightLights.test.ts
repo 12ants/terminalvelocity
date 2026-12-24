@@ -98,16 +98,16 @@ describe('createNightLights', () => {
     expect(compiled).toHaveLength(4);
   });
 
-  it('leaves the lamps out of a lit scene at a low quality, without hurrying', () => {
+  it('lights a low-quality night by the few, without hurrying', () => {
     const scene = new THREE.Scene();
-    const [lamp, headlight] = [new THREE.SpotLight(), new THREE.SpotLight()];
+    const [lamp, stand] = [new THREE.SpotLight(), new THREE.SpotLight()];
     const meshes = [0, 1].map(() => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()));
-    scene.add(lamp, headlight, ...meshes);
+    scene.add(lamp, stand, ...meshes);
     const programs: object[] = [];
     const compiledFor: THREE.Object3D[][] = [];
     let time = 0;
     const lights = createNightLights({
-      scene, spotlights: [lamp, headlight], lamps: [lamp], lit: true, now: () => time,
+      scene, spotlights: [lamp], fewLights: [stand], lit: true, now: () => time,
       renderer: { info: { programs } },
       compile(_object, standIn) {
         const seen: THREE.Object3D[] = [];
@@ -120,17 +120,17 @@ describe('createNightLights', () => {
     expect(lights.update(true, false, true)).toBe(false);
     expect(compiledFor).toHaveLength(0);
     expect(lights.update(true, true, true)).toBe(false);
-    expect(compiledFor).toEqual([[headlight]]);
+    expect(compiledFor).toEqual([[stand]]);
     time += 1_000;
     let switched = false;
     for (let frame = 0; frame < 3 && !switched; frame += 1) switched = lights.update(true, true, true);
     expect(switched).toBe(true);
-    expect([lamp.visible, headlight.visible, lights.lit()]).toEqual([false, true, true]);
+    expect([lamp.visible, stand.visible, lights.lit()]).toEqual([false, true, true]);
     // Back at full quality without a new program for what had one.
     time += 1_000;
     expect(lights.update(true, false, false)).toBe(false);
     lights.update(true, true, false);
-    expect([lamp.visible, headlight.visible]).toEqual([true, true]);
+    expect([lamp.visible, stand.visible]).toEqual([true, false]);
     expect(compiledFor).toHaveLength(2);
   });
 });

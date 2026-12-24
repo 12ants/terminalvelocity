@@ -12,6 +12,7 @@ import {
   sunOffset,
   skyState,
   SUN_DISTANCE,
+  GOLDEN_CLOCK_PACE,
   NIGHT_CLOCK_PACE,
   TIME_CYCLE_HOURS_PER_SECOND,
   timeOfDayPace,
@@ -331,11 +332,11 @@ describe('advanceTimeOfDay', () => {
     return { ...spent, total };
   }
 
-  it('runs at half pace by night and in the twilights, and a little quicker by day', () => {
+  it('runs slowest in the golden hours, and at the same pace by night and by day', () => {
     expect(timeOfDayPace(0)).toBeCloseTo(NIGHT_CLOCK_PACE, 6);
-    expect(timeOfDayPace(5.5)).toBeCloseTo(NIGHT_CLOCK_PACE, 6);
-    expect(timeOfDayPace(19)).toBeCloseTo(NIGHT_CLOCK_PACE, 6);
     expect(timeOfDayPace(12)).toBeCloseTo(DAY_CLOCK_PACE, 6);
+    // Low over the horizon, on it, and just under it.
+    for (const hours of [5.5, 6, 6.5, 17.5, 18, 18.5]) expect(timeOfDayPace(hours)).toBeCloseTo(GOLDEN_CLOCK_PACE, 6);
     expect(advanceTimeOfDay(0, 10)).toBeCloseTo(10 * TIME_CYCLE_HOURS_PER_SECOND * NIGHT_CLOCK_PACE, 6);
     expect(advanceTimeOfDay(12, 10)).toBeCloseTo(12 + 10 * TIME_CYCLE_HOURS_PER_SECOND * DAY_CLOCK_PACE, 6);
   });
@@ -349,16 +350,13 @@ describe('advanceTimeOfDay', () => {
     }
   });
 
-  it('spends twice as long in the dark as an even pace would, without doubling the day', () => {
-    const even = 24 / TIME_CYCLE_HOURS_PER_SECOND;
+  it('takes about eighteen minutes over a day, half of it golden hours', () => {
     const { night, twilight, day, total } = realSecondsPerPhase();
-    // An even pace spent about 89s of night, 85s of twilight and 66s of day.
-    expect(night).toBeGreaterThan(170);
-    expect(twilight).toBeGreaterThan(150);
-    expect(day).toBeGreaterThan(45);
-    expect(day).toBeLessThan(66);
-    expect(total).toBeGreaterThan(even * 1.5);
-    expect(total).toBeLessThan(420);
+    expect(total).toBeGreaterThan(17 * 60);
+    expect(total).toBeLessThan(19 * 60);
+    expect(twilight / total).toBeGreaterThan(0.45);
+    expect(night).toBeGreaterThan(4 * 60);
+    expect(day).toBeGreaterThan(3 * 60);
   });
 
   it('lands one long step where many short ones would, across a dawn', () => {

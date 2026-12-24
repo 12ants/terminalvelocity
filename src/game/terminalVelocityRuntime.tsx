@@ -116,6 +116,8 @@ import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, ty
 import { installLayeredShadowPasses, installStaticShadowCache, staticShadowCacheOf } from '@/world/render/layeredShadowPasses';
 import { propPoseRevision } from '@/world/props/propRegistry';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_EXPOSURE, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
+import { createFewLights, FEW_LIGHTS, type FewLights } from '@/world/render/fewLights';
+import { MATTE_UNIFORMS } from '@/world/render/matteShading';
 import { createNightLights, type NightLights } from '@/world/render/nightLights';
 import { installProgramGate, type ProgramGate } from '@/world/render/programGate';
 import { createLinkWatch, createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
@@ -135,7 +137,8 @@ import {
   type PerformanceCaptureContext,
   type PerformanceCaptureSnapshot,
 } from '@/performance/performanceCapture';
-import { createSpeedTest, speedTestReport } from '@/performance/speedTest';
+import { createDrawProbe, drawTimesReport, type DrawProbe } from '@/performance/drawProbe';
+import { createSpeedTest, speedTestReport, type SpeedTestResult } from '@/performance/speedTest';
 import { shadowTexelSize, snapShadowTarget } from '@/world/render/shadowSnap';
 import { NO_SHADOW_LEAD, resolveShadowFocus, shadowLeadOffset, shadowLeadSector } from '@/world/render/shadowLead';
 import { chooseRandomSpawn, isSafeSpawnPoint } from './randomSpawn';
@@ -408,9 +411,10 @@ export interface TerminalVelocityRuntime {
   stopPerformanceCapture(): PerformanceCaptureSnapshot | null;
   /** Records a minute of play on the player's own device (performance/speedTest.ts). */
   startSpeedTest(): void;
-  /** Seconds still to record; null while none is. */
+  /** Seconds still to record; 0 while the picture's parts are timed after that, and null
+   * once there is a report to finish, or no test. */
   speedTestLeft(): number | null;
-  /** Ends the recording and hands over its report; null while none is. */
+  /** Ends the test and hands over its report; null while there is none. */
   finishSpeedTest(): string | null;
   getSpeed(): number;
   /** Where the player currently is, as lng/lat. Pulled rather than pushed — the
@@ -1593,6 +1597,8 @@ function WorldScene({
   /** When a speed test asked for before its street was built starts regardless; 0 once it has
    * started. A minute of a half-built world says nothing about a drive. */
   const speedTestWaitRef = useRef(0);
+  /** After the minute: what was recorded, and the picture's parts being timed (drawProbe.ts). */
+  const speedTestAfterRef = useRef<{ result: SpeedTestResult; probe: DrawProbe; done: boolean } | null>(null);
   const worldDataCacheRef = useRef(createWorldDataCache());
 
   // Car-physics/camera state — plain refs, mutated every frame, not React state.
@@ -2125,6 +2131,9 @@ function WorldScene({
   const vehicleLightRigRef = useRef<VehicleLightRig | null>(null);
   /** Every spotlight above, in the scene only while one is wanted (nightLights.ts). */
   const nightLightsRef = useRef<NightLights | null>(null);
+  /** What stands in for them at a low quality (fewLights.ts), and those that are the player's. */
+  const fewLightsRef = useRef<FewLights | null>(null);
+  const ownLightsRef = useRef<readonly THREE.SpotLight[]>([]);
   /** The procedural car's headlight toggle (on by default, switched with L while driving). */
   const carHeadlightsRef = useRef(true);
   const busBrakingRef = useRef(false);
@@ -2810,10 +2819,15 @@ function WorldScene({
     const compileFor = (object: THREE.Object3D, lights: THREE.Scene) => {
       postPipelineRef.current().withSceneTarget(() => { gl.compile(object, get().camera, lights); });
     };
+    const ownLights = [...carModel.headlights, ...busModel.headlights, flashlight];
+    const fewLights = createFewLights([...ownLights, ...vehicleLightRig.lights]);
+    fewLights.attach(scene);
+    fewLightsRef.current = fewLights;
+    ownLightsRef.current = ownLights;
     nightLightsRef.current = createNightLights({
       scene,
-      spotlights: [...carModel.headlights, ...busModel.headlights, flashlight, ...lampRig.lights, ...vehicleLightRig.lights],
-      lamps: lampRig.lights,
+      spotlights: [...ownLights, ...lampRig.lights, ...vehicleLightRig.lights],
+      fewLights: fewLights.lights,
       renderer: gl,
       compile: compileFor,
       lit: sceneLighting(control.timeOfDay, SUN_PATH).nightFactor > 0,
@@ -5193,12 +5207,15 @@ function WorldScene({
 
     const startSpeedTest = () => {
       const context = gl.getContext();
+      speedTestAfterRef.current = null;
       speedTestRef.current.start('createQuery' in context ? context : null);
       speedTestWaitRef.current = performance.now() + SPEED_TEST_WAIT_MS;
     };
-    const speedTestLeft = () => speedTestRef.current.left();
+    const speedTestLeft = () => (speedTestAfterRef.current ? (speedTestAfterRef.current.done ? null : 0) : speedTestRef.current.left());
     const finishSpeedTest = () => {
-      const result = speedTestRef.current.finish();
+      const after = speedTestAfterRef.current;
+      speedTestAfterRef.current = null;
+      const result = after?.result ?? speedTestRef.current.finish();
       if (!result) return null;
       const { renderOptions, timeOfDay, position } = controlRef.current;
       const { world: generation } = renderOptions;
@@ -5215,7 +5232,7 @@ function WorldScene({
         place: localToLngLat(WORLD_ORIGIN, position),
         settings: `${renderOptions.quality}, automatic quality ${renderOptions.autoQuality ? 'on' : 'off'}, shadows ${renderOptions.shadows}, `
           + `roads ${generation.roads}, tunnels ${generation.tunnels ? 'on' : 'off'}, buildings ${Math.round(generation.buildings * 100)}%`,
-      });
+      }, after?.done ? drawTimesReport(after.probe.times()) : []);
     };
 
     const applyCloseDriverDialogue = () => setDriverDialogue(false);
@@ -7286,6 +7303,7 @@ function WorldScene({
     const lampRig = lampRigRef.current;
     // At a low automatic quality a lamp's light is its baked pool alone, and so a decal.
     const bakedNight = appliedQualityRef.current?.bakedNight ?? false;
+    MATTE_UNIFORMS.uMatteShading.value = appliedQualityRef.current?.matteShading ? 1 : 0;
     const realLampShadows = !!lampRig && lampRig.lights[0].castShadow && !bakedNight;
     world.setShadowCaster(!realLampShadows && shadowSpec && shadowBody.visible && (control.mode !== 'foot' || boxmanRef.current)
       ? { x: shadowBody.position.x, z: shadowBody.position.z, y: shadowBody.position.y, ...shadowSpec }
@@ -7323,7 +7341,13 @@ function WorldScene({
       for (const trainCar of trainPlacements) {
         if (trainCar.car === 0) lightSources.push(trainLeadLightSource(trainCar));
       }
-      vehicleLightRig.update(lightSources, active.position.x, active.position.z, nightFactorRef.current);
+      // At a low quality only as many pairs as the stand-ins have room for, so the last one
+      // fades with distance instead of being cut off.
+      const pairs = bakedNight
+        ? Math.floor((FEW_LIGHTS - ownLightsRef.current.filter((light) => light.intensity > 0).length) / 2)
+        : undefined;
+      vehicleLightRig.update(lightSources, active.position.x, active.position.z, nightFactorRef.current, pairs);
+      if (bakedNight) fewLightsRef.current?.update();
     }
     // Same clock, same contract: the flame is a pure function of it, so a rebuild or a
     // dropped frame leaves the fire exactly where it would have been.
@@ -8136,6 +8160,16 @@ function WorldScene({
       previewFrameGapRef.current = gained
         ? PREVIEW_FRAME_INTERVAL_MS
         : Math.max(PREVIEW_FRAME_INTERVAL_MS, (end - now) / PREVIEW_DRAW_SHARE);
+      return;
+    }
+    if (speedTestRef.current.left() === 0) {
+      const context = state.gl.getContext() as WebGL2RenderingContext;
+      const result = speedTestRef.current.finish();
+      if (result) speedTestAfterRef.current = { result, probe: createDrawProbe(scene, context), done: false };
+    }
+    const after = speedTestAfterRef.current;
+    if (after && !after.done) {
+      after.done = after.probe.step(() => drawFrame(state));
       return;
     }
     speedTestRef.current.beginDraw();

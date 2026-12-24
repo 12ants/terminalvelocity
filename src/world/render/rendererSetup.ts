@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 
+import { installMatteShading } from './matteShading';
 import { installRetroToneMapping } from './retroLook';
 import { installShadowEdgeFade } from './shadowEdgeFade';
 import { installBodyLampPools } from './shaderLighting';
@@ -19,6 +20,7 @@ installUnlitLights();
 installBodyLampPools();
 installRetroToneMapping();
 installSpecularOnlyEnvironment();
+installMatteShading();
 
 /** Exposure under ACES. Every palette in timeOfDay and every emissive in the world was
  * tuned looking through this, so it is part of the world's colours, not a preference. */
