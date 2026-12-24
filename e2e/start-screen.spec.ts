@@ -59,11 +59,11 @@ test('MAP walks the player off from a preset place, with no intro', async ({ pag
   await expect(page.locator('main.terminalvelocity-shell')).not.toHaveClass(/is-cinematic/);
 });
 
-test('MAP puts the player in a sedan of their own with DRIVE', async ({ page }) => {
+test('MAP puts the player in a street car of their own with DRIVE', async ({ page }) => {
   test.setTimeout(480_000);
   await gotoMap(page, 'DRIVE');
   await page.getByRole('dialog').getByRole('button', { name: 'Nacka' }).click();
-  await expect.poll(async () => (await snapshot(page))?.vehicles?.some((vehicle) => vehicle.kind === 'sedan'), { timeout: 60_000 })
+  await expect.poll(async () => (await snapshot(page))?.vehicles?.some((vehicle) => vehicle.kind === 'traffic' && vehicle.id.startsWith('gta-')), { timeout: 60_000 })
     .toBe(true);
   // Through E's own entry, door and all, to the wheel.
   await expect.poll(async () => (await snapshot(page))?.interaction?.phase, { timeout: 150_000 }).toBe('driving');

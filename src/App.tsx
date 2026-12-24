@@ -114,6 +114,8 @@ import { keepRadioOn, markStraightToIntro, takeStraightToIntro, wasRadioOn } fro
 import { CAMP_ENABLED, HORSE_ENABLED } from '@/game/features';
 import { StaminaHud } from '@/ui/components/StaminaHud';
 import { CombatHud } from '@/ui/components/CombatHud';
+import { FuelGauge } from '@/ui/components/FuelGauge';
+import type { FuelReading } from '@/game/vehicles/fuel';
 import type { CombatReading } from '@/game/combat/combatSystem';
 import { WEAPON_ORDER } from '@/game/combat/weapons';
 import type { StaminaPickup, StaminaReading } from '@/game/player/stamina';
@@ -468,6 +470,8 @@ export default function App() {
    * show), and the last item picked up: a new object per item, which is what lets the
    * announcement repeat (see StaminaHud). */
   const [stamina, setStamina] = useState<StaminaReading | null>(null);
+  /** The driven vehicle's tank, mirrored from onFuel. */
+  const [fuel, setFuel] = useState<FuelReading | null>(null);
   const [pickup, setPickup] = useState<StaminaPickup | null>(null);
   /** The weapon in hand, health and tally, pushed by the runtime on change. */
   const [combat, setCombat] = useState<CombatReading | null>(null);
@@ -713,6 +717,7 @@ export default function App() {
         if (open) recordStoryFlags(['opening:asked-driver']);
       },
       onStamina: setStamina,
+      onFuel: setFuel,
       onPickup: (next) => {
         setPickup(next);
         const progress = staminaProgressRef.current;
@@ -1124,7 +1129,11 @@ export default function App() {
       if (key === 'e' && cameraModeRef.current !== 'freecam') runtimeRef.current?.toggleVehicle();
       // G swaps between the pill and the blob character, in place. A no-op outside
       // foot/blob (the runtime owns that test, same as E does for the car).
-      if (key === 'g') runtimeRef.current?.toggleBlobForm();
+      if (key === 'g') {
+        // At a wheel there is no body to change, and there is a tank to fill.
+        if (modeRef.current === 'vehicle' || modeRef.current === 'car') runtimeRef.current?.refuel();
+        else runtimeRef.current?.toggleBlobForm();
+      }
       // V swaps the blob's own input scheme between this project's usual direct WASD
       // mapping and blobby's camera-relative click-to-move (see playerInput.ts's
       // BlobControlScheme). Persisted like the camera mode; only meaningful in blob
@@ -1780,6 +1789,7 @@ export default function App() {
           going up a wall has to see how much climb is left. It shows only while it says
           something (see StaminaHud). */}
       <StaminaHud reading={stamina} pickup={pickup} />
+      <FuelGauge reading={fuel} onRefuel={() => runtimeRef.current?.refuel()} />
       {/* Shown only while there is a fight (see CombatHud); not gated on HUD visibility for
           the stamina meter's reason. */}
       <CombatHud reading={combat} />

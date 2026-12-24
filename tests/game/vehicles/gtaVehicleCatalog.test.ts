@@ -113,7 +113,7 @@ describe('start modes', () => {
   it('offers walk/drive/fly, parking a vehicle for drive and fly only', () => {
     expect(START_MODES.map((m) => m.id)).toEqual(['foot', 'drive', 'fly']);
     expect(START_MODE_VEHICLE.foot).toBeNull();
-    expect(START_MODE_VEHICLE.drive).toBe('sedan');
+    expect(START_MODE_VEHICLE.drive).toBe('traffic');
     expect(START_MODE_VEHICLE.fly).toBe('helicopter');
     for (const mode of START_MODES) {
       const vehicle = START_MODE_VEHICLE[mode.id];
