@@ -162,12 +162,12 @@ interface SkyStop {
  */
 const SKY_STOPS: SkyStop[] = [
   { elevation: -1, sunColor: 0x2b3a67, sunIntensity: 0.1, background: 0x060d22, zenith: 0x020616, ambientSky: 0xa1b2d2, ambientGround: 0x708096, ambientIntensity: 0.9 },
-  { elevation: -0.5, sunColor: 0x2f3d69, sunIntensity: 0.2, background: 0x081129, zenith: 0x030a1e, ambientSky: 0xa1b2d2, ambientGround: 0x708096, ambientIntensity: 0.9 },
+  { elevation: -0.5, sunColor: 0x2f3d69, sunIntensity: 0.2, background: 0x0a162f, zenith: 0x050e28, ambientSky: 0xa1b2d2, ambientGround: 0x708096, ambientIntensity: 0.9 },
   { elevation: -0.15, sunColor: 0x46508a, sunIntensity: 0.3, background: 0x2f4a72, zenith: 0x10264c, ambientSky: 0xa8b8e0, ambientGround: 0x7a83a0, ambientIntensity: 0.95 },
-  { elevation: 0, sunColor: 0xff9058, sunIntensity: 1.6, background: 0xde9a78, zenith: 0x2d6196, ambientSky: 0xb2aedb, ambientGround: 0x77686f, ambientIntensity: 1.15 },
-  { elevation: 0.15, sunColor: 0xffbd78, sunIntensity: 2, background: 0xcdb8a8, zenith: 0x3f6fa9, ambientSky: 0xbfcbec, ambientGround: 0x8b8078, ambientIntensity: 1.05 },
-  { elevation: 0.35, sunColor: 0xffdca0, sunIntensity: 2.3, background: 0xa8c1ce, zenith: 0x3f7bb8, ambientSky: 0xc8e0f5, ambientGround: 0xa0937d, ambientIntensity: 0.95 },
-  { elevation: 1, sunColor: 0xffedc4, sunIntensity: 2.6, background: 0x9abac9, zenith: 0x2c78ba, ambientSky: 0xd0e8ff, ambientGround: 0xb3a68a, ambientIntensity: 1.1 },
+  { elevation: 0, sunColor: 0xff9058, sunIntensity: 1.6, background: 0xde9a78, zenith: 0x2d6196, ambientSky: 0xb2aedb, ambientGround: 0x77686f, ambientIntensity: 1.35 },
+  { elevation: 0.15, sunColor: 0xffbd78, sunIntensity: 2, background: 0xcdb8a8, zenith: 0x3f6fa9, ambientSky: 0xbfcbec, ambientGround: 0x8b8078, ambientIntensity: 1.25 },
+  { elevation: 0.35, sunColor: 0xffdca0, sunIntensity: 2.3, background: 0xa8c1ce, zenith: 0x3f7bb8, ambientSky: 0xc8e0f5, ambientGround: 0xa0937d, ambientIntensity: 1 },
+  { elevation: 1, sunColor: 0xffeecb, sunIntensity: 2.6, background: 0x9abac9, zenith: 0x2c78ba, ambientSky: 0xd0e8ff, ambientGround: 0xb3a68a, ambientIntensity: 1.1 },
 ];
 
 /** How far below the horizon the sun needs to sink before the sky is fully "night" —

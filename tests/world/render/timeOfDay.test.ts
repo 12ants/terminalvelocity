@@ -119,6 +119,24 @@ describe('time of day', () => {
     expect(sunset.ambientIntensity).toBeGreaterThanOrEqual(skyState(0).ambientIntensity);
   });
 
+  it('parts the low sun from the sky over it, and leaves the haze no redder than a peach', () => {
+    const warmth = (color: { r: number; b: number }) => color.r / color.b;
+    for (const hours of [6, 7, 17, 18]) {
+      const sky = skyState(hours);
+      expect(warmth(sky.sunColor)).toBeGreaterThan(3);
+      expect(warmth(sky.zenithColor)).toBeLessThan(0.5);
+      expect(warmth(sky.ambientSkyColor)).toBeLessThan(0.8);
+      // The haze is all round the horizon; as orange as the sun it left the frame no blue.
+      expect(warmth(sky.backgroundColor)).toBeLessThan(4);
+    }
+  });
+
+  it('keeps a blue hour after the sunset, gone by full night', () => {
+    const blueHour = skyState(19.75).backgroundColor;
+    expect(blueHour.b).toBeGreaterThan(blueHour.r * 2);
+    expect(blueHour.b).toBeGreaterThan(skyState(22).backgroundColor.b * 3);
+  });
+
   it('sun intensity rises and falls smoothly with the sun elevation across the day', () => {
     const samples = Array.from({ length: 96 }, (_, index) => skyState((index / 96) * 24).sunIntensity);
     for (const value of samples) expect(value).toBeGreaterThanOrEqual(0);
