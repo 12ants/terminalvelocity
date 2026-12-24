@@ -243,6 +243,7 @@ import {
   withVertexPatterns,
   type SurfacePattern,
 } from '@/world/terrain/surfacePattern';
+import { courtyardsOf } from '@/world/buildings/courtyards';
 import { resolveRoofStyle, roofTrimColor, type RoofStyle } from '@/world/buildings/roofStyle';
 import {
   buildBlockRoofData,
@@ -2114,7 +2115,10 @@ export function createThreeWorld(
           wallTop: building.height,
           roofColor,
           gableColor: gableTone(new THREE.Color(wallColorOf(data, building)), roofColor),
-          triangulate: (ring) => THREE.ShapeUtils.triangulateShape(ring.map((point) => new THREE.Vector2(point.x, point.z)), []),
+          triangulate: (outline, yards) => {
+            const [contour, ...holes] = [outline, ...yards].map((ring) => ring.map((point) => new THREE.Vector2(point.x, point.z)));
+            return THREE.ShapeUtils.triangulateShape(contour, holes);
+          },
         });
       } else if (plan.rect && plan.shape !== 'flat' && plan.shape !== 'block') {
         const trim = roofTrimColor(building);
@@ -2764,7 +2768,7 @@ export function createThreeWorld(
         const { shape: roofShape, style: roofStyle, pitched } = roofFor(building);
         const roofGeo = pitched
           ? pitchedRoofGeometryAt(pitched, baseY)
-          : areaGeometry(building.rings[0] ?? [], baseY + building.height + roofStyle.capLift);
+          : areaGeometry(building.rings[0] ?? [], baseY + building.height + roofStyle.capLift, courtyardsOf(building));
         const faceCount = Math.floor((roofGeo.index ? roofGeo.index.count : roofGeo.getAttribute('position').count) / 3);
         if (faceCount === 0) {
           roofGeo.dispose();
@@ -2893,7 +2897,7 @@ export function createThreeWorld(
       yield;
       const plinths = buildPlinthGeometry(visibleBuildings
         .filter((building) => !(building.minHeight && building.minHeight > 0))
-        .map((building) => {
+        .flatMap((building) => {
           const facade = facadeRecords?.get(building.id);
           const doors: PlinthDoorCutout[] = [];
           if (facade) {
@@ -2915,11 +2919,11 @@ export function createThreeWorld(
               });
             }
           }
-          return {
-            ring: building.rings[0] ?? [],
-            ...footprintGroundOf(data, building),
-            ...(doors.length ? { doors } : {}),
-          };
+          const ground = footprintGroundOf(data, building);
+          return [
+            { ring: building.rings[0] ?? [], ...ground, ...(doors.length ? { doors } : {}) },
+            ...courtyardsOf(building).map((ring) => ({ ring, yard: true, ...ground })),
+          ];
         }));
       if (plinths) {
         const mesh = new THREE.Mesh(plinths, plinthMaterial);
@@ -3042,6 +3046,7 @@ export function createThreeWorld(
     }
     return {
       ring: building.rings[0] ?? [],
+      ...(building.rings.length > 1 ? { yards: courtyardsOf(building) } : {}),
       baseY: baseYOf(data, building),
       footing: footprintGroundOf(data, building).low,
       height: building.height,

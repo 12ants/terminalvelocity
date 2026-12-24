@@ -7,6 +7,7 @@ import { pointInFootprint } from '@/world/geo';
 import { minAreaOrientedRect, polygonArea } from '@/world/orientedRect';
 import { stableNumber } from '@/world/terrain/terrain';
 import type { WorldBuilding } from '@/world/types';
+import { courtyardsOf } from './courtyards';
 import { PITCHED_EAVE_LIFT, pitchedRoofRise, planRoof, type RoofShape } from './roofShape';
 
 export interface RooftopPlacement {
@@ -96,7 +97,7 @@ export function collectRooftopDetails(
 
     if (roofShape === 'block') {
       // Stockholm's chimneys stand in rows along the walls between its houses.
-      const roof = planRoof(building).block;
+      const roof = planRoof(building).block?.walls[0];
       roof?.party.forEach((shared, index) => {
         if (!shared || chimneys.length >= MAX_CHIMNEYS) return;
         const a = roof.deck[index];
@@ -167,6 +168,9 @@ export function collectRooftopDetails(
 
     if (roofShape !== 'flat') continue;
     if (building.height < 8 || area < 140 || halfSpan < 3.5) continue;
+
+    // Round a yard the outline's middle is the yard, or a wing too thin for either.
+    if (courtyardsOf(building).length) continue;
 
     const use = buildingUse(building);
     const wantsSkylight = skylights.length < MAX_SKYLIGHTS

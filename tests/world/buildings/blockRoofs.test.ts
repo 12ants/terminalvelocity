@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { blockRoofHeight, markPartyEdgesJob, planBlockRoof } from '@/world/buildings/blockRoofs';
 import { dropOverlappingBuildings } from '@/world/buildings/buildingDuplicates';
+import { buildSkylineGeometry } from '@/world/buildings/buildingSkyline';
+import { buildFacadeRecord } from '@/world/buildings/facadeRecords';
+import { buildPlinthGeometry } from '@/world/buildings/plinths';
 import { buildBlockRoofData, PITCHED_EAVE_LIFT, planRoof } from '@/world/buildings/roofShape';
 import { raycastRoofVolume, roofSurfaceHeight, roofVolumeFor } from '@/world/buildings/roofVolumes';
 import { polygonArea } from '@/world/orientedRect';
@@ -13,6 +16,11 @@ function block(id: string, ring: Array<[number, number]>, height = 18): WorldBui
   return { id, height, properties: {}, rings: [ring.map(([x, z]) => ({ x, z }))] };
 }
 const box = (x0: number, z0: number, x1: number, z1: number): Array<[number, number]> => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+
+const triangulate = (outline: readonly LocalPoint[], yards: readonly LocalPoint[][]) => {
+  const [contour, ...holes] = [outline, ...yards].map((ring) => ring.map((point) => new THREE.Vector2(point.x, point.z)));
+  return THREE.ShapeUtils.triangulateShape(contour, holes);
+};
 
 function marked(...buildings: WorldBuilding[]): WorldBuilding[] {
   const job = markPartyEdgesJob(buildings);
@@ -54,8 +62,8 @@ describe('planBlockRoof', () => {
         // Reversed corners: (0,12) (14,12) (14,0) (0,0); edge 1 is still the one at x = 14.
       }
       const roof = planBlockRoof(building)!;
-      const xs = roof.deck.map((point) => point.x);
-      const zs = roof.deck.map((point) => point.z);
+      const xs = roof.walls[0].deck.map((point) => point.x);
+      const zs = roof.walls[0].deck.map((point) => point.z);
       expect(Math.max(...xs)).toBeCloseTo(14, 6);
       expect(Math.min(...xs)).toBeCloseTo(3, 6);
       expect(Math.min(...zs)).toBeCloseTo(3, 6);
@@ -68,8 +76,8 @@ describe('planBlockRoof', () => {
     building.partyEdges = [false, true, false, false, false, false];
     const roof = planBlockRoof(building)!;
     expect(roof.depth).toBeLessThan(2.5);
-    expect(polygonArea(roof.deck)).toBeGreaterThan(20);
-    for (const point of roof.deck) expect(blockRoofHeight(roof, point.x, point.z) ?? roof.rise).toBeCloseTo(roof.rise, 1);
+    expect(polygonArea(roof.walls[0].deck)).toBeGreaterThan(20);
+    for (const point of roof.walls[0].deck) expect(blockRoofHeight(roof, point.x, point.z) ?? roof.rise).toBeCloseTo(roof.rise, 1);
   });
 
   it('gives a house too narrow for any slope none', () => {
@@ -86,7 +94,7 @@ describe('a block\'s roof as drawn and as stood on', () => {
   it('faces up, stands on the walls, and hides the wall tops under its eaves', () => {
     const data = buildBlockRoofData({
       roof: plan.block!, wallTop: 18, roofColor: COLOR, gableColor: COLOR,
-      triangulate: (ring: readonly LocalPoint[]) => THREE.ShapeUtils.triangulateShape(ring.map((p) => new THREE.Vector2(p.x, p.z)), []),
+      triangulate,
     });
     expect(data.bodyFloats).toBe(data.positions.length);
     let lowest = Infinity;
@@ -110,6 +118,63 @@ describe('a block\'s roof as drawn and as stood on', () => {
     expect(hit).toBeGreaterThan(10.5);
     expect(hit).toBeLessThan(12.5);
     expect(raycastRoofVolume(volume, { x: -10, y: 24, z: 6 }, { x: 1, y: 0, z: 0 }, 40)).toBeNull();
+  });
+});
+
+describe('a block round a yard', () => {
+  const ring = (points: Array<[number, number]>) => points.map(([x, z]) => ({ x, z }));
+  const closed: WorldBuilding = { ...block(slopedId, box(0, 0, 40, 40)), rings: [ring(box(0, 0, 40, 40)), ring(box(12, 12, 28, 28))] };
+
+  it('slopes to the yard as to the street, and leaves the yard open', () => {
+    const plan = planRoof(closed);
+    expect(plan.shape).toBe('block');
+    const data = buildBlockRoofData({ roof: plan.block!, wallTop: 18, roofColor: COLOR, gableColor: COLOR, triangulate });
+    let covered = 0;
+    for (let at = 0; at < data.positions.length; at += 9) {
+      const [ax, , az, bx, , bz, cx, , cz] = data.positions.slice(at, at + 9);
+      covered += Math.abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) / 2;
+    }
+    // The outline with its eaves, less the yard with the eaves that reach into it.
+    expect(covered).toBeCloseTo(40.56 ** 2 - 15.44 ** 2, 2);
+    const volume = roofVolumeFor(closed, 0)!;
+    expect(roofSurfaceHeight(volume, 20, 20)).toBeNull();
+    expect(roofSurfaceHeight(volume, 6, 20)).toBeCloseTo(18 + volume.height, 6);
+  });
+
+  it('has walls with windows round the yard, facing into it, and no door there', () => {
+    const facade = buildFacadeRecord({ ...closed, id: 'yard' })!;
+    expect(facade.walls).toHaveLength(8);
+    for (const wall of facade.walls.slice(4)) {
+      expect(wall.outwardX * (20 - wall.centerX) + wall.outwardZ * (20 - wall.centerZ)).toBeGreaterThan(0);
+      expect(wall.layout.columns * wall.layout.rows).toBeGreaterThan(0);
+      expect(wall.door).toBeUndefined();
+    }
+  });
+
+  it('has a plinth round the yard, facing into it', () => {
+    const plinth = buildPlinthGeometry([{ ring: closed.rings[1], yard: true, base: 2, low: 0 }])!;
+    const position = plinth.getAttribute('position');
+    const normal = plinth.getAttribute('normal');
+    for (let at = 0; at < position.count; at += 1) {
+      expect(normal.getX(at) * (20 - position.getX(at)) + normal.getZ(at) * (20 - position.getZ(at))).toBeGreaterThan(0);
+      expect(Math.max(Math.abs(position.getX(at) - 20), Math.abs(position.getZ(at) - 20))).toBeLessThan(8);
+    }
+  });
+
+  it('leaves the yard out of a flat lid far off too', () => {
+    const color = new THREE.Color(0.5, 0.5, 0.5);
+    const geometry = buildSkylineGeometry([{
+      ring: closed.rings[0], yards: closed.rings.slice(1), baseY: 0, height: 18, wallColor: color, roofColor: color, capLift: 0, pitched: null, walls: [],
+    }])!;
+    const position = geometry.getAttribute('position');
+    const index = geometry.index!;
+    let covered = 0;
+    for (let at = 0; at < index.count; at += 3) {
+      const [a, b, c] = [0, 1, 2].map((corner) => index.getX(at + corner));
+      covered += Math.abs((position.getX(b) - position.getX(a)) * (position.getZ(c) - position.getZ(a))
+        - (position.getX(c) - position.getX(a)) * (position.getZ(b) - position.getZ(a))) / 2;
+    }
+    expect(covered).toBeCloseTo(40 * 40 - 16 * 16, 3);
   });
 });
 

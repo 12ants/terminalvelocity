@@ -46,7 +46,7 @@ export interface RoofVolume {
 export function roofVolumeFor(building: WorldBuilding, groundY: number): RoofVolume | null {
   const plan = planRoof(building);
   if (plan.block) {
-    const bounds = ringBounds(plan.block.ring);
+    const bounds = ringBounds(plan.block.walls[0].ring);
     return {
       centerX: (bounds.minX + bounds.maxX) / 2,
       centerZ: (bounds.minZ + bounds.maxZ) / 2,

@@ -33,6 +33,8 @@ export interface PlinthDoorCutout {
 
 export interface PlinthFootprint {
   ring: readonly LocalPoint[];
+  /** The ring is a yard's: its walls face into it. */
+  yard?: boolean;
   /** The ground at the centroid, which the building stands on. */
   base: number;
   /** The lowest ground under any corner. */
@@ -76,9 +78,9 @@ export function buildPlinthGeometry(footprints: readonly PlinthFootprint[]): THR
     }
   };
 
-  for (const { ring, base, low, doors } of footprints) {
+  for (const { ring, yard, base, low, doors } of footprints) {
     if (ring.length < 3 || !(base - low > PLINTH_MIN_DROP)) continue;
-    const outline = insetRing(ring as LocalPoint[], -PLINTH_PROUD);
+    const outline = insetRing(ring as LocalPoint[], yard ? PLINTH_PROUD : -PLINTH_PROUD);
     let area = 0;
     for (let index = 0; index < outline.length; index += 1) {
       const a = outline[index];
@@ -86,7 +88,7 @@ export function buildPlinthGeometry(footprints: readonly PlinthFootprint[]): THR
       area += a.x * b.z - b.x * a.z;
     }
     // (dz, -dx) points out of a ring of positive signed area.
-    const outward = area > 0 ? 1 : -1;
+    const outward = area > 0 !== !!yard ? 1 : -1;
     const bottom = low - PLINTH_SINK;
     const top = base + PLINTH_OVERLAP;
     const loweredDoors = doors?.filter((door) => door.bottom < top - 0.01) ?? [];
