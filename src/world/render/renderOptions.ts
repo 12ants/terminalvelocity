@@ -479,10 +479,10 @@ const LAZY_SHADOW_RECENTRE = 6;
  * million texels, a hundred times the 134x291 frame a phone draws at the lowest scale
  * (Mali-G57, 2026-12-23), where a texel twice as wide is still well under a pixel. */
 const LAZY_SHADOW_MAP_SCALE = 0.5;
-/** At and under the same scale, metres out to which tunnels' insides and the lines on decks
- * are drawn (fogCull.ts). A lane line is under a tenth of a pixel by there in the frame a
- * phone draws at that scale, and a tunnel's mouth a few pixels across. */
-const LAZY_FINE_REACH = 300;
+/** At and under the same scale, metres out to which tunnels' insides and the lines on the roads
+ * are drawn (fogCull.ts). A lane line is a tenth of a pixel by there in the frame a phone
+ * draws at that scale, and a tunnel's mouth a few pixels across. */
+const LAZY_FINE_REACH = 200;
 /** The least of the PS2 look's lines the budget leaves: about 290 of the 448. */
 const MIN_RETRO_LINE_SCALE = 0.65;
 
@@ -519,6 +519,8 @@ export interface EffectiveRenderQuality {
   /** At night, the lamps' light and the city's shadows are the baked ones alone: no real
    * light in the lamps, and nothing that moves drawn into a shadow map. */
   bakedNight: boolean;
+  /** Rough surfaces take diffuse light alone (matteShading.ts), at a low automatic quality. */
+  matteShading: boolean;
   /** Metres out to which tunnels' insides and the lines on decks are drawn; Infinity until the
    * budget is short. */
   fineReach: number;
@@ -591,6 +593,7 @@ export function resolveEffectiveRenderQuality(
     shadowMapScale: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_MAP_SCALE : 1,
     // Not where there is no baked light to fall back on, nor for shadows asked for live.
     bakedNight: scale <= LAZY_SHADOW_SCALE + 1e-6 && options.lampLight !== 'off' && options.shadows !== 'live',
+    matteShading: scale <= LAZY_SHADOW_SCALE + 1e-6,
     fineReach: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_FINE_REACH : Infinity,
     retro: options.retro,
     shadows: options.shadows !== 'off',

@@ -1025,14 +1025,14 @@ export default function App() {
   }, []);
 
   /**
-   * Steps the clock rather than animating it per frame: a 200ms step is at most a minute
-   * and a half of sky (by day; at night it is half that, see timeOfDayPace), far below
-   * what reads as a jump, and it keeps the whole HUD
-   * from re-rendering sixty times a second just to move the sun.
+   * Steps the clock rather than animating it per frame: a half-second step is at most a
+   * minute of sky (see timeOfDayPace), far below what reads as a jump, and it keeps the
+   * whole HUD from re-rendering, and the sun's shadows from being drawn again, sixty times
+   * a second.
    */
   useEffect(() => {
     if (!settings.autoTimeOfDay || !worldShown) return;
-    const stepMs = 200;
+    const stepMs = 500;
     const timer = window.setInterval(
       () => setSettings((current) => ({
         ...current,

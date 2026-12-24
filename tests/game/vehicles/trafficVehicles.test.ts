@@ -186,7 +186,7 @@ describe('every library model, as the garage spawns it', () => {
       world.setGroundHeight(() => 0);
       const impacts: number[] = [];
       world.onImpact((impact) => impacts.push(crashVehicleDamage(impact.speed)));
-      const prepared = prepareTrafficScene(parsed.get(model.file)!.clone(true), model.length);
+      const prepared = prepareTrafficModel(parsed.get(model.file)!.clone(true), model);
       const vehicle = createTrafficVehicle(prepared.scene, `garage-${index}`, prepared.metadata, prepared.visualWheels, model.file);
       world.addBody(vehicle.body);
       if (vehicle.gear) world.addVehicle(vehicle.gear);
@@ -220,6 +220,70 @@ describe('every library model, as the garage spawns it', () => {
     expect(names).toContain('Volkswagen Golf II');
     expect(names).toContain('SL bus');
   });
+});
+
+describe('the 90s cars', () => {
+  const cars = TRAFFIC_MODELS.filter((model) => model.authored);
+  const parse = async (file: string) => {
+    const bytes = readFileSync(resolve(process.cwd(), 'src/assets/models/vehicles', file));
+    const buffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buffer).set(bytes);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const scene = await new Promise<THREE.Object3D>((done, reject) => {
+      gltfLoader().parse(buffer, '', (gltf) => done(gltf.scene), reject);
+    });
+    error.mockRestore();
+    return scene;
+  };
+
+  it('are six, and leave every older car its place in the list a room names it by', () => {
+    expect(cars).toHaveLength(6);
+    expect(TRAFFIC_MODELS.slice(-6)).toEqual(cars);
+    expect(TRAFFIC_MODELS.findIndex((model) => model.file === 'bus_sl_red.glb')).toBe(14);
+  });
+
+  for (const model of cars) {
+    it(`reads ${model.file} as the sedan is read, and stands it on its tyres`, async () => {
+      const prepared = prepareTrafficModel(await parse(model.file), model);
+      const { metadata } = prepared;
+      expect(Math.abs(prepared.length - model.length)).toBeLessThan(0.06);
+      expect(metadata.wheels.filter((wheel) => wheel.steered).map((wheel) => wheel.position.z > 0)).toEqual([true, true]);
+      expect(metadata.wheels).toHaveLength(4);
+      expect(metadata.colliders).toHaveLength(2);
+      const [seat] = metadata.seats;
+      expect(seat.driver).toBe(true);
+      expect(seat.door?.node.name).toBe('door_1');
+      expect(seat.position.x).toBeGreaterThan(0);
+      expect(seat.entrances[0].position.x).toBeGreaterThan(prepared.width / 2);
+      const roof = new THREE.Box3().setFromObject(prepared.scene).max.y;
+      expect(seat.position.y + SEATED_HEAD_HEIGHT).toBeLessThan(roof);
+
+      const vehicle = createTrafficVehicle(prepared.scene, 'nineties', metadata, prepared.visualWheels, model.file);
+      placeGtaVehicle(vehicle, 0, 0, 0, 0);
+      for (const [index, pivot] of vehicle.wheelPivots.entries()) {
+        expect(metadata.wheels[index].radius).toBeCloseTo(vehicle.gear!.wheels[index].spec.radius);
+        expect(pivot.children).toContain(metadata.wheels[index].node);
+      }
+      // At rest the body is where its hubs are a tyre's radius over the road.
+      const hub = vehicle.restHeight + metadata.wheels[0].position.y;
+      expect(hub).toBeCloseTo(metadata.wheels[0].radius!, 2);
+    });
+
+    it(`lights ${model.file}'s own lenses instead of placing boxes over them`, async () => {
+      const prepared = prepareTrafficModel(await parse(model.file), model);
+      const vehicle = createTrafficVehicle(prepared.scene, 'nineties', prepared.metadata, [], model.file);
+      expect(vehicle.lights.group.children).toHaveLength(0);
+      const lamp = (role: string) => prepared.metadata.lamps!.find((entry) => entry.role === role)!.mesh;
+      expect(lamp('head').material).toBe(vehicle.lights.headlightLensMaterial);
+      expect(lamp('tail').material).toBe(vehicle.lights.tailLensMaterial);
+      expect(new THREE.Box3().setFromObject(lamp('head')).min.z).toBeGreaterThan(0);
+      expect(new THREE.Box3().setFromObject(lamp('tail')).max.z).toBeLessThan(0);
+      const { leftOrigin, rightOrigin } = vehicle.lights;
+      expect(leftOrigin.x).toBeGreaterThan(0.3);
+      expect(rightOrigin.x).toBeCloseTo(-leftOrigin.x);
+      expect(leftOrigin.z).toBeGreaterThan(prepared.length * 0.45);
+    });
+  }
 });
 
 describe('TRAFFIC_MODELS', () => {

@@ -4400,7 +4400,7 @@ export function createThreeWorld(
           material,
           edges ? EDGE_TILES : ROAD_TILES,
           edges || relief.elevation ? staging.fogCulled : undefined,
-          inTube ? 'tube' : elevated ? 'lines' : edges ? 'edges' : undefined,
+          inTube ? 'tube' : edges ? 'edges' : 'lines',
         )) {
           mesh.name = edges ? 'world:road-edges' : inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
           mesh.castShadow = false;
