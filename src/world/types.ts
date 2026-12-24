@@ -180,6 +180,8 @@ export interface WorldLabel {
   point: LocalPoint;
   category?: string;
   detail?: string;
+  /** A street's name only: the way the street runs here, a unit vector. */
+  along?: LocalPoint;
 }
 
 export interface WorldObject {
@@ -251,6 +253,10 @@ export interface WorldData {
   water: WorldArea[];
   parks: WorldArea[];
   labels: WorldLabel[];
+  /** Every street's name, at points along it, and every named place, where `labels` is a
+   * short list the HUD ranks several times a second and a city centre fills many times
+   * over. Absent on older fixtures and cached areas: ask `labels` instead. */
+  names?: WorldLabel[];
   objects: WorldObject[];
   /** Linear waterways (WorldWaterway). Absent is none: every older fixture and cached area. */
   waterways?: WorldWaterway[];

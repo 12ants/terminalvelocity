@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
-  createLightShadows, lampShadowSources, lightShadow, MAX_LIGHT_SHADOWS, signShadowSources,
+  createLightShadows, lampShadowSources, lightShadow, MAX_LIGHT_SHADOWS, shadowShares, signShadowSources,
   trafficSignalShadowSources, type LightShadowSource,
 } from '@/world/props/lightShadows';
+import { createBodySilhouettes, type BodySilhouettes } from '@/world/props/bodySilhouettes';
 import { fixTransforms } from '@/world/render/stillTransforms';
 
 const lamp: LightShadowSource = { x: 0, z: 0, lightY: 8, poolX: 0, poolZ: 2.5, radius: 15 };
@@ -26,9 +27,29 @@ describe('lightShadow', () => {
     expect(lightShadow({ ...lamp, lightY: 1 }, body)!.length).toBeLessThanOrEqual(7);
   });
 
-  it('has none outside the pool or right under the light', () => {
+  it('has none outside the pool, and next to no length right under the light', () => {
     expect(lightShadow(lamp, { ...body, z: 40 })).toBeNull();
-    expect(lightShadow({ ...lamp, poolZ: 0 }, { ...body, z: 0.2 })).toBeNull();
+    const under = lightShadow({ ...lamp, poolZ: 0 }, { ...body, z: 0 })!;
+    expect(under.length).toBe(0);
+    expect(Math.hypot(under.dirX, under.dirZ)).toBe(1);
+  });
+
+  it('is marked as cut short only where it is longer than it may be', () => {
+    expect(lightShadow(lamp, body)!.clipped).toBe(0);
+    expect(lightShadow({ ...lamp, lightY: 1 }, body)!.clipped).toBe(1);
+  });
+});
+
+describe('shadowShares', () => {
+  it('takes out no more than each light gives', () => {
+    expect(shadowShares([0.5], 3)).toEqual([0.5]);
+    const shares = shadowShares([1, 0.6, 0.4], 3);
+    expect(shares.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 5);
+  });
+
+  it('fades the last shadow out as the light left out comes level with it', () => {
+    expect(shadowShares([1, 0.5, 0.5], 2)[1]).toBe(0);
+    expect(shadowShares([1, 0.5, 0.1], 2)[1]).toBeGreaterThan(0.3);
   });
 });
 
@@ -69,7 +90,9 @@ describe('createLightShadows', () => {
     const [first] = lights.group.children;
     const at = new THREE.Vector3().setFromMatrixPosition(first.matrixWorld);
     expect([at.x, at.z]).toEqual([body.x, body.z]);
-    expect(first.matrixWorld.determinant()).not.toBeCloseTo(1, 1);
+    lights.setCaster({ ...body, x: 1 });
+    lights.group.updateMatrixWorld();
+    expect(at.setFromMatrixPosition(first.matrixWorld).x).toBe(1);
   });
 
   it('draws the strongest few, only at night and only near a light', () => {
@@ -94,10 +117,123 @@ describe('createLightShadows', () => {
     expect(visible(lights)).toBe(0);
   });
 
+  it('draws fewer when asked to, and only the lamps where the rest have real lights', () => {
+    const lights = createLightShadows([{ ...lamp, poolOnly: true }, { ...lamp, x: 4 }, { ...lamp, x: -4 }]);
+    lights.setNight(1);
+    lights.setCaster({ ...body, z: 4, limit: 1 });
+    expect(visible(lights)).toBeLessThanOrEqual(1);
+    lights.setCaster({ ...body, poolOnly: true });
+    expect(visible(lights)).toBe(1);
+  });
+
+  it('lies on the ground from behind the body to past the end, but climbs no wall', () => {
+    const lights = createLightShadows([lamp]);
+    const heights = () => {
+      const mesh = lights.group.children[0] as THREE.Mesh;
+      const { array } = mesh.geometry.getAttribute('position');
+      const along: Array<[number, number]> = [];
+      for (let at = 0; at < array.length; at += 6) along.push([array[at + 2], array[at + 1]]);
+      return along;
+    };
+    lights.setNight(1);
+    lights.setCaster({ ...body, groundAt: (_x, z) => (z - body.z) * 0.2 });
+    const sloped = heights();
+    expect(sloped[0][0]).toBeLessThan(0);
+    expect(sloped.at(-1)![0]).toBeGreaterThan(lightShadow(lamp, body)!.length);
+    for (const [z, y] of sloped) expect(y - z * 0.2).toBeCloseTo(0.015, 4);
+
+    lights.setCaster({ ...body, x: 0.5, groundAt: (_x, z) => (z > body.z + 1 ? 9 : 0) });
+    for (const [, y] of heights()) expect(y).toBeLessThan(0.1);
+  });
+
   it('is empty and harmless with no lights', () => {
     const lights = createLightShadows([]);
     lights.setCaster(body);
     lights.setNight(1);
     expect(lights.group).toBeInstanceOf(THREE.Group);
+  });
+});
+
+describe('body outlines', () => {
+  const visibleUniforms = (group: THREE.Group) => group.children
+    .filter((child) => child.visible)
+    .map((child) => ((child as THREE.Mesh).material as THREE.ShaderMaterial).uniforms);
+
+  it('reads a point of the body back where the line from the light through it meets the ground', () => {
+    const silhouettes = createBodySilhouettes(2);
+    const light = new THREE.Vector3(100, 8, -40);
+    const head = new THREE.Vector3(103, 1.7, -36);
+    expect(silhouettes.aim(1, light, new THREE.Vector3(103, 0.9, -36), 1.1)).toBe(true);
+    const toTexture = silhouettes.toTexture(1, new THREE.Matrix4());
+    const ground = light.clone().lerp(head, light.y / (light.y - head.y));
+    const a = head.clone().applyMatrix4(toTexture);
+    const b = ground.clone().applyMatrix4(toTexture);
+    expect(ground.y).toBeCloseTo(0, 5);
+    expect(b.x).toBeCloseTo(a.x, 5);
+    expect(b.y).toBeCloseTo(a.y, 5);
+    // Inside its own tile.
+    const range = silhouettes.tileRange(1, new THREE.Vector2());
+    expect(a.x).toBeGreaterThan(range.x);
+    expect(a.x).toBeLessThan(range.y);
+  });
+
+  it('sees straight down, and gives up on a light inside the body', () => {
+    const silhouettes = createBodySilhouettes(1);
+    const centre = new THREE.Vector3(0, 1, 0);
+    expect(silhouettes.aim(0, new THREE.Vector3(0, 8, 0), centre, 1)).toBe(true);
+    expect(silhouettes.toTexture(0, new THREE.Matrix4()).elements.every(Number.isFinite)).toBe(true);
+    expect(silhouettes.aim(0, new THREE.Vector3(0, 1.5, 0), centre, 1)).toBe(false);
+  });
+
+  it('is asked for only for a body, and only for the shadows on show', () => {
+    const real = createBodySilhouettes(MAX_LIGHT_SHADOWS);
+    const drawn: number[] = [];
+    const silhouettes: BodySilhouettes = { ...real, draw: (_renderer, _body, count) => drawn.push(count) };
+    const lights = createLightShadows([lamp], silhouettes);
+    const renderer = {} as Parameters<typeof lights.drawOutlines>[0];
+    lights.setNight(1);
+    lights.setCaster(body);
+    lights.drawOutlines(renderer);
+    expect(drawn).toEqual([]);
+    expect(visibleUniforms(lights.group)[0].uHasOutline.value).toBe(false);
+    lights.setCaster({ ...body, body: new THREE.Group() });
+    lights.drawOutlines(renderer);
+    expect(drawn).toEqual([1]);
+    expect(visibleUniforms(lights.group)[0].uHasOutline.value).toBe(true);
+    lights.setNight(0);
+    lights.drawOutlines(renderer);
+    expect(drawn).toEqual([1, 0]);
+  });
+
+  it('leaves the renderer as it was and the body in its own scene', () => {
+    const silhouettes = createBodySilhouettes(2);
+    const world = new THREE.Scene();
+    const figure = new THREE.Group();
+    world.add(figure);
+    const state = { target: null as unknown, color: new THREE.Color(0x123456), alpha: 0.5, renders: 0, dueInside: [] as boolean[] };
+    const renderer = {
+      autoClear: true,
+      shadowMap: { needsUpdate: true },
+      getRenderTarget: () => state.target,
+      setRenderTarget: (target: unknown) => { state.target = target; },
+      getClearColor: (out: THREE.Color) => out.copy(state.color),
+      getClearAlpha: () => state.alpha,
+      setClearColor: (color: THREE.ColorRepresentation, alpha: number) => { state.color.set(color); state.alpha = alpha; },
+      clear: () => {},
+      render: (scene: THREE.Scene) => {
+        expect(scene.children).toEqual([figure]);
+        state.renders += 1;
+        state.dueInside.push(renderer.shadowMap.needsUpdate);
+      },
+    };
+    silhouettes.draw(renderer as unknown as Parameters<BodySilhouettes['draw']>[0], figure, 2);
+    expect(state.renders).toBe(2);
+    expect(state.dueInside).toEqual([false, false]);
+    expect(renderer.shadowMap.needsUpdate).toBe(true);
+    expect(renderer.autoClear).toBe(true);
+    expect(state.target).toBeNull();
+    expect(state.color.getHex()).toBe(0x123456);
+    expect(state.alpha).toBe(0.5);
+    expect(figure.parent).toBe(world);
   });
 });

@@ -4,6 +4,7 @@ import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import type { BlobControlScheme, PlayerInputState } from '@/game/player/playerInput';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { WEAPONS, type WeaponKind } from '@/game/combat/weapons';
+import { isTap } from '@/ui/tap';
 import './touch-controls.css';
 
 /**
@@ -23,7 +24,6 @@ interface TouchControlsProps {
   cameraMode: CameraMode;
   /** Which spawned vehicle the player is in, in 'vehicle' mode. */
   vehicleKind?: GtaVehicleKind | null;
-  inspectorEnabled: boolean;
   onInput: (state: Partial<PlayerInputState>) => void;
   /** A drag on the look pad, in pixels. */
   onLook?: (dx: number, dy: number) => void;
@@ -36,7 +36,8 @@ interface TouchControlsProps {
   onToggleBlobForm: () => void;
   /** The blob's scheme: the blobby one moves by dragging the view, so no look pad. */
   blobControlScheme: BlobControlScheme;
-  onInspectHere: () => void;
+  /** A press on the view that did not look round: the inspector holds what is there. */
+  onTap?: (x: number, y: number) => void;
   /** The weapon in hand on foot: FIRE is up while there is one. */
   weapon?: WeaponKind | null;
   /** The weapon button: holstered, crowbar, pistol, shotgun, holstered. */
@@ -170,7 +171,8 @@ function Joystick({ onChange }: { onChange: (forward: number, turn: number) => v
 
 /** The screen, dragged to look around (gta11's `game-touch-look`, which was its right
  * half; here the stick and the buttons simply sit over it). */
-function LookPad({ onLook }: { onLook: (dx: number, dy: number) => void }) {
+function LookPad({ onLook, onTap }: { onLook: (dx: number, dy: number) => void; onTap?: (x: number, y: number) => void }) {
+  const pressedRef = useRef<{ x: number; y: number } | null>(null);
   const lastRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const end = () => { lastRef.current = null; };
   return (
@@ -182,6 +184,7 @@ function LookPad({ onLook }: { onLook: (dx: number, dy: number) => void }) {
         if (lastRef.current) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
         lastRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        pressedRef.current = { x: event.clientX, y: event.clientY };
       }}
       onPointerMove={(event) => {
         const last = lastRef.current;
@@ -190,7 +193,10 @@ function LookPad({ onLook }: { onLook: (dx: number, dy: number) => void }) {
         last.x = event.clientX;
         last.y = event.clientY;
       }}
-      onPointerUp={end}
+      onPointerUp={(event) => {
+        if (lastRef.current?.id === event.pointerId && pressedRef.current && isTap(pressedRef.current, event)) onTap?.(event.clientX, event.clientY);
+        end();
+      }}
       onPointerCancel={end}
       onLostPointerCapture={end}
     />
@@ -201,7 +207,6 @@ export function TouchControls({
   mode,
   cameraMode,
   vehicleKind = null,
-  inspectorEnabled,
   onInput,
   onLook,
   onRelease,
@@ -209,7 +214,7 @@ export function TouchControls({
   interact = null,
   onToggleBlobForm,
   blobControlScheme,
-  onInspectHere,
+  onTap,
   weapon = null,
   onCycleWeapon,
   headlightsOn = true,
@@ -336,14 +341,11 @@ export function TouchControls({
       {/* The whole screen, under everything else in the game's layers, so every button
           takes its own touches and a drag anywhere else looks around. The blob's blobby
           scheme moves by dragging the view, which this pad would swallow. */}
-      {onLook && !(mode === 'blob' && blobControlScheme === 'blobby') ? <LookPad onLook={onLook} /> : null}
+      {onLook && !(mode === 'blob' && blobControlScheme === 'blobby') ? <LookPad onLook={onLook} onTap={onTap} /> : null}
 
       <Joystick onChange={(forward, turn) => onInput({ forward, turn })} />
 
       <div className="touch-buttons">
-        {inspectorEnabled ? (
-          <button type="button" className="touch-button" aria-label="Inspect here" onClick={onInspectHere}>INSPECT</button>
-        ) : null}
         {enter}
         {autoButton}
         {lightsButton}

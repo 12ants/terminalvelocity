@@ -298,15 +298,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .maplibregl-ctrl-bottom-right {
   display: none;
 }
-.world-inspector { position: fixed; top: 76px; right: 16px; z-index: 20; width: min(320px, calc(100vw - 32px)); max-height: calc(100vh - 100px); overflow: auto; padding: 14px; border: 1px solid rgba(92,224,255,.45); border-radius: 8px; background: rgba(8,16,18,.92); color: #e8f7f7; font: 12px/1.4 ui-monospace, monospace; pointer-events: auto; }
-.world-inspector h2 { margin: 8px 0; font-size: 16px; }
-.world-inspector dl, .world-inspector p { margin: 8px 0 0; }
-.world-inspector dl div { display: flex; gap: 12px; justify-content: space-between; }
-.world-inspector dt { color: rgba(232,247,247,.64); text-transform: capitalize; }
-.world-inspector dd { margin: 0; overflow-wrap: anywhere; text-align: right; }
-.world-inspector button { min-width: 44px; min-height: 44px; margin-top: 12px; }
-.world-inspector-crosshair { position: fixed; left: 50%; top: 50%; color: #5ce0ff; font-size: 24px; transform: translate(-50%,-50%); pointer-events: none; }
-
 .sr-only {
   position: absolute !important;
   width: 1px !important;
@@ -1009,7 +1000,7 @@ button:focus-visible,
 
 /* Shared quiet presentation. The rendered world supplies colour; controls remain
    monochrome and discrete across HUD, panels, maps, loading, and the phone. */
-.world-panel, .world-inspector, .game-menu, .phone, .overlay-panel,
+.world-panel, .game-menu, .phone, .overlay-panel,
 .action-hint {
   border-color: var(--game-ui-border); border-radius: 0; color: var(--game-ui-text);
   background: var(--game-ui-bg); box-shadow: none; font-family: inherit;
@@ -1030,7 +1021,7 @@ button:focus-visible,
 .preset-btn:hover, .preset-btn:focus-visible {
   border-color: var(--game-ui-accent); color: #080808; background: var(--game-ui-accent); box-shadow: none;
 }
-.panel-heading small, .render-section-title, .world-panel > p, .world-inspector dt { color: var(--game-ui-muted); }
+.panel-heading small, .render-section-title, .world-panel > p { color: var(--game-ui-muted); }
 
 @media (pointer: coarse), (max-width: 600px) {
   .panel-heading button, .source-switch button, .quality-switch button,
