@@ -1,6 +1,6 @@
 /**
- * The network half of the MapLibre provider: turning a list of `z/x/y` keys into decoded
- * vector-tile features, as cheaply and as robustly as possible.
+ * The network half of the MapLibre provider: turning a list of `z/x/y` keys into the
+ * tiles' bytes, as cheaply and as robustly as possible.
  *
  * Split out of maplibreProvider so that file is only about *interpreting* tiles (what
  * counts as a road, how buildings are de-duplicated across seams) while everything about
@@ -11,9 +11,10 @@
  *    tile is not among the committed ones. Every world stream, every route corridor and
  *    every speculative preload previously opened with a full round trip to the same
  *    document before a single tile could be requested.
- * 2. Decoded tiles are cached. Consecutive stream updates are ~520m apart while a z14
- *    tile is over a kilometre across, so the large majority of tiles in any update were
- *    just decoded for the previous one.
+ * 2. Tiles are cached. Consecutive stream updates are ~520m apart while a z14 tile is over
+ *    a kilometre across, so the large majority of tiles in any update were just fetched
+ *    for the previous one. As bytes: whoever normalizes them keeps them decoded
+ *    (decodedTiles.ts).
  * 3. One failing tile no longer fails the whole world. A single 503 out of thirty-two
  *    used to reject the entire load and drop the player onto the retry screen; now the
  *    load proceeds with the tiles that did arrive, and only a total wipeout is an error.
@@ -22,6 +23,8 @@ import type { ChunkKey } from '@/world/types';
 import { publicAssetUrl } from './publicUrl';
 import { getTileDbCache } from './tileDbCache';
 import { vectorTileDecodeClient } from './vectorTileDecodeClient';
+import { createDecodedTileCache, type TileBytes } from './decodedTiles';
+import type { TileCounts } from './vectorTileDecodeProtocol';
 import type { MapLibreFeature } from './vectorTileDecoder';
 
 export type { Geometry, MapLibreFeature } from './vectorTileDecoder';
@@ -88,20 +91,12 @@ function localTileSet(): Promise<Set<string> | null> {
   return localTilesPromise;
 }
 
-/**
- * Decoded-tile cache, bounded by total feature count rather than tile count: an empty
- * water tile and a downtown tile differ by three orders of magnitude in what they hold,
- * so a flat "keep 32 tiles" limit either wastes memory or evicts far too eagerly
- * depending on where the player happens to be. Insertion order is the eviction order
- * (Map preserves it), and a hit re-inserts, which makes this a plain LRU.
- *
- * The budget is roughly a dense inner-city neighbourhood's worth of tiles — comfortably
- * more than one stream update needs, so consecutive updates overlap in cache rather than
- * evicting each other.
- */
-const FEATURE_BUDGET = 240_000;
-const cache = new Map<string, MapLibreFeature[]>();
-let cachedFeatures = 0;
+/** Tiles kept, least recently used first out. A downtown tile is a few hundred kilobytes and
+ * a snapshot at most thirty-two of them, so a few snapshots' worth is some megabytes. */
+const TILE_BUDGET = 96;
+const cache = new Map<string, TileBytes>();
+/** The main thread's own, for where there is no worker to decode in. */
+const decodedHere = createDecodedTileCache();
 
 export interface TileSourceDiagnostics {
   cacheHits: number;
@@ -126,14 +121,14 @@ export function getTileSourceDiagnostics(): Readonly<TileSourceDiagnostics> {
 }
 
 /**
- * Drops every piece of session state this module holds: the decoded-tile cache, the
+ * Drops every piece of session state this module holds: the tile caches, the
  * memoized tile index, and the request queue. A test/teardown hook only — during play
- * the feature budget above bounds the cache, the index is meant to survive for the whole
+ * the budgets bound the caches, the index is meant to survive for the whole
  * session, and the queue drains on its own.
  */
 export function resetTileSource(): void {
   cache.clear();
-  cachedFeatures = 0;
+  decodedHere.clear();
   templatePromise = null;
   localTilesPromise = null;
   activeFetches = 0;
@@ -144,14 +139,11 @@ export function resetTileSource(): void {
   }
 }
 
-function remember(key: string, features: MapLibreFeature[]): void {
-  cache.set(key, features);
-  cachedFeatures += features.length;
-  for (const [oldest, evicted] of cache) {
-    if (cachedFeatures <= FEATURE_BUDGET) break;
-    if (oldest === key) break;
+function remember(id: string, tile: TileBytes): void {
+  cache.set(id, tile);
+  for (const oldest of cache.keys()) {
+    if (cache.size <= TILE_BUDGET) break;
     cache.delete(oldest);
-    cachedFeatures -= evicted.length;
   }
 }
 
@@ -160,8 +152,8 @@ function remember(key: string, features: MapLibreFeature[]): void {
  *
  * Browsers cap connections per host anyway, but owning the limit here buys two things a
  * browser queue cannot: aborting a superseded load does not have to unwind thirty
- * in-flight fetches, and only a bounded number of fetched buffers can queue for the
- * decode worker rather than all arriving at once.
+ * in-flight fetches, and only a bounded number of fetched buffers arrive at
+ * once.
  */
 const MAX_CONCURRENT_TILE_FETCHES = 8;
 
@@ -209,25 +201,25 @@ function releaseSlot(): void {
 }
 
 /**
- * Decoded features for `keys`, in key order, skipping any tile that failed.
+ * The tiles for `keys`, in key order, skipping any that failed.
  *
  * Throws only when *nothing* could be fetched — a genuine outage, a bad tile index, or a
  * cancelled load. Anything short of that is a partial world, which is exactly what the
  * renderer is built to handle: it already clips by draw distance and streams the rest in
  * as the camera moves.
  */
-export async function fetchTileFeatures(
+export async function fetchTiles(
   keys: ChunkKey[],
   signal: AbortSignal,
   priority: FetchPriority = 'foreground',
-): Promise<MapLibreFeature[]> {
+): Promise<TileBytes[]> {
   if (!keys.length) return [];
   // The TileJSON index is resolved only on a local miss, not up front: it is a
   // cross-origin round trip, and while it was awaited before anything else, a world built
   // entirely from committed tiles still waited on openfreemap, and could not load at all
   // without it (an installed copy offline).
   const localTiles = await localTileSet();
-  const results = new Array<MapLibreFeature[] | null>(keys.length).fill(null);
+  const results = new Array<TileBytes | null>(keys.length).fill(null);
   let failures = 0;
   let templateError: unknown = null;
   let next = 0;
@@ -246,7 +238,7 @@ export async function fetchTileFeatures(
         results[index] = cached;
         continue;
       }
-      // Only an uncached fetch/decode pipeline holds a slot; a cache hit never queues.
+      // Only an uncached fetch holds a slot; a cache hit never queues.
       await acquireSlot(priority);
       try {
         // Committed tiles from scripts/prefetch-world.mjs are served at this path by
@@ -285,22 +277,13 @@ export async function fetchTileFeatures(
             response = await fetch(url, { signal });
             if (!response.ok) throw new Error(`MapLibre vector request failed (${response.status})`);
             bytes = await response.arrayBuffer();
-            // Copy before decode transfers ownership of `bytes` to the Web Worker.
-            void tileDb.putVectorTile(id, bytes.slice(0));
+            void tileDb.putVectorTile(id, bytes);
           }
         }
-        let decoded;
-        try {
-          decoded = await vectorTileDecodeClient.decode(key, bytes);
-        } catch (error) {
-          diagnostics.decodeFailures += 1;
-          throw error;
-        }
-        const { features, mode } = decoded;
-        diagnostics[mode === 'worker' ? 'workerDecodes' : 'fallbackDecodes'] += 1;
         if (signal.aborted) throw signal.reason;
-        remember(id, features);
-        results[index] = features;
+        const tile = { key, bytes };
+        remember(id, tile);
+        results[index] = tile;
       } catch (error) {
         // An abort is the caller withdrawing the whole request, not one bad tile —
         // rethrow so the load rejects promptly instead of grinding through the rest.
@@ -321,5 +304,19 @@ export async function fetchTileFeatures(
   if (failures === keys.length) {
     throw templateError ?? new Error(`Every vector tile request failed (${failures})`);
   }
-  return results.flatMap((features) => features ?? []);
+  return results.filter((tile) => tile !== null);
+}
+
+/** Counts what a worker decoded for a snapshot. */
+export function noteWorkerDecodes({ decoded, failed }: TileCounts): void {
+  diagnostics.workerDecodes += decoded;
+  diagnostics.decodeFailures += failed;
+}
+
+/** The tiles' features, decoded on this thread: for where there is no worker to do it. */
+export function decodeTilesHere(tiles: readonly TileBytes[]): MapLibreFeature[] {
+  const { features, decoded, failed } = decodedHere.featuresOf(tiles);
+  diagnostics.fallbackDecodes += decoded;
+  diagnostics.decodeFailures += failed;
+  return features;
 }

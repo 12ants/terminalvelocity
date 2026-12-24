@@ -102,8 +102,8 @@ source-specific logic.
 
 ```
 provider.load(center, radius, signal, origin, corridor?)
-  └─ vectorTileSource.fetchTileFeatures   cached, concurrency-capped, failure-tolerant
-  └─ normalizeMapLibreFeatures            tiles -> WorldData
+  └─ vectorTileSource.fetchTiles          bytes: cached, concurrency-capped, failure-tolerant
+  └─ vectorTileDecodeClient.normalize     in a worker: tiles -> WorldData, sent back in parts
        └─ mergeWithPreview                too little data -> the preview grid instead
   + startSnapshotElevation (alongside)    Mapterhorn tiles -> WorldData.elevation grid
        └─ worldDataCache                  keyed by quantized center, shared across callers

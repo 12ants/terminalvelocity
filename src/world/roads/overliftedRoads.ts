@@ -55,6 +55,9 @@ interface Way {
   least: number[];
 }
 
+/** Points looked up in the cells round them between yields; four times that only filed. */
+const POINTS_PER_YIELD = 1_500;
+
 /**
  * Lowers the overlifted ways of `profiles` in place. `snap` is how near two ways' points are
  * the one node, `slope` the road grade, and `clearance` what a deck keeps over a road;
@@ -90,8 +93,14 @@ export function* lowerOverliftedRoadsJob(
   const cellOf = (value: number) => Math.floor(value / snap);
   const cells = new Map<number, Array<{ roadId: string; index: number; point: LocalPoint; height: number }>>();
   const keyOf = (column: number, row: number) => column * 0x4000000 + row;
+  let filed = 0;
   for (const [roadId, profile] of profiles) {
     if (follows(roadId, profile)) continue;
+    filed += profile.samples.length;
+    if (filed > POINTS_PER_YIELD * 4) {
+      filed = 0;
+      yield;
+    }
     profile.samples.forEach(({ point, height }, index) => {
       const key = keyOf(cellOf(point.x), cellOf(point.z));
       const cell = cells.get(key);
@@ -115,8 +124,14 @@ export function* lowerOverliftedRoadsJob(
   };
   // And whatever was lifted to meet one of them, and to meet that: Nynäsvägen stood 3.6 m over
   // the ground for 200 m south of Gullmarsplan, held up by a bridge that had come down.
+  let carried = 0;
   for (const roadId of ways.keys()) {
     const { samples } = profiles.get(roadId)!;
+    carried += samples.length;
+    if (carried > POINTS_PER_YIELD) {
+      carried = 0;
+      yield;
+    }
     samples.forEach((sample, index) => {
       if (sample.height - (sample.grade ?? sample.height) < CARRIED) return;
       for (const other of meeting(roadId, index)) {
@@ -128,7 +143,13 @@ export function* lowerOverliftedRoadsJob(
   }
   yield;
   const meetings = new Map<string, Map<number, Array<{ roadId: string; index: number }>>>();
+  let looked = 0;
   for (const [roadId, way] of ways) {
+    looked += way.height.length;
+    if (looked > POINTS_PER_YIELD) {
+      looked = 0;
+      yield;
+    }
     const own = new Map<number, Array<{ roadId: string; index: number }>>();
     way.height.forEach((height, index) => {
       const others = meeting(roadId, index);

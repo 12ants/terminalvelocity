@@ -167,6 +167,9 @@ function cutAt(points: readonly LocalPoint[], halfWidth: number): SurfaceWay | n
  * each way was smoothed on its own. */
 const SAME_END = 0.3;
 
+const nearBox = (box: { minX: number; maxX: number; minZ: number; maxZ: number }, { x, z }: LocalPoint, within: number) =>
+  x >= box.minX - within && x <= box.maxX + within && z >= box.minZ - within && z <= box.maxZ + within;
+
 /**
  * Where a street on the ground runs into a way that is not drawn (a building passage, a
  * road on a lower layer: surfaceVisibility.ts), the first metres of that way as a `mouth`:
@@ -204,6 +207,16 @@ export function passageMouths(visible: readonly WorldRoad[], hidden: readonly Wo
     return null;
   };
   const streets = visible.filter((road) => carriageway(road) && (road.structure ?? 'ground') !== 'bridge' && road.structure !== 'tunnel' && (road.layer ?? 0) >= 0);
+  // Each street's box, so a mouth measures only the streets that come near it: every end
+  // against every segment of the world was 20 ms in one step.
+  const boxes = streets.map(({ points }) => {
+    const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (const { x, z } of points) {
+      box.minX = Math.min(box.minX, x); box.maxX = Math.max(box.maxX, x);
+      box.minZ = Math.min(box.minZ, z); box.maxZ = Math.max(box.maxZ, z);
+    }
+    return box;
+  });
   const mouths: SurfaceWay[] = [];
   for (const road of streets) {
     for (const [point, next] of [[road.points[0], road.points[1]], [road.points[road.points.length - 1], road.points[road.points.length - 2]]]) {
@@ -214,7 +227,7 @@ export function passageMouths(visible: readonly WorldRoad[], hidden: readonly Wo
       if ((ahead.x - point.x) * (point.x - next.x) + (ahead.z - point.z) * (point.z - next.z) <= 0) continue;
       const half = road.width / 2;
       const reach = half + CLOSE_RADIUS;
-      const crowded = streets.some((other) => other !== road && other.points.some((p, index) => {
+      const crowded = streets.some((other, at) => other !== road && nearBox(boxes[at], point, reach + other.width / 2 + 1) && other.points.some((p, index) => {
         if (index === 0) return Math.hypot(p.x - point.x, p.z - point.z) <= reach + other.width / 2 + 1;
         const a = other.points[index - 1];
         const dx = p.x - a.x, dz = p.z - a.z;
