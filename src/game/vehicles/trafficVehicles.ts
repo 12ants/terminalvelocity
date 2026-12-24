@@ -13,7 +13,9 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { gltfLoader } from '@/game/gltfLoaders';
 import { box, collider } from '@/physics/types';
+import { CAR_COLORS } from '@/world/props/carColors';
 import type { WorldRoad } from '@/world/types';
+import { liveriesOf, paintCar } from './carPaint';
 import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
 
 export interface TrafficModel {
@@ -30,10 +32,11 @@ export interface TrafficModel {
   /** Built for this game by scripts/build-90s-cars.mjs: in metres, nose to +z, and marked
    * the way the sedan is, with wheels that turn, a driver's door and its own lamps. */
   authored?: boolean;
+  /** An authored car's colours, commonest first; carPaint.ts adds the patched-up ones. */
+  colors?: readonly number[];
 }
 
-/** The model library the ambient cars are drawn from. Cars first, so a street fills with
- * saloons before the rarer buses and motorhomes. */
+/** Every library model. The garage lists them all; the streets are parked with STREET_MODELS. */
 export const TRAFFIC_MODELS: readonly TrafficModel[] = [
   { file: 'car_toyota_ae86.glb', label: 'Toyota AE86', length: 4.2 },
   { file: 'car_volkswagen_golf.glb', label: 'Volkswagen Golf', length: 4.0 },
@@ -51,13 +54,51 @@ export const TRAFFIC_MODELS: readonly TrafficModel[] = [
   { file: 'rv_ps1_spec.glb', label: 'Motorhome', length: 5.6 },
   { file: 'bus_sl_red.glb', label: 'SL bus', length: 11.0, seatForward: 0.37, seatSide: 0.24 },
   // Last, because a room names a car by its place in this list (multiplayer/protocol.ts).
-  { file: 'car_90s_saloon.glb', label: '90s saloon', length: 4.7, authored: true },
-  { file: 'car_90s_estate.glb', label: '90s estate', length: 4.75, authored: true },
-  { file: 'car_90s_executive.glb', label: '90s executive', length: 4.82, authored: true },
-  { file: 'car_90s_hatch.glb', label: '90s hot hatch', length: 4.02, authored: true },
-  { file: 'car_90s_coupe.glb', label: '90s coupé', length: 4.48, authored: true },
-  { file: 'car_90s_compact.glb', label: '90s compact', length: 3.72, authored: true },
+  { file: 'car_90s_saloon.glb', label: '90s saloon', length: 4.7, authored: true,
+    colors: [CAR_COLORS.navy, CAR_COLORS.white, CAR_COLORS.maroon, CAR_COLORS.silver, CAR_COLORS.green] },
+  { file: 'car_90s_estate.glb', label: '90s estate', length: 4.75, authored: true,
+    colors: [CAR_COLORS.green, CAR_COLORS.maroon, CAR_COLORS.white, CAR_COLORS.navy, CAR_COLORS.grey] },
+  { file: 'car_90s_executive.glb', label: '90s executive', length: 4.82, authored: true,
+    colors: [CAR_COLORS.silver, CAR_COLORS.black, CAR_COLORS.navy, CAR_COLORS.maroon, CAR_COLORS.green] },
+  { file: 'car_90s_hatch.glb', label: '90s hot hatch', length: 4.02, authored: true,
+    colors: [CAR_COLORS.red, CAR_COLORS.black, CAR_COLORS.white, CAR_COLORS.yellow, CAR_COLORS.teal] },
+  { file: 'car_90s_coupe.glb', label: '90s coupé', length: 4.48, authored: true,
+    colors: [CAR_COLORS.teal, CAR_COLORS.red, CAR_COLORS.black, CAR_COLORS.purple, CAR_COLORS.silver] },
+  { file: 'car_90s_compact.glb', label: '90s compact', length: 3.72, authored: true,
+    colors: [CAR_COLORS.purple, CAR_COLORS.teal, CAR_COLORS.red, CAR_COLORS.yellow, CAR_COLORS.sky] },
+  { file: 'car_saab_900.glb', label: 'Saab 900', length: 4.68, authored: true,
+    colors: [CAR_COLORS.black, CAR_COLORS.red, CAR_COLORS.silver, CAR_COLORS.beige, CAR_COLORS.navy] },
+  { file: 'car_saab_9000.glb', label: 'Saab 9000', length: 4.64, authored: true,
+    colors: [CAR_COLORS.maroon, CAR_COLORS.grey, CAR_COLORS.white, CAR_COLORS.green, CAR_COLORS.blue] },
+  { file: 'car_lada_2105.glb', label: 'Lada 2105', length: 4.13, authored: true,
+    colors: [CAR_COLORS.beige, CAR_COLORS.orange, CAR_COLORS.white, CAR_COLORS.sky, CAR_COLORS.brown] },
+  { file: 'car_lada_2104.glb', label: 'Lada 2104 estate', length: 4.12, authored: true,
+    colors: [CAR_COLORS.white, CAR_COLORS.olive, CAR_COLORS.yellow, CAR_COLORS.blue, CAR_COLORS.maroon] },
+  { file: 'car_lada_samara.glb', label: 'Lada Samara', length: 4.0, authored: true,
+    colors: [CAR_COLORS.red, CAR_COLORS.white, CAR_COLORS.grass, CAR_COLORS.beige, CAR_COLORS.blue] },
+  { file: 'car_lada_niva.glb', label: 'Lada Niva', length: 3.72, authored: true,
+    colors: [CAR_COLORS.olive, CAR_COLORS.white, CAR_COLORS.orange, CAR_COLORS.red, CAR_COLORS.brown] },
 ];
+
+/** The models left standing in the streets: the cars of the 90s and the older ones still
+ * about then. The rest of the library is the garage's alone. */
+export const STREET_MODELS: readonly number[] = TRAFFIC_MODELS.flatMap((model, index) => model.authored ? [index] : []);
+
+/** Models a variant can name. A room carries a car as one number up to 255
+ * (multiplayer/protocol.ts): this many models, times the eight liveries of carPaint.ts. */
+const VARIANT_MODELS = 32;
+
+/** The number a room knows a library car by. Unpainted it is the model's place in the list,
+ * as it was before cars had liveries. */
+export function trafficVariantOf(modelIndex: number, paint: number): number {
+  return modelIndex + paint * VARIANT_MODELS;
+}
+
+/** The car a room's number means; no model for a number this page's library has not got. */
+export function trafficOfVariant(variant: number | null): { model: TrafficModel | undefined; paint: number } {
+  const value = variant ?? 0;
+  return { model: TRAFFIC_MODELS[value % VARIANT_MODELS], paint: Math.floor(value / VARIANT_MODELS) };
+}
 
 /**
  * A name for each library model as the garage lists it: its label, with a numeral after a
@@ -143,6 +184,8 @@ export interface TrafficSpot {
   z: number;
   heading: number;
   modelIndex: number;
+  /** Which of the model's liveries it is in (carPaint.ts). */
+  paint: number;
 }
 
 interface TrafficSegment { ax: number; az: number; ux: number; uz: number; len: number; width: number }
@@ -192,14 +235,15 @@ export function resolveTrafficCellSpot(
   const segment = segments[Math.floor(random() * segments.length)];
   const along = (0.15 + random() * 0.7) * segment.len;
   const side = random() < 0.5 ? 1 : -1;
-  const modelIndex = Math.floor(random() * TRAFFIC_MODELS.length);
+  const modelIndex = STREET_MODELS[Math.floor(random() * STREET_MODELS.length)];
+  const paint = Math.floor(random() * liveriesOf(TRAFFIC_MODELS[modelIndex]).length);
   const offset = segment.width * 0.5 + 1.1;
   const x = segment.ax + segment.ux * along - segment.uz * offset * side;
   const z = segment.az + segment.uz * along + segment.ux * offset * side;
   if (Math.hypot(x - player.x, z - player.z) < minPlayerDistance) return null;
   // Face along the direction of travel on the right, against it on the left.
   const heading = Math.atan2(segment.ux, segment.uz) + (side < 0 ? Math.PI : 0);
-  return { x, z, heading, modelIndex };
+  return { x, z, heading, modelIndex, paint };
 }
 
 const templates = new Map<string, Promise<GLTF>>();
@@ -284,9 +328,11 @@ function loadTemplate(file: string): Promise<GLTF> {
 
 /** A fresh, independent copy of a model's scene. Geometry and materials are shared with the
  * template and every other copy, so removing one disposes nothing. */
-export async function instantiateTrafficScene(model: TrafficModel): Promise<THREE.Object3D> {
+export async function instantiateTrafficScene(model: TrafficModel, paint = 0): Promise<THREE.Object3D> {
   const gltf = await loadTemplate(model.file);
-  return gltf.scene.clone(true);
+  const scene = gltf.scene.clone(true);
+  if (model.authored) paintCar(scene, model, paint);
+  return scene;
 }
 
 export interface PreparedTrafficScene {

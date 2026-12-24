@@ -20,8 +20,9 @@ a `logs/` entry.
   (`osmProps.ts`) are static props; swapping one for a GLB traffic car on E would make
   them so. Open whether that is wanted (2026-12-05).
 - The parked-car models' front and back are still guessed from the bounding box.
-- The 90s cars (`scripts/build-90s-cars.mjs`) come in one paint each; parked ones could be
-  drawn in several. Their cost on a phone is unmeasured (2026-12-24).
+- The cost of the twelve 90s cars on a phone is unmeasured (2026-12-24): about 3,500 triangles
+  each, and a painted 256 px sheet per model and livery, 24 kept at most.
+- The still cars in the car parks are one shape in 18 colours, without the odd panels.
 - Ambient cars are seeded deterministically per 80 m cell, so no persistence is needed; a
   street refills with the same cars after a reload.
 
