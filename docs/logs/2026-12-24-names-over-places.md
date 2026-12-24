@@ -36,4 +36,12 @@ runs at about 14 frames a second.
 
 ## Verification
 
-VERIFY
+```
+pnpm lint       # 0 errors
+pnpm typecheck  # clean
+vitest          # 392 files, 4478 tests passed, 3 skipped
+@lean specs and nearby-panel.spec.ts  # 12 passed (before the radio was merged in from main)
+```
+
+Looked at on Medborgarplatsen in a 392x855 touch window and in Gamla stan at 1280x720, in
+software rendering. Not measured on a phone.
