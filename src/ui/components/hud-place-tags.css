@@ -1,0 +1,20 @@
+/* Under every other piece of HUD, and never in the way of a press on it. */
+.hud-place-tags { position: absolute; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+.hud-place-tags[hidden] { display: none; }
+/* No size of its own: it stands on the place, and the tag and its line hang off it. No blur
+   or backdrop filter either, which would cost the graphics chip on every frame. */
+.place-tag { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .2s ease; will-change: transform; }
+.place-tag[data-shown] { opacity: 1; }
+.place-tag [data-tag-box] {
+  position: absolute; left: 0; top: 0; display: grid; gap: 3px; padding: 6px 9px;
+  border: 1px solid var(--game-ui-border); border-bottom-color: var(--game-ui-accent);
+  color: var(--game-ui-text); background: var(--game-ui-bg);
+  text-align: center; white-space: nowrap;
+}
+.place-tag [data-tag-name] { font-size: 12px; font-weight: 600; line-height: 1.1; }
+.place-tag [data-tag-note] { color: var(--game-ui-muted); font-size: 10px; line-height: 1.1; }
+/* One pixel tall and stretched up to the tag. */
+.place-tag [data-tag-stem] { position: absolute; left: 0; top: -1px; width: 1px; height: 1px; transform-origin: bottom; background: var(--game-ui-accent); }
+.place-tag[data-street] [data-tag-box] { padding: 4px 8px; border-bottom-color: var(--game-ui-border); }
+.place-tag[data-street] [data-tag-stem] { background: var(--game-ui-muted); }
+@media (prefers-reduced-motion: reduce) { .place-tag { transition: none; } }
