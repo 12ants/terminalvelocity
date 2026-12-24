@@ -357,9 +357,9 @@ export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: Re
  * ground, landuse and roads in view are most of a frame's vertices, and each 100 m the fog
  * comes in drops a band of them out of every frame. */
 export const RENDER_QUALITY = {
-  performance: { pixelRatio: 1, facadeInstances: 600, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 2_200 },
-  balanced: { pixelRatio: 1.5, facadeInstances: 2_200, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 5_000 },
-  high: { pixelRatio: 2, facadeInstances: 4_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 8_000 },
+  performance: { pixelRatio: 1, facadeInstances: 400, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 2_200 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 1_400, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 5_000 },
+  high: { pixelRatio: 2, facadeInstances: 2_600, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 8_000 },
 } as const;
 
 /** The tier whose distance each ViewDistance is. */
@@ -448,9 +448,10 @@ export const RETRO_BUILDING_DISTANCE = 400;
 /** How far buildings are drawn at all with the PS2 look on. Short of the plain look's,
  * under its thicker fog, but far past the street detail: the city reads as far as its
  * roads do rather than stopping a few blocks out while the street lights carry on.
- * 850 until 2026-12-24: the fog, and so the ground, roads and landuse behind it, come in
- * with this, which is a tenth of a phone's frame for blocks a pixel or two high. */
-export const RETRO_SKYLINE_DISTANCE = 600;
+ * 850 and then 600 until 2026-12-24: the fog, and so the ground, roads and landuse behind it,
+ * come in with this, which is a tenth of a phone's frame for blocks a pixel or two high. At
+ * 425 the haze swallowed the view from a roof or the air. */
+export const RETRO_SKYLINE_DISTANCE = 450;
 
 /** The lowest the render budget pulls the building distance to, as a fraction of the
  * tier's. Below this the near buildings' edge came in to a couple of blocks, which is a
