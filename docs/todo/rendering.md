@@ -32,6 +32,9 @@ a `logs/` entry.
     the lanes (Liljeholmen, local -8964, 576): there is no asphalt between them to hatch
     (`docs/logs/2026-12-24-every-bridge-connection.md`).
   - A pavement on the ground meets a deck's sidewalk with a seam of 1 to 4 cm (Skanstull).
+  - A slit of 2 cm in the asphalt by a deck's end at local -10092, -2658.
+  - A street at grade over the edge of a cutting has no railing toward the drop; a street still
+    ends 4 m in the air at local -7308, -3012, and a side street 1 m off at -2963, -6063.
   - Footpaths and platforms that run out over water are drawn as gravel on the lake (24
     on the map); they could become piers.
   - ~~Every road crossing a tile edge is drawn twice for ~39 m.~~ Done 2026-10-29: each

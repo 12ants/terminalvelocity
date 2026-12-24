@@ -100,6 +100,11 @@ describe('roundRoadBendsJob', () => {
     expect(last(slip)).toEqual({ x: 10, z: 1 });
     const [, arm] = round(road('main', [[-60, 0], [60, 0]]), road('arm', [[56, 40], [56, 1]]));
     expect(last(arm)).toEqual({ x: 56, z: 1 });
+    // Further from it where the road climbs onto a bridge there.
+    const near = () => road('near', [[45, 40], [45, 1]]);
+    expect(last(round(road('main', [[-60, 0], [60, 0]]), near())[1]).z).toBeCloseTo(0, 6);
+    const [, climbing] = round(road('main', [[-60, 0], [60, 0]]), near(), road('bridge', [[60, 0], [120, 0]], { structure: 'bridge', layer: 1 }));
+    expect(last(climbing)).toEqual({ x: 45, z: 1 });
   });
 
   it('leaves the shapes of stairs alone', () => {

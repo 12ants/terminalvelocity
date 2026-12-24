@@ -56,6 +56,10 @@ const RUNS_INTO = 1.5;
  * not have, 1 to 2 m off it at Tegelbacken. */
 const ALONG = 0.94;
 const OTHERS_END = 7.5;
+/** And further from it where it goes onto a bridge: held to the ground there the other had
+ * no way left to climb, and lay unrailed on the brink of the motorway its bridge crosses
+ * (local -2949, -6074). */
+const BRIDGE_END = 20;
 /** Cell the loose ends are looked up in, metres. */
 const LOOSE_CELL = 16;
 const ROADS_PER_YIELD = 500;
@@ -227,8 +231,10 @@ export function* roundRoadBendsJob(roads: readonly WorldRoad[]): Generator<void,
 }
 
 /** Whether a loose end comes at the piece from `a` to `b` of `road` from the side, clear of
- * that road's ends. */
-function runsInto({ node, road: ending }: { node: Node; road: WorldRoad }, road: WorldRoad, a: LocalPoint, b: LocalPoint): boolean {
+ * that road's ends by `clear`, metres from its first point and its last. */
+function runsInto(
+  { node, road: ending }: { node: Node; road: WorldRoad }, road: WorldRoad, a: LocalPoint, b: LocalPoint, clear: readonly [number, number],
+): boolean {
   const { x, z } = node.point;
   const first = ending.points[0];
   const last = ending.points[ending.points.length - 1];
@@ -236,7 +242,7 @@ function runsInto({ node, road: ending }: { node: Node; road: WorldRoad }, road:
   const inner = ending.points[isStart ? 1 : ending.points.length - 2];
   const [ax, az, bx, bz] = [inner.x - x, inner.z - z, b.x - a.x, b.z - a.z];
   if (Math.abs(ax * bx + az * bz) > ALONG * Math.hypot(ax, az) * Math.hypot(bx, bz)) return false;
-  return [road.points[0], road.points[road.points.length - 1]].every((end) => Math.hypot(end.x - x, end.z - z) >= OTHERS_END);
+  return [road.points[0], road.points[road.points.length - 1]].every((end, at) => Math.hypot(end.x - x, end.z - z) >= clear[at]);
 }
 
 /** Gives each street's loose end the way it runs into, where the map has no node for it. */
@@ -255,10 +261,17 @@ function* findRunsIntoJob(roads: readonly WorldRoad[], nodes: readonly Node[]): 
   }
   if (cells.size === 0) return;
   yield;
+  const ontoBridge: [Set<WorldRoad>, Set<WorldRoad>] = [new Set(), new Set()];
+  for (const { ends } of nodes) {
+    if (!ends.some(({ road }) => road.structure === 'bridge')) continue;
+    for (const { road, atStart } of ends) ontoBridge[atStart ? 0 : 1].add(road);
+  }
+  yield;
   let worked = 0;
   for (const road of roads) {
     if (++worked % ROADS_PER_YIELD === 0) yield;
     if (isPath(road) || !isGround(road)) continue;
+    const clear: [number, number] = [ontoBridge[0].has(road) ? BRIDGE_END : OTHERS_END, ontoBridge[1].has(road) ? BRIDGE_END : OTHERS_END];
     for (let index = 1; index < road.points.length; index += 1) {
       const a = road.points[index - 1];
       const b = road.points[index];
@@ -270,7 +283,7 @@ function* findRunsIntoJob(roads: readonly WorldRoad[], nodes: readonly Node[]): 
             if (loose.road === road) continue;
             const at = nearestOn(a, b, loose.node.point);
             const away = Math.hypot(at.x - loose.node.point.x, at.z - loose.node.point.z);
-            if (away >= loose.away || !runsInto(loose, road, a, b)) continue;
+            if (away >= loose.away || !runsInto(loose, road, a, b, clear)) continue;
             loose.away = away;
             loose.node.through.road = road;
             loose.node.isLoose = true;
