@@ -4227,7 +4227,7 @@ describe('Three.js world geometry', () => {
     it('draws a nearby building in full and a distant one as skyline, never both and never neither', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      // The PS2 look's near tier reaches 96m to a cell's nearest point, its skyline 850m.
+      // The PS2 look's near tier reaches 96m to a cell's nearest point, its skyline 600m.
       world.replace(worldOf(block('near', 20), block('far', 600), block('beyond', 1_100)));
 
       expect(roofOf(scene, 'near')).toBeDefined();
@@ -4485,28 +4485,28 @@ describe('Three.js world geometry', () => {
     it('keeps a built skyline cell across a snapshot with the same buildings in it, and redoes it where they changed', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('a', 600), block('b', 800)));
+      world.replace(worldOf(block('a', 400), block('b', 600)));
       const before = new Map(skylineMeshes(scene).map((mesh) => [mesh.name, mesh]));
 
-      world.replace(worldOf(block('a', 600), block('c', 800, 30)));
+      world.replace(worldOf(block('a', 400), block('c', 600, 30)));
       const after = new Map(skylineMeshes(scene).map((mesh) => [mesh.name, mesh]));
       const cellOf = (x: number) => `world:skyline:${Math.floor(x / 128)}:0`;
-      expect(after.get(cellOf(600))).toBe(before.get(cellOf(600)));
-      expect(after.get(cellOf(800))).toBeDefined();
-      expect(after.get(cellOf(800))).not.toBe(before.get(cellOf(800)));
-      expect(skylineCovers(scene, 800, 30)).toBe(true);
+      expect(after.get(cellOf(400))).toBe(before.get(cellOf(400)));
+      expect(after.get(cellOf(600))).toBeDefined();
+      expect(after.get(cellOf(600))).not.toBe(before.get(cellOf(600)));
+      expect(skylineCovers(scene, 600, 30)).toBe(true);
     });
 
     it('builds the skyline in what is left of the frame once the world itself is built', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      world.replace(worldOf(block('near', 20), block('far', 600), block('farther', -700)), { incremental: true });
+      world.replace(worldOf(block('near', 20), block('far', 600), block('farther', -600)), { incremental: true });
       // A spent budget: the pump that finishes the world builds one cell and no more.
       while (world.pump(0)) { /* the world first */ }
       expect(world.skylinePending()).toBeGreaterThan(0);
       while (world.skylinePending()) world.pump(0);
       expect(skylineCovers(scene, 600, 0)).toBe(true);
-      expect(skylineCovers(scene, -700, 0)).toBe(true);
+      expect(skylineCovers(scene, -600, 0)).toBe(true);
     });
 
     it('renders missing skyline cells for a newly entered queued snapshot before surfaces finish', () => {
