@@ -37,6 +37,7 @@ import {
 } from '@/world/terrain/elevation';
 import { lngLatToLocal } from '@/world/geo';
 import type { ChunkKey, LngLat } from '@/world/types';
+import { publicAssetUrl } from './publicUrl';
 import { getTileDbCache } from './tileDbCache';
 
 /**
@@ -76,7 +77,7 @@ export function getElevationSourceDiagnostics(): Readonly<ElevationSourceDiagnos
   return { ...diagnostics };
 }
 
-const LOCAL_ELEVATION_MANIFEST_URL = '/worldcache/elevation/manifest.json';
+const LOCAL_ELEVATION_MANIFEST_URL = publicAssetUrl('worldcache/elevation/manifest.json');
 
 /** Shipped offline elevation tile IDs from vendor/worldcache/elevation/manifest.json, or
  * null if the manifest could not be read (fall back to trying local paths directly). */
@@ -148,7 +149,7 @@ async function fetchTile(key: ChunkKey, signal: AbortSignal): Promise<Float32Arr
   let response: Response | undefined;
   if (localSet === null || localSet.has(id)) {
     try {
-      response = await fetch(`/worldcache/elevation/${id}.webp`, { signal });
+      response = await fetch(publicAssetUrl(`worldcache/elevation/${id}.webp`), { signal });
       // A dev server answers a missing public file with index.html and a 200.
       if (response.ok && !(response.headers.get('content-type') ?? '').includes('image')) response = undefined;
       else if (response.ok) diagnostics.localHits += 1;

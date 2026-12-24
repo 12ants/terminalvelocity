@@ -11,6 +11,7 @@
  * degrade to the caller falling back to the live provider, not to a broken load.
  */
 import type { LngLat, WorldData } from '@/world/types';
+import { publicAssetUrl } from './publicUrl';
 import { vectorTileDecodeClient } from './vectorTileDecodeClient';
 
 interface AreaManifestEntry {
@@ -33,7 +34,7 @@ interface AreaManifest {
   grounds?: GroundManifestEntry[];
 }
 
-const MANIFEST_URL = '/worldcache/areas/manifest.json';
+const MANIFEST_URL = publicAssetUrl('worldcache/areas/manifest.json');
 
 let manifestPromise: Promise<AreaManifest | null> | null = null;
 
@@ -74,7 +75,7 @@ export async function lookupPrecomputedArea(
   if (!entry) return null;
   if (!originsMatch(entry.origin, origin)) return null;
   try {
-    const response = await fetch(`/worldcache/areas/${entry.file}`, { signal });
+    const response = await fetch(publicAssetUrl(`worldcache/areas/${entry.file}`), { signal });
     if (!response.ok) return null;
     if (typeof response.arrayBuffer === 'function') {
       const bytes = await response.arrayBuffer();
