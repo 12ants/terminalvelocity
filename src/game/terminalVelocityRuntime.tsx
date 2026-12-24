@@ -172,6 +172,7 @@ import {
   type CarWaterState,
 } from '@/game/player/waterSwim';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
+import { INSPECTION_AIM_HEIGHT } from './inspectionAim';
 import { createWorldInspector, type InspectionHit, type WorldInspector } from './worldInspector';
 import { BUS_DIMENSIONS, BUS_SCALE, laneShift } from '@/game/vehicles/busGeometry';
 import { inferDrivingSide } from '@/world/roads/drivingSide';
@@ -544,7 +545,7 @@ export interface TerminalVelocityRuntime {
    * App owns that, as a saved story flag; the runtime only draws it and reports the reach. */
   setPhonePickupAvailable(available: boolean): void;
   setInspectorEnabled(enabled: boolean): void;
-  /** Where the inspector reads: under this point of the page, or the middle of the view
+  /** Where the inspector reads: under this point of the page, or at INSPECTION_AIM_HEIGHT
    * until a pointer has been over it (a touch screen's never is). */
   setInspectorPointer(clientX: number, clientY: number): void;
   /** A click or tap on the view: the inspector's reading stays on what is there, or lets go
@@ -5666,7 +5667,7 @@ function WorldScene({
         camera: state.camera,
         aim: aimed
           ? { x: ((aimed.x - rect.left) / rect.width) * 2 - 1, y: -((aimed.y - rect.top) / rect.height) * 2 + 1 }
-          : { x: 0, y: 0 },
+          : { x: 0, y: 1 - 2 * INSPECTION_AIM_HEIGHT },
         moved: control.inspectorMoved,
         hold: control.inspectorHold !== null,
         targets: () => [

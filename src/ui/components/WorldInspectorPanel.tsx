@@ -1,8 +1,9 @@
+import { INSPECTION_AIM_HEIGHT } from '@/game/inspectionAim';
 import type { InspectionHit } from '@/game/terminalVelocityRuntime';
 
 import './world-inspector.css';
 
-/** The world inspector's reading: a card beside the view, never over the middle of it. */
+/** The world inspector's reading: a card beside the view, never over what is aimed at. */
 export function WorldInspectorPanel({
   hit,
   touchMode,
@@ -12,7 +13,7 @@ export function WorldInspectorPanel({
 }: {
   hit: InspectionHit | null;
   touchMode: boolean;
-  /** Reading the middle of the view, rather than under a mouse. */
+  /** Reading at the ring, rather than under a mouse. */
   aimed: boolean;
   onRelease: () => void;
   onClose: () => void;
@@ -21,7 +22,7 @@ export function WorldInspectorPanel({
   const raw = hit ? Object.entries(hit.properties) : [];
   return (
     <>
-      {aimed && !hit?.held ? <div className="world-inspector-crosshair" aria-hidden="true" /> : null}
+      {aimed && !hit?.held ? <div className="world-inspector-crosshair" style={{ top: `${INSPECTION_AIM_HEIGHT * 100}%` }} aria-hidden="true" /> : null}
       <aside className={hit?.held ? 'world-inspector is-held' : 'world-inspector'} aria-label="Rendered world inspector">
         <header>
           <span>{hit?.held ? 'Holding' : 'Inspector'}</span>
@@ -44,19 +45,21 @@ export function WorldInspectorPanel({
                 ))}
               </dl>
             ) : null}
-            <details>
-              <summary>Map data</summary>
-              <dl>
-                <div><dt>id</dt><dd>{hit.id}</dd></div>
-                <div><dt>source</dt><dd>{hit.source === 'runtime' ? 'the game' : 'the map'}</dd></div>
-                {raw.map(([key, value]) => (
-                  <div key={key}><dt>{key.replaceAll('_', ' ')}</dt><dd>{String(value)}</dd></div>
-                ))}
-              </dl>
-            </details>
-            {hit.held
-              ? <button type="button" className="world-inspector-release" onClick={onRelease}>Let go</button>
-              : <p className="world-inspector-hint">{press} to hold on to it.</p>}
+            <footer>
+              <details>
+                <summary>Map data</summary>
+                <dl>
+                  <div><dt>id</dt><dd>{hit.id}</dd></div>
+                  <div><dt>source</dt><dd>{hit.source === 'runtime' ? 'the game' : 'the map'}</dd></div>
+                  {raw.map(([key, value]) => (
+                    <div key={key}><dt>{key.replaceAll('_', ' ')}</dt><dd>{String(value)}</dd></div>
+                  ))}
+                </dl>
+              </details>
+              {hit.held
+                ? <button type="button" className="world-inspector-release" onClick={onRelease}>Let go</button>
+                : <p className="world-inspector-hint">{press} to hold on to it.</p>}
+            </footer>
           </>
         )}
       </aside>

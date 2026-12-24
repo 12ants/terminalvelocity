@@ -46,13 +46,15 @@ header > .world-inspector-close:nth-child(2) { margin-left: auto; }
 .world-inspector dl div { display: flex; gap: 14px; justify-content: space-between; padding: 3px 0; border-top: 1px solid var(--game-ui-inner-rule); }
 .world-inspector dt { flex: none; color: var(--game-ui-muted); }
 .world-inspector dd { margin: 0; overflow-wrap: anywhere; text-align: right; }
-.world-inspector details { margin-top: 8px; color: var(--game-ui-muted); font-size: 11px; }
+.world-inspector footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: 6px; }
+/* Opened, a row of its own under the hint. */
+.world-inspector details[open] { order: 1; flex: 1 0 100%; }
+.world-inspector details { color: var(--game-ui-muted); font-size: 11px; }
 .world-inspector summary { padding: 4px 0; cursor: pointer; }
 .world-inspector details dl { margin-top: 2px; }
-.world-inspector .world-inspector-hint { color: var(--game-ui-muted); font-size: 11px; }
+.world-inspector .world-inspector-hint { margin: 0; color: var(--game-ui-muted); font-size: 11px; }
 .world-inspector-release {
   min-height: 32px;
-  margin-top: 10px;
   padding: 0 14px;
   border: 1px solid var(--game-ui-border);
   color: var(--game-ui-text);
@@ -65,7 +67,6 @@ header > .world-inspector-close:nth-child(2) { margin-left: auto; }
 .world-inspector-crosshair {
   position: fixed;
   left: 50%;
-  top: 50%;
   z-index: 19;
   width: 14px;
   height: 14px;

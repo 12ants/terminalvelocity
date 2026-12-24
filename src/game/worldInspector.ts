@@ -353,7 +353,7 @@ export function createWorldInspector(scene: THREE.Scene): WorldInspector {
   }));
   // A district or a lake fills the view: at a lamp's strength it painted the city blue.
   const expanseMaterial = applyGroundSurfacePull(new THREE.MeshBasicMaterial({
-    color: 0x5ce0ff, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+    color: 0x5ce0ff, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
   }));
   const highlight = new THREE.Group();
   highlight.name = 'runtime:inspection-highlight';
