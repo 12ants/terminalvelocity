@@ -612,3 +612,28 @@ describe('OSM2World tile extraction', () => {
     expect(data.buildings[0].properties.building).toBe('church');
   });
 });
+
+describe('names', () => {
+  const origin = { lng: 18.1, lat: 59.3 };
+  const point = (id: number, properties: Record<string, unknown>) => ({
+    layer: 'poi', id, tile: '14/9000/4800', properties, geometry: { type: 'Point' as const, coordinates: [18.1, 59.3] as [number, number] },
+  });
+
+  it('strings a street\'s name along it, each with the way the street runs', () => {
+    const { names, labels } = normalizeMapLibreFeatures([{
+      layer: 'transportation_name', id: 1, tile: '14/9000/4800', properties: { name: 'Götgatan', class: 'tertiary' },
+      // About 285 m due east.
+      geometry: { type: 'LineString', coordinates: [[18.1, 59.3], [18.105, 59.3]] },
+    }], origin);
+    expect(names?.map(({ text }) => text)).toEqual(['Götgatan', 'Götgatan', 'Götgatan', 'Götgatan']);
+    expect(Math.abs(names?.[0].along?.x ?? 0)).toBeCloseTo(1, 3);
+    expect(labels).toHaveLength(0);
+  });
+
+  it('keeps every place past the cap on the labels, but not what stands out of doors', () => {
+    const shops = Array.from({ length: 600 }, (_, index) => point(index, { name: `Shop ${index}`, class: 'shop' }));
+    const { names, labels } = normalizeMapLibreFeatures([...shops, point(700, { name: 'Medborgarplatsen', class: 'bus' })], origin);
+    expect(labels).toHaveLength(500);
+    expect(names).toHaveLength(600);
+  });
+});

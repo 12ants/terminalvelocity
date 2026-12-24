@@ -23,6 +23,8 @@ export interface MapLibreFeature {
 
 const TILE_LAYERS = [
   'transportation',
+  // Where the tiles keep streets' names: the ways themselves carry none.
+  'transportation_name',
   'building',
   'water',
   'waterway',

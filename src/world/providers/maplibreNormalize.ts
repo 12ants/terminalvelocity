@@ -21,6 +21,7 @@ import type {
   WorldBuilding,
   WorldData,
   WorldHeightTag,
+  WorldLabel,
   WorldPlaza,
   WorldRailway,
   WorldWaterway,
@@ -404,6 +405,7 @@ interface NormalizeAccumulator {
   water: WorldData['water'];
   parks: WorldData['parks'];
   labels: WorldData['labels'];
+  names: WorldLabel[];
   objects: WorldData['objects'];
   heights: WorldHeightTag[];
   seen: Set<string>;
@@ -420,7 +422,7 @@ function createAccumulator(features: readonly MapLibreFeature[]): NormalizeAccum
   for (const feature of features) if (feature.tile) tiles.add(feature.tile);
   return {
     tiles,
-    roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], objects: [], railways: [], plazas: [], heights: [],
+    roads: [], buildings: [], water: [], waterways: [], parks: [], labels: [], names: [], objects: [], railways: [], plazas: [], heights: [],
     seen: new Set(), seenPois: new Set(), footprints: new Set(), placedBuildings: new Map(),
     landusePieces: new Map(),
   };
@@ -490,6 +492,7 @@ function finishAccumulator(
   return {
     roads: acc.roads, buildings, water: acc.water, parks: acc.parks,
     labels, objects: acc.objects, railways: acc.railways,
+    ...(acc.names.length ? { names: acc.names } : {}),
     ...(acc.waterways.length ? { waterways: acc.waterways } : {}),
     ...(plazas.length ? { plazas } : {}),
     ...(acc.heights.length ? { heights: acc.heights } : {}),
@@ -515,6 +518,38 @@ function plazaKind(props: Record<string, unknown>): WorldPlaza['kind'] | null {
   // Stationsgatan's). There is no deck under it here, so what the player stands on is the
   // ground, and left out it was a block of bare ground between the buildings.
   return SQUARE_SUBCLASSES.has(subclass) && (layer === 0 || layer === 1) ? 'square' : null;
+}
+
+/** Named things that are not in a building, so no name for one. */
+const UNHOUSED_POI_CLASSES = new Set(['bus', 'parking', 'entrance', 'atm', 'toilets', 'recycling', 'information', 'park', 'playground', 'dog_park']);
+/** Names in the streets' layer that are no street's. */
+const UNPAVED_NAME_CLASSES = new Set(['ferry', 'rail', 'transit', 'aerialway']);
+/** Metres between two of a street's names. A way is cut in pieces wherever a tag of it
+ * changes, some of them a block long, and each has to find one near. */
+const STREET_NAME_SPACING = 80;
+
+function streetNameLabels(id: string, text: string, lines: readonly Position[][], origin: LngLat): WorldLabel[] {
+  const labels: WorldLabel[] = [];
+  for (const line of lines) {
+    const points = line.map(([lng, lat]) => lngLatToLocal(origin, { lng, lat }));
+    const lengths = points.slice(1).map((point, index) => Math.hypot(point.x - points[index].x, point.z - points[index].z));
+    const total = lengths.reduce((sum, length) => sum + length, 0);
+    if (!total) continue;
+    const count = Math.max(1, Math.round(total / STREET_NAME_SPACING));
+    let segment = 0;
+    let before = 0;
+    for (let index = 0; index < count; index += 1) {
+      const at = total * (index + 0.5) / count;
+      while (segment < lengths.length - 1 && before + lengths[segment] < at) before += lengths[segment++];
+      const from = points[segment];
+      const along = { x: (points[segment + 1].x - from.x) / (lengths[segment] || 1), z: (points[segment + 1].z - from.z) / (lengths[segment] || 1) };
+      labels.push({
+        id: `${id}:${labels.length}`, text, category: 'Road', along,
+        point: { x: from.x + along.x * (at - before), z: from.z + along.z * (at - before) },
+      });
+    }
+  }
+  return labels;
 }
 
 function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, index: number, origin: LngLat): void {
@@ -560,6 +595,10 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
     if (typeof props.name === 'string' && lines[0]?.length) {
       const point = lines[0][Math.floor(lines[0].length / 2)];
       acc.labels.push({ id: `${id}:label`, text: props.name, category: 'Road', detail: kind, point: lngLatToLocal(origin, { lng: point[0], lat: point[1] }) });
+    }
+  } else if (feature.layer === 'transportation_name' && (feature.geometry.type === 'LineString' || feature.geometry.type === 'MultiLineString')) {
+    if (typeof props.name === 'string' && !UNPAVED_NAME_CLASSES.has(String(props.class ?? ''))) {
+      acc.names.push(...streetNameLabels(id, props.name, feature.geometry.type === 'LineString' ? [feature.geometry.coordinates] : feature.geometry.coordinates, origin));
     }
   } else if (feature.layer === 'transportation' && (feature.geometry.type === 'Polygon' || feature.geometry.type === 'MultiPolygon')) {
     const kind = plazaKind(props);
@@ -704,7 +743,9 @@ function absorbFeature(acc: NormalizeAccumulator, feature: MapLibreFeature, inde
       }
     }
     if (typeof props.name === 'string') {
-      acc.labels.push({ id, text: props.name, category: 'POI', detail: String(props.class ?? props.subclass ?? 'place'), point });
+      const label: WorldLabel = { id, text: props.name, category: 'POI', detail: String(props.class ?? props.subclass ?? 'place'), point };
+      acc.labels.push(label);
+      if (!UNHOUSED_POI_CLASSES.has(label.detail ?? '')) acc.names.push(label);
     }
   }
 }

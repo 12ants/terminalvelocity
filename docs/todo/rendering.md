@@ -162,7 +162,6 @@ a `logs/` entry.
     their ends as before. Carriageways on decks are joined into sheets, and since
     2026-11-28 so is a footway deck beside a street's, as its sidewalk;
     a footbridge on its own is not.
-  - **The inspector reads the ground surface as one record**, not a road at a time.
   - **A few triangles under a bank.** 58 of 125,000 points sampled over 700 m round the
     start are more than 6 mm under the ground, all in triangles under 0.5 m across; the
     depth pull (`GROUND_SURFACE_PULL`) covers them. The pull is capped at 8 cm: raise the
