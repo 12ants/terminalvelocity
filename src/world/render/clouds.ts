@@ -28,11 +28,22 @@ const DETAIL_SCALE = 5.3;
 const CURVATURE = 0.09;
 /** Where the noise becomes cloud, and how much further to its solid middle. The noise has a
  * mean of 0.5, and at this edge about a third of the sky is covered. */
-const COVER_EDGE = 0.53;
+export const FAIR_COVER_EDGE = 0.53;
 const COVER_SOFTNESS = 0.17;
 const DETAIL_WEIGHT = 0.22;
-/** The broad noise under which not even the finer at its highest reaches the edge. */
-const CLEAR_BELOW = (COVER_EDGE - DETAIL_WEIGHT * 0.95) / (1 - DETAIL_WEIGHT);
+/** The edge by how closed the sky is (Weather.cover): bare, as fair weather has it, broken, and
+ * so low that every bit of the noise is cloud. */
+const EDGE_BY_COVER = [[0, 0.8], [0.35, FAIR_COVER_EDGE], [0.6, 0.45], [1, 0.02]] as const;
+
+/** Where the noise becomes cloud under a `cover` of 0..1. */
+export function cloudEdge(cover: number): number {
+  for (let index = 1; index < EDGE_BY_COVER.length; index += 1) {
+    const [from, edge] = EDGE_BY_COVER[index - 1];
+    const [to, next] = EDGE_BY_COVER[index];
+    if (cover <= to) return THREE.MathUtils.lerp(edge, next, Math.max(0, (cover - from) / (to - from)));
+  }
+  return EDGE_BY_COVER[EDGE_BY_COVER.length - 1][1];
+}
 
 /** Metres a second, east and south (geo.ts): from the south-west, as the wind (wind.ts). */
 const DRIFT = { x: 9, z: -6 } as const;
@@ -165,6 +176,7 @@ export const CLOUD_GLSL = `
   uniform vec3 uCloudLit;
   uniform vec3 uCloudShade;
   uniform vec3 uCloudLightDirection;
+  uniform float uCloudEdge;
 
   vec3 cloudsOver(vec3 dir, vec3 sky, vec3 horizon) {
     float fade = smoothstep(0.025, 0.16, dir.y);
@@ -174,17 +186,17 @@ export const CLOUD_GLSL = `
     float level = max(0.0, log2(0.12 / (rise * rise)));
     float base = textureLod(uCloudMap, at - uCloudDrift.xy, level).r;
     // Clear whatever the finer noise says: most of the sky, spared the other two fetches.
-    if (base < ${glsl(CLEAR_BELOW)}) return sky;
+    if (base < (uCloudEdge - ${glsl(DETAIL_WEIGHT * 0.95)}) * ${glsl(1 / (1 - DETAIL_WEIGHT))}) return sky;
     float detail = textureLod(uCloudMap, at * ${glsl(DETAIL_SCALE)} - uCloudDrift.zw, level + 2.4).r;
     float density = base * ${glsl(1 - DETAIL_WEIGHT)} + detail * ${glsl(DETAIL_WEIGHT)};
-    float cover = smoothstep(${glsl(COVER_EDGE)}, ${glsl(COVER_EDGE + COVER_SOFTNESS)}, density);
+    float cover = smoothstep(uCloudEdge, uCloudEdge + ${glsl(COVER_SOFTNESS)}, density);
     if (cover <= 0.0) return sky;
 
     // The side toward the light is where the layer thins toward it: one more look at the
     // broad noise a little that way. The thick middle is seen from under, in its own shade.
     vec2 toLight = uCloudLightDirection.xz * 0.022;
     float thinner = base - textureLod(uCloudMap, at - uCloudDrift.xy + toLight, level).r;
-    float lit = clamp(0.62 + thinner * 3.2 - (density - ${glsl(COVER_EDGE)}) * 1.5, 0.0, 1.0);
+    float lit = clamp(0.62 + thinner * 3.2 - (density - max(uCloudEdge, 0.3)) * 1.5, 0.0, 1.0);
     vec3 cloud = mix(uCloudShade, uCloudLit, lit);
     // Thin cloud before the sun or the moon glows with the light coming through it.
     float through = max(dot(dir, uCloudLightDirection), 0.0);

@@ -60,6 +60,11 @@ export const SETTING_INFO = {
     what: 'Lets the day pass by itself instead of standing still.',
     cost: 'The light and the shadows are worked out again as the sun moves. Not measured.',
   },
+  weather: {
+    impact: 'low',
+    what: 'Changing lets clear sky, clouds, mist and rain come and go, and gives each day its own length and sunset. Pick one to keep it.',
+    cost: 'Only rain adds anything to draw, and it is little. Mist can make the game a bit faster, since less of the city shows. Not measured.',
+  },
   timeOfDay: {
     impact: 'high',
     what: 'What the clock shows in the game. Change it with the time slider on the screen.',

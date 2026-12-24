@@ -17,6 +17,7 @@ import { DEFAULT_CAMERA_SETTINGS, normalizeCameraSettings, type CameraSettings }
 import { DEFAULT_CHARACTER, isCharacterId, type CharacterId } from '@/game/player/characterCatalog';
 import { isBlobControlScheme, type BlobControlScheme } from '@/game/player/playerInput';
 import { DEFAULT_TIME_OF_DAY } from '@/world/render/timeOfDay';
+import { WEATHER_CHOICES, type WeatherChoice } from '@/world/render/weather';
 
 export interface UserSettings {
   cameraMode: CameraMode;
@@ -34,6 +35,8 @@ export interface UserSettings {
   timeOfDay: number;
   /** Run the clock on its own (see timeOfDayPace) instead of holding still. */
   autoTimeOfDay: boolean;
+  /** The weather: left to change, or held at one kind (weather.ts). */
+  weather: WeatherChoice;
   showNearby: boolean;
   /** The frame rate in the corner even with the HUD hidden, as it is at every start. */
   showFrameRate: boolean;
@@ -63,6 +66,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   character: DEFAULT_CHARACTER,
   timeOfDay: DEFAULT_TIME_OF_DAY,
   autoTimeOfDay: true,
+  weather: 'changing',
   showNearby: true,
   showFrameRate: true,
   showSmsToast: false,
@@ -90,6 +94,7 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
   if (typeof input.timeOfDay === 'number' && Number.isFinite(input.timeOfDay)) {
     settings.timeOfDay = ((input.timeOfDay % 24) + 24) % 24;
   }
+  if ((WEATHER_CHOICES as readonly unknown[]).includes(input.weather)) settings.weather = input.weather as WeatherChoice;
   for (const flag of ['autoTimeOfDay', 'showNearby', 'showFrameRate', 'showSmsToast', 'enemies', 'soundEffects', 'devMode', 'showDevPerf', 'showDevLog', 'showDevState', 'verboseSystemLog'] as const) {
     if (typeof input[flag] === 'boolean') settings[flag] = input[flag];
   }
