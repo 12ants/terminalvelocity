@@ -102,8 +102,7 @@ The other helper scripts, and notes on running headless browsers, are in
 ## Deploying
 
 Vercel deploys the game as a static site from the GitHub repository: every push to `main`
-is a production deployment, every other branch and pull request a preview deployment with
-its own URL. Nothing is deployed by hand, and no credentials are needed locally.
+is a production deployment, and no other branch or pull request is deployed. Nothing is deployed by hand, and no credentials are needed locally.
 [`vercel.json`](vercel.json) holds the whole configuration:
 
 - `buildCommand` is `pnpm run build:release`: `prefetch-world --offline --emit world`
@@ -112,6 +111,12 @@ its own URL. Nothing is deployed by hand, and no credentials are needed locally.
   done ahead, `scripts/lib/surfaceBake.mjs`, into `vendor/worldcache/areas/`,
   git-ignored) and then `vite build` into `dist/`. Run it
   locally to check what Vercel will build.
+- `git.deploymentEnabled` turns off every branch but `main` (since 2026-12-24): previews
+  used up the free plan's 100 deployments a day and the live game stopped updating. An
+  Ignored Build Step would not do, as Vercel counts the builds it cancels. The pattern is
+  `**` because `*` does not match a slash, which every `claude/...` branch has. Vercel
+  reads the file from the pushed commit, so a branch older than this still deploys until
+  it takes in `main`.
 - `headers` keep the hashed `/assets/` immutable for a year and the committed tiles
   under `/worldcache/` for a day (only `pnpm prefetch:world` changes them). Vector tiles
   are sent as `application/octet-stream` because Vercel compresses that type and none of
