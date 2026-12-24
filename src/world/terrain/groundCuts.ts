@@ -291,6 +291,37 @@ export function* subtractCutsJob(
   return result;
 }
 
+/** What of an indexed `geometry` lies near the cuts: whole triangles, those whose box meets
+ * one, unindexed. Empty for no cuts at all. */
+export function trianglesOver(geometry: THREE.BufferGeometry, cuts: GroundCuts | null, toWorld: ToWorldXZ = identityXZ): THREE.BufferGeometry {
+  const position = geometry.getAttribute('position');
+  const index = geometry.getIndex()!;
+  const at = { x: 0, z: 0 };
+  const kept: number[] = [];
+  for (let start = 0; cuts && start < index.count; start += 3) {
+    const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    for (let corner = start; corner < start + 3; corner += 1) {
+      const vertex = index.getX(corner);
+      toWorld(position.getX(vertex), position.getY(vertex), position.getZ(vertex), at);
+      box.minX = Math.min(box.minX, at.x);
+      box.maxX = Math.max(box.maxX, at.x);
+      box.minZ = Math.min(box.minZ, at.z);
+      box.maxZ = Math.max(box.maxZ, at.z);
+    }
+    if (cuts.overlaps(box)) kept.push(index.getX(start), index.getX(start + 1), index.getX(start + 2));
+  }
+  const result = new THREE.BufferGeometry();
+  for (const name of Object.keys(geometry.attributes)) {
+    const source = geometry.getAttribute(name);
+    const values = new Float32Array(kept.length * source.itemSize);
+    kept.forEach((vertex, slot) => {
+      for (let component = 0; component < source.itemSize; component += 1) values[slot * source.itemSize + component] = source.getComponent(vertex, component);
+    });
+    result.setAttribute(name, new THREE.BufferAttribute(values, source.itemSize));
+  }
+  return result;
+}
+
 export function subtractCuts(geometry: THREE.BufferGeometry, cuts: GroundCuts, toWorld?: ToWorldXZ): THREE.BufferGeometry {
   const job = subtractCutsJob(geometry, cuts, toWorld);
   let step = job.next();
