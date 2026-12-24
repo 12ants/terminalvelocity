@@ -119,6 +119,7 @@ import { propPoseRevision } from '@/world/props/propRegistry';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_EXPOSURE, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createFewLights, FEW_LIGHTS, type FewLights } from '@/world/render/fewLights';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
+import { applyWetness } from '@/world/render/wetness';
 import { createNightLights, type NightLights } from '@/world/render/nightLights';
 import { installProgramGate, type ProgramGate } from '@/world/render/programGate';
 import { createLinkWatch, createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
@@ -130,7 +131,7 @@ import { cloudLight } from '@/world/render/clouds';
 import { createSkyDome } from '@/world/render/sky';
 import { createSkyFog } from '@/world/render/skyFog';
 import { createRain, type Rain } from '@/world/render/rain';
-import { dayCharacter, weatherAt, weatheredFog, weatheredSky, WEATHERS, type Weather, type WeatherChoice } from '@/world/render/weather';
+import { dayCharacter, rainbow, weatherAt, weatheredFog, weatheredSky, WEATHERS, type Weather, type WeatherChoice } from '@/world/render/weather';
 import { castCrowns } from '@/world/terrain/treeCrowns';
 import { installDrawOrder } from '@/world/render/drawOrder';
 import { createRenderBudget } from '@/world/render/renderBudget';
@@ -351,6 +352,7 @@ import {
   beginStepIn, beginStepOut, cabinAction, cabinRotation, CABIN_DOOR_OUTSIDE, CABIN_DOOR_REACH, interiorDoorTargets,
   standingOccupant, stepCabinScript, walkCabin, type CabinOccupant,
 } from '@/game/vehicles/winnebagoCabin';
+import { liveriesOf } from '@/game/vehicles/carPaint';
 import {
   createGtaVehicle, createTrafficVehicle, gtaVehicleDisplayLabel, gtaVehicleLightSource, gtaVehicleSpeed,
   markGtaVehicleEntered, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle,
@@ -3131,6 +3133,7 @@ function WorldScene({
       // else in the frame.
       const lighting = lightingFrom(sky, weather.cover);
       world.setSceneLighting(lighting);
+      applyWetness(weather.wet, lighting);
       skyDome.update({
         horizonColor: sky.backgroundColor,
         zenithColor: sky.zenithColor,
@@ -3141,6 +3144,7 @@ function WorldScene({
         sunGlow: sky.sunGlow,
         clouds: cloudLight(sky),
         cover: weather.cover,
+        rainbow: rainbow(weather, sky),
       });
       rain.update(weather.rain, sky.backgroundColor, sky.starVisibility);
       const environmentHours = skyEnvironmentHours(hours);
@@ -4493,7 +4497,7 @@ function WorldScene({
      */
     const spawnTrafficAt = async (spot: TrafficSpot, groundY: number, cellKey: string) => {
       const model = TRAFFIC_MODELS[spot.modelIndex];
-      const object = await instantiateTrafficScene(model).catch((error: unknown) => {
+      const object = await instantiateTrafficScene(model, spot.paint).catch((error: unknown) => {
         console.error(`[terminalvelocity] traffic model ${model.file} failed to load`, error);
         return null;
       });
@@ -4520,7 +4524,7 @@ function WorldScene({
       vehicleCounterRef.current += 1;
       const vehicle = createTrafficVehicle(
         prepared.scene, `traffic-${vehicleCounterRef.current}`, prepared.metadata, prepared.visualWheels, model.file,
-        { headlightsOn: false, entered: false },
+        { headlightsOn: false, entered: false, paint: spot.paint },
       );
       placeGtaVehicle(vehicle, spot.x, groundY, spot.z, spot.heading);
       scene.add(vehicle.group);
@@ -4600,8 +4604,10 @@ function WorldScene({
       // stream never takes it away behind the player.
       const libraryModel = kind === 'traffic' ? TRAFFIC_MODELS[modelIndex] : null;
       if (kind === 'traffic' && !libraryModel) return false;
+      // Another livery each time, so asking again for the same car shows what it comes in.
+      const paint = libraryModel ? vehicleCounterRef.current % liveriesOf(libraryModel).length : 0;
       const load = libraryModel
-        ? instantiateTrafficScene(libraryModel).then((object) => prepareTrafficModel(object, libraryModel))
+        ? instantiateTrafficScene(libraryModel, paint).then((object) => prepareTrafficModel(object, libraryModel))
         : instantiateGtaVehicleScene(kind);
       const sceneObject = await load.catch((error: unknown) => {
         console.error(`[terminalvelocity] ${libraryModel?.file ?? kind} model failed to load`, error);
@@ -4635,7 +4641,7 @@ function WorldScene({
       const vehicle = libraryModel && 'metadata' in sceneObject
         ? createTrafficVehicle(
           sceneObject.scene, `gta-traffic-${vehicleCounterRef.current}`, sceneObject.metadata,
-          sceneObject.visualWheels, libraryModel.file,
+          sceneObject.visualWheels, libraryModel.file, { paint },
         )
         : createGtaVehicle(kind, sceneObject as THREE.Object3D, `gta-${kind}-${vehicleCounterRef.current}`);
       placeGtaVehicle(vehicle, x, groundHeightAt(x, z, anchor.position.y + 1), z, heading);

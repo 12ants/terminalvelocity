@@ -26,6 +26,7 @@ import {
 } from '@/world/props/lampLightMap';
 import { MATTE_UNIFORMS } from './matteShading';
 import { SPOT_FACING_GLSL } from './unlitLights';
+import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from './wetness';
 
 export interface SceneLighting {
   /** World-space direction from a surface toward the key light (normalized). That is
@@ -276,7 +277,30 @@ const LAMP_POOL_STANDARD_FRAGMENT = `
     lampWorldPosition(-vViewPosition),
     transformNormalByInverseViewMatrix(normal, viewMatrix)
   ) * BRDF_Lambert(material.diffuseColor) * ${glslFloat(LAMP_POOL_GROUND_RESPONSE)};
+  if (wetness > 0.0) {
+    // With the diffuse light: Lambert's surfaces have no other sum to add it to. In no shade,
+    // as the sun's mask is long gone here; a street in shadow has no low sun to mirror.
+    reflectedLight.directDiffuse += wetness * wetShine(wetPosition, wetNormal, normalize(cameraPosition - wetPosition), uWetGloss, puddle, 0.0);
+  }
 `;
+
+/** Ahead of either material's own set-up, so the darker colour is the one it is lit with,
+ * after whatever pattern was laid on it. */
+const WET_COLOR_FRAGMENT = `
+  float wetness = 0.0;
+  float puddle = 0.0;
+  vec3 wetPosition = vec3(0.0);
+  vec3 wetNormal = vec3(0.0, 1.0, 0.0);
+  if (uWetness > 0.0) {
+    wetPosition = lampWorldPosition(-vViewPosition);
+    wetNormal = transformNormalByInverseViewMatrix(normal, viewMatrix);
+    // Rain runs off a kerb's face and a cutting's wall.
+    wetness = smoothstep(0.5, 0.9, wetNormal.y);
+    puddle = uWetGloss > 0.3 ? wetPuddle(wetPosition.xz) * wetness : 0.0;
+    diffuseColor.rgb *= mix(1.0, wetTint(puddle), wetness);
+  }
+`;
+const SURFACE_SETUP_HOOK = /#include <lights_(physical|lambert)_fragment>/;
 
 const STANDARD_PARS_HOOK = '#include <common>';
 const STANDARD_LIGHTS_HOOK = '#include <lights_fragment_end>';
@@ -294,14 +318,19 @@ export const LAMP_POOL_UNIFORMS_KEY = 'lampPoolUniforms';
  * per parameter set instead of one per onBeforeCompile closure, and none of them shares a
  * program with an unhooked material.
  */
-export function withLampPools<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(material: T, uniforms: LampLightUniforms): T {
+export function withLampPools<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(
+  material: T, uniforms: LampLightUniforms, wetGloss: number = WET_GLOSS.soil,
+): T {
+  const own = { uWetGloss: { value: wetGloss } };
   material.onBeforeCompile = (shader) => {
-    if (!shader.fragmentShader.includes(STANDARD_PARS_HOOK) || !shader.fragmentShader.includes(STANDARD_LIGHTS_HOOK)) {
-      throw new Error('withLampPools needs a fragment shader with the common and lights_fragment_end chunks');
+    if (!shader.fragmentShader.includes(STANDARD_PARS_HOOK) || !shader.fragmentShader.includes(STANDARD_LIGHTS_HOOK)
+      || !SURFACE_SETUP_HOOK.test(shader.fragmentShader)) {
+      throw new Error('withLampPools needs a fragment shader with the common, material set-up and lights_fragment_end chunks');
     }
-    Object.assign(shader.uniforms, uniforms, MATTE_UNIFORMS);
+    Object.assign(shader.uniforms, uniforms, MATTE_UNIFORMS, WET_UNIFORMS, own);
     shader.fragmentShader = shader.fragmentShader
-      .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}`)
+      .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${WET_PARS_GLSL}  uniform float uWetGloss;\n`)
+      .replace(SURFACE_SETUP_HOOK, (chunk) => `${WET_COLOR_FRAGMENT}\n${chunk}`)
       .replace(STANDARD_LIGHTS_HOOK, `${STANDARD_LIGHTS_HOOK}\n${LAMP_POOL_STANDARD_FRAGMENT}`);
   };
   material.customProgramCacheKey = () => 'lampPools';

@@ -4,17 +4,16 @@
  */
 import * as THREE from 'three';
 import type { GtaVehicle } from '@/game/vehicles/gtaVehicles';
-import { TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
+import { TRAFFIC_MODELS, trafficVariantOf } from '@/game/vehicles/trafficVehicles';
 import { seatCapacity, type SeatPoint } from './vehicleSeats';
 
 const EULER = new THREE.Euler(0, 0, 0, 'YXZ');
 
-/** Which ambient model a 'traffic' vehicle is: its index in TRAFFIC_MODELS, which every page
- * shares; null for any other kind. */
-export function trafficVariant(vehicle: Pick<GtaVehicle, 'kind' | 'modelFile'>): number | null {
+/** Which ambient car a 'traffic' vehicle is, model and livery (trafficVariantOf); null for any other kind. */
+export function trafficVariant(vehicle: Pick<GtaVehicle, 'kind' | 'modelFile' | 'paint'>): number | null {
   if (vehicle.kind !== 'traffic' || !vehicle.modelFile) return null;
   const index = TRAFFIC_MODELS.findIndex((model) => model.file === vehicle.modelFile);
-  return index >= 0 ? index : null;
+  return index >= 0 ? trafficVariantOf(index, vehicle.paint) : null;
 }
 
 /** Heading, pitch and roll of a body, in the order the avatars apply them (YXZ). */
@@ -31,6 +30,6 @@ export function driverSeat(vehicle: GtaVehicle): SeatPoint | null {
 
 /** How many ride in this vehicle, by its kind and, for an ambient car, its length. */
 export function vehicleCapacity(vehicle: Pick<GtaVehicle, 'kind' | 'modelFile'>): number {
-  const variant = trafficVariant(vehicle);
-  return seatCapacity(vehicle.kind, variant === null ? undefined : TRAFFIC_MODELS[variant].length);
+  const model = vehicle.kind === 'traffic' ? TRAFFIC_MODELS.find((entry) => entry.file === vehicle.modelFile) : undefined;
+  return seatCapacity(vehicle.kind, model?.length);
 }
