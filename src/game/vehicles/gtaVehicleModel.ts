@@ -19,6 +19,16 @@ interface GtaWheelNode {
   /** Hub position in the body frame, metres. */
   position: THREE.Vector3;
   steered: boolean;
+  /** The tyre's radius, metres, where the model says; its kind's own otherwise. */
+  radius?: number;
+}
+
+export type GtaLampRole = 'head' | 'tail' | 'reverse';
+
+/** Lenses the model draws itself: one mesh for the pair, lit by vehicleLightRig.ts. */
+export interface GtaLampNode {
+  mesh: THREE.Mesh;
+  role: GtaLampRole;
 }
 
 export interface GtaEntrance {
@@ -44,6 +54,8 @@ export interface GtaVehicleMetadata {
   /** The collision hull in the body frame, metres. The body frame is the GLB's origin. */
   colliders: Collider[];
   wheels: GtaWheelNode[];
+  /** The model's own lamp lenses. Absent or empty, lenses are placed on its bounding box. */
+  lamps?: GtaLampNode[];
   rotors: THREE.Object3D[];
   leftAileron: THREE.Object3D | null;
   rightAileron: THREE.Object3D | null;
@@ -117,7 +129,11 @@ export function readGtaVehicleMetadata(scene: THREE.Object3D, scale: number): Gt
         break;
       }
       case 'wheel':
-        metadata.wheels.push({ node, position: at().clone(), steered: node.userData.steering === 'true' });
+        metadata.wheels.push({ node, position: at().clone(), steered: node.userData.steering === 'true',
+          ...(typeof node.userData.radius === 'number' ? { radius: node.userData.radius * scale } : {}) });
+        break;
+      case 'lamp':
+        if (node instanceof THREE.Mesh) (metadata.lamps ??= []).push({ mesh: node, role: node.userData.lamp as GtaLampRole });
         break;
       case 'rotor':
         metadata.rotors.push(node);
