@@ -2,10 +2,10 @@ import { expect, type Page } from '@playwright/test';
 
 import type { TerminalVelocityBusRiderSnapshot } from '../src/game/vehicles/busRiderDebugBridge';
 
-/** Half the bus body's width in the world: busGeometry's HALF_WIDTH (1.3) through the
+/** Half the bus body's width in the world: busGeometry's HALF_WIDTH (1.34) through the
  * body's scale (BUS_SCALE, 1.12). Duplicated, like the walk speeds in the other specs, so
  * the check is against the number rather than with it. */
-export const BUS_HALF_WIDTH = 1.3 * 1.12;
+export const BUS_HALF_WIDTH = 1.34 * 1.12;
 
 /** The on-foot player's position in the parked bus's own frame, the same transform the
  * runtime's shell clamp uses: +x is the bus's left, the door is on -x. */

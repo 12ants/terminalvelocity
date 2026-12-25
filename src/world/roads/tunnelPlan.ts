@@ -99,6 +99,9 @@ const FRAME_PROBE = 0.25;
 /** How far under the road the floor between the walls lies: clear of the road's own depth
  * band, so the ribbon is drawn over it rather than fighting it. */
 const FLOOR_DROP = 0.03;
+/** How far a shoulder goes on down past the kerb of a lower road it runs into, by the wall's
+ * line: out of that road's lanes, which it otherwise lay over as a dark ledge. */
+const UNDER_LANES = 1;
 /** How far inside a portal what covers its tube is asked for (TunnelEnd.cover). */
 const PORTAL_COVER_PROBE = 3;
 /** Light height under the ceiling. */
@@ -156,6 +159,24 @@ export interface TunnelWallLine {
   floor: number[];
   /** Ceiling in a tube; the ground in a cutting. */
   top: number[];
+  /** A wall across a road's end rather than along it: the lanes run up to its foot. */
+  across?: true;
+}
+
+/** A cutting's shoulder where its wall is open to another dug road beside it: the strip
+ * between the two carriageways, which has no ground under it and no wall along it. */
+export interface TunnelMedian {
+  roadId: string;
+  side: -1 | 1;
+  /** Along the road's own kerb. */
+  points: LocalPoint[];
+  /** The road's height there. */
+  floor: number[];
+  /** How far out from the kerb this road's part of the strip goes: half the way to the
+   * other road, which lays the other half, or all of it where that one has no cutting. */
+  room: number[];
+  /** The height at its far edge: halfway between the two roads, or the other road's. */
+  far: number[];
 }
 
 export interface TunnelCeiling {
@@ -177,10 +198,14 @@ export interface TunnelCeiling {
 
 /** The floor between the walls, under the road: the shoulders either side of it, which no
  * road ribbon covers. */
-export interface TunnelFloor extends TunnelCeiling {
+export interface TunnelFloor extends Omit<TunnelCeiling, 'edgeHeights'> {
   kind: TunnelRunKind;
   /** Centreline to the road's edge: the floor is laid from just inside it to the wall. */
   roadHalfWidth: number;
+  /** Its height at the -1 and +1 walls, where that is not the road's: between two carriageways
+   * a step apart the shoulder of the upper falls to the lower. Level, it lay over the lower
+   * one's, and showed through the pavement between the two. */
+  edgeHeights?: [number[], number[]];
 }
 
 export interface TunnelEnd {
@@ -239,6 +264,7 @@ export interface TunnelPlan {
   /** Footprints of the covered stretches, under ground that stays. */
   tubes: ClipPaths;
   walls: TunnelWallLine[];
+  medians: TunnelMedian[];
   ceilings: TunnelCeiling[];
   floors: TunnelFloor[];
   ends: TunnelEnd[];
@@ -356,7 +382,7 @@ function stationsBetween(from: number, to: number, step = STATION_STEP): number[
 }
 
 export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: TunnelPlanContext): Generator<void, TunnelPlan, void> {
-  const plan: TunnelPlan = { corners: [], runs: [], cuttings: [], sunken: [], tubes: [], walls: [], ceilings: [], floors: [], ends: [], lights: [] };
+  const plan: TunnelPlan = { corners: [], runs: [], cuttings: [], sunken: [], tubes: [], walls: [], medians: [], ceilings: [], floors: [], ends: [], lights: [] };
   const usable = ways.filter((way) => way.profile.samples.length >= 2 && lengthOf(way.profile) > 0);
   if (!usable.length) return plan;
 
@@ -646,7 +672,7 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
     const close = () => {
       if (points.length > 1) {
         plan.walls.push({
-          roadId: way.id, kind: 'cutting', side: 1, points,
+          roadId: way.id, kind: 'cutting', side: 1, across: true, points,
           floor: points.map(() => floor),
           top: points.map((point) => Math.max(floor, context.groundAt(point.x, point.z))),
         });
@@ -698,6 +724,9 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
       (run.kind === 'cutting' ? cuttingRings : tubeRings).push(ring);
       if (run.kind === 'tube' && Math.min(...centreHeights) < SUNKEN_FLOOR) sunkenRings.push(ring);
 
+      // Under the lower kerb, so a road lying across a bank keeps its floor under it.
+      const floors = alongs.map((along) => Math.min(sampleRoadElevation(profile, along, -1), sampleRoadElevation(profile, along, 1)) - FLOOR_DROP);
+      const edgeFloors: [number[], number[]] = [[...floors], [...floors]];
       for (const side of [-1, 1] as const) {
         const wallAt = (along: number) => {
           const station = stationAt(profile, along);
@@ -713,14 +742,29 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           // under its surface, and so out of its lanes. Opened, the bank between the two did
           // not exist.
           const cap = joins && run.kind === 'cutting' && over >= JOIN_HEIGHT ? floor + over - FLOOR_DROP : null;
-          return { along, station, point, floor, opened: joins && cap === null, cap };
+          const opened = joins && cap === null;
+          // Between the two kerbs: this road's is a shoulder in from the wall's line.
+          const between = opened ? TUNNEL_SHOULDER + other!.distance - usable[other!.way].width / 2 : 0;
+          const shared = between > 0 && run.kind === 'cutting' && openAt(other!.way, other!.along);
+          const median = between > 0 && run.kind === 'cutting' ? { room: shared ? between / 2 : between, far: floor + (shared ? over / 2 : over) } : null;
+          // The shoulder of the upper of the two falls to the lower's kerb, and on under its lanes.
+          const fall = opened && over < 0 ? Math.max(over * TUNNEL_SHOULDER / Math.max(between, 0.01), over - UNDER_LANES) : 0;
+          return { along, station, point, floor, opened, cap, median, fall };
         };
         // Where a wall opens or closes is found by halving, so it runs right up to the wall
         // of the way it opens to: left at the nearer station, the inside of every slight bend
         // between two ways had a gap of up to two steps, out to what is under the world.
         const places: ReturnType<typeof wallAt>[] = [];
-        for (const along of alongs) {
+        for (const [index, along] of alongs.entries()) {
           const place = wallAt(along);
+          if (place.fall < 0) {
+            const edge = edgeFloors[side === -1 ? 0 : 1];
+            edge[index] = Math.min(edge[index], place.floor + place.fall - FLOOR_DROP);
+            // And at the last station with a wall, or the fall began a station late.
+            for (const beside of [index - 1, index + 1]) {
+              if (beside in edge) edge[beside] = Math.min(edge[beside], floors[beside] + edge[index] - floors[index]);
+            }
+          }
           const before = places.at(-1);
           if (before && before.opened !== place.opened) {
             let closed = before.opened ? place : before;
@@ -735,7 +779,25 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
           places.push(place);
         }
         let line: TunnelWallLine | null = null;
-        for (const [index, { along, station, point, floor, opened, cap }] of places.entries()) {
+        let strip: TunnelMedian | null = null;
+        const layMedian = ({ station, floor }: ReturnType<typeof wallAt>, { room, far }: { room: number; far: number }) => {
+          if (!strip) plan.medians.push(strip = { roadId: way.id, side, points: [], floor: [], room: [], far: [] });
+          strip.points.push({ x: station.x - station.dirZ * halfWidth * side, z: station.z + station.dirX * halfWidth * side });
+          strip.floor.push(floor);
+          strip.room.push(room);
+          strip.far.push(far);
+        };
+        for (const [index, place] of places.entries()) {
+          const { along, station, point, floor, opened, cap, median } = place;
+          // From where the wall ends to where it starts again, which are stations it is
+          // closed at: a strip between the open ones alone left a bare step off each end.
+          const before = places[index - 1];
+          if (median && !before?.median && before && !before.opened) layMedian(before, { ...median, far: before.floor + median.far - floor });
+          if (median) layMedian(place, median);
+          else {
+            if (strip && !opened) layMedian(place, { ...before!.median!, far: floor + before!.median!.far - before!.floor });
+            strip = null;
+          }
           if (opened) {
             line = null;
             continue;
@@ -782,8 +844,8 @@ export function* planTunnelsJob(ways: readonly TunnelWayInput[], context: Tunnel
         kind: run.kind,
         points: stations.map((station) => ({ x: station.x, z: station.z })),
         across,
-        // Under the lower kerb, so a road lying across a bank keeps its floor under it.
-        heights: alongs.map((along) => Math.min(sampleRoadElevation(profile, along, -1), sampleRoadElevation(profile, along, 1)) - FLOOR_DROP),
+        heights: floors,
+        ...(edgeFloors.some((edge) => edge.some((height, at) => height !== floors[at])) ? { edgeHeights: edgeFloors } : {}),
         halfWidth: wallOffset,
         roadHalfWidth: halfWidth,
       });
