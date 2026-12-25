@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { WorldProp } from './propRegistry';
-import { instanceArrivals, orderArrivals, shownAt, type Arrivals } from './propArrivals';
-import { planCellSwap, propCellDistanceSq, type PropCell } from './propCells';
+import { instanceArrivals, orderArrivals, shownAt, type ArrivalFront, type Arrivals } from './propArrivals';
+import { planCellSwap, type PropCell } from './propCells';
 
 /** One cell's drawn batch. */
 export interface CellBatch {
@@ -30,6 +30,8 @@ export interface PropCellLayerOptions<T, B extends CellBatch> {
   /** Called with each item as it comes in, one already standing in the cell's last batch
    * excepted. */
   onArrive?(item: T): void;
+  /** Metres a second they come in outwards at; ARRIVAL_SPEED unless given. */
+  arrivalSpeed?: number;
 }
 
 interface LiveCell<T, B> {
@@ -84,7 +86,7 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
   let playerX = 0;
   let playerZ = 0;
   /** When the front the queued cells' items come in along set off, and from how far out. */
-  let front = { since: 0, from: 0 };
+  let front: ArrivalFront = { since: 0, from: null };
   const arrivingCells = new Set<LiveCell<T, B>>();
 
   const changed = () => {
@@ -129,7 +131,7 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
     const before = live.get(cell.key);
     const standing = before ? before.items.slice(0, before.arrivals?.shown) : [];
     const { items, times } = options.arriving
-      ? orderArrivals(cell.items, standing, { x: playerX, z: playerZ }, now, front)
+      ? orderArrivals(cell.items, standing, { x: playerX, z: playerZ }, now, front, options.arrivalSpeed)
       : { items: cell.items, times: null };
     const batch = options.build(items, cell);
     options.prepare?.(batch, cell);
@@ -154,8 +156,7 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
       playerX = player?.x ?? x;
       playerZ = player?.z ?? z;
       const plan = planCellSwap(signatures, cells, playerX, playerZ);
-      const nearest = plan.build[0];
-      front = { since: now, from: nearest ? Math.sqrt(propCellDistanceSq(nearest.cx, nearest.cz, playerX, playerZ, nearest.size)) : 0 };
+      front = { since: now, from: null };
       for (const key of plan.drop) remove(key);
       for (const key of plan.keep) {
         const entry = live.get(key)!;

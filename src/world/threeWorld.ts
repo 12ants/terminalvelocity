@@ -335,7 +335,7 @@ import {
   TREES_PER_YIELD,
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
-import { createFarTreeInstances, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances } from '@/world/build/geometry/treeMeshes';
+import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances } from '@/world/build/geometry/treeMeshes';
 import { withWear } from '@/world/render/wear';
 
 export {
@@ -1360,6 +1360,8 @@ interface SurfaceBuild {
   /** Run as those layers are built: what `held` has by then goes in, compiled and uploaded.
    * Once after the roads, tunnels and rails, and again after the landuse and water. */
   surfacesIn?: (layers?: string) => BuildJob;
+  /** Run as soon as the build knows where its trees stand, long before it is done. */
+  treesIn?: (far: ReadonlyMap<number, PropCell<TreePlacement>>, trees: readonly TreePlacement[]) => void;
 }
 
 /**
@@ -1519,6 +1521,9 @@ const signLamp = (hash: number, lamp: LampPlacement): number => {
 /** A side of a cell of far trees, metres. Twice the near cells': a cell is up to three draws,
  * and what a phone spends the most on is the number of them. */
 const FAR_TREE_CELL_METERS = 512;
+/** Metres a second the far trees fill in outwards at: the haze is reached in two seconds. The
+ * near ones' pace took four, with the far shore of a lake bare for most of it. */
+const FAR_ARRIVAL_SPEED = 300;
 /** What a wood's colour is taken down by: the shade of its own canopy, which no tree there
  * casts one by one past the shadow map's reach, and what the gaps between trunks show. */
 const CANOPY_SHADE = 0.8;
@@ -1995,16 +2000,29 @@ export function createThreeWorld(
     parent: propCellGroup,
     build: (trees) => {
       const group = createFarTreeInstances(trees, treeMaterials.far);
-      const meshes = group.children.filter((child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh);
+      const meshes = instancedMeshesIn(group);
       return { group, meshes, fogged: meshes.map(instancesFogCullEntry) };
     },
     propsOf: () => [],
+    // One after another, as the near ones: a cell is up to four thousand trees, and a wood
+    // stood there from one frame to the next.
+    arriving: (batch, trees) => batch.meshes.map((mesh) => {
+      const shape = mesh.name.slice(mesh.name.lastIndexOf(':') + 1);
+      const itemOf: number[] = [];
+      trees.forEach((tree, index) => {
+        if (farShapeOf(tree) === shape) itemOf.push(index);
+      });
+      return { mesh, itemOf };
+    }),
+    onArrive: (tree) => revealFade.markCircle('planted', tree.x, tree.z, 0),
+    arrivalSpeed: FAR_ARRIVAL_SPEED,
     dispose: (batch) => {
       for (const mesh of batch.meshes) mesh.dispose();
       farTreesFogged = null;
     },
     prepare: (batch) => {
       fixTransforms(batch.group);
+      revealFade.prepare(batch.group);
       farTreesFogged = null;
       if (cellsWarmed.farTrees || !shaderWarmup) return;
       shaderWarmup(batch.group);
@@ -2015,8 +2033,6 @@ export function createThreeWorld(
   let cellRevision = 0;
   /** Lamps or trees are queued or still coming in: `cellRevision` moves once none are. */
   let cellsComing = false;
-  /** The far trees went in ahead of a street layer that is still being built. */
-  let streetComing = false;
   /** Recollects `props` when a cell has come or gone since it was last collected: a new
    * array, which is what tells the physics layer to adopt it. */
   const refreshProps = () => {
@@ -2027,6 +2043,11 @@ export function createThreeWorld(
   };
   /** Builds queued lamp and tree cells, nearest first, until `deadline`. */
   const pumpPropCells = (deadline: number, atLeastOne: boolean) => {
+    // First while they stand in for the near ones: a few cells are every wood in sight.
+    if (farTreesAlone && farTreeCells.pending()) {
+      farTreeCells.pump(deadline, true);
+      return;
+    }
     if (!lampCells.pending() && !treeCells.pending()) {
       // Last: they are far off, in the haze.
       farTreeCells.pump(deadline, true);
@@ -2040,7 +2061,7 @@ export function createThreeWorld(
   /** Counts the cells in once every one is built and everything in them has arrived. */
   const settlePropCells = () => {
     // Every near tree is in: the far ones step back to their side of the edge.
-    if (farTreesAlone && !streetComing && !treeCells.pending() && !treeCells.arriving()) {
+    if (farTreesAlone && !treeCells.pending() && !treeCells.arriving()) {
       farTreesAlone = false;
       syncPropLodFade();
     }
@@ -2748,7 +2769,6 @@ export function createThreeWorld(
     treeCells.retarget(street.treeCells ?? new Map(), street.anchor.x, street.anchor.z, player);
     farTreeCells.retarget(street.farTreeCells, street.anchor.x, street.anchor.z, player);
     cellsComing ||= lampCells.pending() > 0 || treeCells.pending() > 0;
-    streetComing = false;
     streetProps = street.props;
     cellPropsVersion = -1;
     refreshProps();
@@ -3911,6 +3931,70 @@ export function createThreeWorld(
      * stand near the player and the paint to stop traffic at. */
     let crossingSignals: readonly TrafficSignal[] = [];
     let platformPlans: PlatformPlan[] = [];
+    /** The track's corridor, which no lamp, post or tree stands in. A line under the hill
+     * has none: the ground over a tunnel is anyone's. */
+    const onTrack = nearbyRails.length ? createRailCorridorTest(nearbyRails.filter((rail) => rail.structure !== 'tunnel')) : null;
+    /** The trees this build plants: drawn by the street layer, since the scattered ones are
+     * fill and give way to the furniture it places. */
+    let mappedTreesPlaced: TreePlacement[] = [];
+    let scatteredTrees: TreePlacement[] = [];
+    let farTreeCellsBuilt: Map<number, PropCell<TreePlacement>> = new Map();
+    /** Everything paved the trees and the grass keep off: one array, which the road grid
+     * both ask is memoized on. */
+    let pavedWays: WorldRoad[] = visibleRoads;
+    let planted = false;
+    /**
+     * Works out where every tree stands and hands them on (`treesIn`). As soon as the paving
+     * is known, which is all they wait for: the roads, landuse and water drawn after it are two
+     * thirds of a build, and the woods came in behind all of it.
+     */
+    const plantTrees = function* (): BuildJob {
+      planted = true;
+      if (pavedWalks.length) pavedWays = [...visibleRoads, ...pavedWalks];
+      if (effective.treeInstances > 0) {
+        yield;
+        // Landuse is extruded terrain, so a tree has to stand on top of whatever polygon
+        // it grows out of rather than at y=0. Scattered trees know their own polygon;
+        // mapped ones are looked up against the same bounding-box profile the roads use.
+        const groundAt = (point: LocalPoint) => terrainHeightAtXZIndexed(point.x, point.z, terrainIndex());
+        // Individually mapped trees first, so the budget goes to the ones with real
+        // positions before it is spent on scattered fill.
+        mappedTreesPlaced = mappedTrees(data.objects, groundAt).slice(0, effective.treeInstances);
+        // Scattered trees reach as far as the skyline, plus the drift allowance, so the edge
+        // of the planting is under the same fog as the edge of the city however far the
+        // player has got from this build's anchor. The budget is spent
+        // nearest-first, so in a forest it runs out well inside this radius anyway.
+        // The scatter clips cells rather than polygons, so a forest wrapping the anchor with
+        // every vertex out of range still plants the ground around it.
+        scatteredTrees = options.parks
+          ? yield* scatterTrees(nearbyParks, {
+            limit: effective.treeInstances - mappedTreesPlaced.length,
+            groundHeight: groundAt,
+            focus: {
+              x: anchorX,
+              z: anchorZ,
+              radius: Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.skylineDistance + ANCHOR_DRIFT),
+            },
+            roads: pavedWays,
+            buildings: data.buildings,
+            water: data.water,
+          })
+          : [];
+      }
+      if (keepOut || onTrack) {
+        // Out of the cuttings and off the track: nothing grows on a wall, in the road at its
+        // foot, or between the rails.
+        const open = keepOut;
+        const clear = (tree: TreePlacement) => !(open?.contains(tree.x, tree.z) ?? false) && !(onTrack?.(tree.x, tree.z) ?? false);
+        mappedTreesPlaced = mappedTreesPlaced.filter(clear);
+        scatteredTrees = scatteredTrees.filter(clear);
+      }
+      yield;
+      const trees = [...mappedTreesPlaced, ...scatteredTrees];
+      farTreeCellsBuilt = groupIntoCells(trees, signTree, 0, FAR_TREE_CELL_METERS);
+      yield;
+      staging.treesIn?.(farTreeCellsBuilt, trees);
+    };
     if (roads) {
       // Only clear roads against terrain that's actually being rendered — with parks
       // off there's nothing for a road to be buried under.
@@ -4126,6 +4210,8 @@ export function createThreeWorld(
       // plan its tiles while this thread draws the platforms, steps and decks.
       const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...kerbWedges, ...pavementTapers, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
       staging.surfacePlanning = surfacePlanning;
+      // While the workers plan it.
+      yield* plantTrees();
       // The map's platforms, raised by the track along them (platforms.ts).
       const platformsInRange = [
         ...(data.plazas ?? []),
@@ -4930,57 +5016,7 @@ export function createThreeWorld(
         }
       }
     }
-    /** The track's corridor, which no lamp, post or tree stands in. A line under the hill
-     * has none: the ground over a tunnel is anyone's. */
-    const onTrack = nearbyRails.length ? createRailCorridorTest(nearbyRails.filter((rail) => rail.structure !== 'tunnel')) : null;
-    /** The trees this build plants: drawn by the street layer, since the scattered ones are
-     * fill and give way to the furniture it places. */
-    let mappedTreesPlaced: TreePlacement[] = [];
-    let scatteredTrees: TreePlacement[] = [];
-    /** Everything paved the trees and the grass keep off: one array, which the road grid
-     * both ask is memoized on. */
-    const pavedWays = pavedWalks.length ? [...visibleRoads, ...pavedWalks] : visibleRoads;
-    if (effective.treeInstances > 0) {
-      yield;
-      // Landuse is extruded terrain, so a tree has to stand on top of whatever polygon
-      // it grows out of rather than at y=0. Scattered trees know their own polygon;
-      // mapped ones are looked up against the same bounding-box profile the roads use.
-      const groundAt = (point: LocalPoint) => terrainHeightAtXZIndexed(point.x, point.z, terrainIndex());
-      // Individually mapped trees first, so the budget goes to the ones with real
-      // positions before it is spent on scattered fill.
-      mappedTreesPlaced = mappedTrees(data.objects, groundAt).slice(0, effective.treeInstances);
-      // Scattered trees reach as far as the skyline, plus the drift allowance, so the edge
-      // of the planting is under the same fog as the edge of the city however far the
-      // player has got from this build's anchor. The budget is spent
-      // nearest-first, so in a forest it runs out well inside this radius anyway.
-      // The scatter clips cells rather than polygons, so a forest wrapping the anchor with
-      // every vertex out of range still plants the ground around it.
-      scatteredTrees = options.parks
-        ? yield* scatterTrees(nearbyParks, {
-          limit: effective.treeInstances - mappedTreesPlaced.length,
-          groundHeight: groundAt,
-          focus: {
-            x: anchorX,
-            z: anchorZ,
-            radius: Math.min(MAX_TERRAIN_DRAW_DISTANCE, effective.skylineDistance + ANCHOR_DRIFT),
-          },
-          roads: pavedWays,
-          buildings: data.buildings,
-          water: data.water,
-        })
-        : [];
-    }
-    if (keepOut || onTrack) {
-      // Out of the cuttings and off the track: nothing grows on a wall, in the road at its
-      // foot, or between the rails.
-      const open = keepOut;
-      const clear = (tree: TreePlacement) => !(open?.contains(tree.x, tree.z) ?? false) && !(onTrack?.(tree.x, tree.z) ?? false);
-      mappedTreesPlaced = mappedTreesPlaced.filter(clear);
-      scatteredTrees = scatteredTrees.filter(clear);
-    }
-    yield;
-    const farTreeCellsBuilt = groupIntoCells([...mappedTreesPlaced, ...scatteredTrees], signTree, 0, FAR_TREE_CELL_METERS);
-    yield;
+    if (!planted) yield* plantTrees();
     let grassGround: GrassGround | null = null;
     if (effective.grassBlades) {
       yield;
@@ -5115,6 +5151,15 @@ export function createThreeWorld(
     return piece;
   }
 
+  /** How far round `at` a street layer builds its lamps, trees and props. */
+  const propReachRound = (at: LocalPoint): number => Math.min(
+    effective.buildingDistance,
+    Math.max(
+      effective.propDistance + Math.round(effective.buildingDistance * STREET_REBUILD_FRACTION),
+      Math.round(Math.hypot(at.x - anchorX, at.z - anchorZ) + effective.propDistance + LOD_FADE_BAND),
+    ),
+  );
+
   function* buildStreetInto(street: StreetBuild, context: StreetContext): BuildJob {
     const { data, visibleRoads, terrainIndex } = context;
     const { target, anchor: streetAnchor } = street;
@@ -5123,13 +5168,7 @@ export function createThreeWorld(
     // ring the near buildings have, farther out). Build them out past that by the street-rebuild travel margin
     // (plus any forward lead) so nothing pops in ahead of the fade band while skipping the
     // distant blocks the fade hides.
-    const propBuildRadius = Math.min(
-      effective.buildingDistance,
-      Math.max(
-        effective.propDistance + Math.round(effective.buildingDistance * STREET_REBUILD_FRACTION),
-        Math.round(Math.hypot(atX - anchorX, atZ - anchorZ) + effective.propDistance + LOD_FADE_BAND),
-      ),
-    );
+    const propBuildRadius = propReachRound(streetAnchor);
     if (context.rails) {
       yield* buildRailDetailInto(
         target,
@@ -6132,6 +6171,24 @@ export function createThreeWorld(
       revealFade.reveal(layer);
       refreshSceneLighting();
     };
+    // The woods go in as they are planted rather than last, behind every road, house, pavement
+    // and lamp: a wood was a bare hill until then.
+    staging.treesIn = (far, trees) => {
+      const player = { x: anchorX, z: anchorZ };
+      if (previewStaging === staging && !streetShownNear()) {
+        // Those near the player in full too. The street layer thins them for its lamps and
+        // benches once it is built, and only the cells that changes are drawn again.
+        const reachSq = propReachRound(player) ** 2;
+        const near = groupIntoCells(trees, signTree);
+        for (const [key, cell] of near) if (propCellDistanceSq(cell.cx, cell.cz, anchorX, anchorZ) > reachSq) near.delete(key);
+        farTreesAlone = true;
+        syncPropLodFade();
+        treeCells.retarget(near, anchorX, anchorZ, player);
+        cellsComing ||= treeCells.pending() > 0;
+      }
+      farTreeCells.retarget(far, anchorX, anchorZ, player);
+      note('build', () => `trees queued after ${scheduler.stepsRun()} slices: ${trees.length} in ${farTreeCells.pending()} far cells`);
+    };
     try {
       // Before the surfaces, and the seconds they take: this snapshot's colliders are
       // already live, so the cells it brings in get their buildings on screen now rather
@@ -6147,15 +6204,6 @@ export function createThreeWorld(
       // 150 m/s into the city, `pnpm perf:stream`), with the player past the end of the
       // last one's roads meanwhile. The lamps and pavements follow it in the same job.
       const keepStreet = streetShownNear() || (streamed && streetLayerUp());
-      // The woods go in with the ground they stand on, as they are from afar, rather than
-      // last, behind every house, pavement and lamp: a wood was a bare hill until then.
-      if (previewStaging === staging && !keepStreet) {
-        farTreesAlone = true;
-        streetComing = true;
-        syncPropLodFade();
-        farTreeCells.retarget(context.farTreeCells, anchorX, anchorZ);
-        note('build', () => 'far trees queued');
-      }
       // And under the buildings on screen, for the same reason: they stand where they stood,
       // and drawing them again held the new roads back by a third of the build.
       roadsFirst = streamed && keepStreet && root.children.some((child) => child.name === BUILDINGS_LAYER);
@@ -6681,6 +6729,7 @@ export function createThreeWorld(
       revealFade.setTime(seconds);
       lampCells.setTime(seconds);
       treeCells.setTime(seconds);
+      farTreeCells.setTime(seconds);
       settlePropCells();
       refreshAnimation();
     },
