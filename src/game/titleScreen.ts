@@ -18,6 +18,15 @@ export function markStraightToIntro(storage: Pick<Storage, 'setItem'>): boolean 
   }
 }
 
+/** Whether the flag is there to be taken, for what starts before the page takes it. */
+export function isStraightToIntro(storage: Pick<Storage, 'getItem'>): boolean {
+  try {
+    return storage.getItem(STRAIGHT_TO_INTRO_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function takeStraightToIntro(storage: Pick<Storage, 'getItem' | 'removeItem'>): boolean {
   try {
     const set = storage.getItem(STRAIGHT_TO_INTRO_KEY) === '1';

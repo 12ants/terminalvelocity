@@ -144,6 +144,7 @@ import {
   createParkedCarInstances,
   createPlaygroundEquipmentInstances,
   createSwimmingPoolGroup,
+  type ParkedCarPlacement,
   placeParkedCars,
   placePlaygroundEquipment,
 } from '@/world/props/osmProps';
@@ -733,6 +734,9 @@ export interface ThreeWorld {
   /** True while a previewed build (RebuildOptions.preview) stands in the scene ahead of
    * its commit: its ground is in, and the rest of it is filling in over it. */
   previewing(): boolean;
+  /** Leaves the car parks' cars out of the street layer while held, and stands them in the
+   * one on screen when let go: they are for a world that is finished. */
+  setParkedCarsHeld(held: boolean): void;
   /** True from the start of a previewed build until its roads are in the scene. */
   awaitingRoads(): boolean;
   /** Counts every build swapped in, the world's or the buildings layer's alone: what is
@@ -1484,6 +1488,9 @@ interface StreetBuild {
   busStops: BusStopBatch | null;
   /** Physics collision frames harvested from the batches above as they are built. */
   props: WorldProp[];
+  /** The car parks' cars, placed so that nothing else is put there, while they are held
+   * back (setParkedCarsHeld). */
+  heldCars: ParkedCarPlacement[];
   treeCrowns: CrownIndex | null;
   /** The raised pavements this build drew (pavements.ts), stood on like the doorsteps. */
   pavements: PavementIndex | null;
@@ -1577,6 +1584,7 @@ const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number
     farTreeCells: new Map(),
     busStops: null,
     props: [],
+    heldCars: [],
     treeCrowns: null,
     pavements: null,
     lamps: [],
@@ -1881,6 +1889,9 @@ export function createThreeWorld(
   let props: WorldProp[] = [];
   /** The committed street layer's frames, without the cells'. */
   let streetProps: WorldProp[] = [];
+  /** See setParkedCarsHeld, and the street layer on screen with cars still to stand in it. */
+  let parkedCarsHeld = false;
+  let streetShortOfCars: StreetBuild | null = null;
   let treeCrowns: CrownIndex | null = null;
   let pavements: PavementIndex | null = null;
   let streetLamps: readonly LampPlacement[] = [];
@@ -2793,6 +2804,27 @@ export function createThreeWorld(
     builtCounts = { ...builtCounts, objects: street.objects };
     streetFrom = street.from;
     streetAt = street.anchor;
+    streetShortOfCars = street.heldCars.length ? street : null;
+    // Let go while this layer was being built without them.
+    if (!parkedCarsHeld) standHeldCars();
+  };
+
+  const standHeldCars = () => {
+    const street = streetShortOfCars;
+    streetShortOfCars = null;
+    const group = street && createParkedCarInstances(street.heldCars);
+    if (!group) return;
+    applyLodFade(group, propLodFade);
+    revealFade.prepare(group);
+    shaderWarmup?.(group);
+    fixTransforms(group);
+    street.target.add(group);
+    revealFade.reveal(group);
+    streetProps = streetProps.concat(parkedCarProps(group, street.heldCars, street.anchor.x, street.anchor.z));
+    cellPropsVersion = -1;
+    refreshProps();
+    revision += 1;
+    refreshSceneLighting();
   };
 
   /**
@@ -5602,7 +5634,8 @@ export function createThreeWorld(
           groundAt,
           occupancy,
         });
-        const carGroup = createParkedCarInstances(parkedCars);
+        if (parkedCarsHeld) street.heldCars = parkedCars;
+        const carGroup = parkedCarsHeld ? null : createParkedCarInstances(parkedCars);
         if (carGroup) {
           applyLodFade(carGroup, propLodFade);
           target.add(carGroup);
@@ -6578,6 +6611,10 @@ export function createThreeWorld(
       return scheduler.isBusy() && !rebuildingAll;
     },
     previewing: () => previewStaging !== null,
+    setParkedCarsHeld(held) {
+      parkedCarsHeld = held;
+      if (!held) standHeldCars();
+    },
     awaitingRoads: () => roadsAwaited,
     streetLayerCoversAnchor: () => streetShownNear(),
     revision: () => revision,

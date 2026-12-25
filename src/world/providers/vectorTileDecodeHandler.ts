@@ -2,6 +2,7 @@
  * What the decode worker does with its messages (vectorTileDecodeProtocol.ts), apart from the
  * worker itself (vectorTileDecode.worker.ts) so it can be run in a test.
  */
+import { unpackArea } from './areaPacking';
 import { createDecodedTileCache } from './decodedTiles';
 import type { TileCounts, VectorTileDecodeRequest, VectorTileDecodeResponse } from './vectorTileDecodeProtocol';
 import { splitWorld, type WorldPart } from './worldParts';
@@ -19,14 +20,14 @@ export function createDecodeHandler(
 
   const fail = (id: number, error: unknown) => post({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
 
-  const answer = (id: number, world: object, counts?: TileCounts) => {
-    const { head, parts } = splitWorld(world);
+  const answer = (id: number, world: object, whole = false, counts?: TileCounts) => {
+    const { head, parts } = whole ? { head: world as Record<string, unknown>, parts: [] } : splitWorld(world);
     if (parts.length) waiting.set(id, parts);
     post({ id, ok: true, head, parts: parts.length, ...(counts ? { tiles: counts } : {}) });
   };
 
   const normalize = (
-    { id, tiles: asked, origin, clipArea }: Extract<VectorTileDecodeRequest, { kind: 'normalize' }>,
+    { id, tiles: asked, origin, clipArea, whole }: Extract<VectorTileDecodeRequest, { kind: 'normalize' }>,
     { clipBuildingsToArea, normalizeMapLibreFeatures }: Normalizer,
   ) => {
     const { features, decoded, failed } = tiles.featuresOf(asked);
@@ -36,7 +37,7 @@ export function createDecodeHandler(
       const kept = new Set(buildings.flatMap((building) => (building.place ? [building.id] : [])));
       world = { ...world, buildings, places: world.places?.filter((place) => kept.has(place.buildingId)) };
     }
-    answer(id, world, { decoded, failed });
+    answer(id, world, whole, { decoded, failed });
   };
 
   return (request) => {
@@ -55,7 +56,7 @@ export function createDecodeHandler(
     }
     if (request.kind === 'parseAreaJson') {
       try {
-        answer(id, JSON.parse(textDecoder.decode(request.bytes)) as object);
+        answer(id, unpackArea(JSON.parse(textDecoder.decode(request.bytes)) as object), request.whole);
       } catch (error) {
         fail(id, error);
       }

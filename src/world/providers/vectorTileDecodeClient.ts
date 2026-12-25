@@ -1,4 +1,5 @@
 import type { LngLat, WorldData } from '@/world/types';
+import { unpackArea } from './areaPacking';
 import type { TileBytes } from './decodedTiles';
 import type { BuildingClipArea } from './maplibreNormalize';
 import type { TileCounts, VectorTileDecodeRequest, VectorTileDecodeResponse } from './vectorTileDecodeProtocol';
@@ -74,6 +75,10 @@ export function createVectorTileDecodeClient(
   );
   let pool: WorkerSlot[] | null | undefined;
   let nextId = 1;
+  /** The first world a page asks for is built behind the loading curtain, where there is no
+   * picture to keep moving: in parts, each waited its turn between slices of the build, and
+   * a world long since read took two seconds to arrive. */
+  const isFirst = (id: number) => id === 1;
 
   const disableSlot = (slot: WorkerSlot, error: Error) => {
     slot.worker.terminate();
@@ -184,7 +189,7 @@ export function createVectorTileDecodeClient(
       nextId += 1;
       // The bytes are copied, not transferred: they are the tile cache's (vectorTileSource.ts),
       // and a few megabytes flat is a millisecond or two.
-      const answer = await dispatch(slot, { kind: 'normalize', id, tiles, origin, clipArea }, [], signal);
+      const answer = await dispatch(slot, { kind: 'normalize', id, tiles, origin, clipArea, whole: isFirst(id) }, [], signal);
       return {
         normalized: answer.world as unknown as Omit<WorldData, 'source'>,
         tiles: answer.tiles ?? { decoded: 0, failed: 0 },
@@ -194,11 +199,11 @@ export function createVectorTileDecodeClient(
       const slot = pickSlot();
       if (!slot) {
         if (signal?.aborted) throw signal.reason;
-        return JSON.parse(textDecoder.decode(bytes)) as WorldData;
+        return unpackArea(JSON.parse(textDecoder.decode(bytes)) as object) as WorldData;
       }
       const id = nextId;
       nextId += 1;
-      const { world } = await dispatch(slot, { kind: 'parseAreaJson', id, bytes }, [bytes], signal);
+      const { world } = await dispatch(slot, { kind: 'parseAreaJson', id, bytes, whole: isFirst(id) }, [bytes], signal);
       return world as unknown as WorldData;
     },
     reset() {

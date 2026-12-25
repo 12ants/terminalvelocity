@@ -2285,16 +2285,16 @@ describe('App', () => {
     expect(screen.queryByLabelText(/frames per second/)).not.toBeInTheDocument();
   });
 
-  it('has automatic quality on, and switching it off is saved and handed to the runtime', () => {
+  it('has automatic quality off, and switching it on is saved and handed to the runtime', () => {
     render(<App />);
     showWorld();
     revealHud();
     openSettings('Graphics');
     const auto = screen.getByRole('switch', { name: 'Automatic quality' });
-    expect(auto).toBeChecked();
-    fireEvent.click(auto);
     expect(auto).not.toBeChecked();
-    expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).autoQuality).toBe(false);
+    fireEvent.click(auto);
+    expect(auto).toBeChecked();
+    expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).autoQuality).toBe(true);
   });
 
   it('drives time of day from the main screen and can cycle it on its own', () => {

@@ -49,11 +49,13 @@ describe('vector tile decode handler', () => {
     const first = await client.normalize(tiles, origin);
     expect(first!.normalized).toEqual(structuredClone(whole));
     expect(first!.tiles).toEqual({ decoded: 2, failed: 0 });
-    expect(worker.answers.length).toBeGreaterThan(2);
+    // The page's first world in one piece, any later one in parts.
+    expect(worker.answers).toHaveLength(1);
     // From the tiles it kept, which normalizing must not have changed.
     const second = await client.normalize(tiles, origin);
     expect(second!.normalized).toEqual(first!.normalized);
     expect(second!.tiles).toEqual({ decoded: 0, failed: 0 });
+    expect(worker.answers.length).toBeGreaterThan(3);
   });
 
   it('leaves out a tile that does not decode, and fails only when none does', async () => {

@@ -88,7 +88,7 @@ export const SETTING_INFO = {
   autoQuality: {
     impact: 'high',
     what: 'Watches the frame rate. While the game runs slowly it lowers the resolution, the shadows, the night lights and the detail far away, down to 35%, and raises them again when it can.',
-    cost: 'The best help a slow device has. Off, everything is drawn as you chose it, however slowly.',
+    cost: 'The best help a slow device has. Off, as it starts, everything is drawn as you chose it, however slowly.',
   },
   quality: {
     impact: 'high',

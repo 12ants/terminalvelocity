@@ -82,9 +82,10 @@ async function loadProductionModules(offline) {
     const precomputedGround = await server.ssrLoadModule('/src/world/providers/precomputedGround.ts');
     const gradedStreets = await server.ssrLoadModule('/src/world/terrain/gradedStreets.ts');
     const renderOptions = await server.ssrLoadModule('/src/world/render/renderOptions.ts');
+    const areaPacking = await server.ssrLoadModule('/src/world/providers/areaPacking.ts');
     const buildMeta = await server.ssrLoadModule('/build-meta.ts');
     return {
-      config, geo, elevation, provider, runtime, buildMeta,
+      config, geo, elevation, provider, runtime, buildMeta, areaPacking,
       load: (module) => server.ssrLoadModule(module),
       ground: { elevationSource, precomputedGround, gradedStreets, renderOptions },
       async close() {
@@ -247,8 +248,8 @@ async function writeJson(path, value) {
  * Compact, unlike the manifests: pretty-printing the start area made it 12.2 MB against
  * 5.27 MB, all of it whitespace the browser downloads and JSON.parse walks before the
  * first world can build. */
-async function writeArea(outputDir, slug, data) {
-  const body = `${JSON.stringify(data)}\n`;
+async function writeArea(outputDir, slug, data, packArea) {
+  const body = `${JSON.stringify(packArea(data))}\n`;
   const file = areaFileName(slug, body);
   await mkdir(resolve(outputDir, 'areas'), { recursive: true });
   await writeFile(resolve(outputDir, 'areas', file), body, 'utf8');
@@ -365,7 +366,7 @@ async function main() {
     return;
   }
 
-  const { config, geo, elevation, provider, runtime, ground, buildMeta, load, close } = await loadProductionModules(options.offline);
+  const { config, geo, elevation, provider, runtime, ground, buildMeta, areaPacking, load, close } = await loadProductionModules(options.offline);
   const uninstallWebpDecoding = installWebpDecoding();
   try {
     const origin = options.origin ?? config.START_LOCATION;
@@ -449,7 +450,7 @@ async function main() {
           // Told by its content, for the surfaces planned from it to be matched to.
           held = { ...rounded, areaId: areaFileName(area.slug, JSON.stringify(rounded)) };
           const key = runtime.worldCacheKey('maplibre', area.center, area.corridor);
-          const file = await writeArea(options.outputDir, area.slug, held);
+          const file = await writeArea(options.outputDir, area.slug, held, areaPacking.packArea);
           areaEntries.push({ key, origin, file });
           // The starts' alone: only a first load reads a bake.
           const start = startSlugs[area.slug];

@@ -1356,8 +1356,10 @@ const CURTAIN_BUILD_BUDGET_MS = 12;
 /** Milliseconds per tick of the warm-up and of the curtained build spent finishing the
  * programs they compiled (programPrimer.ts): a program or two, waiting on its link. */
 const CURTAIN_PRIME_BUDGET_MS = 4;
-/** How often a warm-up standing aside for the first roads looks whether they are in. */
-const WARMUP_PAUSE_MS = 50;
+/** How long the warm-up waits between ticks, once the map is in: while the first world is
+ * built, to look whether it is done; after, so as not to be felt in play, where a tick is
+ * WARMUP_BUILD_BUDGET_MS of a frame's time. */
+const WARMUP_PAUSE_MS = 60;
 /** In play: only programs already linked are primed, so a frame never waits on one; what
  * is left is the lookup of their uniforms, a fraction of a millisecond each. */
 const FRAME_PRIME_BUDGET_MS = 1;
@@ -1367,6 +1369,10 @@ const OPENING_STAGE_WAIT_MS = 25_000;
  * Per-frame updates would re-render the HUD sixty times a second to move a bar by
  * fractions of a percent. */
 const BUILD_PROGRESS_INTERVAL_MS = 120;
+/** Milliseconds between the frames run at all while the first world loads. Nothing moves
+ * there and little is drawn (below), yet every frame ran the whole of the game's: a fifth of
+ * the main thread, on the time of the build the player is waiting for. */
+const CURTAIN_FRAME_INTERVAL_MS = 100;
 /**
  * Milliseconds between the frames drawn of a world filling in over its ground under the
  * curtain or the title, at the least. A frame drawn there is the build's time
@@ -1387,9 +1393,10 @@ const previewProbe = new Uint8Array(4);
  * Roughly how the two split in practice on a cold start. */
 const FETCH_PROGRESS_SHARE = 0.4;
 
-/** How long the world has to have stood finished before the landmarks are asked for, after a
- * load from nothing: their models are megabytes to download and parse, for buildings that
- * already stand as plain ones. The longest they wait, for a world that never rests. */
+/** How long the world has to have stood finished before the landmarks and the parked cars
+ * (the ones to drive and the car parks') are asked for, after a load from nothing: their
+ * models are megabytes to download and parse, for buildings that already stand as plain ones
+ * and cars nobody is near yet. The longest they wait, for a world that never rests. */
 const LANDMARK_SETTLE_MS = 1_500;
 const LANDMARK_WAIT_MAX_MS = 20_000;
 
@@ -2462,6 +2469,7 @@ function WorldScene({
    * build's progress go on; only the draw is skipped, and the canvas keeps its last picture.
    */
   const drawWorldRef = useRef(true);
+  const lastCurtainFrameAtRef = useRef(-Infinity);
   const worldReadyRef = useRef(false);
   const lastBuildProgressAtRef = useRef(0);
   /** Whether the load under the curtain has its ground in the scene (RuntimeStatus.groundShown). */
@@ -3434,6 +3442,7 @@ function WorldScene({
       if (!streaming || teleport) {
         landmarkHoldRef.current = { readyAt: -1, busyAt: -1 };
         landmarkLayer.setHeld(true);
+        world.setParkedCarsHeld(true);
       }
       lastLoadRef.current = { source, center, streaming, corridor };
       teleportLoadRef.current = teleport;
@@ -4905,6 +4914,8 @@ function WorldScene({
           trafficCellsRef.current.delete(key);
         }
       }
+      // With the landmarks: a car is a model to download and parse, and none is needed yet.
+      if (landmarkHoldRef.current) return;
       if (trafficCellsRef.current.size >= TRAFFIC_TARGET) return;
       if (time - lastTrafficSpawnRef.current < TRAFFIC_SPAWN_INTERVAL_MS) return;
       // The nearest cell round the player that is seeded with a car and not yet filled.
@@ -5892,6 +5903,11 @@ function WorldScene({
 
   useFrame((state, rawDelta) => {
     if (disposedRef.current) return;
+    if (!drawWorldRef.current) {
+      const now = performance.now();
+      if (now - lastCurtainFrameAtRef.current < CURTAIN_FRAME_INTERVAL_MS) return;
+      lastCurtainFrameAtRef.current = now;
+    }
     const car = carRef.current;
     const world = worldRef.current;
     const sun = sunRef.current;
@@ -5933,19 +5949,26 @@ function WorldScene({
         if (first) {
           first = false;
           postPipelineRef.current().withSceneTarget(() => { gl.compile(scene, get().camera); });
-        } else if (worldRef.current?.awaitingRoads()) {
-          // The map is here and its ground and roads are building on this same thread: they
-          // had half of it until the warm-up was done, which on a phone was most of the
-          // wait for them. What they draw with they compile themselves.
+        } else if (pendingReadyRef.current?.status.mode === 'initial') {
+          // The map is here and its world is building on this same thread, which the warm-up
+          // had up to half of until it was done: some two seconds of a load on a slow phone.
+          // What the world draws with it compiles itself; what is left here is for places
+          // the player has yet to reach.
           // Not kept in `timer`, whose ids are scheduleSoon's: a pump after disposal is a no-op.
           window.setTimeout(pumpWarmup, WARMUP_PAUSE_MS);
           return;
         } else {
           const warming = warmup.pump();
-          const priming = programPrimerRef.current?.pump(CURTAIN_PRIME_BUDGET_MS, true) ?? false;
+          // In play the frame primes them (FRAME_PRIME_BUDGET_MS), and waits on none.
+          const inPlay = drawWorldRef.current;
+          const priming = !inPlay && (programPrimerRef.current?.pump(CURTAIN_PRIME_BUDGET_MS, true) ?? false);
           if (!warming && !priming) {
             markLoadStage('warmup-done');
             sys('render', () => 'shader warm-up done');
+            return;
+          }
+          if (inPlay) {
+            window.setTimeout(pumpWarmup, WARMUP_PAUSE_MS);
             return;
           }
         }
@@ -6052,6 +6075,7 @@ function WorldScene({
       if (time - landmarkHold.busyAt >= LANDMARK_SETTLE_MS || time - landmarkHold.readyAt >= LANDMARK_WAIT_MAX_MS) {
         landmarkHoldRef.current = null;
         landmarkLayerRef.current?.setHeld(false);
+        world.setParkedCarsHeld(false);
       }
     }
     // The conversation with the driver holds the rider still as an open panel does: WASD
