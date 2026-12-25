@@ -60,9 +60,9 @@ The horse went from 0 to a canter in one tick and through walls. It now gathers 
 ## Verification
 
 ```
-pnpm lint       # 0 errors, 364 warnings, as before
+pnpm lint       # 0 errors, 374 warnings
 pnpm typecheck  # clean
-pnpm test       # 414 files, 4714 passed, 3 skipped
+pnpm test       # 417 files, 4736 passed, 3 skipped
 @lean e2e       # 12 specs passed, e2e/horse-riding.spec.ts among them
 ```
 
