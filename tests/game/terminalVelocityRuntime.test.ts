@@ -51,7 +51,7 @@ function createRuntime() {
     host: document.createElement('div'),
     onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
     onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
-    onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
+    onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onWakeUpKey: vi.fn(), onPhoneFound: vi.fn(),
     onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(),
   });
 }
@@ -164,7 +164,7 @@ describe('runtime performance capture readiness', () => {
       host: document.createElement('div'),
       onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
-      onStamina, onPickup, onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
+      onStamina, onPickup, onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onWakeUpKey: vi.fn(), onPhoneFound: vi.fn(),
       onInspection: vi.fn(), onCombat, onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory, onFuel: vi.fn(),
     });
     await Promise.resolve();
@@ -195,7 +195,7 @@ describe('runtime performance capture readiness', () => {
       host: document.createElement('div'),
       onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
-      onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
+      onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onWakeUpKey: vi.fn(), onPhoneFound: vi.fn(),
       onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(), initialInventory,
     });
     await Promise.resolve();
@@ -228,7 +228,7 @@ describe('runtime performance capture readiness', () => {
       host: document.createElement('div'),
       onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
-      onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
+      onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onWakeUpKey: vi.fn(), onPhoneFound: vi.fn(),
       onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(),
     };
     const saved = createTerminalVelocityRuntime({ ...base, initialStamina });

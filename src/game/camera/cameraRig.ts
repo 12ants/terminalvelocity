@@ -54,8 +54,11 @@ export const FOOT_RIG: CameraRig = {
  */
 export const INTERIOR_RIG: CameraRig = {
   ...FOOT_RIG,
-  chaseBack: 2.2,
-  chaseUp: 1.6,
+  // Over the rider's shoulder and down the aisle. At 1.6 the default distance put the camera
+  // level with what it looked at, and the view was the rider's back.
+  targetUp: 1,
+  chaseBack: 2.1,
+  chaseUp: 2.6,
 };
 
 /**

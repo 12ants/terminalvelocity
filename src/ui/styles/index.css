@@ -1171,7 +1171,7 @@ button:focus-visible,
   letter-spacing: .18em;
   pointer-events: auto;
 }
-.ps2-prompt.wake-up { animation: ps2-prompt-in 8s ease-out 12s both; }
+.ps2-prompt.wake-up { animation: ps2-prompt-in 3s ease-out both; }
 @keyframes ps2-prompt-in { from { opacity: 0; } to { opacity: 1; } }
 .ps2-prompt-button {
   display: flex;

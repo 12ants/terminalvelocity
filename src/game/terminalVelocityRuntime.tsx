@@ -202,6 +202,7 @@ import {
   BUS_RIDER_RADIUS,
   clampToBusFloor,
   computeRiderWorldPosition,
+  busBodyLoaded,
   createBusModel,
   resolveAgainstBusInterior,
   setBusBraking,
@@ -670,6 +671,8 @@ interface RuntimeOptions {
   /** Whether the opening film is holding, waiting for X or WAKE UP: true once
    * the opening ride has boarded, false from the release on. Fired on change. */
   onOpeningHold: (holding: boolean) => void;
+  /** X was pressed while the film holds: App wakes the rider as its button does. */
+  onWakeUpKey: () => void;
   /** The player picked the phone up off Sergels torg (phonePickup.ts). Once: the runtime
    * stops offering it as it fires, and App records it as a story flag. */
   onPhoneFound: () => void;
@@ -1358,6 +1361,8 @@ const WARMUP_PAUSE_MS = 50;
 /** In play: only programs already linked are primed, so a frame never waits on one; what
  * is left is the lookup of their uniforms, a fraction of a millisecond each. */
 const FRAME_PRIME_BUDGET_MS = 1;
+/** Longest the opening waits, after the first world is in, for the rest of its stage. */
+const OPENING_STAGE_WAIT_MS = 25_000;
 /** How often the loading curtain's progress is refreshed while the world assembles.
  * Per-frame updates would re-render the HUD sixty times a second to move a bar by
  * fractions of a percent. */
@@ -1531,7 +1536,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -2917,6 +2922,15 @@ function WorldScene({
           simSeconds: simTicksRef.current * SIMULATION.fixedDt,
           insideBus: insideBusRef.current,
           seat: openingSeatRef.current.phase,
+          camera: (() => {
+            const { position, quaternion } = get().camera;
+            const fromRider = position.clone().sub(activePerson.position).applyAxisAngle(new THREE.Vector3(0, 1, 0), -bus.rotation.y);
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(quaternion).applyAxisAngle(new THREE.Vector3(0, 1, 0), -bus.rotation.y);
+            return {
+              mode: controlRef.current.cameraMode, blend: cameraBlendRef.current?.elapsed ?? null,
+              shot: cinematicDirectorRef.current.kind, fromRider: fromRider.toArray(), forward: forward.toArray(),
+            };
+          })(),
           crtTelevision: crtTelevisionRef.current && crtSedanRef.current ? {
             position: crtTelevisionRef.current.body.position.toArray(),
             facing: (({ x, z }) => [x, z])(new THREE.Vector3(0, 0, 1).applyQuaternion(crtTelevisionRef.current.body.quaternion)),
@@ -5493,6 +5507,24 @@ function WorldScene({
     if (!controlRef.current.deferOpeningRide) void openingRoute();
 
     /**
+     * Settles once there is something to fade up on: the bus's model, the rider's, and the
+     * world round the start with its streets and skyline in. The first world's commit is none
+     * of these, and the film used to open on an empty road with the skyline still going up.
+     * Never waits past OPENING_STAGE_WAIT_MS: a model that will not load must not keep the
+     * game shut.
+     */
+    const openingStageReady = async (): Promise<void> => {
+      const deadline = performance.now() + OPENING_STAGE_WAIT_MS;
+      let busSettled = false;
+      void busBodyLoaded(busModel).then(() => { busSettled = true; });
+      const ready = () => busSettled && !!boxmanRef.current && !world.isBuilding()
+        && world.streetLayerCoversAnchor() && world.skylinePending() === 0;
+      while (!disposedRef.current && performance.now() < deadline && !ready()) {
+        await new Promise((resolve) => { window.setTimeout(resolve, 100); });
+      }
+    };
+
+    /**
      * Boards the player once the first world is visible. Returns true when it has taken
      * over the loading curtain, in which case it is also responsible for eventually
      * publishing `readyStatus` — every exit path publishes it exactly once. A route that
@@ -5525,7 +5557,7 @@ function WorldScene({
         message: `Boarding the service to ${OPENING_RIDE.destinationName}`,
       });
 
-      void openingRoute().then((route) => {
+      void Promise.all([openingRoute(), openingStageReady()]).then(([route]) => {
         openingRidePhaseRef.current = 'done';
         if (disposedRef.current || openingRideController.signal.aborted) return;
         if (route.ok) {
@@ -5577,12 +5609,19 @@ function WorldScene({
     };
 
     /**
-     * Ends the opening hold on X, and swallows every other game key while it holds (see
+     * Hands X to App to wake the rider, and swallows every other game key while the opening holds (see
      * openingCinematic.ts). On the window, in the capture phase, so it hears a key before
      * App's own keydown handler and the input controller do, which is what lets the
      * releasing X stop here instead of also curling the walker into the ball.
      */
+    let swallowedKey: string | null = null;
     const releaseOpeningHold = (event: KeyboardEvent) => {
+      // Held on past the hold, X repeats, and each repeat would reach the walker as a crouch.
+      if (event.repeat && event.key === swallowedKey) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      swallowedKey = null;
       if (openingHoldRef.current !== 'holding') return;
       const outcome = pressDuringOpening(openingHoldRef.current, {
         key: event.key,
@@ -5591,9 +5630,10 @@ function WorldScene({
         typing: isTextEntryTarget(event.target),
         chord: isShortcutChord(event),
       });
-      openingHoldRef.current = outcome.hold;
-      if (outcome.camera) setCamera(outcome.camera);
-      if (outcome.consume) event.stopImmediatePropagation();
+      if (outcome.wake) callbacksRef.current.onWakeUpKey();
+      if (!outcome.consume) return;
+      swallowedKey = event.key;
+      event.stopImmediatePropagation();
     };
     window.addEventListener('keydown', releaseOpeningHold, true);
 
@@ -6037,7 +6077,9 @@ function WorldScene({
     const lookDy = control.lookDelta.y;
     control.lookDelta.x = 0;
     control.lookDelta.y = 0;
-    if (control.cameraMode !== 'freecam') {
+    // Not while the film holds: a drag across it kept until then, and swung the cabin view
+    // aside as the camera came in.
+    if (control.cameraMode !== 'freecam' && openingHoldRef.current !== 'holding') {
       applyLookDelta(lookRef.current, lookDx, lookDy);
     }
 
@@ -8163,12 +8205,13 @@ function WorldScene({
       if (cameraBlendPendingRef.current) {
         cameraBlendPendingRef.current = false;
         // Still last frame's cinematic pose and lens: nothing has written this frame's yet.
-        // A planted shot was standing in the street, so its start stays there (see
-        // cameraBlend.ts); carried with the bus it would be jerked up to the bus's speed.
+        // A planted shot was standing in the street, so it has the bus's speed to gather up.
         const lens = state.camera as THREE.PerspectiveCamera;
         cameraBlendRef.current = beginCameraBlend(
           state.camera, lens.isPerspectiveCamera ? lens.fov : playerFov, subject, blendFrameYaw,
-          { worldFixed: cinematicShotRef.current.planted },
+          cinematicShotRef.current.planted && control.mode === 'bus' && bus ? {
+            frameVelocity: new THREE.Vector3(Math.sin(bus.rotation.y), 0, Math.cos(bus.rotation.y)).multiplyScalar(busSpeedRef.current),
+          } : undefined,
         );
       }
       // Where the camera *should* be is a pure question (see cameraRig); all this frame
@@ -8966,7 +9009,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -9033,7 +9076,7 @@ function TerminalVelocityScene({
 
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
+  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
   onPlaceMemory, onInventory, onFuel, initialStamina, initialPlaces, initialInventory, deferOpeningRide, startPlace,
   onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
@@ -9098,7 +9141,7 @@ export function createTerminalVelocityRuntime({
   // pill's first line, and onStamina would at the first frame.
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
+    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
     onPlaceMemory, onInventory, onFuel,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();

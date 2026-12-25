@@ -406,7 +406,7 @@ interface BusPresence {
   shown: boolean;
   night: number;
   braking: boolean;
-  loading: boolean;
+  loading: Promise<void> | null;
   disposed: boolean;
   shell: BusShell | null;
 }
@@ -582,13 +582,13 @@ export function createBusModel(): BusModel {
       'door-front': doorLeaves[1],
       steering: steeringRim,
     },
-    shown: true, night: 0, braking: false, loading: false, disposed: false, shell: null,
+    shown: true, night: 0, braking: false, loading: null, disposed: false, shell: null,
   };
   skipTransformsWhileHidden(body);
   busPresence.set(model, presence);
   doorLeafGroups.set(model, doorLeaves);
   applyBusLights(model, presence);
-  loadBusBody(model);
+  void loadBusBody(model);
   return model;
 }
 
@@ -597,14 +597,22 @@ export function createBusModel(): BusModel {
  * each time it is shown: nothing stands in for the model, so a fetch that failed on a bad
  * connection has to be retried or the bus stays invisible for the session.
  */
-function loadBusBody(model: BusModel): void {
+function loadBusBody(model: BusModel): Promise<void> {
   const presence = busPresence.get(model);
-  if (!presence || presence.loading || presence.shell) return;
-  presence.loading = true;
-  void instantiateTrafficScene({ file: 'bus_sl_red.glb', label: 'SL bus', length: BUS_DIMENSIONS.length })
+  if (!presence || presence.shell) return Promise.resolve();
+  presence.loading ??= instantiateTrafficScene({ file: 'bus_sl_red.glb', label: 'SL bus', length: BUS_DIMENSIONS.length })
     .then((scene) => attachBusGlb(model, scene))
     .catch((error: unknown) => console.warn('[terminalvelocity bus] the bus model did not load', error))
-    .finally(() => { presence.loading = false; });
+    .finally(() => { presence.loading = null; });
+  return presence.loading;
+}
+
+/** Whether the bus has its body, once it has been fetched, asked for a second time if the
+ * first try failed. */
+export async function busBodyLoaded(model: BusModel): Promise<boolean> {
+  await loadBusBody(model);
+  await loadBusBody(model);
+  return !!busPresence.get(model)?.shell;
 }
 
 /**
@@ -737,13 +745,13 @@ export function setBusWheelTravel(model: BusModel, travel: readonly number[]): v
 /** The bus's own night lift, in place of NIGHT_GLOW_INTENSITY: there is no lamp in the saloon,
  * so this and what comes in through the windows are all that tells a seat from the floor.
  * Lower than the car's, for a bus that is dark inside and out. */
-const BUS_NIGHT_GLOW = 0.16;
+const BUS_NIGHT_GLOW = 0.22;
 /** Tail lamps run with the headlights all day, with brake lamps much brighter
  * when the bus slows for a junction or pulls into a stop. */
 const BUS_HEADLIGHT_PEAK = 38;
 const BUS_HEADLIGHT_DAY_FACTOR = 0.55;
-const HEADLIGHT_LENS_PEAK = 0.8;
-const RUNNING_LAMP_EMISSIVE = 0.75;
+const HEADLIGHT_LENS_PEAK = 1;
+const RUNNING_LAMP_EMISSIVE = 0.92;
 const BUS_BRAKE_EMISSIVE = 2.4;
 
 /**
@@ -757,7 +765,7 @@ export function setBusShown(model: BusModel, shown: boolean): void {
   const presence = busPresence.get(model);
   if (!presence) return;
   presence.shown = shown;
-  if (shown) loadBusBody(model);
+  if (shown) void loadBusBody(model);
   presence.body.visible = shown;
   applyBusLights(model, presence);
 }

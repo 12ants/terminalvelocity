@@ -28,4 +28,5 @@ a `logs/` entry.
   bridges in the real renderer; verified offline and by unit test.
 - The README screenshots (`screenshot-bus-ride.png`, `screenshot-bus-street.png`) show
   the old ride from Nathorstvägen.
-- The worn paint and the unlit saloon (2026-12-25) have not been looked at on a phone.
+- The worn paint, the unlit saloon and the higher cabin camera (2026-12-25) have not been
+  looked at on a phone.
