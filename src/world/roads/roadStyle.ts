@@ -12,6 +12,7 @@ import { DEPTH_BIAS, withGroundSurfacePull, withLogDepthBias } from '@/world/ren
 
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
 import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
+import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
 
 type RoadFamily = 'path' | 'minor' | 'major';
 
@@ -712,7 +713,7 @@ export const ROAD_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
   float roadHash(vec2 p) {
     vec2 wrapped = fract(p * vec2(127.31, 311.7));
     wrapped += dot(wrapped, wrapped + 41.17);
@@ -800,6 +801,8 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}
     // Surface detail is meter-scale, so it aliases into noise once a fragment covers
     // more than a few centimeters. Fading it out with distance is cheaper and steadier
     // than any amount of filtering, and the far end of a road is fog-bound anyway.
+    float tearPixel = length(fwidth(vWorldPosition.xz));
+    float tear = uWetPlain > 0.5 || geometryNormal.y < 0.6 ? 0.0 : tearNear(vFogDepth);
     float detailFade = uWear * (1.0 - smoothstep(40.0, 110.0, vFogDepth));
     if (detailFade > 0.001) {
       // Two octaves: coarse patching/repair variation, plus the chip-seal aggregate.
@@ -810,6 +813,9 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}
       // darker. Without them a wide road was one even sheet from kerb to kerb.
       float patched = roadNoise(vWorldPosition.xz * 0.11) * 0.6 + roadNoise(vWorldPosition.xz * 0.43 + 17.0) * 0.4;
       color *= 1.0 + (smoothstep(0.3, 0.7, patched) - 0.5) * 0.12 * detailFade;
+      // Cracked where it is the older laying.
+      float old = smoothstep(0.44, 0.68, patched);
+      if (tear * old > 0.01) color = tornAsphalt(color, vWorldPosition.xz, old, tearPixel, tear * detailFade);
       // Grit and road dirt collect against the kerb, so the outer fifth is dirtier and
       // slightly warmer than the running surface, in the patches that are the older ones.
       // Not a crossing, laid across a street.
@@ -865,6 +871,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}
       vec2 toJoint = abs(fract(slabAt / ${PAVING_SLAB.toFixed(2)} + 0.5) - 0.5) * ${PAVING_SLAB.toFixed(2)};
       float joint = max(paintedLine(toJoint.x, 0.005, worldPixel.x), paintedLine(toJoint.y, 0.005, worldPixel.y));
       color *= 1.0 - 0.10 * joint * slabFade;
+      if (tear > 0.0) color = tornSlabs(color, slabAt, ${PAVING_SLAB.toFixed(2)}, tearPixel, tear);
     }
 
     if (uCobble > 0.5) {
