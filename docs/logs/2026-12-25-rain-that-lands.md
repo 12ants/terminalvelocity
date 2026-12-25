@@ -43,3 +43,16 @@ drumming. It follows how hard it rains, is silent over the title, and is under S
 - The player, props, street furniture and railings stay dry to look at.
 - At a low automatic quality there are no rings and no runs on walls, only the darker colours.
 - Other players' vehicles throw no spray. Not measured on a phone.
+
+## Verification
+
+```
+eslint           # 0 errors
+tsc --noEmit     # clean
+vitest run       # 420 files, 4755 passed, 3 skipped
+playwright @lean # 12 passed (two shards)
+```
+
+Photographed in rain at Hornstull (noon and 22:00) and on Riddarfjärden, and driven at the Nacka
+start. The sound was rendered and measured, not heard: about -31 dB in the open and -37 dB under a
+roof, against the piano's -27 dB.
