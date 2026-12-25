@@ -86,6 +86,10 @@ Part of the [progress folder](README.md).
     road it runs into is joined to it, clear of that road's ends (`roadCurves.ts`); a deck's
     sidewalk under 25 m is laid only where it carries on at both ends; and the asphalt
     between two one-way roads that merge or part is hatched (`hatchedAreas.ts`).
+  - 2026-12-25: a deck's pieces share their corners (`withSharedCorners`) and keep the triangles
+    that lie in line on a grade, so its asphalt has no hairline slits; two decks level side by side
+    are one until they part, also where the one goes on to pass under the other; opposite
+    carriageways have the double line or their edge lines, never both.
 - Superseded 2026-11-16 by the one road surface (top of this section). Ways that run
   side by side are drawn as the one road they make (2026-10-29,
   `roadCorridors.ts`). A pavement beside its street, a footway beside a cycle track and

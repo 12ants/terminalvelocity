@@ -16,6 +16,7 @@ import {
   unionPaths,
   unionToPolygonsExact,
   wholeOf,
+  withSharedCorners,
 } from '@/world/roads/polygonOps';
 
 describe('polygonOps', () => {
@@ -219,5 +220,45 @@ describe('unionToPolygonsExact', () => {
     expect(whole.reduce((sum, piece) => sum + polygonArea(piece), 0)).toBeCloseTo(99, 1);
     // A partition that lost nothing is handed back as it was.
     expect(wholeOf(polygonPaths(left.outer, left.holes), [left])).toEqual([left]);
+  });
+
+  it('lays a piece that came back as a hole outside another', () => {
+    const ring = (points: Array<[number, number]>) => points.map(([x, z]) => ({ x, z }));
+    // As at Gullmarsplan: a thin triangle that touches the square at a corner, and is its hole.
+    const [square, thin] = [ring([[0, 0], [10, 0], [10, 10], [0, 10]]), ring([[10, 10], [16, 10], [16, 10.4]])];
+    // More laid than there is elsewhere, so the sum alone does not miss it.
+    const twice = { outer: ring([[0, 0], [5, 0], [5, 5]]), holes: [] };
+    const whole = wholeOf([...polygonPaths(square), ...polygonPaths(thin)], [{ outer: square, holes: [thin] }, twice]);
+    expect(whole).toHaveLength(3);
+    expect(whole[0]).toEqual({ outer: square, holes: [] });
+    expect(polygonArea(whole[2])).toBeCloseTo(1.2, 5);
+    expect(Math.min(...whole[2].outer.map(({ x }) => x))).toBeCloseTo(10, 5);
+  });
+});
+
+describe('withSharedCorners', () => {
+  const piece = (...outer: Array<[number, number]>): Polygon => ({ outer: outer.map(([x, z]) => ({ x, z })), holes: [] });
+
+  it('puts a corner that lies on the edge of the piece beside it into that edge', () => {
+    // The corner at (4, 0) was rounded half a centimetre off the long edge.
+    const long = piece([0, 0], [10, 0.01], [10, 5], [0, 5]);
+    const [left, right] = [piece([0, 0], [0, -5], [4, -5], [4, 0]), piece([4, 0], [4, -5], [10, -5], [10, 0.01])];
+    const [shared, ...others] = withSharedCorners([long, left, right]);
+    expect(shared.outer).toEqual([{ x: 0, z: 0 }, { x: 4, z: 0 }, { x: 10, z: 0.01 }, { x: 10, z: 5 }, { x: 0, z: 5 }]);
+    expect(others.map(({ outer }) => outer)).toEqual([left.outer, right.outer]);
+  });
+
+  it('leaves a corner a hand off the edge where it is', () => {
+    const pieces = [piece([0, 0], [10, 0], [10, 5], [0, 5]), piece([0, -0.1], [4, -0.1], [4, -5])];
+    expect(withSharedCorners(pieces)).toEqual(pieces);
+  });
+
+  it('makes two corners a centimetre apart one, and hands back a piece for each', () => {
+    const [first, second, scrap] = withSharedCorners([
+      piece([0, 0], [10, 0], [5, 5]), piece([0.01, 0], [5, -5], [10, 0.01]), piece([0, 0], [0.01, 0], [0, 0.01]),
+    ]);
+    expect(first.outer).toEqual([{ x: 0, z: 0 }, { x: 10, z: 0 }, { x: 5, z: 5 }]);
+    expect(second.outer).toEqual([{ x: 0, z: 0 }, { x: 5, z: -5 }, { x: 10, z: 0 }]);
+    expect(scrap.outer.length).toBeLessThan(3);
   });
 });

@@ -20,7 +20,7 @@
  */
 import * as THREE from 'three';
 
-import { halvesOf, partitionPolygonsJob, polygonArea, type Box, type ClipPaths, type Polygon } from './polygonOps';
+import { halvesOf, partitionPolygonsJob, polygonArea, withSharedCorners, type Box, type ClipPaths, type Polygon } from './polygonOps';
 import type { LocalPoint } from '@/world/types';
 
 export interface SurfaceGround {
@@ -60,6 +60,10 @@ export interface SurfaceFit {
    * has nothing under its top to show: raised, it stood a centimetre over the heights its
    * collision slab is built on (bridgeColliders.ts). */
   raise?: boolean;
+  /** Whether its pieces are given each other's corners (withSharedCorners). A deck's are cut
+   * by its ways, at any angle; the ground's by contours on the elevation grid, whose corners
+   * both sides have already. */
+  sharesCorners?: boolean;
 }
 
 /** Ground heights asked for between two yields of `triangulateOnGroundJob`: the work a
@@ -79,8 +83,8 @@ const LIFT_SLACK = 0.001;
 
 /** A triangle lower than this over its longest edge, in plan, is three points in a line. */
 const MIN_ALTITUDE = 0.005;
-/** Such a triangle is drawn while its corners are within this height of each other: any flap
- * it makes is lower than that. */
+/** Such a triangle is drawn while its middle corner is within this height of the line between
+ * the other two: any flap it makes is lower than that. */
 const LEVEL_SLIVER = 0.002;
 /** Times a triangle's pieces are split again: a guard, since each split halves an edge. */
 const MAX_SPLIT_DEPTH = 9;
@@ -279,7 +283,10 @@ export function* triangulateOnGroundJob(
     }
   };
 
-  const pieces = yield* partitionPolygonsJob(polygons, ground.contoursIn(box));
+  const cut = yield* partitionPolygonsJob(polygons, ground.contoursIn(box));
+  // A deck's own surface is let off its heights by more, and has no kerb for a flap to show on.
+  const flap = fit.sharesCorners ? fit.float : LEVEL_SLIVER;
+  const pieces = fit.sharesCorners ? withSharedCorners(cut) : cut;
   const contour: THREE.Vector2[] = [];
   const ids: number[] = [];
   const add = (ring: readonly LocalPoint[], into: THREE.Vector2[]) => {
@@ -333,19 +340,25 @@ export function* triangulateOnGroundJob(
       const turn = (x[b] - x[a]) * (z[c] - z[a]) - (z[b] - z[a]) * (x[c] - x[a]);
       // Three points of one straight run of an outline make a triangle with no area in
       // plan, which is how the triangulation takes in the middle one. Where that run
-      // crosses a bank the three are at three heights, and the triangle stood on edge
-      // along the kerb as a flap. Left out, the triangle beside it has the run's two ends
-      // for an edge, and is split along it like any other that crosses a bank.
-      // Where the three are level it is kept: the run may be off straight by millimetres, or
-      // go across the road from kerb to kerb, and without it that is a slit in the asphalt,
-      // seen as a row of light specks.
-      const longest = Math.max(
+      // crosses a bank the middle one is off the line between the other two in height, and
+      // the triangle stood on edge along the kerb as a flap. Left out, the triangle beside it
+      // has the run's two ends for an edge, and is split along it like any other that
+      // crosses a bank.
+      // Where the three are in line, level or on one grade, it is kept: the run may be off
+      // straight by millimetres, or go across the road from kerb to kerb, and without it that
+      // is a slit in the asphalt, seen as a row of light specks. Bridges on a grade had
+      // hundreds of metres of them.
+      const [ab, bc, ca] = [
         (x[b] - x[a]) ** 2 + (z[b] - z[a]) ** 2,
         (x[c] - x[b]) ** 2 + (z[c] - z[b]) ** 2,
         (x[a] - x[c]) ** 2 + (z[a] - z[c]) ** 2,
-      );
-      if (turn * turn < MIN_ALTITUDE * MIN_ALTITUDE * longest
-        && Math.max(y[a], y[b], y[c]) - Math.min(y[a], y[b], y[c]) > LEVEL_SLIVER) continue;
+      ];
+      const longest = Math.max(ab, bc, ca);
+      if (turn * turn < MIN_ALTITUDE * MIN_ALTITUDE * longest) {
+        const [from, to, middle, along] = ab === longest ? [a, b, c, ca] : bc === longest ? [b, c, a, ab] : [c, a, b, bc];
+        const onLine = y[from] + (y[to] - y[from]) * Math.sqrt(along / longest);
+        if (Math.abs(y[middle] - onLine) > flap) continue;
+      }
       // Wound to face up whichever way the outline ran.
       if (turn < 0) emit(a, b, c, 0);
       else emit(a, c, b, 0);

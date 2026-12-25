@@ -285,6 +285,34 @@ describe('deck sheets', () => {
     expect(topAt(yard.geometry, 0, 0)).toBeNull();
   });
 
+  it('makes level bridges with other decks in the gap between them one deck', () => {
+    // As at Gullmarsplan: a ramp outside either carriageway, 9 m apart, and the two
+    // carriageways between them a hand apart. Kept from each other, the ramps kept the
+    // carriageways two decks as well, with a slot between them.
+    const along = (z: number): LocalPoint[] => [{ x: -60, z }, { x: 60, z }];
+    const ways = [deck('in', along(0), 6, 6, 4), deck('a', along(4.2), 6, 6, 4), deck('b', along(8.8), 6, 6, 4), deck('out', along(13), 6, 6, 4)];
+    const sheets = plan(ways);
+    expect(sheets).toHaveLength(1);
+    expect(topAt(sheets[0].geometry, 0, 6.5)).toBeCloseTo(6, 2);
+    // With nothing between them they are two bridges still.
+    expect(plan([ways[0], ways[2]])).toHaveLength(2);
+  });
+
+  it('makes two decks one for as long as they are level, though the one passes under the other further on', () => {
+    // Side by side for 90 m, a hand apart; then the one dives and crosses below.
+    const main = deck('main', [{ x: -100, z: 0 }, { x: 150, z: 0 }], 12, 12, 9);
+    const line = [{ x: -100, z: 9.2 }, { x: -10, z: 9.2 }, { x: 30, z: 9 }, { x: 70, z: 0 }, { x: 110, z: -20 }];
+    const falling = (at: number) => 12 - Math.max(0, Math.min(5, (at - 90) * 0.08));
+    const sheets = plan([main, { ...deck('under', line, 12, 12, 9), heightAt: falling, liftAt: falling }]);
+    const beside = sheets.filter((sheet) => topAt(sheet.geometry, -60, 4.6) !== null);
+    expect(beside).toHaveLength(1);
+    expect(beside[0].ways.map((way) => way.road.id).sort()).toEqual(['main', 'under']);
+    // Where they cross they are two, each at its own height.
+    const heights = sheets.map((sheet) => topAt(sheet.geometry, 70, 0)).filter((height) => height !== null).sort((a, b) => a - b);
+    expect(heights).toHaveLength(2);
+    expect(heights[1] - heights[0]).toBeGreaterThan(3);
+  });
+
   it('keeps two carriageways whose heights do not line up as decks of their own', () => {
     // A metre apart: blended, the deck tilted one in thirteen across its width.
     const sheets = plan([
@@ -380,8 +408,8 @@ describe('deck sheets', () => {
       const turn = (10 * Math.PI) / 180;
       const on = (along: number, across: number) => ({ x: along * Math.cos(turn) - across * Math.sin(turn), z: along * Math.sin(turn) + across * Math.cos(turn) });
       // The spur is level with the second and passes over the first: the two are two sheets.
-      const spur = [on(80, -10), on(10, -10), { x: -30, z: -10 }, { x: -60, z: 20 }, { x: -80, z: 40 }];
-      const climbing = (along: number) => 6 + Math.max(0, Math.min(6, (along - 100) * 0.2));
+      const spur = [on(80, -10), on(30, -10), { x: 0, z: -30 }, { x: -40, z: -20 }, { x: -50, z: 20 }];
+      const climbing = (along: number) => 6 + Math.max(0, Math.min(6, (along - 50) * 0.2));
       const sheets = plan([
         deck('first', [{ x: -80, z: 0 }, { x: 0, z: 0 }], 6),
         deck('second', [on(0, 0), on(80, 0)], 6),
