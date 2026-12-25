@@ -70,17 +70,6 @@ export function fogCullEntry(mesh: THREE.Mesh, fine?: FineLayer): FogCullEntry {
   };
 }
 
-/** fogCullEntry for a batch of instances: the box round all of them. */
-export function instancesFogCullEntry(mesh: THREE.InstancedMesh): FogCullEntry {
-  mesh.computeBoundingBox();
-  const box = mesh.boundingBox!;
-  return {
-    object: mesh,
-    center: box.getCenter(new THREE.Vector3()),
-    half: box.getSize(new THREE.Vector3()).multiplyScalar(0.5),
-  };
-}
-
 const eye = new THREE.Vector3();
 const forward = new THREE.Vector3();
 

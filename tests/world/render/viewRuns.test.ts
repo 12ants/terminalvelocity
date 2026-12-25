@@ -1,0 +1,187 @@
+import * as THREE from 'three';
+import { describe, expect, it, vi } from 'vitest';
+
+import { createViewRuns } from '@/world/render/viewRuns';
+import { createViewWatch, VIEW_MOVE } from '@/world/render/viewWatch';
+
+const COUNT = 1_000;
+/** A strip of small triangles two metres apart along x, from -1 000 to 1 000. */
+function strip(indexed: boolean): THREE.Mesh {
+  const at = new Float32Array(COUNT * 9);
+  for (let face = 0; face < COUNT; face += 1) {
+    const x = (face - COUNT / 2) * 2;
+    at.set([x, 0, 0, x + 1, 0, 0, x, 0, 1], face * 9);
+  }
+  const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(at, 3));
+  if (indexed) geometry.setIndex(Array.from({ length: COUNT * 3 }, (_value, corner) => corner));
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+}
+
+/** At (x, 0), looking along +x, or -x. */
+function cameraAt(x: number, toward = 1): THREE.PerspectiveCamera {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 5_000);
+  camera.position.set(x, 2, 0);
+  camera.lookAt(x + toward, 2, 0);
+  camera.updateMatrixWorld();
+  return camera;
+}
+
+/** The x of each triangle a mesh is drawn with. */
+function drawnAt(mesh: THREE.Mesh): number[] {
+  const { index, drawRange, attributes } = mesh.geometry;
+  const xs: number[] = [];
+  for (let corner = drawRange.start; corner < drawRange.start + drawRange.count; corner += 3) xs.push(attributes.position.getX(index!.getX(corner)));
+  return xs;
+}
+
+const shadow = (mesh: THREE.Mesh, hook: 'onBeforeShadow' | 'onAfterShadow') =>
+  (mesh[hook] as (...args: unknown[]) => void)(null, mesh, null, null, mesh.geometry, null, null);
+
+describe('the view watch', () => {
+  it('is the same view until the camera has moved, turned or zoomed, or the fog has changed', () => {
+    const watch = createViewWatch();
+    const view = watch.look(cameraAt(0), 400);
+    expect(watch.look(cameraAt(VIEW_MOVE - 1), 404)).toBe(view);
+    expect(watch.look(cameraAt(VIEW_MOVE + 1), 400)).not.toBe(view);
+    const back = watch.look(cameraAt(VIEW_MOVE + 1, -1), 400);
+    expect(watch.look(cameraAt(VIEW_MOVE + 1, -1), 400)).toBe(back);
+    expect(watch.look(cameraAt(VIEW_MOVE + 1, -1), 300)).not.toBe(back);
+  });
+
+  it('sees to the fog and no further, and without any as far as there is', () => {
+    const watch = createViewWatch();
+    watch.look(cameraAt(0), 400);
+    expect(watch.sees(300, 0, 0, 1, 1, 1)).toBe(true);
+    expect(watch.sees(900, 0, 0, 1, 1, 1)).toBe(false);
+    expect(watch.sees(900, 0, 0, 600, 1, 1)).toBe(true);
+    expect(watch.sees(-200, 0, 0, 1, 1, 1)).toBe(false);
+    watch.look(cameraAt(0), Infinity);
+    expect(watch.sees(900, 0, 0, 1, 1, 1)).toBe(true);
+  });
+});
+
+describe('the runs in view', () => {
+  for (const indexed of [false, true]) {
+    it(`draws those of ${indexed ? 'an indexed' : 'a plain'} mesh in its own order, and gives it back whole`, () => {
+      const mesh = strip(indexed);
+      const whole = mesh.geometry;
+      const runs = createViewRuns();
+      const watch = createViewWatch();
+      runs.before([mesh], watch, watch.look(cameraAt(0), 400));
+      const xs = drawnAt(mesh);
+      expect(xs.length).toBeLessThan(COUNT / 2);
+      // Everything from the camera to where the fog closes, none left out.
+      for (let x = 0; x <= 400; x += 2) expect(xs).toContain(x);
+      // Behind it only the margin, and what is left of a run.
+      expect(Math.min(...xs)).toBeGreaterThan(-150);
+      expect([...xs].sort((a, b) => a - b)).toEqual(xs);
+      runs.after();
+      expect(mesh.geometry).toBe(whole);
+      expect(whole.drawRange.count).toBe(Infinity);
+
+      // Turned round.
+      runs.before([mesh], watch, watch.look(cameraAt(0, -1), 400));
+      expect(drawnAt(mesh)).toContain(-400);
+      expect(drawnAt(mesh)).not.toContain(400);
+      runs.after();
+    });
+  }
+
+  it('casts a mesh whole, and leaves one that casts nothing out when none of it is in view', () => {
+    const caster = strip(false);
+    caster.castShadow = true;
+    const plain = strip(false);
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    const view = watch.look(cameraAt(5_000), 400);
+    // Measured one a frame.
+    for (let frame = 0; frame < 2; frame += 1) {
+      runs.after();
+      runs.before([caster, plain], watch, view);
+    }
+    expect(plain.layers.mask).toBe(0);
+    expect(caster.layers.mask).toBe(1);
+    expect(drawnAt(caster)).toHaveLength(0);
+    shadow(caster, 'onBeforeShadow');
+    expect(drawnAt(caster)).toHaveLength(COUNT);
+    shadow(caster, 'onAfterShadow');
+    expect(drawnAt(caster)).toHaveLength(0);
+    runs.after();
+    expect(plain.layers.mask).toBe(1);
+  });
+
+  it('draws a mesh whole that has been written to since, and frees its index with it', () => {
+    const mesh = strip(false);
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    const view = watch.look(cameraAt(0), 400);
+    runs.before([mesh], watch, view);
+    const freed = vi.fn();
+    const drawn = mesh.geometry;
+    drawn.addEventListener('dispose', freed);
+    runs.after();
+    const whole = mesh.geometry;
+    expect(whole).not.toBe(drawn);
+    whole.attributes.position.needsUpdate = true;
+    runs.before([mesh], watch, view);
+    expect(mesh.geometry).toBe(whole);
+    whole.dispose();
+    expect(freed).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the instances in view', () => {
+  /** Posts at each x, each coloured and told its own x. */
+  function posts(xs: readonly number[]): THREE.InstancedMesh {
+    const geometry = new THREE.IcosahedronGeometry(1, 2);
+    geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(Float32Array.from(xs), 1));
+    const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(), xs.length);
+    mesh.castShadow = true;
+    xs.forEach((x, index) => {
+      mesh.setMatrixAt(index, new THREE.Matrix4().makeTranslation(x, 0, 0));
+      mesh.setColorAt(index, new THREE.Color(x, 0, 0));
+    });
+    return mesh;
+  }
+  const told = (mesh: THREE.InstancedMesh, count = mesh.count) => Array.from({ length: count }, (_value, index) => [
+    mesh.instanceMatrix.array[index * 16 + 12], mesh.instanceColor!.array[index * 3], mesh.geometry.attributes.aLit.getX(index),
+  ]).sort((a, b) => a[0] - b[0]);
+
+  it('draws those, each with its own colour and lamp, and casts all of them', () => {
+    const mesh = posts([-300, 50, 900, 100]);
+    const { geometry, instanceMatrix, instanceColor } = mesh;
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    const view = watch.look(cameraAt(0), 400);
+    runs.before([mesh], watch, view);
+    expect(told(mesh)).toEqual([[50, 50, 50], [100, 100, 100]]);
+    shadow(mesh, 'onBeforeShadow');
+    expect(told(mesh).map(([x]) => x)).toEqual([-300, 50, 100, 900]);
+    shadow(mesh, 'onAfterShadow');
+    expect(mesh.count).toBe(2);
+    runs.after();
+    expect([mesh.geometry, mesh.instanceMatrix, mesh.instanceColor, mesh.count]).toEqual([geometry, instanceMatrix, instanceColor, 4]);
+    // For the whole row: what three culls it by.
+    expect(mesh.boundingSphere!.radius).toBeGreaterThan(500);
+
+    // A lamp going out shows at once, in the same view.
+    const lit = geometry.attributes.aLit as THREE.InstancedBufferAttribute;
+    lit.setX(1, 0);
+    lit.needsUpdate = true;
+    runs.before([mesh], watch, view);
+    expect(told(mesh)).toEqual([[50, 50, 0], [100, 100, 100]]);
+    runs.after();
+  });
+
+  it('passes over a group that is only kept', () => {
+    const mesh = posts([50]);
+    const kept = new THREE.Group();
+    kept.add(mesh);
+    kept.visible = false;
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    const { instanceMatrix } = mesh;
+    runs.before([kept], watch, watch.look(cameraAt(0), 400));
+    expect(mesh.instanceMatrix).toBe(instanceMatrix);
+  });
+});

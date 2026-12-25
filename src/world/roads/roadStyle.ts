@@ -14,6 +14,7 @@ import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/r
 import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 import { groundColors } from '@/world/terrain/regionalGround';
 import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
+import { groundWearUniform } from '@/world/render/wearTextures';
 
 type RoadFamily = 'path' | 'minor' | 'major';
 
@@ -833,6 +834,12 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
     // than any amount of filtering, and the far end of a road is fog-bound anyway.
     float tearPixel = length(fwidth(vWorldPosition.xz));
     float tear = uWetPlain > 0.5 || geometryNormal.y < 0.6 ? 0.0 : tearNear(vFogDepth);
+    float puddle = 0.0;
+    if (uWetness > 0.0) {
+      // Standing water hides what is under it: cracks drawn across a puddle lay on its shine.
+      puddle = wetPuddle(vWorldPosition.xz);
+      tear *= 1.0 - puddle;
+    }
     float detailFade = uWear * (1.0 - smoothstep(40.0, 110.0, vFogDepth));
     if (detailFade > 0.001) {
       // Two octaves: coarse patching/repair variation, plus the chip-seal aggregate.
@@ -901,7 +908,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
       vec2 toJoint = abs(fract(slabAt / ${PAVING_SLAB.toFixed(2)} + 0.5) - 0.5) * ${PAVING_SLAB.toFixed(2)};
       float joint = max(paintedLine(toJoint.x, 0.005, worldPixel.x), paintedLine(toJoint.y, 0.005, worldPixel.y));
       color *= 1.0 - 0.10 * joint * slabFade;
-      if (tear > 0.0) color = tornSlabs(color, slabAt, ${PAVING_SLAB.toFixed(2)}, tearPixel, tear);
+      if (tear > 0.0) color = tornSlabs(color, slabAt, ${PAVING_SLAB.toFixed(2)}, tearSlab(slab), tearPixel, tear);
     }
 
     if (uCobble > 0.5) {
@@ -984,10 +991,9 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
     // Rain darkens a road and leaves water in its hollows. Not in a tube, nor on a deck's
     // walls and underside.
     float wetness = 0.0;
-    float puddle = 0.0;
     if (uWetness > 0.0) {
       wetness = (1.0 - structure) * (1.0 - uInTunnel);
-      puddle = wetPuddle(vWorldPosition.xz) * wetness * uWetGloss;
+      puddle *= wetness * uWetGloss;
       color *= mix(1.0, wetTint(puddle), wetness);
     }
     float shadowMask = 1.0;
@@ -1192,7 +1198,7 @@ export function getOrCreateRoadMaterial(
     polygonOffsetUnits: -2,
   });
   // Put in after the merge above, which copies: these are the one shared set.
-  Object.assign(material.uniforms, WET_UNIFORMS);
+  Object.assign(material.uniforms, WET_UNIFORMS, { uGroundWear: groundWearUniform() });
   materialsMap.set(fullCacheKey, material);
   return material;
 }
