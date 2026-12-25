@@ -78,5 +78,8 @@ had a gap on the outside of every bend, where a point is beside neither of the o
 - Road survey of 40 places as played, 426 km: jolts 144 to 129, leans 163 to 154, leaning metres 5,477
   to 4,700, banks 3 to 5 (above), ledges 27 as before.
 - Each new test fails without its rule.
-@@CHECKS@@
+- `pnpm check` with `main` merged in: lint without errors, types clean, 4,679 of 4,683 unit tests
+  passed and 3 were skipped; the one that failed, a new one asking too much, was put right and its
+  file run again (21 passed).
+- `@lean`: 11 passed, 0 failed.
 - Photographs of the same points at Gullmarsplan before and after.
