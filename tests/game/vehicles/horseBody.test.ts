@@ -5,12 +5,20 @@ import {
   createHorseState,
   dismount,
   GAIT_SPEED_MPS,
-  mount,
+  mount as startMounting,
   MOUNT_RANGE_METERS,
+  moveProgress,
+  release,
   stepHorse,
+  type HorseState,
 } from '@/game/vehicles/horseBody';
+import { DISMOUNT_SECONDS, MOUNT_SECONDS } from '@/game/player/riderPose';
 
 const flatGround = () => 0;
+/** In the saddle, the climb up over with. */
+const mount = (state: HorseState, rider: { x: number; z: number }) => (
+  stepHorse(startMounting(state, rider), { gait: 'stand', turn: 0 }, MOUNT_SECONDS, () => state.y)
+);
 
 describe('horseBody', () => {
   it('starts idle and unmounted', () => {
@@ -27,10 +35,15 @@ describe('horseBody', () => {
     expect(canMount(horse, { x: MOUNT_RANGE_METERS + 1, z: 0 })).toBe(false);
   });
 
-  it('mounting from range switches mode to mounted', () => {
-    const horse = mount(createHorseState(0, 0), { x: 1, z: 0 });
+  it('takes the time to get on, standing still and steered by nobody, then is ridden', () => {
+    let horse = startMounting(createHorseState(0, 0), { x: 1, z: 0 }, -1);
+    expect(horse.mode).toBe('mounting');
+    expect(horse.side).toBe(-1);
+    horse = stepHorse(horse, { gait: 'canter', turn: 1 }, MOUNT_SECONDS / 2, flatGround);
+    expect(horse).toMatchObject({ mode: 'mounting', x: 0, z: 0, heading: 0, speed: 0 });
+    expect(moveProgress(horse)).toBeCloseTo(0.5, 5);
+    horse = stepHorse(horse, { gait: 'canter', turn: 1 }, MOUNT_SECONDS / 2 + 0.01, flatGround);
     expect(horse.mode).toBe('mounted');
-    expect(horse.gait).toBe('stand');
   });
 
   it('refuses to mount from out of range', () => {
@@ -39,10 +52,53 @@ describe('horseBody', () => {
     expect(mounted.mode).toBe('idle');
   });
 
-  it('dismount returns to idle and stand', () => {
-    const horse = dismount(mount(createHorseState(0, 0), { x: 0, z: 0 }));
-    expect(horse.mode).toBe('idle');
-    expect(horse.gait).toBe('stand');
+  it('gets off standing still, and is left idle when the feet are down', () => {
+    let horse = dismount(mount(createHorseState(0, 0), { x: 0, z: 0 }));
+    expect(horse.mode).toBe('dismounting');
+    horse = stepHorse(horse, { gait: 'canter', turn: 1 }, DISMOUNT_SECONDS / 2, flatGround);
+    expect(horse).toMatchObject({ mode: 'dismounting', x: 0, z: 0 });
+    horse = stepHorse(horse, { gait: 'canter', turn: 1 }, DISMOUNT_SECONDS / 2 + 0.01, flatGround);
+    expect(horse).toMatchObject({ mode: 'idle', gait: 'stand', speed: 0 });
+  });
+
+  it('pulls up before letting a rider off at a canter', () => {
+    let horse: HorseState = { ...mount(createHorseState(0, 0), { x: 0, z: 0 }), gait: 'canter', speed: GAIT_SPEED_MPS.canter };
+    horse = dismount(horse);
+    let ticks = 0;
+    while (horse.moving === 0 && ticks < 600) {
+      const before = horse.speed;
+      horse = stepHorse(horse, { gait: 'canter', turn: 0 }, 1 / 60, flatGround);
+      expect(horse.speed).toBeLessThan(before);
+      ticks += 1;
+    }
+    expect(ticks / 60).toBeGreaterThan(0.5);
+    expect(ticks / 60).toBeLessThan(2);
+  });
+
+  it('cannot be got off half way up, and lets go at once when the rider is taken', () => {
+    const climbing = startMounting(createHorseState(0, 0), { x: 0, z: 0 });
+    expect(dismount(climbing)).toBe(climbing);
+    expect(release(climbing).mode).toBe('idle');
+  });
+
+  it('gathers speed and sheds it over strides rather than at once', () => {
+    let horse = mount(createHorseState(0, 0), { x: 0, z: 0 });
+    horse = stepHorse(horse, { gait: 'canter', turn: 0 }, 1 / 60, flatGround);
+    expect(horse.speed).toBeLessThan(0.2);
+    for (let tick = 0; tick < 180; tick += 1) horse = stepHorse(horse, { gait: 'canter', turn: 0 }, 1 / 60, flatGround);
+    expect(horse.speed).toBeCloseTo(GAIT_SPEED_MPS.canter, 5);
+    horse = stepHorse(horse, { gait: 'stand', turn: 0 }, 1 / 60, flatGround);
+    expect(horse.speed).toBeGreaterThan(7);
+  });
+
+  it('is held at a wall and does not go on galloping against it', () => {
+    let horse = mount(createHorseState(0, 0), { x: 0, z: 0 });
+    const wall = (point: { x: number; z: number }) => ({ x: point.x, z: Math.min(point.z, 3) });
+    for (let tick = 0; tick < 240; tick += 1) {
+      horse = stepHorse(horse, { gait: 'canter', turn: 0 }, 1 / 60, flatGround, () => true, wall);
+    }
+    expect(horse.z).toBeCloseTo(3, 5);
+    expect(horse.speed).toBeLessThan(0.2);
   });
 
   it('does nothing on stepHorse while idle (not mounted)', () => {
@@ -98,9 +154,9 @@ describe('horseBody', () => {
     horse = stepHorse(horse, { gait: 'canter', turn: 0 }, 2, flatGround);
     const rodeDistance = Math.hypot(horse.x, horse.z);
     expect(rodeDistance).toBeCloseTo(GAIT_SPEED_MPS.canter * 2, 5);
-    horse = dismount(horse);
-    expect(horse.mode).toBe('idle');
-    expect(horse.x).toBeCloseTo(rodeDistance === 0 ? 0 : horse.x, 5);
+    const { x, z } = horse;
+    horse = stepHorse({ ...dismount(horse), speed: 0 }, { gait: 'stand', turn: 0 }, DISMOUNT_SECONDS, flatGround);
+    expect(horse).toMatchObject({ mode: 'idle', x, z });
   });
 });
 
@@ -127,7 +183,8 @@ describe('refusing deep water', () => {
     const facing = horse.heading;
     // Pressed into the water and turning: the step is refused, the turn is not.
     horse = stepHorse(horse, { gait: 'canter', turn: 1 }, 1 / 60, flat, shore);
-    expect(horse.x).toBeCloseTo(9.99, 5);
+    expect(horse.x).toBeLessThan(10);
+    expect(horse.x).toBeCloseTo(9.99, 2);
     expect(horse.heading).not.toBeCloseTo(facing, 5);
 
     // Turned around, it can ride away from the water again.

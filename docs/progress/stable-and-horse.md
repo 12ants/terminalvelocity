@@ -21,20 +21,24 @@ Part of the [progress folder](README.md).
   fold into a general building-collision path if item 4 lands later. Visual mesh/geometry
   (walls, roof) is not built; only siting and collision are, per this item's own scope
   note that visual fidelity is secondary to a correct, tested body.
-- `src/game/vehicles/horseBody.ts`: the horse as a controllable body — a pure gait/mount state
-  machine (`HorseState`, `mount`/`dismount`/`stepHorse`), explicitly not a copy of
-  `carryDrivenBody` (which drives a physics body's pose from an externally-computed
-  model; the horse's pose *is* the state, driven by player gait/turn input and
-  terrain-followed via an injected `terrainHeightAt`-shaped function every step). Mount
-  range and the mount/dismount transition mirror the car's enter/exit-vehicle proximity
-  pattern in `terminalVelocityRuntime.tsx` without sharing its implementation.
-- Not done: wiring any of the above into `terminalVelocityRuntime.tsx`'s render loop/scene graph
-  (spawning the stable mesh, rendering/controlling the horse model, adding a `PlayerMode`
-  for riding, hooking the story beats to real player proximity). That file is a ~2400-line
-  single frame loop already carrying the car/bus/on-foot modes; the risk of a blind
-  integration outweighed what this pass could verify. Everything landed is pure,
-  unit-tested logic per the item's own testing requirement — see the dated session log for
-  exact counts.
+- Not done: the stable's mesh in the scene, and hooking the story beats to real player
+  proximity.
+
+## The horse (rebuilt 2026-12-25)
+
+- `src/assets/models/animals/horse.glb` is written by `scripts/rig-horse.mjs` from the old
+  morph-target horse in the git history: the same mesh in metres with 29 bones, a saddle,
+  blanket, girth, bridle, reins and stirrups.
+- `src/game/vehicles/horseMotion.ts` (pure) is how it moves: stand, walk, trot and canter
+  from its speed, and when nobody rides it, grazing, looking about, shaking its head and
+  resting a leg by the clock. `horseModel.ts` puts that on the bones, feet on the ground.
+- `src/game/vehicles/horseBody.ts` (pure) is where it is: `idle`, `mounting`, `mounted`,
+  `dismounting`, gathering and losing speed, held out of deep water and off walls.
+- `src/game/player/riderPose.ts` (pure) is the rider: up by the stirrup, seated, rising to
+  the trot, forward at a canter, turned to aim, and down again. `riderRig.ts` bends the
+  character's own arms and legs to it, so every character rides.
+- The pistol, the shotgun and the crowbar work from the saddle, all the way round.
+- `e2e/horse-riding.spec.ts` plays it: mount, shoot, ride, dismount.
 
 ## Dog companion (item 16): removed 2026-10-21
 
