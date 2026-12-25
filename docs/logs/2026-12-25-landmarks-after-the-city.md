@@ -68,8 +68,12 @@ pnpm test       # 411 files, 4,684 passed, 3 skipped
 @lean           # 11 passed
 ```
 
-The full Playwright suite was not run.
+The full Playwright suite was not run. Of the specs outside `@lean` that resume at a place,
+`far-start`, `trafficRiderFit` and the tunnels' "gets off a ridden train" fail here, and fail
+the same way on `main` without this change: the first cannot reach its tiles from the sandbox,
+the rider's feet sit 5 cm too low, and the train stops again at the station it left (it passed
+once in three runs on `main`).
 
 ## Follow-ups
 
-- None planned.
+- The rider's seat and the train that stops twice at one station, both above.
