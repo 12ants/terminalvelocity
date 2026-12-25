@@ -53,4 +53,28 @@ describe('createPlaceTagLayer', () => {
     frame();
     expect(up()).toHaveLength(1);
   });
+
+  it('holds what is looked for at the side of the screen while it is behind the camera', () => {
+    const { camera, layer, up } = setUp();
+    const look = { places: [{ id: 'gas', name: 'Ingo', x: 0, z: 40 }], pickedId: null };
+    const lookFrame = (targets: typeof look | null) => {
+      layer.refresh([cafe], { x: 0, z: 0 }, null, camera, () => 0, targets);
+      layer.place(camera, 400, 400);
+    };
+    lookFrame(look);
+    // Instead of the café, which is in view.
+    expect(up()).toHaveLength(1);
+    expect(up()[0].textContent).toBe('Ingo40 m');
+    expect(up()[0].dataset.edge).toBe('right');
+    camera.rotation.y = Math.PI;
+    camera.updateMatrixWorld();
+    lookFrame(look);
+    expect(up()[0].dataset.edge).toBeUndefined();
+    camera.rotation.y = 0;
+    camera.updateMatrixWorld();
+    lookFrame(null);
+    expect(up()[0].textContent).toBe('Sundbergscafé · 40 m');
+    expect(up()[0].dataset.edge).toBeUndefined();
+    expect(up()[0].hasAttribute('data-pinned')).toBe(false);
+  });
 });

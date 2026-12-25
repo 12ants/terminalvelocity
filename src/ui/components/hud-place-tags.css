@@ -18,3 +18,12 @@
 .place-tag[data-street] [data-tag-box] { padding: 4px 8px; border-bottom-color: var(--game-ui-border); }
 .place-tag[data-street] [data-tag-stem] { background: var(--game-ui-muted); }
 @media (prefers-reduced-motion: reduce) { .place-tag { transition: none; } }
+/* The place being looked for. Room for its arrow is always there: the tag is measured only
+   when its words change, and the arrow comes and goes as the view turns. */
+.place-tag[data-pinned] [data-tag-box] { padding: 6px 22px; border-color: var(--game-ui-accent); }
+.place-tag[data-edge] [data-tag-stem] { display: none; }
+.place-tag[data-edge] [data-tag-box]::after { position: absolute; top: 50%; color: var(--game-ui-accent); font-size: 14px; line-height: 1; transform: translateY(-50%); }
+.place-tag[data-edge="left"] [data-tag-box]::after { content: "\25C2"; left: 7px; }
+.place-tag[data-edge="right"] [data-tag-box]::after { content: "\25B8"; right: 7px; }
+.place-tag[data-edge="top"] [data-tag-box]::after { content: "\25B4"; right: 7px; }
+.place-tag[data-edge="bottom"] [data-tag-box]::after { content: "\25BE"; right: 7px; }

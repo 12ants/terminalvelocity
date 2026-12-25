@@ -2,6 +2,11 @@
 
 Part of the [progress folder](README.md). 
 
+- "Look for" (2026-12-25, J, the menu's tile or the action bar; `LookForPanel`, `useLookFor`,
+  `game/lookFor.ts`, `world/providers/poiSearch.ts`): pick one of 14 types of place, gas
+  stations first, and get the eight nearest within 4 km, read from the map tiles rather than
+  the loaded world. Tags name only those while it is on; the nearest, or the one picked, is
+  held at the side of the screen with an arrow when out of view. A bar at the top stops it.
 - Names of nearby places hover over them (2026-12-24, `game/placeTags.ts`,
   `game/placeTagLayer.ts`, `HudPlaceTags`): at most three tags, each with what the place is
   and how far, a line down to the place, and room made when two would overlap. DOM elements

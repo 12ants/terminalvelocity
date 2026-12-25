@@ -14,6 +14,7 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
     cameraMode: 'chase',
     onCamera: vi.fn(),
     onMap: vi.fn(),
+    onLookFor: vi.fn(),
     onBus: vi.fn(),
     onRandomPlace: vi.fn(),
     onVehicles: vi.fn(),

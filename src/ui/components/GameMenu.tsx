@@ -20,6 +20,8 @@ interface GameMenuProps {
   cameraMode: CameraMode;
   onCamera: (mode: CameraMode) => void;
   onMap: () => void;
+  /** Opens the search for places of a type (LookForPanel.tsx). */
+  onLookFor: () => void;
   onBus: () => void;
   /** Opens the auto drive planner, or stops auto drive while it is on. Absent where the
    * player is in nothing it can drive, which leaves the row out. */
@@ -136,6 +138,7 @@ export function GameMenu(props: GameMenuProps) {
     <nav className="game-menu" data-game-panel aria-label="Game menu">
       <div className="game-menu-tiles" role="group" aria-label="Quick actions">
         <Tile icon="map" label="Map" onClick={props.onMap} />
+        <Tile icon="pin" label="Look for" onClick={props.onLookFor} />
         <Tile icon="car" label="Vehicles" onClick={props.onVehicles} />
         {props.onPhone ? (
           <Tile icon="phone" label="Phone" name={props.phoneUnread ? `Phone, ${props.phoneUnread} unread` : 'Phone'} onClick={props.onPhone}>

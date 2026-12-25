@@ -30,6 +30,7 @@ import {
   cameraEaseTau, DEFAULT_CAMERA_SETTINGS, fovForAspect, playerLensFov, type CameraSettings,
 } from '@/game/camera/cameraSettings';
 import { createPlaceTagLayer, type PlaceTagLayer } from './placeTagLayer';
+import type { LookTargets } from './lookFor';
 import { rankNearbyPlaces } from './nearbyPlaces';
 import { accumulateFixedSteps } from './fixedTimestep';
 import { createGroundSpeed, FAST_WORLD_BUILD_BUDGET_MS, WORLD_BUILD_BUDGET_MS, worldBuildBudgetMs } from './worldBuildBudget';
@@ -550,6 +551,9 @@ export interface TerminalVelocityRuntime {
   /** The HUD's empty place tags (HudPlaceTags), filled and kept over their places while
    * the element is not `hidden`. */
   setPlaceTags(element: HTMLElement | null): void;
+  /** The places being looked for, which the tags name and lead to instead of the ordinary
+   * nearby ones; null to go back to those. */
+  setLookFor(targets: LookTargets | null): void;
   /** Whether the phone lies on Sergels torg to be picked up: true until the player has it.
    * App owns that, as a saved story flag; the runtime only draws it and reports the reach. */
   setPhonePickupAvailable(available: boolean): void;
@@ -1141,6 +1145,8 @@ interface RuntimeControl {
   talkButton: HTMLElement | null;
   /** See setPlaceTags. */
   placeTags: PlaceTagLayer | null;
+  /** See setLookFor. */
+  lookFor: LookTargets | null;
   /** See setPhonePickupAvailable. */
   phonePickupAvailable: boolean;
   inspectorPointer: { x: number; y: number } | null;
@@ -8130,6 +8136,7 @@ function WorldScene({
         lastAreaRef.current,
         state.camera,
         (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndexRef.current),
+        control.lookFor,
       );
       if (bus && busModelRef.current && isBusShown(busModelRef.current)) {
         setBusProximity(
@@ -8530,6 +8537,7 @@ export function createTerminalVelocityRuntime({
     exitBusButton: null,
     talkButton: null,
     placeTags: null,
+    lookFor: null,
     // Not until App says so: lying on the plaza before App has read the saved story would
     // let a player who already has it pick it up again.
     phonePickupAvailable: false,
@@ -8748,6 +8756,9 @@ export function createTerminalVelocityRuntime({
     },
     setPlaceTags(element) {
       control.placeTags = element ? createPlaceTagLayer(element) : null;
+    },
+    setLookFor(targets) {
+      control.lookFor = targets;
     },
     setPhonePickupAvailable(available) {
       control.phonePickupAvailable = available;
