@@ -9,7 +9,7 @@
   "scripts": {
     "doctor": "node scripts/doctor.mjs",
     "dev": "vite --host 0.0.0.0 --port 3000",
-    "lint": "NODE_OPTIONS=--max-old-space-size=4096 eslint .",
+    "lint": "NODE_OPTIONS=--max-old-space-size=6144 eslint .",
     "typecheck": "tsc --noEmit -p .",
     "build": "vite build",
     "build:release": "node scripts/prefetch-world.mjs --offline --emit world && vite build",

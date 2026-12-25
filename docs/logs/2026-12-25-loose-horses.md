@@ -48,6 +48,13 @@ The horse the spawn menu brings has a new coat each visit.
   (`docs/todo/play.md`, `docs/todo/multiplayer.md`).
 - A wall stops a leaping horse at any height below the wall's top.
 
+## Lint ran out of memory
+
+`eslint .` had crept up to its 4 GB heap as the code grew, and this change took it over: it
+aborted on GitHub and, run with the same limit, here. `pnpm lint` now has 6 GB; 5 GB was enough
+for all 380 warnings and no errors. `terminalVelocityRuntime.tsx` was the file named the first
+time this happened (2 GB, log 2026-12-07-vehicles-dude-bearman), so splitting it is the way back.
+
 ## Verification
 
 ```
