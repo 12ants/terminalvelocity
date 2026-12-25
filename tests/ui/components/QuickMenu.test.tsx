@@ -1,0 +1,38 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { QUICK_MENU } from '@/game/quickMenu';
+import { QuickMenu, type QuickActions } from '@/ui/components/QuickMenu';
+
+function actionsWith(overrides: Partial<QuickActions>): QuickActions {
+  return { ...Object.fromEntries(QUICK_MENU.map(({ id }) => [id, { onPress: vi.fn() }])), ...overrides } as QuickActions;
+}
+
+describe('QuickMenu', () => {
+  it('draws the chosen buttons in their own order, less those that would do nothing now', () => {
+    render(<QuickMenu shown={['radio', 'headlights', 'map']} actions={actionsWith({ headlights: null })} />);
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Map', 'Radio']);
+  });
+
+  it('draws nothing when nothing is chosen', () => {
+    const { container } = render(<QuickMenu shown={[]} actions={actionsWith({})} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('says what is on and what is waiting', () => {
+    render(<QuickMenu shown={['radio', 'phone']} actions={actionsWith({
+      radio: { onPress: vi.fn(), pressed: true }, phone: { onPress: vi.fn(), waiting: 2 },
+    })} />);
+    expect(screen.getByRole('button', { name: 'Radio' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Phone, 2 unread' })).toBeInTheDocument();
+  });
+
+  it('answers a click once', () => {
+    const onPress = vi.fn();
+    render(<QuickMenu shown={['map']} actions={actionsWith({ map: { onPress } })} />);
+    const button = screen.getByRole('button', { name: 'Map' });
+    fireEvent.pointerUp(button, { pointerType: 'mouse' });
+    fireEvent.click(button);
+    expect(onPress).toHaveBeenCalledExactlyOnceWith(button);
+  });
+});

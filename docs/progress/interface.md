@@ -86,6 +86,8 @@ Part of the [progress folder](README.md).
   top-right corner holds the game menu
   (2026-10-31, `GameMenu.tsx`). The menu has Map,
   Vehicles, Phone and Inspect at its top, then sections that open one at a time (2026-12-24).
+  Under the menu button stand the quick buttons the player has switched on in the menu's
+  On-screen buttons section (2026-12-25, `QuickMenu.tsx`, listed in `src/game/quickMenu.ts`).
   On a touch screen it replaces the action bar. Touch controls show only what does
   something now: the interact button only while E would, named by its prompt. The look
   pad covers the whole screen under every other piece of HUD; it was the right half, on

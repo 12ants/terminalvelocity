@@ -8,10 +8,11 @@ import { Icon, type IconName } from '@/ui/components/Icon';
 import { RadioPanel, type RadioControls } from '@/ui/components/RadioPanel';
 import { SaveSlots } from '@/ui/components/SaveSlots';
 import type { SavedGame } from '@/game/saveGame';
+import { QUICK_MENU_ENTRIES, type QuickMenuId } from '@/game/quickMenu';
 import type { ChatMessage, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
 
-type Section = 'travel' | 'camera' | 'character' | 'multiplayer' | 'saves' | 'more';
+type Section = 'travel' | 'camera' | 'character' | 'multiplayer' | 'saves' | 'quick' | 'more';
 
 interface GameMenuProps {
   radio: RadioControls;
@@ -46,6 +47,9 @@ interface GameMenuProps {
   onLoadGame: (slot: number) => void;
   autosave: SavedGame | null;
   onLoadAutosave: () => void;
+  /** The buttons kept on screen (QuickMenu.tsx), and switching one on or off. */
+  quickMenu: readonly QuickMenuId[];
+  onQuickMenu: (id: QuickMenuId, shown: boolean) => void;
   onSettings: () => void;
   /** Records a minute of play and gives a report on how fast it ran (SpeedTest.tsx). */
   onSpeedTest: () => void;
@@ -198,6 +202,27 @@ export function GameMenu(props: GameMenuProps) {
       {/* At the top level rather than in a section: the one thing in here a player reaches
           for mid-ride. */}
       <RadioPanel {...props.radio} />
+      {section('quick', 'grid', 'On-screen buttons', (
+        <>
+          <p className="game-menu-note">Switch on what you want one press away while you play.</p>
+          {QUICK_MENU_ENTRIES.filter((entry) => !entry.needsPhone || props.onPhone).map(({ id, label, icon, when }) => (
+            <label key={id} className="game-menu-item game-menu-switch">
+              <Icon name={icon} size={15} />
+              <span className="game-menu-label">
+                {label}
+                {when ? <small>{when}</small> : null}
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={label}
+                checked={props.quickMenu.includes(id)}
+                onChange={(event) => props.onQuickMenu(id, event.target.checked)}
+              />
+            </label>
+          ))}
+        </>
+      ))}
       <Item icon="settings" label="Settings" onClick={props.onSettings} />
       {/* Restarting is in here, two presses down, so a stray one on the way to Settings does
           not drop the session. */}
