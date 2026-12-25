@@ -30,6 +30,9 @@ Camera held on a wood in Nacka while the player walked up to it from 150 m: befo
 were shrunken at first and grew; after, the trees are the same in every picture.
 Unit tests cover "drawn once, before and after the near trees come".
 
+`tsc` clean, ESLint 0 errors, Vitest 4,849 passed and 3 skipped, Playwright `@lean` 12 passed.
+The full Playwright suite was not run.
+
 ## Left
 
 Past the near set's reach (50 m beyond the props' edge) far woods are still thinned, trees
