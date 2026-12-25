@@ -2559,8 +2559,8 @@ describe('Three.js world geometry', () => {
       }
       if (mesh.name === 'world:street-lights:halos') continue;
       // A shadow decal is itself a darkening laid on the ground: nothing casts or receives
-      // on it (lightShadows.ts).
-      if (mesh.name.startsWith('world:light-shadows:')) {
+      // on it (lightShadows.ts, footShade.ts).
+      if (mesh.name.startsWith('world:light-shadows:') || mesh.name === 'world:foot-shade') {
         expect([mesh.name, mesh.castShadow, mesh.receiveShadow]).toEqual([mesh.name, false, false]);
         continue;
       }
@@ -2596,8 +2596,9 @@ describe('Three.js world geometry', () => {
 
     const shaderMaterials: THREE.ShaderMaterial[] = [];
     scene.traverse((object) => {
-      // Not the lamp's halo: night switches it through the lamps' own setNight.
-      if (object instanceof THREE.Mesh && object.material instanceof THREE.ShaderMaterial && object.name !== 'world:street-lights:halos' && !object.name.startsWith('world:light-shadows:')) {
+      // Not the lamp's halo: night switches it through the lamps' own setNight. Nor the shade
+      // at the foot of things, which only takes light away, whatever the light.
+      if (object instanceof THREE.Mesh && object.material instanceof THREE.ShaderMaterial && object.name !== 'world:street-lights:halos' && object.name !== 'world:foot-shade' && !object.name.startsWith('world:light-shadows:')) {
         shaderMaterials.push(object.material);
       }
     });

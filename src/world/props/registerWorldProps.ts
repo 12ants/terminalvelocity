@@ -239,6 +239,8 @@ export function mappedObjectProps(
   return props;
 }
 
+export const parkedCarColliders = (): Collider[] => [collider(box(2.12, 0.72, 0.9), new THREE.Vector3(0, 0.72, 0))];
+
 /** Static collision frames for instanced parked sedans within PROP_REGISTRATION_RADIUS. */
 export function parkedCarProps(
   group: THREE.Object3D,
@@ -254,7 +256,7 @@ export function parkedCarProps(
     z: car.z,
     // createParkedCarInstances rotates local +X to (cos(yaw), sin(yaw)) via -car.yaw around +Y.
     yaw: -car.yaw,
-    colliders: [collider(box(2.12, 0.72, 0.9), new THREE.Vector3(0, 0.72, 0))],
+    colliders: parkedCarColliders(),
   } : null);
 }
 
