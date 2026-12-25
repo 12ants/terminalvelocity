@@ -225,8 +225,9 @@ a `logs/` entry.
     on a GPU; FXAA's edge thresholds were not tuned beyond the reference values.
 
 - Twelve places photographed (2026-12-23, `docs/logs/2026-12-23-clean-walls.md`), seen and left:
-  - **Woods have a bare floor**: single trees on plain green. Undergrowth, stones or a darker
-    ground under the crowns would tie them together.
+  - ~~**Woods have a bare floor.**~~ Done 2026-12-25 (`logs/2026-12-25-denser-woods.md`): bushes
+    between the trunks and a darker ground. Still open: stones, fallen trunks, and bushes along
+    a wood's edge rather than only at its trees.
   - **Wide yards are one flat colour** (City Hall's court, part of Globen's): the map gives them
     no pedestrian area, or one on a structure. The mapped squares are paved since 2026-12-23
     (`docs/logs/2026-12-23-paved-squares.md`), still with no furniture of their own.

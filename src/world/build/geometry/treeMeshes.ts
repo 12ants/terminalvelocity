@@ -1,18 +1,18 @@
 /**
  * The trees, as instances. Near the player a tree is a trunk, a crown of its form
  * (vegetation.ts' TreeForm) and a patch of shade round its roots, each modelled once and
- * turned, squashed, leant and coloured per tree. Past that it is some ten triangles in one
+ * turned, squashed, leant and coloured per tree. Past that it is under ten triangles in one
  * piece (createFarTreeInstances), so a wood reads as a wood out to the haze. A crown is modelled inside the unit outline its form has in TREE_CROWN_SHAPES,
  * since the lamps, the pavement and the camera measure trees by that outline and a bough
  * past it would hang in what they had found clear.
  */
 import * as THREE from 'three';
 
-import { FOLIAGE_MUTING, muteColor } from '@/world/mutedPalette';
+import { FOLIAGE_MUTING, muteColor, type Muting } from '@/world/mutedPalette';
 import { applyGroundShadePull } from '@/world/render/depthBias';
 import { currentRegion, type Region } from '@/world/region';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
-import { TREE_CROWN_SHAPES, treeFormOf, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
+import { TREE_CROWN_SHAPES, treeFormOf, type Bush, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
 /** Multi-stop foliage palettes, mixed per instance by a tree's own `tint` so a stand
  * reads as a mix of ages rather than one repeated model. Lighter than the needles they
@@ -53,19 +53,33 @@ const TRUNK_REACH: Readonly<Record<TreeForm, number>> = {
   spruce: 0.3, pine: 0.86, broadleaf: 0.64, birch: 0.8, palm: 0.85, cypress: 0.4, umbrella: 0.84,
 };
 
-function samplePalette(
-  palette: readonly number[],
-  t: number,
-  out: THREE.Color,
-  scratchA: THREE.Color,
-  scratchB: THREE.Color,
-): THREE.Color {
-  const scaled = Math.max(0, Math.min(1, t)) * (palette.length - 1);
-  const index = Math.min(palette.length - 2, Math.floor(scaled));
-  scratchA.setHex(palette[index]);
-  scratchB.setHex(palette[index + 1]);
-  return out.copy(scratchA).lerp(scratchB, scaled - index);
+/** Colours a palette is worked out in ahead. Muting one goes to sRGB and back, which was most
+ * of what building a cell of a thousand trees took. */
+const PALETTE_STEPS = 64;
+const sampledPalettes = new Map<readonly number[], Float32Array>();
+
+function samplePalette(palette: readonly number[], muting: Muting | null): Float32Array {
+  let sampled = sampledPalettes.get(palette);
+  if (sampled) return sampled;
+  sampled = new Float32Array(PALETTE_STEPS * 3);
+  const color = new THREE.Color();
+  const to = new THREE.Color();
+  for (let step = 0; step < PALETTE_STEPS; step += 1) {
+    const scaled = (step / (PALETTE_STEPS - 1)) * (palette.length - 1);
+    const index = Math.min(palette.length - 2, Math.floor(scaled));
+    color.setHex(palette[index]).lerp(to.setHex(palette[index + 1]), scaled - index);
+    if (muting) muteColor(color, muting);
+    color.toArray(sampled, step * 3);
+  }
+  sampledPalettes.set(palette, sampled);
+  return sampled;
 }
+
+/** The colour `t` (0..1) of the way along a palette. */
+function paletteColor(sampled: Float32Array, t: number, out: THREE.Color): THREE.Color {
+  return out.fromArray(sampled, Math.round(Math.max(0, Math.min(1, t)) * (PALETTE_STEPS - 1)) * 3);
+}
+const foliagePalette = (form: TreeForm): Float32Array => samplePalette(foliageOf(form), FOLIAGE_MUTING);
 
 /** Deterministic 0..1 hash from two tree scalars so per-instance variation needs no extra fields. */
 function treeHash(a: number, b: number, salt: number): number {
@@ -400,10 +414,14 @@ function createRootShade(): THREE.BufferGeometry {
   return geometry;
 }
 
+export const ROOT_SHADE_NAME = 'world:root-shade';
+export const UNDERGROWTH_NAME = 'world:undergrowth';
+
 export interface TreeMaterials {
   crown: THREE.Material;
   trunk: THREE.Material;
   roots: THREE.Material;
+  undergrowth: THREE.Material;
   far: THREE.Material;
 }
 
@@ -417,6 +435,7 @@ export function createTreeMaterials(): TreeMaterials {
     roots: applyGroundShadePull(new THREE.MeshBasicMaterial({
       color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false,
     })),
+    undergrowth: new THREE.MeshLambertMaterial({ vertexColors: true }),
     far: new THREE.MeshLambertMaterial({ vertexColors: true }),
   };
 }
@@ -433,8 +452,6 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
   const euler = new THREE.Euler();
   const scale = new THREE.Vector3();
   const color = new THREE.Color();
-  const from = new THREE.Color();
-  const to = new THREE.Color();
 
   const batch = (name: string, geometry: THREE.BufferGeometry, material: THREE.Material, count: number) => {
     const mesh = new THREE.InstancedMesh(geometry, material, count);
@@ -454,7 +471,7 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
     if (!stand.length) continue;
     const crowns = batch(form, crownGeometry(form), materials.crown, stand.length);
     const shape = TREE_CROWN_SHAPES[form];
-    const foliage = foliageOf(form);
+    const foliage = foliagePalette(form);
     stand.forEach((tree, index) => {
       // Never past 1 across: a crown inside tree.radius cannot intrude on a lamp's clearance.
       scale.set(
@@ -467,7 +484,7 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
       position.set(0, tree.height * shape.base, 0).applyQuaternion(quaternion);
       position.set(position.x + tree.x, position.y + tree.y, position.z + tree.z);
       crowns.setMatrixAt(index, matrix.compose(position, quaternion, scale));
-      crowns.setColorAt(index, muteColor(samplePalette(foliage, tree.tint, color, from, to), FOLIAGE_MUTING));
+      crowns.setColorAt(index, paletteColor(foliage, tree.tint, color));
     });
     if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   }
@@ -479,7 +496,7 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
     scale.set(radius, tree.height * TRUNK_REACH[form], radius);
     position.set(tree.x, tree.y, tree.z);
     trunks.setMatrixAt(index, matrix.compose(position, treeTurn(tree, euler, quaternion), scale));
-    trunks.setColorAt(index, samplePalette(BARK[form], treeHash(tree.tint, tree.yaw, 6), color, from, to));
+    trunks.setColorAt(index, paletteColor(samplePalette(BARK[form], null), treeHash(tree.tint, tree.yaw, 6), color));
   });
   if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
   return group;
@@ -488,7 +505,7 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
 /** The shade round the roots of `trees`, as one draw for all of them. */
 export function createRootShadeInstances(trees: readonly TreePlacement[], material: THREE.Material): THREE.InstancedMesh {
   const roots = new THREE.InstancedMesh(createRootShade(), material, trees.length);
-  roots.name = 'world:root-shade';
+  roots.name = ROOT_SHADE_NAME;
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const quaternion = new THREE.Quaternion();
@@ -507,21 +524,86 @@ export function createRootShadeInstances(trees: readonly TreePlacement[], materi
   return roots;
 }
 
-/** What a tree is from afar: a cone or a ball on a stick, the ball low or high up. */
-type FarShape = 'cone' | 'round' | 'high';
+/** Young spruce and juniper: darker than the crowns, whose shade they stand in. */
+const UNDERGROWTH: readonly number[] = [0x2f4a30, 0x36533a, 0x415f3a, 0x52683c];
+
+/** Three young spruces from one spot, the tallest a metre high, in twelve triangles with
+ * their corners shared: one closed mound read as a boulder. Their feet go under the ground,
+ * which on a slope is not where their tree's says it is. */
+function createBush(): THREE.BufferGeometry {
+  const sides = 4;
+  const position: number[] = [];
+  const normal: number[] = [];
+  const color: number[] = [];
+  const index: number[] = [];
+  const corner = (x: number, y: number, z: number, out: readonly [number, number], shade: number): number => {
+    _out.set(out[0], 0.55, out[1]).normalize();
+    position.push(x, y, z);
+    normal.push(_out.x, _out.y, _out.z);
+    color.push(shade, Math.min(1, shade * 1.04), shade * 0.96);
+    return position.length / 3 - 1;
+  };
+  for (const [height, wide, x, z] of [[1, 0.62, -0.12, 0.1], [0.72, 0.52, 0.42, -0.22], [0.5, 0.48, -0.24, -0.48]] as const) {
+    const tip = corner(x * 1.15, height, z * 1.15, [0, 0], 1);
+    const rim = Array.from({ length: sides }, (_value, side) => {
+      const angle = ((side + height) / sides) * Math.PI * 2;
+      const out = wide * (1 - 0.3 * treeHash(side, height, 23));
+      return corner(x + Math.cos(angle) * out, -0.12, z + Math.sin(angle) * out, [Math.cos(angle), Math.sin(angle)], 0.4);
+    });
+    rim.forEach((at, side) => index.push(tip, rim[(side + 1) % sides], at));
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  geometry.setIndex(index);
+  return geometry;
+}
+
+/** The low growth of a wood, as one draw for all of it. */
+export function createUndergrowthInstances(bushes: readonly Bush[], material: THREE.Material): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(createBush(), material, bushes.length);
+  mesh.name = UNDERGROWTH_NAME;
+  mesh.receiveShadow = true;
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const color = new THREE.Color();
+  const palette = samplePalette(UNDERGROWTH, FOLIAGE_MUTING);
+  bushes.forEach((bush, index) => {
+    position.set(bush.x, bush.y, bush.z);
+    quaternion.setFromAxisAngle(up, bush.yaw);
+    mesh.setMatrixAt(index, matrix.compose(position, quaternion, scale.set(bush.radius, bush.height, bush.radius)));
+    mesh.setColorAt(index, paletteColor(palette, bush.tint, color));
+  });
+  return mesh;
+}
+
+/** What a tree is from afar: a cone, a ball on a stick, the ball low or high up, or one of a
+ * wood's many crowns with nothing to see beneath them. */
+type FarShape = 'cone' | 'round' | 'high' | 'stand';
 const FAR_SHAPE: Readonly<Record<TreeForm, FarShape>> = {
   spruce: 'cone', cypress: 'cone', broadleaf: 'round', birch: 'round', pine: 'high', palm: 'high', umbrella: 'high',
 };
+const farShapeOf = (tree: TreePlacement): FarShape => {
+  const shape = FAR_SHAPE[treeFormOf(tree)];
+  return tree.stand && shape !== 'cone' ? 'stand' : shape;
+};
 /** Where each shape's crown starts, is widest and ends, over the tree's height. */
 const FAR_CROWN: Readonly<Record<FarShape, readonly [foot: number, girth: number, top: number]>> = {
-  cone: [0.16, 0.3, 0.98], round: [0.4, 0.66, 0.96], high: [0.56, 0.76, 0.99],
+  cone: [0.06, 0.3, 0.98], round: [0.4, 0.66, 0.96], high: [0.56, 0.76, 0.99], stand: [0.02, 0.6, 0.97],
 };
+/** The shapes on a trunk one can see. A spruce's skirt and a wood's own shade hide the rest's. */
+const FAR_TRUNKED: ReadonlySet<FarShape> = new Set(['round', 'high']);
 /**
- * A whole tree in eight or twelve triangles, a metre high and one in radius, its trunk three
- * slivers of them. From where the near trees end a crown is a dozen pixels across, and there
- * are thousands: so the corners are shared, shaded round, which is a third of the vertices
- * facets take, and a crown has no underside, which nobody is near enough to stand beneath.
- * A round one takes two rings: with one it was a kite on a string.
+ * A whole tree in five to twelve triangles, a metre high and one in radius. From where the
+ * near trees end a crown is a dozen pixels across, and there are thousands: so the corners
+ * are shared, shaded round, which is a third of the vertices facets take, a crown has no
+ * underside, which nobody is near enough to stand beneath, and only the shapes that stand
+ * clear of the ground have a trunk, three slivers of it. A round one takes two rings: with
+ * one it was a kite on a string.
  */
 function createFarTree(shape: FarShape): THREE.BufferGeometry {
   const [foot, girth, top] = FAR_CROWN[shape];
@@ -547,16 +629,20 @@ function createFarTree(shape: FarShape): THREE.BufferGeometry {
     const rim = ring(sides, foot, 0.96, 0, 0.52);
     rim.forEach((at, side) => index.push(crownTop, rim[(side + 1) % sides], at));
   } else {
-    const low = ring(sides, foot + (girth - foot) * 0.35, 0.96, 0, 0.42);
-    const high = ring(sides, girth + (top - girth) * 0.4, 0.96, 0.5, 0.67);
+    // A wood's is an egg on its end: as wide above as the rest, a row of them was a hedge.
+    const closed = shape === 'stand';
+    const low = ring(sides, foot + (girth - foot) * 0.35, closed ? 0.86 : 0.96, 0, closed ? 0.36 : 0.42);
+    const high = ring(sides, girth + (top - girth) * 0.4, closed ? 0.74 : 0.96, 0.5, 0.67);
     low.forEach((at, side) => {
       const after = (side + 1) % sides;
       index.push(at, high[side], low[after], low[after], high[side], high[after], crownTop, high[after], high[side]);
     });
   }
-  const trunkTop = corner([0, girth, 0], 0, 0.3);
-  const trunk = ring(3, 0, 0.1, 0, 0.3);
-  trunk.forEach((at, side) => index.push(trunkTop, trunk[(side + 1) % 3], at));
+  if (FAR_TRUNKED.has(shape)) {
+    const trunkTop = corner([0, girth, 0], 0, 0.3);
+    const trunk = ring(3, 0, 0.1, 0, 0.3);
+    trunk.forEach((at, side) => index.push(trunkTop, trunk[(side + 1) % 3], at));
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
@@ -574,7 +660,7 @@ export function createFarTreeInstances(trees: readonly TreePlacement[], material
   group.name = 'world:far-trees';
   const stands = new Map<FarShape, TreePlacement[]>();
   for (const tree of trees) {
-    const shape = FAR_SHAPE[treeFormOf(tree)];
+    const shape = farShapeOf(tree);
     const stand = stands.get(shape);
     if (stand) stand.push(tree);
     else stands.set(shape, [tree]);
@@ -585,8 +671,6 @@ export function createFarTreeInstances(trees: readonly TreePlacement[], material
   const euler = new THREE.Euler();
   const scale = new THREE.Vector3();
   const color = new THREE.Color();
-  const from = new THREE.Color();
-  const to = new THREE.Color();
   for (const [shape, stand] of stands) {
     let model = modelledFar.get(shape);
     if (!model) modelledFar.set(shape, model = createFarTree(shape));
@@ -595,7 +679,7 @@ export function createFarTreeInstances(trees: readonly TreePlacement[], material
     stand.forEach((tree, index) => {
       position.set(tree.x, tree.y, tree.z);
       mesh.setMatrixAt(index, matrix.compose(position, treeTurn(tree, euler, quaternion), scale.set(tree.radius, tree.height, tree.radius)));
-      mesh.setColorAt(index, muteColor(samplePalette(foliageOf(treeFormOf(tree)), tree.tint, color, from, to), FOLIAGE_MUTING));
+      mesh.setColorAt(index, paletteColor(foliagePalette(treeFormOf(tree)), tree.tint, color));
     });
     group.add(mesh);
   }
