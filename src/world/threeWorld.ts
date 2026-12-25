@@ -27,6 +27,7 @@ import { pavementTapersJob } from '@/world/roads/pavementTapers';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
 import { widthTapersJob } from '@/world/roads/widthTapers';
+import { gravelEdges } from '@/world/roads/gravelEdges';
 import { GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
 import { deckGutters } from '@/world/roads/deckEdges';
@@ -185,7 +186,7 @@ import {
   type TunnelMaterialKind,
 } from '@/world/roads/tunnelGeometry';
 import { createGroundCuts, openGroundJob, planeToWorld, subtractCutsFromArea, subtractCutsJob, trianglesOver, type GroundCuts } from '@/world/terrain/groundCuts';
-import { differenceToPolygons, offsetPaths, ringsToPaths, unionPaths, type Box } from '@/world/roads/polygonOps';
+import { differenceToPolygons, offsetPaths, ringsToPaths, unionPaths, type Box, type Polygon } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
 import { applyFogCull, fogCullEntry, fogOpaqueDepth, instancesFogCullEntry, type FineLayer, type FogCullEntry, type TunnelMouth } from '@/world/render/fogCull';
 import { fixTransforms } from '@/world/render/stillTransforms';
@@ -4552,9 +4553,16 @@ export function createThreeWorld(
         heightAt: (x, z) => roadReliefGradeAtXZ(x, z, base, relief),
         contoursIn: (box) => reliefContoursIn(box, relief, base - ROAD_TERRAIN_CLEARANCE),
       });
-      const surfaceLayers = [
+      // Gravel thins out toward its edges, so it is cut along where it starts to as well.
+      const gravel = gravelEdges([...surfaceWays, ...doorPaving]);
+      yield;
+      const pathGround = groundFor(ROAD_BASE_ELEVATION);
+      const surfaceLayers: Array<{
+        name: string; kind: string; polygonsOf: (tile: SurfaceTile) => Polygon[]; ground: SurfaceGround; outAt?: (x: number, z: number) => number;
+      }> = [
         {
-          name: 'paths', kind: 'path', polygonsOf: (tile: SurfaceTile) => tile.gravel, ground: groundFor(ROAD_BASE_ELEVATION),
+          name: 'paths', kind: 'path', polygonsOf: (tile: SurfaceTile) => tile.gravel, outAt: gravel.outAt,
+          ground: { ...pathGround, contoursIn: (box) => [...pathGround.contoursIn(box), ...gravel.coresIn(box)] },
         },
         {
           name: 'carriageway', kind: 'residential', polygonsOf: (tile: SurfaceTile) => tile.carriageway, ground: groundFor(CARRIAGEWAY_BASE_ELEVATION),
@@ -4584,7 +4592,7 @@ export function createThreeWorld(
             parts.push(yield* tileTrianglesJob(tile, layer.name, polygons, layer.ground, terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief)));
             yield;
           }
-          let geometry = parts.length ? surfaceGeometry(mergedTriangles(parts)) : null;
+          let geometry = parts.length ? surfaceGeometry(mergedTriangles(parts), layer.outAt) : null;
           if (!geometry) continue;
           if (relief.elevation) {
             const draped = yield* drapeOnLatticeJob(geometry, relief.elevation, { absolute: false, within });
