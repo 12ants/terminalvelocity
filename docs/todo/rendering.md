@@ -192,6 +192,8 @@ a `logs/` entry.
   - **A tunnel approach dips into the junction it climbs out to**: at Slussen's portal the
     dig is 0.6 m down at the junction node, and the streets meeting there dip with it.
 - Forest roads that blend (2026-12-25, `logs/2026-12-25-forest-roads-that-blend.md`).
+- A shade at every foot (2026-12-25, `logs/2026-12-25-a-shade-at-every-foot.md`). Open: goals on
+  pitches, swimming pools and doorsteps have none.
   - **Asphalt ends in a clean line over the gravel it meets**: gravel is dragged out onto it.
   - **`track` ways have no ruts**: the markings leave the path family out.
 - Ground that blends (2026-12-24, `logs/2026-12-24-ground-that-blends.md`).

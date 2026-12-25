@@ -66,10 +66,11 @@ import {
 } from '@/world/render/renderOptions';
 import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
-import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
+import { generateStreetLightsJob, STREET_LAMP_SPACING, LAMP_SHAPES, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, createStreetLightMaterials, LAMP_HALOS_NAME, type StreetLightBatch } from '@/world/props/streetLightMeshes';
 import { groupIntoCells, hashMix, hashString, propCellDistanceSq, propCellOf, type PropCell } from '@/world/props/propCells';
 import { createNearTrees } from '@/world/props/nearTrees';
+import { streetLightColliders } from '@/world/props/propProfiles';
 import { createPropCellLayer } from '@/world/props/propCellLayer';
 import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from '@/world/roads/bridgeColliders';
 import {
@@ -100,6 +101,7 @@ import {
   type TrafficSignal,
 } from '@/world/roads/trafficLights';
 import { createTrafficLights, type TrafficLightBatch } from '@/world/roads/trafficLightMeshes';
+import { createFootShade, createFootShadeMaterial, planPropShade, planWallShadeJob, setFootShadeReach, type FootedProp, type FootPatch } from '@/world/props/footShade';
 import { createMastShadows, planMastShadows, type MastShadowBatch } from '@/world/props/mastShadows';
 import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
@@ -133,6 +135,7 @@ import {
   mailboxProps,
   noSignProps,
   mappedObjectProps,
+  parkedCarColliders,
   parkedCarProps,
   placedIds,
   playgroundEquipmentProps,
@@ -1492,6 +1495,8 @@ interface StreetBuild {
   /** The car parks' cars, placed so that nothing else is put there, while they are held
    * back (setParkedCarsHeld). */
   heldCars: ParkedCarPlacement[];
+  /** The shade under those, which would lie there with no car over it. */
+  heldCarShade: FootPatch[];
   treeCrowns: CrownIndex | null;
   /** The raised pavements this build drew (pavements.ts), stood on like the doorsteps. */
   pavements: PavementIndex | null;
@@ -1586,6 +1591,7 @@ const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number
     busStops: null,
     props: [],
     heldCars: [],
+    heldCarShade: [],
     treeCrowns: null,
     pavements: null,
     lamps: [],
@@ -1745,8 +1751,10 @@ export function createThreeWorld(
    * the near ones are still to come: a wood is there with the ground it grows on. */
   const farTreeFade = createLodFadeUniforms();
   let farTreesAlone = false;
+  const footShadeMaterial = createFootShadeMaterial();
   const syncPropLodFade = () => {
     setLodFade(propLodFade, anchorX, anchorZ, effective.propDistance);
+    setFootShadeReach(footShadeMaterial, effective.propDistance);
     setLodFade(farTreeFade, anchorX, anchorZ, farTreesAlone ? null : effective.propDistance);
   };
   syncPropLodFade();
@@ -1953,7 +1961,7 @@ export function createThreeWorld(
   // leaves a material that is in the fade already alone.
   for (const material of [treeMaterials.crown, treeMaterials.trunk, treeMaterials.low, treeMaterials.roots, treeMaterials.undergrowth]) withLodFade(material, propLodFade, 'near', true);
   withLodFade(treeMaterials.far, farTreeFade, 'far', true);
-  const streetMaterials = [...Object.values(treeMaterials), ...Object.values(lampMaterials.materials), ...Object.values(railingMaterials), pierMaterial];
+  const streetMaterials = [footShadeMaterial, ...Object.values(treeMaterials), ...Object.values(lampMaterials.materials), ...Object.values(railingMaterials), pierMaterial];
   for (const material of streetMaterials) sharedMaterials.add(material);
   const lampCells = createPropCellLayer<LampPlacement, StreetLightBatch>({
     parent: propCellGroup,
@@ -2821,7 +2829,13 @@ export function createThreeWorld(
     fixTransforms(group);
     street.target.add(group);
     revealFade.reveal(group);
-    streetProps = streetProps.concat(parkedCarProps(group, street.heldCars, street.anchor.x, street.anchor.z));
+    const cars = parkedCarProps(group, street.heldCars, street.anchor.x, street.anchor.z);
+    const shade = createFootShade(street.heldCarShade, footShadeMaterial, street.anchor.x, street.anchor.z);
+    if (shade) {
+      fixTransforms(shade);
+      street.target.add(shade);
+    }
+    streetProps = streetProps.concat(cars);
     cellPropsVersion = -1;
     refreshProps();
     revision += 1;
@@ -5816,6 +5830,30 @@ export function createThreeWorld(
         applyLodFade(street.neonSigns.group, propLodFade);
         target.add(street.neonSigns.group);
       }
+    }
+    if (options.streetFurniture) {
+      yield;
+      // After everything that stands on the ground, the lamps' cells among it, which are only
+      // built on commit.
+      const footed: FootedProp[] = street.props.concat();
+      for (const lamp of placedLamps) {
+        footed.push({
+          kind: 'street-light', position: new THREE.Vector3(lamp.x, lamp.y, lamp.z), yaw: lamp.yaw,
+          colliders: streetLightColliders(LAMP_SHAPES[lamp.style].poleHeight),
+        });
+      }
+      const near = footed.filter(({ position }) => (position.x - atX) ** 2 + (position.z - atZ) ** 2 <= propReachSq);
+      const patches = planPropShade(near, streetGroundAt);
+      street.heldCarShade = planPropShade(street.heldCars.map((car) => ({
+        kind: 'fountain', position: new THREE.Vector3(car.x, car.y, car.z), yaw: -car.yaw, colliders: parkedCarColliders(),
+      })), streetGroundAt);
+      yield;
+      const walls = yield* planWallShadeJob(
+        data.buildings, atX, atZ, propBuildRadius, streetGroundAt, (x, z) => !isInAnyWater(x, z, data.water),
+      );
+      yield;
+      const shade = createFootShade(patches.concat(walls), footShadeMaterial, atX, atZ);
+      if (shade) target.add(shade);
     }
     // Last, because it bakes what every stage above placed: the lamps' pools, plus the
     // shelters' tubes and the neon spill where those were built. With the Lamp light setting
