@@ -324,9 +324,9 @@ export function TouchControls({
     </button>
   ) : null;
 
-  // On foot: the weapon button names what is in hand (ARM when nothing is), and FIRE is up
+  // On foot and in the saddle: the weapon button names what is in hand (ARM when nothing is), and FIRE is up
   // while something is. Not for the blob, which has no hands.
-  const armed = mode === 'foot' && !freecam;
+  const armed = (mode === 'foot' || mode === 'horse') && !freecam;
   const weaponButton = armed && onCycleWeapon ? (
     <button type="button" className="touch-button" aria-label="Change weapon" onClick={onCycleWeapon}>
       {weapon ? WEAPONS[weapon].label : 'ARM'}

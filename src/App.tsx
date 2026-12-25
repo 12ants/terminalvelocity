@@ -1167,9 +1167,9 @@ export default function App() {
       // be doing on an unlit street.
       if (key === 't' && hasPhoneRef.current) setPhoneOpen((open) => !open);
       if (key === 'f' && hasPhoneRef.current) setFlashlight((on) => !on);
-      // 1, 2, 3: crowbar, pistol, shotgun, or put away the one in hand. On foot only, which
-      // also keeps them off the driver's 1 and 2 (DriverDialogue), asked aboard the bus.
-      if ((key === '1' || key === '2' || key === '3') && modeRef.current === 'foot') {
+      // 1, 2, 3: crowbar, pistol, shotgun, or put away the one in hand. On foot or horseback
+      // only, which also keeps them off the driver's 1 and 2 (DriverDialogue), asked aboard the bus.
+      if ((key === '1' || key === '2' || key === '3') && (modeRef.current === 'foot' || modeRef.current === 'horse')) {
         runtimeRef.current?.selectWeapon(WEAPON_ORDER[Number(key) - 1]);
       }
       // L: switches the active vehicle's headlights off or on.
@@ -1524,11 +1524,11 @@ export default function App() {
             runtimeRef.current?.setBlobPointer(event.clientX, event.clientY);
             return;
           }
-          // On foot the left button is the trigger as well as the look drag: held, it fires
+          // On foot and on horseback the left button is the trigger as well as the look drag: held, it fires
           // with whatever is in hand while the drag aims. The runtime ignores it unarmed.
           // Not while a menu is up, where a click on the view closes it: R still fires. Nor with
           // the inspector out, where it is a question.
-          if (mode === 'foot' && event.button === 0 && !panelOpen && !inspectorEnabled) runtimeRef.current?.setTrigger(true);
+          if ((mode === 'foot' || mode === 'horse') && event.button === 0 && !panelOpen && !inspectorEnabled) runtimeRef.current?.setTrigger(true);
           lookDragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
         onPointerUp={(event) => {

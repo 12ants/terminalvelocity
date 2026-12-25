@@ -31,9 +31,9 @@ anything finished moves to [`progress/`](../progress/README.md) and gets a `logs
     the first world is ready about 0.3 s sooner
     ([log](../logs/2026-12-22-start-area-preload.md)).
   - ~~GLBs go over the wire uncompressed~~: the boxman and the gta vehicles are meshopt and
-    WebP since 2026-11-29 (2.3 MB to 0.6 MB, `scripts/compress-models.mjs`). Left: the horse
-    and the blob (both off), and `horse.glb` has a loader of its own without the meshopt
-    decoder, so it needs `gltfLoader()` first.
+    WebP since 2026-11-29 (2.3 MB to 0.6 MB, `scripts/compress-models.mjs`). The horse
+    is 52 KB as `scripts/rig-horse.mjs` writes it and loads through the shared `gltfLoader()`.
+    Left: the blob (off).
   - `renderer.compileAsync` for the warm-up, judged on a hardware capture only.
   - ~~The precomputed area is still parsed on the main thread (31-49 ms in Node here).~~
     Done 2026-12-01: `areaManifestCache.ts` parses `/worldcache/areas/*.json` in the

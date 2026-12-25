@@ -14,7 +14,8 @@ Ordered roughly by what a room of friends would ask for first.
   went with it. A new one needs the secret in CI, or a fake service.
 - **Remaining vehicle models for remote players.** Sedans, helicopters, airplanes and
   winnebagos are drawn as their models (static: no spinning rotors, wheels, doors). The
-  walking-pace car, bus, train and horse are still tinted boxes.
+  walking-pace car, bus, train and horse are still tinted boxes, so a rider looks like a box
+  too: the horse's gait and the rider's pose would both follow from its speed.
 - **Character choice and pose.** A remote walker is always the default boxman, with idle,
   run and sprint picked from its speed: not the character the player chose, and no jump,
   climb, swim, ball or blob form.

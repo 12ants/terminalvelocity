@@ -18,13 +18,15 @@
  */
 
 import { HORSE } from '@/game/gameplayConfig';
+import { DISMOUNT_SECONDS, MOUNT_SECONDS } from '@/game/player/riderPose';
 
 export type HorseGait = 'stand' | 'walk' | 'trot' | 'canter';
-type HorseMode = 'idle' | 'mounted';
+/** 'mounting' and 'dismounting' are the rider on the way up or down: the horse stands, and
+ * nothing steers it. */
+type HorseMode = 'idle' | 'mounting' | 'mounted' | 'dismounting';
 
-/** Metres per second at each gait. Speed comes from which gait the rider has chosen, not
- * from a throttle blended against a top speed the way the car works — a horse does not
- * have intermediate speeds within a gait the way an engine has intermediate RPM. */
+/** Metres per second at each gait. The rider picks a gait, not a speed, and the horse gets
+ * to it and stays there; how it gets there is `speed`, below. */
 export const GAIT_SPEED_MPS: Record<HorseGait, number> = HORSE.gaitSpeedMps;
 
 /** How fast heading turns at speed, radians/second — a horse steers by leaning and does
@@ -42,7 +44,21 @@ export interface HorseState {
   z: number;
   y: number;
   heading: number;
+  /** Ground speed, m/s: on its way to the gait's own, so a horse takes a few strides to
+   * break into a canter and a few to pull up out of one. */
+  speed: number;
+  /** Seconds into getting on or off. */
+  moving: number;
+  /** Which side that is from: 1 the horse's left, -1 its right. */
+  side: 1 | -1;
 }
+
+/** m/s² into a faster gait and down out of one. Pulling up is the brisker, being mostly
+ * done for something in the way. */
+const SPEED_UP = 4.5;
+const PULL_UP = 7;
+/** Slower than this, m/s, and a rider can swing down. */
+const DISMOUNT_SPEED = 0.2;
 
 interface HorseInput {
   /** The rider's chosen gait. Only meaningful while mounted. */
@@ -51,8 +67,8 @@ interface HorseInput {
   turn: number;
 }
 
-export function createHorseState(x: number, z: number, heading = 0): HorseState {
-  return { mode: 'idle', gait: 'stand', x, z, y: 0, heading };
+export function createHorseState(x: number, z: number, heading = 0, y = 0): HorseState {
+  return { mode: 'idle', gait: 'stand', x, z, y, heading, speed: 0, moving: 0, side: 1 };
 }
 
 function distanceTo(state: HorseState, point: { x: number; z: number }): number {
@@ -67,24 +83,30 @@ export function canMount(state: HorseState, riderPoint: { x: number; z: number }
 /** Mounts the horse if the rider is in range; otherwise returns the horse unchanged —
  * mirrors the car's enter-vehicle path, which likewise no-ops outside its proximity
  * check rather than teleporting the player to the vehicle. */
-export function mount(state: HorseState, riderPoint: { x: number; z: number }): HorseState {
+export function mount(state: HorseState, riderPoint: { x: number; z: number }, side: 1 | -1 = 1): HorseState {
   if (!canMount(state, riderPoint)) return state;
-  return { ...state, mode: 'mounted', gait: 'stand' };
+  return { ...state, mode: 'mounting', gait: 'stand', speed: 0, moving: 0, side };
 }
 
-/** Dismounts, leaving the horse standing exactly where the ride ended. */
-export function dismount(state: HorseState): HorseState {
-  if (state.mode === 'idle') return state;
-  return { ...state, mode: 'idle', gait: 'stand' };
+/** Starts getting off: the horse pulls up first if it is moving, then stands while the
+ * rider swings down on `side`. Only once settled in the saddle. */
+export function dismount(state: HorseState, side: 1 | -1 = 1): HorseState {
+  if (state.mode !== 'mounted') return state;
+  return { ...state, mode: 'dismounting', gait: 'stand', moving: 0, side };
 }
 
-/**
- * Advances the horse by `dt` seconds. A no-op while unmounted (nothing rides an idle
- * horse). Movement is gait speed along the current heading, heading integrates turn
- * input, and height is re-sampled from `terrainHeightAt` after moving — the same
- * terrain-following contract `terrainHeightAt` gives the car and the on-foot player, so
- * the horse neither floats above a slope nor is buried by one.
- */
+/** Takes the rider off at once, wherever they were: they were moved, not got off. */
+export function release(state: HorseState): HorseState {
+  return state.mode === 'idle' ? state : { ...state, mode: 'idle', gait: 'stand', speed: 0, moving: 0 };
+}
+
+/** How far through getting on or off, 0 to 1. */
+export function moveProgress(state: HorseState): number {
+  if (state.mode === 'mounting') return Math.min(1, state.moving / MOUNT_SECONDS);
+  if (state.mode === 'dismounting') return Math.min(1, state.moving / DISMOUNT_SECONDS);
+  return state.mode === 'mounted' ? 1 : 0;
+}
+
 /**
  * How deep the horse will wade before it refuses, in metres — chest-deep on a horse, and
  * comfortably past anything the shallows of a shelving shore actually hold.
@@ -97,29 +119,52 @@ export function dismount(state: HorseState): HorseState {
  */
 export const HORSE_MAX_WADE_DEPTH = 1;
 
+/**
+ * Advances the horse by `dt` seconds. A no-op while unmounted (nothing rides an idle
+ * horse). Movement is the speed it has got to along its heading, heading integrates turn
+ * input, and height is re-sampled from `terrainHeightAt` after moving, the same
+ * terrain-following contract the car and the on-foot player have, so the horse neither
+ * floats above a slope nor is buried by one. `slide` is where a step to a point really
+ * ends, round whatever stands there.
+ */
 export function stepHorse(
   state: HorseState,
   input: HorseInput,
   dt: number,
   terrainHeightAt: (point: { x: number; z: number }) => number,
   canStandAt: (point: { x: number; z: number }) => boolean = () => true,
+  slide: (point: { x: number; z: number }) => { x: number; z: number } = (point) => point,
 ): HorseState {
-  if (state.mode !== 'mounted') return state;
+  if (state.mode === 'idle') return state;
+  if (state.mode === 'mounting') {
+    const moving = state.moving + dt;
+    return moving >= MOUNT_SECONDS ? { ...state, mode: 'mounted', moving: 0 } : { ...state, moving };
+  }
+  const leaving = state.mode === 'dismounting';
+  if (leaving && state.speed <= DISMOUNT_SPEED) {
+    const moving = state.moving + dt;
+    return moving >= DISMOUNT_SECONDS ? release(state) : { ...state, speed: 0, moving };
+  }
 
-  const heading = state.heading + input.turn * TURN_RATE_RAD_PER_S * dt;
-  const speed = GAIT_SPEED_MPS[input.gait];
-  // forward = (sin(heading), 0, cos(heading)) — same convention terminalVelocityRuntime's bus/car
-  // heading math uses (see BUS_HEADING_TAU callers), so a horse and a car agree on what
-  // heading 0 faces.
-  const wantedX = state.x + Math.sin(heading) * speed * dt;
-  const wantedZ = state.z + Math.cos(heading) * speed * dt;
+  const gait = leaving ? 'stand' : input.gait;
+  const heading = state.heading + (leaving ? 0 : input.turn) * TURN_RATE_RAD_PER_S * dt;
+  const wanted = GAIT_SPEED_MPS[gait];
+  const speed = wanted > state.speed
+    ? Math.min(wanted, state.speed + SPEED_UP * dt)
+    : Math.max(wanted, state.speed - PULL_UP * dt);
+  // forward = (sin(heading), 0, cos(heading)), the convention terminalVelocityRuntime's bus and car
+  // heading math uses, so a horse and a car agree on what heading 0 faces.
+  const reached = speed > 0
+    ? slide({ x: state.x + Math.sin(heading) * speed * dt, z: state.z + Math.cos(heading) * speed * dt })
+    : { x: state.x, z: state.z };
   // Refused ground stops the step but never the turn: a horse held against the water's
   // edge must still be able to turn away from it, and freezing the heading too would
   // leave the rider stuck facing the sea with no way out.
-  const blocked = !canStandAt({ x: wantedX, z: wantedZ });
-  const x = blocked ? state.x : wantedX;
-  const z = blocked ? state.z : wantedZ;
-  const y = terrainHeightAt({ x, z });
-
-  return { mode: 'mounted', gait: input.gait, x, z, y, heading };
+  const blocked = speed > 0 && !canStandAt(reached);
+  const x = blocked ? state.x : reached.x;
+  const z = blocked ? state.z : reached.z;
+  // Up against a wall it is not cantering, whatever is asked of it: the speed is what the
+  // legs are moved by, and they would gallop on the spot.
+  const made = dt > 0 ? Math.max(0, (x - state.x) * Math.sin(heading) + (z - state.z) * Math.cos(heading)) / dt : speed;
+  return { ...state, gait, x, z, y: terrainHeightAt({ x, z }), heading, speed: Math.min(speed, made) };
 }

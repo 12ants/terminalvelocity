@@ -162,7 +162,7 @@ const WEAPON_SCALE = 1.35;
 /** Radians a gun is turned out to the right of straight ahead. */
 const GUN_TURN_OUT = -0.3;
 /** Seconds a crowbar swing takes from over the shoulder to the follow-through. */
-const SWING_SECONDS = 0.28;
+export const SWING_SECONDS = 0.28;
 
 export interface CombatModels {
   /** Everything drawn in the world: added to the scene once. */
@@ -172,6 +172,9 @@ export interface CombatModels {
   /** Muzzle position, in the hand group's frame, of the gun in hand. */
   muzzleLocal(kind: WeaponKind): THREE.Vector3;
   drawEnemies(enemies: readonly Enemy[], now: number): void;
+  /** Holds the weapon at `at` in the walker's frame, pointed `yaw` left and `pitch` up, for
+   * a body whose arm has gone somewhere (a rider's); null puts it back at the walker's side. */
+  hold(at: { x: number; y: number; z: number } | null, yaw?: number, pitch?: number): void;
   /** The weapon in hand, mid-swing or flashing if it has just been used. */
   drawWeapon(kind: WeaponKind | null, now: number, lastAttackAt: number): void;
   addTracer(from: THREE.Vector3, to: THREE.Vector3, now: number): void;
@@ -331,6 +334,10 @@ export function createCombatModels(): CombatModels {
   const scale = new THREE.Vector3();
   const euler = new THREE.Euler();
   const colour = new THREE.Color();
+  let held = false;
+  const heldAt = new THREE.Vector3();
+  let heldYaw = 0;
+  let heldPitch = 0;
 
   return {
     group,
@@ -414,6 +421,14 @@ export function createCombatModels(): CombatModels {
       if (boxes.instanceColor) boxes.instanceColor.needsUpdate = true;
     },
 
+    hold(at, yaw = 0, pitch = 0) {
+      held = at !== null;
+      if (!at) return;
+      heldAt.set(at.x, at.y, at.z);
+      heldYaw = yaw;
+      heldPitch = pitch;
+    },
+
     drawWeapon(kind, now, lastAttackAt) {
       for (const [name, pivot] of Object.entries(pivots) as Array<[WeaponKind, THREE.Group]>) {
         pivot.visible = name === kind;
@@ -423,25 +438,26 @@ export function createCombatModels(): CombatModels {
       const pivot = pivots[kind];
       const since = now - lastAttackAt;
       if (kind === 'crowbar') {
-        pivot.position.copy(HAND);
+        pivot.position.copy(held ? heldAt : HAND);
         // Resting, it hangs forward and down; a swing comes from over the shoulder,
         // through level, to low across the body. Eased so it whips through the middle.
         const t = since >= 0 && since < SWING_SECONDS ? since / SWING_SECONDS : 1;
         const eased = t < 1 ? 1 - (1 - t) * (1 - t) : 1;
         pivot.rotation.set(
           t < 1 ? THREE.MathUtils.lerp(-1.6, 1.9, eased) : 0.9,
-          t < 1 ? THREE.MathUtils.lerp(0.5, -0.4, eased) : 0,
+          (held ? heldYaw : 0) + (t < 1 ? THREE.MathUtils.lerp(0.5, -0.4, eased) : 0),
           0,
           'YXZ',
         );
         return;
       }
-      pivot.position.copy(GUN_HAND);
+      pivot.position.copy(held ? heldAt : GUN_HAND);
       // A kick up on firing that settles in a tenth of a second. Turned a little out to
       // the right: pointed straight away from a camera behind the walker, a gun is only its
       // own back end.
       const kick = since >= 0 && since < 0.1 ? (1 - since / 0.1) * (kind === 'shotgun' ? 0.35 : 0.2) : 0;
-      pivot.rotation.set(-kick, GUN_TURN_OUT, 0, 'YXZ');
+      if (held) pivot.rotation.set(-kick - heldPitch, heldYaw, 0, 'YXZ');
+      else pivot.rotation.set(-kick, GUN_TURN_OUT, 0, 'YXZ');
       if (since >= 0 && since < MUZZLE_FLASH_SECONDS) {
         pivot.updateMatrix();
         flash.position.copy(muzzles[kind]).applyMatrix4(pivot.matrix);

@@ -19,9 +19,9 @@ gets a `logs/` entry.
   (`treeCrowns.ts`), not lamp posts, signs or parked vehicles. None has been seen to
   matter yet.
 
-- Lamp and board shadows (`lightShadows.ts`) are the body's outline on foot and on horseback, but
-  a soft patch under a car or the bus, and only the player's own body throws one: not NPCs,
-  traffic or props.
+- Lamp and board shadows (`lightShadows.ts`) are the body's outline on foot and on horseback,
+  but the horse's has no rider in it, a car's or the bus's is a soft patch, and only the
+  player's own body throws one: not NPCs, traffic or props.
 - The blob and ball are off (`PLAYER_FORMS`); flip it back to re-enable, and the skipped
   tests (`it.skipIf(!PLAYER_FORMS.ball)`) run again.
 - The look drag now swings the bus cabin camera, which has no collision of its own: check a wide
