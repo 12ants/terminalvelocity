@@ -40,12 +40,19 @@ Software WebGL on Medborgarplatsen, old and new in turn: 79.7 and 65.9 ms before
 219 thousand triangles. Loading 14.0 and 12.5 s before, 14.4, 14.5 and 10.6 after.
 
 ```
-eslint          # RESULT_LINT
+eslint          # 0 errors, 384 warnings
 tsc --noEmit    # clean
-vitest run      # RESULT_UNIT
-@lean           # RESULT_LEAN
+vitest run      # 432 files, 4834 passed, 3 skipped (with main merged)
+@lean           # 12 passed, one of them only on a repeat, see below
 ```
 
+`e2e/places.spec.ts` failed twice and then passed seven times running with this change, and
+passed eight times of eight on main without it. It failed on the line the player says at the
+fridge after a reload, which never came up. Nothing here is near that, and it could not be
+made to happen again, so the cause is not known.
+
 ## Follow-ups
+
+- That test, if it fails again.
 
 - `docs/todo/rendering.md`: patches under goals and doorsteps.
