@@ -54,9 +54,9 @@ export interface OpeningPress {
 }
 
 interface OpeningPressOutcome {
-  hold: OpeningHold;
-  /** The camera to switch to, or null to leave it alone. */
-  camera: CameraMode | null;
+  /** Whether it asks to wake up. App decides, by the same function its button calls: X used
+   * to end the hold here itself, so it worked before the button was up, under the black. */
+  wake: boolean;
   /** Whether the press must stop here instead of reaching App's own key handling. */
   consume: boolean;
 }
@@ -71,7 +71,7 @@ function isGameKey(key: string): boolean {
 }
 
 /**
- * What a key does to the hold. X releases it onto chase and goes no further (X is also
+ * What a key does during the hold. X asks to wake up and goes no further (X is also
  * crouch, which the first frame of the main game should not open with). Any other game
  * key is swallowed while the film plays, C included: let through, the camera cycle would
  * leave the held cinematic for freecam and end the hold by a side door.
@@ -81,21 +81,16 @@ function isGameKey(key: string): boolean {
  * or Cmd+Tab away from the window is someone leaving the film, not asking for it to end.
  */
 export function pressDuringOpening(hold: OpeningHold, press: OpeningPress): OpeningPressOutcome {
-  const pass = { hold, camera: null, consume: false };
+  const pass = { wake: false, consume: false };
   if (hold !== 'holding' || press.typing) return pass;
   if (press.chord || isShortcutModifier(press.key) || !isGameKey(press.key)) return pass;
-  if (press.key.toLowerCase() === OPENING_START_KEY && !press.repeat) {
-    return { hold: 'released', camera: OPENING_RELEASE_CAMERA, consume: true };
-  }
-  return { hold, camera: null, consume: true };
+  return { wake: press.key.toLowerCase() === OPENING_START_KEY && !press.repeat, consume: true };
 }
 
 /**
- * Ends the hold, switching nothing, once the camera has left the held mode by any route
- * other than a press: a mode picked on the HUD's camera panel or by WAKE UP,
- * which is the player's choice and so wins, or the ride ending, which puts the
- * camera on chase itself. Without this the next press would yank a camera the player had
- * just chosen back to chase.
+ * Ends the hold, switching nothing, once the camera has left the held mode: by WAKE UP or
+ * X, by a mode picked on the HUD's camera panel, or by the ride ending, which puts the
+ * camera on chase itself.
  */
 export function settleOpeningHold(hold: OpeningHold, cameraMode: CameraMode): OpeningHold {
   return hold === 'holding' && cameraMode !== OPENING_HOLD_CAMERA ? 'released' : hold;

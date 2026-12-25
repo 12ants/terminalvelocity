@@ -8,12 +8,13 @@
  * new target at its fastest, so the first frames after WAKE UP were the most
  * violent of the whole move. Blending the final pose instead starts and ends at rest.
  *
- * Where the start pose is held matters as much as the curve. A planted shot (the pass-by)
- * stands still in the street while the bus goes by, so its start is held in the world: the
- * camera sets off from rest and gathers up the bus's speed as the weight comes round. Any
- * other shot already travels with the bus, so its start is held in the bus's moving frame
- * (its position, and its heading aboard); held in the world instead, a bus at 40 km/h
- * would cover 24m in the time the blend takes and the view would brake hard off it.
+ * The camera comes in round the subject, not straight at it: the bearing, reach and height it
+ * had are each eased to the new mode's, so from ahead of the bus it swings round the side and
+ * in behind the rider instead of through the windscreen. All of it is in the bus's moving
+ * frame, whichever shot it leaves. A planted shot (the pass-by) stands still in the street, so
+ * it gathers up the bus's speed over CATCH_UP_SECONDS, panning after it. Held in the street
+ * for the whole move, as it was, it stared down an empty road while the bus drove off, and
+ * the same press looked like two different transitions depending on the shot it fell in.
  *
  * Pure: no scene, no clock. The caller supplies the frame and the time step.
  */
@@ -40,31 +41,41 @@ export const CAMERA_BLEND_SECONDS = 11;
  */
 const CAMERA_BLEND_EASE_IN = 3;
 
+/** Time constant, in seconds, of a planted start gathering up the subject's speed. */
+const CATCH_UP_SECONDS = 1.4;
+
 export interface CameraBlend {
   elapsed: number;
   duration: number;
   /** Start position, as an offset from the frame origin in the frame's own axes. */
   offset: THREE.Vector3;
-  /** Start orientation with the frame's yaw taken out. */
+  /** Start orientation, with the bearing it was seen along taken out. */
   quaternion: THREE.Quaternion;
   /** Start field of view, in degrees. */
   fov: number;
-  /** The frame the start was captured in, kept when it is held in the world rather than
-   * carried with the body: null for a moving frame. */
-  fixedFrame: { origin: THREE.Vector3; yaw: number } | null;
+  /** The frame's velocity at the start, in its own axes, which a planted start lacks; zero
+   * for one already travelling with it. */
+  shortfall: THREE.Vector3;
+  /** The swing from the end's bearing to the start's as of the last step, so that one passing
+   * straight ahead keeps going the way it was going. */
+  swing: number | null;
 }
 
 interface CameraBlendOptions {
   duration?: number;
-  /** Hold the start pose where it is in the world instead of carrying it with the frame:
-   * for a start that was standing still, so the hand-over does not jerk it into motion. */
-  worldFixed?: boolean;
+  /** For a start that was standing still: the frame's velocity in the world. */
+  frameVelocity?: THREE.Vector3;
 }
 
-const yawScratch = new THREE.Quaternion();
 const startScratch = new THREE.Vector3();
+const endScratch = new THREE.Vector3();
+const turnScratch = new THREE.Quaternion();
 const startQuatScratch = new THREE.Quaternion();
+const endQuatScratch = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
+
+const turned = (yaw: number) => turnScratch.setFromAxisAngle(UP, yaw);
+const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
 
 /** Captures `camera`'s pose relative to the frame at `origin` turned by `frameYaw`. */
 export function beginCameraBlend(
@@ -72,16 +83,19 @@ export function beginCameraBlend(
   fov: number,
   origin: THREE.Vector3,
   frameYaw: number,
-  { duration = CAMERA_BLEND_SECONDS, worldFixed = false }: CameraBlendOptions = {},
+  { duration = CAMERA_BLEND_SECONDS, frameVelocity }: CameraBlendOptions = {},
 ): CameraBlend {
-  const unyaw = yawScratch.setFromAxisAngle(UP, -frameYaw);
+  const offset = camera.position.clone().sub(origin).applyQuaternion(turned(-frameYaw));
+  const shortfall = (frameVelocity?.clone() ?? new THREE.Vector3()).applyQuaternion(turned(-frameYaw));
+  const bearing = Math.atan2(offset.x, offset.z);
   return {
     elapsed: 0,
     duration,
-    offset: camera.position.clone().sub(origin).applyQuaternion(unyaw),
-    quaternion: unyaw.clone().multiply(camera.quaternion),
+    offset,
+    quaternion: turned(-frameYaw - bearing).clone().multiply(camera.quaternion),
     fov,
-    fixedFrame: worldFixed ? { origin: origin.clone(), yaw: frameYaw } : null,
+    shortfall,
+    swing: null,
   };
 }
 
@@ -99,8 +113,7 @@ export function cameraBlendWeight(blend: CameraBlend): number {
 
 /**
  * Advances the blend by `dt` and moves `camera`, which holds this frame's end pose, part
- * of the way back toward the start pose. Returns the weight applied (1 once finished).
- * `origin` and `frameYaw` are this frame's, and ignored for a world-fixed start.
+ * of the way back round toward the start pose. Returns the weight applied (1 once finished).
  */
 export function stepCameraBlend(
   blend: CameraBlend,
@@ -112,12 +125,25 @@ export function stepCameraBlend(
   blend.elapsed += Math.max(0, dt);
   const weight = cameraBlendWeight(blend);
   if (weight >= 1) return 1;
-  const frameOrigin = blend.fixedFrame?.origin ?? origin;
-  const yaw = yawScratch.setFromAxisAngle(UP, blend.fixedFrame?.yaw ?? frameYaw);
-  const start = startScratch.copy(blend.offset).applyQuaternion(yaw).add(frameOrigin);
-  const startQuat = startQuatScratch.copy(yaw).multiply(blend.quaternion);
-  camera.position.lerpVectors(start, camera.position, weight);
-  camera.quaternion.slerpQuaternions(startQuat, camera.quaternion, weight);
+  const fallenBehind = CATCH_UP_SECONDS * (1 - Math.exp(-blend.elapsed / CATCH_UP_SECONDS));
+  const start = startScratch.copy(blend.offset).addScaledVector(blend.shortfall, -fallenBehind);
+  const end = endScratch.copy(camera.position).sub(origin).applyQuaternion(turned(-frameYaw));
+  const startBearing = Math.atan2(start.x, start.z);
+  const endBearing = Math.atan2(end.x, end.z);
+  const last = blend.swing ?? 0;
+  blend.swing = last + wrap(startBearing - endBearing - last);
+  const bearing = frameYaw + endBearing + blend.swing * (1 - weight);
+  const reach = THREE.MathUtils.lerp(Math.hypot(start.x, start.z), Math.hypot(end.x, end.z), weight);
+  // Each orientation is taken relative to its own bearing, so the subject stays in shot
+  // while the camera goes round it.
+  const endQuat = endQuatScratch.copy(turned(-frameYaw - endBearing)).multiply(camera.quaternion);
+  const view = startQuatScratch.copy(blend.quaternion).slerp(endQuat, weight);
+  camera.position.set(
+    origin.x + Math.sin(bearing) * reach,
+    origin.y + THREE.MathUtils.lerp(start.y, end.y, weight),
+    origin.z + Math.cos(bearing) * reach,
+  );
+  camera.quaternion.copy(turned(bearing)).multiply(view);
   return weight;
 }
 

@@ -2,8 +2,8 @@
 /**
  * Prepares the SL bus (assets/models/vehicles/bus_sl_red.glb) for the game from the model as
  * it was downloaded: one mesh per material, with the doors, the wheels and the steering
- * wheel drawn into them, and one flat red or near-black for everything aboard. An old bus, worn
- * and dirty (lib/busWear.mjs) and dull all through.
+ * wheel drawn into them, and one flat red or near-black for everything aboard. An old bus, a
+ * little worn and dirty (lib/busWear.mjs) and dulled.
  *
  * What comes out is in the bus's own frame (BUS_DIMENSIONS in busGeometry.ts: eleven metres
  * long, nose to +z, on the road at y 0), with a node for each part that moves, standing on
@@ -71,27 +71,27 @@ const PARTS = {
 /** What everything is made of. The lamps keep the names they were downloaded with, which the
  * game lights them by. `sheet` is the wear drawn over it (lib/busWear.mjs). */
 const MATERIALS = {
-  paint: { color: PAINT_FACTOR, roughness: 0.72, sheet: 'paint' },
+  paint: { color: PAINT_FACTOR, roughness: 0.54, sheet: 'paint' },
   // The largest surface in the saloon: a pale one lit up the whole bus at night.
-  lining: { color: 0x757167, roughness: 0.95, sheet: 'grime' },
-  floor: { color: 0x34363a, roughness: 0.92, sheet: 'grime' },
+  lining: { color: 0x89867c, roughness: 0.92, sheet: 'grime' },
+  floor: { color: 0x383b3e, roughness: 0.86, sheet: 'grime' },
   // SL's blue upholstery and yellow grab poles.
-  seat: { color: 0x304763, roughness: 1, sheet: 'grime' },
-  pole: { color: 0xa87f22, roughness: 0.6, sheet: 'grime' },
-  dash: { color: 0x25272a, roughness: 0.85, sheet: 'grime' },
-  trim: { color: 0x242424, roughness: 0.85, sheet: 'grime' },
-  'trim-gloss': { color: 0x181818, roughness: 0.6, sheet: 'grime' },
-  rubber: { color: 0x242321, roughness: 1 },
-  rim: { color: 0x6f655a, roughness: 0.75, metalness: 0.35, sheet: 'grime' },
-  chrome: { color: 0x85837e, roughness: 0.5, metalness: 0.7, sheet: 'grime' },
-  vent: { color: 0x47453f, roughness: 0.85, sheet: 'grime' },
-  plate: { color: 0xa9a698, roughness: 0.8, sheet: 'grime' },
+  seat: { color: 0x324c6a, roughness: 0.97, sheet: 'grime' },
+  pole: { color: 0xc3921e, roughness: 0.5, sheet: 'grime' },
+  dash: { color: 0x25272a, roughness: 0.77, sheet: 'grime' },
+  trim: { color: 0x202021, roughness: 0.71, sheet: 'grime' },
+  'trim-gloss': { color: 0x121314, roughness: 0.41, sheet: 'grime' },
+  rubber: { color: 0x1f1f1e, roughness: 0.97 },
+  rim: { color: 0x878480, roughness: 0.57, metalness: 0.49, sheet: 'grime' },
+  chrome: { color: 0xa9aaa9, roughness: 0.32, metalness: 0.81, sheet: 'grime' },
+  vent: { color: 0x4f4f4e, roughness: 0.71, sheet: 'grime' },
+  plate: { color: 0xc3c2b7, roughness: 0.64, sheet: 'grime' },
   // Filmed over with dust, but still to be seen out of.
-  glass: { color: 0x2e2f29, roughness: 0.3, opacity: 0.38 },
-  headlght: { color: 0xc9c09a, roughness: 0.4 },
-  backlght: { color: 0xaaa694, roughness: 0.5 },
-  rearlght: { color: 0x7d1a14, roughness: 0.45 },
-  turnlght: { color: 0x9c5a1c, roughness: 0.45 },
+  glass: { color: 0x28302c, roughness: 0.17, opacity: 0.33 },
+  headlght: { color: 0xdddac8, roughness: 0.25 },
+  backlght: { color: 0xcac8be, roughness: 0.33 },
+  rearlght: { color: 0x9b1811, roughness: 0.31 },
+  turnlght: { color: 0xc16c16, roughness: 0.31 },
 };
 
 // --- Triangles: three corners of [x, y, z, nx, ny, nz]. ---------------------------------
