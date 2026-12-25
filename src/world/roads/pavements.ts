@@ -14,6 +14,8 @@ import { withGroundSurfacePull } from '@/world/render/depthBias';
 import type { WorldRoad } from '@/world/types';
 import { KERB_STONE_WIDTH } from './sidewalks';
 import { getRoadFamily, getRoadStyleKey, PAVING_SLAB, PIER_KIND } from './roadStyle';
+import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
+import { MATTE_UNIFORMS } from '@/world/render/matteShading';
 
 /** Paving out from the kerb: expanded so street edges meet building lines naturally
  * without leaving awkward thin strips of ground between sidewalk and facade. */
@@ -109,6 +111,8 @@ uniform vec3 uSettColor;
 uniform vec3 uLargeSlabColor;
 uniform vec3 uPaleBandColor;
 uniform vec3 uDarkBandColor;
+uniform float uTearPlain;
+${GROUND_WEAR_GLSL}
 float pavingHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -166,6 +170,8 @@ vec3 squarePaving(vec2 at, float large) {
 const PAVING_FRAGMENT = /* glsl */ `
 {
   vec3 pavingTint;
+  float tearPixel = length(fwidth(vPaveWorld));
+  float tear = uTearPlain > 0.5 ? 0.0 : tearNear(length(vViewPosition));
   float behind = vPave.y - ${KERB_STONE_WIDTH.toFixed(2)};
   // One coherent world-space XZ frame for all sidewalks, plazas and corners so slabs never
   // warp or flip across intersections or triangles.
@@ -181,6 +187,7 @@ const PAVING_FRAGMENT = /* glsl */ `
     // Gentle large-scale concrete weathering and subtle kerb grime.
     pavingTint *= 0.96 + pavingNoise(vPaveWorld / ${WEATHER_PATCH.toFixed(1)}) * 0.08;
     pavingTint *= 1.0 - 0.04 * (1.0 - smoothstep(0.0, ${KERB_GRIME.toFixed(2)}, behind)) * (1.0 - edgeFade);
+    if (tear > 0.0 && edgeFade < 1.0) pavingTint = tornSlabs(pavingTint, slabFrame, ${SLAB.toFixed(2)}, tearPixel, tear * (1.0 - edgeFade));
     // Tactile warning paving where a path meets the street: a light band of studs right
     // behind the kerb stone, the studs fading to the band's flat tone with distance.
     float tactile = smoothstep(0.9, 0.98, vPaveTactile) * step(0.0, behind) * step(behind, ${TACTILE_DEPTH.toFixed(2)});
@@ -196,6 +203,11 @@ const PAVING_FRAGMENT = /* glsl */ `
     float tone = 0.95 + pavingHash(vec2(stone, 17.0)) * 0.10;
     float joint = pavingJoint(vPave.x, ${KERB_STONE_LENGTH.toFixed(2)}, 0.005);
     pavingTint = uKerbColor * tone * (1.0 - 0.18 * joint);
+    if (tear > 0.0) {
+      // Knocked by wheels and ploughs: one kerb stone in four has lost some of its edge.
+      float chipped = step(0.75, pavingHash(vec2(stone, 5.0)));
+      pavingTint *= 1.0 - 0.25 * chipped * tear * smoothstep(0.6, 0.72, tearNoise(vPaveWorld * 6.0)) * (1.0 - smoothstep(0.05, 0.2, tearPixel));
+    }
   } else {
     pavingTint = uEdgeColor;
   }
@@ -230,6 +242,7 @@ export function withPavingPattern<T extends THREE.MeshStandardMaterial | THREE.M
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
   const uniforms = {
+    uTearPlain: MATTE_UNIFORMS.uMatteShading,
     uPavingColor: { value: new THREE.Color(PAVING_COLOR) },
     uKerbColor: { value: new THREE.Color(KERB_COLOR) },
     uEdgeColor: { value: new THREE.Color(EDGE_COLOR) },
