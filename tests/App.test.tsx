@@ -153,6 +153,7 @@ const runtime = {
   setInputSourceState: vi.fn(),
   releaseInputSource: vi.fn(),
   setInputPaused: vi.fn(),
+  setTitleShown: vi.fn(),
   setSystemLog: vi.fn(),
   dispose: vi.fn(),
 };
@@ -451,6 +452,14 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
     expect(runtime.startOpeningRide).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
+  });
+
+  it('holds the view still behind the title screen, and lets it go with NEW GAME', () => {
+    showTitle();
+    render(<App />);
+    expect(runtime.setTitleShown).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    expect(runtime.setTitleShown).toHaveBeenLastCalledWith(false);
   });
 
   it('pauses the player behind the title screen', () => {
