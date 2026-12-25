@@ -298,8 +298,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   today's default, which leaves the walking paths out.
  * - Before 11: automatic quality was on by default (2026-12-23 to 2026-12-25), so one stored
  *   on is read as off, today's default.
+ * - Before 12: bloom, film grain and chromatic aberration were off by default (until
+ *   2026-12-25), so all three are read as on, today's default. The grade stays as stored.
  */
-export const RENDER_OPTIONS_REVISION = 11;
+export const RENDER_OPTIONS_REVISION = 12;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -338,6 +340,7 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
       options.world = { ...options.world, roads: DEFAULT_WORLD_GENERATION.roads };
     }
     if (revision < 11) options.autoQuality = DEFAULT_RENDER_OPTIONS.autoQuality;
+    if (revision < 12) options.postEffects = { ...DEFAULT_POST_EFFECTS, grade: options.postEffects.grade };
     return options;
   } catch {
     return { ...DEFAULT_RENDER_OPTIONS };

@@ -65,6 +65,12 @@ describe('user settings', () => {
     expect(loadUserSettings(storage).timeOfDay).toBe(0);
   });
 
+  it('starts a clock stopped before revision 1 running again, once', () => {
+    const load = (stored: object) => loadUserSettings({ getItem: () => JSON.stringify(stored) });
+    expect(load({ autoTimeOfDay: false, enemies: true })).toEqual({ ...DEFAULT_USER_SETTINGS, enemies: true });
+    expect(load({ autoTimeOfDay: false, revision: 1 }).autoTimeOfDay).toBe(false);
+  });
+
   it('falls back to defaults for absent, unparseable or wrongly typed values', () => {
     expect(normalizeUserSettings(null)).toEqual(DEFAULT_USER_SETTINGS);
     expect(normalizeUserSettings('nonsense')).toEqual(DEFAULT_USER_SETTINGS);

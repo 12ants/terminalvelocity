@@ -9,17 +9,19 @@ import {
   samePostEffects,
 } from '@/world/render/colorGrade';
 
+const NOTHING_ON = { grade: 'neutral', bloom: false, filmGrain: false, chromaticAberration: false } as const;
+
 describe('colour grades and post effects', () => {
-  it('starts with everything off, so no pass runs and the frame draws as before', () => {
-    expect(DEFAULT_POST_EFFECTS).toEqual({ grade: 'neutral', bloom: false, filmGrain: false, chromaticAberration: false });
-    expect(postEffectsActive(DEFAULT_POST_EFFECTS)).toBe(false);
+  it('starts with the three effects on under a neutral grade', () => {
+    expect(DEFAULT_POST_EFFECTS).toEqual({ grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true });
   });
 
-  it('runs the pass for any one grade or effect', () => {
-    expect(postEffectsActive({ ...DEFAULT_POST_EFFECTS, grade: 'noir' })).toBe(true);
-    expect(postEffectsActive({ ...DEFAULT_POST_EFFECTS, bloom: true })).toBe(true);
-    expect(postEffectsActive({ ...DEFAULT_POST_EFFECTS, filmGrain: true })).toBe(true);
-    expect(postEffectsActive({ ...DEFAULT_POST_EFFECTS, chromaticAberration: true })).toBe(true);
+  it('runs the pass for any one grade or effect, and for nothing else', () => {
+    expect(postEffectsActive(NOTHING_ON)).toBe(false);
+    expect(postEffectsActive({ ...NOTHING_ON, grade: 'noir' })).toBe(true);
+    expect(postEffectsActive({ ...NOTHING_ON, bloom: true })).toBe(true);
+    expect(postEffectsActive({ ...NOTHING_ON, filmGrain: true })).toBe(true);
+    expect(postEffectsActive({ ...NOTHING_ON, chromaticAberration: true })).toBe(true);
   });
 
   it('leaves the neutral grade an identity', () => {
@@ -44,10 +46,10 @@ describe('colour grades and post effects', () => {
     }
   });
 
-  it('reads a stored payload, anything missing or unknown as off', () => {
+  it('reads a stored payload, anything missing or unknown as the default', () => {
     expect(normalizePostEffects(undefined)).toEqual(DEFAULT_POST_EFFECTS);
-    expect(normalizePostEffects({ grade: 'sepia', bloom: 'yes', filmGrain: true })).toEqual({
-      ...DEFAULT_POST_EFFECTS, filmGrain: true,
+    expect(normalizePostEffects({ grade: 'sepia', bloom: 'yes', filmGrain: false })).toEqual({
+      ...DEFAULT_POST_EFFECTS, filmGrain: false,
     });
     expect(normalizePostEffects({ grade: 'tealOrange', bloom: true, filmGrain: false, chromaticAberration: true })).toEqual({
       grade: 'tealOrange', bloom: true, filmGrain: false, chromaticAberration: true,
@@ -56,6 +58,6 @@ describe('colour grades and post effects', () => {
 
   it('compares settings by value', () => {
     expect(samePostEffects(DEFAULT_POST_EFFECTS, { ...DEFAULT_POST_EFFECTS })).toBe(true);
-    expect(samePostEffects(DEFAULT_POST_EFFECTS, { ...DEFAULT_POST_EFFECTS, bloom: true })).toBe(false);
+    expect(samePostEffects(DEFAULT_POST_EFFECTS, { ...DEFAULT_POST_EFFECTS, bloom: false })).toBe(false);
   });
 });
