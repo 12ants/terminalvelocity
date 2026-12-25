@@ -19,9 +19,10 @@ export const ARRIVAL_SPEED = 160;
 
 interface Standing { x: number; z: number }
 
-/** The front queued cells come in along: when it set off, and how far out it began, so cells
- * new only at the far edge do not wait for it to cross the ground before them. */
-export interface ArrivalFront { since: number; from: number }
+/** The front queued cells come in along: when it set off, and how far out it began. Null until
+ * the first cell with anything new in it says: what is new only at the far edge, as all of it
+ * is to someone driving on, does not wait for the front to cross the ground before it. */
+export interface ArrivalFront { since: number; from: number | null }
 
 const placeKey = (item: Standing): number => hashMix(hashMix(0x811c9dc5, item.x), item.z);
 
@@ -36,6 +37,7 @@ export function orderArrivals<T extends Standing>(
   player: Standing,
   now: number,
   front: ArrivalFront,
+  speed = ARRIVAL_SPEED,
 ): { items: T[]; times: number[] } {
   const there = new Set(standing.map(placeKey));
   const ranked = items.map((item) => ({
@@ -43,13 +45,15 @@ export function orderArrivals<T extends Standing>(
     distance: there.has(placeKey(item)) ? -1 : Math.hypot(item.x - player.x, item.z - player.z),
   }));
   ranked.sort((a, b) => a.distance - b.distance);
-  const first = ranked.find(({ distance }) => distance >= 0)?.distance ?? 0;
+  const nearest = ranked.find(({ distance }) => distance >= 0)?.distance;
+  const first = nearest ?? 0;
+  front.from ??= nearest ?? null;
   // From when the cell is built if the front has passed it by then: caught up with all at
   // once, a cell that was late would pop in whole.
-  const start = Math.max(now, front.since + Math.max(0, first - front.from) / ARRIVAL_SPEED);
+  const start = Math.max(now, front.since + Math.max(0, first - (front.from ?? first)) / speed);
   return {
     items: ranked.map(({ item }) => item),
-    times: ranked.map(({ distance }) => (distance < 0 ? -Infinity : start + (distance - first) / ARRIVAL_SPEED)),
+    times: ranked.map(({ distance }) => (distance < 0 ? -Infinity : start + (distance - first) / speed)),
   };
 }
 

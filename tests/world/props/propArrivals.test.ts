@@ -36,6 +36,13 @@ describe('orderArrivals', () => {
     expect(times[0]).toBe(30);
     expect(times[1]).toBeCloseTo(31);
   });
+
+  it('runs out at the pace it is given, from the first new item where nothing has set it off', () => {
+    const front = { since: 10, from: null as number | null };
+    const { times } = orderArrivals<Item>([{ x: 300, z: 0 }, { x: 600, z: 0 }], [], player, 10, front, 300);
+    expect(front.from).toBe(300);
+    expect(times).toEqual([10, 11]);
+  });
 });
 
 describe('shownAt', () => {
@@ -78,8 +85,9 @@ describe('a cell layer whose items arrive', () => {
     while (layer.pending()) layer.pump(-Infinity, true);
     expect(layer.arriving()).toBe(true);
     expect(layer.props()).toHaveLength(3);
-    expect(arrived).toEqual([]);
-    layer.setTime(5.1);
+    // The nearest at once: the front sets off from it.
+    expect(arrived).toEqual([10]);
+    layer.setTime(5.9);
     expect(arrived).toEqual([10]);
     layer.setTime(6.1);
     expect(arrived).toEqual([10, 170]);
@@ -106,8 +114,9 @@ describe('a cell layer whose items arrive', () => {
     expect(layer.arriving()).toBe(false);
     layer.retarget(cells({ x: 10, z: 0 }, { x: 90, z: 0 }, { x: 170, z: 0 }, { x: 250, z: 0 }), 0, 0);
     layer.pump(-Infinity, true);
-    expect([...layer.batches()][0].mesh.count).toBe(2);
-    layer.setTime(0.6);
+    // The nearest new one does not wait for the front to cross the ground before it.
+    expect([...layer.batches()][0].mesh.count).toBe(3);
+    layer.setTime(0.9);
     expect([...layer.batches()][0].mesh.count).toBe(3);
     layer.setTime(2);
     expect([...layer.batches()][0].mesh.count).toBe(4);

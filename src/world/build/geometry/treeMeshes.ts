@@ -588,7 +588,7 @@ type FarShape = 'cone' | 'round' | 'high' | 'stand';
 const FAR_SHAPE: Readonly<Record<TreeForm, FarShape>> = {
   spruce: 'cone', cypress: 'cone', broadleaf: 'round', birch: 'round', pine: 'high', palm: 'high', umbrella: 'high',
 };
-const farShapeOf = (tree: TreePlacement): FarShape => {
+export const farShapeOf = (tree: TreePlacement): FarShape => {
   const shape = FAR_SHAPE[treeFormOf(tree)];
   return tree.stand && shape !== 'cone' ? 'stand' : shape;
 };
