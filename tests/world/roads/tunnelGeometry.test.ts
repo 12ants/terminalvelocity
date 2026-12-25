@@ -360,7 +360,7 @@ describe('buildTunnelGeometry', () => {
       roadId, points: points.map(([x, z]) => ({ x, z })), heights: points.map(() => y), halfWidth: 5,
     });
     const plan = {
-      corners: [], runs: [], cuttings: [], sunken: [], tubes: [], walls: [], floors: [], ends: [], lights: [],
+      corners: [], runs: [], cuttings: [], sunken: [], tubes: [], walls: [], medians: [], floors: [], ends: [], lights: [],
       ceilings: [
         ceiling('main', [[0, 0], [0, 50], [0, 100]], 5),
         // Merging into it: from 3 m off its centreline, inside its roof, out to the side.
