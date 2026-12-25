@@ -1,21 +1,13 @@
 name: Check
 
-# The fast gate (`pnpm check`: lint, typecheck, Vitest) on every push to main and every
-# pull request, which merges by itself once it passes. On a pull request the checkout is
-# GitHub's merge of it into main, as main was when the run started: two branches can each
-# pass alone and break once both are in.
+# The fast gate (`pnpm check`: lint, typecheck, Vitest) on main, after a merge or a direct
+# push. Nothing waits for it: pull requests are merged unchecked, by merge.yml, which asks
+# for this run because a merge made with a workflow's token starts none.
 # The Playwright suite stays out: under software WebGL it takes most of an hour.
 on:
   push:
     branches: [main]
-  pull_request:
-    # ready_for_review: a draft is checked but not merged, so leaving draft has to run it.
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
-    inputs:
-      pr:
-        description: "Pull request to merge if this branch passes (the merge job fills it in)"
-        required: false
 
 permissions:
   contents: read
@@ -45,65 +37,3 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm check
-
-  # A job of its own, so the token that can write never meets the code under test.
-  merge:
-    needs: check
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.pr != '') ||
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: write
-    steps:
-      - name: Merge, or bring the branch up to date and check it again
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || inputs.pr }}
-          TESTED: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          skip() { echo "::notice::#$PR not merged: $1"; exit 0; }
-          stop() { echo "::error::#$PR not merged: $1"; exit 1; }
-          behind() { gh api "repos/$REPO/compare/main...$1" --jq .behind_by; }
-
-          # The state now, not when the run started: it may be merged, or a draft again.
-          read -r state draft base head repo ref < <(gh api "repos/$REPO/pulls/$PR" \
-            --jq '[.state, .draft, .base.ref, .head.sha, .head.repo.full_name, .head.ref] | map(tostring) | join(" ")')
-          [ "$state" = open ] || skip "it is $state"
-          [ "$draft" = false ] || skip "it is a draft"
-          [ "$base" = main ] || skip "it is not for main"
-          [ "$repo" = "$REPO" ] || skip "it comes from a fork"
-          [ "$head" = "$TESTED" ] || skip "newer commits have a run of their own"
-
-          # GitHub refuses workflow changes from the token a workflow is given.
-          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')
-          if grep -q '^\.github/workflows/' <<<"$files"; then
-            skip "it changes a workflow, which only a person can merge"
-          fi
-
-          if [ "$(behind "$head")" = 0 ]; then
-            gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f sha="$head" -f merge_method=merge --jq .message
-            exit 0
-          fi
-
-          # What passed is not what would land. A push by this token starts no workflow, so
-          # the new run is asked for; it comes back here with the branch up to date.
-          gh api -X PUT "repos/$REPO/pulls/$PR/update-branch" -f expected_head_sha="$head" ||
-            stop "main has moved and could not be merged into it; do that by hand"
-          for _ in $(seq 20); do
-            sleep 3
-            now=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
-            if [ "$now" != "$head" ]; then
-              gh workflow run check.yml --repo "$REPO" --ref "$ref" -f pr="$PR"
-              echo "::notice::main had moved: #$PR is updated and being checked again"
-              exit 0
-            fi
-          done
-          stop "its branch did not update"

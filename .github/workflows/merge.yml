@@ -1,0 +1,63 @@
+name: Merge
+
+# Merges a pull request into main as soon as it is ready, without waiting for any check.
+# A draft is left alone, so that is how to hold one back. No code is checked out here: the
+# token can write to the repository.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  merge:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          skip() { echo "::notice::#$PR not merged: $1"; exit 0; }
+
+          # GitHub refuses workflow changes from the token a workflow is given.
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')
+          if grep -q '^\.github/workflows/' <<<"$files"; then
+            skip "it changes a workflow, which only a person can merge"
+          fi
+
+          # GitHub works out whether a pull request can merge in the background, and refuses
+          # until it has, so a refusal is only final once it has repeated.
+          for _ in $(seq 6); do
+            # The state now, not when the run started: it may be merged, or a draft again.
+            read -r state draft head < <(gh api "repos/$REPO/pulls/$PR" \
+              --jq '[.state, .draft, .head.sha] | map(tostring) | join(" ")')
+            [ "$state" = open ] || skip "it is $state"
+            [ "$draft" = false ] || skip "it is a draft"
+            [ "$head" = "$HEAD" ] || skip "newer commits have a run of their own"
+
+            if gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f sha="$HEAD" -f merge_method=merge --jq .message; then
+              gh workflow run check.yml --repo "$REPO" --ref main
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::#$PR not merged: GitHub refused it, most likely for a conflict with main"
+          exit 1
