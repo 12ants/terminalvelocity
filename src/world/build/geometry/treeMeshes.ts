@@ -380,34 +380,25 @@ const TREE_TITLES: Record<string, string> = {
   spruce: 'Spruce', pine: 'Pine', birch: 'Birch', palm: 'Palm', cypress: 'Cypress', umbrella: 'Stone pine',
 };
 
-/** The shade round a tree's roots, from its trunk out: how dark, and at what share of the
- * patch's reach. Strongest at the bark, where litter lies and no grass grows. */
-const ROOT_SHADE = [[0, 1], [0.42, 0.62], [1, 0]] as const;
 const ROOT_SIDES = 6;
 /** Metres the patch reaches past the trunk's foot, and the crown's part in it. */
 const ROOT_REACH = { least: 0.8, perCrown: 0.6, most: 3.6 } as const;
 /** Lifted clear of the triangle it lies on, metres: the pull does the rest. */
 const ROOT_LIFT = 0.015;
 
-/** A ragged flat disc, dark in the middle and nothing at its edge. */
+/** A ragged flat disc, darkest at the bark, where litter lies and no grass grows, and nothing
+ * at its edge: one fan, since under a wood there are hundreds and each lies on the last. */
 function createRootShade(): THREE.BufferGeometry {
-  const position: number[] = [];
-  const color: number[] = [];
+  const position: number[] = [0, 0, 0];
+  const color: number[] = [1, 1, 1, 1];
   const index: number[] = [];
-  ROOT_SHADE.forEach(([out, shade], ring) => {
-    for (let side = 0; side < ROOT_SIDES; side += 1) {
-      const angle = (side / ROOT_SIDES) * Math.PI * 2;
-      const reach = out * (0.72 + 0.28 * treeHash(side, ring, 17));
-      position.push(Math.cos(angle) * reach, 0, Math.sin(angle) * reach);
-      color.push(1, 1, 1, shade);
-      if (ring === 0) continue;
-      const next = (side + 1) % ROOT_SIDES;
-      const [a, b, c, d] = [(ring - 1) * ROOT_SIDES + side, (ring - 1) * ROOT_SIDES + next, ring * ROOT_SIDES + side, ring * ROOT_SIDES + next];
-      // The first ring is a point, so half of its quads are nothing.
-      if (ring > 1) index.push(a, b, c);
-      index.push(b, d, c);
-    }
-  });
+  for (let side = 0; side < ROOT_SIDES; side += 1) {
+    const angle = (side / ROOT_SIDES) * Math.PI * 2;
+    const reach = 0.72 + 0.28 * treeHash(side, 2, 17);
+    position.push(Math.cos(angle) * reach, 0, Math.sin(angle) * reach);
+    color.push(1, 1, 1, 0);
+    index.push(0, 1 + ((side + 1) % ROOT_SIDES), 1 + side);
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 4));
@@ -552,7 +543,7 @@ export function createRootShadeInstances(trees: readonly TreePlacement[], materi
 /** Young spruce and juniper: darker than the crowns, whose shade they stand in. */
 const UNDERGROWTH: readonly number[] = [0x2f4a30, 0x36533a, 0x415f3a, 0x52683c];
 
-/** Three young spruces from one spot, the tallest a metre high, in twelve triangles with
+/** Two young spruces from one spot, the taller a metre high, in eight triangles with
  * their corners shared: one closed mound read as a boulder. Their feet go under the ground,
  * which on a slope is not where their tree's says it is. */
 function createBush(): THREE.BufferGeometry {
@@ -568,12 +559,12 @@ function createBush(): THREE.BufferGeometry {
     color.push(shade, Math.min(1, shade * 1.04), shade * 0.96);
     return position.length / 3 - 1;
   };
-  for (const [height, wide, x, z] of [[1, 0.62, -0.12, 0.1], [0.72, 0.52, 0.42, -0.22], [0.5, 0.48, -0.24, -0.48]] as const) {
+  for (const [height, wide, x, z] of [[1, 0.66, -0.14, 0.12], [0.62, 0.52, 0.4, -0.3]] as const) {
     const tip = corner(x * 1.15, height, z * 1.15, [0, 0], 1);
     const rim = Array.from({ length: sides }, (_value, side) => {
       const angle = ((side + height) / sides) * Math.PI * 2;
       const out = wide * (1 - 0.3 * treeHash(side, height, 23));
-      return corner(x + Math.cos(angle) * out, -0.12, z + Math.sin(angle) * out, [Math.cos(angle), Math.sin(angle)], 0.4);
+      return corner(x + Math.cos(angle) * out, -0.24, z + Math.sin(angle) * out, [Math.cos(angle), Math.sin(angle)], 0.4);
     });
     rim.forEach((at, side) => index.push(tip, rim[(side + 1) % sides], at));
   }
