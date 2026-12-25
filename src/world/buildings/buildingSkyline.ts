@@ -40,6 +40,7 @@ import { blankFacadeLayout, solveFacadeLayout, type FacadeLayout } from './facad
 import { ORNAMENT_BITS, ORNAMENT_METRICS, packOrnament, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
 import type { PitchedRoofData } from './roofShape';
 import { litWindowFor, solveBaseFacadeGrid, type TerminalVelocityFacadeBuilding } from './facadeRecords';
+import { WALL_WEAR_GLSL } from '@/world/render/wear';
 
 /** Side of a skyline cell, metres. Small enough that the near tier's edge (whole cells
  * at a time) is not a visible square, large enough that a cell is a worthwhile batch:
@@ -714,7 +715,7 @@ const SKYLINE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}
 
   const float BELT_HALF = ${glsl(ORNAMENT_METRICS.belt / 2)};
   const float FASCIA = ${glsl(SM.fascia)};
@@ -808,6 +809,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}
         cornice = mix(cornice, trim * 1.08, above(t, 0.86, tPixel));
         albedo = mix(albedo, cornice, above(y, corniceBottom, pixelY));
       }
+      albedo = wornWall(albedo, x, y, groundHere, wallTop, floor(vSkyLit.w + 0.5));
 
       float ww = vSkyWindow.x;
       float wh = vSkyWindow.y;

@@ -27,6 +27,7 @@ import {
 } from './adPosters';
 import { flickerSpecForSeed, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
 import type { WorldArea, WorldBuilding, WorldRoad } from '@/world/types';
+import { withWear } from '@/world/render/wear';
 
 export interface NoSignPlacement {
   /** Stable prop id matching registerWorldProps.ts, assigned when the street layer finalizes boards. */
@@ -449,7 +450,7 @@ export function createNoSigns(signs: readonly NoSignPlacement[]): NoSignBatch {
     group.add(mesh);
   };
 
-  const steel = new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.6, metalness: 0.5 });
+  const steel = withWear(new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.6, metalness: 0.5 }), { rust: 0.5 });
   const postGeometry = new THREE.CylinderGeometry(POST_RADIUS, POST_RADIUS * 1.15, 1, 8);
   postGeometry.translate(0, 0.5, 0);
   // The pillars stand just outside the frame's ends and rise to its top edge, so the board

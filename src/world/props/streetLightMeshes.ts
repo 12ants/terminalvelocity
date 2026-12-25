@@ -18,6 +18,7 @@ import { LAMP_SHAPES, lampLensPosition, type LampPlacement, type LampStyle } fro
 import { flickerSpecForPosition, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
 import { box, collider } from '@/physics/types';
 import type { PropPieceSpec } from './propRegistry';
+import { withWear } from '@/world/render/wear';
 
 /** A built lamp-post batch, plus the calls that switch the lamps on, advance flicker, or extinguish a broken one. */
 export interface StreetLightBatch {
@@ -151,7 +152,7 @@ export function createStreetLightMaterials(): StreetLightMaterials {
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uLampGlow * vGlow;');
     };
     material.customProgramCacheKey = () => 'street-light-metal-glow';
-    return material;
+    return withWear(material, { foot: 0, rust: 0.6 });
   };
   const bulbMaterial = new THREE.MeshBasicMaterial({ color: BULB_DARK });
   bulbMaterial.onBeforeCompile = (shader) => {

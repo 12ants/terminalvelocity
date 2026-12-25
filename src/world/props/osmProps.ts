@@ -16,6 +16,7 @@ import { CAR_COLORS } from './carColors';
 import { parkedCarGeometry } from './parkedCarMesh';
 import type { PavementOccupancy } from './pavementOccupancy';
 import { objectYaw } from './streetFurniture';
+import { withWear } from '@/world/render/wear';
 
 const PLAYGROUND_ACCENT_COLORS: readonly number[] = [
   0xd96b27, // burnt orange
@@ -113,10 +114,10 @@ export function appendOsmPropInstances(
     }
     const geometry = def.geometry();
     const usesInstanceAccent = def.kinds[0] === 'playground' && def.part === 'accent';
-    const material = new THREE.MeshStandardMaterial({
+    const material = withWear(new THREE.MeshStandardMaterial({
       color: usesInstanceAccent ? 0xffffff : def.color,
       roughness: def.roughness ?? 0.85,
-    });
+    }), { foot: -def.y });
     const mesh = new THREE.InstancedMesh(geometry, material, matching.length);
     mesh.name = `world:objects:${def.kinds[0]}${def.part ? `:${def.part}` : ''}`;
     mesh.castShadow = true;
@@ -505,11 +506,11 @@ export function createPlaygroundEquipmentInstances(
     if (!batch.length) continue;
 
     const { frame, accent } = playgroundGeometriesFor(kind);
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x8e6b47, roughness: 0.88 });
-    const accentMat = new THREE.MeshStandardMaterial({
+    const frameMat = withWear(new THREE.MeshStandardMaterial({ color: 0x8e6b47, roughness: 0.88 }), { foot: 0 });
+    const accentMat = withWear(new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: kind === 'sandbox' ? 0.85 : 0.45,
-    });
+    }));
 
     const frames = new THREE.InstancedMesh(frame, frameMat, batch.length);
     frames.name = `world:playgrounds:${kind}:frame`;

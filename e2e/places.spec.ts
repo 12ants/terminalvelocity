@@ -56,7 +56,8 @@ test('walks into an abandoned filling station off the map, through its door, to 
   await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: 120_000 });
   await expect.poll(async () => (await station())?.id ?? null, { timeout: 60_000 }).toBe(found.id);
   expect((await station())!.door.open).toBe(door);
-  expect(await standIn(spot.x, spot.z, facingIn + Math.PI)).toBe(true);
+  // Asked until it takes: the place can be up some frames before the player is on foot.
+  await expect.poll(() => standIn(spot.x, spot.z, facingIn + Math.PI), { timeout: 20_000 }).toBe(true);
   await expect.poll(prompt, { timeout: 10_000 }).toBe(spot.kind === 'fridge' ? 'E · OPEN THE FRIDGE' : 'E · SEARCH THE SHELVES');
   await page.keyboard.press('e');
   await expect(page.locator('.hud-speech')).toHaveText('Nothing else here.', { timeout: 10_000 });

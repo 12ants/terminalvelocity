@@ -27,6 +27,7 @@ import { ORNAMENT_BITS, ORNAMENT_METRICS, SHOPFRONT_METRICS, SIGN_PALETTE } from
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
 import { WET_SURFACE_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
+import { WALL_WEAR_GLSL } from '@/world/render/wear';
 export type { FacadeFamily } from './facadePalette';
 
 /** Shortest a ground floor may ever be: tall enough that no window row (which always
@@ -564,7 +565,7 @@ export const FACADE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}
 
   // Ornament feature bits — generated from ORNAMENT_BITS (facadeOrnament.ts).
 ${ORNAMENT_BIT_GLSL}
@@ -800,6 +801,21 @@ ${ORNAMENT_BIT_GLSL}
       albedo = mix(albedo, cornice, above(y, corniceBottom, pixelY));
     }
 
+    // ---- Wear: under everything set into the wall, over everything that is of it ------
+    albedo = wornWall(albedo, xs, y, groundHere, wallTop, floor(vFacadeParams.x + 0.5));
+    float overPlinth = y - max(plinthTop, groundHere);
+    if (microDetail && overPlinth > 0.0 && overPlinth < 3.2 && !hasBit(bits, B_CLADDING)) {
+      // Plaster fallen off in patches, rarer the further up: the rougher render under it,
+      // with the edge it broke at in shade above.
+      vec2 spot = vec2(xs * 1.1 + mod(vFacadeParams.x, 61.0) * 7.0, y * 1.3);
+      float ragged = wetNoise(spot * 7.0) * 0.16;
+      float gone = wetNoise(spot) * 0.84 + ragged - 0.74 - overPlinth * 0.05;
+      float lip = wetNoise(spot + vec2(0.0, 0.05)) * 0.84 + ragged - 0.74 - overPlinth * 0.05;
+      float bare = smoothstep(0.0, 0.02, gone) * detailFade * fine;
+      vec3 coarse = mix(baseWallColor, PLINTH_STONE, 0.4) * 0.92;
+      albedo = mix(albedo, coarse * (1.0 - 0.3 * step(lip, 0.0)), bare * 0.7);
+    }
+
     // ---- The door and everything it owns ---------------------------------------------
     // The zone is the door with its frame, fanlight, cap and lamp: doorZone() in
     // facadeOrnament.ts, which the CPU uses to keep shop bays out of it.
@@ -997,6 +1013,19 @@ ${ORNAMENT_BIT_GLSL}
           }
         }
 
+        if (closeDetail) {
+          // What the rain washes off a sill runs down from its ends. Gone before the cell
+          // is, or it would be cut off level under every window.
+          float below = -hh - surround - v;
+          float reach = min(1.1, (sy - wh) * 0.5 - surround);
+          if (below > 0.0 && below < reach) {
+            float side = noiseAt(vec2(cellX * 2.0 + step(0.0, u) + vFacadeParams.x, cellY + 31.0));
+            float fromEnd = (abs(u) - hw + 0.03) / (0.05 + 0.05 * side);
+            float drip = exp(-fromEnd * fromEnd) * (1.0 - below / reach) * smoothstep(0.25, 0.9, side);
+            albedo *= 1.0 - 0.3 * drip * detailFade * mix(0.3, 1.0, fine);
+          }
+        }
+
         float openingMask = bandMask(u + hw, ww, pixelX) * bandMask(v + hh, wh, pixelY);
         // Every window is a clean rectangle with a frame; glazing bars, where a period
         // has them, fade out with distance rather than alias (see fine).
@@ -1117,6 +1146,8 @@ ${ORNAMENT_BIT_GLSL}
         int doorSwatch = int(clamp(vDoorStyle.w + 0.5, 0.0, ${(DOOR_PALETTE.length - 1).toFixed(1)}));
         vec3 doorColor = vDoorStyle.w < 0.0 ? uDoorColor : uDoorPalette[doorSwatch];
         albedo = doorColor * styleShade;
+        // Kicked and splashed at the bottom.
+        albedo = mix(albedo, GRIME, 0.3 * (1.0 - smoothstep(0.05, 0.55, y - doorBottom)));
 
         if (closeDetail) {
           float doorLocalX = (dx + doorHalf) / max(vDoorRect.z, 0.001);
