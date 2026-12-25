@@ -66,8 +66,8 @@ pnpm test       # 414 files, 4714 passed, 3 skipped
 @lean e2e       # 12 specs passed, e2e/horse-riding.spec.ts among them
 ```
 
-Looked at in the game on Djurgården, standing, mounting, seated and aiming, and five
-of the eight characters in the saddle on a bench page.
+Looked at in the game on Djurgården, standing, mounting, seated and aiming, and all
+eight characters in the saddle on a bench page.
 
 ## Follow-ups
 

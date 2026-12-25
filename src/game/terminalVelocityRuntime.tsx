@@ -7808,7 +7808,8 @@ function WorldScene({
         fuelReportedRef.current = gauge;
         callbacksRef.current.onFuel(gauge);
       }
-      const riding = control.mode === 'horse' && horseStateRef.current.mode === 'mounted' && control.cameraMode !== 'freecam';
+      // In the free camera too: his arm is still held out, and would be aiming nothing.
+      const riding = control.mode === 'horse' && horseStateRef.current.mode === 'mounted';
       const showWeapon = riding || control.mode === 'foot' && !control.seat && !insideBusRef.current && !vehicleInteractionRef.current
         && !camperCabinRef.current
         && walkerCanFight(control.cameraMode, ballRef.current.active, personSwimRef.current.swimming, boxmanMotionRef.current.climbing, !!riderRef.current.stirrup);
