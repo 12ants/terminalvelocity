@@ -34,7 +34,7 @@ test('the title screen comes first, and only NEW GAME plays the bus intro', asyn
   // Nothing of the world behind the title, and no loading screen in front of it.
   await expect(page.getByTestId('title-backdrop')).not.toHaveClass(/is-gone/);
   await expect(page.locator('.loading-verse')).toHaveCount(0);
-  // On Djurgården, some 3 km north-west of the origin the bus leaves from.
+  // On Djurgården, some 3 km north-west of the origin.
   expect((await snapshot(page))?.person.x ?? 0).toBeLessThan(-2_000);
   await leaveTitleForIntro(page);
   await expect(page.getByRole('navigation', { name: 'Title' })).toHaveCount(0);

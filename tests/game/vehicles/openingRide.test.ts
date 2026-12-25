@@ -4,16 +4,13 @@
  * vendor/worldcache, so whatever CORRIDOR_PADDING and the provider's tile cap leave out
  * is left out here too.
  *
- * It exists because the route used to start by snapping onto the Södra länken tunnel
- * ramp 6m from the start and ride the tunnel for 760m: on screen the bus crossed grass,
+ * It exists because an earlier route started by snapping onto the Södra länken tunnel
+ * ramp 6m from the start and rode the tunnel for 760m: on screen the bus crossed grass,
  * passed through houses and named its street 'UNNAMED ROAD'. That is a property of
  * real data, which a synthetic graph cannot reproduce.
  *
- * It also holds the ride to the brief the start was moved for: the game opens on the
- * cinematic camera on a road heading in to the city, and closer to it than the woods on
- * Saltsjöbadsleden it used to open in. From Nathorstvägen the
- * ride's first 650m looped through a residential street away from the centre, and from
- * 1.5km it turned east; nothing about either shows in a coordinate.
+ * It also holds the ride to its brief: all of it on Djurgården, through woods and open ground,
+ * ending with a meadow on the door side and a horse out on the grass.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -21,10 +18,10 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resolveBusRoute, type BusRouteResult } from '@/game/vehicles/busCorridor';
 import { BUS_SPEED, buildRideProfile, describeInfeasibility, sampleRide } from '@/game/vehicles/busRouting';
-import { OPENING_RIDE, START_LOCATION, TELEPORT_LOCATIONS } from '@/game/config';
+import { OPENING_RIDE, START_LOCATION } from '@/game/config';
 import { isSafeSpawnPoint } from '@/game/randomSpawn';
 import { isBusDrivableKind, PIER_KIND } from '@/world/roads/roadStyle';
-import { lngLatToLocal, pointInRing, pointSegmentDistanceSquared, ringBounds } from '@/world/geo';
+import { lngLatToLocal, localToLngLat, pointInRing, pointSegmentDistanceSquared, ringBounds } from '@/world/geo';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
 import { resetTileSource } from '@/world/providers/vectorTileSource';
 import { createSpatialGrid } from '@/world/spatialGrid';
@@ -41,19 +38,15 @@ const NETWORK_TEMPLATE = 'https://tiles.invalid/{z}/{x}/{y}.pbf';
  * move the line, so a straightened bend on a narrow street is not read as off-road. */
 const ON_ROAD_TOLERANCE = 3;
 
-/** "In to the city": Gamla Stan, the old town the teleport map also offers. */
-const CITY_CENTRE = TELEPORT_LOCATIONS.find((location) => location.label === 'Gamla Stan')!;
+/** Södra Djurgården, between the bridge to the city and Blockhusudden. The water round it is
+ * the other side of these on all but the canal's. */
+const DJURGARDEN = { west: 18.09, east: 18.16, south: 59.318, north: 59.3315 };
 
-/**
- * The part of the ride the brief is about: what the cinematic films until the player
- * presses X, then what lies ahead while they walk to the driver, about two minutes at
- * cruise. Profiled a PROFILE_STEP at a time, the scale a viewer reads a road at: a 100m
- * detour away from the city shows, a 10m wiggle of the polyline does not.
- */
-const OPENING_STRETCH = 1_500;
 const PROFILE_STEP = 100;
 /** "Sparse" counts the buildings within about a block of the bus. */
 const SPARSE_RADIUS = 80;
+/** Open grass round the horse, metres: room to mount it and ride off. */
+const MEADOW_RADIUS = 30;
 
 /** Metres of `path`, sampled every metre up to `untilMeters`, for which `test` holds at
  * the sample, given the unit direction of travel there. */
@@ -231,47 +224,60 @@ describe('the opening ride on the shipped tiles', () => {
     expect(metresWhere(route.path, insideBuilding(fetched.buildings))).toBe(0);
   });
 
-  it('opens on a road heading in to the city, already on its edge', () => {
+  it('stays on Djurgården, past few buildings', () => {
     if (!route.ok) throw new Error('no route');
-    const centre = lngLatToLocal(START_LOCATION, CITY_CENTRE);
     const near = buildingsNear(fetched.buildings, SPARSE_RADIUS);
-    const cosines: number[] = [];
     const buildings: number[] = [];
-    for (let travelled = 0; travelled < OPENING_STRETCH; travelled += PROFILE_STEP) {
-      const from = sampleRide(route.path, travelled).point;
-      const to = sampleRide(route.path, travelled + PROFILE_STEP).point;
-      const step = Math.hypot(to.x - from.x, to.z - from.z);
-      const ahead = Math.hypot(centre.x - from.x, centre.z - from.z);
-      cosines.push(((to.x - from.x) * (centre.x - from.x) + (to.z - from.z) * (centre.z - from.z)) / (step * ahead));
-      buildings.push(near(from));
+    for (let travelled = 0; travelled < route.lengthMeters; travelled += PROFILE_STEP) {
+      const { point } = sampleRide(route.path, travelled);
+      const { lng, lat } = localToLngLat(START_LOCATION, point);
+      expect(lng).toBeGreaterThan(DJURGARDEN.west);
+      expect(lng).toBeLessThan(DJURGARDEN.east);
+      expect(lat).toBeGreaterThan(DJURGARDEN.south);
+      expect(lat).toBeLessThan(DJURGARDEN.north);
+      buildings.push(near(point));
     }
-    const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-    // From Nathorstvägen: 0.15 on average, the first 500m heading away from the city, and
-    // only 8 of the 20 steps above 0.5.
-    expect(mean(cosines)).toBeGreaterThan(0.8);
-    expect(cosines.filter((cosine) => cosine <= 0.5)).toEqual([]);
-    // The first buildings of Nacka, not a town centre: 6.2 on average and 17 at the
-    // densest from this start. From Nathorstvägen it was 11.8 and 23.
-    expect(mean(buildings)).toBeLessThanOrEqual(8);
-    expect(Math.max(...buildings)).toBeLessThanOrEqual(20);
-    // Closer in than the woods on Saltsjöbadsleden, which were 8.9km out.
-    expect(Math.hypot(centre.x, centre.z)).toBeLessThan(6_500);
+    expect(buildings.reduce((sum, count) => sum + count, 0) / buildings.length).toBeLessThanOrEqual(4);
+    expect(Math.max(...buildings)).toBeLessThanOrEqual(8);
   });
 
-  it('drives that stretch on drawn carriageways, with the traffic, round corners it can take', () => {
+  it('drives on drawn carriageways, with the traffic, round corners it can take', () => {
     if (!route.ok) throw new Error('no route');
     const drawn = onDrawnRoad(fetched);
-    expect(metresWhere(route.path, (point) => !drawn(point), OPENING_STRETCH)).toBeLessThan(5);
-    expect(metresWhere(route.path, againstTraffic(fetched), OPENING_STRETCH)).toBeLessThan(5);
-    const corners = buildRideProfile(route.path).infeasible;
-    // From Nathorstvägen: a corner of 7.8m radius, 132m in, that the bus cannot turn.
-    expect(corners.filter((corner) => corner.atDistance < OPENING_STRETCH)).toEqual([]);
+    expect(metresWhere(route.path, (point) => !drawn(point))).toBeLessThan(5);
+    expect(metresWhere(route.path, againstTraffic(fetched))).toBeLessThan(5);
+    expect(buildRideProfile(route.path).infeasible).toEqual([]);
+  });
+
+  it('ends with the horse out in a meadow on the door side', () => {
+    if (!route.ok) throw new Error('no route');
+    const horse = lngLatToLocal(START_LOCATION, OPENING_RIDE.horse);
+    const stop = sampleRide(route.path, route.lengthMeters);
+    const dx = horse.x - stop.point.x;
+    const dz = horse.z - stop.point.z;
+    // The kerb side is the negated +x one (terminalVelocityRuntime's `basis`).
+    expect(-dx * Math.cos(stop.heading) + dz * Math.sin(stop.heading)).toBeGreaterThan(10);
+    // Ahead, where the player set down is looking.
+    expect(dx * Math.sin(stop.heading) + dz * Math.cos(stop.heading)).toBeGreaterThan(15);
+    expect(Math.hypot(dx, dz)).toBeLessThan(45);
+    const inside = (areas: WorldData['parks'], point: LocalPoint) => areas.some(({ rings }) =>
+      pointInRing(point, rings[0]) && !rings.slice(1).some((hole) => pointInRing(point, hole)));
+    const grass = fetched.parks.filter((park) => park.kind === 'grass');
+    const wood = fetched.parks.filter((park) => park.kind === 'wood');
+    for (let step = 0; step < 24; step += 1) {
+      const angle = (step / 24) * Math.PI * 2;
+      for (const radius of [0, 2, MEADOW_RADIUS / 2, MEADOW_RADIUS]) {
+        const point = { x: horse.x + Math.cos(angle) * radius, z: horse.z + Math.sin(angle) * radius };
+        expect(isSafeSpawnPoint(point, fetched)).toBe(true);
+        expect(inside(wood, point)).toBe(false);
+        if (radius <= 2) expect(inside(grass, point)).toBe(true);
+      }
+    }
   });
 
   it('is long enough to walk to the driver, and short enough to arrive', () => {
     if (!route.ok) throw new Error('no route');
-    // From Nathorstvägen: 7.6km; from Saltsjöbadsleden 5km. 1.8km from here, about two
-    // and a half minutes at cruise.
+    // 2.1km, about three minutes at cruise.
     expect(route.lengthMeters).toBeGreaterThan(1_500);
     expect(route.lengthMeters).toBeLessThan(6_000);
   });
@@ -291,7 +297,6 @@ describe('the opening ride on the shipped tiles', () => {
       }
     }
     if (!nearest) throw new Error('no street');
-    // From Nathorstvägen the nearest was the hidden Södra länken ramp.
     expect(isSurfaceVisible(nearest.road)).toBe(true);
     expect(nearest.road.kind).not.toBe('service');
     expect(nearest.road.kind).not.toMatch(/_construction$/);

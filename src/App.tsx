@@ -40,7 +40,7 @@ import { TimeOfDayBar } from '@/ui/components/TimeOfDayBar';
 const OverMap = lazy(async () => ({ default: (await import('@/ui/components/OverMap')).OverMap }));
 const BusOverMap = lazy(async () => ({ default: (await import('@/ui/components/BusOverMap')).BusOverMap }));
 import type { LngLat, LocalPoint } from '@/world/types';
-import { START_LOCATION, START_PLACE, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
+import { OPENING_RIDE, START_LOCATION, START_PLACE, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
 import { AT_HOME, WORLD_ORIGIN, isFarFrom } from '@/game/worldOrigin';
 import { lngLatToLocal } from '@/world/geo';
 import { isTap } from '@/ui/tap';
@@ -761,11 +761,11 @@ export default function App() {
       // The intro is NEW GAME's: held back for the title screen, and for a load's resume,
       // which goes straight to the saved place. Only START OVER's reload boards it at once.
       deferOpeningRide: !straightToIntroRef.current,
-      // The title opens on Djurgården. The intro's own page starts where its bus leaves, but
+      // The title opens on open grass. The intro's own page starts where its bus leaves, but
       // a room rides no bus, and everyone in it starts at the one place. A load's resume
       // is on its way somewhere else, from the origin.
-      startPlace: AT_HOME && !resumeAtBootRef.current && (!straightToIntroRef.current || multiplayerSessionRef.current)
-        ? START_PLACE : undefined,
+      startPlace: !AT_HOME || resumeAtBootRef.current ? undefined
+        : straightToIntroRef.current && !multiplayerSessionRef.current ? OPENING_RIDE.from : START_PLACE,
     });
     runtimeRef.current = runtime;
     runtime.setEnterButton(enterButtonRef.current);
@@ -1231,7 +1231,7 @@ export default function App() {
   const wakeUp = useCallback(() => chooseCamera(OPENING_RELEASE_CAMERA), [chooseCamera]);
 
   /** NEW GAME with nothing to erase: the bus intro, which nothing else plays. It leaves from
-   * Nacka and the title's world is Djurgården's, so the page reloads into it. Not for a room,
+   * the other end of Djurgården than the title's world, so the page reloads into it. Not for a room,
    * which has no intro and starts where the title is, nor back on the title from the
    * intro's own TITLE SCREEN, where the film is already holding: back to it. */
   const startIntro = useCallback(() => {
