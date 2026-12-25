@@ -1,0 +1,37 @@
+/* A column down the right edge, from under the menu button; more than fit start a second one
+   to its left. Under the panels, which may cover it, and over the touch look pad (z 4). */
+.quick-menu {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top)) + 48px);
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 5;
+  display: flex;
+  flex-flow: column wrap-reverse;
+  align-content: flex-start;
+  gap: 4px;
+  max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - 60px);
+  pointer-events: none;
+}
+.quick-button { position: relative; pointer-events: auto; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
+.quick-button, .quick-button:hover, .quick-button:focus-visible { color: var(--game-ui-text); }
+.quick-button[aria-pressed="true"] { color: #5ce0ff; }
+
+/* What opens at the right edge stands beside the column, so its buttons still work, and
+   show what is being switched on in the menu. */
+body:has(.quick-menu) { --quick-column: 48px; }
+
+@media (pointer: coarse) {
+  /* Clear of the touch buttons, which stack up to 284px from the bottom. */
+  .quick-menu { max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - 48px - 296px - env(safe-area-inset-bottom)); }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  /* On its side a phone has no height to spare over those buttons: a row along the top. */
+  .quick-menu {
+    top: max(10px, env(safe-area-inset-top));
+    right: calc(max(10px, env(safe-area-inset-right)) + 48px);
+    flex-flow: row-reverse wrap;
+    max-width: calc(100vw - 260px - env(safe-area-inset-left) - env(safe-area-inset-right));
+    max-height: none;
+  }
+  body:has(.quick-menu) { --quick-column: 0px; }
+}
