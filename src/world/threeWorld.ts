@@ -21,6 +21,7 @@ import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSur
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
+import { cuttingWalksJob } from '@/world/roads/cuttingWalks';
 import { deckKerbsJob } from '@/world/roads/deckKerbs';
 import { pavementTapersJob } from '@/world/roads/pavementTapers';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
@@ -3866,6 +3867,7 @@ export function createThreeWorld(
      * grade separation in it has neither. */
     const railings: Array<StreetRailing> = [];
     const piers: BridgePier[] = [];
+    /** Those along the decks and those down in the cuttings: laid at heights of their own. */
     const deckSidewalks: SidewalkPiece[] = [];
     /** The refuge islands halfway across the zebra crossings (crossingIslands.ts). */
     const islands: CrossingIsland[] = [];
@@ -4411,6 +4413,15 @@ export function createThreeWorld(
 
       surfacePlan = yield* surfacePlanning.finish();
       staging.surfacePlanning = null;
+      // The pavements that go on through the dips under the decks (cuttingWalks.ts), round
+      // the streets on the ground that come into them.
+      if (density && staging.tunnelPlan) {
+        const roadsById = new Map(visibleRoads.map((road) => [road.id, road]));
+        deckSidewalks.push(...yield* cuttingWalksJob(staging.tunnelPlan, (roadId, point) => {
+          const road = roadsById.get(roadId);
+          return !!road && takesPavement(road) && densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY;
+        }, surfacePlan.tiles));
+      }
       // The surface itself: the carriageway and the paths, a mesh a block of tiles. Built
       // over the relief and, with real elevation, cut onto the ground's own triangles like
       // every ground layer.

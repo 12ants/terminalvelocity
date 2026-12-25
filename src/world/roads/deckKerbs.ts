@@ -13,8 +13,8 @@
  * Laid as a wedge along the kerb (the `narrow` layer): taken out of the carriageway, so the
  * pavement beside it grows into it and the gutter follows. Read off the sidewalk the deck
  * was really given, side by side, so the side facing the other half of a dual carriageway,
- * or a footbridge of its own, keeps its kerb where it was. It stops short of a side street,
- * whose mouth it would otherwise pave.
+ * or a footbridge of its own, keeps its kerb where it was. It stops short of a side street
+ * on its own side, whose mouth it would otherwise pave.
  */
 import type { LocalPoint } from '@/world/types';
 import { DECK_SIDEWALK, type DeckSheet } from './bridgeDecks';
@@ -28,6 +28,8 @@ type Landing = SurfaceWays['landings'][number];
 /** Two points this near are one node of the map, a few centimetres apart after each way was
  * smoothed on its own. */
 const SAME_NODE = 0.3;
+/** Two streets out of a node this near in direction (the sine between them) are one. */
+const SAME_WAY = 0.02;
 /** Two ways carry on into each other when they turn less than this between them, as in
  * widthTapers.ts. */
 const CARRIES_ON = Math.cos((30 * Math.PI) / 180);
@@ -58,23 +60,30 @@ function towards(from: LocalPoint, to: LocalPoint): { x: number; z: number } {
   return { x: (to.x - from.x) / length, z: (to.z - from.z) / length };
 }
 
-/** The vertex of `pass` next to its own that lies on in the direction of `heading`, if its
- * way carries on that way: a step along its points. */
-function onwards({ way, index }: Pass, heading: { x: number; z: number }): 1 | -1 | null {
-  const node = way.points[index];
-  for (const step of [1, -1] as const) {
-    const next = way.points[index + step];
-    if (!next) continue;
-    const on = towards(node, next);
-    if (on.x * heading.x + on.z * heading.z >= CARRIES_ON) return step;
-  }
-  return null;
+/** One street out of a node: the piece it is in, which way along it, and its direction. */
+interface Arm {
+  way: SurfaceWay;
+  index: number;
+  step: 1 | -1;
+  on: { x: number; z: number };
 }
 
-/** The street back from a joint: its centreline from there, up to `reach` metres of it, how
- * wide it is and the ways it is made of. Through a node where it only carries on; up to the
- * mouth of the first street that joins it, and to where its pavement stops. */
-function streetBack(landing: Landing, passes: PointNodes<Pass[]>, reach: number): { points: LocalPoint[]; length: number; halfWidth: number; ways: Set<SurfaceWay> } | null {
+function armsAt(node: LocalPoint, passes: PointNodes<Pass[]>): Arm[] {
+  return (passes.at(node) ?? []).flatMap(({ way, index }) => ([1, -1] as const).flatMap((step) => {
+    const next = way.points[index + step];
+    return next ? [{ way, index, step, on: towards(way.points[index], next) }] : [];
+  }));
+}
+
+/**
+ * The street back from a joint as its kerb on `side` sees it: its centreline from there, up
+ * to `reach` metres of it, how wide it is and the ways it is made of. Through a node where
+ * it only carries on; up to the mouth of the first street that comes in on that side, and to
+ * where its pavement stops. A street on the other side is no matter to this kerb, and where
+ * the street forks this kerb goes with the outer of the two: until 2026-12-25 either stopped
+ * both kerbs, and a deck two carriageways ran onto together kept its square stubs.
+ */
+function streetBack(landing: Landing, side: 1 | -1, passes: PointNodes<Pass[]>, reach: number): { points: LocalPoint[]; length: number; halfWidth: number; ways: Set<SurfaceWay> } | null {
   const points: LocalPoint[] = [landing.points[0]];
   const ways = new Set<SurfaceWay>();
   let heading = towards(landing.points[1], landing.points[0]);
@@ -82,21 +91,25 @@ function streetBack(landing: Landing, passes: PointNodes<Pass[]>, reach: number)
   let halfWidth = 0;
   while (length < reach) {
     const node = points[points.length - 1];
-    let next: { pass: Pass; step: 1 | -1 } | null = null;
+    /** How far out to this kerb's side a street leaves: besideLine's own side. */
+    const out = ({ on }: Arm) => (heading.x * on.z - heading.z * on.x) * side;
+    const ahead = ({ on }: Arm) => heading.x * on.x + heading.z * on.z;
+    let next: Arm | null = null;
     /** The widest street that joins here, half of it: its mouth is no place for a kerb. */
     let joining = 0;
-    for (const pass of passes.at(node) ?? []) {
-      const step = onwards(pass, heading);
-      if (step && !next) next = { pass, step };
-      // Not the piece just come along, which ends here.
-      else if (step || !onwards(pass, { x: -heading.x, z: -heading.z })) joining = Math.max(joining, pass.way.halfWidth);
+    for (const arm of armsAt(node, passes)) {
+      if (ahead(arm) >= CARRIES_ON) {
+        // Two pieces of one street can lie on each other here, one of them unpaved.
+        const further = next ? out(arm) - out(next) : 1;
+        if (further > SAME_WAY || (further > -SAME_WAY && arm.way.pavement > next!.way.pavement)) next = arm;
+      } else if (ahead(arm) > -CARRIES_ON && out(arm) > 0) joining = Math.max(joining, arm.way.halfWidth);
     }
     if (joining) {
       length -= joining + 2 * CLOSE_RADIUS;
       break;
     }
-    if (!next || !(next.pass.way.pavement > 0) || (halfWidth && Math.abs(next.pass.way.halfWidth - halfWidth) > MIN_STEP)) break;
-    const { pass: { way, index }, step } = next;
+    if (!next || !(next.way.pavement > 0) || (halfWidth && Math.abs(next.way.halfWidth - halfWidth) > MIN_STEP)) break;
+    const { way, index, step } = next;
     halfWidth ||= way.halfWidth;
     ways.add(way);
     const to = way.points[index + step];
@@ -196,27 +209,33 @@ export function* deckKerbsJob(landings: readonly Landing[], sheets: readonly Dec
 
   for (const { landing, sides } of joints) {
     const deckKerb = landing.halfWidth - DECK_SIDEWALK;
-    // Long enough for the widest street there is; cut to what this one needs below.
-    const back = streetBack(landing, passes, (DECK_SIDEWALK + landing.halfWidth) / TAPER_GRADE);
-    if (!back) continue;
-    // Beside the taper that widens a narrower street to the deck (widthTapers.ts), if there
-    // is one: the wedge covers from the deck's kerb out to whichever is wider.
-    const wide = Math.max(back.halfWidth, landing.halfWidth);
-    const step = Math.max(Math.abs(back.halfWidth - deckKerb), wide - back.halfWidth);
-    const length = Math.min(step / TAPER_GRADE, back.length);
-    if (step < MIN_STEP || length < MIN_LENGTH) continue;
     for (const side of sides) {
+      // Long enough for the widest street there is; cut to what this one needs below.
+      const back = streetBack(landing, side, passes, (DECK_SIDEWALK + landing.halfWidth) / TAPER_GRADE);
+      if (!back) continue;
+      // Beside the taper that widens a narrower street to the deck (widthTapers.ts), if there
+      // is one: the wedge covers from the deck's kerb out to whichever is wider.
+      const wide = Math.max(back.halfWidth, landing.halfWidth);
+      const step = Math.max(Math.abs(back.halfWidth - deckKerb), wide - back.halfWidth);
+      // Up to where another carriageway lies along this one, or so near that the surface
+      // closes the gap: there is no kerb between them.
+      let length = Math.min(step / TAPER_GRADE, back.length);
+      for (const by of GAP_PROBES) {
+        let along = 0;
+        const kerb = besideLine(back.points, length, side, () => back.halfWidth + by);
+        for (let index = 0; index < kerb.length && along < length; index += 1) {
+          if (index) along += Math.hypot(kerb[index].x - kerb[index - 1].x, kerb[index].z - kerb[index - 1].z);
+          if (beside.some((way) => !back.ways.has(way) && distanceTo(way.points, kerb[index]) < way.halfWidth - OVERLAP)) {
+            // Over the kerb itself it is a street that crosses: short of its rounded corner too.
+            length = Math.min(length, by ? along : along - 2 * CLOSE_RADIUS);
+          }
+        }
+      }
+      if (step < MIN_STEP || length < MIN_LENGTH) continue;
       const kerbAt = (along: number) => deckKerb + (back.halfWidth - deckKerb) * Math.min(1, along / length);
       const outerAt = (along: number) => wide + (back.halfWidth - wide) * Math.min(1, along / length) + EDGE;
       const line = besideLine(back.points, length, side, (along) => (kerbAt(along) + outerAt(along)) / 2);
       if (line.length < 2) continue;
-      // Not where another carriageway lies along this one, or so near that the surface
-      // closes the gap: there is no kerb between them.
-      const covered = GAP_PROBES.some((by) => {
-        const line = besideLine(back.points, length, side, () => back.halfWidth + by);
-        return beside.some((way) => !back.ways.has(way) && line.some((point) => distanceTo(way.points, point) < way.halfWidth - OVERLAP));
-      });
-      if (covered) continue;
       wedges.push({
         points: line,
         halfWidth: (outerAt(0) - kerbAt(0)) / 2,
