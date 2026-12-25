@@ -8,9 +8,8 @@ import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
 import { BOXMAN_SCRIPTED_RATE } from '@/game/player/boxmanAnimation';
 import { isNearBusDoor } from '@/game/vehicles/busExit';
 import {
-  BUS_AISLE_HALF_WIDTH, BUS_FLOOR_Y, BUS_SEAT_CUSHION_TOP_Y, BUS_SEAT_X, clampToBusFloor, resolveAgainstBusInterior,
+  BUS_AISLE_HALF_WIDTH, BUS_FLOOR_Y, BUS_RIDER_RADIUS, BUS_SEAT_CUSHION_TOP_Y, BUS_SEAT_X, clampToBusFloor, resolveAgainstBusInterior,
 } from '@/game/vehicles/busModel';
-import { CHARACTER } from '@/game/gameplayConfig';
 
 const TICK = 1 / 60;
 
@@ -112,7 +111,7 @@ describe('openingSeat', () => {
     // Where the rider stands is a place the cabin's own clamps leave alone: the first step
     // of the walk is not a shove out of a seat row.
     const clamped = clampToBusFloor(OPENING_STAND_SPOT.x, OPENING_STAND_SPOT.z);
-    const resolved = resolveAgainstBusInterior(clamped.x, clamped.z, CHARACTER.radius);
+    const resolved = resolveAgainstBusInterior(clamped.x, clamped.z, BUS_RIDER_RADIUS);
     expect(resolved.x).toBeCloseTo(OPENING_STAND_SPOT.x, 6);
     expect(resolved.z).toBeCloseTo(OPENING_STAND_SPOT.z, 6);
     // The opening's only button is WAKE UP; GET OFF waits for a walk to the door.

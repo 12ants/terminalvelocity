@@ -7,8 +7,8 @@ import { gotoWorldReady } from './worldReady';
 // checks the bridge's numbers against the same constants the runtime clamps to, so a
 // regression in either the export or this literal would show up as a real failure
 // rather than the two drifting together silently.
-const BUS_INTERIOR_HALF_WIDTH = 1.2;
-const BUS_INTERIOR_HALF_LENGTH = 5.3;
+const BUS_INTERIOR_HALF_WIDTH = 1.3;
+const BUS_FLOOR_FRONT_Z = 4.8;
 
 test('the rider walks freely inside the moving bus', async ({ page }) => {
   test.setTimeout(420_000);
@@ -70,7 +70,7 @@ test('the rider walks freely inside the moving bus', async ({ page }) => {
 
   // And it must stay within the cabin's floor, not merely "moved somewhere".
   expect(Math.abs(after.riderLocal.x)).toBeLessThanOrEqual(BUS_INTERIOR_HALF_WIDTH + 1e-6);
-  expect(Math.abs(after.riderLocal.z)).toBeLessThanOrEqual(BUS_INTERIOR_HALF_LENGTH + 1e-6);
+  expect(Math.abs(after.riderLocal.z)).toBeLessThanOrEqual(BUS_FLOOR_FRONT_Z + 1e-6);
 
   // The bus itself must also have actually moved (it is on autopilot the whole time,
   // 'traveling' in terminalVelocityRuntime's fixed-step loop) — confirms this is a bus mid-route,

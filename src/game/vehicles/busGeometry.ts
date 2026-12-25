@@ -1,13 +1,13 @@
 /**
  * The bus's dimension sheet and its steering geometry, in one framework-agnostic module
  * (no THREE, no DOM) so both can be unit-tested without a WebGL context and consumed by
- * everything that needs to agree on the bus's shape: the shell in busModel.ts, the
+ * everything that needs to agree on the bus's shape: the body in busModel.ts, the
  * suspension in busSuspension.ts, the route speed profile in busRouting.ts, and the
  * runtime's placement of the body along a route.
  *
- * `BUS_DIMENSIONS` is the approved measurement sheet (backlog item 2, bullet 1) — the
- * authored numbers a real bus of this class would carry, rounded to a metre or a
- * centimetre where a real spec sheet would be. Everything derived from wheelbase and
+ * `BUS_DIMENSIONS` is measured off the model the bus is drawn with, bus_sl_red.glb at
+ * eleven metres long (tests/game/vehicles/busModel.test.ts holds the two together), so a
+ * new model needs new numbers here. Everything derived from wheelbase and
  * track (minimum turn radius, maximum steering angle) is computed by the functions below
  * rather than tuned by eye, per bullet 2.
  */
@@ -27,21 +27,16 @@ interface BusDimensions {
   frontOverhang: number;
   /** Rear axle to rear bumper. */
   rearOverhang: number;
-  /** Centre-to-centre spacing of the single front wheels (and the outer pair of the
-   * rear duals). This is the track Ackermann geometry is computed against. */
+  /** Centre-to-centre spacing of the two wheels of an axle. */
   track: number;
-  /** Centre-to-centre spacing of the inner pair of the rear duals. */
-  innerTrack: number;
-  /** Rolling radius of every tyre — all six run the same size. */
+  /** Rolling radius of every tyre — all four run the same size. */
   wheelRadius: number;
-  /** Tread width of every tyre. With the radius, the box a steered front tyre sweeps as
-   * it turns about its kingpin — which is what the wheel housings are sized against. */
-  tyreWidth: number;
   /** How far a wheel rides up or down from its resting height inside the arch. The
-   * suspension (busSuspension.ts wheelTravel) clamps to this, and the arches and wheel
-   * housings are built to clear a tyre at either end of it. */
+   * suspension (busSuspension.ts wheelTravel) clamps to this, and the model's arches
+   * clear a tyre by a little more. */
   suspensionTravel: number;
-  /** Saloon floor height above the road. */
+  /** Height above the road of the low floor, which runs from the front to the riser behind
+   * the middle door. */
   floorHeight: number;
   /** Height of every axle above the road at rest. */
   axleHeight: number;
@@ -49,11 +44,11 @@ interface BusDimensions {
   frontAxleZ: number;
   /** Forward (+z) position of the rear axle in the body frame. */
   rearAxleZ: number;
-  /** Nearside doorway, back and front edge of the clear opening. */
+  /** The middle doorway, on the nearside: the skin it is in, and its back and front
+   * edges. */
+  doorX: number;
   doorBackZ: number;
   doorFrontZ: number;
-  /** How many rows of saloon seating the shell is built for. */
-  seatRows: number;
   /** Half-extents of a box that encloses the whole body — what a caller doing coarse
    * collision or culling against the bus should use rather than measuring the shell. */
   collisionHalfExtents: { x: number; y: number; z: number };
@@ -66,11 +61,11 @@ interface BusDimensions {
   maxSteerAngle: number;
 }
 
-const WHEELBASE = 7.4;
-const FRONT_AXLE_Z = 3.75;
+const WHEELBASE = 5.55;
+const FRONT_AXLE_Z = 2.92;
 const REAR_AXLE_Z = FRONT_AXLE_Z - WHEELBASE;
 const HALF_LENGTH = 5.5;
-const HALF_WIDTH = 1.3;
+const HALF_WIDTH = 1.34;
 
 /**
  * Minimum turn radius at the rear axle, in metres. Authored against the class of vehicle
@@ -92,23 +87,21 @@ export function computeMaxSteerAngle(wheelbase: number, minTurnRadius: number): 
 export const BUS_DIMENSIONS: BusDimensions = {
   length: HALF_LENGTH * 2,
   width: HALF_WIDTH * 2,
-  height: 3.06,
+  height: 3.37,
   wheelbase: WHEELBASE,
   frontOverhang: HALF_LENGTH - FRONT_AXLE_Z,
   rearOverhang: HALF_LENGTH + REAR_AXLE_Z,
-  track: 2.04,
-  innerTrack: 1.44,
-  wheelRadius: 0.52,
-  tyreWidth: 0.28,
-  suspensionTravel: 0.13,
-  floorHeight: 0.61,
-  axleHeight: 0.55,
+  track: 2.3,
+  wheelRadius: 0.495,
+  suspensionTravel: 0.1,
+  floorHeight: 0.48,
+  axleHeight: 0.495,
   frontAxleZ: FRONT_AXLE_Z,
   rearAxleZ: REAR_AXLE_Z,
-  doorBackZ: -3.1,
-  doorFrontZ: -1.3,
-  seatRows: 7,
-  collisionHalfExtents: { x: HALF_WIDTH, y: 1.53, z: HALF_LENGTH },
+  doorX: -1.34,
+  doorBackZ: -1.62,
+  doorFrontZ: -0.09,
+  collisionHalfExtents: { x: HALF_WIDTH, y: 1.685, z: HALF_LENGTH },
   minTurnRadius: MIN_TURN_RADIUS,
   maxSteerAngle: computeMaxSteerAngle(WHEELBASE, MIN_TURN_RADIUS),
 };
