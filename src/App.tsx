@@ -1863,7 +1863,9 @@ export default function App() {
           going up a wall has to see how much climb is left. It shows only while it says
           something (see StaminaHud). */}
       <StaminaHud reading={stamina} pickup={pickup} />
-      <FuelGauge reading={fuel} onRefuel={() => runtimeRef.current?.refuel()} />
+      {/* Not before the world is up, title or no title: until the player is placed the runtime
+          stands in the start car, whose full tank would sit over the menu. */}
+      <FuelGauge reading={onTitle || !worldShown ? null : fuel} onRefuel={() => runtimeRef.current?.refuel()} />
       {/* Shown only while there is a fight (see CombatHud); not gated on HUD visibility for
           the stamina meter's reason. */}
       <CombatHud reading={combat} />
