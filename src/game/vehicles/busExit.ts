@@ -14,12 +14,11 @@ import type { PlayerMode } from '@/game/terminalVelocityRuntime';
 /**
  * How far past either end of the doorway, along the saloon, the rider can be for the
  * button to come up. Measured along the bus only: the aisle is barely a metre wide, so a
- * rider level with the door is near it whichever side of the aisle they stand. 1m takes
- * in the doorway and a seat row either side of it, and stops short of the middle of the
- * bus where a ride starts the rider (z = 0, 0.3m past the front of the reach) and of the
- * window seat the opening wakes them in, further forward still.
+ * rider level with the door is near it whichever side of the aisle they stand. 0.9m takes
+ * in the doorway and the seat row ahead of it, and stops short of the row the opening
+ * wakes the rider in and of where any other ride starts them, further forward still.
  */
-export const BUS_DOOR_REACH = 1;
+export const BUS_DOOR_REACH = 0.9;
 
 /** The riding hint while the button is up, naming the key that does what it does. */
 export const BUS_DOOR_HINT = 'E · GET OFF';

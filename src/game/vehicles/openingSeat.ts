@@ -1,5 +1,5 @@
 /**
- * The rider's seat in the opening: sat in a window seat, asleep, for as long as the film
+ * The rider's seat in the opening: sat beside the aisle, asleep, for as long as the film
  * holds; awake in it once WAKE UP is pressed, while the camera comes in from the street,
  * until OPENING_AUTO_GET_UP_SECONDS have gone by; and then a slow climb out of the seat
  * into the aisle.
@@ -20,36 +20,33 @@
 import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
 import { BOXMAN_CLIP_SECONDS, type BoxmanClip } from '@/game/player/boxmanAnimation';
 import { easeVehicleMove } from '@/game/player/vehicleMoves';
-import { BUS_FLOOR_Y, BUS_SEAT_CUSHION_TOP_Y, BUS_SEAT_X, busSeatRowZ } from './busModel';
-
-/** The row the opening seats the rider in: the sixth from the back, on the kerb side, so
- * the pass-by shot (which stands on the kerb) looks in at them through the window. Not
- * the row just ahead of the door, which is nearer the middle of the bus: a grab pole
- * stands in the aisle beside it, and getting up from there went through the pole. */
-const OPENING_SEAT_ROW = 5;
-const OPENING_SEAT_Z = busSeatRowZ(OPENING_SEAT_ROW);
+import { BUS_FLOOR_Y, BUS_OPENING_ROW_BACK_Z, BUS_SEAT_CUSHION_TOP_Y, BUS_SEAT_X } from './busModel';
 
 /**
- * Where the sitting body's origin goes, in the bus's frame. The boxman's `sitting` clip
- * puts its hips about 0.1m above the origin and 0.1m behind it, its back 0.28m behind,
- * and its feet a quarter metre below: so the origin sits on the cushion, a little into it
- * (it is upholstered), and far enough forward that the back rests against the backrest's
- * face (0.155m behind the seat's centre) rather than through it.
+ * Where the sitting body's origin goes, in the bus's frame: the second low-floor row, on
+ * the kerb side, so the pass-by shot (which stands on the kerb) looks in at them through
+ * the window. The seat by the aisle and not the window: getting up from the window went
+ * through the seat between. The row behind is level with the door.
+ *
+ * The boxman's `sitting` clip puts its hips about 0.1m above the origin and 0.1m behind it,
+ * its back 0.28m behind, and its feet a quarter metre below: so the origin sits on the
+ * cushion, a little into it (it is upholstered), and far enough forward that the back
+ * rests against the backrest rather than through it.
  */
 const SEATED_SINK = 0.06;
-const SEATED_FORWARD = 0.12;
+const SEATED_FORWARD = 0.24;
 export const OPENING_SEAT_POSE = {
   x: -BUS_SEAT_X,
-  z: OPENING_SEAT_Z + SEATED_FORWARD,
+  z: BUS_OPENING_ROW_BACK_Z + SEATED_FORWARD,
   lift: BUS_SEAT_CUSHION_TOP_Y - SEATED_SINK - BUS_FLOOR_Y,
 } as const;
 
 /**
  * Where the rider stands once up, and is all along as far as the saloon is concerned: in
- * the aisle beside the seat, as far over toward it as the rider's collider (0.42m round)
- * clears the seat's own collider, whose aisle edge is 0.58m off the centreline.
+ * the aisle beside the seat, a little over toward it, where the rider's body
+ * (BUS_RIDER_RADIUS) still clears the seats.
  */
-export const OPENING_STAND_SPOT = { x: -0.14, z: OPENING_SEAT_POSE.z } as const;
+export const OPENING_STAND_SPOT = { x: -0.05, z: OPENING_SEAT_POSE.z } as const;
 
 /** Seconds after WAKE UP at which the rider gets up on their own. They wake in the seat
  * and stay in it while the camera drifts in from the street (cameraBlend.ts lingers on
