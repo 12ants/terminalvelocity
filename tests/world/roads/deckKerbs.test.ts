@@ -66,14 +66,45 @@ describe('deck kerbs', () => {
     expect(wedgesFor([on])).toHaveLength(2);
   });
 
-  it('stops short of a side street, and gives up where one joins at the ramp\'s foot', () => {
+  it('stops short of a side street on its own side, and gives up where one joins at the ramp\'s foot', () => {
     const side = (x: number) => street([{ x, z: 60 }, { x, z: 110 }], 3);
-    const met = street([{ x: 14, z: 60 }, { x: 40, z: 60 }, { x: 64, z: 60 }]);
-    const wedges = wedgesFor([met, side(40)]);
-    expect(wedges).toHaveLength(2);
+    const met = street([{ x: 14, z: 60 }, { x: 45, z: 60 }, { x: 64, z: 60 }]);
+    const [near, far] = wedgesFor([met, side(45)]).sort((a, b) => b.points[0].z - a.points[0].z);
     // Not across the mouth: its half width and its rounded corner.
-    for (const { points } of wedges) for (const point of points) expect(point.x).toBeGreaterThan(40 + 3 + 4.9);
-    expect(wedgesFor([APPROACH, side(64)])).toHaveLength(0);
+    for (const point of near.points) expect(point.x).toBeGreaterThan(45 + 3 + 4.9);
+    // The kerb across the street has no mouth in it, and closes in as if there were none.
+    const alone = wedgesFor([met]).find(({ points }) => points[0].z < 60)!;
+    expect(far.points).toEqual(alone.points);
+    const foot = wedgesFor([APPROACH, side(64)]);
+    expect(foot).toHaveLength(1);
+    expect(foot[0].points.every(({ z }) => z < 60)).toBe(true);
+  });
+
+  it('goes with the outer street on each side where two carriageways run onto the deck together', () => {
+    const fork = [street([{ x: 14, z: 53 }, { x: 64, z: 60 }]), street([{ x: 14, z: 67 }, { x: 64, z: 60 }])];
+    const wedges = wedgesFor(fork);
+    expect(wedges).toHaveLength(2);
+    for (const { points } of wedges) {
+      const out = Math.sign(points[0].z - 60);
+      // Further out the further back: along its own carriageway, not in between the two.
+      expect((points[points.length - 1].z - 60) * out).toBeGreaterThan((points[0].z - 60) * out + 1);
+    }
+  });
+
+  it('closes in on what kerb there is before another carriageway joins', () => {
+    // Beside the street up to 10 m before the joint.
+    const beside = street([{ x: 14, z: 67 }, { x: 54, z: 67 }], 3);
+    const wedges = wedgesFor([APPROACH, beside]);
+    expect(wedges).toHaveLength(2);
+    const short = wedges.find(({ points }) => points[0].z > 60)!;
+    expect(Math.min(...short.points.map(({ x }) => x))).toBeGreaterThan(50);
+  });
+
+  it('stops short of a street that crosses with no node of its own there', () => {
+    const across = street([{ x: 45, z: 10 }, { x: 45, z: 110 }], 3);
+    const wedges = wedgesFor([APPROACH, across]);
+    expect(wedges).toHaveLength(2);
+    for (const { points } of wedges) for (const point of points) expect(point.x).toBeGreaterThan(45 + 3 + 3);
   });
 
   it('leaves the kerb alone toward another carriageway close beside it, and where no pavement is', () => {
