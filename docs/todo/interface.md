@@ -6,7 +6,7 @@ a `logs/` entry.
 
 - The walk to the game's own car's door (`approachPath.ts`) knows only the car's own box. A
   lamp post, a bollard or a parked second car in the way is walked into until the 3.5 s
-  give-up puts the player in anyway. Mounting the horse is still instant.
+  give-up puts the player in anyway. The walk to the horse's stirrup is the same walk.
 - Two boarding systems: the game's own car's (`vehicleMoves.ts`, with the walk to the door and
   the bail-out roll) and the gta11 vehicles' (`gtaVehicleInteraction.ts`, from their GLB
   markers, with doors that swing and the driver seen in the seat). They grew up in

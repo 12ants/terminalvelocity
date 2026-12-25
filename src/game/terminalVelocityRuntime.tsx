@@ -290,8 +290,12 @@ import { loadBlobModel, type BlobModel } from '@/game/player/blobModel';
 import { pointerViewOffset, resolveBlobbyControl, resolveDirectDrag } from '@/game/player/blobControls';
 import { loadHorseModel, type HorseModel } from '@/game/vehicles/horseModel';
 import {
+  carryPose, dismountingPose, mirrorPose, MOUNT_STAND, mountingPose, ridingPose, STANDING, type RiderPose,
+} from '@/game/player/riderPose';
+import { SWING_SECONDS } from '@/game/combat/combatModels';
+import {
   createHorseState, canMount as canMountHorse, mount as mountHorse, dismount as dismountHorse,
-  stepHorse, GAIT_SPEED_MPS, HORSE_MAX_WADE_DEPTH, type HorseState, type HorseGait,
+  moveProgress as horseMoveProgress, release as releaseHorse, stepHorse, GAIT_SPEED_MPS, HORSE_MAX_WADE_DEPTH, type HorseState, type HorseGait,
 } from '@/game/vehicles/horseBody';
 import {
   CAMP_LOCATION, campLayout, createCampVoices, nearestListener,
@@ -349,7 +353,7 @@ import {
 import { chooseVehicleRemovalExit, chooseVehicleExit, createVehicleInteraction, nearestDriverEntrance, occupantWorldPose, requestVehicleExit, stepVehicleInteraction, vehiclePointVelocity, type VehicleInteraction } from '@/game/vehicles/gtaVehicleInteraction';
 import { freecamMove, integrateFreecamLook, seedFreecamLook } from '@/game/freecamFlight';
 import {
-  applyLookDelta, createLookState, recentreLook, steerWalker, type LookState,
+  applyLookDelta, createLookState, LOOK, recentreLook, steerWalker, type LookState,
 } from '@/game/player/lookControls';
 import { GTA_VEHICLE_LAYOUT, GTA_VEHICLES, MAX_GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { instantiateGtaVehicleScene } from '@/game/vehicles/gtaVehicleModel';
@@ -889,6 +893,38 @@ const CAR_FOOTPRINT: BoxFootprint = { halfWidth: 1.05, halfLength: 2.25 };
 const CAR_DOOR_STAND = { x: 1.6, z: 0.3 } as const;
 /** The game's own car's driver's seat, in its frame. */
 const CAR_SEAT = { x: 0.42, z: 0.2 } as const;
+/** The horse for a walker going round it to a stirrup, which is just off either flank. */
+const HORSE_FOOTPRINT: BoxFootprint = { halfWidth: 0.3, halfLength: 1.3 };
+/** What the horse is held off walls and street furniture by: its chest's half width and a
+ * little, at the height of its chest. */
+const HORSE_COLLIDER = { radius: 0.6, height: 1 } as const;
+/** Squaring up to the stirrup at the end of the walk, and the last of a landing easing back
+ * into standing, seconds: both are the rider's pose and the walker's clips changing over. */
+const STIRRUP_SECONDS = 0.22;
+const LANDED_SECONDS = 0.25;
+/** How quickly the gun comes up in the saddle and goes down again, seconds. */
+const RIDER_AIM_TAU = 0.12;
+/** Metres fore and aft of the horse's middle the ground's slope under it is read at, about
+ * where its feet are, and the steepest it is tipped, radians. */
+const HORSE_SLOPE_REACH = 0.7;
+const HORSE_MAX_SLOPE = 0.45;
+/** Further than this from the camera an unridden horse is not animated, metres, and nearer
+ * than this to a walker it looks round at them. */
+const HORSE_ANIMATE_DISTANCE = 160;
+const HORSE_NOTICE_DISTANCE = 7;
+
+/** The rider's body, between the walker's clips and the saddle (riderPose.ts). */
+interface RiderState {
+  /** Squaring up to the stirrup before getting on: seconds in, and from where. */
+  stirrup: { elapsed: number; side: 1 | -1; x: number; z: number; heading: number } | null;
+  /** How much of the body is posed rather than on its clip, 0 to 1. */
+  weight: number;
+  /** How far the gun is up, 0 to 1. */
+  aiming: number;
+  /** The ground where the walker stands over that under the horse, on a bank. */
+  step: number;
+}
+
 /** How fast the walker turns onto the next leg of a walk to a door, rad/s: brisker than
  * the steering keys, since it is lining up a few strides rather than driving a course. */
 const APPROACH_TURN_RATE = 7;
@@ -903,6 +939,7 @@ const APPROACH_ABANDON_DISTANCE = 12;
 /** Scratch for the cabin walker's pose; nothing holds on to either between statements. */
 const _cabinFacing = new THREE.Vector3();
 const _cabinRotation = new THREE.Quaternion();
+const _riderScale = new THREE.Vector3();
 /** Scratch for the point the camera frames behind the first curtain (see its use). */
 const _curtainSubject = new THREE.Vector3();
 
@@ -1834,8 +1871,8 @@ function WorldScene({
   };
   /**
    * Using what is in a slot. A consumable is spent and gives back its share of stamina
-   * and its health; a weapon is drawn, as its number key would, and only on foot, where
-   * a weapon can be used; ammunition goes in as the gun is fired, not from here.
+   * and its health; a weapon is drawn, as its number key would, and only on foot or
+   * horseback, where a weapon can be used; ammunition goes in as the gun is fired, not from here.
    */
   const applyInventoryUse = (slot: number, combat: CombatSystem) => {
     const stack = inventoryRef.current[slot];
@@ -1851,7 +1888,7 @@ function WorldScene({
       return;
     }
     if (item.kind === 'weapon' && item.weapon) {
-      if (controlRef.current.mode !== 'foot') sayRef.current('Not from here.');
+      if (controlRef.current.mode !== 'foot' && controlRef.current.mode !== 'horse') sayRef.current('Not from here.');
       else combat.selectWeapon(item.weapon);
       return;
     }
@@ -2009,7 +2046,12 @@ function WorldScene({
    * as well. Written every frame beside driverInReachRef, from the same test the button uses. */
   const busDoorInReachRef = useRef(false);
   /** The walk up to a vehicle's door that E started, and what it gets into on arrival. */
-  const approachRef = useRef<{ walk: ApproachWalk } | null>(null);
+  const approachRef = useRef<{ walk: ApproachWalk; to: 'car' | 'horse' } | null>(null);
+  const riderRef = useRef<RiderState>({ stirrup: null, weight: 0, aiming: 0, step: 0 });
+  /** The ground's fall under the horse, radians, and where it was last read. */
+  const horseSlopeRef = useRef({ slope: 0, x: Number.NaN, y: 0, z: 0, heading: 0 });
+  const horseTurningRef = useRef(0);
+  const seatScratchRef = useRef(new THREE.Vector3());
   /** Getting in or out of a vehicle as a sequence of boxman clips (vehicleMoves.ts): the
    * door, the seat, or the roll out of a moving one. */
   const vehicleMoveRef = useRef<VehicleMoveState | null>(null);
@@ -2797,6 +2839,18 @@ function WorldScene({
           mode: controlRef.current.mode,
           bus: { x: bus.position.x, z: bus.position.z, rotationY: bus.rotation.y },
           person: { x: activePerson.position.x, z: activePerson.position.z, heading: activePerson.rotation.y },
+          horse: horseReadyRef.current ? (() => {
+            const hs = horseStateRef.current;
+            const saddle = horseModelRef.current;
+            const hips = boxmanRef.current?.group.getObjectByName('body_IK');
+            const at = new THREE.Vector3();
+            saddle?.frame.updateWorldMatrix(true, false);
+            const seat = saddle ? saddle.frame.localToWorld(saddle.seat(at)).toArray() : [hs.x, hs.y, hs.z];
+            return {
+              mode: hs.mode, gait: hs.gait, speed: hs.speed, position: [hs.x, hs.y, hs.z], heading: hs.heading, seat,
+              hips: hips && person.visible ? hips.getWorldPosition(at).toArray() : null,
+            };
+          })() : null,
           riderLocal: { x: riderLocalOffsetRef.current.x, z: riderLocalOffsetRef.current.z },
           simSeconds: simTicksRef.current * SIMULATION.fixedDt,
           insideBus: insideBusRef.current,
@@ -3161,7 +3215,7 @@ function WorldScene({
       inventory: () => inventoryRef.current,
       spawnAhead: (distance, kind) => {
         const walker = personRef.current;
-        if (!walker || controlRef.current.mode !== 'foot') return false;
+        if (!walker || (controlRef.current.mode !== 'foot' && controlRef.current.mode !== 'horse')) return false;
         const heading = personHeadingRef.current;
         combat.spawnEnemyAt(
           walker.position.x + Math.sin(heading) * distance, walker.position.z + Math.cos(heading) * distance,
@@ -3585,6 +3639,13 @@ function WorldScene({
         blobVerticalRef.current.verticalVelocity = 0;
         blobVerticalRef.current.grounded = true;
       } else {
+        if (controlRef.current.mode === 'horse' && horseRef.current) {
+          // The horse goes with its rider, as a vehicle does.
+          const y = groundHeightAt(local.x, local.z);
+          horseStateRef.current = { ...horseStateRef.current, x: local.x, y, z: local.z, speed: 0 };
+          horseRef.current.position.set(local.x, y, local.z);
+          person.position.set(local.x, y, local.z);
+        }
         groundSpeedRef.current.reset(local.x, local.z);
       }
       velocityRef.current = 0;
@@ -3609,6 +3670,8 @@ function WorldScene({
     const setMode = (mode: PlayerMode) => {
       if (controlRef.current.mode === mode) return;
       if (mode !== 'foot') exitMomentumRef.current.set(0, 0, 0);
+      // Taken off the horse by something else (a bus boarded from a menu): it is let go of.
+      if (controlRef.current.mode === 'horse') horseStateRef.current = releaseHorse(horseStateRef.current);
       // Every way out of a vehicle comes through here, boarding a bus included.
       if (mode !== 'vehicle' && activeVehicleRef.current) {
         const interaction = vehicleInteractionRef.current;
@@ -3807,7 +3870,7 @@ function WorldScene({
         const horseX = stop.x + forward.x * HORSE.pickupForward + right.x * HORSE.pickupSide;
         const horseZ = stop.z + forward.z * HORSE.pickupForward + right.z * HORSE.pickupSide;
         const horseGround = groundHeightAt(horseX, horseZ, alightGroundReference());
-        horseStateRef.current = { mode: 'idle', gait: 'stand', x: horseX, z: horseZ, y: horseGround, heading };
+        horseStateRef.current = createHorseState(horseX, horseZ, heading, horseGround);
         horse.position.set(horseX, horseGround, horseZ);
         horse.rotation.y = heading;
       }
@@ -4008,24 +4071,17 @@ function WorldScene({
         return;
       }
       if (mode === 'horse') {
-        const horse = horseRef.current;
+        // Pulls up, then swings down on whichever side has room, his own by custom. The body
+        // is walked off the horse by the tick, which ends the ride when the feet are down.
         const state = horseStateRef.current;
-        const heading = state.heading;
-        const { right } = basis(heading);
-        horseStateRef.current = dismountHorse(state);
-        placePerson(
-          state.x - right.x * HORSE.dismountSideOffset,
-          state.y,
-          state.z - right.z * HORSE.dismountSideOffset,
-          heading,
-        );
-        if (horse) {
-          horse.position.set(state.x, state.y, state.z);
-          horse.rotation.y = heading;
-        }
-        insideBusRef.current = false;
-        velocityRef.current = 0;
-        setModeRef.current('foot');
+        const room = ([1, -1] as const).find((side) => {
+          const at = fromFrameLocal(state, { x: MOUNT_STAND.x * side, z: MOUNT_STAND.z });
+          const moved = resolveCharacterMovement(physics, state.y, at.x, at.z,
+            CHARACTER.radius, CHARACTER.standColliderHeight, WALKER_SOLIDS, 0, false);
+          return Math.hypot(moved.x - at.x, moved.z - at.z) < 0.15;
+        });
+        clearAutoDrive();
+        horseStateRef.current = dismountHorse(state, room ?? 1);
         return;
       }
       // Aboard, the thing in front of you is the driver. Read from the frame's own test, so
@@ -4075,13 +4131,8 @@ function WorldScene({
       if (horseReadyRef.current) {
         const riderPoint = { x: person.position.x, z: person.position.z };
         if (canMountHorse(horseStateRef.current, riderPoint)) {
-          horseStateRef.current = mountHorse(horseStateRef.current, riderPoint);
-          horseInMeadowRef.current = false;
-          person.visible = false;
-          insideBusRef.current = false;
-          velocityRef.current = 0;
-          setHint(null);
-          setMode('horse');
+          // Already on the way to it: a second E is the same request.
+          if (!approachRef.current && !vehicleMoveRef.current && !riderRef.current.stirrup) approachHorse();
           return;
         }
       }
@@ -4260,6 +4311,11 @@ function WorldScene({
       x: car.position.x, z: car.position.z, heading: car.rotation.y, box: CAR_FOOTPRINT, door: CAR_DOOR_STAND,
       seat: CAR_SEAT,
     });
+    /** The horse's, for the walk to the stirrup on `side` of it. */
+    const horseFrame = (side: 1 | -1 = horseStateRef.current.side) => ({
+      x: horseStateRef.current.x, z: horseStateRef.current.z, heading: horseStateRef.current.heading, box: HORSE_FOOTPRINT,
+      door: { x: MOUNT_STAND.x * side, z: MOUNT_STAND.z },
+    });
     /** A frame's local (x, z) out into the world, as computeRiderWorldPosition does. */
     const fromFrameLocal = (frame: { x: number; z: number; heading: number }, local: { x: number; z: number }) => {
       const cos = Math.cos(frame.heading);
@@ -4334,7 +4390,63 @@ function WorldScene({
         beginCarEnter();
         return;
       }
-      approachRef.current = { walk };
+      approachRef.current = { walk, to: 'car' };
+    };
+
+    /** Walks to the stirrup on the side the player is already on, squares up to it and
+     * mounts. Straight up from the ball or the water, as with the car. */
+    const approachHorse = () => {
+      const local = toFrameLocal(horseFrame(), person.position.x, person.position.z);
+      const side = local.x >= 0 ? 1 : -1;
+      horseStateRef.current = { ...horseStateRef.current, side };
+      const frame = horseFrame(side);
+      if (ballRef.current.active || personSwimRef.current.swimming) {
+        ballRef.current.active = false;
+        climbOn();
+        return;
+      }
+      const walk = beginApproach(planAroundBox(local, frame.door, frame.box, CHARACTER.radius));
+      if (stepApproach(walk, local, 0).arrived) beginStirrup();
+      else approachRef.current = { walk, to: 'horse' };
+    };
+    const beginStirrup = () => {
+      approachRef.current = null;
+      riderRef.current.stirrup = {
+        elapsed: 0, side: horseStateRef.current.side, x: person.position.x, z: person.position.z, heading: personHeadingRef.current,
+      };
+    };
+    /** The end of the walk and the squaring up: from here the ride has the body. */
+    const climbOn = () => {
+      const state = horseStateRef.current;
+      riderRef.current.stirrup = null;
+      riderRef.current.step = person.position.y - state.y;
+      horseStateRef.current = mountHorse(state, { x: state.x, z: state.z }, state.side);
+      horseInMeadowRef.current = false;
+      insideBusRef.current = false;
+      velocityRef.current = 0;
+      setHint(null);
+      setMode('horse');
+    };
+    /** One tick of squaring up: onto the spot by the stirrup, facing the saddle. */
+    const stepStirrup = (input: PlayerInputState, dt: number): FootScriptTick => {
+      const stirrup = riderRef.current.stirrup;
+      if (!stirrup) return NO_FOOT_SCRIPT;
+      const steered = input.forward !== 0 || input.turn !== 0 || input.jump || input.crouch;
+      if (steered || personSwimRef.current.swimming || horseStateRef.current.mode !== 'idle') {
+        riderRef.current.stirrup = null;
+        return NO_FOOT_SCRIPT;
+      }
+      stirrup.elapsed += dt;
+      const eased = easeVehicleMove(stirrup.elapsed / STIRRUP_SECONDS);
+      const frame = horseFrame(stirrup.side);
+      const at = fromFrameLocal(frame, frame.door);
+      person.position.x = THREE.MathUtils.lerp(stirrup.x, at.x, eased);
+      person.position.z = THREE.MathUtils.lerp(stirrup.z, at.z, eased);
+      personHeadingRef.current = stirrup.heading
+        + wrapAngle(frame.heading + MOUNT_STAND.facing * stirrup.side - stirrup.heading) * eased;
+      riderRef.current.weight = eased;
+      if (stirrup.elapsed >= STIRRUP_SECONDS) climbOn();
+      return { pace: 0, hold: true, clip: null };
     };
 
     /**
@@ -4346,11 +4458,12 @@ function WorldScene({
       const approach = approachRef.current;
       if (!approach) return NO_FOOT_SCRIPT;
       const steered = input.forward !== 0 || input.turn !== 0 || input.jump || input.crouch;
-      if (!carSpawnedRef.current || steered || personSwimRef.current.swimming) {
+      const gone = approach.to === 'car' ? !carSpawnedRef.current : horseStateRef.current.mode !== 'idle';
+      if (gone || steered || personSwimRef.current.swimming) {
         approachRef.current = null;
         return NO_FOOT_SCRIPT;
       }
-      const frame = carFrame();
+      const frame = approach.to === 'car' ? carFrame() : horseFrame();
       const here = toFrameLocal(frame, person.position.x, person.position.z);
       if (Math.hypot(here.x - frame.door.x, here.z - frame.door.z) > APPROACH_ABANDON_DISTANCE) {
         approachRef.current = null;
@@ -4358,6 +4471,10 @@ function WorldScene({
       }
       const step = stepApproach(approach.walk, here, dt);
       if (step.arrived) {
+        if (approach.to === 'horse') {
+          beginStirrup();
+          return stepStirrup(input, 0);
+        }
         beginCarEnter();
         return stepVehicleMove(input, 0);
       }
@@ -4435,8 +4552,10 @@ function WorldScene({
       if (controlRef.current.mode !== 'foot') {
         approachRef.current = null;
         vehicleMoveRef.current = null;
+        riderRef.current.stirrup = null;
         return NO_FOOT_SCRIPT;
       }
+      if (riderRef.current.stirrup) return stepStirrup(input, dt);
       return vehicleMoveRef.current ? stepVehicleMove(input, dt) : stepApproachWalk(input, dt);
     };
 
@@ -4802,7 +4921,7 @@ function WorldScene({
       // Summoned while it loaded: it is beside the player already.
       if (!horse || !horseInMeadowRef.current) return;
       const y = groundHeightAt(x, z);
-      horseStateRef.current = { mode: 'idle', gait: 'stand', x, z, y, heading };
+      horseStateRef.current = createHorseState(x, z, heading, y);
       horse.position.set(x, y, z);
       horse.rotation.y = heading;
     };
@@ -4832,7 +4951,7 @@ function WorldScene({
       const z = rider.position.z + right.z * offset;
       const y = groundHeightAt(x, z, rider.position.y + 0.3);
       horseInMeadowRef.current = false;
-      horseStateRef.current = { mode: 'idle', gait: 'stand', x, z, y, heading };
+      horseStateRef.current = createHorseState(x, z, heading, y);
       horse.position.set(x, y, z);
       horse.rotation.y = heading;
       pushLog('info', 'vehicles', 'horse summoned');
@@ -5444,7 +5563,7 @@ function WorldScene({
       let next: AutoDriveState | null = null;
       if (mode === 'car' && carVehicleRef.current) {
         next = createAutoDrive('ground', path, { y: carVehicleRef.current.chassis.position.y }, { signalStops });
-      } else if (mode === 'horse') {
+      } else if (mode === 'horse' && horseStateRef.current.mode === 'mounted') {
         next = createAutoDrive('ground', path, { y: horseStateRef.current.y }, { cruise: GAIT_SPEED_MPS.canter, signalStops });
       } else if (mode === 'vehicle' && activeVehicleRef.current && !activeVehicleRef.current.wrecked
         && vehicleInteractionRef.current?.state.phase === 'driving') {
@@ -6506,7 +6625,7 @@ function WorldScene({
           clearAutoDrive();
         } else {
           const tickTime = state.clock.elapsedTime - (fixedStepsThisFrame.steps - 1 - fixedStep) * dt;
-          const horseSpeed = GAIT_SPEED_MPS[hsNow.gait];
+          const horseSpeed = hsNow.speed;
           const result = stepAutoDrive(autoDriveRef.current, {
             x: hsNow.x, y: hsNow.y, z: hsNow.z, heading: hsNow.heading, speed: horseSpeed, vy: 0,
             ...(physics ? senseForAutoDrive(physics, autoDriveRef.current, {
@@ -6547,13 +6666,41 @@ function WorldScene({
           const { standY, waterY } = surfaceUnderBody(point.x, point.z, horse.position.y);
           return waterY === null || waterY - standY <= HORSE_MAX_WADE_DEPTH;
         },
+        // Round walls, posts and parked cars, as the walker goes: without it the horse went
+        // through a building as if it were not there.
+        (point) => physics ? resolveCharacterMovement(physics, horse.position.y, point.x, point.z,
+          HORSE_COLLIDER.radius, HORSE_COLLIDER.height, WALKER_SOLIDS, 0, false, 'marked', CATEGORY_CAR) : point,
       );
       const hs = horseStateRef.current;
       horse.position.set(hs.x, hs.y, hs.z);
       horse.rotation.y = hs.heading;
-      velocityRef.current = GAIT_SPEED_MPS[hs.gait];
-      const model = horseModelRef.current;
-      if (model) model.update(dt, GAIT_SPEED_MPS[hs.gait]);
+      velocityRef.current = hs.speed;
+      if (hs.mode === 'idle') {
+        // Feet down: a walker again, stood where the dismount left the body.
+        const across = MOUNT_STAND.x * hs.side;
+        const x = hs.x + across * Math.cos(hs.heading) + MOUNT_STAND.z * Math.sin(hs.heading);
+        const z = hs.z - across * Math.sin(hs.heading) + MOUNT_STAND.z * Math.cos(hs.heading);
+        person.position.set(x, groundAt({ x, z }), z);
+        personHeadingRef.current = wrapAngle(hs.heading + MOUNT_STAND.facing * hs.side);
+        person.rotation.set(0, personHeadingRef.current, 0);
+        personVerticalRef.current = { verticalVelocity: 0, grounded: true };
+        personSwimRef.current = { swimming: false, vx: 0, vz: 0 };
+        velocityRef.current = 0;
+        setModeRef.current('foot');
+      } else {
+        if (hs.mode === 'dismounting' && hs.moving <= dt) {
+          const across = MOUNT_STAND.x * hs.side;
+          riderRef.current.step = groundAt({
+            x: hs.x + across * Math.cos(hs.heading), z: hs.z - across * Math.sin(hs.heading),
+          }) - hs.y;
+        }
+        // The walker's body goes with the horse: it is what shoves a bin the horse walks
+        // into, and what an enemy or another player finds in the saddle.
+        person.position.copy(horse.position);
+        person.rotation.set(0, hs.heading, 0);
+        personHeadingRef.current = hs.heading;
+        person.visible = true;
+      }
     } else if (control.mode === 'vehicle') {
       // Flown or driven just ahead of the physics step below, together with every spawned
       // vehicle nobody is in, which still needs its brakes on and its engine spun down.
@@ -6972,15 +7119,22 @@ function WorldScene({
         }
         control.incomingHits.length = 0;
         const standing = onFoot && !insideBusRef.current && !vehicleInteractionRef.current && !camperCabinRef.current;
+        const mounted = control.mode === 'horse' && horseStateRef.current.mode === 'mounted';
+        const riderAims = mounted && control.cameraMode !== 'freecam';
+        // Firing holds the view where it is aimed, as dragging it does.
+        if (riderAims && combat.weapon.drawn && (control.trigger || input.attack)) lookRef.current.idle = 0;
         const result = combat.tick({
           now: (simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt,
           dt,
           position: standing ? person.position : playerBody(control.mode, bus).position,
-          aimYaw: personHeadingRef.current,
+          // A rider aims where the view looks, whichever way the horse is going.
+          aimYaw: mounted ? wrapAngle(horseStateRef.current.heading + lookRef.current.yaw) : personHeadingRef.current,
+          mounted,
           aimPitch: aimPitchFromLook(lookRef.current.pitchDeg),
           walkerBody: personBody,
-          onFoot: standing,
-          armed: standing && walkerCanFight(control.cameraMode, ball.active, personSwimRef.current.swimming, motion.climbing, approaching || scriptHolds),
+          onFoot: standing || mounted,
+          armed: riderAims
+            || (standing && walkerCanFight(control.cameraMode, ball.active, personSwimRef.current.swimming, motion.climbing, approaching || scriptHolds)),
           trigger: control.trigger || input.attack,
           enemiesOn: control.enemies,
           random: Math.random,
@@ -7079,6 +7233,45 @@ function WorldScene({
       }
     }
     carrySeatedPersonRef.current(motion);
+    // The horse's own legs, ridden or not: left to itself it grazes and looks about.
+    const horseModel = horseModelRef.current;
+    if (horseModel && horse.parent && (onHorse
+      || horse.position.distanceToSquared(state.camera.position) < HORSE_ANIMATE_DISTANCE ** 2)) {
+      const hs = horseStateRef.current;
+      const ground = horseSlopeRef.current;
+      if (ground.x !== hs.x || ground.z !== hs.z || ground.y !== hs.y || ground.heading !== hs.heading) {
+        const fresh = Number.isNaN(ground.x);
+        const turning = fresh || dt <= 0 ? 0 : wrapAngle(hs.heading - ground.heading) / dt;
+        const heightAt = (along: number) => {
+          const x = hs.x + Math.sin(hs.heading) * along;
+          const z = hs.z + Math.cos(hs.heading) * along;
+          return physics ? physics.groundHeightAt(x, z, hs.y + 0.5) : terrainHeightAtXZIndexed(x, z, terrainIndexRef.current);
+        };
+        const fall = THREE.MathUtils.clamp(
+          Math.atan2(heightAt(-HORSE_SLOPE_REACH) - heightAt(HORSE_SLOPE_REACH), HORSE_SLOPE_REACH * 2),
+          -HORSE_MAX_SLOPE, HORSE_MAX_SLOPE,
+        );
+        const moved = Math.hypot(hs.x - ground.x, hs.z - ground.z);
+        // Eased while it is ridden over a kerb; taken as found where it is put down.
+        ground.slope = fresh || moved > 1 ? fall : THREE.MathUtils.lerp(ground.slope, fall, 1 - Math.exp(-dt / 0.15));
+        ground.x = hs.x; ground.y = hs.y; ground.z = hs.z; ground.heading = hs.heading;
+        horseTurningRef.current = Math.abs(turning) < 4 ? turning : 0;
+      } else horseTurningRef.current = 0;
+      const away = Math.hypot(person.position.x - hs.x, person.position.z - hs.z);
+      const watch = hs.mode === 'idle' && control.mode === 'foot' && away < HORSE_NOTICE_DISTANCE
+        ? wrapAngle(Math.atan2(person.position.x - hs.x, person.position.z - hs.z) - hs.heading) : null;
+      horseModel.update(dt, {
+        speed: onHorse && control.cameraMode !== 'freecam' ? hs.speed : 0,
+        turning: horseTurningRef.current, ridden: hs.mode !== 'idle', watch,
+      }, state.clock.elapsedTime, ground.slope);
+    }
+    {
+      const rider = riderRef.current;
+      const up = control.mode === 'horse' && horseStateRef.current.mode === 'mounted' && !!combatRef.current?.weapon.drawn;
+      rider.aiming = THREE.MathUtils.lerp(rider.aiming, up ? 1 : 0, 1 - Math.exp(-dt / RIDER_AIM_TAU));
+      if (control.mode === 'horse') rider.weight = 1;
+      else if (!rider.stirrup) rider.weight = Math.max(0, rider.weight - dt / LANDED_SECONDS);
+    }
     // Vehicle clips own the mixer until detachment; walking must not restart them.
     const boxman = boxmanRef.current;
     if (boxman && person.visible) {
@@ -7126,6 +7319,46 @@ function WorldScene({
         presentedCabin.previousPosition.clone().lerp(presentedCabin.occupant.position, tickFraction),
         presentedCabin.previousRotation.clone().slerp(cabinRotation(presentedCabin.occupant, _cabinRotation), tickFraction));
       person.position.copy(attached.position); person.quaternion.copy(attached.quaternion);
+    }
+
+    // The rider, bent to the saddle as it is drawn this frame rather than as the last tick
+    // left it: on a horse between two ticks he would otherwise sink into it and lift off it.
+    const rider = riderRef.current;
+    const riderBody = boxmanRef.current;
+    combatRef.current?.models.hold(null);
+    if (rider.weight > 0 && riderBody) {
+      const hs = horseStateRef.current;
+      const saddle = horseModelRef.current;
+      if (control.mode === 'horse' && saddle) {
+        const progress = horseMoveProgress(hs);
+        // Getting off starts once the horse has pulled up; until then it is still a ride.
+        const moving = hs.mode === 'mounting' || (hs.mode === 'dismounting' && hs.moving > 0);
+        const weapon = combatRef.current?.weapon;
+        const swung = weapon?.drawn === 'crowbar'
+          ? Math.min(1, (simTicksRef.current * SIMULATION.fixedDt - weapon.lastAttackAt) / SWING_SECONDS) : null;
+        const aimPitch = aimPitchFromLook(lookRef.current.pitchDeg);
+        const seat = saddle.seat(seatScratchRef.current);
+        let pose: RiderPose;
+        if (moving) {
+          pose = hs.mode === 'mounting' ? mountingPose(progress) : dismountingPose(progress);
+          if (hs.side < 0) pose = mirrorPose(pose);
+          const up = hs.mode === 'mounting' ? progress : 1 - progress;
+          pose = carryPose(pose, seat, easeVehicleMove(up));
+          const drop = rider.step * (1 - easeVehicleMove(up * 2));
+          for (const point of [pose.hips, pose.handL, pose.handR, pose.footL, pose.footR]) point.y += drop;
+        } else {
+          pose = carryPose(ridingPose({
+            speed: hs.speed, phase: saddle.motion.phase, turning: saddle.motion.turning, aiming: rider.aiming,
+            aimYaw: lookRef.current.yaw, aimPitch, swing: swung,
+          }), seat, 1);
+        }
+        // Upright on a hill, not square to it.
+        pose.lean -= horseSlopeRef.current.slope * (moving ? 0 : 0.8);
+        saddle.frame.updateWorldMatrix(true, false);
+        saddle.frame.matrixWorld.decompose(person.position, person.quaternion, _riderScale);
+        riderBody.ride(pose, rider.weight);
+        if (rider.aiming > 0.02) combatRef.current?.models.hold(pose.handR, lookRef.current.yaw, swung === null ? aimPitch : 0);
+      } else riderBody.ride(STANDING, rider.weight);
     }
 
     // The enter-the-car prompt. Proximity is re-tested every frame but setHint only
@@ -7342,7 +7575,8 @@ function WorldScene({
       const phase = vehicleInteractionRef.current.state.phase;
       if (phase !== 'driving') setHintRef.current(phase === 'exiting' || phase === 'closingOutside' ? 'GETTING OUT…' : 'GETTING IN…');
     } else if (control.mode === 'horse') {
-      setHintRef.current('E · DISMOUNT');
+      const ride = horseStateRef.current.mode;
+      setHintRef.current(ride === 'mounting' ? 'GETTING ON…' : ride === 'dismounting' ? 'GETTING OFF…' : 'E · DISMOUNT');
     } else if (control.mode === 'train') {
       const stop = riddenCars[0]?.atStop;
       setHintRef.current(stop ? `E · GET OFF AT ${stop.toUpperCase()}` : 'RIDING THE TRAIN');
@@ -7453,7 +7687,7 @@ function WorldScene({
     if (openingHoldRef.current !== 'holding'
       && (cameraSubject.kind !== 'person' || control.mode === 'foot' || camperCabinRef.current)) {
       const look = lookRef.current;
-      recentreLook(look, dt);
+      recentreLook(look, dt, control.mode === 'horse' && combatRef.current?.weapon.drawn ? LOOK.aimRecentreDelay : undefined);
       activeHeading = Math.atan2(Math.sin(activeHeading + look.yaw), Math.cos(activeHeading + look.yaw));
       lookPitchDeg = look.pitchDeg;
     }
@@ -7634,9 +7868,11 @@ function WorldScene({
         fuelReportedRef.current = gauge;
         callbacksRef.current.onFuel(gauge);
       }
-      const showWeapon = control.mode === 'foot' && !control.seat && !insideBusRef.current && !vehicleInteractionRef.current
+      // In the free camera too: his arm is still held out, and would be aiming nothing.
+      const riding = control.mode === 'horse' && horseStateRef.current.mode === 'mounted';
+      const showWeapon = riding || control.mode === 'foot' && !control.seat && !insideBusRef.current && !vehicleInteractionRef.current
         && !camperCabinRef.current
-        && walkerCanFight(control.cameraMode, ballRef.current.active, personSwimRef.current.swimming, boxmanMotionRef.current.climbing, false);
+        && walkerCanFight(control.cameraMode, ballRef.current.active, personSwimRef.current.swimming, boxmanMotionRef.current.climbing, !!riderRef.current.stirrup);
       combat.draw(simTicksRef.current * SIMULATION.fixedDt, showWeapon, state.camera);
       const reading = combat.reading(control.enemies);
       if (combatReadingChanged(combatReadingRef.current, reading)) {
@@ -7915,7 +8151,8 @@ function WorldScene({
     casters.push(person, blob, horse, car, bus);
     for (const vehicle of allGtaVehicles()) casters.push(vehicle.group);
     const castersMoved = shadowCastersMoved(shadowCasterTrackerRef.current, casters)
-      || (person.visible && !!boxmanRef.current && boxmanAnimatorRef.current.clip !== 'idle');
+      || (person.visible && !!boxmanRef.current && boxmanAnimatorRef.current.clip !== 'idle')
+      || horseStateRef.current.mode === 'mounting' || horseStateRef.current.mode === 'dismounting';
     // Live shadows are drawn every frame, under whatever moves: the whole cost of the pass,
     // each frame, for shadows that never lag a body or the sun.
     const liveShadows = appliedQualityRef.current?.liveShadows ?? false;
@@ -8017,7 +8254,7 @@ function WorldScene({
     };
     const enterButton = control.enterButton;
     // Not over a vehicle the player is already walking to, climbing into or out of.
-    if (approachRef.current || vehicleMoveRef.current) enterTarget = null;
+    if (approachRef.current || vehicleMoveRef.current || riderRef.current.stirrup) enterTarget = null;
     if (enterButton) {
       const anchor = enterTarget
         ? enterButtonAnchorRef.current
