@@ -50,8 +50,16 @@ vi.mock('@/game/vehicles/trafficVehicles', () => ({ instantiateTrafficScene: () 
 
 let glb: THREE.Group;
 beforeAll(async () => {
+  // The wear's sheets fail fast, as in trafficVehicles.test.ts: only the shapes are read.
+  const image = vi.spyOn(THREE.ImageLoader.prototype, 'load').mockImplementation((_url, _onLoad, _onProgress, onError) => {
+    queueMicrotask(() => onError?.(new Error('no images in tests')));
+    return document.createElement('img');
+  });
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const bytes = readFileSync('src/assets/models/vehicles/bus_sl_red.glb');
   glb = (await gltfLoader().parseAsync(new Uint8Array(bytes).buffer, '')).scene;
+  image.mockRestore();
+  error.mockRestore();
 });
 
 /** The model in its own frame, which every measurement here is taken in: it is built in the
@@ -103,7 +111,7 @@ describe('bus model', () => {
     // light that comes and goes with the bus recompiled the city each time it did.
     const model = createBusModel();
     const lights = descendants(model).filter((object): object is THREE.Light => object instanceof THREE.Light);
-    expect(lights).toHaveLength(3);
+    expect(lights).toHaveLength(2);
     const lit = () => lights.map((light) => light.intensity > 0);
     const counted = () => lights.every((light) => {
       for (let at: THREE.Object3D | null = light; at; at = at.parent) if (!at.visible) return false;
@@ -115,20 +123,20 @@ describe('bus model', () => {
     };
 
     setBusNightFactor(model, 1);
-    expect(lit()).toEqual([true, true, true]);
+    expect(lit()).toEqual([true, true]);
     setBusShown(model, false);
     expect(isBusShown(model)).toBe(false);
     expect(drawn('body-paint')).toBe(false);
     expect(counted()).toBe(true);
-    expect(lit()).toEqual([false, false, false]);
+    expect(lit()).toEqual([false, false]);
     // Night falling while it is away does not light a bus that is not there.
     setBusNightFactor(model, 0.9);
-    expect(lit()).toEqual([false, false, false]);
+    expect(lit()).toEqual([false, false]);
 
     setBusShown(model, true);
     expect(isBusShown(model)).toBe(true);
     expect(drawn('body-paint')).toBe(true);
-    expect(lit()).toEqual([true, true, true]);
+    expect(lit()).toEqual([true, true]);
     model.dispose();
   });
 
@@ -285,27 +293,29 @@ describe('bus steering', () => {
 });
 
 describe('bus interior', () => {
-  it('lights the saloon as night comes in', () => {
+  it('has no lamp in the saloon, by day or by night', () => {
     const model = createBusModel();
     try {
-      // Never fully out: the roof shades the saloon from the sun, so a bus with its
-      // lamps off in the afternoon is a black box inside. See INTERIOR_DAY_FLOOR.
-      setBusNightFactor(model, 0);
-      const daylight = model.interiorLight.intensity;
-      expect(daylight).toBeGreaterThan(0);
+      const lights = descendants(model).filter((object) => object instanceof THREE.Light);
+      expect(lights).toEqual([...model.headlights]);
+      for (const night of [0, 1]) {
+        setBusNightFactor(model, night);
+        const lining = descendants(model).map((object) => (object as THREE.Mesh).material as THREE.MeshStandardMaterial)
+          .find((material) => material?.name === 'lining');
+        expect(lining!.emissive.getHex()).not.toBe(0xffffff);
+        expect(lining!.emissiveIntensity).toBe(0);
+      }
+    } finally {
+      model.dispose();
+    }
+  });
 
-      // Both interior lighting and dipped headlights stay on by day and ramp up with dusk.
-      const dayBeam = model.headlights[0].intensity;
-      expect(dayBeam).toBeGreaterThan(0);
-      setBusNightFactor(model, 0.2);
-      expect(model.interiorLight.intensity).toBeGreaterThan(daylight);
-      expect(model.headlights[0].intensity).toBeGreaterThan(dayBeam);
-
-      setBusNightFactor(model, 1);
-      const full = model.interiorLight.intensity;
-      expect(full).toBeGreaterThan(0);
-      // Dim and warm, not a second pair of headlights pointed at the seats.
-      expect(full).toBeLessThan(model.headlights[0].intensity);
+  it('is laid out for its wear, outside and in', () => {
+    const model = createBusModel();
+    try {
+      const worn = new Set(descendants(model).filter((object) => (object as THREE.Mesh).geometry?.hasAttribute('uv'))
+        .map((object) => ((object as THREE.Mesh).material as THREE.Material).name));
+      for (const surface of ['paint', 'lining', 'floor', 'seat', 'rim']) expect(worn).toContain(surface);
     } finally {
       model.dispose();
     }
@@ -353,21 +363,6 @@ describe('bus interior', () => {
       setBusNextStop(model, 'Slussen', null);
       expect(model.interiorSign.userData.text).toContain('Slussen');
       expect(model.interiorSign.userData.text).not.toMatch(/\d\s*(m|km)/);
-    } finally {
-      model.dispose();
-    }
-  });
-
-  it('keeps the saloon dim enough that the world outside stays the brighter thing', () => {
-    const model = createBusModel();
-    try {
-      setBusNightFactor(model, 1);
-      // Well under the sun's own daytime intensity (3.2), so the fill reads as a lamp
-      // rather than as a second key light on the seats.
-      expect(model.interiorLight.intensity).toBeLessThanOrEqual(2);
-      // And dim for a night bus, which the opening wakes the rider in: the night ambient
-      // through the windows carries the seats, the lamps only warm them.
-      expect(model.interiorLight.intensity).toBeLessThanOrEqual(0.8);
     } finally {
       model.dispose();
     }
@@ -663,10 +658,10 @@ describe('bus driver', () => {
 });
 
 describe('bus interior lighting', () => {
-  it('adds no real lights: the two headlights and the one saloon fill', () => {
+  it('adds no real lights beyond the two headlights', () => {
     const model = createBusModel();
     try {
-      expect(descendants(model).filter((object) => object instanceof THREE.Light)).toHaveLength(3);
+      expect(descendants(model).filter((object) => object instanceof THREE.Light)).toHaveLength(2);
     } finally {
       model.dispose();
     }

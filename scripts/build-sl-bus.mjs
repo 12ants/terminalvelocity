@@ -2,7 +2,8 @@
 /**
  * Prepares the SL bus (assets/models/vehicles/bus_sl_red.glb) for the game from the model as
  * it was downloaded: one mesh per material, with the doors, the wheels and the steering
- * wheel drawn into them, and one flat red or near-black for everything aboard.
+ * wheel drawn into them, and one flat red or near-black for everything aboard. An old bus, worn
+ * and dirty (lib/busWear.mjs) and dull all through.
  *
  * What comes out is in the bus's own frame (BUS_DIMENSIONS in busGeometry.ts: eleven metres
  * long, nose to +z, on the road at y 0), with a node for each part that moves, standing on
@@ -27,6 +28,8 @@
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { GRIME_SHEET, PAINT_FACTOR, PAINT_SHEET, grimePoint, grimeSheet, paintPoint, paintSheet } from './lib/busWear.mjs';
+import { png } from './lib/carGlb.mjs';
 
 const argv = process.argv.slice(2);
 const toolsAt = argv.indexOf('--tools');
@@ -38,7 +41,7 @@ if (!tools || !output) {
 }
 const toolsRequire = createRequire(resolve(tools, 'package.json'));
 const load = (name) => import(pathToFileURL(toolsRequire.resolve(name)).href);
-const { Document, NodeIO } = await load('@gltf-transform/core');
+const { Document, NodeIO, TextureInfo } = await load('@gltf-transform/core');
 const { ALL_EXTENSIONS } = await load('@gltf-transform/extensions');
 const { weld } = await load('@gltf-transform/functions');
 const { MeshoptDecoder } = await load('meshoptimizer');
@@ -66,29 +69,29 @@ const PARTS = {
 };
 
 /** What everything is made of. The lamps keep the names they were downloaded with, which the
- * game lights them by. Nothing here has a texture. */
+ * game lights them by. `sheet` is the wear drawn over it (lib/busWear.mjs). */
 const MATERIALS = {
-  paint: { color: 0x98201d, roughness: 0.34 },
-  // Kept a mid grey: it is the largest surface in the saloon, and a white one lit up the
-  // whole bus at night.
-  lining: { color: 0x9a978e, roughness: 0.9 },
-  floor: { color: 0x3c3f42, roughness: 0.82 },
+  paint: { color: PAINT_FACTOR, roughness: 0.72, sheet: 'paint' },
+  // The largest surface in the saloon: a pale one lit up the whole bus at night.
+  lining: { color: 0x757167, roughness: 0.95, sheet: 'grime' },
+  floor: { color: 0x34363a, roughness: 0.92, sheet: 'grime' },
   // SL's blue upholstery and yellow grab poles.
-  seat: { color: 0x34506f, roughness: 0.95 },
-  pole: { color: 0xd9a21b, roughness: 0.42 },
-  dash: { color: 0x25272a, roughness: 0.7 },
-  trim: { color: 0x1c1d1f, roughness: 0.6 },
-  'trim-gloss': { color: 0x0e0f10, roughness: 0.25 },
-  rubber: { color: 0x1b1b1c, roughness: 0.95 },
-  rim: { color: 0x9a9da0, roughness: 0.42, metalness: 0.6 },
-  chrome: { color: 0xc6cacd, roughness: 0.18, metalness: 0.9 },
-  vent: { color: 0x55585b, roughness: 0.6 },
-  plate: { color: 0xd8d8d0, roughness: 0.5 },
-  glass: { color: 0x24302f, roughness: 0.06, opacity: 0.3 },
-  headlght: { color: 0xeef0ee, roughness: 0.12 },
-  backlght: { color: 0xe4e4e0, roughness: 0.2 },
-  rearlght: { color: 0xb3160f, roughness: 0.2 },
-  turnlght: { color: 0xe07a12, roughness: 0.2 },
+  seat: { color: 0x304763, roughness: 1, sheet: 'grime' },
+  pole: { color: 0xa87f22, roughness: 0.6, sheet: 'grime' },
+  dash: { color: 0x25272a, roughness: 0.85, sheet: 'grime' },
+  trim: { color: 0x242424, roughness: 0.85, sheet: 'grime' },
+  'trim-gloss': { color: 0x181818, roughness: 0.6, sheet: 'grime' },
+  rubber: { color: 0x242321, roughness: 1 },
+  rim: { color: 0x6f655a, roughness: 0.75, metalness: 0.35, sheet: 'grime' },
+  chrome: { color: 0x85837e, roughness: 0.5, metalness: 0.7, sheet: 'grime' },
+  vent: { color: 0x47453f, roughness: 0.85, sheet: 'grime' },
+  plate: { color: 0xa9a698, roughness: 0.8, sheet: 'grime' },
+  // Filmed over with dust, but still to be seen out of.
+  glass: { color: 0x2e2f29, roughness: 0.3, opacity: 0.38 },
+  headlght: { color: 0xc9c09a, roughness: 0.4 },
+  backlght: { color: 0xaaa694, roughness: 0.5 },
+  rearlght: { color: 0x7d1a14, roughness: 0.45 },
+  turnlght: { color: 0x9c5a1c, roughness: 0.45 },
 };
 
 // --- Triangles: three corners of [x, y, z, nx, ny, nz]. ---------------------------------
@@ -252,15 +255,29 @@ const linear = (byte) => {
 };
 const document = new Document();
 const buffer = document.createBuffer();
-const materials = new Map(Object.entries(MATERIALS).map(([name, { color, roughness, metalness = 0, opacity = 1 }]) => [
-  name,
-  document.createMaterial(name)
+const sheets = {
+  paint: { size: PAINT_SHEET, pixels: paintSheet([WHEEL.front, WHEEL.rear]), point: paintPoint },
+  grime: { size: GRIME_SHEET, pixels: grimeSheet(), point: grimePoint, repeats: true },
+};
+for (const [name, sheet] of Object.entries(sheets)) {
+  sheet.texture = document.createTexture(name).setMimeType('image/png').setImage(png(sheet.size, sheet.size, 3, sheet.pixels));
+}
+const materials = new Map(Object.entries(MATERIALS).map(([name, { color, roughness, metalness = 0, opacity = 1, sheet }]) => {
+  const material = document.createMaterial(name)
     .setBaseColorFactor([linear(color >> 16), linear((color >> 8) & 255), linear(color & 255), opacity])
     .setRoughnessFactor(roughness).setMetallicFactor(metalness)
     .setAlphaMode(opacity < 1 ? 'BLEND' : 'OPAQUE')
     // The skin has a face for each side; everything else is a single sheet.
-    .setDoubleSided(name !== 'paint' && name !== 'lining'),
-]));
+    .setDoubleSided(name !== 'paint' && name !== 'lining');
+  if (sheet) {
+    material.setBaseColorTexture(sheets[sheet].texture);
+    const wrap = sheets[sheet].repeats ? TextureInfo.WrapMode.REPEAT : TextureInfo.WrapMode.CLAMP_TO_EDGE;
+    // Unblended up close, as the cars' sheets are.
+    material.getBaseColorTextureInfo().setMagFilter(TextureInfo.MagFilter.NEAREST)
+      .setMinFilter(TextureInfo.MinFilter.LINEAR_MIPMAP_LINEAR).setWrapS(wrap).setWrapT(wrap);
+  }
+  return [name, material];
+}));
 const scene = document.createScene('bus');
 let triangles = 0;
 for (const [part, { at, tilt = 0 }] of Object.entries(PARTS)) {
@@ -270,18 +287,24 @@ for (const [part, { at, tilt = 0 }] of Object.entries(PARTS)) {
   for (const [surface, polygons] of sorted.get(part)) {
     const position = [];
     const normal = [];
+    const uv = [];
+    const point = sheets[MATERIALS[surface].sheet]?.point;
     for (const polygon of polygons) {
+      // One side of the sheet for the whole face, by the way it looks on average.
+      const facing = [3, 4, 5].map((axis) => polygon.reduce((sum, corner) => sum + corner[axis], 0));
       for (let index = 1; index + 1 < polygon.length; index += 1) {
         for (const corner of [polygon[0], polygon[index], polygon[index + 1]]) {
           position.push(...untilt(corner.slice(0, 3).map((value, axis) => value - at[axis])));
           normal.push(...untilt(corner.slice(3)));
+          if (point) uv.push(...point(corner, facing));
         }
         triangles += 1;
       }
     }
-    const accessor = (values) => document.createAccessor().setType('VEC3').setArray(new Float32Array(values)).setBuffer(buffer);
+    const accessor = (values, type = 'VEC3') => document.createAccessor().setType(type).setArray(new Float32Array(values)).setBuffer(buffer);
     const primitive = document.createPrimitive().setMaterial(materials.get(surface))
       .setAttribute('POSITION', accessor(position)).setAttribute('NORMAL', accessor(normal));
+    if (point) primitive.setAttribute('TEXCOORD_0', accessor(uv, 'VEC2'));
     // A node of its own per surface, so a part is always a group with its meshes in it.
     node.addChild(document.createNode(`${part}-${surface}`).setMesh(document.createMesh(`${part}-${surface}`).addPrimitive(primitive)));
   }
