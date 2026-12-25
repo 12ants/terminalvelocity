@@ -8,7 +8,7 @@
 .radio-station { min-height: 38px; font-weight: 600; }
 .radio-frequency { flex: none; width: 40px; color: var(--game-ui-muted); font-variant-numeric: tabular-nums; }
 .radio-station[aria-pressed="true"] .radio-frequency { color: inherit; }
-.radio-station small { display: block; margin-top: 4px; color: var(--game-ui-muted); font: 600 9px/1 ui-monospace, monospace; letter-spacing: 0; }
+.radio-station .game-menu-label small { display: block; margin: 4px 0 0; color: var(--game-ui-muted); font: 600 9px/1 ui-monospace, monospace; letter-spacing: 0; }
 .radio-volume { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 9px; color: var(--game-ui-text); font-weight: 600; }
 .radio-volume input { flex: 1; min-width: 0; accent-color: #7fe09b; cursor: pointer; }
 @media (pointer: coarse) {
