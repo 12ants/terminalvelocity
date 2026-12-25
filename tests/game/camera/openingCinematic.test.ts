@@ -21,11 +21,9 @@ describe('the opening hold', () => {
     expect(beginOpeningHold('released')).toBe('released');
   });
 
-  it('is released onto chase by X, and only X, which goes no further', () => {
+  it('asks to wake up on X, and only X, which goes no further', () => {
     for (const name of ['x', 'X']) {
-      expect(pressDuringOpening('holding', key(name))).toEqual({
-        hold: 'released', camera: OPENING_RELEASE_CAMERA, consume: true,
-      });
+      expect(pressDuringOpening('holding', key(name))).toEqual({ wake: true, consume: true });
     }
   });
 
@@ -34,47 +32,38 @@ describe('the opening hold', () => {
     // the rider about unseen.
     expect(nextCameraMode(OPENING_HOLD_CAMERA)).not.toBe(OPENING_RELEASE_CAMERA);
     for (const name of ['c', 'C', 'w', 'b', 'z', 'e', ' ', 'ArrowUp']) {
-      expect(pressDuringOpening('holding', key(name))).toEqual({ hold: 'holding', camera: null, consume: true });
+      expect(pressDuringOpening('holding', key(name))).toEqual({ wake: false, consume: true });
     }
   });
 
   it('leaves the browser its own keys: focus moves, Escape and function keys', () => {
     for (const name of ['Tab', 'Escape', 'F11', 'Enter']) {
-      expect(pressDuringOpening('holding', key(name))).toEqual({ hold: 'holding', camera: null, consume: false });
+      expect(pressDuringOpening('holding', key(name))).toEqual({ wake: false, consume: false });
     }
   });
 
   it('never eats or acts on a key typed into a text field', () => {
     for (const name of ['x', 'c']) {
-      expect(pressDuringOpening('holding', key(name, { typing: true }))).toEqual({
-        hold: 'holding', camera: null, consume: false,
-      });
+      expect(pressDuringOpening('holding', key(name, { typing: true }))).toEqual({ wake: false, consume: false });
     }
   });
 
   it('is not released by a shortcut, or by leaving the window with Alt+Tab or Cmd+Tab', () => {
     for (const press of [key('Alt'), key('Meta'), key('Control'), key('c', { chord: true }), key('Tab', { chord: true })]) {
-      expect(pressDuringOpening('holding', press)).toEqual({ hold: 'holding', camera: null, consume: false });
+      expect(pressDuringOpening('holding', press)).toEqual({ wake: false, consume: false });
     }
   });
 
   it('is not released by an auto-repeat, which is a key held from before the hold began', () => {
-    expect(pressDuringOpening('holding', key('x', { repeat: true })).hold).toBe('holding');
+    expect(pressDuringOpening('holding', key('x', { repeat: true }))).toEqual({ wake: false, consume: true });
   });
 
   it('does nothing outside the hold: before the opening boards, and after its release', () => {
     for (const hold of ['idle', 'released'] as OpeningHold[]) {
       for (const press of [key('w'), key('c'), key('x')]) {
-        expect(pressDuringOpening(hold, press)).toEqual({ hold, camera: null, consume: false });
+        expect(pressDuringOpening(hold, press)).toEqual({ wake: false, consume: false });
       }
     }
-  });
-
-  it('is released once and only once', () => {
-    const first = pressDuringOpening(beginOpeningHold('idle'), key('x'));
-    const second = pressDuringOpening(first.hold, key('x'));
-    expect(first.camera).toBe(OPENING_RELEASE_CAMERA);
-    expect(second).toEqual({ hold: 'released', camera: null, consume: false });
   });
 });
 
