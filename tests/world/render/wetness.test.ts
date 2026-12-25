@@ -8,6 +8,7 @@ import { clearing, rainbow, WEATHERS, weatherAt, weatheredSky } from '@/world/re
 import { getOrCreateFacadeMaterial, getFacadeProfile } from '@/world/buildings/buildingFacade';
 import { createSkylineMaterial } from '@/world/buildings/buildingSkyline';
 import { createWaterMaterial } from '@/world/render/worldMaterials';
+import { createTreeMaterials } from '@/world/build/geometry/treeMeshes';
 import { applyWetness, RAIN_CLOCK_WRAP, setRainClock, WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 
 const at = (seed: number, clock: number) => weatherAt('changing', seed, Math.floor(clock / 24), clock % 24);
@@ -80,6 +81,18 @@ describe('what the rain falls on', () => {
     expect(compiled(chair, THREE.ShaderLib.standard).uniforms.uRainedOn.value).toBe(0);
     // One program for both, or every roof would be another to compile.
     expect(roof.customProgramCacheKey()).toBe(chair.customProgramCacheKey());
+  });
+
+  it('shines on a roof, hardly on a tree, and on a road most of the ground', () => {
+    installBodyLampPools();
+    expect(compiled(rainedOn(new THREE.MeshStandardMaterial()), THREE.ShaderLib.standard).uniforms.uRainShine.value).toBe(1);
+    const { crown, trunk, far, low, undergrowth } = createTreeMaterials();
+    for (const material of [crown, trunk, far, low, undergrowth]) {
+      const { uniforms } = compiled(material, THREE.ShaderLib.standard);
+      expect(uniforms.uRainedOn.value).toBe(1);
+      expect(uniforms.uRainShine.value).toBeLessThan(0.3);
+    }
+    expect(WET_GLOSS.road).toBeGreaterThan(WET_GLOSS.paved);
   });
 
   it('wets the walls near and far off the ground\'s own uniform', () => {

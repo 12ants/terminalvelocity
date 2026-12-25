@@ -993,7 +993,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
     float wetness = 0.0;
     if (uWetness > 0.0) {
       wetness = (1.0 - structure) * (1.0 - uInTunnel);
-      puddle *= wetness * uWetGloss;
+      puddle *= wetness * min(uWetGloss, 1.0);
       color *= mix(1.0, wetTint(puddle), wetness);
     }
     float shadowMask = 1.0;
@@ -1040,7 +1040,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
     // this large and this flat.
     vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
     float grazing = pow(1.0 - clamp(dot(viewDirection, cambered), 0.0, 1.0), 5.0);
-    color += uSkyColor * uAmbientIntensity * grazing * 0.09 * uWear * (1.0 - uInTunnel);
+    color += uSkyColor * uAmbientIntensity * grazing * 0.025 * uWear * (1.0 - uInTunnel);
     if (wetness > 0.0) color += wetness * wetShine(vWorldPosition, cambered, viewDirection, uWetGloss, puddle, shadowMask);
 
     // A deck writes depth (see getOrCreateRoadMaterial's 'elevated' variant), and a depth
@@ -1151,7 +1151,7 @@ export function getOrCreateRoadMaterial(
       // them, so they stay flat. `wear` already means "is this a paved surface".
       uCamber: { value: ROAD_CAMBER * style.wear },
       // Asphalt shines most; a gravel path drinks the rain, and paint lies on wet asphalt.
-      uWetGloss: { value: styleKey === 'paint' || style.wear > 0 ? 1 : style.slabs || style.cobble || style.planks ? WET_GLOSS.paved : WET_GLOSS.soil },
+      uWetGloss: { value: styleKey === 'paint' || style.wear > 0 || style.cobble ? WET_GLOSS.road : style.slabs || style.planks ? WET_GLOSS.paved : WET_GLOSS.soil },
       // Only the depth-writing deck variant clips; a ground ribbon keeps its full soft
       // fade because nothing it writes can occlude anything. See the fragment shader.
       // Paint on a deck is laid over it like paint on the ground: it writes no depth, so

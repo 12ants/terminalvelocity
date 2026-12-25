@@ -55,8 +55,9 @@ export function applyWetness({ wet, rain }: Pick<Weather, 'wet' | 'rain'>, light
 }
 
 /** How much a surface shines when it is soaked: a paved one lets the water lie, and grass
- * and soil drink it, and only darken. */
-export const WET_GLOSS = { paved: 0.8, soil: 0.1 } as const;
+ * and soil drink it, and only darken. Over 1, as a road worn smooth, it also shines nearer the
+ * eye: by a mirror's own falloff only the far end of a street did. */
+export const WET_GLOSS = { road: 1.7, paved: 0.8, soil: 0.1 } as const;
 
 const glslFloat = (value: number) => value.toFixed(4);
 
@@ -217,17 +218,20 @@ export const WET_PARS_GLSL = `${WET_SURFACE_GLSL}${RAIN_RINGS_GLSL}
     }
     vec3 bounced = reflect(-toEye, normal);
     bounced.y = max(bounced.y, 0.015);
-    float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(dot(toEye, normal), 0.0, 1.0), 5.0);
-    float film = uWetness * gloss * mix(0.45, 1.0, puddle);
+    float grazing = 1.0 - clamp(dot(toEye, normal), 0.0, 1.0);
+    float mirror = 0.03 + 0.97 * pow(grazing, 5.0);
+    float fresnel = 0.03 + 0.97 * pow(grazing, 5.0 - 2.0 * max(gloss - 1.0, 0.0));
+    float film = uWetness * min(gloss * mix(0.45, 1.0, puddle), 1.0);
     vec3 shine = mix(uWetHorizon, uWetZenith, pow(min(bounced.y, 1.0), 0.55)) * fresnel * ${glslFloat(SKY_SEEN)};
     // The low sun laid along the street: a broad smear on the film, a hard glint in a puddle.
     float toSun = max(dot(normalize(bounced), uWetSunDirection), 0.0);
     shine += uWetSun * sunMask * fresnel * mix(pow(toSun, 24.0) * 0.5, pow(toSun, 220.0) * 4.0, puddle);
     if (uLampPoolIntensity > 0.0 && uLampMapRect.z > 0.0) {
+      // By the plain falloff: with a road's, a street under its lamps was one milky sheet.
       vec3 lamps = uWetPlain > 0.5
         ? wetLamp(worldPosition, bounced, ${glslFloat((LAMP_HEIGHTS[0] + LAMP_HEIGHTS[1]) / 2)})
         : 0.5 * (wetLamp(worldPosition, bounced, ${glslFloat(LAMP_HEIGHTS[0])}) + wetLamp(worldPosition, bounced, ${glslFloat(LAMP_HEIGHTS[1])}));
-      shine += lamps * uLampPoolIntensity * ${glslFloat(LAMP_SHINE)} * (0.05 + fresnel);
+      shine += lamps * uLampPoolIntensity * ${glslFloat(LAMP_SHINE)} * (0.05 + mirror);
     }
     // The slope alone hardly shows under a closed sky, the same all over: lit on one side.
     // Held in, or a lamp's bright reflection is peppered black with them.
