@@ -25,16 +25,16 @@ a `logs/` entry.
     carriageways are one surface and there is no strip or double line (see the road
     surface entry below). Still open: each carriageway keeps its own lane dividers, so
     the lanes where the two overlap can be narrower than the outer ones.
-  - A street that dips under a bridge steps 1.5 m wider each side where its cutting's walls
-    begin (Hötorget, Sergels torg; `docs/logs/2026-12-24-pavements-onto-bridges.md`). The
-    kerbs could open out to the walls as they close in to a deck's (`deckKerbs.ts`).
   - Where two decks part at different heights the parapets still end in a blunt nose between
     the lanes (Liljeholmen, local -8964, 576): there is no asphalt between them to hatch
     (`docs/logs/2026-12-24-every-bridge-connection.md`).
   - A pavement on the ground meets a deck's sidewalk with a seam of 1 to 4 cm (Skanstull).
   - A slit of 3 cm, 2 m long, in the asphalt of a deck at local -10059, -2643, and one of 1 cm, 3 m
     long, at -6900, -2224 (`docs/logs/2026-12-25-no-slits-in-the-decks.md`).
-  - The kerb jumps at 13 ramps (`docs/logs/2026-12-24-every-bridge-connection.md`).
+  - A bridge whose sidewalk starts within 4 m of a junction still has it start square, 1.6 m in from
+    the street's kerb (Slussen, local -5826, -1352; Gullmarsplan, -5754, 1423). There is no room on
+    the street for the kerb to close in; it could on the deck
+    (`docs/logs/2026-12-25-kerbs-that-run-on.md`).
   - A street at grade over the edge of a cutting has no railing toward the drop.
   - Footpaths and platforms that run out over water are drawn as gravel on the lake (24
     on the map); they could become piers.
