@@ -77,6 +77,8 @@ test('an ambient parked car can be entered, driven and left @lean', async ({ pag
       const now = await car();
       return now ? Math.hypot(now.x - before!.x, now.z - before!.z) : 0;
     }, { timeout: 120_000 }).toBeGreaterThan(1);
+    // Off the line and over the verge here, its wheels leave tracks (tireTracks.ts).
+    await expect.poll(() => page.evaluate(() => window.__TERMINALVELOCITY_TRAFFIC__!.tracks()), { timeout: 60_000 }).toBeGreaterThan(0);
   } finally {
     await page.keyboard.up('w');
   }

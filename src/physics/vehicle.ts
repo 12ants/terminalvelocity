@@ -92,6 +92,10 @@ export interface Wheel {
   forwardSpeed: number;
   /** Lateral slip speed at the contact patch, m/s — how hard the tyre is scrubbing. */
   slipSpeed: number;
+  /** 0..1: how far past its grip the tyre is, which is what leaves rubber on the road: a
+   * locked wheel dragged along, one pushed sideways, or one braked or driven harder than it
+   * can hold. 0 for a tyre that rolls, however hard it is cornering. */
+  skid: number;
   /** World position of the wheel centre, refreshed each update for rendering. */
   centre: THREE.Vector3;
 }
@@ -142,6 +146,7 @@ function createWheel(spec: WheelSpec): Wheel {
     roll: 0,
     forwardSpeed: 0,
     slipSpeed: 0,
+    skid: 0,
     centre: new THREE.Vector3(),
   };
 }
@@ -278,6 +283,7 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
         if (!wheel.grounded) {
           wheel.load = 0;
           wheel.slipSpeed = 0;
+          wheel.skid = 0;
           // A wheel in the air keeps turning, slowed only by its own bearings.
           wheel.roll += (wheel.forwardSpeed / spec.radius) * dt;
           wheel.forwardSpeed *= Math.exp(-0.8 * dt);
@@ -310,6 +316,7 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
       // half-updated one.
       for (const wheel of wheels) {
         const spec = wheel.spec;
+        wheel.skid = 0;
         if (!wheel.grounded || wheel.load <= 0) continue;
 
         // The wheel's heading, then both tyre axes projected into the contact plane so
@@ -347,6 +354,7 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
         if (lateralMass > 0) {
           const wanted = -lateralSpeed / lateralMass;
           lateralImpulse = THREE.MathUtils.clamp(wanted, -lateralLimit, lateralLimit);
+          if (Math.abs(wanted) > lateralLimit) wheel.skid = Math.min(1, Math.abs(lateralSpeed) / FULL_SKID_SPEED);
           _impulse.copy(_side).multiplyScalar(lateralImpulse);
           applyImpulseWithRollInfluence(chassis, _impulse, wheel.contactPoint, spec.rollInfluence);
         }
@@ -367,6 +375,14 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
             const toStandstill = -wheel.forwardSpeed / longitudinalMass;
             longitudinal += THREE.MathUtils.clamp(toStandstill, -stopping, stopping);
           }
+        }
+        if (locked) {
+          if (slipSpeed2D > 0.5) wheel.skid = Math.min(1, slipSpeed2D / FULL_SKID_SPEED);
+        } else {
+          // Against the whole grip rather than what cornering left of it, which can be next to
+          // nothing: the drag of a lifted throttle would otherwise count as locked brakes.
+          const beyond = (Math.abs(longitudinal) - remaining) / gripImpulse;
+          if (beyond > 0) wheel.skid = Math.max(wheel.skid, Math.min(1, beyond * 2));
         }
         longitudinal = THREE.MathUtils.clamp(longitudinal, -remaining, remaining);
         _impulse.copy(_forward).multiplyScalar(longitudinal);
@@ -394,6 +410,8 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
 
 /** Slower than this, m/s, a wheel is standing rather than rolling. */
 const ROLLING_SPEED = 0.3;
+/** Sliding this fast, m/s, a tyre leaves all the rubber it ever will. */
+const FULL_SKID_SPEED = 4;
 /** How far out along its sphere a wheel's front and back rays are, as a share of the radius. */
 const ROLL_PROBE_SHARE = 0.6;
 const PROBE_SIDES = [1, -1] as const;
