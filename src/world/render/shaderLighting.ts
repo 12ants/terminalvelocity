@@ -351,14 +351,17 @@ const LAMP_POOL_BODY_RESPONSE = 0.6;
 export const BODY_LAMP_UNIFORMS = createLampLightUniforms();
 
 const RAINED_ON_KEY = 'rainedOn';
+const RAIN_SHINE_KEY = 'rainShine';
 
 /**
  * Has a roof's, a tree's or a car's material get wet. Asked for, not given to everything that
  * reads the lamps: most of what does stands indoors, or is a face or a hand. A uniform of the
  * material's own, so it is still the one program. Before the material is first drawn.
+ * `shine` is how much of the sky the film on it mirrors, 0 for one that only darkens.
  */
-export function rainedOn<T extends THREE.Material>(material: T): T {
+export function rainedOn<T extends THREE.Material>(material: T, shine = 1): T {
   material.userData[RAINED_ON_KEY] = true;
+  material.userData[RAIN_SHINE_KEY] = shine;
   return material;
 }
 
@@ -367,9 +370,10 @@ function readBodyLampPools(
 ): void {
   Object.assign(shader.uniforms, BODY_LAMP_UNIFORMS, MATTE_UNIFORMS, WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, {
     uRainedOn: { value: this.userData[RAINED_ON_KEY] ? 1 : 0 },
+    uRainShine: { value: this.userData[RAIN_SHINE_KEY] ?? 1 },
   });
   shader.fragmentShader = shader.fragmentShader
-    .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${CLOUD_SHADOW_PARS}${LAMP_BODY_LIGHT_GLSL}${WET_SURFACE_GLSL}  uniform float uRainedOn;\n`)
+    .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${CLOUD_SHADOW_PARS}${LAMP_BODY_LIGHT_GLSL}${WET_SURFACE_GLSL}  uniform float uRainedOn;\n  uniform float uRainShine;\n`)
     .replace(SURFACE_SETUP_HOOK, (chunk) => `
   bool rainWet = uWetness * uRainedOn > 0.0;
   if (rainWet) diffuseColor.rgb *= wetBodyTint(transformNormalByInverseViewMatrix(normal, viewMatrix));
@@ -379,8 +383,8 @@ ${chunk}`)
     lampWorldPosition(-vViewPosition),
     transformNormalByInverseViewMatrix(normal, viewMatrix)
   ) * BRDF_Lambert(material.diffuseColor) * ${glslFloat(LAMP_POOL_BODY_RESPONSE)};
-  if (rainWet) {
-    reflectedLight.directDiffuse += wetBodyShine(
+  if (rainWet && uRainShine > 0.0) {
+    reflectedLight.directDiffuse += uRainShine * wetBodyShine(
       transformNormalByInverseViewMatrix(normal, viewMatrix),
       normalize(cameraPosition - lampWorldPosition(-vViewPosition)));
   }

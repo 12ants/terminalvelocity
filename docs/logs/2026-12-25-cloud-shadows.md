@@ -54,7 +54,7 @@ With `main` of the same evening merged in:
 ```
 eslint         # 0 errors
 pnpm typecheck # clean
-pnpm test      # 432 files, 4829 tests, 3 skipped
+pnpm test      # 432 files, 4837 tests, 3 skipped
 playwright --grep @lean  # 12 specs, in two shards
 ```
 

@@ -420,20 +420,24 @@ export interface TreeMaterials {
   low: THREE.Material;
 }
 
+/** Leaves and bark turn dark in the rain and hardly shine. With the shine of a roof, whose
+ * smooth slope it was made for, a crown looked cast in plastic. */
+const TREE_RAIN_SHINE = 0.12;
+
 /** One set for every cell of trees: with a set each, a park's cells were a dozen materials
  * for the renderer to change between where there are four. */
 export function createTreeMaterials(): TreeMaterials {
   return {
-    crown: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.92, vertexColors: true })),
-    trunk: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.95 })),
+    crown: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.92, vertexColors: true }), TREE_RAIN_SHINE),
+    trunk: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.95 }), TREE_RAIN_SHINE),
     // Unlit: it only takes light away, by day and under a lamp alike.
     roots: applyGroundShadePull(new THREE.MeshBasicMaterial({
       color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false,
     })),
-    undergrowth: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true })),
-    far: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true })),
+    undergrowth: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
+    far: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
     // Both sides: the model has no underside, and one can stand beneath these.
-    low: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+    low: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), TREE_RAIN_SHINE),
   };
 }
 
