@@ -117,6 +117,7 @@ const runtime = {
   setExitBusButton: vi.fn(),
   setTalkButton: vi.fn(),
   setPlaceTags: vi.fn(),
+  setLookFor: vi.fn(),
   setPhonePickupAvailable: vi.fn(),
   setFlashlight: vi.fn(),
   // The runtime announces the close rather than leaving App to assume it.
@@ -722,7 +723,7 @@ describe('App', () => {
     const menu = screen.getByRole('navigation', { name: 'Game menu' });
     // What is opened mid-ride is one press away.
     const tiles = within(within(menu).getByRole('group', { name: 'Quick actions' })).getAllByRole('button');
-    expect(tiles.map((tile) => tile.textContent)).toEqual(['Map', 'Vehicles', 'Inspect']);
+    expect(tiles.map((tile) => tile.textContent)).toEqual(['Map', 'Look for', 'Vehicles', 'Inspect']);
     // Closed sections show only their headings.
     expect(within(menu).queryByRole('button', { name: 'Random place' })).not.toBeInTheDocument();
     fireEvent.click(within(menu).getByRole('button', { name: 'Travel' }));
@@ -2158,6 +2159,14 @@ describe('App', () => {
     openSettings('Screen');
     fireEvent.click(screen.getByRole('switch', { name: 'Show nearby information' }));
     expect(tags.hidden).toBe(true);
+  });
+
+  it('opens the search for places with J, and closes it with J', () => {
+    render(<App />);
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(screen.getByRole('dialog', { name: 'Look for' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(screen.queryByRole('dialog', { name: 'Look for' })).not.toBeInTheDocument();
   });
 
   it('lets each announcement go rather than parking it over the world', () => {

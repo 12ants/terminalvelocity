@@ -26,6 +26,7 @@ import type { CameraSettings } from '@/game/camera/cameraSettings';
 import { FrameRate } from '@/ui/components/FrameRate';
 import { HudReadout } from '@/ui/components/HudReadout';
 import { HudAnnounce } from '@/ui/components/HudAnnounce';
+import { LookForBar, LookForPanel } from '@/ui/components/LookForPanel';
 import { HudPlaceTags } from '@/ui/components/HudPlaceTags';
 import { HudSpeech, type SpeechLine } from '@/ui/components/HudSpeech';
 import { HudNotice, type HudNoticeLine } from '@/ui/components/HudNotice';
@@ -45,6 +46,7 @@ import { WorldInspectorPanel } from '@/ui/components/WorldInspectorPanel';
 import { WorldLoading } from '@/ui/components/WorldLoading';
 import { useHudVisibility } from '@/ui/hooks/useHudVisibility';
 import { coversGame, useOverlayController } from '@/ui/hooks/useOverlayController';
+import { useLookFor } from '@/ui/hooks/useLookFor';
 import { useOutsidePress } from '@/ui/hooks/useOutsidePress';
 import { useFullscreen } from '@/ui/hooks/useFullscreen';
 import { usePointerFocusRelease } from '@/ui/hooks/usePointerFocusRelease';
@@ -176,6 +178,10 @@ export default function App() {
   const talkButtonRef = useRef<HTMLButtonElement | null>(null);
   /** The name tags the runtime keeps over nearby places; see setPlaceTags. */
   const placeTagsRef = useRef<HTMLDivElement | null>(null);
+  const lookFor = useLookFor(
+    () => runtimeRef.current?.getPlayerLngLat() ?? null,
+    (targets) => runtimeRef.current?.setLookFor(targets),
+  );
   // WorldSource has one live value, so this never changes at runtime — kept as state
   // rather than a constant because it still flows through onStatus, the pipeline
   // readout and the runtime the same way a selectable source would.
@@ -1149,6 +1155,7 @@ export default function App() {
       if (key === 'n') toggleOverlay('vehicles');
       // I is the inventory, in any mode: a drink can be had on the bus.
       if (key === 'i') toggleOverlay('inventory');
+      if (key === 'j') toggleOverlay('lookfor');
       // M is the radio's switch, comma and period its dial.
       if (key === 'm') toggleRadio();
       if (key === ',') turnRadioDial(-1);
@@ -1594,6 +1601,7 @@ export default function App() {
           devMode={devMode}
           onDev={(trigger) => openOverlay('dev', trigger)}
           onMap={openMap}
+          onLookFor={(trigger) => toggleOverlay('lookfor', trigger)}
           onBus={handleBusAction}
           onInspector={() => setInspectorEnabled((enabled) => !enabled)}
           onRandomPlace={spawnRandomPlace}
@@ -1776,7 +1784,9 @@ export default function App() {
       ) : null}
 
       {visibility.context && <HudAnnounce area={area} />}
-      <HudPlaceTags ref={placeTagsRef} shown={visibility.context && showNearby} />
+      <HudPlaceTags ref={placeTagsRef} shown={!onTitle && (lookFor.type !== null || (visibility.context && showNearby))} />
+      {/* The player asked for it, so not gated on HUD visibility; the panel says it itself. */}
+      {onTitle || openingHeld || activeOverlay === 'lookfor' ? null : <LookForBar look={lookFor} onOpen={(trigger) => openOverlay('lookfor', trigger)} />}
       {/* Not gated either: a line is said in answer to the player's own press (E · LISTEN,
           E · SEARCH THE SHELVES), and in zen mode, the default, the press answered nothing. */}
       <HudSpeech speech={speech} />
@@ -1888,6 +1898,8 @@ export default function App() {
       )}
 
       {speedTestOpen ? <SpeedTest runtimeRef={runtimeRef} onClose={() => setSpeedTestOpen(false)} /> : null}
+
+      {activeOverlay === 'lookfor' ? <LookForPanel look={lookFor} onClose={closeOverlay} /> : null}
 
       {activeOverlay === 'inventory' && (
         <InventoryPanel
@@ -2035,6 +2047,7 @@ export default function App() {
           // Each of these opens its own overlay in the menu's place; focus goes back to the
           // menu button when it closes, the one thing still on screen to return to.
           onMap={() => openMap(menuButtonRef.current)}
+          onLookFor={() => openOverlay('lookfor', menuButtonRef.current)}
           onBus={() => {
             // Aboard, it gets off rather than opening the planner.
             if (mode === 'bus') closeOverlay();

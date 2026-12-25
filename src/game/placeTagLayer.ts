@@ -9,7 +9,11 @@
 import * as THREE from 'three';
 
 import type { WorldLabel } from '@/world/types';
-import { choosePlaceTags, stackPlaceTags, type PlaceTag, type PlaceTagBox } from './placeTags';
+import type { LookTargets } from './lookFor';
+import {
+  chooseLookTags, choosePlaceTags, edgeTagPoint, LOOK_TOP_MARGIN, stackPlaceTags,
+  type PlaceTag, type PlaceTagBox, type TagEdge,
+} from './placeTags';
 
 /** Metres over the ground a tag points at: about a shop's sign, and a street's own. */
 const PLACE_LIFT = 4.5;
@@ -26,16 +30,19 @@ interface Slot {
   width: number;
   height: number;
   shown: boolean;
+  edge: TagEdge | '';
 }
 
 export interface PlaceTagLayer {
-  /** Chooses the places again; a few times a second is plenty. */
+  /** Chooses the places again; a few times a second is plenty. With `look`, the places
+   * being looked for are named instead of the ordinary ones. */
   refresh(
     labels: readonly WorldLabel[],
     origin: Readonly<{ x: number; z: number }>,
     currentStreet: string | null,
     camera: THREE.Camera,
     groundAt: (x: number, z: number) => number,
+    look?: LookTargets | null,
   ): void;
   /** Moves the tags to where this frame's camera sees their places. */
   place(camera: THREE.Camera, width: number, height: number): void;
@@ -45,7 +52,7 @@ function readSlots(container: HTMLElement): Slot[] {
   const part = (root: HTMLElement, name: string) => root.querySelector<HTMLElement>(`[data-tag-${name}]`)!;
   return [...container.querySelectorAll<HTMLElement>('[data-place-tag]')].map((root) => ({
     root, box: part(root, 'box'), stem: part(root, 'stem'), name: part(root, 'name'), note: part(root, 'note'),
-    tag: null, y: 0, width: 0, height: 0, shown: false,
+    tag: null, y: 0, width: 0, height: 0, shown: false, edge: '',
   }));
 }
 
@@ -53,6 +60,7 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
   const slots = readSlots(container);
   /** The slots in use, best place first, which is the order they are given room in. */
   let ranked: Slot[] = [];
+  let looking = false;
   const clip = new THREE.Vector4();
 
   const project = (camera: THREE.Camera, x: number, y: number, z: number) => clip
@@ -63,6 +71,12 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
     slot.shown = shown;
     slot.root.toggleAttribute('data-shown', shown);
   };
+  const setEdge = (slot: Slot, edge: TagEdge | '') => {
+    if (slot.edge === edge) return;
+    slot.edge = edge;
+    if (edge) slot.root.dataset.edge = edge;
+    else delete slot.root.dataset.edge;
+  };
   const clear = () => {
     ranked = [];
     for (const slot of slots) {
@@ -72,13 +86,17 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
   };
 
   return {
-    refresh(labels, origin, currentStreet, camera, groundAt) {
+    refresh(labels, origin, currentStreet, camera, groundAt, look = null) {
       if (container.hidden) return;
       const kept = new Set(slots.flatMap((slot) => (slot.tag ? [slot.tag.key] : [])));
-      const tags = choosePlaceTags(labels, origin, currentStreet, kept, (x, z) => {
+      const inView = (x: number, z: number) => {
         project(camera, x, groundAt(x, z) + PLACE_LIFT, z);
         return onScreen();
-      });
+      };
+      looking = !!look;
+      const tags = look
+        ? chooseLookTags(look, origin, inView)
+        : choosePlaceTags(labels, origin, currentStreet, kept, inView);
       // A place keeps its element for as long as it is up, so its tag never fades out and in
       // again somewhere else because a nearer place joined it.
       for (const slot of slots) {
@@ -96,7 +114,10 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
         if (renoted) slot.note.textContent = tag.note;
         slot.root.toggleAttribute('data-street', tag.street);
         // Measured only when the words changed: it forces a layout.
-        if (renamed || renoted || slot.width === 0) {
+        // Its padding, for the arrow, is part of what is measured.
+        const repinned = slot.root.hasAttribute('data-pinned') !== tag.pinned;
+        if (repinned) slot.root.toggleAttribute('data-pinned', tag.pinned);
+        if (renamed || renoted || repinned || slot.width === 0) {
           slot.width = slot.box.offsetWidth;
           slot.height = slot.box.offsetHeight;
         }
@@ -118,15 +139,22 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
       if (!ranked.length) return;
       const boxes = ranked.map((slot): PlaceTagBox | null => {
         project(camera, slot.tag!.x, slot.y, slot.tag!.z);
-        if (!onScreen()) return null;
+        const { width: tagWidth, height: tagHeight } = slot;
+        if (!onScreen()) {
+          if (!slot.tag!.pinned) return null;
+          const { x, y, edge } = edgeTagPoint(clip.x, clip.y, clip.w, width, height);
+          setEdge(slot, edge);
+          return { x, y, width: tagWidth, height: tagHeight };
+        }
+        setEdge(slot, '');
         return {
           x: (clip.x / clip.w + 1) / 2 * width,
           y: (1 - clip.y / clip.w) / 2 * height,
-          width: slot.width,
-          height: slot.height,
+          width: tagWidth,
+          height: tagHeight,
         };
       });
-      stackPlaceTags(boxes, width).forEach((offset, index) => {
+      stackPlaceTags(boxes, width, looking ? LOOK_TOP_MARGIN : undefined).forEach((offset, index) => {
         const slot = ranked[index];
         const box = boxes[index];
         show(slot, !!offset);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { choosePlaceTags, PLACE_TAG_STEM, stackPlaceTags } from '@/game/placeTags';
+import { chooseLookTags, choosePlaceTags, distanceWords, edgeTagPoint, PLACE_TAG_STEM, stackPlaceTags } from '@/game/placeTags';
 import type { WorldLabel } from '@/world/types';
 
 const HERE = { x: 0, z: 0 };
@@ -97,5 +97,49 @@ describe('stackPlaceTags', () => {
     const offsets = stackPlaceTags([box(200, 100), box(200, 100), null], 400);
     expect(offsets[0]).not.toBeNull();
     expect(offsets.slice(1)).toEqual([null, null]);
+  });
+});
+
+describe('chooseLookTags', () => {
+  const targets = [['far', 900], ['near', 30], ['mid', 200]].map(([id, x]) => ({ id: `${id}`, name: `${id}`, x: Number(x), z: 0 }));
+
+  it('leads to the nearest wherever it is, with others only where they are in view', () => {
+    const tags = chooseLookTags({ places: targets, pickedId: null }, HERE, (x) => x > 500);
+    expect(tags.map((tag) => [tag.key, tag.pinned])).toEqual([['near', true], ['far', false]]);
+  });
+
+  it('leads to the one picked, alone', () => {
+    const tags = chooseLookTags({ places: targets, pickedId: 'far' }, HERE, everywhere);
+    expect(tags.map((tag) => tag.key)).toEqual(['far']);
+    expect(tags[0].note).toBe('900 m');
+  });
+
+  it('has nothing to show before anything is found', () => {
+    expect(chooseLookTags({ places: [], pickedId: null }, HERE, everywhere)).toEqual([]);
+  });
+});
+
+describe('distanceWords', () => {
+  it('turns to kilometres without ever saying 1000 m', () => {
+    expect([994, 995, 1449].map(distanceWords)).toEqual(['990 m', '1.0 km', '1.4 km']);
+  });
+});
+
+describe('edgeTagPoint', () => {
+  const at = (x: number, y: number, w: number) => edgeTagPoint(x, y, w, 400, 800);
+
+  it('holds a place off to a side at that side, at its own height', () => {
+    expect(at(-3, 0.5, 1)).toEqual({ x: 0, y: 200, edge: 'left' });
+    expect(at(3, 0.5, 1)).toEqual({ x: 400, y: 200, edge: 'right' });
+  });
+
+  it('points to the shorter turn for a place behind, never down', () => {
+    expect(at(-0.1, -2, -5).edge).toBe('left');
+    expect(at(0.1, -2, -5).edge).toBe('right');
+    expect(at(0, 0, -5).edge).toBe('right');
+  });
+
+  it('keeps clear of the controls at the foot of a phone', () => {
+    expect(at(0, -4, 1)).toEqual({ x: 200, y: 440, edge: 'bottom' });
   });
 });
