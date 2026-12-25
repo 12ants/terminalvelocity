@@ -535,10 +535,11 @@ export function* buildTunnelGeometryJob(
       for (const side of [-1, 1]) {
         const near = side * inner;
         const far = side * floor.halfWidth;
+        const edge = floor.edgeHeights?.[side < 0 ? 0 : 1] ?? floor.heights;
         const nearA = new THREE.Vector3(a.x + unitA.x * near, ya, a.z + unitA.z * near);
         const nearB = new THREE.Vector3(b.x + unitB.x * near, yb, b.z + unitB.z * near);
-        const farA = new THREE.Vector3(a.x + unitA.x * far, ya, a.z + unitA.z * far);
-        const farB = new THREE.Vector3(b.x + unitB.x * far, yb, b.z + unitB.z * far);
+        const farA = new THREE.Vector3(a.x + unitA.x * far, edge[index - 1], a.z + unitA.z * far);
+        const farB = new THREE.Vector3(b.x + unitB.x * far, edge[index], b.z + unitB.z * far);
         // Seen from above: the ceiling's quad wound the other way.
         if (side < 0) builder.quad(farA, nearA, nearB, farB);
         else builder.quad(nearA, farA, farB, nearB);
