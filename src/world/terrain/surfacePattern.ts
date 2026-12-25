@@ -551,6 +551,41 @@ float surfaceVisible(float footprint) {
 }
 `;
 
+export interface GroundLookUniforms extends GroundBlendUniforms {
+  uSurfaceNoise: THREE.IUniform<THREE.Texture>;
+  uSurfaceLawnColor: THREE.IUniform<THREE.Color>;
+}
+
+/** What GROUND_LOOK_GLSL reads, off a build's map of the ground. */
+export function groundLookUniforms(ground: GroundBlendUniforms = createGroundBlendUniforms()): GroundLookUniforms {
+  return Object.assign(ground, { uSurfaceNoise: { value: getSurfaceNoise() }, uSurfaceLawnColor: { value: groundColors().lawn } });
+}
+
+/**
+ * `groundLook(worldXZ, own)`: the colour of the open ground there as SURFACE_FRAGMENT lays it,
+ * for another surface's shader to run out into it (a road's edge, roadStyle.ts), and `own` where
+ * the build has no map of it. Without the clumps: finer than a road's edge is wide.
+ */
+export const GROUND_LOOK_GLSL = /* glsl */ `
+uniform sampler2D uSurfaceNoise;
+uniform vec3 uSurfaceLawnColor;
+${GROUND_BLEND_PARS_GLSL}
+vec3 groundLook(vec2 at, vec3 own) {
+  if (uGroundBlendFrame.w <= 0.0) return own;
+  vec2 layings = vec2(
+    textureLod(uSurfaceNoise, at * ${glslFloat(1 / BROAD_TILE)}, 0.0).r,
+    textureLod(uSurfaceNoise, ${BROAD_TURN} * at * ${glslFloat(1 / (BROAD_TILE * BROAD_SECOND_SCALE))} + 0.31, 0.0).r
+  );
+  float spread = (dot(layings, vec2(${BROAD_WEIGHTS.map(glslFloat).join(', ')})) - 0.5) * ${glslFloat(1 / BROAD_SPREAD)};
+  vec2 blendAt = clamp((at + (layings - 0.5) * ${glslFloat(BLEND_WARP)} - uGroundBlendFrame.xy) * uGroundBlendFrame.z, 0.0, 1.0);
+  vec4 blended = textureLod(uGroundBlend, blendAt, 0.0);
+  vec3 look = mix(blended.rgb, uSurfaceLawnColor, blended.a * (1.0 - smoothstep(-0.5, 0.4, spread)));
+  look *= 1.0 + clamp(spread, -2.0, 2.0) * 0.5 * ${glslFloat(BARE_GROUND.patches)};
+  look *= mix(vec3(1.0), ${vec3(DRY_TINT)}, ${glslFloat(BARE_GROUND.dry)} * smoothstep(0.3, 1.5, spread));
+  return look * mix(vec3(1.0), ${vec3(DAMP_TINT)}, ${glslFloat(BARE_GROUND.damp)} * (1.0 - smoothstep(-1.5, -0.3, spread)));
+}
+`;
+
 /**
  * Every fade is worked out from one footprint, the metres a pixel spans, taken before any
  * branch: inside one that is not the same for the whole quad a derivative is undefined, and
