@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { gltfLoader } from '@/game/gltfLoaders';
 import { box, collider, sphere, type Collider } from '@/physics/types';
+import { rainedOn } from '@/world/render/shaderLighting';
 import type { GtaVehicleKind } from './gtaVehicleCatalog';
 
 interface GtaWheelNode {
@@ -181,6 +182,8 @@ function loadTemplate(kind: GtaVehicleKind): Promise<GLTF> {
         if (!(object instanceof THREE.Mesh)) return;
         object.castShadow = true;
         object.receiveShadow = true;
+        // Not the camper: its cabin is lived in, and is the same model.
+        if (kind !== 'winnebago') for (const material of [object.material].flat()) rainedOn(material);
       });
       // Carried on the scene, which `clone` copies them with: the Winnebago's moving
       // parts are posed from its clip (winnebagoClipParts.ts). The gta11 GLBs have none.

@@ -13,7 +13,7 @@ const STREAKS = 1_600;
 const BOX = new THREE.Vector3(26, 16, 26);
 const FALL_SPEED = 15;
 /** Metres a second, east and south: the wind the clouds go by (clouds.ts), at street level. */
-const SLANT = { x: 2.2, z: -1.5 } as const;
+export const RAIN_SLANT = { x: 2.2, z: -1.5 } as const;
 /** Seconds of fall a streak spans. */
 const STREAK_SECONDS = 0.045;
 /** Nothing nearer than this, metres: a cockpit camera would have it raining in the car. */
@@ -61,7 +61,7 @@ const wrap = (value: number, size: number) => value - Math.floor(value / size) *
  * an hour of it would cost the shader's floats their precision. */
 export function rainFallen(seconds: number, out: THREE.Vector3): THREE.Vector3 {
   return out.set(
-    wrap(SLANT.x * seconds, BOX.x), wrap(-FALL_SPEED * seconds, BOX.y), wrap(SLANT.z * seconds, BOX.z),
+    wrap(RAIN_SLANT.x * seconds, BOX.x), wrap(-FALL_SPEED * seconds, BOX.y), wrap(RAIN_SLANT.z * seconds, BOX.z),
   );
 }
 
@@ -95,7 +95,7 @@ export function createRain(): Rain {
     fragmentShader: FRAGMENT_SHADER,
     uniforms: {
       uFallen: { value: new THREE.Vector3() },
-      uStreak: { value: new THREE.Vector3(SLANT.x, -FALL_SPEED, SLANT.z).multiplyScalar(STREAK_SECONDS) },
+      uStreak: { value: new THREE.Vector3(RAIN_SLANT.x, -FALL_SPEED, RAIN_SLANT.z).multiplyScalar(STREAK_SECONDS) },
       uColor: { value: new THREE.Color() },
       uOpacity: { value: 0 },
     },

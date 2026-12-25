@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { getOrCreateRoadMaterial, ROAD_FRAGMENT_SHADER } from '@/world/roads/roadStyle';
-import { createLampLightUniforms, withLampPools } from '@/world/render/shaderLighting';
+import { createLampLightUniforms, installBodyLampPools, rainedOn, withLampPools } from '@/world/render/shaderLighting';
 import { lightingFrom, skyState } from '@/world/render/timeOfDay';
 import { clearing, rainbow, WEATHERS, weatherAt, weatheredSky } from '@/world/render/weather';
-import { applyWetness, WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
+import { getOrCreateFacadeMaterial, getFacadeProfile } from '@/world/buildings/buildingFacade';
+import { createSkylineMaterial } from '@/world/buildings/buildingSkyline';
+import { createWaterMaterial } from '@/world/render/worldMaterials';
+import { applyWetness, RAIN_CLOCK_WRAP, setRainClock, WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 
 const at = (seed: number, clock: number) => weatherAt('changing', seed, Math.floor(clock / 24), clock % 24);
 
@@ -47,9 +50,9 @@ describe('wet ground', () => {
       // Darkened before the material is set up with its colour, or it would be lit dry.
       expect(shader.fragmentShader).toMatch(/wetTint\(puddle\)[^#]*#include <lights_(physical|lambert)_fragment>/);
     }
-    applyWetness(0.4, lightingFrom(skyState(12)));
+    applyWetness({ wet: 0.4, rain: 0 }, lightingFrom(skyState(12)));
     expect(roads.values().next().value!.uniforms.uWetness.value).toBe(0.4);
-    applyWetness(0, lightingFrom(skyState(12)));
+    applyWetness({ wet: 0, rain: 0 }, lightingFrom(skyState(12)));
   });
 
   it('costs a dry street nothing but the question', () => {
@@ -57,6 +60,44 @@ describe('wet ground', () => {
       .toBe(WET_PARS_GLSL.match(/wetShine\(|wetPuddle\(/g)!.length + 2);
     expect(ROAD_FRAGMENT_SHADER).toMatch(/if \(uWetness > 0\.0\) \{[^}]*wetPuddle\(/);
     expect(ROAD_FRAGMENT_SHADER).toMatch(/if \(wetness > 0\.0\) color \+= wetness \* wetShine\(/);
+  });
+});
+
+describe('what the rain falls on', () => {
+  const compiled = (material: THREE.Material, { fragmentShader, vertexShader }: { fragmentShader: string; vertexShader: string }) => {
+    const shader = { uniforms: {} as Record<string, THREE.IUniform>, fragmentShader, vertexShader };
+    material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    return shader;
+  };
+
+  it('wets a roof, a tree or a car, and nothing that was not asked to be', () => {
+    installBodyLampPools();
+    const roof = rainedOn(new THREE.MeshStandardMaterial());
+    const chair = new THREE.MeshStandardMaterial();
+    expect(compiled(roof, THREE.ShaderLib.standard).uniforms.uRainedOn.value).toBe(1);
+    // A repainted car is a clone of its model's.
+    expect(compiled(roof.clone(), THREE.ShaderLib.standard).uniforms.uRainedOn.value).toBe(1);
+    expect(compiled(chair, THREE.ShaderLib.standard).uniforms.uRainedOn.value).toBe(0);
+    // One program for both, or every roof would be another to compile.
+    expect(roof.customProgramCacheKey()).toBe(chair.customProgramCacheKey());
+  });
+
+  it('wets the walls near and far off the ground\'s own uniform', () => {
+    expect(createSkylineMaterial().uniforms.uWetness).toBe(WET_UNIFORMS.uWetness);
+    const facade = getOrCreateFacadeMaterial('test', getFacadeProfile(null), new Map());
+    expect(facade.uniforms.uWetness).toBe(WET_UNIFORMS.uWetness);
+  });
+
+  it('rings the water', () => {
+    const water = compiled(createWaterMaterial(true), THREE.ShaderLib.standard);
+    expect(water.uniforms.uRainfall).toBe(WET_UNIFORMS.uRainfall);
+    expect(water.fragmentShader).toContain('vec3 rainRings(');
+  });
+
+  it('keeps the drops\' clock short, and running back with the game\'s', () => {
+    setRainClock(RAIN_CLOCK_WRAP * 100 + 7);
+    expect(WET_UNIFORMS.uRainClock.value).toBeCloseTo(7);
+    setRainClock(0);
   });
 });
 

@@ -1,5 +1,6 @@
 /**
- * What rain leaves on the ground: a darker surface, a shine over it, and puddles.
+ * What rain does to what it falls on: a darker surface, a shine over it, puddles and the
+ * rings drops make in them, and walls that soak on the side the wind drives it at.
  *
  * The ground under a sky is wet all over or dry all over, so one shared set of uniforms does
  * for every road, pavement and field (as MATTE_UNIFORMS does), written once whenever the
@@ -14,7 +15,9 @@ import * as THREE from 'three';
 
 import { LAMP_MAP_HEIGHT_RANGE, LAMP_MAP_RANGE } from '@/world/props/lampLightMap';
 import { MATTE_UNIFORMS } from './matteShading';
+import { RAIN_SLANT } from './rain';
 import type { SceneLighting } from './shaderLighting';
+import type { Weather } from './weather';
 
 export const WET_UNIFORMS = {
   /** 0 dry .. 1 soaked (Weather.wet). */
@@ -27,10 +30,24 @@ export const WET_UNIFORMS = {
   /** 1 at a low quality: no puddles, and the lamps looked up once. The very uniform that
    * leaves the highlights off there, so the two always go together. */
   uWetPlain: MATTE_UNIFORMS.uMatteShading,
+  /** 0 none falling .. 1 pouring (Weather.rain): what makes the rings. */
+  uRainfall: { value: 0 },
+  /** The animation clock, wrapped to RAIN_CLOCK_WRAP. */
+  uRainClock: { value: 0 },
 };
 
-export function applyWetness(wet: number, lighting: SceneLighting): void {
+/** Seconds the drops' pattern repeats over: short enough for a phone's precision. Every rate
+ * in rainRings is a whole number of drops over it, so nothing jumps where it wraps. */
+export const RAIN_CLOCK_WRAP = 60;
+
+/** Once a frame, on the clock the falling streaks go by (rain.ts). */
+export function setRainClock(seconds: number): void {
+  WET_UNIFORMS.uRainClock.value = seconds - Math.floor(seconds / RAIN_CLOCK_WRAP) * RAIN_CLOCK_WRAP;
+}
+
+export function applyWetness({ wet, rain }: Pick<Weather, 'wet' | 'rain'>, lighting: SceneLighting): void {
   WET_UNIFORMS.uWetness.value = wet;
+  WET_UNIFORMS.uRainfall.value = rain;
   WET_UNIFORMS.uWetHorizon.value.copy(lighting.horizonColor);
   WET_UNIFORMS.uWetZenith.value.copy(lighting.zenithColor);
   WET_UNIFORMS.uWetSun.value.copy(lighting.sunColor).multiplyScalar(lighting.sunIntensity);
@@ -56,13 +73,56 @@ const LAMP_REACH = 55;
 /** How bright a lamp's mirror image is, against the pool it throws. */
 const LAMP_SHINE = 0.3;
 
-/** Needs LAMP_LIGHT_PARS_GLSL before it, for the lamps' map. */
-export const WET_PARS_GLSL = `
+/** How much of its colour a soaked wall loses, where the rain drives at it and runs down. */
+const WALL_DARKENING = 0.42;
+/** What a wall in the lee takes of that. */
+const LEE_SHARE = 0.3;
+/** How much of its colour a roof, a tree or a car loses on its upper side. */
+const BODY_DARKENING = 0.26;
+/** Metres from the eye between which the drops' rings fade out: past it one is under a pixel. */
+const RINGS_FADE = [7, 22] as const;
+
+const windward = new THREE.Vector2(-RAIN_SLANT.x, -RAIN_SLANT.z).normalize();
+
+/** The rings drops make where they land, for the ground (WET_PARS_GLSL) and the water
+ * (worldMaterials.ts). */
+export const RAIN_RINGS_GLSL = `
+  uniform float uRainfall;
+  uniform float uRainClock;
+
+  vec3 ringHash(vec2 p) {
+    vec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yzz) * q.zyx);
+  }
+  /** One drop a cell at a time, each in its own place: the slope of its ring in xy, and in z
+   * the splash as it lands. 'rate' is drops a second. */
+  vec3 ringLayer(vec2 at, float rate, float layer) {
+    // Wrapped, or the hash of a cell kilometres out runs out of digits.
+    vec2 cell = mod(floor(at), 251.0);
+    vec3 own = ringHash(cell + layer * 37.0);
+    float turn = uRainClock * rate + own.x * 60.0;
+    float age = fract(turn);
+    vec3 drop = ringHash(cell + vec2(mod(floor(turn), 60.0 * rate) * 1.7, layer * 19.0));
+    if (drop.z > uRainfall) return vec3(0.0);
+    vec2 away = fract(at) - (0.3 + 0.4 * drop.xy);
+    float far = length(away);
+    float ripple = far - age * 0.3;
+    float ring = sin(ripple * 55.0) * (1.0 - smoothstep(0.03, 0.09, abs(ripple))) * (1.0 - age) * (1.0 - age);
+    float splash = (1.0 - smoothstep(0.01, 0.045, far)) * (1.0 - smoothstep(0.0, 0.18, age)) * 0.7;
+    return vec3(away / max(far, 1e-3) * ring, splash);
+  }
+  /** 'size' is metres across a cell. */
+  vec3 rainRings(vec2 worldXZ, float size) {
+    return ringLayer(worldXZ / size, 2.0, 0.0) + ringLayer(worldXZ / (size * 0.73) + 0.37, 3.0, 1.0);
+  }
+`;
+
+/** What every wet thing shares. Needs nothing before it. */
+export const WET_SURFACE_GLSL = `
   uniform float uWetness;
   uniform vec3 uWetHorizon;
   uniform vec3 uWetZenith;
-  uniform vec3 uWetSun;
-  uniform vec3 uWetSunDirection;
   uniform float uWetPlain;
 
   float wetHash(vec2 p) {
@@ -80,6 +140,42 @@ export const WET_PARS_GLSL = `
       blend.y
     );
   }
+
+  /** What is left of a wall's own colour: 'along' and 'height' in metres on it. The side the
+   * rain drives at soaks, in runs down from the top, and every foot is splashed. */
+  float wetWall(vec3 worldNormal, float along, float height) {
+    float facing = smoothstep(-0.35, 0.75, dot(worldNormal.xz, vec2(${glslFloat(windward.x)}, ${glslFloat(windward.y)})));
+    float runs = 0.5;
+    float splashed = 0.9;
+    if (uWetPlain < 0.5) {
+      // Finer than a pixel they average to the same half.
+      float shown = 1.0 - smoothstep(0.15, 0.5, fwidth(along));
+      runs = mix(0.5, wetNoise(vec2(along * 1.9, height * 0.11)) * 0.65 + wetNoise(vec2(along * 0.31, height * 0.06) + 5.0) * 0.35, shown);
+      splashed = 0.5 + 0.8 * mix(0.5, wetNoise(vec2(along * 1.3, 3.0)), shown);
+    }
+    float soaked = mix(${glslFloat(LEE_SHARE)}, 1.0, facing) * mix(0.45, 1.0, smoothstep(0.3, 0.7, runs));
+    float foot = (1.0 - smoothstep(splashed * 0.4, splashed, height)) * 0.6;
+    return 1.0 - uWetness * ${glslFloat(WALL_DARKENING)} * max(soaked, foot);
+  }
+
+  /** What is left of a roof's, a tree's or a car's colour. */
+  float wetBodyTint(vec3 worldNormal) {
+    return 1.0 - uWetness * ${glslFloat(BODY_DARKENING)} * (0.35 + 0.65 * smoothstep(-0.2, 0.7, worldNormal.y));
+  }
+
+  /** The sky in the film on one. */
+  vec3 wetBodyShine(vec3 worldNormal, vec3 toEye) {
+    float up = smoothstep(0.0, 0.6, worldNormal.y);
+    float grazing = 1.0 - clamp(dot(toEye, worldNormal), 0.0, 1.0);
+    float squared = grazing * grazing;
+    return mix(uWetHorizon, uWetZenith, clamp(reflect(-toEye, worldNormal).y, 0.0, 1.0)) * (0.03 + 0.5 * squared * squared) * up * uWetness;
+  }
+`;
+
+/** The ground's. Needs LAMP_LIGHT_PARS_GLSL before it, for the lamps' map. */
+export const WET_PARS_GLSL = `${WET_SURFACE_GLSL}${RAIN_RINGS_GLSL}
+  uniform vec3 uWetSun;
+  uniform vec3 uWetSunDirection;
 
   /** 1 where water stands, 0 where it has run off. They shrink from their edges in as it dries. */
   float wetPuddle(vec2 worldXZ) {
@@ -109,6 +205,16 @@ export const WET_PARS_GLSL = `
    * length, and 'sunMask' 1 out of the shade. */
   vec3 wetShine(vec3 worldPosition, vec3 worldNormal, vec3 toEye, float gloss, float puddle, float sunMask) {
     vec3 normal = normalize(mix(worldNormal, vec3(0.0, 1.0, 0.0), puddle));
+    vec3 rings = vec3(0.0);
+    if (uRainfall > 0.0 && uWetPlain < 0.5) {
+      float near = 1.0 - smoothstep(${glslFloat(RINGS_FADE[0])}, ${glslFloat(RINGS_FADE[1])}, distance(cameraPosition, worldPosition));
+      if (near > 0.0) {
+        rings = rainRings(worldPosition.xz, 0.5) * near;
+        // Rings only where water stands; the splash shows on any of it.
+        rings.xy *= puddle;
+        normal = normalize(normal + vec3(rings.x, 0.0, rings.y) * 0.22);
+      }
+    }
     vec3 bounced = reflect(-toEye, normal);
     bounced.y = max(bounced.y, 0.015);
     float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(dot(toEye, normal), 0.0, 1.0), 5.0);
@@ -123,6 +229,10 @@ export const WET_PARS_GLSL = `
         : 0.5 * (wetLamp(worldPosition, bounced, ${glslFloat(LAMP_HEIGHTS[0])}) + wetLamp(worldPosition, bounced, ${glslFloat(LAMP_HEIGHTS[1])}));
       shine += lamps * uLampPoolIntensity * ${glslFloat(LAMP_SHINE)} * (0.05 + fresnel);
     }
+    // The slope alone hardly shows under a closed sky, the same all over: lit on one side.
+    // Held in, or a lamp's bright reflection is peppered black with them.
+    shine *= clamp(1.0 + rings.x + rings.y, 0.6, 1.8);
+    shine += (uWetHorizon * 0.4 + uWetZenith * 0.2) * rings.z;
     return shine * film;
   }
 `;

@@ -26,6 +26,7 @@ import { WINDOW_SILL_HEIGHT } from './facadeLayout';
 import { ORNAMENT_BITS, ORNAMENT_METRICS, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
+import { WET_SURFACE_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 export type { FacadeFamily } from './facadePalette';
 
 /** Shortest a ground floor may ever be: tall enough that no window row (which always
@@ -563,7 +564,7 @@ export const FACADE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}
 
   // Ornament feature bits — generated from ORNAMENT_BITS (facadeOrnament.ts).
 ${ORNAMENT_BIT_GLSL}
@@ -1157,6 +1158,7 @@ ${ORNAMENT_BIT_GLSL}
     // base (facadeQuad.ts), so the visible seam is at y == WALL_BASE_SINK.
     float groundContact = 1.0 - smoothstep(0.0, 0.6, vLocalPos.y - ${WALL_BASE_SINK.toFixed(1)});
     albedo *= 1.0 - groundContact * 0.3;
+    if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, xs, y);
 
     float shadowMask = getShadowMask();
     vec2 nightShare = wallNightShare(vLocalPos.y - ${WALL_BASE_SINK.toFixed(1)});
@@ -1240,6 +1242,7 @@ export function getOrCreateFacadeMaterial(
       // By reference, not merged (merge clones): the fade's edge moves for every material
       // on it at once.
       ...lod,
+      ...WET_UNIFORMS,
     },
     /**
      * Outward only. A wall quad's +z is its outward normal (facadeRenderer builds the

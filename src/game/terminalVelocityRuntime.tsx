@@ -120,7 +120,7 @@ import { propPoseRevision } from '@/world/props/propRegistry';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_EXPOSURE, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createFewLights, FEW_LIGHTS, type FewLights } from '@/world/render/fewLights';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
-import { applyWetness } from '@/world/render/wetness';
+import { applyWetness, setRainClock } from '@/world/render/wetness';
 import { createNightLights, type NightLights } from '@/world/render/nightLights';
 import { installProgramGate, type ProgramGate } from '@/world/render/programGate';
 import { createLinkWatch, createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
@@ -243,6 +243,8 @@ import { CAR_HALF_TRACK, CAR_HALF_WHEELBASE, createCarModel, isCarBraking, setCa
 import { createPhysicsWorld, type PhysicsWorld } from '@/physics/world';
 import { createPropLayer, type PropLayer } from '@/physics/propLayer';
 import { createCrashDebris, type CrashDebris } from './crashDebris';
+import { createWheelSpray, type WheelSpray } from './vehicles/wheelSpray';
+import { wetRoadGrip } from './vehicles/wetRoad';
 import { createTireTracks, type TireTracks, type TrackGround } from './vehicles/tireTracks';
 import { createTrackSurface } from './vehicles/trackSurface';
 import type { PropKind } from '@/world/props/propProfiles';
@@ -676,6 +678,9 @@ interface RuntimeOptions {
   /** Something in the fight was heard (combatSounds.ts): a shot, a hit, the walker hurt.
    * Once per kind per tick. App plays it; the runtime has no audio of its own. */
   onCombatSound: (sound: CombatSound) => void;
+  /** How hard it rains, 0..1, and whether there is a roof over the player (rainSound.ts), on
+   * a change that can be heard. */
+  onRainSound: (amount: number, sheltered: boolean) => void;
   /** What the player carries (inventory/), fired whenever it changes: a find, a shot, an
    * item used or dropped. App shows it and saves it; the runtime is its only writer. */
   onInventory: (inventory: Inventory) => void;
@@ -937,6 +942,10 @@ const APPROACH_RUN_FROM = 3;
 const APPROACH_ABANDON_DISTANCE = 12;
 
 /** Scratch for the cabin walker's pose; nothing holds on to either between statements. */
+const _busWheel = new THREE.Vector3();
+/** The wheels the bus throws spray from, metres from its origin: the front pair's is lost
+ * under the body. */
+const BUS_REAR_WHEELS = [-1, 1].map((side) => ({ x: side * BUS_HALF_TRACK * BUS_SCALE, z: BUS_REAR_AXLE_Z * BUS_SCALE }));
 const _cabinFacing = new THREE.Vector3();
 const _cabinRotation = new THREE.Quaternion();
 const _riderScale = new THREE.Vector3();
@@ -1510,7 +1519,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -1911,6 +1920,10 @@ function WorldScene({
   };
   const crashDebrisRef = useRef<CrashDebris | null>(null);
   const tireTracksRef = useRef<TireTracks | null>(null);
+  const wheelSprayRef = useRef<WheelSpray | null>(null);
+  /** The view is under the ground, where no road is wet. */
+  const undergroundRef = useRef(false);
+  const rainHeardRef = useRef({ amount: 0, sheltered: false });
   const trackGroundRef = useRef<TrackGround | null>(null);
   /** Changes of ground the tracks have yet to follow. The wheels go over to a new snapshot's
    * ground as it arrives, but the old one is drawn until the build swaps in, seconds later,
@@ -3181,6 +3194,9 @@ function WorldScene({
     const tireTracks = createTireTracks();
     tireTracksRef.current = tireTracks;
     scene.add(tireTracks.mesh);
+    const wheelSpray = createWheelSpray();
+    wheelSprayRef.current = wheelSpray;
+    scene.add(wheelSpray.points);
     const trackSurface = createTrackSurface();
     trackGroundRef.current = {
       body: physics.ground,
@@ -3281,7 +3297,7 @@ function WorldScene({
       // else in the frame.
       const lighting = lightingFrom(sky, weather.cover);
       world.setSceneLighting(lighting);
-      applyWetness(weather.wet, lighting);
+      applyWetness(weather, lighting);
       skyDome.update({
         horizonColor: sky.backgroundColor,
         zenithColor: sky.zenithColor,
@@ -5668,6 +5684,9 @@ function WorldScene({
       scene.remove(tireTracks.mesh);
       tireTracks.dispose();
       tireTracksRef.current = null;
+      scene.remove(wheelSpray.points);
+      wheelSpray.dispose();
+      wheelSprayRef.current = null;
       trackGroundRef.current = null;
       trackGroundsRef.current = [];
       propLayer.dispose();
@@ -7110,7 +7129,11 @@ function WorldScene({
           }
         }
       }
+      // Down a tunnel the road is dry, for all that it rains over it.
+      const roadGrip = undergroundRef.current ? 1 : wetRoadGrip(weatherRef.current.wet);
+      carVehicle.setRoadGrip(roadGrip);
       for (const vehicle of allGtaVehicles()) {
+        vehicle.gear?.setRoadGrip(roadGrip);
         stepGtaVehicle(vehicle, vehicle === ridden ? riddenControls : null, -physics.gravity.y, dt);
       }
 
@@ -7183,6 +7206,28 @@ function WorldScene({
         const tickTime = (simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt;
         for (const { gear } of allGtaVehicles()) if (gear) tireTracks.lay(gear, trackGround, tickTime);
         if (driving) tireTracks.lay(carVehicle, trackGround, tickTime);
+        const spray = wheelSprayRef.current;
+        const { wet } = weatherRef.current;
+        if (spray && wet > 0 && !undergroundRef.current) {
+          // Off a paved road alone: a field drinks it.
+          const wetAt = (x: number, z: number, y: number) => {
+            const softness = trackGround.softnessAt(x, z, y);
+            return softness === null ? 0 : wet * (1 - softness);
+          };
+          for (const { gear } of allGtaVehicles()) if (gear) spray.lay(gear, wetAt, tickTime);
+          if (driving) spray.lay(carVehicle, wetAt, tickTime);
+          if (bus && busSpeedRef.current > 0) {
+            const sin = Math.sin(bus.rotation.y);
+            const cos = Math.cos(bus.rotation.y);
+            const velocity = { x: sin * busSpeedRef.current, z: cos * busSpeedRef.current };
+            for (const wheel of BUS_REAR_WHEELS) {
+              const at = _busWheel.set(
+                bus.position.x + wheel.x * cos + wheel.z * sin, bus.position.y, bus.position.z - wheel.x * sin + wheel.z * cos,
+              );
+              spray.layWheel(wheel, at, velocity, wetAt, tickTime);
+            }
+          }
+        }
       }
       crtTelevisionRef.current?.sync();
       if (control.mode === 'vehicle' && activeVehicleRef.current) velocityRef.current = gtaVehicleSpeed(activeVehicleRef.current);
@@ -7749,9 +7794,17 @@ function WorldScene({
     // No roof keeps the rain off, so it is not drawn while the player is under one: aboard the
     // bus or the camper, in a shop, or down a tunnel with the ground over the camera.
     const eye = state.camera.position;
-    rainRef.current?.setAnimationTime(state.clock.elapsedTime, boxmanMotionRef.current.indoors === true
-      || !!placesRef.current?.insideAt(active.position.x, active.position.y, active.position.z)
-      || eye.y < terrainHeightAtXZIndexed(eye.x, eye.z, terrainIndexRef.current) - 1);
+    undergroundRef.current = eye.y < terrainHeightAtXZIndexed(eye.x, eye.z, terrainIndexRef.current) - 1;
+    const sheltered = undergroundRef.current || boxmanMotionRef.current.indoors === true
+      || !!placesRef.current?.insideAt(active.position.x, active.position.y, active.position.z);
+    rainRef.current?.setAnimationTime(state.clock.elapsedTime, sheltered);
+    setRainClock(state.clock.elapsedTime);
+    const heard = rainHeardRef.current;
+    const falling = weatherRef.current.rain;
+    if (sheltered !== heard.sheltered || Math.abs(falling - heard.amount) > 0.02 || (falling === 0) !== (heard.amount === 0)) {
+      rainHeardRef.current = { amount: falling, sheltered };
+      callbacksRef.current.onRainSound(falling, sheltered);
+    }
     // Whatever the player is throws a shadow in the street lamps' and lit boards' light
     // (lightShadows.ts): sized by body, since a bus shades a wider, taller patch than a pill.
     const shadowSpec = SHADOW_BODIES[control.mode];
@@ -7869,6 +7922,7 @@ function WorldScene({
       newGrounds.length = 0;
     }
     tireTracksRef.current?.update(simTicksRef.current * SIMULATION.fixedDt);
+    wheelSprayRef.current?.update(simTicksRef.current * SIMULATION.fixedDt);
     const combat = combatRef.current;
     if (combat) {
       for (const request of control.weaponRequests) {
@@ -8791,7 +8845,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -8858,7 +8912,7 @@ function TerminalVelocityScene({
 
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
+  onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
   onPlaceMemory, onInventory, onFuel, initialStamina, initialPlaces, initialInventory, deferOpeningRide, startPlace,
   onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
@@ -8923,7 +8977,7 @@ export function createTerminalVelocityRuntime({
   // pill's first line, and onStamina would at the first frame.
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
-    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound,
+    onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
     onPlaceMemory, onInventory, onFuel,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();

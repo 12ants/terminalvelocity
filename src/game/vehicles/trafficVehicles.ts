@@ -15,6 +15,7 @@ import { gltfLoader } from '@/game/gltfLoaders';
 import { box, collider } from '@/physics/types';
 import { CAR_COLORS } from '@/world/props/carColors';
 import type { WorldRoad } from '@/world/types';
+import { rainedOn } from '@/world/render/shaderLighting';
 import { liveriesOf, paintCar } from './carPaint';
 import { leftoverFuel } from './fuel';
 import { readGtaVehicleMetadata, type GtaVehicleMetadata } from './gtaVehicleModel';
@@ -307,7 +308,7 @@ export function fixTrafficMaterial(
     result.opacity = 0.35;
     result.depthWrite = false;
   }
-  fixed.set(material, result);
+  fixed.set(material, rainedOn(result));
   return result;
 }
 
