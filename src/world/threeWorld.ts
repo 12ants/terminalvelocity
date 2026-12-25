@@ -336,6 +336,7 @@ import {
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
 import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances } from '@/world/build/geometry/treeMeshes';
+import { withWear } from '@/world/render/wear';
 
 export {
   atGradeCarriagewayTest,
@@ -1626,10 +1627,10 @@ export function createThreeWorld(
    * visibility rebuilds like facadeMaterials so crossing a cell edge never reallocates
    * or recompiles MeshStandardMaterials. */
   const roofMaterials = new Map<string, THREE.MeshStandardMaterial>();
-  const plinthMaterial = withLodFade(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), lodFade);
+  const plinthMaterial = withLodFade(withWear(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), { fixed: true }), lodFade);
   const rooftopMaterials = {
-    chimney: withLodFade(rainedOn(new THREE.MeshStandardMaterial({ color: 0x7d4b3c, roughness: 0.9 })), lodFade),
-    hvac: withLodFade(rainedOn(new THREE.MeshStandardMaterial({ color: 0x868c90, roughness: 0.65, metalness: 0.2 })), lodFade),
+    chimney: withLodFade(withWear(rainedOn(new THREE.MeshStandardMaterial({ color: 0x7d4b3c, roughness: 0.9 })), { fixed: true }), lodFade),
+    hvac: withLodFade(withWear(rainedOn(new THREE.MeshStandardMaterial({ color: 0x868c90, roughness: 0.65, metalness: 0.2 })), { fixed: true, rust: 0.5 }), lodFade),
     skylight: withLodFade(rainedOn(new THREE.MeshStandardMaterial({ color: 0x5c7382, roughness: 0.25, metalness: 0.35 })), lodFade),
     finial: withLodFade(rainedOn(new THREE.MeshStandardMaterial({ color: 0x4f7665, roughness: 0.5, metalness: 0.4 })), lodFade),
   };

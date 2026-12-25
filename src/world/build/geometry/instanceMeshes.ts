@@ -23,6 +23,7 @@ import {
 } from '@/world/roads/busStops';
 import type { MailboxPlacement } from '@/world/props/mailboxes';
 import { flickerSpecForPosition, GLSL_LIGHT_FLICKER, packFlickerAttributes } from '@/world/render/lightFlicker';
+import { withWear } from '@/world/render/wear';
 
 export function createObjectInstances(data: WorldData, groundAt: (x: number, z: number) => number): THREE.Group {
   const group = new THREE.Group();
@@ -49,7 +50,9 @@ export function createObjectInstances(data: WorldData, groundAt: (x: number, z: 
       definition.geometry.dispose();
       continue;
     }
-    const material = new THREE.MeshStandardMaterial({ color: definition.color, roughness: 0.85 });
+    const plain = new THREE.MeshStandardMaterial({ color: definition.color, roughness: 0.85 });
+    const isWater = 'part' in definition && (definition.part === 'water' || definition.part === 'jet');
+    const material = isWater ? plain : withWear(plain, { foot: -definition.y });
     const mesh = new THREE.InstancedMesh(definition.geometry, material, objects.length);
     mesh.name = `world:objects:${definition.kinds[0]}${'part' in definition ? ':' + definition.part : ''}`;
     mesh.castShadow = true;
@@ -176,7 +179,7 @@ export function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch 
     return mesh;
   };
 
-  const metal = new THREE.MeshStandardMaterial({ color: 0x585e62, roughness: 0.38, metalness: 0.8 });
+  const metal = withWear(new THREE.MeshStandardMaterial({ color: 0x585e62, roughness: 0.38, metalness: 0.8 }), { rust: 0.6 });
   // Transparent, not MeshPhysicalMaterial with transmission: transmission is a second
   // render pass of everything behind the panel, and at these counts that is a whole
   // extra pass over the city per shelter. A cheap tinted alpha plus a strong specular
@@ -194,13 +197,13 @@ export function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch 
     // frame.
     depthWrite: false,
   });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x7a5a39, roughness: 0.82 });
-  const roofMaterial = new THREE.MeshStandardMaterial({
+  const wood = withWear(new THREE.MeshStandardMaterial({ color: 0x7a5a39, roughness: 0.82 }));
+  const roofMaterial = withWear(new THREE.MeshStandardMaterial({
     color: 0x9aa2a6,
     roughness: 0.45,
     metalness: 0.55,
     side: THREE.DoubleSide,
-  });
+  }), { rust: 0.6 });
   const dark = new THREE.Color(TUBE_DARK);
   const timeUniform = { value: 0 };
   const tubeMaterial = new THREE.MeshBasicMaterial({ color: TUBE_DARK });
@@ -354,8 +357,8 @@ export function createMailboxInstances(boxes: MailboxPlacement[]): THREE.Group {
 
   // Posten yellow, matte: a post box is painted steel that has stood outdoors for years,
   // so the roughness is high and there is no metalness left to speak of.
-  const yellow = new THREE.MeshStandardMaterial({ color: 0xf2c218, roughness: 0.62, metalness: 0.05 });
-  const metal = new THREE.MeshStandardMaterial({ color: 0x50555a, roughness: 0.5, metalness: 0.6 });
+  const yellow = withWear(new THREE.MeshStandardMaterial({ color: 0xf2c218, roughness: 0.62, metalness: 0.05 }), { rust: 0.6 });
+  const metal = withWear(new THREE.MeshStandardMaterial({ color: 0x50555a, roughness: 0.5, metalness: 0.6 }), { foot: 0, rust: 0.6 });
   const slotMaterial = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.9 });
 
   const postGeometry = new THREE.CylinderGeometry(0.045, 0.05, MAILBOX_BODY_BASE, 8);

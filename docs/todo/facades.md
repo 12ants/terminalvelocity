@@ -29,3 +29,6 @@ and the four logs before it:
   with edge-cell context upgrade, smooth `detailFade`, Bayer phase decorrelation against the
   retro pass, `WALL_OUTWARD_STANDOFF` subtraction, instanced `withLodFade`, and roof-slit
   closure.
+- **Wear has only been looked at by day in Stockholm.** Walls, roofs and props carry dirt since
+  2026-12-25 (`render/wear.ts`). Unchecked: night, rain, the PS2 look, other regions, and its
+  cost on a phone, about 7% of a wall-filled frame in software rendering.

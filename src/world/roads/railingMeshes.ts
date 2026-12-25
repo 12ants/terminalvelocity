@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 
 import { RAILING_HEIGHT, type RailingLook, type RailingSection } from './bridgeRailings';
+import { withWear } from '@/world/render/wear';
 
 /** A parapet's thickness, metres. */
 const PARAPET_THICKNESS = 0.25;
@@ -229,8 +230,8 @@ type RailingBatches = { parapet: RailingBatch | null; guardrail: RailingBatch | 
 /** What railings are drawn with; one set does for every cell of them. */
 export function createRailingMaterials() {
   return {
-    concrete: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 }),
-    steel: new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.45, metalness: 0.7 }),
+    concrete: withWear(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 }), { fixed: true }),
+    steel: withWear(new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.45, metalness: 0.7 }), { fixed: true, rust: 0.6 }),
   };
 }
 

@@ -29,6 +29,7 @@ import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
 import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
 import { withLodFade, type LodFadeUniforms } from '@/world/render/lodFade';
 import { parsedColor } from '@/world/render/parsedColor';
+import { withWear } from '@/world/render/wear';
 
 export { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP };
 
@@ -580,7 +581,7 @@ function addFoundations(
   if (!walls.length) return;
   let material = materials.get('foundation');
   if (!material) {
-    material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+    material = withWear(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }), { fixed: true });
     if (lodFade) withLodFade(material, lodFade);
     materials.set('foundation', material);
   }
@@ -656,7 +657,7 @@ function addDoorsteps(
   const materialFor = (key: string, color: string) => {
     let material = materials.get(key);
     if (!material) {
-      material = new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
+      material = withWear(new THREE.MeshStandardMaterial({ color, roughness: 0.9 }), { fixed: true });
       if (lodFade) withLodFade(material, lodFade);
       materials.set(key, material);
     }

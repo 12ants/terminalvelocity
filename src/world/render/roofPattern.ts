@@ -32,6 +32,7 @@ const ROOF_PARS = `
 varying vec3 vRoofWorld;
 varying vec3 vRoofUp;
 uniform float uRoofCovering;
+const vec3 ROOF_MOSS = vec3(0.078, 0.088, 0.045);
 float roofHash(vec2 p) {
   p = fract(p * vec2(0.1031, 0.1130));
   p += dot(p, p.yx + 33.33);
@@ -60,8 +61,11 @@ const ROOF_FRAGMENT = `
   // The gables and the boards along the edges stand upright, and are painted.
   if (level > 0.1 && uMatteShading < 0.5) {
     float tint = 1.0;
+    // Where the dirt lies: what a roof grows moss in, from the one noise.
+    float stain = 0.0;
     if (uRoofCovering > 1.5 || level > 0.995) {
-      tint += (roofNoise(vRoofWorld.xz * 0.23) - 0.5) * 0.22;
+      stain = roofNoise(vRoofWorld.xz * 0.23);
+      tint += (stain - 0.5) * 0.22;
     } else if (uRoofCovering > 0.5) {
       float seam = abs(fract(along / ${SEAM_SPACING.toFixed(2)}) - 0.5) * ${SEAM_SPACING.toFixed(2)};
       float shown = 1.0 - smoothstep(0.12, 0.3, pixelAlong);
@@ -83,9 +87,10 @@ const ROOF_FRAGMENT = `
       tint += shownUp * (0.15 - lip) * 0.55;
       tint += shownAlong * sin(tile * 6.2832) * 0.13;
       tint += shownAlong * shownUp * (roofHash(vec2(floor(course), floor(tile))) - 0.5) * 0.2;
-      tint += (roofNoise(vec2(along * 0.3, upSlope * 0.5)) - 0.5) * 0.3;
+      stain = roofNoise(vec2(along * 0.3, upSlope * 0.5));
+      tint += (stain - 0.5) * 0.3;
     }
-    diffuseColor.rgb *= tint;
+    diffuseColor.rgb = mix(diffuseColor.rgb * tint, ROOF_MOSS, 0.24 * smoothstep(0.6, 0.95, 1.0 - stain) * step(0.001, stain));
   }
 }
 `;

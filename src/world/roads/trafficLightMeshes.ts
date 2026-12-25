@@ -27,6 +27,7 @@ import {
   type SignalAspect,
   type TrafficSignal,
 } from './trafficLights';
+import { withWear } from '@/world/render/wear';
 
 /** A built batch of signals plus the calls that drive them. */
 export interface TrafficLightBatch {
@@ -359,7 +360,7 @@ function mastMaterial(night: THREE.IUniform<number>): THREE.MeshStandardMaterial
         }`);
   };
   material.customProgramCacheKey = () => 'signal-mast';
-  return material;
+  return withWear(material, { foot: 0, rust: 0.35 });
 }
 
 const HALO_VERTEX_SHADER = `

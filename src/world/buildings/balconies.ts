@@ -29,6 +29,7 @@ import type { TerminalVelocityFacadeBuilding, TerminalVelocityFacadeWall } from 
 import { WALL_OUTWARD_STANDOFF } from './facadeQuad';
 import { withLodFade, type LodFadeUniforms } from '@/world/render/lodFade';
 import { parsedColor } from '@/world/render/parsedColor';
+import { withWear } from '@/world/render/wear';
 
 type BalconyKind = 'slab' | 'funkis' | 'iron';
 
@@ -309,7 +310,7 @@ export function addBalconies(
   const materialFor = (key: string, roughness: number, metalness = 0) => {
     let material = materials.get(key);
     if (!material) {
-      material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness });
+      material = withWear(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness }), { fixed: true, rust: metalness > 0 ? 0.5 : 0 });
       if (lodFade) withLodFade(material, lodFade);
       materials.set(key, material);
     }
