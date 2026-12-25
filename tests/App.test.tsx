@@ -1724,6 +1724,25 @@ describe('App', () => {
       expect(power()).toBeChecked();
     });
 
+    it('opens a small menu of its own from its button on the screen, which plays the station picked', () => {
+      sessionStorage.clear();
+      localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'] }));
+      localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place: { lng: 18.07, lat: 59.32 }, timeOfDay: 12 }));
+      render(<App />);
+      const button = within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Radio' });
+      fireEvent.click(button);
+      const menu = screen.getByRole('dialog', { name: 'Radio' });
+      expect(power()).not.toBeChecked();
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(within(menu).getByRole('button', { name: /Puls/ }));
+      expect(power()).toBeChecked();
+      expect(within(menu).getByRole('button', { name: /Puls/ })).toHaveAttribute('aria-pressed', 'true');
+      // Pressed again it closes the menu and leaves the radio playing.
+      fireEvent.click(button);
+      expect(screen.queryByRole('dialog', { name: 'Radio' })).toBeNull();
+      expect(button).toHaveAttribute('aria-pressed', 'true');
+    });
+
     it('changes station with comma and period while it is on, and remembers where the dial was left', () => {
       render(<App />);
       fireEvent.click(screen.getByRole('button', { name: 'Menu' }));

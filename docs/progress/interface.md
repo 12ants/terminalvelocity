@@ -47,7 +47,8 @@ Part of the [progress folder](README.md).
   (`synthBand.ts`). Off at every start, except that a new game opens with Klaver playing. The
   game menu's Radio row switches it, and while it is on has the stations, the song playing,
   next song and volume; M switches it, comma and period turn the dial. The station and the
-  volume are saved.
+  volume are saved. Its button on the screen (the quick menu's) opens the same controls in a
+  small menu of their own (`RadioMenu`, 2026-12-25).
 - Loading curtain with rotating original verse (`loadingPoetry.ts`), the current
   build step and a real progress bar. Streaming updates draw nothing (2026-10-31): the
   world stays playable behind them, and the step is still announced to screen readers.

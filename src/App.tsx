@@ -14,11 +14,12 @@ import { loadUserSettings, saveUserSettings, type UserSettings } from '@/game/us
 import { nextCameraMode } from '@/game/camera/cameraModes';
 import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
 import { createRadio, type Radio } from '@/game/audio/radio';
-import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel, type RadioStationId } from '@/game/audio/radioStations';
+import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel } from '@/game/audio/radioStations';
 import { createCombatSounds, type CombatSounds } from '@/game/audio/combatSounds';
 import { createRainSound, type RainSound } from '@/game/audio/rainSound';
 import { loadInventory, saveInventory } from '@/game/inventory/inventorySave';
 import { withQuickMenuEntry } from '@/game/quickMenu';
+import { RadioMenu, type RadioControls } from '@/ui/components/RadioPanel';
 import { QuickMenu, type QuickActions } from '@/ui/components/QuickMenu';
 import { InventoryPanel } from '@/ui/components/InventoryPanel';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
@@ -1466,6 +1467,16 @@ export default function App() {
     onRadio: toggleRadio,
   }), [cycleCamera, handleAutoDriveAction, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies, toggleRadio]);
   /** The same again for the buttons the player keeps on screen (quickMenu.ts). */
+  const radioControls: RadioControls = {
+    on: radioOn,
+    station: settings.radioStation,
+    volume: settings.radioVolume,
+    title: radioTitle,
+    onPower: setRadioOn,
+    onStation: (radioStation) => updateSettings({ radioStation }),
+    onVolume: (radioVolume) => updateSettings({ radioVolume }),
+    onNextTrack: () => radioRef.current?.nextTrack(),
+  };
   const inVehicle = mode === 'car' || mode === 'vehicle';
   const quickActions: QuickActions = {
     inventory: { onPress: (button) => toggleOverlay('inventory', button), expanded: activeOverlay === 'inventory' },
@@ -1477,7 +1488,7 @@ export default function App() {
       : null,
     flashlight: hasPhone ? { onPress: () => setFlashlight((on) => !on), pressed: flashlight } : null,
     camera: { onPress: cycleCamera },
-    radio: { onPress: toggleRadio, pressed: radioOn },
+    radio: { onPress: (button) => toggleOverlay('radio', button), pressed: radioOn, expanded: activeOverlay === 'radio' },
     headlights: inVehicle ? { onPress: () => runtimeRef.current?.toggleHeadlights(), pressed: headlightsOn } : null,
     autodrive: inVehicle || mode === 'horse' ? { onPress: handleAutoDriveAction, pressed: autoDriveOn } : null,
     bus: { onPress: handleBusAction, pressed: mode === 'bus' },
@@ -1925,6 +1936,8 @@ export default function App() {
 
       {activeOverlay === 'lookfor' ? <LookForPanel look={lookFor} onClose={closeOverlay} /> : null}
 
+      {activeOverlay === 'radio' ? <RadioMenu radio={radioControls} onClose={closeOverlay} /> : null}
+
       {activeOverlay === 'inventory' && (
         <InventoryPanel
           inventory={inventory ?? initialInventory}
@@ -2055,16 +2068,7 @@ export default function App() {
 
       {activeOverlay === 'hud' ? (
         <GameMenu
-          radio={{
-            on: radioOn,
-            station: settings.radioStation,
-            volume: settings.radioVolume,
-            title: radioTitle,
-            onPower: setRadioOn,
-            onStation: (radioStation: RadioStationId) => updateSettings({ radioStation }),
-            onVolume: (radioVolume) => updateSettings({ radioVolume }),
-            onNextTrack: () => radioRef.current?.nextTrack(),
-          }}
+          radio={radioControls}
           mode={mode}
           cameraMode={cameraMode}
           onCamera={chooseCamera}
