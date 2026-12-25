@@ -96,6 +96,31 @@ function beforeMain(source: string, code: string): string {
   return `${source.slice(0, match.index)}${code}\n${source.slice(match.index)}`;
 }
 
+/**
+ * Brings the instances of a built-in material up out of their own feet inside the edge, each
+ * whole and at its full size within the band: for small things nothing stands in for past it,
+ * which dithered were specks coming and going on the ground.
+ */
+export function withLodGrowth<T extends THREE.Material>(material: T, uniforms: LodFadeUniforms): T {
+  if (lodFadePatched.has(material)) return material;
+  lodFadePatched.add(material);
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec2 uLodCenter;\nuniform float uLodRadius;\nuniform float uLodBand;')
+      .replace('#include <project_vertex>', `#ifdef USE_INSTANCING
+        if (uLodRadius >= 0.0) transformed *= 1.0 - smoothstep(uLodRadius - uLodBand, uLodRadius, distance((modelMatrix * instanceMatrix[3]).xz, uLodCenter));
+      #endif
+      #include <project_vertex>`);
+  };
+  material.customProgramCacheKey = () => `${key()}|lodGrowth`;
+  material.needsUpdate = true;
+  return material;
+}
+
 /** Which side of the edge a material is drawn on (`uLodSide`). */
 export type LodSide = 'near' | 'far';
 
