@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 
 import { FOLIAGE_MUTING, muteColor, type Muting } from '@/world/mutedPalette';
-import { FAR_TREE_RANKS_KEY } from '@/world/props/farTrees';
+import { FAR_TREE_RANKS_KEY, TREE_KEYS_KEY, treeKey } from '@/world/props/farTrees';
 import { applyGroundShadePull } from '@/world/render/depthBias';
 import { rainedOn } from '@/world/render/shaderLighting';
 import { currentRegion, type Region } from '@/world/region';
@@ -383,7 +383,7 @@ const TREE_TITLES: Record<string, string> = {
 
 const ROOT_SIDES = 6;
 /** Metres the patch reaches past the trunk's foot, and the crown's part in it. */
-const ROOT_REACH = { least: 0.8, perCrown: 0.6, most: 3.6 } as const;
+const ROOT_REACH = { least: 0.45, perCrown: 0.3, most: 1.7 } as const;
 /** Lifted clear of the triangle it lies on, metres: the pull does the rest. */
 const ROOT_LIFT = 0.015;
 
@@ -416,7 +416,9 @@ export interface TreeMaterials {
   roots: THREE.Material;
   undergrowth: THREE.Material;
   far: THREE.Material;
-  /** A wood's trees near the player: the far model, on the near side of the edge. */
+  /** The far model of a tree dissolving into its detailed one. */
+  farFading: THREE.Material;
+  /** A wood's trees near the player: the far model, which never dissolves. */
   low: THREE.Material;
 }
 
@@ -432,10 +434,11 @@ export function createTreeMaterials(): TreeMaterials {
     trunk: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.95 }), TREE_RAIN_SHINE),
     // Unlit: it only takes light away, by day and under a lamp alike.
     roots: applyGroundShadePull(new THREE.MeshBasicMaterial({
-      color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false,
+      color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.34, depthWrite: false,
     })),
     undergrowth: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
     far: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
+    farFading: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
     // Both sides: the model has no underside, and one can stand beneath these.
     low: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), TREE_RAIN_SHINE),
   };
@@ -481,6 +484,8 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
     const stand = trees.filter((tree) => !tree.stand && treeFormOf(tree) === form);
     if (!stand.length) continue;
     const crowns = batch(form, crownGeometry(form), materials.crown, stand.length);
+    // On the crowns and not the trunks: one of a tree's parts is enough to know it by.
+    crowns.userData[TREE_KEYS_KEY] = keysOf(stand);
     const shape = TREE_CROWN_SHAPES[form];
     const foliage = foliagePalette(form);
     stand.forEach((tree, index) => {
@@ -681,6 +686,8 @@ const DETAILED_PARTS = Object.fromEntries(
   (Object.keys(FAR_SHAPE) as TreeForm[]).map((form) => [form, ['trunks', form]]),
 ) as unknown as Readonly<Record<TreeForm, readonly string[]>>;
 
+const keysOf = (trees: readonly TreePlacement[]): Float64Array => Float64Array.from(trees, ({ x, z }) => treeKey(x, z));
+
 /** Stands one whole-tree model at each of `trees`. */
 function placeSimpleTrees(mesh: THREE.InstancedMesh, trees: readonly TreePlacement[]): void {
   const matrix = new THREE.Matrix4();
@@ -689,6 +696,7 @@ function placeSimpleTrees(mesh: THREE.InstancedMesh, trees: readonly TreePlaceme
   const euler = new THREE.Euler();
   const scale = new THREE.Vector3();
   const color = new THREE.Color();
+  mesh.userData[TREE_KEYS_KEY] = keysOf(trees);
   trees.forEach((tree, index) => {
     position.set(tree.x, tree.y, tree.z);
     mesh.setMatrixAt(index, matrix.compose(position, treeTurn(tree, euler, quaternion), scale.set(tree.radius, tree.height, tree.radius)));

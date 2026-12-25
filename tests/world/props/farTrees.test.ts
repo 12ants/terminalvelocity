@@ -1,8 +1,18 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { createFarTrees, farTreeWidth, FAR_TREE_RANKS_KEY, woodShareAt } from '@/world/props/farTrees';
+import { createFarTrees as createFarTreesWith, farTreeWidth, FAR_TREE_RANKS_KEY, TREE_KEYS_KEY, treeKey, woodShareAt, type TreesTaken } from '@/world/props/farTrees';
 import { createViewWatch } from '@/world/render/viewWatch';
+
+const FADING = new THREE.MeshBasicMaterial();
+const createFarTrees = () => createFarTreesWith(FADING);
+/** The trees at these x taken by the near ones, or by a lamp. */
+const taking = (near: readonly number[] = [], lamps: readonly number[] = [], revision = 0): TreesTaken => ({
+  revision,
+  reach: 0,
+  drawnNear: (key) => near.some((x) => treeKey(x, 0) === key),
+  cleared: (key) => lamps.some((x) => treeKey(x, 0) === key),
+});
 
 /** A cell's batch with a tree at each x, of the rank given. */
 function cell(xs: readonly number[], rank = 0): THREE.InstancedMesh {
@@ -13,6 +23,7 @@ function cell(xs: readonly number[], rank = 0): THREE.InstancedMesh {
     mesh.setColorAt(index, new THREE.Color(x, 0, 0));
   });
   mesh.userData[FAR_TREE_RANKS_KEY] = new Float32Array(xs.length).fill(rank);
+  mesh.userData[TREE_KEYS_KEY] = Float64Array.from(xs, (x) => treeKey(x, 0));
   return mesh;
 }
 
@@ -27,12 +38,14 @@ function lookAlong(x: 1 | -1) {
 const placesOf = (mesh: THREE.InstancedMesh) =>
   Array.from({ length: mesh.count }, (_value, index) => mesh.instanceMatrix.array[index * 16 + 12]).sort((a, b) => a - b);
 
+const NEAR = taking([20]);
+
 describe('the far trees', () => {
   it('draws one batch of those in view, past the near trees and short of the fog', () => {
     const trees = createFarTrees();
     const { watch, view } = lookAlong(1);
     const cells = [cell([20, 130, 300]), cell([-300, 500, 900])];
-    expect(trees.update(cells, watch, view, 0, 0, 100)).toBe(true);
+    expect(trees.update(cells, watch, view, 0, 0, 100, NEAR)).toBe(true);
     expect(trees.group.children).toHaveLength(1);
     const drawn = trees.group.children[0] as THREE.InstancedMesh;
     expect(placesOf(drawn)).toEqual([130, 300, 500]);
@@ -40,12 +53,36 @@ describe('the far trees', () => {
       expect(drawn.instanceColor!.array[index * 3]).toBe(drawn.instanceMatrix.array[index * 16 + 12]);
     }
     // The same view of the same trees.
-    expect(trees.update(cells, watch, view, 0, 0, 100)).toBe(false);
+    expect(trees.update(cells, watch, view, 0, 0, 100, NEAR)).toBe(false);
     // One cell gone, and then all.
-    expect(trees.update(cells.slice(1), watch, view, 0, 0, 100)).toBe(true);
+    expect(trees.update(cells.slice(1), watch, view, 0, 0, 100, NEAR)).toBe(true);
     expect(placesOf(drawn)).toEqual([500]);
-    trees.update([], watch, view, 0, 0, 100);
+    trees.update([], watch, view, 0, 0, 100, NEAR);
     expect(drawn.visible).toBe(false);
+  });
+
+  it('draws a wood\'s tree at any distance unless the near trees have that very one, and never dissolves it', () => {
+    const trees = createFarTrees();
+    const { watch, view } = lookAlong(1);
+    const wood = [cell([20, 60, 95, 130], 0.5)];
+    trees.update(wood, watch, view, 0, 0, 100, taking());
+    const drawn = trees.group.children[0] as THREE.InstancedMesh;
+    expect(placesOf(drawn)).toEqual([20, 60, 95, 130]);
+    // The near ones have come for two, and a lamp stands where a third did.
+    expect(trees.update(wood, watch, view, 0, 0, 100, taking([20, 130], [95], 1))).toBe(true);
+    expect(placesOf(drawn)).toEqual([60]);
+    expect(trees.group.children).toHaveLength(1);
+  });
+
+  it('dissolves a tree outside a wood into its near model, once that is there', () => {
+    const trees = createFarTrees();
+    const { watch, view } = lookAlong(1);
+    const park = [cell([20, 60, 130, 200])];
+    trees.update(park, watch, view, 0, 0, 100, taking([20, 130]));
+    const [whole, fading] = trees.group.children as THREE.InstancedMesh[];
+    expect(placesOf(whole)).toEqual([60, 200]);
+    expect(fading.material).toBe(FADING);
+    expect(placesOf(fading)).toEqual([130]);
   });
 
   it('waits a few frames between gathers while trees come in', () => {
@@ -53,10 +90,10 @@ describe('the far trees', () => {
     const { watch, view } = lookAlong(1);
     const coming = cell([200, 300]);
     coming.count = 1;
-    trees.update([coming], watch, view, 0, 0, 100);
+    trees.update([coming], watch, view, 0, 0, 100, NEAR);
     coming.count = 2;
     let frames = 1;
-    while (!trees.update([coming], watch, view, 0, 0, 100)) frames += 1;
+    while (!trees.update([coming], watch, view, 0, 0, 100, NEAR)) frames += 1;
     expect(frames).toBeGreaterThan(1);
     expect((trees.group.children[0] as THREE.InstancedMesh).count).toBe(2);
   });
@@ -66,6 +103,9 @@ describe('the far trees', () => {
     expect(woodShareAt(1_000)).toBeCloseTo(0.4);
     for (const distance of [0, 200, 400, 600]) expect(farTreeWidth(0, distance)).toBe(1);
     expect(farTreeWidth(0.99, 100)).toBe(1);
+    // However far out the near trees go.
+    expect(farTreeWidth(0.99, 300)).toBe(0);
+    expect(farTreeWidth(0.99, 300, 300)).toBe(1);
     expect(farTreeWidth(0.99, 600)).toBe(0);
     expect(farTreeWidth(0.05, 600)).toBeCloseTo(1 / Math.sqrt(0.4));
     // As wide in all as the whole wood seen edge on, give or take those on their way out.
