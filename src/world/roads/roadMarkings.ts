@@ -186,10 +186,14 @@ const SAMPLES_PER_YIELD = 1500;
 /** Two one-way carriageways at least this antiparallel are a divided road's two directions. */
 const MEDIAN_ANTIPARALLEL = 0.9;
 /** Their centrelines this close are one carriageway mapped twice, or a merge, not a divided
- * road; this much further apart than their half-widths, there is a verge between them and
- * each keeps its own edge lines. */
+ * road; this much further apart than their half-widths, neither covers the other's edge line and
+ * each keeps its own. The two rules share one bound: with the median's at 1.5 m, two carriageways
+ * a hand's breadth apart had both, four lines that came and went with the gap. */
 const MEDIAN_MIN_SEPARATION = 1;
-const MEDIAN_MAX_GAP = 1.5;
+const MEDIAN_MAX_GAP = EDGE_PROBE - COVER_INSET;
+/** Past the end of the other's piece by no more than this, metres, a point is beside the bend
+ * there, on the outside of it: off both pieces, it left a gap in the line at every bend. */
+const MEDIAN_BEND = 2;
 /** The median's two lines: each this far either side of the middle, and this wide. */
 const MEDIAN_LINE_OFFSET = 0.12;
 const MEDIAN_LINE_HALF_WIDTH = 0.06;
@@ -624,9 +628,10 @@ export function* planRoadMarkingsJob(
               if ((segment.dx * dirX + segment.dz * dirZ) * other.road.oneway > -MEDIAN_ANTIPARALLEL) continue;
               const px = x - segment.ax;
               const pz = z - segment.az;
-              const on = px * segment.dx + pz * segment.dz;
-              if (on < 0 || on > segment.length) continue;
-              const distance = Math.abs(px * segment.dz - pz * segment.dx);
+              const ahead = px * segment.dx + pz * segment.dz;
+              if (ahead < -MEDIAN_BEND || ahead > segment.length + MEDIAN_BEND) continue;
+              const on = Math.max(0, Math.min(segment.length, ahead));
+              const distance = Math.hypot(px - segment.dx * on, pz - segment.dz * on);
               if (distance < MEDIAN_MIN_SEPARATION || distance > half + segment.halfWidth + MEDIAN_MAX_GAP) continue;
               if (Math.abs((other.profile ? other.profile.liftAt(segment.from + on) : 0) - lift) > SAME_LEVEL) continue;
               if (best && distance >= best.distance) continue;

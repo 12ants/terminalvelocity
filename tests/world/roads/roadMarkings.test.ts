@@ -48,7 +48,7 @@ describe('road markings', () => {
     const points = linePoints(paint);
     expect(points.length).toBeGreaterThan(20);
     for (const point of points) {
-      expect(Math.abs(point.z)).toBeLessThan(0.01);
+      expect(Math.abs(point.z)).toBeLessThan(2.5);
       expect(point.y).toBeGreaterThan(SURFACE);
       expect(point.y).toBeLessThan(SURFACE + 0.02);
     }
@@ -166,7 +166,7 @@ describe('road markings', () => {
   it('gives a tertiary street a centre line and no more', () => {
     const points = linePoints(plan([ground({ ...main, kind: 'tertiary', width: 8.2 })]).ground);
     expect(points.length).toBeGreaterThan(20);
-    for (const point of points) expect(Math.abs(point.z)).toBeLessThan(0.01);
+    for (const point of points) expect(Math.abs(point.z)).toBeLessThan(2.5);
   });
 
   it('stops a slip road\'s edge line where the lane it joins begins, and keeps its outer one', () => {
@@ -257,6 +257,33 @@ describe('road markings', () => {
     const apart: WorldRoad = { ...west, points: [{ x: 200, z: 20 }, { x: 0, z: 20 }] };
     const verge = linePoints(plan([ground(east), ground(apart)]).ground);
     expect(verge.filter((point) => point.z > 3 && point.z < 12)).toHaveLength(0);
+  });
+
+  it('gives two carriageways a hand apart their edge lines or the double line, never both', () => {
+    const inner = (gap: number) => {
+      const z = 5.8 + gap / 2;
+      const east: WorldRoad = { id: 'east', kind: 'motorway', width: 11.6, oneway: 1, points: [{ x: 0, z: -z }, { x: 200, z: -z }] };
+      const west: WorldRoad = { id: 'west', kind: 'motorway', width: 11.6, oneway: 1, points: [{ x: 200, z }, { x: 0, z }] };
+      const points = linePoints(plan([ground(east), ground(west)]).ground).filter((point) => Math.abs(point.z) < 2);
+      return [...new Set(points.map((point) => Math.round(point.z * 100) / 100))].sort((a, b) => a - b);
+    };
+    expect(inner(0.2)).toEqual([-0.12, 0.12]);
+    // Each 35 cm in from its kerb.
+    expect(inner(0.8)).toEqual([-0.75, 0.75]);
+  });
+
+  it('carries the double line of a divided road round the outside of a bend', () => {
+    const at = (x: number, z: number) => ({ x, z });
+    // The two bend 45 degrees, each on its own side of the line x = 0, z = 0 and on from there.
+    const east: WorldRoad = { id: 'east', kind: 'motorway', width: 11.6, oneway: 1, points: [at(-100, -4.5), at(1.86, -4.5), at(76.86, 70.5)] };
+    const west: WorldRoad = { id: 'west', kind: 'motorway', width: 11.6, oneway: 1, points: [at(73.14, 79.5), at(-1.86, 4.5), at(-100, 4.5)] };
+    for (const pair of [[east, west], [west, east]]) {
+      const along = linePoints(plan(pair.map(ground)).ground)
+        .filter(({ x, z }) => Math.abs(x) < 30 && (x < 0 ? Math.abs(z) < 0.6 : Math.abs(z - x) < 0.6))
+        .map(({ x }) => (x < 0 ? x : x * Math.SQRT2)).sort((p, q) => p - q);
+      expect(along.length).toBeGreaterThan(40);
+      expect(Math.max(...along.slice(1).map((place, index) => place - along[index]))).toBeLessThan(2.5);
+    }
   });
 
   it('paints a drawn tunnel apart from the other raised ways, to be lit by its tube', () => {

@@ -1,7 +1,7 @@
 # Every bridge connection on the map
 
 Date: 2026-12-24
-Branch: `claude/project-thread-pmav01` (open)
+Branch: `claude/project-thread-pmav01` (merged to `main`, PR 160)
 Worktree: none (in place)
 
 ## Scope

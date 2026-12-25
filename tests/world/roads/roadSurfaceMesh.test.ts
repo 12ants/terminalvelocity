@@ -167,4 +167,33 @@ describe('buildSurfaceGeometry', () => {
     const corners = new Set([piece.outer, ...piece.holes].flat().map((point) => `${point.x},${point.z}`));
     expect(x.length).toBe(corners.size);
   });
+
+  describe('on a deck, whose pieces are cut at any angle', () => {
+    const DECK = { bury: 0.05, float: 0.05, raise: false, sharesCorners: true };
+    const ring = (points: Array<[number, number]>) => points.map(([x, z]) => ({ x, z }));
+    /** Metres of edge with a triangle on one side only. */
+    const openLength = ({ x, z, indices }: ReturnType<typeof triangulateOnGround>) => {
+      const open = new Set<string>();
+      for (let at = 0; at < indices.length; at += 3) {
+        const [a, b, c] = indices.slice(at, at + 3);
+        for (const [from, to] of [[a, b], [b, c], [c, a]]) if (!open.delete(`${to}|${from}`)) open.add(`${from}|${to}`);
+      }
+      return [...open].reduce((sum, edge) => {
+        const [a, b] = edge.split('|').map(Number);
+        return sum + Math.hypot(x[b] - x[a], z[b] - z[a]);
+      }, 0);
+    };
+    const around = (points: Array<{ x: number; z: number }>) => points.reduce((sum, a, index) => {
+      const b = points[(index + 1) % points.length];
+      return sum + Math.hypot(b.x - a.x, b.z - a.z);
+    }, 0);
+
+    it('leaves no slit on a grade where three points of an outline are nearly in a line', () => {
+      const outer = ring([[0, 0], [1.41, -11.2], [1.54, -12.19], [1, -14], [9, -9], [9, -1]]);
+      const grade: SurfaceGround = { heightAt: (_, z) => 6 + z * 0.05 + (z === -11.2 ? 0.01 : 0), contoursIn: () => [] };
+      const laid = triangulateOnGround([{ outer, holes: [] }], grade, undefined, DECK);
+      expect(openLength(laid)).toBeCloseTo(around(outer), 2);
+      expect(new Set(laid.indices).size).toBe(outer.length);
+    });
+  });
 });

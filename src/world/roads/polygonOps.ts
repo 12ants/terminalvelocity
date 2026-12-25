@@ -544,9 +544,21 @@ const LOST_AREA = 0.25;
  * clip can give a piece its own outline again as a hole, and the piece beside it goes with
  * it: a hole the size of a car in the middle of a junction at Tegelbacken, seen through to
  * the ground 3 m below. Whatever was lost is what the good pieces do not cover.
+ *
+ * Where the outlines of two pieces touch at a corner it can also give the one the other for a
+ * hole, outside its own outline: a triangle of road a hand wide and 4 m long at Gullmarsplan
+ * was gone, and the piece could not be made out whole for what it was told to leave out.
  */
 export function wholeOf(subject: ClipPaths, pieces: Polygon[]): Polygon[] {
-  const sound = pieces.filter((piece) => polygonArea(piece) > 0);
+  const strays: LocalPoint[][] = [];
+  const sound = pieces.map((piece) => withoutStrayHoles(piece, strays)).filter((piece) => polygonArea(piece) > 0);
+  if (strays.length) {
+    const astray: Polygon[] = [];
+    treePolygons(clipToExPolygons('intersection', subject, strays.flatMap((hole) => polygonPaths(hole)), { subjectFill: 'nonZero' }), astray);
+    const laid = sound.flatMap(({ outer, holes }) => polygonPaths(outer, holes));
+    sound.push(...differenceToPolygons(astray.flatMap(({ outer, holes }) => polygonPaths(outer, holes)), laid)
+      .filter((piece) => polygonArea(piece) > LOST_AREA));
+  }
   // Signed, so a hole's ring takes its own area off.
   let missing = Math.abs(subject.reduce((sum, ring) => sum + pathArea(ring), 0)) / SCALE ** 2;
   for (const piece of sound) missing -= polygonArea(piece);
@@ -556,14 +568,118 @@ export function wholeOf(subject: ClipPaths, pieces: Polygon[]): Polygon[] {
   return sound;
 }
 
-/** `polygon` in two, cut across the middle of its longer side, with nothing cleaned: a piece
- * the triangulation cannot make out whole is simpler by half (roadSurfaceMesh.ts). */
-export function halvesOf(polygon: Polygon): Polygon[] {
+/** The piece without the holes that lie outside its outline, which go on `strays`. */
+function withoutStrayHoles(piece: Polygon, strays: LocalPoint[][]): Polygon {
+  if (piece.holes.length === 0) return piece;
+  const box = boxAround(piece.outer);
+  const inside = piece.holes.filter((hole) => {
+    const own = boxAround(hole);
+    const isInside = own.minX >= box.minX && own.maxX <= box.maxX && own.minZ >= box.minZ && own.maxZ <= box.maxZ;
+    if (!isInside) strays.push(hole);
+    return isInside;
+  });
+  return inside.length === piece.holes.length ? piece : { ...piece, holes: inside };
+}
+
+/** How far off an edge, metres, a corner of the piece beside it can lie: what rounding both
+ * to the centimetre moves them. */
+const CORNER_SLIP = 0.0075;
+/** Centimetres either side of the origin a corner may be: past any world. */
+const GRID_HALF = 2 ** 25;
+/** Cell the corners are looked up in, metres. */
+const CORNER_CELL = 4;
+
+/**
+ * The pieces with every corner of another that lies on an edge of theirs put into that edge.
+ *
+ * Where two cuts cross, the point is rounded to the centimetre, off both lines, and only the
+ * pieces that have a corner there follow it: the piece whose edge runs past kept straight on,
+ * and left a slit of half a centimetre the length of the lane, a line of light specks over
+ * water. With the corner in both, their edges are the same edges.
+ *
+ * Two corners a centimetre apart are one point rounded twice, and are made one first: the
+ * edges to the one and to the other left a slit between them just the same.
+ */
+export function withSharedCorners(pieces: readonly Polygon[]): Polygon[] {
+  const keyOf = (column: number, row: number) => (column + GRID_HALF) * (2 * GRID_HALF) + row + GRID_HALF;
+  const cells = new Map<number, LocalPoint[]>();
+  /** By the centimetre a corner is at, the one it was made. */
+  const known = new Map<number, LocalPoint>();
+  const cornerAt = (point: LocalPoint): LocalPoint => {
+    const column = Math.round(point.x * SCALE);
+    const row = Math.round(point.z * SCALE);
+    const own = known.get(keyOf(column, row));
+    if (own) return own;
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const beside = known.get(keyOf(column + dx, row + dz));
+        // Not one that was itself moved here from a centimetre further off.
+        if (beside && Math.round(beside.x * SCALE) === column + dx && Math.round(beside.z * SCALE) === row + dz) {
+          known.set(keyOf(column, row), beside);
+          return beside;
+        }
+      }
+    }
+    known.set(keyOf(column, row), point);
+    const key = keyOf(Math.floor(point.x / CORNER_CELL), Math.floor(point.z / CORNER_CELL));
+    const cell = cells.get(key);
+    if (cell) cell.push(point);
+    else cells.set(key, [point]);
+    return point;
+  };
+  const settled = (ring: readonly LocalPoint[]): LocalPoint[] => {
+    const corners = ring.map(cornerAt);
+    return corners.filter((point, index) => point !== corners[(index + 1) % corners.length]);
+  };
+  const settledPieces = pieces.map((piece) => ({ outer: settled(piece.outer), holes: piece.holes.map(settled) }));
+  const shared = (ring: readonly LocalPoint[]): LocalPoint[] => {
+    const out: LocalPoint[] = [];
+    for (let index = 0; index < ring.length; index += 1) {
+      const a = ring[index];
+      const b = ring[(index + 1) % ring.length];
+      out.push(a);
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const length = Math.hypot(dx, dz);
+      if (length < 2 * CORNER_SLIP) continue;
+      const on: Array<{ along: number; point: LocalPoint }> = [];
+      const [c0, c1] = [Math.floor((Math.min(a.x, b.x) - CORNER_SLIP) / CORNER_CELL), Math.floor((Math.max(a.x, b.x) + CORNER_SLIP) / CORNER_CELL)];
+      const [r0, r1] = [Math.floor((Math.min(a.z, b.z) - CORNER_SLIP) / CORNER_CELL), Math.floor((Math.max(a.z, b.z) + CORNER_SLIP) / CORNER_CELL)];
+      for (let column = c0; column <= c1; column += 1) {
+        for (let row = r0; row <= r1; row += 1) {
+          for (const point of cells.get(keyOf(column, row)) ?? []) {
+            const along = ((point.x - a.x) * dx + (point.z - a.z) * dz) / length;
+            if (along <= CORNER_SLIP || along >= length - CORNER_SLIP) continue;
+            if (Math.abs((point.x - a.x) * dz - (point.z - a.z) * dx) / length <= CORNER_SLIP) on.push({ along, point });
+          }
+        }
+      }
+      if (on.length > 1) on.sort((p, q) => p.along - q.along);
+      for (const { point } of on) out.push(point);
+    }
+    return out;
+  };
+  // A piece with nothing left of it stays, empty: one comes back for each that went in.
+  return settledPieces.map(({ outer, holes }) => ({
+    outer: shared(outer),
+    holes: holes.filter((hole) => hole.length > 2).map(shared),
+  }));
+}
+
+/** The box round a ring. */
+function boxAround(ring: readonly LocalPoint[]): Box {
   const box: Box = { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
-  for (const { x, z } of polygon.outer) {
+  for (const { x, z } of ring) {
     box.minX = Math.min(box.minX, x); box.maxX = Math.max(box.maxX, x);
     box.minZ = Math.min(box.minZ, z); box.maxZ = Math.max(box.maxZ, z);
   }
+  return box;
+}
+
+/** `polygon` in two, cut across the middle of its longer side, with nothing cleaned: a piece
+ * the triangulation cannot make out whole is simpler by half (roadSurfaceMesh.ts). */
+export function halvesOf(polygon: Polygon): Polygon[] {
+  const box = boxAround(polygon.outer);
   const middleX = Math.round((box.minX + box.maxX) * SCALE / 2) / SCALE;
   const middleZ = Math.round((box.minZ + box.maxZ) * SCALE / 2) / SCALE;
   const parts: Box[] = box.maxX - box.minX > box.maxZ - box.minZ
