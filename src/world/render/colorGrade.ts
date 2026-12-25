@@ -22,8 +22,9 @@ export interface PostEffects {
   chromaticAberration: boolean;
 }
 
+/** The three effects are on by default since 2026-12-25, the grade still neutral. */
 export const DEFAULT_POST_EFFECTS: Readonly<PostEffects> = {
-  grade: 'neutral', bloom: false, filmGrain: false, chromaticAberration: false,
+  grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true,
 };
 
 export const COLOR_GRADE_NAMES: readonly ColorGradeName[] = ['neutral', 'filmic', 'tealOrange', 'nordic', 'noir', 'bleach'];
@@ -89,7 +90,7 @@ export function samePostEffects(a: PostEffects, b: PostEffects): boolean {
     && a.chromaticAberration === b.chromaticAberration;
 }
 
-/** A stored payload as settings; anything missing or unknown is off. */
+/** A stored payload as settings; anything missing or unknown is the default. */
 export function normalizePostEffects(raw: unknown): PostEffects {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_POST_EFFECTS };
   const input = raw as Record<string, unknown>;

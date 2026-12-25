@@ -63,7 +63,7 @@ try {
     localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place, timeOfDay, ...(vehicle ? { vehicle } : {}) }));
     // The clock runs by itself, and a software-WebGL load takes minutes: unpinned, a noon
     // shot comes out as night.
-    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ autoTimeOfDay: false, cameraMode: 'chase' }));
+    localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ revision: 1, autoTimeOfDay: false, cameraMode: 'chase' }));
   }, shot);
   await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
   // The loading curtain is gone once the world around the resume point is playable.
