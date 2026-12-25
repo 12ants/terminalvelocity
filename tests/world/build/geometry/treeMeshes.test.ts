@@ -68,6 +68,19 @@ describe('tree instances', () => {
       .toEqual([['low-high 0'], ['trunks 0', 'birch 0'], ['low-cone 0'], ['low-high 1']]);
   });
 
+  it.each(FORMS)('%s: a wood\'s tree is the same from afar as near, so the change from one to the other cannot be seen', (form) => {
+    const wood = { ...tree(form, 0), stand: true };
+    const near = createTreeInstances([wood]).children[0] as THREE.InstancedMesh;
+    const far = createFarTreeInstances([wood], new THREE.MeshBasicMaterial()).children[0] as THREE.InstancedMesh;
+    for (const name of ['position', 'normal', 'color']) {
+      expect(near.geometry.getAttribute(name).array).toEqual(far.geometry.getAttribute(name).array);
+    }
+    expect(near.geometry.index!.array).toEqual(far.geometry.index!.array);
+    expect(near.instanceMatrix.array).toEqual(far.instanceMatrix.array);
+    expect(near.instanceColor!.array).toEqual(far.instanceColor!.array);
+    expect(near.receiveShadow).toBe(far.receiveShadow);
+  });
+
   it.each(['pine', 'broadleaf', 'birch'] as const)('%s: a wood\'s crown near the player keeps to the outline the lamps clear', (form) => {
     const mesh = createTreeInstances([{ ...tree(form, 0), stand: true }]).children[0] as THREE.InstancedMesh;
     const position = mesh.geometry.getAttribute('position');
