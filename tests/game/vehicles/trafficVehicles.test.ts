@@ -26,11 +26,12 @@ function boxScene(x: number, y: number, z: number): THREE.Scene {
 
 const DRIVE: GtaVehicleControls = { forward: 1, turn: 0, boost: false, brake: false, climb: 0 };
 
-/** The two models that carry their own wheel nodes, parsed in Node (textures fail fast, as
+/** The models that carry their own wheel nodes, parsed in Node (textures fail fast, as
  * in gtaVehicles.test.ts; only geometry and node names are read). */
 const WHEEL_MODELS = [
   { file: 'car_dmc_delorean_1981.glb', length: 4.2 },
   { file: 'car_shenmue.glb', length: 4.5 },
+  { file: 'bus_sl_red.glb', length: 11 },
 ];
 const parsedWheels = new Map<string, THREE.Object3D>();
 

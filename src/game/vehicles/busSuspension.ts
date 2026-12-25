@@ -4,7 +4,7 @@
  * comment in terminalVelocityRuntime). What is *not* decided by the route is how it sits on its
  * springs, and that is what this does.
  *
- * Six wheels, four corners. Each corner probes the ground under it, and the body is
+ * Four wheels, four corners. Each corner probes the ground under it, and the body is
  * carried on a second-order spring towards the pose those four probes describe: heave
  * from their average height, pitch from the difference front to rear, roll from the
  * difference side to side. Because it is a spring with its own velocity rather than a
@@ -93,7 +93,7 @@ export const BUS_SUSPENSION_CONFIG: BusSuspensionConfig = {
 
 /**
  * Advances the body's three degrees of freedom towards the pose the four corner probes
- * describe. Angles use the small-angle approximation — over a 7.4m wheelbase, a step big
+ * describe. Angles use the small-angle approximation — over a six-metre wheelbase, a step big
  * enough for the difference to matter is one the bus could not drive over anyway.
  */
 export function advanceBusSuspension(
@@ -133,7 +133,7 @@ export function wheelTravel(
   wheelX: number,
   wheelZ: number,
   groundHeight: number,
-  maxTravel = 0.13,
+  maxTravel = BUS_DIMENSIONS.suspensionTravel,
 ): number {
   const bodyHeight = state.heave.value + state.roll.value * wheelX - state.pitch.value * wheelZ;
   return Math.max(-maxTravel, Math.min(maxTravel, groundHeight - bodyHeight));

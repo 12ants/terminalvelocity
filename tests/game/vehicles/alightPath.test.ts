@@ -12,7 +12,7 @@ const CHARACTER_RADIUS = CHARACTER.radius;
 
 describe('sampleAlightPath', () => {
   it('starts at the passenger seat and ends outside the kerb-side door', () => {
-    expect(sampleAlightPath(0)).toEqual({ x: 0.88, z: -4.35 });
+    expect(sampleAlightPath(0)).toEqual({ x: 0, z: 1.5 });
     expect(sampleAlightPath(1)).toEqual(ALIGHT_KERB_END);
   });
 

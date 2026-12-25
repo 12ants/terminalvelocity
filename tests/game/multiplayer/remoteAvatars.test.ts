@@ -50,7 +50,7 @@ describe('RemoteAvatars', () => {
 
   it('still shows a box for a ride with no model to load', () => {
     const avatars = new RemoteAvatars(noBody, noVehicle);
-    avatars.update(new Map([['p1', peer('p1', 'bus')]]), 0, 0);
+    avatars.update(new Map([['p1', peer('p1', 'train')]]), 0, 0);
     const boxes = avatars.group.children[0].children.filter((child) => child instanceof THREE.Mesh && child.visible);
     expect(boxes).toHaveLength(1);
     expect(boxes[0].scale.z).toBeGreaterThan(5);
@@ -66,6 +66,19 @@ describe('RemoteAvatars', () => {
     expect(avatars.group.children[0].children).toContain(model.scene);
     expect(avatars.board.rides.get('p1')).toMatchObject({ kind: 'sedan', capacity: 4 });
     expect(() => avatars.dispose()).not.toThrow();
+  });
+
+  it('shows a bus rider as the bus model, with nobody at the wheel and no seats to claim', async () => {
+    const model = loaded();
+    const asked: string[] = [];
+    const avatars = new RemoteAvatars(noBody, (kind) => { asked.push(kind); return Promise.resolve(model); });
+    const peers = new Map([['p1', peer('p1', 'bus')]]);
+    avatars.update(peers, 0, 0);
+    await settle();
+    avatars.update(peers, 0, 0);
+    expect(asked).toEqual(['bus']);
+    expect(avatars.group.children[0].children).toContain(model.scene);
+    expect(avatars.board.rides.has('p1')).toBe(false);
   });
 
   it('asks for the ambient car model the peer is in', () => {
@@ -135,9 +148,9 @@ describe('RemoteAvatars', () => {
     const avatars = new RemoteAvatars(noBody, noVehicle);
     const buffer = new SnapshotBuffer();
     buffer.push({ t: 1000, x: 0, y: 0, z: 0, h: 0, m: 'foot', k: null });
-    buffer.push({ t: 1100, x: 1, y: 0, z: 0, h: 0, m: 'bus', k: null });
+    buffer.push({ t: 1100, x: 1, y: 0, z: 0, h: 0, m: 'train', k: null });
     // The latest state says vehicle, but the moment drawn is still between the two.
-    const arrived: RemotePeer = { ...peer('p1', 'bus'), buffer };
+    const arrived: RemotePeer = { ...peer('p1', 'train'), buffer };
     avatars.update(new Map([['p1', arrived]]), 1050 + INTERPOLATION_DELAY_MS, 0);
     expect(avatars.group.children[0].children.some((child) => child instanceof THREE.Mesh && child.scale.z > 5)).toBe(false);
     avatars.update(new Map([['p1', arrived]]), 1110 + INTERPOLATION_DELAY_MS, 0);
