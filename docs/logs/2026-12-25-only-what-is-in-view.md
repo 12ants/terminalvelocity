@@ -49,7 +49,7 @@ turned 12 degrees or moved 16 m (`render/viewWatch.ts`), with a margin that last
 | --- | --- | --- | --- |
 | Hornstull, 18.0343, 59.3153 | 213 000 to 105 000 | 180 to 161 | 61.6 to 52.3 ms |
 | 18.0686, 59.3326 | 221 000 to 99 000 | 160 to 140 | not timed |
-| Djurgården wood, 18.1330, 59.3275 | 165 000 to under 120 000 | 116 to under 110 | 67.6 to 53.8 ms |
+| Djurgården wood, 18.1330, 59.3275 | 162 000 to 61 000 | 114 to 112 | 67.6 to 53.8 ms |
 
 The city's "before" already has the lighter far trees in it. Old and new were drawn in turn, 6
 rounds; turning all the time gave 63.5 to 56.2 ms and 62.9 to 48.2 ms. The processor's own part of
@@ -68,7 +68,14 @@ Pictures of old and new from the same spots differ in clouds and passing traffic
 
 ## Verification
 
-VERIFY
+```
+eslint         # 0 errors
+tsc --noEmit   # clean
+vitest         # 431 files, 4822 passed, 3 skipped
+playwright     # @lean, 12 passed
+```
+
+The whole Playwright suite was not run.
 
 ## Follow-ups
 
