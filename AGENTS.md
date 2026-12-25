@@ -27,8 +27,9 @@ exists and [`docs/todo/`](docs/todo/README.md) for what does not, a file per top
   Vercel installs with it). Run all scripts as `pnpm <script>`.
 - **Branch or worktree before you work.** Feature branch, or `git worktree add` under
   `.worktrees/`, and merge back deliberately.
-- **A pull request merges itself once Check passes**, and `main` is production. Open it as
-  a draft until it is finished ([how](docs/README.md#continuous-integration)).
+- **A ready pull request merges itself at once, untested**, and `main` is production. Run
+  `pnpm check` before you mark it ready, and keep it a draft until it is finished
+  ([how](docs/README.md#continuous-integration)).
 - **Write a session log.** After any nontrivial change, add an entry to `docs/logs/`
   using [`docs/logs/TEMPLATE.md`](docs/logs/TEMPLATE.md), and update the topic file in
   `docs/todo/` if the state of the project changed.

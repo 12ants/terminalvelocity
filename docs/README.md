@@ -70,14 +70,13 @@ bundle does not carry MapLibre. Keep any new MapLibre import behind the same laz
 
 ## Continuous integration
 
-`.github/workflows/check.yml` runs `pnpm check` (lint, typecheck, Vitest) on every pull
-request and every push to `main`. A pull request is tested as GitHub's merge of it into
-`main`, as `main` was when the run started.
+**A ready pull request merges itself at once**, and so goes to production, without waiting
+for a check. `.github/workflows/merge.yml` does it. It leaves alone a draft, a fork's, one
+that conflicts with `main`, and one that changes `.github/workflows/`, which GitHub lets only
+a person merge. Open a pull request as a draft to keep it from merging.
 
-**A pull request that passes merges itself**, and so goes to production. The `merge` job
-leaves alone a draft, a fork's, and one that changes `.github/workflows/`, which GitHub lets
-only a person merge. If `main` has moved, the job merges it into the branch and runs the
-check again first. Open a pull request as a draft to keep it from merging.
+`.github/workflows/check.yml` runs `pnpm check` (lint, typecheck, Vitest) on `main` after
+each merge or push. A failure there is already live, so run `pnpm check` before merging.
 
 The Playwright suite is not in it: under software WebGL
 it takes most of an hour. `pnpm test:coverage` writes a V8 coverage report to `coverage/`
