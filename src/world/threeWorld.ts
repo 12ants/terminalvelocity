@@ -68,6 +68,7 @@ import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, createStreetLightMaterials, LAMP_HALOS_NAME, type StreetLightBatch } from '@/world/props/streetLightMeshes';
 import { groupIntoCells, hashMix, hashString, propCellDistanceSq, propCellOf, type PropCell } from '@/world/props/propCells';
+import { createFarTrees } from '@/world/props/farTrees';
 import { createNearTrees } from '@/world/props/nearTrees';
 import { createPropCellLayer } from '@/world/props/propCellLayer';
 import { bridgeDeckColliders, bridgeRailingColliders, type BridgeCollider } from '@/world/roads/bridgeColliders';
@@ -160,6 +161,8 @@ import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitche
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
+import { createViewRuns } from '@/world/render/viewRuns';
+import { createViewWatch } from '@/world/render/viewWatch';
 import { splitGeometryByTilesJob, type SplitGeometryOptions } from '@/world/render/splitGeometryJob';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
 import { createRailCorridorTest, createTrackCrossingTest, hasBallastBed, railAsRoad } from '@/world/rails/railStyle';
@@ -188,7 +191,7 @@ import {
 import { createGroundCuts, openGroundJob, planeToWorld, subtractCutsFromArea, subtractCutsJob, trianglesOver, type GroundCuts } from '@/world/terrain/groundCuts';
 import { differenceToPolygons, offsetPaths, ringsToPaths, unionPaths, type Box } from '@/world/roads/polygonOps';
 import { createPlatformMarkingMaterial, planPlatforms, platformBox, platformColliders, platformLineAreas, platformMarkingsGeometry, platformPieceJob, type PlatformPlan } from '@/world/roads/platforms';
-import { applyFogCull, fogCullEntry, fogOpaqueDepth, instancesFogCullEntry, type FineLayer, type FogCullEntry, type TunnelMouth } from '@/world/render/fogCull';
+import { applyFogCull, fogCullEntry, fogOpaqueDepth, type FineLayer, type FogCullEntry, type TunnelMouth } from '@/world/render/fogCull';
 import { fixTransforms } from '@/world/render/stillTransforms';
 import { buildPlinthGeometry, type PlinthDoorCutout } from '@/world/buildings/plinths';
 import {
@@ -955,16 +958,15 @@ const ROAD_RECORD_FACES_PER_SLICE = 20_000;
  * elevation grid is a few microseconds a face where a record is a fraction of one. */
 const ROAD_DRAPE_FACE_COST = 12;
 const AREA_CHUNK = 8;
-/** Tiles for the ground over real elevation: 512m holds about 8 000 of its triangles, and
- * with the default 95 degree field of view the camera faces about a third of the tiles
- * in the 3.2km fine tier. Smaller tiles cull a little more for more draw calls; under
- * software WebGL, where this was measured, triangles cost far more than calls. */
-const GROUND_TILES = { tileSize: 512, minTriangles: 1_500 };
+/** Tiles for the ground over real elevation. Large, as the landuse's and the roads' are: only
+ * the runs of a tile in view are drawn (viewRuns.ts), so a smaller tile leaves out little more,
+ * and each one is a draw. */
+const GROUND_TILES = { tileSize: 1024, minTriangles: 1_500 };
 /** Tiles for a landuse polygon cut on the grid. Most are a single tile and stay whole. */
 /** The sheet under everything, seen only past the water the map has: below the beds of the
  * lakes at sea level (waterBasin.ts), or it would lie over them. */
 const FALLBACK_WATER_Y = WATER_SURFACE_EPSILON - WATER_BED_DEPTH - 0.3;
-const LANDUSE_TILES = { tileSize: 384, minTriangles: 2_000 };
+const LANDUSE_TILES = { tileSize: 1024, minTriangles: 2_000 };
 
 /** Landuse polygons drawn as one mesh: those of one material variant whose pieces centre
  * in one tile of the world's LANDUSE_TILES grid. */
@@ -1057,7 +1059,7 @@ function fileLanduse(
  * land is one landscape, and a wood in it a deeper part rather than another colour. */
 const LANDUSE_GROUND_SHARE = 0.38;
 /** Tiles for a draped ground road bucket. */
-const ROAD_TILES = { tileSize: 384, minTriangles: 2_000 };
+const ROAD_TILES = { tileSize: 1024, minTriangles: 2_000 };
 /** Tiles for what lies along the roads' edges: drawn no further than EDGE_REACH, so small. */
 const EDGE_TILES = { tileSize: 192, minTriangles: 500 };
 /** Tiles for the bridges and ramps: few and long, so larger ones, or the draws cost what the
@@ -1068,12 +1070,11 @@ const DECK_TILES = { tileSize: 768, minTriangles: 4_000 };
 const TUNNEL_TILES = { tileSize: 256, minTriangles: 1_500 };
 /** The parts of a tunnel only seen from outside through its mouths. */
 const TUBE_PARTS: ReadonlySet<TunnelMaterialKind | 'parapet'> = new Set(['wall', 'ceiling', 'floor', 'end', 'throat-wall', 'throat-ceiling', 'throat-floor']);
-/** Tiles for the pavements round the player: about an eighth of the street's reach. */
-const PAVING_TILES = { tileSize: 128, minTriangles: 1_500 };
+/** Tiles for the pavements round the player: about half the street's reach. */
+const PAVING_TILES = { tileSize: 512, minTriangles: 1_500 };
 /** The road surface is drawn in blocks of this many planner tiles a side (roadSurface.ts):
- * 384m, the buckets' own tile, so a block out of view or under the fog is one mesh not
- * drawn rather than nine. */
-const SURFACE_BLOCK_TILES = 3;
+ * 1 024 m, the buckets' own tile, so what is in view is a mesh or two (viewRuns.ts). */
+const SURFACE_BLOCK_TILES = 8;
 /** The carriageway's height over flat ground: a residential street's class step, so it
  * lies over the paths it crosses and a ramp's ribbon meets it within two centimetres. */
 const CARRIAGEWAY_BASE_ELEVATION = ROAD_BASE_ELEVATION + 2 * 0.006;
@@ -1555,7 +1556,6 @@ const signTree = (hash: number, tree: TreePlacement): number => {
 interface FarTreeBatch {
   group: THREE.Group;
   meshes: THREE.InstancedMesh[];
-  fogged: FogCullEntry[];
 }
 
 /** Milliseconds a pump gives the lamp and tree cells while anything is queued: a cell is a
@@ -1687,8 +1687,6 @@ export function createThreeWorld(
   /** Renders of the scene so far: what a staged world waiting for its buffers to be
    * uploaded watches for (uploadStagedJob). */
   let framesDrawn = 0;
-  /** The far trees' boxes, for the fog: null when a cell has come or gone since. */
-  let farTreesFogged: FogCullEntry[] | null = null;
   // Before every render, after three has placed the camera and before it culls: the
   // tiles past the fog are hidden for this camera (fogCull.ts).
   const previousBeforeRender = scene.onBeforeRender;
@@ -1704,10 +1702,22 @@ export function createThreeWorld(
       cellRevision += 1;
     }
     nearTrees.look(camera);
-    farTreesFogged ??= [...farTreeCells.batches()].flatMap((batch) => batch.fogged);
-    applyFogCull(farTreesFogged, camera, scene.fog as THREE.Fog | THREE.FogExp2 | null);
+    // Those the fade folds away whole inside the edge are left out; all of them while they
+    // stand in for the near ones.
+    const inner = farTreesAlone ? 0 : effective.propDistance - LOD_FADE_BAND - LOD_INSTANCE_REACH;
+    const view = viewWatch.look(camera, fogOpaqueDepth(scene.fog as THREE.Fog | THREE.FogExp2 | null));
+    farTrees.update(farTreeSources(), viewWatch, view, anchorX, anchorZ, inner);
     grass.cull(camera);
+    // Last: what is above has said which meshes are drawn at all.
+    viewRuns.before([previewStaging?.target ?? root, propCellGroup, skylineGroup, skylineBlockGroup], viewWatch, view);
   };
+  const previousAfterRender = scene.onAfterRender;
+  scene.onAfterRender = function afterRender(...args) {
+    viewRuns.after();
+    previousAfterRender.apply(this, args);
+  };
+  const viewWatch = createViewWatch();
+  const viewRuns = createViewRuns();
   /** The road surface's tiles, kept from one snapshot to the next (roadSurface.ts). */
   const surfaceTileCache = createSurfaceTileCache();
   /** The surfaces planned at deploy, and what this world last planned that a bake holds
@@ -2005,14 +2015,14 @@ export function createThreeWorld(
   /** The live street layer's root shade and undergrowth, hidden as the cells are. */
   let atTheRoots: THREE.InstancedMesh[] = [];
   const nearTreeSources = () => [...treeCells.batches()].flatMap(({ group }) => instancedMeshesIn(group)).concat(atTheRoots);
-  /** The trees past the near ones' edge, out to the haze: nothing collides with them, and
+  /** The trees past the near ones' edge, out to the haze: kept, not drawn, as the near ones
+   * are (farTrees.ts draws the ones in view out of them). Nothing collides with them, and
    * they neither cast nor take a shadow, so they stay out of `props` and the shadow maps. */
   const farTreeCells = createPropCellLayer<TreePlacement, FarTreeBatch>({
     parent: propCellGroup,
     build: (trees) => {
       const group = createFarTreeInstances(trees, treeMaterials.far);
-      const meshes = instancedMeshesIn(group);
-      return { group, meshes, fogged: meshes.map(instancesFogCullEntry) };
+      return { group, meshes: instancedMeshesIn(group) };
     },
     propsOf: () => [],
     // One after another, as the near ones: a cell is up to four thousand trees, and a wood
@@ -2029,17 +2039,19 @@ export function createThreeWorld(
     arrivalSpeed: FAR_ARRIVAL_SPEED,
     dispose: (batch) => {
       for (const mesh of batch.meshes) mesh.dispose();
-      farTreesFogged = null;
     },
     prepare: (batch) => {
       fixTransforms(batch.group);
       revealFade.prepare(batch.group);
-      farTreesFogged = null;
+      batch.group.visible = false;
       if (cellsWarmed.farTrees || !shaderWarmup) return;
       shaderWarmup(batch.group);
       cellsWarmed.farTrees = true;
     },
   });
+  const farTrees = createFarTrees();
+  propCellGroup.add(farTrees.group);
+  const farTreeSources = () => [...farTreeCells.batches()].flatMap(({ meshes }) => meshes);
   let cellPropsVersion = -1;
   let cellRevision = 0;
   /** Lamps or trees are queued or still coming in: `cellRevision` moves once none are. */
@@ -6844,6 +6856,8 @@ export function createThreeWorld(
       sidewalksAhead?.job?.return();
       sidewalksAhead = null;
       scene.onBeforeRender = previousBeforeRender;
+      scene.onAfterRender = previousAfterRender;
+      viewRuns.after();
       fogCulled = [];
       clear();
       drainRetired(Infinity);
@@ -6854,6 +6868,7 @@ export function createThreeWorld(
       lampCells.clear();
       treeCells.clear();
       nearTrees.dispose();
+      farTrees.dispose();
       farTreeCells.clear();
       propCellGroup.removeFromParent();
       for (const material of [...skylineMaterials, ...streetMaterials]) material.dispose();
