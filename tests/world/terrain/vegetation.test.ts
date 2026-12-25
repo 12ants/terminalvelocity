@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { generateTrees, mappedTrees, pointInRing, scatterTrees } from '@/world/terrain/vegetation';
+import { generateTrees, mappedTrees, pointInRing, scatterTrees, undergrowthAt } from '@/world/terrain/vegetation';
 import type { WorldArea, WorldBuilding, WorldObject, WorldRoad } from '@/world/types';
 
 function square(id: string, kind: string, half: number): WorldArea {
@@ -246,5 +246,25 @@ describe('vegetation', () => {
       return nearest.form === 'pine';
     }).length / pines.length;
     expect(beside).toBeGreaterThan(share + 0.08);
+  });
+
+  it('closes a wood\'s canopy over a good part of its ground, and leaves a park open', () => {
+    const cover = (kind: string) => generateTrees([square(kind, kind, 100)], 10_000)
+      .reduce((sum, tree) => sum + Math.PI * tree.radius ** 2, 0) / 200 ** 2;
+    expect(cover('wood')).toBeGreaterThan(0.2);
+    expect(cover('park')).toBeLessThan(0.05);
+  });
+
+  it('grows bushes at the feet of a wood\'s trees alone, on its slope and off what is not clear', () => {
+    const wood = generateTrees([square('wood', 'wood', 100)]).map((tree) => ({ ...tree, y: tree.x * 0.1, slopeX: 0.1, slopeZ: 0 }));
+    const bushes = wood.flatMap((tree) => undergrowthAt(tree, (x) => x > 0));
+    expect(bushes.length).toBeGreaterThan(wood.length / 2);
+    for (const bush of bushes) {
+      expect(bush.x).toBeGreaterThan(0);
+      expect(bush.y).toBeCloseTo(bush.x * 0.1, 5);
+    }
+    expect(wood.flatMap((tree) => undergrowthAt(tree, (x) => x > 0))).toEqual(bushes);
+    const park = generateTrees([square('park', 'park', 100)]);
+    expect(park.flatMap((tree) => undergrowthAt(tree, () => true))).toEqual([]);
   });
 });

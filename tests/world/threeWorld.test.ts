@@ -219,6 +219,35 @@ describe('Three.js world geometry', () => {
       expect(worldRoots(scene)).toEqual([staged]);
     });
 
+    it('puts a previewed world\'s woods in ahead of its buildings and street, up to the player until the near trees are in', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      const data = busyWorld();
+      data.parks.push({ id: 'wood', kind: 'forest', rings: [[{ x: -200, z: 60 }, { x: 200, z: 60 }, { x: 200, z: 300 }, { x: -200, z: 300 }]] });
+      world.replace(data, { incremental: true, preview: true });
+      const farTrees = () => scene.getObjectByName('world:far-trees:cone') as THREE.InstancedMesh | undefined;
+      let guard = 0;
+      while (!farTrees() && world.pump(0) && guard < 20_000) guard += 1;
+      expect(farTrees()?.count).toBeGreaterThan(20);
+      expect(world.previewing()).toBe(true);
+      expect(scene.getObjectByName('world:buildings-layer')).toBeUndefined();
+      expect(scene.getObjectByName('world:street')).toBeUndefined();
+      const shader = {
+        uniforms: {} as Record<string, { value: unknown }>, vertexShader: '', fragmentShader: '',
+      };
+      const material = farTrees()!.material as THREE.Material;
+      material.onBeforeCompile(shader as never, null as never);
+      expect(shader.uniforms.uLodRadius.value).toBe(-1);
+
+      while (world.pump(0) && guard < 20_000) guard += 1;
+      for (let second = 1; second < 20; second += 1) {
+        world.pump(4);
+        world.setAnimationTime(second);
+      }
+      expect(instancedNamed(scene, 'world:trees:trunks').length).toBeGreaterThan(0);
+      expect(shader.uniforms.uLodRadius.value).toBeGreaterThan(0);
+    });
+
     it('puts the old world back when a previewed build is abandoned', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
