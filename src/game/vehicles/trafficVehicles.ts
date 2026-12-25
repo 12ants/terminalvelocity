@@ -352,7 +352,7 @@ export interface PreparedTrafficScene {
   width: number;
   height: number;
   /** The model's own wheel nodes, wrapped so they can spin and steer. Empty for the models
-   * whose wheels are part of the body mesh (all but the DeLorean and Shenmue). */
+   * whose wheels are part of the body mesh (all but the DeLorean, the Shenmue and the SL bus). */
   visualWheels: VisualWheel[];
 }
 
@@ -523,7 +523,7 @@ export function prepareTrafficScene(
     hullBottom: bottom,
   };
 
-  // The models that carry their own wheel nodes (the DeLorean and the Shenmue) get them
+  // The models that carry their own wheel nodes (the DeLorean, the Shenmue and the SL bus) get them
   // wrapped in a pivot at the hub, so they can spin and the front pair steer. The rest draw
   // their wheels as part of the body mesh and have none.
   const visualWheels: VisualWheel[] = [];

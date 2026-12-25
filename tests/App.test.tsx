@@ -9,7 +9,7 @@ import { isDevModeEnabled } from '@/game/devMode';
 import { clearLog } from '@/game/gameLogger';
 import { createTerminalVelocityRuntime } from '@/game/terminalVelocityRuntime';
 import { BALL, PLAYER_FORMS } from '@/game/gameplayConfig';
-import { START_LOCATION, START_PLACE } from '@/game/config';
+import { OPENING_RIDE, START_LOCATION, START_PLACE } from '@/game/config';
 import maplibregl from 'maplibre-gl';
 import { loadUserSettings, USER_SETTINGS_STORAGE_KEY } from '@/game/userSettings';
 import { markStraightToIntro } from '@/game/titleScreen';
@@ -388,7 +388,7 @@ describe('App', () => {
     expect(shown).toEqual(['New game', 'Load game', 'Map', 'Multiplayer', 'Settings']);
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
     fireEvent.click(within(title).getByRole('button', { name: 'New game' }));
-    // The bus leaves from Nacka, which is not the world behind the title: the next page's.
+    // The bus leaves from the island's other end, not the world behind the title: the next page's.
     expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBe('1');
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
   });
@@ -414,8 +414,8 @@ describe('App', () => {
   it('boards the intro at once on the reload START OVER makes', () => {
     render(<App />);
     expect(captured.deferOpeningRide).toBe(false);
-    // Where the bus leaves from: the origin.
-    expect(captured.startPlace).toBeUndefined();
+    // Where the bus leaves from.
+    expect(captured.startPlace).toEqual(OPENING_RIDE.from);
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
   });
 

@@ -18,13 +18,9 @@ export const DRIVER_TALK_HINT = 'E · TALK TO DRIVER';
  * How close the rider has to be to the driver's seat for the prompt to come up, in metres
  * on the saloon floor (bus-local x and z; the driver sits higher, which does not matter).
  *
- * The front housings and the cab keep the rider's body out of the cab
- * (BUS_FRONT_COLLIDERS), so the nearest they can get is about 1.05m, pressed against the
- * cab's back wall at the head of the aisle. Sized against that, not against the seat: a
- * radius the rider cannot reach is a prompt that never comes up. 1.8m takes in the aisle
- * between the humps, three quarters of a metre deep, where 1.5m was only the last half
- * metre before the wall; and still nothing back by the front row of seats, which ends
- * 2.2m from the driver.
+ * The cab keeps the rider's body out (BUS_FRONT_COLLIDERS), so the nearest they can get is
+ * about 0.7m, level with the seat. 1.8m takes in the aisle from the front wheel housings
+ * on, and nothing back by the front row of seats.
  */
 export const DRIVER_TALK_RADIUS = 1.8;
 

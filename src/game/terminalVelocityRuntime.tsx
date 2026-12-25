@@ -192,12 +192,14 @@ import {
   BUS_REAR_AXLE_Z,
   BUS_WHEEL_LAYOUT,
   BUS_RIDE_FLOOR_Y,
-  BUS_INTERIOR_HALF_LENGTH,
+  BUS_FLOOR_BACK_Z,
+  BUS_FLOOR_FRONT_Z,
   BUS_INTERIOR_HALF_WIDTH,
   BUS_MAX_STEER,
   BUS_WHEEL_RADIUS,
   BUS_WHEELBASE,
   BUS_AISLE_HALF_WIDTH,
+  BUS_RIDER_RADIUS,
   clampToBusFloor,
   computeRiderWorldPosition,
   createBusModel,
@@ -1015,14 +1017,12 @@ const LAMP_LAYER_REFRESH_FRAMES = 30;
 const BUS_DOOR_TAU = 0.2;
 
 /**
- * Where a ride starts the rider, in the bus's local frame: the middle of the aisle, halfway
- * down the saloon. It was the rearmost seat, back left, which the aisle clamp then dragged
- * the body off on the first tick, and which left the chase view hard against the back
- * wall looking at a rider wedged in the corner. From the middle the cabin rig has room
- * on every side, and the door (busExit.ts) and the driver are each a short walk away.
+ * Where a ride starts the rider, in the bus's local frame: the aisle between the seats,
+ * halfway from the middle door to the driver. The cabin rig has room on every side there,
+ * and the door (busExit.ts) and the driver are each a short walk away.
  * The opening ride is the exception: it wakes the rider in a seat (openingSeat.ts).
  */
-const BUS_SEAT_OFFSET = { x: 0, z: 0 } as const;
+const BUS_SEAT_OFFSET = { x: 0, z: 1.5 } as const;
 /**
  * Exponential time constant, in seconds, for the body settling onto the heading its two
  * axles describe. Short, because that heading is now geometric rather than a target the
@@ -1988,6 +1988,9 @@ function WorldScene({
   const horseStateRef = useRef<HorseState>(createHorseState(0, 0));
   /** The horse model's one load, shared by the startup load and a summon. */
   const horseLoadRef = useRef<ReturnType<typeof loadHorseModel> | null>(null);
+  /** Whether the horse is still where the opening put it, in the meadow the ride ends by
+   * (OPENING_RIDE.horse), and so is not to be brought to the stop the player gets off at. */
+  const horseInMeadowRef = useRef(false);
   /** True while the pill is aboard the bus: it stands on the saloon floor and the
    * shell is solid to it except through the open doorway. */
   const insideBusRef = useRef(false);
@@ -3297,7 +3300,7 @@ function WorldScene({
         markLoadStage('start');
         // Not waited for: a build that starts before it is in plans its surfaces itself.
         // Only the two starts have one: a saved place would download the intro's for nothing.
-        const bakedStart = center === START_PLACE ? 'title' : center === WORLD_ORIGIN ? 'intro' : null;
+        const bakedStart = center === START_PLACE ? 'title' : center === OPENING_RIDE.from ? 'intro' : null;
         if (bakedStart) {
           void loadSurfaceBake(bakedStart).then((bake) => {
             if (bake && !disposedRef.current) world.setSurfaceBake(bake);
@@ -3754,6 +3757,12 @@ function WorldScene({
       };
       if (controlRef.current.mode === 'foot' && !insideBusRef.current) reground(person);
       else if (controlRef.current.mode === 'blob') reground(blob);
+      // Put out before the ground under it was loaded, 1.6 km from where the ride starts.
+      const horse = horseRef.current;
+      if (horse && horseReadyRef.current && controlRef.current.mode !== 'horse') {
+        reground(horse);
+        horseStateRef.current = { ...horseStateRef.current, y: horse.position.y };
+      }
     };
 
     const placePerson = (x: number, groundY: number, z: number, heading: number) => {
@@ -3809,9 +3818,9 @@ function WorldScene({
 
       // The horse waits a little further off, at its own offset from the stop (see
       // gameplayConfig.HORSE) — reachable on the same walk that finds the car, without
-      // the two standing on top of each other.
+      // the two standing on top of each other. Not the opening's, which has its meadow.
       const horse = horseRef.current;
-      if (horse) {
+      if (horse && !horseInMeadowRef.current) {
         const horseX = stop.x + forward.x * HORSE.pickupForward + right.x * HORSE.pickupSide;
         const horseZ = stop.z + forward.z * HORSE.pickupForward + right.z * HORSE.pickupSide;
         const horseGround = groundHeightAt(horseX, horseZ, alightGroundReference());
@@ -4084,6 +4093,7 @@ function WorldScene({
         const riderPoint = { x: person.position.x, z: person.position.z };
         if (canMountHorse(horseStateRef.current, riderPoint)) {
           horseStateRef.current = mountHorse(horseStateRef.current, riderPoint);
+          horseInMeadowRef.current = false;
           person.visible = false;
           insideBusRef.current = false;
           velocityRef.current = 0;
@@ -4778,14 +4788,10 @@ function WorldScene({
       return true;
     };
 
-    /**
-     * Brings the one horse to stand beside the player, loading it the first time. Like the
-     * car, recalled rather than duplicated: the horse systems drive a single animal.
-     */
-    const applySummonHorse = async (): Promise<boolean> => {
-      if (!canRelocateWorld(busLifecycleRef.current)) return false;
+    /** The one horse, its model loaded and in the scene, or null if it could not be. */
+    const loadHorse = async (): Promise<THREE.Group | null> => {
       const horse = horseRef.current;
-      if (!horse) return false;
+      if (!horse) return null;
       if (!horseReadyRef.current) {
         if (!horse.parent) scene.add(horse);
         const model = await (horseLoadRef.current ??= loadHorseModel()).catch((error: unknown) => {
@@ -4793,13 +4799,39 @@ function WorldScene({
           horseLoadRef.current = null;
           return null;
         });
-        if (!model || disposedRef.current) return false;
+        if (!model || disposedRef.current) return null;
         if (!horseReadyRef.current) {
           horse.add(model.group);
           horseModelRef.current = model;
           horseReadyRef.current = true;
         }
       }
+      return horse;
+    };
+
+    /** Stands the horse in the meadow the opening ride ends by. Its height is only settled
+     * once the ground there streams in (regroundAfter). */
+    const standHorseInMeadow = async () => {
+      horseInMeadowRef.current = true;
+      const { x, z } = lngLatToLocal(WORLD_ORIGIN, OPENING_RIDE.horse);
+      const { heading } = OPENING_RIDE.horse;
+      const horse = await loadHorse();
+      // Summoned while it loaded: it is beside the player already.
+      if (!horse || !horseInMeadowRef.current) return;
+      const y = groundHeightAt(x, z);
+      horseStateRef.current = { mode: 'idle', gait: 'stand', x, z, y, heading };
+      horse.position.set(x, y, z);
+      horse.rotation.y = heading;
+    };
+
+    /**
+     * Brings the one horse to stand beside the player, loading it the first time. Like the
+     * car, recalled rather than duplicated: the horse systems drive a single animal.
+     */
+    const applySummonHorse = async (): Promise<boolean> => {
+      if (!canRelocateWorld(busLifecycleRef.current)) return false;
+      const horse = await loadHorse();
+      if (!horse) return false;
       // Asked after the wait: the player may have mounted, or boarded something, meanwhile.
       const mode = controlRef.current.mode as PlayerMode;
       if (mode === 'horse' || mode === 'bus' || mode === 'train' || controlRef.current.seat) return false;
@@ -4816,6 +4848,7 @@ function WorldScene({
       const x = rider.position.x + right.x * offset;
       const z = rider.position.z + right.z * offset;
       const y = groundHeightAt(x, z, rider.position.y + 0.3);
+      horseInMeadowRef.current = false;
       horseStateRef.current = { mode: 'idle', gait: 'stand', x, z, y, heading };
       horse.position.set(x, y, z);
       horse.rotation.y = heading;
@@ -5218,9 +5251,9 @@ function WorldScene({
     };
 
     /**
-     * The game opens mid-journey rather than parked: the player boards the service in
-     * Nacka, on a road already running west toward the city, and the opening watches the bus from outside until X or WAKE UP
-     * puts the camera in the cabin (see openingCinematic.ts).
+     * The game opens mid-journey rather than parked: the player is aboard the service across
+     * Djurgården, and the opening watches the bus from outside until X or WAKE UP puts the
+     * camera in the cabin (see openingCinematic.ts).
      *
      * For a page that boards at once, the route is resolved here, at mount, rather than when the world is ready — it
      * runs over its own corridor fetch (busCorridor) and shares nothing with the
@@ -5229,7 +5262,7 @@ function WorldScene({
      * usually already settled. A page that opens on the title resolves none: its NEW GAME
      * reloads into one that does.
      *
-     * Away from home there is no ride to plan: it runs in Nacka, and a page played from
+     * Away from home there is no ride to plan: it runs on Djurgården, and a page played from
      * another origin only ever starts at the place it was loaded for (worldOrigin.ts), so
      * its corridor would be fetched across the continent for nothing.
      */
@@ -5286,6 +5319,7 @@ function WorldScene({
         if (disposedRef.current || openingRideController.signal.aborted) return;
         if (route.ok) {
           applyStartBusRide(route.path, route.signalStops, true);
+          void standHorseInMeadow();
         } else {
           // Silent by design (see beginOpeningRide's docstring), but a warning still belongs
           // here so a routing regression shows up in the console instead of only as "the
@@ -5323,8 +5357,10 @@ function WorldScene({
       void openingRoute().then((route) => {
         openingRidePhaseRef.current = 'done';
         if (disposedRef.current || openingRideController.signal.aborted) return;
-        if (route.ok) applyStartBusRide(route.path, route.signalStops, true);
-        else console.warn(`[terminalvelocity bus] opening ride route unavailable: ${route.reason}`);
+        if (route.ok) {
+          applyStartBusRide(route.path, route.signalStops, true);
+          void standHorseInMeadow();
+        } else console.warn(`[terminalvelocity bus] opening ride route unavailable: ${route.reason}`);
       });
       return true;
     };
@@ -6079,7 +6115,7 @@ function WorldScene({
         // alone doesn't cover, and the front housings and the cab keep them out of the
         // humps and the driver's seat at the head of the aisle — most of the time this is
         // a no-op since clampToBusFloor already keeps the rider within the aisle strip.
-        riderLocalOffsetRef.current = resolveAgainstBusInterior(clamped.x, clamped.z, CHARACTER.radius);
+        riderLocalOffsetRef.current = resolveAgainstBusInterior(clamped.x, clamped.z, BUS_RIDER_RADIUS);
         motion.speed = pace;
         // No sprint aboard: the brisk pace is the jog clip, slowed to match.
         motion.running = false;
@@ -6210,7 +6246,7 @@ function WorldScene({
           const dx = (person.position.x - bus.position.x) / BUS_SCALE;
           const dz = (person.position.z - bus.position.z) / BUS_SCALE;
           let localX = dx * cos - dz * sin;
-          const localZ = THREE.MathUtils.clamp(dx * sin + dz * cos, -BUS_INTERIOR_HALF_LENGTH, BUS_INTERIOR_HALF_LENGTH);
+          const localZ = THREE.MathUtils.clamp(dx * sin + dz * cos, BUS_FLOOR_BACK_Z, BUS_FLOOR_FRONT_Z);
           const inDoorway = localZ > BUS_DOOR_BACK_Z && localZ < BUS_DOOR_FRONT_Z;
           localX = Math.min(localX, BUS_AISLE_HALF_WIDTH);
           if (!inDoorway) localX = Math.max(localX, -BUS_AISLE_HALF_WIDTH);
@@ -6219,7 +6255,7 @@ function WorldScene({
           // against the old full-width threshold, not the aisle — the doorway itself is
           // not aisle-clamped, so this only ever fires once the pill is genuinely outside.
           if (localX < -BUS_INTERIOR_HALF_WIDTH - 0.6) insideBusRef.current = false;
-          const seatResolved = resolveAgainstBusInterior(localX, localZ, CHARACTER.radius);
+          const seatResolved = resolveAgainstBusInterior(localX, localZ, BUS_RIDER_RADIUS);
           person.position.x = bus.position.x + (seatResolved.x * cos + seatResolved.z * sin) * BUS_SCALE;
           person.position.z = bus.position.z + (-seatResolved.x * sin + seatResolved.z * cos) * BUS_SCALE;
         }

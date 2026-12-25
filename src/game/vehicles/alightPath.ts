@@ -24,20 +24,21 @@ import { BUS_DIMENSIONS } from './busGeometry';
 import { wrapAngle } from '@/world/angle';
 
 /** The seat spot a walk starts from when it is given no start. */
-const DEFAULT_START: LocalPoint = { x: 0.88, z: -4.35 };
+const DEFAULT_START: LocalPoint = { x: 0, z: 1.5 };
 /** The middle of the aisle. */
 const AISLE_X = 0;
 /** Halfway along the doorway. */
 const DOOR_Z = (BUS_DIMENSIONS.doorBackZ + BUS_DIMENSIONS.doorFrontZ) / 2;
-/** The door line, where the bodywork is: matches busModel's BUS_DOOR_SIDE_X. */
-const DOOR_X = -1.26;
+/** The door line, where the bodywork is. */
+const DOOR_X = BUS_DIMENSIONS.doorX;
 /**
  * How far from level with the middle of the door the rider may turn out of the aisle. A
  * rider already standing within this of the door heads for it at an angle instead of
  * stepping back to square up; any further and the angle would take the body through the
- * door frame (the doorway is 1.8m long and the body 0.6m across).
+ * door frame (the doorway is 1.5m long, with an open leaf either side, and the body 0.6m
+ * across).
  */
-const TURN_SLACK = 0.45;
+const TURN_SLACK = 0.25;
 /** The tightest a corner of the route is rounded to, in metres. Wider would cut the corner
  * into the seat rows; tighter reads as a pivot on the spot. */
 const CORNER_RADIUS = 0.55;

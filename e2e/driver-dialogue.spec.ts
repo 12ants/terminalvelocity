@@ -55,9 +55,9 @@ async function walkUpToTheDriver(page: Page): Promise<void> {
   const there = await snapshot(page);
   expect(there.mode).toBe('bus');
   expect(there.phase).toBe('driving');
-  // At the front of the saloon, and still on the aisle side of the cab's back wall.
+  // At the front of the saloon.
   expect(there.riderLocal.z).toBeGreaterThan(2.5);
-  expect(there.riderLocal.z).toBeLessThan(3.9);
+  expect(there.riderLocal.z).toBeLessThan(4.9);
 }
 
 async function openTheQuestion(page: Page): Promise<void> {

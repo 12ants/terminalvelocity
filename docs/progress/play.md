@@ -21,7 +21,7 @@ Part of the [progress folder](README.md).
   every frame, and does what E does.
 - The forest rave invite is switched off for now (`FOREST_RAVE_ENABLED`); the bonfire camp
   still stands.
-- The game opens on a bus ride: Saltsjöbadsleden to Ryssbergen South, routed at startup
+- The game opens on a bus ride across Djurgården, Isbladskärret to Rosendal, routed at startup
   from live road data (`OPENING_RIDE` in `config.ts`), watched on the cinematic camera
   until the first press. Press **B** to get off anywhere along it.
 - Walk up the aisle to the driver and **E · TALK TO DRIVER** opens a conversation: "hey
@@ -89,8 +89,7 @@ Part of the [progress folder](README.md).
   faces back down the bus at the seats; the front blind shows where the service
   terminates and faces the street from outside the windscreen. Both hold their last
   resolved value between label points rather than blanking.
-- Vehicle lighting and handbrake: all active vehicles (the procedural car, the bus and its SL
-  shell, spawned GTA sedans, Winnebago, all 15 library/traffic models, helicopters, airplanes,
+- Vehicle lighting and handbrake: all active vehicles (the procedural car, the bus, spawned GTA sedans, Winnebago, all 15 library/traffic models, helicopters, airplanes,
   and trains) run headlights on by default day and night, toggleable while driving or piloting
   with `L` (plus the legend chip and touch `LIGHTS` button); ambient roadside parked cars
   start dark and switch their headlights on once entered. Road vehicles carry rear tail,
@@ -100,7 +99,7 @@ Part of the [progress folder](README.md).
   and train heads so spawning or streaming never recompiles city shaders. `Space` and the
   touch `HANDBRAKE` button lock the rear axle with isotropic sliding friction so road vehicles
   kick the tail out in handbrake turns and light their brake lamps. The bus saloon remains
-  dim and warm (lamp 0.7, panels 0.17, floor pools 0.15). See
+  dim and warm, from one lamp. See
   `docs/logs/2026-12-09-vehicle-lights-and-handbrake.md`.
 - Auto drive (2026-12-12): in the car, on the horse, or in any spawned vehicle, `U`, the
   game menu's Travel → `Auto drive…` (`Autopilot…` in an aircraft) or the touch `AUTO`
@@ -119,13 +118,12 @@ Part of the [progress folder](README.md).
   drawn, the corner probes and wheel travel, the wheelbase along the route, the door
   button, the physics box) goes through the scale. The rider's aisle pace is divided by it,
   so the walk is the same speed on screen.
-- The bus's wheels are covered: a housing closes every arch behind its wheel, a faceted
-  band stands proud over each, and spats cover two thirds of the rear duals, all clear
-  of the tyres at full lock and full suspension travel (tested). The saloon light is
-  faked without new lights: fluorescent fittings down both sides, additive light pools
-  on the floor and seats, glowing stop buttons and console instruments, and step lamps
-  that light with the doors. 133 meshes became 123. See
-  `docs/logs/2026-10-21-bus-wheel-housings-and-saloon-lighting.md`.
+- The bus is one model, `bus_sl_red.glb`, inside and out (2026-12-25): the ride, the garage's
+  SL bus and other players' buses all draw it. Its doors, wheels and steering wheel are parts
+  that `busModel.ts` hangs on pivots; only the signs' text, the driver and the lights are made
+  in code. `scripts/build-sl-bus.mjs` cuts the parts and assigns the materials. The saloon
+  sign reads STOPPING in red once a stop is asked for. See
+  `docs/logs/2026-12-25-one-bus-model.md`.
 - The bus's wheels roll about their own axle proportional to distance travelled
   (`BUS_WHEEL_RADIUS`), front ones included even at full steering lock — the roll axle
   nests inside the steer group, so the two rotations never fight.

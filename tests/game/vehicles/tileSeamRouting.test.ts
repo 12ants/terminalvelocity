@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resolveBusRoute } from '@/game/vehicles/busCorridor';
 import { buildRoadGraph, findRoute, pathLength, WRONG_WAY_COST, type RoadGraph } from '@/game/vehicles/busRouting';
-import { OPENING_RIDE, START_LOCATION } from '@/game/config';
+import { START_LOCATION, TELEPORT_LOCATIONS } from '@/game/config';
 import { lngLatToLocal } from '@/world/geo';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
 import { resetTileSource } from '@/world/providers/vectorTileSource';
@@ -55,6 +55,9 @@ function componentSize(graph: RoadGraph, from: LocalPoint): number {
  */
 const westCopy = (extra: Partial<WorldRoad> = {}) => road('west', [[0, 0], [100, 0], [219.5, 0]], extra);
 const eastCopy = (extra: Partial<WorldRoad> = {}) => road('east', [[180.5, 0.1], [250, 0.1], [400, 0]], extra);
+
+/** Across the seam from both starts, on the shipped tiles. */
+const RYSSBERGEN = TELEPORT_LOCATIONS.find((place) => place.label === 'Ryssbergen South')!;
 
 describe('joining the copies of a way at a tile seam', () => {
   it('routes across two overlapping clipped copies', () => {
@@ -174,7 +177,7 @@ describe('tile seams on the shipped tiles', () => {
   });
 
   it('routes from Värmdöleden in Skuru across the 18.1934E seam into the city', async () => {
-    const route = await resolveBusRoute(SKURU, OPENING_RIDE.to, new AbortController().signal, createMapLibreProvider());
+    const route = await resolveBusRoute(SKURU, RYSSBERGEN, new AbortController().signal, createMapLibreProvider());
     expect(networkRequests).toBe(0);
     if (!route.ok) throw new Error(`no route: ${route.reason}`);
     const pick = lngLatToLocal(START_LOCATION, SKURU);
@@ -188,7 +191,7 @@ describe('tile seams on the shipped tiles', () => {
 
   it("routes from Saltsjöbadsleden's outbound carriageway beside the start", async () => {
     const route = await resolveBusRoute(
-      SALTSJOBADSLEDEN_OUTBOUND, OPENING_RIDE.to, new AbortController().signal, createMapLibreProvider(),
+      SALTSJOBADSLEDEN_OUTBOUND, RYSSBERGEN, new AbortController().signal, createMapLibreProvider(),
     );
     expect(networkRequests).toBe(0);
     if (!route.ok) throw new Error(`no route: ${route.reason}`);

@@ -20,8 +20,8 @@ describe('bus dimension sheet', () => {
     expect(rearAxleZ).toBeGreaterThan(-length / 2);
   });
 
-  it('carries a longer wheelbase than the previous tuned model implied, for a bus this long', () => {
-    expect(BUS_DIMENSIONS.wheelbase).toBeGreaterThan(6);
+  it('has the wheelbase of a city bus, for a body this long', () => {
+    expect(BUS_DIMENSIONS.wheelbase).toBeGreaterThan(5);
     expect(BUS_DIMENSIONS.length).toBeGreaterThan(10);
   });
 });
