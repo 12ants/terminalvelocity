@@ -54,14 +54,14 @@ describe('the horse model', () => {
   let model: HorseModel;
   beforeAll(() => { model = createHorseModel(shippedBones()); });
 
-  it('stands with all four hooves on the ground and the saddle where a rider expects it', () => {
+  it('stands with all four hooves on the ground and its back where a rider expects it', () => {
     for (let tick = 0; tick < 60; tick += 1) model.update(1 / 60, { speed: 0, turning: 0, ridden: true, watch: null }, 0.1);
     // A hoof's bone is its toe, a few centimetres up inside the hoof.
     for (const leg of ['LFtip', 'RFtip', 'LHtip', 'RHtip']) expect(Math.abs(height(model, leg)), leg).toBeLessThan(0.08);
     expect(model.seat(new THREE.Vector3()).y).toBeCloseTo(SEAT_HEIGHT, 1);
   });
 
-  it.each([1.6, 4.2, 7.5])('never puts a hoof through the ground at %f m/s', (speed) => {
+  it.each([1.6, 4.2, 8.5, 15])('never puts a hoof through the ground at %f m/s', (speed) => {
     let lowest = Infinity;
     let highest = -Infinity;
     for (let tick = 0; tick < 240; tick += 1) {

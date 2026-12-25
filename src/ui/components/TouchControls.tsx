@@ -277,21 +277,20 @@ export function TouchControls({
   let use: ReactNode;
   if (freecam) use = <HoldButton label="Move down" onChange={vertical(-1)}>DOWN</HoldButton>;
   else if (walking) use = PLAYER_FORMS.ball ? <HoldButton label="Ball" onChange={hold('crouch')}>BALL</HoldButton> : null;
-  else if (mode === 'horse') use = <HoldButton label="Walk" onChange={hold('crouch')}>WALK</HoldButton>;
-  else if (mode === 'bus' || mode === 'train') use = null;
+  else if (mode === 'horse' || mode === 'bus' || mode === 'train') use = null;
   else if (handling === 'helicopter') use = <HoldButton label="Descend" onChange={hold('crouch')}>DOWN</HoldButton>;
   else if (handling === 'airplane') use = <HoldButton label="Brake" onChange={hold('brake')}>BRAKE</HoldButton>;
   else use = <HoldButton label="Handbrake" onChange={hold('brake')}><span>HAND</span><span>BRAKE</span></HoldButton>;
 
   const runLabel = walking || mode === 'bus' ? ['Run', 'RUN']
-    : mode === 'horse' ? ['Canter', 'CANTER']
+    : mode === 'horse' ? ['Gallop', 'GALLOP']
       : handling === 'airplane' ? ['Throttle', 'THROTTLE']
         : handling === 'helicopter' ? ['Dash', 'DASH'] : ['Boost', 'BOOST'];
   const run = freecam || mode === 'bus' || mode === 'train' ? null : <HoldButton label={runLabel[0]} onChange={hold('boost')}>{runLabel[1]}</HoldButton>;
 
   let jump: ReactNode = null;
   if (freecam) jump = <HoldButton label="Move up" className="touch-button touch-jump" onChange={vertical(1)}>UP</HoldButton>;
-  else if (walking) jump = <HoldButton label="Jump" className="touch-button touch-jump" onChange={hold('jump')}>JUMP</HoldButton>;
+  else if (walking || mode === 'horse') jump = <HoldButton label="Jump" className="touch-button touch-jump" onChange={hold('jump')}>JUMP</HoldButton>;
   else if (handling === 'helicopter') {
     jump = <HoldButton label="Ascend" className="touch-button touch-jump" onChange={hold('jump')}>UP</HoldButton>;
   }
@@ -324,7 +323,7 @@ export function TouchControls({
     </button>
   ) : null;
 
-  // On foot and in the saddle: the weapon button names what is in hand (ARM when nothing is), and FIRE is up
+  // On foot and on horseback: the weapon button names what is in hand (ARM when nothing is), and FIRE is up
   // while something is. Not for the blob, which has no hands.
   const armed = (mode === 'foot' || mode === 'horse') && !freecam;
   const weaponButton = armed && onCycleWeapon ? (

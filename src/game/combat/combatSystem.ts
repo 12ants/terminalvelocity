@@ -98,7 +98,7 @@ export interface CombatTickInput {
   aimPitch: number;
   /** The walker's own body, which its own shots pass through. */
   walkerBody: RigidBody | null;
-  /** In the saddle: the shot leaves from higher up, the crowbar is swung down past the
+  /** On horseback: the shot leaves from higher up, the crowbar is swung down past the
    * horse, and the boxes stop at the horse's flank rather than inside it. */
   mounted?: boolean;
   /** On foot and standing in the street, or riding a horse down it: the only time enemies come, hit, or are fought. */

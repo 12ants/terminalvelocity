@@ -39,11 +39,15 @@ export interface TerminalVelocityBusRiderSnapshot {
     /** The Winnebago only: where to stand to step in, and how open its doors are, 0..1. */
     camper?: { door: number[]; entryDoor: number; interiorDoors: number[] } | null;
   }[];
-  /** The horse, once there is one: where it and its saddle's seat are, and the rider's hips,
+  /** The horse, once there is one: where it and the seat on its back are, and the rider's hips,
    * for a spec that asks whether he is sat on it. Additive, so the schema version stays 1. */
   horse?: {
     mode: string; gait: string; speed: number; position: number[]; heading: number; seat: number[]; hips: number[] | null;
+    /** Rising or falling, m/s, in a leap; and its coat's seed. */
+    vy: number | null; seed: number;
   } | null;
+  /** The loose horses in the fields round about. Additive too. */
+  herd?: { x: number; y: number; z: number; heading: number; speed: number }[];
   /** The CRT TV beside the newest sedan (crtTelevision/), for a spec that cannot pick it
    * out on screen: where it is, the way its screen faces on the ground plane, how level it
    * stands (1 upright, 0 on its side) and the sedan it belongs to. Additive, so the schema

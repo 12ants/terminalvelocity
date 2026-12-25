@@ -258,8 +258,13 @@ export const HORSE = {
     stand: 0,
     walk: 1.6,
     trot: 4.2,
-    canter: 7.5,
-  } as Record<'stand' | 'walk' | 'trot' | 'canter', number>,
+    canter: 8.5,
+    gallop: 15,
+  } as Record<'stand' | 'walk' | 'trot' | 'canter' | 'gallop', number>,
+  /** Off the ground: how fast it leaves it, m/s, and what brings it back, m/s². Heavier than
+   * real gravity, which hangs a horse in the air for longer than a game's jump should: 1.4 m
+   * up and just under a second there and back, 14 m of ground at a gallop. */
+  jump: { speed: 5.8, gravity: 12 },
   /** How fast heading turns at speed, radians/second — a horse steers by leaning and
    * does not pivot in place, so turn rate is deliberately modest next to the car's. */
   turnRateRadPerS: 1.4,

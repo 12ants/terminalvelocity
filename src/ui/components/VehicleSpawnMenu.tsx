@@ -53,7 +53,7 @@ export function VehicleSpawnMenu({
           <button type="button" aria-label="Spawn Car" onClick={onSpawnCar}>Spawn</button>
         </div>
         <div className="render-option">
-          <span>Horse<small>E to mount, WASD ride, Shift gallop</small></span>
+          <span>Horse<small>E to mount, WASD ride, Shift gallop, Space jump</small></span>
           <button type="button" aria-label="Spawn Horse" onClick={onSpawnHorse}>Spawn</button>
         </div>
         {GTA_VEHICLE_KINDS.map((kind) => (

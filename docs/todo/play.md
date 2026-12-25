@@ -203,4 +203,6 @@ left undone:
     soffit, no doors or foundations, and colliders from its floor up.
   - **An outline its parts cover less than 80% of still swallows the lower parts inside
     it**, where it is the taller.
-
+- The loose horses are each player's own: two players in one field see them doing different
+  things, and a horse taken by one is still there for the other. The leap clears what is
+  under the hooves but not a wall, which stops the horse at any height below its top.

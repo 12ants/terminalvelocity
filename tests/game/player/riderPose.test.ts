@@ -122,8 +122,8 @@ describe('the rig', () => {
     const at = (name: string) => group.worldToLocal(new THREE.Vector3().setFromMatrixPosition(group.getObjectByName(name)!.matrixWorld));
     expect(at('body_IK').distanceTo(new THREE.Vector3(SEATED.hips.x, SEATED.hips.y, SEATED.hips.z))).toBeLessThan(1e-3);
     // Knees out round the barrel, ahead of the hips.
-    expect(at('leg_lowerL').x).toBeGreaterThan(0.25);
-    expect(at('leg_lowerR').x).toBeLessThan(-0.25);
+    expect(at('leg_lowerL').x).toBeGreaterThan(0.22);
+    expect(at('leg_lowerR').x).toBeLessThan(-0.22);
     expect(at('leg_lowerL').z).toBeGreaterThan(SEATED.hips.z);
   });
 

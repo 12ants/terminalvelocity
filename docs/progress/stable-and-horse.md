@@ -27,18 +27,23 @@ Part of the [progress folder](README.md).
 ## The horse (rebuilt 2026-12-25)
 
 - `src/assets/models/animals/horse.glb` is written by `scripts/rig-horse.mjs` from the old
-  morph-target horse in the git history: the same mesh in metres with 29 bones, a saddle,
-  blanket, girth, bridle, reins and stirrups.
-- `src/game/vehicles/horseMotion.ts` (pure) is how it moves: stand, walk, trot and canter
-  from its speed, and when nobody rides it, grazing, looking about, shaking its head and
-  resting a leg by the clock. `horseModel.ts` puts that on the bones, feet on the ground.
-- `src/game/vehicles/horseBody.ts` (pure) is where it is: `idle`, `mounting`, `mounted`,
-  `dismounting`, gathering and losing speed, held out of deep water and off walls.
-- `src/game/player/riderPose.ts` (pure) is the rider: up by the stirrup, seated, rising to
-  the trot, forward at a canter, turned to aim, and down again. `riderRig.ts` bends the
+  morph-target horse in the git history: the same mesh in metres with 29 bones and no tack.
+- `horseCoats.ts` (pure) colours it from a seed: eleven coats, each a little different,
+  with blazes, white legs and pinto patches.
+- `horseMotion.ts` (pure) is how it moves: stand, walk, trot, canter (8.5 m/s) and gallop
+  (15 m/s) from its speed, a leap, and when nobody rides it eight idles by the clock (graze,
+  look, nibble, toss, shake, paw, rear, rest). `horseModel.ts` puts that on the bones.
+- `horseBody.ts` (pure) is where it is: `idle`, `mounting`, `mounted`, `dismounting`,
+  gathering and losing speed, in the air, held out of deep water and off walls.
+- `horseField.ts` (pure) says which fields have horses and where they stand, the same for
+  everybody; `horseHerd.ts` keeps up to nine of them near the player; `horseRoam.ts` (pure)
+  is what one does with itself: stands, wanders, runs, waits for somebody walking up, and
+  bolts from a fast car or a shot. Any of them can be ridden.
+- `src/game/player/riderPose.ts` (pure) is the rider: vaults up, sits bareback, rises to the
+  trot, forward at a gallop, turns to aim, and down again. `riderRig.ts` bends the
   character's own arms and legs to it, so every character rides.
-- The pistol, the shotgun and the crowbar work from the saddle, all the way round.
-- `e2e/horse-riding.spec.ts` plays it: mount, shoot, ride, dismount.
+- The pistol, the shotgun and the crowbar work from its back, all the way round.
+- `e2e/horse-riding.spec.ts` plays it: mount, shoot, ride, jump, dismount.
 
 ## Dog companion (item 16): removed 2026-10-21
 
