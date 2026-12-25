@@ -60,3 +60,5 @@ moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
   until the walker's local z is under -0.4) never gets there. Seen three times on
   2026-12-05, including at 386455c before the crash-damage work, so it predates it. The
   last hint shown was `E · STEP OUT`.
+- **The three touch layouts in `hud-mobile.spec.ts` fail (seen 2026-12-25).** They go to `/` and
+  look for the Menu button, which waits behind the title screen. They need to get past it first.

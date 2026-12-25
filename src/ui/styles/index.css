@@ -217,7 +217,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 /* A refused request (see HudNotice). High enough to clear the hint, the speech line and the
    stamina meter at the bottom, low enough to stay under the area name at the top. */
 .hud-notice { position: fixed; left: 50%; top: 24%; z-index: 24; max-width: calc(100vw - 32px); margin: 0; padding: 8px 14px; transform: translateX(-50%); border: 1px solid var(--game-ui-border); border-left: 3px solid #ff8a76; color: var(--game-ui-text); background: var(--game-ui-bg); font: 700 11px/1.3 ui-monospace, monospace; letter-spacing: .1em; text-align: center; pointer-events: none; animation: action-hint-in .18s ease-out; }
-.world-panel { position: absolute; top: 88px; right: 20px; z-index: 27; width: min(380px, calc(100vw - 40px)); max-height: calc(100vh - 108px); overflow-y: auto; padding: 20px; color: #eef2eb; background: rgba(15,22,22,.96); border: 1px solid rgba(255,255,255,.14); border-radius: 6px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
+.world-panel { position: absolute; top: 88px; right: calc(20px + var(--quick-column, 0px)); z-index: 27; width: min(380px, calc(100vw - 40px)); max-height: calc(100vh - 108px); overflow-y: auto; padding: 20px; color: #eef2eb; background: rgba(15,22,22,.96); border: 1px solid rgba(255,255,255,.14); border-radius: 6px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
 .panel-heading { display: flex; justify-content: space-between; align-items: start; }
 .panel-heading small { color: #ff765f; font: 700 9px/1 ui-monospace, monospace; }
 .panel-heading h2 { margin: 5px 0 0; font-size: 22px; letter-spacing: 0; }
@@ -425,7 +425,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .hud-actions {
   position: fixed;
   top: max(14px, env(safe-area-inset-top));
-  right: max(108px, calc(env(safe-area-inset-right) + 100px));
+  right: max(62px, calc(env(safe-area-inset-right) + 54px));
   z-index: 50;
   display: flex;
   align-items: stretch;
@@ -512,7 +512,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   z-index: 51;
 }
 .corner-menu,
-.corner-inventory { background: rgba(13,20,20,.35); color: rgba(244,246,239,.72); }
+.quick-button { background: rgba(13,20,20,.35); color: rgba(244,246,239,.72); }
 .corner-button:hover,
 .corner-button:focus-visible,
 .corner-button[aria-expanded="true"] {
@@ -700,7 +700,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .game-menu {
   position: fixed;
   top: calc(max(10px, env(safe-area-inset-top)) + 50px);
-  right: max(10px, env(safe-area-inset-right));
+  right: calc(max(10px, env(safe-area-inset-right)) + var(--quick-column, 0px));
   z-index: 41;
   display: flex;
   flex-direction: column;
@@ -754,6 +754,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .game-menu-item[aria-pressed="true"] { color: #7fe09b; }
 .game-menu-item[aria-pressed="true"]::after { content: "●"; font-size: 8px; }
 .game-menu-label { flex: 1; }
+/* What a row's name leaves out: when a quick button shows. */
+.game-menu-label small { margin-left: 6px; white-space: nowrap; color: var(--game-ui-muted); font: 600 9px/1 ui-monospace, monospace; }
 .game-menu-spacer { width: 15px; flex: none; }
 .game-menu-item kbd { color: var(--game-ui-muted); font: 700 9px/1 ui-monospace, monospace; }
 .game-menu-chevron { transition: transform .15s; }
@@ -884,7 +886,7 @@ button:focus-visible,
 }
 
 .phone {
-  position: absolute; right: 18px; bottom: 96px; z-index: 6;
+  position: absolute; right: calc(18px + var(--quick-column, 0px)); bottom: 96px; z-index: 6;
   animation: phone-in .22s ease-out;
 }
 @keyframes phone-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -992,7 +994,7 @@ button:focus-visible,
 @keyframes phone-toast-in { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 @media (max-width: 720px) {
-  .phone { right: 10px; bottom: 150px; }
+  .phone { right: calc(10px + var(--quick-column, 0px)); bottom: 150px; }
   .phone-shell { width: 158px; }
   .phone-toast { top: 26%; }
   .phone-toast-text { font-size: 14px; }

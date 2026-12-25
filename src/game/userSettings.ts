@@ -18,6 +18,7 @@ import { DEFAULT_CHARACTER, isCharacterId, type CharacterId } from '@/game/playe
 import { isBlobControlScheme, type BlobControlScheme } from '@/game/player/playerInput';
 import { DEFAULT_RADIO_VOLUME } from '@/game/audio/radio';
 import { isRadioStationId, OPENING_STATION, type RadioStationId } from '@/game/audio/radioStations';
+import { DEFAULT_QUICK_MENU, normalizeQuickMenu, type QuickMenuId } from '@/game/quickMenu';
 import { DEFAULT_TIME_OF_DAY } from '@/world/render/timeOfDay';
 import { WEATHER_CHOICES, type WeatherChoice } from '@/world/render/weather';
 
@@ -44,6 +45,8 @@ export interface UserSettings {
   showFrameRate: boolean;
   /** Off by default: the mid-screen SMS/message toast is opt-in, separate from zen mode. */
   showSmsToast: boolean;
+  /** The buttons the player keeps on screen (quickMenu.ts). */
+  quickMenu: readonly QuickMenuId[];
   /** Whether enemies come for the walker (combat/enemies.ts). Off by default: the game
    * is a quiet one until the player asks for a fight. */
   enemies: boolean;
@@ -77,6 +80,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   showNearby: true,
   showFrameRate: true,
   showSmsToast: false,
+  quickMenu: DEFAULT_QUICK_MENU,
   enemies: false,
   soundEffects: true,
   radioStation: OPENING_STATION,
@@ -104,6 +108,7 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
   if (typeof input.radioVolume === 'number' && Number.isFinite(input.radioVolume)) {
     settings.radioVolume = Math.max(0, Math.min(1, input.radioVolume));
   }
+  settings.quickMenu = normalizeQuickMenu(input.quickMenu);
   if (typeof input.timeOfDay === 'number' && Number.isFinite(input.timeOfDay)) {
     settings.timeOfDay = ((input.timeOfDay % 24) + 24) % 24;
   }

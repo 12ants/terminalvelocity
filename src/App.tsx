@@ -17,6 +17,8 @@ import { createRadio, type Radio } from '@/game/audio/radio';
 import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel, type RadioStationId } from '@/game/audio/radioStations';
 import { createCombatSounds, type CombatSounds } from '@/game/audio/combatSounds';
 import { loadInventory, saveInventory } from '@/game/inventory/inventorySave';
+import { withQuickMenuEntry } from '@/game/quickMenu';
+import { QuickMenu, type QuickActions } from '@/ui/components/QuickMenu';
 import { InventoryPanel } from '@/ui/components/InventoryPanel';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { Icon } from '@/ui/components/Icon';
@@ -26,6 +28,7 @@ import type { CameraSettings } from '@/game/camera/cameraSettings';
 import { FrameRate } from '@/ui/components/FrameRate';
 import { HudReadout } from '@/ui/components/HudReadout';
 import { HudAnnounce } from '@/ui/components/HudAnnounce';
+import { LookForBar, LookForPanel } from '@/ui/components/LookForPanel';
 import { HudPlaceTags } from '@/ui/components/HudPlaceTags';
 import { HudSpeech, type SpeechLine } from '@/ui/components/HudSpeech';
 import { HudNotice, type HudNoticeLine } from '@/ui/components/HudNotice';
@@ -45,6 +48,7 @@ import { WorldInspectorPanel } from '@/ui/components/WorldInspectorPanel';
 import { WorldLoading } from '@/ui/components/WorldLoading';
 import { useHudVisibility } from '@/ui/hooks/useHudVisibility';
 import { coversGame, useOverlayController } from '@/ui/hooks/useOverlayController';
+import { useLookFor } from '@/ui/hooks/useLookFor';
 import { useOutsidePress } from '@/ui/hooks/useOutsidePress';
 import { useFullscreen } from '@/ui/hooks/useFullscreen';
 import { usePointerFocusRelease } from '@/ui/hooks/usePointerFocusRelease';
@@ -176,6 +180,10 @@ export default function App() {
   const talkButtonRef = useRef<HTMLButtonElement | null>(null);
   /** The name tags the runtime keeps over nearby places; see setPlaceTags. */
   const placeTagsRef = useRef<HTMLDivElement | null>(null);
+  const lookFor = useLookFor(
+    () => runtimeRef.current?.getPlayerLngLat() ?? null,
+    (targets) => runtimeRef.current?.setLookFor(targets),
+  );
   // WorldSource has one live value, so this never changes at runtime — kept as state
   // rather than a constant because it still flows through onStatus, the pipeline
   // readout and the runtime the same way a selectable source would.
@@ -1149,6 +1157,7 @@ export default function App() {
       if (key === 'n') toggleOverlay('vehicles');
       // I is the inventory, in any mode: a drink can be had on the bus.
       if (key === 'i') toggleOverlay('inventory');
+      if (key === 'j') toggleOverlay('lookfor');
       // M is the radio's switch, comma and period its dial.
       if (key === 'm') toggleRadio();
       if (key === ',') turnRadioDial(-1);
@@ -1444,6 +1453,26 @@ export default function App() {
     onAutoDrive: () => handleAutoDriveAction(),
     onRadio: toggleRadio,
   }), [cycleCamera, handleAutoDriveAction, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies, toggleRadio]);
+  /** The same again for the buttons the player keeps on screen (quickMenu.ts). */
+  const inVehicle = mode === 'car' || mode === 'vehicle';
+  const quickActions: QuickActions = {
+    inventory: { onPress: (button) => toggleOverlay('inventory', button), expanded: activeOverlay === 'inventory' },
+    map: { onPress: openMap },
+    lookfor: { onPress: (button) => toggleOverlay('lookfor', button), expanded: activeOverlay === 'lookfor' },
+    vehicles: { onPress: (button) => toggleOverlay('vehicles', button), expanded: activeOverlay === 'vehicles' },
+    phone: hasPhone
+      ? { onPress: () => { closeOverlay(); setPhoneOpen((open) => !open); }, expanded: phoneOpen, waiting: unreadCount(inbox) }
+      : null,
+    flashlight: hasPhone ? { onPress: () => setFlashlight((on) => !on), pressed: flashlight } : null,
+    camera: { onPress: cycleCamera },
+    radio: { onPress: toggleRadio, pressed: radioOn },
+    headlights: inVehicle ? { onPress: () => runtimeRef.current?.toggleHeadlights(), pressed: headlightsOn } : null,
+    autodrive: inVehicle || mode === 'horse' ? { onPress: handleAutoDriveAction, pressed: autoDriveOn } : null,
+    bus: { onPress: handleBusAction, pressed: mode === 'bus' },
+    random: { onPress: spawnRandomPlace },
+    inspect: { onPress: () => setInspectorEnabled((enabled) => !enabled), pressed: inspectorEnabled },
+    settings: { onPress: (button) => toggleOverlay('world', button), expanded: activeOverlay === 'world' },
+  };
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
   const onTitle = titleOpen && !resume;
@@ -1594,6 +1623,7 @@ export default function App() {
           devMode={devMode}
           onDev={(trigger) => openOverlay('dev', trigger)}
           onMap={openMap}
+          onLookFor={(trigger) => toggleOverlay('lookfor', trigger)}
           onBus={handleBusAction}
           onInspector={() => setInspectorEnabled((enabled) => !enabled)}
           onRandomPlace={spawnRandomPlace}
@@ -1614,17 +1644,6 @@ export default function App() {
         {openingHeld || onTitle ? null : (
           <>
             <button
-              type="button"
-              className="corner-button corner-inventory"
-              aria-label="Inventory"
-              aria-expanded={activeOverlay === 'inventory'}
-              aria-keyshortcuts="I"
-              title="Inventory (I)"
-              onClick={(event) => toggleOverlay('inventory', event.currentTarget)}
-            >
-              <Icon name="backpack" size={19} />
-            </button>
-            <button
               ref={menuButtonRef}
               type="button"
               className="corner-button corner-menu"
@@ -1639,6 +1658,7 @@ export default function App() {
           </>
         )}
       </div>
+      {openingHeld || onTitle ? null : <QuickMenu shown={settings.quickMenu} actions={quickActions} />}
       {onTitle && activeOverlay !== 'world' && !titleMapOpen ? (
         <TitleScreen
           ready={openingHeld || worldShown}
@@ -1776,7 +1796,9 @@ export default function App() {
       ) : null}
 
       {visibility.context && <HudAnnounce area={area} />}
-      <HudPlaceTags ref={placeTagsRef} shown={visibility.context && showNearby} />
+      <HudPlaceTags ref={placeTagsRef} shown={!onTitle && (lookFor.type !== null || (visibility.context && showNearby))} />
+      {/* The player asked for it, so not gated on HUD visibility; the panel says it itself. */}
+      {onTitle || openingHeld || activeOverlay === 'lookfor' ? null : <LookForBar look={lookFor} onOpen={(trigger) => openOverlay('lookfor', trigger)} />}
       {/* Not gated either: a line is said in answer to the player's own press (E · LISTEN,
           E · SEARCH THE SHELVES), and in zen mode, the default, the press answered nothing. */}
       <HudSpeech speech={speech} />
@@ -1888,6 +1910,8 @@ export default function App() {
       )}
 
       {speedTestOpen ? <SpeedTest runtimeRef={runtimeRef} onClose={() => setSpeedTestOpen(false)} /> : null}
+
+      {activeOverlay === 'lookfor' ? <LookForPanel look={lookFor} onClose={closeOverlay} /> : null}
 
       {activeOverlay === 'inventory' && (
         <InventoryPanel
@@ -2035,6 +2059,7 @@ export default function App() {
           // Each of these opens its own overlay in the menu's place; focus goes back to the
           // menu button when it closes, the one thing still on screen to return to.
           onMap={() => openMap(menuButtonRef.current)}
+          onLookFor={() => openOverlay('lookfor', menuButtonRef.current)}
           onBus={() => {
             // Aboard, it gets off rather than opening the planner.
             if (mode === 'bus') closeOverlay();
@@ -2065,6 +2090,8 @@ export default function App() {
           onLoadGame={loadGame}
           autosave={autosave}
           onLoadAutosave={loadAutosaveGame}
+          quickMenu={settings.quickMenu}
+          onQuickMenu={(id, shown) => updateSettings({ quickMenu: withQuickMenuEntry(settings.quickMenu, id, shown) })}
           onSettings={() => openOverlay('world', menuButtonRef.current)}
           onSpeedTest={() => { closeOverlay(); setSpeedTestOpen(true); }}
           onDevTools={devMode ? () => openOverlay('dev', menuButtonRef.current) : undefined}

@@ -8,10 +8,11 @@ import { Icon, type IconName } from '@/ui/components/Icon';
 import { RadioPanel, type RadioControls } from '@/ui/components/RadioPanel';
 import { SaveSlots } from '@/ui/components/SaveSlots';
 import type { SavedGame } from '@/game/saveGame';
+import { QUICK_MENU_ENTRIES, type QuickMenuId } from '@/game/quickMenu';
 import type { ChatMessage, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
 
-type Section = 'travel' | 'camera' | 'character' | 'multiplayer' | 'saves' | 'more';
+type Section = 'travel' | 'camera' | 'character' | 'multiplayer' | 'saves' | 'quick' | 'more';
 
 interface GameMenuProps {
   radio: RadioControls;
@@ -19,6 +20,8 @@ interface GameMenuProps {
   cameraMode: CameraMode;
   onCamera: (mode: CameraMode) => void;
   onMap: () => void;
+  /** Opens the search for places of a type (LookForPanel.tsx). */
+  onLookFor: () => void;
   onBus: () => void;
   /** Opens the auto drive planner, or stops auto drive while it is on. Absent where the
    * player is in nothing it can drive, which leaves the row out. */
@@ -46,6 +49,9 @@ interface GameMenuProps {
   onLoadGame: (slot: number) => void;
   autosave: SavedGame | null;
   onLoadAutosave: () => void;
+  /** The buttons kept on screen (QuickMenu.tsx), and switching one on or off. */
+  quickMenu: readonly QuickMenuId[];
+  onQuickMenu: (id: QuickMenuId, shown: boolean) => void;
   onSettings: () => void;
   /** Records a minute of play and gives a report on how fast it ran (SpeedTest.tsx). */
   onSpeedTest: () => void;
@@ -132,6 +138,7 @@ export function GameMenu(props: GameMenuProps) {
     <nav className="game-menu" data-game-panel aria-label="Game menu">
       <div className="game-menu-tiles" role="group" aria-label="Quick actions">
         <Tile icon="map" label="Map" onClick={props.onMap} />
+        <Tile icon="pin" label="Look for" onClick={props.onLookFor} />
         <Tile icon="car" label="Vehicles" onClick={props.onVehicles} />
         {props.onPhone ? (
           <Tile icon="phone" label="Phone" name={props.phoneUnread ? `Phone, ${props.phoneUnread} unread` : 'Phone'} onClick={props.onPhone}>
@@ -198,6 +205,27 @@ export function GameMenu(props: GameMenuProps) {
       {/* At the top level rather than in a section: the one thing in here a player reaches
           for mid-ride. */}
       <RadioPanel {...props.radio} />
+      {section('quick', 'grid', 'On-screen buttons', (
+        <>
+          <p className="game-menu-note">Switch on what you want one press away while you play.</p>
+          {QUICK_MENU_ENTRIES.filter((entry) => !entry.needsPhone || props.onPhone).map(({ id, label, icon, when }) => (
+            <label key={id} className="game-menu-item game-menu-switch">
+              <Icon name={icon} size={15} />
+              <span className="game-menu-label">
+                {label}
+                {when ? <small>{when}</small> : null}
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={label}
+                checked={props.quickMenu.includes(id)}
+                onChange={(event) => props.onQuickMenu(id, event.target.checked)}
+              />
+            </label>
+          ))}
+        </>
+      ))}
       <Item icon="settings" label="Settings" onClick={props.onSettings} />
       {/* Restarting is in here, two presses down, so a stray one on the way to Settings does
           not drop the session. */}

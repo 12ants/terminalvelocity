@@ -5,6 +5,7 @@ interface HudActionsProps {
   inspectorEnabled: boolean;
   onWorld: (trigger: HTMLElement) => void;
   onMap: (trigger: HTMLElement) => void;
+  onLookFor: (trigger: HTMLElement) => void;
   onBus: (trigger: HTMLElement) => void;
   onInspector: () => void;
   onRandomPlace: () => void;
@@ -64,6 +65,7 @@ export function HudActions({
   inspectorEnabled,
   onWorld,
   onMap,
+  onLookFor,
   onBus,
   onInspector,
   onRandomPlace,
@@ -79,6 +81,7 @@ export function HudActions({
     <nav className="hud-actions" aria-label="Game actions">
       <div className="hud-action-group" role="group" aria-label="Travel">
         <Action icon="map" label="MAP" name="Open map" onClick={onMap} />
+        <Action icon="pin" label="LOOK FOR" name="Look for places" shortcut="J" onClick={onLookFor} />
         <Action icon="bus" label="BUS" name="Open bus picker" shortcut="B" onClick={onBus} />
         <Action icon="dice" label="RANDOM" name="Spawn at random open place" onClick={onRandomPlace} />
       </div>

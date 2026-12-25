@@ -1,0 +1,52 @@
+.look-for-panel { font-family: inherit; }
+.look-for-types { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.look-for-back {
+  display: flex; align-items: center; gap: 6px; min-height: 34px; margin-top: 6px; padding: 0 8px 0 0;
+  border: 0; color: var(--game-ui-muted); background: none; font: 600 11px/1 ui-monospace, monospace; cursor: pointer;
+}
+.look-for-back:hover { color: var(--game-ui-text); }
+.look-for-back .hud-icon { transform: rotate(180deg); }
+.look-for-types button, .look-for-places button {
+  min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid var(--game-ui-border);
+  color: var(--game-ui-text); background: var(--game-ui-panel);
+  font: 600 11px/1.2 ui-monospace, monospace; text-align: left; cursor: pointer;
+}
+.look-for-types button:hover, .look-for-places button:hover { border-color: var(--game-ui-accent); }
+.look-for-types button[aria-pressed="true"], .look-for-places button[aria-pressed="true"] {
+  border-color: var(--game-ui-accent); color: var(--game-ui-on-accent); background: var(--game-ui-accent);
+}
+.look-for-status { margin: 14px 0 0; color: var(--game-ui-muted); font-size: 12px; }
+.look-for-places { display: grid; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
+.look-for-places button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.look-for-places span { min-width: 0; overflow-wrap: anywhere; }
+.look-for-places small { flex: none; color: var(--game-ui-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.look-for-places button[aria-pressed="true"] small { color: inherit; }
+
+/* Under the area name at the top, and over the tags, which keep clear of it
+   (LOOK_TOP_MARGIN in game/placeTags.ts). */
+.look-for-bar {
+  position: fixed; top: max(74px, calc(env(safe-area-inset-top) + 62px)); left: 50%; z-index: 24;
+  display: flex; max-width: calc(100vw - 128px); transform: translateX(-50%);
+  border: 1px solid var(--game-ui-border); background: var(--game-ui-bg);
+}
+.look-for-bar button {
+  display: flex; align-items: center; gap: 8px; min-width: 38px; min-height: 36px; padding: 0 11px;
+  border: 0; color: var(--game-ui-text); background: none; font: 700 11px/1.2 ui-monospace, monospace; cursor: pointer;
+}
+.look-for-bar button + button { justify-content: center; border-left: 1px solid var(--game-ui-border); }
+.look-for-bar button:hover { background: rgba(255,255,255,.08); }
+.look-for-bar small { color: var(--game-ui-muted); font-size: 10px; }
+/* The action bar pushes the area name down, onto this. */
+@media (min-width: 761px) {
+  .hud-actions ~ .look-for-bar { top: max(96px, calc(env(safe-area-inset-top) + 84px)); }
+}
+/* On a touch screen a panel is a sheet at the foot of it, over the stick. This one is
+   chosen from on the way, so it stands at the top and leaves the stick alone. */
+@media (pointer: coarse) {
+  .world-panel.look-for-panel { inset: max(66px, calc(env(safe-area-inset-top) + 54px)) calc(8px + var(--quick-column, 0px)) auto 8px; width: auto; max-height: 52dvh; border-width: 1px; }
+  .look-for-types button, .look-for-places button, .look-for-back { min-height: 42px; }
+  .look-for-bar button { min-width: 42px; min-height: 40px; }
+}
+@media (pointer: coarse) and (orientation: landscape) {
+  .world-panel.look-for-panel { left: 26%; right: 26%; max-height: calc(100dvh - 78px); }
+}
