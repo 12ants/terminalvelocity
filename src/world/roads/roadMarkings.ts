@@ -36,7 +36,7 @@ import { CHEVRON_HALF_LENGTH, hatchedAreasJob, type PaintSegment } from './hatch
 import { CROSSING_WIDTH } from './roadCrossings';
 import { roadEdgesJob, type EdgePoint, type RoadEdgeSource } from './roadEdges';
 import { roadRibbonFrames } from './roadRibbon';
-import { getRoadFamily, PIER_KIND, ROAD_LANES, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank, ROAD_EDGE_STRIPS } from './roadStyle';
+import { effectiveRoadKind, getRoadFamily, PIER_KIND, ROAD_LANES, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank, ROAD_EDGE_STRIPS, RUT_HALF_WIDTH, RUT_WEIGHT } from './roadStyle';
 import { taperExtra, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -401,8 +401,10 @@ export function* planRoadMarkingsJob(
     const { road, profile, taper } = ways[way];
     if (!takesMarkings(road, context.drivableTunnels)) continue;
     const markings = roadMarkingsOf(road.kind);
-    const lines = roadMarkingLines(markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
-    const lanes = roadLaneCentres(road);
+    // Gravel has no paint, and one pair of ruts down its middle whichever way they drive.
+    const unpaved = effectiveRoadKind(road) === 'path';
+    const lines = unpaved ? [] : roadMarkingLines(markings, road.width, road.oneway ? ROAD_LANES.oneWay : ROAD_LANES.style);
+    const lanes = unpaved ? (profile ? [] : [0]) : roadLaneCentres(road);
     const breaks = breaksOf.get(road) ?? NO_BREAKS;
     if (lines.length === 0 && lanes.length === 0) continue;
     const half = road.width / 2;
@@ -470,7 +472,7 @@ export function* planRoadMarkingsJob(
         const fadesOut = end < alongs.length - 1;
         if (to - from >= TRACK_MIN_STRETCH || (!fadesIn && !fadesOut)) {
           const fade = Math.min(TRACK_FADE, (to - from) / 2);
-          into.begin();
+          (unpaved ? edges : into).begin();
           let laid = -Infinity;
           for (let at = start; at <= end; at += 1) {
             const inFade = (fadesIn && alongs[at] - from <= fade + SAMPLE_STEP) || (fadesOut && to - alongs[at] <= fade + SAMPLE_STEP);
@@ -480,7 +482,8 @@ export function* planRoadMarkingsJob(
             const x = xs[at] + ox[at] * across;
             const z = zs[at] + oz[at] * across;
             const strength = Math.min(fadesIn ? (laid - from) / fade : 1, fadesOut ? (to - laid) / fade : 1, 1);
-            into.track(x, heightAt(at, across, x, z), z, ox[at] / unit, oz[at] / unit, TRACK_HALF_WIDTH, strength);
+            if (unpaved) edges.edge(x, heightAt(at, across, x, z), z, ox[at] / unit, oz[at] / unit, RUT_HALF_WIDTH, RUT_WEIGHT, strength);
+            else into.track(x, heightAt(at, across, x, z), z, ox[at] / unit, oz[at] / unit, TRACK_HALF_WIDTH, strength);
           }
         }
         start = -1;
