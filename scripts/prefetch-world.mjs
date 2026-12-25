@@ -99,12 +99,13 @@ async function loadProductionModules(offline) {
   }
 }
 
-/** One radial area per TELEPORT_LOCATIONS entry, plus one corridor area for the opening
- * ride — see the design spec's Areas section. This is the full set of regions the game
+/** One radial area per TELEPORT_LOCATIONS entry and one where the opening ride leaves from,
+ * plus one corridor area for the ride — see the design spec's Areas section. This is the full set of regions the game
  * ships tiles for; not all of them get a precomputed WorldData area (see
  * buildPrecomputedAreaSlugs below). */
 function buildTileRegionDescriptors({ config }) {
-  const radial = config.TELEPORT_LOCATIONS.map((location) => ({
+  const { from, fromName } = config.OPENING_RIDE;
+  const radial = [...config.TELEPORT_LOCATIONS, { label: fromName, ...from }].map((location) => ({
     slug: slugify(location.label),
     center: { lng: location.lng, lat: location.lat },
     corridor: undefined,
@@ -123,19 +124,18 @@ function buildTileRegionDescriptors({ config }) {
 
 /**
  * Slugs of tile regions that are also reachable as a precomputed WorldData area: every
- * TELEPORT_LOCATIONS entry. The start is what loadWorld asks for on a first load, and the
- * others are what terminalVelocityRuntime.tsx's loadWorldUnder asks for when a map preset is
+ * TELEPORT_LOCATIONS entry and the opening ride's start. Djurgården (the title's) and the
+ * ride's start are what loadWorld asks for on a first load, and the presets are what terminalVelocityRuntime.tsx's loadWorldUnder asks for when a map preset is
  * pressed: a load centred on the place itself, from START_LOCATION as origin (all of them are
  * within ORIGIN_REACH_METERS of it), so its worldCacheKey is fixed.
  * tests/game/worldCacheKey.test.ts holds the presets to that.
  *
  * The opening-ride corridor still gets its tiles committed (vectorTileSource.ts reads any
  * committed tile, whatever area it was fetched for) but no area: the bus's legs are centred
- * on a lookahead point moving along the route, never on OPENING_RIDE.from, so no key written
- * here could match one. The same goes for the streaming discs ahead of the camera.
+ * on a lookahead point moving along the route, so no key written here could match one. The same goes for the streaming discs ahead of the camera.
  */
 function buildPrecomputedAreaSlugs({ config }) {
-  return new Set(config.TELEPORT_LOCATIONS.map((location) => slugify(location.label)));
+  return new Set([...config.TELEPORT_LOCATIONS.map((location) => location.label), config.OPENING_RIDE.fromName].map(slugify));
 }
 
 function tileIndexPath(outputDir, key) {
@@ -396,7 +396,7 @@ async function main() {
     const areaEntries = [];
     // The two places a first load starts at, each with its area and its surfaces planned
     // ahead: the title's, and the one NEW GAME's bus leaves from.
-    const startSlugs = { [slugify(config.START_PLACE_NAME)]: 'title', [slugify(config.START_LOCATION_NAME)]: 'intro' };
+    const startSlugs = { [slugify(config.START_PLACE_NAME)]: 'title', [slugify(config.OPENING_RIDE.fromName)]: 'intro' };
     const starts = {};
     const surfaces = {};
     const groundEntries = [];

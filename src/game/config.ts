@@ -27,10 +27,9 @@ export const START_LOCATION = {
    * cinematic films is the one beside them. This one is 15m from its carriageway with two
    * buildings within 80m.
    *
-   * `tests/game/vehicles/openingRide.test.ts` holds the ride to all of this on the
-   * shipped tiles. The previous start, on Saltsjöbadsleden in the woods south of
-   * Saltsjö-Duvnäs, and why it was chosen, is in
-   * docs/logs/2026-10-24-opening-ride-into-the-city.md.
+   * No game opens here any more: the title opens at START_PLACE and the ride leaves from
+   * OPENING_RIDE.from, both on Djurgården. It stays the origin because the saves are
+   * measured from it.
    */
   lng: 18.176857,
   lat: 59.309383,
@@ -41,7 +40,7 @@ export const START_LOCATION_NAME = 'Nacka';
 /**
  * Where the player stands when the game opens on its title, and so where a road trip starts:
  * open grass on Djurgården, with trees round it, a path beside it and a road close by.
- * NEW GAME is the exception: its bus leaves from START_LOCATION (OPENING_RIDE), whose
+ * NEW GAME is the exception: its bus leaves from the island's east end (OPENING_RIDE), whose
  * world it loads instead.
  *
  * A place and not an origin: it is played from START_LOCATION's frame like the rest of
@@ -55,19 +54,29 @@ export const START_PLACE = { lng: 18.13032, lat: 59.3266 } as const;
 export const START_PLACE_NAME = 'Djurgården';
 
 /**
- * The ride the game opens on: west through Nacka toward the city to Ryssbergen, ending
- * about 200m from the bonfire camp. The destination is unchanged — only the departure
- * moved, so the story arrives where it always did.
+ * The ride the game opens on, all of it on Djurgården: from the meadow by Isbladskärret in
+ * the east, through the woods and along the water, to the Rosendal meadow, where a horse
+ * stands. Some 2.1km and three minutes.
+ *
+ * `from` is on the verge on the bus's kerb side, so the bus boards beside a player left there
+ * (leaveOpeningRide). `to` is approached from the south, which puts the meadow with the horse
+ * on the door side, with no road to cross. `tests/game/vehicles/openingRide.test.ts` holds
+ * the ride and the meadow to this on the shipped tiles.
  *
  * The route itself is not stored here. It is resolved at startup from live road data
  * (see `busCorridor.ts`), because a hard-coded polyline would drift out of agreement
  * with the world actually rendered around it the first time the source data changed.
- * These two points and the label are the whole of the fixed part.
+ * These points and the labels are the whole of the fixed part.
  */
 export const OPENING_RIDE = {
-  from: START_LOCATION,
-  to: { lng: 18.149222, lat: 59.313816 },
-  destinationName: 'Ryssbergen South',
+  from: { lng: 18.145177, lat: 59.325373 },
+  fromName: 'Isbladskärret',
+  to: { lng: 18.116762, lat: 59.325716 },
+  destinationName: 'Rosendal',
+  /** Where the horse stands: some 20m off on the grass, ahead and a little right of a player
+   * who has just been set down, so that it is in view on a phone held upright too, clear of
+   * the paths, and side on to them. */
+  horse: { lng: 18.11711, lat: 59.325785, heading: -2.1 },
 } as const;
 
 /**
@@ -105,7 +114,7 @@ export const STOCKHOLM_MAP_ZOOM = 11.5;
 
 export const TELEPORT_LOCATIONS = [
   { label: START_LOCATION_NAME, lng: START_LOCATION.lng, lat: START_LOCATION.lat },
-  { label: OPENING_RIDE.destinationName, lng: OPENING_RIDE.to.lng, lat: OPENING_RIDE.to.lat },
+  { label: 'Ryssbergen South', lng: 18.149222, lat: 59.313816 },
   { label: 'Sickla', lng: 18.1268, lat: 59.3062 },
   { label: 'Gamla Stan', lng: 18.0717, lat: 59.3257 },
   // Beside the phone lying on the plaza (phonePickup.ts), on open paving. The old point,
