@@ -241,6 +241,8 @@ import { CAR_HALF_TRACK, CAR_HALF_WHEELBASE, createCarModel, isCarBraking, setCa
 import { createPhysicsWorld, type PhysicsWorld } from '@/physics/world';
 import { createPropLayer, type PropLayer } from '@/physics/propLayer';
 import { createCrashDebris, type CrashDebris } from './crashDebris';
+import { createTireTracks, type TireTracks, type TrackGround } from './vehicles/tireTracks';
+import { createTrackSurface } from './vehicles/trackSurface';
 import type { PropKind } from '@/world/props/propProfiles';
 import { createBuildingLayer, type BuildingLayer } from '@/physics/buildingLayer';
 import { createBridgeLayer, type BridgeLayer } from '@/physics/bridgeLayer';
@@ -1862,6 +1864,18 @@ function WorldScene({
     }
   };
   const crashDebrisRef = useRef<CrashDebris | null>(null);
+  const tireTracksRef = useRef<TireTracks | null>(null);
+  const trackGroundRef = useRef<TrackGround | null>(null);
+  /** Changes of ground the tracks have yet to follow. The wheels go over to a new snapshot's
+   * ground as it arrives, but the old one is drawn until the build swaps in, seconds later,
+   * and tracks moved at once were buried under it for as long. */
+  const trackGroundsRef = useRef<Array<{
+    before: (x: number, z: number) => number;
+    after: (x: number, z: number) => number;
+    at: number;
+    /** world.revision() then: the new ground is drawn at a later one. */
+    revision: number;
+  }>>([]);
   /** What the HUD was last told, so onCombat fires only on change. */
   const combatReadingRef = useRef<CombatReading | null>(null);
   /** The trains on the world's built rails (trainLayer.ts), placed from the clock each frame. */
@@ -2706,6 +2720,7 @@ function WorldScene({
     });
     const disposeTrafficDebugBridge = installTrafficDebugBridge({
       count: () => trafficVehiclesRef.current.length,
+      tracks: () => tireTracksRef.current?.laid() ?? 0,
       list: () => trafficVehiclesRef.current.map((vehicle) => ({
         id: vehicle.id,
         model: vehicle.modelFile ?? '',
@@ -3096,6 +3111,23 @@ function WorldScene({
     const crashDebris = createCrashDebris();
     crashDebrisRef.current = crashDebris;
     scene.add(crashDebris.group);
+    // The tracks wheels leave (tireTracks.ts), on the same clock.
+    const tireTracks = createTireTracks();
+    tireTracksRef.current = tireTracks;
+    scene.add(tireTracks.mesh);
+    const trackSurface = createTrackSurface();
+    trackGroundRef.current = {
+      body: physics.ground,
+      heightAt: groundHeightAt,
+      softnessAt: (x, z, groundY) => {
+        const data = currentDataRef.current;
+        if (!data) return null;
+        const terrain = terrainHeightAtXZIndexed(x, z, terrainIndexRef.current);
+        // A deck over the water is dry; the water's own ground is not.
+        if (groundY < terrain + 0.1 && isWaterAt(x, z)) return null;
+        return trackSurface.softnessAt(x, z, groundY, terrain, data);
+      },
+    };
     physics.onPropStrike((strike) => {
       crashDebris.burst({
         key: strike.prop.id,
@@ -3689,6 +3721,15 @@ function WorldScene({
     const regroundAfter = (previous: TerrainIndex) => {
       const before = (x: number, z: number) => terrainHeightAtXZIndexed(x, z, previous);
       physicsRef.current?.regroundBodies(before);
+      const next = terrainIndexRef.current;
+      if (tireTracksRef.current?.mesh.visible) {
+        trackGroundsRef.current.push({
+          before,
+          after: (x, z) => terrainHeightAtXZIndexed(x, z, next),
+          at: simTicksRef.current * SIMULATION.fixedDt,
+          revision: world.revision(),
+        });
+      }
       const reground = (object: THREE.Object3D) => {
         const { x, z } = object.position;
         const after = terrainHeightAtXZIndexed(x, z, terrainIndexRef.current);
@@ -5452,6 +5493,11 @@ function WorldScene({
       scene.remove(crashDebris.group);
       crashDebris.dispose();
       crashDebrisRef.current = null;
+      scene.remove(tireTracks.mesh);
+      tireTracks.dispose();
+      tireTracksRef.current = null;
+      trackGroundRef.current = null;
+      trackGroundsRef.current = [];
       propLayer.dispose();
       propLayerRef.current = null;
       buildingLayer.dispose();
@@ -5523,7 +5569,7 @@ function WorldScene({
     // useCallback with nothing but stable dependencies of its own, so none ever re-runs this;
     // `get` is the store's own reader, as stable as `scene` and `gl`; `savedPlaces` is state
     // set once.
-  }, [scene, gl, get, groundHeightAt, surfaceUnderBody, footingAboveGround, waterSurfaceAt, allGtaVehicles, savedPlaces]);
+  }, [scene, gl, get, groundHeightAt, surfaceUnderBody, footingAboveGround, waterSurfaceAt, isWaterAt, allGtaVehicles, savedPlaces]);
 
   /** The draw-between-ticks history of one spawned vehicle, made on first use. */
   const vehicleHistory = (vehicle: GtaVehicle): TransformHistory => {
@@ -6915,6 +6961,13 @@ function WorldScene({
       applyCollisionsRef.current((simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt);
 
       for (const vehicle of allGtaVehicles()) syncGtaVehicle(vehicle, dt);
+      const tireTracks = tireTracksRef.current;
+      const trackGround = trackGroundRef.current;
+      if (tireTracks && trackGround) {
+        const tickTime = (simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt;
+        for (const { gear } of allGtaVehicles()) if (gear) tireTracks.lay(gear, trackGround, tickTime);
+        if (driving) tireTracks.lay(carVehicle, trackGround, tickTime);
+      }
       crtTelevisionRef.current?.sync();
       if (control.mode === 'vehicle' && activeVehicleRef.current) velocityRef.current = gtaVehicleSpeed(activeVehicleRef.current);
 
@@ -7513,6 +7566,13 @@ function WorldScene({
     // The fight, drawn on the simulation's clock, the one its ticks were stamped with, so
     // a swing or a tracer is where its tick left it whatever the frame rate.
     crashDebrisRef.current?.update(simTicksRef.current * SIMULATION.fixedDt);
+    const newGrounds = trackGroundsRef.current;
+    if (newGrounds.length && world.revision() > newGrounds[newGrounds.length - 1].revision
+      && (!world.isBuilding() || world.isBuildingLocal())) {
+      for (const { before, after, at } of newGrounds) tireTracksRef.current?.reground(before, after, at);
+      newGrounds.length = 0;
+    }
+    tireTracksRef.current?.update(simTicksRef.current * SIMULATION.fixedDt);
     const combat = combatRef.current;
     if (combat) {
       for (const request of control.weaponRequests) {
