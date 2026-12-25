@@ -25,7 +25,7 @@ import * as THREE from 'three';
 
 import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, type LodFadeUniforms } from '@/world/render/lodFade';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
-import { WET_SURFACE_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
+import { WET_SURFACE_GLSL, WET_UNIFORMS, WET_WALL_GLSL } from '@/world/render/wetness';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 import {
   FACADE_SUN_RESPONSE,
@@ -41,6 +41,7 @@ import { ORNAMENT_BITS, ORNAMENT_METRICS, packOrnament, SHOPFRONT_METRICS, SIGN_
 import type { PitchedRoofData } from './roofShape';
 import { litWindowFor, solveBaseFacadeGrid, type TerminalVelocityFacadeBuilding } from './facadeRecords';
 import { WALL_WEAR_GLSL } from '@/world/render/wear';
+import { surfaceWearUniform } from '@/world/render/wearTextures';
 
 /** Side of a skyline cell, metres. Small enough that the near tier's edge (whole cells
  * at a time) is not a visible square, large enough that a cell is a worthwhile batch:
@@ -715,7 +716,7 @@ const SKYLINE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}
 
   const float BELT_HALF = ${glsl(ORNAMENT_METRICS.belt / 2)};
   const float FASCIA = ${glsl(SM.fascia)};
@@ -809,7 +810,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}
         cornice = mix(cornice, trim * 1.08, above(t, 0.86, tPixel));
         albedo = mix(albedo, cornice, above(y, corniceBottom, pixelY));
       }
-      albedo = wornWall(albedo, x, y, groundHere, wallTop, floor(vSkyLit.w + 0.5));
+      albedo = wornWall(albedo, x, y, groundHere, wallTop, floor(vSkyLit.w + 0.5), 0.0, 1.0);
 
       float ww = vSkyWindow.x;
       float wh = vSkyWindow.y;
@@ -925,7 +926,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}
       // Ground contact shadow matching FACADE_FRAGMENT_SHADER's bottom 0.6m darkening.
       float groundContact = 1.0 - smoothstep(0.0, 0.6, y);
       albedo *= 1.0 - groundContact * 0.3;
-      if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, x, y);
+      if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, x, y, floor(vSkyLit.w + 0.5), max(pixelX, pixelY));
     } else if (uWetness > 0.0) {
       albedo *= wetBodyTint(vWorldNormal);
     }
@@ -985,6 +986,7 @@ export function createSkylineMaterial(lod: LodFadeUniforms = createLodFadeUnifor
       // the edge reads the one edge.
       ...lod,
       ...WET_UNIFORMS,
+      uSurfaceWear: surfaceWearUniform(),
     },
     vertexColors: true,
     fog: true,

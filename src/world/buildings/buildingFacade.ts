@@ -26,8 +26,9 @@ import { WINDOW_SILL_HEIGHT } from './facadeLayout';
 import { ORNAMENT_BITS, ORNAMENT_METRICS, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
-import { WET_SURFACE_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
+import { WET_SURFACE_GLSL, WET_UNIFORMS, WET_WALL_GLSL } from '@/world/render/wetness';
 import { WALL_WEAR_GLSL } from '@/world/render/wear';
+import { surfaceWearUniform } from '@/world/render/wearTextures';
 export type { FacadeFamily } from './facadePalette';
 
 /** Shortest a ground floor may ever be: tall enough that no window row (which always
@@ -565,7 +566,7 @@ export const FACADE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}
 
   // Ornament feature bits — generated from ORNAMENT_BITS (facadeOrnament.ts).
 ${ORNAMENT_BIT_GLSL}
@@ -802,18 +803,12 @@ ${ORNAMENT_BIT_GLSL}
     }
 
     // ---- Wear: under everything set into the wall, over everything that is of it ------
-    albedo = wornWall(albedo, xs, y, groundHere, wallTop, floor(vFacadeParams.x + 0.5));
+    albedo = wornWall(albedo, xs, y, groundHere, wallTop, floor(vFacadeParams.x + 0.5), detailFade, max(pixelX, pixelY));
     float overPlinth = y - max(plinthTop, groundHere);
-    if (microDetail && overPlinth > 0.0 && overPlinth < 3.2 && !hasBit(bits, B_CLADDING)) {
-      // Plaster fallen off in patches, rarer the further up: the rougher render under it,
-      // with the edge it broke at in shade above.
-      vec2 spot = vec2(xs * 1.1 + mod(vFacadeParams.x, 61.0) * 7.0, y * 1.3);
-      float ragged = wetNoise(spot * 7.0) * 0.16;
-      float gone = wetNoise(spot) * 0.84 + ragged - 0.74 - overPlinth * 0.05;
-      float lip = wetNoise(spot + vec2(0.0, 0.05)) * 0.84 + ragged - 0.74 - overPlinth * 0.05;
-      float bare = smoothstep(0.0, 0.02, gone) * detailFade * fine;
-      vec3 coarse = mix(baseWallColor, PLINTH_STONE, 0.4) * 0.92;
-      albedo = mix(albedo, coarse * (1.0 - 0.3 * step(lip, 0.0)), bare * 0.7);
+    if (uWetPlain < 0.5 && microDetail && overPlinth > 0.0 && overPlinth < 3.2 && !hasBit(bits, B_CLADDING)) {
+      // Plaster fallen off in small patches, rarer the further up, to the rougher render.
+      float gone = plasterGone(vec2(xs + mod(vFacadeParams.x, 61.0) * 1.7, y), max(pixelX, pixelY)) - overPlinth * 0.05;
+      albedo = mix(albedo, mix(baseWallColor, PLINTH_STONE, 0.4) * 0.88, smoothstep(0.0, 0.03, gone) * detailFade * fine * 0.4);
     }
 
     // ---- The door and everything it owns ---------------------------------------------
@@ -1022,7 +1017,7 @@ ${ORNAMENT_BIT_GLSL}
             float side = noiseAt(vec2(cellX * 2.0 + step(0.0, u) + vFacadeParams.x, cellY + 31.0));
             float fromEnd = (abs(u) - hw + 0.03) / (0.05 + 0.05 * side);
             float drip = exp(-fromEnd * fromEnd) * (1.0 - below / reach) * smoothstep(0.25, 0.9, side);
-            albedo *= 1.0 - 0.3 * drip * detailFade * mix(0.3, 1.0, fine);
+            albedo *= 1.0 - 0.15 * (1.0 - uWetness) * drip * detailFade * mix(0.3, 1.0, fine);
           }
         }
 
@@ -1147,7 +1142,7 @@ ${ORNAMENT_BIT_GLSL}
         vec3 doorColor = vDoorStyle.w < 0.0 ? uDoorColor : uDoorPalette[doorSwatch];
         albedo = doorColor * styleShade;
         // Kicked and splashed at the bottom.
-        albedo = mix(albedo, GRIME, 0.3 * (1.0 - smoothstep(0.05, 0.55, y - doorBottom)));
+        albedo = mix(albedo, GRIME, 0.16 * (1.0 - smoothstep(0.05, 0.55, y - doorBottom)));
 
         if (closeDetail) {
           float doorLocalX = (dx + doorHalf) / max(vDoorRect.z, 0.001);
@@ -1189,7 +1184,7 @@ ${ORNAMENT_BIT_GLSL}
     // base (facadeQuad.ts), so the visible seam is at y == WALL_BASE_SINK.
     float groundContact = 1.0 - smoothstep(0.0, 0.6, vLocalPos.y - ${WALL_BASE_SINK.toFixed(1)});
     albedo *= 1.0 - groundContact * 0.3;
-    if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, xs, y);
+    if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, xs, y, floor(vFacadeParams.x + 0.5), max(pixelX, pixelY));
 
     float shadowMask = getShadowMask();
     vec2 nightShare = wallNightShare(vLocalPos.y - ${WALL_BASE_SINK.toFixed(1)});
@@ -1274,6 +1269,7 @@ export function getOrCreateFacadeMaterial(
       // on it at once.
       ...lod,
       ...WET_UNIFORMS,
+      uSurfaceWear: surfaceWearUniform(),
     },
     /**
      * Outward only. A wall quad's +z is its outward normal (facadeRenderer builds the

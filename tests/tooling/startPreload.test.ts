@@ -3,11 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RESUME_STORAGE_KEY } from '@/game/saveGame';
-import { markStraightToIntro, takeStraightToIntro } from '@/game/titleScreen';
 import { normalizeBasePath, startPreloadScript } from '../../build-meta';
 
 const AREA = 'djurgarden.aaaaaaaaaa.json';
-const INTRO_AREA = 'nacka.bbbbbbbbbb.json';
 let root: string;
 let areas: string;
 
@@ -15,17 +13,14 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'start-preload-'));
   areas = join(root, 'vendor/worldcache/areas');
   mkdirSync(areas, { recursive: true });
-  writeFileSync(join(areas, 'manifest.json'), JSON.stringify({ entries: [], starts: { title: AREA, intro: INTRO_AREA } }));
+  writeFileSync(join(areas, 'manifest.json'), JSON.stringify({ entries: [], start: AREA }));
   writeFileSync(join(areas, AREA), '{}');
-  writeFileSync(join(areas, INTRO_AREA), '{}');
 });
 
 afterEach(() => {
   rmSync(root, { recursive: true });
   document.head.replaceChildren();
   localStorage.clear();
-  sessionStorage.clear();
-  window.history.replaceState(null, '', '/');
 });
 
 const run = (base?: string) => {
@@ -62,18 +57,6 @@ describe('the start area\'s preload', () => {
       '/terminalvelocity/worldcache/areas/manifest.json',
       `/terminalvelocity/worldcache/areas/${AREA}`,
     ]);
-  });
-
-  it('asks for the intro\'s area on the reload NEW GAME makes, and leaves its flag for the game', () => {
-    markStraightToIntro(sessionStorage);
-    expect(run()[1].getAttribute('href')).toBe(`/worldcache/areas/${INTRO_AREA}`);
-    expect(takeStraightToIntro(sessionStorage)).toBe(true);
-  });
-
-  it('stays with the title\'s area in a room, which has no intro', () => {
-    markStraightToIntro(sessionStorage);
-    window.history.replaceState(null, '', '/?room=abc');
-    expect(run()[1].getAttribute('href')).toBe(`/worldcache/areas/${AREA}`);
   });
 
   it('asks for nothing when a load has left somewhere else to resume', () => {

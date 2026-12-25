@@ -94,6 +94,16 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
 
 export const USER_SETTINGS_STORAGE_KEY = 'terminalvelocity:user-settings';
 
+/**
+ * Stamped on what `saveUserSettings` stores, as RENDER_OPTIONS_REVISION is on the render
+ * options.
+ *
+ * - Before 1: a stopped clock is read as running. Setting the hour stops the clock, so one
+ *   touch of the slider had left every later session standing at midnight. One stopped since
+ *   stays stopped.
+ */
+export const USER_SETTINGS_REVISION = 1;
+
 export function normalizeUserSettings(raw: unknown): UserSettings {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_USER_SETTINGS };
   const input = raw as Record<string, unknown>;
@@ -125,9 +135,13 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
 export function loadUserSettings(storage: Pick<Storage, 'getItem'>): UserSettings {
   try {
     const stored = storage.getItem(USER_SETTINGS_STORAGE_KEY);
-    return stored
-      ? { ...normalizeUserSettings(JSON.parse(stored)), timeOfDay: DEFAULT_TIME_OF_DAY }
-      : { ...DEFAULT_USER_SETTINGS };
+    if (!stored) return { ...DEFAULT_USER_SETTINGS };
+    const raw: unknown = JSON.parse(stored);
+    const settings = { ...normalizeUserSettings(raw), timeOfDay: DEFAULT_TIME_OF_DAY };
+    const stamp = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).revision : undefined;
+    const revision = typeof stamp === 'number' && Number.isFinite(stamp) ? stamp : 0;
+    if (revision < 1) settings.autoTimeOfDay = DEFAULT_USER_SETTINGS.autoTimeOfDay;
+    return settings;
   } catch {
     return { ...DEFAULT_USER_SETTINGS };
   }
@@ -135,7 +149,7 @@ export function loadUserSettings(storage: Pick<Storage, 'getItem'>): UserSetting
 
 export function saveUserSettings(storage: Pick<Storage, 'setItem'>, settings: UserSettings): void {
   try {
-    storage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    storage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify({ ...settings, revision: USER_SETTINGS_REVISION }));
   } catch {
     // Persistence is best-effort.
   }

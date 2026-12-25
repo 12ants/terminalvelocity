@@ -1,19 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { markStraightToIntro, takeStraightToIntro } from '@/game/titleScreen';
+import { keepRadioOn, wasRadioOn } from '@/game/titleScreen';
 
-describe('straight to the intro', () => {
-  it('is taken once: the reload after NEW GAME skips the title, the next one does not', () => {
+describe('the radio over a reload', () => {
+  it('is on for the next page only when it was on in the last', () => {
     sessionStorage.clear();
-    expect(takeStraightToIntro(sessionStorage)).toBe(false);
-    expect(markStraightToIntro(sessionStorage)).toBe(true);
-    expect(takeStraightToIntro(sessionStorage)).toBe(true);
-    expect(takeStraightToIntro(sessionStorage)).toBe(false);
+    expect(wasRadioOn(sessionStorage)).toBe(false);
+    keepRadioOn(sessionStorage, true);
+    expect(wasRadioOn(sessionStorage)).toBe(true);
+    keepRadioOn(sessionStorage, false);
+    expect(wasRadioOn(sessionStorage)).toBe(false);
   });
 
-  it('shows the title when storage refuses', () => {
-    const broken = { getItem: () => { throw new Error('denied'); }, removeItem: () => undefined };
-    expect(takeStraightToIntro(broken)).toBe(false);
-    expect(markStraightToIntro({ setItem: () => { throw new Error('denied'); } })).toBe(false);
+  it('is off when storage refuses', () => {
+    const broken = () => { throw new Error('denied'); };
+    expect(() => keepRadioOn({ setItem: broken, removeItem: broken }, true)).not.toThrow();
+    expect(wasRadioOn({ getItem: broken })).toBe(false);
   });
 });

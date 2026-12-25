@@ -189,6 +189,26 @@ describe('runtime performance capture readiness', () => {
     runtime.dispose();
   });
 
+  it('keeps NEW GAME pressed before the scene is up for its first load, once, with nothing of the save', async () => {
+    const runtime = createTerminalVelocityRuntime({
+      host: document.createElement('div'),
+      onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
+      onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
+      onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onWakeUpKey: vi.fn(), onPhoneFound: vi.fn(),
+      onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(),
+      initialStamina: { max: 150, collected: [3] }, initialPlaces: {}, initialInventory: Array(12).fill(null),
+    });
+    runtime.resetProgress();
+    expect(runtime.startOpeningRide()).toBe(true);
+    expect(runtime.startOpeningRide()).toBe(false);
+    await Promise.resolve();
+    const element = rootMock.render.mock.calls.at(-1)?.[0] as { props: { control: Record<string, unknown> } };
+    expect(element.props.control).toMatchObject({
+      openingRideAsked: true, initialStamina: null, initialPlaces: null, initialInventory: null,
+    });
+    runtime.dispose();
+  });
+
   it('hands the scene the inventory to start from', async () => {
     const initialInventory = [{ item: 'crowbar' as const, count: 1 }, ...Array(11).fill(null)];
     const runtime = createTerminalVelocityRuntime({

@@ -29,7 +29,8 @@ and the four logs before it:
   with edge-cell context upgrade, smooth `detailFade`, Bayer phase decorrelation against the
   retro pass, `WALL_OUTWARD_STANDOFF` subtraction, instanced `withLodFade`, and roof-slit
   closure.
-- **Wear has only been looked at in fair weather in Stockholm.** The ground's
-  (`render/groundWear.ts`) by day and night, the rest by day. Walls, roofs and props carry dirt since
-  2026-12-25 (`render/wear.ts`). Unchecked: night, rain, the PS2 look, other regions, and its
-  cost on a phone, about 7% of a wall-filled frame in software rendering.
+- **Wear has only been looked at in Stockholm, and its cost not on a phone.** Walls, roofs, props
+  (`render/wear.ts`) and the ground (`render/groundWear.ts`) have been photographed in fair weather
+  and rain; the ground by night too. Unchecked: walls at night, the PS2 look, other regions. In
+  software rendering it is a few hundredths of a frame, and at a low automatic quality, where the
+  phone runs, none of it is drawn.

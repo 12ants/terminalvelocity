@@ -28,7 +28,7 @@ Part of the [progress folder](README.md).
   the street layer following the player in a browser.
 - The title screen (2026-11-07, `TitleScreen`) is NEW GAME, LOAD GAME, MAP and SETTINGS.
   Only NEW GAME plays the bus intro: the runtime holds the opening ride back
-  (`deferOpeningRide`) and boards it on `startOpeningRide`, so behind the title the player
+  and boards it, in the world already loaded, on `startOpeningRide`, so behind the title the player
   waits on foot at the start. NEW GAME asks nothing, not even over saved progress (which it
   erases, keeping settings and save slots), and nothing is pressed over the intro: the
   rider wakes 4 s into the film. LOAD GAME goes to a save's place with its progress; MAP starts

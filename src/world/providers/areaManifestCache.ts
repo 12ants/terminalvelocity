@@ -33,8 +33,8 @@ interface AreaManifest {
   entries: AreaManifestEntry[];
   /** Absent from a manifest written before the ground was precomputed. */
   grounds?: GroundManifestEntry[];
-  /** The area files a first load reads (startPreloadScript in build-meta.ts). */
-  starts?: { title: string; intro: string };
+  /** The area file a first load reads (startPreloadScript in build-meta.ts). */
+  start?: string;
 }
 
 const MANIFEST_URL = publicAssetUrl('worldcache/areas/manifest.json');
