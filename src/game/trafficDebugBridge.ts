@@ -43,6 +43,8 @@ export interface TerminalVelocityRiderFit {
 export interface TerminalVelocityTrafficBridge {
   schemaVersion: 1;
   count(): number;
+  /** Quads of tire track laid so far, by any vehicle (tireTracks.ts). */
+  tracks(): number;
   list(): TerminalVelocityTrafficCar[];
   /** Stands the player at the car's door and gets in, as E would. False if it could not. */
   board(id: string): boolean;
@@ -61,6 +63,7 @@ interface InstallTrafficDebugBridgeOptions {
   search?: string;
   count: TerminalVelocityTrafficBridge['count'];
   list: TerminalVelocityTrafficBridge['list'];
+  tracks?: TerminalVelocityTrafficBridge['tracks'];
   board?: TerminalVelocityTrafficBridge['board'];
   riderFit?: TerminalVelocityTrafficBridge['riderFit'];
 }
@@ -71,6 +74,7 @@ export function installTrafficDebugBridge({
   search = target.location.search,
   count,
   list,
+  tracks = () => 0,
   board = () => false,
   riderFit = () => null,
 }: InstallTrafficDebugBridgeOptions): (() => void) | null {
@@ -78,6 +82,7 @@ export function installTrafficDebugBridge({
   const bridge: TerminalVelocityTrafficBridge = {
     schemaVersion: 1,
     count: () => count(),
+    tracks: () => tracks(),
     list: () => list(),
     board: (id) => board(id),
     riderFit: () => riderFit(),
