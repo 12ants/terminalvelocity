@@ -5,6 +5,7 @@ import { DEPTH_BIAS, withLogDepthBias } from './depthBias';
 import type { SceneLighting } from './shaderLighting';
 import { getGrassNormalMap } from './grassTexture';
 import { sceneLighting } from './timeOfDay';
+import { RAIN_RINGS_GLSL, WET_UNIFORMS } from './wetness';
 
 const GRASS_LIKE_KINDS = new Set([
   'park', 'garden', 'grass', 'grassland', 'meadow', 'recreation_ground', 'allotments',
@@ -104,6 +105,7 @@ export function setWaterAnimationTime(material: THREE.Material, seconds: number)
  */
 const WATER_NORMAL_CHUNK = `
   float waterRuffle = 0.5;
+  float waterSplash = 0.0;
 #ifdef USE_NORMALMAP_TANGENTSPACE
   // Where the wind is on the water and where it is not: long streaks along it, moving slowly
   // with it. One sheet of the same ripple from shore to shore was what made a bay a floor.
@@ -116,6 +118,17 @@ const WATER_NORMAL_CHUNK = `
   vec3 mapN = normalize( waterN );
   mapN.xy *= normalScale * mix( 0.5, 1.5, waterRuffle );
   normal = normalize( tbn * mapN );
+  // Rings where the drops land, near the eye; further out what is left of them is a rougher
+  // sheet, or the bay would lie calm past a line.
+  if ( uRainfall > 0.0 ) {
+    waterRuffle = mix( waterRuffle, 1.0, 0.6 * uRainfall );
+    float waterRingNear = uWetPlain > 0.5 ? 0.0 : 1.0 - smoothstep( 16.0, 45.0, length( vViewPosition ) );
+    if ( waterRingNear > 0.0 ) {
+      vec3 waterRings = rainRings( vWaterWorld, 0.8 ) * waterRingNear;
+      normal = normalize( normal + ( viewMatrix * vec4( waterRings.x, 0.0, waterRings.y, 0.0 ) ).xyz * 0.45 );
+      waterSplash = waterRings.z;
+    }
+  }
 #endif
 `;
 
@@ -220,6 +233,7 @@ const WATER_REFLECTION_CHUNK = `
   waterSky = mix( waterSky, uWaterCloud, waterCloud * 0.85 );
 #endif
   outgoingLight = mix( totalDiffuse + totalEmissiveRadiance, waterSky, waterFresnel * ${WATER_SKY_REFLECTANCE.toFixed(2)} )
+    + ( uWaterHorizon * waterSplash * 0.35 )
     + totalSpecular;
   #include <opaque_fragment>
 `;
@@ -272,6 +286,9 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
     shader.uniforms.uWaterCloud = sky.uWaterCloud;
     shader.uniforms.uWaterCloudDrift = sky.uWaterCloudDrift;
     shader.uniforms.uWaterCloudEdge = sky.uWaterCloudEdge;
+    shader.uniforms.uRainfall = WET_UNIFORMS.uRainfall;
+    shader.uniforms.uRainClock = WET_UNIFORMS.uRainClock;
+    shader.uniforms.uWetPlain = WET_UNIFORMS.uWetPlain;
     shader.uniforms.uWaterCloudMap = { value: getCloudTexture() };
     shader.vertexShader = withLogDepthBias(shader.vertexShader, DEPTH_BIAS.surface)
       .replace('void main() {', 'varying float vWaterFacing;\nvarying vec2 vWaterWorld;\nvoid main() {')
@@ -285,7 +302,7 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
     shader.fragmentShader = shader.fragmentShader
       .replace(
         'void main() {',
-        'uniform float uWaterTime;\nuniform vec3 uWaterHorizon;\nuniform vec3 uWaterZenith;\nuniform vec3 uWaterCloud;\nuniform vec4 uWaterCloudDrift;\nuniform float uWaterCloudEdge;\nuniform sampler2D uWaterCloudMap;\nvarying float vWaterFacing;\nvarying vec2 vWaterWorld;\nvoid main() {',
+        'uniform float uWaterTime;\nuniform vec3 uWaterHorizon;\nuniform vec3 uWaterZenith;\nuniform vec3 uWaterCloud;\nuniform vec4 uWaterCloudDrift;\nuniform float uWaterCloudEdge;\nuniform sampler2D uWaterCloudMap;\nvarying float vWaterFacing;\nvarying vec2 vWaterWorld;\nuniform float uWetPlain;\n' + `${RAIN_RINGS_GLSL}\nvoid main() {`,
       )
       .replace('#include <normal_fragment_maps>', WATER_NORMAL_CHUNK)
       // Opacity still follows the view angle per vertex, which is only defensible because

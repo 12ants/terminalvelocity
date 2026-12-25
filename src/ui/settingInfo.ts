@@ -62,7 +62,7 @@ export const SETTING_INFO = {
   },
   weather: {
     impact: 'low',
-    what: 'Changing lets clear sky, clouds, mist and rain come and go, and gives each day its own length and sunset. Rain leaves the streets wet for a while. Pick one to keep it.',
+    what: 'Changing lets clear sky, clouds, mist and rain come and go, and gives each day its own length and sunset. Rain soaks streets, walls and cars for a while, and makes the road slippery. Pick one to keep it.',
     cost: 'Rain adds a little to draw, and wet streets made a night frame about 4% slower when tested without a graphics chip. Mist can make the game a bit faster, since less of the city shows.',
   },
   timeOfDay: {
@@ -277,8 +277,8 @@ export const SETTING_INFO = {
   },
   soundEffects: {
     impact: 'none',
-    what: 'Shots, hits and being hurt, when enemies are on.',
-    cost: 'Nothing plays until something happens.',
+    what: 'The rain, and shots, hits and being hurt when enemies are on.',
+    cost: 'Nothing plays until it rains or something happens.',
   },
   enemies: {
     impact: 'low',

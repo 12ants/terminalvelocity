@@ -25,6 +25,7 @@ import * as THREE from 'three';
 
 import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, type LodFadeUniforms } from '@/world/render/lodFade';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
+import { WET_SURFACE_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 import {
   FACADE_SUN_RESPONSE,
@@ -713,7 +714,7 @@ const SKYLINE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}
 
   const float BELT_HALF = ${glsl(ORNAMENT_METRICS.belt / 2)};
   const float FASCIA = ${glsl(SM.fascia)};
@@ -922,6 +923,9 @@ ${SCENE_LIGHTING_PARS_GLSL}
       // Ground contact shadow matching FACADE_FRAGMENT_SHADER's bottom 0.6m darkening.
       float groundContact = 1.0 - smoothstep(0.0, 0.6, y);
       albedo *= 1.0 - groundContact * 0.3;
+      if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, x, y);
+    } else if (uWetness > 0.0) {
+      albedo *= wetBodyTint(vWorldNormal);
     }
     float shadowMask = uReceiveShadow > 0.5 ? getShadowMask() : 1.0;
     // The walls lit as the facades are (shadeSurface, side-lit by FACADE_SUN_RESPONSE); a
@@ -929,6 +933,9 @@ ${SCENE_LIGHTING_PARS_GLSL}
     vec3 color = (roof
       ? shadeRoof(albedo, vWorldNormal, shadowMask)
       : shadeSurfaceWith(albedo, vWorldNormal, shadowMask, vViewPosition, uWallSunResponse, wallNightShare(vSkyPos.y))) + emissive;
+    if (roof && uWetness > 0.0) {
+      color += wetBodyShine(vWorldNormal, normalize(cameraPosition - lampWorldPosition(vViewPosition)));
+    }
     gl_FragColor = vec4(color, 1.0);
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
@@ -975,6 +982,7 @@ export function createSkylineMaterial(lod: LodFadeUniforms = createLodFadeUnifor
       // Shared by reference, not merged (merge clones): every material on either side of
       // the edge reads the one edge.
       ...lod,
+      ...WET_UNIFORMS,
     },
     vertexColors: true,
     fog: true,

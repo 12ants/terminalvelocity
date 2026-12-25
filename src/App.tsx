@@ -16,6 +16,7 @@ import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
 import { createRadio, type Radio } from '@/game/audio/radio';
 import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel } from '@/game/audio/radioStations';
 import { createCombatSounds, type CombatSounds } from '@/game/audio/combatSounds';
+import { createRainSound, type RainSound } from '@/game/audio/rainSound';
 import { loadInventory, saveInventory } from '@/game/inventory/inventorySave';
 import { withQuickMenuEntry } from '@/game/quickMenu';
 import { RadioMenu, type RadioControls } from '@/ui/components/RadioPanel';
@@ -560,6 +561,7 @@ export default function App() {
   }, [radioOn]);
   /** The fight's sounds (combatSounds.ts), played as the runtime reports them. */
   const combatSoundsRef = useRef<CombatSounds | null>(null);
+  const rainSoundRef = useRef<RainSound | null>(null);
   useEffect(() => {
     const radio = createRadio({
       station: startupSettingsRef.current.radioStation,
@@ -569,10 +571,13 @@ export default function App() {
     radioRef.current = radio;
     const combatSounds = createCombatSounds();
     combatSoundsRef.current = combatSounds;
+    const rainSound = createRainSound();
+    rainSoundRef.current = rainSound;
     // The browser holds audio back until the page is pressed; any press lets it go.
     const unlock = () => {
       radio.unlock();
       combatSounds.unlock();
+      rainSound.unlock();
     };
     const events = ['pointerdown', 'keydown', 'touchend'] as const;
     for (const type of events) window.addEventListener(type, unlock, { capture: true });
@@ -581,6 +586,8 @@ export default function App() {
       radio.dispose();
       if (radioRef.current === radio) radioRef.current = null;
       combatSounds.dispose();
+      rainSound.dispose();
+      if (rainSoundRef.current === rainSound) rainSoundRef.current = null;
       if (combatSoundsRef.current === combatSounds) combatSoundsRef.current = null;
     };
   }, []);
@@ -588,6 +595,9 @@ export default function App() {
   // Silent over the title menu, whatever the switch says, and back when it goes.
   const titleShown = titleOpen && !resume;
   const titleShownRef = useRef(titleShown);
+  useEffect(() => {
+    rainSoundRef.current?.setEnabled(settings.soundEffects && !titleShown);
+  }, [settings.soundEffects, titleShown]);
   const radioPlaying = radioOn && !titleShown;
   const radioPlayedRef = useRef(false);
   useEffect(() => {
@@ -753,6 +763,7 @@ export default function App() {
       },
       initialInventory,
       onCombatSound: (sound) => combatSoundsRef.current?.play(sound),
+      onRainSound: (amount, sheltered) => rainSoundRef.current?.set(amount, sheltered),
       onPlaceMemory: (id, memory) => {
         placesProgressRef.current[id] = memory;
         placeSaveThrottleRef.current?.request();

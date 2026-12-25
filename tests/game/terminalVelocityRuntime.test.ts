@@ -52,7 +52,7 @@ function createRuntime() {
     onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
     onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
     onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
-    onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(),
+    onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(),
   });
 }
 
@@ -165,7 +165,7 @@ describe('runtime performance capture readiness', () => {
       onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
       onStamina, onPickup, onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
-      onInspection: vi.fn(), onCombat, onCombatSound: vi.fn(), onInventory, onFuel: vi.fn(),
+      onInspection: vi.fn(), onCombat, onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory, onFuel: vi.fn(),
     });
     await Promise.resolve();
     const element = rootMock.render.mock.calls.at(-1)?.[0] as { props: { callbacks: Record<string, unknown> } };
@@ -196,7 +196,7 @@ describe('runtime performance capture readiness', () => {
       onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
       onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
-      onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(), initialInventory,
+      onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(), initialInventory,
     });
     await Promise.resolve();
     const element = rootMock.render.mock.calls.at(-1)?.[0] as { props: { control: { initialInventory: unknown } } };
@@ -229,7 +229,7 @@ describe('runtime performance capture readiness', () => {
       onStatus: vi.fn(), onSpeed: vi.fn(), onFps: vi.fn(), onArea: vi.fn(),
       onMode: vi.fn(), onCameraMode: vi.fn(), onHint: vi.fn(), onSpeech: vi.fn(), onDriverDialogue: vi.fn(),
       onStamina: vi.fn(), onPickup: vi.fn(), onVehicleKind: vi.fn(), onOpeningHold: vi.fn(), onPhoneFound: vi.fn(),
-      onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(),
+      onInspection: vi.fn(), onCombat: vi.fn(), onCombatSound: vi.fn(), onRainSound: vi.fn(), onInventory: vi.fn(), onFuel: vi.fn(),
     };
     const saved = createTerminalVelocityRuntime({ ...base, initialStamina });
     await Promise.resolve();
