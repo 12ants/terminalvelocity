@@ -38,9 +38,14 @@ const linear = (byte) => {
 const encoded = (value) => Math.round(255 * clamp01(value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055));
 const channels = (hex) => [hex >> 16, (hex >> 8) & 255, hex & 255];
 
-const PAINT = 0x741f1b;
+/** How strongly the wear is laid on, outside and in. At 1 the bus looked wrecked rather than
+ * old, and the wear was all one saw of it. */
+const PAINT_WEAR = 0.45;
+const GRIME_WEAR = 0.5;
+
+const PAINT = 0x86201c;
 /** A replaced panel, resprayed from a tin that did not quite match. */
-const RESPRAY = 0x82291c;
+const RESPRAY = 0x8c2a1e;
 const CHALK = 0x8a4a3f;
 const SOOT = 0x231d1a;
 const DIRT = 0x554a3c;
@@ -49,7 +54,7 @@ const PRIMER = 0x7a6a60;
 
 /** The paint's own colour in the material, which the sheet is multiplied by: as bright in each
  * channel as anything drawn on the sheet, so that rust and dirt can be told on red. */
-export const PAINT_FACTOR = 0x8a6a60;
+export const PAINT_FACTOR = 0x906a60;
 
 /** Where on the paint sheet a point of the bodywork is drawn from, 0 to 1, for the side of
  * the bus its face looks out of. */
@@ -81,7 +86,7 @@ const rough = (x, y, z, seed) => valueNoise(x, y, z, seed) * 0.55 + valueNoise(x
 /** The bodywork's colour at a point of it, sRGB bytes. */
 function paintAt(view, x, y, z, wheels) {
   const color = channels(PAINT);
-  const over = (hex, alpha) => channels(hex).forEach((value, c) => { color[c] = mix(color[c], value, clamp01(alpha)); });
+  const over = (hex, alpha) => channels(hex).forEach((value, c) => { color[c] = mix(color[c], value, clamp01(alpha * PAINT_WEAR)); });
   const grain = valueNoise(x * 23, y * 23, z * 23, 3);
   const side = view === 'left' || view === 'right';
   if ((view === 'left' && z > -3.9 && z < -2.1 && y < 1.25) || (view === 'right' && z > 3.7 && z < 4.6 && y < 1.2)) over(RESPRAY, 0.85);
@@ -100,10 +105,10 @@ function paintAt(view, x, y, z, wheels) {
   }
   const hub = side ? Math.min(...wheels.map((axle) => Math.hypot(z - axle, y - 0.495))) : Infinity;
   const edge = view === 'top' ? 0 : Math.max(1 - smooth(0.6, 0.86, hub), 1 - smooth(0.36, 0.62, y));
-  const eaten = edge * 0.5 + rough(x * 4.5, y * 4.5, z * 4.5, 11) * 0.8;
+  const eaten = edge * 0.42 + rough(x * 4.5, y * 4.5, z * 4.5, 11) * 0.8;
   const rusted = smooth(0.76, 0.79, eaten);
   over(RUST[0], smooth(0.68, 0.76, eaten) * 0.45);
-  over(RUST[grain > 0.5 ? 0 : 1], rusted);
+  over(RUST[grain > 0.5 ? 0 : 1], rusted * 1.7);
   return color;
 }
 
@@ -137,7 +142,7 @@ export function paintSheet(wheels) {
     for (let i = 0; i < length * px; i += 1) {
       const at = Math.round(x0 + (z + HALF_LENGTH) * px + i);
       if (at >= x0 + w || valueNoise(i * 0.4, y * 9, 0, 91) < 0.35) continue;
-      put(at, Math.round(y0 + (1 - y / HEIGHT) * h + Math.sin(i * 0.07)), channels(PRIMER));
+      put(at, Math.round(y0 + (1 - y / HEIGHT) * h + Math.sin(i * 0.07)), channels(PAINT).map((value, c) => mix(value, channels(PRIMER)[c], PAINT_WEAR)));
     }
   }
   return pixels;
@@ -157,7 +162,7 @@ export function grimeSheet() {
       const stain = smooth(0.46, 0.68, tiled(u, v, 5, 5, 5) * 0.7 + tiled(u, v, 13, 13, 7) * 0.3);
       const run = smooth(0.5, 0.75, tiled(u, v, 17, 2, 9));
       const grain = tiled(u, v, 60, 60, 11) - 0.5;
-      const dark = clamp01(0.08 + stain * 0.42 + run * 0.2 + grain * 0.2);
+      const dark = clamp01((0.08 + stain * 0.42 + run * 0.2 + grain * 0.2) * GRIME_WEAR);
       // Brown rather than grey: smoke, hands and wet shoes.
       [0.86, 1, 1.18].forEach((share, c) => { pixels[(j * GRIME_SHEET + i) * 3 + c] = Math.round(255 * clamp01(1 - dark * share)); });
     }

@@ -53,6 +53,7 @@ const captured: {
   onHeadlights?: (on: boolean) => void;
   onAutoDrive?: (active: boolean) => void;
   onOpeningHold?: (holding: boolean) => void;
+  onWakeUpKey?: () => void;
   onCombat?: (reading: CombatReading) => void;
   onCombatSound?: (sound: CombatSound) => void;
   onInventory?: (inventory: Inventory) => void;
@@ -171,6 +172,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onHeadlights?: typeof captured.onHeadlights;
     onAutoDrive?: typeof captured.onAutoDrive;
     onOpeningHold: NonNullable<typeof captured.onOpeningHold>;
+    onWakeUpKey: NonNullable<typeof captured.onWakeUpKey>;
     onCombat: NonNullable<typeof captured.onCombat>;
     onCombatSound: NonNullable<typeof captured.onCombatSound>;
     onInventory: NonNullable<typeof captured.onInventory>;
@@ -201,6 +203,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     captured.onHeadlights = options.onHeadlights;
     captured.onAutoDrive = options.onAutoDrive;
     captured.onOpeningHold = options.onOpeningHold;
+    captured.onWakeUpKey = options.onWakeUpKey;
     captured.onCombat = options.onCombat;
     captured.onCombatSound = options.onCombatSound;
     captured.onInventory = options.onInventory;
@@ -496,15 +499,37 @@ describe('App', () => {
     }
   });
 
+  it('wakes the rider on X exactly as the button does, and not before the button is up', () => {
+    vi.useFakeTimers();
+    try {
+      render(<App />);
+      holdFilm();
+      act(() => { captured.onWakeUpKey?.(); });
+      expect(runtime.setCameraMode).not.toHaveBeenLastCalledWith('chase');
+      act(() => { vi.advanceTimersByTime(12_000); });
+      act(() => { captured.onWakeUpKey?.(); });
+      expect(runtime.setCameraMode).toHaveBeenLastCalledWith('chase');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps WAKE UP back while the title is up, and brings it with the film once NEW GAME is pressed', () => {
-    showTitle();
-    render(<App />);
-    showWorld();
-    // The film holding behind the title screen offers nothing.
-    holdFilm();
-    expect(screen.queryByRole('button', { name: /wake up/i })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
-    expect(screen.getByRole('button', { name: /wake up/i })).toBeInTheDocument();
+    vi.useFakeTimers();
+    try {
+      showTitle();
+      render(<App />);
+      showWorld();
+      // The film holding behind the title screen offers nothing.
+      holdFilm();
+      act(() => { vi.advanceTimersByTime(12_000); });
+      expect(screen.queryByRole('button', { name: /wake up/i })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+      act(() => { vi.advanceTimersByTime(12_000); });
+      expect(screen.getByRole('button', { name: /wake up/i })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens with no loading screen, and a plain ground behind the title instead of the world', () => {
