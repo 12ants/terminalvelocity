@@ -17,7 +17,7 @@ function crc32(bytes) {
 }
 
 /** A PNG of `channels` bytes a pixel, 3 or 4. */
-function png(width, height, channels, pixels) {
+export function png(width, height, channels, pixels) {
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]);
     const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];

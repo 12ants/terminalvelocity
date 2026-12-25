@@ -219,8 +219,6 @@ export interface BusModel {
   /** The driver's wheel, turned STEERING_RATIO times as far as the road wheels. */
   steeringWheel: THREE.Object3D;
   headlights: [THREE.SpotLight, THREE.SpotLight];
-  /** Saloon fill, so the inside of the bus is visible from the passenger seat at night. */
-  interiorLight: THREE.PointLight;
   /** The saloon's next-stop sign, facing back down the bus toward the seats. */
   interiorSign: THREE.Mesh;
   /** Amber dot-matrix strip under the next-stop sign, running what is nearby. */
@@ -560,16 +558,9 @@ export function createBusModel(): BusModel {
     light.target = target;
     return light;
   }) as [THREE.SpotLight, THREE.SpotLight];
-  // One light for the whole saloon is affordable in a way the city's lamp posts are not
-  // (see SceneLighting.nightFill for why those are faked): there is only ever one bus.
-  const interiorLight = new THREE.PointLight(0xffc98d, 0, 11, 1.6);
-  interiorLight.name = 'bus:interior-light';
-  interiorLight.position.set(0, 2.62, 0.4);
-  interiorLight.castShadow = false;
-  group.add(interiorLight);
 
   const model: BusModel = {
-    group, door, frontWheels, wheelRoll, steeringWheel, headlights, interiorLight, interiorSign, proximitySign, display,
+    group, door, frontWheels, wheelRoll, steeringWheel, headlights, interiorSign, proximitySign, display,
     dispose() {
       if (presence.disposed) return;
       presence.disposed = true;
@@ -655,9 +646,10 @@ export function attachBusGlb(model: BusModel, scene: THREE.Object3D): void {
     }
   }
   // The lift at night that everything of the player's gets, but for the lamps, which are on
-  // already, and the lining: glowing, the largest surface aboard turned a bus half asleep
-  // into a lit room.
+  // already, and the lining: glowing, the largest surface aboard turned a dark bus into a lit
+  // room. Through the wear's own sheet, or it washed the dirt out by night.
   shell.glow = collectNightGlowMaterials(presence.body).filter((material) => material.name !== 'lining');
+  for (const material of shell.glow) material.emissiveMap = material.map;
   presence.shell = shell;
   applyBusLights(model, presence);
 }
@@ -742,33 +734,17 @@ export function setBusWheelTravel(model: BusModel, travel: readonly number[]): v
   }
 }
 
-/**
- * Peak saloon brightness. A bus at night is dim and warm inside, not a second pair of
- * headlights pointed at its own seats: the world outside the windows stays the brighter
- * thing to look at.
- */
-const INTERIOR_LIGHT_INTENSITY = 0.7;
-/**
- * What the saloon runs at in broad daylight. Not zero: the roof shades the whole interior
- * from the sun, so with the lamps fully off the seats, the liner and the grab rails all
- * collapse to near-black in the middle of the afternoon — which is both unlike a real bus
- * (they run their interior lighting all day) and the least inviting thing a vehicle you
- * spend the whole ride sitting inside could do.
- */
-const INTERIOR_DAY_FLOOR = 0.3;
+/** The bus's own night lift, in place of NIGHT_GLOW_INTENSITY: there is no lamp in the saloon,
+ * so this and what comes in through the windows are all that tells a seat from the floor.
+ * Lower than the car's, for a bus that is dark inside and out. */
+const BUS_NIGHT_GLOW = 0.16;
 /** Tail lamps run with the headlights all day, with brake lamps much brighter
  * when the bus slows for a junction or pulls into a stop. */
 const BUS_HEADLIGHT_PEAK = 38;
 const BUS_HEADLIGHT_DAY_FACTOR = 0.55;
-const HEADLIGHT_LENS_PEAK = 1.2;
-const RUNNING_LAMP_EMISSIVE = 1.1;
+const HEADLIGHT_LENS_PEAK = 0.8;
+const RUNNING_LAMP_EMISSIVE = 0.75;
 const BUS_BRAKE_EMISSIVE = 2.4;
-
-/** How far up the saloon lighting is, 0..1, for a night factor already clamped to 0..1:
- * the day floor by day, full at night. */
-function interiorLevel(night: number): number {
-  return INTERIOR_DAY_FLOOR + (1 - INTERIOR_DAY_FLOOR) * night;
-}
 
 /**
  * Puts the bus in the world or takes it out. Its body is hidden, never its group: a light
@@ -795,16 +771,13 @@ function applyBusLights(model: BusModel, presence: BusPresence): void {
   const beamScale = BUS_HEADLIGHT_DAY_FACTOR + (1 - BUS_HEADLIGHT_DAY_FACTOR) * night;
   const intensity = presence.shown ? BUS_HEADLIGHT_PEAK * beamScale : 0;
   for (const headlight of model.headlights) headlight.intensity = intensity;
-  // The saloon comes up with dusk and never goes fully out, for the reason INTERIOR_DAY_FLOOR gives.
-  const level = interiorLevel(night);
-  model.interiorLight.intensity = presence.shown ? INTERIOR_LIGHT_INTENSITY * level : 0;
 
   const { shell } = presence;
   if (!shell) return;
   const running = presence.shown ? RUNNING_LAMP_EMISSIVE * (0.7 + 0.3 * night) : 0;
   for (const lamp of shell.headlights) lamp.emissiveIntensity = presence.shown ? HEADLIGHT_LENS_PEAK * (0.75 + 0.25 * night) : 0;
   for (const lamp of shell.tails) lamp.emissiveIntensity = presence.shown && presence.braking ? BUS_BRAKE_EMISSIVE : running;
-  applyNightGlow(shell.glow, night);
+  applyNightGlow(shell.glow, night, BUS_NIGHT_GLOW);
 }
 
 export function setBusBraking(model: BusModel, braking: boolean): void {
