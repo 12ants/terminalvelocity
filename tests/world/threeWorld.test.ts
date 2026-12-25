@@ -270,12 +270,29 @@ describe('Three.js world geometry', () => {
       expect(farTrees()!.count).toBe(total);
       expect(scene.getObjectByName('world:buildings-layer')).toBeUndefined();
       expect(scene.getObjectByName('world:street')).toBeUndefined();
-      const shader = {
-        uniforms: {} as Record<string, { value: unknown }>, vertexShader: '', fragmentShader: '',
+      const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1_000);
+      camera.position.set(0, 2, 0);
+      camera.lookAt(0, 2, 100);
+      camera.updateMatrixWorld();
+      /** Where the wood's trees are drawn, by whichever side draws them. */
+      const drawnAt = () => {
+        scene.onBeforeRender(null as never, scene, camera, null as never, null as never, null as never);
+        const at: string[] = [];
+        for (const name of ['world:near-trees', 'world:far-trees-in-view']) {
+          for (const mesh of instancedNamed(scene.getObjectByName(name)!, `${name}:${name === 'world:near-trees' ? 'low-' : ''}cone`)) {
+            if (!mesh.visible) continue;
+            const { array } = mesh.instanceMatrix;
+            for (let index = 0; index < mesh.count; index += 1) {
+              // In view, past the near ones' margin beside it, and of the one far cell that is in.
+              const [x, z] = [array[index * 16 + 12], array[index * 16 + 14]];
+              if (x < 0 && -x < z * 0.4 && z < 170) at.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+            }
+          }
+        }
+        return at.sort();
       };
-      const material = farTrees()!.material as THREE.Material;
-      material.onBeforeCompile(shader as never, null as never);
-      expect(shader.uniforms.uLodRadius.value).toBe(-1);
+      const before = drawnAt();
+      expect(before.length).toBeGreaterThan(0);
 
       while (world.pump(0) && guard < 20_000) guard += 1;
       for (let second = 3; second < 20; second += 1) {
@@ -283,7 +300,9 @@ describe('Three.js world geometry', () => {
         world.setAnimationTime(second);
       }
       expect(instancedNamed(scene, 'world:trees:low-cone').length).toBeGreaterThan(0);
-      expect(shader.uniforms.uLodRadius.value).toBeGreaterThan(0);
+      // The near ones have come, and each tree is drawn once still: none gone and none twice.
+      expect(drawnAt()).toEqual(before);
+      expect(instancedNamed(scene, 'world:near-trees:low-cone')[0].count).toBeGreaterThan(0);
     });
 
     it('brings a streamed world\'s woods in while the rest of it is still building', () => {
