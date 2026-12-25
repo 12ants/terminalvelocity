@@ -141,23 +141,6 @@ export const WET_SURFACE_GLSL = `
     );
   }
 
-  /** What is left of a wall's own colour: 'along' and 'height' in metres on it. The side the
-   * rain drives at soaks, in runs down from the top, and every foot is splashed. */
-  float wetWall(vec3 worldNormal, float along, float height) {
-    float facing = smoothstep(-0.35, 0.75, dot(worldNormal.xz, vec2(${glslFloat(windward.x)}, ${glslFloat(windward.y)})));
-    float runs = 0.5;
-    float splashed = 0.9;
-    if (uWetPlain < 0.5) {
-      // Finer than a pixel they average to the same half.
-      float shown = 1.0 - smoothstep(0.15, 0.5, fwidth(along));
-      runs = mix(0.5, wetNoise(vec2(along * 1.9, height * 0.11)) * 0.65 + wetNoise(vec2(along * 0.31, height * 0.06) + 5.0) * 0.35, shown);
-      splashed = 0.5 + 0.8 * mix(0.5, wetNoise(vec2(along * 1.3, 3.0)), shown);
-    }
-    float soaked = mix(${glslFloat(LEE_SHARE)}, 1.0, facing) * mix(0.45, 1.0, smoothstep(0.3, 0.7, runs));
-    float foot = (1.0 - smoothstep(splashed * 0.4, splashed, height)) * 0.6;
-    return 1.0 - uWetness * ${glslFloat(WALL_DARKENING)} * max(soaked, foot);
-  }
-
   /** What is left of a roof's, a tree's or a car's colour. */
   float wetBodyTint(vec3 worldNormal) {
     return 1.0 - uWetness * ${glslFloat(BODY_DARKENING)} * (0.35 + 0.65 * smoothstep(-0.2, 0.7, worldNormal.y));
@@ -169,6 +152,23 @@ export const WET_SURFACE_GLSL = `
     float grazing = 1.0 - clamp(dot(toEye, worldNormal), 0.0, 1.0);
     float squared = grazing * grazing;
     return mix(uWetHorizon, uWetZenith, clamp(reflect(-toEye, worldNormal).y, 0.0, 1.0)) * (0.03 + 0.5 * squared * squared) * up * uWetness;
+  }
+`;
+
+/** The walls'. Needs WALL_WEAR_GLSL (wear.ts) before it, for the way down a wall: water runs
+ * where the dirt has run. In a pattern of its own it laid a second set of stripes over the
+ * first, and a wall in the rain was barred with both. */
+export const WET_WALL_GLSL = `
+  /** What is left of a wall's own colour, with 'along', 'height', 'key' and 'pixel' as
+   * wornWall has them. The side the rain drives at soaks, in runs down from the top, and
+   * every foot is splashed. */
+  float wetWall(vec3 worldNormal, float along, float height, float key, float pixel) {
+    float facing = smoothstep(-0.35, 0.75, dot(worldNormal.xz, vec2(${glslFloat(windward.x)}, ${glslFloat(windward.y)})));
+    float runs = uWetPlain > 0.5 ? 0.5 : wallWear(along, height, key, pixel).g;
+    float soaked = mix(${glslFloat(LEE_SHARE)}, 1.0, facing) * mix(0.6, 1.0, smoothstep(0.25, 0.75, runs));
+    float splashed = 0.5 + 0.8 * runs;
+    float foot = (1.0 - smoothstep(splashed * 0.4, splashed, height)) * 0.6;
+    return 1.0 - uWetness * ${glslFloat(WALL_DARKENING)} * max(soaked, foot);
   }
 `;
 

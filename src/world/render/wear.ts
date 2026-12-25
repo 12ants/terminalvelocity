@@ -4,13 +4,16 @@
  * rust. Kept faint on purpose, and uneven: what makes a street look old is that no two
  * things in it are equally dirty, not that everything is.
  *
- * No texture and nothing on the geometry, as with the roofs' coverings (roofPattern.ts). Each
- * pattern fades, before it is finer than a pixel, to the even tone it averages to, which is
- * also all a low automatic quality draws, so a wall does not change its tone as you near it.
+ * One fetch a pixel of a pattern baked once (wearTextures.ts), and nothing on the geometry. Its
+ * mip levels bring it to its mean before it is finer than a pixel. A low automatic quality
+ * draws none of it: that is where a phone is, and there every fetch counts.
  */
 import * as THREE from 'three';
 
 import { MATTE_UNIFORMS } from './matteShading';
+import { rainedOn } from './shaderLighting';
+import { PLASTER_TEXEL, PLASTER_TILE, PROP_TILE, surfaceWearUniform, WALL_TEXEL, WALL_TILE } from './wearTextures';
+import { WET_UNIFORMS } from './wetness';
 
 const glsl = (value: number) => value.toFixed(4);
 const glslColor = (hex: string) => {
@@ -25,40 +28,46 @@ const DUST = '#766D60';
 const RUST = '#74452B';
 
 /** How far soot covers a wall where it runs thickest, and at a soaked foot. */
-const RUN_STRENGTH = 0.4;
-const FOOT_STRENGTH = 0.34;
+const RUN_STRENGTH = 0.2;
+const FOOT_STRENGTH = 0.17;
 /** The whole swing in lightness between a wall's pale and dark patches. */
-const PATCH_SWING = 0.26;
-/** What the runs' noise, cut to its upper part, averages to. */
-const RUN_MEAN = 0.25;
+const PATCH_SWING = 0.13;
 
 /**
  * The walls', for the facades and the skyline alike, which share the pixels of one wall where
- * they meet. Needs WET_SURFACE_GLSL before it, for its noise and its low quality switch.
+ * they meet. Needs WET_SURFACE_GLSL before it, for its low quality switch and the rain, and `uSurfaceWear`
+ * (surfaceWearUniform) among the uniforms.
  */
 export const WALL_WEAR_GLSL = `
+  uniform sampler2D uSurfaceWear;
+
+  /** The wall's pattern at a place on it, for its dirt and for the rain (WET_WALL_GLSL). */
+  vec4 wallWear(float along, float height, float key, float pixel) {
+    float own = fract(key * 0.6180);
+    return textureLod(uSurfaceWear, vec2(along, height) * ${glsl(1 / WALL_TILE)} + vec2(own * 7.0, own * 3.0), max(0.0, log2(pixel * ${glsl(1 / WALL_TEXEL)})));
+  }
+
   /** A wall's colour under its dirt. 'along' and 'height' are metres on it, 'ground' and 'top'
-   * the heights of its foot and its eaves, and 'key' the wall's own whole number. */
-  vec3 wornWall(vec3 color, float along, float height, float ground, float top, float key) {
+   * the heights of its foot and its eaves, and 'key' the wall's own whole number. 'near' is 1
+   * up close and 0 where the streaks and patches are left out: past that only the foot and the
+   * eaves are darker, which takes no fetch, over all the far walls of a city. */
+  vec3 wornWall(vec3 color, float along, float height, float ground, float top, float key, float near, float pixel) {
+    if (uWetPlain > 0.5) return color;
     float own = fract(key * 0.6180);
     float amount = mix(0.4, 1.0, own);
-    float blot = 0.5;
-    float run = ${glsl(RUN_MEAN)};
-    float splash = 0.5;
-    // Out here: a derivative taken inside a branch is undefined.
-    float shown = 1.0 - smoothstep(0.15, 0.5, fwidth(along));
-    if (uWetPlain < 0.5) {
-      blot = wetNoise(vec2(along * 0.23 + own * 97.0, height * 0.29));
-      if (shown > 0.0) {
-        splash = mix(0.5, wetNoise(vec2(along * 1.7 + own * 53.0, height * 0.12 + blot)), shown);
-        run = mix(run, smoothstep(0.42, 0.88, splash), shown);
-      }
+    vec2 worn = vec2(0.5);
+    if (near > 0.0) {
+      worn = mix(worn, wallWear(along, height, key, pixel).rg, near);
     }
-    color *= 1.0 + (blot - 0.5) * ${glsl(PATCH_SWING)} * amount;
-    float eaves = 0.3 + 0.7 * (1.0 - smoothstep(0.0, 6.0, top - height));
-    float foot = 1.0 - smoothstep(0.1, 0.5 + 1.3 * splash, height - ground);
-    float soot = max(run * eaves * ${glsl(RUN_STRENGTH)}, foot * ${glsl(FOOT_STRENGTH)});
-    return mix(color, ${glslColor(SOOT)}, soot * amount);
+    float eaves = 1.0 - 0.7 * clamp((top - height) / 6.0, 0.0, 1.0);
+    float foot = 1.0 - clamp((height - ground) / (0.5 + 1.3 * worn.g), 0.0, 1.0);
+    // Under running water the dirt of the runs does not show: the wet is what is dark there.
+    float soot = max(clamp((worn.g - 0.42) * 2.2, 0.0, 1.0) * (1.0 - uWetness) * eaves * ${glsl(RUN_STRENGTH)}, foot * ${glsl(FOOT_STRENGTH)});
+    return mix(color * (1.0 + (worn.r - 0.5) * ${glsl(PATCH_SWING)} * amount), ${glslColor(SOOT)}, soot * amount);
+  }
+  /** Over 0 where a wall's plaster has gone. In a branch, so 'pixel' names the mip level. */
+  float plasterGone(vec2 at, float pixel) {
+    return textureLod(uSurfaceWear, at * ${glsl(1 / PLASTER_TILE)}, max(0.0, log2(pixel * ${glsl(1 / PLASTER_TEXEL)}))).b - 0.77;
   }
 `;
 
@@ -79,7 +88,8 @@ float wearNoise(vec2 p) {
 `;
 
 const ITEM_VERTEX = `
-{
+vWear = vec4(0.0);
+if (uWearPlain < 0.5) {
   vec3 wearOrigin = vec3(0.0);
   vec3 wearLocal = transformed;
   vec4 wearWorld = vec4(transformed, 1.0);
@@ -97,23 +107,15 @@ const ITEM_VERTEX = `
 `;
 
 const ITEM_FRAGMENT = `
-{
-  float wearPixel = length(fwidth(vWear.xyz));
-  float broad = 0.5;
-  float fine = 0.5;
-  if (uWearPlain < 0.5 && wearPixel < 0.5) {
-    // Seen slantwise, so that every side of a box and its top get a pattern, and drawn out
-    // downwards, the way dirt runs.
-    vec2 at = vec2(vWear.x * 0.8 + vWear.z * 0.6, vWear.y * 0.45 - vWear.x * 0.6 + vWear.z * 0.8);
-    broad = mix(broad, wearNoise(at * 3.4 + 31.0), 1.0 - smoothstep(0.15, 0.5, wearPixel));
-    fine = mix(fine, wearNoise(at * 17.0 + 7.0), 1.0 - smoothstep(0.02, 0.08, wearPixel));
-  }
+if (uWearPlain < 0.5) {
+  // Seen slantwise, so that every side of a box and its top get a pattern, and drawn out
+  // downwards, the way dirt runs.
+  float dirty = texture2D(uSurfaceWear, vec2(vWear.x * 0.8 + vWear.z * 0.6, vWear.y * 0.45 - vWear.x * 0.6 + vWear.z * 0.8) * ${glsl(1 / PROP_TILE)}).a;
   float pale = smoothstep(0.06, 0.3, dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
-  vec3 dirt = mix(${glslColor(DUST)}, ${glslColor(SOOT)}, pale);
-  float dust = 0.05 + 0.45 * smoothstep(0.35, 0.8, broad * 0.65 + fine * 0.35);
-  dust += 0.3 * (1.0 - smoothstep(0.0, 0.25 + 0.5 * broad, vWear.y - uWearFoot));
-  diffuseColor.rgb = mix(diffuseColor.rgb, dirt, min(dust, 0.6) * vWear.w);
-  diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(RUST)}, smoothstep(0.58, 0.72, broad * 0.5 + fine * 0.5) * uWearRust * vWear.w);
+  float dust = 0.02 + 0.22 * smoothstep(0.35, 0.8, dirty) + 0.14 * (1.0 - smoothstep(0.0, 0.5, vWear.y - uWearFoot));
+  // Rain washes the dust off: a dusty bin in a soaked street looked to stand indoors.
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(${glslColor(DUST)}, ${glslColor(SOOT)}, pale), dust * vWear.w * (1.0 - 0.7 * uWearWet));
+  diffuseColor.rgb = mix(diffuseColor.rgb, ${glslColor(RUST)}, smoothstep(0.62, 0.78, dirty) * uWearRust * 0.6 * vWear.w);
 }
 `;
 
@@ -132,14 +134,18 @@ export interface WearOptions {
   fixed?: boolean;
 }
 
-/** Wears a prop's material, after whatever it already does before compiling. All worn
- * materials are one program: how they differ is in uniforms. */
+/** Wears a prop's material, after whatever it already does before compiling, and has it get wet:
+ * what stands out in the dirt stands out in the rain. All worn materials are one program: how
+ * they differ is in uniforms. */
 export function withWear<T extends THREE.MeshStandardMaterial>(material: T, { foot, rust = 0, fixed = false }: WearOptions = {}): T {
+  rainedOn(material);
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
   const uniforms = {
     // By a name of its own: a material with a hook of its own is not given uMatteShading.
     uWearPlain: MATTE_UNIFORMS.uMatteShading,
+    uWearWet: WET_UNIFORMS.uWetness,
+    uSurfaceWear: surfaceWearUniform(),
     uWearFoot: { value: fixed ? NO_FOOT : foot ?? NO_FOOT },
     uWearRust: { value: rust },
     uWearFixed: { value: fixed ? 1 : 0 },
@@ -148,10 +154,10 @@ export function withWear<T extends THREE.MeshStandardMaterial>(material: T, { fo
     before(shader, renderer);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec4 vWear;\nuniform float uWearFixed;\n${ITEM_NOISE_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec4 vWear;\nuniform float uWearPlain;\nuniform float uWearFixed;\n${ITEM_NOISE_GLSL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${ITEM_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec4 vWear;\nuniform float uWearPlain;\nuniform float uWearFoot;\nuniform float uWearRust;\n${ITEM_NOISE_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec4 vWear;\nuniform float uWearPlain;\nuniform float uWearFoot;\nuniform float uWearRust;\nuniform float uWearWet;\nuniform sampler2D uSurfaceWear;`)
       // After the vertex and instance colours, which the dirt lies on.
       .replace('#include <color_fragment>', `#include <color_fragment>\n${ITEM_FRAGMENT}`);
   };

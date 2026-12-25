@@ -90,7 +90,7 @@ const ROOF_FRAGMENT = `
       stain = roofNoise(vec2(along * 0.3, upSlope * 0.5));
       tint += (stain - 0.5) * 0.3;
     }
-    diffuseColor.rgb = mix(diffuseColor.rgb * tint, ROOF_MOSS, 0.24 * smoothstep(0.6, 0.95, 1.0 - stain) * step(0.001, stain));
+    diffuseColor.rgb = mix(diffuseColor.rgb * tint, ROOF_MOSS, 0.12 * smoothstep(0.6, 0.95, 1.0 - stain) * step(0.001, stain));
   }
 }
 `;
