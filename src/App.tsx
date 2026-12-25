@@ -42,7 +42,8 @@ import { TimeOfDayBar } from '@/ui/components/TimeOfDayBar';
 const OverMap = lazy(async () => ({ default: (await import('@/ui/components/OverMap')).OverMap }));
 const BusOverMap = lazy(async () => ({ default: (await import('@/ui/components/BusOverMap')).BusOverMap }));
 import type { LngLat, LocalPoint } from '@/world/types';
-import { OPENING_RIDE, START_LOCATION, START_PLACE, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
+import { START_LOCATION, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
+import { firstPlace, prefetchIntroArea } from '@/game/firstArea';
 import { AT_HOME, WORLD_ORIGIN, isFarFrom } from '@/game/worldOrigin';
 import { lngLatToLocal } from '@/world/geo';
 import { isTap } from '@/ui/tap';
@@ -158,6 +159,8 @@ const FOOT_INTERACT_LABEL = HORSE_ENABLED ? 'ENTER CAR / MOUNT HORSE' : 'ENTER C
  * past the frame or two it takes, and short of leaving a player looking at a film with no
  * start screen on it. */
 const RESUME_TRIES = 20;
+/** How long the title's world has stood before the intro's is downloaded behind it. */
+const INTRO_PREFETCH_DELAY_MS = 1_500;
 const RESUME_RETRY_MS = 250;
 
 const STORY_PROJECTS: readonly StoryProject[] = [terminalVelocityOpeningProject as unknown as StoryProject];
@@ -773,12 +776,7 @@ export default function App() {
       // The intro is NEW GAME's: held back for the title screen, and for a load's resume,
       // which goes straight to the saved place. Only START OVER's reload boards it at once.
       deferOpeningRide: !straightToIntroRef.current,
-      // The title opens on open grass. The intro's own page starts where its bus leaves, but
-      // a room rides no bus, and everyone in it starts at the one place. A load's resume
-      // starts where it was saved: from the origin, all of Nacka was built behind the
-      // curtain only to be thrown away for the saved place's own world.
-      startPlace: resumePlaceRef.current ?? (!AT_HOME ? undefined
-        : straightToIntroRef.current && !multiplayerSessionRef.current ? OPENING_RIDE.from : START_PLACE),
+      startPlace: firstPlace(resumePlaceRef.current, straightToIntroRef.current, multiplayerSessionRef.current !== null),
     });
     runtimeRef.current = runtime;
     runtime.setEnterButton(enterButtonRef.current);
@@ -1499,6 +1497,13 @@ export default function App() {
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
   const onTitle = titleOpen && !resume;
+  // Once the title's own world stands, so as not to share the line with it.
+  const introAhead = onTitle && worldShown && AT_HOME && !multiplayerRoom;
+  useEffect(() => {
+    if (!introAhead) return;
+    const timer = window.setTimeout(() => { void prefetchIntroArea(); }, INTRO_PREFETCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [introAhead]);
   useEffect(() => { phoneOpenRef.current = phoneOpen; }, [phoneOpen]);
   useEffect(() => { inspectorEnabledRef.current = inspectorEnabled; }, [inspectorEnabled]);
   useEffect(() => { inPlayRef.current = !onTitle && !openingHeld; }, [onTitle, openingHeld]);

@@ -526,13 +526,21 @@ describe('terrain settings', () => {
     expect(loadRenderOptions(stored({ ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'high'), revision: 6 })).antialias).toBe('msaa4');
   });
 
-  it('has automatic quality on by default, for a stored payload from before it too, and keeps it off once chosen', () => {
-    expect(DEFAULT_RENDER_OPTIONS.autoQuality).toBe(true);
-    expect(normalizeRenderOptions({ quality: 'high' }).autoQuality).toBe(true);
-    const off = normalizeRenderOptions({ ...DEFAULT_RENDER_OPTIONS, autoQuality: false });
-    expect(off.autoQuality).toBe(false);
-    expect(applyQualityPreset(off, 'high').autoQuality).toBe(false);
-    expect(matchesQualityPreset(off)).toBe(true);
+  it('has automatic quality off by default, and keeps it on once chosen', () => {
+    expect(DEFAULT_RENDER_OPTIONS.autoQuality).toBe(false);
+    expect(normalizeRenderOptions({ quality: 'high' }).autoQuality).toBe(false);
+    const on = normalizeRenderOptions({ ...DEFAULT_RENDER_OPTIONS, autoQuality: true });
+    expect(on.autoQuality).toBe(true);
+    expect(applyQualityPreset(on, 'high').autoQuality).toBe(true);
+    expect(matchesQualityPreset(on)).toBe(true);
+  });
+
+  it('reads automatic quality stored on before revision 11, its default then, as off', () => {
+    const load = (revision: number) => loadRenderOptions({
+      getItem: () => JSON.stringify({ ...DEFAULT_RENDER_OPTIONS, autoQuality: true, revision }),
+    });
+    expect(load(10).autoQuality).toBe(false);
+    expect(load(11).autoQuality).toBe(true);
   });
 
   it('draws fewer PS2 lines and moves the shadows less often as the budget falls', () => {

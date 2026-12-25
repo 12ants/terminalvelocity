@@ -10,11 +10,14 @@ export type VectorTileDecodeRequest =
     tiles: TileBytes[];
     origin: LngLat;
     clipArea?: BuildingClipArea;
+    whole?: boolean;
   }
   | {
     kind: 'parseAreaJson';
     id: number;
     bytes: ArrayBuffer;
+    /** Answered in one piece: a head with everything in it and no parts. */
+    whole?: boolean;
   }
   /** The last part is in: send the next. Asked for one at a time, so they never pile up into
    * the one long task they were split out of. */

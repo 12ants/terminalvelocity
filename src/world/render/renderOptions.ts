@@ -198,7 +198,7 @@ const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: 
  * 2026-12-09: every surface is cut onto the grid's triangles, and on the nested 16/32 m grid
  * that cutting was much of a load, for hills a car hardly tells apart). */
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
-  quality: 'balanced', autoQuality: true, ground: true, parks: true, water: true,
+  quality: 'balanced', autoQuality: false, ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
   grass: false, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
@@ -296,8 +296,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   stays.
  * - Before 10: every mapped way was laid (until 2026-12-23), so a stored 'all' is read as
  *   today's default, which leaves the walking paths out.
+ * - Before 11: automatic quality was on by default (2026-12-23 to 2026-12-25), so one stored
+ *   on is read as off, today's default.
  */
-export const RENDER_OPTIONS_REVISION = 10;
+export const RENDER_OPTIONS_REVISION = 11;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -335,6 +337,7 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     if (revision < 10 && options.world.roads === 'all') {
       options.world = { ...options.world, roads: DEFAULT_WORLD_GENERATION.roads };
     }
+    if (revision < 11) options.autoQuality = DEFAULT_RENDER_OPTIONS.autoQuality;
     return options;
   } catch {
     return { ...DEFAULT_RENDER_OPTIONS };

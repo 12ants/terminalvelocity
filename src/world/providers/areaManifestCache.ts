@@ -12,6 +12,7 @@
  */
 import type { LngLat, WorldData } from '@/world/types';
 import { publicAssetUrl } from './publicUrl';
+import { unpackArea } from './areaPacking';
 import { vectorTileDecodeClient } from './vectorTileDecodeClient';
 
 interface AreaManifestEntry {
@@ -32,6 +33,8 @@ interface AreaManifest {
   entries: AreaManifestEntry[];
   /** Absent from a manifest written before the ground was precomputed. */
   grounds?: GroundManifestEntry[];
+  /** The area files a first load reads (startPreloadScript in build-meta.ts). */
+  starts?: { title: string; intro: string };
 }
 
 const MANIFEST_URL = publicAssetUrl('worldcache/areas/manifest.json');
@@ -64,7 +67,30 @@ function originsMatch(a: LngLat, b: LngLat): boolean {
   return Math.abs(a.lng - b.lng) < 1e-9 && Math.abs(a.lat - b.lat) < 1e-9;
 }
 
+/** The area being read ahead of the load that will ask for it, until one asks for any. */
+let started: { key: string; origin: LngLat; area: Promise<WorldData | null> } | null = null;
+
+/** Reads an area before the runtime is there to ask for it (firstArea.ts). */
+export function startPrecomputedArea(key: string, origin: LngLat): void {
+  started = { key, origin, area: readPrecomputedArea(key, origin, new AbortController().signal) };
+}
+
 export async function lookupPrecomputedArea(
+  key: string,
+  origin: LngLat,
+  signal: AbortSignal,
+): Promise<WorldData | null> {
+  const ahead = started;
+  started = null;
+  if (ahead?.key === key && originsMatch(ahead.origin, origin)) {
+    const area = await ahead.area;
+    // A start that failed is asked for again, as a load with none would.
+    if (area) return signal.aborted ? null : area;
+  }
+  return readPrecomputedArea(key, origin, signal);
+}
+
+async function readPrecomputedArea(
   key: string,
   origin: LngLat,
   signal: AbortSignal,
@@ -81,7 +107,7 @@ export async function lookupPrecomputedArea(
       const bytes = await response.arrayBuffer();
       return await vectorTileDecodeClient.parseAreaJson(bytes, signal);
     }
-    return await response.json() as WorldData;
+    return unpackArea(await response.json() as object) as WorldData;
   } catch {
     return null;
   }
@@ -90,4 +116,5 @@ export async function lookupPrecomputedArea(
 /** Test/teardown hook only, same contract as resetTileSource. */
 export function resetAreaManifestCache(): void {
   manifestPromise = null;
+  started = null;
 }

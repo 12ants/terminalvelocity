@@ -223,6 +223,32 @@ describe('Three.js world geometry', () => {
       expect(worldRoots(scene)).toEqual([staged]);
     });
 
+    it('leaves the car parks empty while their cars are held, and fills them when let go', () => {
+      const lot = (): WorldData => ({
+        ...worldData('maplibre'), buildings: [],
+        roads: [{ id: 'street', kind: 'residential', width: 6, points: [{ x: -60, z: 40 }, { x: 60, z: 40 }] }],
+        parks: [{ id: 'lot', kind: 'parking', rings: [closedRing([{ x: -20, z: -12 }, { x: 20, z: -12 }, { x: 20, z: 12 }, { x: -20, z: 12 }])] }],
+      });
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      const solid = () => world.getProps().filter((prop) => prop.id.startsWith('parked-car:')).length;
+      world.setParkedCarsHeld(true);
+      world.replace(lot());
+      expect(scene.getObjectByName('world:parked-cars')).toBeUndefined();
+      expect(solid()).toBe(0);
+      const before = world.revision();
+      world.setParkedCarsHeld(false);
+      const bodies = scene.getObjectByName('world:parked-cars:body') as THREE.InstancedMesh;
+      expect(bodies.count).toBeGreaterThan(0);
+      expect(solid()).toBe(bodies.count);
+      expect(world.revision()).toBeGreaterThan(before);
+
+      // As a world built with nothing held stands them.
+      const plain = new THREE.Scene();
+      createThreeWorld(plain).replace(lot());
+      expect((plain.getObjectByName('world:parked-cars:body') as THREE.InstancedMesh).count).toBe(bodies.count);
+    });
+
     it('puts a previewed world\'s woods in ahead of its buildings and street, up to the player until the near trees are in', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
