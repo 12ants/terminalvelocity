@@ -62,3 +62,6 @@ moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
   last hint shown was `E · STEP OUT`.
 - **The three touch layouts in `hud-mobile.spec.ts` fail (seen 2026-12-25).** They go to `/` and
   look for the Menu button, which waits behind the title screen. They need to get past it first.
+- `e2e/teleport-ground-first.spec.ts` fails, on main too (seen 2026-12-25): the feet stand
+  at the same height (52.17 m) before and after the new ground goes in at Ryssbergen South,
+  where the spec expects at least half a metre between them.

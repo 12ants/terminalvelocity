@@ -21,7 +21,7 @@ Part of the [progress folder](README.md).
   every frame, and does what E does.
 - The forest rave invite is switched off for now (`FOREST_RAVE_ENABLED`); the bonfire camp
   still stands.
-- The game opens on a bus ride: Saltsjöbadsleden to Ryssbergen South, routed at startup
+- The game opens on a bus ride across Djurgården, Isbladskärret to Rosendal, routed at startup
   from live road data (`OPENING_RIDE` in `config.ts`), watched on the cinematic camera
   until the first press. Press **B** to get off anywhere along it.
 - Walk up the aisle to the driver and **E · TALK TO DRIVER** opens a conversation: "hey
