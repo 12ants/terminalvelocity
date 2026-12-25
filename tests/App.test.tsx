@@ -11,7 +11,7 @@ import { createTerminalVelocityRuntime } from '@/game/terminalVelocityRuntime';
 import { BALL, PLAYER_FORMS } from '@/game/gameplayConfig';
 import { START_LOCATION, START_PLACE } from '@/game/config';
 import maplibregl from 'maplibre-gl';
-import { USER_SETTINGS_STORAGE_KEY } from '@/game/userSettings';
+import { loadUserSettings, USER_SETTINGS_STORAGE_KEY } from '@/game/userSettings';
 import { markStraightToIntro } from '@/game/titleScreen';
 import { QUALITY_PRESETS, RENDER_OPTIONS_STORAGE_KEY } from '@/world/render/renderOptions';
 import {
@@ -152,6 +152,7 @@ const runtime = {
 };
 
 const combatSounds = { play: vi.fn(), setEnabled: vi.fn(), unlock: vi.fn(), dispose: vi.fn() };
+
 vi.mock('@/game/audio/combatSounds', () => ({ createCombatSounds: () => combatSounds }));
 
 vi.mock('@/game/terminalVelocityRuntime', () => ({
@@ -1345,6 +1346,27 @@ describe('App', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Pull out phone' }));
     expect(screen.queryByRole('dialog', { name: 'Inventory' })).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Mobile phone' })).toBeInTheDocument();
+  });
+
+  it('puts a quick button on screen from the menu, works it, and remembers it', () => {
+    render(<App />);
+    act(() => { captured.onMode?.('foot'); });
+    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'On-screen buttons' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Headlights' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Inspect world' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Inventory' }));
+    const quick = () => within(screen.getByRole('group', { name: 'Quick menu' }));
+    // Nothing to light on foot.
+    expect(quick().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Inspect world']);
+    fireEvent.click(quick().getByRole('button', { name: 'Inspect world' }));
+    expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(true);
+    act(() => { captured.onMode?.('car'); });
+    fireEvent.click(quick().getByRole('button', { name: 'Headlights' }));
+    expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(1);
+
+    fireEvent(window, new Event('pagehide'));
+    expect(loadUserSettings(localStorage).quickMenu).toEqual(['headlights', 'inspect']);
   });
 
   it('starts the runtime from the saved inventory, and saves what it reports', () => {

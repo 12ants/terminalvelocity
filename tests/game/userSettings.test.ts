@@ -30,6 +30,7 @@ describe('user settings', () => {
       showNearby: false,
       showSmsToast: true,
       enemies: true,
+      quickMenu: ['map', 'radio'] as const,
       soundEffects: false,
       showDevPerf: true,
       showDevLog: true,
@@ -40,6 +41,14 @@ describe('user settings', () => {
     saveUserSettings(storage, settings);
     expect(loadUserSettings(storage)).toEqual(settings);
     expect(storage.store.has(USER_SETTINGS_STORAGE_KEY)).toBe(true);
+  });
+
+  it('keeps the chosen quick buttons, less any it has no button for', () => {
+    expect(normalizeUserSettings({}).quickMenu).toEqual(['inventory']);
+    expect(normalizeUserSettings({ quickMenu: 'map' }).quickMenu).toEqual(['inventory']);
+    // None at all is a choice, not a missing one.
+    expect(normalizeUserSettings({ quickMenu: [] }).quickMenu).toEqual([]);
+    expect(normalizeUserSettings({ quickMenu: ['radio', 'jetpack', 'map', 'map'] }).quickMenu).toEqual(['map', 'radio']);
   });
 
   it('keeps enemies off until the player switches them on', () => {

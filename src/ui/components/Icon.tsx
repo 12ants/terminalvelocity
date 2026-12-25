@@ -50,6 +50,9 @@ const PATHS = {
   backpack: 'M7 8V6a5 5 0 0 1 10 0v2M5 8h14a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1zM9 13h6',
   building: 'M4 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M14 10h5a1 1 0 0 1 1 1v10M2 21h20M7.5 8h2M7.5 12h2M7.5 16h2M16.5 14h1M16.5 17h1',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.5h.01',
+  flashlight: 'M7 3h10v4l-2.5 4v9a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-9L7 7zM7 7h10M12 13.5v2',
+  // A lamp from the side, its beam going left, as on a dashboard.
+  headlights: 'M13 5h1.5a7 7 0 0 1 0 14H13a22 22 0 0 0 0-14zM9 6.5 3 8M9.5 12H3M9 17.5 3 16',
   gps: 'M12 2v3M12 19v3M2 12h3M19 12h3M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 12h.01',
 } as const;
 

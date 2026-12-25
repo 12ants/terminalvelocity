@@ -31,6 +31,8 @@ function renderMenu(overrides: Partial<Parameters<typeof GameMenu>[0]> = {}) {
     onLoadGame: vi.fn(),
     autosave: null,
     onLoadAutosave: vi.fn(),
+    quickMenu: ['inventory'],
+    onQuickMenu: vi.fn(),
     onSettings: vi.fn(), onSpeedTest: vi.fn(),
     onRestart: vi.fn(),
     multiplayer: {
@@ -173,5 +175,20 @@ describe('GameMenu multiplayer', () => {
     expect(chat).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
     expect(onLeave).toHaveBeenCalled();
+  });
+});
+
+describe('GameMenu on-screen buttons', () => {
+  it('switches each one on and off, and keeps the phone ones to itself until it is found', () => {
+    const onQuickMenu = vi.fn();
+    renderMenu({ onQuickMenu });
+    fireEvent.click(screen.getByRole('button', { name: 'On-screen buttons' }));
+    const section = screen.getByRole('group', { name: 'On-screen buttons' });
+    expect(within(section).getByRole('switch', { name: 'Inventory' })).toBeChecked();
+    fireEvent.click(within(section).getByRole('switch', { name: 'Inventory' }));
+    expect(onQuickMenu).toHaveBeenLastCalledWith('inventory', false);
+    fireEvent.click(within(section).getByRole('switch', { name: 'Map' }));
+    expect(onQuickMenu).toHaveBeenLastCalledWith('map', true);
+    expect(within(section).queryByRole('switch', { name: 'Flashlight' })).toBeNull();
   });
 });

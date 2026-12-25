@@ -17,6 +17,8 @@ import { createRadio, type Radio } from '@/game/audio/radio';
 import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel, type RadioStationId } from '@/game/audio/radioStations';
 import { createCombatSounds, type CombatSounds } from '@/game/audio/combatSounds';
 import { loadInventory, saveInventory } from '@/game/inventory/inventorySave';
+import { withQuickMenuEntry } from '@/game/quickMenu';
+import { QuickMenu, type QuickActions } from '@/ui/components/QuickMenu';
 import { InventoryPanel } from '@/ui/components/InventoryPanel';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { Icon } from '@/ui/components/Icon';
@@ -1451,6 +1453,25 @@ export default function App() {
     onAutoDrive: () => handleAutoDriveAction(),
     onRadio: toggleRadio,
   }), [cycleCamera, handleAutoDriveAction, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies, toggleRadio]);
+  /** The same again for the buttons the player keeps on screen (quickMenu.ts). */
+  const inVehicle = mode === 'car' || mode === 'vehicle';
+  const quickActions: QuickActions = {
+    inventory: { onPress: (button) => toggleOverlay('inventory', button), expanded: activeOverlay === 'inventory' },
+    map: { onPress: openMap },
+    vehicles: { onPress: (button) => toggleOverlay('vehicles', button), expanded: activeOverlay === 'vehicles' },
+    phone: hasPhone
+      ? { onPress: () => { closeOverlay(); setPhoneOpen((open) => !open); }, expanded: phoneOpen, waiting: unreadCount(inbox) }
+      : null,
+    flashlight: hasPhone ? { onPress: () => setFlashlight((on) => !on), pressed: flashlight } : null,
+    camera: { onPress: cycleCamera },
+    radio: { onPress: toggleRadio, pressed: radioOn },
+    headlights: inVehicle ? { onPress: () => runtimeRef.current?.toggleHeadlights(), pressed: headlightsOn } : null,
+    autodrive: inVehicle || mode === 'horse' ? { onPress: handleAutoDriveAction, pressed: autoDriveOn } : null,
+    bus: { onPress: handleBusAction, pressed: mode === 'bus' },
+    random: { onPress: spawnRandomPlace },
+    inspect: { onPress: () => setInspectorEnabled((enabled) => !enabled), pressed: inspectorEnabled },
+    settings: { onPress: (button) => toggleOverlay('world', button), expanded: activeOverlay === 'world' },
+  };
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
   const onTitle = titleOpen && !resume;
@@ -1622,17 +1643,6 @@ export default function App() {
         {openingHeld || onTitle ? null : (
           <>
             <button
-              type="button"
-              className="corner-button corner-inventory"
-              aria-label="Inventory"
-              aria-expanded={activeOverlay === 'inventory'}
-              aria-keyshortcuts="I"
-              title="Inventory (I)"
-              onClick={(event) => toggleOverlay('inventory', event.currentTarget)}
-            >
-              <Icon name="backpack" size={19} />
-            </button>
-            <button
               ref={menuButtonRef}
               type="button"
               className="corner-button corner-menu"
@@ -1647,6 +1657,7 @@ export default function App() {
           </>
         )}
       </div>
+      {openingHeld || onTitle ? null : <QuickMenu shown={settings.quickMenu} actions={quickActions} />}
       {onTitle && activeOverlay !== 'world' && !titleMapOpen ? (
         <TitleScreen
           ready={openingHeld || worldShown}
@@ -2078,6 +2089,8 @@ export default function App() {
           onLoadGame={loadGame}
           autosave={autosave}
           onLoadAutosave={loadAutosaveGame}
+          quickMenu={settings.quickMenu}
+          onQuickMenu={(id, shown) => updateSettings({ quickMenu: withQuickMenuEntry(settings.quickMenu, id, shown) })}
           onSettings={() => openOverlay('world', menuButtonRef.current)}
           onSpeedTest={() => { closeOverlay(); setSpeedTestOpen(true); }}
           onDevTools={devMode ? () => openOverlay('dev', menuButtonRef.current) : undefined}
