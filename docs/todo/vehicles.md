@@ -23,6 +23,12 @@ a `logs/` entry.
 - A parked car that streams out and back has its first tank again.
 - Auto drive does not look at the gauge before it sets off.
 
+## Tire tracks (2026-12-25)
+
+- None over a pavement: its raised slab hides them, as the physics ground has no kerbs.
+- None from the bus or from other players' vehicles, which have no simulated wheels here.
+- How dark, how long (90 s) and what they cost want a look on a phone.
+
 ## Ambient parked cars
 
 - **The car-park box cars are not drivable.** The `world:parked-cars` instances
