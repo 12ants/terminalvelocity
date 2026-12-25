@@ -267,7 +267,7 @@ const LAMP_BODY_LIGHT_GLSL = `
  * spot on the grass. Not physics, a grade: the pool keeps its shape across the kerb and
  * loses the glare.
  */
-const LAMP_POOL_GROUND_RESPONSE = 0.5;
+export const LAMP_POOL_GROUND_RESPONSE = 0.5;
 
 /** Added to a MeshStandardMaterial's or a MeshLambertMaterial's diffuse right after Three's
  * own lights, in the same Lambert normalisation, so a verge under a lamp takes the same pool

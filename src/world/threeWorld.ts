@@ -4763,7 +4763,7 @@ export function createThreeWorld(
             continue;
           }
         }
-        const material = getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, inTube, effective.celShaded);
+        const material = getOrCreateRoadMaterial(ROAD_PAINT_KIND, staging.roadMaterials, elevated, inTube, effective.celShaded, groundBlend);
         for (const mesh of yield* tiledMeshesJob(
           geometry,
           material,
