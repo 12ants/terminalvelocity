@@ -1,7 +1,7 @@
 # The clouds throw shadows
 
 Date: 2026-12-25
-Branch: `claude/project-thread-baatgp` (open)
+Branch: `claude/project-thread-baatgp` (merged to `main`)
 Worktree: none (in place)
 
 ## Scope
@@ -47,4 +47,18 @@ against 91.2 ms a frame in the PS2 look with automatic quality (Slussen), 263 ms
 without them (Djurgården). Software pays far more for a texture fetch than a GPU does.
 Not measured on a phone.
 
-VERIFICATION
+The most textures one shader now reads is 12 (the ground at night), of the 16 a phone has.
+
+With `main` of the same evening merged in:
+
+```
+eslint         # 0 errors
+pnpm typecheck # clean
+pnpm test      # 432 files, 4829 tests, 3 skipped
+playwright --grep @lean  # 12 specs, in two shards
+```
+
+## Follow-ups
+
+- Measure on a phone; a switch in the settings if it shows.
+- The materials left in the sun (above), in `docs/todo/rendering.md`.
