@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 import { CLOUD_HEIGHT, CLOUD_TILE, COVER_SOFTNESS, CURVATURE, FAIR_COVER_EDGE, cloudDrift, cloudEdge, getCloudTexture } from './clouds';
 import { DEPTH_BIAS, withLogDepthBias } from './depthBias';
+import { CLOUD_SHADOW_UNIFORMS, cloudShadowPars } from './cloudShadow';
 import type { SceneLighting } from './shaderLighting';
 import { getGrassNormalMap } from './grassTexture';
 import { sceneLighting } from './timeOfDay';
@@ -289,6 +290,7 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
     shader.uniforms.uRainfall = WET_UNIFORMS.uRainfall;
     shader.uniforms.uRainClock = WET_UNIFORMS.uRainClock;
     shader.uniforms.uWetPlain = WET_UNIFORMS.uWetPlain;
+    Object.assign(shader.uniforms, CLOUD_SHADOW_UNIFORMS);
     shader.uniforms.uWaterCloudMap = { value: getCloudTexture() };
     shader.vertexShader = withLogDepthBias(shader.vertexShader, DEPTH_BIAS.surface)
       .replace('void main() {', 'varying float vWaterFacing;\nvarying vec2 vWaterWorld;\nvoid main() {')
@@ -302,7 +304,7 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
     shader.fragmentShader = shader.fragmentShader
       .replace(
         'void main() {',
-        'uniform float uWaterTime;\nuniform vec3 uWaterHorizon;\nuniform vec3 uWaterZenith;\nuniform vec3 uWaterCloud;\nuniform vec4 uWaterCloudDrift;\nuniform float uWaterCloudEdge;\nuniform sampler2D uWaterCloudMap;\nvarying float vWaterFacing;\nvarying vec2 vWaterWorld;\nuniform float uWetPlain;\n' + `${RAIN_RINGS_GLSL}\nvoid main() {`,
+        'uniform float uWaterTime;\nuniform vec3 uWaterHorizon;\nuniform vec3 uWaterZenith;\nuniform vec3 uWaterCloud;\nuniform vec4 uWaterCloudDrift;\nuniform float uWaterCloudEdge;\nuniform sampler2D uWaterCloudMap;\nvarying float vWaterFacing;\nvarying vec2 vWaterWorld;\nuniform float uWetPlain;\n' + `${RAIN_RINGS_GLSL}${cloudShadowPars('vec3( vWaterWorld.x, 0.0, vWaterWorld.y )')}\nvoid main() {`,
       )
       .replace('#include <normal_fragment_maps>', WATER_NORMAL_CHUNK)
       // Opacity still follows the view angle per vertex, which is only defensible because

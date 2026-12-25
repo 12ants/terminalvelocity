@@ -24,6 +24,7 @@ import {
   lampStrike,
   type LampLightBinding,
 } from '@/world/props/lampLightMap';
+import { CLOUD_SHADOW_UNIFORMS, cloudShadowPars } from './cloudShadow';
 import { MATTE_UNIFORMS } from './matteShading';
 import { SPOT_FACING_GLSL } from './unlitLights';
 import { WET_GLOSS, WET_PARS_GLSL, WET_SURFACE_GLSL, WET_UNIFORMS } from './wetness';
@@ -302,6 +303,9 @@ const WET_COLOR_FRAGMENT = `
 `;
 const SURFACE_SETUP_HOOK = /#include <lights_(physical|lambert)_fragment>/;
 
+/** Three's own materials know where they are only in camera space. */
+const CLOUD_SHADOW_PARS = cloudShadowPars('lampWorldPosition( - vViewPosition )');
+
 const STANDARD_PARS_HOOK = '#include <common>';
 const STANDARD_LIGHTS_HOOK = '#include <lights_fragment_end>';
 
@@ -327,9 +331,9 @@ export function withLampPools<T extends THREE.MeshStandardMaterial | THREE.MeshL
       || !SURFACE_SETUP_HOOK.test(shader.fragmentShader)) {
       throw new Error('withLampPools needs a fragment shader with the common, material set-up and lights_fragment_end chunks');
     }
-    Object.assign(shader.uniforms, uniforms, MATTE_UNIFORMS, WET_UNIFORMS, own);
+    Object.assign(shader.uniforms, uniforms, MATTE_UNIFORMS, WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, own);
     shader.fragmentShader = shader.fragmentShader
-      .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${WET_PARS_GLSL}  uniform float uWetGloss;\n`)
+      .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${CLOUD_SHADOW_PARS}${WET_PARS_GLSL}  uniform float uWetGloss;\n`)
       .replace(SURFACE_SETUP_HOOK, (chunk) => `${WET_COLOR_FRAGMENT}\n${chunk}`)
       .replace(STANDARD_LIGHTS_HOOK, `${STANDARD_LIGHTS_HOOK}\n${LAMP_POOL_STANDARD_FRAGMENT}`);
   };
@@ -364,12 +368,12 @@ export function rainedOn<T extends THREE.Material>(material: T, shine = 1): T {
 function readBodyLampPools(
   this: THREE.Material, shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string },
 ): void {
-  Object.assign(shader.uniforms, BODY_LAMP_UNIFORMS, MATTE_UNIFORMS, WET_UNIFORMS, {
+  Object.assign(shader.uniforms, BODY_LAMP_UNIFORMS, MATTE_UNIFORMS, WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, {
     uRainedOn: { value: this.userData[RAINED_ON_KEY] ? 1 : 0 },
     uRainShine: { value: this.userData[RAIN_SHINE_KEY] ?? 1 },
   });
   shader.fragmentShader = shader.fragmentShader
-    .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${LAMP_BODY_LIGHT_GLSL}${WET_SURFACE_GLSL}  uniform float uRainedOn;\n  uniform float uRainShine;\n`)
+    .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${CLOUD_SHADOW_PARS}${LAMP_BODY_LIGHT_GLSL}${WET_SURFACE_GLSL}  uniform float uRainedOn;\n  uniform float uRainShine;\n`)
     .replace(SURFACE_SETUP_HOOK, (chunk) => `
   bool rainWet = uWetness * uRainedOn > 0.0;
   if (rainWet) diffuseColor.rgb *= wetBodyTint(transformNormalByInverseViewMatrix(normal, viewMatrix));

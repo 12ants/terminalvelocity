@@ -25,6 +25,7 @@ import * as THREE from 'three';
 
 import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, type LodFadeUniforms } from '@/world/render/lodFade';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
+import { CLOUD_SHADOW_GLSL, CLOUD_SHADOW_UNIFORMS } from '@/world/render/cloudShadow';
 import { WET_SURFACE_GLSL, WET_UNIFORMS, WET_WALL_GLSL } from '@/world/render/wetness';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 import {
@@ -716,7 +717,7 @@ const SKYLINE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}
 
   const float BELT_HALF = ${glsl(ORNAMENT_METRICS.belt / 2)};
   const float FASCIA = ${glsl(SM.fascia)};
@@ -930,7 +931,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}
     } else if (uWetness > 0.0) {
       albedo *= wetBodyTint(vWorldNormal);
     }
-    float shadowMask = uReceiveShadow > 0.5 ? getShadowMask() : 1.0;
+    float shadowMask = (uReceiveShadow > 0.5 ? getShadowMask() : 1.0) * cloudSunlight(lampWorldPosition(vViewPosition));
     // The walls lit as the facades are (shadeSurface, side-lit by FACADE_SUN_RESPONSE); a
     // roof as the near tier's roofs are.
     vec3 color = (roof
@@ -986,6 +987,7 @@ export function createSkylineMaterial(lod: LodFadeUniforms = createLodFadeUnifor
       // the edge reads the one edge.
       ...lod,
       ...WET_UNIFORMS,
+      ...CLOUD_SHADOW_UNIFORMS,
       uSurfaceWear: surfaceWearUniform(),
     },
     vertexColors: true,
