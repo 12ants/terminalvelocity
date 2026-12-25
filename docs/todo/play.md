@@ -117,9 +117,8 @@ a `logs/` entry.
 - Backlog item 15's stable/tranquilizer/horse landed only as pure, unit-tested logic:
   `src/world/procedural/siteStable.ts`,
   `src/game/vehicles/horseBody.ts`, `src/story/storyRuntime.ts`, and
-  `src/story/projects/stable-quest.json`. **The horse half is now wired** — a `horse`
-  `PlayerMode`, `loadHorseModel`, `HORSE_RIG`, mount/dismount, gaits, and a refusal to
-  enter deep water — but gated off behind `HORSE_ENABLED = false`, the same way the car is.
+  `src/story/projects/stable-quest.json`. The horse is in the game and ridden (see
+  [stable and horse](../progress/stable-and-horse.md)).
   Still genuinely unwired: no stable mesh is spawned in the scene, and the quest beats are
   not hooked to real player proximity. `storyRuntime.ts` is also a minimal flag store, not item 11's
   intended runtime, and should be absorbed into a real one when it exists rather than

@@ -1,88 +1,236 @@
 /**
- * The horse: a skinned GLTF model (`src/assets/models/animals/horse.glb`) driven by `horseBody.ts`'s
- * gait/turn state. Loading mirrors `blobModel.ts` — async GLTF decode, caller adds
- * `group` to the scene and drives its transform from the physics-free horse state.
+ * The horse: a skinned mesh with its saddle on (`src/assets/models/animals/horse.glb`, built
+ * by scripts/rig-horse.mjs), posed bone by bone from what horseMotion.ts works out.
  *
- * Unlike the blob asset, `horse.glb` is not Draco-compressed (checked its glTF JSON
- * chunk directly: no `KHR_draco_mesh_compression` in `extensionsUsed`), so no DRACOLoader
- * is wired up here — adding one for an uncompressed asset would just be dead code.
- *
- * The model's raw geometry is authored in centimetres (~183cm tall, feet ~0.8cm above
- * its origin) rather than metres like the rest of this project's assets, hence
- * `HORSE_MODEL_SCALE`. It ships a single animation clip (`horse_A_`) rather than
- * separate idle/walk/trot/canter clips, so playback is driven by scrubbing that one
- * clip's rate with gait speed rather than crossfading between named clips.
+ * The file has no clips. Its bones all stand square to the world in the bind pose, which is
+ * a stride of a gallop, so a bone's rotation here is how far it has turned from that stride.
+ * Legs are solved to their hooves: the shoulder or haunch swings with the reach, and the two
+ * bones under it bend to put the fetlock where the hoof needs it, fore knees forward and
+ * hocks back.
  */
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { gltfLoader } from '@/game/gltfLoaders';
+import {
+  createHorseMotion, createHorsePose, HORSE_LEGS, sampleHorsePose, stepHorseMotion, type HorseMotion,
+  type HorseMotionInput, type HorsePose,
+} from './horseMotion';
 
 const MODEL_URL = new URL('../../assets/models/animals/horse.glb', import.meta.url).href;
 
-/** cm -> m. */
-const HORSE_MODEL_SCALE = 0.01;
-/** The model's feet sit ~0.8cm above its own origin; negligible once scaled to metres,
- * so no vertical correction is applied on top of the uniform scale. */
-const HORSE_MODEL_FOOT_OFFSET_Y = 0;
-
-/** Playback speed of the `horse_A_` clip at a full canter, in cycles/second. Slower
- * gaits scrub the same clip proportionally slower rather than switching clips, since
- * there is only the one. Tuned by ear against `HORSE.gaitSpeedMps.canter`, not derived
- * from the clip's authored stride length (the asset carries no stride-distance data). */
-const CANTER_CYCLES_PER_SECOND = 1.6;
+/** Where the saddle's seat is in the bind pose, metres. */
+const SEAT = new THREE.Vector3(0, 1.425, -0.03);
+/** How much higher the body stands than in the bind pose, whose legs are flung out. */
+const STAND_RISE = 0.04;
+/** How far fore or aft of its joint a fore and a hind hoof stands. */
+const NEUTRAL_REACH = { fore: 0.01, hind: -0.18 } as const;
+/** How much of a hoof's reach the shoulder or haunch swings to help with, radians a metre. */
+const ROOT_SWING = 0.42;
+/** How much longer the neck is let out to graze, as a share of itself. */
+const NECK_LET_OUT = 0.35;
 
 export interface HorseModel {
-  /** Add this to the scene; driven by the caller each frame from `HorseState`. */
+  /** Add this to the scene; driven by the caller each tick from `HorseState`. */
   group: THREE.Group;
-  /** Advances the animation to match `speedMps` (0 = fully paused on its rest frame,
-   * scales up towards `CANTER_CYCLES_PER_SECOND` at full canter speed). */
-  update(dt: number, speedMps: number): void;
+  motion: HorseMotion;
+  /** Moves it on by `dt` and poses it. `slope` is the ground's fall ahead, radians, nose
+   * down positive, so all four feet meet a hill. */
+  update(dt: number, input: HorseMotionInput, clock: number, slope?: number): void;
+  /** The frame a rider is posed in: the horse's own, tipped with the ground under it. */
+  frame: THREE.Object3D;
+  /** The saddle's seat in that frame, as last posed. */
+  seat(out: THREE.Vector3): THREE.Vector3;
   dispose(): void;
 }
 
+interface Leg {
+  root: THREE.Bone;
+  upper: THREE.Bone;
+  lower: THREE.Bone;
+  hoof: THREE.Bone;
+  /** Bind-pose places in the horse's own plane, as (height, forward). */
+  rootAt: THREE.Vector2;
+  jointAt: THREE.Vector2;
+  upperLength: number;
+  lowerLength: number;
+  /** Bind-pose directions, as angles forward of straight up. */
+  upperAngle: number;
+  lowerAngle: number;
+  hoofAngle: number;
+  hoofLength: number;
+  /** The root's turn that brings its pair level: mid-gallop the two elbows, and the two
+   * stifles, are not at quite the same place. */
+  rootRest: number;
+  /** Where the hoof stands, forward of the horse's middle. */
+  neutral: number;
+  fore: boolean;
+}
+
+/** Forward of straight up, 0 to a full turn. Not atan2's own half turn either way: every
+ * bone of a leg points down, right where that jumps, and the middle of a pair either side of
+ * the jump is straight up. */
+const angleOf = (v: { x: number; y: number }) => {
+  const angle = Math.atan2(v.y, v.x);
+  return angle < 0 ? angle + Math.PI * 2 : angle;
+};
+/** Straight down to a hoof from its fetlock when it stands flat, forward of up. */
+const PASTERN_ANGLE = Math.PI - 0.55;
+
+/** Turns `v` (height, forward) forward by `angle`. */
+const turned = (v: THREE.Vector2, angle: number) => {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return new THREE.Vector2(v.x * cos - v.y * sin, v.x * sin + v.y * cos);
+};
+
+/**
+ * The two bones of a leg bent so its end is at `target` from its top: the angles, forward
+ * of up, each points along. `bend` 1 puts the joint between them forward, -1 back. Out of
+ * reach, the leg points straight at it.
+ */
+export function solveLeg(target: { x: number; y: number }, upper: number, lower: number, bend: 1 | -1): { upper: number; lower: number } {
+  const distance = Math.min(upper + lower - 1e-4, Math.max(Math.abs(upper - lower) + 1e-4, Math.hypot(target.x, target.y)));
+  const aim = angleOf(target);
+  const atTop = Math.acos(Math.max(-1, Math.min(1, (upper * upper + distance * distance - lower * lower) / (2 * upper * distance))));
+  // Angles grow forward from up and a leg points down, so the joint is put forward by
+  // turning the upper bone back toward up: less angle.
+  const first = aim - bend * atTop;
+  const joint = { x: Math.cos(first) * upper, y: Math.sin(first) * upper };
+  const end = { x: Math.cos(aim) * distance, y: Math.sin(aim) * distance };
+  return { upper: first, lower: angleOf({ x: end.x - joint.x, y: end.y - joint.y }) };
+}
+
+/** Builds the poser over a loaded horse; apart from the loader so a test can hand it bones. */
+export function createHorseModel(scene: THREE.Object3D): HorseModel {
+  const bone = (name: string): THREE.Bone => {
+    const found = scene.getObjectByName(name);
+    if (!found) throw new Error(`horse.glb has no bone ${name}: rebuild it with scripts/rig-horse.mjs`);
+    return found as THREE.Bone;
+  };
+  // Everything tips with the slope about the ground under it; the group itself is only
+  // ever moved and turned, since its rotation.y is read back as the heading.
+  const tilt = new THREE.Group();
+  tilt.add(scene);
+  const group = new THREE.Group();
+  group.name = 'horse';
+  group.add(tilt);
+
+  group.updateMatrixWorld(true);
+  const inverse = group.matrixWorld.clone().invert();
+  const place = (name: string) => {
+    const at = new THREE.Vector3().setFromMatrixPosition(bone(name).matrixWorld).applyMatrix4(inverse);
+    return new THREE.Vector2(at.y, at.z);
+  };
+  const body = bone('body');
+  const bodyAt = body.position.clone();
+  const neckLow = bone('neckLow');
+  const neckHigh = bone('neckHigh');
+  const head = bone('head');
+  const neckHighAt = neckHigh.position.clone();
+  const headAt = head.position.clone();
+  const ears = [bone('earL'), bone('earR')];
+  const tail = [bone('tail1'), bone('tail2'), bone('tail3')];
+
+  const legs: Leg[] = HORSE_LEGS.map((name) => {
+    const [root, joint, knee, fetlock, tip] = ['root', 'upper', 'lower', 'hoof', 'tip'].map((part) => place(name + part));
+    const upper = knee.clone().sub(joint);
+    const lower = fetlock.clone().sub(knee);
+    const hoof = tip.clone().sub(fetlock);
+    return {
+      root: bone(`${name}root`), upper: bone(`${name}upper`), lower: bone(`${name}lower`), hoof: bone(`${name}hoof`),
+      rootAt: root, jointAt: joint, upperLength: upper.length(), lowerLength: lower.length(),
+      upperAngle: angleOf(upper), lowerAngle: angleOf(lower), hoofAngle: angleOf(hoof), hoofLength: hoof.length(),
+      rootRest: 0, neutral: 0, fore: name.endsWith('F'),
+    };
+  });
+  for (const [a, b] of [[legs[0], legs[1]], [legs[2], legs[3]]]) {
+    const middle = (angleOf(a.jointAt.clone().sub(a.rootAt)) + angleOf(b.jointAt.clone().sub(b.rootAt))) / 2;
+    const forward = (a.jointAt.y + b.jointAt.y) / 2;
+    for (const leg of [a, b]) {
+      leg.rootRest = middle - angleOf(leg.jointAt.clone().sub(leg.rootAt));
+      leg.neutral = forward + (leg.fore ? NEUTRAL_REACH.fore : NEUTRAL_REACH.hind);
+    }
+  }
+
+  const motion = createHorseMotion();
+  const pose = createHorsePose();
+  const bodyMid = new THREE.Vector2(bodyAt.y, bodyAt.z);
+
+  const poseLegs = (from: HorsePose) => {
+    legs.forEach((leg, index) => {
+      const { reach, lift, toe } = from.legs[index];
+      const swing = leg.rootRest + reach * -ROOT_SWING;
+      // The leg's top, carried by the body's rise and tip and then by its own root.
+      const rootAt = turned(leg.rootAt.clone().sub(bodyMid), from.pitch).add(bodyMid);
+      rootAt.x += STAND_RISE + from.rise;
+      const top = turned(leg.jointAt.clone().sub(leg.rootAt), from.pitch + swing).add(rootAt);
+      const flat = PASTERN_ANGLE + toe;
+      // The toe stays where the hoof is; tipping it lifts the fetlock over it.
+      const fetlock = new THREE.Vector2(
+        lift + 0.02 - Math.cos(flat) * leg.hoofLength,
+        leg.neutral + reach + 0.06 - Math.sin(flat) * leg.hoofLength,
+      );
+      const solved = solveLeg(fetlock.sub(top), leg.upperLength, leg.lowerLength, leg.fore ? 1 : -1);
+      const upper = solved.upper - leg.upperAngle;
+      const lower = solved.lower - leg.lowerAngle;
+      leg.root.rotation.x = swing;
+      leg.upper.rotation.x = upper - from.pitch - swing;
+      leg.lower.rotation.x = lower - upper;
+      leg.hoof.rotation.x = flat - leg.hoofAngle - lower;
+    });
+  };
+
+  const apply = (from: HorsePose) => {
+    body.position.set(bodyAt.x, bodyAt.y + STAND_RISE + from.rise, bodyAt.z);
+    body.rotation.set(from.pitch, 0, -from.roll);
+    neckLow.rotation.set(from.neckLow, from.look * 0.45, 0, 'YXZ');
+    neckHigh.rotation.set(from.neckHigh, from.look * 0.3, 0, 'YXZ');
+    head.rotation.set(from.head, from.look * 0.35, 0, 'YXZ');
+    neckHigh.position.copy(neckHighAt).multiplyScalar(1 + from.stretch * NECK_LET_OUT);
+    head.position.copy(headAt).multiplyScalar(1 + from.stretch * NECK_LET_OUT);
+    ears.forEach((ear, index) => { ear.rotation.x = -from.ears[index]; });
+    // Falling away from the dock in a curve, not swung down like a pump handle.
+    tail[0].rotation.set(-from.tail * 0.62, from.tailSwing * 0.5, 0, 'YXZ');
+    tail[1].rotation.set(-from.tail * 0.42, from.tailSwing * 0.7, 0, 'YXZ');
+    tail[2].rotation.set(-from.tail * 0.1, from.tailSwing * 0.9, 0, 'YXZ');
+    poseLegs(from);
+  };
+  apply(sampleHorsePose(motion, 0, pose));
+
+  const seatLocal = SEAT.clone().sub(bodyAt);
+  return {
+    group,
+    frame: tilt,
+    motion,
+    update(dt, input, clock, slope = 0) {
+      stepHorseMotion(motion, input, dt);
+      tilt.rotation.x = slope;
+      apply(sampleHorsePose(motion, clock, pose));
+    },
+    seat(out) {
+      return out.copy(seatLocal).applyQuaternion(body.quaternion).add(body.position);
+    },
+    dispose() {
+      scene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.geometry.dispose();
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) material.dispose();
+        if (object instanceof THREE.SkinnedMesh) object.skeleton.dispose();
+      });
+    },
+  };
+}
+
 export function loadHorseModel(): Promise<HorseModel> {
-  const loader = new GLTFLoader();
-
   return new Promise((resolve, reject) => {
-    loader.load(MODEL_URL, (gltf) => {
-      const model = gltf.scene;
-      model.traverse((object) => {
-        if (object instanceof THREE.Mesh) {
-          object.castShadow = true;
-          object.receiveShadow = true;
-        }
+    gltfLoader().load(MODEL_URL, (gltf) => {
+      gltf.scene.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.castShadow = true;
+        object.receiveShadow = true;
+        // Culled by its bind-pose bounds, a horse with its head down blinks out early.
+        object.frustumCulled = false;
       });
-      model.scale.setScalar(HORSE_MODEL_SCALE);
-      model.position.y = HORSE_MODEL_FOOT_OFFSET_Y;
-
-      const group = new THREE.Group();
-      group.name = 'horse';
-      group.add(model);
-
-      const mixer = new THREE.AnimationMixer(model);
-      const clip = gltf.animations[0] ?? null;
-      const action = clip ? mixer.clipAction(clip) : null;
-      action?.play();
-      // Scrubbed by hand via `update`, not left to run at the clip's authored rate.
-      action?.setEffectiveTimeScale(0);
-
-      const canterSeconds = clip && clip.duration > 0
-        ? clip.duration / CANTER_CYCLES_PER_SECOND
-        : null;
-
-      resolve({
-        group,
-        update(dt, speedMps) {
-          if (!action || !canterSeconds) return;
-          const canterMps = 7.5; // matches HORSE.gaitSpeedMps.canter in gameplayConfig.ts
-          const cyclesPerSecond = (speedMps / canterMps) * (1 / canterSeconds);
-          mixer.update(dt);
-          if (speedMps <= 0) return;
-          action.time = (action.time + dt * cyclesPerSecond * canterSeconds) % action.getClip().duration;
-        },
-        dispose() {
-          mixer.stopAllAction();
-        },
-      });
+      resolve(createHorseModel(gltf.scene));
     }, undefined, (error) => {
       reject(error instanceof Error ? error : new Error(String(error)));
     });

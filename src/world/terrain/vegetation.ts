@@ -41,10 +41,59 @@ export interface TreePlacement {
   yaw: number;
   /** 0..1 position within the foliage palette, so a stand of trees is not one colour. */
   tint: number;
+  /** Grown in a wood, among others: from afar its crown comes down to meet its neighbours'. */
+  stand?: boolean;
   /** The ground's rise a metre along x and along z, for the shade at its roots to lie on.
    * Asked only for the trees near the player; absent, level. */
   slopeX?: number;
   slopeZ?: number;
+  /** The bushes at its foot, asked for with the slope (undergrowthAt). */
+  undergrowth?: readonly Bush[];
+}
+
+export interface Bush {
+  x: number;
+  y: number;
+  z: number;
+  height: number;
+  radius: number;
+  yaw: number;
+  /** 0..1 within the undergrowth's palette. */
+  tint: number;
+}
+
+/** Bushes a tree in a wood may have at its foot, and how likely each is. */
+const BUSHES_PER_TREE = 2;
+const BUSH_SHARE = 0.8;
+
+/**
+ * What grows low between the trunks of a wood. Under pines and birches nothing hides the
+ * ground at eye level, and a wood was poles on a lawn. Placed off its tree, a few metres out
+ * on the tree's own slope, so it takes no look at the ground of its own; `clear` says whether a
+ * spot is off the roads and out of the houses, which only the trunk was tested for.
+ */
+export function undergrowthAt(tree: TreePlacement, clear: (x: number, z: number, radius: number) => boolean): Bush[] {
+  if (!tree.stand) return [];
+  const bushes: Bush[] = [];
+  // Told apart by the tree's place alone, as everything about it is.
+  const column = Math.round(tree.x * 8);
+  const row = Math.round(tree.z * 8);
+  for (let index = 0; index < BUSHES_PER_TREE; index += 1) {
+    const salt = 20 + index * 7;
+    if (cellHash(column, row, salt) >= BUSH_SHARE) continue;
+    const angle = tree.yaw + index * 2.6 + cellHash(column, row, salt + 1);
+    const out = 1.2 + 3 * cellHash(column, row, salt + 2);
+    const x = tree.x + Math.cos(angle) * out;
+    const z = tree.z + Math.sin(angle) * out;
+    const height = 0.4 + 1.1 * cellHash(column, row, salt + 3) ** 2;
+    const radius = height * (0.6 + 0.4 * cellHash(column, row, salt + 4)) + 0.25;
+    if (!clear(x, z, radius)) continue;
+    bushes.push({
+      x, z, y: tree.y + (tree.slopeX ?? 0) * (x - tree.x) + (tree.slopeZ ?? 0) * (z - tree.z),
+      height, radius, yaw: angle * 3, tint: cellHash(column, row, salt + 5),
+    });
+  }
+  return bushes;
 }
 
 interface Species {
@@ -55,11 +104,13 @@ interface Species {
   needleleafShare: number;
   minHeight: number;
   maxHeight: number;
+  /** A closed stand, thicker than the table says (STAND_DENSITY_FACTOR). */
+  stand?: boolean;
 }
 
 const SPECIES: Record<string, Species> = {
-  forest: { density: 90, needleleafShare: 0.78, minHeight: 9, maxHeight: 19 },
-  wood: { density: 90, needleleafShare: 0.7, minHeight: 8, maxHeight: 18 },
+  forest: { density: 90, needleleafShare: 0.78, minHeight: 9, maxHeight: 19, stand: true },
+  wood: { density: 90, needleleafShare: 0.7, minHeight: 8, maxHeight: 18, stand: true },
   scrub: { density: 55, needleleafShare: 0.15, minHeight: 1.6, maxHeight: 3.4 },
   heath: { density: 18, needleleafShare: 0.1, minHeight: 1.2, maxHeight: 2.4 },
   orchard: { density: 70, needleleafShare: 0, minHeight: 3.5, maxHeight: 5.5 },
@@ -82,13 +133,19 @@ const SPECIES: Record<string, Species> = {
 export const MAX_TREE_DENSITY_SCALE = 2;
 
 /**
- * What the table's densities are thinned by, for every kind. The real counts per hectare
- * read as a wall from the ground and put the most instances into every shadow pass; about
- * half still reads as the same wood. It was 0.38 while every tree was drawn at two hundred
- * triangles; since 2026-12-24 they are half that near the player and about ten past it. Taken off `share` rather than the table, so the
- * scatter grid (GRID_SPACING) and the minimum gap between two trunks do not move.
+ * What the table's densities are scaled by, for every kind but a closed stand. The real
+ * counts per hectare read as a wall across a park and put the most instances into every
+ * frame; about half still reads as the same park.
  */
 const TREE_DENSITY_FACTOR = 0.55;
+/**
+ * The same for a wood. At the parks' factor its crowns covered a tenth of the ground, a tree
+ * every fourteen metres with the hillside showing between. A tree every eight closes the view
+ * within a few dozen metres. Affordable since 2026-12-25: only the trees round the player are
+ * drawn in full (nearTrees.ts), where a whole 256 m cell of them was.
+ */
+const STAND_DENSITY_FACTOR = 1.8;
+const densityFactor = (species: Species): number => (species.stand ? STAND_DENSITY_FACTOR : TREE_DENSITY_FACTOR);
 
 /**
  * Each crown's vertical place in its tree, as fractions of the tree's height: a spruce's
@@ -120,7 +177,7 @@ const BUSH_MAX_HEIGHT = 4;
 const WARM_FORMS: ReadonlySet<TreeForm> = new Set(['palm', 'cypress', 'umbrella']);
 
 /** Densest stand any kind can ask for, trees per hectare. */
-const GRID_DENSITY = Math.max(...Object.values(SPECIES).map((species) => species.density))
+const GRID_DENSITY = Math.max(...Object.values(SPECIES).map((species) => species.density * densityFactor(species)))
   * MAX_TREE_DENSITY_SCALE;
 
 /**
@@ -136,7 +193,7 @@ const GRID_SPACING = Math.sqrt(10_000 / GRID_DENSITY);
 /**
  * Share of a cell the jitter may move a tree within, centred. Jittering across the whole
  * cell let two neighbours land on the same spot; this keeps them at least
- * `(1 - JITTER) * GRID_SPACING` apart, about two metres.
+ * `(1 - JITTER) * GRID_SPACING` apart, a metre and two thirds.
  */
 const JITTER = 0.7;
 
@@ -148,7 +205,7 @@ const JITTER = 0.7;
  * origin, so the choice is still a function of position) is examined; the visible result
  * is a sparser stand, which is the right trade at that size anyway.
  */
-const MAX_CELLS_PER_AREA = 40_000;
+const MAX_CELLS_PER_AREA = 60_000;
 
 /** Work between yields, counted in examined cells. A candidate that reaches the road,
  * building and water tests and the ground query costs several cells' worth (five building
@@ -264,8 +321,10 @@ function standNoise(x: number, z: number, salt: number): number {
   return near * (1 - v) + far * v;
 }
 
-/** One tree in this many stands in the others' shade, about half their height. */
+/** This share of trees stands in the others' shade, about half their height. More of them in a
+ * wood, where they are what fills the view between bare trunks at eye level. */
 const UNDERGROWTH_SHARE = 0.14;
+const STAND_UNDERGROWTH_SHARE = 0.26;
 /** Kinds planted or kept low already grow no undergrowth of their own. */
 const UNDERGROWTH_MIN_HEIGHT = 6;
 
@@ -438,7 +497,7 @@ export function* scatterTrees(
     const bounds = boundsOfPoints(ring);
     if (!bounds || !(bounds.maxX > bounds.minX) || !(bounds.maxZ > bounds.minZ)) return [];
     if (!intersectsFocus(bounds, focus)) return [];
-    return [{ area, species, bounds, share: Math.min(1, (species.density * scale * grows.densityScale * TREE_DENSITY_FACTOR) / GRID_DENSITY) }];
+    return [{ area, species, bounds, share: Math.min(1, (species.density * scale * grows.densityScale * densityFactor(species)) / GRID_DENSITY) }];
   });
   // Densest first, so where two kinds overlap the cell takes the denser one's species — a
   // wood inside a park is a wood. Ties by id, never by input order.
@@ -552,7 +611,7 @@ export function* scatterTrees(
       const form: TreeForm = species.maxHeight <= BUSH_MAX_HEIGHT && WARM_FORMS.has(planted) ? 'broadleaf' : planted;
       const age = 0.5 * cellHash(column, row, 5) + 0.5 * standNoise(x, z, 11);
       const grown = species.minHeight + age * (species.maxHeight - species.minHeight);
-      const height = species.minHeight >= UNDERGROWTH_MIN_HEIGHT && cellHash(column, row, 12) < UNDERGROWTH_SHARE
+      const height = species.minHeight >= UNDERGROWTH_MIN_HEIGHT && cellHash(column, row, 12) < (species.stand ? STAND_UNDERGROWTH_SHARE : UNDERGROWTH_SHARE)
         ? grown * (0.4 + 0.2 * cellHash(column, row, 13))
         : grown;
       const radius = height * CROWN_SPREAD[form] * (0.8 + cellHash(column, row, 6) * 0.4);
@@ -572,6 +631,7 @@ export function* scatterTrees(
         radius,
         yaw: cellHash(column, row, 7) * Math.PI * 2,
         tint: cellHash(column, row, 8),
+        ...(species.stand ? { stand: true } : {}),
       });
       if (trees.length >= limit) break;
     }

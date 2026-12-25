@@ -168,7 +168,10 @@ export function ControlLegend({
     body = (
       <>
         <Key keys="W" label="TROT" /><Key keys="W+X" label="WALK" /><Key keys="W+SHIFT" label="CANTER" />
-        <Key keys="AD" label="TURN" />{autoDrive}<Key keys="E" label="DISMOUNT" onPress={actions.onInteract} />
+        <Key keys="AD" label="TURN" />{autoDrive}
+        <Key keys="1 2 3" label={weapon ? `WEAPON · ${WEAPONS[weapon].label}` : 'WEAPONS'} />
+        {weapon ? <><Key keys="DRAG" label="AIM" /><Key keys="R / CLICK" label="ATTACK" /></> : null}
+        <Key keys="E" label="DISMOUNT" onPress={actions.onInteract} />
       </>
     );
   } else {

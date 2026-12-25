@@ -357,9 +357,9 @@ export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: Re
  * ground, landuse and roads in view are most of a frame's vertices, and each 100 m the fog
  * comes in drops a band of them out of every frame. */
 export const RENDER_QUALITY = {
-  performance: { pixelRatio: 1, facadeInstances: 400, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 2_200 },
-  balanced: { pixelRatio: 1.5, facadeInstances: 1_400, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 5_000 },
-  high: { pixelRatio: 2, facadeInstances: 2_600, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 8_000 },
+  performance: { pixelRatio: 1, facadeInstances: 400, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 4_500 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 1_400, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 9_000 },
+  high: { pixelRatio: 2, facadeInstances: 2_600, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 15_000 },
 } as const;
 
 /** The tier whose distance each ViewDistance is. */

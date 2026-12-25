@@ -15,6 +15,8 @@
 import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
 import { CHARACTERS, DEFAULT_CHARACTER } from './characterCatalog';
+import { createRiderRig } from './riderRig';
+import type { RiderPose } from './riderPose';
 import { boxmanClipLoops, boxmanFadeSeconds, type BoxmanClip } from './boxmanAnimation';
 
 export const BOXMAN_HEIGHT = 1.75;
@@ -32,6 +34,9 @@ export interface BoxmanModel {
   /** The clip's authored length, seconds, or 0 if the GLB lacks it. */
   duration(clip: BoxmanClip): number;
   update(dt: number): void;
+  /** Bends the body to `pose`, in the group's frame, over the clip that is playing: how a
+   * horse is ridden, which no clip covers. Holds until the next `update`. */
+  ride(pose: RiderPose, weight: number): void;
   dispose(): void;
 }
 
@@ -62,6 +67,7 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
       group.name = 'boxman';
       group.add(character);
 
+      const rider = createRiderRig(group);
       const mixer = new THREE.AnimationMixer(character);
       const actions = new Map<BoxmanClip, THREE.AnimationAction>();
       const action = (clip: BoxmanClip) => {
@@ -97,7 +103,11 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
         play,
         duration: (clip) => THREE.AnimationClip.findByName(gltf.animations, clip)?.duration ?? 0,
         update(dt) {
+          rider?.release();
           mixer.update(dt);
+        },
+        ride(pose, weight) {
+          rider?.apply(pose, weight);
         },
         dispose() {
           mixer.stopAllAction();

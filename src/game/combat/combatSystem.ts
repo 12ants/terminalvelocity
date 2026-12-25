@@ -98,7 +98,10 @@ export interface CombatTickInput {
   aimPitch: number;
   /** The walker's own body, which its own shots pass through. */
   walkerBody: RigidBody | null;
-  /** On foot and standing in the street: the only time enemies come, hit, or are fought. */
+  /** In the saddle: the shot leaves from higher up, the crowbar is swung down past the
+   * horse, and the boxes stop at the horse's flank rather than inside it. */
+  mounted?: boolean;
+  /** On foot and standing in the street, or riding a horse down it: the only time enemies come, hit, or are fought. */
   onFoot: boolean;
   /** On foot and able to use a weapon: not curled up, not swimming, not climbing. */
   armed: boolean;
@@ -178,6 +181,13 @@ export interface CombatSystem {
 /** Where on the walker a shot leaves from, metres over the feet. Its collider is a sphere
  * at 0.85 m of 0.42 m: a ray from inside it starts inside no wall. */
 const CHEST_HEIGHT = 1.3;
+/** The same for a rider, over the ground the horse stands on. */
+const MOUNTED_CHEST_HEIGHT = 2.05;
+/** How much further than its reach a crowbar gets from the horse's middle: past its side. */
+const MOUNTED_REACH = 0.7;
+/** What an enemy comes up against, metres round `position`. */
+const WALKER_RADIUS = 0.42;
+const MOUNTED_RADIUS = 0.75;
 /** Heights over the feet the crowbar is swung at, and the angles either side of the aim,
  * each a ray: one at a post box's height and one at a bench's. */
 const SWING_HEIGHTS = [1.1, 0.5];
@@ -504,8 +514,10 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     return models.hand.localToWorld(out.copy(models.muzzleLocal(kind)));
   };
 
+  const chestHeight = (input: CombatTickInput) => (input.mounted ? MOUNTED_CHEST_HEIGHT : CHEST_HEIGHT);
+
   const fireGun = (spec: GunWeapon, kind: WeaponKind, input: CombatTickInput) => {
-    origin.set(input.position.x, input.position.y + CHEST_HEIGHT, input.position.z);
+    origin.set(input.position.x, input.position.y + chestHeight(input), input.position.z);
     const { enemies, targets } = enemyTargets();
     let yaw = input.aimYaw;
     let pitch = input.aimPitch;
@@ -541,7 +553,8 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   const swing = (spec: MeleeWeapon, input: CombatTickInput) => {
     origin.set(input.position.x, input.position.y + CHEST_HEIGHT, input.position.z);
     const { enemies, targets } = enemyTargets();
-    const struck = meleeTargets(origin, input.aimYaw, targets, spec.reach, spec.halfArc);
+    const reach = spec.reach + (input.mounted ? MOUNTED_REACH : 0);
+    const struck = meleeTargets(origin, input.aimYaw, targets, reach, spec.halfArc);
     heard.add('swing');
     if (struck.length > 0) heard.add('thud');
     for (const index of struck) {
@@ -558,7 +571,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       origin.y = input.position.y + height;
       for (const angle of SWING_ANGLES) {
         aimDirection(input.aimYaw + angle, 0, direction);
-        const hit = world.physics.raycast(origin, direction, spec.reach, input.walkerBody);
+        const hit = world.physics.raycast(origin, direction, reach, input.walkerBody);
         if (hit && hit.body !== world.physics.ground && (!best || hit.distance < best.distance)) {
           best = hit;
           bestDirection = input.aimYaw + angle;
@@ -587,7 +600,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     if (!input.armed || !drawn) return;
     const spec = WEAPONS[drawn];
     if (spec.kind !== 'gun') return;
-    origin.set(input.position.x, input.position.y + CHEST_HEIGHT, input.position.z);
+    origin.set(input.position.x, input.position.y + chestHeight(input), input.position.z);
     const { targets } = enemyTargets();
     const locked = pickAssistTarget(origin, input.aimYaw, targets, spec.assistCone, spec.range);
     if (locked >= 0) {
@@ -677,7 +690,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         // physics tick runs it over instead of the character controller pushing it clear first.
         runOver(now);
         const damage = stepEnemies(director, {
-          x: input.position.x, y: input.position.y, z: input.position.z, radius: 0.42,
+          x: input.position.x, y: input.position.y, z: input.position.z, radius: input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS,
         }, now, dt, enemyWorld);
         if (input.onFoot && damage > 0) {
           if (hurtPlayer(health, damage, now)) {

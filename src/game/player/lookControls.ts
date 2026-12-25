@@ -27,6 +27,9 @@ export const LOOK = {
   /** Seconds without a drag before the view swings back behind the body. */
   recentreDelay: 1.4,
   recentreTau: 0.6,
+  /** The same with a weapon up on horseback, where the look is the aim: long enough to
+   * ride past something still shooting at it. */
+  aimRecentreDelay: 4,
   /** rad/s the walker turns toward a view dragged aside while walking forward. */
   steerToLookRate: 4,
   /** Fraction of walking pace a walker backs off at (S). */
@@ -54,10 +57,11 @@ export function applyLookDelta(state: LookState, dx: number, dy: number): void {
   state.idle = 0;
 }
 
-/** Eases the look offset back to straight behind the body once the drag has stopped. */
-export function recentreLook(state: LookState, dt: number): void {
+/** Eases the look offset back to straight behind the body once the drag has stopped for
+ * `delay` seconds. */
+export function recentreLook(state: LookState, dt: number, delay: number = LOOK.recentreDelay): void {
   state.idle += dt;
-  if (state.idle < LOOK.recentreDelay) return;
+  if (state.idle < delay) return;
   const keep = Math.exp(-dt / LOOK.recentreTau);
   state.yaw *= keep;
   state.pitchDeg *= keep;
