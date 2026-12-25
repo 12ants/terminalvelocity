@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { CombatReading } from '@/game/combat/combatSystem';
+import type { FuelReading } from '@/game/vehicles/fuel';
 import type { CombatSound } from '@/game/audio/combatSounds';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { INVENTORY_SAVE_STORAGE_KEY, loadInventory, saveInventory } from '@/game/inventory/inventorySave';
@@ -55,6 +56,7 @@ const captured: {
   onCombat?: (reading: CombatReading) => void;
   onCombatSound?: (sound: CombatSound) => void;
   onInventory?: (inventory: Inventory) => void;
+  onFuel?: (reading: FuelReading | null) => void;
   onMultiplayer?: (status: MultiplayerStatus | null) => void;
   onChat?: (message: { id: string; name: string; text: string; at: number }) => void;
   initialInventory?: Inventory;
@@ -172,6 +174,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onCombat: NonNullable<typeof captured.onCombat>;
     onCombatSound: NonNullable<typeof captured.onCombatSound>;
     onInventory: NonNullable<typeof captured.onInventory>;
+    onFuel: NonNullable<typeof captured.onFuel>;
     onMultiplayer?: (status: MultiplayerStatus | null) => void;
     onChat?: typeof captured.onChat;
     initialInventory?: Inventory;
@@ -201,6 +204,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     captured.onCombat = options.onCombat;
     captured.onCombatSound = options.onCombatSound;
     captured.onInventory = options.onInventory;
+    captured.onFuel = options.onFuel;
     captured.onMultiplayer = options.onMultiplayer;
     captured.onChat = options.onChat;
     captured.initialInventory = options.initialInventory;
@@ -426,6 +430,24 @@ describe('App', () => {
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(true);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(false);
+  });
+
+  it('keeps the gas gauge off the title screen and the loading world', () => {
+    const tank = { percent: 100, low: false, empty: false, cans: 0, room: false };
+    showTitle();
+    const title = render(<App />);
+    act(() => captured.onFuel?.(tank));
+    expect(screen.queryByRole('meter', { name: 'Gas' })).not.toBeInTheDocument();
+    showWorld();
+    expect(screen.queryByRole('meter', { name: 'Gas' })).not.toBeInTheDocument();
+    title.unmount();
+
+    markStraightToIntro(sessionStorage);
+    render(<App />);
+    act(() => captured.onFuel?.(tank));
+    expect(screen.queryByRole('meter', { name: 'Gas' })).not.toBeInTheDocument();
+    showWorld();
+    expect(screen.getByRole('meter', { name: 'Gas' })).toBeInTheDocument();
   });
 
   it('closes the title screen when X ends the film behind it', () => {
