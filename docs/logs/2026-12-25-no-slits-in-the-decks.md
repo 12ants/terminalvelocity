@@ -36,7 +36,7 @@ for decks: the ground is cut on the elevation grid, whose corners both sides hav
 
 Where the outlines of two pieces touch at a corner the clipper can give the one as a hole of the
 other, outside its outline. At Gullmarsplan a triangle of road 4 m long and up to 33 cm wide was gone
-that way. The check that adds up the pieces (`wholeOf`) missed it, since other pieces overlap by more
+that way once the decks there were joined (below); `main` drew it. The check that adds up the pieces (`wholeOf`) missed it, since other pieces overlap by more
 than it. What lies in such a hole, is road, and is covered by nothing is now laid.
 
 ## Two decks side by side
