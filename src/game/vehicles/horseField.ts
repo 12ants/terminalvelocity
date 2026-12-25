@@ -60,9 +60,13 @@ const inside = ({ rings, minX, maxX, minZ, maxZ }: Outline, x: number, z: number
   return true;
 };
 
+/** Shapes gone through between two yields of gatherFieldsJob. */
+const SHAPES_A_STEP = 500;
+
 /** The ground within `reach` of (x, z), gathered once: a snapshot holds twenty thousand
- * ways, and a wandering horse asks about a few dozen points at a time. */
-export function gatherFields(data: FieldData, x: number, z: number, reach: number): FieldMap {
+ * ways, and a wandering horse asks about a few dozen points at a time. Going through them
+ * all is a frame of a phone's time, and it comes round every few hundred metres of a drive. */
+export function* gatherFieldsJob(data: FieldData, x: number, z: number, reach: number): Generator<void, FieldMap, void> {
   const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   const near = (points: readonly LocalPoint[], by: number) => {
     box.minX = box.minZ = Infinity;
@@ -75,19 +79,27 @@ export function gatherFields(data: FieldData, x: number, z: number, reach: numbe
     }
     return box.minX - by <= x + reach && box.maxX + by >= x - reach && box.minZ - by <= z + reach && box.maxZ + by >= z - reach;
   };
-  const outlines = (areas: ReadonlyArray<{ rings: LocalPoint[][] }>) => {
+  let gone = 0;
+  const outlines = function* outlines(areas: ReadonlyArray<{ rings: LocalPoint[][] }>) {
     const found: Outline[] = [];
-    for (const { rings } of areas) if ((rings[0]?.length ?? 0) >= 3 && near(rings[0], 0)) found.push({ rings, ...box });
+    for (const { rings } of areas) {
+      gone += 1;
+      if (gone % SHAPES_A_STEP === 0) yield;
+      if ((rings[0]?.length ?? 0) >= 3 && near(rings[0], 0)) found.push({ rings, ...box });
+    }
     return found;
   };
   const grazed = (area: WorldArea) => GRASS.has(area.kind) && !NOT_GRAZED.has(area.cover ?? '');
-  const fields = outlines(data.parks.filter(grazed));
+  const fields = yield* outlines(data.parks.filter(grazed));
   const shut = [
-    ...outlines(data.parks.filter((area) => !grazed(area) && !DISTRICTS.has(area.kind))), ...outlines(data.water), ...outlines(data.buildings), ...outlines(data.plazas ?? []),
+    ...yield* outlines(data.parks.filter((area) => !grazed(area) && !DISTRICTS.has(area.kind))),
+    ...yield* outlines(data.water), ...yield* outlines(data.buildings), ...yield* outlines(data.plazas ?? []),
   ];
   const roads: Array<{ road: WorldRoad; half: number; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
   if (fields.length) {
     for (const road of data.roads) {
+      gone += 1;
+      if (gone % SHAPES_A_STEP === 0) yield;
       if (road.structure === 'tunnel') continue;
       const half = road.width / 2 + ROAD_CLEARANCE;
       if (near(road.points, half)) roads.push({ road, half, ...box });

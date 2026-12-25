@@ -24,10 +24,10 @@ export const GATHER_SLACK = 20;
 /** Frames between gathers while trees are coming in one by one: each uploads the whole batch,
  * and the dissolve hides a wait of a few frames. */
 const ARRIVING_FRAMES = 6;
-/** How far the camera turns (the cosine) or moves, metres, before the trees in view are told
- * apart again, and the margin at the edge of the view that lasts for: metres for a tree's own
+/** How far the camera turns, radians, or moves, metres, before the trees in view are told
+ * apart again (a lens that widens, as it does with speed, counts as a turn), and the margin at the edge of the view that lasts for: metres for a tree's own
  * reach and the move, and a share of its distance for the turn. */
-const VIEW_TURN = Math.cos(8 * Math.PI / 180);
+const VIEW_TURN = 8 * Math.PI / 180;
 const VIEW_MOVE = 5;
 const VIEW_MARGIN = 20;
 const VIEW_MARGIN_PER_METER = 0.16;
@@ -57,7 +57,7 @@ export function createNearTrees(): NearTrees {
   const group = new THREE.Group();
   group.name = 'world:near-trees';
   const drawn = new Map<string, DrawnBatch>();
-  const seen = { at: new THREE.Vector3(Infinity, 0, 0), toward: new THREE.Vector3(), lens: 0, stale: true };
+  const seen = { at: new THREE.Vector3(Infinity, 0, 0), toward: new THREE.Vector3(), across: 0, up: 0, stale: true };
   let gathered = { x: Infinity, z: Infinity, reach: -1, batches: -1, counts: -1, poses: -1 };
   let framesSince = 0;
 
@@ -155,8 +155,9 @@ export function createNearTrees(): NearTrees {
     for (const attribute of [mesh.instanceMatrix, mesh.instanceColor]) {
       if (!attribute) continue;
       attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, count * attribute.itemSize);
-      attribute.needsUpdate = true;
+      // The rest of them are only for the shadow map.
+      attribute.addUpdateRange(0, (mesh.castShadow ? count : first) * attribute.itemSize);
+      if (mesh.castShadow || first) attribute.needsUpdate = true;
     }
   };
 
@@ -192,12 +193,13 @@ export function createNearTrees(): NearTrees {
     look(camera) {
       _at.setFromMatrixPosition(camera.matrixWorld);
       _toward.setFromMatrixColumn(camera.matrixWorld, 2).normalize();
-      // The zoom and the screen's shape, which change what is in view with nothing moved.
-      const lens = camera.projectionMatrix.elements[0] + camera.projectionMatrix.elements[5] * 31;
-      if (!seen.stale && lens === seen.lens && _toward.dot(seen.toward) > VIEW_TURN && _at.distanceTo(seen.at) < VIEW_MOVE) return;
+      const across = Math.atan(1 / camera.projectionMatrix.elements[0]);
+      const up = Math.atan(1 / camera.projectionMatrix.elements[5]);
+      if (!seen.stale && _toward.angleTo(seen.toward) + Math.max(Math.abs(across - seen.across), Math.abs(up - seen.up)) < VIEW_TURN && _at.distanceTo(seen.at) < VIEW_MOVE) return;
       seen.at.copy(_at);
       seen.toward.copy(_toward);
-      seen.lens = lens;
+      seen.across = across;
+      seen.up = up;
       seen.stale = false;
       frustum.setFromProjectionMatrix(
         _viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth,

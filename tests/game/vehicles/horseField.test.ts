@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { OPENING_RIDE, START_LOCATION } from '@/game/config';
 import { isSafeSpawnPoint } from '@/game/randomSpawn';
-import { FIELD_CELL, gatherFields, horsesInCell, type HorseSpot } from '@/game/vehicles/horseField';
+import { FIELD_CELL, gatherFieldsJob, horsesInCell, type FieldMap, type HorseSpot } from '@/game/vehicles/horseField';
 import { lngLatToLocal, pointSegmentDistanceSquared } from '@/world/geo';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
 import { resetTileSource } from '@/world/providers/vectorTileSource';
@@ -33,7 +33,7 @@ describe('horses in the fields of Djurgården', () => {
       };
     }));
     data = await createMapLibreProvider().load(OPENING_RIDE.horse, { buildings: 1000, terrain: 1000 }, new AbortController().signal, START_LOCATION);
-    const map = gatherFields(data, middle.x, middle.z, REACH + 100);
+    const map = gathered(middle.x, middle.z, REACH + 100);
     spots = [];
     for (let x = Math.floor((middle.x - REACH) / FIELD_CELL); x <= (middle.x + REACH) / FIELD_CELL; x += 1) {
       for (let z = Math.floor((middle.z - REACH) / FIELD_CELL); z <= (middle.z + REACH) / FIELD_CELL; z += 1) {
@@ -43,6 +43,13 @@ describe('horses in the fields of Djurgården', () => {
     }
   }, 60_000);
   afterAll(() => { vi.unstubAllGlobals(); resetTileSource(); });
+
+  function gathered(x: number, z: number, reach: number): FieldMap {
+    const job = gatherFieldsJob(data, x, z, reach);
+    let step = job.next();
+    while (!step.done) step = job.next();
+    return step.value;
+  }
 
   it('has a good number of them, some near where the bus sets the player down', () => {
     expect(spots.length).toBeGreaterThan(20);
@@ -62,7 +69,7 @@ describe('horses in the fields of Djurgården', () => {
 
   it('is the same field however it is come to', () => {
     const [cellX, cellZ] = spots[0].key.split(',').map(Number);
-    const other = gatherFields(data, (cellX + 1) * FIELD_CELL, cellZ * FIELD_CELL, FIELD_CELL * 2);
+    const other = gathered((cellX + 1) * FIELD_CELL, cellZ * FIELD_CELL, FIELD_CELL * 2);
     expect(horsesInCell(other, cellX, cellZ)[0]).toEqual(spots[0]);
   });
 });

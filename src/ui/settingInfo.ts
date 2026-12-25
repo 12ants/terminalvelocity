@@ -90,6 +90,11 @@ export const SETTING_INFO = {
     what: 'Watches the frame rate. While the game runs slowly it lowers the resolution, the shadows, the night lights and the detail far away, down to 35%, and raises them again when it can.',
     cost: 'The best help a slow device has. Off, as it starts, everything is drawn as you chose it, however slowly.',
   },
+  steadyFrames: {
+    impact: 'low',
+    what: 'When the device cannot keep up with the screen, shows every picture for equally long, at 30 or 20 a second, instead of some for twice as long as others. It goes back up by itself.',
+    cost: 'It costs nothing. The frame rate reads lower but holds still. It does nothing while automatic quality is on.',
+  },
   quality: {
     impact: 'high',
     what: 'Sets most of the graphics settings below in one press. Custom means you have changed one since.',

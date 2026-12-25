@@ -165,7 +165,7 @@ import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitche
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
-import { createViewRuns } from '@/world/render/viewRuns';
+import { createViewRuns, PICKED_BYTES_PER_FRAME } from '@/world/render/viewRuns';
 import { createViewWatch } from '@/world/render/viewWatch';
 import { splitGeometryByTilesJob, type SplitGeometryOptions } from '@/world/render/splitGeometryJob';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
@@ -1713,10 +1713,10 @@ export function createThreeWorld(
     // stand in for the near ones.
     const inner = farTreesAlone ? 0 : effective.propDistance - LOD_FADE_BAND - LOD_INSTANCE_REACH;
     const view = viewWatch.look(camera, fogOpaqueDepth(scene.fog as THREE.Fog | THREE.FogExp2 | null));
-    farTrees.update(farTreeSources(), viewWatch, view, anchorX, anchorZ, inner);
+    const gathered = farTrees.update(farTreeSources(), viewWatch, view, anchorX, anchorZ, inner);
     grass.cull(camera);
     // Last: what is above has said which meshes are drawn at all.
-    viewRuns.before([previewStaging?.target ?? root, propCellGroup, skylineGroup, skylineBlockGroup], viewWatch, view);
+    viewRuns.before([previewStaging?.target ?? root, propCellGroup, skylineGroup, skylineBlockGroup], viewWatch, view, gathered ? 0 : PICKED_BYTES_PER_FRAME);
   };
   const previousAfterRender = scene.onAfterRender;
   scene.onAfterRender = function afterRender(...args) {

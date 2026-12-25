@@ -41,11 +41,43 @@ describe('the view watch', () => {
   it('is the same view until the camera has moved, turned or zoomed, or the fog has changed', () => {
     const watch = createViewWatch();
     const view = watch.look(cameraAt(0), 400);
-    expect(watch.look(cameraAt(VIEW_MOVE - 1), 404)).toBe(view);
+    expect(watch.look(cameraAt(1), 404)).toBe(view);
     expect(watch.look(cameraAt(VIEW_MOVE + 1), 400)).not.toBe(view);
     const back = watch.look(cameraAt(VIEW_MOVE + 1, -1), 400);
     expect(watch.look(cameraAt(VIEW_MOVE + 1, -1), 400)).toBe(back);
     expect(watch.look(cameraAt(VIEW_MOVE + 1, -1), 300)).not.toBe(back);
+  });
+
+  it('has another view to pick for some way before the last is outgrown', () => {
+    const watch = createViewWatch();
+    const view = watch.look(cameraAt(0), 400);
+    const next = watch.look(cameraAt(VIEW_MOVE - 1), 400);
+    expect(next).not.toBe(view);
+    expect([watch.outgrown(view), watch.outgrown(next)]).toEqual([false, false]);
+    watch.look(cameraAt(VIEW_MOVE + 1), 400);
+    expect([watch.outgrown(view), watch.outgrown(next)]).toEqual([true, false]);
+    // Gone back to, it is still outgrown: what was picked since may have been thrown away.
+    watch.look(cameraAt(0), 400);
+    expect(watch.outgrown(view)).toBe(true);
+  });
+
+  it('stands a lens that widens a little, as one does with speed', () => {
+    const watch = createViewWatch();
+    const camera = cameraAt(0);
+    const view = watch.look(camera, 400);
+    const widen = (fov: number) => {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+      return watch.look(camera, 400);
+    };
+    expect(widen(66)).toBe(view);
+    expect(widen(80)).not.toBe(view);
+    expect(watch.outgrown(view)).toBe(false);
+    widen(90);
+    expect(watch.outgrown(view)).toBe(true);
+    // Zoomed in, there is less to pick.
+    const wide = widen(90);
+    expect(widen(30)).not.toBe(wide);
   });
 
   it('sees to the fog and no further, and without any as far as there is', () => {
@@ -86,6 +118,28 @@ describe('the runs in view', () => {
       runs.after();
     });
   }
+
+  it('picks a few meshes a frame while the last view will do, and all of them once it will not', () => {
+    const meshes = [strip(false), strip(false), strip(false)];
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    /** How many times each has been picked by the end of a frame seen from `x`. */
+    const frame = (x: number) => {
+      runs.before(meshes, watch, watch.look(cameraAt(x), 400), 1);
+      const picked = meshes.map((mesh) => mesh.geometry.index?.version ?? 0);
+      runs.after();
+      return picked.sort();
+    };
+    // Measured one a frame, and drawn whole until then.
+    expect(frame(0)).toEqual([0, 0, 1]);
+    frame(0);
+    expect(frame(0)).toEqual([1, 1, 1]);
+    expect(frame(10)).toEqual([1, 1, 2]);
+    expect(frame(10)).toEqual([1, 2, 2]);
+    expect(frame(10)).toEqual([2, 2, 2]);
+    expect(frame(10)).toEqual([2, 2, 2]);
+    expect(frame(60)).toEqual([3, 3, 3]);
+  });
 
   it('casts a mesh whole, and leaves one that casts nothing out when none of it is in view', () => {
     const caster = strip(false);

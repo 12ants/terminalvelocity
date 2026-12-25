@@ -9,8 +9,8 @@
  *
  * So a mesh's triangles are taken in runs, as they lie: merged polygon by polygon and road by
  * road, neighbours follow one another. A run has a box, and what is drawn is an index of the
- * runs in view, written again when the view has changed (viewWatch.ts). The order is the
- * mesh's own, which coplanar triangles are painted over each other by.
+ * runs in view, written again when the view has changed (viewWatch.ts), a few meshes a frame.
+ * The order is the mesh's own, which coplanar triangles are painted over each other by.
  *
  * What stands in rows of one model (lamp posts, signals, piers, bins) goes the same way, an
  * instance for a run: those in view are drawn, off a copy with them first.
@@ -29,12 +29,19 @@ const RUN_TRIANGLES = 16;
 const LEAST_TRIANGLES = 400;
 /** As are fewer triangles than this in all the instances of one. */
 const LEAST_INSTANCED = 600;
+/** Triangles measured a frame, of the meshes there are since: a whole tile of them in one
+ * was ten milliseconds of a phone's frame. */
+const MEASURED_PER_FRAME = 3_000;
+/** Bytes of indices and instances written a frame while what is drawn is not outgrown. All of
+ * it at once is half a megabyte, each time the camera has turned a few degrees. */
+export const PICKED_BYTES_PER_FRAME = 64 * 1024;
 /** Frames between the walks that find the meshes there are. */
 const FIND_FRAMES = 20;
 
 export interface ViewRuns {
-  /** Before a render: puts what `view` sees of the meshes under `roots` in their place. */
-  before(roots: readonly THREE.Object3D[], watch: ViewWatch, view: number): void;
+  /** Before a render: puts what `view` sees of the meshes under `roots` in their place, or
+   * what an earlier view did that is not outgrown, once `bytes` have been written. */
+  before(roots: readonly THREE.Object3D[], watch: ViewWatch, view: number, bytes?: number): void;
   /** After it: gives the meshes their whole geometry back. */
   after(): void;
 }
@@ -48,7 +55,9 @@ interface Cut {
   corners: Uint16Array | Uint32Array;
   /** The middle and half the size of each run's box, six numbers a run. */
   boxes: Float32Array;
-  /** The versions of what the boxes were measured from. */
+  /** How many corners the boxes are measured to, and the versions of what they are measured
+   * from. */
+  boxed: number;
   measured: number;
   view: number;
   count: number;
@@ -72,6 +81,8 @@ interface Sorted {
   view: number;
   count: number;
 }
+
+const isMeasured = (cut: Cut | undefined): boolean => !!cut && cut.boxed === cut.corners.length;
 
 const hooked = new WeakSet<THREE.Mesh>();
 const shownCuts = new WeakMap<THREE.BufferGeometry, Cut>();
@@ -113,9 +124,30 @@ function cutOf(whole: THREE.BufferGeometry, casts: boolean): Cut {
   const own = whole.index?.array;
   const corners = own instanceof Corners ? own : own ? Corners.from(own) : new Corners(total);
   if (!whole.index) for (let corner = 0; corner < total; corner += 1) corners[corner] = corner;
+  const boxes = new Float32Array(Math.ceil(total / (RUN_TRIANGLES * 3)) * 6);
+  const index = new THREE.BufferAttribute(new Corners(casts ? total * 2 : total), 1).setUsage(THREE.DynamicDrawUsage);
+  if (casts) index.array.set(corners, total);
+  const shown = new THREE.BufferGeometry();
+  for (const name in whole.attributes) shown.setAttribute(name, whole.attributes[name]);
+  shown.setIndex(index);
+  if (!whole.boundingSphere) whole.computeBoundingSphere();
+  shown.boundingSphere = whole.boundingSphere;
+  // Its buffers go with the whole one's, which are the same but for the index.
+  whole.addEventListener('dispose', () => shown.dispose());
+  const cut: Cut = { whole, shown, index, corners, boxes, boxed: 0, measured: versionOf(whole), view: -1, count: 0, casts };
+  shownCuts.set(shown, cut);
+  return cut;
+}
+
+/** Measures up to `triangles` more of a mesh. True once all of it is. */
+function measure(cut: Cut, triangles: number): boolean {
+  const { corners, boxes } = cut;
+  const position = cut.whole.attributes.position as THREE.BufferAttribute;
+  const total = corners.length;
   const perRun = RUN_TRIANGLES * 3;
-  const boxes = new Float32Array(Math.ceil(total / perRun) * 6);
-  for (let from = 0, at = 0; from < total; from += perRun, at += 6) {
+  const until = Math.min(total, cut.boxed + triangles * 3);
+  let from = cut.boxed;
+  for (let at = (from / perRun) * 6; from < until; from += perRun, at += 6) {
     let minX = Infinity;
     let minY = Infinity;
     let minZ = Infinity;
@@ -142,18 +174,8 @@ function cutOf(whole: THREE.BufferGeometry, casts: boolean): Cut {
     boxes[at + 4] = (maxY - minY) / 2;
     boxes[at + 5] = (maxZ - minZ) / 2;
   }
-  const index = new THREE.BufferAttribute(new Corners(casts ? total * 2 : total), 1).setUsage(THREE.DynamicDrawUsage);
-  if (casts) index.array.set(corners, total);
-  const shown = new THREE.BufferGeometry();
-  for (const name in whole.attributes) shown.setAttribute(name, whole.attributes[name]);
-  shown.setIndex(index);
-  if (!whole.boundingSphere) whole.computeBoundingSphere();
-  shown.boundingSphere = whole.boundingSphere;
-  // Its buffers go with the whole one's, which are the same but for the index.
-  whole.addEventListener('dispose', () => shown.dispose());
-  const cut: Cut = { whole, shown, index, corners, boxes, measured: versionOf(whole), view: -1, count: 0, casts };
-  shownCuts.set(shown, cut);
-  return cut;
+  cut.boxed = Math.min(from, total);
+  return cut.boxed === total;
 }
 
 /** Casts a mesh's shadow whole, whatever of it is in view. */
@@ -282,7 +304,7 @@ export function createViewRuns(): ViewRuns {
       if ((object as Partial<THREE.InstancedMesh>).isInstancedMesh) {
         if (isPlainInstanced(object as THREE.InstancedMesh)) rows.push(object as THREE.InstancedMesh);
       } else if (mesh.isMesh) {
-        if (isPlain(mesh)) (cuts.has(mesh.geometry) ? meshes : unmeasured).push(mesh);
+        if (isPlain(mesh)) (isMeasured(cuts.get(mesh.geometry)) ? meshes : unmeasured).push(mesh);
       } else if (!object.visible) {
         // A group that is only kept (the cells of trees). A mesh out of view may be back.
         return;
@@ -309,7 +331,7 @@ export function createViewRuns(): ViewRuns {
   };
 
   return {
-    before(roots, watch, view) {
+    before(roots, watch, view, bytes = PICKED_BYTES_PER_FRAME) {
       // A render that threw never came to its end.
       after();
       framesSince += 1;
@@ -317,12 +339,18 @@ export function createViewRuns(): ViewRuns {
         framesSince = 0;
         find(roots);
       }
-      // One a frame: the largest takes a millisecond or two on a phone.
-      const next = unmeasured.pop();
+      const next = unmeasured[unmeasured.length - 1];
       if (next) {
-        if (!cuts.has(next.geometry)) cuts.set(next.geometry, cutOf(next.geometry, next.castShadow));
-        meshes.push(next);
+        let cut = cuts.get(next.geometry);
+        if (!cut) cuts.set(next.geometry, cut = cutOf(next.geometry, next.castShadow));
+        if (measure(cut, MEASURED_PER_FRAME)) {
+          unmeasured.pop();
+          meshes.push(next);
+        }
       }
+      let written = 0;
+      /** Whether to pick again what was last picked for the view `last`. */
+      const due = (last: number) => last !== view && (written < bytes || watch.outgrown(last));
       for (const mesh of meshes) {
         const cut = cuts.get(mesh.geometry);
         if (!cut || !mesh.visible || (mesh.material as THREE.MeshBasicMaterial).wireframe) continue;
@@ -330,9 +358,10 @@ export function createViewRuns(): ViewRuns {
         // Written to since it was measured: drawn whole.
         if (cut.measured !== versionOf(whole) || (mesh.castShadow && !cut.casts)) continue;
         if (mesh.castShadow && !hooked.has(mesh)) castWhole(mesh);
-        if (cut.view !== view) {
+        if (due(cut.view)) {
           pick(cut, watch);
           cut.view = view;
+          written += cut.count * cut.index.array.BYTES_PER_ELEMENT;
         }
         swapped.push({ mesh, whole, layers: mesh.layers.mask });
         mesh.geometry = shown;
@@ -344,10 +373,11 @@ export function createViewRuns(): ViewRuns {
         let sorted = sorts.get(mesh);
         if (!sorted || !isOf(sorted, mesh)) sorts.set(mesh, sorted = sortedOf(mesh));
         const versions = versionsOf(sorted);
-        if (sorted.view !== view || sorted.given !== mesh.count || sorted.versions !== versions) {
+        if (due(sorted.view) || sorted.given !== mesh.count || sorted.versions !== versions) {
           sortInstances(mesh, sorted, watch);
           sorted.view = view;
           sorted.versions = versions;
+          written += (mesh.castShadow ? sorted.given : sorted.count) * sorted.pairs.reduce((sum, { to }) => sum + to.itemSize * 4, 0);
         }
         if (mesh.castShadow && !hooked.has(mesh)) castAll(mesh, () => (mesh.instanceMatrix === sorts.get(mesh)?.matrices ? sorts.get(mesh)!.given : mesh.count));
         // Three works it out of the instances counted, which are about to be those in view.

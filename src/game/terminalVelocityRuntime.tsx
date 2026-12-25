@@ -33,6 +33,7 @@ import { createPlaceTagLayer, type PlaceTagLayer } from './placeTagLayer';
 import type { LookTargets } from './lookFor';
 import { rankNearbyPlaces } from './nearbyPlaces';
 import { accumulateFixedSteps } from './fixedTimestep';
+import { createFramePacer } from './framePacer';
 import { createGroundSpeed, FAST_WORLD_BUILD_BUDGET_MS, WORLD_BUILD_BUDGET_MS, worldBuildBudgetMs } from './worldBuildBudget';
 import { createTransformHistory, presentInterpolated, recordTick, restoreSimulated } from './renderInterpolation';
 import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, START_PLACE, WORLD_DATA_RADIUS } from './config';
@@ -1727,6 +1728,10 @@ function WorldScene({
   const renderBudgetRef = useRef(createRenderBudget());
   const performanceCaptureRef = useRef(createPerformanceCapture());
   const speedTestRef = useRef(createSpeedTest());
+  const framePacerRef = useRef(createFramePacer());
+  /** Whether this frame is left out, and the seconds of those since the last that was not. */
+  const frameHeldRef = useRef(false);
+  const heldSecondsRef = useRef(0);
   /** When a speed test asked for before its street was built starts regardless; 0 once it has
    * started. A minute of a half-built world says nothing about a drive. */
   const speedTestWaitRef = useRef(0);
@@ -2402,6 +2407,9 @@ function WorldScene({
    * actually invalidates the map happens — see applyTimeOfDay, applyRenderOptions, and
    * the recentre check in useFrame. */
   const shadowNeedsUpdateRef = useRef(true);
+  /** The next shadow map is due, and may be drawn ahead (StaticShadowCache.moveTo). */
+  const shadowAgainRef = useRef(false);
+  const shadowNextRef = useRef(new THREE.Vector3());
   /** propPoseRevision() as of the last shadow pass: a prop moved since is a change to the
    * still city the sun's shadow cache keeps. */
   const shadowPropPosesRef = useRef(-1);
@@ -3345,11 +3353,13 @@ function WorldScene({
       const sky = weatheredSky(skyState(hours, SUN_PATH), weather, character);
       // The one directional light is whichever of the sun and the moon is up (see
       // keyLight). Parked on the sun alone it spent every night under the ground.
-      sunOffsetVecRef.current.copy(sky.key.offset);
       // The sun's angle just changed, which moves every shadow in the scene even if the
       // frustum's ground target hasn't — the baked shadow map is stale regardless of the
-      // recentre threshold below.
-      shadowNeedsUpdateRef.current = true;
+      // recentre threshold below. By a step of the day's cycle, twice a second, the next map
+      // is drawn ahead; by an hour picked on the slider, or from sun to moon, at once.
+      if (sunOffsetVecRef.current.angleTo(sky.key.offset) < SHADOW.jumpRadians) shadowAgainRef.current = true;
+      else shadowNeedsUpdateRef.current = true;
+      sunOffsetVecRef.current.copy(sky.key.offset);
       const sun = sunRef.current;
       const ambient = ambientRef.current;
       sun.color.copy(sky.key.color);
@@ -5930,7 +5940,7 @@ function WorldScene({
     return history;
   };
 
-  useFrame((state, rawDelta) => {
+  useFrame((state, frameDelta) => {
     if (disposedRef.current) return;
     if (!drawWorldRef.current) {
       const now = performance.now();
@@ -5941,6 +5951,19 @@ function WorldScene({
     const world = worldRef.current;
     const sun = sunRef.current;
     if (!car || !world || !sun) return;
+    // Whole frames are left out to keep the rest even (framePacer.ts): nothing moves and
+    // nothing is drawn, the picture stays, and the next frame has their time too. By the
+    // screen's clock, not this callback's, which comes late by whatever ran before it.
+    const { renderOptions: { steadyFrames, autoQuality } } = controlRef.current;
+    const paced = steadyFrames && !autoQuality && drawWorldRef.current && !speedTestRef.current.isRunning();
+    const rawDelta = frameDelta + heldSecondsRef.current;
+    frameHeldRef.current = !framePacerRef.current.due(Number(document.timeline?.currentTime ?? performance.now()), paced);
+    if (frameHeldRef.current) {
+      heldSecondsRef.current = rawDelta;
+      world.pump(WORLD_BUILD_BUDGET_MS);
+      return;
+    }
+    heldSecondsRef.current = 0;
     // Every body back on its latest simulated pose before anything reads it: last frame
     // drew them between ticks, and nothing but drawing may see that. See renderInterpolation.
     const histories = bodyHistoriesRef.current;
@@ -8466,7 +8489,20 @@ function WorldScene({
       staticShadowCacheOf(state.gl.shadowMap)?.setStillOnly(stillShadows);
       shadowNeedsUpdateRef.current = true;
     }
-    const cityChanged = shadowNeedsUpdateRef.current || worldChanged || movedEnough || propsMoved;
+    // Drawn ahead, a slice a frame, while the last map stays up; at once where the light has
+    // jumped, the map is another, or the player has left the last one behind.
+    const shadowCache = staticShadowCacheOf(state.gl.shadowMap);
+    let cityChanged = shadowNeedsUpdateRef.current
+      || shadowTargetRef.current.distanceToSquared(shadowCandidateRef.current) > SHADOW.jumpMeters ** 2;
+    // What changes while a map is being drawn may have missed it, and has it drawn once more.
+    if (worldChanged || propsMoved) shadowAgainRef.current = true;
+    if (!cityChanged && (movedEnough || shadowAgainRef.current) && !shadowCache?.drawingAhead()) {
+      const position = shadowNextRef.current.copy(shadowCandidateRef.current).add(sunOffsetVecRef.current);
+      if (shadowCache?.moveTo(sun, position, shadowCandidateRef.current)) {
+        shadowTargetRef.current.copy(shadowCandidateRef.current);
+        shadowAgainRef.current = false;
+      } else cityChanged = true;
+    }
     if (cityChanged || (castersMoved && !stillShadows) || liveShadows) {
       recordShadowCasters(shadowCasterTrackerRef.current, casters);
       if (cityChanged) {
@@ -8475,7 +8511,8 @@ function WorldScene({
         shadowTargetRef.current.copy(shadowCandidateRef.current);
         sun.position.copy(shadowTargetRef.current).add(sunOffsetVecRef.current);
         sun.target.position.copy(shadowTargetRef.current);
-        staticShadowCacheOf(state.gl.shadowMap)?.invalidate();
+        shadowCache?.invalidate();
+        shadowAgainRef.current = false;
       }
       state.gl.shadowMap.needsUpdate = true;
       shadowNeedsUpdateRef.current = false;
@@ -8913,7 +8950,7 @@ function WorldScene({
   // priority hands the drawing over from R3F, which draws by itself only while no callback
   // has one; this one draws what R3F drew, unless a world is loading under the curtain.
   useFrame((state) => {
-    if (disposedRef.current) return;
+    if (disposedRef.current || frameHeldRef.current) return;
     if (!drawWorldRef.current) {
       // A world filling in over its ground is drawn, but sparingly (PREVIEW_FRAME_INTERVAL_MS).
       if (!groundShownRef.current) return;
@@ -9248,11 +9285,11 @@ export function createTerminalVelocityRuntime({
         sceneApi?.applyPostPass(options);
         return;
       }
-      // Automatic quality alone rebuilds nothing either: the frame loop reads it, and moves
-      // the budget back to full by itself when it is off.
-      if (options.autoQuality !== previous.autoQuality
+      // Automatic quality and the steady frame rate alone rebuild nothing either: the frame
+      // loop reads them, and moves the budget back to full by itself when it is off.
+      if ((options.autoQuality !== previous.autoQuality || options.steadyFrames !== previous.steadyFrames)
         && (Object.keys(options) as Array<keyof RenderOptions>)
-          .every((key) => key === 'autoQuality' || options[key] === previous[key])) return;
+          .every((key) => key === 'autoQuality' || key === 'steadyFrames' || options[key] === previous[key])) return;
       sceneApi?.applyRenderOptions(options);
     },
     setCameraMode(mode) {

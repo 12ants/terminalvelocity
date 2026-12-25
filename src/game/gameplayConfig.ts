@@ -146,15 +146,16 @@ export const FREECAM = {
 /** Shadow-map "baking": how stale the frustum is allowed to get before the shadow pass
  * re-renders. See the shadow-recentre block in terminalVelocityRuntime's useFrame. */
 export const SHADOW = {
-  /** How far the (texel-snapped) shadow-frustum target has to drift from its last
-   * committed position, in metres, before the shadow map is forced to re-render. Below
-   * this the frustum — and the shadow pass — stays frozen ("baked") rather than
-   * re-rendering every frame for sub-metre motion that no on-screen shadow would read
-   * as movement. Comfortably above one shadow-map texel (a few centimetres at the
-   * current extent/mapSize) so ordinary driving still updates every frame or two, and
-   * well under a car length so a moving shadow never visibly lags its caster.
-   */
-  recentreThresholdMeters: 0.75,
+  /** How far the (texel-snapped) shadow-frustum target has to drift from where the map on
+   * screen was drawn, in metres, before the next map is begun. What casts stands where it
+   * stood, and bodies are drawn into the map every frame, so all this moves is the map's
+   * edge, a hundred metres off and faded. At 0.75, as it was while bodies shared the pass,
+   * a car had the whole city drawn again every third frame. */
+  recentreThresholdMeters: 3,
+  /** A move no body makes between two maps, metres, and a turn no step of the day's cycle
+   * makes, radians: the map is drawn at once, whole. */
+  jumpMeters: 40,
+  jumpRadians: 0.03,
 } as const;
 
 /** Follow-camera easing. */
