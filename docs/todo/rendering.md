@@ -191,6 +191,8 @@ a `logs/` entry.
     over a station's passage nor two passages stacked under each other are lifted.
   - **A tunnel approach dips into the junction it climbs out to**: at Slussen's portal the
     dig is 0.6 m down at the junction node, and the streets meeting there dip with it.
+- Road edges that blend (2026-12-25, `logs/2026-12-25-road-edges-in-the-grounds-colour.md`). Open:
+  the clean line comes back past 150 m, where the edges are not drawn.
 - A shade at every foot (2026-12-25, `logs/2026-12-25-a-shade-at-every-foot.md`). Open: goals on
   pitches, swimming pools and doorsteps have none.
 - Forest roads that blend (2026-12-25, `logs/2026-12-25-forest-roads-that-blend.md`).
@@ -199,7 +201,6 @@ a `logs/` entry.
 - Ground that blends (2026-12-24, `logs/2026-12-24-ground-that-blends.md`).
   - **Only the ground, grass and trees are muted.** Sky, light, facades and roofs keep their
     colours; Roy Andersson's flat overcast light would be a weather or a grade of its own.
-  - **The roadside verge is still a hard line** against the ground (`src/world/roads`).
   - **The cost of its extra texture read on a phone** is unmeasured.
 - Ground surface patterns (2026-11-28, `logs/2026-11-28-ground-surface-patterns.md`).
   Open from it:

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { DEPTH_BIAS, GROUND_SURFACE_PULL } from '@/world/render/depthBias';
+import { createGroundBlendUniforms } from '@/world/terrain/groundBlend';
 import { sceneLighting } from '@/world/render/timeOfDay';
 import {
   getRoadFamily,
@@ -536,5 +537,17 @@ describe('road surface overrides', () => {
     expect(getOrCreateRoadMaterial(COBBLE_KIND, cache).uniforms.uCobble.value).toBe(1);
     expect(getOrCreateRoadMaterial('residential', cache).uniforms.uCobble.value).toBe(0);
     expect(ROAD_FRAGMENT_SHADER).toContain('uCobble');
+  });
+
+  it('runs out into the build\'s own map of the ground, by reference', () => {
+    // Shown only once the landuse is laid, after the roads: a copy would never see it.
+    const ground = createGroundBlendUniforms();
+    const paint = getOrCreateRoadMaterial(ROAD_PAINT_KIND, new Map(), false, false, false, ground);
+    expect(paint.uniforms.uGroundBlend).toBe(ground.uGroundBlend);
+    expect(paint.uniforms.uGroundBlendFrame).toBe(ground.uGroundBlendFrame);
+    // The shader names the samplers in every road's program, so none may go without one.
+    const road = getOrCreateRoadMaterial('residential', new Map());
+    expect(road.uniforms.uGroundBlend.value).toBeInstanceOf(THREE.Texture);
+    expect(road.uniforms.uSurfaceNoise.value).toBeInstanceOf(THREE.Texture);
   });
 });
