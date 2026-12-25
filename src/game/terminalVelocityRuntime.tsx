@@ -192,12 +192,14 @@ import {
   BUS_REAR_AXLE_Z,
   BUS_WHEEL_LAYOUT,
   BUS_RIDE_FLOOR_Y,
-  BUS_INTERIOR_HALF_LENGTH,
+  BUS_FLOOR_BACK_Z,
+  BUS_FLOOR_FRONT_Z,
   BUS_INTERIOR_HALF_WIDTH,
   BUS_MAX_STEER,
   BUS_WHEEL_RADIUS,
   BUS_WHEELBASE,
   BUS_AISLE_HALF_WIDTH,
+  BUS_RIDER_RADIUS,
   clampToBusFloor,
   computeRiderWorldPosition,
   createBusModel,
@@ -1015,14 +1017,12 @@ const LAMP_LAYER_REFRESH_FRAMES = 30;
 const BUS_DOOR_TAU = 0.2;
 
 /**
- * Where a ride starts the rider, in the bus's local frame: the middle of the aisle, halfway
- * down the saloon. It was the rearmost seat, back left, which the aisle clamp then dragged
- * the body off on the first tick, and which left the chase view hard against the back
- * wall looking at a rider wedged in the corner. From the middle the cabin rig has room
- * on every side, and the door (busExit.ts) and the driver are each a short walk away.
+ * Where a ride starts the rider, in the bus's local frame: the aisle between the seats,
+ * halfway from the middle door to the driver. The cabin rig has room on every side there,
+ * and the door (busExit.ts) and the driver are each a short walk away.
  * The opening ride is the exception: it wakes the rider in a seat (openingSeat.ts).
  */
-const BUS_SEAT_OFFSET = { x: 0, z: 0 } as const;
+const BUS_SEAT_OFFSET = { x: 0, z: 1.5 } as const;
 /**
  * Exponential time constant, in seconds, for the body settling onto the heading its two
  * axles describe. Short, because that heading is now geometric rather than a target the
@@ -6089,7 +6089,7 @@ function WorldScene({
         // alone doesn't cover, and the front housings and the cab keep them out of the
         // humps and the driver's seat at the head of the aisle — most of the time this is
         // a no-op since clampToBusFloor already keeps the rider within the aisle strip.
-        riderLocalOffsetRef.current = resolveAgainstBusInterior(clamped.x, clamped.z, CHARACTER.radius);
+        riderLocalOffsetRef.current = resolveAgainstBusInterior(clamped.x, clamped.z, BUS_RIDER_RADIUS);
         motion.speed = pace;
         // No sprint aboard: the brisk pace is the jog clip, slowed to match.
         motion.running = false;
@@ -6220,7 +6220,7 @@ function WorldScene({
           const dx = (person.position.x - bus.position.x) / BUS_SCALE;
           const dz = (person.position.z - bus.position.z) / BUS_SCALE;
           let localX = dx * cos - dz * sin;
-          const localZ = THREE.MathUtils.clamp(dx * sin + dz * cos, -BUS_INTERIOR_HALF_LENGTH, BUS_INTERIOR_HALF_LENGTH);
+          const localZ = THREE.MathUtils.clamp(dx * sin + dz * cos, BUS_FLOOR_BACK_Z, BUS_FLOOR_FRONT_Z);
           const inDoorway = localZ > BUS_DOOR_BACK_Z && localZ < BUS_DOOR_FRONT_Z;
           localX = Math.min(localX, BUS_AISLE_HALF_WIDTH);
           if (!inDoorway) localX = Math.max(localX, -BUS_AISLE_HALF_WIDTH);
@@ -6229,7 +6229,7 @@ function WorldScene({
           // against the old full-width threshold, not the aisle — the doorway itself is
           // not aisle-clamped, so this only ever fires once the pill is genuinely outside.
           if (localX < -BUS_INTERIOR_HALF_WIDTH - 0.6) insideBusRef.current = false;
-          const seatResolved = resolveAgainstBusInterior(localX, localZ, CHARACTER.radius);
+          const seatResolved = resolveAgainstBusInterior(localX, localZ, BUS_RIDER_RADIUS);
           person.position.x = bus.position.x + (seatResolved.x * cos + seatResolved.z * sin) * BUS_SCALE;
           person.position.z = bus.position.z + (-seatResolved.x * sin + seatResolved.z * cos) * BUS_SCALE;
         }

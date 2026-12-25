@@ -12,7 +12,7 @@ import {
 import {
   CAMERA_SETTING_BOUNDS, DEFAULT_CAMERA_SETTINGS, type CameraSettings,
 } from '@/game/camera/cameraSettings';
-import { BUS_FLOOR_Y, BUS_INTERIOR_HALF_LENGTH } from '@/game/vehicles/busModel';
+import { BUS_FLOOR_FRONT_Z, BUS_FLOOR_Y } from '@/game/vehicles/busModel';
 import type { CameraMode } from '@/game/camera/cameraModes';
 
 /** Facing due north in this renderer's convention: forward = (sin h, 0, cos h). */
@@ -201,7 +201,7 @@ describe('INTERIOR_RIG', () => {
   });
 
   it('never places the chase camera beyond the interior floor bounds', () => {
-    expect(INTERIOR_RIG.chaseBack).toBeLessThan(BUS_INTERIOR_HALF_LENGTH);
+    expect(INTERIOR_RIG.chaseBack).toBeLessThan(BUS_FLOOR_FRONT_Z);
     expect(INTERIOR_RIG.chaseUp).toBeLessThan(3); // below the roof line
   });
 });

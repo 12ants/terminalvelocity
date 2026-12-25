@@ -13,9 +13,8 @@ describe('isNearBusDoor', () => {
     expect(isNearBusDoor({ x: 0, z: BUS_DOOR_FRONT_Z + BUS_DOOR_REACH - 0.01 })).toBe(true);
   });
 
-  it('does not reach the middle of the bus, where a ride starts the rider', () => {
-    expect(isNearBusDoor({ x: 0, z: 0 })).toBe(false);
-    expect(isNearBusDoor({ x: 0, z: -4.5 })).toBe(false);
+  it('does not reach the aisle where a ride starts the rider', () => {
+    expect(isNearBusDoor({ x: 0, z: 1.5 })).toBe(false);
   });
 });
 

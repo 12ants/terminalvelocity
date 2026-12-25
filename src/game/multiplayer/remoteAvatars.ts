@@ -7,10 +7,11 @@
  * and it carries passengers, each drawn seated in it from the seat they claimed. The
  * solid placeholder boxes a vehicle used to be drawn as are gone for everything that has a
  * model: until the model loads nothing is drawn, rather than a block that never matched.
- * Only the bus, the train and the horse (no model a peer can load) still show a box.
+ * Only the train and the horse (no model a peer can load) still show a box.
  */
 import * as THREE from 'three';
 import { loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
+import { BUS_DIMENSIONS, BUS_SCALE } from '@/game/vehicles/busGeometry';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { instantiateGtaVehicleScene, readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
 import { instantiateTrafficScene, prepareTrafficModel, trafficOfVariant } from '@/game/vehicles/trafficVehicles';
@@ -22,9 +23,9 @@ import type { Snapshot } from './snapshotBuffer';
 import type { RemotePlayerSnapshot } from './multiplayerDebugBridge';
 import { seatCapacity, seatPosition, standingClaims, type SeatClaimOf, type SeatPoint } from './vehicleSeats';
 
-/** The vehicles with a real model a peer can show. The rest (bus, train, horse, the
- * walking-pace car) are boxes: their models come with the local player's physics. */
-const MODEL_KINDS = new Set(['sedan', 'helicopter', 'airplane', 'winnebago', 'traffic']);
+/** The vehicles with a real model a peer can show. The rest (train, horse, the walking-pace
+ * car) are boxes: their models come with the local player's physics. */
+const MODEL_KINDS = new Set(['bus', 'sedan', 'helicopter', 'airplane', 'winnebago', 'traffic']);
 
 /** A vehicle's scene in metres with its origin where the local player's body is, and where
  * its driver sits in that frame. */
@@ -58,6 +59,13 @@ function rideCapacity(kind: string | null, variant: number | null): number {
  * so a peer's ride must never dispose them. */
 export async function loadVehicleScene(kind: string, variant: number | null = null): Promise<LoadedVehicle | null> {
   if (!MODEL_KINDS.has(kind)) return null;
+  if (kind === 'bus') {
+    // The bus a ride is taken on: the garage's model, which stands in that bus's own frame.
+    const holder = new THREE.Group();
+    holder.add(await instantiateTrafficScene({ file: 'bus_sl_red.glb', label: 'SL bus', length: BUS_DIMENSIONS.length }));
+    holder.children[0].scale.setScalar(BUS_SCALE);
+    return { scene: holder, driver: FALLBACK_DRIVER, length: BUS_DIMENSIONS.length * BUS_SCALE };
+  }
   if (kind === 'traffic') {
     const { model, paint } = trafficOfVariant(variant);
     if (!model) return null;
@@ -428,7 +436,8 @@ export class RemoteAvatars {
     avatar: Avatar, slot: Slot, mode: string, kind: string | null, variant: number | null, pitch: number, roll: number,
   ): LoadedVehicle | null {
     const box = rideBoxFor(mode, kind, variant);
-    const modelKind = mode === 'vehicle' && kind && MODEL_KINDS.has(kind) ? kind : null;
+    const shown = mode === 'bus' ? mode : mode === 'vehicle' ? kind : null;
+    const modelKind = shown && MODEL_KINDS.has(shown) ? shown : null;
     const model = modelKind ? this.modelFor(avatar, slot, modelKind, variant) : null;
     const key = !box ? null : modelKind ? (model ? `model:${modelKey(modelKind, variant)}` : 'loading') : box.join('x');
     if (key !== slot.key) {
@@ -480,7 +489,9 @@ export class RemoteAvatars {
     const kind = this.sample.m === undefined ? peer.kind : this.sample.k ?? null;
     const variant = this.sample.m === undefined ? peer.variant : this.sample.v ?? null;
     const box = rideBoxFor(mode, kind, variant);
-    const model = this.fillSlot(avatar, avatar.drive, mode, kind, variant, this.sample.p ?? 0, this.sample.l ?? 0);
+    const drawn = this.fillSlot(avatar, avatar.drive, mode, kind, variant, this.sample.p ?? 0, this.sample.l ?? 0);
+    // The bus drives itself: its rider is not at the wheel, and has no seats to give.
+    const model = mode === 'bus' ? null : drawn;
     if (model && box) {
       this.board.rides.set(avatar.id, {
         owner: avatar.id, name: avatar.name, kind: kind!, variant, x, y, z, h,

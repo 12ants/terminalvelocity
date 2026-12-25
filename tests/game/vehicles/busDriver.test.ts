@@ -4,22 +4,22 @@ import {
 } from '@/game/vehicles/busDriver';
 import { BUS_DOOR_HINT } from '@/game/vehicles/busExit';
 import {
-  BUS_DRIVER_POSITION, BUS_FRONT_COLLIDERS, BUS_SEAT_COLLIDERS, clampToBusFloor, resolveAgainstBusInterior,
+  BUS_DRIVER_POSITION, BUS_FRONT_COLLIDERS, BUS_RIDER_RADIUS, BUS_SEAT_COLLIDERS, clampToBusFloor, resolveAgainstBusInterior,
 } from '@/game/vehicles/busModel';
-import { CHARACTER, MOVEMENT, SIMULATION } from '@/game/gameplayConfig';
+import { MOVEMENT, SIMULATION } from '@/game/gameplayConfig';
 import { RIDING_HINT } from '@/game/camera/openingCinematic';
 
 /** Where a ride boards the rider (terminalVelocityRuntime's BUS_SEAT_OFFSET). */
-const BOARDING_SEAT = { x: 0.88, z: -4.35 };
+const BOARDING_SEAT = { x: 0, z: 1.5 };
 
 /** The runtime's riding step, tick by tick, straight ahead along a bus-local heading. */
 function walkRider(start: { x: number; z: number }, heading: number, seconds: number, pace = MOVEMENT.personWalkSpeed) {
   const dt = SIMULATION.fixedDt;
   const clamped = clampToBusFloor(start.x, start.z);
-  let at = resolveAgainstBusInterior(clamped.x, clamped.z, CHARACTER.radius);
+  let at = resolveAgainstBusInterior(clamped.x, clamped.z, BUS_RIDER_RADIUS);
   for (let tick = 0; tick < seconds / dt; tick += 1) {
     const step = clampToBusFloor(at.x + Math.sin(heading) * pace * dt, at.z + Math.cos(heading) * pace * dt);
-    at = resolveAgainstBusInterior(step.x, step.z, CHARACTER.radius);
+    at = resolveAgainstBusInterior(step.x, step.z, BUS_RIDER_RADIUS);
   }
   return at;
 }
@@ -36,9 +36,7 @@ describe('the driver is within reach', () => {
   });
 
   it('from wherever across the aisle between the seats the walk forward starts', () => {
-    // Level with a row, where the seats leave the aisle its narrowest. Out beside a hump,
-    // in the open floor between the front row and the housings, a walk straight ahead
-    // stops against the hump instead: it is solid, and the way on is round it.
+    // Level with a row, where the seats leave the aisle its narrowest.
     for (const x of [-0.55, -0.3, 0, 0.3, 0.55]) {
       expect(isWithinDriverReach(walkRider({ x, z: 0.75 }, 0, 6))).toBe(true);
     }
@@ -52,8 +50,8 @@ describe('the driver is within reach', () => {
     for (let z = -5.3; z <= 5.3; z += 0.05) {
       for (let x = -0.55; x <= 0.55; x += 0.05) {
         if (!isWithinDriverReach({ x, z })) continue;
-        expect(z).toBeGreaterThan(frontRow + 0.4);
-        const settled = resolveAgainstBusInterior(x, z, CHARACTER.radius);
+        expect(z).toBeGreaterThan(frontRow + 0.1);
+        const settled = resolveAgainstBusInterior(x, z, BUS_RIDER_RADIUS);
         if (Math.abs(settled.x - x) < 1e-9 && Math.abs(settled.z - z) < 1e-9) reachable += 1;
       }
     }
@@ -66,11 +64,11 @@ describe('the driver is within reach', () => {
     expect(isWithinDriverReach({ x: BUS_DRIVER_POSITION.x, z: BUS_DRIVER_POSITION.z - DRIVER_TALK_RADIUS - 0.01 })).toBe(false);
   });
 
-  it('through the cab\'s back wall, whose collider is what stops the rider short of the seat', () => {
-    // The nearest the rider gets: pressed against the cab's back wall, outside the cab.
-    const end = walkRider({ x: 0.3, z: 3 }, 0, 4);
-    expect(end.z).toBeLessThan(BUS_FRONT_COLLIDERS[2].minZ - CHARACTER.radius + 0.1);
-    expect(toDriver(end)).toBeGreaterThan(1);
+  it('from outside the cab, whose collider is what stops the rider short of the seat', () => {
+    // The nearest the rider gets: pressed against the side of the cab, level with the seat.
+    const end = walkRider({ x: 0, z: BUS_DRIVER_POSITION.z }, Math.PI / 2, 4);
+    expect(end.x).toBeCloseTo(BUS_FRONT_COLLIDERS[2].minX - BUS_RIDER_RADIUS, 6);
+    expect(toDriver(end)).toBeGreaterThan(0.6);
   });
 });
 
