@@ -43,7 +43,7 @@ const OverMap = lazy(async () => ({ default: (await import('@/ui/components/Over
 const BusOverMap = lazy(async () => ({ default: (await import('@/ui/components/BusOverMap')).BusOverMap }));
 import type { LngLat, LocalPoint } from '@/world/types';
 import { START_LOCATION, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
-import { firstPlace, prefetchIntroArea } from '@/game/firstArea';
+import { firstPlace } from '@/game/firstArea';
 import { AT_HOME, WORLD_ORIGIN, isFarFrom } from '@/game/worldOrigin';
 import { lngLatToLocal } from '@/world/geo';
 import { isTap } from '@/ui/tap';
@@ -86,6 +86,7 @@ import { PHONE_FOUND_FLAG } from '@/game/quests/phonePickup';
 import { LOADING_VERSES } from '@/game/loadingPoetry';
 import { createStoryRuntime, setFlag } from '@/story/storyRuntime';
 import {
+  createStoryEngine,
   loadStoryEngineFromStorage,
   saveStoryEngineToStorage,
   serializeStoryEngine,
@@ -117,7 +118,7 @@ import { DriverDialogue, type DriverChoice } from '@/ui/components/DriverDialogu
 import { OPENING_RELEASE_CAMERA, RIDING_HINT } from '@/game/camera/openingCinematic';
 import { TitleScreen } from '@/ui/components/StartScreen';
 import { START_MODE_VEHICLE, START_MODES, type StartMode } from '@/game/startModes';
-import { keepRadioOn, markStraightToIntro, takeStraightToIntro, wasRadioOn } from '@/game/titleScreen';
+import { keepRadioOn, wasRadioOn } from '@/game/titleScreen';
 import { CAMP_ENABLED, HORSE_ENABLED } from '@/game/features';
 import { StaminaHud } from '@/ui/components/StaminaHud';
 import { CombatHud } from '@/ui/components/CombatHud';
@@ -125,7 +126,7 @@ import { FuelGauge } from '@/ui/components/FuelGauge';
 import type { FuelReading } from '@/game/vehicles/fuel';
 import type { CombatReading } from '@/game/combat/combatSystem';
 import { WEAPON_ORDER } from '@/game/combat/weapons';
-import type { StaminaPickup, StaminaReading } from '@/game/player/stamina';
+import { createStamina, type StaminaPickup, type StaminaReading } from '@/game/player/stamina';
 import type { CharacterId } from '@/game/player/characterCatalog';
 import {
   createSaveThrottle, loadStaminaSave, saveStaminaSave, staminaForSession, staminaSaveScope, type SaveThrottle,
@@ -161,9 +162,17 @@ const FOOT_INTERACT_LABEL = HORSE_ENABLED ? 'ENTER CAR / MOUNT HORSE' : 'ENTER C
  * past the frame or two it takes, and short of leaving a player looking at a film with no
  * start screen on it. */
 const RESUME_TRIES = 20;
-/** How long the title's world has stood before the intro's is downloaded behind it. */
-const INTRO_PREFETCH_DELAY_MS = 1_500;
 const RESUME_RETRY_MS = 250;
+
+/** What the loading curtain is given while NEW GAME's bus is on its way: the first load's
+ * own, black and not over its ground, also when the world behind the title is long up. The
+ * black NEW GAME holds is over it, so only a slow boarding shows it. */
+function introStatus(status: RuntimeStatus): RuntimeStatus {
+  if (status.phase === 'error') return status;
+  return status.phase === 'ready' || status.mode === 'streaming'
+    ? { ...status, phase: 'loading', mode: 'initial', progress: 0.97, groundShown: false }
+    : { ...status, groundShown: false };
+}
 
 const STORY_PROJECTS: readonly StoryProject[] = [terminalVelocityOpeningProject as unknown as StoryProject];
 // Where 'ryssbergen-camp', the one authored place terminalvelocity-opening uses, actually is in
@@ -208,13 +217,10 @@ export default function App() {
   /** A loaded save's place, left by the load for the reload it made (saveGame.ts). While
    * it is pending the start screen is skipped, and it is cleared once the player is there. */
   const [resume, setResume] = useState(() => readResume(localStorage));
-  /** The reload START OVER makes, which was already a choice to ride the bus: the intro
-   * starts by itself, with no title screen in front of it. Taken once, at boot. */
-  const [straightToIntro] = useState(() => takeStraightToIntro(sessionStorage));
   /** The title screen (StartScreen.tsx's TitleScreen): the first thing shown. Skipped for
-   * a load's resume, which goes straight to the saved place, and for START OVER's reload.
+   * a load's resume, which goes straight to the saved place.
    * Nothing plays behind it: the bus intro runs only once NEW GAME starts it. */
-  const [titleOpen, setTitleOpen] = useState(() => !resume && !straightToIntro);
+  const [titleOpen, setTitleOpen] = useState(() => !resume);
   /** Whether the title's MAP is open, waiting for a place picked on it, and how the player
    * starts there. */
   const [titleMapOpen, setTitleMapOpen] = useState(false);
@@ -222,16 +228,11 @@ export default function App() {
   // The loaded save's clock, from the first frame rather than a jump to it after.
   const [settings, setSettings] = useState<UserSettings>(() => {
     const loaded = loadUserSettings(localStorage);
-    if (resume) return { ...loaded, timeOfDay: resume.timeOfDay };
-    // NEW GAME over saved progress reloads into the intro, which starts at the new-game clock.
-    return straightToIntro
-      ? { ...loaded, timeOfDay: NEW_GAME_CLOCK_HOURS, radioStation: OPENING_STATION }
-      : loaded;
+    return resume ? { ...loaded, timeOfDay: resume.timeOfDay } : loaded;
   });
-  const straightToIntroRef = useRef(straightToIntro);
-  /** The intro fades up on a finished world with the bus in it, so unlike any other load it
-   * is not shown filling in over its ground. */
-  const toIntro = straightToIntro && !resume;
+  /** NEW GAME is pressed and its bus is not boarded yet. The intro fades up on a finished
+   * world with the bus in it, so unlike any other start it is not shown filling in. */
+  const [introPending, setIntroPending] = useState(false);
   const resumePlaceRef = useRef(resume?.place);
   const startupSourceRef = useRef(source);
   const startupRenderOptionsRef = useRef(renderOptions);
@@ -559,7 +560,7 @@ export default function App() {
   /** Whether the radio (radio.ts), the game's only music, is on: off at every start until
    * the player turns it on, except that a new game opens with its piano playing. A page
    * reloaded by a load or a far jump keeps it as it was. */
-  const [radioOn, setRadioOn] = useState(() => (resume ? wasRadioOn(sessionStorage) : straightToIntro));
+  const [radioOn, setRadioOn] = useState(() => resume !== null && wasRadioOn(sessionStorage));
   const [radioTitle, setRadioTitle] = useState<string | null>(null);
   const radioRef = useRef<Radio | null>(null);
   const radioOnRef = useRef(radioOn);
@@ -641,9 +642,7 @@ export default function App() {
   const wakeUpShownRef = useRef(false);
   const wakeUpRef = useRef(() => {});
   /** NEW GAME's fade up from black: 'idle' (not up), 'black' (opaque), 'fading' (lifting). */
-  const [newGameVeil, setNewGameVeil] = useState<'idle' | 'black' | 'fading'>(
-    straightToIntro && !resume ? 'black' : 'idle',
-  );
+  const [newGameVeil, setNewGameVeil] = useState<'idle' | 'black' | 'fading'>('idle');
   const newGameVeilTimerRef = useRef<number | null>(null);
   /** The story starts a minute past midnight, and comes up out of black: dark at once,
    * held for two seconds, then faded in slowly (.new-game-veil). */
@@ -660,14 +659,8 @@ export default function App() {
     setNewGameVeil('black');
     holdNewGameBlack();
   }, [updateSettings, holdNewGameBlack]);
-  // NEW GAME over saved progress reloads straight into the intro, already black: the same
-  // hold and fade, after it.
-  useEffect(() => {
-    if (straightToIntro && !resume) holdNewGameBlack();
-    return () => {
-      if (newGameVeilTimerRef.current !== null) window.clearTimeout(newGameVeilTimerRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
+  useEffect(() => () => {
+    if (newGameVeilTimerRef.current !== null) window.clearTimeout(newGameVeilTimerRef.current);
   }, []);
   const announceOpeningHold = useCallback((held: boolean) => {
     const wasHeld = openingHeldRef.current;
@@ -784,10 +777,8 @@ export default function App() {
       },
       initialStamina: initialStaminaSave,
       initialPlaces,
-      // The intro is NEW GAME's: held back for the title screen, and for a load's resume,
-      // which goes straight to the saved place. Only START OVER's reload boards it at once.
-      deferOpeningRide: !straightToIntroRef.current,
-      startPlace: firstPlace(resumePlaceRef.current, straightToIntroRef.current, multiplayerSessionRef.current !== null),
+      onOpeningReady: () => setIntroPending(false),
+      startPlace: firstPlace(resumePlaceRef.current),
     });
     runtimeRef.current = runtime;
     runtime.setEnterButton(enterButtonRef.current);
@@ -950,18 +941,27 @@ export default function App() {
     // Anything carried but the crowbar every game starts with. Not whether the key exists:
     // the first frame writes the crowbar back for every player, who has nothing to erase.
     || JSON.stringify(initialInventory) !== JSON.stringify(newGameInventory()));
-  /** NEW GAME: the progress goes and the page reloads onto a fresh film, under the same
-   * guard as the full reset so a throttled write cannot put the save straight back. */
-  const startNewGame = useCallback(() => {
-    resettingRef.current = true;
+  /** Erases the running progress, in storage and in this page, which goes on playing in the
+   * world behind the title: whatever a reload would read back empty is emptied here. False,
+   * with nothing emptied here, when storage keeps any of it. */
+  const eraseProgress = useCallback((): boolean => {
     const { failed } = resetTerminalVelocityProgress(localStorage);
     if (failed.length > 0) {
       window.alert(`Could not start a new game: ${failed.join(', ')}`);
-      resettingRef.current = false;
-      return;
+      return false;
     }
-    markStraightToIntro(sessionStorage);
-    window.location.reload();
+    storyEngineRef.current = createStoryEngine();
+    storyRuntimeRef.current = createStoryRuntime();
+    setQuestLog([]);
+    setStoryFlags([]);
+    setInbox([]);
+    setArrival(null);
+    // The runtime's own first, and then what the throttled saves would write.
+    runtimeRef.current?.resetProgress();
+    inventoryProgressRef.current = newGameInventory();
+    staminaProgressRef.current = { max: createStamina().max, collected: new Set() };
+    placesProgressRef.current = {};
+    return true;
   }, []);
 
   /** The game as it is now, for a slot or the autosave, or null before there is a runtime.
@@ -1050,7 +1050,7 @@ export default function App() {
   }, [autosaving]);
   useEffect(() => { clearResume(localStorage); }, []);
   /** A load's resume, once the first world is up: to the saved place, on foot, with no
-   * intro (the ride is held back, see deferOpeningRide). Retried for a moment, since the
+   * intro (the ride is NEW GAME's alone, see startOpeningRide). Retried for a moment, since the
    * world can be shown a frame before the player stands in it. A far jump's resume names
    * the vehicle it was made in, parked and boarded once the player is down, as MAP's
    * starts do. */
@@ -1265,19 +1265,22 @@ export default function App() {
   }, [filmShown]);
   useEffect(() => { wakeUpShownRef.current = filmShown && wakeUpShown; }, [filmShown, wakeUpShown]);
 
-  /** NEW GAME with nothing to erase: the bus intro, which nothing else plays. It leaves from
-   * the other end of Djurgården than the title's world, so the page reloads into it. Not for a room,
-   * which has no intro and starts where the title is, nor back on the title from the
-   * intro's own TITLE SCREEN, where the film is already holding: back to it. */
-  const startIntro = useCallback(() => {
-    if (!openingHeldRef.current && !multiplayerSessionRef.current && markStraightToIntro(sessionStorage)) {
-      window.location.reload();
-      return;
+  /** NEW GAME: any saved progress goes, and the bus intro, which nothing else plays, starts
+   * in the world the title has loaded. Pressed before that world is up, it waits for it.
+   * A room has no intro and starts on foot. */
+  const startNewGame = useCallback(() => {
+    const runtime = runtimeRef.current;
+    if (!runtime || (hasSavedProgress && !eraseProgress())) return;
+    if (!openingHeldRef.current) {
+      setIntroPending(!multiplayerSessionRef.current);
+      if (!runtime.startOpeningRide()) {
+        setIntroPending(false);
+        return;
+      }
     }
-    if (!(openingHeldRef.current || runtimeRef.current?.startOpeningRide())) return;
     setTitleOpen(false);
     beginNewGame();
-  }, [beginNewGame]);
+  }, [beginNewGame, eraseProgress, hasSavedProgress]);
 
   /**
    * A jump to a place too far from WORLD_ORIGIN for this page's frame to hold it
@@ -1521,13 +1524,6 @@ export default function App() {
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
   const onTitle = titleOpen && !resume;
-  // Once the title's own world stands, so as not to share the line with it.
-  const introAhead = onTitle && worldShown && AT_HOME && !multiplayerRoom;
-  useEffect(() => {
-    if (!introAhead) return;
-    const timer = window.setTimeout(() => { void prefetchIntroArea(); }, INTRO_PREFETCH_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [introAhead]);
   useEffect(() => { phoneOpenRef.current = phoneOpen; }, [phoneOpen]);
   useEffect(() => { inspectorEnabledRef.current = inspectorEnabled; }, [inspectorEnabled]);
   useEffect(() => { inPlayRef.current = !onTitle && !openingHeld; }, [onTitle, openingHeld]);
@@ -1615,7 +1611,7 @@ export default function App() {
           edges for as long as it holds, and lifts with the hand-over to the cabin. Both are
           always mounted, so each fades rather than vanishing; neither takes a pointer. */}
       <div
-        className={worldShown || onTitle || (status.groundShown && !toIntro) ? 'opening-veil is-lifted' : 'opening-veil'}
+        className={onTitle || (!introPending && (worldShown || status.groundShown)) ? 'opening-veil is-lifted' : 'opening-veil'}
         data-testid="opening-veil"
         aria-hidden="true"
       />
@@ -1659,7 +1655,7 @@ export default function App() {
       <div className="sr-only" aria-live="polite">{status.message}</div>
       {/* The title screen is the app's first sight, with no loading screen in front of it
           (WorldLoading's quiet curtain): it says the city is still loading itself. */}
-      <WorldLoading status={toIntro ? { ...status, groundShown: false } : status} quiet={onTitle} onRetry={() => runtimeRef.current?.retryWorldLoad()} />
+      <WorldLoading status={introPending ? introStatus(status) : status} quiet={onTitle} onRetry={() => runtimeRef.current?.retryWorldLoad()} />
       {/* A dark ground under the title and its map, over the canvas: dark until the world's
           own ground is in, then sheer, so the city is seen building itself up behind the menu
           and stays there, dimmed, once it has. */}
@@ -1714,9 +1710,7 @@ export default function App() {
       {onTitle && activeOverlay !== 'world' && !titleMapOpen ? (
         <TitleScreen
           ready={openingHeld || worldShown}
-          // A new game that reloads has no use for the world behind the title.
-          newGameReady={openingHeld || worldShown || hasSavedProgress || !multiplayerRoom}
-          onNewGame={hasSavedProgress ? startNewGame : startIntro}
+          onNewGame={startNewGame}
           saveSlots={saveSlots}
           onLoadGame={loadGame}
           autosave={autosave}

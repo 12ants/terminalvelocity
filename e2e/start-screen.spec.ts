@@ -34,14 +34,20 @@ test('the title screen comes first, and only NEW GAME plays the bus intro', asyn
   // Nothing of the world behind the title, and no loading screen in front of it.
   await expect(page.getByTestId('title-backdrop')).not.toHaveClass(/is-gone/);
   await expect(page.locator('.loading-verse')).toHaveCount(0);
-  // On Djurgården, some 3 km north-west of the origin.
-  expect((await snapshot(page))?.person.x ?? 0).toBeLessThan(-2_000);
+  // On Djurgården, some 2.5 km north-west of the origin.
+  expect((await snapshot(page))?.person.x ?? 0).toBeLessThan(-1_500);
+  // The intro plays in the world already loaded: the page stays, and so does what is in it.
+  await page.evaluate(() => { (window as { titlePage?: boolean }).titlePage = true; });
+  const areas: string[] = [];
+  page.on('request', (request) => { if (request.url().includes('/worldcache/areas/')) areas.push(request.url()); });
   await leaveTitleForIntro(page);
   await expect(page.getByRole('navigation', { name: 'Title' })).toHaveCount(0);
   // Aboard and asleep in the seat until WAKE UP is pressed.
   await expect.poll(async () => (await snapshot(page))?.mode, { timeout: 90_000 }).toBe('bus');
   await expect(page.getByRole('button', { name: /wake up/i })).toBeVisible({ timeout: 90_000 });
   expect((await snapshot(page))?.seat).toBe('seated');
+  expect(await page.evaluate(() => (window as { titlePage?: boolean }).titlePage)).toBe(true);
+  expect(areas).toEqual([]);
   await page.getByRole('button', { name: /wake up/i }).click();
   await expect.poll(async () => (await snapshot(page))?.seat, { timeout: 90_000 }).not.toBe('seated');
 });

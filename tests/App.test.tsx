@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render as renderPage, screen, waitFor, within } from '@testing-library/react';
 import type { CombatReading } from '@/game/combat/combatSystem';
 import type { FuelReading } from '@/game/vehicles/fuel';
 import type { CombatSound } from '@/game/audio/combatSounds';
@@ -10,10 +10,9 @@ import { isDevModeEnabled } from '@/game/devMode';
 import { clearLog } from '@/game/gameLogger';
 import { createTerminalVelocityRuntime } from '@/game/terminalVelocityRuntime';
 import { BALL, PLAYER_FORMS } from '@/game/gameplayConfig';
-import { OPENING_RIDE, START_LOCATION, START_PLACE } from '@/game/config';
+import { START_LOCATION, START_PLACE } from '@/game/config';
 import maplibregl from 'maplibre-gl';
 import { loadUserSettings, USER_SETTINGS_STORAGE_KEY } from '@/game/userSettings';
-import { markStraightToIntro } from '@/game/titleScreen';
 import { QUALITY_PRESETS, RENDER_OPTIONS_STORAGE_KEY } from '@/world/render/renderOptions';
 import {
   loadStaminaSave, saveStaminaSave, STAMINA_SAVE_INTERVAL_MS, STAMINA_SAVE_STORAGE_KEY, staminaSaveScope,
@@ -31,7 +30,7 @@ type CameraMode = 'chase' | 'cinematic' | 'freecam';
 // the way the real runtime does — notably onMode, which the runtime fires on its own
 // when a bus reaches the end of its path.
 const captured: {
-  deferOpeningRide?: boolean;
+  onOpeningReady?: () => void;
   startPlace?: { lng: number; lat: number };
   onStatus?: (status: {
     source: 'maplibre';
@@ -113,7 +112,11 @@ const runtime = {
   }),
   // NEW GAME's intro: the real one boards the ride and announces the hold once its route is
   // in, which a test does with holdFilm.
-  startOpeningRide: vi.fn(() => true),
+  startOpeningRide: vi.fn(() => {
+    captured.onOpeningReady?.();
+    return true;
+  }),
+  resetProgress: vi.fn(),
   boardNewVehicle: vi.fn(async () => true),
   toggleVehicle: vi.fn(),
   setEnterButton: vi.fn(),
@@ -181,14 +184,14 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onChat?: typeof captured.onChat;
     initialInventory?: Inventory;
     initialStamina?: { max: number; collected: readonly number[] };
-    deferOpeningRide?: boolean;
+    onOpeningReady?: () => void;
     startPlace?: { lng: number; lat: number };
     onStatus: NonNullable<typeof captured.onStatus>;
     onArea: NonNullable<typeof captured.onArea>;
     onFps: NonNullable<typeof captured.onFps>;
     onSpeed: NonNullable<typeof captured.onSpeed>;
   }) => {
-    captured.deferOpeningRide = options.deferOpeningRide;
+    captured.onOpeningReady = options.onOpeningReady;
     captured.startPlace = options.startPlace;
     captured.onStatus = options.onStatus;
     captured.onMode = options.onMode;
@@ -332,10 +335,23 @@ function showWorld() {
   });
 }
 
-/** Opens the next render on the title screen. By default the tests start past it, on the
- * bus intro, as the reload after START OVER does: most of them are about the game. */
+/** Whether `render` stops at the title screen (showTitle). By default the tests start past
+ * it, NEW GAME pressed: most of them are about the game. */
+let atTitle = false;
 function showTitle() {
-  sessionStorage.clear();
+  atTitle = true;
+}
+
+function render(page: Parameters<typeof renderPage>[0]) {
+  const app = renderPage(page);
+  if (atTitle) return app;
+  // NEW GAME would erase what a test has saved to be loaded: past the title as a film that
+  // ends behind it leaves it.
+  const saved = [STAMINA_SAVE_STORAGE_KEY, INVENTORY_SAVE_STORAGE_KEY, STORY_ENGINE_STORAGE_KEY].some((key) => localStorage.getItem(key));
+  const newGame = screen.queryByRole('button', { name: 'New game' });
+  if (newGame && !saved) fireEvent.click(newGame);
+  else if (newGame) act(() => { captured.onOpeningHold?.(true); captured.onOpeningHold?.(false); });
+  return app;
 }
 
 /** The opening film holding, as the runtime announces it once the ride has boarded. */
@@ -350,7 +366,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   sessionStorage.clear();
-  markStraightToIntro(sessionStorage);
+  atTitle = false;
   // The game log is module-level too: one test's lines would otherwise be the next's.
   clearLog();
   // The handler registry is module-level like the mocks, so it has to be reset too —
@@ -383,34 +399,23 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'World settings' })).not.toBeInTheDocument();
   });
 
-  it('opens on the title screen on Djurgården with NEW GAME first, which reloads into the intro', () => {
+  it('opens on the title screen on Djurgården with NEW GAME first, which boards the intro in the world behind it', () => {
     showTitle();
     render(<App />);
-    // Held back: no bus, no film, until NEW GAME asks the runtime for them.
-    expect(captured.deferOpeningRide).toBe(true);
     expect(captured.startPlace).toEqual(START_PLACE);
     showWorld();
     const title = screen.getByRole('navigation', { name: 'Title' });
     const shown = within(title).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
     expect(shown).toEqual(['New game', 'Load game', 'Map', 'Multiplayer', 'Settings']);
+    // No bus, no film, until NEW GAME asks the runtime for them.
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
     fireEvent.click(within(title).getByRole('button', { name: 'New game' }));
-    // The bus leaves from the island's other end, not the world behind the title: the next page's.
-    expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBe('1');
-    expect(runtime.startOpeningRide).not.toHaveBeenCalled();
-  });
-
-  it('starts the intro where it is when storage refuses to say so to a reload', () => {
-    showTitle();
-    render(<App />);
-    showWorld();
-    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
-    try {
-      fireEvent.click(screen.getByRole('button', { name: 'New game' }));
-    } finally {
-      setItem.mockRestore();
-    }
     expect(runtime.startOpeningRide).toHaveBeenCalledTimes(1);
+    // The one runtime, with the one world in it.
+    expect(createTerminalVelocityRuntime).toHaveBeenCalledTimes(1);
+    expect(runtime.dispose).not.toHaveBeenCalled();
+    // Nothing saved, nothing to forget.
+    expect(runtime.resetProgress).not.toHaveBeenCalled();
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
     // The film comes up once the ride has boarded, with nothing over it to press.
     holdFilm();
@@ -418,11 +423,33 @@ describe('App', () => {
     expect(screen.queryByRole('navigation', { name: 'How to play' })).not.toBeInTheDocument();
   });
 
-  it('boards the intro at once on the reload START OVER makes', () => {
+  it('stays black after NEW GAME until the bus is boarded, however long that takes', () => {
+    vi.useFakeTimers();
+    try {
+      showTitle();
+      render(<App />);
+      showWorld();
+      runtime.startOpeningRide.mockReturnValueOnce(true);
+      fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+      const veil = screen.getByTestId('opening-veil');
+      expect(veil).not.toHaveClass('is-lifted');
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(veil).not.toHaveClass('is-lifted');
+      act(() => { captured.onOpeningReady?.(); });
+      expect(veil).toHaveClass('is-lifted');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes NEW GAME before the world is up, and stays on the title when the runtime refuses', () => {
+    showTitle();
     render(<App />);
-    expect(captured.deferOpeningRide).toBe(false);
-    // Where the bus leaves from.
-    expect(captured.startPlace).toEqual(OPENING_RIDE.from);
+    runtime.startOpeningRide.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    expect(screen.getByRole('navigation', { name: 'Title' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    expect(runtime.startOpeningRide).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
   });
 
@@ -445,7 +472,7 @@ describe('App', () => {
     expect(screen.queryByRole('meter', { name: 'Gas' })).not.toBeInTheDocument();
     title.unmount();
 
-    markStraightToIntro(sessionStorage);
+    atTitle = false;
     render(<App />);
     act(() => captured.onFuel?.(tank));
     expect(screen.queryByRole('meter', { name: 'Gas' })).not.toBeInTheDocument();
@@ -654,9 +681,9 @@ describe('App', () => {
     expect(screen.queryByRole('navigation', { name: 'New game' })).not.toBeInTheDocument();
     expect(localStorage.getItem(STAMINA_SAVE_STORAGE_KEY)).toBeNull();
     expect(JSON.parse(localStorage.getItem(USER_SETTINGS_STORAGE_KEY) ?? '{}').showSmsToast).toBe(true);
-    // The reload it makes goes straight to the intro: the player chose the bus already.
-    expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBe('1');
-    expect(runtime.startOpeningRide).not.toHaveBeenCalled();
+    // Forgotten by the page that goes on too, before its bus is boarded.
+    expect(runtime.resetProgress).toHaveBeenCalledTimes(1);
+    expect(runtime.startOpeningRide).toHaveBeenCalledTimes(1);
   });
 
   it('saves the game from the menu: where the player is, the clock, the story and the stamina', () => {
@@ -719,9 +746,7 @@ describe('App', () => {
     render(<App />);
     expect(localStorage.getItem(RESUME_STORAGE_KEY)).toBeNull();
     expect(runtime.setTimeOfDay).toHaveBeenCalledWith(21.25);
-    // No intro: the ride is held back, and the player goes to the saved place once the
-    // world is up.
-    expect(captured.deferOpeningRide).toBe(true);
+    // No intro, and the player goes to the saved place once the world is up.
     // The first world is the saved place's own, not one at the origin to be thrown away.
     expect(captured.startPlace).toEqual({ lng: 18.0717, lat: 59.3257 });
     expect(runtime.teleportTo).not.toHaveBeenCalled();
@@ -1447,7 +1472,10 @@ describe('App', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
     expect(localStorage.getItem(INVENTORY_SAVE_STORAGE_KEY)).toBeNull();
-    expect(sessionStorage.getItem('terminalvelocity:straight-to-intro')).toBe('1');
+    expect(runtime.resetProgress).toHaveBeenCalledTimes(1);
+    // Nor written back as the page goes.
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(loadInventory(localStorage)).toEqual(newGameInventory());
   });
 
   it('counts what a new game starts with as nothing to erase', () => {
@@ -1455,7 +1483,8 @@ describe('App', () => {
     showTitle();
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'New game' }));
-    // Reloaded into the intro with the save as it was, not erased.
+    // The save as it was, not erased.
+    expect(runtime.resetProgress).not.toHaveBeenCalled();
     expect(localStorage.getItem(INVENTORY_SAVE_STORAGE_KEY)).not.toBeNull();
   });
 

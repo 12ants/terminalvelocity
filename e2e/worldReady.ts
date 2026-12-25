@@ -46,17 +46,15 @@ const WAKE_RELEASE_TIMEOUT = 40_000;
 
 /**
  * Past the title screen to the bus intro: NEW GAME, which is the only way the intro plays, and
- * which reloads the page into it, since its bus leaves from another place than the title's.
+ * which boards its bus in the world behind the title, with no curtain once it is aboard.
  * A fresh browser context has no progress for it to erase. A no-op once the title is gone,
  * as it is for a load's resume.
  */
 export async function leaveTitleForIntro(page: Page): Promise<void> {
   const title = page.getByRole('navigation', { name: 'Title' });
   if (!(await title.count())) return;
-  const reloaded = page.waitForEvent('load', { timeout: WORLD_READY_TIMEOUT });
   await title.getByRole('button', { name: 'New game' }).click();
-  await reloaded;
-  await expect(page.locator('canvas')).toBeVisible();
+  await expect(title).toHaveCount(0);
   await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: WORLD_READY_TIMEOUT });
 }
 

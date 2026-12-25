@@ -474,10 +474,13 @@ export interface TerminalVelocityRuntime {
    * the spot and the player stands on the kerb beside where it was, on foot, with the
    * camera on chase. False, changing nothing, unless the opening film is still holding. */
   leaveOpeningRide(): boolean;
-  /** NEW GAME: boards the opening ride the runtime was told to hold back
-   * (`deferOpeningRide`), and with it the film. False, changing nothing, before the first
-   * world is up, or once the opening has run or been asked for. */
+  /** NEW GAME: boards the opening ride, and with it the film, in the world that is loaded, or
+   * as soon as the first one is. False, changing nothing, once the opening has run or been
+   * asked for. */
   startOpeningRide(): boolean;
+  /** NEW GAME over a save: the stamina, the items, the places and the inventory as a new game
+   * has them, in the world as it stands. */
+  resetProgress(): void;
   /** Parks one of gta11's vehicles and puts the player straight into its driver's door,
    * as if they had walked up and pressed E. False if it could not be parked or entered. */
   boardNewVehicle(kind: GtaVehicleKind): Promise<boolean>;
@@ -708,10 +711,9 @@ interface RuntimeOptions {
    * the items not to place again. App loads and writes it; the runtime only starts from
    * it. Absent, the session starts at the base maximum with every item out. */
   initialStamina?: StaminaSave;
-  /** Holds the opening ride back until `startOpeningRide`: the first world comes up with
-   * the player on foot at the start, and no bus and no film until NEW GAME asks for them.
-   * Absent, the ride boards as soon as the first world is up, as it always did. */
-  deferOpeningRide?: boolean;
+  /** What `startOpeningRide` asked for is on screen: the player is aboard with the world
+   * round the bus finished, or on foot where no route was found. Called once. */
+  onOpeningReady?: () => void;
   /** Where the first world is loaded and the player stands in it, within reach of
    * WORLD_ORIGIN. Absent, the origin itself, which at home is where the opening ride
    * leaves from. */
@@ -1157,8 +1159,10 @@ const SHADOW_CAMERA_FAR = SUN_DISTANCE + SHADOW_CAMERA_HALF_DEPTH;
  * physics/camera update reads.
  */
 interface RuntimeControl {
-  /** See RuntimeOptions.deferOpeningRide. Fixed for the runtime's life. */
-  deferOpeningRide: boolean;
+  /** NEW GAME has asked for the opening ride (startOpeningRide). Set before the first world
+   * is up, the ride boards as part of that load; otherwise the world comes up with the
+   * player on foot at the start, and the ride waits to be asked for. */
+  openingRideAsked: boolean;
   /** See RuntimeOptions.startPlace, with its point in metres. Fixed for the runtime's life. */
   start: { place: LngLat; point: LocalPoint };
   source: WorldSource;
@@ -1279,6 +1283,7 @@ interface SceneApi {
   applyStopAutoDrive(): void;
   applyLeaveOpeningRide(): boolean;
   applyStartOpeningRide(): boolean;
+  applyResetProgress(): void;
   applyBoardNewVehicle(kind: GtaVehicleKind): Promise<boolean>;
   applyToggleVehicle(): void;
   applyCloseDriverDialogue(): void;
@@ -1543,7 +1548,7 @@ function WorldScene({
   setCanvasDpr,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel' | 'onOpeningReady'>;
   onReady: (api: SceneApi) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   setCanvasDpr: (dpr: number) => void;
@@ -1849,8 +1854,9 @@ function WorldScene({
   // Built once, not on every render the ref's initial value is evaluated on: a long
   // collection is thousands of ids.
   const [savedCollected] = useState(() => new Set<number>(control.initialStamina?.collected));
-  /** How the places were left last session (placeSave.ts), as the runtime was handed it. */
-  const [savedPlaces] = useState(() => control.initialPlaces);
+  /** How the places were left last session (placeSave.ts), as the runtime was handed it.
+   * Null once a new game has forgotten it. */
+  const savedPlacesRef = useRef(control.initialPlaces);
   const itemsRef = useRef({
     placed: [] as PlacedItem[],
     collected: savedCollected,
@@ -3159,7 +3165,7 @@ function WorldScene({
     peerBodiesRef.current = createPeerBodies(physics);
     const places = createPlaceLayer(physics, {
       memory: {
-        read: (id) => savedPlaces?.[id],
+        read: (id) => savedPlacesRef.current?.[id],
         write: (id, memory) => callbacksRef.current.onPlaceMemory?.(id, memory),
       },
     });
@@ -3431,10 +3437,9 @@ function WorldScene({
         firstLoadMarksRef.current = 'loading';
         markLoadStage('start');
         // Not waited for: a build that starts before it is in plans its surfaces itself.
-        // Only the two starts have one: a saved place would download the intro's for nothing.
-        const bakedStart = center === START_PLACE ? 'title' : center === OPENING_RIDE.from ? 'intro' : null;
-        if (bakedStart) {
-          void loadSurfaceBake(bakedStart).then((bake) => {
+        // Only the start has one: a saved place would download it for nothing.
+        if (center === START_PLACE) {
+          void loadSurfaceBake().then((bake) => {
             if (bake && !disposedRef.current) world.setSurfaceBake(bake);
           });
         }
@@ -5491,12 +5496,10 @@ function WorldScene({
      * Djurgården, and the opening watches the bus from outside until X or WAKE UP puts the
      * camera in the cabin (see openingCinematic.ts).
      *
-     * For a page that boards at once, the route is resolved here, at mount, rather than when the world is ready — it
-     * runs over its own corridor fetch (busCorridor) and shares nothing with the
-     * streamed world, so making it wait would simply add its latency to the world's
-     * instead of hiding it behind it. By the time the first world is on screen this has
-     * usually already settled. A page that opens on the title resolves none: its NEW GAME
-     * reloads into one that does.
+     * The route is resolved as soon as the title's world stands, or at mount where NEW GAME
+     * has already been pressed: it runs over its own corridor fetch (busCorridor) and shares
+     * nothing with the streamed world, so it is nearly always there before it is wanted. A
+     * failed one is forgotten, for the next asking to try again.
      *
      * Away from home there is no ride to plan: it runs on Djurgården, and a page played from
      * another origin only ever starts at the place it was loaded for (worldOrigin.ts), so
@@ -5511,11 +5514,14 @@ function WorldScene({
           OPENING_RIDE.from,
           OPENING_RIDE.to,
           openingRideController.signal,
-        ).catch(() => ({ ok: false as const, reason: 'fetch-failed' as const }))
+        ).catch(() => ({ ok: false as const, reason: 'fetch-failed' as const })).then((route) => {
+          if (!route.ok) openingRoutePromise = null;
+          return route;
+        })
         : Promise.resolve({ ok: false as const, reason: 'no-route' as const });
       return openingRoutePromise;
     };
-    if (!controlRef.current.deferOpeningRide) void openingRoute();
+    if (controlRef.current.openingRideAsked) void openingRoute();
 
     /**
      * Settles once there is something to fade up on: the bus's model, the rider's, and the
@@ -5536,6 +5542,26 @@ function WorldScene({
     };
 
     /**
+     * The ride itself, once its route and its stage are ready. False is a route that could not
+     * be resolved, and null a scene that went away meanwhile.
+     */
+    const boardOpeningRide = async (): Promise<boolean | null> => {
+      openingRidePhaseRef.current = 'running';
+      const [route] = await Promise.all([openingRoute(), openingStageReady()]);
+      openingRidePhaseRef.current = 'done';
+      if (disposedRef.current || openingRideController.signal.aborted) return null;
+      if (!route.ok) {
+        // A warning, so that a routing regression shows up in the console instead of only as
+        // "the opening starts on foot".
+        console.warn(`[terminalvelocity bus] opening ride route unavailable: ${route.reason}`);
+        return false;
+      }
+      applyStartBusRide(route.path, route.signalStops, true);
+      void standHorseInMeadow();
+      return true;
+    };
+
+    /**
      * Boards the player once the first world is visible. Returns true when it has taken
      * over the loading curtain, in which case it is also responsible for eventually
      * publishing `readyStatus` — every exit path publishes it exactly once. A route that
@@ -5550,17 +5576,18 @@ function WorldScene({
         // carry the player away from the friends they came to meet.
         openingRidePhaseRef.current = 'done';
         standAtStart();
+        callbacksRef.current.onOpeningReady?.();
         return false;
       }
-      if (controlRef.current.deferOpeningRide) {
+      if (!controlRef.current.openingRideAsked) {
         // The title screen's world: the player on foot at the start, until NEW GAME boards
         // the ride or another choice takes them somewhere else. The curtain goes now.
         openingRidePhaseRef.current = 'deferred';
         standAtStart();
+        // Not behind a loaded save, which has no title for NEW GAME to be pressed on.
+        if (controlRef.current.start.place === START_PLACE) void openingRoute();
         return false;
       }
-      openingRidePhaseRef.current = 'running';
-
       callbacksRef.current.onStatus({
         ...readyStatus,
         phase: 'loading',
@@ -5568,20 +5595,11 @@ function WorldScene({
         message: `Boarding the service to ${OPENING_RIDE.destinationName}`,
       });
 
-      void Promise.all([openingRoute(), openingStageReady()]).then(([route]) => {
-        openingRidePhaseRef.current = 'done';
-        if (disposedRef.current || openingRideController.signal.aborted) return;
-        if (route.ok) {
-          applyStartBusRide(route.path, route.signalStops, true);
-          void standHorseInMeadow();
-        } else {
-          // Silent by design (see beginOpeningRide's docstring), but a warning still belongs
-          // here so a routing regression shows up in the console instead of only as "the
-          // opening starts on foot".
-          console.warn(`[terminalvelocity bus] opening ride route unavailable: ${route.reason}`);
-          standAtStart();
-        }
+      void boardOpeningRide().then((boarded) => {
+        if (boarded === null) return;
+        if (!boarded) standAtStart();
         callbacksRef.current.onStatus(readyStatus);
+        callbacksRef.current.onOpeningReady?.();
       });
       return true;
     };
@@ -5597,26 +5615,36 @@ function WorldScene({
       setMode('foot');
     }
 
-    /** NEW GAME's ride, held back at the first world (beginOpeningRide), for a page that
-     * could not reload into it: the bus picks the player up wherever the title left them,
-     * and the world is streamed to where it runs. */
+    /** NEW GAME's ride. Asked for behind the title's finished world, it boards there; before
+     * that world is up, beginOpeningRide boards it as the load ends. */
     const applyStartOpeningRide = (): boolean => {
-      if (openingRidePhaseRef.current !== 'deferred') return false;
-      if (controlRef.current.multiplayer) {
-        // NEW GAME still starts, on foot where the title left the player (see beginOpeningRide).
-        openingRidePhaseRef.current = 'done';
+      const control = controlRef.current;
+      if (openingRidePhaseRef.current === 'pending' && !control.openingRideAsked) {
+        control.openingRideAsked = true;
+        if (!control.multiplayer) void openingRoute();
         return true;
       }
-      openingRidePhaseRef.current = 'running';
-      void openingRoute().then((route) => {
+      if (openingRidePhaseRef.current !== 'deferred') return false;
+      if (control.multiplayer) {
+        // NEW GAME still starts, on foot where the title left the player (see beginOpeningRide).
         openingRidePhaseRef.current = 'done';
-        if (disposedRef.current || openingRideController.signal.aborted) return;
-        if (route.ok) {
-          applyStartBusRide(route.path, route.signalStops, true);
-          void standHorseInMeadow();
-        } else console.warn(`[terminalvelocity bus] opening ride route unavailable: ${route.reason}`);
+        callbacksRef.current.onOpeningReady?.();
+        return true;
+      }
+      void boardOpeningRide().then((boarded) => {
+        if (boarded !== null) callbacksRef.current.onOpeningReady?.();
       });
       return true;
+    };
+
+    const applyResetProgress = () => {
+      savedPlacesRef.current = null;
+      placesRef.current?.forget();
+      staminaRef.current = createStamina();
+      inventoryRef.current = newGameInventory();
+      itemsRef.current.collected.clear();
+      // Placed again on the next frame, with what had been collected.
+      itemsRef.current.cellX = Number.NaN;
     };
 
     /**
@@ -5764,7 +5792,7 @@ function WorldScene({
 
     onReadyRef.current({
       applySource, applyRenderOptions, applyPostPass, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
-      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
+      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
@@ -5887,9 +5915,8 @@ function WorldScene({
     // Mount-once: everything above reads the latest props via the *Ref mirrors. The surface
     // samplers and allGtaVehicles are listed because they are used here, but each is a
     // useCallback with nothing but stable dependencies of its own, so none ever re-runs this;
-    // `get` is the store's own reader, as stable as `scene` and `gl`; `savedPlaces` is state
-    // set once.
-  }, [scene, gl, get, groundHeightAt, surfaceUnderBody, footingAboveGround, waterSurfaceAt, isWaterAt, allGtaVehicles, savedPlaces]);
+    // `get` is the store's own reader, as stable as `scene` and `gl`.
+  }, [scene, gl, get, groundHeightAt, surfaceUnderBody, footingAboveGround, waterSurfaceAt, isWaterAt, allGtaVehicles]);
 
   /** The draw-between-ticks history of one spawned vehicle, made on first use. */
   const vehicleHistory = (vehicle: GtaVehicle): TransformHistory => {
@@ -9033,7 +9060,7 @@ function TerminalVelocityScene({
   onReady,
 }: {
   control: RuntimeControl;
-  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel'>;
+  callbacks: Pick<RuntimeOptions, 'onStatus' | 'onSpeed' | 'onFps' | 'onArea' | 'onMode' | 'onCameraMode' | 'onHint' | 'onSpeech' | 'onDriverDialogue' | 'onStamina' | 'onPickup' | 'onVehicleKind' | 'onHeadlights' | 'onAutoDrive' | 'onOpeningHold' | 'onWakeUpKey' | 'onPhoneFound' | 'onInspection' | 'onCombat' | 'onCombatSound' | 'onRainSound' | 'onPlaceMemory' | 'onInventory' | 'onFuel' | 'onOpeningReady'>;
   onReady: (api: SceneApi) => void;
 }) {
   const [shadowsEnabled, setShadowsEnabled] = useState(true);
@@ -9101,13 +9128,13 @@ function TerminalVelocityScene({
 export function createTerminalVelocityRuntime({
   host, onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
   onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
-  onPlaceMemory, onInventory, onFuel, initialStamina, initialPlaces, initialInventory, deferOpeningRide, startPlace,
+  onPlaceMemory, onInventory, onFuel, onOpeningReady, initialStamina, initialPlaces, initialInventory, startPlace,
   onMultiplayer, onChat,
 }: RuntimeOptions): TerminalVelocityRuntime {
   const place = startPlace ?? WORLD_ORIGIN;
   const start = { place, point: lngLatToLocal(WORLD_ORIGIN, place) };
   const control: RuntimeControl = {
-    deferOpeningRide: deferOpeningRide === true,
+    openingRideAsked: false,
     start,
     source: 'maplibre',
     renderOptions: { ...DEFAULT_RENDER_OPTIONS },
@@ -9166,7 +9193,7 @@ export function createTerminalVelocityRuntime({
   const callbacks = {
     onStatus, onSpeed, onFps, onArea, onMode, onCameraMode, onHint, onSpeech, onDriverDialogue,
     onStamina, onPickup, onVehicleKind, onHeadlights, onAutoDrive, onOpeningHold, onWakeUpKey, onPhoneFound, onInspection, onCombat, onCombatSound, onRainSound,
-    onPlaceMemory, onInventory, onFuel,
+    onPlaceMemory, onInventory, onFuel, onOpeningReady,
   };
   const performanceCaptureStart = createDeferredPerformanceCaptureStart();
   let sceneApi: SceneApi | null = null;
@@ -9285,7 +9312,17 @@ export function createTerminalVelocityRuntime({
       return sceneApi?.applyLeaveOpeningRide() ?? false;
     },
     startOpeningRide() {
-      return sceneApi?.applyStartOpeningRide() ?? false;
+      if (sceneApi) return sceneApi.applyStartOpeningRide();
+      if (control.openingRideAsked) return false;
+      control.openingRideAsked = true;
+      return true;
+    },
+    resetProgress() {
+      // What a scene still mounting starts from.
+      control.initialStamina = null;
+      control.initialPlaces = null;
+      control.initialInventory = null;
+      sceneApi?.applyResetProgress();
     },
     boardNewVehicle(kind) {
       return sceneApi?.applyBoardNewVehicle(kind) ?? Promise.resolve(false);

@@ -277,7 +277,7 @@ describe('the opening ride on the shipped tiles', () => {
 
   it('is long enough to walk to the driver, and short enough to arrive', () => {
     if (!route.ok) throw new Error('no route');
-    // 2.1km, about three minutes at cruise.
+    // 1.6km, a little over two minutes at cruise.
     expect(route.lengthMeters).toBeGreaterThan(1_500);
     expect(route.lengthMeters).toBeLessThan(6_000);
   });
