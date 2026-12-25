@@ -56,9 +56,10 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   checks passes.
 - **The sun's shadow map is cached between re-centres** since 2026-12-13: a pass where
   only bodies moved copies the still city's depth back and draws only them
-  (`logs/2026-12-13-static-shadow-cache.md`). Left: the re-centre every 0.75 m (and each
-  200 ms clock step) still redraws the city, which at driving speed is most passes; keeping
-  the depth across one means a texel shift plus a depth offset along the light.
+  (`logs/2026-12-13-static-shadow-cache.md`). Since 2026-12-26 a re-centre and a
+  clock step draw the next map ahead, a slice a frame (`logs/2026-12-26-even-frames.md`).
+- **See the steady frame rate on a real phone** (2026-12-26, `game/framePacer.ts`): when it
+  goes down to 30 or 20 and back is only known from the tests and SwiftShader.
 - **Check automatic quality on a real phone** (2026-12-23,
   [log](../logs/2026-12-23-automatic-quality.md)): its 45 and 55 fps thresholds and what each
   level saves are only known under SwiftShader. A battery saver's 30 fps cap also takes it to
