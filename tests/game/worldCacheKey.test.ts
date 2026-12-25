@@ -47,8 +47,7 @@ describe('worldCacheKey', () => {
   // scripts/prefetch-world.mjs precomputes an area per map preset, filed under the key of
   // the preset itself. The runtime asks after a trip through local metres (loadWorldUnder),
   // so a preset on the edge of a grid cell would never find its area, silently.
-  // The opening ride's start is the one area with no preset.
-  it.each([...TELEPORT_LOCATIONS, { label: OPENING_RIDE.fromName, ...OPENING_RIDE.from }])('asks for the area precomputed for $label when the game goes there', ({ lng, lat }) => {
+  it.each(TELEPORT_LOCATIONS)('asks for the area precomputed for $label when the game goes there', ({ lng, lat }) => {
     const place = { lng, lat };
     expect(originFor(place)).toBe(START_LOCATION);
     const asked = localToLngLat(START_LOCATION, lngLatToLocal(START_LOCATION, place));

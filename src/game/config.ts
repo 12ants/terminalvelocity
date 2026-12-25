@@ -38,28 +38,30 @@ export const START_LOCATION = {
 export const START_LOCATION_NAME = 'Nacka';
 
 /**
- * Where the player stands when the game opens on its title, and so where a road trip starts:
- * open grass on Djurgården, with trees round it, a path beside it and a road close by.
- * NEW GAME is the exception: its bus leaves from the island's east end (OPENING_RIDE), whose
- * world it loads instead.
+ * Where every game that is not a load begins: the title, a road trip and NEW GAME's bus
+ * (OPENING_RIDE.from), all in the one world the title loads. The bus used to leave from a
+ * place of its own, some 800m from the title's, and NEW GAME reloaded the page to build it.
+ *
+ * On open grass by a road through the woods of southern Djurgården, on the kerb side of a bus
+ * heading for Rosendal, so the bus boards beside a player left there (leaveOpeningRide).
  *
  * A place and not an origin: it is played from START_LOCATION's frame like the rest of
  * Stockholm, so moving it moves nothing else.
  *
- * Picked to be sparse, which is also what makes it quick: no building within 200m and some
- * thirty within 450m. `tests/game/startPlace.test.ts` holds it to that on the shipped tiles.
+ * Picked to be sparse, which is also what makes it quick: a handful of buildings within 200m
+ * and some two dozen within 450m. `tests/game/startPlace.test.ts` holds it to that on the
+ * shipped tiles.
  */
-export const START_PLACE = { lng: 18.13032, lat: 59.3266 } as const;
+export const START_PLACE = { lng: 18.141016, lat: 59.322766 } as const;
 
 export const START_PLACE_NAME = 'Djurgården';
 
 /**
- * The ride the game opens on, all of it on Djurgården: from the meadow by Isbladskärret in
- * the east, through the woods and along the water, to the Rosendal meadow, where a horse
- * stands. Some 2.1km and three minutes.
+ * The ride the game opens on, all of it on Djurgården: from START_PLACE, through the woods
+ * and along the water, to the Rosendal meadow, where a horse stands. Some 1.6km and a little
+ * over two minutes.
  *
- * `from` is on the verge on the bus's kerb side, so the bus boards beside a player left there
- * (leaveOpeningRide). `to` is approached from the south, which puts the meadow with the horse
+ * `to` is approached from the south, which puts the meadow with the horse
  * on the door side, with no road to cross. `tests/game/vehicles/openingRide.test.ts` holds
  * the ride and the meadow to this on the shipped tiles.
  *
@@ -69,8 +71,7 @@ export const START_PLACE_NAME = 'Djurgården';
  * These points and the labels are the whole of the fixed part.
  */
 export const OPENING_RIDE = {
-  from: { lng: 18.145177, lat: 59.325373 },
-  fromName: 'Isbladskärret',
+  from: START_PLACE,
   to: { lng: 18.116762, lat: 59.325716 },
   destinationName: 'Rosendal',
   /** Where the horse stands: some 20m off on the grass, ahead and a little right of a player

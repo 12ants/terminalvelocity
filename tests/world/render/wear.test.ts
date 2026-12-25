@@ -7,6 +7,7 @@ import { createStreetLightMaterials } from '@/world/props/streetLightMeshes';
 import { createLodFadeUniforms, withLodFade } from '@/world/render/lodFade';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
 import { withWear } from '@/world/render/wear';
+import { groundWearData, surfaceWearData } from '@/world/render/wearTextures';
 
 function compiled(material: THREE.Material) {
   const { vertexShader, fragmentShader } = THREE.ShaderLib.standard;
@@ -29,10 +30,48 @@ describe('worn walls', () => {
   });
 });
 
+describe('the baked patterns', () => {
+  const data = { surface: surfaceWearData(), ground: groundWearData() };
+  const size = 256;
+  const mean = (pixels: Uint8Array, channel: number) => {
+    let sum = 0;
+    for (let at = channel; at < pixels.length; at += 4) sum += pixels[at];
+    return sum / (pixels.length / 4) / 255;
+  };
+
+  it('meet themselves at the edges, or every repeat would show a seam', () => {
+    for (const pixels of [data.surface, data.ground]) {
+      for (let channel = 0; channel < 4; channel += 1) {
+        const step = (a: number, b: number) => {
+          let sum = 0;
+          for (let row = 0; row < size; row += 1) sum += Math.abs(pixels[(row * size + a) * 4 + channel] - pixels[(row * size + b) * 4 + channel]);
+          return sum / size;
+        };
+        const inside = (step(63, 64) + step(127, 128) + step(191, 192) + step(31, 32)) / 4;
+        expect(step(size - 1, 0), `channel ${channel}`).toBeLessThan(inside * 1.6 + 2);
+      }
+    }
+  });
+
+  it('average to the middle, so far walls keep their colour', () => {
+    for (let channel = 0; channel < 4; channel += 1) {
+      expect(mean(data.surface, channel)).toBeGreaterThan(0.4);
+      expect(mean(data.surface, channel)).toBeLessThan(0.6);
+    }
+  });
+
+  it('crack only a little of the ground', () => {
+    let cracked = 0;
+    for (let at = 0; at < data.ground.length; at += 4) if (Math.abs(data.ground[at] / 255 - 0.5) < 0.05) cracked += 1;
+    expect(cracked / (size * size)).toBeGreaterThan(0.001);
+    expect(cracked / (size * size)).toBeLessThan(0.1);
+  });
+});
+
 describe('worn props', () => {
   it('lay the dirt over the vertex and instance colours', () => {
     expect(compiled(withWear(new THREE.MeshStandardMaterial())).fragmentShader)
-      .toMatch(/#include <color_fragment>\s*\{\s*float wearPixel/);
+      .toMatch(/#include <color_fragment>\s*if \(uWearPlain < 0\.5\) \{/);
   });
 
   it('are one program however they are worn, and not the unworn one', () => {
@@ -49,6 +88,12 @@ describe('worn props', () => {
 
   it('go plain with the other matte shading at a low quality', () => {
     expect(compiled(withWear(new THREE.MeshStandardMaterial())).uniforms.uWearPlain).toBe(MATTE_UNIFORMS.uMatteShading);
+  });
+
+  it('share one texture, uploaded once', () => {
+    const [a, b] = [compiled(withWear(new THREE.MeshStandardMaterial())), compiled(withWear(new THREE.MeshStandardMaterial()))];
+    expect(a.uniforms.uSurfaceWear.value).toBe(b.uniforms.uSurfaceWear.value);
+    expect(createSkylineMaterial().uniforms.uSurfaceWear.value).toBe(a.uniforms.uSurfaceWear.value);
   });
 
   it('keep what a material already does: a lamp its glow, and the fade at the near edge', () => {

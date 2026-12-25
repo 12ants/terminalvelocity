@@ -100,13 +100,12 @@ async function loadProductionModules(offline) {
   }
 }
 
-/** One radial area per TELEPORT_LOCATIONS entry and one where the opening ride leaves from,
+/** One radial area per TELEPORT_LOCATIONS entry, the title's among them,
  * plus one corridor area for the ride — see the design spec's Areas section. This is the full set of regions the game
  * ships tiles for; not all of them get a precomputed WorldData area (see
  * buildPrecomputedAreaSlugs below). */
 function buildTileRegionDescriptors({ config }) {
-  const { from, fromName } = config.OPENING_RIDE;
-  const radial = [...config.TELEPORT_LOCATIONS, { label: fromName, ...from }].map((location) => ({
+  const radial = config.TELEPORT_LOCATIONS.map((location) => ({
     slug: slugify(location.label),
     center: { lng: location.lng, lat: location.lat },
     corridor: undefined,
@@ -125,8 +124,8 @@ function buildTileRegionDescriptors({ config }) {
 
 /**
  * Slugs of tile regions that are also reachable as a precomputed WorldData area: every
- * TELEPORT_LOCATIONS entry and the opening ride's start. Djurgården (the title's) and the
- * ride's start are what loadWorld asks for on a first load, and the presets are what terminalVelocityRuntime.tsx's loadWorldUnder asks for when a map preset is
+ * TELEPORT_LOCATIONS entry. Djurgården (the title's, and so NEW GAME's and a road trip's) is
+ * what loadWorld asks for on a first load, and the presets are what terminalVelocityRuntime.tsx's loadWorldUnder asks for when a map preset is
  * pressed: a load centred on the place itself, from START_LOCATION as origin (all of them are
  * within ORIGIN_REACH_METERS of it), so its worldCacheKey is fixed.
  * tests/game/worldCacheKey.test.ts holds the presets to that.
@@ -136,7 +135,7 @@ function buildTileRegionDescriptors({ config }) {
  * on a lookahead point moving along the route, so no key written here could match one. The same goes for the streaming discs ahead of the camera.
  */
 function buildPrecomputedAreaSlugs({ config }) {
-  return new Set([...config.TELEPORT_LOCATIONS.map((location) => location.label), config.OPENING_RIDE.fromName].map(slugify));
+  return new Set(config.TELEPORT_LOCATIONS.map((location) => slugify(location.label)));
 }
 
 function tileIndexPath(outputDir, key) {
@@ -395,11 +394,10 @@ async function main() {
     const elevationEntries = [];
     const tileEntries = [];
     const areaEntries = [];
-    // The two places a first load starts at, each with its area and its surfaces planned
-    // ahead: the title's, and the one NEW GAME's bus leaves from.
-    const startSlugs = { [slugify(config.START_PLACE_NAME)]: 'title', [slugify(config.OPENING_RIDE.fromName)]: 'intro' };
-    const starts = {};
-    const surfaces = {};
+    // The area a first load starts at, and its surfaces planned ahead.
+    const startSlug = slugify(config.START_PLACE_NAME);
+    let start = null;
+    let surfaces = null;
     const groundEntries = [];
 
     for (const area of selected) {
@@ -452,13 +450,11 @@ async function main() {
           const key = runtime.worldCacheKey('maplibre', area.center, area.corridor);
           const file = await writeArea(options.outputDir, area.slug, held, areaPacking.packArea);
           areaEntries.push({ key, origin, file });
-          // The starts' alone: only a first load reads a bake.
-          const start = startSlugs[area.slug];
-          if (start) {
-            starts[start] = file;
+          // The start's alone: only a first load reads a bake.
+          if (area.slug === startSlug) {
+            start = file;
             // Read back as the browser will, not as it was in memory: -0 and undefined differ.
-            const bake = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(held)), area.center, load);
-            if (bake) surfaces[start] = bake;
+            surfaces = await writeSurfaceBake(options.outputDir, JSON.parse(JSON.stringify(held)), area.center, load);
           }
         }
         groundEntries.push(...await bakeGrounds({
@@ -498,10 +494,9 @@ async function main() {
         generatedAt: new Date().toISOString(),
         entries: areaEntries,
         grounds: groundEntries,
-        // Both or neither, which is how build-meta.ts reads them.
-        ...(surfaces.title && surfaces.intro ? { surfaces: { ...surfaces, source: buildMeta.surfaceBakeSource(process.cwd()) } } : {}),
-        // The areas a load from home opens on, for index.html to preload (build-meta.ts).
-        ...(starts.title && starts.intro ? { starts } : {}),
+        ...(surfaces ? { surfaces: { file: surfaces, source: buildMeta.surfaceBakeSource(process.cwd()) } } : {}),
+        // The area a load from home opens on, for index.html to preload (build-meta.ts).
+        ...(start ? { start } : {}),
       });
       await removeUnlistedAreas(options.outputDir);
       await removeStaleGrounds(options.outputDir, groundEntries);

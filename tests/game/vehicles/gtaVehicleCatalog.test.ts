@@ -145,8 +145,7 @@ describe('config', () => {
     expect(new Set(TELEPORT_LOCATIONS.map((p) => p.label)).size).toBe(TELEPORT_LOCATIONS.length);
   });
 
-  it('names where the opening ride leaves from and goes to', () => {
-    expect(OPENING_RIDE.fromName.length).toBeGreaterThan(0);
+  it('names where the opening ride goes to', () => {
     expect(OPENING_RIDE.destinationName.length).toBeGreaterThan(0);
   });
 

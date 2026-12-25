@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 
 import { FOLIAGE_MUTING, muteColor, type Muting } from '@/world/mutedPalette';
+import { FAR_TREE_RANKS_KEY } from '@/world/props/farTrees';
 import { applyGroundShadePull } from '@/world/render/depthBias';
 import { rainedOn } from '@/world/render/shaderLighting';
 import { currentRegion, type Region } from '@/world/region';
@@ -706,8 +707,8 @@ function placeSimpleTrees(mesh: THREE.InstancedMesh, trees: readonly TreePlaceme
 
 const modelledFar = new Map<FarShape, THREE.BufferGeometry>();
 
-/** One batch of trees as they are from afar: a draw a shape, with no shadow either way. The
- * shapes' geometry is shared by every batch, so a batch frees its instances and no more. */
+/** One cell of trees as they are from afar, which farTrees.ts draws the ones in view out of:
+ * a batch a shape, with no shadow either way. The shapes' geometry is shared by every batch, so a batch frees its instances and no more. */
 export function createFarTreeInstances(trees: readonly TreePlacement[], material: THREE.Material): THREE.Group {
   const group = new THREE.Group();
   group.name = 'world:far-trees';
@@ -724,6 +725,7 @@ export function createFarTreeInstances(trees: readonly TreePlacement[], material
     const mesh = new THREE.InstancedMesh(model, material, stand.length);
     mesh.name = `world:far-trees:${shape}`;
     placeSimpleTrees(mesh, stand);
+    mesh.userData[FAR_TREE_RANKS_KEY] = Float32Array.from(stand, (tree) => (tree.stand ? treeHash(tree.tint, tree.yaw, 11) : 0));
     group.add(mesh);
   }
   return group;
