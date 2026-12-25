@@ -38,10 +38,10 @@ Software WebGL on Djurgarden, old and new in turn: 102.7 and 94.4 ms before, 88.
 no slower within what one build varies by; the same draws and triangles.
 
 ```
-eslint          # RESULT_LINT
+eslint          # 0 errors, 384 warnings
 tsc --noEmit    # clean
-vitest run      # RESULT_UNIT
-@lean           # RESULT_LEAN
+vitest run      # 433 files, 4850 passed, 3 skipped (with main merged)
+@lean           # 12 passed
 ```
 
 ## Follow-ups
