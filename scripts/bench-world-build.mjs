@@ -127,13 +127,13 @@ async function benchShipped(server, root, runs) {
   const { openSurfaceBake } = await load('/src/world/roads/surfaceBake.ts');
   const { unpackArea } = await load('/src/world/providers/areaPacking.ts');
   const areas = resolve(root, 'vendor/worldcache/areas');
-  const { starts, surfaces } = JSON.parse(await readFile(resolve(areas, 'manifest.json'), 'utf8'));
+  const { start, surfaces } = JSON.parse(await readFile(resolve(areas, 'manifest.json'), 'utf8'));
   if (!surfaces) throw new Error('No surfaces planned ahead: run `pnpm build:release` first');
-  const shipped = await shippedWorld(load, unpackArea(JSON.parse(await readFile(resolve(areas, starts.title), 'utf8'))), START_PLACE);
+  const shipped = await shippedWorld(load, unpackArea(JSON.parse(await readFile(resolve(areas, start), 'utf8'))), START_PLACE);
   if (!shipped) throw new Error('No ground for the start area');
-  const text = await readFile(resolve(areas, surfaces.title), 'utf8');
+  const text = await readFile(resolve(areas, surfaces.file), 'utf8');
   // A bake of another place builds the same world, only planned live: equal fingerprints, no gain.
-  if (JSON.parse(text).landuse?.areaId !== shipped.data.areaId) throw new Error(`${surfaces.title} was not planned from ${starts.title}`);
+  if (JSON.parse(text).landuse?.areaId !== shipped.data.areaId) throw new Error(`${surfaces.file} was not planned from ${start}`);
   for (let run = 1; run <= runs; run += 1) {
     const prints = [];
     // Turn about, so neither always has the warmer JIT.

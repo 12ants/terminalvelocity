@@ -117,6 +117,21 @@ describe('createPlaceLayer', () => {
     expect(physics.bodies().filter((body) => body.userData.layer === 'places')).toHaveLength(0);
   });
 
+  it('forgets an opened door when a new game starts', () => {
+    const saved = new Map();
+    const layer = createPlaceLayer(null, { budgetMs: Infinity, memory: { read: (id) => saved.get(id), write: (id, memory) => { saved.set(id, memory); } } });
+    const station = closedStation();
+    const layout = placeLayout(station);
+    const outside = rectToWorld(station.shop, layout.door.x, station.shop.halfDepth + 1);
+    settle(layer, [station], { x: outside.x, y: 0, z: outside.z });
+    layer.use(layer.spotAt(outside.x, layer.summary()[0].floorY, outside.z, 0)!, 0, () => true);
+    expect(layer.summary()[0].door.open).toBeGreaterThan(0);
+    saved.clear();
+    layer.forget();
+    expect(layer.summary()[0].door.open).toBe(0);
+    layer.dispose();
+  });
+
   it('offers what is inside only to a walker inside, however near the wall they stand', () => {
     const physics = createPhysicsWorld();
     const layer = createPlaceLayer(physics, { budgetMs: Infinity });

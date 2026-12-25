@@ -103,6 +103,9 @@ export interface PlaceLayer {
   spotAt(x: number, y: number, z: number, t: number): PlaceSpotTarget | null;
   /** Presses E at `target`. */
   use(target: PlaceSpotTarget, t: number, take: TakeItems): PlaceUse;
+  /** Every place as a new game finds it: what the player did in them is dropped, and asked of
+   * the memory again. */
+  forget(): void;
   /** Whether (x, y, z) is in a place's room. */
   insideAt(x: number, y: number, z: number): boolean;
   /** World height of a built place's exterior step tread under (x, z) reachable from `feetY`, or null. */
@@ -388,6 +391,9 @@ export function createPlaceLayer(
       syncDoorBodies(entry, state);
       memory?.write(entry.place.id, placeMemoryOf(state));
       return result;
+    },
+    forget() {
+      states.clear();
     },
     insideAt(x, y, z) {
       for (const entry of built.values()) {

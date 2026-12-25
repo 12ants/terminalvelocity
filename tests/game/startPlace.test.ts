@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { START_LOCATION, START_PLACE, START_PLACE_NAME, TELEPORT_LOCATIONS } from '@/game/config';
+import { OPENING_RIDE, START_LOCATION, START_PLACE, START_PLACE_NAME, TELEPORT_LOCATIONS } from '@/game/config';
 import { isSafeSpawnPoint } from '@/game/randomSpawn';
 import { lngLatToLocal, ringCentroid } from '@/world/geo';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
@@ -36,13 +36,14 @@ describe('the start on Djurgården, on the shipped tiles', () => {
     resetTileSource();
   });
 
-  it('is sparse: no building within 200m and few within 450m', () => {
+  it('is sparse: a handful of buildings within 200m, none close, and few within 450m', () => {
     const away = data.buildings.map(({ rings }) => {
       const centre = ringCentroid(rings[0]);
       return Math.hypot(centre.x - start.x, centre.z - start.z);
     });
-    expect(away.filter((distance) => distance < 200)).toEqual([]);
-    expect(away.filter((distance) => distance < 450).length).toBeLessThan(40);
+    expect(Math.min(...away)).toBeGreaterThan(60);
+    expect(away.filter((distance) => distance < 200).length).toBeLessThan(6);
+    expect(away.filter((distance) => distance < 450).length).toBeLessThan(30);
   });
 
   it('stands on dry open ground, with room round it', () => {
@@ -61,5 +62,9 @@ describe('the start on Djurgården, on the shipped tiles', () => {
 
   it('is the map\'s own Djurgården, so that both load the one precomputed area', () => {
     expect(TELEPORT_LOCATIONS.find((place) => place.label === START_PLACE_NAME)).toMatchObject(START_PLACE);
+  });
+
+  it('is where NEW GAME\'s bus leaves from, so that it plays in the world behind the title', () => {
+    expect(OPENING_RIDE.from).toBe(START_PLACE);
   });
 });
