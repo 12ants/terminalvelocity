@@ -19,10 +19,9 @@ type TitleView = 'main' | 'load' | 'multiplayer';
 
 interface TitleScreenProps {
   /** Whether the world the game starts in is up. The MAP starts and a road trip wait for it;
-   * LOAD GAME does not, since a load reloads the page, and neither does most any NEW GAME. */
+   * LOAD GAME does not, since a load reloads the page, and neither does NEW GAME, which goes
+   * black and waits by itself. */
   ready: boolean;
-  /** Whether NEW GAME can be taken yet. */
-  newGameReady: boolean;
   /** NEW GAME: any saved progress erased, and the bus intro. */
   onNewGame: () => void;
   /** The save slots, which LOAD GAME lists. */
@@ -55,7 +54,7 @@ interface TitleScreenProps {
  * afterwards drives the game rather than pressing a button that is no longer there.
  */
 export function TitleScreen({
-  ready, newGameReady, onNewGame, saveSlots, onLoadGame, autosave, onLoadAutosave, onPickOnMap, onSettings,
+  ready, onNewGame, saveSlots, onLoadGame, autosave, onLoadAutosave, onPickOnMap, onSettings,
   onRoadTrip, playerName, inviteRoom,
 }: TitleScreenProps) {
   const [view, setView] = useState<TitleView>(inviteRoom ? 'multiplayer' : 'main');
@@ -134,7 +133,6 @@ export function TitleScreen({
         type="button"
         className="start-choice is-primary"
         aria-label="New game"
-        disabled={!newGameReady}
         onClick={(event) => {
           event.currentTarget.blur();
           onNewGame();

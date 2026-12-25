@@ -2,12 +2,12 @@
 
 Part of the [progress folder](README.md). 
 
-- The title, road trips and rooms start on open grass on Djurgården, `START_PLACE`
-  (18.13032, 59.3266), since 2026-12-24. See `docs/logs/2026-12-24-start-on-djurgarden.md`.
-- NEW GAME's bus rides across Djurgården too, since 2026-12-25: 2.1 km from Isbladskärret to
-  the Rosendal meadow, where the horse stands (`OPENING_RIDE`). It reloads the page into its
-  own world. Nacka is still the origin, and only that. See
-  `docs/logs/2026-12-25-bus-ride-on-djurgarden.md`.
+- Everything the title starts plays in the one world loaded behind it, since 2026-12-25: NEW
+  GAME's bus, road trips and rooms all begin at `START_PLACE` (18.141016, 59.322766), open
+  grass by a road through the woods of southern Djurgården. The page is not reloaded. Nacka is
+  still the origin, and only that. See `docs/logs/2026-12-25-one-world-from-the-title.md`.
+- NEW GAME's bus rides 1.6 km from there to the Rosendal meadow, where the horse stands
+  (`OPENING_RIDE`). See `docs/logs/2026-12-25-bus-ride-on-djurgarden.md`.
 - Anywhere in the world (2026-11-17): the title's MAP and the map in play take a place
   anywhere on the globe, walking, driving or flying. Every LocalPoint is measured from
   `WORLD_ORIGIN` (`game/worldOrigin.ts`), chosen once per page: `START_LOCATION` within
