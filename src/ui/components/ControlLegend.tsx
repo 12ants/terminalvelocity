@@ -167,7 +167,7 @@ export function ControlLegend({
   } else if (mode === 'horse') {
     body = (
       <>
-        <Key keys="W" label="TROT" /><Key keys="W+X" label="WALK" /><Key keys="W+SHIFT" label="CANTER" />
+        <Key keys="W" label="CANTER" /><Key keys="W+SHIFT" label="GALLOP" /><Key keys="SPACE" label="JUMP" />
         <Key keys="AD" label="TURN" />{autoDrive}
         <Key keys="1 2 3" label={weapon ? `WEAPON · ${WEAPONS[weapon].label}` : 'WEAPONS'} />
         {weapon ? <><Key keys="DRAG" label="AIM" /><Key keys="R / CLICK" label="ATTACK" /></> : null}

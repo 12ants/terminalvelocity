@@ -44,13 +44,15 @@ interface Gait {
 /**
  * The gaits as horses do them: a walk lands its hooves one at a time, near hind first; a
  * trot in diagonal pairs with a spring between; a canter off hind, then a diagonal pair,
- * then the leading fore, and all four in the air. Duty and rate are paired so that a hoof
+ * then the leading fore, and all four in the air; a gallop the same with each pair split into
+ * two beats and the neck stretched out. Duty and rate are paired so that a hoof
  * is swept about 0.85 m while down, which is as far as these legs reach.
  */
 export const GAITS: readonly Gait[] = [
   { speed: 1.6, rate: 1.15, duty: 0.6, lands: [0.25, 0.75, 0, 0.5], lift: 0.12, bob: 0.012, bobs: 2, rock: 0.012, nod: 0.07, reach: 0.12 },
   { speed: 4.2, rate: 1.6, duty: 0.33, lands: [0.5, 0, 0, 0.5], lift: 0.2, bob: 0.04, bobs: 2, rock: 0.008, nod: 0.02, reach: 0.02 },
-  { speed: 7.5, rate: 1.85, duty: 0.21, lands: [0.55, 0.3, 0.27, 0], lift: 0.3, bob: 0.06, bobs: 1, rock: 0.075, nod: 0.1, reach: 0.22 },
+  { speed: 8.5, rate: 1.95, duty: 0.2, lands: [0.55, 0.3, 0.27, 0], lift: 0.3, bob: 0.06, bobs: 1, rock: 0.075, nod: 0.1, reach: 0.22 },
+  { speed: 15, rate: 2.5, duty: 0.145, lands: [0.6, 0.48, 0.12, 0], lift: 0.36, bob: 0.075, bobs: 1, rock: 0.1, nod: 0.12, reach: 0.42 },
 ];
 
 /** Turning on the spot: strides a second, and how high the feet are picked up. */
@@ -106,10 +108,15 @@ export interface HorseMotion {
   /** Which way it is looking at somebody, radians left, and how much. */
   watchYaw: number;
   watching: number;
+  /** How far it has folded into a leap, 0 to 1, how fast it was last rising there, m/s, and
+   * how much of a landing's give is left in the legs. */
+  aloft: number;
+  rising: number;
+  landing: number;
 }
 
 export function createHorseMotion(): HorseMotion {
-  return { phase: 0, stepping: 0, speed: 0, turning: 0, surge: 0, ridden: 0, watchYaw: 0, watching: 0 };
+  return { phase: 0, stepping: 0, speed: 0, turning: 0, surge: 0, ridden: 0, watchYaw: 0, watching: 0, aloft: 0, rising: 0, landing: 0 };
 }
 
 export interface HorseMotionInput {
@@ -119,6 +126,8 @@ export interface HorseMotionInput {
   ridden: boolean;
   /** Whoever is near enough to be looked at, as an angle left of the horse's nose. */
   watch: number | null;
+  /** How fast it is rising (+) or falling, m/s, off the ground; null or absent on it. */
+  vy?: number | null;
 }
 
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
@@ -167,9 +176,16 @@ export function stepHorseMotion(motion: HorseMotion, input: HorseMotionInput, dt
   const watching = input.watch !== null && !stepping;
   motion.watching = ease(motion.watching, watching ? 1 : 0, 0.5, dt);
   if (input.watch !== null) motion.watchYaw = ease(motion.watchYaw, Math.max(-1.1, Math.min(1.1, input.watch)), 0.35, dt);
+  const vy = input.vy ?? null;
+  if (vy !== null) {
+    motion.rising = ease(motion.rising, vy, 0.05, dt);
+  } else if (motion.aloft > 0.5) motion.landing = Math.min(1, Math.max(motion.landing, -motion.rising / 5));
+  motion.landing = vy === null ? ease(motion.landing, 0, 0.14, dt) : 0;
+  motion.aloft = ease(motion.aloft, vy === null ? 0 : 1, vy === null ? 0.05 : 0.07, dt);
   // The last steps of pulling up are taken at the turning rate rather than frozen in the
   // air: the phase runs on until the feet are down.
-  if (motion.stepping > 0.02) {
+  // In the air the stride waits, and is picked up from there.
+  if (motion.stepping > 0.02 && vy === null) {
     const rate = moving ? Math.max(gaitAt(input.speed).rate * Math.min(1, 0.55 + input.speed / 3.5), 0.6) : TURN_ON_SPOT_RATE;
     motion.phase = wrap01(motion.phase + rate * dt);
   }
@@ -192,13 +208,20 @@ const flick = (t: number, at: number, length: number) => {
 };
 
 /** How long the horse keeps at one thing when it is left to itself, seconds. */
-export const IDLE_SPELL = 11;
-export type HorseIdle = 'graze' | 'look' | 'shake' | 'rest';
+export const IDLE_SPELL = 6;
+export type HorseIdle = 'graze' | 'look' | 'shake' | 'rest' | 'toss' | 'paw' | 'nibble' | 'rear';
 
-/** What an unridden, unwatched horse is doing at `clock`: grazing about half the time. */
+/** What an unridden, unwatched horse is doing at `clock`: grazing more than anything
+ * else, but seldom twice running for long. */
 export function horseIdleAt(clock: number): HorseIdle {
   const roll = whim(Math.floor(clock / IDLE_SPELL) * 3 + 1);
-  return roll < 0.5 ? 'graze' : roll < 0.7 ? 'look' : roll < 0.84 ? 'shake' : 'rest';
+  if (roll < 0.32) return 'graze';
+  if (roll < 0.46) return 'look';
+  if (roll < 0.57) return 'shake';
+  if (roll < 0.7) return 'toss';
+  if (roll < 0.82) return 'paw';
+  if (roll < 0.91) return 'nibble';
+  return roll < 0.955 ? 'rear' : 'rest';
 }
 
 export function sampleHorsePose(motion: HorseMotion, clock: number, out: HorsePose): HorsePose {
@@ -251,49 +274,132 @@ export function sampleHorsePose(motion: HorseMotion, clock: number, out: HorsePo
   out.ears[0] = speed > 5 ? 0.35 * clamp01((speed - 5) / 2) : 0;
   out.ears[1] = out.ears[0];
 
-  if (still > 0.01) idle(motion, clock, still, out);
+  if (still > 0.01) idle(motion, clock, still * (1 - motion.aloft), out);
+  if (motion.aloft > 0.001 || motion.landing > 0.001) leap(motion, out);
   return out;
+}
+
+/** Off the ground: nose up and knees folded going up, reaching for the ground coming down. */
+function leap(motion: HorseMotion, out: HorsePose): void {
+  const w = smooth(motion.aloft);
+  // 1 on the way up, 0 on the way down, over the top in between.
+  const up = smooth((motion.rising + 3) / 6);
+  out.pitch = mix(out.pitch, mix(0.2, -0.26, up), w);
+  out.neckLow += w * mix(-0.1, 0.22, up);
+  out.head -= w * 0.12;
+  out.tail = mix(out.tail, 0.15, w);
+  out.legs.forEach((leg, index) => {
+    const fore = index < 2;
+    // The far leg of each pair trails its fellow a little, or they move as one plank.
+    const late = index % 2 ? 0.07 : 0;
+    const [reach, lift, toe] = fore
+      ? [mix(0.42, 0.2, up) - late, mix(0.12, 0.5, up) - late, mix(0.1, 1.5, up)]
+      : [mix(0.16, -0.42, up) + late, mix(0.42, 0.1, up) - late * 0.6, mix(0.9, 0.9, up)];
+    leg.reach = mix(leg.reach, reach, w);
+    leg.lift = mix(leg.lift, lift, w);
+    leg.toe = mix(leg.toe, toe, w);
+  });
+  out.rise -= motion.landing * 0.13;
+  out.pitch += motion.landing * 0.07;
+  out.neckLow += motion.landing * 0.2;
 }
 
 /** Everything a standing horse does, laid over the standing pose by `still`. */
 function idle(motion: HorseMotion, clock: number, still: number, out: HorsePose): void {
   // Flies: the tail and the ears go all day, ridden or not, each on its own beat.
-  const tailSpell = Math.floor(clock / 3.7);
-  const tailT = clock - tailSpell * 3.7;
+  const tailSpell = Math.floor(clock / 2.6);
+  const tailT = clock - tailSpell * 2.6;
   const side = whim(tailSpell * 7 + 2) < 0.5 ? 1 : -1;
-  if (whim(tailSpell * 7 + 3) < 0.6) out.tailSwing += still * side * 0.6 * (flick(tailT, 0.4, 0.8) - 0.7 * flick(tailT, 1.1, 0.9));
+  out.tailSwing += still * 0.1 * Math.sin(clock * 1.9);
+  if (whim(tailSpell * 7 + 3) < 0.75) out.tailSwing += still * side * 0.85 * (flick(tailT, 0.3, 0.7) - 0.8 * flick(tailT, 0.9, 0.8));
   for (let ear = 0; ear < 2; ear += 1) {
-    const spell = Math.floor(clock / 2.9 + ear * 0.43);
-    const t = clock + ear * 0.43 * 2.9 - spell * 2.9;
-    if (whim(spell * 5 + ear) < 0.45) out.ears[ear] += still * 0.7 * flick(t, 0.5, 0.35);
+    const spell = Math.floor(clock / 2.1 + ear * 0.43);
+    const t = clock + ear * 0.43 * 2.1 - spell * 2.1;
+    if (whim(spell * 5 + ear) < 0.6) out.ears[ear] += still * 0.8 * flick(t, 0.4, 0.35);
   }
+  // Its weight goes from one side to the other, slowly and all the time.
+  out.roll += still * 0.018 * Math.sin(clock * 0.8);
 
   const spell = Math.floor(clock / IDLE_SPELL);
   const t = clock - spell * IDLE_SPELL;
   const what = horseIdleAt(clock);
-  // Someone walking up has its attention, and a rider its patience.
-  const free = still * (1 - motion.ridden) * (1 - motion.watching);
-  const w = free * swell(t, IDLE_SPELL, 1.6);
+  // Somebody walking up has its eyes, and a rider its patience, but neither stops it from
+  // fidgeting: the tosses and the pawing go on, smaller.
+  const alone = still * (1 - motion.ridden);
+  const free = alone * (1 - motion.watching);
+  const restless = still * (1 - motion.ridden * 0.55);
+  const w = free * swell(t, IDLE_SPELL, 0.9);
   if (what === 'graze') {
-    const chew = Math.sin(clock * 5.2);
-    out.neckLow += w * 1.28;
+    const chew = Math.sin(clock * 6.4);
+    // Tugs at the grass, and works its way along it.
+    const tug = Math.max(0, Math.sin(clock * 2.3)) ** 6;
+    out.neckLow += w * (1.38 - tug * 0.1);
     out.neckHigh += w * 0.72;
-    out.head += w * (-0.75 + chew * 0.05);
+    out.head += w * (-0.75 + chew * 0.06 + tug * 0.18);
     out.stretch += w;
     out.pitch += w * 0.06;
-    out.look += w * 0.28 * Math.sin(clock * 0.45 + spell);
+    out.look += w * 0.36 * Math.sin(clock * 0.8 + spell);
     // One fore foot put out ahead to reach down past.
     out.legs[spell % 2].reach += w * 0.16;
   } else if (what === 'look') {
     const way = whim(spell * 11 + 5) < 0.5 ? 1 : -1;
-    out.look += w * way * 0.75 * Math.sin(clamp01(t / IDLE_SPELL) * Math.PI * 2);
-    out.neckLow -= w * 0.14;
+    out.look += w * way * 0.85 * Math.sin(clamp01(t / IDLE_SPELL) * Math.PI * 2);
+    out.neckLow -= w * 0.2;
+    out.neckHigh -= w * 0.08;
   } else if (what === 'shake') {
-    const burst = free * swell(t - 3, 1.5, 0.35) * (t > 3 && t < 4.5 ? 1 : 0);
-    out.look += burst * 0.32 * Math.sin(clock * 21);
-    out.neckLow += burst * 0.3;
+    const burst = restless * swell(t - 1.4, 1.7, 0.3) * (t > 1.4 && t < 3.1 ? 1 : 0);
+    out.look += burst * 0.36 * Math.sin(clock * 21);
+    out.roll += burst * 0.03 * Math.sin(clock * 21 + 1);
+    out.neckLow += burst * 0.32;
     out.ears[0] += burst * 0.6;
     out.ears[1] += burst * 0.6;
+  } else if (what === 'toss') {
+    // Nods, big ones, three or four of them.
+    const burst = restless * swell(t - 0.8, 3.4, 0.5) * (t > 0.8 && t < 4.2 ? 1 : 0);
+    const beat = Math.sin((t - 0.8) * 6.6);
+    out.neckLow += burst * (0.16 * beat - 0.1);
+    out.neckHigh += burst * 0.1 * beat;
+    out.head += burst * 0.3 * Math.sin((t - 0.8) * 6.6 - 0.7);
+    out.look += burst * 0.12 * Math.sin((t - 0.8) * 3.3);
+  } else if (what === 'paw') {
+    // One fore hoof dragged back through the grass, four times over, watching it do it.
+    const burst = restless * swell(t - 0.7, 4.2, 0.45) * (t > 0.7 && t < 4.9 ? 1 : 0);
+    const stroke = wrap01((t - 0.7) / 1.05);
+    const over = smooth(stroke / 0.45);
+    const back = smooth((stroke - 0.45) / 0.55);
+    const leg = out.legs[spell % 2];
+    leg.reach += burst * (0.34 * over - 0.42 * back);
+    leg.lift += burst * 0.26 * Math.sin(Math.PI * clamp01(stroke / 0.5));
+    leg.toe += burst * (0.9 * Math.sin(Math.PI * clamp01(stroke / 0.45)) + 0.25 * back);
+    out.neckLow += burst * 0.42;
+    out.head -= burst * 0.1;
+    out.roll += burst * (spell % 2 ? 0.03 : -0.03);
+  } else if (what === 'nibble') {
+    // Round to its own flank, after an itch.
+    const way = spell % 2 ? 1 : -1;
+    out.look += w * way * (1.75 + 0.06 * Math.sin(clock * 9));
+    out.neckLow += w * 0.42;
+    out.head += w * 0.12 * Math.sin(clock * 9);
+    out.roll += w * way * 0.03;
+  } else if (what === 'rear') {
+    // Up on its hind legs, striking out, and down with a stamp. Never under a rider, nor in
+    // the face of whoever is walking up.
+    const at = t - 1.6;
+    if (at > 0 && at < 2) {
+      const height = free * smooth(at / 0.5) * (1 - smooth((at - 1.25) / 0.5));
+      out.pitch -= height * 0.72;
+      out.rise += height * 0.26;
+      out.neckLow += height * 0.3;
+      out.head += height * 0.3;
+      out.tail += height * 0.2;
+      for (let leg = 0; leg < 2; leg += 1) {
+        const strike = Math.sin(at * 11 + leg * 2.4);
+        out.legs[leg].lift += height * (0.98 + 0.12 * strike);
+        out.legs[leg].reach += height * (0.1 + 0.16 * strike);
+        out.legs[leg].toe += height * 1.3;
+        out.legs[2 + leg].reach += height * 0.3;
+      }
+    }
   }
   // A hind foot tipped up at rest and the weight off it: a ridden horse kept waiting does
   // it too, so this one is not only for the horse left to itself.

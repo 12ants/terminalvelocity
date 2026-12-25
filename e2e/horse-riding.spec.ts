@@ -4,11 +4,11 @@ import { START_LOCATION } from '../src/game/config';
 import { gotoWorldReady } from './worldReady';
 
 /**
- * The horse in the real game: E walks over and climbs on, the body is in the saddle rather
- * than gone, W rides it, a pistol fired from up there kills, and E gets down again. The
+ * The horse in the real game: E walks over and climbs on, the body is on its back rather
+ * than gone, W rides it, Space jumps it, a pistol fired from up there kills, and E gets down again. The
  * poses and the gaits are unit tested; this is the check that they are joined up.
  */
-test('the horse is mounted, ridden, shot from and got off @lean', async ({ page }) => {
+test('the horse is mounted, ridden, jumped, shot from and got off @lean', async ({ page }) => {
   test.setTimeout(300_000);
   await page.setViewportSize({ width: 480, height: 360 });
   await page.addInitScript(({ place }) => {
@@ -30,7 +30,7 @@ test('the horse is mounted, ridden, shot from and got off @lean', async ({ page 
   await page.keyboard.press('e');
   await expect.poll(async () => (await horse())?.mode, { timeout: 90_000 }).toBe('mounted');
   expect((await rider()).mode).toBe('horse');
-  // Sat on it: his hips just over the saddle, not left on the pavement or hidden.
+  // Sat on it: his hips just over its back, not left on the pavement or hidden.
   const sat = (await horse())!;
   expect(Math.hypot(sat.hips![0] - sat.seat[0], sat.hips![2] - sat.seat[2])).toBeLessThan(0.25);
   expect(sat.hips![1] - sat.seat[1]).toBeGreaterThan(0);
@@ -54,9 +54,13 @@ test('the horse is mounted, ridden, shot from and got off @lean', async ({ page 
       const { position } = (await horse())!;
       return Math.hypot(position[0] - from[0], position[2] - from[2]);
     }, { timeout: 90_000 }).toBeGreaterThan(3);
+    await page.keyboard.down('Space');
+    await expect.poll(async () => (await horse())!.vy, { timeout: 60_000, intervals: [20] }).not.toBeNull();
   } finally {
+    await page.keyboard.up('Space');
     await page.keyboard.up('w');
   }
+  await expect.poll(async () => (await horse())!.vy, { timeout: 60_000 }).toBeNull();
 
   await page.keyboard.press('e');
   await expect.poll(async () => (await rider()).mode, { timeout: 90_000 }).toBe('foot');

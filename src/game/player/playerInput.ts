@@ -9,7 +9,7 @@ export interface PlayerInputState {
   /** On-foot jump — vertical impulse on press, gated to grounded pill/blob. */
   jump: boolean;
   /** Crouch, held. On foot it curls the pill or the blob into the ball for as long as it
-   * is down (ballMotion.ts); mounted, it is the horse's walk gait. */
+   * is down (ballMotion.ts); mounted, it leaps as jump does. */
   crouch: boolean;
   /** The weapon in hand used, held: a held trigger fires at the weapon's own rate
    * (combat/weapons.ts). R on the keyboard; the left mouse button reaches the runtime on

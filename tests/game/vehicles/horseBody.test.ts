@@ -88,7 +88,7 @@ describe('horseBody', () => {
     for (let tick = 0; tick < 180; tick += 1) horse = stepHorse(horse, { gait: 'canter', turn: 0 }, 1 / 60, flatGround);
     expect(horse.speed).toBeCloseTo(GAIT_SPEED_MPS.canter, 5);
     horse = stepHorse(horse, { gait: 'stand', turn: 0 }, 1 / 60, flatGround);
-    expect(horse.speed).toBeGreaterThan(7);
+    expect(horse.speed).toBeGreaterThan(8);
   });
 
   it('is held at a wall and does not go on galloping against it', () => {
@@ -101,12 +101,63 @@ describe('horseBody', () => {
     expect(horse.speed).toBeLessThan(0.2);
   });
 
-  it('does nothing on stepHorse while idle (not mounted)', () => {
-    const horse = createHorseState(0, 0);
-    const stepped = stepHorse(horse, { gait: 'canter', turn: 0 }, 1, flatGround);
-    expect(stepped.x).toBe(0);
-    expect(stepped.z).toBe(0);
-    expect(stepped.gait).toBe('stand');
+  it('goes where its own mind takes it with nobody on, by the same rules', () => {
+    const stepped = stepHorse(createHorseState(0, 0), { gait: 'walk', turn: 0 }, 1, flatGround);
+    expect(stepped).toMatchObject({ mode: 'idle', gait: 'walk' });
+    expect(stepped.z).toBeCloseTo(GAIT_SPEED_MPS.walk, 5);
+  });
+
+  it('leaps over what it could not go through, and lands at the pace it left at', () => {
+    let horse: HorseState = { ...mount(createHorseState(0, 0), { x: 0, z: 0 }), speed: GAIT_SPEED_MPS.gallop };
+    horse = stepHorse(horse, { gait: 'gallop', turn: 0, jump: true }, 1 / 60, flatGround);
+    let highest = 0;
+    let ticks = 1;
+    while (horse.vy !== null && ticks < 200) {
+      horse = stepHorse(horse, { gait: 'stand', turn: 0 }, 1 / 60, flatGround);
+      highest = Math.max(highest, horse.y);
+      ticks += 1;
+    }
+    expect(highest).toBeGreaterThan(1.2);
+    expect(ticks / 60).toBeLessThan(1.1);
+    expect(horse).toMatchObject({ y: 0, speed: GAIT_SPEED_MPS.gallop });
+    expect(horse.z).toBeGreaterThan(12);
+  });
+
+  it('does not buzz along the ground on a held jump, and is not got off in the air', () => {
+    let horse = mount(createHorseState(0, 0), { x: 0, z: 0 });
+    let leaps = 0;
+    for (let tick = 0; tick < 180; tick += 1) {
+      const before = horse.vy;
+      horse = stepHorse(horse, { gait: 'canter', turn: 0, jump: true }, 1 / 60, flatGround);
+      if (before === null && horse.vy !== null) leaps += 1;
+    }
+    expect(leaps).toBeGreaterThan(1);
+    expect(leaps).toBeLessThan(4);
+    let off = dismount({ ...mount(createHorseState(0, 0), { x: 0, z: 0 }), y: 1, vy: 0 });
+    while (off.vy !== null) {
+      expect(off.moving).toBe(0);
+      off = stepHorse(off, { gait: 'stand', turn: 0 }, 1 / 60, flatGround);
+    }
+    expect(off.y).toBe(0);
+  });
+
+  it('falls off a ledge rather than being put at the foot of it, and is carried down a hill', () => {
+    const ledge = (point: { z: number }) => (point.z > 1 ? -2 : 0);
+    let horse: HorseState = { ...mount(createHorseState(0, 0), { x: 0, z: 0 }), speed: 8 };
+    let fell = 0;
+    for (let tick = 0; tick < 120; tick += 1) {
+      const before = horse.y;
+      horse = stepHorse(horse, { gait: 'canter', turn: 0 }, 1 / 60, ledge);
+      expect(before - horse.y).toBeLessThan(0.2);
+      if (horse.vy !== null) fell += 1;
+    }
+    expect(fell).toBeGreaterThan(20);
+    expect(horse.y).toBe(-2);
+    horse = { ...mount(createHorseState(0, 0), { x: 0, z: 0 }), speed: 15 };
+    for (let tick = 0; tick < 60; tick += 1) {
+      horse = stepHorse(horse, { gait: 'gallop', turn: 0 }, 1 / 60, (point) => point.z * -0.6);
+      expect(horse.vy).toBeNull();
+    }
   });
 
   it('walking moves forward at the walk speed', () => {

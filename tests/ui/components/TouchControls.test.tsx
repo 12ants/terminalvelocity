@@ -162,7 +162,7 @@ describe('TouchControls', () => {
     expect(screen.getByRole('button', { name: 'Move down', hidden: true })).toBeInTheDocument();
   });
 
-  it.skipIf(!PLAYER_FORMS.ball)('offers BALL on foot and as the blob, held like X, and leaves the horse its WALK', () => {
+  it.skipIf(!PLAYER_FORMS.ball)('offers BALL on foot and as the blob, held like X, and never on the horse', () => {
     const onInput = vi.fn();
     const { rerender } = render(<TouchControls {...baseProps} mode="foot" onInput={onInput} />);
     const ball = screen.getByRole('button', { name: 'Ball', hidden: true });
@@ -178,7 +178,7 @@ describe('TouchControls', () => {
       rerender(<TouchControls {...baseProps} mode={mode} onInput={onInput} />);
       expect(screen.queryByRole('button', { name: 'Ball', hidden: true })).not.toBeInTheDocument();
     }
-    expect(screen.getByRole('button', { name: 'Walk', hidden: true })).toHaveTextContent('WALK');
+    expect(screen.getByRole('button', { name: 'Jump', hidden: true })).toHaveTextContent('JUMP');
   });
 
   it('lays out ENTER, USE, RUN and JUMP on foot by a car', () => {

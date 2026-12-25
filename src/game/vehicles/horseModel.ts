@@ -1,6 +1,7 @@
 /**
- * The horse: a skinned mesh with its saddle on (`src/assets/models/animals/horse.glb`, built
- * by scripts/rig-horse.mjs), posed bone by bone from what horseMotion.ts works out.
+ * The horse: a skinned mesh (`src/assets/models/animals/horse.glb`, built by
+ * scripts/rig-horse.mjs), posed bone by bone from what horseMotion.ts works out and coloured
+ * by horseCoats.ts. The file is fetched once and copied for every horse.
  *
  * The file has no clips. Its bones all stand square to the world in the bind pose, which is
  * a stride of a gallop, so a bone's rotation here is how far it has turned from that stride.
@@ -9,7 +10,9 @@
  * hocks back.
  */
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { gltfLoader } from '@/game/gltfLoaders';
+import { coatColour, horseCoat, horsePartOf, type HorsePart } from './horseCoats';
 import {
   createHorseMotion, createHorsePose, HORSE_LEGS, sampleHorsePose, stepHorseMotion, type HorseMotion,
   type HorseMotionInput, type HorsePose,
@@ -17,8 +20,8 @@ import {
 
 const MODEL_URL = new URL('../../assets/models/animals/horse.glb', import.meta.url).href;
 
-/** Where the saddle's seat is in the bind pose, metres. */
-const SEAT = new THREE.Vector3(0, 1.425, -0.03);
+/** Where a rider sits on the back in the bind pose, metres. */
+const SEAT = new THREE.Vector3(0, 1.375, -0.03);
 /** How much higher the body stands than in the bind pose, whose legs are flung out. */
 const STAND_RISE = 0.04;
 /** How far fore or aft of its joint a fore and a hind hoof stands. */
@@ -37,8 +40,10 @@ export interface HorseModel {
   update(dt: number, input: HorseMotionInput, clock: number, slope?: number): void;
   /** The frame a rider is posed in: the horse's own, tipped with the ground under it. */
   frame: THREE.Object3D;
-  /** The saddle's seat in that frame, as last posed. */
+  /** Where a rider sits in that frame, as last posed. */
   seat(out: THREE.Vector3): THREE.Vector3;
+  /** Gives it the coat of `seed` (horseCoats.ts). */
+  setCoat(seed: number): void;
   dispose(): void;
 }
 
@@ -209,6 +214,9 @@ export function createHorseModel(scene: THREE.Object3D): HorseModel {
     seat(out) {
       return out.copy(seatLocal).applyQuaternion(body.quaternion).add(body.position);
     },
+    setCoat(seed) {
+      scene.traverse((object) => { if (object instanceof THREE.SkinnedMesh) paint(object, seed); });
+    },
     dispose() {
       scene.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
@@ -220,19 +228,73 @@ export function createHorseModel(scene: THREE.Object3D): HorseModel {
   };
 }
 
-export function loadHorseModel(): Promise<HorseModel> {
-  return new Promise((resolve, reject) => {
-    gltfLoader().load(MODEL_URL, (gltf) => {
-      gltf.scene.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        object.castShadow = true;
-        object.receiveShadow = true;
-        // Culled by its bind-pose bounds, a horse with its head down blinks out early.
-        object.frustumCulled = false;
-      });
-      resolve(createHorseModel(gltf.scene));
-    }, undefined, (error) => {
-      reject(error instanceof Error ? error : new Error(String(error)));
-    });
+/** What each vertex is, and the leg it is on, read once from the shipped colours. */
+interface Parts { part: HorsePart[]; leg: number[] }
+const partsOf = new WeakMap<THREE.BufferAttribute | THREE.InterleavedBufferAttribute, Parts>();
+
+/** Below the knee or the hock a leg is its own colour; above it is the body's. */
+function readParts(mesh: THREE.SkinnedMesh, source: THREE.BufferAttribute): Parts {
+  const known = partsOf.get(source);
+  if (known) return known;
+  const bones = mesh.skeleton.bones.map((bone) => bone.name);
+  const { skinIndex, skinWeight } = mesh.geometry.attributes;
+  const parts: Parts = { part: [], leg: [] };
+  for (let i = 0; i < source.count; i += 1) {
+    const byte = (value: number) => Math.round(value * 255);
+    parts.part.push(horsePartOf(byte(source.getX(i)), byte(source.getY(i)), byte(source.getZ(i))) ?? 'body');
+    let heaviest = 0;
+    for (let k = 1; k < 4; k += 1) if (skinWeight.getComponent(i, k) > skinWeight.getComponent(i, heaviest)) heaviest = k;
+    const bone = bones[skinIndex.getComponent(i, heaviest)];
+    parts.leg.push(/lower|hoof|tip/.test(bone) ? HORSE_LEGS.findIndex((name) => bone.startsWith(name)) : -1);
+  }
+  partsOf.set(source, parts);
+  return parts;
+}
+
+const SHIPPED = 'shippedColour';
+function paint(mesh: THREE.SkinnedMesh, seed: number): void {
+  const { geometry } = mesh;
+  const source = (mesh.userData[SHIPPED] ??= geometry.attributes.color) as THREE.BufferAttribute;
+  const { part, leg } = readParts(mesh, source);
+  const coat = horseCoat(seed);
+  const own = geometry.attributes.color === source
+    ? new THREE.BufferAttribute(new Uint8Array(source.count * 4), 4, true) : geometry.attributes.color as THREE.BufferAttribute;
+  const at = geometry.attributes.position;
+  for (let i = 0; i < source.count; i += 1) {
+    const [r, g, b] = coatColour(coat, part[i], at.getX(i), at.getY(i), at.getZ(i), leg[i]);
+    own.setXYZW(i, r, g, b, 1);
+  }
+  own.needsUpdate = true;
+  geometry.setAttribute('color', own);
+}
+
+/** Round all a horse gets up to, from grazing to rearing: by its bind-pose bounds one with
+ * its head down would blink out early. */
+const REACH = new THREE.Sphere(new THREE.Vector3(0, 1.2, 0), 2.6);
+
+let shipped: Promise<THREE.Object3D> | null = null;
+
+/** A horse of its own in the coat of `seed`. The first call fetches the file. */
+export async function loadHorseModel(seed: number): Promise<HorseModel> {
+  shipped ??= gltfLoader().loadAsync(MODEL_URL).then((gltf) => gltf.scene);
+  let scene: THREE.Object3D;
+  try {
+    scene = cloneSkinned(await shipped);
+  } catch (error) {
+    // Asked again, it is fetched again: a phone may only have been in a tunnel.
+    shipped = null;
+    throw error instanceof Error ? error : new Error(String(error));
+  }
+  scene.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.castShadow = true;
+    object.receiveShadow = true;
+    // Its own buffers and material, so that putting one horse away takes nothing from another.
+    object.geometry = object.geometry.clone();
+    object.material = (object.material as THREE.Material).clone();
+    if (object instanceof THREE.SkinnedMesh) object.boundingSphere = REACH.clone();
   });
+  const model = createHorseModel(scene);
+  model.setCoat(seed);
+  return model;
 }
