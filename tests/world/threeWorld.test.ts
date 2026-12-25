@@ -228,8 +228,16 @@ describe('Three.js world geometry', () => {
       const farTrees = () => scene.getObjectByName('world:far-trees:cone') as THREE.InstancedMesh | undefined;
       let guard = 0;
       while (!farTrees() && world.pump(0) && guard < 20_000) guard += 1;
-      expect(farTrees()?.count).toBeGreaterThan(20);
       expect(world.previewing()).toBe(true);
+      // Ahead of the roads too, and one after another, nearest first.
+      expect(world.awaitingRoads()).toBe(true);
+      const total = farTrees()!.instanceMatrix.count;
+      world.setAnimationTime(0.3);
+      const early = farTrees()!.count;
+      expect(early).toBeGreaterThan(0);
+      expect(early).toBeLessThan(total);
+      world.setAnimationTime(2);
+      expect(farTrees()!.count).toBe(total);
       expect(scene.getObjectByName('world:buildings-layer')).toBeUndefined();
       expect(scene.getObjectByName('world:street')).toBeUndefined();
       const shader = {
@@ -240,12 +248,27 @@ describe('Three.js world geometry', () => {
       expect(shader.uniforms.uLodRadius.value).toBe(-1);
 
       while (world.pump(0) && guard < 20_000) guard += 1;
-      for (let second = 1; second < 20; second += 1) {
+      for (let second = 3; second < 20; second += 1) {
         world.pump(4);
         world.setAnimationTime(second);
       }
       expect(instancedNamed(scene, 'world:trees:trunks').length).toBeGreaterThan(0);
       expect(shader.uniforms.uLodRadius.value).toBeGreaterThan(0);
+    });
+
+    it('brings a streamed world\'s woods in while the rest of it is still building', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(worldData('open'));
+      const before = scene.getObjectByName('world:open');
+      const data = busyWorld();
+      data.parks.push({ id: 'wood', kind: 'forest', rings: [[{ x: -200, z: 60 }, { x: 200, z: 60 }, { x: 200, z: 300 }, { x: -200, z: 300 }]] });
+      world.replace(data, { incremental: true, queue: true });
+      let guard = 0;
+      while (!scene.getObjectByName('world:far-trees:cone') && world.pump(0) && guard < 20_000) guard += 1;
+      expect(scene.getObjectByName('world:far-trees:cone')).toBeDefined();
+      expect(before?.parent).toBe(scene);
+      expect(scene.getObjectByName('world:maplibre')).toBeUndefined();
     });
 
     it('puts the old world back when a previewed build is abandoned', () => {
