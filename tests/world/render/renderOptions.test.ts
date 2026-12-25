@@ -492,12 +492,12 @@ describe('terrain settings', () => {
     expect(normalizeRenderOptions({ terrain: { scale: 500 } }).terrain.scale).toBeLessThanOrEqual(8);
   });
 
-  it('keeps the post effects off the tiers, and off by default', () => {
-    expect(DEFAULT_RENDER_OPTIONS.postEffects).toEqual({ grade: 'neutral', bloom: false, filmGrain: false, chromaticAberration: false });
-    const stored = normalizeRenderOptions({ quality: 'high', postEffects: { grade: 'noir', bloom: true } });
-    expect(stored.postEffects).toEqual({ grade: 'noir', bloom: true, filmGrain: false, chromaticAberration: false });
+  it('keeps the post effects off the tiers, and on by default', () => {
+    expect(DEFAULT_RENDER_OPTIONS.postEffects).toEqual({ grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true });
+    const stored = normalizeRenderOptions({ quality: 'high', postEffects: { grade: 'noir', bloom: false } });
+    expect(stored.postEffects).toEqual({ grade: 'noir', bloom: false, filmGrain: true, chromaticAberration: true });
     expect(applyQualityPreset(stored, 'performance').postEffects).toEqual(stored.postEffects);
-    expect(matchesQualityPreset({ ...applyQualityPreset(stored, 'high'), postEffects: { ...stored.postEffects, filmGrain: true } })).toBe(true);
+    expect(matchesQualityPreset({ ...applyQualityPreset(stored, 'high'), postEffects: { ...stored.postEffects, filmGrain: false } })).toBe(true);
   });
 
   it('sets antialiasing by tier, and reads a stored or missing one', () => {
@@ -535,6 +535,20 @@ describe('terrain settings', () => {
     expect(matchesQualityPreset(on)).toBe(true);
   });
 
+  it('turns on the post effects stored off before revision 12, their default then, and keeps the grade', () => {
+    const load = (revision: number | undefined) => loadRenderOptions({
+      getItem: () => JSON.stringify({
+        ...DEFAULT_RENDER_OPTIONS,
+        postEffects: { grade: 'noir', bloom: false, filmGrain: false, chromaticAberration: false },
+        revision,
+      }),
+    }).postEffects;
+    for (const revision of [undefined, 11]) {
+      expect(load(revision)).toEqual({ grade: 'noir', bloom: true, filmGrain: true, chromaticAberration: true });
+    }
+    expect(load(12)).toEqual({ grade: 'noir', bloom: false, filmGrain: false, chromaticAberration: false });
+  });
+
   it('reads automatic quality stored on before revision 11, its default then, as off', () => {
     const load = (revision: number) => loadRenderOptions({
       getItem: () => JSON.stringify({ ...DEFAULT_RENDER_OPTIONS, autoQuality: true, revision }),
@@ -561,7 +575,7 @@ describe('terrain settings', () => {
   });
 
   it('gives up bloom and MSAA on a low budget without ever switching the post pass off', () => {
-    const bloom = { ...DEFAULT_RENDER_OPTIONS.postEffects, bloom: true };
+    const bloom = { grade: 'neutral', bloom: true, filmGrain: false, chromaticAberration: false } as const;
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.85)).toEqual({ postEffects: bloom, antialias: 'msaa4' });
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.7))
       .toEqual({ postEffects: { ...bloom, bloom: false }, antialias: 'fxaa' });

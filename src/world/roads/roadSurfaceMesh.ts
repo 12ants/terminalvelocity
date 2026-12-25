@@ -470,8 +470,12 @@ export function buildSurfaceGeometry(polygons: readonly Polygon[], ground: Surfa
   return surfaceGeometry(triangulateOnGround(polygons, ground));
 }
 
-/** `triangles` as a geometry with the road shader's attributes; null when there are none. */
-export function surfaceGeometry({ x, y, z, indices }: SurfaceTriangles): THREE.BufferGeometry | null {
+/** `triangles` as a geometry with the road shader's attributes; null when there are none.
+ * `outAt` is how far toward its edge a place on it is, 0 to 1 (gravelEdges.ts). */
+export function surfaceGeometry(
+  { x, y, z, indices }: SurfaceTriangles,
+  outAt?: (x: number, z: number) => number,
+): THREE.BufferGeometry | null {
   if (indices.length === 0) return null;
   const count = x.length;
   const positions = new Float32Array(count * 3);
@@ -486,6 +490,7 @@ export function surfaceGeometry({ x, y, z, indices }: SurfaceTriangles): THREE.B
     positions[at + 2] = z[index];
     normals[at + 1] = 1;
     // Opaque to its edge (z), on no side of any centreline (y).
+    if (outAt) roadUVs[at + 1] = outAt(x[index], z[index]);
     roadUVs[at + 2] = 1;
     roadSides[at + 1] = 1;
     // Unpainted, at its style's own shade.

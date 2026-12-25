@@ -12,6 +12,7 @@ import { DEPTH_BIAS, withGroundSurfacePull, withLogDepthBias } from '@/world/ren
 
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
 import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
+import { groundColors } from '@/world/terrain/regionalGround';
 import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
 
 type RoadFamily = 'path' | 'minor' | 'major';
@@ -377,7 +378,7 @@ const ROAD_STYLES: Record<RoadStyleKey, RoadStyle> = {
     // Opaque, so a crossing is the same colour as the paths into it. Warm gravel rather
     // than the old neutral grey, which at full opacity was the residential landuse's own
     // colour and a path through a housing block vanished into it.
-    color: '#a59b83', edgeFade: true,
+    color: '#978d79', edgeFade: true,
     lineColor: '#ffffff', markings: NO_MARKINGS, opacity: 1, wear: 0, planks: false, slabs: false, cobble: false,
   },
   // A footway in the built-up city: matches the sidewalks' concrete tone and world-space
@@ -650,6 +651,15 @@ export const ROAD_EDGE_STRIPS = {
   /** Grit and dirt against a kerb: the road's side of it only. */
   gutter: { half: 0.35, middle: -0.33, weight: -2 },
 } as const;
+/** A gravel road's ruts and the grass between them (roadMarkings.ts): the strip's half-width,
+ * metres, and its paint weight. */
+export const RUT_HALF_WIDTH = 1.35;
+export const RUT_WEIGHT = -3;
+/** The most of the gravel the grass between the ruts covers, and the ruts darken. */
+const RUT_GRASS_STRENGTH = 0.62;
+const RUT_STRENGTH = 0.2;
+/** Damp earth, where the wheels have pressed the gravel into it. */
+const RUT_COLOR = muteColor(new THREE.Color('#5d5444'), GROUND_MUTING);
 /** The paint weight of a deck's sloping side where it lies on open ground (bridgeDecks.ts's
  * paintSlopes): earth. */
 export const SLOPE_WEIGHT = -1;
@@ -663,6 +673,8 @@ export const ROAD_EDGE_FADE = [90, 155] as const;
  * three to be very subtle (2026-12-24): at 0.9, 0.5 and 0.2 they outlined every street. */
 const VERGE_STRENGTH = 0.34;
 const GUTTER_STRENGTH = 0.18;
+/** And the most the grass covers of an asphalt road's edge. */
+const CREEP_STRENGTH = 0.8;
 const TRACK_STRENGTH = 0.09;
 const VERGE_COLOR = muteColor(new THREE.Color('#85827a'), GROUND_MUTING);
 /** A low deck's sloping side: worn earth, between the asphalt and the grass it joins. In the
@@ -686,6 +698,8 @@ export const ROAD_FRAGMENT_SHADER = `
   uniform float uSlabs;
   uniform float uCobble;
   uniform float uPaintLine;
+  uniform float uGravel;
+  uniform vec3 uGrassColor;
   uniform float uUnlit;
   uniform float uInTunnel;
   uniform vec3 uTunnelLight;
@@ -774,7 +788,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
     bool plate = vRoadPaint.y > 2.5;
     float paintWeight = vRoadPaint.x;
     // Whether this is the gravel along a road, which takes the night's light as asphalt does.
-    float verge = step(paintWeight, -0.5) * step(-1.5, paintWeight) * uPaintLine;
+    float verge = max(step(paintWeight, -0.5) * step(-1.5, paintWeight), step(paintWeight, -2.5)) * uPaintLine;
     // And whether it is the sloping side of a low deck, in earth.
     float slope = clamp(-paintWeight, 0.0, 1.0) * (1.0 - uPaintLine);
     if (uPaintLine < 0.5) paintWeight = max(paintWeight, 0.0);
@@ -794,7 +808,23 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
     // deck's wall is at the edge (side 1) all over, so its footprint is rounding noise, and
     // a footbridge's sides came out as a scatter of holes with the ground showing through.
     float acrossPixel = fwidth(vRoadUV.y);
-    if (uEdgeFade > 0.5 && geometryNormal.y > 0.45) {
+    if (uGravel > 0.5) {
+      // Gravel thins out into whatever it lies on (gravelEdges.ts), raggedly, and is thin in
+      // places further in too: the ground itself shows, so the two are one colour at the edge
+      // on any ground and at any hour. Far off, the ragged part is its mean.
+      float near = 1.0 - smoothstep(35.0, 110.0, vFogDepth);
+      float broad = roadNoise(vWorldPosition.xz * 0.23 + 9.0) - 0.5;
+      // Two layings of the noise at an angle to each other: one alone, this fine, showed its
+      // grid as a weave.
+      vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * vWorldPosition.xz;
+      float pebbles = roadNoise(vWorldPosition.xz * 5.3) * 0.5 + roadNoise(turned * 8.7) * 0.5;
+      float ragged = broad * 0.7 + (roadNoise(vWorldPosition.xz * 1.3) - 0.5) * 0.6 + (pebbles - 0.5) * 0.4 * near;
+      // Nothing at the very outline, however thick the patch: the last of it showed as a line.
+      alpha *= smoothstep(0.02, 0.85, 1.0 - side + ragged * 0.75) * smoothstep(0.0, 0.3, 1.0 - side);
+      // Pebbles, and stretches that are paler or more worn into the earth.
+      color *= 1.0 + broad * 0.16 + (roadNoise(vWorldPosition.xz * 0.9 + 3.0) - 0.5) * 0.12
+        + (roadNoise(turned * 13.0) * 0.5 + pebbles * 0.5 - 0.5) * 0.14 * near;
+    } else if (uEdgeFade > 0.5 && geometryNormal.y > 0.45) {
       alpha *= 1.0 - smoothstep(1.0 - acrossPixel * 1.5, 1.0, side);
     }
 
@@ -913,19 +943,37 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
         float fromTrack = (abs(vRoadUV.y * halfWidth + wander) - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.26;
         color = vec3(${trackColor.r.toFixed(4)}, ${trackColor.g.toFixed(4)}, ${trackColor.b.toFixed(4)});
         alpha *= exp(-fromTrack * fromTrack) * ${TRACK_STRENGTH.toFixed(3)} * leftHere() * (1.0 - smoothstep(60.0, 140.0, vFogDepth));
+      } else if (paintWeight < -2.5) {
+        // Or a gravel road's middle: two ruts, and what grows between them where no wheel goes.
+        float away = 1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition));
+        float wander = (roadNoise(vWorldPosition.xz * 0.11) - 0.5) * 0.5;
+        float across = abs(vRoadUV.y * halfWidth + wander);
+        float ragged = roadNoise(vWorldPosition.xz * 1.1 + 7.0) * 0.5 + roadNoise(vWorldPosition.xz * 5.3) * 0.5 - 0.5;
+        float overgrown = smoothstep(0.3, 0.62, roadNoise(vWorldPosition.xz * 0.05 + 19.0) * 0.65 + roadNoise(vWorldPosition.xz * 0.31) * 0.35);
+        float grass = (1.0 - smoothstep(0.08, 0.5, across + ragged * 0.45)) * overgrown * ${RUT_GRASS_STRENGTH.toFixed(3)};
+        float fromRut = (across - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.27;
+        float rut = exp(-fromRut * fromRut) * (0.55 + 0.45 * overgrown) * ${RUT_STRENGTH.toFixed(3)};
+        color = mix(vec3(${RUT_COLOR.r.toFixed(4)}, ${RUT_COLOR.g.toFixed(4)}, ${RUT_COLOR.b.toFixed(4)}), uGrassColor * (0.85 + 0.3 * roadNoise(vWorldPosition.xz * 9.0)), grass / max(grass + rut, 1e-4));
+        alpha *= min(grass + rut, 1.0) * away;
       } else {
         // What lies along the road's edge (roadEdges.ts), its outline broken by noise so it is
         // no second clean line: gravel out over the grass, or dirt against a kerb.
-        alpha *= leftHere() * (1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition)));
+        float lies = leftHere();
+        alpha *= 1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition));
         float ragged = roadNoise(vWorldPosition.xz * 0.7) * 0.6 + roadNoise(vWorldPosition.xz * 5.3) * 0.4 - 0.5;
         if (paintWeight > -1.5) {
           float out_ = vRoadUV.y * halfWidth + ${ROAD_EDGE_STRIPS.verge.middle.toFixed(3)} + ragged * 0.55;
           color = vec3(${VERGE_COLOR.r.toFixed(4)}, ${VERGE_COLOR.g.toFixed(4)}, ${VERGE_COLOR.b.toFixed(4)}) * (0.8 + 0.4 * roadNoise(vWorldPosition.xz * 11.0));
-          alpha *= smoothstep(-0.25, 0.1, out_) * (1.0 - smoothstep(0.25, 1.0, out_)) * ${VERGE_STRENGTH.toFixed(3)};
+          float gravel = smoothstep(-0.25, 0.1, out_) * (1.0 - smoothstep(0.25, 1.0, out_)) * lies * ${VERGE_STRENGTH.toFixed(3)};
+          // The grass comes in over the asphalt's edge all along, further in some places than
+          // others: without it the road was cut out of the ground with a knife.
+          float creep = smoothstep(-0.5, -0.02, out_ + (roadNoise(vWorldPosition.xz * 0.19 + 41.0) - 0.5) * 0.5) * (1.0 - smoothstep(0.0, 0.22, out_)) * ${CREEP_STRENGTH.toFixed(3)};
+          color = mix(uGrassColor * (0.85 + 0.3 * roadNoise(vWorldPosition.xz * 7.0)), color, gravel / max(gravel + creep, 1e-4));
+          alpha *= min(gravel + creep, 1.0);
         } else {
           float out_ = vRoadUV.y * halfWidth - ${(-ROAD_EDGE_STRIPS.gutter.middle).toFixed(3)} + ragged * 0.3;
           color = vec3(${GUTTER_COLOR.r.toFixed(4)}, ${GUTTER_COLOR.g.toFixed(4)}, ${GUTTER_COLOR.b.toFixed(4)});
-          alpha *= smoothstep(-0.6, -0.05, out_) * ${GUTTER_STRENGTH.toFixed(3)};
+          alpha *= lies * smoothstep(-0.6, -0.05, out_) * ${GUTTER_STRENGTH.toFixed(3)};
         }
       }
     }
@@ -1042,6 +1090,13 @@ export const PAVEMENT_DECK_DEPTH_BIAS = DEPTH_BIAS.surface * 0.5;
  * out black beside the tube's pale, unlit walls. */
 const TUNNEL_ROAD_LIGHT: readonly [number, number, number] = [0.9, 0.86, 0.74];
 
+/** The region's own gravel: what the ground there is made of, with the grass worn off. */
+const gravelColor = (): THREE.Color => muteColor(new THREE.Color(ROAD_STYLES.path.color), GROUND_MUTING).lerp(groundColors().open, 0.22);
+/** What grows in the middle of a gravel road and over asphalt's edges: the region's ground,
+ * a shade darker. As pale as the ground it drew a bright line along every road, the more so
+ * under a lamp, which the road's shader takes more of than the ground's. */
+const grassColor = (): THREE.Color => groundColors().open.clone().multiply(new THREE.Color(0.62, 0.66, 0.7));
+
 export function getOrCreateRoadMaterial(
   kind: string,
   materialsMap: Map<string, THREE.ShaderMaterial>,
@@ -1079,7 +1134,9 @@ export function getOrCreateRoadMaterial(
     // the first time it tries to refresh a fog uniform that was never declared here.
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, THREE.UniformsLib.lights, {
       ...createSceneLightingUniforms(),
-      uColor: { value: new THREE.Color(style.color) },
+      uColor: { value: styleKey === 'path' ? gravelColor() : new THREE.Color(style.color) },
+      uGravel: { value: styleKey === 'path' && laidOnGround ? 1 : 0 },
+      uGrassColor: { value: grassColor() },
       uLineColor: { value: new THREE.Color(style.lineColor) },
       uEdgeFade: { value: style.edgeFade ? 1 : 0 },
       uOpacity: { value: style.opacity },
