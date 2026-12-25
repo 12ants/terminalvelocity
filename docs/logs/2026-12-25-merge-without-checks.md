@@ -1,7 +1,7 @@
 # Pull requests merge without waiting for the check
 
 Date: 2026-12-25
-Branch: `claude/project-thread-ifuvrf` (open)
+Branch: `claude/project-thread-ifuvrf` (merged to `main` in #179)
 Worktree: none (in place)
 
 ## Scope
