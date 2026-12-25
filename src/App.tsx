@@ -1233,6 +1233,7 @@ export default function App() {
     // Otherwise only under what covers the game (coversGame): the menus are played over.
     runtimeRef.current?.setInputPaused(coversGame(activeOverlay) || resetConfirmOpen || (titleOpen && !resume));
   }, [activeOverlay, resetConfirmOpen, titleOpen, resume]);
+  useEffect(() => { runtimeRef.current?.setTitleShown(titleOpen && !resume); }, [titleOpen, resume]);
 
   const updateRenderOptions = (next: RenderOptions) => {
     setRenderOptions(next);

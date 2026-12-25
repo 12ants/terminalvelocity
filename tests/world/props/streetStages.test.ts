@@ -130,14 +130,20 @@ describe('street stages in a world build', () => {
     data.parks.push({
       id: 'wood', kind: 'wood',
       rings: [[{ x: -80, z: 20 }, { x: 80, z: 20 }, { x: 80, z: 120 }, { x: -80, z: 120 }]],
+    }, {
+      id: 'park', kind: 'park',
+      rings: [[{ x: -120, z: -120 }, { x: 120, z: -120 }, { x: 120, z: -20 }, { x: -120, z: -20 }]],
     });
     world.replace(data);
 
-    for (const name of ['world:street-lights:poles', 'world:trees:low-cone', 'world:objects:bench']) {
+    for (const name of ['world:street-lights:poles', 'world:trees:trunks', 'world:objects:bench']) {
       const mesh = scene.getObjectByName(name) as THREE.InstancedMesh;
       expect(mesh, name).toBeInstanceOf(THREE.InstancedMesh);
       const material = mesh.material as THREE.Material;
       expect(material.customProgramCacheKey(), name).toContain('lodFade');
     }
+    // A wood's trees are the same near and far: dissolved, one would only leave a hole.
+    const wood = scene.getObjectByName('world:trees:low-cone') as THREE.InstancedMesh;
+    expect((wood.material as THREE.Material).customProgramCacheKey()).not.toContain('lodFade');
   });
 });

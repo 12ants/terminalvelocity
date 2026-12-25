@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 
 import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
+import { TREE_KEYS_KEY } from '@/world/props/farTrees';
 
 /** Metres the player moves before the trees round them are gathered again, and so how much
  * further than they show they are gathered. A shorter way is copied more often; a longer one
@@ -40,6 +41,8 @@ export interface NearTrees {
    * drawn is out of date: the player has moved, a batch has come or gone, or a tree has come
    * in or been knocked over. True when it did. The sources are left hidden by their owners. */
   update(sources: Iterable<THREE.InstancedMesh>, x: number, z: number, reach: number): boolean;
+  /** Whether the tree of this key (treeKey) is among those gathered. */
+  draws(key: number): boolean;
   /** Puts the trees `camera` sees first, when it has turned or moved far enough. */
   look(camera: THREE.Camera): void;
   dispose(): void;
@@ -57,6 +60,7 @@ export function createNearTrees(): NearTrees {
   const group = new THREE.Group();
   group.name = 'world:near-trees';
   const drawn = new Map<string, DrawnBatch>();
+  const keysDrawn = new Set<number>();
   const seen = { at: new THREE.Vector3(Infinity, 0, 0), toward: new THREE.Vector3(), across: 0, up: 0, stale: true };
   let gathered = { x: Infinity, z: Infinity, reach: -1, batches: -1, counts: -1, poses: -1 };
   let framesSince = 0;
@@ -102,6 +106,7 @@ export function createNearTrees(): NearTrees {
 
   const gather = (sources: ReadonlyMap<string, THREE.InstancedMesh[]>, x: number, z: number, reach: number) => {
     const reachSq = reach * reach;
+    keysDrawn.clear();
     for (const [name, batch] of drawn) if (!sources.has(name)) batch.gathered = 0;
     for (const meshes of sources.values()) {
       const near = meshes.map((source) => {
@@ -121,8 +126,10 @@ export function createNearTrees(): NearTrees {
       meshes.forEach((source, which) => {
         const from = source.instanceMatrix.array;
         const tints = source.instanceColor?.array;
+        const keys = source.userData[TREE_KEYS_KEY] as Float64Array | undefined;
         for (const index of near[which]) {
           copyWords(from, index, matrices, to, 16);
+          if (keys) keysDrawn.add(keys[index]);
           if (colors && tints) copyWords(tints, index, colors, to, 3);
           box.expandByPoint(_at.set(from[index * 16 + 12], from[index * 16 + 13], from[index * 16 + 14]));
           to += 1;
@@ -190,6 +197,7 @@ export function createNearTrees(): NearTrees {
       seen.stale = true;
       return true;
     },
+    draws: (key) => keysDrawn.has(key),
     look(camera) {
       _at.setFromMatrixPosition(camera.matrixWorld);
       _toward.setFromMatrixColumn(camera.matrixWorld, 2).normalize();

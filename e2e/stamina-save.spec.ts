@@ -11,9 +11,19 @@ async function placedItems(page: Page): Promise<number[]> {
   return (await snapshot(page))!.ball.itemKeys;
 }
 
+/** Every page starts on foot on Södermalm, some 40m from an item, as a loaded save does: only
+ * one square in 250 has one (ITEM_CELL_CHANCE), and none is near the title's start. Nor is it
+ * through NEW GAME, which erases saved progress without asking. */
+async function gotoItem(page: Page): Promise<void> {
+  await gotoWorldReady(page, '/?dev=1', { start: false });
+}
+
 test('a saved stamina maximum and collected items survive a reload', async ({ page }) => {
   test.setTimeout(600_000);
-  await gotoWorldReady(page, '/?dev=1');
+  await page.addInitScript(() => {
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place: { lng: 18.078948, lat: 59.313853 }, timeOfDay: 12 }));
+  });
+  await gotoItem(page);
   const before = await placedItems(page);
   const fresh = (await snapshot(page))!;
   expect(fresh.ball.staminaMax).toBe(100);
@@ -30,10 +40,8 @@ test('a saved stamina maximum and collected items survive a reload', async ({ pa
     save.saveStaminaSave(localStorage, save.staminaSaveScope(config.START_LOCATION), { max: 175, collected });
   }, before);
 
-  // Not through NEW GAME, which erases saved progress without asking: the title screen
-  // stays up, with the world and the save loaded behind it.
-  await gotoWorldReady(page, '/?dev=1', { start: false });
-  // Not placedItems: the player waits at the start behind the title, where the items saved
+  await gotoItem(page);
+  // Not placedItems: the player stands where they stood, where the items saved
   // as collected were placed, so none being placed can be the right answer. A few seconds of game
   // time is long enough for a placement to have run.
   await expect.poll(async () => (await snapshot(page))?.simSeconds ?? 0, { timeout: 120_000 }).toBeGreaterThan(3);
@@ -43,11 +51,11 @@ test('a saved stamina maximum and collected items survive a reload', async ({ pa
   expect(restored.ball.staminaMax).toBe(175);
   // Starts full at the saved maximum.
   expect(restored.ball.stamina).toBe(175);
-  // Nothing saved as collected is out again, wherever the opening ride has got to.
+  // Nothing saved as collected is out again.
   expect(after.filter((key) => before.includes(key))).toEqual([]);
 
   // And a corrupt save is a fresh start, not a broken game.
   await page.evaluate(() => localStorage.setItem('terminalvelocity.stamina.v1', '{"max":'));
-  await gotoWorldReady(page, '/?dev=1', { start: false });
+  await gotoItem(page);
   await expect.poll(async () => (await snapshot(page))?.ball.staminaMax ?? null, { timeout: 60_000 }).toBe(100);
 });

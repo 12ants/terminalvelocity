@@ -313,7 +313,7 @@ import { installBusRiderDebugBridge, type TerminalVelocityBusRiderSnapshot } fro
 import { isDevModeEnabled } from './devMode';
 import { isSystemLogging, logSystem, pushLog, setSystemLogging, type SystemLogCategory } from './gameLogger';
 import {
-  applyCameraSettings, clampPlacementAboveGround, createBoomOcclusionState,
+  FOOT_RIG, applyCameraSettings, clampPlacementAboveGround, createBoomOcclusionState,
   resolveBoomOcclusion, resolveCameraPlacement, resolveCameraSubject,
 } from '@/game/camera/cameraRig';
 import {
@@ -588,6 +588,9 @@ export interface TerminalVelocityRuntime {
   setInputSourceState(source: PlayerInputSource, state: Partial<PlayerInputState>): void;
   releaseInputSource(source: PlayerInputSource): void;
   setInputPaused(paused: boolean): void;
+  /** Whether the title is up: the view behind it stands still at the start, in chase whatever
+   * camera the player saved, until the title is left. */
+  setTitleShown(shown: boolean): void;
   /** The developer's verbose system log (gameLogger.ts): what is fetched, built, compiled
    * and swapped in, and what the player is doing. Off by default, and nothing is formatted
    * while it is. */
@@ -1239,6 +1242,8 @@ interface RuntimeControl {
    * whole by the next one, so a fast drag between two slow frames is not lost. */
   lookDelta: { x: number; y: number };
   inputPaused: boolean;
+  /** See setTitleShown. */
+  titleShown: boolean;
   /** Read once, when the scene mounts. See RuntimeOptions.initialStamina. */
   initialStamina: StaminaSave | null;
   /** See setTrigger. */
@@ -7981,12 +7986,20 @@ function WorldScene({
           : cameraSubject.kind === 'horse' ? horse
             : cameraSubject.kind === 'train' ? trainSeat
               : cameraSubject.kind === 'vehicle' && activeVehicleRef.current ? activeVehicleRef.current.group : car;
+    // Nobody has been placed in the first world yet (standAtStart, at its commit).
+    const unplaced = openingRidePhaseRef.current === 'pending';
+    // Framed as the player will be met at the start and put there outright, before they are
+    // placed and for as long as the title is up. Eased, the view flew in from the origin, 2.5 km
+    // off, across the world going up behind the menu, and moved in again from the car's boom to
+    // the walker's; a saved cinematic camera cut from shot to shot there.
+    const viewStill = unplaced || (control.titleShown && control.mode === 'foot');
+    const viewMode = viewStill ? 'chase' : control.cameraMode;
     // Where the camera looks from: straight behind the body along its heading, swung by
     // the look drag until that recentres. Aboard the bus too, round the rider in the cabin
     // or the bus from outside, so a rider can look out of the windows; not while the
     // opening film holds the camera, nor while walking off the bus, where the step down
     // is scripted and a swung boom would cut through the door frame.
-    let activeHeading = cameraSubject.heading;
+    let activeHeading = unplaced ? 0 : cameraSubject.heading;
     let lookPitchDeg = 0;
     if (openingHoldRef.current !== 'holding'
       && (cameraSubject.kind !== 'person' || control.mode === 'foot' || camperCabinRef.current)) {
@@ -7995,7 +8008,7 @@ function WorldScene({
       activeHeading = Math.atan2(Math.sin(activeHeading + look.yaw), Math.cos(activeHeading + look.yaw));
       lookPitchDeg = look.pitchDeg;
     }
-    const rig = cameraSubject.rig;
+    const rig = viewStill ? FOOT_RIG : cameraSubject.rig;
 
     const flashlight = flashlightRef.current;
     if (flashlight) {
@@ -8223,7 +8236,7 @@ function WorldScene({
     cabinLensRef.current += ((cameraSubject.kind === 'rider' ? 1 : 0) - cabinLensRef.current)
       * (1 - Math.exp(-dt / CABIN_LENS_TAU));
     const playerFov = playerLensFov(control.camera.fov, screenAspect, cabinLensRef.current);
-    if (control.cameraMode === 'freecam') {
+    if (viewMode === 'freecam') {
       if (freecamSeedPendingRef.current) {
         freecamSeedPendingRef.current = false;
         freecamPositionRef.current.copy(state.camera.position);
@@ -8273,7 +8286,7 @@ function WorldScene({
       // the ground and looked straight down into it, and the ground that goes in first
       // under the title showed as one flat patch of colour. Framed on the ground over it,
       // it shows the start as the player will meet it.
-      const subject = behindCurtain
+      const subject = unplaced
         ? _curtainSubject.set(active.position.x, Math.max(active.position.y, groundHeightAt(active.position.x, active.position.z)), active.position.z)
         : active.position;
       // Aboard, the hand-over rides in the bus's frame, so the cabin turning under it
@@ -8299,7 +8312,7 @@ function WorldScene({
       const framedRig = applyCameraSettings(
         rig, lookPitchDeg === 0 ? control.camera : { ...control.camera, pitch: control.camera.pitch + lookPitchDeg },
       );
-      const placement = resolveCameraPlacement(control.cameraMode, framedRig, subject, activeHeading);
+      const placement = resolveCameraPlacement(viewMode, framedRig, subject, activeHeading);
       // Read off the subject being framed, not the player's mode: aboard, the camera
       // frames the bus (or the cabin moving at its speed), whatever the rider is doing.
       const subjectSpeed = cameraSubject.kind === 'bus' || cameraSubject.kind === 'rider'
@@ -8307,16 +8320,16 @@ function WorldScene({
       const speedBody: SpeedFeelBody = cameraSubject.kind === 'car' || cameraSubject.kind === 'vehicle' ? 'vehicle'
         : cameraSubject.kind === 'bus' || cameraSubject.kind === 'rider' ? 'bus' : 'foot';
       const feel = resolveSpeedFeel(
-        subjectSpeed, control.cameraMode, speedBody, state.clock.elapsedTime,
+        subjectSpeed, viewMode, speedBody, state.clock.elapsedTime,
         control.camera.speedEffects, speedFeelRef.current,
       );
       speedFovBoostRef.current = easeSpeedFovBoost(speedFovBoostRef.current, feel.fovBoostDeg, dt);
       speedFeelEased = true;
       // Dollied with the kick actually on screen this frame, not the one it is easing
       // toward, so the subject holds its size through the ease as well as at rest.
-      applySpeedDolly(placement, control.cameraMode, playerFov, playerFov + speedFovBoostRef.current);
+      applySpeedDolly(placement, viewMode, playerFov, playerFov + speedFovBoostRef.current);
       let directed: CinematicShot | null = null;
-      if (control.cameraMode === 'cinematic') {
+      if (viewMode === 'cinematic') {
         directed = directCinematicShot(cinematicDirectorRef.current, {
           nowMs: time,
           subjectKey: cameraSubject.kind,
@@ -8346,9 +8359,10 @@ function WorldScene({
       // pulled-back or swung-round view against the inside of a wall.
       const aboard = cameraSubject.kind === 'rider' && !!bus;
       const followTau = cameraEaseTau(control.camera.responsiveness);
-      if (directed?.cut) {
+      if (directed?.cut || viewStill) {
         // A cut is a cut: the camera is put on the new shot and the follower re-seeded
-        // from there, rather than sweeping across from the last one.
+        // from there, rather than sweeping across from the last one. The title's view is cut
+        // to every frame, so that it never sweeps at all.
         state.camera.position.copy(placement.position);
         state.camera.lookAt(placement.lookAt);
         followCameraRef.current.key = null;
@@ -9219,6 +9233,7 @@ export function createTerminalVelocityRuntime({
     input: createPlayerInputController(),
     lookDelta: { x: 0, y: 0 },
     inputPaused: false,
+    titleShown: false,
     initialStamina: initialStamina ?? null,
     trigger: false,
     enemies: false,
@@ -9520,6 +9535,9 @@ export function createTerminalVelocityRuntime({
     },
     dropItem(slot) {
       control.inventoryRequests.push({ action: 'drop', slot });
+    },
+    setTitleShown(shown) {
+      control.titleShown = shown;
     },
     setInputPaused(paused) {
       control.inputPaused = paused;
