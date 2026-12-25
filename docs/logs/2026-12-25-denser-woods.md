@@ -67,4 +67,14 @@ First trees in the scene after opening the page: 17.1 to 10.4 s there, 17.7 to 1
 A whole world build in Node takes as long as before (1.5 to 1.9 s), planting 2.5 times the trees
 or more.
 
-CHECKS
+Run after merging the newest main:
+
+```
+eslint            # 0 errors
+tsc --noEmit      # clean
+vitest run        # 415 files, 4704 passed, 3 skipped
+playwright @lean  # 11 passed
+```
+
+Photographed by day on Djurgarden and in Nacka, and on Djurgarden at 22:00. The full Playwright
+suite was not run.
