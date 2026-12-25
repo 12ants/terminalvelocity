@@ -26,7 +26,7 @@ import {
 } from '@/world/props/lampLightMap';
 import { MATTE_UNIFORMS } from './matteShading';
 import { SPOT_FACING_GLSL } from './unlitLights';
-import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from './wetness';
+import { WET_GLOSS, WET_PARS_GLSL, WET_SURFACE_GLSL, WET_UNIFORMS } from './wetness';
 
 export interface SceneLighting {
   /** World-space direction from a surface toward the key light (normalized). That is
@@ -346,15 +346,40 @@ const LAMP_POOL_BODY_RESPONSE = 0.6;
  * each build's map. */
 export const BODY_LAMP_UNIFORMS = createLampLightUniforms();
 
-function readBodyLampPools(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }): void {
-  Object.assign(shader.uniforms, BODY_LAMP_UNIFORMS, MATTE_UNIFORMS);
+const RAINED_ON_KEY = 'rainedOn';
+
+/**
+ * Has a roof's, a tree's or a car's material get wet. Asked for, not given to everything that
+ * reads the lamps: most of what does stands indoors, or is a face or a hand. A uniform of the
+ * material's own, so it is still the one program. Before the material is first drawn.
+ */
+export function rainedOn<T extends THREE.Material>(material: T): T {
+  material.userData[RAINED_ON_KEY] = true;
+  return material;
+}
+
+function readBodyLampPools(
+  this: THREE.Material, shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string },
+): void {
+  Object.assign(shader.uniforms, BODY_LAMP_UNIFORMS, MATTE_UNIFORMS, WET_UNIFORMS, {
+    uRainedOn: { value: this.userData[RAINED_ON_KEY] ? 1 : 0 },
+  });
   shader.fragmentShader = shader.fragmentShader
-    .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${LAMP_BODY_LIGHT_GLSL}`)
+    .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${LAMP_BODY_LIGHT_GLSL}${WET_SURFACE_GLSL}  uniform float uRainedOn;\n`)
+    .replace(SURFACE_SETUP_HOOK, (chunk) => `
+  bool rainWet = uWetness * uRainedOn > 0.0;
+  if (rainWet) diffuseColor.rgb *= wetBodyTint(transformNormalByInverseViewMatrix(normal, viewMatrix));
+${chunk}`)
     .replace(STANDARD_LIGHTS_HOOK, `${STANDARD_LIGHTS_HOOK}
   reflectedLight.directDiffuse += lampBodyLight(
     lampWorldPosition(-vViewPosition),
     transformNormalByInverseViewMatrix(normal, viewMatrix)
   ) * BRDF_Lambert(material.diffuseColor) * ${glslFloat(LAMP_POOL_BODY_RESPONSE)};
+  if (rainWet) {
+    reflectedLight.directDiffuse += wetBodyShine(
+      transformNormalByInverseViewMatrix(normal, viewMatrix),
+      normalize(cameraPosition - lampWorldPosition(-vViewPosition)));
+  }
 `);
 }
 

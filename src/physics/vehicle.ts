@@ -118,6 +118,8 @@ export interface RaycastVehicle {
   setBrake(newtons: number): void;
   /** Locks the wheels — a separate control from the brake, used for the handbrake. */
   setHandbrake(engaged: boolean): void;
+  /** What the road leaves of every tyre's grip: 1 dry, less when wet. Stays until set again. */
+  setRoadGrip(share: number): void;
   update(dt: number, castRay: CastRay): void;
   /** Chassis speed along its own forward axis, m/s. Signed: negative is reversing. */
   forwardSpeed(): number;
@@ -187,6 +189,7 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
   let engineForce = 0;
   let brakeForce = 0;
   let handbrake = false;
+  let roadGrip = 1;
 
   const drivenCount = Math.max(1, wheels.filter((wheel) => wheel.spec.driven).length);
 
@@ -337,7 +340,7 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
         if (!locked) wheel.roll += (wheel.forwardSpeed / spec.radius) * dt;
 
         // Coulomb limit for this tyre this tick: grip times the load the strut carries.
-        const gripImpulse = spec.grip * wheel.load * dt;
+        const gripImpulse = spec.grip * roadGrip * wheel.load * dt;
 
         // Lateral: drive the sideways slip to zero, up to the grip limit. Past it the
         // tyre is sliding, and the vehicle slides with it. A locked wheel at speed cannot
@@ -396,6 +399,9 @@ export function createRaycastVehicle(options: VehicleOptions): RaycastVehicle {
           wakeBody(wheel.contactBody);
         }
       }
+    },
+    setRoadGrip(share) {
+      roadGrip = share;
     },
     wheelTransform(index, position, quaternion) {
       const wheel = wheels[index];
