@@ -3264,9 +3264,13 @@ function WorldScene({
         firstLoadMarksRef.current = 'loading';
         markLoadStage('start');
         // Not waited for: a build that starts before it is in plans its surfaces itself.
-        void loadSurfaceBake(center === START_PLACE ? 'title' : 'intro').then((bake) => {
-          if (bake && !disposedRef.current) world.setSurfaceBake(bake);
-        });
+        // Only the two starts have one: a saved place would download the intro's for nothing.
+        const bakedStart = center === START_PLACE ? 'title' : center === WORLD_ORIGIN ? 'intro' : null;
+        if (bakedStart) {
+          void loadSurfaceBake(bakedStart).then((bake) => {
+            if (bake && !disposedRef.current) world.setSurfaceBake(bake);
+          });
+        }
       }
       if (!streaming || teleport) {
         landmarkHoldRef.current = { readyAt: -1, busyAt: -1 };

@@ -675,6 +675,8 @@ describe('App', () => {
     // No intro: the ride is held back, and the player goes to the saved place once the
     // world is up.
     expect(captured.deferOpeningRide).toBe(true);
+    // The first world is the saved place's own, not one at the origin to be thrown away.
+    expect(captured.startPlace).toEqual({ lng: 18.0717, lat: 59.3257 });
     expect(runtime.teleportTo).not.toHaveBeenCalled();
     showWorld();
     expect(runtime.leaveOpeningRide).not.toHaveBeenCalled();

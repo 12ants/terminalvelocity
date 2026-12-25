@@ -222,7 +222,7 @@ export default function App() {
       : loaded;
   });
   const straightToIntroRef = useRef(straightToIntro);
-  const resumeAtBootRef = useRef(resume !== null);
+  const resumePlaceRef = useRef(resume?.place);
   const startupSourceRef = useRef(source);
   const startupRenderOptionsRef = useRef(renderOptions);
   const startupSettingsRef = useRef(settings);
@@ -763,9 +763,10 @@ export default function App() {
       deferOpeningRide: !straightToIntroRef.current,
       // The title opens on Djurgården. The intro's own page starts where its bus leaves, but
       // a room rides no bus, and everyone in it starts at the one place. A load's resume
-      // is on its way somewhere else, from the origin.
-      startPlace: AT_HOME && !resumeAtBootRef.current && (!straightToIntroRef.current || multiplayerSessionRef.current)
-        ? START_PLACE : undefined,
+      // starts where it was saved: from the origin, all of Nacka was built behind the
+      // curtain only to be thrown away for the saved place's own world.
+      startPlace: resumePlaceRef.current
+        ?? (AT_HOME && (!straightToIntroRef.current || multiplayerSessionRef.current) ? START_PLACE : undefined),
     });
     runtimeRef.current = runtime;
     runtime.setEnterButton(enterButtonRef.current);
