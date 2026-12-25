@@ -51,7 +51,10 @@ The horse the spawn menu brings has a new coat each visit.
 ## Verification
 
 ```
-CHECKS
+pnpm lint       # 0 errors, 380 warnings
+pnpm typecheck  # clean
+pnpm test       # 424 files, 4775 passed, 3 skipped
+@lean e2e       # 12 specs passed, e2e/horse-riding.spec.ts (now with a jump) among them
 ```
 
 Played on Djurgården: got on a loose horse, galloped, leapt, and photographed the meadow.
