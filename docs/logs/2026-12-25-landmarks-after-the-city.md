@@ -62,9 +62,9 @@ as before, on foot, and a resume with a vehicle still ends at the wheel.
 Afterwards all 40 and 45 stand-ins came in, with one rebuild of the buildings.
 
 ```
-pnpm lint       # 0 errors, 362 warnings
+pnpm lint       # 0 errors, 372 warnings
 pnpm typecheck  # clean
-pnpm test       # 411 files, 4,684 passed, 3 skipped
+pnpm test       # 414 files, 4,703 passed, 3 skipped
 @lean           # 11 passed
 ```
 
