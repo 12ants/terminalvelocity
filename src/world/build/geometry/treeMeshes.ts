@@ -10,6 +10,7 @@ import * as THREE from 'three';
 
 import { FOLIAGE_MUTING, muteColor, type Muting } from '@/world/mutedPalette';
 import { applyGroundShadePull } from '@/world/render/depthBias';
+import { rainedOn } from '@/world/render/shaderLighting';
 import { currentRegion, type Region } from '@/world/region';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import { TREE_CROWN_SHAPES, treeFormOf, type Bush, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
@@ -429,14 +430,14 @@ export interface TreeMaterials {
  * for the renderer to change between where there are four. */
 export function createTreeMaterials(): TreeMaterials {
   return {
-    crown: new THREE.MeshStandardMaterial({ roughness: 0.92, vertexColors: true }),
-    trunk: new THREE.MeshStandardMaterial({ roughness: 0.95 }),
+    crown: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.92, vertexColors: true })),
+    trunk: rainedOn(new THREE.MeshStandardMaterial({ roughness: 0.95 })),
     // Unlit: it only takes light away, by day and under a lamp alike.
     roots: applyGroundShadePull(new THREE.MeshBasicMaterial({
       color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.62, depthWrite: false,
     })),
-    undergrowth: new THREE.MeshLambertMaterial({ vertexColors: true }),
-    far: new THREE.MeshLambertMaterial({ vertexColors: true }),
+    undergrowth: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true })),
+    far: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true })),
   };
 }
 

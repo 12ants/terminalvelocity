@@ -274,6 +274,7 @@ import {
   applySceneLighting,
   createLampLightUniforms,
   setLampPoolNight,
+  rainedOn,
   withLampPools,
   type SceneLighting,
 } from '@/world/render/shaderLighting';
@@ -1622,10 +1623,10 @@ export function createThreeWorld(
   const roofMaterials = new Map<string, THREE.MeshStandardMaterial>();
   const plinthMaterial = withLodFade(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), lodFade);
   const rooftopMaterials = {
-    chimney: withLodFade(new THREE.MeshStandardMaterial({ color: 0x7d4b3c, roughness: 0.9 }), lodFade),
-    hvac: withLodFade(new THREE.MeshStandardMaterial({ color: 0x868c90, roughness: 0.65, metalness: 0.2 }), lodFade),
-    skylight: withLodFade(new THREE.MeshStandardMaterial({ color: 0x5c7382, roughness: 0.25, metalness: 0.35 }), lodFade),
-    finial: withLodFade(new THREE.MeshStandardMaterial({ color: 0x4f7665, roughness: 0.5, metalness: 0.4 }), lodFade),
+    chimney: withLodFade(rainedOn(new THREE.MeshStandardMaterial({ color: 0x7d4b3c, roughness: 0.9 })), lodFade),
+    hvac: withLodFade(rainedOn(new THREE.MeshStandardMaterial({ color: 0x868c90, roughness: 0.65, metalness: 0.2 })), lodFade),
+    skylight: withLodFade(rainedOn(new THREE.MeshStandardMaterial({ color: 0x5c7382, roughness: 0.25, metalness: 0.35 })), lodFade),
+    finial: withLodFade(rainedOn(new THREE.MeshStandardMaterial({ color: 0x4f7665, roughness: 0.5, metalness: 0.4 })), lodFade),
   };
   /** World-lifetime materials that disposeMeshesIn must never dispose per rebuild; cleared
    * once in clear() / dispose(). */
@@ -1648,9 +1649,9 @@ export function createThreeWorld(
     if (!material) {
       material = withLodFade(
         withRoofPattern(
-          pitched
+          rainedOn(pitched
             ? new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness, side: THREE.DoubleSide })
-            : new THREE.MeshStandardMaterial({ color: new THREE.Color(style.color), roughness }),
+            : new THREE.MeshStandardMaterial({ color: new THREE.Color(style.color), roughness })),
           style.covering,
         ),
         lodFade,
