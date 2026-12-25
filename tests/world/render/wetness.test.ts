@@ -56,6 +56,12 @@ describe('wet ground', () => {
     applyWetness({ wet: 0, rain: 0 }, lightingFrom(skyState(12)));
   });
 
+  it('mirrors in the puddles alone, which are there at a low quality too', () => {
+    expect(WET_PARS_GLSL).toMatch(/if \(puddle <= 0\.0\) return splash;\s+vec3 bounced = reflect/);
+    expect(WET_PARS_GLSL).toMatch(/return shine \* [^;]*\* puddle \+ splash;/);
+    expect(WET_PARS_GLSL.match(/float wetPuddle\(vec2 worldXZ\) \{[^}]*\}/)![0]).not.toContain('uWetPlain');
+  });
+
   it('costs a dry street nothing but the question', () => {
     expect(ROAD_FRAGMENT_SHADER.match(/wetShine\(|wetPuddle\(/g)!.length)
       .toBe(WET_PARS_GLSL.match(/wetShine\(|wetPuddle\(/g)!.length + 2);
