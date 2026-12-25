@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { createFarTreeInstances, createRootShadeInstances, createTreeInstances } from '@/world/build/geometry/treeMeshes';
+import { treeProps } from '@/world/props/registerWorldProps';
 import { TREE_CROWN_SHAPES, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
 const FORMS: TreeForm[] = ['spruce', 'pine', 'broadleaf', 'birch', 'palm', 'cypress', 'umbrella'];
@@ -48,6 +49,33 @@ describe('tree instances', () => {
       out.copy(a).add(b).add(c).divideScalar(3).sub(new THREE.Vector3(0, 0.7, 0));
       if (form === 'spruce' || form === 'cypress') out.y += 0.45;
       expect(b.sub(a).cross(c.sub(a)).dot(out)).toBeGreaterThan(0);
+    }
+  });
+
+  it('draws a wood\'s trees as one simple model each, trunk and all', () => {
+    const wood = (form: TreeForm, index: number) => ({ ...tree(form, index), stand: true });
+    const group = createTreeInstances([wood('pine', 0), tree('birch', 1), wood('spruce', 2), wood('pine', 3)]);
+    const meshes = group.children as THREE.InstancedMesh[];
+    expect(Object.fromEntries(meshes.map((mesh) => [mesh.name, mesh.count])))
+      .toEqual({ 'world:trees:birch': 1, 'world:trees:low-cone': 1, 'world:trees:low-high': 2, 'world:trees:trunks': 1 });
+    for (const mesh of meshes.filter(({ name }) => name.includes('low-'))) {
+      expect(mesh.geometry.index!.count / 3).toBeLessThan(14);
+      expect(mesh.castShadow).toBe(true);
+    }
+    const props = treeProps(group, [wood('pine', 0), tree('birch', 1), wood('spruce', 2), wood('pine', 3)], 0, 0);
+    expect(props).toHaveLength(4);
+    expect(props.map((prop) => prop.parts.map(({ mesh, index }) => `${mesh.name.slice(12)} ${index}`)))
+      .toEqual([['low-high 0'], ['trunks 0', 'birch 0'], ['low-cone 0'], ['low-high 1']]);
+  });
+
+  it.each(['pine', 'broadleaf', 'birch'] as const)('%s: a wood\'s crown near the player keeps to the outline the lamps clear', (form) => {
+    const mesh = createTreeInstances([{ ...tree(form, 0), stand: true }]).children[0] as THREE.InstancedMesh;
+    const position = mesh.geometry.getAttribute('position');
+    const { base, extent } = TREE_CROWN_SHAPES[form];
+    // All but the trunk's four corners.
+    for (let index = 0; index < position.count - 4; index += 1) {
+      const across = Math.hypot(position.getX(index), position.getZ(index));
+      expect(Math.hypot(across, (position.getY(index) - base) / extent)).toBeLessThan(1.15);
     }
   });
 

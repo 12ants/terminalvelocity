@@ -133,7 +133,7 @@ describe('street stages in a world build', () => {
     });
     world.replace(data);
 
-    for (const name of ['world:street-lights:poles', 'world:trees:trunks', 'world:objects:bench']) {
+    for (const name of ['world:street-lights:poles', 'world:trees:low-cone', 'world:objects:bench']) {
       const mesh = scene.getObjectByName(name) as THREE.InstancedMesh;
       expect(mesh, name).toBeInstanceOf(THREE.InstancedMesh);
       const material = mesh.material as THREE.Material;

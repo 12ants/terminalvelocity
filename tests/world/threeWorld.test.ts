@@ -23,7 +23,7 @@ import { generateStreetLights, LAMP_FOOTPRINT, LAMP_MIN_SEPARATION, LAMP_SHAPES,
 import { ISLAND_POST_OFFSET } from '@/world/roads/crossingIslands';
 import { MAILBOX_FOOTPRINT } from '@/world/props/mailboxes';
 import { PROP_REGISTRATION_RADIUS } from '@/world/props/registerWorldProps';
-import { mappedTrees } from '@/world/terrain/vegetation';
+import { mappedTrees, TREE_CROWN_SHAPES } from '@/world/terrain/vegetation';
 import { buildRoadElevationProfiles, ROAD_BASE_ELEVATION, ROAD_TERRAIN_CLEARANCE, roadElevationAtPoint, type RoadElevationProfile } from '@/world/roads/roadElevationProfile';
 
 /** These tests describe the world at Balanced, the tier that draws everything there is to
@@ -63,6 +63,10 @@ const instancePositionsNamed = (scene: THREE.Object3D, name: string): THREE.Vect
     return new THREE.Vector3().setFromMatrixPosition(matrix);
   }));
 };
+
+/** Where a wood's trees stand near the player: one simple model each, by shape. */
+const woodTrees = (scene: THREE.Object3D): THREE.Vector3[] =>
+  ['cone', 'round', 'high'].flatMap((shape) => instancePositionsNamed(scene, `world:trees:low-${shape}`));
 
 function worldData(source: string): WorldData {
   return {
@@ -252,7 +256,7 @@ describe('Three.js world geometry', () => {
         world.pump(4);
         world.setAnimationTime(second);
       }
-      expect(instancedNamed(scene, 'world:trees:trunks').length).toBeGreaterThan(0);
+      expect(instancedNamed(scene, 'world:trees:low-cone').length).toBeGreaterThan(0);
       expect(shader.uniforms.uLodRadius.value).toBeGreaterThan(0);
     });
 
@@ -1661,9 +1665,12 @@ describe('Three.js world geometry', () => {
         matrix.decompose(position, rotation, scale);
         return { x: position.x, y: position.y, z: position.z, radius: scale.x, height: scale.y };
       }));
-    const cones = instances('world:trees:spruce');
-    const spheres = ['broadleaf', 'birch', 'pine'].flatMap((form) => instances(`world:trees:${form}`));
-    const trunks = instances('world:trees:trunks');
+    // A wood's trees are whole models from the ground up: their crowns as the outlines put them.
+    const cones = instances('world:trees:low-cone');
+    const crowned = (shape: string, { base, extent }: { base: number; extent: number }) => instances(`world:trees:low-${shape}`)
+      .map((tree) => ({ ...tree, y: tree.y + tree.height * base, height: tree.height * extent }));
+    const spheres = [...crowned('round', TREE_CROWN_SHAPES.broadleaf), ...crowned('high', TREE_CROWN_SHAPES.pine)];
+    const trunks = [...cones, ...spheres].map((tree) => ({ ...tree, radius: tree.radius * 0.1 }));
     expect(cones.length + spheres.length).toBeGreaterThan(40);
     for (const lamp of lamps) {
       const top = lamp.y + column;
@@ -1717,7 +1724,7 @@ describe('Three.js world geometry', () => {
     const lamps = world.getProps().filter((prop) => prop.kind === 'street-light').map((prop) => prop.position);
     expect(lamps.length).toBeGreaterThan(3);
     for (const lamp of lamps) expect(covers(lamp.x, lamp.z)).toBe(false);
-    const trunks = instancePositionsNamed(scene, 'world:trees:trunks');
+    const trunks = woodTrees(scene);
     expect(trunks.length).toBeGreaterThan(50);
     for (const position of trunks) expect(covers(position.x, position.z)).toBe(false);
   });
@@ -2757,7 +2764,7 @@ describe('Three.js world geometry', () => {
     });
     world.replace(data);
 
-    const trunks = instancePositionsNamed(scene, 'world:trees:trunks');
+    const trunks = woodTrees(scene);
     expect(trunks.length).toBeGreaterThan(20);
 
     // A wood extrudes into a solid bank 0.6-1.1m tall. Planting at y=0 would bury

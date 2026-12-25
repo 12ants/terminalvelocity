@@ -424,6 +424,8 @@ export interface TreeMaterials {
   roots: THREE.Material;
   undergrowth: THREE.Material;
   far: THREE.Material;
+  /** A wood's trees near the player: the far model, on the near side of the edge. */
+  low: THREE.Material;
 }
 
 /** One set for every cell of trees: with a set each, a park's cells were a dozen materials
@@ -438,10 +440,22 @@ export function createTreeMaterials(): TreeMaterials {
     })),
     undergrowth: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true })),
     far: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true })),
+    // Both sides: the model has no underside, and one can stand beneath these.
+    low: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })),
   };
 }
 
-/** One batch of trees: a draw for the trunks and one for each form among them. */
+/**
+ * The batches of createTreeInstances a tree is drawn in, each in the order of the trees given.
+ * A wood's trees are one simple model each, close up too: hundreds stand round the player at
+ * once, and what one sees of a wood is how many there are.
+ */
+export function treePartsOf(tree: TreePlacement): readonly string[] {
+  return tree.stand ? LOW_PARTS[FAR_SHAPE[treeFormOf(tree)]] : DETAILED_PARTS[treeFormOf(tree)];
+}
+
+/** One batch of trees: a draw for the trunks and one for each form among them, and one for
+ * each simple shape among a wood's. */
 export function createTreeInstances(trees: readonly TreePlacement[], materials: TreeMaterials = createTreeMaterials()): THREE.Group {
   const group = new THREE.Group();
   group.name = 'world:trees';
@@ -468,7 +482,7 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
   };
 
   for (const form of Object.keys(CROWNS) as TreeForm[]) {
-    const stand = trees.filter((tree) => treeFormOf(tree) === form);
+    const stand = trees.filter((tree) => !tree.stand && treeFormOf(tree) === form);
     if (!stand.length) continue;
     const crowns = batch(form, crownGeometry(form), materials.crown, stand.length);
     const shape = TREE_CROWN_SHAPES[form];
@@ -490,8 +504,18 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
     if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
   }
 
-  const trunks = batch('trunks', createTrunk(), materials.trunk, trees.length);
-  trees.forEach((tree, index) => {
+  for (const shape of LOW_SHAPES) {
+    const stand = trees.filter((tree) => tree.stand && FAR_SHAPE[treeFormOf(tree)] === shape);
+    if (!stand.length) continue;
+    // A copy: a batch frees its geometry with it, and the far trees draw with theirs.
+    const low = batch(`low-${shape}`, createFarTree(shape, true), materials.low, stand.length);
+    placeSimpleTrees(low, stand);
+  }
+
+  const detailed = trees.filter((tree) => !tree.stand);
+  if (!detailed.length) return group;
+  const trunks = batch('trunks', createTrunk(), materials.trunk, detailed.length);
+  detailed.forEach((tree, index) => {
     const form = treeFormOf(tree);
     const radius = Math.max(0.06, tree.radius * 0.09);
     scale.set(radius, tree.height * TRUNK_REACH[form], radius);
@@ -596,6 +620,13 @@ export const farShapeOf = (tree: TreePlacement): FarShape => {
 const FAR_CROWN: Readonly<Record<FarShape, readonly [foot: number, girth: number, top: number]>> = {
   cone: [0.06, 0.3, 0.98], round: [0.4, 0.66, 0.96], high: [0.56, 0.76, 0.99], stand: [0.02, 0.6, 0.97],
 };
+/** Where a crown starts and how far its lower ring reaches when it is also drawn near: inside
+ * TREE_CROWN_SHAPES, or its corners hang in the lamps that were found clear of it. */
+const NEAR_TUCK: Readonly<Partial<Record<FarShape, { foot: number; reach: number }>>> = {
+  round: { foot: 0.46, reach: 0.7 }, high: { foot: 0.56, reach: 0.82 },
+};
+/** What turns a crown's green into bark, as a vertex colour. */
+const BARK_OVER_GREEN = [0.55, 0.24, 0.2] as const;
 /** The shapes on a trunk one can see. A spruce's skirt and a wood's own shade hide the rest's. */
 const FAR_TRUNKED: ReadonlySet<FarShape> = new Set(['round', 'high']);
 /**
@@ -606,8 +637,10 @@ const FAR_TRUNKED: ReadonlySet<FarShape> = new Set(['round', 'high']);
  * clear of the ground have a trunk, three slivers of it. A round one takes two rings: with
  * one it was a kite on a string.
  */
-function createFarTree(shape: FarShape): THREE.BufferGeometry {
-  const [foot, girth, top] = FAR_CROWN[shape];
+function createFarTree(shape: FarShape, near = false): THREE.BufferGeometry {
+  const [farFoot, girth, top] = FAR_CROWN[shape];
+  const tucked = near ? NEAR_TUCK[shape] : undefined;
+  const foot = tucked?.foot ?? farFoot;
   const position: number[] = [];
   const normal: number[] = [];
   const color: number[] = [];
@@ -632,16 +665,19 @@ function createFarTree(shape: FarShape): THREE.BufferGeometry {
   } else {
     // A wood's is an egg on its end: as wide above as the rest, a row of them was a hedge.
     const closed = shape === 'stand';
-    const low = ring(sides, foot + (girth - foot) * 0.35, closed ? 0.86 : 0.96, 0, closed ? 0.36 : 0.42);
+    const low = ring(sides, foot + (girth - foot) * 0.35, closed ? 0.86 : tucked?.reach ?? 0.96, 0, closed ? 0.36 : 0.42);
     const high = ring(sides, girth + (top - girth) * 0.4, closed ? 0.74 : 0.96, 0.5, 0.67);
     low.forEach((at, side) => {
       const after = (side + 1) % sides;
       index.push(at, high[side], low[after], low[after], high[side], high[after], crownTop, high[after], high[side]);
     });
   }
-  if (FAR_TRUNKED.has(shape)) {
+  if (near || FAR_TRUNKED.has(shape)) {
+    const from = color.length;
     const trunkTop = corner([0, girth, 0], 0, 0.3);
     const trunk = ring(3, 0, 0.1, 0, 0.3);
+    // Over the crown's green, which tints the whole model: brown enough for bark up close.
+    for (let at = from; at < color.length; at += 3) [color[at], color[at + 1], color[at + 2]] = BARK_OVER_GREEN;
     trunk.forEach((at, side) => index.push(trunkTop, trunk[(side + 1) % 3], at));
   }
   const geometry = new THREE.BufferGeometry();
@@ -650,6 +686,31 @@ function createFarTree(shape: FarShape): THREE.BufferGeometry {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
   geometry.setIndex(index);
   return geometry;
+}
+
+/** The shapes a wood's trees take near the player: never the closed `stand`, whose crown comes
+ * down to the ground over the edge of a road. */
+const LOW_SHAPES = ['cone', 'round', 'high'] as const satisfies readonly FarShape[];
+const LOW_PARTS: Readonly<Record<FarShape, readonly string[]>> = {
+  cone: ['low-cone'], round: ['low-round'], high: ['low-high'], stand: [],
+};
+const DETAILED_PARTS = Object.fromEntries(
+  (Object.keys(FAR_SHAPE) as TreeForm[]).map((form) => [form, ['trunks', form]]),
+) as unknown as Readonly<Record<TreeForm, readonly string[]>>;
+
+/** Stands one whole-tree model at each of `trees`. */
+function placeSimpleTrees(mesh: THREE.InstancedMesh, trees: readonly TreePlacement[]): void {
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const scale = new THREE.Vector3();
+  const color = new THREE.Color();
+  trees.forEach((tree, index) => {
+    position.set(tree.x, tree.y, tree.z);
+    mesh.setMatrixAt(index, matrix.compose(position, treeTurn(tree, euler, quaternion), scale.set(tree.radius, tree.height, tree.radius)));
+    mesh.setColorAt(index, paletteColor(foliagePalette(treeFormOf(tree)), tree.tint, color));
+  });
 }
 
 const modelledFar = new Map<FarShape, THREE.BufferGeometry>();
@@ -666,22 +727,12 @@ export function createFarTreeInstances(trees: readonly TreePlacement[], material
     if (stand) stand.push(tree);
     else stands.set(shape, [tree]);
   }
-  const matrix = new THREE.Matrix4();
-  const position = new THREE.Vector3();
-  const quaternion = new THREE.Quaternion();
-  const euler = new THREE.Euler();
-  const scale = new THREE.Vector3();
-  const color = new THREE.Color();
   for (const [shape, stand] of stands) {
     let model = modelledFar.get(shape);
     if (!model) modelledFar.set(shape, model = createFarTree(shape));
     const mesh = new THREE.InstancedMesh(model, material, stand.length);
     mesh.name = `world:far-trees:${shape}`;
-    stand.forEach((tree, index) => {
-      position.set(tree.x, tree.y, tree.z);
-      mesh.setMatrixAt(index, matrix.compose(position, treeTurn(tree, euler, quaternion), scale.set(tree.radius, tree.height, tree.radius)));
-      mesh.setColorAt(index, paletteColor(foliagePalette(treeFormOf(tree)), tree.tint, color));
-    });
+    placeSimpleTrees(mesh, stand);
     group.add(mesh);
   }
   return group;

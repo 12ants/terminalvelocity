@@ -335,7 +335,7 @@ import {
   TREES_PER_YIELD,
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
-import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances } from '@/world/build/geometry/treeMeshes';
+import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances, treePartsOf } from '@/world/build/geometry/treeMeshes';
 import { withWear } from '@/world/render/wear';
 
 export {
@@ -1939,7 +1939,7 @@ export function createThreeWorld(
   const treeMaterials = createTreeMaterials();
   // Both sides of the edge the near trees end at. Before prepareCell's own patch, which
   // leaves a material that is in the fade already alone.
-  for (const material of [treeMaterials.crown, treeMaterials.trunk, treeMaterials.roots, treeMaterials.undergrowth]) withLodFade(material, propLodFade, 'near', true);
+  for (const material of [treeMaterials.crown, treeMaterials.trunk, treeMaterials.low, treeMaterials.roots, treeMaterials.undergrowth]) withLodFade(material, propLodFade, 'near', true);
   withLodFade(treeMaterials.far, farTreeFade, 'far', true);
   const streetMaterials = [...Object.values(treeMaterials), ...Object.values(lampMaterials.materials), ...Object.values(railingMaterials), pierMaterial];
   for (const material of streetMaterials) sharedMaterials.add(material);
@@ -1978,12 +1978,12 @@ export function createThreeWorld(
       prepareCell(batch.group, 'trees');
       batch.group.visible = false;
     },
-    // Every tree has a trunk; the crowns are a batch a form, in the order of the trees.
+    // Each batch is in the order of the trees.
     arriving: (batch, trees) => instancedMeshesIn(batch.group).map((mesh) => {
-      const form = mesh.name.slice(mesh.name.lastIndexOf(':') + 1);
+      const part = mesh.name.slice(mesh.name.lastIndexOf(':') + 1);
       const itemOf: number[] = [];
       trees.forEach((tree, index) => {
-        if (form === 'trunks' || treeFormOf(tree) === form) itemOf.push(index);
+        if (treePartsOf(tree).includes(part)) itemOf.push(index);
       });
       return { mesh, itemOf };
     }),
