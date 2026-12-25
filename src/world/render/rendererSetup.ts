@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 
+import { installCloudShadow } from './cloudShadow';
 import { installMatteShading } from './matteShading';
 import { installRetroToneMapping } from './retroLook';
 import { installShadowEdgeFade } from './shadowEdgeFade';
@@ -17,6 +18,7 @@ import { setWorldTextureAnisotropy } from './worldMaterials';
 // the renderer compiles its first program, which importing this module sees to.
 installShadowEdgeFade();
 installUnlitLights();
+installCloudShadow();
 installBodyLampPools();
 installRetroToneMapping();
 installSpecularOnlyEnvironment();

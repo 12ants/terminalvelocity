@@ -120,6 +120,7 @@ import { propPoseRevision } from '@/world/props/propRegistry';
 import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_EXPOSURE, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createFewLights, FEW_LIGHTS, type FewLights } from '@/world/render/fewLights';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
+import { applyCloudShadow, setCloudShadowTime } from '@/world/render/cloudShadow';
 import { applyWetness, setRainClock } from '@/world/render/wetness';
 import { createNightLights, type NightLights } from '@/world/render/nightLights';
 import { installProgramGate, type ProgramGate } from '@/world/render/programGate';
@@ -3360,6 +3361,7 @@ function WorldScene({
       const lighting = lightingFrom(sky, weather.cover);
       world.setSceneLighting(lighting);
       applyWetness(weather, lighting);
+      applyCloudShadow(weather, lighting);
       skyDome.update({
         horizonColor: sky.backgroundColor,
         zenithColor: sky.zenithColor,
@@ -7980,6 +7982,7 @@ function WorldScene({
       || !!placesRef.current?.insideAt(active.position.x, active.position.y, active.position.z);
     rainRef.current?.setAnimationTime(state.clock.elapsedTime, sheltered);
     setRainClock(state.clock.elapsedTime);
+    setCloudShadowTime(state.clock.elapsedTime);
     const heard = rainHeardRef.current;
     const falling = weatherRef.current.rain;
     if (sheltered !== heard.sheltered || Math.abs(falling - heard.amount) > 0.02 || (falling === 0) !== (heard.amount === 0)) {

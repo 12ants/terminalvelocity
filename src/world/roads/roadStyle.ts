@@ -11,6 +11,7 @@ import { GROUND_MUTING, muteColor } from '@/world/mutedPalette';
 import { DEPTH_BIAS, withGroundSurfacePull, withLogDepthBias } from '@/world/render/depthBias';
 
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
+import { CLOUD_SHADOW_GLSL, CLOUD_SHADOW_UNIFORMS } from '@/world/render/cloudShadow';
 import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 import { groundColors } from '@/world/terrain/regionalGround';
 import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
@@ -727,7 +728,7 @@ export const ROAD_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
   float roadHash(vec2 p) {
     vec2 wrapped = fract(p * vec2(127.31, 311.7));
     wrapped += dot(wrapped, wrapped + 41.17);
@@ -991,7 +992,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
       color *= mix(1.0, wetTint(puddle), wetness);
     }
     float shadowMask = 1.0;
-    if (uInTunnel < 0.5) shadowMask = getShadowMask();
+    if (uInTunnel < 0.5) shadowMask = getShadowMask() * cloudSunlight(vWorldPosition);
     vec3 litColor = uInTunnel > 0.5
       ? color * uTunnelLight
       : (uCelShaded > 0.5
@@ -1192,7 +1193,7 @@ export function getOrCreateRoadMaterial(
     polygonOffsetUnits: -2,
   });
   // Put in after the merge above, which copies: these are the one shared set.
-  Object.assign(material.uniforms, WET_UNIFORMS);
+  Object.assign(material.uniforms, WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS);
   materialsMap.set(fullCacheKey, material);
   return material;
 }

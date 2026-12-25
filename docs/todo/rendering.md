@@ -235,7 +235,9 @@ a `logs/` entry.
   - **Wide yards are one flat colour** (City Hall's court, part of Globen's): the map gives them
     no pedestrian area, or one on a structure. The mapped squares are paved since 2026-12-23
     (`docs/logs/2026-12-23-paved-squares.md`), still with no furniture of their own.
-  - **No cloud shadows** on the ground.
+  - ~~**No cloud shadows** on the ground.~~ Done 2026-12-25 (`docs/logs/2026-12-25-cloud-shadows.md`).
+    Still open: rail beds, pitch lines and platforms stay in the sun, and the cost is not
+    measured on a phone.
 
 - Artworks and trees (2026-12-23, `docs/logs/2026-12-23-artworks-and-trees.md`), still open:
   - **Murals and indoor art**: an artwork point inside a building draws nothing. One within a

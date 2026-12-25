@@ -22,7 +22,7 @@ export const CLOUD_TILE = 6_500;
 /** The finer laying that frays the edges, in repeats to the first's one. Not a whole
  * number, so the two never line up; it drifts at its own pace, so shapes change slowly
  * instead of sliding by like a painted sheet. */
-const DETAIL_SCALE = 5.3;
+export const DETAIL_SCALE = 5.3;
 /** Added to the sine of the view's height, so the plane does not run to infinity at the
  * horizon and the far clouds flatten as a curved layer's do. */
 export const CURVATURE = 0.09;
@@ -30,7 +30,7 @@ export const CURVATURE = 0.09;
  * mean of 0.5, and at this edge about a third of the sky is covered. */
 export const FAIR_COVER_EDGE = 0.53;
 export const COVER_SOFTNESS = 0.17;
-const DETAIL_WEIGHT = 0.22;
+export const DETAIL_WEIGHT = 0.22;
 /** The edge by how closed the sky is (Weather.cover): bare, as fair weather has it, broken, and
  * so low that every bit of the noise is cloud. */
 const EDGE_BY_COVER = [[0, 0.8], [0.35, FAIR_COVER_EDGE], [0.6, 0.45], [1, 0.02]] as const;

@@ -26,6 +26,7 @@ import { WINDOW_SILL_HEIGHT } from './facadeLayout';
 import { ORNAMENT_BITS, ORNAMENT_METRICS, SHOPFRONT_METRICS, SIGN_PALETTE } from './facadeOrnament';
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
+import { CLOUD_SHADOW_GLSL, CLOUD_SHADOW_UNIFORMS } from '@/world/render/cloudShadow';
 import { WET_SURFACE_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 import { WALL_WEAR_GLSL } from '@/world/render/wear';
 export type { FacadeFamily } from './facadePalette';
@@ -565,7 +566,7 @@ export const FACADE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}
 
   // Ornament feature bits — generated from ORNAMENT_BITS (facadeOrnament.ts).
 ${ORNAMENT_BIT_GLSL}
@@ -1191,7 +1192,7 @@ ${ORNAMENT_BIT_GLSL}
     albedo *= 1.0 - groundContact * 0.3;
     if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, xs, y);
 
-    float shadowMask = getShadowMask();
+    float shadowMask = getShadowMask() * cloudSunlight(lampWorldPosition(vViewPosition));
     vec2 nightShare = wallNightShare(vLocalPos.y - ${WALL_BASE_SINK.toFixed(1)});
     vec3 color = uCelShaded > 0.5
       ? shadeSurfaceCelWith(albedo, vWorldNormal, shadowMask, vViewPosition, uSunResponse, nightShare)
@@ -1274,6 +1275,7 @@ export function getOrCreateFacadeMaterial(
       // on it at once.
       ...lod,
       ...WET_UNIFORMS,
+      ...CLOUD_SHADOW_UNIFORMS,
     },
     /**
      * Outward only. A wall quad's +z is its outward normal (facadeRenderer builds the
