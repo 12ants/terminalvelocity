@@ -90,6 +90,10 @@ Part of the [progress folder](README.md).
     that lie in line on a grade, so its asphalt has no hairline slits; two decks level side by side
     are one until they part, also where the one goes on to pass under the other; opposite
     carriageways have the double line or their edge lines, never both.
+  - 2026-12-25: a street keeps its kerb and pavement through a dip under a bridge, up to the
+    cutting's walls and between two carriageways that dip together (`cuttingWalks.ts`); and each
+    kerb of a street closes in to a deck's by what is on its own side alone, so a fork or a side
+    street opposite no longer leaves it a square step (`deckKerbs.ts`).
 - Superseded 2026-11-16 by the one road surface (top of this section). Ways that run
   side by side are drawn as the one road they make (2026-10-29,
   `roadCorridors.ts`). A pavement beside its street, a footway beside a cycle track and
