@@ -24,6 +24,7 @@ interface QuickMenuEntry {
 export const QUICK_MENU = [
   { id: 'inventory', label: 'Inventory', icon: 'backpack', shortcut: 'I' },
   { id: 'map', label: 'Map', icon: 'map' },
+  { id: 'lookfor', label: 'Look for', icon: 'pin', shortcut: 'J' },
   { id: 'vehicles', label: 'Vehicles', icon: 'car', shortcut: 'N' },
   { id: 'phone', label: 'Phone', icon: 'phone', shortcut: 'T', needsPhone: true },
   { id: 'flashlight', label: 'Flashlight', icon: 'flashlight', shortcut: 'F', needsPhone: true },

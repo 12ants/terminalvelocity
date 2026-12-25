@@ -181,6 +181,9 @@ const SIDE_MARGIN = 8;
 const TOP_MARGIN = 70;
 /** The same, and clear of the line that says what is being looked for. */
 export const LOOK_TOP_MARGIN = 124;
+/** A tag held at the right edge stays there, so it stands beside the on-screen buttons
+ * (QuickMenu), which are drawn over it, where an ordinary one only passes under them. */
+export const LOOK_RIGHT_MARGIN = 62;
 const GAP = 4;
 
 export interface PlaceTagBox {
@@ -201,13 +204,15 @@ export interface PlaceTagOffset {
  * Stands each tag over its place, in order: one that would cover an earlier tag is raised
  * above it on a longer line, and one with no room left under the top of the screen is null.
  */
-export function stackPlaceTags(boxes: readonly (PlaceTagBox | null)[], viewportWidth: number, topMargin = TOP_MARGIN): (PlaceTagOffset | null)[] {
+export function stackPlaceTags(
+  boxes: readonly (PlaceTagBox | null)[], viewportWidth: number, topMargin = TOP_MARGIN, rightMargin = SIDE_MARGIN,
+): (PlaceTagOffset | null)[] {
   const placed: { left: number; right: number; top: number; bottom: number }[] = [];
   return boxes.map((box) => {
     if (!box) return null;
     const half = box.width / 2;
     const least = half + SIDE_MARGIN;
-    const centre = Math.min(Math.max(least, viewportWidth - least), Math.max(least, box.x));
+    const centre = Math.min(Math.max(least, viewportWidth - half - rightMargin), Math.max(least, box.x));
     const left = centre - half;
     const right = centre + half;
     let bottom = Math.max(box.y - PLACE_TAG_STEM, topMargin + box.height);

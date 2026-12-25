@@ -93,6 +93,10 @@ describe('stackPlaceTags', () => {
     expect(stackPlaceTags([box(395, 300)], 400)[0]!.dx).toBe(-53);
   });
 
+  it('keeps clear of the buttons at the right when told to', () => {
+    expect(stackPlaceTags([box(400, 300)], 400, 70, 62)[0]!.dx).toBe(-112);
+  });
+
   it('drops a tag with no room left under the top, and one off screen', () => {
     const offsets = stackPlaceTags([box(200, 100), box(200, 100), null], 400);
     expect(offsets[0]).not.toBeNull();

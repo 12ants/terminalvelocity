@@ -26,7 +26,7 @@
    (LOOK_TOP_MARGIN in game/placeTags.ts). */
 .look-for-bar {
   position: fixed; top: max(74px, calc(env(safe-area-inset-top) + 62px)); left: 50%; z-index: 24;
-  display: flex; max-width: calc(100vw - 32px); transform: translateX(-50%);
+  display: flex; max-width: calc(100vw - 128px); transform: translateX(-50%);
   border: 1px solid var(--game-ui-border); background: var(--game-ui-bg);
 }
 .look-for-bar button {
@@ -43,7 +43,7 @@
 /* On a touch screen a panel is a sheet at the foot of it, over the stick. This one is
    chosen from on the way, so it stands at the top and leaves the stick alone. */
 @media (pointer: coarse) {
-  .world-panel.look-for-panel { inset: max(66px, calc(env(safe-area-inset-top) + 54px)) 8px auto 8px; width: auto; max-height: 52dvh; border-width: 1px; }
+  .world-panel.look-for-panel { inset: max(66px, calc(env(safe-area-inset-top) + 54px)) calc(8px + var(--quick-column, 0px)) auto 8px; width: auto; max-height: 52dvh; border-width: 1px; }
   .look-for-types button, .look-for-places button, .look-for-back { min-height: 42px; }
   .look-for-bar button { min-width: 42px; min-height: 40px; }
 }

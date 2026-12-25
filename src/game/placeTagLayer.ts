@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import type { WorldLabel } from '@/world/types';
 import type { LookTargets } from './lookFor';
 import {
-  chooseLookTags, choosePlaceTags, edgeTagPoint, LOOK_TOP_MARGIN, stackPlaceTags,
+  chooseLookTags, choosePlaceTags, edgeTagPoint, LOOK_RIGHT_MARGIN, LOOK_TOP_MARGIN, stackPlaceTags,
   type PlaceTag, type PlaceTagBox, type TagEdge,
 } from './placeTags';
 
@@ -154,7 +154,10 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
           height: tagHeight,
         };
       });
-      stackPlaceTags(boxes, width, looking ? LOOK_TOP_MARGIN : undefined).forEach((offset, index) => {
+      const offsets = looking
+        ? stackPlaceTags(boxes, width, LOOK_TOP_MARGIN, LOOK_RIGHT_MARGIN)
+        : stackPlaceTags(boxes, width);
+      offsets.forEach((offset, index) => {
         const slot = ranked[index];
         const box = boxes[index];
         show(slot, !!offset);

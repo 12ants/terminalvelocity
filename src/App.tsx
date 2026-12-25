@@ -1458,6 +1458,7 @@ export default function App() {
   const quickActions: QuickActions = {
     inventory: { onPress: (button) => toggleOverlay('inventory', button), expanded: activeOverlay === 'inventory' },
     map: { onPress: openMap },
+    lookfor: { onPress: (button) => toggleOverlay('lookfor', button), expanded: activeOverlay === 'lookfor' },
     vehicles: { onPress: (button) => toggleOverlay('vehicles', button), expanded: activeOverlay === 'vehicles' },
     phone: hasPhone
       ? { onPress: () => { closeOverlay(); setPhoneOpen((open) => !open); }, expanded: phoneOpen, waiting: unreadCount(inbox) }
