@@ -34,6 +34,9 @@ test('the title screen comes first, and only NEW GAME plays the bus intro', asyn
   // Nothing of the world behind the title, and no loading screen in front of it.
   await expect(page.getByTestId('title-backdrop')).not.toHaveClass(/is-gone/);
   await expect(page.locator('.loading-verse')).toHaveCount(0);
+  // The view stands at the start from the first, rather than flying in from the origin.
+  const camera = (await snapshot(page))?.camera?.fromRider ?? [0, 0, -1_000];
+  expect(Math.hypot(...camera)).toBeLessThan(8);
   // On Djurgården, some 2.5 km north-west of the origin.
   expect((await snapshot(page))?.person.x ?? 0).toBeLessThan(-1_500);
   // The intro plays in the world already loaded: the page stays, and so does what is in it.
