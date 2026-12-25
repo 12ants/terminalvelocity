@@ -1361,6 +1361,12 @@ const previewProbe = new Uint8Array(4);
  * Roughly how the two split in practice on a cold start. */
 const FETCH_PROGRESS_SHARE = 0.4;
 
+/** How long the world has to have stood finished before the landmarks are asked for, after a
+ * load from nothing: their models are megabytes to download and parse, for buildings that
+ * already stand as plain ones. The longest they wait, for a world that never rests. */
+const LANDMARK_SETTLE_MS = 1_500;
+const LANDMARK_WAIT_MAX_MS = 20_000;
+
 const STREAM_CHECK_INTERVAL_MS = 1_000;
 /** Metres ahead of a player at town speeds that a streamed snapshot is centred; a faster
  * one's is further ahead by streamLeadMeters. */
@@ -1617,6 +1623,9 @@ function WorldScene({
   const worldRef = useRef<ThreeWorld | null>(null);
   const skyDomeRef = useRef<ReturnType<typeof createSkyDome> | null>(null);
   const landmarkLayerRef = useRef<LandmarkLayer | null>(null);
+  /** While the landmarks are held for a load (LANDMARK_SETTLE_MS): when the world became
+   * playable and when it last had work left, in frame time; -1 for not yet. */
+  const landmarkHoldRef = useRef<{ readyAt: number; busyAt: number } | null>(null);
   /** The rigid-body simulation everything physical in this scene lives in. */
   const physicsRef = useRef<PhysicsWorld | null>(null);
   const carVehicleRef = useRef<RaycastVehicle | null>(null);
@@ -3344,9 +3353,17 @@ function WorldScene({
         firstLoadMarksRef.current = 'loading';
         markLoadStage('start');
         // Not waited for: a build that starts before it is in plans its surfaces itself.
-        void loadSurfaceBake(center === START_PLACE ? 'title' : 'intro').then((bake) => {
-          if (bake && !disposedRef.current) world.setSurfaceBake(bake);
-        });
+        // Only the two starts have one: a saved place would download the intro's for nothing.
+        const bakedStart = center === START_PLACE ? 'title' : center === OPENING_RIDE.from ? 'intro' : null;
+        if (bakedStart) {
+          void loadSurfaceBake(bakedStart).then((bake) => {
+            if (bake && !disposedRef.current) world.setSurfaceBake(bake);
+          });
+        }
+      }
+      if (!streaming || teleport) {
+        landmarkHoldRef.current = { readyAt: -1, busyAt: -1 };
+        landmarkLayer.setHeld(true);
       }
       lastLoadRef.current = { source, center, streaming, corridor };
       teleportLoadRef.current = teleport;
@@ -5888,6 +5905,15 @@ function WorldScene({
       // aboard (or once it has given up). Any other load reports ready immediately.
       if (!beginOpeningRideRef.current(pending.status)) {
         callbacksRef.current.onStatus(pending.status);
+      }
+    }
+    const landmarkHold = landmarkHoldRef.current;
+    if (landmarkHold && worldReadyRef.current) {
+      if (landmarkHold.readyAt < 0) landmarkHold.readyAt = time;
+      if (landmarkHold.busyAt < 0 || building || world.skylinePending() > 0) landmarkHold.busyAt = time;
+      if (time - landmarkHold.busyAt >= LANDMARK_SETTLE_MS || time - landmarkHold.readyAt >= LANDMARK_WAIT_MAX_MS) {
+        landmarkHoldRef.current = null;
+        landmarkLayerRef.current?.setHeld(false);
       }
     }
     // The conversation with the driver holds the rider still as an open panel does: WASD

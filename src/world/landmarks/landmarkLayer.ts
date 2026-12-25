@@ -3,6 +3,10 @@
  * snaps each landmark onto the active terrain profile, and notifies consumers whenever
  * the active landmark set changes so overlapping procedural buildings can be suppressed
  * and landmark colliders kept in sync.
+ *
+ * A landmark stands where a plain building already does, so it is never urgent: nothing is
+ * asked for while the layer is held (setHeld), and what an area's tiles hold goes in
+ * together.
  */
 import * as THREE from 'three';
 import { getChunkKeys } from '@/world/geo';
@@ -11,9 +15,11 @@ import {
   terrainHeightAtXZIndexed,
   type TerrainIndex,
 } from '@/world/terrain/terrain';
-import type { LngLat, LocalPoint } from '@/world/types';
+import type { ChunkKey, LngLat, LocalPoint } from '@/world/types';
 import {
+  LANDMARK_TILE_EXTENT,
   LANDMARK_TILE_ZOOM,
+  tileExtentToLocal,
   type LandmarkRecord,
 } from './landmarkGeometry';
 import {
@@ -29,6 +35,9 @@ const MAX_LANDMARK_TILES = 16;
 export interface LandmarkLayer {
   readonly root: THREE.Group;
   setEnabled(enabled: boolean): void;
+  /** Held, the layer asks for no new tiles: on while a world is loading from nothing. Tiles
+   * that leave the area still go. Let go, it asks for what the last area wants. */
+  setHeld(held: boolean): void;
   setShadows(enabled: boolean): void;
   setTerrain(terrain: TerrainIndex | null): void;
   /** Requests z14 landmark tiles covering `radiusMeters` around `center` in `origin`'s frame. */
@@ -43,6 +52,18 @@ export interface LandmarkLayer {
 export interface LandmarkLayerOptions {
   onChange?: () => void;
   fetchImpl?: typeof fetch;
+}
+
+/** The tiles that reach within `radiusMeters` of `center`, nearest first. getChunkKeys gives
+ * whole rows and columns, nearly twice as many, each a download and a parse. */
+export function landmarkTilesWithin(center: LngLat, radiusMeters: number): ChunkKey[] {
+  return getChunkKeys(center, radiusMeters, LANDMARK_TILE_ZOOM).filter((tile) => {
+    const a = tileExtentToLocal(tile, 0, 0, center);
+    const b = tileExtentToLocal(tile, LANDMARK_TILE_EXTENT, LANDMARK_TILE_EXTENT, center);
+    const dx = Math.max(Math.min(a.x, b.x), 0, -Math.max(a.x, b.x));
+    const dz = Math.max(Math.min(a.z, b.z), 0, -Math.max(a.z, b.z));
+    return Math.hypot(dx, dz) <= radiusMeters;
+  }).slice(0, MAX_LANDMARK_TILES);
 }
 
 function snapLandmarkToTerrain(record: LandmarkRecord, terrain: TerrainIndex | null): void {
@@ -78,8 +99,12 @@ export function createLandmarkLayer(
 
   const loadedTiles = new Map<LandmarkTileKey, LandmarkRecord[]>();
   const inFlightTiles = new Map<LandmarkTileKey, AbortController>();
+  /** Loaded, and waiting for the rest of the area: every change of the set has the buildings
+   * under it and the skyline built again, once a tile while each went in as it came. */
+  const waitingTiles = new Map<LandmarkTileKey, LandmarkRecord[]>();
   let desiredKeys = new Set<LandmarkTileKey>();
   let enabled = true;
+  let held = false;
   let shadowsEnabled = true;
   let terrain: TerrainIndex | null = null;
   let lastArea: { center: LngLat; radiusMeters: number; origin: LngLat } | null = null;
@@ -109,10 +134,32 @@ export function createLandmarkLayer(
     inFlightTiles.clear();
   };
 
+  const dropWaiting = (key: LandmarkTileKey) => {
+    disposeLandmarkRecords(waitingTiles.get(key) ?? []);
+    waitingTiles.delete(key);
+  };
+
+  /** Mounts what has loaded, once nothing more is on its way. */
+  const mountWaiting = () => {
+    if (inFlightTiles.size || !waitingTiles.size) return;
+    let changed = false;
+    for (const [key, records] of waitingTiles) {
+      for (const record of records) {
+        snapLandmarkToTerrain(record, terrain);
+        root.add(record.group);
+      }
+      applyShadowsToRecords(records, shadowsEnabled);
+      loadedTiles.set(key, records);
+      changed ||= records.length > 0;
+    }
+    waitingTiles.clear();
+    if (changed) notify();
+  };
+
   const syncArea = () => {
     if (disposed || !enabled || !lastArea || isLandmarkSourceUnavailable()) return;
     const { center, radiusMeters, origin } = lastArea;
-    const keys = getChunkKeys(center, radiusMeters, LANDMARK_TILE_ZOOM).slice(0, MAX_LANDMARK_TILES);
+    const keys = landmarkTilesWithin(center, radiusMeters);
     const nextDesired = new Set<LandmarkTileKey>(keys.map(landmarkTileKey));
     desiredKeys = nextDesired;
 
@@ -124,6 +171,8 @@ export function createLandmarkLayer(
       }
     }
 
+    for (const key of [...waitingTiles.keys()]) if (!nextDesired.has(key)) dropWaiting(key);
+
     // Evict mounted tiles that moved out of range.
     let changed = false;
     for (const key of [...loadedTiles.keys()]) {
@@ -132,37 +181,34 @@ export function createLandmarkLayer(
       }
     }
     if (changed) notify();
+    if (held) return;
 
     // Start loading tiles not yet cached or in-flight.
     for (const tile of keys) {
       const key = landmarkTileKey(tile);
-      if (loadedTiles.has(key) || inFlightTiles.has(key)) continue;
+      if (loadedTiles.has(key) || waitingTiles.has(key) || inFlightTiles.has(key)) continue;
       const controller = new AbortController();
       inFlightTiles.set(key, controller);
       void loadLandmarkTile(tile, origin, controller.signal, options.fetchImpl)
         .then((records) => {
-          inFlightTiles.delete(key);
-          if (disposed || !enabled || !desiredKeys.has(key) || controller.signal.aborted) {
+          // Another load of the tile may have taken this one's place since it was aborted.
+          if (inFlightTiles.get(key) === controller) inFlightTiles.delete(key);
+          if (disposed || !enabled || !desiredKeys.has(key) || controller.signal.aborted
+            || loadedTiles.has(key) || waitingTiles.has(key)) {
             disposeLandmarkRecords(records);
-            return;
+          } else {
+            waitingTiles.set(key, records);
           }
-          // Avoid leaking if another load raced.
-          if (loadedTiles.has(key)) {
-            disposeLandmarkRecords(records);
-            return;
-          }
-          for (const record of records) {
-            snapLandmarkToTerrain(record, terrain);
-            root.add(record.group);
-          }
-          applyShadowsToRecords(records, shadowsEnabled);
-          loadedTiles.set(key, records);
-          if (records.length > 0) notify();
         })
         .catch(() => {
-          inFlightTiles.delete(key);
+          if (inFlightTiles.get(key) === controller) inFlightTiles.delete(key);
+        })
+        .then(() => {
+          if (!disposed) mountWaiting();
         });
     }
+    // An area that lost its last tile on the way has nothing left to wait for.
+    mountWaiting();
   };
 
   const activeLandmarks = (): LandmarkRecord[] => {
@@ -180,11 +226,17 @@ export function createLandmarkLayer(
       root.visible = enabled;
       if (!enabled) {
         abortAllInFlight();
+        for (const key of [...waitingTiles.keys()]) dropWaiting(key);
         if (countMounted() > 0) notify();
         return;
       }
       if (countMounted() > 0) notify();
       syncArea();
+    },
+    setHeld(nextHeld) {
+      if (held === nextHeld) return;
+      held = nextHeld;
+      if (!held) syncArea();
     },
     setShadows(nextShadows) {
       if (shadowsEnabled === nextShadows) return;
@@ -216,6 +268,7 @@ export function createLandmarkLayer(
       if (disposed) return;
       disposed = true;
       abortAllInFlight();
+      for (const key of [...waitingTiles.keys()]) dropWaiting(key);
       for (const key of [...loadedTiles.keys()]) evictTile(key);
       scene.remove(root);
     },
