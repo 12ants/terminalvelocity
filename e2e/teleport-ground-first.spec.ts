@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { OPENING_RIDE, START_LOCATION } from '../src/game/config';
+import { START_LOCATION, TELEPORT_LOCATIONS } from '../src/game/config';
 import { gotoWorldReady } from './worldReady';
 
 /**
@@ -11,7 +11,7 @@ import { gotoWorldReady } from './worldReady';
  * Before, the restream picked the place up a second later, centred 420 m ahead, and
  * swapped it in whole once everything was built, so the ground came last.
  *
- * The destination is the opening ride's stop, 1.6 km from the start: past the 700 m a
+ * The destination is the map's Ryssbergen South, 1.6 km from the start: past the 700 m a
  * snapshot is trusted to cover, and in the shipped tiles.
  */
 test('a teleport out of the world on screen puts its ground in first', async ({ page }) => {
@@ -46,7 +46,7 @@ test('a teleport out of the world on screen puts its ground in first', async ({ 
     });
   });
 
-  const { lng, lat } = OPENING_RIDE.to;
+  const { lng, lat } = TELEPORT_LOCATIONS.find((place) => place.label === 'Ryssbergen South')!;
   expect(await page.evaluate(({ lng, lat }) => window.__TERMINALVELOCITY_BUS_RIDER__!.teleport(lng, lat), { lng, lat })).toBe(true);
   // At once, not at the next restream check, and centred where the player stands.
   await expect(log.getByText(/load #\d+ \(teleport\)/).first()).toBeVisible({ timeout: 5_000 });

@@ -7,8 +7,8 @@ Part of the [progress folder](README.md).
   behind whatever the player is, along its heading; a look drag swings it and it settles
   back 1.4 s after the drag stops.
 - The game opens on the cinematic camera (`openingCinematic.ts`): the scripted opening
-  ride boards the player onto the director framing the bus from outside as it runs west
-  through Nacka toward the city, and holds there until the PS2-style WAKE UP prompt (App, 2026-11-07; it came and went and came
+  ride boards the player onto the director framing the bus from outside as it runs
+  across Djurgården, and holds there until the PS2-style WAKE UP prompt (App, 2026-11-07; it came and went and came
   back: a timed wake-up replaced it that morning) or X, unadvertised, is pressed, which
   puts the camera on chase (the cabin rig, aboard). The hand-over is 11 s on a time warp of
   3 (`cameraBlend.ts`), under 1% of the way at half time, and the rider gets up by

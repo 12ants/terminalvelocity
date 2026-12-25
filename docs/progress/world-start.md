@@ -3,9 +3,11 @@
 Part of the [progress folder](README.md). 
 
 - The title, road trips and rooms start on open grass on Djurgården, `START_PLACE`
-  (18.13032, 59.3266), since 2026-12-24. NEW GAME's bus still leaves from Nacka, which is
-  still the origin, and reloads the page into its own world. See
-  `docs/logs/2026-12-24-start-on-djurgarden.md`.
+  (18.13032, 59.3266), since 2026-12-24. See `docs/logs/2026-12-24-start-on-djurgarden.md`.
+- NEW GAME's bus rides across Djurgården too, since 2026-12-25: 2.1 km from Isbladskärret to
+  the Rosendal meadow, where the horse stands (`OPENING_RIDE`). It reloads the page into its
+  own world. Nacka is still the origin, and only that. See
+  `docs/logs/2026-12-25-bus-ride-on-djurgarden.md`.
 - Anywhere in the world (2026-11-17): the title's MAP and the map in play take a place
   anywhere on the globe, walking, driving or flying. Every LocalPoint is measured from
   `WORLD_ORIGIN` (`game/worldOrigin.ts`), chosen once per page: `START_LOCATION` within
@@ -34,7 +36,7 @@ Part of the [progress folder](README.md).
   keep to it: right at home, where both had been on the left. A
   partition too big for one slice is cut in 96 m cells. The noon sun stands
   higher nearer the equator and in the north south of it (`sunPathFor`).
-- The game starts in Nacka (18.176857, 59.309383), 3.25 km along the previous opening
+- Previously: the game started in Nacka (18.176857, 59.309383), 3.25 km along the previous opening
   route, 6.2 km from Gamla Stan instead of 8.9 km (2026-10-29). The ride from there is
   that route's tail, 1.8 km to Ryssbergen South, on tiles already shipped. See
   `docs/logs/2026-10-29-cannon-physics-camera-and-start.md`.

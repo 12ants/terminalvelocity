@@ -133,9 +133,8 @@ describe('feature flags', () => {
 });
 
 describe('config', () => {
-  it('keeps every teleport inside greater Stockholm, starting at Nacka and the ride end', () => {
+  it('keeps every teleport inside greater Stockholm, starting at Nacka', () => {
     expect(TELEPORT_LOCATIONS[0]).toMatchObject({ lng: START_LOCATION.lng, lat: START_LOCATION.lat });
-    expect(TELEPORT_LOCATIONS[1]).toMatchObject({ lng: OPENING_RIDE.to.lng, lat: OPENING_RIDE.to.lat });
     for (const place of TELEPORT_LOCATIONS) {
       expect(place.lng).toBeGreaterThan(17.8);
       expect(place.lng).toBeLessThan(18.9);
@@ -146,8 +145,8 @@ describe('config', () => {
     expect(new Set(TELEPORT_LOCATIONS.map((p) => p.label)).size).toBe(TELEPORT_LOCATIONS.length);
   });
 
-  it('starts the opening ride at the start location', () => {
-    expect(OPENING_RIDE.from).toBe(START_LOCATION);
+  it('names where the opening ride leaves from and goes to', () => {
+    expect(OPENING_RIDE.fromName.length).toBeGreaterThan(0);
     expect(OPENING_RIDE.destinationName.length).toBeGreaterThan(0);
   });
 
