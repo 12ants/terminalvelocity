@@ -39,8 +39,9 @@ Photographed at the edge in Nacka (player at 18.1840, 59.3040, camera 85 m out),
 ```
 eslint            # 0 errors
 tsc --noEmit      # clean
-vitest run        # VITEST
+vitest run        # 431 files, 4831 passed, 3 skipped
 playwright @lean  # 12 passed
 ```
 
-The full Playwright suite was not run.
+The first six browser tests ran before the last merge of main (PR 189), the rest after it. The full
+Playwright suite was not run.
