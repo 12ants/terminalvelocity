@@ -57,6 +57,13 @@ test('NEW GAME holds the film on the bus until WAKE UP is pressed, then the ride
     () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.seat ?? 'none'),
     { timeout: 420_000, intervals: [1_000] },
   ).toBe('none');
+  // The hand-over is done, and what it came to rest on is chase: behind the rider, looking down.
+  await expect.poll(() => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.camera?.blend), { timeout: 60_000 }).toBeNull();
+  const camera = await page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__!.get()!.camera!);
+  expect(camera.mode).toBe('chase');
+  expect(Math.hypot(...camera.fromRider)).toBeLessThan(3);
+  expect(camera.fromRider[2]).toBeLessThan(0);
+  expect(camera.forward[1]).toBeLessThan(-0.2);
 
   // Once per opening: from here C cycles as it always has, chase on to cinematic.
   await page.keyboard.press('c');

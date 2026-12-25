@@ -31,6 +31,9 @@ export interface TerminalVelocityBusRiderSnapshot {
   /** Where the rider is in the opening's seat (openingSeat.ts): 'none' once up, or on any
    * other ride. Additive, so the schema version stays 1. */
   seat: 'none' | 'seated' | 'awake' | 'rising';
+  /** The camera: its mode, how many seconds into a hand-over it is, the director's last shot,
+   * and where it is and looks from the rider, in the bus's axes. Additive too. */
+  camera?: { mode: string; blend: number | null; shot: string; fromRider: number[]; forward: number[] };
   /** Imported-vehicle ownership and door state for the developer inspector. */
   vehicles?: {
     id: string; kind: string; position: number[]; entrances: number[][]; doors: number[]; gear: number;

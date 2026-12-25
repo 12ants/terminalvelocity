@@ -82,15 +82,40 @@ describe('cameraBlend', () => {
     expect(weightAt(0.3)).toBeLessThan(1 - weightAt(0.7));
   });
 
-  it('holds a start that was standing still where it was in the world', () => {
-    // A planted shot 10m off a bus that then drives 20m on: the start stays put rather than
-    // following the bus, so the hand-over sets off from rest.
-    const blend = beginCameraBlend(cameraAt(10, 3, 0), 60, new THREE.Vector3(0, 0, 0), 0, { worldFixed: true });
-    const camera = cameraAt(0, 2, 20);
-    stepCameraBlend(blend, camera, new THREE.Vector3(0, 0, 20), Math.PI / 2, 0);
-    expect(camera.position.x).toBeCloseTo(10, 6);
-    expect(camera.position.y).toBeCloseTo(3, 6);
-    expect(camera.position.z).toBeCloseTo(0, 6);
+  it('sets a start that was standing still off from rest, and takes it along with the bus', () => {
+    // A planted shot 10m off a bus doing 10 m/s along +z.
+    const velocity = new THREE.Vector3(0, 0, 10);
+    const blend = beginCameraBlend(cameraAt(10, 3, 0), 60, new THREE.Vector3(), 0, { frameVelocity: velocity });
+    const at = (seconds: number) => {
+      const camera = cameraAt(0, 2, seconds * 10 - 2);
+      stepCameraBlend(blend, camera, new THREE.Vector3(0, 0, seconds * 10), 0, seconds - blend.elapsed);
+      return camera.position.z;
+    };
+    expect(at(0.05)).toBeLessThan(0.05);
+    // Up to its speed three seconds in, and never far behind.
+    const three = at(3);
+    expect(three).toBeGreaterThan(30 - 15);
+    expect(at(3.1) - three).toBeGreaterThan(0.8);
+  });
+
+  it('comes in round the subject from ahead of it, never through it, with it in shot', () => {
+    const origin = new THREE.Vector3();
+    const look = (camera: { position: THREE.Vector3; quaternion: THREE.Quaternion }) => {
+      camera.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(camera.position, origin, new THREE.Vector3(0, 1, 0)));
+      return camera;
+    };
+    const blend = beginCameraBlend(look(cameraAt(6, 8, 24)), 60, origin, 0);
+    let last = blend.offset.clone();
+    for (let t = 0.1; t <= CAMERA_BLEND_SECONDS + 0.1; t += 0.1) {
+      const camera = look(cameraAt(0, 1.7, -1.4));
+      stepCameraBlend(blend, camera, origin, 0, 0.1);
+      expect(Math.hypot(camera.position.x, camera.position.z)).toBeGreaterThan(1.39);
+      expect(camera.position.distanceTo(last)).toBeLessThan(2);
+      const view = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      expect(view.dot(camera.position.clone().negate().normalize())).toBeGreaterThan(0.9);
+      last = camera.position.clone();
+    }
+    expect(last.toArray()).toEqual([0, 1.7, -1.4]);
   });
 
   it('carries the start pose with a moving, turning frame', () => {

@@ -149,6 +149,8 @@ const ZEN_HIDDEN_HINTS: ReadonlySet<string> = new Set([RIDING_HINT]);
 const NEW_GAME_CLOCK_HOURS = 1 / 60;
 /** How long NEW GAME holds black before the picture fades in. */
 const NEW_GAME_BLACK_HOLD_MS = 4000;
+/** How long the film plays before WAKE UP comes up over it: once the fade from black is done. */
+const WAKE_UP_PROMPT_DELAY_MS = 12_000;
 const INTERACT_HINT_PREFIX = 'E · ';
 /** What E does on foot, as the key legend names it. */
 const FOOT_INTERACT_LABEL = HORSE_ENABLED ? 'ENTER CAR / MOUNT HORSE' : 'ENTER CAR';
@@ -227,6 +229,9 @@ export default function App() {
       : loaded;
   });
   const straightToIntroRef = useRef(straightToIntro);
+  /** The intro fades up on a finished world with the bus in it, so unlike any other load it
+   * is not shown filling in over its ground. */
+  const toIntro = straightToIntro && !resume;
   const resumePlaceRef = useRef(resume?.place);
   const startupSourceRef = useRef(source);
   const startupRenderOptionsRef = useRef(renderOptions);
@@ -630,6 +635,11 @@ export default function App() {
   const [openingLeaving, setOpeningLeaving] = useState(false);
   const openingLeavingTimerRef = useRef<number | null>(null);
   const openingHeldRef = useRef(false);
+  /** WAKE UP is on screen. Nothing wakes the rider before it, X included: pressed under the
+   * black, X started the camera's move unseen, and the picture came up in the middle of it. */
+  const [wakeUpShown, setWakeUpShown] = useState(false);
+  const wakeUpShownRef = useRef(false);
+  const wakeUpRef = useRef(() => {});
   /** NEW GAME's fade up from black: 'idle' (not up), 'black' (opaque), 'fading' (lifting). */
   const [newGameVeil, setNewGameVeil] = useState<'idle' | 'black' | 'fading'>(
     straightToIntro && !resume ? 'black' : 'idle',
@@ -754,6 +764,7 @@ export default function App() {
         setAutoDriveOn(active);
       },
       onOpeningHold: announceOpeningHold,
+      onWakeUpKey: () => wakeUpRef.current(),
       onPhoneFound: () => recordStoryFlags([PHONE_FOUND_FLAG]),
       onInspection: setInspectionHit,
       onCombat: setCombat,
@@ -1239,7 +1250,20 @@ export default function App() {
   /** The wake-up, from the WAKE UP button or X: chase, picked the way the camera panel picks
    * it, which is what ends the film's hold (openingCinematic.ts). The rider then gets up
    * by themselves some seconds after the camera has come in (openingSeat.ts). */
-  const wakeUp = useCallback(() => chooseCamera(OPENING_RELEASE_CAMERA), [chooseCamera]);
+  const wakeUp = useCallback(() => {
+    if (wakeUpShownRef.current) chooseCamera(OPENING_RELEASE_CAMERA);
+  }, [chooseCamera]);
+  useEffect(() => { wakeUpRef.current = wakeUp; }, [wakeUp]);
+  const filmShown = openingHeld && !titleOpen && !resume;
+  useEffect(() => {
+    if (!filmShown) return;
+    const timer = window.setTimeout(() => setWakeUpShown(true), WAKE_UP_PROMPT_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setWakeUpShown(false);
+    };
+  }, [filmShown]);
+  useEffect(() => { wakeUpShownRef.current = filmShown && wakeUpShown; }, [filmShown, wakeUpShown]);
 
   /** NEW GAME with nothing to erase: the bus intro, which nothing else plays. It leaves from
    * the other end of Djurgården than the title's world, so the page reloads into it. Not for a room,
@@ -1591,7 +1615,7 @@ export default function App() {
           edges for as long as it holds, and lifts with the hand-over to the cabin. Both are
           always mounted, so each fades rather than vanishing; neither takes a pointer. */}
       <div
-        className={worldShown || onTitle || status.groundShown ? 'opening-veil is-lifted' : 'opening-veil'}
+        className={worldShown || onTitle || (status.groundShown && !toIntro) ? 'opening-veil is-lifted' : 'opening-veil'}
         data-testid="opening-veil"
         aria-hidden="true"
       />
@@ -1635,7 +1659,7 @@ export default function App() {
       <div className="sr-only" aria-live="polite">{status.message}</div>
       {/* The title screen is the app's first sight, with no loading screen in front of it
           (WorldLoading's quiet curtain): it says the city is still loading itself. */}
-      <WorldLoading status={status} quiet={onTitle} onRetry={() => runtimeRef.current?.retryWorldLoad()} />
+      <WorldLoading status={toIntro ? { ...status, groundShown: false } : status} quiet={onTitle} onRetry={() => runtimeRef.current?.retryWorldLoad()} />
       {/* A dark ground under the title and its map, over the canvas: dark until the world's
           own ground is in, then sheer, so the city is seen building itself up behind the menu
           and stays there, dimmed, once it has. */}
@@ -1709,7 +1733,7 @@ export default function App() {
           driver's dialogue box, coming up a few seconds in so the film is seen first. Pressing
           it (or X) hands the camera over to the rider, slowly; they get up by themselves a few
           seconds after it has arrived. */}
-      {openingHeld && !titleOpen && !resume ? (
+      {filmShown && wakeUpShown ? (
         <div className="ps2-prompt wake-up" role="group" aria-label="Wake up">
           <button
             type="button"
