@@ -52,10 +52,10 @@ road in Nacka (122 draws to 123, 238 to 241 thousand triangles); 68.7 before and
 Djurgarden.
 
 ```
-eslint          # ESLINT_RESULT
+eslint          # 0 errors, 380 warnings
 tsc --noEmit    # clean
-vitest run      # VITEST_RESULT
-@lean           # LEAN_RESULT
+vitest run      # 427 files, 4796 passed, 3 skipped (with main merged)
+@lean           # 12 passed
 ```
 
 ## Follow-ups
