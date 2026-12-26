@@ -29,7 +29,7 @@ export const WET_UNIFORMS = {
   uWetSunDirection: { value: new THREE.Vector3(0, 1, 0) },
   /** 1 at a low quality: no rings in the puddles, and the lamps looked up once. The very uniform that
    * leaves the highlights off there, so the two always go together. */
-  uWetPlain: MATTE_UNIFORMS.uMatteShading,
+  uWetPlain: MATTE_UNIFORMS.uPlainShading,
   /** 0 none falling .. 1 pouring (Weather.rain): what makes the rings. */
   uRainfall: { value: 0 },
   /** The animation clock, wrapped to RAIN_CLOCK_WRAP. */

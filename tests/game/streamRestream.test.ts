@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   RESTREAM_COVERAGE_SAFE,
   STREAM_RESTREAM_DISTANCE,
+  metresToRestream,
+  shouldPreload,
   shouldRestream,
   type RestreamState,
 } from '@/game/streamRestream';
@@ -99,5 +101,55 @@ describe('shouldRestream', () => {
   it('always restreams before the first stream', () => {
     const state: RestreamState = { anchor: { x: 0, z: 0 }, position: null, centre: null };
     expect(shouldRestream(state, { x: 0, z: 0 }, { x: 0, z: 600 })).toBe(true);
+  });
+});
+
+describe('the preload of the snapshot ahead', () => {
+  /** Runs the once-a-second check over a path; the seconds before each restream it was
+   * preloaded (null: never), and how many snapshots were preloaded in all. */
+  function preloads(path: Sample[]) {
+    const state: RestreamState = { anchor: { x: 0, z: AHEAD }, position: { x: 0, z: 0 }, centre: { x: 0, z: AHEAD } };
+    let loaded: LocalPoint | null = null;
+    let before: LocalPoint | null = null;
+    let loadedAt = 0;
+    let count = 0;
+    const leads: Array<number | null> = [];
+    let last = path[0].position;
+    path.forEach(({ position, heading }, second) => {
+      const speed = Math.hypot(position.x - last.x, position.z - last.z);
+      last = position;
+      const at = (metres: number) => ({ x: position.x + Math.sin(heading) * metres, z: position.z + Math.cos(heading) * metres });
+      const focus = at(AHEAD);
+      if (shouldRestream(state, position, focus)) {
+        leads.push(loaded && Math.hypot(loaded.x - focus.x, loaded.z - focus.z) <= 200 ? second - loadedAt : null);
+        Object.assign(state, { anchor: focus, position: { ...position }, centre: focus });
+        loaded = null;
+      }
+      const toGo = metresToRestream(state, position, focus);
+      const predicted = at(AHEAD + toGo);
+      if (shouldPreload(toGo, speed, predicted, before, loaded)) {
+        loaded = predicted;
+        loadedAt = second;
+        count += 1;
+      }
+      before = predicted;
+    });
+    return { leads, count };
+  }
+
+  it('is in time for a drive at any speed, and is loaded once for each restream', () => {
+    for (const speed of [5, 14, 30, 60]) {
+      const { leads, count } = preloads(straight(speed, Math.ceil(3_000 / speed)));
+      expect(leads.length).toBeGreaterThan(3);
+      for (const lead of leads) expect(lead).toBeGreaterThanOrEqual(Math.min(18, Math.floor(520 / speed) - 1));
+      expect(count).toBeLessThanOrEqual(leads.length + 1);
+    }
+  });
+
+  it('is not asked for by a player who walks about', () => {
+    const about = Array.from({ length: 120 }, (_value, second): Sample => ({
+      position: { x: Math.sin(second / 6) * 30, z: Math.cos(second / 6) * 30 }, heading: second / 6 + Math.PI / 2,
+    }));
+    expect(preloads(about).count).toBe(0);
   });
 });

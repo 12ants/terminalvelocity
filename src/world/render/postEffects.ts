@@ -17,9 +17,9 @@
  * - One extra full-screen read and write for everything but bloom, branching on uniforms,
  *   so changing an option recompiles nothing (except the composite itself when the PS2 look
  *   changes the renderer's tone mapping, as it does every material).
- * - Bloom is a chain at half resolution and below (a fifth of the pixels again, all
- *   levels together) of 4-tap downsamples and 9-tap upsamples: about a third of one
- *   full-resolution pass, whatever the scene holds.
+ * - Bloom is a chain at a quarter of the resolution and below of 4-tap downsamples and 9-tap
+ *   upsamples: about a tenth of one full-resolution pass, whatever the scene holds. Seven
+ *   passes, since a phone's chip pays for each target it changes to, however small.
  * - Under the PS2 look all of it runs at 448 lines.
  * - MSAA costs what the canvas's own did, plus the composite; FXAA is no pass of its own,
  *   five extra taps a pixel and four more on an edge.
@@ -42,10 +42,11 @@ const BLOOM_THRESHOLD = 1.0;
 /** Width of the soft knee under the threshold, so a light fading in does not snap on. */
 const BLOOM_KNEE = 0.5;
 /** Share of the blurred light added back, after averaging over the levels. */
-const BLOOM_STRENGTH = 0.5;
-/** Levels in the chain, the first at half resolution. Five reach 1/32: a halo a few
- * percent of the frame wide, about a street lamp's at a block. */
-const BLOOM_LEVELS = 5;
+const BLOOM_STRENGTH = 0.4;
+/** Levels in the chain, the first at a quarter of the resolution: what one at half would add
+ * is a glow two pixels wide, on the light itself. Four reach 1/32: a halo a few percent of
+ * the frame wide, about a street lamp's at a block. */
+const BLOOM_LEVELS = 4;
 /** The brightest a pixel enters the chain at: a single sun-glint pixel on a car would
  * otherwise flash a halo frame to frame as it crosses texel boundaries. */
 const BLOOM_CLAMP = 24;
@@ -137,6 +138,7 @@ uniform float uBloom;
 uniform float uAberration;
 uniform float uGrain;
 uniform float uGrainFrame;
+uniform float uGraded;
 uniform float uGradeExposure;
 uniform vec3 uWhiteBalance;
 uniform float uSaturation;
@@ -201,13 +203,16 @@ void main() {
   }
   if (uBloom > 0.0) color += texture2D(tBloom, vUv).rgb * uBloom;
 
-  color *= uGradeExposure * uWhiteBalance;
-  float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-  color = max(mix(vec3(luma), color, uSaturation), 0.0);
-  // Contrast as a power round 18% grey, so the exposure the palettes were tuned at holds.
-  color = 0.18 * pow(color / 0.18, vec3(uContrast));
-  float stops = clamp(log2(max(luma, 1e-5) / 0.18) * 0.25 + 0.5, 0.0, 1.0);
-  color *= mix(uShadowTint, uHighlightTint, stops);
+  // The neutral grade, the default, is no change at all.
+  if (uGraded > 0.0) {
+    color *= uGradeExposure * uWhiteBalance;
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = max(mix(vec3(luma), color, uSaturation), 0.0);
+    // Contrast as a power round 18% grey, so the exposure the palettes were tuned at holds.
+    color = 0.18 * pow(color / 0.18, vec3(uContrast));
+    float stops = clamp(log2(max(luma, 1e-5) / 0.18) * 0.25 + 0.5, 0.0, 1.0);
+    color *= mix(uShadowTint, uHighlightTint, stops);
+  }
 
   if (uGrain > 0.0) {
     // Two uniform hashes summed: a triangle distribution, closer to film's than white noise.
@@ -222,8 +227,11 @@ void main() {
 }
 `;
 
+/** GL's DEPTH_STENCIL_ATTACHMENT. */
+const DEPTH_AND_STENCIL = [0x821a];
+
 type PostRenderer = Pick<THREE.WebGLRenderer,
-  'render' | 'setRenderTarget' | 'getRenderTarget' | 'getDrawingBufferSize' | 'info'> & {
+  'render' | 'getContext' | 'setRenderTarget' | 'getRenderTarget' | 'getDrawingBufferSize' | 'info'> & {
   extensions: Pick<THREE.WebGLExtensions, 'has'>;
 };
 
@@ -328,6 +336,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     uAberration: { value: 0 },
     uGrain: { value: 0 },
     uGrainFrame: { value: 0 },
+    uGraded: { value: 0 },
     uGradeExposure: { value: 1 },
     uWhiteBalance: { value: new THREE.Vector3(1, 1, 1) },
     uSaturation: { value: 1 },
@@ -356,8 +365,8 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     sceneTarget.setSize(w, h);
     (composite.uniforms.uSceneTexel.value as THREE.Vector2).set(1 / w, 1 / h);
     for (let i = 0; i < BLOOM_LEVELS; i++) {
-      const lw = Math.max(1, w >> (i + 1));
-      const lh = Math.max(1, h >> (i + 1));
+      const lw = Math.max(1, w >> (i + 2));
+      const lh = Math.max(1, h >> (i + 2));
       down[i].setSize(lw, lh);
       if (i < BLOOM_LEVELS - 1) up[i].setSize(lw, lh);
     }
@@ -410,6 +419,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
       u.uBloom.value = effects.bloom ? BLOOM_STRENGTH / BLOOM_LEVELS : 0;
       u.uAberration.value = effects.chromaticAberration ? ABERRATION_AMOUNT * 4 : 0;
       u.uGrain.value = effects.filmGrain ? GRAIN_AMOUNT : 0;
+      u.uGraded.value = effects.grade === 'neutral' ? 0 : 1;
       u.uGradeExposure.value = grade.exposure;
       (u.uWhiteBalance.value as THREE.Vector3).fromArray(grade.whiteBalance);
       u.uSaturation.value = grade.saturation;
@@ -430,6 +440,10 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
       try {
         renderer.setRenderTarget(sceneTarget);
         renderer.render(scene, camera);
+        // Nothing reads the depth again. Told so, a phone's chip leaves it in its tiles;
+        // otherwise it is written out to memory every frame.
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        gl.invalidateFramebuffer(gl.FRAMEBUFFER, DEPTH_AND_STENCIL);
         const u = composite.uniforms;
         u.tBloom.value = effects?.bloom ? renderBloom() : null;
         // Wrapped well inside a float's exact integers, whatever the session's length.
