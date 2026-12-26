@@ -102,7 +102,7 @@ import {
   type TrafficSignal,
 } from '@/world/roads/trafficLights';
 import { createTrafficLights, type TrafficLightBatch } from '@/world/roads/trafficLightMeshes';
-import { createFootShade, createFootShadeMaterial, planPropShade, planWallShadeJob, setFootShadeReach, type FootedProp, type FootPatch } from '@/world/props/footShade';
+import { createFootShade, createFootShadeMaterial, planPropShade, setFootShadeReach, type FootedProp, type FootPatch } from '@/world/props/footShade';
 import { createMastShadows, planMastShadows, type MastShadowBatch } from '@/world/props/mastShadows';
 import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
@@ -5876,11 +5876,7 @@ export function createThreeWorld(
         kind: 'fountain', position: new THREE.Vector3(car.x, car.y, car.z), yaw: -car.yaw, colliders: parkedCarColliders(),
       })), streetGroundAt);
       yield;
-      const walls = yield* planWallShadeJob(
-        data.buildings, atX, atZ, propBuildRadius, streetGroundAt, (x, z) => !isInAnyWater(x, z, data.water),
-      );
-      yield;
-      const shade = createFootShade(patches.concat(walls), footShadeMaterial, atX, atZ);
+      const shade = createFootShade(patches, footShadeMaterial, atX, atZ);
       if (shade) target.add(shade);
     }
     // Last, because it bakes what every stage above placed: the lamps' pools, plus the
