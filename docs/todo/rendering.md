@@ -194,7 +194,7 @@ a `logs/` entry.
 - Road edges that blend (2026-12-25, `logs/2026-12-25-road-edges-in-the-grounds-colour.md`). Open:
   the clean line comes back past 150 m, where the edges are not drawn.
 - A shade at every foot (2026-12-25, `logs/2026-12-25-a-shade-at-every-foot.md`). Open: goals on
-  pitches, swimming pools and doorsteps have none.
+  pitches, swimming pools and doorsteps have none. Houses have none on purpose (2026-12-26).
 - Forest roads that blend (2026-12-25, `logs/2026-12-25-forest-roads-that-blend.md`).
   - **Asphalt ends in a clean line over the gravel it meets**: gravel is dragged out onto it.
   - **`track` ways have no ruts**: the markings leave the path family out.

@@ -1,6 +1,7 @@
 /**
  * The soft dark patch round the foot of whatever stands on the ground: lamp posts, benches,
- * bins, shelters, parked cars, and the walls of the houses.
+ * bins, shelters and parked cars. Not of houses: leonel had it taken off their walls
+ * (2026-12-26).
  *
  * Where a thing meets the ground it keeps the sky's light off it, and dirt gathers that no
  * broom and no rain reaches. The sun's shadow map draws neither: on an overcast day, at noon
@@ -14,10 +15,7 @@
  */
 import * as THREE from 'three';
 
-import { pointInRing } from '@/world/geo';
-import type { LocalPoint, WorldBuilding } from '@/world/types';
 import { withGroundSurfacePull } from '@/world/render/depthBias';
-import { forEachBuildingNear, isInsideAnyBuilding } from '@/world/roads/roadClearance';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import type { WorldProp } from './propRegistry';
 
@@ -47,30 +45,18 @@ const LIFT = 0.02;
 /** Only what comes this near the ground touches it: a board between its pillars does not. */
 const TOUCHES = 0.2;
 /** A prop's patch reaches further the taller it is, up to a point: metres. */
-const PROP_REACH = { least: 0.32, perMetre: 0.12, most: 0.75 } as const;
-const PROP_STRENGTH = 0.64;
+const PROP_REACH = { least: 0.2, perMetre: 0.06, most: 0.4 } as const;
+/** leonel found 0.64 and nearly twice the reach too much (2026-12-26): it should be felt rather
+ * than seen. */
+const PROP_STRENGTH = 0.42;
 /** Feet nearer together than this lie in one patch: two would darken the ground twice. */
 const JOINED = 0.35;
 /** Bridge railings stand on a deck's edge, and trees have their own. */
 const WITHOUT: ReadonlySet<string> = new Set(['railing', 'tree']);
 
-const WALL_REACH = { least: 0.45, perMetre: 0.1, most: 1.15 } as const;
-const WALL_STRENGTH = 0.52;
-/** A long wall is laid in lengths, for the ground to bend under it. */
-const WALL_LENGTH = 10;
-const SHORTEST_WALL = 0.25;
-/** How far a corner at a house's corner may run out, in reaches: a needle's mitre has no end. */
-const LONGEST_MITRE = 2;
-/** Walls between two yields of the build. */
-const WALLS_PER_YIELD = 24;
-
 /** The most a patch rises or falls across its reach. Steeper is a kerb's edge or a cutting's,
  * and one corner over it would tip the rest of the patch into the pavement. */
 const STEEPEST = 0.3;
-
-const clampReach = (height: number, by: { least: number; perMetre: number; most: number }) => (
-  Math.min(by.most, by.least + height * by.perMetre)
-);
 
 function onGround(x: number, z: number, footY: number, away: number, groundAt: GroundAt): THREE.Vector3 {
   const ground = groundAt(x, z);
@@ -115,7 +101,7 @@ export function planPropShade(props: readonly FootedProp[], groundAt: GroundAt):
     const cos = Math.cos(prop.yaw);
     const sin = Math.sin(prop.yaw);
     for (const foot of feetOf(prop)) {
-      const reach = clampReach(foot.height, PROP_REACH);
+      const reach = Math.min(PROP_REACH.most, PROP_REACH.least + foot.height * PROP_REACH.perMetre);
       const half: [number, number] = [(foot.maxX - foot.minX) / 2, (foot.maxZ - foot.minZ) / 2];
       const midX = (foot.minX + foot.maxX) / 2;
       const midZ = (foot.minZ + foot.maxZ) / 2;
@@ -131,125 +117,6 @@ export function planPropShade(props: readonly FootedProp[], groundAt: GroundAt):
     }
   }
   return patches;
-}
-
-interface Wall { from: LocalPoint; to: LocalPoint; dirX: number; dirZ: number; outX: number; outZ: number; length: number; open: boolean }
-
-/** The walls round one ring of a footprint, those that stand in another house not `open`. */
-function wallsOf(ring: readonly LocalPoint[], hole: boolean, stands: (index: number, x: number, z: number) => boolean): Wall[] {
-  let twiceArea = 0;
-  ring.forEach((a, index) => {
-    const b = ring[(index + 1) % ring.length];
-    twiceArea += a.x * b.z - b.x * a.z;
-  });
-  // Out of the house: away from an outer ring, into a courtyard.
-  const side = twiceArea > 0 !== hole ? 1 : -1;
-  const walls: Wall[] = [];
-  ring.forEach((from, index) => {
-    const to = ring[(index + 1) % ring.length];
-    const length = Math.hypot(to.x - from.x, to.z - from.z);
-    // A ring's last point is its first again, and a wall of no length has no direction.
-    if (length < 0.01) return;
-    const dirX = (to.x - from.x) / length;
-    const dirZ = (to.z - from.z) / length;
-    const outX = dirZ * side;
-    const outZ = -dirX * side;
-    const open = length >= SHORTEST_WALL
-      && stands(index, (from.x + to.x) / 2 + outX * 0.3, (from.z + to.z) / 2 + outZ * 0.3);
-    walls.push({ from, to, dirX, dirZ, outX, outZ, length, open });
-  });
-  return walls;
-}
-
-/** Where a wall's strip ends at the corner it shares with `next`, per metre out: along the line
- * that halves the corner, so that two strips meet there and neither lies on the other. Square
- * where the next wall has no strip. */
-function mitre(wall: Wall, next: Wall): [number, number] {
-  if (!next.open) return [wall.outX, wall.outZ];
-  const along = 1 + wall.outX * next.outX + wall.outZ * next.outZ;
-  const x = (wall.outX + next.outX) / Math.max(along, 1e-3);
-  const z = (wall.outZ + next.outZ) / Math.max(along, 1e-3);
-  return Math.hypot(x, z) > LONGEST_MITRE ? [wall.outX, wall.outZ] : [x, z];
-}
-
-/** The patches along the walls of the houses within `reach` of (x, z). */
-export function* planWallShadeJob(
-  buildings: WorldBuilding[],
-  x: number,
-  z: number,
-  reach: number,
-  groundAt: GroundAt,
-  /** Whether a wall's shade has ground to lie on there: no water. */
-  dry: (x: number, z: number) => boolean = () => true,
-): Generator<void, FootPatch[], void> {
-  const near = new Set<WorldBuilding>();
-  forEachBuildingNear({ minX: x - reach, maxX: x + reach, minZ: z - reach, maxZ: z + reach }, buildings, (building) => {
-    // A part that starts in the air touches nothing.
-    if (!(building.minHeight && building.minHeight > 0)) near.add(building);
-  });
-  const patches: FootPatch[] = [];
-  let laid = 0;
-  for (const building of near) {
-    const wide = clampReach(building.height, WALL_REACH);
-    for (const [which, ring] of building.rings.entries()) {
-      if (ring.length < 3) continue;
-      const walls = wallsOf(ring, which > 0, (index, midX, midZ) => (
-        (midX - x) ** 2 + (midZ - z) ** 2 <= reach * reach
-        && !(which === 0 && building.partyEdges?.[index])
-        && !isInsideAnyBuildingBut(midX, midZ, buildings, which > 0 ? building : null)
-        && dry(midX, midZ)
-      ));
-      for (let index = 0; index < walls.length; index += 1) {
-        const wall = walls[index];
-        if (!wall.open) continue;
-        laid += 1;
-        if (laid % WALLS_PER_YIELD === 0) yield;
-        const start = mitre(wall, walls[(index + walls.length - 1) % walls.length]);
-        const end = mitre(wall, walls[(index + 1) % walls.length]);
-        const lengths = Math.ceil(wall.length / WALL_LENGTH);
-        // A wall shorter than its corners' mitres would cross over itself.
-        const lean = ([mx, mz]: readonly [number, number]) => (mx * wall.dirX + mz * wall.dirZ) * wide;
-        const crossed = wall.length + lean(end) - lean(start) < 0;
-        const foot = (step: number): [THREE.Vector3, THREE.Vector3] => {
-          const t = step / lengths;
-          const [mx, mz] = !crossed && step === 0 ? start : !crossed && step === lengths ? end : [wall.outX, wall.outZ];
-          const atX = wall.from.x + (wall.to.x - wall.from.x) * t;
-          const atZ = wall.from.z + (wall.to.z - wall.from.z) * t;
-          const footY = groundAt(atX + wall.outX * 0.1, atZ + wall.outZ * 0.1);
-          return [
-            new THREE.Vector3(atX, footY + LIFT, atZ),
-            onGround(atX + mx * wide, atZ + mz * wide, footY, wide, groundAt),
-          ];
-        };
-        let last = foot(0);
-        for (let step = 1; step <= lengths; step += 1) {
-          const now = foot(step);
-          // Which way round faces up depends on which side of the wall is out.
-          const up = wall.dirZ * wall.outX - wall.dirX * wall.outZ > 0;
-          const [a, b] = up ? [last, now] : [now, last];
-          patches.push({
-            corners: [a[0], b[0], b[1], a[1]],
-            at: [[0, 0], [0, 0], [0, wide], [0, wide]],
-            half: [0, 0],
-            reach: wide,
-            strength: WALL_STRENGTH,
-          });
-          last = now;
-        }
-      }
-    }
-  }
-  return patches;
-}
-
-/** A courtyard's own house holds the courtyard, for a test that knows only outer rings. */
-function isInsideAnyBuildingBut(x: number, z: number, buildings: WorldBuilding[], but: WorldBuilding | null): boolean {
-  if (!but) return isInsideAnyBuilding(x, z, buildings);
-  let inside = false;
-  forEachBuildingNear({ minX: x, maxX: x, minZ: z, maxZ: z }, buildings, (building) => {
-    inside ||= building !== but && Boolean(building.rings[0]) && pointInRing({ x, z }, building.rings[0]);
-  });
-  return inside;
 }
 
 const VERTEX_SHADER = `

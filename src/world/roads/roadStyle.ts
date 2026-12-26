@@ -677,8 +677,9 @@ export const ROAD_EDGE_FADE = [90, 155] as const;
  * three to be very subtle (2026-12-24): at 0.9, 0.5 and 0.2 they outlined every street. */
 const VERGE_STRENGTH = 0.34;
 const GUTTER_STRENGTH = 0.18;
-/** Metres in from an asphalt road's edge the ground's own colour comes, on average. */
-const CREEP_REACH = 0.72;
+/** Metres in from an asphalt road's edge the ground's own colour comes, on average. At 0.72 it
+ * was too much of a blur for leonel (2026-12-26). */
+const CREEP_REACH = 0.36;
 const TRACK_STRENGTH = 0.09;
 const VERGE_COLOR = muteColor(new THREE.Color('#85827a'), GROUND_MUTING);
 /** A low deck's sloping side: worn earth, between the asphalt and the grass it joins. In the
