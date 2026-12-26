@@ -66,7 +66,7 @@ Software WebGL, not a graphics chip. Night photos of both builds at Hornstull lo
 
 ## Checks
 
-Type-check and lint clean; Vitest 4905 passed, 3 skipped. The `@lean` slice: 12 passed.
+Type-check and lint clean; Vitest 4910 passed, 3 skipped. The `@lean` slice: 12 passed.
 
 ## Follow-ups
 
