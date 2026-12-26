@@ -43,4 +43,4 @@ laptop's spends half of a city day on corners. Photos of old and new look the sa
 
 ## Checks
 
-Type-check and lint clean; Vitest VITEST_RESULT. The `@lean` slice: LEAN_RESULT
+Type-check and lint clean; Vitest 4914 passed, 3 skipped. The `@lean` slice: 12 passed.
