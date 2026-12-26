@@ -295,6 +295,7 @@ import { placeFloatingButton as placeFloatingButtonOnScreen } from '@/game/float
 import { loadBlobModel, type BlobModel } from '@/game/player/blobModel';
 import { pointerViewOffset, resolveBlobbyControl, resolveDirectDrag } from '@/game/player/blobControls';
 import { loadHorseModel, type HorseModel } from '@/game/vehicles/horseModel';
+import { createWildlife, type Wildlife } from '@/game/wildlife/wildlifeLayer';
 import { createHorseHerd, HERD_RANGE, idleClock, watchOf, type HerdTick, type HorseHerd, type LooseHorse } from '@/game/vehicles/horseHerd';
 import { createHorseRoam, stepRoam, type HorseRoam } from '@/game/vehicles/horseRoam';
 import {
@@ -2088,6 +2089,9 @@ function WorldScene({
   });
   /** The other horses, loose in the fields round about (horseHerd.ts). */
   const herdRef = useRef<HorseHerd | null>(null);
+  /** Gulls, deer and foxes (wildlife/wildlifeLayer.ts). */
+  const wildlifeRef = useRef<Wildlife | null>(null);
+  const wildlifeSeenFromRef = useRef<{ x: number; z: number; speed: number } | null>(null);
   /** The last shot fired, for the horses near it. */
   const startleRef = useRef<{ x: number; z: number; left: number } | null>(null);
   /** The horse model's one load, shared by the startup load and a summon. */
@@ -2762,6 +2766,9 @@ function WorldScene({
     } satisfies WorldInspectionRecord;
     horseRef.current = horse;
     herdRef.current = createHorseHerd(scene);
+    const wildlife = createWildlife();
+    scene.add(wildlife.group);
+    wildlifeRef.current = wildlife;
     if (HORSE_ENABLED) {
       scene.add(horse);
       if (isDevModeEnabled()) pushLog('info', 'load', 'horse model: fetching');
@@ -2948,6 +2955,7 @@ function WorldScene({
           bus: { x: bus.position.x, z: bus.position.z, rotationY: bus.rotation.y },
           person: { x: activePerson.position.x, z: activePerson.position.z, heading: activePerson.rotation.y },
           herd: herdRef.current?.states().map(({ x, y, z, heading, speed }) => ({ x, y, z, heading, speed })) ?? [],
+          wildlife: wildlifeRef.current?.states() ?? [],
           horse: horseReadyRef.current ? (() => {
             const hs = horseStateRef.current;
             const saddle = horseModelRef.current;
@@ -5921,6 +5929,8 @@ function WorldScene({
       horseReadyRef.current = false;
       herdRef.current?.dispose();
       herdRef.current = null;
+      wildlifeRef.current?.dispose();
+      wildlifeRef.current = null;
       // The camp owns instanced meshes and a geometry shared across five pills; the
       // generic traverse below disposes meshes but not an InstancedMesh's own buffers.
       camp?.dispose();
@@ -8195,6 +8205,20 @@ function WorldScene({
     if (itemData) {
       herdRef.current?.populate(itemData, active.position.x, active.position.z, {
         groundAt: (point, y) => groundHeightAt(point.x, point.z, y + 0.3), canStandAt: horseCanStandAt, slide: slideHorse,
+      });
+      const mounted = control.mode === 'horse';
+      const driven = control.mode === 'car' || control.mode === 'vehicle' || control.mode === 'bus';
+      const { x, z } = active.position;
+      const seenFrom = wildlifeSeenFromRef.current;
+      // Read off where the player was, so a walk, a gallop and a drive all count alike.
+      const went = seenFrom ? Math.hypot(x - seenFrom.x, z - seenFrom.z) / Math.max(rawDelta, 1e-3) : 0;
+      wildlifeSeenFromRef.current = { x, z, speed: went > 90 ? 0 : THREE.MathUtils.lerp(seenFrom?.speed ?? 0, went, 1 - Math.exp(-rawDelta / 0.25)) };
+      wildlifeRef.current?.update(Math.min(rawDelta, 0.1), state.clock.elapsedTime, {
+        data: itemData, x, z, camera: state.camera.position,
+        danger: { x, z, speed: wildlifeSeenFromRef.current.speed * (mounted ? 0.4 : 1), loud: driven },
+        shot: startleRef.current,
+        night: nightFactorRef.current,
+        groundAt: (gx, gz, y) => groundHeightAt(gx, gz, y + 0.3), waterAt: waterSurfaceAt, slide: slideHorse,
       });
     }
     const phonePickup = phonePickupRef.current;

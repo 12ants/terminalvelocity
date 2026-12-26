@@ -147,6 +147,7 @@ src/
                          spawnable sedan, helicopter and airplane (gta*.ts)
     player/              the pill (the walker, drawn as the boxman), ball and blob forms,
                          climbing, swimming, stamina and its save
+    wildlife/            gulls, deer and foxes
     quests/              bonfire camp, phone, phone pickup
     combat/              enemies, weapons, health and damage to props and vehicles
     places/              the abandoned stations, shops and diners round the player, played in
