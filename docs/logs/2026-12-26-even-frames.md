@@ -65,5 +65,5 @@ A map drawn ahead and one drawn whole from the same place gave the same picture 
 
 ## Checks
 
-With main of today merged in: lint and type check clean, Vitest 434 files, 4,863 passed and 3
+With main of today merged in: lint and type check clean, Vitest 434 files, 4,864 passed and 3
 skipped, the `@lean` browser tests 12 passed. The full Playwright suite was not run.
