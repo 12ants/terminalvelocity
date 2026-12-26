@@ -33,7 +33,7 @@ export const DRAW_CASES: readonly DrawCase[] = [
   { label: 'without ground', hides: startsWith('world:ground', 'world:landuse', 'world:grass', 'world:pitch') },
   { label: 'without water', hides: startsWith('world:water') },
   { label: 'without buildings', hides: startsWith('world:building', 'world:skyline', 'world:facade', 'world:landmark') },
-  { label: 'without trees, lamps and props', hides: startsWith('world:tree', 'world:near-trees', 'world:far-trees', 'world:root-shade', 'world:undergrowth', 'world:street', 'world:prop', 'world:traffic', 'world:bus', 'world:parked', 'world:no-signs', 'world:neon', 'world:ad-', 'world:light') },
+  { label: 'without trees, lamps and props', hides: startsWith('world:tree', 'world:near-trees', 'world:far-trees', 'world:root-shade', 'world:wood-shade', 'world:undergrowth', 'world:street', 'world:prop', 'world:traffic', 'world:bus', 'world:parked', 'world:no-signs', 'world:neon', 'world:ad-', 'world:light') },
   { label: 'without sky', hides: startsWith('world:sky-') },
 ];
 
