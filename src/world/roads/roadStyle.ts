@@ -1059,7 +1059,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${GROUND_LOOK_GLSL}${WET_PARS_GLS
     // this large and this flat.
     vec3 viewDirection = normalize(cameraPosition - vWorldPosition);
     float grazing = pow(1.0 - clamp(dot(viewDirection, cambered), 0.0, 1.0), 5.0);
-    color += uSkyColor * uAmbientIntensity * grazing * 0.025 * uWear * (1.0 - uInTunnel);
+    color += uSkyColor * uAmbientIntensity * grazing * 0.025 * uWear * (1.0 - uInTunnel) * (1.0 - wetness * uWetness);
     if (wetness > 0.0) color += wetness * wetShine(vWorldPosition, cambered, viewDirection, mix(uWetGloss, ${WET_GLOSS.soil.toFixed(2)}, grown), puddle, shadowMask);
 
     // A deck writes depth (see getOrCreateRoadMaterial's 'elevated' variant), and a depth

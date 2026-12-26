@@ -27,7 +27,7 @@ export const WET_UNIFORMS = {
   uWetZenith: { value: new THREE.Color(0, 0, 0) },
   uWetSun: { value: new THREE.Color(0, 0, 0) },
   uWetSunDirection: { value: new THREE.Vector3(0, 1, 0) },
-  /** 1 at a low quality: no puddles, and the lamps looked up once. The very uniform that
+  /** 1 at a low quality: no rings in the puddles, and the lamps looked up once. The very uniform that
    * leaves the highlights off there, so the two always go together. */
   uWetPlain: MATTE_UNIFORMS.uMatteShading,
   /** 0 none falling .. 1 pouring (Weather.rain): what makes the rings. */
@@ -178,9 +178,9 @@ export const WET_PARS_GLSL = `${WET_SURFACE_GLSL}${RAIN_RINGS_GLSL}
   uniform vec3 uWetSun;
   uniform vec3 uWetSunDirection;
 
-  /** 1 where water stands, 0 where it has run off. They shrink from their edges in as it dries. */
+  /** 1 where water stands, 0 where it has run off. At a low quality too: a wet street mirrors
+   * nothing but these. They shrink from their edges in as it dries. */
   float wetPuddle(vec2 worldXZ) {
-    if (uWetPlain > 0.5) return 0.0;
     float hollow = wetNoise(worldXZ * 0.19) * 0.62 + wetNoise(worldXZ * 0.71 + 9.0) * 0.38;
     float edge = mix(0.95, 0.63, uWetness);
     return smoothstep(edge, edge + 0.1, hollow);
@@ -202,7 +202,8 @@ export const WET_PARS_GLSL = `${WET_SURFACE_GLSL}${RAIN_RINGS_GLSL}
     return pool * bright * bright * level;
   }
 
-  /** Light a wet surface mirrors to the eye, on top of what it scatters. 'toEye' is of unit
+  /** Light standing water mirrors to the eye, on top of what the surface scatters, and drops
+   * landing on any of it. What is wet between the puddles is dark and mirrors nothing. 'toEye' is of unit
    * length, and 'sunMask' 1 out of the shade. */
   vec3 wetShine(vec3 worldPosition, vec3 worldNormal, vec3 toEye, float gloss, float puddle, float sunMask) {
     vec3 normal = normalize(mix(worldNormal, vec3(0.0, 1.0, 0.0), puddle));
@@ -216,16 +217,17 @@ export const WET_PARS_GLSL = `${WET_SURFACE_GLSL}${RAIN_RINGS_GLSL}
         normal = normalize(normal + vec3(rings.x, 0.0, rings.y) * 0.22);
       }
     }
+    // White water, not a reflection, so it is seen between the puddles as well.
+    vec3 splash = (uWetHorizon * 0.4 + uWetZenith * 0.2) * rings.z * uWetness * min(gloss, 1.0);
+    if (puddle <= 0.0) return splash;
     vec3 bounced = reflect(-toEye, normal);
     bounced.y = max(bounced.y, 0.015);
     float grazing = 1.0 - clamp(dot(toEye, normal), 0.0, 1.0);
     float mirror = 0.03 + 0.97 * pow(grazing, 5.0);
     float fresnel = 0.03 + 0.97 * pow(grazing, 5.0 - 2.0 * max(gloss - 1.0, 0.0));
-    float film = uWetness * min(gloss * mix(0.45, 1.0, puddle), 1.0);
     vec3 shine = mix(uWetHorizon, uWetZenith, pow(min(bounced.y, 1.0), 0.55)) * fresnel * ${glslFloat(SKY_SEEN)};
-    // The low sun laid along the street: a broad smear on the film, a hard glint in a puddle.
     float toSun = max(dot(normalize(bounced), uWetSunDirection), 0.0);
-    shine += uWetSun * sunMask * fresnel * mix(pow(toSun, 24.0) * 0.5, pow(toSun, 220.0) * 4.0, puddle);
+    shine += uWetSun * sunMask * fresnel * pow(toSun, 220.0) * 4.0;
     if (uLampPoolIntensity > 0.0 && uLampMapRect.z > 0.0) {
       // By the plain falloff: with a road's, a street under its lamps was one milky sheet.
       vec3 lamps = uWetPlain > 0.5
@@ -236,7 +238,6 @@ export const WET_PARS_GLSL = `${WET_SURFACE_GLSL}${RAIN_RINGS_GLSL}
     // The slope alone hardly shows under a closed sky, the same all over: lit on one side.
     // Held in, or a lamp's bright reflection is peppered black with them.
     shine *= clamp(1.0 + rings.x + rings.y, 0.6, 1.8);
-    shine += (uWetHorizon * 0.4 + uWetZenith * 0.2) * rings.z;
-    return shine * film;
+    return shine * uWetness * min(gloss, 1.0) * puddle + splash;
   }
 `;
