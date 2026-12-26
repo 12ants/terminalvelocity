@@ -48,6 +48,25 @@ export function patchUnlitLights(chunk: string): { chunk: string; found: number 
   };
 }
 
+/** Where three's functions for a point's and a spotlight's reach begin their work. */
+const REACH = /(void get(?:Point|Spot)LightInfo\(\s*const in \w+ (\w+),[^)]*\) \{)/g;
+export const REACH_SITES = 2;
+
+/**
+ * The chunk with a light that is out passed over before its reach is worked out, and how many
+ * places it found. Four spotlights are in the scene by day too (nightLights.ts), all out: this
+ * leaves a comparison of each at a lit pixel. Told by the colour, which is black then.
+ */
+export function patchLightReach(chunk: string): { chunk: string; found: number } {
+  let found = 0;
+  const patched = chunk.replace(REACH, (_whole, head: string, name: string) => {
+    found += 1;
+    return `${head}
+    if ( ${name}.color == vec3( 0.0 ) ) { light.color = vec3( 0.0 ); light.direction = vec3( 0.0, 1.0, 0.0 ); light.visible = false; return; }`;
+  });
+  return found === REACH_SITES ? { chunk: patched, found } : { chunk, found };
+}
+
 let installed = false;
 
 /** Patches THREE.ShaderChunk in place, once, before the first lit program is compiled. */
@@ -59,4 +78,9 @@ export function installUnlitLights(): void {
     console.warn(`unlitLights: expected ${DIRECT_LIGHT_SITES} lights shaded in three's chunk, found ${found}; every light is shaded everywhere.`);
   }
   THREE.ShaderChunk.lights_fragment_begin = chunk;
+  const reach = patchLightReach(THREE.ShaderChunk.lights_pars_begin);
+  if (reach.found !== REACH_SITES) {
+    console.warn(`unlitLights: expected ${REACH_SITES} light reaches in three's chunk, found ${reach.found}; lights that are out are worked out everywhere.`);
+  }
+  THREE.ShaderChunk.lights_pars_begin = reach.chunk;
 }

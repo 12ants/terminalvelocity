@@ -102,6 +102,20 @@ describe('createRenderBudget', () => {
     expect(steps).toBeLessThan(22);
   });
 
+  it('as a floor remembers a level it cannot hold, though the one under it does', () => {
+    const budget = createRenderBudget();
+    let tries = 0;
+    for (let seconds = 0; seconds < 300;) {
+      const before = budget.getScale();
+      const dt = dtFor(before === 1 ? 9 : 20);
+      if (budget.sample(dt, 'floor') && before < 1 && budget.getScale() === 1) tries += 1;
+      seconds += dt;
+    }
+    // Ten when the step before it, which holds, cleared the way.
+    expect(tries).toBeGreaterThan(1);
+    expect(tries).toBeLessThan(8);
+  });
+
   it('forgets a failed try once a step up has held', () => {
     const budget = createRenderBudget();
     const run = (fps: number, seconds: number) => {

@@ -9,6 +9,7 @@ import { createPostPipeline } from '@/world/render/postEffects';
 function fakeRenderer({ halfFloat = true } = {}) {
   let target: THREE.WebGLRenderTarget | null = null;
   const draws: Array<{ scene: THREE.Scene; target: THREE.WebGLRenderTarget | null; material?: THREE.Material }> = [];
+  const compiled: Array<{ material: THREE.Material; target: THREE.WebGLRenderTarget | null }> = [];
   const discarded: Array<[THREE.WebGLRenderTarget | null, number[]]> = [];
   const info = { autoReset: true, resets: 0, reset() { this.resets += 1; } };
   const renderer = {
@@ -18,6 +19,7 @@ function fakeRenderer({ halfFloat = true } = {}) {
     getRenderTarget: () => target,
     getContext: () => ({ FRAMEBUFFER: 0x8d40, invalidateFramebuffer: (_target: number, attachments: number[]) => { discarded.push([target, attachments]); } }),
     setRenderTarget: (next: THREE.WebGLRenderTarget | null) => { target = next; },
+    compile: (scene: THREE.Scene) => { compiled.push({ material: (scene.children[0] as THREE.Mesh).material as THREE.Material, target }); },
     render: (scene: THREE.Scene) => {
       // Each render() of the frame must leave the counters alone, or the diagnostics see
       // only the last full-screen pass.
@@ -26,7 +28,7 @@ function fakeRenderer({ halfFloat = true } = {}) {
       draws.push({ scene, target, material: mesh?.material as THREE.Material | undefined });
     },
   };
-  return { renderer: renderer as unknown as Parameters<typeof createPostPipeline>[0], draws, info, discarded, current: () => target };
+  return { renderer: renderer as unknown as Parameters<typeof createPostPipeline>[0], draws, compiled, info, discarded, current: () => target };
 }
 
 const NOTHING_ON: PostEffects = { grade: 'neutral', bloom: false, filmGrain: false, chromaticAberration: false };
@@ -79,6 +81,20 @@ describe('the post pass', () => {
     expect(chain.every((target) => target.depthBuffer === false)).toBe(true);
     expect([chain[0].width, chain[0].height]).toEqual([200, 112]);
     expect([chain[3].width, chain[3].height]).toEqual([25, 14]);
+  });
+
+  it('has the programs of a bloom the frame rate keeps off, before it is first drawn', () => {
+    const { renderer, draws, compiled, current } = fakeRenderer();
+    const pipeline = createPostPipeline(renderer);
+    pipeline.configure({ ...NOTHING_ON, filmGrain: true }, 'off');
+    pipeline.prepare({ ...NOTHING_ON, bloom: true });
+    expect(compiled).toHaveLength(3);
+    expect(compiled.every(({ target }) => target?.texture.type === THREE.HalfFloatType)).toBe(true);
+    expect(current()).toBeNull();
+    pipeline.configure({ ...NOTHING_ON, bloom: true }, 'off');
+    pipeline.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
+    const drawn = new Set(draws.filter(({ target }) => target && target.width < 800).map(({ material }) => material));
+    expect(drawn).toEqual(new Set(compiled.map(({ material }) => material)));
   });
 
   it('compiles against the scene target while active, and against the screen otherwise', () => {

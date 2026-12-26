@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { DIRECT_LIGHT_SITES, patchUnlitLights } from '@/world/render/unlitLights';
+import { DIRECT_LIGHT_SITES, patchLightReach, patchUnlitLights, REACH_SITES } from '@/world/render/unlitLights';
 
 describe('unlit lights', () => {
   it('puts the point and spot lights of the installed three.js behind their reach, not the sun', async () => {
@@ -19,6 +19,16 @@ describe('unlit lights', () => {
     expect(spots).toMatch(/if \( directLight\.visible \) \{ directLight\.color \*= [^;]+; RE_Direct\([^;]+; \}/);
     expect(suns).toContain('RE_Direct(');
     expect(suns).not.toContain('if ( directLight.visible ) RE_Direct(');
+  });
+
+  it('passes over a point or a spot light that is out before working out its reach', async () => {
+    const { ShaderChunk } = await import('three/src/renderers/shaders/ShaderChunk.js');
+    const { chunk, found } = patchLightReach(ShaderChunk.lights_pars_begin as string);
+    expect(found).toBe(REACH_SITES);
+    for (const light of ['pointLight', 'spotLight']) {
+      expect(chunk).toMatch(new RegExp(`out IncidentLight light \\) \\{\\s*if \\( ${light}\\.color == vec3\\( 0\\.0 \\) \\) \\{[^}]+return; \\}\\s*vec3 lVector`));
+    }
+    expect(patchLightReach('void main() {}')).toEqual({ chunk: 'void main() {}', found: 0 });
   });
 
   it('leaves a chunk it does not know as it is', () => {

@@ -238,7 +238,7 @@ void main() {
 const DEPTH_AND_STENCIL = [0x821a];
 
 type PostRenderer = Pick<THREE.WebGLRenderer,
-  'render' | 'getContext' | 'setRenderTarget' | 'getRenderTarget' | 'getDrawingBufferSize' | 'info'> & {
+  'render' | 'compile' | 'getContext' | 'setRenderTarget' | 'getRenderTarget' | 'getDrawingBufferSize' | 'info'> & {
   extensions: Pick<THREE.WebGLExtensions, 'has'>;
 };
 
@@ -281,6 +281,10 @@ export interface PostPipeline {
    * against the screen would be compiled again on the first frame that draws it.
    */
   withSceneTarget(compile: () => void): void;
+  /** Compiles what `effects` are drawn with, though they are not drawn yet: the frame rate may
+   * keep the bloom off at first (budgetedPostPass), and its three programs were then compiled
+   * in one frame of play, the picture waiting, when it came back. */
+  prepare(effects: PostEffects): void;
   dispose(): void;
 }
 
@@ -477,6 +481,23 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
       try {
         compile();
       } finally {
+        renderer.setRenderTarget(previous);
+      }
+    },
+    prepare(wanted) {
+      if (!supported) return;
+      const materials = [...(wanted.bloom ? [prefilter, downsample, upsample] : []), ...(wanted.chromaticAberration ? [lens] : [])];
+      const drawn = quad.material;
+      const previous = renderer.getRenderTarget();
+      // One of theirs: the target's format is part of the program.
+      renderer.setRenderTarget(lensTarget);
+      try {
+        for (const material of materials) {
+          quad.material = material;
+          renderer.compile(quadScene, quadCamera);
+        }
+      } finally {
+        quad.material = drawn;
         renderer.setRenderTarget(previous);
       }
     },
