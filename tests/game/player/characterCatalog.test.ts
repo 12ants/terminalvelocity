@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { CHARACTER_IDS, CHARACTERS, DEFAULT_CHARACTER, isCharacterId } from '@/game/player/characterCatalog';
+import { CHARACTER_IDS, CHARACTERS, DEFAULT_CHARACTER, isCharacterId, isMainCharacter } from '@/game/player/characterCatalog';
 
 interface GltfJson {
   nodes: Array<{ name?: string; children?: number[]; mesh?: number; skin?: number }>;
@@ -34,11 +34,19 @@ function skeletonOf(gltf: GltfJson) {
 }
 
 describe('characterCatalog', () => {
-  it('lists the boxman first and as the default, each id once, each with a label', () => {
-    expect(CHARACTER_IDS[0]).toBe('boxman');
-    expect(DEFAULT_CHARACTER).toBe('diver');
+  it('lists the main characters first, one of them the default, each id once, each with a label', () => {
+    expect(CHARACTER_IDS.slice(0, 4)).toEqual(['maja', 'elias', 'signe', 'amir']);
+    expect(DEFAULT_CHARACTER).toBe('maja');
+    for (const id of CHARACTER_IDS) expect(Boolean(CHARACTERS[id].about)).toBe(isMainCharacter(id));
     expect(new Set(CHARACTER_IDS).size).toBe(CHARACTER_IDS.length);
     for (const id of CHARACTER_IDS) expect(CHARACTERS[id].label).not.toBe('');
+  });
+
+  it('has a picture of every one (scripts/photograph-characters.mjs)', () => {
+    for (const id of CHARACTER_IDS) {
+      expect(CHARACTERS[id].picture).toContain(`${id}.webp`);
+      expect(existsSync(`${ASSETS}/../images/characters/${id}.webp`)).toBe(true);
+    }
   });
 
   it('knows its own ids and nothing else', () => {

@@ -16,9 +16,8 @@ Ordered roughly by what a room of friends would ask for first.
   winnebagos are drawn as their models (static: no spinning rotors, wheels, doors). The
   walking-pace car, bus, train and horse are still tinted boxes, so a rider looks like a box
   too: the horse's gait and the rider's pose would both follow from its speed.
-- **Character choice and pose.** A remote walker is always the default boxman, with idle,
-  run and sprint picked from its speed: not the character the player chose, and no jump,
-  climb, swim, ball or blob form.
+- **Pose.** A remote walker wears the character its player chose (since 2026-12-26), with idle,
+  run and sprint picked from its speed: no jump, climb, swim, ball or blob form.
 - **Passenger polish.** A passenger cannot fire from the seat. Doors do not open and the
   seated body does not lean with the vehicle's tilt. Only a driven vehicle can be boarded: a
   peer's parked one cannot be taken, by seat or by wheel.

@@ -1736,6 +1736,8 @@ export default function App() {
       {onTitle && activeOverlay !== 'world' && !titleMapOpen ? (
         <TitleScreen
           ready={openingHeld || worldShown}
+          character={settings.character}
+          onCharacter={chooseCharacter}
           onNewGame={startNewGame}
           saveSlots={saveSlots}
           onLoadGame={loadGame}

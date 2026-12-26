@@ -344,6 +344,12 @@ function showTitle() {
   atTitle = true;
 }
 
+/** NEW GAME, with the character it offers. */
+function startNewGame() {
+  fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start game' }));
+}
+
 function render(page: Parameters<typeof renderPage>[0]) {
   const app = renderPage(page);
   if (atTitle) return app;
@@ -351,7 +357,7 @@ function render(page: Parameters<typeof renderPage>[0]) {
   // ends behind it leaves it.
   const saved = [STAMINA_SAVE_STORAGE_KEY, INVENTORY_SAVE_STORAGE_KEY, STORY_ENGINE_STORAGE_KEY].some((key) => localStorage.getItem(key));
   const newGame = screen.queryByRole('button', { name: 'New game' });
-  if (newGame && !saved) fireEvent.click(newGame);
+  if (newGame && !saved) startNewGame();
   else if (newGame) act(() => { captured.onOpeningHold?.(true); captured.onOpeningHold?.(false); });
   return app;
 }
@@ -411,7 +417,7 @@ describe('App', () => {
     expect(shown).toEqual(['New game', 'Load game', 'Map', 'Multiplayer', 'Settings']);
     // No bus, no film, until NEW GAME asks the runtime for them.
     expect(runtime.startOpeningRide).not.toHaveBeenCalled();
-    fireEvent.click(within(title).getByRole('button', { name: 'New game' }));
+    startNewGame();
     expect(runtime.startOpeningRide).toHaveBeenCalledTimes(1);
     // The one runtime, with the one world in it.
     expect(createTerminalVelocityRuntime).toHaveBeenCalledTimes(1);
@@ -432,7 +438,7 @@ describe('App', () => {
       render(<App />);
       showWorld();
       runtime.startOpeningRide.mockReturnValueOnce(true);
-      fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+      startNewGame();
       const veil = screen.getByTestId('opening-veil');
       expect(veil).not.toHaveClass('is-lifted');
       act(() => { vi.advanceTimersByTime(10_000); });
@@ -448,18 +454,44 @@ describe('App', () => {
     showTitle();
     render(<App />);
     runtime.startOpeningRide.mockReturnValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
-    expect(screen.getByRole('navigation', { name: 'Title' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    startNewGame();
+    fireEvent.click(screen.getByRole('button', { name: 'Start game' }));
     expect(runtime.startOpeningRide).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Choose your character' })).not.toBeInTheDocument();
+  });
+
+  it('asks who to be before a new game, and starts as the one chosen', () => {
+    showTitle();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    const picker = screen.getByRole('navigation', { name: 'Choose your character' });
+    expect(within(picker).getByRole('button', { name: 'Maja' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(picker).getByRole('button', { name: 'Signe' }));
+    expect(runtime.setCharacter).toHaveBeenLastCalledWith('signe');
+    expect(runtime.startOpeningRide).not.toHaveBeenCalled();
+    fireEvent.click(within(picker).getByRole('button', { name: 'Start game' }));
+    expect(runtime.startOpeningRide).toHaveBeenCalledTimes(1);
+    expect(runtime.setCharacter).toHaveBeenLastCalledWith('signe');
+  });
+
+  it('goes back from the characters with nothing started, and shows the other looks on asking', () => {
+    showTitle();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    expect(screen.queryByRole('button', { name: 'Janitor' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Other looks' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Janitor' }));
+    expect(runtime.setCharacter).toHaveBeenLastCalledWith('janitor');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('navigation', { name: 'Title' })).toBeInTheDocument();
+    expect(runtime.startOpeningRide).not.toHaveBeenCalled();
   });
 
   it('holds the view still behind the title screen, and lets it go with NEW GAME', () => {
     showTitle();
     render(<App />);
     expect(runtime.setTitleShown).toHaveBeenLastCalledWith(true);
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    startNewGame();
     expect(runtime.setTitleShown).toHaveBeenLastCalledWith(false);
   });
 
@@ -468,7 +500,7 @@ describe('App', () => {
     render(<App />);
     holdFilm();
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(true);
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    startNewGame();
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(false);
   });
 
@@ -561,7 +593,7 @@ describe('App', () => {
       holdFilm();
       act(() => { vi.advanceTimersByTime(12_000); });
       expect(screen.queryByRole('button', { name: /wake up/i })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+      startNewGame();
       act(() => { vi.advanceTimersByTime(12_000); });
       expect(screen.getByRole('button', { name: /wake up/i })).toBeInTheDocument();
     } finally {
@@ -582,7 +614,7 @@ describe('App', () => {
     holdFilm();
     expect(document.querySelector('.world-curtain')).toBeNull();
     expect(screen.getByTestId('title-backdrop')).not.toHaveClass('is-gone');
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    startNewGame();
     expect(screen.getByTestId('title-backdrop')).toHaveClass('is-gone');
   });
 
@@ -687,7 +719,7 @@ describe('App', () => {
     showTitle();
     render(<App />);
     expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    startNewGame();
     expect(screen.queryByRole('navigation', { name: 'New game' })).not.toBeInTheDocument();
     expect(localStorage.getItem(STAMINA_SAVE_STORAGE_KEY)).toBeNull();
     expect(JSON.parse(localStorage.getItem(USER_SETTINGS_STORAGE_KEY) ?? '{}').showSmsToast).toBe(true);
@@ -1498,7 +1530,7 @@ describe('App', () => {
     saveInventory(localStorage, [{ item: 'crowbar', count: 1 }, { item: 'pistol', count: 1 }, ...Array(10).fill(null)]);
     showTitle();
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    startNewGame();
     expect(localStorage.getItem(INVENTORY_SAVE_STORAGE_KEY)).toBeNull();
     expect(runtime.resetProgress).toHaveBeenCalledTimes(1);
     // Nor written back as the page goes.
@@ -1510,7 +1542,7 @@ describe('App', () => {
     saveInventory(localStorage, newGameInventory());
     showTitle();
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: 'New game' }));
+    startNewGame();
     // The save as it was, not erased.
     expect(runtime.resetProgress).not.toHaveBeenCalled();
     expect(localStorage.getItem(INVENTORY_SAVE_STORAGE_KEY)).not.toBeNull();

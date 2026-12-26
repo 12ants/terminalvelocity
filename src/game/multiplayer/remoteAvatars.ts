@@ -1,5 +1,5 @@
 /**
- * The other players in the room, drawn: the boxman on foot, their real vehicle when they
+ * The other players in the room, drawn: the body they chose on foot, their real vehicle when they
  * drive one, their name over them, and their vehicle left standing when they get out.
  *
  * A vehicle is its own thing here, not a part of its driver: it is drawn from the driver's
@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { loadBoxmanModel, type BoxmanModel } from '@/game/player/boxmanModel';
+import { CHARACTERS, DEFAULT_CHARACTER, type CharacterId } from '@/game/player/characterCatalog';
 import { BUS_DIMENSIONS, BUS_SCALE } from '@/game/vehicles/busGeometry';
 import { GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import { instantiateGtaVehicleScene, readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
@@ -241,6 +242,8 @@ interface Avatar {
   /** The placeholder pill, swapped for the boxman once it loads. */
   pill: THREE.Mesh;
   boxman: BoxmanModel | null;
+  /** The body last asked for: a load that lands after another choice is thrown away. */
+  character: CharacterId | null;
   /** The vehicle the body is in; a child of `root`, so it moves with the sample. */
   drive: Slot;
   /** The vehicle left standing; its own root, at its own pose. */
@@ -271,7 +274,7 @@ export class RemoteAvatars {
   private readonly sample: Omit<Snapshot, 't'> = { x: 0, y: 0, z: 0, h: 0 };
 
   constructor(
-    private readonly loadBody: () => Promise<BoxmanModel> = () => loadBoxmanModel(),
+    private readonly loadBody: (character: CharacterId) => Promise<BoxmanModel> = (character) => loadBoxmanModel(CHARACTERS[character].url),
     private readonly loadVehicle: (kind: string, variant: number | null) => Promise<LoadedVehicle | null> = loadVehicleScene,
   ) {
     this.group.name = 'remote-players';
@@ -300,6 +303,10 @@ export class RemoteAvatars {
         avatar.parkRoot.visible = false;
         continue;
       }
+      // Not before the first state, which is what says who they are: a body fetched on the
+      // way in would be the default, then thrown away.
+      const character = peer.character ?? DEFAULT_CHARACTER;
+      if (avatar.character !== character) this.wear(avatar, character);
       avatar.root.visible = true;
       this.drawParked(avatar, peer, now);
       if (peer.seat) {
@@ -357,25 +364,34 @@ export class RemoteAvatars {
     parkRoot.visible = false;
     this.group.add(root, parkRoot);
     const avatar: Avatar = {
-      id: peer.id, root, label, name: peer.name, color, pill, boxman: null,
+      id: peer.id, root, label, name: peer.name, color, pill, boxman: null, character: null,
       drive: { parent: root, node: null, key: null, boxOwned: false },
       park: { parent: parkRoot, node: null, key: null, boxOwned: false },
       parkRoot, models: new Map(),
       lastX: NaN, lastZ: NaN, disposed: false,
     };
     this.avatars.set(peer.id, avatar);
-    this.loadBody().then((boxman) => {
-      if (avatar.disposed) {
+    return avatar;
+  }
+
+  /** Puts `character` on the avatar; what it wears stays on until the new body is here. */
+  private wear(avatar: Avatar, character: CharacterId): void {
+    avatar.character = character;
+    this.loadBody(character).then((boxman) => {
+      if (avatar.disposed || avatar.character !== character) {
         boxman.dispose();
         return;
+      }
+      if (avatar.boxman) {
+        avatar.boxman.group.removeFromParent();
+        avatar.boxman.dispose();
       }
       avatar.boxman = boxman;
       avatar.root.add(boxman.group);
       avatar.pill.visible = false;
     }, () => {
-      // The pill stays: a peer drawn as a capsule is still a peer you can see.
+      // The pill, or the last body, stays: a peer drawn as either is still one you can see.
     });
-    return avatar;
   }
 
   private rename(avatar: Avatar, name: string): void {

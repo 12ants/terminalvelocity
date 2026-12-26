@@ -12,7 +12,10 @@ Part of the [progress folder](README.md).
   spawns (30% share, cap 2 live, 150 HP, 24 dmg, walks from afar and sprints with axe raised
   inside 14 m), drawn with pooled `SkeletonUtils.clone` instances driven purely from the
   clock ([log](../logs/2026-12-07-vehicles-dude-bearman.md)).
-- **The diver is the default body** (2026-12-05). The ambient parked cars seat the walker
+- **Four main characters** (2026-12-26): Maja (the default), Elias, Signe and Amir, built by
+  `scripts/build-main-characters.mjs`, chosen before a new game and seen by the others in a room
+  ([log](../logs/2026-12-26-main-characters.md)).
+- **The diver was the default body** (2026-12-05 to 2026-12-26). The ambient parked cars seat the walker
   under their roof (the seat was 0.42 m too high in a hatchback, measured) and draw their
   unlit, see-through and spec-gloss bodies as lit solid paint
   (`logs/2026-12-05-reveal-fade-balanced-default-diver.md`).

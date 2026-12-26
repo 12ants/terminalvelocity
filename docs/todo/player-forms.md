@@ -30,7 +30,6 @@ See `docs/logs/2026-12-05-character-chooser.md`.
 - The janitor and the T-shirt man have no usable rig of their own, so their joints were
   placed by hand from renders and their weights are geometric. They bend a little less
   cleanly at the shoulder and hip than the four rigged bodies.
-- No preview: the menu lists names. A turntable of each body would want an offscreen
-  render.
+- The main characters differ only in looks: no stats, skills or dialogue of their own.
 - No e2e covers the swap in the running game; the unit tests check the baked files' bones
   and clips and the menu, and the bodies were checked by render.

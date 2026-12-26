@@ -4,13 +4,14 @@ import type { RemotePeer } from '@/game/multiplayer/multiplayerClient';
 import { peerColor, RemoteAvatars, type LoadedVehicle } from '@/game/multiplayer/remoteAvatars';
 import { INTERPOLATION_DELAY_MS, SnapshotBuffer } from '@/game/multiplayer/snapshotBuffer';
 import type { BoxmanModel } from '@/game/player/boxmanModel';
+import { DEFAULT_CHARACTER } from '@/game/player/characterCatalog';
 
 function peer(id: string, mode = 'foot', kind: string | null = null): RemotePeer {
   const buffer = new SnapshotBuffer();
   buffer.push({ t: 0, x: 10, y: 2, z: -5, h: 1 });
   return {
     id, name: `P${id}`, mode, kind, lng: null, lat: null, buffer,
-    variant: null, parked: new SnapshotBuffer(), parkedKind: null, parkedVariant: null, seat: null,
+    variant: null, parked: new SnapshotBuffer(), parkedKind: null, parkedVariant: null, seat: null, character: null,
   };
 }
 
@@ -36,6 +37,25 @@ describe('RemoteAvatars', () => {
     const [drawn] = avatars.snapshot();
     expect(drawn).toMatchObject({ id: 'p1', name: 'Pp1', visible: true, x: 10, y: 2, z: -5 });
     expect(avatars.group.children[0].rotation.y).toBe(1);
+  });
+
+  it('puts on the body each peer says it wears, the default for one that does not, and swaps it', async () => {
+    const body = () => ({ group: new THREE.Group(), play: vi.fn(), update: vi.fn(), dispose: vi.fn() }) as unknown as BoxmanModel;
+    const made: Record<string, BoxmanModel> = {};
+    const avatars = new RemoteAvatars((id) => { made[id] = body(); return Promise.resolve(made[id]); }, noVehicle);
+    const [quiet, signe] = [peer('p1'), { ...peer('p2'), character: 'signe' as const }];
+    const peers = new Map<string, RemotePeer>([['p1', quiet], ['p2', signe]]);
+    avatars.update(peers, INTERPOLATION_DELAY_MS, 0);
+    await settle();
+    expect(Object.keys(made)).toEqual([DEFAULT_CHARACTER, 'signe']);
+    expect(avatars.group.children.some((root) => root.children.includes(made.signe.group))).toBe(true);
+    peers.set('p2', { ...signe, character: 'amir' });
+    avatars.update(peers, INTERPOLATION_DELAY_MS, 0);
+    await settle();
+    expect(made.signe.dispose).toHaveBeenCalledTimes(1);
+    expect(made.signe.group.parent).toBeNull();
+    expect(made.amir.group.parent).not.toBeNull();
+    avatars.dispose();
   });
 
   const loaded = (): LoadedVehicle => ({ scene: new THREE.Group(), driver: { x: 0.4, y: 0.7, z: 0.2 }, length: 4.2 });
