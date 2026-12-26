@@ -384,6 +384,8 @@ const TREE_TITLES: Record<string, string> = {
 const ROOT_SIDES = 6;
 /** Metres the patch reaches past the trunk's foot, and the crown's part in it. */
 const ROOT_REACH = { least: 0.45, perCrown: 0.3, most: 1.7 } as const;
+/** The same in a wood, where the patch is the tree's whole shadow and has to seat it. */
+const WOOD_SHADE_REACH = { least: 0.6, perCrown: 0.45, most: 2.4 } as const;
 /** Lifted clear of the triangle it lies on, metres: the pull does the rest. */
 const ROOT_LIFT = 0.015;
 
@@ -408,12 +410,51 @@ function createRootShade(): THREE.BufferGeometry {
 }
 
 export const ROOT_SHADE_NAME = 'world:root-shade';
+export const WOOD_SHADE_NAME = 'world:wood-shade';
+
+/** How far a wood's patch may be drawn out away from the light, over its own reach. */
+const WOOD_SHADE_STRETCH = 1.6;
+/** Away from the light over the ground, as long as the patches are drawn out. One for every
+ * world: it is the sky's, and the material it goes to is made once. */
+const woodShadeAway = { value: new THREE.Vector2() };
+
+/** Turns the woods' patches away from the key light: long under a low one, short under a high
+ * one and round under a closed sky. */
+export function setWoodShadeLight(toLight: THREE.Vector3, cloudCover = 0): void {
+  const flat = Math.hypot(toLight.x, toLight.z);
+  if (flat < 1e-3) {
+    woodShadeAway.value.set(0, 0);
+    return;
+  }
+  const long = Math.min(WOOD_SHADE_STRETCH, flat / Math.max(0.1, toLight.y)) * (1 - Math.min(1, cloudCover));
+  woodShadeAway.value.set(-toLight.x / flat, -toLight.z / flat).multiplyScalar(long);
+}
+
+/** Draws the half of each patch that lies away from the light further out. The patches stand
+ * unturned (createRootShadeInstances), so their own axes are the world's. */
+function stretchedFromLight<T extends THREE.Material>(material: T): T {
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
+    shader.uniforms.uWoodShadeAway = woodShadeAway;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec2 uWoodShadeAway;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float woodStretch = length(uWoodShadeAway);
+        if (woodStretch > 0.0) transformed.xz += uWoodShadeAway * max(0.0, dot(transformed.xz, uWoodShadeAway / woodStretch));`);
+  };
+  material.customProgramCacheKey = () => `${key()}|woodShade`;
+  return material;
+}
 export const UNDERGROWTH_NAME = 'world:undergrowth';
 
 export interface TreeMaterials {
   crown: THREE.Material;
   trunk: THREE.Material;
   roots: THREE.Material;
+  /** A wood's roots: the same patch, and all the shadow its trees throw. */
+  woodShade: THREE.Material;
   undergrowth: THREE.Material;
   far: THREE.Material;
   /** The far model of a tree dissolving into its detailed one. */
@@ -436,6 +477,9 @@ export function createTreeMaterials(): TreeMaterials {
     roots: applyGroundShadePull(new THREE.MeshBasicMaterial({
       color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.34, depthWrite: false,
     })),
+    woodShade: stretchedFromLight(applyGroundShadePull(new THREE.MeshBasicMaterial({
+      color: 0x0c0a06, vertexColors: true, transparent: true, opacity: 0.44, depthWrite: false,
+    }))),
     undergrowth: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
     far: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
     farFading: rainedOn(new THREE.MeshLambertMaterial({ vertexColors: true }), TREE_RAIN_SHINE),
@@ -513,6 +557,8 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
     // Takes no shadow, as the far trees take none: the shaded ones broke out in dots as the one
     // turned into the other.
     low.receiveShadow = false;
+    // Nor throws one: the patch at its roots is its shadow (createRootShadeInstances).
+    low.castShadow = false;
     placeSimpleTrees(low, stand);
   }
 
@@ -531,10 +577,14 @@ export function createTreeInstances(trees: readonly TreePlacement[], materials: 
   return group;
 }
 
-/** The shade round the roots of `trees`, as one draw for all of them. */
-export function createRootShadeInstances(trees: readonly TreePlacement[], material: THREE.Material): THREE.InstancedMesh {
+/**
+ * The shade round the roots of `trees`, as one draw for all of them. With `wood` they are a
+ * wood's, whose trees throw no shadow but this: hundreds of crowns in the shadow map, drawn
+ * again every few steps, came to a dark tangle on the ground.
+ */
+export function createRootShadeInstances(trees: readonly TreePlacement[], material: THREE.Material, wood = false): THREE.InstancedMesh {
   const roots = new THREE.InstancedMesh(createRootShade(), material, trees.length);
-  roots.name = ROOT_SHADE_NAME;
+  roots.name = wood ? WOOD_SHADE_NAME : ROOT_SHADE_NAME;
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const quaternion = new THREE.Quaternion();
@@ -542,12 +592,15 @@ export function createRootShadeInstances(trees: readonly TreePlacement[], materi
   const scale = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const slope = new THREE.Vector3();
+  const { least, perCrown, most } = wood ? WOOD_SHADE_REACH : ROOT_REACH;
   trees.forEach((tree, index) => {
-    const reach = tree.radius * 0.11 + Math.min(ROOT_REACH.most, ROOT_REACH.least + tree.radius * ROOT_REACH.perCrown);
-    scale.set(reach * (0.85 + 0.3 * treeHash(tree.tint, tree.yaw, 7)), 1, reach * (0.85 + 0.3 * treeHash(tree.tint, tree.yaw, 8)));
+    const reach = tree.radius * 0.11 + Math.min(most, least + tree.radius * perCrown);
+    const wide = reach * (0.85 + 0.3 * treeHash(tree.tint, tree.yaw, 7));
+    scale.set(wide, 1, wood ? wide : reach * (0.85 + 0.3 * treeHash(tree.tint, tree.yaw, 8)));
     position.set(tree.x, tree.y + ROOT_LIFT, tree.z);
     slope.set(-(tree.slopeX ?? 0), 1, -(tree.slopeZ ?? 0)).normalize();
-    quaternion.setFromUnitVectors(up, slope).multiply(spin.setFromAxisAngle(up, tree.yaw));
+    quaternion.setFromUnitVectors(up, slope);
+    if (!wood) quaternion.multiply(spin.setFromAxisAngle(up, tree.yaw));
     roots.setMatrixAt(index, matrix.compose(position, quaternion, scale));
   });
   return roots;

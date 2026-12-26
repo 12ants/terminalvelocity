@@ -34,6 +34,9 @@ const LONG_SHADOW = 4;
 /** Lift off the ground. No more than that: whatever is under it at the foot of the body is
  * darkened with the ground, and at 5 cm that was the shoes. The ground pull does the rest. */
 const SHADOW_LIFT = 0.015;
+/** The round shadow of a body with shadows off: how dark, its radius in the body's own, and
+ * how far over the ground, metres, the body is when the last of it has gone. */
+const CONTACT = { density: 0.45, size: 1.5, gone: 3 } as const;
 /** How wide the light is, as the soft edge sees it, metres. */
 const LIGHT_SIZE = 0.35;
 /** Where along a shadow the ground under it is asked for, as shares of its length: closer
@@ -83,6 +86,8 @@ export interface LightShadowCaster {
   groundAt?: (x: number, z: number) => number;
   /** The most shadows to draw, up to MAX_LIGHT_SHADOWS. */
   limit?: number;
+  /** Shadows are off: a small round one under the body (createContactShadow) and no other. */
+  contactOnly?: boolean;
   /** Only the lights marked `poolOnly`: the others have real lights casting real shadows. */
   poolOnly?: boolean;
 }
@@ -249,9 +254,6 @@ const FRAGMENT_SHADER = `
           + 0.075 * (outline(at, far, level) + outline(at, -far, level)
             + outline(at, vec2(far.x, -far.y), level) + outline(at, vec2(-far.x, far.y), level));
       }
-      // The ground close round the feet sees less light from anywhere: between two thin legs
-      // the outline alone left them standing a little off their shadow.
-      body = max(body, 0.8 * (1.0 - smoothstep(0.1, uHalfWidth * 2.2, length(vGround))));
     } else {
       // Distance to the line the shadow lies along, so it is round at both ends.
       float reach = uHalfWidth * mix(1.0, uSpread, along);
@@ -302,6 +304,87 @@ interface Decal {
   laid: { x: number; y: number; z: number; dirX: number; dirZ: number; length: number; width: number };
 }
 
+function createDecal(group: THREE.Group, index: number, silhouettes: BodySilhouettes | null): Decal {
+  const material = new THREE.ShaderMaterial({
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: withGroundSurfacePull(FRAGMENT_SHADER),
+    uniforms: {
+      uStrength: { value: 0 },
+      uLength: { value: 1 },
+      uClipped: { value: 0 },
+      uHalfWidth: { value: 0 },
+      uSpread: { value: 1 },
+      uHasOutline: { value: false },
+      uOutlines: { value: silhouettes?.texture ?? null },
+      uToTexture: { value: new THREE.Matrix4() },
+      uTile: { value: silhouettes?.tileRange(index, new THREE.Vector2()) ?? new THREE.Vector2() },
+      uSoft: { value: new THREE.Vector2() },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const mesh = new THREE.Mesh(shadowStrip(), material);
+  mesh.name = `${group.name}:${index}`;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  // After the roads, which blend and write no depth: see LAMP_HALO_RENDER_ORDER.
+  mesh.renderOrder = LAMP_HALO_RENDER_ORDER + 1;
+  mesh.visible = false;
+  mesh.matrixAutoUpdate = false;
+  group.add(mesh);
+  return { mesh, laid: { x: NaN, y: NaN, z: NaN, dirX: 0, dirZ: 0, length: 0, width: 0 } };
+}
+
+/** Lays a decal's strip over the ground from behind the body to past the shadow's end. */
+function lay(
+  { mesh, laid }: Decal,
+  shadow: Pick<LightShadow, 'dirX' | 'dirZ' | 'length'>,
+  from: LightShadowCaster,
+  back: number,
+  halfWidth: number,
+): void {
+  const length = shadow.length + back;
+  if (Math.hypot(from.x - laid.x, from.y - laid.y, from.z - laid.z) < DRAPE_STEP
+    && laid.dirX === shadow.dirX && laid.dirZ === shadow.dirZ
+    && Math.abs(laid.length - length) < DRAPE_STEP && laid.width === halfWidth) return;
+  Object.assign(laid, { x: from.x, y: from.y, z: from.z, dirX: shadow.dirX, dirZ: shadow.dirZ, length, width: halfWidth });
+  const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const uv = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute;
+  // From the ground under the body, which in the middle of a jump is not at its feet.
+  const under = from.groundAt ? from.groundAt(from.x, from.z) - from.y : 0;
+  let height = Number.isFinite(under) ? under : 0;
+  let previous = 0;
+  DRAPE.forEach((share, row) => {
+    const along = -back + (length + back) * share;
+    const x = shadow.dirX * along;
+    const z = shadow.dirZ * along;
+    if (from.groundAt) {
+      const ground = from.groundAt(from.x + x, from.z + z) - from.y;
+      const steepest = MAX_DRAPE_SLOPE * (row === 0 ? back : along - previous);
+      if (Number.isFinite(ground) && Math.abs(ground - height) <= Math.max(0.2, steepest)) height = ground;
+    }
+    previous = along;
+    for (const side of [-1, 1]) {
+      const corner = row * 2 + (side > 0 ? 1 : 0);
+      const across = side * halfWidth;
+      position.setXYZ(corner, x - shadow.dirZ * across, height + SHADOW_LIFT, z + shadow.dirX * across);
+      uv.setXY(corner, along, across);
+    }
+  });
+  position.needsUpdate = true;
+  uv.needsUpdate = true;
+  mesh.position.set(from.x, from.y, from.z);
+  // By hand: the world's layers have their transforms fixed where they stood when they
+  // went in (stillTransforms.ts), and every shadow lay unseen at the world's origin.
+  mesh.updateMatrix();
+  mesh.matrixWorldNeedsUpdate = true;
+}
+
 /** `silhouettes` outlives a batch, which goes with its street layer; without it every shadow
  * is a patch. */
 export function createLightShadows(
@@ -314,80 +397,7 @@ export function createLightShadows(
     return { group, setNight: () => {}, setCaster: () => {}, drawOutlines: () => {}, setDisabled: () => {} };
   }
 
-  const decals = Array.from({ length: MAX_LIGHT_SHADOWS }, (_, index): Decal => {
-    const material = new THREE.ShaderMaterial({
-      vertexShader: VERTEX_SHADER,
-      fragmentShader: withGroundSurfacePull(FRAGMENT_SHADER),
-      uniforms: {
-        uStrength: { value: 0 },
-        uLength: { value: 1 },
-        uClipped: { value: 0 },
-        uHalfWidth: { value: 0 },
-        uSpread: { value: 1 },
-        uHasOutline: { value: false },
-        uOutlines: { value: silhouettes?.texture ?? null },
-        uToTexture: { value: new THREE.Matrix4() },
-        uTile: { value: silhouettes?.tileRange(index, new THREE.Vector2()) ?? new THREE.Vector2() },
-        uSoft: { value: new THREE.Vector2() },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(shadowStrip(), material);
-    mesh.name = `world:light-shadows:${index}`;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.frustumCulled = false;
-    // After the roads, which blend and write no depth: see LAMP_HALO_RENDER_ORDER.
-    mesh.renderOrder = LAMP_HALO_RENDER_ORDER + 1;
-    mesh.visible = false;
-    mesh.matrixAutoUpdate = false;
-    group.add(mesh);
-    return { mesh, laid: { x: NaN, y: NaN, z: NaN, dirX: 0, dirZ: 0, length: 0, width: 0 } };
-  });
-
-  /** Lays a decal's strip over the ground from behind the body to past the shadow's end. */
-  const lay = ({ mesh, laid }: Decal, shadow: LightShadow, from: LightShadowCaster, back: number, halfWidth: number) => {
-    const length = shadow.length + back;
-    if (Math.hypot(from.x - laid.x, from.y - laid.y, from.z - laid.z) < DRAPE_STEP
-      && laid.dirX === shadow.dirX && laid.dirZ === shadow.dirZ
-      && Math.abs(laid.length - length) < DRAPE_STEP && laid.width === halfWidth) return;
-    Object.assign(laid, { x: from.x, y: from.y, z: from.z, dirX: shadow.dirX, dirZ: shadow.dirZ, length, width: halfWidth });
-    const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const uv = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute;
-    // From the ground under the body, which in the middle of a jump is not at its feet.
-    const under = from.groundAt ? from.groundAt(from.x, from.z) - from.y : 0;
-    let height = Number.isFinite(under) ? under : 0;
-    let previous = 0;
-    DRAPE.forEach((share, row) => {
-      const along = -back + (length + back) * share;
-      const x = shadow.dirX * along;
-      const z = shadow.dirZ * along;
-      if (from.groundAt) {
-        const ground = from.groundAt(from.x + x, from.z + z) - from.y;
-        const steepest = MAX_DRAPE_SLOPE * (row === 0 ? back : along - previous);
-        if (Number.isFinite(ground) && Math.abs(ground - height) <= Math.max(0.2, steepest)) height = ground;
-      }
-      previous = along;
-      for (const side of [-1, 1]) {
-        const corner = row * 2 + (side > 0 ? 1 : 0);
-        const across = side * halfWidth;
-        position.setXYZ(corner, x - shadow.dirZ * across, height + SHADOW_LIFT, z + shadow.dirX * across);
-        uv.setXY(corner, along, across);
-      }
-    });
-    position.needsUpdate = true;
-    uv.needsUpdate = true;
-    mesh.position.set(from.x, from.y, from.z);
-    // By hand: the world's layers have their transforms fixed where they stood when they
-    // went in (stillTransforms.ts), and every shadow lay unseen at the world's origin.
-    mesh.updateMatrix();
-    mesh.matrixWorldNeedsUpdate = true;
-  };
+  const decals = Array.from({ length: MAX_LIGHT_SHADOWS }, (_, index) => createDecal(group, index, silhouettes));
 
   const light = new THREE.Vector3();
   const centre = new THREE.Vector3();
@@ -457,6 +467,37 @@ export function createLightShadows(
       if (disabled.has(id)) return;
       disabled.add(id);
       apply();
+    },
+  };
+}
+
+export interface ContactShadow {
+  group: THREE.Group;
+  setCaster(caster: LightShadowCaster | null): void;
+}
+
+/** The small round shadow right under the player when shadows are switched off, by day and by
+ * night, so that the body still stands on the ground. With shadows on it is not drawn: the
+ * body's own meet its feet. */
+export function createContactShadow(): ContactShadow {
+  const group = new THREE.Group();
+  group.name = 'world:contact-shadow';
+  const decal = createDecal(group, 0, null);
+  const { mesh } = decal;
+  const { uniforms } = mesh.material;
+  uniforms.uLength.value = 0;
+  return {
+    group,
+    setCaster(caster) {
+      const ground = caster?.groundAt?.(caster.x, caster.z) ?? caster?.y ?? 0;
+      const strength = caster ? 1 - THREE.MathUtils.smoothstep(caster.y - ground, 0, CONTACT.gone) : 0;
+      mesh.visible = strength > 0;
+      if (!caster || !mesh.visible) return;
+      const radius = caster.radius * CONTACT.size;
+      // The patch's soft edge runs a quarter past its radius.
+      lay(decal, { dirX: 1, dirZ: 0, length: 0 }, caster, radius * 1.3, radius * 1.3);
+      uniforms.uHalfWidth.value = radius;
+      uniforms.uStrength.value = strength * CONTACT.density;
     },
   };
 }

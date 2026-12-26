@@ -108,7 +108,7 @@ import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
 import { createNoSigns, generateNoSigns, type NoSignBatch, type NoSignPlacement } from '@/world/props/noSigns';
 import {
-  createLightShadows, lampShadowSources, MAX_LIGHT_SHADOWS, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
+  createContactShadow, createLightShadows, lampShadowSources, MAX_LIGHT_SHADOWS, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
 } from '@/world/props/lightShadows';
 import { createBodySilhouettes, type SilhouetteRenderer } from '@/world/props/bodySilhouettes';
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
@@ -343,7 +343,7 @@ import {
   TREES_PER_YIELD,
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
-import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances, treePartsOf } from '@/world/build/geometry/treeMeshes';
+import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances, setWoodShadeLight, treePartsOf } from '@/world/build/geometry/treeMeshes';
 import { withWear } from '@/world/render/wear';
 
 export {
@@ -1710,7 +1710,7 @@ export function createThreeWorld(
     // The runtime draws the sun's shadows again for the trees that have come in reach.
     if (nearTrees.update(nearTreeSources(), anchorX, anchorZ, effective.propDistance + LOD_INSTANCE_REACH)) {
       treesTaken.revision += 1;
-      cellRevision += 1;
+      if (nearTrees.shadowsMoved()) cellRevision += 1;
     }
     nearTrees.look(camera);
     // Gathered a walk further than asked, round where the player was up to a walk ago.
@@ -1975,7 +1975,7 @@ export function createThreeWorld(
   for (const material of [treeMaterials.crown, treeMaterials.trunk]) withLodFade(material, propLodFade, 'near', true);
   withLodFade(treeMaterials.farFading, propLodFade, 'far', true);
   revealFade.patch(treeMaterials.farFading, 'planted');
-  for (const material of [treeMaterials.roots, treeMaterials.undergrowth]) withLodGrowth(material, propLodFade);
+  for (const material of [treeMaterials.roots, treeMaterials.woodShade, treeMaterials.undergrowth]) withLodGrowth(material, propLodFade);
   const streetMaterials = [footShadeMaterial, ...Object.values(treeMaterials), ...Object.values(lampMaterials.materials), ...Object.values(railingMaterials), pierMaterial];
   for (const material of streetMaterials) sharedMaterials.add(material);
   const lampCells = createPropCellLayer<LampPlacement, StreetLightBatch>({
@@ -2127,6 +2127,8 @@ export function createThreeWorld(
   let shadowCaster: LightShadowCaster | null = null;
   // The world's rather than a street layer's, which is replaced every hundred metres.
   const silhouettes = createBodySilhouettes(MAX_LIGHT_SHADOWS);
+  // In the scene once it has first been asked for, which with shadows on is never.
+  const contactShadow = createContactShadow();
   /** Slice estimate for the build currently in flight — see estimateBuildSteps. */
   let estimatedSteps = 1;
   let inputCounts = emptyBuildCounts();
@@ -5811,7 +5813,10 @@ export function createThreeWorld(
         tree.undergrowth = undergrowthAt(tree, (x, z, radius) => isPavementClear(x, z, context.pavedWays, radius + BUSH_ROAD_CLEARANCE, data.buildings)
           && !isInAnyWater(x, z, data.water) && !(context.keepOut?.contains(x, z) ?? false) && !(context.onTrack?.(x, z) ?? false));
       }
-      if (rooted.length) street.atTheRoots.push(createRootShadeInstances(rooted, treeMaterials.roots));
+      for (const wood of [false, true]) {
+        const alike = rooted.filter((tree) => Boolean(tree.stand) === wood);
+        if (alike.length) street.atTheRoots.push(createRootShadeInstances(alike, wood ? treeMaterials.woodShade : treeMaterials.roots, wood));
+      }
       const bushes: Bush[] = rooted.flatMap((tree) => tree.undergrowth ?? []);
       if (bushes.length) {
         yield;
@@ -6825,6 +6830,7 @@ export function createThreeWorld(
     },
     setSceneLighting(lighting) {
       sceneLighting = lighting;
+      setWoodShadeLight(lighting.sunDirection, lighting.cloudCover);
       refreshSceneLighting();
       // Night factor is half of what the neon reads from, so a time-of-day change has to
       // reach the signs immediately rather than waiting for the next animation tick.
@@ -6840,8 +6846,10 @@ export function createThreeWorld(
       refreshAnimation();
     },
     setShadowCaster(caster) {
-      shadowCaster = caster;
-      lightShadows?.setCaster(caster);
+      shadowCaster = caster?.contactOnly ? null : caster;
+      lightShadows?.setCaster(shadowCaster);
+      if (caster?.contactOnly && !contactShadow.group.parent) scene.add(contactShadow.group);
+      contactShadow.setCaster(caster?.contactOnly ? caster : null);
     },
     drawShadowOutlines(renderer) {
       lightShadows?.drawOutlines(renderer);
@@ -6906,6 +6914,11 @@ export function createThreeWorld(
     },
     dispose() {
       silhouettes.dispose();
+      contactShadow.group.removeFromParent();
+      for (const child of contactShadow.group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
+        child.geometry.dispose();
+        child.material.dispose();
+      }
       revealFade.dispose();
       queuedData = null;
       brokenLightIds.clear();

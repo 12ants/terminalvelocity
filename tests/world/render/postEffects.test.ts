@@ -103,8 +103,29 @@ describe('the post pass', () => {
     const composite = draws.at(-1)!.material as THREE.ShaderMaterial;
     expect(composite.fragmentShader).toContain('#include <tonemapping_fragment>');
     expect(composite.fragmentShader).toContain('#include <colorspace_fragment>');
-    expect(composite.uniforms.uAberration.value).toBeGreaterThan(0);
     expect(composite.uniforms.uBloom.value).toBe(0);
+  });
+
+  it('draws the aberration ahead of every other effect, and all of them from what it drew', () => {
+    const { renderer, draws } = fakeRenderer();
+    const post = createPostPipeline(renderer);
+    const everything: PostEffects = { grade: 'filmic', bloom: true, filmGrain: true, chromaticAberration: true };
+    post.configure(everything, 'fxaa');
+    post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
+    const [scene, lens, glow] = draws;
+    const uniforms = (draw: { material?: THREE.Material }) => (draw.material as THREE.ShaderMaterial).uniforms;
+    expect(uniforms(lens).tSource.value).toBe(scene.target!.texture);
+    expect(uniforms(lens).uAberration.value).toBeGreaterThan(0);
+    expect([lens.target!.width, lens.target!.height]).toEqual([800, 448]);
+    expect(lens.target!.texture.type).toBe(THREE.HalfFloatType);
+    expect(uniforms(glow).tSource.value).toBe(lens.target!.texture);
+    expect(uniforms(draws.at(-1)!).tScene.value).toBe(lens.target!.texture);
+    // Switched off, no pass for it, and the rest read the scene again.
+    const drawn = draws.length;
+    post.configure({ ...everything, chromaticAberration: false }, 'fxaa');
+    post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
+    expect(draws.length - drawn).toBe(drawn - 1);
+    expect(uniforms(draws.at(-1)!).tScene.value).toBe(scene.target!.texture);
   });
 
   it('runs for antialiasing alone, and never with everything off', () => {
