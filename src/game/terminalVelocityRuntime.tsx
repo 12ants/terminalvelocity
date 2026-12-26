@@ -3685,6 +3685,7 @@ function WorldScene({
       fogDensityTargetRef.current = fogDensityFor(quality.skylineDistance, quality.retro);
       const post = budgetedPostPass(options, renderBudgetRef.current.getScale());
       postPipelineRef.current().configure(post.postEffects, post.antialias);
+      postPipelineRef.current().prepare(options.postEffects);
       world.setRenderOptions(options);
     };
     const applyPostPass = (options: PostPassOptions) => {
@@ -3693,6 +3694,7 @@ function WorldScene({
         + `grain ${effects.filmGrain ? 'on' : 'off'}, aberration ${effects.chromaticAberration ? 'on' : 'off'}, `
         + `antialiasing ${antialias}`);
       postPipelineRef.current().configure(effects, antialias);
+      postPipelineRef.current().prepare(options.postEffects);
     };
 
     /**

@@ -60,6 +60,9 @@ const MIN_TIMED_STREAK = 4;
  * long, up to MAX_PATIENCE times. Without it a phone fast enough at one level and too slow at
  * the next went up and down between them every eight seconds for as long as it was played,
  * rebuilding the near buildings and changing the resolution each time.
+ *
+ * It is the level that is remembered, not the step: a slow frame rate loses two at once, and
+ * the first of the two steps back holds, which used to clear the way for the one that does not.
  */
 const RELAPSE_MS = 15_000;
 const MAX_PATIENCE = 16;
@@ -82,6 +85,8 @@ export function createRenderBudget(): RenderBudget {
    * one, or Infinity once it has held (or there was none). */
   let patience = 1;
   let sinceStepUpMs = Infinity;
+  /** The level that did not hold: patience is for going back to it, not for those under it. */
+  let failed = Infinity;
 
   /** After a step the window still holds the frames from before it, which at a few frames
    * a second would be read as the new scale's for seconds and step again on their account. */
@@ -100,6 +105,7 @@ export function createRenderBudget(): RenderBudget {
     const changed = scale !== 1;
     scale = 1;
     patience = 1;
+    failed = Infinity;
     sinceStepUpMs = Infinity;
     restart();
     return changed;
@@ -123,7 +129,10 @@ export function createRenderBudget(): RenderBudget {
         sinceStepUpMs += ms;
         if (sinceStepUpMs > RELAPSE_MS) {
           sinceStepUpMs = Infinity;
-          patience = 1;
+          if (scale > failed - SCALE_STEP / 2) {
+            patience = 1;
+            failed = Infinity;
+          }
         }
       }
 
@@ -154,14 +163,18 @@ export function createRenderBudget(): RenderBudget {
 
       const slow = slowStreak >= STEP_DOWN_AFTER || (slowRun >= MIN_TIMED_STREAK && slowRunMs >= (floor ? FLOOR_DOWN_AFTER_MS : STEP_DOWN_AFTER_MS));
       if (slow && scale > MIN_SCALE) {
-        if (sinceStepUpMs !== Infinity) patience = Math.min(MAX_PATIENCE, patience * 2);
+        if (sinceStepUpMs !== Infinity) {
+          patience = Math.min(MAX_PATIENCE, patience * 2);
+          failed = scale;
+        }
         sinceStepUpMs = Infinity;
         const steps = floor && slowRun > 0 && slowRunMs / slowRun > UNDER_FLOOR_MS ? 2 : 1;
         scale = Math.max(MIN_SCALE, scale - SCALE_STEP * steps);
         restart();
         return true;
       }
-      const fast = fastStreak >= STEP_UP_AFTER * patience || (fastRun >= MIN_TIMED_STREAK && fastRunMs >= STEP_UP_AFTER_MS * patience);
+      const wait = scale + SCALE_STEP > failed - SCALE_STEP / 2 ? patience : 1;
+      const fast = fastStreak >= STEP_UP_AFTER * wait || (fastRun >= MIN_TIMED_STREAK && fastRunMs >= STEP_UP_AFTER_MS * wait);
       if (fast && scale < 1) {
         scale = Math.min(1, scale + SCALE_STEP);
         sinceStepUpMs = 0;

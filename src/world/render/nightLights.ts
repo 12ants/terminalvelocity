@@ -15,10 +15,15 @@
  * touched, and three keeps both programs with the material. The switch waits until they
  * are ready.
  *
- * The PS2 look, and a low automatic quality, have another set for the night: a few lights that
- * stand in for all the others (fewLights.ts). The street lamps' own are out there (bakedNight
- * in renderOptions.ts), and left in at 0 they still cost every vertex in the world four shadow
+ * The PS2 look, and a low automatic quality, have another set: a few lights that stand in for
+ * all the others (fewLights.ts). The street lamps' own are out there (bakedNight in
+ * renderOptions.ts), and left in at 0 they still cost every vertex in the world four shadow
  * coordinates and every lit pixel four lights.
+ *
+ * The few are in by day as well, so there the day and the night are one set of programs. Four
+ * that are out cost a pixel four comparisons (unlitLights.ts), and preparing a second set in
+ * play cost far more: some 45 programs, one a second, for the first minute and again for what
+ * streamed in, and a slow driver stopped the picture for up to a second at each.
  */
 import * as THREE from 'three';
 
@@ -44,12 +49,12 @@ export interface NightLights {
   reset(): void;
   /**
    * Called each frame: the set wanted, whether there is time to prepare the other, and
-   * whether a lit one is to be the few. True on the frame lights go in or out.
+   * whether it is to be the few, day and night. True on the frame lights go in or out.
    */
   update(wantLit: boolean, mayPrepare: boolean, few?: boolean): boolean;
 }
 
-/** By day, at night, and at night with the few. */
+/** By day, at night, and with the few at any hour. */
 type LightSet = 'day' | 'night' | 'few';
 
 export interface NightLightsOptions {
@@ -60,7 +65,7 @@ export interface NightLightsOptions {
   renderer: { info: { programs: readonly unknown[] | null } };
   /** renderer.compile, in the render target the world is drawn to. */
   compile: (object: THREE.Object3D, lights: THREE.Scene) => void;
-  /** The set to open in: at night, and whether a night is lit by the few. */
+  /** The set to open in: at night, and whether by the few. */
   lit: boolean;
   few?: boolean;
   now?: () => number;
@@ -82,8 +87,8 @@ export function createNightLights({
   const spots = new Set<THREE.Light>([...spotlights, ...fewLights]);
   const held: THREE.Object3D[] = [];
   const lightsOf: Record<LightSet, readonly THREE.Light[]> = { day: [], night: spotlights, few: fewLights };
-  const opensNight: LightSet = opensFew && fewLights.length ? 'few' : 'night';
-  let current: LightSet = opensLit ? opensNight : 'day';
+  const setFor = (wantLit: boolean, few: boolean): LightSet => (few && fewLights.length ? 'few' : wantLit ? 'night' : 'day');
+  let current: LightSet = setFor(opensLit, opensFew);
   const show = () => {
     const shown = new Set(lightsOf[current]);
     for (const light of spots) light.visible = shown.has(light);
@@ -100,7 +105,7 @@ export function createNightLights({
     { day: new WeakSet(), night: new WeakSet(), few: new WeakSet() });
   let prepared = nonePrepared();
   /** The set being made ready. */
-  let target: LightSet = opensLit ? 'day' : opensNight;
+  let target: LightSet = current === 'day' ? 'night' : 'day';
   let queue: THREE.Object3D[] | null = null;
   let stale = true;
   let linking: LinkingProgram[] = [];
@@ -177,17 +182,18 @@ export function createNightLights({
       stale = true;
     },
     update(wantLit, mayPrepare, few = false) {
-      const night: LightSet = few && fewLights.length ? 'few' : 'night';
-      const want = wantLit ? night : 'day';
+      const want = setFor(wantLit, few);
       const wanted = want !== current;
-      const next = wanted ? want : current === 'day' ? night : 'day';
+      // Nothing else is ever drawn: no other set to have ready.
+      if (!wanted && current === 'few') return false;
+      const next = wanted ? want : current === 'day' ? 'night' : 'day';
       if (next !== target) {
         target = next;
         stale = true;
       }
-      // Dusk will not wait. Going between the two nights will: a
-      // phone that has just dropped its quality has no time for a burst of links.
-      const hurry = wanted && wantLit !== (current !== 'day');
+      // Dusk will not wait. Going to or from the few will, which light any hour: a phone
+      // that has just dropped its quality has no time for a burst of links.
+      const hurry = wanted && (wantLit ? current === 'day' : current === 'night' && want === 'day');
       if (hurry || mayPrepare) prepare(hurry);
       if (!wanted || stale || queue?.length || linking.length) return false;
       current = want;

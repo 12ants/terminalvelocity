@@ -134,22 +134,32 @@ describe('createNightLights', () => {
     expect(compiledFor).toHaveLength(2);
   });
 
-  it('opens on the few, and leaves unlit materials as they are', () => {
+  it('opens on the few, day and night, with nothing to prepare or change at dusk', () => {
     const scene = new THREE.Scene();
     const [lamp, stand] = [new THREE.SpotLight(), new THREE.SpotLight()];
-    scene.add(lamp, stand, new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()),
-      new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial()));
-    const lit = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial());
-    scene.add(lit);
+    scene.add(lamp, stand, new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial()));
     const compiled: THREE.Object3D[] = [];
     let time = 0;
     const lights = createNightLights({
-      scene, spotlights: [lamp], fewLights: [stand], lit: true, few: true, now: () => time,
+      scene, spotlights: [lamp], fewLights: [stand], lit: false, few: true, now: () => time,
       renderer: { info: { programs: [] } },
       compile: (object) => { compiled.push(object); },
     });
     expect([lamp.visible, stand.visible]).toEqual([false, true]);
-    for (; time < 5_000; time += 1_000) lights.update(true, true, true);
-    expect(compiled).toEqual([lit]);
+    for (; time < 10_000; time += 1_000) expect(lights.update(time > 5_000, true, true)).toBe(false);
+    expect(compiled).toEqual([]);
+    // Without them it is day again, once what is lit has the programs for one.
+    expect(lights.update(false, true, false)).toBe(true);
+    expect(compiled).toHaveLength(1);
+    expect([lamp.visible, stand.visible, lights.lit()]).toEqual([false, false, false]);
+  });
+
+  it('leaves unlit materials as they are', () => {
+    const { scene, add, compiled, lights } = setup();
+    scene.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()),
+      new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial()));
+    const lit = add();
+    lights.update(true, false);
+    expect(compiled.map(({ object }) => object)).toEqual([lit]);
   });
 });
