@@ -32,7 +32,10 @@
  * glTF-Transform is not a dependency of the project; point --tools at a directory it is
  * installed in, the same one scripts/compress-models.mjs uses:
  *
- *   node scripts/rig-characters.mjs --tools /tmp/gltf-tools [--out <dir>] [id ...]
+ *   node scripts/rig-characters.mjs --tools /tmp/gltf-tools [--source <dir>] [--out <dir>] [id ...]
+ *
+ * `--source` is where the models to bake are, for the main characters, which are built
+ * (build-main-characters.mjs) rather than kept.
  *
  * Every output is then compressed with compress-models.mjs's steps (meshopt, WebP).
  */
@@ -61,18 +64,20 @@ const WEIGHTED = new Set(['body_lower', 'body_upper', 'head', 'arm_upperL', 'arm
 const SIDES = [['L', 1], ['R', -1]];
 
 function usage() {
-  return 'Usage: node scripts/rig-characters.mjs --tools <dir> [--out <dir>] [--no-compress] [id ...]';
+  return 'Usage: node scripts/rig-characters.mjs --tools <dir> [--source <dir>] [--out <dir>] [--no-compress] [id ...]';
 }
 
 const argv = process.argv.slice(2);
 let tools = null;
 let outDir = join(SOURCE_DIR, 'rigged');
+let sourceDir = SOURCE_DIR;
 let compress = true;
 const only = [];
 for (let index = 0; index < argv.length; index += 1) {
   const arg = argv[index];
   if (arg === '--tools') tools = argv[++index];
   else if (arg === '--out') outDir = resolve(argv[++index]);
+  else if (arg === '--source') sourceDir = resolve(argv[++index]);
   else if (arg === '--no-compress') compress = false;
   else if (arg === '--help' || arg === '-h') {
     console.log(usage());
@@ -246,7 +251,7 @@ function normalisedCloud(points) {
 }
 
 async function readSource(rig) {
-  const gltf = await loadThree(join(SOURCE_DIR, rig.source));
+  const gltf = await loadThree(join(sourceDir, rig.source));
   const meshes = [];
   gltf.scene.traverse((object) => { if (object.isMesh) meshes.push(object); });
   const raw = (mesh, matrices) => matrices.map((matrix, index) => new THREE.Vector3().fromBufferAttribute(mesh.geometry.attributes.position, index).applyMatrix4(matrix));
@@ -661,7 +666,7 @@ function retargetClips(boxman, world, local, marks) {
 const PATHS = { position: 'translation', quaternion: 'rotation', scale: 'scale' };
 
 async function write(rig, boxman, source, world, local, clips, path) {
-  const document = await io.read(join(SOURCE_DIR, rig.source));
+  const document = await io.read(join(sourceDir, rig.source));
   const root = document.getRoot();
   const buffer = root.listBuffers()[0];
   const accessor = (type, array) => document.createAccessor().setType(type).setArray(array).setBuffer(buffer);

@@ -7,6 +7,7 @@
  */
 import { Apinator } from '@apinator/client';
 import type { LocalPoint } from '@/world/types';
+import type { CharacterId } from '@/game/player/characterCatalog';
 import {
   CHAT_EVENT, channelNameFor, cleanChat, encodeState, parseChatPayload, parseStatePayload, STATE_EVENT,
   MAX_HIT_DAMAGE, MAX_HITS_PER_STATE, vehicleTarget, type ChatPayload, type Hit, type PeerInfo, type PeerState, type SeatClaim,
@@ -41,6 +42,8 @@ export interface RemotePeer extends PeerInfo {
   parkedVariant: number | null;
   /** The seat they ride in someone else's vehicle, or null. */
   seat: SeatClaim | null;
+  /** The body they wear, or null before the first state and for a sender that does not say. */
+  character: CharacterId | null;
 }
 
 /** A hit another player landed on this page's player, already checked. */
@@ -140,7 +143,7 @@ function sameState(a: PeerState, b: PeerState): boolean {
   if (a.x?.length || b.x?.length) return false;
   return a.lng === b.lng && a.lat === b.lat && a.y === b.y && a.h === b.h && a.m === b.m && a.k === b.k
     && a.p === b.p && a.l === b.l && a.v === b.v && sameParked(a.c, b.c)
-    && a.s?.o === b.s?.o && a.s?.i === b.s?.i;
+    && a.s?.o === b.s?.o && a.s?.i === b.s?.i && a.b === b.b;
 }
 
 function defaultCreate(session: MultiplayerSession): ApinatorLike {
@@ -350,7 +353,7 @@ export class MultiplayerClient {
     const name = member?.user_info?.name;
     this.peers.set(id, {
       id, name: typeof name === 'string' && name ? name : 'Guest', mode: 'foot', kind: null, lng: null, lat: null, buffer: new SnapshotBuffer(),
-      variant: null, parked: new SnapshotBuffer(), parkedKind: null, parkedVariant: null, seat: null,
+      variant: null, parked: new SnapshotBuffer(), parkedKind: null, parkedVariant: null, seat: null, character: null,
     });
     return true;
   }
@@ -367,6 +370,7 @@ export class MultiplayerClient {
     peer.lat = state.lat;
     peer.variant = state.v ?? null;
     peer.seat = state.s ?? null;
+    peer.character = state.b ?? null;
     const t = this.now();
     peer.buffer.push({
       t, x: local.x, y: state.y, z: local.z, h: state.h, m: state.m, k: state.k, p: state.p ?? 0, l: state.l ?? 0, v: state.v ?? null,

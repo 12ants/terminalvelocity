@@ -212,6 +212,15 @@ describe('encodeState / parseStatePayload round-trip', () => {
   });
 });
 
+describe('the body a state says its sender wears', () => {
+  it('goes over the wire, and one this build does not have is dropped', () => {
+    const sent = encodeState('me', { lng: 18, lat: 59, y: 0, h: 0, m: 'foot', k: null, b: 'signe' });
+    expect(parseStatePayload(JSON.parse(JSON.stringify(sent)))?.state.b).toBe('signe');
+    expect(parseState({ ...sent.s, b: 'astronaut' })).not.toHaveProperty('b');
+    expect(parseState({ ...sent.s, b: undefined })).not.toHaveProperty('b');
+  });
+});
+
 describe('chat payloads', () => {
   it('parses a cleaned line with its sender', () => {
     expect(parseChatPayload({ u: 'me', t: '  hi   there ' })).toEqual({ id: 'me', text: 'hi there' });

@@ -10,6 +10,8 @@
  * different ones.
  */
 
+import { isCharacterId, type CharacterId } from '@/game/player/characterCatalog';
+
 /** One player's body as the others need it to draw them. Short keys: this goes out several
  * times a second to every peer in the room. */
 export interface PeerState {
@@ -35,6 +37,9 @@ export interface PeerState {
   c?: ParkedVehicle | null;
   /** The seat the sender rides in as a passenger in someone else's vehicle. */
   s?: SeatClaim | null;
+  /** Which body the sender wears (characterCatalog.ts). Absent for a sender that predates it;
+   * one this build does not know is dropped, and the default is drawn. */
+  b?: CharacterId;
   /** Hits the sender landed on other players since its last state. Carried on the state
    * frame, not sent as events of their own: client events share one rate budget. */
   x?: Hit[];
@@ -157,7 +162,7 @@ export const MAX_SEATS = 12;
  * would otherwise end up as a NaN in a matrix in the scene. */
 export function parseState(value: unknown): PeerState | null {
   if (!value || typeof value !== 'object') return null;
-  const { lng, lat, y, h, m, k, p, l, v, c, s, x } = value as Record<string, unknown>;
+  const { lng, lat, y, h, m, k, p, l, v, c, s, x, b } = value as Record<string, unknown>;
   if (!isFiniteNumber(lng) || Math.abs(lng) > 180 || !isFiniteNumber(lat) || Math.abs(lat) > 90) return null;
   if (!isFiniteNumber(y) || Math.abs(y) > 20_000 || !isFiniteNumber(h) || Math.abs(h) > 10) return null;
   if (typeof m !== 'string' || !/^[a-z]{1,12}$/.test(m)) return null;
@@ -171,6 +176,7 @@ export function parseState(value: unknown): PeerState | null {
   if (parked) state.c = parked;
   const seat = parseSeat(s);
   if (seat) state.s = seat;
+  if (isCharacterId(b)) state.b = b;
   const hits = parseHits(x);
   if (hits.length) state.x = hits;
   return state;
@@ -213,6 +219,7 @@ export function encodeState(userId: string, state: PeerState): StatePayload {
     };
   }
   if (state.s) s.s = { o: state.s.o, i: state.s.i };
+  if (state.b) s.b = state.b;
   if (state.x?.length) s.x = state.x.map((hit) => ({ t: hit.t, a: round(hit.a, 10), w: hit.w, n: hit.n }));
   return { u: userId, s };
 }

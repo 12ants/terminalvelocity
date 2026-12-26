@@ -3,7 +3,8 @@ import type { CameraMode, PlayerMode } from '@/game/terminalVelocityRuntime';
 import { PLAYER_FORMS } from '@/game/gameplayConfig';
 import { CAMERA_LABELS, CAMERA_MODES } from '@/game/camera/cameraModes';
 import type { BlobControlScheme } from '@/game/player/playerInput';
-import { CHARACTER_IDS, CHARACTERS, type CharacterId } from '@/game/player/characterCatalog';
+import type { CharacterId } from '@/game/player/characterCatalog';
+import { CharacterPicker } from '@/ui/components/CharacterPicker';
 import { Icon, type IconName } from '@/ui/components/Icon';
 import { RadioPanel, type RadioControls } from '@/ui/components/RadioPanel';
 import { SaveSlots } from '@/ui/components/SaveSlots';
@@ -183,9 +184,7 @@ export function GameMenu(props: GameMenuProps) {
               hint={<kbd>V</kbd>}
             />
           ) : null}
-          {CHARACTER_IDS.map((id) => (
-            <Item key={id} label={CHARACTERS[id].label} pressed={props.character === id} onClick={() => props.onCharacter(id)} />
-          ))}
+          <CharacterPicker value={props.character} onChoose={props.onCharacter} others />
         </>
       ))}
       {section('multiplayer', 'players', 'Multiplayer', <MultiplayerPanel {...props.multiplayer} />,

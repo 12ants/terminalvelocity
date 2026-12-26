@@ -1,6 +1,6 @@
 # Multiplayer
 
-Players in the same room see each other: on foot as the boxman, in a sedan, helicopter,
+Players in the same room see each other: on foot as the character each chose, in a sedan, helicopter,
 airplane or winnebago as that model, in anything else as a box the size of what they ride,
 each with their name over them. They can chat, find each other on the teleport map and
 go to one another. Nothing else is shared: no collisions between players, no shared

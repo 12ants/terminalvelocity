@@ -69,6 +69,17 @@ const MIXAMO_JOINTS = {
 };
 const MIXAMO_CLAVICLE = { L: /mixamorigLeftShoulder_/, R: /mixamorigRightShoulder_/ };
 
+/** The main characters are built on bones that already carry the boxman's names. */
+const MAIN_CHARACTER_JOINTS = {
+  hips: /^body_lower$/, chest: /^body_upper$/, neck: /^head$/,
+  shoulderL: /^arm_upperL$/, elbowL: /^arm_lowerL$/, wristL: /^wristL$/,
+  shoulderR: /^arm_upperR$/, elbowR: /^arm_lowerR$/, wristR: /^wristR$/,
+  hipL: /^leg_upperL$/, kneeL: /^leg_lowerL$/, ankleL: /^ankleL$/,
+  hipR: /^leg_upperR$/, kneeR: /^leg_lowerR$/, ankleR: /^ankleR$/,
+};
+const MAIN_CHARACTER_BONES = ['body_lower', 'body_upper', 'head', 'arm_upperL', 'arm_lowerL', 'arm_upperR', 'arm_lowerR',
+  'leg_upperL', 'leg_lowerL', 'leg_upperR', 'leg_lowerR'].map((bone) => [new RegExp(`^${bone}$`), bone]);
+
 /**
  * One entry per selectable character. `armSplay` is how far, in degrees, the arms hang
  * out from where the boxman's do: the boxman is a slab with its arms beside it, and a
@@ -179,4 +190,8 @@ export const CHARACTER_RIGS = [
     armRadius: 0.14,
     armInner: 0.85,
   },
+  // Built by build-main-characters.mjs, which writes them where --source then points.
+  ...['maja', 'elias', 'signe', 'amir'].map((id) => ({
+    id, source: `${id}.glb`, bones: MAIN_CHARACTER_BONES, joints: MAIN_CHARACTER_JOINTS, armSplay: 6,
+  })),
 ];

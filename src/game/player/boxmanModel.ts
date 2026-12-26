@@ -1,5 +1,5 @@
 /**
- * The boxman: gta11's playable character, and the default on-foot body here.
+ * The boxman: gta11's playable character, and the skeleton every on-foot body here is baked onto.
  *
  * Only the GLB and its clips come across from gta11. Its Sketchbook state machine and
  * Cannon capsule do not: the walker is still moved by this game's character controller,

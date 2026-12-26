@@ -54,7 +54,10 @@ export async function leaveTitleForIntro(page: Page): Promise<void> {
   const title = page.getByRole('navigation', { name: 'Title' });
   if (!(await title.count())) return;
   await title.getByRole('button', { name: 'New game' }).click();
-  await expect(title).toHaveCount(0);
+  // Who to be: the character it offers is as good as any.
+  const characters = page.getByRole('navigation', { name: 'Choose your character' });
+  await characters.getByRole('button', { name: 'Start game' }).click();
+  await expect(characters).toHaveCount(0);
   await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: WORLD_READY_TIMEOUT });
 }
 

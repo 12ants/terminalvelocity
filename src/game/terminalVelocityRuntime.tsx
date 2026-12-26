@@ -730,7 +730,7 @@ export type { CameraMode } from '@/game/camera/cameraModes';
 /** The player's body as the room sees it. */
 function localPeerState(control: RuntimeControl): PeerState {
   const { lng, lat } = localToLngLat(WORLD_ORIGIN, control.position);
-  const state: PeerState = { lng, lat, y: control.height, h: control.heading, m: control.mode, k: control.vehicleKind };
+  const state: PeerState = { lng, lat, y: control.height, h: control.heading, m: control.mode, k: control.vehicleKind, b: control.character };
   // Only what there is: the frame is sent several times a second to everyone in the room.
   if (control.vehicleKind) {
     state.p = control.pitch;
