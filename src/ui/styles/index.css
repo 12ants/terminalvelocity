@@ -1317,3 +1317,40 @@ span.start-choice-detail {
   max-height: 88vh;
 }
 
+/* Who to be (CharacterPicker.tsx): four pictures abreast on any screen, on the title and in
+   the game menu alike. */
+.start-screen.is-characters {
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 20px));
+  padding: 14px;
+  overflow-y: auto;
+  border: 1px solid var(--game-ui-border);
+  background: var(--game-ui-bg);
+}
+.character-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.character-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 2px 8px;
+  border: 1px solid var(--game-ui-border);
+  border-radius: 0;
+  background: rgba(255,255,255,.05);
+  color: var(--game-ui-muted);
+  font: 700 12px/1.2 ui-monospace, monospace;
+  cursor: pointer;
+}
+.character-card img { width: 100%; height: auto; max-height: 38vh; object-fit: contain; opacity: .85; }
+.character-card span { max-width: 100%; overflow-wrap: anywhere; text-align: center; }
+.character-card:hover img, .character-card:focus-visible img, .character-card[aria-pressed="true"] img { opacity: 1; }
+.character-card:focus-visible { outline: 2px solid var(--game-ui-accent); outline-offset: 1px; }
+.character-card[aria-pressed="true"] { border-color: var(--game-ui-accent); background: rgba(255,255,255,.14); color: var(--game-ui-text); }
+.character-about { min-height: 1.4em; margin: 8px 0; color: var(--game-ui-text); font: 400 12px/1.4 ui-monospace, monospace; text-align: center; }
+.character-actions { display: flex; justify-content: space-between; gap: 8px; }
+.character-actions .start-choice { justify-content: center; letter-spacing: .12em; }
+.character-actions .start-choice.is-primary { flex: 1; }
+.game-menu .character-picker { padding: 4px 6px 6px 0; }
+.game-menu .character-card { font-size: 10px; }
