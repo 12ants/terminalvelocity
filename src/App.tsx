@@ -113,6 +113,10 @@ import {
 } from '@/game/saveGame';
 import { SettingsPanel, type SettingsTab } from '@/ui/components/SettingsPanel';
 import { SpeedTest } from '@/ui/components/SpeedTest';
+import { AutoSpeedTest } from '@/ui/components/AutoSpeedTest';
+import {
+  clearSpeedTestRun, prepareSpeedTestRun, readSpeedTestRun, SPEED_TEST_SETTINGS,
+} from '@/game/speedTestRun';
 import { ResetConfirmDialog } from '@/ui/components/ResetConfirmDialog';
 import { DriverDialogue, type DriverChoice } from '@/ui/components/DriverDialogue';
 import { OPENING_RELEASE_CAMERA, RIDING_HINT } from '@/game/camera/openingCinematic';
@@ -217,6 +221,9 @@ export default function App() {
   /** A loaded save's place, left by the load for the reload it made (saveGame.ts). While
    * it is pending the start screen is skipped, and it is cleared once the player is there. */
   const [resume, setResume] = useState(() => readResume(localStorage));
+  /** This page was loaded for the automatic speed test (speedTestRun.ts): where its player is
+   * put back afterwards. Nothing the page does is saved, for it is not the player's doing. */
+  const [speedTestRun] = useState(() => (resume ? readSpeedTestRun(sessionStorage) : null));
   /** The title screen (StartScreen.tsx's TitleScreen): the first thing shown. Skipped for
    * a load's resume, which goes straight to the saved place.
    * Nothing plays behind it: the bus intro runs only once NEW GAME starts it. */
@@ -228,7 +235,7 @@ export default function App() {
   // The loaded save's clock, from the first frame rather than a jump to it after.
   const [settings, setSettings] = useState<UserSettings>(() => {
     const loaded = loadUserSettings(localStorage);
-    return resume ? { ...loaded, timeOfDay: resume.timeOfDay } : loaded;
+    return resume ? { ...loaded, timeOfDay: resume.timeOfDay, ...(speedTestRun ? SPEED_TEST_SETTINGS : {}) } : loaded;
   });
   /** NEW GAME is pressed and its bus is not boarded yet. The intro fades up on a finished
    * world with the bus in it, so unlike any other start it is not shown filling in. */
@@ -843,7 +850,7 @@ export default function App() {
     if (saveTimerRef.current !== null) return;
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      if (resettingRef.current) return;
+      if (resettingRef.current || speedTestRun) return;
       saveUserSettings(localStorage, settingsRef.current);
     }, 400);
   }, [settings]);
@@ -858,7 +865,7 @@ export default function App() {
   // is exactly when the pending write would otherwise be cancelled and lost.
   useEffect(() => {
     const flush = () => {
-      if (resettingRef.current) return;
+      if (resettingRef.current || speedTestRun) return;
       saveUserSettings(localStorage, settingsRef.current);
     };
     window.addEventListener('pagehide', flush);
@@ -1025,7 +1032,7 @@ export default function App() {
    * film let go and a load's resume done. Before that the place is the title's backdrop,
    * the bus's seat or the spawn a resume is about to move the player off, and a save of it
    * would put the player somewhere they never stood. */
-  const autosaving = !titleOpen && !resume && worldShown && !openingHeld;
+  const autosaving = !speedTestRun && !titleOpen && !resume && worldShown && !openingHeld;
   useEffect(() => {
     if (!autosaving) return;
     const save = (show: boolean) => {
@@ -1048,7 +1055,10 @@ export default function App() {
       window.removeEventListener('pagehide', onPageHide);
     };
   }, [autosaving]);
-  useEffect(() => { clearResume(localStorage); }, []);
+  useEffect(() => {
+    clearResume(localStorage);
+    clearSpeedTestRun(sessionStorage);
+  }, []);
   /** A load's resume, once the first world is up: to the saved place, on foot, with no
    * intro (the ride is NEW GAME's alone, see startOpeningRide). Retried for a moment, since the
    * world can be shown a frame before the player stands in it. A far jump's resume names
@@ -1231,8 +1241,8 @@ export default function App() {
     // The title screen too: nothing holds the player behind it now the intro waits for
     // NEW GAME, and a key meant for the menu walked them off the kerb.
     // Otherwise only under what covers the game (coversGame): the menus are played over.
-    runtimeRef.current?.setInputPaused(coversGame(activeOverlay) || resetConfirmOpen || (titleOpen && !resume));
-  }, [activeOverlay, resetConfirmOpen, titleOpen, resume]);
+    runtimeRef.current?.setInputPaused(coversGame(activeOverlay) || resetConfirmOpen || (titleOpen && !resume) || !!speedTestRun);
+  }, [activeOverlay, resetConfirmOpen, titleOpen, resume, speedTestRun]);
   useEffect(() => { runtimeRef.current?.setTitleShown(titleOpen && !resume); }, [titleOpen, resume]);
 
   const updateRenderOptions = (next: RenderOptions) => {
@@ -1303,6 +1313,21 @@ export default function App() {
     window.location.reload();
     return true;
   }, []);
+
+  /** Reloads into the automatic speed test, to come back to this place, hour and vehicle. */
+  const startAutoSpeedTest = useCallback(() => {
+    const place = runtimeRef.current?.getPlayerLngLat();
+    if (!place) return;
+    const vehicle = modeRef.current === 'vehicle' ? vehicleKind : null;
+    if (prepareSpeedTestRun(sessionStorage, localStorage, {
+      place, timeOfDay: settingsRef.current.timeOfDay, ...(vehicle ? { vehicle } : {}),
+    })) window.location.reload();
+    else notify('THE BROWSER REFUSED TO STORE THE TEST');
+  }, [notify, vehicleKind]);
+  const leaveAutoSpeedTest = useCallback(() => {
+    if (speedTestRun) writeResume(localStorage, speedTestRun);
+    window.location.reload();
+  }, [speedTestRun]);
 
   /**
    * MAP's start: at `place` (or where the player already is, the start, for null), on foot,
@@ -1961,6 +1986,14 @@ export default function App() {
       )}
 
       {speedTestOpen ? <SpeedTest runtimeRef={runtimeRef} onClose={() => setSpeedTestOpen(false)} /> : null}
+      {speedTestRun ? (
+        <AutoSpeedTest
+          runtimeRef={runtimeRef}
+          ready={worldShown && !resume}
+          setHour={(hour) => updateSettings({ timeOfDay: hour })}
+          onLeave={leaveAutoSpeedTest}
+        />
+      ) : null}
 
       {activeOverlay === 'lookfor' ? <LookForPanel look={lookFor} onClose={closeOverlay} /> : null}
 
@@ -2138,6 +2171,7 @@ export default function App() {
           onQuickMenu={(id, shown) => updateSettings({ quickMenu: withQuickMenuEntry(settings.quickMenu, id, shown) })}
           onSettings={() => openOverlay('world', menuButtonRef.current)}
           onSpeedTest={() => { closeOverlay(); setSpeedTestOpen(true); }}
+          onAutoSpeedTest={startAutoSpeedTest}
           onDevTools={devMode ? () => openOverlay('dev', menuButtonRef.current) : undefined}
           onRestart={() => window.location.reload()}
           multiplayer={{

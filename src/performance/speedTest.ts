@@ -74,7 +74,7 @@ export interface SpeedTestResult {
 type TimerQueryExtension = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number };
 
 export interface SpeedTest {
-  start(gl: WebGL2RenderingContext | null): void;
+  start(gl: WebGL2RenderingContext | null, seconds?: number): void;
   isRunning(): boolean;
   /** Seconds still to record, 0 once there is enough. Null when not running. */
   left(): number | null;
@@ -99,6 +99,7 @@ export function createSpeedTest(now: () => number = () => performance.now()): Sp
   let running = false;
   let frames: SpeedTestFrame[] = [];
   let recordedMs = 0;
+  let lengthSeconds = SPEED_TEST_SECONDS;
   let pauses = 0;
   let current: SpeedTestFrame | null = null;
   let frameStart = 0;
@@ -137,8 +138,9 @@ export function createSpeedTest(now: () => number = () => performance.now()): Sp
   };
 
   return {
-    start(context) {
+    start(context, seconds = SPEED_TEST_SECONDS) {
       running = true;
+      lengthSeconds = seconds;
       frames = [];
       recordedMs = 0;
       pauses = 0;
@@ -153,7 +155,7 @@ export function createSpeedTest(now: () => number = () => performance.now()): Sp
       lastHeap = bytes ?? 0;
     },
     isRunning: () => running,
-    left: () => (running ? Math.max(0, SPEED_TEST_SECONDS - recordedMs / 1000) : null),
+    left: () => (running ? Math.max(0, lengthSeconds - recordedMs / 1000) : null),
     beginFrame(ms, about) {
       if (!running) return;
       frameStart = now();
@@ -273,6 +275,7 @@ export function speedTestReport(
     '',
     'Milliseconds a frame, middle / slow',
     `Whole frame: ${spread(of((frame) => frame.ms))}`,
+    `Change from one frame to the next: ${spread(frames.slice(1).map((frame, index) => Math.abs(frame.ms - frames[index].ms)))}`,
     `Game: ${spread(of((frame) => frame.game))}`,
     `  building the world: ${spread(of((frame) => frame.parts.build))}`,
     `  ticks: ${spread(of((frame) => frame.parts.ticks))} (${quantile(of((frame) => frame.steps), 0.5)} a frame)`,

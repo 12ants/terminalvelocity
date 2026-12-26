@@ -439,13 +439,19 @@ export interface TerminalVelocityRuntime {
   startPerformanceCapture(): void;
   snapshotPerformanceCapture(): PerformanceCaptureSnapshot | null;
   stopPerformanceCapture(): PerformanceCaptureSnapshot | null;
-  /** Records a minute of play on the player's own device (performance/speedTest.ts). */
-  startSpeedTest(): void;
+  /** Records a minute of play, or as many seconds as asked for, on the player's own device
+   * (performance/speedTest.ts). */
+  startSpeedTest(seconds?: number): void;
   /** Seconds still to record; 0 while the picture's parts are timed after that, and null
    * once there is a report to finish, or no test. */
   speedTestLeft(): number | null;
   /** Ends the test and hands over its report; null while there is none. */
   finishSpeedTest(): string | null;
+  /** Whether the place the player is in stands whole: nothing asked for by a teleport or a
+   * first load is still to come. */
+  isWorldSettled(): boolean;
+  /** Whether the player is seated in a spawned vehicle and can drive it off. */
+  isAtWheel(): boolean;
   getSpeed(): number;
   /** Where the player currently is, as lng/lat. Pulled rather than pushed — the
    * only consumer is the bus planner, which needs it once when the overlay opens,
@@ -453,8 +459,8 @@ export interface TerminalVelocityRuntime {
    * frame runs this is WORLD_ORIGIN, which is also where the world starts. */
   getPlayerLngLat(): LngLat;
   /** Whether the player was moved: false while a bus ride still holds them, or before
-   * the scene exists. */
-  teleportTo(lng: number, lat: number): boolean;
+   * the scene exists. A vehicle taken along keeps its heading unless given one. */
+  teleportTo(lng: number, lat: number, vehicleHeading?: number): boolean;
   spawnRandomPlace(): boolean;
   /** Can silently do nothing: the scene is created a microtask after
    * createTerminalVelocityRuntime returns (see this file's top comment), so a confirm that beats
@@ -1282,7 +1288,7 @@ interface SceneApi {
   applyPostPass(options: PostPassOptions): void;
   applyCameraMode(mode: CameraMode): void;
   applyTimeOfDay(hours: number): void;
-  applyTeleport(lng: number, lat: number): boolean;
+  applyTeleport(lng: number, lat: number, vehicleHeading?: number): boolean;
   applySpawnRandomPlace(): boolean;
   applyStartBusRide(path: LocalPoint[], signalStops?: RouteSignalStop[]): void;
   applyStopBusRide(): void;
@@ -1308,7 +1314,9 @@ interface SceneApi {
   startPerformanceCapture(): void;
   snapshotPerformanceCapture(): PerformanceCaptureSnapshot;
   stopPerformanceCapture(): PerformanceCaptureSnapshot;
-  startSpeedTest(): void;
+  isWorldSettled(): boolean;
+  isAtWheel(): boolean;
+  startSpeedTest(seconds?: number): void;
   speedTestLeft(): number | null;
   finishSpeedTest(): string | null;
 }
@@ -3702,7 +3710,7 @@ function WorldScene({
       loadWorld('maplibre', localToLngLat(WORLD_ORIGIN, at), true, undefined, true);
     };
 
-    const applyTeleport = (lng: number, lat: number): boolean => {
+    const applyTeleport = (lng: number, lat: number, vehicleHeading?: number): boolean => {
       if (!canRelocateWorld(busLifecycleRef.current)) {
         sys('game', () => 'teleport refused: the bus ride owns the player');
         return false;
@@ -3721,7 +3729,7 @@ function WorldScene({
       if (ridden) {
         // The vehicle goes with the player, set down on the ground there whatever height
         // it was flying at, and the car stays where it was rather than landing on top of it.
-        placeGtaVehicle(ridden, local.x, groundHeightAt(local.x, local.z), local.z, bodyHeading(ridden.body));
+        placeGtaVehicle(ridden, local.x, groundHeightAt(local.x, local.z), local.z, vehicleHeading ?? bodyHeading(ridden.body));
         velocityRef.current = 0;
         boomOcclusionRef.current.limit = Infinity;
         groundSpeedRef.current.reset(local.x, local.z);
@@ -5722,10 +5730,10 @@ function WorldScene({
     const snapshotPerformanceCapture = () => performanceCaptureRef.current.snapshot(captureContext());
     const stopPerformanceCapture = () => performanceCaptureRef.current.stop(captureContext());
 
-    const startSpeedTest = () => {
+    const startSpeedTest = (seconds?: number) => {
       const context = gl.getContext();
       speedTestAfterRef.current = null;
-      speedTestRef.current.start('createQuery' in context ? context : null);
+      speedTestRef.current.start('createQuery' in context ? context : null, seconds);
       speedTestWaitRef.current = performance.now() + SPEED_TEST_WAIT_MS;
     };
     const speedTestLeft = () => (speedTestAfterRef.current ? (speedTestAfterRef.current.done ? null : 0) : speedTestRef.current.left());
@@ -5751,6 +5759,14 @@ function WorldScene({
           + `roads ${generation.roads}, tunnels ${generation.tunnels ? 'on' : 'off'}, buildings ${Math.round(generation.buildings * 100)}%`,
       }, after?.done ? drawTimesReport(after.probe.times()) : []);
     };
+
+    const isWorldSettled = () => {
+      const world = worldRef.current;
+      return !!world && drawWorldRef.current && !pendingReadyRef.current && !teleportLoadRef.current
+        && !world.isBuilding() && world.streetLayerCoversAnchor();
+    };
+    const isAtWheel = () => controlRef.current.mode === 'vehicle' && !!activeVehicleRef.current
+      && !activeVehicleRef.current.wrecked && vehicleInteractionRef.current?.state.phase === 'driving';
 
     const applyCloseDriverDialogue = () => setDriverDialogue(false);
     const applyToggleHeadlights = () => {
@@ -5815,7 +5831,7 @@ function WorldScene({
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
-      startSpeedTest, speedTestLeft, finishSpeedTest,
+      startSpeedTest, speedTestLeft, finishSpeedTest, isWorldSettled, isAtWheel,
     });
 
     return () => {
@@ -9343,15 +9359,17 @@ export function createTerminalVelocityRuntime({
       performanceCaptureStart.clear();
       return sceneApi?.stopPerformanceCapture() ?? null;
     },
-    startSpeedTest() {
-      sceneApi?.startSpeedTest();
+    startSpeedTest(seconds) {
+      sceneApi?.startSpeedTest(seconds);
     },
+    isWorldSettled: () => sceneApi?.isWorldSettled() ?? false,
+    isAtWheel: () => sceneApi?.isAtWheel() ?? false,
     speedTestLeft: () => sceneApi?.speedTestLeft() ?? null,
     finishSpeedTest: () => sceneApi?.finishSpeedTest() ?? null,
     getSpeed: () => control.speed,
     getPlayerLngLat: () => localToLngLat(WORLD_ORIGIN, control.position),
-    teleportTo(lng, lat) {
-      return sceneApi?.applyTeleport(lng, lat) ?? false;
+    teleportTo(lng, lat, vehicleHeading) {
+      return sceneApi?.applyTeleport(lng, lat, vehicleHeading) ?? false;
     },
     spawnRandomPlace() {
       return sceneApi?.applySpawnRandomPlace() ?? false;

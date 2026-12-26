@@ -68,6 +68,31 @@ function mapboxLandmarksDev(): Plugin {
   };
 }
 
+/** Serves api/speed-test/report.ts under `vite`, as above; posts for real with
+ * SPEED_TEST_GITHUB_TOKEN in .env.local, and answers 503 without. */
+function speedTestReportDev(): Plugin {
+  return {
+    name: 'terminalvelocity:speed-test-report-dev',
+    configureServer(server) {
+      process.env.SPEED_TEST_GITHUB_TOKEN ??= loadEnv(server.config.mode, process.cwd(), '').SPEED_TEST_GITHUB_TOKEN ?? '';
+      server.middlewares.use('/api/speed-test/report', (req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          void server.ssrLoadModule('/api/speed-test/report.ts').then(({ default: handler }) => {
+            const reply = {
+              status(code: number) { res.statusCode = code; return reply; },
+              setHeader(name: string, value: string) { res.setHeader(name, value); },
+              json(body: unknown) { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); },
+            };
+            void handler({ method: req.method, body: Buffer.concat(chunks).toString('utf8') }, reply);
+          });
+        });
+      });
+    },
+  };
+}
+
 /** Starts the first load's data with the page (startPreloadScript in build-meta.ts). */
 function startPreload(): Plugin {
   let base = '/';
@@ -99,7 +124,7 @@ export default defineConfig(({ command }) => ({
   base: normalizeBasePath(process.env.VITE_BASE),
   // Never under the dev server, whose code changes under the bake.
   define: buildDefine(command === 'build' ? currentSurfaceBake(__dirname) : null),
-  plugins: [react(), startPreload(), realtimeAuthDev(), mapboxLandmarksDev()],
+  plugins: [react(), startPreload(), realtimeAuthDev(), mapboxLandmarksDev(), speedTestReportDev()],
   publicDir: 'vendor',
   server: {
     port: 3000,
