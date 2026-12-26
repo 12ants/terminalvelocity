@@ -133,4 +133,23 @@ describe('createNightLights', () => {
     expect([lamp.visible, stand.visible]).toEqual([true, false]);
     expect(compiledFor).toHaveLength(2);
   });
+
+  it('opens on the few, and leaves unlit materials as they are', () => {
+    const scene = new THREE.Scene();
+    const [lamp, stand] = [new THREE.SpotLight(), new THREE.SpotLight()];
+    scene.add(lamp, stand, new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()),
+      new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial()));
+    const lit = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial());
+    scene.add(lit);
+    const compiled: THREE.Object3D[] = [];
+    let time = 0;
+    const lights = createNightLights({
+      scene, spotlights: [lamp], fewLights: [stand], lit: true, few: true, now: () => time,
+      renderer: { info: { programs: [] } },
+      compile: (object) => { compiled.push(object); },
+    });
+    expect([lamp.visible, stand.visible]).toEqual([false, true]);
+    for (; time < 5_000; time += 1_000) lights.update(true, true, true);
+    expect(compiled).toEqual([lit]);
+  });
 });

@@ -61,7 +61,7 @@ export interface RenderOptions {
    * option names (the facade and tree budgets, the pixel ratio). */
   quality: RenderQuality;
   /** Lets the render budget (renderBudget.ts) lower what these options ask for while frames
-   * run slow, and raise it back. Off draws exactly what they ask for, however slowly. Not a
+   * run slow, and raise it back. Off draws what they ask for until the game nears ten frames a second. Not a
    * tier's: pressing one leaves it alone. */
   autoQuality: boolean;
   /** Shows each frame for as many refreshes as the last while they cannot all keep up with
@@ -535,8 +535,12 @@ export interface EffectiveRenderQuality {
   /** The sides of the sun's and the lamps' shadow maps, against their tier's. */
   shadowMapScale: number;
   /** At night, the lamps' light and the city's shadows are the baked ones alone: no real
-   * light in the lamps, and nothing that moves drawn into a shadow map. */
+   * light in the lamps, and a few lights for all the headlights (fewLights.ts). Under the
+   * PS2 look, where the real ones doubled what a night cost for a tenth of the pools' light,
+   * and at a low automatic quality. */
   bakedNight: boolean;
+  /** And nothing that moves is drawn into the moon's shadow map, at a low quality alone. */
+  stillNight: boolean;
   /** Rough surfaces take diffuse light alone (matteShading.ts): under the PS2 look, where a
    * highlight on them is hardly a pixel, and at a low automatic quality. */
   matteShading: boolean;
@@ -613,7 +617,8 @@ export function resolveEffectiveRenderQuality(
     shadowRecentre: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_RECENTRE : null,
     shadowMapScale: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_MAP_SCALE : 1,
     // Not where there is no baked light to fall back on, nor for shadows asked for live.
-    bakedNight: scale <= LAZY_SHADOW_SCALE + 1e-6 && options.lampLight !== 'off' && options.shadows !== 'live',
+    bakedNight: (options.retro || scale <= LAZY_SHADOW_SCALE + 1e-6) && options.lampLight !== 'off' && options.shadows !== 'live',
+    stillNight: scale <= LAZY_SHADOW_SCALE + 1e-6 && options.lampLight !== 'off' && options.shadows !== 'live',
     matteShading: options.retro || scale <= LAZY_SHADOW_SCALE + 1e-6,
     plainShading: scale <= LAZY_SHADOW_SCALE + 1e-6,
     fineReach: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_FINE_REACH : Infinity,

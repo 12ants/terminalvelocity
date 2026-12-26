@@ -15,8 +15,9 @@ import type * as THREE from 'three';
 import { createLinkWatch, type LinkWatch } from './programPrimer';
 
 /** A link that never reports back must not hide a thing for good: after this it is drawn
- * whatever the wait. */
-const LONGEST_WAIT_MS = 4_000;
+ * whatever the wait. Well past what a slow driver needs for a queue of them: at 4 s a laptop
+ * (Intel UHD 600, 2026-12-26) stopped for over a second at a time for links it was still at. */
+const LONGEST_WAIT_MS = 15_000;
 
 interface GatedProgram {
   isReady?: () => boolean;
@@ -37,6 +38,8 @@ export interface ProgramGate {
    * held back. Outside it every draw goes through: a first load would rather wait than show
    * gaps, and the post pass's own scenes are the whole picture. */
   draw(world: THREE.Object3D, frame: () => void): void;
+  /** Whether the last frame held anything back. */
+  holding(): boolean;
 }
 
 export function installProgramGate(
@@ -52,6 +55,7 @@ export function installProgramGate(
   const heldSince = new WeakMap<THREE.Material, number>();
   const waiting = new Set<THREE.Object3D>();
   let gated: THREE.Object3D | null = null;
+  let held = false;
 
   const ready = (material: THREE.Material, object: THREE.Object3D): boolean => {
     if (settled.has(material)) return true;
@@ -65,6 +69,7 @@ export function installProgramGate(
       const since = heldSince.get(material);
       if (since === undefined) heldSince.set(material, now());
       if (since === undefined || now() - since < LONGEST_WAIT_MS) {
+        held = true;
         if (!programs?.size) waiting.add(object);
         return false;
       }
@@ -81,6 +86,7 @@ export function installProgramGate(
   return {
     draw(world, frame) {
       gated = world;
+      held = false;
       try {
         frame();
       } finally {
@@ -92,5 +98,6 @@ export function installProgramGate(
       waiting.clear();
       if (first) compile(first);
     },
+    holding: () => held,
   };
 }
