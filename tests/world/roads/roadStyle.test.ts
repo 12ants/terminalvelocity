@@ -400,6 +400,12 @@ describe('road styling', () => {
     expect(ROAD_FRAGMENT_SHADER).toContain('float detailFade = uWear * (1.0 - smoothstep(40.0, 110.0, vFogDepth))');
   });
 
+  it('lays its patches in the ground\'s broad noise, and a shade all along a kerb\'s foot', () => {
+    expect(ROAD_FRAGMENT_SHADER).toContain('surfaceSpread(layings)');
+    // Added to the dirt, which lies in stretches, not multiplied by where it lies.
+    expect(ROAD_FRAGMENT_SHADER).toMatch(/alpha \*= dirt \+ foot \* foot \* 0\.\d+ \* \(1\.0 - dirt\);/);
+  });
+
   it('picks the sky up at a grazing angle, the way real asphalt does', () => {
     // Needs the world position of the fragment, not just its road-local UV.
     expect(ROAD_VERTEX_SHADER).toContain('vWorldPosition = (modelMatrix * vec4(position, 1.0)).xyz');

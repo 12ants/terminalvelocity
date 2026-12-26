@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 
 import { LAMP_MAP_HEIGHT_RANGE, LAMP_MAP_RANGE } from '@/world/props/lampLightMap';
+import { gridHashGlsl } from './gridHash';
 import { MATTE_UNIFORMS } from './matteShading';
 import { RAIN_SLANT } from './rain';
 import type { SceneLighting } from './shaderLighting';
@@ -126,12 +127,7 @@ export const WET_SURFACE_GLSL = `
   uniform vec3 uWetZenith;
   uniform float uWetPlain;
 
-  float wetHash(vec2 p) {
-    vec2 wrapped = fract(p * vec2(127.31, 311.7));
-    wrapped += dot(wrapped, wrapped + 41.17);
-    return fract(wrapped.x * wrapped.y);
-  }
-  float wetNoise(vec2 p) {
+${gridHashGlsl('wetHash')}  float wetNoise(vec2 p) {
     vec2 cell = floor(p);
     vec2 offset = fract(p);
     vec2 blend = offset * offset * (3.0 - 2.0 * offset);

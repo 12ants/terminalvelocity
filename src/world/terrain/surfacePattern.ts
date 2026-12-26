@@ -570,13 +570,21 @@ export const GROUND_LOOK_GLSL = /* glsl */ `
 uniform sampler2D uSurfaceNoise;
 uniform vec3 uSurfaceLawnColor;
 ${GROUND_BLEND_PARS_GLSL}
-vec3 groundLook(vec2 at, vec3 own) {
-  if (uGroundBlendFrame.w <= 0.0) return own;
-  vec2 layings = vec2(
+/** The broad patches' two layings, 0..1 each. */
+vec2 surfaceLayings(vec2 at) {
+  return vec2(
     textureLod(uSurfaceNoise, at * ${glslFloat(1 / BROAD_TILE)}, 0.0).r,
     textureLod(uSurfaceNoise, ${BROAD_TURN} * at * ${glslFloat(1 / (BROAD_TILE * BROAD_SECOND_SCALE))} + 0.31, 0.0).r
   );
-  float spread = (dot(layings, vec2(${BROAD_WEIGHTS.map(glslFloat).join(', ')})) - 0.5) * ${glslFloat(1 / BROAD_SPREAD)};
+}
+/** Both together, in standard deviations. */
+float surfaceSpread(vec2 layings) {
+  return (dot(layings, vec2(${BROAD_WEIGHTS.map(glslFloat).join(', ')})) - 0.5) * ${glslFloat(1 / BROAD_SPREAD)};
+}
+vec3 groundLook(vec2 at, vec3 own) {
+  if (uGroundBlendFrame.w <= 0.0) return own;
+  vec2 layings = surfaceLayings(at);
+  float spread = surfaceSpread(layings);
   vec2 blendAt = clamp((at + (layings - 0.5) * ${glslFloat(BLEND_WARP)} - uGroundBlendFrame.xy) * uGroundBlendFrame.z, 0.0, 1.0);
   vec4 blended = textureLod(uGroundBlend, blendAt, 0.0);
   vec3 look = mix(blended.rgb, uSurfaceLawnColor, blended.a * (1.0 - smoothstep(-0.5, 0.4, spread)));

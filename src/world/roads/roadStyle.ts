@@ -16,6 +16,7 @@ import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 import type { GroundBlendUniforms } from '@/world/terrain/groundBlend';
 import { groundColors } from '@/world/terrain/regionalGround';
 import { GROUND_LOOK_GLSL, groundLookUniforms } from '@/world/terrain/surfacePattern';
+import { gridHashGlsl } from '@/world/render/gridHash';
 import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
 import { groundWearUniform } from '@/world/render/wearTextures';
 
@@ -677,6 +678,10 @@ export const ROAD_EDGE_FADE = [90, 155] as const;
  * three to be very subtle (2026-12-24): at 0.9, 0.5 and 0.2 they outlined every street. */
 const VERGE_STRENGTH = 0.34;
 const GUTTER_STRENGTH = 0.18;
+/** The shade in the corner at a kerb's foot, all along it: how dark, and metres out into the
+ * road it reaches. Small, by leonel's word (2026-12-26), as the shades of footShade.ts are. */
+const KERB_SHADE = 0.34;
+const KERB_SHADE_REACH = 0.38;
 /** Metres in from an asphalt road's edge the ground's own colour comes, on average. At 0.72 it
  * was too much of a blur for leonel (2026-12-26). */
 const CREEP_REACH = 0.36;
@@ -733,12 +738,7 @@ export const ROAD_FRAGMENT_SHADER = `
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
 ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${GROUND_LOOK_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
-  float roadHash(vec2 p) {
-    vec2 wrapped = fract(p * vec2(127.31, 311.7));
-    wrapped += dot(wrapped, wrapped + 41.17);
-    return fract(wrapped.x * wrapped.y);
-  }
-
+${gridHashGlsl('roadHash')}
   /** Smooth value noise in world meters — the aggregate/patching grain that keeps a road
    * from reading as one flat swatch of gray. */
   float roadNoise(vec2 p) {
@@ -850,16 +850,24 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${GROUND_LOOK_GLSL}${WET_PARS_GLS
     float detailFade = uWear * (1.0 - smoothstep(40.0, 110.0, vFogDepth));
     if (detailFade > 0.001) {
       // Two octaves: coarse patching/repair variation, plus the chip-seal aggregate.
-      float grain = roadNoise(vWorldPosition.xz * 2.7) * 0.65
+      // At an angle to each other, or both show the one grid they are laid on.
+      vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * vWorldPosition.xz;
+      float grain = roadNoise(turned * 2.7) * 0.65
         + roadNoise(vWorldPosition.xz * 13.0) * 0.35;
       color *= 1.0 + (grain - 0.5) * 0.22 * detailFade;
-      // Laid and relaid at different times: patches metres across, each a little paler or
-      // darker. Without them a wide road was one even sheet from kerb to kerb.
-      float patched = roadNoise(vWorldPosition.xz * 0.11) * 0.6 + roadNoise(vWorldPosition.xz * 0.43 + 17.0) * 0.4;
-      color *= 1.0 + (smoothstep(0.3, 0.7, patched) - 0.5) * 0.12 * detailFade;
+      // Laid and relaid at different times: stretches a few dozen metres long, their borders
+      // broken by patches of a few, each a little paler or darker. Without them a wide road was
+      // one even sheet from kerb to kerb, and with patches of one size it was the same few
+      // metres over and over. The ground's own broad noise, which never repeats within sight.
+      vec2 layings = surfaceLayings(vWorldPosition.xz);
+      float spread = surfaceSpread(layings);
+      float patched = 0.5 + spread * 0.11 + (roadNoise(turned * 0.21 + 17.0) - 0.5) * 0.45;
+      color *= 1.0 + ((smoothstep(0.25, 0.75, patched) - 0.5) * 0.24 + clamp(spread, -2.0, 2.0) * 0.05) * detailFade;
       // Cracked where it is the older laying.
       float old = smoothstep(0.44, 0.68, patched);
-      if (tear * old > 0.01) color = tornAsphalt(color, vWorldPosition.xz, old, tearPixel, tear * detailFade);
+      // Pulled about by that noise: the cracks' tile is 12 m, and square on the grid one could
+      // see the same crack again up the street.
+      if (tear * old > 0.01) color = tornAsphalt(color, vWorldPosition.xz + (layings - 0.5) * 14.0, old, tearPixel, tear * detailFade);
       // Grit and road dirt collect against the kerb, so the outer fifth is dirtier and
       // slightly warmer than the running surface, in the patches that are the older ones.
       // Not a crossing, laid across a street.
@@ -997,7 +1005,9 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${GROUND_LOOK_GLSL}${WET_PARS_GLS
         } else {
           float out_ = vRoadUV.y * halfWidth - ${(-ROAD_EDGE_STRIPS.gutter.middle).toFixed(3)} + ragged * 0.3;
           color = vec3(${GUTTER_COLOR.r.toFixed(4)}, ${GUTTER_COLOR.g.toFixed(4)}, ${GUTTER_COLOR.b.toFixed(4)});
-          alpha *= lies * smoothstep(-0.6, -0.05, out_) * ${GUTTER_STRENGTH.toFixed(3)};
+          float dirt = lies * smoothstep(-0.6, -0.05, out_) * ${GUTTER_STRENGTH.toFixed(3)};
+          float foot = clamp(1.0 + (out_ - ragged * 0.18) / ${KERB_SHADE_REACH.toFixed(3)}, 0.0, 1.0);
+          alpha *= dirt + foot * foot * ${KERB_SHADE.toFixed(3)} * (1.0 - dirt);
         }
       }
     }
