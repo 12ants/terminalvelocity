@@ -15,6 +15,7 @@ budget protects. Working agreements and the command reference are in
 | `src/game/camera/` | Camera modes, rigs, follow camera, the cinematic director and opening. |
 | `src/game/vehicles/` | The bus (model, routing over drawn roads, driver, lifecycle, suspension), car, horse, and the spawnable sedan, helicopter and airplane (`gta*.ts`). |
 | `src/game/player/` | The pill (the code's name for the walker, drawn as the boxman), ball and blob forms, climbing, swimming, stamina and its save. |
+| `src/game/wildlife/` | Gulls, deer and foxes: where they live, what they do, their shapes and the one mesh they are drawn in. |
 | `src/game/quests/` | Story-linked places and items: bonfire camp, phone, phone pickup. |
 | `src/game/combat/` | Enemies (boxes that chase the walker), weapons (crowbar, pistol, shotgun), health and the damage done to props and vehicles; `combatSystem.ts` is what the runtime ticks. |
 | `src/game/places/` | The places round the player: built, made solid, and played in with E (`placeLayer.ts`, `placeState.ts`). |

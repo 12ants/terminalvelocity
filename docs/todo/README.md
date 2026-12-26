@@ -23,6 +23,7 @@ struck through where it stands until the file is next tidied.
 | [Play](play.md) | Scripted content, interaction, audio and the ground physics stands on. |
 | [Places](places.md) | The abandoned filling stations, shops and diners: saving, finds, what is not a place. |
 | [Bus](bus.md) | The bus: its saloon, suspension, blinds and touch controls. |
+| [Wildlife](wildlife.md) | The gulls, deer and foxes: sound, being hit, sharing them. |
 | [Vehicles](vehicles.md) | The spawnable gta11 vehicles: seats, water, saving, pointer lock. |
 | [Ball and stamina](player-forms.md) | The ball and blob forms, stamina, and colliding with the parked bus. |
 | [Combat](combat.md) | Enemies and weapons: pathfinding, collision gaps, the weapon models, sound and saving. |

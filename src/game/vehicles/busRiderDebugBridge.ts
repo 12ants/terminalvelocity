@@ -49,6 +49,8 @@ export interface TerminalVelocityBusRiderSnapshot {
     /** Rising or falling, m/s, in a leap; and its coat's seed. */
     vy: number | null; seed: number;
   } | null;
+  /** The gulls, deer and foxes out (wildlife/wildlifeLayer.ts). */
+  wildlife?: { kind: string; x: number; y: number; z: number; mood: string }[];
   /** The loose horses in the fields round about. Additive too. */
   herd?: { x: number; y: number; z: number; heading: number; speed: number }[];
   /** The CRT TV beside the newest sedan (crtTelevision/), for a spec that cannot pick it

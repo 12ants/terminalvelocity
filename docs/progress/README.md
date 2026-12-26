@@ -22,6 +22,7 @@ that one file, so any two of them conflicted.
 | --- | --- |
 | [Play](play.md) | The bus ride, walking, the car, what the player can do. |
 | [Player and vehicles](player-and-vehicles.md) | The walker's bodies and the spawnable vehicles. |
+| [Wildlife](wildlife.md) | The gulls, the deer and the foxes. |
 | [Stable and horse](stable-and-horse.md) | The stable, the tranquilizer, the horse, and the removed dog. |
 | [Combat](combat.md) | Enemies and weapons. |
 | [Inventory](inventory.md) | What is carried and how it is found. |
