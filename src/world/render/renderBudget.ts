@@ -10,13 +10,16 @@
  * Deliberately asymmetric hysteresis (react to slowness in under a second, only
  * restore after several seconds of headroom) — stepping back up too eagerly would
  * flap the instance count right back into the slowdown that triggered the step down.
+ *
+ * With automatic quality off it is a floor instead ('floor'): the player's settings stand
+ * until the game nears ten frames a second, at which it can hardly be steered.
  */
+export type BudgetAim = 'smooth' | 'floor';
+
 interface RenderBudget {
-  /** Feed one frame's delta time in seconds. Returns true if the scale changed. */
-  sample(dtSeconds: number): boolean;
-  /** Back to full scale, with nothing remembered: automatic quality was switched off.
-   * Returns true if the scale changed. */
-  reset(): boolean;
+  /** Feed one frame's delta time in seconds, and what the scale is for: another aim than the
+   * last one's starts over from full scale. Returns true if the scale changed. */
+  sample(dtSeconds: number, aim?: BudgetAim): boolean;
   getScale(): number;
 }
 
@@ -29,6 +32,13 @@ const SAMPLE_WINDOW = 30;
  * stops the scale from oscillating right at the boundary. */
 const STEP_DOWN_FRAME_MS = 1000 / 45;
 const STEP_UP_FRAME_MS = 1000 / 55;
+/** The floor's: acted on at 14 a second, so that ten is not reached first. Up again above the
+ * 50 ms at which the frame pacer holds a slow game's frames (framePacer.ts), or a held one
+ * would never be. */
+const FLOOR_DOWN_FRAME_MS = 1000 / 14;
+const FLOOR_UP_FRAME_MS = 1000 / 18.5;
+/** Frames this long are under the floor already, and lose two steps at once. */
+const UNDER_FLOOR_MS = 95;
 /** Consecutive *sampled* (not necessarily consecutive real) frames the rolling average
  * must stay past a threshold before the scale actually moves. */
 const STEP_DOWN_AFTER = 45;
@@ -42,6 +52,7 @@ const STEP_UP_AFTER = 180;
  * least, so a single long frame never moves the scale.
  */
 const STEP_DOWN_AFTER_MS = 1_500;
+const FLOOR_DOWN_AFTER_MS = 700;
 const STEP_UP_AFTER_MS = 6_000;
 const MIN_TIMED_STREAK = 4;
 /**
@@ -59,6 +70,7 @@ export function createRenderBudget(): RenderBudget {
   const samples: number[] = [];
   let sum = 0;
   let scale = 1;
+  let aim: BudgetAim = 'smooth';
   let slowStreak = 0;
   let fastStreak = 0;
   /** Runs of frames each past its threshold, in frames and in their milliseconds. */
@@ -84,8 +96,24 @@ export function createRenderBudget(): RenderBudget {
     fastRunMs = 0;
   };
 
+  const reset = () => {
+    const changed = scale !== 1;
+    scale = 1;
+    patience = 1;
+    sinceStepUpMs = Infinity;
+    restart();
+    return changed;
+  };
+
   return {
-    sample(dtSeconds) {
+    sample(dtSeconds, nextAim = 'smooth') {
+      if (nextAim !== aim) {
+        aim = nextAim;
+        return reset();
+      }
+      const floor = aim === 'floor';
+      const downMs = floor ? FLOOR_DOWN_FRAME_MS : STEP_DOWN_FRAME_MS;
+      const upMs = floor ? FLOOR_UP_FRAME_MS : STEP_UP_FRAME_MS;
       const ms = Math.max(0, dtSeconds) * 1000;
       samples.push(ms);
       sum += ms;
@@ -99,24 +127,24 @@ export function createRenderBudget(): RenderBudget {
         }
       }
 
-      if (average > STEP_DOWN_FRAME_MS) {
+      if (average > downMs) {
         slowStreak += 1;
         fastStreak = 0;
-      } else if (average < STEP_UP_FRAME_MS) {
+      } else if (average < upMs) {
         fastStreak += 1;
         slowStreak = 0;
       } else {
         slowStreak = 0;
         fastStreak = 0;
       }
-      if (ms > STEP_DOWN_FRAME_MS) {
+      if (ms > downMs) {
         slowRun += 1;
         slowRunMs += ms;
       } else {
         slowRun = 0;
         slowRunMs = 0;
       }
-      if (ms < STEP_UP_FRAME_MS) {
+      if (ms < upMs) {
         fastRun += 1;
         fastRunMs += ms;
       } else {
@@ -124,11 +152,12 @@ export function createRenderBudget(): RenderBudget {
         fastRunMs = 0;
       }
 
-      const slow = slowStreak >= STEP_DOWN_AFTER || (slowRun >= MIN_TIMED_STREAK && slowRunMs >= STEP_DOWN_AFTER_MS);
+      const slow = slowStreak >= STEP_DOWN_AFTER || (slowRun >= MIN_TIMED_STREAK && slowRunMs >= (floor ? FLOOR_DOWN_AFTER_MS : STEP_DOWN_AFTER_MS));
       if (slow && scale > MIN_SCALE) {
         if (sinceStepUpMs !== Infinity) patience = Math.min(MAX_PATIENCE, patience * 2);
         sinceStepUpMs = Infinity;
-        scale = Math.max(MIN_SCALE, scale - SCALE_STEP);
+        const steps = floor && slowRun > 0 && slowRunMs / slowRun > UNDER_FLOOR_MS ? 2 : 1;
+        scale = Math.max(MIN_SCALE, scale - SCALE_STEP * steps);
         restart();
         return true;
       }
@@ -140,14 +169,6 @@ export function createRenderBudget(): RenderBudget {
         return true;
       }
       return false;
-    },
-    reset() {
-      const changed = scale !== 1;
-      scale = 1;
-      patience = 1;
-      sinceStepUpMs = Infinity;
-      restart();
-      return changed;
     },
     getScale: () => scale,
   };

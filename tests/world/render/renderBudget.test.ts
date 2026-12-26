@@ -120,12 +120,35 @@ describe('createRenderBudget', () => {
     expect(budget.getScale()).toBe(1);
   });
 
-  it('goes back to full at once when reset, and says whether that changed anything', () => {
+  it('goes back to full at once when automatic quality is switched off', () => {
     const budget = createRenderBudget();
-    expect(budget.reset()).toBe(false);
     for (let i = 0; i < 500; i += 1) budget.sample(dtFor(15));
     expect(budget.getScale()).toBeLessThan(0.5);
-    expect(budget.reset()).toBe(true);
+    expect(budget.sample(dtFor(15), 'floor')).toBe(true);
+    expect(budget.getScale()).toBe(1);
+  });
+
+  it('as a floor leaves a slow game alone until it nears ten frames a second', () => {
+    const budget = createRenderBudget();
+    for (let i = 0; i < 1_000; i += 1) budget.sample(dtFor(16), 'floor');
+    expect(budget.getScale()).toBe(1);
+    // Four stalls in a drive, not a slow game.
+    for (let i = 0; i < 200; i += 1) budget.sample(i % 50 ? dtFor(25) : 0.4, 'floor');
+    expect(budget.getScale()).toBe(1);
+  });
+
+  it('as a floor is at its lowest within three seconds of nine frames a second', () => {
+    const budget = createRenderBudget();
+    let time = 0;
+    while (budget.getScale() > 0.35 && time < 10) { budget.sample(dtFor(9), 'floor'); time += dtFor(9); }
+    expect(time).toBeLessThan(3);
+  });
+
+  it('as a floor goes back up at the twenty frames a second that a paced game holds', () => {
+    const budget = createRenderBudget();
+    for (let i = 0; i < 20; i += 1) budget.sample(dtFor(12), 'floor');
+    expect(budget.getScale()).toBeLessThan(1);
+    for (let i = 0; i < 1_500; i += 1) budget.sample(dtFor(20), 'floor');
     expect(budget.getScale()).toBe(1);
   });
 });

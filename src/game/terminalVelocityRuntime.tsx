@@ -54,6 +54,7 @@ import { createLandmarkLayer, type LandmarkLayer } from '@/world/landmarks/landm
 import { CORNER_REACH, fogOpaqueDepth } from '@/world/render/fogCull';
 import { createSkyEnvironment, skyEnvironmentHours } from '@/world/render/skyEnvironment';
 import { findSuppressedBuildingIds, landmarkColliderBuildings } from '@/world/landmarks/landmarkGeometry';
+import { createShadowStandIns } from '@/world/render/shadowPrograms';
 import { createShaderWarmup, type ShaderWarmup } from '@/world/render/shaderWarmup';
 import {
   buildTerrainIndex,
@@ -1667,7 +1668,7 @@ function WorldScene({
    * can drive the car's lamps without recomputing the sky. */
   const nightFactorRef = useRef(0);
   const moonlitRef = useRef(false);
-  /** Whether the shadow maps hold the still city alone (bakedNight, by moonlight). */
+  /** Whether the shadow maps hold the still city alone (stillNight, by moonlight). */
   const stillShadowsRef = useRef(false);
   const worldRef = useRef<ThreeWorld | null>(null);
   const skyDomeRef = useRef<ReturnType<typeof createSkyDome> | null>(null);
@@ -2678,6 +2679,14 @@ function WorldScene({
         // walker's, not the model's, so the next frame plays the same clip on the new one.
         const pose = boxmanAnimatorRef.current;
         model.play(pose.clip, 1);
+        // Solid and fading are two programs. Both are compiled now, or the frame in which the
+        // walker first turns solid stops for the second. One pass while fading: three gives a
+        // see-through, two-sided material two otherwise, and a third program with them.
+        for (const material of model.materials) {
+          material.forceSinglePass = true;
+          material.transparent = false;
+        }
+        compileStagedRef.current(model.group);
         // Fades in with the walker's next appearance, from the opacity the walker has now.
         for (const material of model.materials) {
           material.transparent = personFadeRef.current < 1;
@@ -3109,6 +3118,7 @@ function WorldScene({
       renderer: gl,
       compile: compileFor,
       lit: sceneLighting(control.timeOfDay, SUN_PATH).nightFactor > 0,
+      few: resolveEffectiveRenderQuality(control.renderOptions, 1).bakedNight,
     });
     const links = createLinkWatch(gl.extensions.has('KHR_parallel_shader_compile'));
     programPrimerRef.current = createProgramPrimer(gl, undefined, links);
@@ -6015,6 +6025,7 @@ function WorldScene({
         nightLightsRef.current?.hold(object);
       }, controlRef.current.renderOptions);
       warmupState.warmup = warmup;
+      const shadowStandIns = createShadowStandIns();
       let first = true;
       const pumpWarmup = () => {
         warmupState.timer = 0;
@@ -6023,7 +6034,14 @@ function WorldScene({
         // until the opening ride, and its materials used to compile the moment it appeared.
         if (first) {
           first = false;
-          postPipelineRef.current().withSceneTarget(() => { gl.compile(scene, get().camera); });
+          postPipelineRef.current().withSceneTarget(() => {
+            const { fog } = scene;
+            scene.fog = null;
+            gl.compile(shadowStandIns, get().camera, scene);
+            scene.fog = fog;
+            gl.compile(scene, get().camera);
+          });
+          nightLightsRef.current?.hold(shadowStandIns);
         } else if (pendingReadyRef.current?.status.mode === 'initial') {
           // The map is here and its world is building on this same thread, which the warm-up
           // had up to half of until it was done: some two seconds of a load on a slow phone.
@@ -8075,11 +8093,12 @@ function WorldScene({
     const shadowSpec = SHADOW_BODIES[control.mode];
     const shadowBody = playerBody(control.mode, bus);
     const lampRig = lampRigRef.current;
-    // At a low automatic quality a lamp's light is its baked pool alone, and so a decal.
+    // Under the PS2 look a lamp's light is its baked pool alone, and its shadow a decal.
     const bakedNight = appliedQualityRef.current?.bakedNight ?? false;
     MATTE_UNIFORMS.uMatteShading.value = appliedQualityRef.current?.matteShading ? 1 : 0;
     MATTE_UNIFORMS.uPlainShading.value = appliedQualityRef.current?.plainShading ? 1 : 0;
     const realLampShadows = !!lampRig && lampRig.lights[0].castShadow && !bakedNight;
+    const shadowsOff = appliedQualityRef.current?.shadows === false;
     // Where the lamps' real lights cast shadows, those of the boards and traffic lights are
     // enough. A lamp's is a tenth of the light of its own pool and its shadow does not show,
     // so the pool's is drawn along with it: the two are one outline from one point.
@@ -8098,6 +8117,7 @@ function WorldScene({
         ),
         limit: bakedNight ? 2 : undefined,
         poolOnly: realLampShadows,
+        contactOnly: shadowsOff,
       });
     } else world.setShadowCaster(null);
     if (lampRig) {
@@ -8488,7 +8508,7 @@ function WorldScene({
     if (nightLights) {
       if (worldChanged) nightLights.refresh();
       const torch = control.flashlight || (flashlightRef.current?.intensity ?? 0) > 0.01;
-      if (nightLights.update(nightFactorRef.current > 0 || torch, !behindCurtain, bakedNight)) {
+      if (nightLights.update(nightFactorRef.current > 0 || torch, !behindCurtain && !programGateRef.current?.holding(), bakedNight)) {
         sys('render', () => `night lights ${nightLights.lit() ? 'in' : 'out of'} the scene`);
         // The lamps' shadow maps are drawn before the first frame that reads them.
         shadowNeedsUpdateRef.current = true;
@@ -8516,7 +8536,7 @@ function WorldScene({
     shadowPropPosesRef.current = propPoses;
     // By moonlight a body's shadow hardly shows, and redrawing it costs the phone the whole
     // map every frame: at a low automatic quality only the city's own stay.
-    const stillShadows = bakedNight && moonlitRef.current;
+    const stillShadows = (appliedQualityRef.current?.stillNight ?? false) && moonlitRef.current;
     if (stillShadows !== stillShadowsRef.current) {
       stillShadowsRef.current = stillShadows;
       staticShadowCacheOf(state.gl.shadowMap)?.setStillOnly(stillShadows);
@@ -8678,12 +8698,13 @@ function WorldScene({
     // of a third of a second as a twentieth, and its streaks in time never filled. Capped at
     // a second instead, so the one long gap after a hidden tab is still one slow frame.
     // Not behind the loading curtain, whose frames are long for the build and hardly drawn:
-    // counted, a phone began play at the lowest quality for a slowness it did not have. And
-    // with automatic quality off nothing is lowered, whatever was before it was switched.
+    // counted, a phone began play at the lowest quality for a slowness it did not have. With
+    // automatic quality off nothing is lowered until the game nears ten frames a second.
     const budget = renderBudgetRef.current;
-    const budgetChanged = !control.renderOptions.autoQuality
-      ? budget.reset()
-      : !behindCurtain && budget.sample(Math.max(0, Math.min(rawDelta, 1) - buildExtraMsRef.current / 1000));
+    const budgetChanged = !behindCurtain && budget.sample(
+      Math.max(0, Math.min(rawDelta, 1) - buildExtraMsRef.current / 1000),
+      control.renderOptions.autoQuality ? 'smooth' : 'floor',
+    );
     performanceCaptureRef.current.recordFrame(rawDelta * 1000, renderBudgetRef.current.getScale());
     if (budgetChanged) {
       const budgetScale = renderBudgetRef.current.getScale();

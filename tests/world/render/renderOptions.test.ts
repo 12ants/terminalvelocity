@@ -576,7 +576,8 @@ describe('terrain settings', () => {
     expect([at(1), at(0.35)].map(({ matteShading, plainShading }) => [matteShading, plainShading])).toEqual([[true, false], [true, true]]);
     expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, retro: false }, 1).matteShading).toBe(false);
     expect(at(0.35).shadowMapScale).toBe(0.5);
-    expect([at(1), at(0.7), at(0.35)].map((quality) => quality.bakedNight)).toEqual([false, false, true]);
+    expect([at(1), at(0.7), at(0.35)].map(({ bakedNight, stillNight }) => [bakedNight, stillNight])).toEqual([[true, false], [true, false], [true, true]]);
+    expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, retro: false }, 1).bakedNight).toBe(false);
     // Nothing to fall back on, or shadows asked for live.
     expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, lampLight: 'off' }, 0.35).bakedNight).toBe(false);
     expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, shadows: 'live' }, 0.35).bakedNight).toBe(false);

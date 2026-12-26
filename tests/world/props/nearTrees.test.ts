@@ -84,6 +84,21 @@ describe('the near trees', () => {
     expect(drawn(trees).visible).toBe(false);
   });
 
+  it('says when the shadows need drawing again: not for trees that throw none', () => {
+    const trees = createNearTrees();
+    const wood = batch('world:trees:low-cone', [10]);
+    wood.castShadow = false;
+    trees.update([wood], 0, 0, 100);
+    expect(trees.shadowsMoved()).toBe(false);
+    trees.update([wood, batch('world:trees:trunks', [20])], 0, 0, 100);
+    expect(trees.shadowsMoved()).toBe(true);
+    // Gone again, and their shadow with them.
+    trees.update([wood], 0, 0, 100);
+    expect(trees.shadowsMoved()).toBe(true);
+    trees.update([wood], 50, 0, 100);
+    expect(trees.shadowsMoved()).toBe(false);
+  });
+
   it('makes room when a wood holds more than the batch did', () => {
     const trees = createNearTrees();
     trees.update([batch('world:trees:trunks', [10])], 0, 0, 100);

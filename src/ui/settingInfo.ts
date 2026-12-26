@@ -88,7 +88,7 @@ export const SETTING_INFO = {
   autoQuality: {
     impact: 'high',
     what: 'Watches the frame rate. While the game runs slowly it lowers the resolution, the shadows, the night lights and the detail far away, down to 35%, and raises them again when it can.',
-    cost: 'The best help a slow device has. Off, as it starts, everything is drawn as you chose it, however slowly.',
+    cost: 'The best help a slow device has. Off, as it starts, everything is drawn as you chose it until the game nears 10 pictures a second; only then is it lowered.',
   },
   steadyFrames: {
     impact: 'low',
@@ -142,7 +142,7 @@ export const SETTING_INFO = {
   },
   shadows: {
     impact: 'medium',
-    what: 'Shadows from the sun and the moon. Baked keeps the buildings’ shadows and redraws them only when needed, Live redraws all of them for every picture.',
+    what: 'Shadows from the sun and the moon. Baked keeps the buildings’ shadows and redraws them only when needed, Live redraws all of them for every picture. Off leaves only a small round one under you.',
     cost: 'Off saved about a tenth. It probably saves more on a phone, whose graphics chip works hard on shadows.',
   },
   shadowResolution: {
