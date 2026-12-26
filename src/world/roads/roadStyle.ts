@@ -16,7 +16,7 @@ import { WET_GLOSS, WET_PARS_GLSL, WET_UNIFORMS } from '@/world/render/wetness';
 import type { GroundBlendUniforms } from '@/world/terrain/groundBlend';
 import { groundColors } from '@/world/terrain/regionalGround';
 import { GROUND_LOOK_GLSL, groundLookUniforms } from '@/world/terrain/surfacePattern';
-import { gridHashGlsl } from '@/world/render/gridHash';
+import { NOISE_LATTICE_GLSL, noiseLatticeUniform } from '@/world/render/noiseLattice';
 import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
 import { groundWearUniform } from '@/world/render/wearTextures';
 
@@ -738,20 +738,7 @@ export const ROAD_FRAGMENT_SHADER = `
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
 ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${GROUND_LOOK_GLSL}${WET_PARS_GLSL}${GROUND_WEAR_GLSL}
-${gridHashGlsl('roadHash')}
-  /** Smooth value noise in world meters — the aggregate/patching grain that keeps a road
-   * from reading as one flat swatch of gray. */
-  float roadNoise(vec2 p) {
-    vec2 cell = floor(p);
-    vec2 offset = fract(p);
-    vec2 blend = offset * offset * (3.0 - 2.0 * offset);
-    return mix(
-      mix(roadHash(cell), roadHash(cell + vec2(1.0, 0.0)), blend.x),
-      mix(roadHash(cell + vec2(0.0, 1.0)), roadHash(cell + vec2(1.0, 1.0)), blend.x),
-      blend.y
-    );
-  }
-
+${NOISE_LATTICE_GLSL}
   /** How much of a pixel 'pixel' metres across, centred 'distance' from the middle of a
    * line 'halfLine' either side, the line covers. Box-filtered rather than a smoothstep, so
    * a 12cm line far off fades to the fraction of a pixel it is instead of painting a
@@ -772,7 +759,7 @@ ${gridHashGlsl('roadHash')}
   /** How much is left of the paint here: tyres and snowploughs take it off in flecks. Far off,
    * where a fleck is under a pixel, their mean. */
   float paintLeft() {
-    float worn = roadNoise(vWorldPosition.xz * 1.1) * 0.45 + roadNoise(vWorldPosition.xz * 14.0) * 0.55;
+    float worn = latticeNoise(vWorldPosition.xz * 1.1) * 0.45 + latticeNoise(vWorldPosition.xz * 14.0) * 0.55;
     return mix(1.0 - 0.6 * smoothstep(0.5, 0.75, worn), 0.86, smoothstep(25.0, 70.0, vFogDepth));
   }
 
@@ -780,7 +767,7 @@ ${gridHashGlsl('roadHash')}
    * most of a street and a little on the rest, in stretches of no set length: the same all
    * along, it read as lines drawn beside the road rather than as wear. */
   float leftHere() {
-    return smoothstep(0.42, 0.78, roadNoise(vWorldPosition.xz * 0.06 + 5.0) * 0.6 + roadNoise(vWorldPosition.xz * 0.27 + 31.0) * 0.4);
+    return smoothstep(0.42, 0.78, latticeNoise(vWorldPosition.xz * 0.06 + 5.0) * 0.6 + latticeNoise(vWorldPosition.xz * 0.27 + 31.0) * 0.4);
   }
 
   void main() {
@@ -821,17 +808,17 @@ ${gridHashGlsl('roadHash')}
       // places further in too: the ground itself shows, so the two are one colour at the edge
       // on any ground and at any hour. Far off, the ragged part is its mean.
       float near = 1.0 - smoothstep(35.0, 110.0, vFogDepth);
-      float broad = roadNoise(vWorldPosition.xz * 0.23 + 9.0) - 0.5;
+      float broad = latticeNoise(vWorldPosition.xz * 0.23 + 9.0) - 0.5;
       // Two layings of the noise at an angle to each other: one alone, this fine, showed its
       // grid as a weave.
       vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * vWorldPosition.xz;
-      float pebbles = roadNoise(vWorldPosition.xz * 5.3) * 0.5 + roadNoise(turned * 8.7) * 0.5;
-      float ragged = broad * 0.7 + (roadNoise(vWorldPosition.xz * 1.3) - 0.5) * 0.6 + (pebbles - 0.5) * 0.4 * near;
+      float pebbles = latticeNoise(vWorldPosition.xz * 5.3) * 0.5 + latticeNoise(turned * 8.7) * 0.5;
+      float ragged = broad * 0.7 + (latticeNoise(vWorldPosition.xz * 1.3) - 0.5) * 0.6 + (pebbles - 0.5) * 0.4 * near;
       // Nothing at the very outline, however thick the patch: the last of it showed as a line.
       alpha *= smoothstep(0.02, 0.85, 1.0 - side + ragged * 0.75) * smoothstep(0.0, 0.3, 1.0 - side);
       // Pebbles, and stretches that are paler or more worn into the earth.
-      color *= 1.0 + broad * 0.16 + (roadNoise(vWorldPosition.xz * 0.9 + 3.0) - 0.5) * 0.12
-        + (roadNoise(turned * 13.0) * 0.5 + pebbles * 0.5 - 0.5) * 0.14 * near;
+      color *= 1.0 + broad * 0.16 + (latticeNoise(vWorldPosition.xz * 0.9 + 3.0) - 0.5) * 0.12
+        + (latticeNoise(turned * 13.0) * 0.5 + pebbles * 0.5 - 0.5) * 0.14 * near;
     } else if (uEdgeFade > 0.5 && geometryNormal.y > 0.45) {
       alpha *= 1.0 - smoothstep(1.0 - acrossPixel * 1.5, 1.0, side);
     }
@@ -852,8 +839,8 @@ ${gridHashGlsl('roadHash')}
       // Two octaves: coarse patching/repair variation, plus the chip-seal aggregate.
       // At an angle to each other, or both show the one grid they are laid on.
       vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * vWorldPosition.xz;
-      float grain = roadNoise(turned * 2.7) * 0.65
-        + roadNoise(vWorldPosition.xz * 13.0) * 0.35;
+      float grain = latticeNoise(turned * 2.7) * 0.65
+        + latticeNoise(vWorldPosition.xz * 13.0) * 0.35;
       color *= 1.0 + (grain - 0.5) * 0.22 * detailFade;
       // Laid and relaid at different times: stretches a few dozen metres long, their borders
       // broken by patches of a few, each a little paler or darker. Without them a wide road was
@@ -861,7 +848,7 @@ ${gridHashGlsl('roadHash')}
       // metres over and over. The ground's own broad noise, which never repeats within sight.
       vec2 layings = surfaceLayings(vWorldPosition.xz);
       float spread = surfaceSpread(layings);
-      float patched = 0.5 + spread * 0.11 + (roadNoise(turned * 0.21 + 17.0) - 0.5) * 0.45;
+      float patched = 0.5 + spread * 0.11 + (latticeNoise(turned * 0.21 + 17.0) - 0.5) * 0.45;
       color *= 1.0 + ((smoothstep(0.25, 0.75, patched) - 0.5) * 0.24 + clamp(spread, -2.0, 2.0) * 0.05) * detailFade;
       // Cracked where it is the older laying.
       float old = smoothstep(0.44, 0.68, patched);
@@ -882,9 +869,9 @@ ${gridHashGlsl('roadHash')}
     // (DECK_CONCRETE_COLOR), not the asphalt laid on top. A shade of the asphalt read as the
     // road folded over the deck's edge, and from the street under it as a black lid.
     float structure = uPlanks > 0.5 ? 0.0 : 1.0 - smoothstep(0.3, 0.6, geometryNormal.y);
-    color = mix(color, uStructureColor * (0.94 + 0.12 * roadNoise(vWorldPosition.xz * 0.45 + vWorldPosition.y * 0.3)), structure);
+    if (structure > 0.0) color = mix(color, uStructureColor * (0.94 + 0.12 * latticeNoise(vWorldPosition.xz * 0.45 + vWorldPosition.y * 0.3)), structure);
 
-    if (slope > 0.001) color = mix(color, vec3(${BANK_COLOR.r.toFixed(4)}, ${BANK_COLOR.g.toFixed(4)}, ${BANK_COLOR.b.toFixed(4)}) * (0.88 + 0.16 * roadNoise(vWorldPosition.xz * 1.3) + 0.08 * roadNoise(vWorldPosition.xz * 11.0)), slope * (1.0 - structure));
+    if (slope > 0.001) color = mix(color, vec3(${BANK_COLOR.r.toFixed(4)}, ${BANK_COLOR.g.toFixed(4)}, ${BANK_COLOR.b.toFixed(4)}) * (0.88 + 0.16 * latticeNoise(vWorldPosition.xz * 1.3) + 0.08 * latticeNoise(vWorldPosition.xz * 11.0)), slope * (1.0 - structure));
 
     // Paint, planks and slab joints antialias against their own screen-space footprint: a
     // dash edge or a painted line is a few centimeters wide on a surface that recedes to
@@ -907,7 +894,7 @@ ${gridHashGlsl('roadHash')}
       float toGap = min(intoBoard, ${PIER_PLANK_PITCH.toFixed(3)} - intoBoard);
       // The per-board shade fades to its mean once a pixel spans boards, where it would
       // only shimmer.
-      color *= 0.97 + (roadHash(vec2(board, 7.0)) - 0.5) * 0.3 * (1.0 - smoothstep(0.04, 0.15, alongPixel));
+      color *= 0.97 + (latticeCell(vec2(board, 7.0)) - 0.5) * 0.3 * (1.0 - smoothstep(0.04, 0.15, alongPixel));
       color *= 1.0 - 0.6 * paintedLine(toGap, ${(PIER_PLANK_GAP / 2).toFixed(3)}, alongPixel);
     }
 
@@ -918,8 +905,8 @@ ${gridHashGlsl('roadHash')}
       float slabBlur = max(worldPixel.x, worldPixel.y);
       float slabFade = 1.0 - smoothstep(0.02, 0.09, slabBlur);
       vec2 slab = floor(slabAt / ${PAVING_SLAB.toFixed(2)});
-      color *= 0.97 + roadHash(slab) * 0.05;
-      color *= 0.96 + roadNoise(slabAt / 23.0) * 0.08;
+      color *= 0.97 + latticeCell(slab) * 0.05;
+      color *= 0.96 + latticeNoise(slabAt / 23.0) * 0.08;
       vec2 toJoint = abs(fract(slabAt / ${PAVING_SLAB.toFixed(2)} + 0.5) - 0.5) * ${PAVING_SLAB.toFixed(2)};
       float joint = max(paintedLine(toJoint.x, 0.005, worldPixel.x), paintedLine(toJoint.y, 0.005, worldPixel.y));
       color *= 1.0 - 0.10 * joint * slabFade;
@@ -935,7 +922,7 @@ ${gridHashGlsl('roadHash')}
         float stagger = mod(row, 2.0) * 0.5 * settSize.x;
         vec2 gridPos = vec2(vWorldPosition.x + stagger, vWorldPosition.z);
         vec2 cell = floor(gridPos / settSize);
-        float tone = (roadHash(cell + 13.7) - 0.5) * 0.22;
+        float tone = (latticeCell(cell + 13.0) - 0.5) * 0.22;
         vec2 toEdge = abs(fract(gridPos / settSize + 0.5) - 0.5) * settSize;
         float joint = max(
           paintedLine(toEdge.x, 0.011, worldPixel.x),
@@ -961,21 +948,21 @@ ${gridHashGlsl('roadHash')}
       } else if (paintWeight > -0.5) {
         // Or a lane's wheel tracks: two bands of polished asphalt, soft enough to need no
         // filtering, gone before they are a pixel wide. They wander a little, as drivers do.
-        float wander = (roadNoise(vWorldPosition.xz * 0.13) - 0.5) * 0.3;
+        float wander = (latticeNoise(vWorldPosition.xz * 0.13) - 0.5) * 0.3;
         float fromTrack = (abs(vRoadUV.y * halfWidth + wander) - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.26;
         color = vec3(${trackColor.r.toFixed(4)}, ${trackColor.g.toFixed(4)}, ${trackColor.b.toFixed(4)});
         alpha *= exp(-fromTrack * fromTrack) * ${TRACK_STRENGTH.toFixed(3)} * leftHere() * (1.0 - smoothstep(60.0, 140.0, vFogDepth));
       } else if (paintWeight < -2.5) {
         // Or a gravel road's middle: two ruts, and what grows between them where no wheel goes.
         float away = 1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition));
-        float wander = (roadNoise(vWorldPosition.xz * 0.11) - 0.5) * 0.5;
+        float wander = (latticeNoise(vWorldPosition.xz * 0.11) - 0.5) * 0.5;
         float across = abs(vRoadUV.y * halfWidth + wander);
-        float ragged = roadNoise(vWorldPosition.xz * 1.1 + 7.0) * 0.5 + roadNoise(vWorldPosition.xz * 5.3) * 0.5 - 0.5;
-        float overgrown = smoothstep(0.3, 0.62, roadNoise(vWorldPosition.xz * 0.05 + 19.0) * 0.65 + roadNoise(vWorldPosition.xz * 0.31) * 0.35);
+        float ragged = latticeNoise(vWorldPosition.xz * 1.1 + 7.0) * 0.5 + latticeNoise(vWorldPosition.xz * 5.3) * 0.5 - 0.5;
+        float overgrown = smoothstep(0.3, 0.62, latticeNoise(vWorldPosition.xz * 0.05 + 19.0) * 0.65 + latticeNoise(vWorldPosition.xz * 0.31) * 0.35);
         float grass = (1.0 - smoothstep(0.08, 0.5, across + ragged * 0.45)) * overgrown * ${RUT_GRASS_STRENGTH.toFixed(3)};
         float fromRut = (across - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.27;
         float rut = exp(-fromRut * fromRut) * (0.55 + 0.45 * overgrown) * ${RUT_STRENGTH.toFixed(3)};
-        color = mix(vec3(${RUT_COLOR.r.toFixed(4)}, ${RUT_COLOR.g.toFixed(4)}, ${RUT_COLOR.b.toFixed(4)}), groundLook(vWorldPosition.xz, uGrassColor) * (0.8 + 0.2 * roadNoise(vWorldPosition.xz * 9.0)), grass / max(grass + rut, 1e-4));
+        color = mix(vec3(${RUT_COLOR.r.toFixed(4)}, ${RUT_COLOR.g.toFixed(4)}, ${RUT_COLOR.b.toFixed(4)}), groundLook(vWorldPosition.xz, uGrassColor) * (0.8 + 0.2 * latticeNoise(vWorldPosition.xz * 9.0)), grass / max(grass + rut, 1e-4));
         grown = grass / max(grass + rut, 1e-4);
         alpha *= min(grass + rut, 1.0) * away;
       } else {
@@ -983,19 +970,19 @@ ${gridHashGlsl('roadHash')}
         // no second clean line: gravel out over the grass, or dirt against a kerb.
         float lies = leftHere();
         alpha *= 1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition));
-        float ragged = roadNoise(vWorldPosition.xz * 0.7) * 0.6 + roadNoise(vWorldPosition.xz * 5.3) * 0.4 - 0.5;
+        float ragged = latticeNoise(vWorldPosition.xz * 0.7) * 0.6 + latticeNoise(vWorldPosition.xz * 5.3) * 0.4 - 0.5;
         if (paintWeight > -1.5) {
           float edge = vRoadUV.y * halfWidth + ${ROAD_EDGE_STRIPS.verge.middle.toFixed(3)};
           float out_ = edge + ragged * 0.55;
-          color = vec3(${VERGE_COLOR.r.toFixed(4)}, ${VERGE_COLOR.g.toFixed(4)}, ${VERGE_COLOR.b.toFixed(4)}) * (0.8 + 0.4 * roadNoise(vWorldPosition.xz * 11.0));
+          color = vec3(${VERGE_COLOR.r.toFixed(4)}, ${VERGE_COLOR.g.toFixed(4)}, ${VERGE_COLOR.b.toFixed(4)}) * (0.8 + 0.4 * latticeNoise(vWorldPosition.xz * 11.0));
           float gravel = smoothstep(-0.25, 0.1, out_) * (1.0 - smoothstep(0.25, 1.0, out_)) * lies * ${VERGE_STRENGTH.toFixed(3)};
           // The ground comes in over the asphalt's edge all along, further in some places than
           // others, thickening to all there is at the edge itself: the asphalt's own outline is
           // one clean line, and shows wherever it is not wholly covered. In the ground's very
           // colour, so that what covers it has no outline of its own on the other side.
-          float reach = ${CREEP_REACH.toFixed(3)} * (0.6 + 0.8 * roadNoise(vWorldPosition.xz * 0.19 + 41.0));
+          float reach = ${CREEP_REACH.toFixed(3)} * (0.6 + 0.8 * latticeNoise(vWorldPosition.xz * 0.19 + 41.0));
           float inward = clamp(1.0 + edge / reach, 0.0, 1.0);
-          float tufts = roadNoise(vWorldPosition.xz * 1.7 + 13.0) * 0.45 + roadNoise(vWorldPosition.xz * 6.1) * 0.55;
+          float tufts = latticeNoise(vWorldPosition.xz * 1.7 + 13.0) * 0.45 + latticeNoise(vWorldPosition.xz * 6.1) * 0.55;
           float creep = smoothstep(0.0, 1.0, clamp(inward * 1.55 - tufts * 0.75 * (1.0 - inward), 0.0, 1.0))
             * (1.0 - smoothstep(0.1, 0.5, edge));
           float cover = gravel + creep * (1.0 - gravel);
@@ -1229,7 +1216,7 @@ export function getOrCreateRoadMaterial(
     polygonOffsetUnits: -2,
   });
   // Put in after the merge above, which copies: these are the one shared set.
-  Object.assign(material.uniforms, groundLookUniforms(ground), WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, { uGroundWear: groundWearUniform() });
+  Object.assign(material.uniforms, groundLookUniforms(ground), WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, { uGroundWear: groundWearUniform(), uNoiseLattice: noiseLatticeUniform() });
   materialsMap.set(fullCacheKey, material);
   return material;
 }
