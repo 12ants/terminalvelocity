@@ -4,18 +4,19 @@
  * target's samples, FXAA inside the composite.
  *
  * With every option off, antialiasing included, nothing here runs: the frame goes straight
- * to the screen and each material tone maps itself, as it always has. With any on, the scene is drawn into one
- * half-float target in linear light, three leaving tone mapping out of every program when it
- * draws into a target, and one full-screen pass does the rest: aberration, bloom, grade and
- * grain in linear light, then the renderer's own tone mapping and output conversion through
- * the stock chunks. Those are the same code the materials ran, so the plain ACES grade at
- * WORLD_EXPOSURE, and the PS2 look's quantise and dither when it is on, come out exactly as
- * they did in each material, and the PS2 look's 448 lines stay 448 lines: every target here
- * is sized to the drawing buffer, never to the CSS size.
+ * to the screen and each material tone maps itself, as it always has. With any on, the scene
+ * is drawn into one half-float target in linear light, three leaving tone mapping out of every
+ * program when it draws into a target. The aberration comes first, a pass of its own, and one
+ * more full-screen pass does the rest: antialiasing, bloom, grade and grain in linear light,
+ * then the renderer's own tone mapping and output conversion through the stock chunks. Those
+ * are the same code the materials ran, so the plain ACES grade at WORLD_EXPOSURE, and the PS2
+ * look's quantise and dither when it is on, come out exactly as they did in each material, and
+ * the PS2 look's 448 lines stay 448 lines: every target here is sized to the drawing buffer,
+ * never to the CSS size.
  *
  * Why it is affordable on the hardware this game targets:
- * - One extra full-screen read and write for everything but bloom, branching on uniforms,
- *   so changing an option recompiles nothing (except the composite itself when the PS2 look
+ * - One extra full-screen read and write for everything but bloom, and one more for the
+ *   aberration, branching on uniforms, so changing an option recompiles nothing (except the composite itself when the PS2 look
  *   changes the renderer's tone mapping, as it does every material).
  * - Bloom is a chain at a quarter of the resolution and below of 4-tap downsamples and 9-tap
  *   upsamples: about a tenth of one full-resolution pass, whatever the scene holds. Seven
@@ -78,6 +79,25 @@ void main() {
 }
 `;
 
+/**
+ * The scene as a lens hands it on, red and blue drawn apart towards the frame's edges. A pass
+ * of its own ahead of every other effect, as a lens comes before the film and the framebuffer:
+ * inside the composite only green could be antialiased, and red and blue stood out along every
+ * edge as jagged steps, and bloom glowed from light without its fringes. FXAA reading each of
+ * its taps through the lens did it without the pass, but took 12% more of a whole frame under
+ * SwiftShader.
+ */
+const LENS_FRAGMENT = /* glsl */ `
+uniform sampler2D tSource;
+uniform float uAberration;
+varying vec2 vUv;
+void main() {
+  vec2 fromCentre = vUv - 0.5;
+  vec2 shift = fromCentre * dot(fromCentre, fromCentre) * uAberration;
+  gl_FragColor = vec4(texture2D(tSource, vUv + shift).r, texture2D(tSource, vUv).g, texture2D(tSource, vUv - shift).b, 1.0);
+}
+`;
+
 const PREFILTER_FRAGMENT = /* glsl */ `
 uniform sampler2D tSource;
 uniform vec2 uTexel;
@@ -135,7 +155,6 @@ uniform vec2 uSceneTexel;
 uniform float uFxaa;
 uniform sampler2D tBloom;
 uniform float uBloom;
-uniform float uAberration;
 uniform float uGrain;
 uniform float uGrainFrame;
 uniform float uGraded;
@@ -187,20 +206,8 @@ vec3 fxaa(vec2 uv) {
   return (lb < lumaMin || lb > lumaMax) ? a : b;
 }
 
-vec3 sceneAt(vec2 uv) {
-  return uFxaa > 0.0 ? fxaa(uv) : texture2D(tScene, uv).rgb;
-}
-
 void main() {
-  vec3 color;
-  if (uAberration > 0.0) {
-    vec2 fromCentre = vUv - 0.5;
-    vec2 shift = fromCentre * dot(fromCentre, fromCentre) * uAberration;
-    // Smoothed green only: the fringes already soften the shifted channels' edges.
-    color = vec3(texture2D(tScene, vUv + shift).r, sceneAt(vUv).g, texture2D(tScene, vUv - shift).b);
-  } else {
-    color = sceneAt(vUv);
-  }
+  vec3 color = uFxaa > 0.0 ? fxaa(vUv) : texture2D(tScene, vUv).rgb;
   if (uBloom > 0.0) color += texture2D(tBloom, vUv).rgb * uBloom;
 
   // The neutral grade, the default, is no change at all.
@@ -316,9 +323,12 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     magFilter: THREE.LinearFilter,
     generateMipmaps: false,
   });
+  // Unused, it is never given any memory: three sets a target up when it is first drawn into.
+  const lensTarget = bloomTarget();
   const down = Array.from({ length: BLOOM_LEVELS }, bloomTarget);
   const up = Array.from({ length: BLOOM_LEVELS - 1 }, bloomTarget);
 
+  const lens = fullscreenMaterial(LENS_FRAGMENT, { tSource: { value: sceneTarget.texture }, uAberration: { value: 0 } });
   const prefilter = fullscreenMaterial(PREFILTER_FRAGMENT, {
     tSource: { value: null }, uTexel: { value: new THREE.Vector2() },
     uThreshold: { value: BLOOM_THRESHOLD }, uKnee: { value: BLOOM_KNEE },
@@ -333,7 +343,6 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     uFxaa: { value: 0 },
     tBloom: { value: null },
     uBloom: { value: 0 },
-    uAberration: { value: 0 },
     uGrain: { value: 0 },
     uGrainFrame: { value: 0 },
     uGraded: { value: 0 },
@@ -363,6 +372,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     width = w;
     height = h;
     sceneTarget.setSize(w, h);
+    lensTarget.setSize(w, h);
     (composite.uniforms.uSceneTexel.value as THREE.Vector2).set(1 / w, 1 / h);
     for (let i = 0; i < BLOOM_LEVELS; i++) {
       const lw = Math.max(1, w >> (i + 2));
@@ -382,9 +392,9 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     (material.uniforms.uTexel.value as THREE.Vector2).set(1 / target.width, 1 / target.height);
   };
 
-  const renderBloom = (): THREE.Texture => {
-    prefilter.uniforms.tSource.value = sceneTarget.texture;
-    texel(prefilter, sceneTarget);
+  const renderBloom = (source: THREE.WebGLRenderTarget): THREE.Texture => {
+    prefilter.uniforms.tSource.value = source.texture;
+    texel(prefilter, source);
     pass(prefilter, down[0]);
     for (let i = 1; i < BLOOM_LEVELS; i++) {
       downsample.uniforms.tSource.value = down[i - 1].texture;
@@ -417,7 +427,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
       const u = composite.uniforms;
       // Averaged over the levels, since each upsample adds its own level's light again.
       u.uBloom.value = effects.bloom ? BLOOM_STRENGTH / BLOOM_LEVELS : 0;
-      u.uAberration.value = effects.chromaticAberration ? ABERRATION_AMOUNT * 4 : 0;
+      lens.uniforms.uAberration.value = effects.chromaticAberration ? ABERRATION_AMOUNT * 4 : 0;
       u.uGrain.value = effects.filmGrain ? GRAIN_AMOUNT : 0;
       u.uGraded.value = effects.grade === 'neutral' ? 0 : 1;
       u.uGradeExposure.value = grade.exposure;
@@ -445,7 +455,11 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
         const gl = renderer.getContext() as WebGL2RenderingContext;
         gl.invalidateFramebuffer(gl.FRAMEBUFFER, DEPTH_AND_STENCIL);
         const u = composite.uniforms;
-        u.tBloom.value = effects?.bloom ? renderBloom() : null;
+        // First of all, and what every effect after it reads.
+        const seen = effects?.chromaticAberration ? lensTarget : sceneTarget;
+        if (seen === lensTarget) pass(lens, lensTarget);
+        u.tScene.value = seen.texture;
+        u.tBloom.value = effects?.bloom ? renderBloom(seen) : null;
         // Wrapped well inside a float's exact integers, whatever the session's length.
         u.uGrainFrame.value = Math.floor(time * GRAIN_RATE) % 4096;
         pass(composite, null);
@@ -468,8 +482,8 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     },
     dispose() {
       sceneTarget.dispose();
-      for (const target of [...down, ...up]) target.dispose();
-      for (const material of [prefilter, downsample, upsample, composite]) material.dispose();
+      for (const target of [lensTarget, ...down, ...up]) target.dispose();
+      for (const material of [lens, prefilter, downsample, upsample, composite]) material.dispose();
       geometry.dispose();
     },
   };
