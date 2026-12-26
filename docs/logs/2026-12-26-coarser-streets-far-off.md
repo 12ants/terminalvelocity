@@ -48,4 +48,5 @@ in the time a picture takes: it spends that on pixels. A graphics chip is still 
 
 ## Checks
 
-Type-check and lint clean; Vitest VITEST_RESULT. The `@lean` slice: LEAN_RESULT
+Type-check and lint clean; Vitest 4921 passed, 3 skipped (one time limit missed with everything running at once,
+passed alone). The `@lean` slice: 12 passed.
