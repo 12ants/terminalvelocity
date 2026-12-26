@@ -13,7 +13,7 @@ describe('matte shading', () => {
     });
     expect(patched?.pars).toContain('#define RE_Direct RE_Direct_Matte');
     expect(patched?.pars).toContain('#define RE_IndirectSpecular RE_IndirectSpecular_Matte');
-    expect(patched?.maps).toContain('if ( ! MATTE_SURFACE ) radiance += getIBLRadiance(');
+    expect(patched?.maps).toMatch(/if \( MATTE_SURFACE \) radiance \+= irradiance \* RECIPROCAL_PI;\s*else radiance \+= getIBLRadiance\(/);
   });
 
   it('leaves chunks it does not know alone', () => {

@@ -9,12 +9,14 @@ import { createPostPipeline } from '@/world/render/postEffects';
 function fakeRenderer({ halfFloat = true } = {}) {
   let target: THREE.WebGLRenderTarget | null = null;
   const draws: Array<{ scene: THREE.Scene; target: THREE.WebGLRenderTarget | null; material?: THREE.Material }> = [];
+  const discarded: Array<[THREE.WebGLRenderTarget | null, number[]]> = [];
   const info = { autoReset: true, resets: 0, reset() { this.resets += 1; } };
   const renderer = {
     extensions: { has: (name: string) => halfFloat && name === 'EXT_color_buffer_float' },
     info,
     getDrawingBufferSize: (out: THREE.Vector2) => out.set(800, 448),
     getRenderTarget: () => target,
+    getContext: () => ({ FRAMEBUFFER: 0x8d40, invalidateFramebuffer: (_target: number, attachments: number[]) => { discarded.push([target, attachments]); } }),
     setRenderTarget: (next: THREE.WebGLRenderTarget | null) => { target = next; },
     render: (scene: THREE.Scene) => {
       // Each render() of the frame must leave the counters alone, or the diagnostics see
@@ -24,7 +26,7 @@ function fakeRenderer({ halfFloat = true } = {}) {
       draws.push({ scene, target, material: mesh?.material as THREE.Material | undefined });
     },
   };
-  return { renderer: renderer as unknown as Parameters<typeof createPostPipeline>[0], draws, info, current: () => target };
+  return { renderer: renderer as unknown as Parameters<typeof createPostPipeline>[0], draws, info, discarded, current: () => target };
 }
 
 const NOTHING_ON: PostEffects = { grade: 'neutral', bloom: false, filmGrain: false, chromaticAberration: false };
@@ -45,7 +47,7 @@ describe('the post pass', () => {
   });
 
   it('draws the scene into a multisampled half-float target at the drawing buffer size, then one pass to the screen', () => {
-    const { renderer, draws, info } = fakeRenderer();
+    const { renderer, draws, info, discarded } = fakeRenderer();
     const post = createPostPipeline(renderer);
     post.configure({ ...NOTHING_ON, grade: 'filmic' }, 'msaa4');
     const scene = new THREE.Scene();
@@ -58,23 +60,25 @@ describe('the post pass', () => {
     expect(sceneTarget.stencilBuffer).toBe(true);
     expect([sceneTarget.width, sceneTarget.height]).toEqual([800, 448]);
     expect(draws[1].target).toBeNull();
+    // The scene's depth and stencil, and nothing else, are never written out.
+    expect(discarded).toEqual([[sceneTarget, [0x821a]]]);
     // The composite is tone mapped by the renderer, so the PS2 look's quantise still applies.
     expect(draws[1].material?.toneMapped).toBe(true);
     expect(info.resets).toBe(1);
     expect(info.autoReset).toBe(true);
   });
 
-  it('adds the bloom chain only with bloom on, at half resolution and below', () => {
+  it('adds the bloom chain only with bloom on, at a quarter of the resolution and below', () => {
     const { renderer, draws } = fakeRenderer();
     const post = createPostPipeline(renderer);
     post.configure({ ...NOTHING_ON, bloom: true }, 'off');
     post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
-    // Scene, five downsamples, four upsamples, composite.
-    expect(draws).toHaveLength(11);
+    // Scene, four downsamples, three upsamples, composite.
+    expect(draws).toHaveLength(9);
     const chain = draws.slice(1, -1).map((draw) => draw.target!);
     expect(chain.every((target) => target.depthBuffer === false)).toBe(true);
-    expect([chain[0].width, chain[0].height]).toEqual([400, 224]);
-    expect([chain[4].width, chain[4].height]).toEqual([25, 14]);
+    expect([chain[0].width, chain[0].height]).toEqual([200, 112]);
+    expect([chain[3].width, chain[3].height]).toEqual([25, 14]);
   });
 
   it('compiles against the scene target while active, and against the screen otherwise', () => {

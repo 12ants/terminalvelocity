@@ -142,8 +142,8 @@ export function withWear<T extends THREE.MeshStandardMaterial>(material: T, { fo
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
   const uniforms = {
-    // By a name of its own: a material with a hook of its own is not given uMatteShading.
-    uWearPlain: MATTE_UNIFORMS.uMatteShading,
+    // By a name of its own: a material with a hook of its own is not given uPlainShading.
+    uWearPlain: MATTE_UNIFORMS.uPlainShading,
     uWearWet: WET_UNIFORMS.uWetness,
     uSurfaceWear: surfaceWearUniform(),
     uWearFoot: { value: fixed ? NO_FOOT : foot ?? NO_FOOT },

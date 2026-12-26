@@ -183,7 +183,7 @@ import { BUS_DIMENSIONS, BUS_SCALE, laneShift } from '@/game/vehicles/busGeometr
 import { inferDrivingSide } from '@/world/roads/drivingSide';
 import { createWorldDataCache } from '@/world/worldDataCache';
 import { predictStreamCenter, streamLeadMeters } from '@/world/streamPrediction';
-import { RESTREAM_COVERAGE_SAFE, STREAM_RESTREAM_DISTANCE, shouldRestream } from './streamRestream';
+import { metresToRestream, RESTREAM_COVERAGE_SAFE, shouldPreload, shouldRestream } from './streamRestream';
 import {
   BUS_DOOR_BACK_Z,
   BUS_DOOR_FRONT_Z,
@@ -1427,10 +1427,6 @@ const STREAM_AHEAD_DISTANCE = 420;
 /** Metres a restream's centre may be moved onto the preload's: well inside what a snapshot
  * reaches past its roads (1500 m of tiles round its centre, roads drawn to 1200 m). */
 const PRELOAD_SNAP_DISTANCE = 200;
-/** Metres a second the player must be travelling before the snapshot ahead is preloaded:
- * a brisk walk. The preload's head start matters only to a player who will reach the
- * restream distance, which on foot is minutes away. */
-const PRELOAD_MIN_SPEED = 2;
 /** How far the bus has to travel since the last route-corridor fetch before the next leg
  * is due. Kept well under BUS_CORRIDOR_LOOKAHEAD_METERS so the next leg is always fetched
  * with plenty of the current one still unconsumed ahead of the bus. */
@@ -2573,6 +2569,8 @@ function WorldScene({
   const preloadControllerRef = useRef<AbortController | null>(null);
   /** Where the snapshot last preloaded is centred, for the restream to load the same one. */
   const preloadCenterRef = useRef<{ x: number; z: number } | null>(null);
+  /** Where the next one would have been centred at the last check. */
+  const predictedCenterRef = useRef<{ x: number; z: number } | null>(null);
   const lastPreloadKeyRef = useRef('');
   /** Traveled distance the last bus-route corridor leg was fetched from — see
    * nextRideCorridorLeg. Reset on every new ride so its first leg fetches promptly
@@ -3595,6 +3593,10 @@ function WorldScene({
       activeSourceRef.current = source;
       const { place, point } = controlRef.current.start;
       streamAnchorRef.current.set(point.x, point.z);
+      // As the last restream's: without where the player stood, the point 420 m ahead of them
+      // was all but far enough for the next a few steps on.
+      restreamPositionRef.current = { x: point.x, z: point.z };
+      restreamCentreRef.current = { x: point.x, z: point.z };
       restreamPositionRef.current = null;
       restreamCentreRef.current = null;
       loadWorld(source, place, false);
@@ -8076,6 +8078,7 @@ function WorldScene({
     // At a low automatic quality a lamp's light is its baked pool alone, and so a decal.
     const bakedNight = appliedQualityRef.current?.bakedNight ?? false;
     MATTE_UNIFORMS.uMatteShading.value = appliedQualityRef.current?.matteShading ? 1 : 0;
+    MATTE_UNIFORMS.uPlainShading.value = appliedQualityRef.current?.plainShading ? 1 : 0;
     const realLampShadows = !!lampRig && lampRig.lights[0].castShadow && !bakedNight;
     // Where the lamps' real lights cast shadows, those of the boards and traffic lights are
     // enough. A lamp's is a tenth of the light of its own pool and its shadow does not show,
@@ -8882,10 +8885,12 @@ function WorldScene({
         const streamHeading = activeHeading;
         const focusX = streamPos.x + Math.sin(streamHeading) * aheadDistance;
         const focusZ = streamPos.z + Math.cos(streamHeading) * aheadDistance;
-        let sinceRestream = streamAnchorRef.current.distanceTo(new THREE.Vector2(focusX, focusZ));
+        const streamState = () => ({
+          anchor: { x: streamAnchorRef.current.x, z: streamAnchorRef.current.y }, position: restreamPositionRef.current, centre: restreamCentreRef.current,
+        });
 
         if (shouldRestream(
-          { anchor: { x: streamAnchorRef.current.x, z: streamAnchorRef.current.y }, position: restreamPositionRef.current, centre: restreamCentreRef.current },
+          streamState(),
           { x: streamPos.x, z: streamPos.z },
           { x: focusX, z: focusZ },
         )) {
@@ -8896,14 +8901,14 @@ function WorldScene({
             ? preloaded
             : { x: focusX, z: focusZ };
           sys('stream', () => `restream: the point ${Math.round(aheadDistance)} m ahead is `
-            + `${Math.round(sinceRestream)} m from the last stream's, loading round ${spot(center)}`
+            + `${Math.round(streamAnchorRef.current.distanceTo(new THREE.Vector2(focusX, focusZ)))} m from the last stream's, loading round ${spot(center)}`
             + (center === preloaded ? ' (the preload\'s)' : ''));
           streamAnchorRef.current.set(focusX, focusZ);
           restreamPositionRef.current = { x: streamPos.x, z: streamPos.z };
           restreamCentreRef.current = { x: center.x, z: center.z };
           loadWorldRef.current('maplibre', localToLngLat(WORLD_ORIGIN, center), true);
-          // From the new anchor: the preload below is for the restream after this one.
-          sinceRestream = 0;
+          // The preload below is for the restream after this one.
+          preloadCenterRef.current = null;
         }
 
         // Only while the player is going somewhere: standing still, the heading points at
@@ -8912,22 +8917,25 @@ function WorldScene({
         // While a streamed world builds too: at speed one always is, and the preload waiting
         // for it to finish left each restream to fetch its own snapshot from scratch.
         const streamedLoad = !worldReadyRef.current && lastLoadRef.current?.streaming === true && drawWorldRef.current;
-        if ((worldReadyRef.current || streamedLoad) && renderBudgetRef.current.getScale() >= 0.75
-          && speed >= PRELOAD_MIN_SPEED) {
+        if ((worldReadyRef.current || streamedLoad) && renderBudgetRef.current.getScale() >= 0.75) {
           // The next restream's own centre, if the player keeps on as they are going: so the
           // restream finds its snapshot loaded (or loading) under the very same key.
+          const toGo = metresToRestream(streamState(), { x: streamPos.x, z: streamPos.z }, { x: focusX, z: focusZ });
           const predicted = predictStreamCenter(
             { x: streamPos.x, z: streamPos.z },
             streamHeading,
-            aheadDistance + Math.max(0, STREAM_RESTREAM_DISTANCE - sinceRestream) + speed * STREAM_CHECK_INTERVAL_MS / 2_000,
+            aheadDistance + toGo + speed * STREAM_CHECK_INTERVAL_MS / 2_000,
           );
           const predictedLngLat = localToLngLat(WORLD_ORIGIN, predicted);
           const preloadGround = groundGridFor(controlRef.current.renderOptions);
           const predictedKey = snapshotCacheKey(worldCacheKey('maplibre', predictedLngLat), preloadGround);
+          const due = shouldPreload(toGo, speed, predicted, predictedCenterRef.current, preloadCenterRef.current);
+          predictedCenterRef.current = predicted;
           // Kept even when it is cached already (a lap of the same streets), for the
           // restream to load the cached one rather than its own centre from scratch.
-          preloadCenterRef.current = predicted;
+          if (due) preloadCenterRef.current = predicted;
           if (
+            due &&
             predictedKey !== lastPreloadKeyRef.current &&
             !worldDataCacheRef.current.has(predictedKey)
           ) {
