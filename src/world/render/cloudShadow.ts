@@ -29,7 +29,7 @@ export const CLOUD_SHADOW_UNIFORMS = {
   uCloudShadowFray: { value: new THREE.Vector2() },
   /** 1 at a low quality: edges are left smooth, for the one fetch. The very uniform that
    * leaves the highlights off there, as uWetPlain is. */
-  uCloudShadowPlain: MATTE_UNIFORMS.uMatteShading,
+  uCloudShadowPlain: MATTE_UNIFORMS.uPlainShading,
 };
 
 /** Share of the sun a cloud takes. Less than a real one does: the sky's own light does not

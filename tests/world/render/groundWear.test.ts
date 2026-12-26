@@ -31,7 +31,7 @@ describe('torn ground', () => {
   });
 
   it('is not worked out at a low quality', () => {
-    expect(paving(new THREE.MeshStandardMaterial(), THREE.ShaderLib.standard).uniforms.uTearPlain).toBe(MATTE_UNIFORMS.uMatteShading);
+    expect(paving(new THREE.MeshStandardMaterial(), THREE.ShaderLib.standard).uniforms.uTearPlain).toBe(MATTE_UNIFORMS.uPlainShading);
     expect(ROAD_FRAGMENT_SHADER).toMatch(/float tear = uWetPlain > 0\.5/);
   });
 

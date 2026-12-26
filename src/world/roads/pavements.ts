@@ -246,7 +246,7 @@ export function withPavingPattern<T extends THREE.MeshStandardMaterial | THREE.M
   const before = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey.bind(material);
   const uniforms = {
-    uTearPlain: MATTE_UNIFORMS.uMatteShading,
+    uTearPlain: MATTE_UNIFORMS.uPlainShading,
     uGroundWear: groundWearUniform(),
     uPavingColor: { value: new THREE.Color(PAVING_COLOR) },
     uKerbColor: { value: new THREE.Color(KERB_COLOR) },
