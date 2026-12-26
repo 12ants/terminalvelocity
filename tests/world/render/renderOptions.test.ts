@@ -535,6 +535,14 @@ describe('terrain settings', () => {
     expect(matchesQualityPreset(on)).toBe(true);
   });
 
+  it('keeps frames even by default, and leaves them be once told to', () => {
+    expect(normalizeRenderOptions({ quality: 'high' }).steadyFrames).toBe(true);
+    const off = normalizeRenderOptions({ ...DEFAULT_RENDER_OPTIONS, steadyFrames: false });
+    expect(off.steadyFrames).toBe(false);
+    expect(applyQualityPreset(off, 'high').steadyFrames).toBe(false);
+    expect(matchesQualityPreset(off)).toBe(true);
+  });
+
   it('turns on the post effects stored off before revision 12, their default then, and keeps the grade', () => {
     const load = (revision: number | undefined) => loadRenderOptions({
       getItem: () => JSON.stringify({

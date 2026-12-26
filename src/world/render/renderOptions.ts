@@ -64,6 +64,10 @@ export interface RenderOptions {
    * run slow, and raise it back. Off draws exactly what they ask for, however slowly. Not a
    * tier's: pressing one leaves it alone. */
   autoQuality: boolean;
+  /** Shows each frame for as many refreshes as the last while they cannot all keep up with
+   * the screen (framePacer.ts). Not a tier's either, and idle under automatic quality, which
+   * goes by how long frames take. */
+  steadyFrames: boolean;
   ground: boolean;
   parks: boolean;
   water: boolean;
@@ -198,7 +202,7 @@ const DEFAULT_GROUND: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: 
  * 2026-12-09: every surface is cut onto the grid's triangles, and on the nested 16/32 m grid
  * that cutting was much of a load, for hills a car hardly tells apart). */
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
-  quality: 'balanced', autoQuality: false, ground: true, parks: true, water: true,
+  quality: 'balanced', autoQuality: false, steadyFrames: true, ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
   grass: false, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
@@ -211,7 +215,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
 export const RENDER_OPTIONS_STORAGE_KEY = 'terminalvelocity:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
 const SURFACES = ['ground', 'parks', 'water', 'roads', 'buildings', 'facades', 'streetFurniture'] as const;
-const FLAGS = ['autoQuality', 'physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'landmarks', 'debugShowHiddenRoads', 'celShaded'] as const;
+const FLAGS = ['autoQuality', 'steadyFrames', 'physicsWireframe', 'grass', 'groundPatterns', 'retro', 'streetLights', 'landmarks', 'debugShowHiddenRoads', 'celShaded'] as const;
 /** Flags a tier sets. Before the tiers were presets they were on in a stored payload while
  * the tier ignored them (Performance drew neither), so a payload from then reads them as
  * the tier's and the player's together. */

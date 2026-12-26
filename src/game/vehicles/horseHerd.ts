@@ -11,7 +11,7 @@ import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/in
 import { createTransformHistory, presentInterpolated, recordTick, restoreSimulated, type TransformHistory } from '@/game/renderInterpolation';
 import { canMount, createHorseState, stepHorse, type HorseState } from './horseBody';
 import { horseCoat } from './horseCoats';
-import { FIELD_CELL, gatherFields, horsesInCell, type FieldData, type FieldMap, type HorseSpot } from './horseField';
+import { FIELD_CELL, gatherFieldsJob, horsesInCell, type FieldData, type FieldMap, type HorseSpot } from './horseField';
 import { loadHorseModel, type HorseModel } from './horseModel';
 import { createHorseRoam, HORSE_NOTICE_DISTANCE, stepRoam, type HorseRoam, type RoamSurroundings } from './horseRoam';
 
@@ -97,6 +97,9 @@ function slopeUnder(state: HorseState, groundAt: HerdGround['groundAt']): number
   return THREE.MathUtils.clamp(Math.atan2(at(-SLOPE_REACH) - at(SLOPE_REACH), SLOPE_REACH * 2), -MAX_SLOPE, MAX_SLOPE);
 }
 
+/** What a map of the fields was gathered for. */
+interface MapOf { data: FieldData; cellX: number; cellZ: number }
+
 export function createHorseHerd(scene: THREE.Object3D, load: (seed: number) => Promise<HorseModel> = loadHorseModel): HorseHerd {
   const members: Member[] = [];
   /** Models put away, to be brought out in another coat. */
@@ -104,7 +107,9 @@ export function createHorseHerd(scene: THREE.Object3D, load: (seed: number) => P
   /** Horses that have been ridden out of their field, which does not grow another. */
   const away = new Set<string>();
   let map: FieldMap | null = null;
-  let mapOf: { data: FieldData; cellX: number; cellZ: number } | null = null;
+  let mapOf: MapOf | null = null;
+  /** The next map, on its way. */
+  let gathering: { of: MapOf; job: Generator<void, FieldMap, void> } | null = null;
   let wanted: HorseSpot[] = [];
   let loading = false;
   let retryAt = 0;
@@ -156,12 +161,21 @@ export function createHorseHerd(scene: THREE.Object3D, load: (seed: number) => P
       }
       const cellX = Math.floor(x / FIELD_CELL);
       const cellZ = Math.floor(z / FIELD_CELL);
-      if (!mapOf || mapOf.data !== data || mapOf.cellX !== cellX || mapOf.cellZ !== cellZ) {
-        mapOf = { data, cellX, cellZ };
-        map = gatherFields(data, x, z, FIELD_CELL * (HERD_CELLS + 1) + HERD_RANGE);
+      if (!gathering && (mapOf?.data !== data || mapOf.cellX !== cellX || mapOf.cellZ !== cellZ)) {
+        gathering = { of: { data, cellX, cellZ }, job: gatherFieldsJob(data, x, z, FIELD_CELL * (HERD_CELLS + 1) + HERD_RANGE) };
+      }
+      // A step a call while there is an older map to go by; the first is waited for.
+      let step = gathering?.job.next();
+      while (step && !step.done && !map) step = gathering?.job.next();
+      if (gathering && step?.done) {
+        const next = step.value;
+        const { of } = gathering;
+        map = next;
+        mapOf = of;
+        gathering = null;
         wanted = [];
         for (let dz = -HERD_CELLS; dz <= HERD_CELLS; dz += 1) {
-          for (let dx = -HERD_CELLS; dx <= HERD_CELLS; dx += 1) wanted.push(...horsesInCell(map, cellX + dx, cellZ + dz));
+          for (let dx = -HERD_CELLS; dx <= HERD_CELLS; dx += 1) wanted.push(...horsesInCell(next, of.cellX + dx, of.cellZ + dz));
         }
         const far = (spot: HorseSpot) => Math.hypot(spot.x - x, spot.z - z);
         wanted.sort((a, b) => far(a) - far(b));

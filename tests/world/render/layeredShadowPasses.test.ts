@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
-  installLayeredShadowPasses, installStaticShadowCache, markStaticShadowCaster, STATIC_SHADOW_MAX_REUSE,
+  installLayeredShadowPasses, installStaticShadowCache, markStaticShadowCaster, STATIC_SHADOW_MAX_REUSE, STATIC_SHADOW_SLICES,
 } from '@/world/render/layeredShadowPasses';
 
 /** A stand-in for three's WebGLShadowMap: records each render call as three would see it,
@@ -210,7 +210,7 @@ describe('installStaticShadowCache', () => {
     expect(passes.map((entry) => entry.drew.join())).toEqual(['car']);
   });
 
-  it('draws the city again once invalidated, once the city is another, and after its reuse runs out', () => {
+  it('draws the city again at once when invalidated, and ahead when it is another or its reuse runs out', () => {
     const { renderer, passes } = fakeRenderer();
     const cache = installStaticShadowCache(renderer);
     const scene = sceneWith(['city', true], ['car', false]);
@@ -230,13 +230,19 @@ describe('installStaticShadowCache', () => {
     next.name = 'next-city';
     markStaticShadowCaster(next);
     scene.add(next);
-    expect(pass()).toEqual(['city,next-city', 'car']);
-    for (let index = 0; index < STATIC_SHADOW_MAX_REUSE; index += 1) expect(pass()).toEqual(['car']);
-    expect(pass()).toEqual(['city,next-city', 'car']);
+    expect(pass()).toEqual(['car']);
+    expect(cache.drawingAhead()).toBe(true);
+    pass();
+    expect(cache.drawingAhead()).toBe(false);
+    const { full } = cache.counts();
+    for (let index = 1; index < STATIC_SHADOW_MAX_REUSE; index += 1) pass();
+    expect([cache.drawingAhead(), cache.counts().full]).toEqual([false, full]);
+    pass();
+    expect(cache.drawingAhead()).toBe(true);
   });
 
-  it('draws the still city alone while told to, copying nothing, and the bodies again after', () => {
-    const { renderer, passes, copies } = fakeRenderer();
+  it('draws the still city alone while told to, and the bodies again after', () => {
+    const { renderer, passes } = fakeRenderer();
     const cache = installStaticShadowCache(renderer);
     const scene = sceneWith(['city', true], ['car', false]);
     const light = sun();
@@ -248,11 +254,87 @@ describe('installStaticShadowCache', () => {
     };
     cache.setStillOnly(true);
     expect(pass()).toEqual([['city']]);
-    expect(pass()).toEqual([['city']]);
-    expect(copies).toEqual([]);
+    // Kept, and only put back.
+    expect(pass()).toEqual([]);
     cache.setStillOnly(false);
-    expect(pass()).toEqual([['city'], ['car']]);
     expect(pass()).toEqual([['car']]);
+  });
+
+  describe('a light that moves on', () => {
+    /** A city of `count` boxes round the origin and one far out of the light's sight. */
+    function town(count: number) {
+      const scene = sceneWith(['city', true], ['car', false]);
+      const box = (name: string, x: number) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+        mesh.name = name;
+        mesh.castShadow = true;
+        mesh.position.x = x;
+        scene.children[0].add(mesh);
+        return mesh;
+      };
+      const boxes = Array.from({ length: count }, (_value, index) => box(`box ${index}`, (index % 4) - 2));
+      box('far off', 4_000);
+      scene.updateMatrixWorld();
+      return { scene, boxes };
+    }
+    function setUp(count: number) {
+      const { renderer, passes } = fakeRenderer();
+      const cache = installStaticShadowCache(renderer);
+      const { scene, boxes } = town(count);
+      const light = sun();
+      light.position.set(0, 50, 0);
+      light.updateMatrixWorld();
+      const camera = new THREE.PerspectiveCamera();
+      const frame = (ask = false) => {
+        passes.length = 0;
+        renderer.shadowMap.needsUpdate = ask;
+        renderer.shadowMap.render([light], scene, camera);
+        return passes.map(({ drew }) => drew);
+      };
+      frame(true);
+      return { cache, light, boxes, frame };
+    }
+    const there = new THREE.Vector3(3, 50, 0);
+    const target = new THREE.Vector3(3, 0, 0);
+
+    it('stays where it is while the city is drawn from its next place, a slice a frame', () => {
+      const { cache, light, frame } = setUp(80);
+      expect(cache.moveTo(light, there, target)).toBe(true);
+      const drawn: string[] = [];
+      let frames = 0;
+      while (cache.drawingAhead()) {
+        expect(light.position.x).toBe(0);
+        const [slice, ...rest] = frame();
+        frames += 1;
+        expect(slice.length).toBeLessThanOrEqual(11);
+        drawn.push(...slice);
+        // What moves is drawn over the new city as soon as it is up.
+        expect(rest).toEqual(cache.drawingAhead() ? [] : [['car']]);
+      }
+      expect(frames).toBe(STATIC_SHADOW_SLICES);
+      expect(new Set(drawn).size).toBe(80);
+      expect(drawn).not.toContain('far off');
+      expect([light.position.x, light.target.position.x]).toEqual([3, 3]);
+      expect(cache.counts().full).toBe(2);
+      expect(frame()).toEqual([]);
+    });
+
+    it('leaves out what is taken out of the scene meanwhile, and stops when invalidated', () => {
+      const { cache, light, boxes, frame } = setUp(80);
+      cache.moveTo(light, there, target);
+      const drawn = frame().flat();
+      const gone = boxes.filter(({ name }) => !drawn.includes(name))[0];
+      gone.removeFromParent();
+      while (cache.drawingAhead()) drawn.push(...frame().flat());
+      expect(drawn).not.toContain(gone.name);
+      cache.moveTo(light, new THREE.Vector3(6, 50, 0), target);
+      frame();
+      cache.invalidate();
+      expect(cache.drawingAhead()).toBe(false);
+      expect(light.position.x).toBe(3);
+      // With no city to show, the caller draws one at once.
+      expect(cache.moveTo(light, there, target)).toBe(false);
+    });
   });
 
   it('leaves a pass nobody asked for, and lights it does not cache, as they were', () => {

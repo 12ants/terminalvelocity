@@ -202,10 +202,10 @@ export function createFarTrees(fading: THREE.Material): FarTrees {
         counts += mesh.count;
       }
       const arrived = counts !== seen.counts && framesSince >= ARRIVING_FRAMES;
-      if (view === seen.view && !arrived && ids === seen.ids && inner === seen.inner && taken.revision === seen.taken) return false;
+      if (!watch.outgrown(seen.view) && !arrived && ids === seen.ids && inner === seen.inner && taken.revision === seen.taken) return false;
       seen = { view, inner, ids, counts, taken: taken.revision };
       framesSince = 0;
-      // The player goes this much further before the view is another.
+      // The player goes this much further before the view is outgrown.
       gather(named, watch, x, z, inner - VIEW_MOVE, taken);
       return true;
     },

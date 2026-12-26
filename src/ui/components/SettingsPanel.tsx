@@ -239,6 +239,9 @@ export function SettingsPanel(props: SettingsPanelProps) {
           <SwitchRow info="autoQuality" label="Automatic quality" checked={renderOptions.autoQuality}
             hint="lowers the detail below while the game runs slowly, and raises it again"
             onToggle={() => props.onRenderOptions({ ...renderOptions, autoQuality: !renderOptions.autoQuality })} />
+          <SwitchRow info="steadyFrames" label="Steady frame rate" checked={renderOptions.steadyFrames}
+            hint="an even 30 or 20 a second when the device cannot keep up with the screen"
+            onToggle={() => props.onRenderOptions({ ...renderOptions, steadyFrames: !renderOptions.steadyFrames })} />
           {/* A tier is a preset: pressing one sets every option below it, and changing one
               afterwards shows Custom, which is a state rather than a button to press. */}
           <SettingRow info="quality" label="Render quality">
