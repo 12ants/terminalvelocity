@@ -191,6 +191,8 @@ a `logs/` entry.
     over a station's passage nor two passages stacked under each other are lifted.
   - **A tunnel approach dips into the junction it climbs out to**: at Slussen's portal the
     dig is 0.6 m down at the junction node, and the streets meeting there dip with it.
+- Asphalt that does not repeat (2026-12-26, `logs/2026-12-26-asphalt-that-does-not-repeat.md`).
+  Open: no relaid rectangles or manhole covers; a sidewalk's cracks still repeat every 12 m.
 - Road edges that blend (2026-12-25, `logs/2026-12-25-road-edges-in-the-grounds-colour.md`). Open:
   the clean line comes back past 150 m, where the edges are not drawn.
 - A shade at every foot (2026-12-25, `logs/2026-12-25-a-shade-at-every-foot.md`). Open: goals on
