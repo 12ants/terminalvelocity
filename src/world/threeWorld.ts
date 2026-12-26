@@ -108,7 +108,7 @@ import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
 import { createNoSigns, generateNoSigns, type NoSignBatch, type NoSignPlacement } from '@/world/props/noSigns';
 import {
-  createLightShadows, lampShadowSources, MAX_LIGHT_SHADOWS, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
+  createContactShadow, createLightShadows, lampShadowSources, MAX_LIGHT_SHADOWS, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
 } from '@/world/props/lightShadows';
 import { createBodySilhouettes, type SilhouetteRenderer } from '@/world/props/bodySilhouettes';
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
@@ -2127,6 +2127,8 @@ export function createThreeWorld(
   let shadowCaster: LightShadowCaster | null = null;
   // The world's rather than a street layer's, which is replaced every hundred metres.
   const silhouettes = createBodySilhouettes(MAX_LIGHT_SHADOWS);
+  // In the scene once it has first been asked for, which with shadows on is never.
+  const contactShadow = createContactShadow();
   /** Slice estimate for the build currently in flight — see estimateBuildSteps. */
   let estimatedSteps = 1;
   let inputCounts = emptyBuildCounts();
@@ -6840,8 +6842,10 @@ export function createThreeWorld(
       refreshAnimation();
     },
     setShadowCaster(caster) {
-      shadowCaster = caster;
-      lightShadows?.setCaster(caster);
+      shadowCaster = caster?.contactOnly ? null : caster;
+      lightShadows?.setCaster(shadowCaster);
+      if (caster?.contactOnly && !contactShadow.group.parent) scene.add(contactShadow.group);
+      contactShadow.setCaster(caster?.contactOnly ? caster : null);
     },
     drawShadowOutlines(renderer) {
       lightShadows?.drawOutlines(renderer);
@@ -6906,6 +6910,11 @@ export function createThreeWorld(
     },
     dispose() {
       silhouettes.dispose();
+      contactShadow.group.removeFromParent();
+      for (const child of contactShadow.group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
+        child.geometry.dispose();
+        child.material.dispose();
+      }
       revealFade.dispose();
       queuedData = null;
       brokenLightIds.clear();

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
-  createLightShadows, lampShadowSources, lightShadow, MAX_LIGHT_SHADOWS, shadowShares, signShadowSources,
+  createContactShadow, createLightShadows, lampShadowSources, lightShadow, MAX_LIGHT_SHADOWS, shadowShares, signShadowSources,
   trafficSignalShadowSources, type LightShadowSource,
 } from '@/world/props/lightShadows';
 import { createBodySilhouettes, type BodySilhouettes } from '@/world/props/bodySilhouettes';
@@ -235,5 +235,38 @@ describe('body outlines', () => {
     expect(state.color.getHex()).toBe(0x123456);
     expect(state.alpha).toBe(0.5);
     expect(figure.parent).toBe(world);
+  });
+});
+
+describe('createContactShadow', () => {
+  const shadow = () => {
+    const contact = createContactShadow();
+    const mesh = contact.group.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    return { contact, mesh, strength: () => mesh.material.uniforms.uStrength.value as number };
+  };
+
+  it('lies round the body with no light near, and goes with it', () => {
+    const { contact, mesh, strength } = shadow();
+    expect(mesh.visible).toBe(false);
+    contact.setCaster(body);
+    expect(mesh.visible).toBe(true);
+    expect(strength()).toBeGreaterThan(0);
+    const { array } = mesh.geometry.getAttribute('position');
+    const xs = Array.from(array).filter((_, at) => at % 3 === 0);
+    expect(Math.min(...xs)).toBeCloseTo(-Math.max(...xs), 5);
+    expect(Math.max(...xs)).toBeLessThan(1);
+    contact.setCaster(null);
+    expect(mesh.visible).toBe(false);
+  });
+
+  it('stays on the ground under a jump, fainter, and is gone from up high', () => {
+    const { contact, mesh, strength } = shadow();
+    contact.setCaster({ ...body, groundAt: () => 0 });
+    const standing = strength();
+    contact.setCaster({ ...body, y: 1, groundAt: () => 0 });
+    expect(strength()).toBeLessThan(standing);
+    expect(mesh.geometry.getAttribute('position').getY(0) + mesh.position.y).toBeCloseTo(0.015, 4);
+    contact.setCaster({ ...body, y: 20, groundAt: () => 0 });
+    expect(mesh.visible).toBe(false);
   });
 });
