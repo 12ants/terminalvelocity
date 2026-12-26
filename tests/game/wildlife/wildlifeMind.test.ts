@@ -76,6 +76,8 @@ describe('a gull', () => {
       const gull = createGull(gullSpot(seed), 2, false);
       let landings = 0;
       let wasFlying = gull.flying;
+      // Kept and asked about once: an expect a step is half a million of them.
+      let [lowest, highest, furthest] = [Infinity, -Infinity, 0];
       for (let t = 0; t < 400; t += DT) {
         stepGull(gull, DT, calm);
         if (wasFlying && !gull.flying) {
@@ -83,10 +85,13 @@ describe('a gull', () => {
           expect([gull.x, gull.y, gull.z]).toEqual([25, 2, 0]);
         }
         wasFlying = gull.flying;
-        expect(gull.y).toBeGreaterThanOrEqual(2);
-        expect(gull.y).toBeLessThan(32);
-        expect(Math.hypot(gull.x, gull.z)).toBeLessThan(45);
+        lowest = Math.min(lowest, gull.y);
+        highest = Math.max(highest, gull.y);
+        furthest = Math.max(furthest, Math.hypot(gull.x, gull.z));
       }
+      expect(lowest).toBeGreaterThanOrEqual(2);
+      expect(highest).toBeLessThan(32);
+      expect(furthest).toBeLessThan(45);
       expect(landings).toBeGreaterThan(1);
     }
   });
