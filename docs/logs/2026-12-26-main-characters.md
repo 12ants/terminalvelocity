@@ -57,4 +57,10 @@ the default only to throw it away.
 ## Verification
 
 Built game in headless Chromium: the chooser on a Pixel 7 upright and on its side, Signe
-aboard the opening bus, Maja on foot and on a horse. Test counts are in the pull request.
+aboard the opening bus, Maja on foot and on a horse.
+
+```
+pnpm check                       # 0 errors; 435 files, 4,880 passed, 3 skipped
+playwright --grep @lean          # 12 passed
+start-screen "only NEW GAME ..." # fails on an areas/manifest.json request, on main as well
+```
