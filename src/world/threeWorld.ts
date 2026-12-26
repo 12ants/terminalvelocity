@@ -165,7 +165,7 @@ import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitche
 import { elevationSamplerFor } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 import { buildElevatedGroundJob, groundFineBounds, groundFineReach } from '@/world/terrain/groundMesh';
-import { createViewRuns, PICKED_BYTES_PER_FRAME } from '@/world/render/viewRuns';
+import { createViewRuns, PICKED_BYTES_PER_FRAME, type ViewDetail } from '@/world/render/viewRuns';
 import { createViewWatch } from '@/world/render/viewWatch';
 import { splitGeometryByTilesJob, type SplitGeometryOptions } from '@/world/render/splitGeometryJob';
 import { drivableTunnelIds } from '@/world/roads/tunnelScope';
@@ -644,6 +644,7 @@ function* buildRailsInto(
     const material = createRailMaterial(kind);
     for (const mesh of yield* tiledMeshesJob(geometry, material, ROAD_TILES, fogCulled)) {
       mesh.name = name;
+      if (kind === 'rails' || kind === 'embedded') mesh.userData.viewDetail = { size: 0.15 } satisfies ViewDetail;
       mesh.castShadow = casts;
       mesh.receiveShadow = true;
       mesh.userData[INSPECTION_USER_DATA_KEY] = record;
@@ -1721,7 +1722,12 @@ export function createThreeWorld(
     const gathered = farTrees.update(farTreeSources(), viewWatch, view, anchorX, anchorZ, inner, treesTaken);
     grass.cull(camera);
     // Last: what is above has said which meshes are drawn at all.
-    viewRuns.before([previewStaging?.target ?? root, propCellGroup, skylineGroup, skylineBlockGroup], viewWatch, view, gathered ? 0 : PICKED_BYTES_PER_FRAME);
+    // Without a canvas (a test's stand-in renderer) nothing is too small to draw.
+    const lines = (renderer as THREE.WebGLRenderer | null)?.getRenderTarget?.()?.height ?? renderer?.domElement?.height ?? Infinity;
+    viewRuns.before(
+      [previewStaging?.target ?? root, propCellGroup, skylineGroup, skylineBlockGroup], viewWatch, view,
+      gathered ? 0 : PICKED_BYTES_PER_FRAME, (lines / 2) * camera.projectionMatrix.elements[5],
+    );
   };
   const previousAfterRender = scene.onAfterRender;
   scene.onAfterRender = function afterRender(...args) {
@@ -4776,6 +4782,8 @@ export function createThreeWorld(
           mesh.name = edges ? `world:road-edges${elevated ? ':raised' : ''}` : inTube ? 'world:road-paint:tunnel' : elevated ? 'world:road-paint:raised' : 'world:road-paint';
           mesh.castShadow = false;
           mesh.receiveShadow = true;
+          // Lines are 0.1 to 0.3 m wide. What is wider, a crossing's bars, lies along the view.
+          if (!edges) mesh.userData.viewDetail = { size: 0.2 } satisfies ViewDetail;
           // Under every line and track: a line runs over the dirt at a kerb.
           mesh.renderOrder = roadMeshRenderOrder('paint', elevated) - (edges ? 0.1 : 0);
           markings.add(mesh);
@@ -5485,7 +5493,7 @@ export function createThreeWorld(
       const geometry = yield* sidewalkGeometryJob(pieces, sampler ? { sampler, within: context.fineBounds } : undefined);
       yield;
       /** A mesh of paving, white: the paving pattern's tint is the colour (withPavingPattern). */
-      const layPaving = function* (pavingGeometry: THREE.BufferGeometry, name: string): Generator<void, void, void> {
+      const layPaving = function* (pavingGeometry: THREE.BufferGeometry, name: string, raised = false): Generator<void, void, void> {
         const material = withPavingPattern(withLampPools(
           groundSurfaceMaterial({ color: 0xffffff, roughness: 0.93, dithering: GROUND_DITHERING }, effective.simpleLighting),
           lampPoolUniforms,
@@ -5494,6 +5502,7 @@ export function createThreeWorld(
         // Culled by the view alone: none of it is far enough off to be under the fog.
         for (const mesh of yield* tiledMeshesJob(pavingGeometry, material, PAVING_TILES, sampler ? [] : undefined)) {
           mesh.name = name;
+          if (!raised) mesh.userData.viewDetail = { uprightSize: 0.12 } satisfies ViewDetail;
           // Ten centimetres of kerb: its shadow would be a dark line along every street
           // edge in the shadow map, for detail the map is too coarse to draw.
           mesh.castShadow = false;
@@ -5540,7 +5549,7 @@ export function createThreeWorld(
         yield;
         const deckGeometry = yield* sidewalkGeometryJob(deckPieces);
         if (deckGeometry) {
-          yield* layPaving(deckGeometry, 'world:pavements:decks');
+          yield* layPaving(deckGeometry, 'world:pavements:decks', true);
           yield;
           deckIndex = yield* buildSidewalkIndexJob(deckPieces);
         }

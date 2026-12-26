@@ -95,10 +95,12 @@ function parkGeometryParts(
   // Contour lines up the bank: the outline itself at ground level, then one ring per band
   // inset by its share of the ramp and lifted to the height the profile gives there. With
   // no ramp there is one step and every ring coincides, which is the old vertical prism.
-  const bands = ramp > 0 && !(lowBanks && height <= LOW_BANK_HEIGHT) ? SKIRT_BANDS : 1;
+  // One flush with the ground, as they all are with the relief off, has no bank: as walls of
+  // no height the banks were four in ten of the landuse's triangles.
+  const bands = height === 0 ? 0 : ramp > 0 && !(lowBanks && height <= LOW_BANK_HEIGHT) ? SKIRT_BANDS : 1;
   const contours: Array<{ ring: LocalPoint[]; y: number }> = [];
   for (let band = 0; band <= bands; band += 1) {
-    const fraction = band / bands;
+    const fraction = bands ? band / bands : 0;
     contours.push({
       ring: fraction > 0 && ramp > 0 ? insetRing(ring, ramp * fraction) : ring,
       y: height * terrainRampProfile(fraction),
@@ -191,9 +193,11 @@ export function* buildDrapedParkGeometryJob(
     skipCell: inside ? (column, row) => inside.has(column, row) : undefined,
   }));
   top.dispose();
-  const banks = quadGeometry(parts.banks);
-  pieces.push(yield* drapeOnLatticeJob(banks, sampler, { absolute: false, within }));
-  banks.dispose();
+  if (parts.banks.positions.length) {
+    const banks = quadGeometry(parts.banks);
+    pieces.push(yield* drapeOnLatticeJob(banks, sampler, { absolute: false, within }));
+    banks.dispose();
+  }
   // A polygon wholly outside `within` leaves nothing to merge, and mergeGeometries throws
   // on an empty list rather than returning null.
   const kept = pieces.filter((piece) => piece.getAttribute('position')?.count);

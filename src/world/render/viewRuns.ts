@@ -15,6 +15,10 @@
  * What stands in rows of one model (lamp posts, signals, piers, bins) goes the same way, an
  * instance for a run: those in view are drawn, off a copy with them first.
  *
+ * And what is thinner than a part of a pixel is left out (ViewDetail): of the triangles in
+ * view in the middle of Stockholm two in three were over 200 m off, most of them lines of paint
+ * and kerbs' sides under a tenth of a pixel, each worked out in full all the same.
+ *
  * Only the renderer sees it: the mesh has all it was given back once the frame is drawn, for
  * the inspector's rays, and the shadow map draws it whole, for what throws a shadow into view
  * from outside it.
@@ -38,10 +42,23 @@ export const PICKED_BYTES_PER_FRAME = 64 * 1024;
 /** Frames between the walks that find the meshes there are. */
 const FIND_FRAMES = 20;
 
+/** What of a mesh is given up with distance, as `userData.viewDetail`: metres across, of all of
+ * it, or of what stands upright in it (the kerb's side under a pavement). */
+export interface ViewDetail {
+  size?: number;
+  uprightSize?: number;
+}
+/** Of a pixel, the least across that is drawn. What is left of the colour of a line that thin
+ * is lost in the haze, where the frame has as few lines as the PS2 look's. */
+const LEAST_PIXELS = 0.25;
+/** The upward part of a normal under which a triangle stands upright. */
+const UPRIGHT = 0.5;
+
 export interface ViewRuns {
   /** Before a render: puts what `view` sees of the meshes under `roots` in their place, or
-   * what an earlier view did that is not outgrown, once `bytes` have been written. */
-  before(roots: readonly THREE.Object3D[], watch: ViewWatch, view: number, bytes?: number): void;
+   * what an earlier view did that is not outgrown, once `bytes` have been written. `focal` is
+   * how many pixels a metre is across, a metre away; Infinity leaves nothing out for its size. */
+  before(roots: readonly THREE.Object3D[], watch: ViewWatch, view: number, bytes?: number, focal?: number): void;
   /** After it: gives the meshes their whole geometry back. */
   after(): void;
 }
@@ -63,6 +80,13 @@ interface Cut {
   count: number;
   /** Whether everything lies behind the runs in view in `index`, for the shadow map. */
   casts: boolean;
+  detail: ViewDetail;
+  /** Where the upright triangles begin in `corners`, behind the others; null while they are
+   * being told apart, `sorted` corners in. */
+  upright: number | null;
+  sorted: number;
+  front: number;
+  back: number;
 }
 
 /** The instances of a mesh, those in view first. */
@@ -117,16 +141,17 @@ function isPlain(mesh: THREE.Mesh): boolean {
     && castsPlainly(mesh);
 }
 
-function cutOf(whole: THREE.BufferGeometry, casts: boolean): Cut {
+function cutOf(whole: THREE.BufferGeometry, casts: boolean, detail: ViewDetail): Cut {
   const position = whole.attributes.position as THREE.BufferAttribute;
   const total = (whole.index ?? position).count;
   const Corners = position.count > 65_535 ? Uint32Array : Uint16Array;
   const own = whole.index?.array;
-  const corners = own instanceof Corners ? own : own ? Corners.from(own) : new Corners(total);
-  if (!whole.index) for (let corner = 0; corner < total; corner += 1) corners[corner] = corner;
+  const sorts = !!detail.uprightSize;
+  const corners = own instanceof Corners && !sorts ? own : own && !sorts ? Corners.from(own) : new Corners(total);
+  if (!whole.index && !sorts) for (let corner = 0; corner < total; corner += 1) corners[corner] = corner;
   const boxes = new Float32Array(Math.ceil(total / (RUN_TRIANGLES * 3)) * 6);
   const index = new THREE.BufferAttribute(new Corners(casts ? total * 2 : total), 1).setUsage(THREE.DynamicDrawUsage);
-  if (casts) index.array.set(corners, total);
+  if (casts && !sorts) index.array.set(corners, total);
   const shown = new THREE.BufferGeometry();
   for (const name in whole.attributes) shown.setAttribute(name, whole.attributes[name]);
   shown.setIndex(index);
@@ -134,13 +159,54 @@ function cutOf(whole: THREE.BufferGeometry, casts: boolean): Cut {
   shown.boundingSphere = whole.boundingSphere;
   // Its buffers go with the whole one's, which are the same but for the index.
   whole.addEventListener('dispose', () => shown.dispose());
-  const cut: Cut = { whole, shown, index, corners, boxes, boxed: 0, measured: versionOf(whole), view: -1, count: 0, casts };
+  const cut: Cut = {
+    whole, shown, index, corners, boxes, boxed: 0, measured: versionOf(whole), view: -1, count: 0, casts,
+    detail, upright: sorts ? null : total, sorted: 0, front: 0, back: total,
+  };
   shownCuts.set(shown, cut);
   return cut;
 }
 
+/** Puts up to `triangles` more in their place in `corners`: the upright ones behind the rest,
+ * which keep their order. */
+function sortUpright(cut: Cut, triangles: number): void {
+  const { corners, whole } = cut;
+  const position = whole.attributes.position as THREE.BufferAttribute;
+  const own = whole.index?.array;
+  const until = Math.min(corners.length, cut.sorted + triangles * 3);
+  for (let from = cut.sorted; from < until; from += 3) {
+    const a = own ? own[from] : from;
+    const b = own ? own[from + 1] : from + 1;
+    const c = own ? own[from + 2] : from + 2;
+    const x = position.getX(a);
+    const y = position.getY(a);
+    const z = position.getZ(a);
+    const x1 = position.getX(b) - x;
+    const y1 = position.getY(b) - y;
+    const z1 = position.getZ(b) - z;
+    const x2 = position.getX(c) - x;
+    const y2 = position.getY(c) - y;
+    const z2 = position.getZ(c) - z;
+    const up = z1 * x2 - x1 * z2;
+    const isUpright = Math.abs(up) < UPRIGHT * Math.hypot(y1 * z2 - z1 * y2, up, x1 * y2 - y1 * x2);
+    const at = isUpright ? cut.back -= 3 : cut.front;
+    if (!isUpright) cut.front += 3;
+    corners[at] = a;
+    corners[at + 1] = b;
+    corners[at + 2] = c;
+  }
+  cut.sorted = until;
+  if (until < corners.length) return;
+  cut.upright = cut.front;
+  if (cut.casts) cut.index.array.set(corners, corners.length);
+}
+
 /** Measures up to `triangles` more of a mesh. True once all of it is. */
 function measure(cut: Cut, triangles: number): boolean {
+  if (cut.upright === null) {
+    sortUpright(cut, triangles);
+    return false;
+  }
   const { corners, boxes } = cut;
   const position = cut.whole.attributes.position as THREE.BufferAttribute;
   const total = corners.length;
@@ -191,15 +257,21 @@ function castWhole(mesh: THREE.Mesh): void {
   };
 }
 
-function pick(cut: Cut, watch: ViewWatch): void {
-  const { corners, boxes, index } = cut;
+function pick(cut: Cut, watch: ViewWatch, focal: number): void {
+  const { corners, boxes, index, detail: { size = Infinity, uprightSize = Infinity }, upright } = cut;
   const perRun = RUN_TRIANGLES * 3;
+  const reach = (size * focal) / LEAST_PIXELS;
+  const uprightReach = Math.min(reach, (uprightSize * focal) / LEAST_PIXELS);
+  /** The first run of nothing but upright triangles. */
+  const uprightRun = Math.ceil((upright ?? corners.length) / perRun);
   const runs = boxes.length / 6;
   let count = 0;
   let from = -1;
   for (let run = 0; run <= runs; run += 1) {
     const at = run * 6;
-    const seen = run < runs && watch.sees(boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5]);
+    const far = run < uprightRun ? reach : uprightReach;
+    const seen = run < runs && watch.sees(boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5])
+      && (far === Infinity || watch.within(far, boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5]));
     if (seen && from < 0) from = run * perRun;
     if (seen || from < 0) continue;
     const stretch = corners.subarray(from, run * perRun);
@@ -331,7 +403,7 @@ export function createViewRuns(): ViewRuns {
   };
 
   return {
-    before(roots, watch, view, bytes = PICKED_BYTES_PER_FRAME) {
+    before(roots, watch, view, bytes = PICKED_BYTES_PER_FRAME, focal = Infinity) {
       // A render that threw never came to its end.
       after();
       framesSince += 1;
@@ -342,7 +414,7 @@ export function createViewRuns(): ViewRuns {
       const next = unmeasured[unmeasured.length - 1];
       if (next) {
         let cut = cuts.get(next.geometry);
-        if (!cut) cuts.set(next.geometry, cut = cutOf(next.geometry, next.castShadow));
+        if (!cut) cuts.set(next.geometry, cut = cutOf(next.geometry, next.castShadow, (next.userData.viewDetail as ViewDetail | undefined) ?? {}));
         if (measure(cut, MEASURED_PER_FRAME)) {
           unmeasured.pop();
           meshes.push(next);
@@ -359,7 +431,7 @@ export function createViewRuns(): ViewRuns {
         if (cut.measured !== versionOf(whole) || (mesh.castShadow && !cut.casts)) continue;
         if (mesh.castShadow && !hooked.has(mesh)) castWhole(mesh);
         if (due(cut.view)) {
-          pick(cut, watch);
+          pick(cut, watch, focal);
           cut.view = view;
           written += cut.count * cut.index.array.BYTES_PER_ELEMENT;
         }

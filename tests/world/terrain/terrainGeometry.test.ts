@@ -38,6 +38,12 @@ function vertices(geometry: THREE.BufferGeometry): Array<{ x: number; y: number;
 }
 
 describe('buildParkGeometry', () => {
+  it('has no banks where the relief is off: walls of no height were drawn as triangles', () => {
+    const flat: TerrainSettings = { ...DEFAULT_TERRAIN_SETTINGS, enabled: false };
+    const geometry = buildParkGeometry(wood('flush'), flat);
+    expect(geometry.getAttribute('position').count).toBe(6);
+  });
+
   it('draws the surface the physics solves against, all the way up the bank', () => {
     // The whole reason this module is separate: the mesh is sampled from the same profile
     // terrainHeightAt uses, so the two cannot disagree. When the bank was a single quad

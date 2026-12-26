@@ -128,14 +128,15 @@ function asPart(geometry: THREE.BufferGeometry, color: THREE.Color, part: number
   return flat;
 }
 
-/** A rectangle with its corners cut round, two steps to a corner. */
+/** A rectangle with its corners cut off, one step to each: sixteen of these stand on a mast, and
+ * a rounder corner of a few centimetres was a third of its triangles. */
 function roundedOutline(width: number, height: number, radius: number): THREE.Vector2[] {
   const points: THREE.Vector2[] = [];
   const x = width / 2 - radius;
   const y = height / 2 - radius;
   [[x, y], [-x, y], [-x, -y], [x, -y]].forEach(([cornerX, cornerY], corner) => {
-    for (let step = 0; step <= 2; step += 1) {
-      const angle = ((corner + step / 2) * Math.PI) / 2;
+    for (let step = 0; step <= 1; step += 1) {
+      const angle = ((corner + step) * Math.PI) / 2;
       points.push(new THREE.Vector2(cornerX + Math.cos(angle) * radius, cornerY + Math.sin(angle) * radius));
     }
   });
@@ -156,7 +157,7 @@ function roundedSlab(width: number, height: number, radius: number, y: number, b
  * lens and leaves it open to whoever stands under it.
  */
 function hood(radius: number, length: number, y: number, faceOut: number): THREE.BufferGeometry {
-  const STEPS = 10;
+  const STEPS = 7;
   /** How far round the tube goes, from the top either way. */
   const HALF_TURN = 2.25;
   const position: number[] = [];
@@ -189,7 +190,7 @@ function headParts(spec: HeadSpec): THREE.BufferGeometry[] {
   for (const { aspect, y } of lamps) {
     parts.push(asPart(roundedSlab(width, height, 0.05, y, back, faceOut), HOUSING, body, faceOut));
     parts.push(asPart(hood(lensRadius + 0.022, walk ? 0.13 : 0.2, y, faceOut), HOUSING, body, faceOut));
-    const lens = new THREE.CircleGeometry(lensRadius, 16);
+    const lens = new THREE.CircleGeometry(lensRadius, 12);
     lens.translate(0, y, faceOut + 0.004);
     parts.push(asPart(lens, GLASS[aspect], (walk ? PART.walkLens : PART.vehicleLens) + aspect, faceOut));
   }
@@ -214,7 +215,7 @@ function headParts(spec: HeadSpec): THREE.BufferGeometry[] {
 function buildMastGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const tube = (top: number, bottom: number, from: number, to: number, color: THREE.Color) => {
-    const cylinder = new THREE.CylinderGeometry(top, bottom, to - from, 10);
+    const cylinder = new THREE.CylinderGeometry(top, bottom, to - from, 8);
     cylinder.translate(0, (from + to) / 2, 0);
     parts.push(asPart(cylinder, color, PART.pole));
   };

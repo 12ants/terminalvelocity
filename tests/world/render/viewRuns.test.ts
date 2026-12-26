@@ -119,6 +119,47 @@ describe('the runs in view', () => {
     });
   }
 
+  it('leaves out what is thinner than a quarter of a pixel, more of it the fewer pixels there are', () => {
+    const mesh = strip(false);
+    mesh.userData.viewDetail = { size: 0.2 };
+    const runs = createViewRuns();
+    const farthest = (focal: number) => {
+      const watch = createViewWatch();
+      runs.before([mesh], watch, watch.look(cameraAt(0), 900) + focal, undefined, focal);
+      const x = Math.max(...drawnAt(mesh));
+      runs.after();
+      return x;
+    };
+    expect(farthest(250)).toBeGreaterThan(200);
+    expect(farthest(250)).toBeLessThan(200 + VIEW_MOVE + 32);
+    expect(farthest(500)).toBeGreaterThan(400);
+  });
+
+  it('leaves out only the upright part of a pavement, from close by', () => {
+    const mesh = strip(true);
+    const position = mesh.geometry.attributes.position as THREE.BufferAttribute;
+    // Every other triangle stands on its edge.
+    for (let face = 1; face < COUNT; face += 2) position.setXYZ(face * 3 + 2, (face - COUNT / 2) * 2, 1, 0);
+    mesh.userData.viewDetail = { uprightSize: 0.1 };
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    const view = watch.look(cameraAt(0), 400);
+    // Told apart in one frame, measured in the next.
+    for (let frame = 0; frame < 2; frame += 1) {
+      runs.before([mesh], watch, view, undefined, 250);
+      runs.after();
+    }
+    runs.before([mesh], watch, view, undefined, 250);
+    const xs = drawnAt(mesh);
+    const flat = xs.filter((x) => ((x / 2) + COUNT / 2) % 2 === 0);
+    const upright = xs.filter((x) => ((x / 2) + COUNT / 2) % 2 === 1);
+    expect(flat).toEqual([...flat].sort((a, b) => a - b));
+    expect(Math.max(...flat)).toBeGreaterThan(398);
+    expect(upright).toContain(98);
+    expect(Math.max(...upright)).toBeLessThan(100 + VIEW_MOVE + 64);
+    runs.after();
+  });
+
   it('picks a few meshes a frame while the last view will do, and all of them once it will not', () => {
     const meshes = [strip(false), strip(false), strip(false)];
     const runs = createViewRuns();
