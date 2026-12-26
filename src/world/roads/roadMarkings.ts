@@ -146,6 +146,8 @@ const TRACK_MIN_STRETCH = 10;
 /** And on the ground they are laid straight from bend to bend, this far apart at most: a
  * strip a lane at the lines' own SAMPLE_STEP was more of a build than every line in it. */
 const TRACK_STEP = 24;
+/** Cars stand, brake and pull away in the last this much of a lane before a junction, metres. */
+const WAIT_REACH = 30;
 /** How far before a junction a centre line's dashes warn of it, metres. */
 const WARNING_REACH = 30;
 /** A give-way line's triangles: as wide as this at the junction, this long toward the
@@ -473,6 +475,16 @@ export function* planRoadMarkingsJob(
         if (to - from >= TRACK_MIN_STRETCH || (!fadesIn && !fadesOut)) {
           const fade = Math.min(TRACK_FADE, (to - from) / 2);
           (unpaved ? edges : into).begin();
+          // Which way the lane is driven, and so which of its ends is waited at: both where a
+          // street is one lane for the two of them.
+          const middle = Math.min(alongs.length - 2, start);
+          const onRight = ((xs[middle + 1] - xs[middle]) * oz[middle] - (zs[middle + 1] - zs[middle]) * ox[middle]) * lane;
+          const heading = road.oneway || (lane === 0 ? 0 : Math.sign(onRight) * (context.drivingSide === 'left' ? -1 : 1));
+          const waits = (at: number) => Math.max(
+            fadesOut && heading >= 0 ? 1 - (to - at) / WAIT_REACH : 0,
+            fadesIn && heading <= 0 ? 1 - (at - from) / WAIT_REACH : 0,
+            0,
+          );
           let laid = -Infinity;
           for (let at = start; at <= end; at += 1) {
             const inFade = (fadesIn && alongs[at] - from <= fade + SAMPLE_STEP) || (fadesOut && to - alongs[at] <= fade + SAMPLE_STEP);
@@ -483,7 +495,7 @@ export function* planRoadMarkingsJob(
             const z = zs[at] + oz[at] * across;
             const strength = Math.min(fadesIn ? (laid - from) / fade : 1, fadesOut ? (to - laid) / fade : 1, 1);
             if (unpaved) edges.edge(x, heightAt(at, across, x, z), z, ox[at] / unit, oz[at] / unit, RUT_HALF_WIDTH, RUT_WEIGHT, strength);
-            else into.track(x, heightAt(at, across, x, z), z, ox[at] / unit, oz[at] / unit, TRACK_HALF_WIDTH, strength);
+            else into.track(x, heightAt(at, across, x, z), z, ox[at] / unit, oz[at] / unit, TRACK_HALF_WIDTH, strength, waits(laid));
           }
         }
         start = -1;
@@ -893,9 +905,10 @@ class StripBuffer {
     this.put(x, y, z, sideX, sideZ, halfLine, half, 1, 1);
   }
 
-  /** The same of a lane's wheel tracks, `strength` of them from 0 to 1. */
-  track(x: number, y: number, z: number, sideX: number, sideZ: number, half: number, strength: number): void {
-    this.put(x, y, z, sideX, sideZ, half, half, 0, strength);
+  /** The same of a lane's wheel tracks, `strength` of them from 0 to 1, and how much cars
+   * wait there, in the place of a line's half-width. */
+  track(x: number, y: number, z: number, sideX: number, sideZ: number, half: number, strength: number, waits: number): void {
+    this.put(x, y, z, sideX, sideZ, waits, half, 0, strength);
   }
 
   /** The same of what lies along a carriageway's edge. */

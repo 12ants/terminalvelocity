@@ -401,9 +401,9 @@ describe('road styling', () => {
   });
 
   it('lays its patches in the ground\'s broad noise, and a shade all along a kerb\'s foot', () => {
-    expect(ROAD_FRAGMENT_SHADER).toContain('surfaceSpread(layings)');
+    expect(ROAD_FRAGMENT_SHADER).toContain('float spread = surfaceBroad(vWorldPosition.xz)');
     // Added to the dirt, which lies in stretches, not multiplied by where it lies.
-    expect(ROAD_FRAGMENT_SHADER).toMatch(/alpha \*= dirt \+ foot \* foot \* 0\.\d+ \* \(1\.0 - dirt\);/);
+    expect(ROAD_FRAGMENT_SHADER).toMatch(/float dark = dirt \+ foot \* foot \* 0\.\d+ \* \(1\.0 - dirt\);/);
   });
 
   it('picks the sky up at a grazing angle, the way real asphalt does', () => {

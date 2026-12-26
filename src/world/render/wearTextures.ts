@@ -9,17 +9,24 @@ import * as THREE from 'three';
 
 const SIZE = 256;
 
-/** Metres one repeat covers: of a wall, of the plaster fallen off it, of a prop, of the ground. */
+/** Metres one repeat covers: of a wall, of the plaster fallen off it, of a prop, of the ground,
+ * of asphalt close to. */
 export const WALL_TILE = 32;
 export const PLASTER_TILE = 8;
 export const PROP_TILE = 4;
 export const GROUND_TILE = 12;
+export const ASPHALT_TILE = 8;
 /** Metres across a texel, for the mip level where a fetch is in a branch. */
 export const GROUND_TEXEL = GROUND_TILE / SIZE;
+export const ASPHALT_TEXEL = ASPHALT_TILE / SIZE;
 export const WALL_TEXEL = WALL_TILE / SIZE;
 export const PLASTER_TEXEL = PLASTER_TILE / SIZE;
 /** The distance to a crack that the ground's red channel tops out at, metres. */
 export const CRACK_RANGE = 0.16;
+/** The distance to a craze line that asphalt's green channel tops out at, metres. */
+export const CRAZE_RANGE = 0.12;
+/** Pieces of crazed asphalt along a side of its tile: a hand's breadth or two each. */
+const CRAZE_CELLS = 28;
 
 /**
  * Adds `weight` of smooth value noise, `columns` by `rows` cells, to `field`; it meets itself at
@@ -106,6 +113,54 @@ export function groundWearData(): Uint8Array<ArrayBuffer> {
   ]);
 }
 
+/** How far each texel is from the line between its two nearest points of a jittered grid,
+ * metres: the net of cracks, like a crocodile's back, that asphalt breaks up in under load. */
+function distanceToCraze(): Float32Array {
+  const pitch = ASPHALT_TILE / CRAZE_CELLS;
+  const jitterX = addNoise(blank(), CRAZE_CELLS, CRAZE_CELLS, 21);
+  const jitterZ = addNoise(blank(), CRAZE_CELLS, CRAZE_CELLS, 22);
+  const points = new Float32Array(CRAZE_CELLS * CRAZE_CELLS * 2);
+  for (let cell = 0; cell < CRAZE_CELLS * CRAZE_CELLS; cell += 1) {
+    const at = Math.floor(((Math.floor(cell / CRAZE_CELLS)) * SIZE) / CRAZE_CELLS) * SIZE + Math.floor(((cell % CRAZE_CELLS) * SIZE) / CRAZE_CELLS);
+    points[cell * 2] = jitterX[at];
+    points[cell * 2 + 1] = jitterZ[at];
+  }
+  const away = blank();
+  for (let row = 0, at = 0; row < SIZE; row += 1) {
+    const z = (row / SIZE) * CRAZE_CELLS;
+    const cellZ = Math.floor(z);
+    for (let column = 0; column < SIZE; column += 1, at += 1) {
+      const x = (column / SIZE) * CRAZE_CELLS;
+      const cellX = Math.floor(x);
+      let nearest = Infinity;
+      let second = Infinity;
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const line = ((cellZ + dz + CRAZE_CELLS) % CRAZE_CELLS) * CRAZE_CELLS;
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const point = (line + ((cellX + dx + CRAZE_CELLS) % CRAZE_CELLS)) * 2;
+          const px = cellX + dx + points[point] - x;
+          const pz = cellZ + dz + points[point + 1] - z;
+          const apart = px * px + pz * pz;
+          if (apart < nearest) { second = nearest; nearest = apart; } else if (apart < second) second = apart;
+        }
+      }
+      away[at] = (Math.sqrt(second) - Math.sqrt(nearest)) * 0.5 * pitch;
+    }
+  }
+  return away;
+}
+
+/** Red: the grain of the chippings, in two sizes. Green: how far the nearest craze line is, 1 at
+ * CRAZE_RANGE. Blue: spots of oil. Alpha: a raggedness for edges, coarse with a fine jag. */
+export function asphaltData(): Uint8Array<ArrayBuffer> {
+  return packed([
+    addNoise(addNoise(blank(), 22, 22, 31, 0.45), 104, 104, 32, 0.55),
+    distanceToCraze().map((away) => away / CRAZE_RANGE),
+    addNoise(addNoise(blank(), 17, 17, 33, 0.7), 60, 60, 34, 0.3),
+    addNoise(addNoise(blank(), 6, 6, 35, 0.6), 42, 42, 36, 0.4),
+  ]);
+}
+
 function wearTexture(data: Uint8Array<ArrayBuffer>): THREE.DataTexture {
   const texture = new THREE.DataTexture(data, SIZE, SIZE, THREE.RGBAFormat, THREE.UnsignedByteType);
   texture.wrapS = THREE.RepeatWrapping;
@@ -120,8 +175,10 @@ function wearTexture(data: Uint8Array<ArrayBuffer>): THREE.DataTexture {
 
 let surface: THREE.IUniform<THREE.DataTexture> | null = null;
 let ground: THREE.IUniform<THREE.DataTexture> | null = null;
+let asphalt: THREE.IUniform<THREE.DataTexture> | null = null;
 
 /** One uniform each, for every material and for the page's lifetime: hand it over by
  * reference, since UniformsUtils.merge would clone the texture and upload it per material. */
 export const surfaceWearUniform = () => (surface ??= { value: wearTexture(surfaceWearData()) });
 export const groundWearUniform = () => (ground ??= { value: wearTexture(groundWearData()) });
+export const asphaltUniform = () => (asphalt ??= { value: wearTexture(asphaltData()) });
