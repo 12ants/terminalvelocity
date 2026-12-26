@@ -41,7 +41,8 @@ float tearLine(float away, float width, float pixel) {
 /** Asphalt's colour with its cracks and bare places. 'old' is 0..1, how long since it was laid. */
 vec3 tornAsphalt(vec3 color, vec2 at, float old, float pixel, float near) {
   vec4 torn = tearAt(at, pixel);
-  float cracks = tearLine(abs(torn.r - 0.5) * ${glsl(2 * CRACK_RANGE)}, 0.016 * old, pixel);
+  // In stretches: followed all the way, some of them close into rings.
+  float cracks = tearLine(abs(torn.r - 0.5) * ${glsl(2 * CRACK_RANGE)}, 0.014 * old, pixel) * smoothstep(0.42, 0.62, torn.b);
   float bare = smoothstep(0.72, 0.77, torn.g) * old;
   return color * (1.0 - (0.3 * cracks + 0.08 * bare) * near);
 }

@@ -18,7 +18,7 @@ import { groundColors } from '@/world/terrain/regionalGround';
 import { GROUND_LOOK_GLSL, groundLookUniforms } from '@/world/terrain/surfacePattern';
 import { NOISE_LATTICE_GLSL, noiseLatticeUniform } from '@/world/render/noiseLattice';
 import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
-import { groundWearUniform } from '@/world/render/wearTextures';
+import { ASPHALT_TEXEL, ASPHALT_TILE, asphaltUniform, CRAZE_RANGE, groundWearUniform } from '@/world/render/wearTextures';
 
 type RoadFamily = 'path' | 'minor' | 'major';
 
@@ -686,6 +686,13 @@ const KERB_SHADE_REACH = 0.38;
  * was too much of a blur for leonel (2026-12-26). */
 const CREEP_REACH = 0.36;
 const TRACK_STRENGTH = 0.09;
+/** What wear there is where, each as much of the dark it is drawn in. All of it by leonel's word
+ * (2026-12-26) subtle: seen when looked for. Oil dripped down a lane's middle where cars wait,
+ * the net of cracks in the wheel paths and along an edge with no kerb to hold it, and the one
+ * crack that opens beside a kerb. */
+const OIL_STRENGTH = 0.3;
+const CRAZE_STRENGTH = 0.34;
+const KERB_CRACK_STRENGTH = 0.3;
 const VERGE_COLOR = muteColor(new THREE.Color('#85827a'), GROUND_MUTING);
 /** A low deck's sloping side: worn earth, between the asphalt and the grass it joins. In the
  * verge's pale gravel it was a bright speckled band beside every ramp. As muted as the ground
@@ -763,11 +770,29 @@ ${NOISE_LATTICE_GLSL}
     return mix(1.0 - 0.6 * smoothstep(0.5, 0.75, worn), 0.86, smoothstep(25.0, 70.0, vFogDepth));
   }
 
+  uniform sampler2D uAsphalt;
+  /** Asphalt close to (asphaltData), one read of a tile. 'at' is roadWarp's. Sharper than a
+   * pixel's long side asks for: a road is seen along itself, and by that side alone its grain
+   * had gone to grey a few metres off. */
+  vec4 asphaltAt(vec2 at, float pixel) {
+    return textureLod(uAsphalt, at * ${(1 / ASPHALT_TILE).toFixed(4)}, clamp(log2(pixel * ${(0.35 / ASPHALT_TEXEL).toFixed(4)}), 0.0, 8.0));
+  }
+  /** Where to read a tile at a place: pulled about by the broad noise, or one could see the same
+   * crack again a tile further up the street. */
+  vec2 roadWarp(vec2 at, float spread) {
+    return at + spread * vec2(1.7, -1.3);
+  }
+  /** How much of a pixel the net of cracks covers. */
+  float crazed(vec4 close, float pixel) {
+    float blur = max(pixel, 0.012);
+    return (1.0 - smoothstep(0.004, 0.004 + blur, close.g * ${CRAZE_RANGE.toFixed(3)})) * min(1.0, 0.016 / blur);
+  }
+
   /** 0-1: how much of what traffic leaves (gravel, dirt, wheel tracks) lies here. None on
    * most of a street and a little on the rest, in stretches of no set length: the same all
    * along, it read as lines drawn beside the road rather than as wear. */
-  float leftHere() {
-    return smoothstep(0.42, 0.78, latticeNoise(vWorldPosition.xz * 0.06 + 5.0) * 0.6 + latticeNoise(vWorldPosition.xz * 0.27 + 31.0) * 0.4);
+  float leftHere(float spread, float patches) {
+    return smoothstep(-0.5, 1.9, spread * 0.6 + patches * 0.8);
   }
 
   void main() {
@@ -836,25 +861,23 @@ ${NOISE_LATTICE_GLSL}
     }
     float detailFade = uWear * (1.0 - smoothstep(40.0, 110.0, vFogDepth));
     if (detailFade > 0.001) {
-      // Two octaves: coarse patching/repair variation, plus the chip-seal aggregate.
-      // At an angle to each other, or both show the one grid they are laid on.
-      vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * vWorldPosition.xz;
-      float grain = latticeNoise(turned * 2.7) * 0.65
-        + latticeNoise(vWorldPosition.xz * 13.0) * 0.35;
-      color *= 1.0 + (grain - 0.5) * 0.22 * detailFade;
       // Laid and relaid at different times: stretches a few dozen metres long, their borders
       // broken by patches of a few, each a little paler or darker. Without them a wide road was
       // one even sheet from kerb to kerb, and with patches of one size it was the same few
-      // metres over and over. The ground's own broad noise, which never repeats within sight.
-      vec2 layings = surfaceLayings(vWorldPosition.xz);
-      float spread = surfaceSpread(layings);
-      float patched = 0.5 + spread * 0.11 + (latticeNoise(turned * 0.21 + 17.0) - 0.5) * 0.45;
-      color *= 1.0 + ((smoothstep(0.25, 0.75, patched) - 0.5) * 0.24 + clamp(spread, -2.0, 2.0) * 0.05) * detailFade;
+      // metres over and over. The ground's own noise at two scales and angles, which together do
+      // not repeat within sight.
+      float spread = surfaceBroad(vWorldPosition.xz);
+      float patches = surfacePatches(vWorldPosition.xz);
+      float patched = 0.5 + spread * 0.11 + patches * 0.09;
+      float age = smoothstep(0.25, 0.75, patched);
+      color *= 1.0 + ((age - 0.5) * 0.3 + clamp(spread, -2.0, 2.0) * 0.05) * detailFade;
+      // The older is bleached a little warmer, and its chippings stand out of the worn tar.
+      color *= mix(vec3(1.0), mix(vec3(0.985, 1.0, 1.02), vec3(1.015, 1.0, 0.975), age), detailFade);
+      vec2 at = roadWarp(vWorldPosition.xz, spread);
+      color *= 1.0 + (asphaltAt(at, tearPixel).r - 0.5) * mix(0.2, 0.3, age) * detailFade;
       // Cracked where it is the older laying.
       float old = smoothstep(0.44, 0.68, patched);
-      // Pulled about by that noise: the cracks' tile is 12 m, and square on the grid one could
-      // see the same crack again up the street.
-      if (tear * old > 0.01) color = tornAsphalt(color, vWorldPosition.xz + (layings - 0.5) * 14.0, old, tearPixel, tear * detailFade);
+      if (tear * old > 0.01) color = tornAsphalt(color, at, old, tearPixel, tear * detailFade);
       // Grit and road dirt collect against the kerb, so the outer fifth is dirtier and
       // slightly warmer than the running surface, in the patches that are the older ones.
       // Not a crossing, laid across a street.
@@ -948,10 +971,25 @@ ${NOISE_LATTICE_GLSL}
       } else if (paintWeight > -0.5) {
         // Or a lane's wheel tracks: two bands of polished asphalt, soft enough to need no
         // filtering, gone before they are a pixel wide. They wander a little, as drivers do.
-        float wander = (latticeNoise(vWorldPosition.xz * 0.13) - 0.5) * 0.3;
-        float fromTrack = (abs(vRoadUV.y * halfWidth + wander) - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.26;
+        float spread = surfaceBroad(vWorldPosition.xz);
+        float patches = surfacePatches(vWorldPosition.xz);
+        // Tyres scrub and engines drip where cars wait before a junction (roadMarkings.ts).
+        float waits = vRoadUV.x;
+        float across = vRoadUV.y * halfWidth + clamp(spread, -2.0, 2.0) * 0.07;
+        float fromTrack = (abs(across) - ${WHEEL_TRACK_OFFSET.toFixed(3)}) / 0.26;
+        float wheels = exp(-fromTrack * fromTrack);
+        float left = leftHere(spread, patches);
         color = vec3(${trackColor.r.toFixed(4)}, ${trackColor.g.toFixed(4)}, ${trackColor.b.toFixed(4)});
-        alpha *= exp(-fromTrack * fromTrack) * ${TRACK_STRENGTH.toFixed(3)} * leftHere() * (1.0 - smoothstep(60.0, 140.0, vFogDepth));
+        float worn = wheels * ${TRACK_STRENGTH.toFixed(3)} * (left + 0.6 * waits);
+        // The load breaks the wheel paths up into a net of cracks, in places, and sooner there.
+        float tired = smoothstep(0.7, 1.7, patches + spread * 0.5 + waits * 0.5) * tear * wheels;
+        float drips = exp(-across * across * 9.0) * waits;
+        if (max(tired, drips) > 0.02) {
+          vec4 close = asphaltAt(roadWarp(vWorldPosition.xz, spread), tearPixel);
+          worn += drips * (0.35 + 0.65 * smoothstep(0.45, 0.7, close.b)) * ${OIL_STRENGTH.toFixed(3)};
+          worn += crazed(close, tearPixel) * tired * ${CRAZE_STRENGTH.toFixed(3)};
+        }
+        alpha *= min(worn, 1.0) * (1.0 - smoothstep(60.0, 140.0, vFogDepth));
       } else if (paintWeight < -2.5) {
         // Or a gravel road's middle: two ruts, and what grows between them where no wheel goes.
         float away = 1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition));
@@ -968,9 +1006,12 @@ ${NOISE_LATTICE_GLSL}
       } else {
         // What lies along the road's edge (roadEdges.ts), its outline broken by noise so it is
         // no second clean line: gravel out over the grass, or dirt against a kerb.
-        float lies = leftHere();
+        float spread = surfaceBroad(vWorldPosition.xz);
+        float patches = surfacePatches(vWorldPosition.xz);
+        float lies = leftHere(spread, patches);
+        vec4 close = asphaltAt(roadWarp(vWorldPosition.xz, spread), tearPixel);
         alpha *= 1.0 - smoothstep(${ROAD_EDGE_FADE[0].toFixed(1)}, ${ROAD_EDGE_FADE[1].toFixed(1)}, length(vViewPosition));
-        float ragged = latticeNoise(vWorldPosition.xz * 0.7) * 0.6 + latticeNoise(vWorldPosition.xz * 5.3) * 0.4 - 0.5;
+        float ragged = close.a - 0.5;
         if (paintWeight > -1.5) {
           float edge = vRoadUV.y * halfWidth + ${ROAD_EDGE_STRIPS.verge.middle.toFixed(3)};
           float out_ = edge + ragged * 0.55;
@@ -980,7 +1021,7 @@ ${NOISE_LATTICE_GLSL}
           // others, thickening to all there is at the edge itself: the asphalt's own outline is
           // one clean line, and shows wherever it is not wholly covered. In the ground's very
           // colour, so that what covers it has no outline of its own on the other side.
-          float reach = ${CREEP_REACH.toFixed(3)} * (0.6 + 0.8 * latticeNoise(vWorldPosition.xz * 0.19 + 41.0));
+          float reach = ${CREEP_REACH.toFixed(3)} * (1.0 + clamp(patches, -2.0, 2.0) * 0.2);
           float inward = clamp(1.0 + edge / reach, 0.0, 1.0);
           float tufts = latticeNoise(vWorldPosition.xz * 1.7 + 13.0) * 0.45 + latticeNoise(vWorldPosition.xz * 6.1) * 0.55;
           float creep = smoothstep(0.0, 1.0, clamp(inward * 1.55 - tufts * 0.75 * (1.0 - inward), 0.0, 1.0))
@@ -988,15 +1029,30 @@ ${NOISE_LATTICE_GLSL}
           float cover = gravel + creep * (1.0 - gravel);
           grown = creep * (1.0 - gravel) / max(cover, 1e-4);
           color = mix(color, groundLook(vWorldPosition.xz, uGrassColor), grown);
+          // With no kerb to hold it, asphalt breaks up from its edge in.
+          float broken = smoothstep(-0.95, -0.3, edge) * smoothstep(0.2, 1.4, patches - spread * 0.5) * tear;
+          if (broken > 0.01) {
+            float crack = crazed(close, tearPixel) * broken * ${(CRAZE_STRENGTH).toFixed(3)} * (1.0 - cover);
+            color = mix(color, vec3(${GUTTER_COLOR.r.toFixed(4)}, ${GUTTER_COLOR.g.toFixed(4)}, ${GUTTER_COLOR.b.toFixed(4)}), crack / max(cover + crack, 1e-4));
+            grown *= cover / max(cover + crack, 1e-4);
+            cover += crack;
+          }
           alpha *= cover;
         } else {
           float out_ = vRoadUV.y * halfWidth - ${(-ROAD_EDGE_STRIPS.gutter.middle).toFixed(3)} + ragged * 0.3;
           color = vec3(${GUTTER_COLOR.r.toFixed(4)}, ${GUTTER_COLOR.g.toFixed(4)}, ${GUTTER_COLOR.b.toFixed(4)});
           float dirt = lies * smoothstep(-0.6, -0.05, out_) * ${GUTTER_STRENGTH.toFixed(3)};
           float foot = clamp(1.0 + (out_ - ragged * 0.18) / ${KERB_SHADE_REACH.toFixed(3)}, 0.0, 1.0);
-          alpha *= dirt + foot * foot * ${KERB_SHADE.toFixed(3)} * (1.0 - dirt);
+          float dark = dirt + foot * foot * ${KERB_SHADE.toFixed(3)} * (1.0 - dirt);
+          // The road settles away from its kerb, and a crack opens a hand or two out, in stretches.
+          float opened = smoothstep(0.3, 1.2, patches + spread * 0.4) * tear;
+          dark += tearLine(abs(vRoadUV.y * halfWidth + 0.02 + ragged * 0.5), 0.016, tearPixel) * opened * ${KERB_CRACK_STRENGTH.toFixed(3)} * (1.0 - dark);
+          alpha *= dark;
         }
       }
+      // Most of a wheel track's strip, and the far side of an edge's, shows nothing: under one
+      // step of the screen's colour. Lit all the same, they shaded much of each lane twice.
+      if (alpha < 0.004) discard;
     }
 
     // Cross-fall: tilt the normal toward the crown, away from whichever kerb this
@@ -1216,7 +1272,7 @@ export function getOrCreateRoadMaterial(
     polygonOffsetUnits: -2,
   });
   // Put in after the merge above, which copies: these are the one shared set.
-  Object.assign(material.uniforms, groundLookUniforms(ground), WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, { uGroundWear: groundWearUniform(), uNoiseLattice: noiseLatticeUniform() });
+  Object.assign(material.uniforms, groundLookUniforms(ground), WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, { uGroundWear: groundWearUniform(), uAsphalt: asphaltUniform(), uNoiseLattice: noiseLatticeUniform() });
   materialsMap.set(fullCacheKey, material);
   return material;
 }

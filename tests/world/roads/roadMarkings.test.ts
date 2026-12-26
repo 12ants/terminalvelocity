@@ -8,8 +8,8 @@ import type { WorldRoad } from '@/world/types';
 
 const SURFACE = 0.05;
 
-function plan(ways: MarkingWay[], crossings: CrossingPlace[] = []) {
-  const job = planRoadMarkingsJob(ways, { surfaceAt: () => SURFACE, crossings });
+function plan(ways: MarkingWay[], crossings: CrossingPlace[] = [], drivingSide?: 'left' | 'right') {
+  const job = planRoadMarkingsJob(ways, { surfaceAt: () => SURFACE, crossings, drivingSide });
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;
@@ -336,6 +336,30 @@ describe('road markings', () => {
       const away = Math.abs(point.x - 120) - nearest;
       expect(point.strength).toBeCloseTo(Math.min(1, away / 8), 1);
     }
+  });
+
+  it('says where cars wait: a lane\'s end before a junction, not where it leaves one', () => {
+    const street: WorldRoad = { id: 'cross', kind: 'secondary', width: 8.4, points: [{ x: 120, z: -60 }, { x: 120, z: 60 }] };
+    const waitsAt = (roads: WorldRoad[], drivingSide?: 'left' | 'right') => {
+      const geometry = plan(roads.map(ground), [], drivingSide).ground!;
+      const [position, paint, uv] = ['position', 'aRoadPaint', 'aRoadUV'].map((name) => geometry.getAttribute(name));
+      // The south lane (z over 0) short of the junction, where traffic eastward keeps right, and past it.
+      const lane = { before: 0, after: 0 };
+      for (let index = 0; index < position.count; index += 2) {
+        const [x, z] = [(position.getX(index) + position.getX(index + 1)) / 2, (position.getZ(index) + position.getZ(index + 1)) / 2];
+        if (paint.getX(index) !== 0 || Math.abs(z - 2.1) > 0.1 || Math.abs(x - 120) < 4) continue;
+        const side = x < 120 ? 'before' : 'after';
+        lane[side] = Math.max(lane[side], uv.getX(index));
+      }
+      return lane;
+    };
+    expect(waitsAt([main, street])).toEqual({ before: 1, after: 0 });
+    expect(waitsAt([main, street], 'left')).toEqual({ before: 0, after: 1 });
+    // Whichever way the map drew it.
+    expect(waitsAt([{ ...main, points: [...main.points].reverse() }, street])).toEqual({ before: 1, after: 0 });
+    expect(waitsAt([{ ...main, oneway: 1 }, street]).before).toBe(1);
+    // And nowhere on a road without one.
+    expect(waitsAt([main])).toEqual({ before: 0, after: 0 });
   });
 
   it('wears a narrow street down its middle, and setts and paths not at all', () => {

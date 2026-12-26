@@ -581,6 +581,15 @@ vec2 surfaceLayings(vec2 at) {
 float surfaceSpread(vec2 layings) {
   return (dot(layings, vec2(${BROAD_WEIGHTS.map(glslFloat).join(', ')})) - 0.5) * ${glslFloat(1 / BROAD_SPREAD)};
 }
+/** The broad patches from one laying alone, in standard deviations, for a surface that breaks it
+ * up with surfacePatches: a read less, on what fills most of a street's picture. */
+float surfaceBroad(vec2 at) {
+  return (textureLod(uSurfaceNoise, at * ${glslFloat(1 / BROAD_TILE)}, 0.0).r - 0.5) * ${glslFloat(1 / SURFACE_NOISE_SPREAD)};
+}
+/** Patches of a few metres, likewise: the same noise laid five times closer, turned off it. */
+float surfacePatches(vec2 at) {
+  return (textureLod(uSurfaceNoise, mat2(0.8, 0.6, -0.6, 0.8) * at * ${glslFloat(5 / BROAD_TILE)} + 0.17, 0.0).r - 0.5) * ${glslFloat(1 / SURFACE_NOISE_SPREAD)};
+}
 vec3 groundLook(vec2 at, vec3 own) {
   if (uGroundBlendFrame.w <= 0.0) return own;
   vec2 layings = surfaceLayings(at);
