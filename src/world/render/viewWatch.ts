@@ -41,6 +41,8 @@ export interface ViewWatch {
   /** Whether any of a box, given by its middle and half its size, may be in view before
    * the view is outgrown. */
   sees(x: number, y: number, z: number, halfX: number, halfY: number, halfZ: number): boolean;
+  /** Whether any of a box may come within `reach` metres before the view is outgrown. */
+  within(reach: number, x: number, y: number, z: number, halfX: number, halfY: number, halfZ: number): boolean;
 }
 
 export function createViewWatch(): ViewWatch {
@@ -95,6 +97,12 @@ export function createViewWatch(): ViewWatch {
           + Math.abs(a) * halfX + Math.abs(b) * halfY + Math.abs(c) * halfZ < -margin) return false;
       }
       return true;
+    },
+    within(reach, x, y, z, halfX, halfY, halfZ) {
+      const awayX = Math.max(0, Math.abs(x - pose.at.x) - halfX);
+      const awayY = Math.max(0, Math.abs(y - pose.at.y) - halfY);
+      const awayZ = Math.max(0, Math.abs(z - pose.at.z) - halfZ);
+      return awayX * awayX + awayY * awayY + awayZ * awayZ < (reach + VIEW_MOVE) ** 2;
     },
   };
 }
