@@ -19,11 +19,15 @@
  * view in the middle of Stockholm two in three were over 200 m off, most of them lines of paint
  * and kerbs' sides under a tenth of a pixel, each worked out in full all the same.
  *
+ * What cannot be left out for lying flat under everything, the streets and the land, is drawn
+ * with fewer triangles from where its corners are that small (coarseRuns.ts).
+ *
  * Only the renderer sees it: the mesh has all it was given back once the frame is drawn, for
  * the inspector's rays, and the shadow map draws it whole, for what throws a shadow into view
  * from outside it.
  */
 import * as THREE from 'three';
+import { coarsen, loadSimplify, type CoarseDetail, type Simplify } from './coarseRuns';
 import type { ViewWatch } from './viewWatch';
 
 /** Triangles in a run. Fewer hug the view closer and take longer to go through: at 32 a frame
@@ -41,12 +45,18 @@ const MEASURED_PER_FRAME = 3_000;
 export const PICKED_BYTES_PER_FRAME = 64 * 1024;
 /** Frames between the walks that find the meshes there are. */
 const FIND_FRAMES = 20;
+/** Runs that are drawn coarse together, 256 triangles: about a block of a street. Fewer leave
+ * more edges between two of them, which are kept, and more reach from here to far off. */
+const COARSE_RUNS = 16;
+/** Such pieces made coarser a frame: about half a millisecond of a phone's each. */
+const COARSENED_PER_FRAME = 2;
 
 /** What of a mesh is given up with distance, as `userData.viewDetail`: metres across, of all of
  * it, or of what stands upright in it (the kerb's side under a pavement). */
 export interface ViewDetail {
   size?: number;
   uprightSize?: number;
+  coarse?: CoarseDetail;
 }
 /** Of a pixel, the least across that is drawn. What is left of the colour of a line that thin
  * is lost in the haze, where the frame has as few lines as the PS2 look's. */
@@ -87,6 +97,19 @@ interface Cut {
   sorted: number;
   front: number;
   back: number;
+  coarse: Coarse | null;
+}
+
+/** The far version of what does not stand upright in a mesh, COARSE_RUNS of it at a time. */
+interface Coarse {
+  corners: Uint16Array | Uint32Array;
+  /** Where each piece begins in `corners`, and the last ends. */
+  starts: Uint32Array;
+  /** The box round each whole piece, by which it is near or far, and its runs'. */
+  boxes: Float32Array;
+  runBoxes: Float32Array;
+  /** Pieces made so far. */
+  made: number;
 }
 
 /** The instances of a mesh, those in view first. */
@@ -161,7 +184,7 @@ function cutOf(whole: THREE.BufferGeometry, casts: boolean, detail: ViewDetail):
   whole.addEventListener('dispose', () => shown.dispose());
   const cut: Cut = {
     whole, shown, index, corners, boxes, boxed: 0, measured: versionOf(whole), view: -1, count: 0, casts,
-    detail, upright: sorts ? null : total, sorted: 0, front: 0, back: total,
+    detail, upright: sorts ? null : total, sorted: 0, front: 0, back: total, coarse: null,
   };
   shownCuts.set(shown, cut);
   return cut;
@@ -201,6 +224,36 @@ function sortUpright(cut: Cut, triangles: number): void {
   if (cut.casts) cut.index.array.set(corners, corners.length);
 }
 
+/** Puts the box round the triangles `corners` holds from `from` to `end` in `boxes`. */
+function measureBox(
+  position: THREE.BufferAttribute, corners: Uint16Array | Uint32Array, from: number, end: number, boxes: Float32Array, at: number,
+): void {
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (let corner = from; corner < end; corner += 1) {
+    const vertex = corners[corner];
+    const x = position.getX(vertex);
+    const y = position.getY(vertex);
+    const z = position.getZ(vertex);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  boxes[at] = (minX + maxX) / 2;
+  boxes[at + 1] = (minY + maxY) / 2;
+  boxes[at + 2] = (minZ + maxZ) / 2;
+  boxes[at + 3] = (maxX - minX) / 2;
+  boxes[at + 4] = (maxY - minY) / 2;
+  boxes[at + 5] = (maxZ - minZ) / 2;
+}
+
 /** Measures up to `triangles` more of a mesh. True once all of it is. */
 function measure(cut: Cut, triangles: number): boolean {
   if (cut.upright === null) {
@@ -213,36 +266,44 @@ function measure(cut: Cut, triangles: number): boolean {
   const perRun = RUN_TRIANGLES * 3;
   const until = Math.min(total, cut.boxed + triangles * 3);
   let from = cut.boxed;
-  for (let at = (from / perRun) * 6; from < until; from += perRun, at += 6) {
-    let minX = Infinity;
-    let minY = Infinity;
-    let minZ = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    let maxZ = -Infinity;
-    const end = Math.min(total, from + perRun);
-    for (let corner = from; corner < end; corner += 1) {
-      const vertex = corners[corner];
-      const x = position.getX(vertex);
-      const y = position.getY(vertex);
-      const z = position.getZ(vertex);
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z;
-      if (z > maxZ) maxZ = z;
-    }
-    boxes[at] = (minX + maxX) / 2;
-    boxes[at + 1] = (minY + maxY) / 2;
-    boxes[at + 2] = (minZ + maxZ) / 2;
-    boxes[at + 3] = (maxX - minX) / 2;
-    boxes[at + 4] = (maxY - minY) / 2;
-    boxes[at + 5] = (maxZ - minZ) / 2;
-  }
+  for (let at = (from / perRun) * 6; from < until; from += perRun, at += 6) measureBox(position, corners, from, Math.min(total, from + perRun), boxes, at);
   cut.boxed = Math.min(from, total);
   return cut.boxed === total;
 }
+
+/** Makes the next pieces of a measured mesh's far version. True once it has all of them. */
+function makeCoarse(cut: Cut, detail: CoarseDetail, simplify: Simplify): boolean {
+  const { corners, whole } = cut;
+  const position = whole.attributes.position as THREE.BufferAttribute;
+  const perRun = RUN_TRIANGLES * 3;
+  const flat = cut.upright ?? corners.length;
+  const perPiece = COARSE_RUNS * perRun;
+  const pieces = Math.ceil(flat / perPiece);
+  const Corners = corners.constructor as Uint16ArrayConstructor | Uint32ArrayConstructor;
+  const coarse = cut.coarse ??= {
+    corners: new Corners(flat), starts: new Uint32Array(pieces + 1), boxes: new Float32Array(pieces * 6),
+    runBoxes: new Float32Array(pieces * COARSE_RUNS * 6), made: 0,
+  };
+  const until = Math.min(pieces, coarse.made + COARSENED_PER_FRAME);
+  for (; coarse.made < until; coarse.made += 1) {
+    const piece = coarse.made;
+    const from = piece * perPiece;
+    const end = Math.min(flat, from + perPiece);
+    coarse.starts[piece + 1] = coarse.starts[piece] + coarsen(whole, corners, from, end, detail, simplify, coarse.corners, coarse.starts[piece]);
+    measureBox(position, corners, from, end, coarse.boxes, piece * 6);
+    // As many runs a piece as it had: there are never more.
+    for (let start = coarse.starts[piece], at = piece * COARSE_RUNS * 6; start < coarse.starts[piece + 1]; start += perRun, at += 6) {
+      measureBox(position, coarse.corners, start, Math.min(coarse.starts[piece + 1], start + perRun), coarse.runBoxes, at);
+    }
+  }
+  if (coarse.made < pieces) return false;
+  coarse.corners = coarse.corners.slice(0, coarse.starts[pieces]);
+  // Drawn from the next frame on, whatever was picked for this view.
+  cut.view = -1;
+  return true;
+}
+
+const isMade = (coarse: Coarse | null): coarse is Coarse => !!coarse && coarse.made === coarse.starts.length - 1;
 
 /** Casts a mesh's shadow whole, whatever of it is in view. */
 function castWhole(mesh: THREE.Mesh): void {
@@ -257,26 +318,50 @@ function castWhole(mesh: THREE.Mesh): void {
   };
 }
 
+const isWithin = (watch: ViewWatch, reach: number, boxes: Float32Array, at: number): boolean =>
+  reach === Infinity || watch.within(reach, boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5]);
+
+const isSeen = (watch: ViewWatch, reach: number, boxes: Float32Array, at: number): boolean =>
+  watch.sees(boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5]) && isWithin(watch, reach, boxes, at);
+
 function pick(cut: Cut, watch: ViewWatch, focal: number): void {
-  const { corners, boxes, index, detail: { size = Infinity, uprightSize = Infinity }, upright } = cut;
+  const { corners, boxes, index, detail: { size = Infinity, uprightSize = Infinity, coarse: { size: coarseSize } = { size: Infinity } }, upright } = cut;
+  const coarse = isMade(cut.coarse) ? cut.coarse : null;
   const perRun = RUN_TRIANGLES * 3;
   const reach = (size * focal) / LEAST_PIXELS;
   const uprightReach = Math.min(reach, (uprightSize * focal) / LEAST_PIXELS);
   /** The first run of nothing but upright triangles. */
   const uprightRun = Math.ceil((upright ?? corners.length) / perRun);
   const runs = boxes.length / 6;
+  const pieces = coarse?.made ?? 0;
+  const coarseReach = (coarseSize * focal) / LEAST_PIXELS;
   let count = 0;
   let from = -1;
-  for (let run = 0; run <= runs; run += 1) {
-    const at = run * 6;
-    const far = run < uprightRun ? reach : uprightReach;
-    const seen = run < runs && watch.sees(boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5])
-      && (far === Infinity || watch.within(far, boxes[at], boxes[at + 1], boxes[at + 2], boxes[at + 3], boxes[at + 4], boxes[at + 5]));
-    if (seen && from < 0) from = run * perRun;
-    if (seen || from < 0) continue;
-    const stretch = corners.subarray(from, run * perRun);
+  const put = (stretch: Uint16Array | Uint32Array) => {
     index.array.set(stretch, count);
     count += stretch.length;
+  };
+  for (let run = 0; run <= runs; run += 1) {
+    const piece = run / COARSE_RUNS;
+    if (coarse && piece < pieces && Number.isInteger(piece)) {
+      if (!isWithin(watch, coarseReach, coarse.boxes, piece * 6)) {
+        if (from >= 0) put(corners.subarray(from, run * perRun));
+        from = -1;
+        const end = coarse.starts[piece + 1];
+        for (let start = coarse.starts[piece], at = piece * COARSE_RUNS * 6; start < end; start += perRun, at += 6) {
+          if (isSeen(watch, reach, coarse.runBoxes, at)) put(coarse.corners.subarray(start, Math.min(end, start + perRun)));
+        }
+        // On to the next piece, or to what stands upright, which is behind the last.
+        run = Math.min(run + COARSE_RUNS, uprightRun) - 1;
+        continue;
+      }
+    }
+    const at = run * 6;
+    const far = run < uprightRun ? reach : uprightReach;
+    const seen = run < runs && isSeen(watch, far, boxes, at);
+    if (seen && from < 0) from = run * perRun;
+    if (seen || from < 0) continue;
+    put(corners.subarray(from, run * perRun));
     from = -1;
   }
   cut.count = count;
@@ -355,12 +440,16 @@ function sortInstances(mesh: THREE.InstancedMesh, sorted: Sorted, watch: ViewWat
   }
 }
 
-export function createViewRuns(): ViewRuns {
+export function createViewRuns(load: () => Promise<Simplify | null> = loadSimplify): ViewRuns {
   const cuts = new WeakMap<THREE.BufferGeometry, Cut>();
   /** The meshes drawn in part, and those still to be measured. */
   let meshes: THREE.Mesh[] = [];
   let unmeasured: THREE.Mesh[] = [];
   let rows: THREE.InstancedMesh[] = [];
+  /** Those measured whose far version is still to be made, and what makes it: not asked for
+   * yet, or null while it loads and where it does not run. */
+  let uncoarse: THREE.Mesh[] = [];
+  let simplify: Simplify | null | undefined;
   const sorts = new WeakMap<THREE.InstancedMesh, Sorted>();
   let framesSince = FIND_FRAMES;
   /** What this render has changed, to be put back. */
@@ -371,16 +460,23 @@ export function createViewRuns(): ViewRuns {
     meshes = [];
     unmeasured = [];
     rows = [];
+    uncoarse = [];
     const walk = (object: THREE.Object3D) => {
       const mesh = object as THREE.Mesh;
       if ((object as Partial<THREE.InstancedMesh>).isInstancedMesh) {
         if (isPlainInstanced(object as THREE.InstancedMesh)) rows.push(object as THREE.InstancedMesh);
       } else if (mesh.isMesh) {
-        if (isPlain(mesh)) (isMeasured(cuts.get(mesh.geometry)) ? meshes : unmeasured).push(mesh);
+        if (!isPlain(mesh)) return walkOn(object);
+        const cut = cuts.get(mesh.geometry);
+        (isMeasured(cut) ? meshes : unmeasured).push(mesh);
+        if (isMeasured(cut) && cut!.detail.coarse && !isMade(cut!.coarse)) uncoarse.push(mesh);
       } else if (!object.visible) {
         // A group that is only kept (the cells of trees). A mesh out of view may be back.
         return;
       }
+      walkOn(object);
+    };
+    const walkOn = (object: THREE.Object3D) => {
       for (const child of object.children) walk(child);
     };
     for (const root of roots) walk(root);
@@ -418,7 +514,17 @@ export function createViewRuns(): ViewRuns {
         if (measure(cut, MEASURED_PER_FRAME)) {
           unmeasured.pop();
           meshes.push(next);
+          if (cut.detail.coarse) uncoarse.push(next);
         }
+      } else if (uncoarse.length) {
+        // Once all there is is drawn in part: the first load has more to do than this.
+        if (simplify === undefined) {
+          simplify = null;
+          void load().then((loaded) => { simplify = loaded; });
+        }
+        const cut = cuts.get(uncoarse[uncoarse.length - 1].geometry);
+        if (!cut || cut.measured !== versionOf(cut.whole)) uncoarse.pop();
+        else if (simplify && makeCoarse(cut, cut.detail.coarse!, simplify)) uncoarse.pop();
       }
       let written = 0;
       /** Whether to pick again what was last picked for the view `last`. */

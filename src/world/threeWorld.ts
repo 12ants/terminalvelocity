@@ -251,6 +251,8 @@ import {
   groundPattern,
   stillSurface,
   withSurfacePattern,
+  SURFACE_GROWTH_ATTRIBUTE,
+  SURFACE_TONE_ATTRIBUTE,
   withVertexPatterns,
   type SurfacePattern,
 } from '@/world/terrain/surfacePattern';
@@ -973,6 +975,13 @@ const GROUND_TILES = { tileSize: 1024, minTriangles: 1_500 };
 const FALLBACK_WATER_Y = WATER_SURFACE_EPSILON - WATER_BED_DEPTH - 0.3;
 const LANDUSE_TILES = { tileSize: 1024, minTriangles: 2_000 };
 
+/** What tells two polygons apart in such a mesh's far version: their place in the order they
+ * are laid over each other, their colour and their pattern. */
+const LANDUSE_KINDS = [
+  [LANDUSE_ORDER_ATTRIBUTE, 0], ['color', 0], ['color', 1], ['color', 2],
+  [SURFACE_TONE_ATTRIBUTE, 0], [SURFACE_TONE_ATTRIBUTE, 1], [SURFACE_TONE_ATTRIBUTE, 3], [SURFACE_GROWTH_ATTRIBUTE, 1], [SURFACE_GROWTH_ATTRIBUTE, 3],
+] as const;
+
 /** Landuse polygons drawn as one mesh: those of one material variant whose pieces centre
  * in one tile of the world's LANDUSE_TILES grid. */
 interface LanduseBucket {
@@ -1075,6 +1084,11 @@ const DECK_TILES = { tileSize: 768, minTriangles: 4_000 };
 const TUNNEL_TILES = { tileSize: 256, minTriangles: 1_500 };
 /** The parts of a tunnel only seen from outside through its mouths. */
 const TUBE_PARTS: ReadonlySet<TunnelMaterialKind | 'parapet'> = new Set(['wall', 'ceiling', 'floor', 'end', 'throat-wall', 'throat-ceiling', 'throat-floor']);
+/** What the paving is of (aPave in sidewalks.ts), the white stones at a crossing, and the top
+ * from the side: told apart in its far version too. */
+const PAVING_KINDS = [['aPave', 2], ['aPaveTactile', 0], ['normal', 1, 0.3]] as const;
+/** The same of a bridge or a ramp: where on it a corner is, and its top from its sides. */
+const DECK_KINDS = [['aRoadUV', 0], ['aRoadUV', 1], ['aRoadUV', 2], ['aRoadPaint', 0], ['normal', 1, 0.3]] as const;
 /** Tiles for the pavements round the player: about half the street's reach. */
 const PAVING_TILES = { tileSize: 512, minTriangles: 1_500 };
 /** The road surface is drawn in blocks of this many planner tiles a side (roadSurface.ts):
@@ -4586,6 +4600,7 @@ export function createThreeWorld(
         const material = getOrCreateRoadMaterial(effectiveRoadKind(entries[0].road), staging.roadMaterials, elevated, bucket.tunnel === true, effective.celShaded);
         for (let piece = 0; piece < split.pieces.length; piece += 1) {
           const mesh = new THREE.Mesh(split.pieces[piece], material);
+          mesh.userData.viewDetail = { coarse: { size: 0.15, keep: DECK_KINDS } } satisfies ViewDetail;
           // A ground road ribbon is a flat sliver a few centimeters above the ground it
           // sits on: it can only ever cast onto itself, which buys nothing and costs a
           // shadow-map pass over every road in range. A deck is the one road geometry with
@@ -4687,6 +4702,8 @@ export function createThreeWorld(
           }
           const mesh = new THREE.Mesh(geometry, getOrCreateRoadMaterial(layer.kind, staging.roadMaterials, false, false, effective.celShaded));
           mesh.name = `world:road-surface:${layer.name}`;
+          // All of it alike, but for the gravel, which thins out toward its edges.
+          if (!layer.outAt) mesh.userData.viewDetail = { coarse: { size: 0.15 } } satisfies ViewDetail;
           // Flat on the ground, like the ribbons it replaced: it can cast only onto itself.
           mesh.castShadow = false;
           mesh.receiveShadow = true;
@@ -4923,6 +4940,7 @@ export function createThreeWorld(
         for (const geometry of drawn) {
           const mesh = new THREE.Mesh(geometry, bucket.material);
           mesh.name = `world:landuse:${key}`;
+          mesh.userData.viewDetail = { coarse: { size: 0.15, keep: LANDUSE_KINDS } } satisfies ViewDetail;
           mesh.castShadow = false;
           mesh.receiveShadow = true;
           const faces = faceCountOf(geometry);
@@ -5502,7 +5520,9 @@ export function createThreeWorld(
         // Culled by the view alone: none of it is far enough off to be under the fog.
         for (const mesh of yield* tiledMeshesJob(pavingGeometry, material, PAVING_TILES, sampler ? [] : undefined)) {
           mesh.name = name;
-          if (!raised) mesh.userData.viewDetail = { uprightSize: 0.12 } satisfies ViewDetail;
+          mesh.userData.viewDetail = {
+            ...(raised ? {} : { uprightSize: 0.12 }), coarse: { size: 0.15, keep: PAVING_KINDS },
+          } satisfies ViewDetail;
           // Ten centimetres of kerb: its shadow would be a dark line along every street
           // edge in the shadow map, for detail the map is too coarse to draw.
           mesh.castShadow = false;

@@ -160,6 +160,33 @@ describe('the runs in view', () => {
     runs.after();
   });
 
+  it('draws the far part of a street with fewer triangles, once they are made', async () => {
+    const mesh = strip(true);
+    mesh.userData.viewDetail = { coarse: { size: 0.1 } };
+    // Stands in for meshoptimizer: every other triangle.
+    const runs = createViewRuns(async () => (corners) => corners.filter((_corner, at) => Math.floor(at / 3) % 2 === 0));
+    const watch = createViewWatch();
+    const roots = [mesh];
+    /** What is seen where a metre is `focal` pixels, a metre off. */
+    const seenAt = (focal: number) => {
+      const view = watch.look(cameraAt(-1_000), 5_000);
+      runs.before(roots, watch, view, Infinity, focal);
+      const xs = drawnAt(mesh);
+      runs.after();
+      return xs;
+    };
+    seenAt(500);
+    seenAt(500);
+    await Promise.resolve();
+    for (let frame = 0; frame < 5; frame += 1) seenAt(500);
+    // A tenth of a metre is a quarter of a pixel at 200 m; pieces of 256 triangles are 512 m.
+    const xs = seenAt(500);
+    expect(xs.filter((x) => x < -488)).toHaveLength(256);
+    expect(xs.filter((x) => x >= -488)).toHaveLength((COUNT - 256) / 2);
+    expect(xs).toEqual([...xs].sort((a, b) => a - b));
+    expect(mesh.geometry.index!.count).toBe(COUNT * 3);
+  });
+
   it('picks a few meshes a frame while the last view will do, and all of them once it will not', () => {
     const meshes = [strip(false), strip(false), strip(false)];
     const runs = createViewRuns();
