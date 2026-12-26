@@ -15,16 +15,16 @@
  * touched, and three keeps both programs with the material. The switch waits until they
  * are ready.
  *
- * A low automatic quality has a third set for the night: a few lights that stand in for all
- * the others (fewLights.ts). The street lamps' own are out there (bakedNight in
- * renderOptions.ts), and left in at 0 they still cost every vertex in the world four shadow
+ * The PS2 look, and a low automatic quality, have another set for the night: a few lights that
+ * stand in for all the others (fewLights.ts). The street lamps' own are out there (bakedNight
+ * in renderOptions.ts), and left in at 0 they still cost every vertex in the world four shadow
  * coordinates and every lit pixel four lights.
  */
 import * as THREE from 'three';
 
 /** Between two new programs while there is no hurry: a link takes some of the GPU's time
- * even where the driver does it aside. */
-const PREPARE_INTERVAL_MS = 200;
+ * even where the driver does it aside, and what the picture waits for queues behind it. */
+const PREPARE_INTERVAL_MS = 1_000;
 /** What one call spends on materials whose program is there already. */
 const PREPARE_BUDGET_MS = 1.5;
 
@@ -60,18 +60,30 @@ export interface NightLightsOptions {
   renderer: { info: { programs: readonly unknown[] | null } };
   /** renderer.compile, in the render target the world is drawn to. */
   compile: (object: THREE.Object3D, lights: THREE.Scene) => void;
-  /** The set to open in. */
+  /** The set to open in: at night, and whether a night is lit by the few. */
   lit: boolean;
+  few?: boolean;
   now?: () => number;
 }
 
+/** Whether three draws a material with the scene's lights (its materialNeedsLights), or it
+ * stands in for the shadow maps' (shadowPrograms.ts), whose programs go by them too. For any
+ * other there is nothing to prepare, and it does harm: three draws an unlit material with the
+ * program it was last compiled for, so the frame stopped to wait for the one still linking. */
+function needsLights(material: THREE.Material): boolean {
+  const { isMeshStandardMaterial, isMeshLambertMaterial, isMeshPhongMaterial, isMeshToonMaterial, isShadowMaterial, isShaderMaterial, isMeshDepthMaterial, lights } = material as
+    unknown as Record<string, boolean | undefined>;
+  return !!(isMeshStandardMaterial || isMeshLambertMaterial || isMeshPhongMaterial || isMeshToonMaterial || isShadowMaterial || isMeshDepthMaterial || (isShaderMaterial && lights));
+}
+
 export function createNightLights({
-  scene, spotlights, fewLights = [], renderer, compile, lit: opensLit, now = () => performance.now(),
+  scene, spotlights, fewLights = [], renderer, compile, lit: opensLit, few: opensFew = false, now = () => performance.now(),
 }: NightLightsOptions): NightLights {
   const spots = new Set<THREE.Light>([...spotlights, ...fewLights]);
   const held: THREE.Object3D[] = [];
   const lightsOf: Record<LightSet, readonly THREE.Light[]> = { day: [], night: spotlights, few: fewLights };
-  let current: LightSet = opensLit ? 'night' : 'day';
+  const opensNight: LightSet = opensFew && fewLights.length ? 'few' : 'night';
+  let current: LightSet = opensLit ? opensNight : 'day';
   const show = () => {
     const shown = new Set(lightsOf[current]);
     for (const light of spots) light.visible = shown.has(light);
@@ -88,7 +100,7 @@ export function createNightLights({
     { day: new WeakSet(), night: new WeakSet(), few: new WeakSet() });
   let prepared = nonePrepared();
   /** The set being made ready. */
-  let target: LightSet = opensLit ? 'day' : 'night';
+  let target: LightSet = opensLit ? 'day' : opensNight;
   let queue: THREE.Object3D[] | null = null;
   let stale = true;
   let linking: LinkingProgram[] = [];
@@ -104,7 +116,7 @@ export function createNightLights({
     const visit = (object: THREE.Object3D) => {
       let fresh = false;
       for (const material of materialsOf(object)) {
-        if (prepared[target].has(material) || seen.has(material)) continue;
+        if (prepared[target].has(material) || seen.has(material) || !needsLights(material)) continue;
         seen.add(material);
         fresh = true;
       }
@@ -127,13 +139,15 @@ export function createNightLights({
     others.length = 0;
     scene.traverseVisible((object) => { if ((object as THREE.Light).isLight && !spots.has(object as THREE.Light)) others.push(object); });
     others.push(...lightsOf[target]);
-    standIn.fog = scene.fog;
     standIn.environment = scene.environment;
     standIn.background = scene.background;
     const start = now();
     while (queue.length) {
       const object = queue.pop()!;
       const before = renderer.info.programs?.length ?? 0;
+      // three draws the shadow maps outside the scene and its fog.
+      const forShadows = materialsOf(object).some((material) => (material as THREE.MeshDepthMaterial).isMeshDepthMaterial);
+      standIn.fog = forShadows ? null : scene.fog;
       compile(object, standIn);
       for (const material of materialsOf(object)) {
         prepared[target].add(material);

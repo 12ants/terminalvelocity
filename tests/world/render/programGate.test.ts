@@ -78,12 +78,14 @@ describe('installProgramGate', () => {
   });
 
   it('draws a surface whose link never reports back after a while', () => {
-    const { mesh, frame, wait } = setup();
+    const { gate, mesh, frame, wait } = setup();
     const car = mesh();
     frame(car);
-    wait(3_900);
+    wait(14_900);
     expect(frame(car)).toEqual([]);
+    expect(gate.holding()).toBe(true);
     wait(200);
     expect(frame(car)).toEqual([car]);
+    expect(gate.holding()).toBe(false);
   });
 });
