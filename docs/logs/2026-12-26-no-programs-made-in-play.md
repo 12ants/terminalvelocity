@@ -42,18 +42,18 @@ counted, and there were 48 in 45 s standing still by day, one a second:
 | Programs made in play, 45 s standing by day | 48 | 1 (in 30 s) |
 | Flying by day, 45 s | 52 | 4 (in 30 s) |
 | Pauses over half a second, 40 s flight, with a link that blocks for 0.7 s | 28 | 3 |
-| A day picture, ms, standing / turning, middle of three | 79.2 / 75.1 | 81.0 / 76.3 |
+| A day picture, ms, standing / turning, middle of three | 79.2 / 75.1 | 84.4 / 76.3 |
 
 Software WebGL, so the pauses are of a stand-in for a slow driver, not of a device. Photos by day
 and night at Hornstull look the same.
 
 ## Trade-offs and things left undone
 
-- A day picture may take 1 to 2% longer; the runs differ by more than that.
+- A day picture takes 2 to 6% longer here, though two runs of one build differ by as much.
 - Without the PS2 look and at high quality the two sets remain, prepared one a second as before.
 - A model that first comes into reach in play still brings a program or two of its own.
 - Not confirmed on the phone or the laptop.
 
 ## Checks
 
-Type-check and lint clean; Vitest VITEST_RESULT. The `@lean` slice: LEAN_RESULT
+Type-check and lint clean; Vitest 4925 passed, 3 skipped. The `@lean` slice: 12 passed.
