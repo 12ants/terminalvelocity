@@ -58,7 +58,10 @@ Milliseconds each layer takes of that frame (day 191, night 323), drawn without 
 ## Verification
 
 ```
-VERIFY
+npx eslint .                      # 0 errors, 388 warnings
+npx tsc --noEmit                  # clean
+npx vitest run                    # 440 files, 4911 passed, 3 skipped
+npx playwright test --grep @lean  # 12 passed, in two shards
 ```
 
 Photographed before and after at Hornstull by day, at night and in rain, and over Gamla stan's roofs.
