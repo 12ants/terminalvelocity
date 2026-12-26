@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { createFarTreeInstances, createRootShadeInstances, createTreeInstances } from '@/world/build/geometry/treeMeshes';
+import { createFarTreeInstances, createRootShadeInstances, createTreeInstances, createTreeMaterials, setWoodShadeLight } from '@/world/build/geometry/treeMeshes';
 import { treeProps } from '@/world/props/registerWorldProps';
 import { TREE_CROWN_SHAPES, type TreeForm, type TreePlacement } from '@/world/terrain/vegetation';
 
@@ -60,8 +60,10 @@ describe('tree instances', () => {
       .toEqual({ 'world:trees:birch': 1, 'world:trees:low-cone': 1, 'world:trees:low-high': 2, 'world:trees:trunks': 1 });
     for (const mesh of meshes.filter(({ name }) => name.includes('low-'))) {
       expect(mesh.geometry.index!.count / 3).toBeLessThan(14);
-      expect(mesh.castShadow).toBe(true);
+      // Its shadow is the patch at its roots.
+      expect(mesh.castShadow).toBe(false);
     }
+    expect(meshes.filter(({ castShadow }) => castShadow).map(({ name }) => name).sort()).toEqual(['world:trees:birch', 'world:trees:trunks']);
     const props = treeProps(group, [wood('pine', 0), tree('birch', 1), wood('spruce', 2), wood('pine', 3)], 0, 0);
     expect(props).toHaveLength(4);
     expect(props.map((prop) => prop.parts.map(({ mesh, index }) => `${mesh.name.slice(12)} ${index}`)))
@@ -102,6 +104,30 @@ describe('tree instances', () => {
       expect(at.y - (3 + 0.3 * at.x - 0.1 * at.z)).toBeCloseTo(0.015, 2);
     }
     expect(roots.castShadow).toBe(false);
+  });
+
+  it('draws a wood\'s shade away from the light: long under a low sun, round under a closed sky', () => {
+    const material = createTreeMaterials().woodShade;
+    const shader = {
+      uniforms: {} as Record<string, { value: THREE.Vector2 }>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <logdepthbuf_fragment>',
+    };
+    material.onBeforeCompile(shader as never, null as never);
+    const away = shader.uniforms.uWoodShadeAway.value;
+    setWoodShadeLight(new THREE.Vector3(1, 2, 0).normalize());
+    expect(away.x).toBeCloseTo(-0.5);
+    expect(away.y).toBeCloseTo(0);
+    setWoodShadeLight(new THREE.Vector3(1, 0.02, 0).normalize());
+    expect(away.length()).toBeCloseTo(1.6);
+    setWoodShadeLight(new THREE.Vector3(1, 2, 0).normalize(), 1);
+    expect(away.length()).toBeCloseTo(0);
+    setWoodShadeLight(new THREE.Vector3(0, 1, 0));
+    expect(away.length()).toBe(0);
+    // Unturned, or each would point its own way.
+    const patches = createRootShadeInstances([{ ...tree('pine', 0), yaw: 2, stand: true }], material, true);
+    const matrix = new THREE.Matrix4();
+    patches.getMatrixAt(0, matrix);
+    const east = new THREE.Vector3(1, 0, 0).transformDirection(matrix);
+    expect(east.x).toBeCloseTo(1);
   });
 
   it('gives each batch its own geometry, since a batch disposes of it with its cell', () => {

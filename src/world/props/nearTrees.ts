@@ -41,6 +41,8 @@ export interface NearTrees {
    * drawn is out of date: the player has moved, a batch has come or gone, or a tree has come
    * in or been knocked over. True when it did. The sources are left hidden by their owners. */
   update(sources: Iterable<THREE.InstancedMesh>, x: number, z: number, reach: number): boolean;
+  /** Whether the last gather had, or took away, anything that throws a shadow. */
+  shadowsMoved(): boolean;
   /** Whether the tree of this key (treeKey) is among those gathered. */
   draws(key: number): boolean;
   /** Puts the trees `camera` sees first, when it has turned or moved far enough. */
@@ -64,6 +66,8 @@ export function createNearTrees(): NearTrees {
   const seen = { at: new THREE.Vector3(Infinity, 0, 0), toward: new THREE.Vector3(), across: 0, up: 0, stale: true };
   let gathered = { x: Infinity, z: Infinity, reach: -1, batches: -1, counts: -1, poses: -1 };
   let framesSince = 0;
+  let shadowsMoved = false;
+  const throwing = () => [...drawn.values()].some(({ mesh, gathered: count }) => mesh.castShadow && count > 0);
 
   /** The batch `source`'s trees are drawn in, with room for `room`. */
   const batchFor = (source: THREE.InstancedMesh, room: number): DrawnBatch => {
@@ -191,12 +195,15 @@ export function createNearTrees(): NearTrees {
       const changed = ids !== gathered.batches || reach !== gathered.reach || poses !== gathered.poses;
       const arrived = counts !== gathered.counts && framesSince >= ARRIVING_FRAMES;
       if (!moved && !changed && !arrived) return false;
+      const before = throwing();
       gather(sources, x, z, reach + GATHER_SLACK);
+      shadowsMoved = before || throwing();
       gathered = { x, z, reach, batches: ids, counts, poses };
       framesSince = 0;
       seen.stale = true;
       return true;
     },
+    shadowsMoved: () => shadowsMoved,
     draws: (key) => keysDrawn.has(key),
     look(camera) {
       _at.setFromMatrixPosition(camera.matrixWorld);
