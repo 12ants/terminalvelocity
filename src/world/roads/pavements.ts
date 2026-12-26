@@ -15,6 +15,7 @@ import type { WorldRoad } from '@/world/types';
 import { KERB_STONE_WIDTH } from './sidewalks';
 import { getRoadFamily, getRoadStyleKey, PAVING_SLAB, PIER_KIND } from './roadStyle';
 import { GROUND_WEAR_GLSL } from '@/world/render/groundWear';
+import { NOISE_LATTICE_GLSL, noiseLatticeUniform } from '@/world/render/noiseLattice';
 import { groundWearUniform } from '@/world/render/wearTextures';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
 
@@ -113,22 +114,7 @@ uniform vec3 uLargeSlabColor;
 uniform vec3 uPaleBandColor;
 uniform vec3 uDarkBandColor;
 uniform float uTearPlain;
-${GROUND_WEAR_GLSL}
-float pavingHash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-// Smooth value noise, for weathering that varies gently across blocks rather than slab to slab.
-float pavingNoise(vec2 p) {
-  vec2 cell = floor(p);
-  vec2 f = fract(p);
-  vec2 blend = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(pavingHash(cell), pavingHash(cell + vec2(1.0, 0.0)), blend.x),
-    mix(pavingHash(cell + vec2(0.0, 1.0)), pavingHash(cell + vec2(1.0, 1.0)), blend.x),
-    blend.y
-  );
-}
-// 1 on a joint every 'period' metres of 'coord', 0 off it. Faded out once a pixel spans
+${GROUND_WEAR_GLSL}${NOISE_LATTICE_GLSL}// 1 on a joint every 'period' metres of 'coord', 0 off it. Faded out once a pixel spans
 // more than a few centimetres of it: the lines alias to a shimmer long before they vanish.
 float pavingJoint(float coord, float period, float halfWidth) {
   float distance = abs(fract(coord / period + 0.5) - 0.5) * period;
@@ -159,12 +145,12 @@ vec3 squarePaving(vec2 at, float large) {
 
   vec3 color = mix(mix(uSettColor, uLargeSlabColor, large), mix(uPaleBandColor, uDarkBandColor, large), band);
   // Each field laid from a batch of stone of its own, each stone its own shade.
-  color *= 1.0 + (pavingHash(field + 3.0) - 0.5) * 0.09 * (1.0 - band);
-  color *= 1.0 + (pavingHash(floor(grid) + 11.0) - 0.5) * mix(0.26, 0.1, max(large, step(0.5, band))) * near;
+  color *= 1.0 + (latticeCell(field + 3.0) - 0.5) * 0.09 * (1.0 - band);
+  color *= 1.0 + (latticeCell(floor(grid) + 11.0) - 0.5) * mix(0.26, 0.1, max(large, step(0.5, band))) * near;
   color *= 1.0 - mix(0.34, 0.2, max(large, step(0.5, band))) * max(joints.x, joints.y) * near;
   // Wear: broad worn and dirty stretches, and stains with an edge to them.
-  float worn = pavingNoise(at / 11.0);
-  float stain = smoothstep(0.62, 0.8, pavingNoise(at / 2.7 + 40.0) * 0.7 + worn * 0.3);
+  float worn = latticeNoise(at / 11.0);
+  float stain = smoothstep(0.62, 0.8, latticeNoise(at / 2.7 + 40.0) * 0.7 + worn * 0.3);
   return color * (0.88 + 0.24 * worn) * (1.0 - 0.2 * stain);
 }
 `;
@@ -184,11 +170,11 @@ const PAVING_FRAGMENT = /* glsl */ `
   } else if (vPave.z < 0.5) {
     float edgeFade = smoothstep(0.35, 1.0, vPaveBlend);
     vec2 slab = floor(slabFrame / ${SLAB.toFixed(2)});
-    float tone = 0.97 + pavingHash(slab) * 0.05;
+    float tone = 0.97 + latticeCell(slab) * 0.05;
     float joint = max(pavingJoint(slabFrame.x, ${SLAB.toFixed(2)}, 0.005), pavingJoint(slabFrame.y, ${SLAB.toFixed(2)}, 0.005));
     pavingTint = uPavingColor * mix(tone, 1.0, edgeFade) * (1.0 - 0.10 * joint * (1.0 - edgeFade));
     // Gentle large-scale concrete weathering and subtle kerb grime.
-    pavingTint *= 0.96 + pavingNoise(vPaveWorld / ${WEATHER_PATCH.toFixed(1)}) * 0.08;
+    pavingTint *= 0.96 + latticeNoise(vPaveWorld / ${WEATHER_PATCH.toFixed(1)}) * 0.08;
     pavingTint *= 1.0 - 0.04 * (1.0 - smoothstep(0.0, ${KERB_GRIME.toFixed(2)}, behind)) * (1.0 - edgeFade);
     if (tear > 0.0 && edgeFade < 1.0) pavingTint = tornSlabs(pavingTint, slabFrame, ${SLAB.toFixed(2)}, tearSlab(slab), tearPixel, tear * (1.0 - edgeFade));
     // Tactile warning paving where a path meets the street: a light band of studs right
@@ -203,7 +189,7 @@ const PAVING_FRAGMENT = /* glsl */ `
     pavingTint = mix(pavingTint, uVergeColor, edgeFade * 0.45);
   } else if (vPave.z < 1.5) {
     float stone = floor(vPave.x / ${KERB_STONE_LENGTH.toFixed(2)});
-    float tone = 0.95 + pavingHash(vec2(stone, 17.0)) * 0.10;
+    float tone = 0.95 + latticeCell(vec2(stone, 17.0)) * 0.10;
     float joint = pavingJoint(vPave.x, ${KERB_STONE_LENGTH.toFixed(2)}, 0.005);
     pavingTint = uKerbColor * tone * (1.0 - 0.18 * joint);
     if (tear > 0.0) {
@@ -248,6 +234,7 @@ export function withPavingPattern<T extends THREE.MeshStandardMaterial | THREE.M
   const uniforms = {
     uTearPlain: MATTE_UNIFORMS.uPlainShading,
     uGroundWear: groundWearUniform(),
+    uNoiseLattice: noiseLatticeUniform(),
     uPavingColor: { value: new THREE.Color(PAVING_COLOR) },
     uKerbColor: { value: new THREE.Color(KERB_COLOR) },
     uEdgeColor: { value: new THREE.Color(EDGE_COLOR) },

@@ -14,8 +14,8 @@
 import * as THREE from 'three';
 
 import { LAMP_MAP_HEIGHT_RANGE, LAMP_MAP_RANGE } from '@/world/props/lampLightMap';
-import { gridHashGlsl } from './gridHash';
 import { MATTE_UNIFORMS } from './matteShading';
+import { NOISE_LATTICE_GLSL } from './noiseLattice';
 import { RAIN_SLANT } from './rain';
 import type { SceneLighting } from './shaderLighting';
 import type { Weather } from './weather';
@@ -127,17 +127,6 @@ export const WET_SURFACE_GLSL = `
   uniform vec3 uWetZenith;
   uniform float uWetPlain;
 
-${gridHashGlsl('wetHash')}  float wetNoise(vec2 p) {
-    vec2 cell = floor(p);
-    vec2 offset = fract(p);
-    vec2 blend = offset * offset * (3.0 - 2.0 * offset);
-    return mix(
-      mix(wetHash(cell), wetHash(cell + vec2(1.0, 0.0)), blend.x),
-      mix(wetHash(cell + vec2(0.0, 1.0)), wetHash(cell + vec2(1.0, 1.0)), blend.x),
-      blend.y
-    );
-  }
-
   /** What is left of a roof's, a tree's or a car's colour. */
   float wetBodyTint(vec3 worldNormal) {
     return 1.0 - uWetness * ${glslFloat(BODY_DARKENING)} * (0.35 + 0.65 * smoothstep(-0.2, 0.7, worldNormal.y));
@@ -169,15 +158,16 @@ export const WET_WALL_GLSL = `
   }
 `;
 
-/** The ground's. Needs LAMP_LIGHT_PARS_GLSL before it, for the lamps' map. */
-export const WET_PARS_GLSL = `${WET_SURFACE_GLSL}${RAIN_RINGS_GLSL}
+/** The ground's. Needs LAMP_LIGHT_PARS_GLSL before it, for the lamps' map, and `uNoiseLattice`
+ * (noiseLatticeUniform) among the uniforms. */
+export const WET_PARS_GLSL = `${WET_SURFACE_GLSL}${NOISE_LATTICE_GLSL}${RAIN_RINGS_GLSL}
   uniform vec3 uWetSun;
   uniform vec3 uWetSunDirection;
 
   /** 1 where water stands, 0 where it has run off. At a low quality too: a wet street mirrors
    * nothing but these. They shrink from their edges in as it dries. */
   float wetPuddle(vec2 worldXZ) {
-    float hollow = wetNoise(worldXZ * 0.19) * 0.62 + wetNoise(worldXZ * 0.71 + 9.0) * 0.38;
+    float hollow = latticeNoise(worldXZ * 0.19) * 0.62 + latticeNoise(worldXZ * 0.71 + 9.0) * 0.38;
     float edge = mix(0.95, 0.63, uWetness);
     return smoothstep(edge, edge + 0.1, hollow);
   }

@@ -27,6 +27,7 @@ import {
 import { CLOUD_SHADOW_UNIFORMS, cloudShadowPars } from './cloudShadow';
 import { MATTE_UNIFORMS } from './matteShading';
 import { SPOT_FACING_GLSL } from './unlitLights';
+import { noiseLatticeUniform } from './noiseLattice';
 import { WET_GLOSS, WET_PARS_GLSL, WET_SURFACE_GLSL, WET_UNIFORMS } from './wetness';
 
 export interface SceneLighting {
@@ -331,7 +332,7 @@ export function withLampPools<T extends THREE.MeshStandardMaterial | THREE.MeshL
       || !SURFACE_SETUP_HOOK.test(shader.fragmentShader)) {
       throw new Error('withLampPools needs a fragment shader with the common, material set-up and lights_fragment_end chunks');
     }
-    Object.assign(shader.uniforms, uniforms, MATTE_UNIFORMS, WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, own);
+    Object.assign(shader.uniforms, uniforms, MATTE_UNIFORMS, WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, own, { uNoiseLattice: noiseLatticeUniform() });
     shader.fragmentShader = shader.fragmentShader
       .replace(STANDARD_PARS_HOOK, `${STANDARD_PARS_HOOK}\n${LAMP_LIGHT_PARS_GLSL}${CLOUD_SHADOW_PARS}${WET_PARS_GLSL}  uniform float uWetGloss;\n`)
       .replace(SURFACE_SETUP_HOOK, (chunk) => `${WET_COLOR_FRAGMENT}\n${chunk}`)

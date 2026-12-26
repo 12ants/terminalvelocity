@@ -18,6 +18,10 @@ ground-height query now has a spatial index (10.7x faster, measured; see
 and `docs/logs/2026-08-05-terrain-spatial-index.md`). In priority order, and deliberately
 narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](../performance/2026-12-06-optimization-suggestions.md)):
 
+- **Bake the walls' window pattern** (2026-12-26, [log](../logs/2026-12-26-baked-noise-and-tsl.md)):
+  walls are the dearest layer in software rendering, 57 of 191 ms by day and 124 of 323 by night,
+  and their windows are reckoned per pixel. And compare the next automatic speed test with the one of
+  2026-12-26 02:44 UTC: the baked noise showed no gain in software.
 - **Performance is the default tier since 2026-11-29** (16 m ground grid, Lambert ground,
   450 m sight line, no drawing under the loading curtain;
   `logs/2026-11-29-performance-default.md`).
