@@ -87,7 +87,7 @@ describe('worn props', () => {
   });
 
   it('go plain with the other matte shading at a low quality', () => {
-    expect(compiled(withWear(new THREE.MeshStandardMaterial())).uniforms.uWearPlain).toBe(MATTE_UNIFORMS.uMatteShading);
+    expect(compiled(withWear(new THREE.MeshStandardMaterial())).uniforms.uWearPlain).toBe(MATTE_UNIFORMS.uPlainShading);
   });
 
   it('share one texture, uploaded once', () => {

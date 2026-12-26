@@ -537,8 +537,11 @@ export interface EffectiveRenderQuality {
   /** At night, the lamps' light and the city's shadows are the baked ones alone: no real
    * light in the lamps, and nothing that moves drawn into a shadow map. */
   bakedNight: boolean;
-  /** Rough surfaces take diffuse light alone (matteShading.ts), at a low automatic quality. */
+  /** Rough surfaces take diffuse light alone (matteShading.ts): under the PS2 look, where a
+   * highlight on them is hardly a pixel, and at a low automatic quality. */
   matteShading: boolean;
+  /** And nothing painted onto them, at a low automatic quality. */
+  plainShading: boolean;
   /** Metres out to which tunnels' insides and the lines on decks are drawn; Infinity until the
    * budget is short. */
   fineReach: number;
@@ -611,7 +614,8 @@ export function resolveEffectiveRenderQuality(
     shadowMapScale: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_SHADOW_MAP_SCALE : 1,
     // Not where there is no baked light to fall back on, nor for shadows asked for live.
     bakedNight: scale <= LAZY_SHADOW_SCALE + 1e-6 && options.lampLight !== 'off' && options.shadows !== 'live',
-    matteShading: scale <= LAZY_SHADOW_SCALE + 1e-6,
+    matteShading: options.retro || scale <= LAZY_SHADOW_SCALE + 1e-6,
+    plainShading: scale <= LAZY_SHADOW_SCALE + 1e-6,
     fineReach: scale <= LAZY_SHADOW_SCALE + 1e-6 ? LAZY_FINE_REACH : Infinity,
     retro: options.retro,
     shadows: options.shadows !== 'off',

@@ -59,7 +59,7 @@ const ROOF_FRAGMENT = `
   float pixelAlong = fwidth(along);
   float pixelUp = fwidth(upSlope);
   // The gables and the boards along the edges stand upright, and are painted.
-  if (level > 0.1 && uMatteShading < 0.5) {
+  if (level > 0.1 && uPlainShading < 0.5) {
     float tint = 1.0;
     // Where the dirt lies: what a roof grows moss in, from the one noise.
     float stain = 0.0;
