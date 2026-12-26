@@ -168,6 +168,7 @@ src/
   performance/           frame metrics and the performance capture bridge
   assets/models/         GLB assets
 api/                     Vercel functions: realtime/auth.ts signs multiplayer room joins
+                         speed-test/report.ts puts speed test reports in a gist
 tests/                   Vitest, mirroring src/
 e2e/                     Playwright specs
 scripts/                 bootstrap and doctor, world prefetch, benchmarks, screenshots;

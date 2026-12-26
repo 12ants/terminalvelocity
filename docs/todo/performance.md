@@ -60,6 +60,9 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   clock step draw the next map ahead, a slice a frame (`logs/2026-12-26-even-frames.md`).
 - **See the steady frame rate on a real phone** (2026-12-26, `game/framePacer.ts`): when it
   goes down to 30 or 20 and back is only known from the tests and SwiftShader.
+- **Read the first automatic report from a phone** (2026-12-26, Menu > More > Automatic speed
+  test, [log](../logs/2026-12-26-automatic-speed-test.md)): `GET /api/speed-test/report` says
+  where the reports are. Needs `SPEED_TEST_GITHUB_TOKEN` on Vercel.
 - **Check automatic quality on a real phone** (2026-12-23,
   [log](../logs/2026-12-23-automatic-quality.md)): its 45 and 55 fps thresholds and what each
   level saves are only known under SwiftShader. A battery saver's 30 fps cap also takes it to

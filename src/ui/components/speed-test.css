@@ -64,5 +64,6 @@
 }
 
 .speed-test-report p { margin: 0; }
+.speed-test-report a { color: inherit; }
 .speed-test-actions { display: flex; gap: 8px; }
 .speed-test-actions .primary { flex: 1; background: var(--game-ui-text); color: #0b0d0d; }

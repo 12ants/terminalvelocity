@@ -20,6 +20,7 @@ import {
 import {
   loadSaveSlots, readResume, RESUME_STORAGE_KEY, writeSaveSlot, type SavedGame,
 } from '@/game/saveGame';
+import { prepareSpeedTestRun } from '@/game/speedTestRun';
 import { STORY_ENGINE_STORAGE_KEY } from '@/story/storyEngine';
 import type { MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 
@@ -766,6 +767,24 @@ describe('App', () => {
     expect(runtime.teleportTo).toHaveBeenCalledWith(18.0717, 59.3257);
     expect(screen.queryByRole('navigation', { name: 'How to play' })).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
+  });
+
+  it('plays the automatic speed test on settings of its own, and saves nothing of it', () => {
+    localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify({ cameraMode: 'cinematic', weather: 'rain', timeOfDay: 20 }));
+    const settingsBefore = localStorage.getItem(USER_SETTINGS_STORAGE_KEY);
+    const back = { place: { lng: 18.0717, lat: 59.3257 }, timeOfDay: 20 };
+    expect(prepareSpeedTestRun(sessionStorage, localStorage, back)).toBe(true);
+    const app = render(<App />);
+    expect(runtime.setCameraMode).toHaveBeenLastCalledWith('chase');
+    expect(runtime.setInputPaused).toHaveBeenLastCalledWith(true);
+    expect(screen.getByRole('status', { name: 'Automatic speed test' })).toHaveTextContent('1/3');
+    fireEvent(window, new Event('pagehide'));
+    app.unmount();
+    expect(localStorage.getItem(USER_SETTINGS_STORAGE_KEY)).toBe(settingsBefore);
+    expect(localStorage.getItem('terminalvelocity.autosave.v1')).toBeNull();
+    // The next load of the page is an ordinary one.
+    render(<App />);
+    expect(screen.queryByRole('status', { name: 'Automatic speed test' })).not.toBeInTheDocument();
   });
 
   it('opens on black, lifts it once the world is shown, and keeps the film dark until the wake-up', () => {

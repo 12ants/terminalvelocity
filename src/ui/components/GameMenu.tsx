@@ -55,6 +55,8 @@ interface GameMenuProps {
   onSettings: () => void;
   /** Records a minute of play and gives a report on how fast it ran (SpeedTest.tsx). */
   onSpeedTest: () => void;
+  /** Reloads into a speed test that drives itself (AutoSpeedTest.tsx). */
+  onAutoSpeedTest: () => void;
   /** Absent outside dev mode. */
   onDevTools?: () => void;
   onRestart: () => void;
@@ -232,6 +234,8 @@ export function GameMenu(props: GameMenuProps) {
       {section('more', 'menu', 'More', (
         <>
           <Item icon="gauge" label="Speed test" onClick={props.onSpeedTest} />
+          <Item icon="gauge" label="Automatic speed test" onClick={props.onAutoSpeedTest} />
+          <p className="game-menu-note">The automatic one drives by itself for some minutes, posts what it measured and brings you back here.</p>
           {props.onDevTools ? <Item icon="code" label="Developer tools" onClick={props.onDevTools} /> : null}
           <Item icon="restart" label="Restart app" onClick={props.onRestart} />
         </>

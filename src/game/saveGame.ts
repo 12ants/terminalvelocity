@@ -225,18 +225,21 @@ const isVehicleKind = (value: unknown): value is GtaVehicleKind =>
   // The street's cars are off the spawn menu's list, and are what DRIVE hands out.
   value === 'traffic' || (GTA_VEHICLE_KINDS as readonly unknown[]).includes(value);
 
+export function normalizeResume(raw: unknown): Resume | null {
+  if (!isRecord(raw)) return null;
+  const place = normalizePlace(raw.place);
+  const timeOfDay = normalizeTimeOfDay(raw.timeOfDay);
+  if (!place || timeOfDay === null) return null;
+  return isVehicleKind(raw.vehicle) ? { place, timeOfDay, vehicle: raw.vehicle } : { place, timeOfDay };
+}
+
 /** The place a load left to resume at, or null. Only read: React may run a state
  * initializer twice, so the removal is its own call, clearResume, made once the app has
  * mounted. */
 export function readResume(storage: Pick<Storage, 'getItem'>): Resume | null {
   try {
     const raw = storage.getItem(RESUME_STORAGE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (!isRecord(parsed)) return null;
-    const place = normalizePlace(parsed.place);
-    const timeOfDay = normalizeTimeOfDay(parsed.timeOfDay);
-    if (!place || timeOfDay === null) return null;
-    return isVehicleKind(parsed.vehicle) ? { place, timeOfDay, vehicle: parsed.vehicle } : { place, timeOfDay };
+    return raw ? normalizeResume(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
