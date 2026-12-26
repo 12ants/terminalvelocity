@@ -22,4 +22,5 @@ A tree in a wood therefore shades neither the player, a car nor the road beside 
 Photos at the edge of a wood (18.1330, 59.3275) and in Nacka (18.17655, 59.30945), old and
 new. Walking along the first, the heaviest frame went from 119 to 114 thousand triangles; the
 usual frame is the same, since the shadow map is not drawn in it.
-Not measured on a phone.
+`tsc` clean, ESLint 0 errors, Vitest 4,902 passed and 3 skipped, Playwright `@lean` 12 passed. The
+full Playwright suite was not run. Not measured on a phone.
