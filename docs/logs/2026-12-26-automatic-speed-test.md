@@ -58,8 +58,8 @@ test has a Post report button too.
 ## Verification
 
 ```
-pnpm check         # 0 lint errors, types clean, 438 files, 4,879 passed, 3 skipped
-playwright @lean   # LEAN
+pnpm check         # 0 lint errors, types clean, files 439 passed (439), tests 4887 passed | 3 skipped (4890) (newest main merged in)
+playwright @lean   # 12 passed
 ```
 
 The whole run in Chromium with software rendering, with the posting answered by a stand-in.
