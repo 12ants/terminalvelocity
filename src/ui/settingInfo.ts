@@ -142,7 +142,7 @@ export const SETTING_INFO = {
   },
   shadows: {
     impact: 'medium',
-    what: 'Shadows from the sun and the moon. Baked keeps the buildings’ shadows and redraws them only when needed, Live redraws all of them for every picture.',
+    what: 'Shadows from the sun and the moon. Baked keeps the buildings’ shadows and redraws them only when needed, Live redraws all of them for every picture. Off leaves only a small round one under you.',
     cost: 'Off saved about a tenth. It probably saves more on a phone, whose graphics chip works hard on shadows.',
   },
   shadowResolution: {

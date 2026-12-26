@@ -8080,6 +8080,7 @@ function WorldScene({
     MATTE_UNIFORMS.uMatteShading.value = appliedQualityRef.current?.matteShading ? 1 : 0;
     MATTE_UNIFORMS.uPlainShading.value = appliedQualityRef.current?.plainShading ? 1 : 0;
     const realLampShadows = !!lampRig && lampRig.lights[0].castShadow && !bakedNight;
+    const shadowsOff = appliedQualityRef.current?.shadows === false;
     // Where the lamps' real lights cast shadows, those of the boards and traffic lights are
     // enough. A lamp's is a tenth of the light of its own pool and its shadow does not show,
     // so the pool's is drawn along with it: the two are one outline from one point.
@@ -8098,6 +8099,7 @@ function WorldScene({
         ),
         limit: bakedNight ? 2 : undefined,
         poolOnly: realLampShadows,
+        contactOnly: shadowsOff,
       });
     } else world.setShadowCaster(null);
     if (lampRig) {
