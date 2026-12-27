@@ -16,6 +16,8 @@ export const DRIVER_TALK_HINT = 'E · TALK TO DRIVER';
 /** The opening ride's standing hint until the driver has said where to go: getting off
  * waits for that, so PRESS B TO GET OFF would name a key that does nothing. */
 export const DRIVER_FIRST_HINT = 'TALK TO THE DRIVER';
+/** Seconds the rider has been on their feet before it says so: time to look round first. */
+export const DRIVER_FIRST_HINT_DELAY = 10;
 /** Said when the rider asks to get off before then. */
 export const DRIVER_FIRST_LINE = 'Talk to the driver first.';
 
@@ -81,12 +83,12 @@ export function canTalkToDriver(
  * two prompts never compete: the driver's reach and the door's are metres apart.
  *
  * With the driver's errand due the way off is to talk to him, so that is what it says, and
- * nothing once the talk is open.
+ * nothing for the first DRIVER_FIRST_HINT_DELAY seconds or once the talk is open (`quiet`).
  */
-export function drivingHint(hold: OpeningHold, promptUp: boolean, doorPromptUp = false, errandDue = false, talking = false): string | null {
+export function drivingHint(hold: OpeningHold, promptUp: boolean, doorPromptUp = false, errandDue = false, quiet = false): string | null {
   if (hold === 'holding') return null;
   if (promptUp) return DRIVER_TALK_HINT;
-  if (errandDue) return talking ? null : DRIVER_FIRST_HINT;
+  if (errandDue) return quiet ? null : DRIVER_FIRST_HINT;
   if (doorPromptUp) return BUS_DOOR_HINT;
   return ridingHint(hold);
 }

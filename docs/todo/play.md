@@ -4,17 +4,16 @@ Scripted content, interaction, audio and the ground physics stands on. Part of t
 [backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
-- The bus driver sends the player to Kaknästornet for a GPS, and there is none there yet: it
-  needs a shop, the GPS as an item with something to do, and a beat for arriving.
+- The GPS at Kaknästornet lies there to be taken (2026-12-27). Buying it, as the driver says,
+  needs a shop and money, and nothing follows it: the story has no objective after it.
+- The GPS finds its way on the main thread, a dropped moment on a phone each time a goal is set.
 - The opening ride is the only scripted content. Timetabled services, or a second route,
   would make the bus system feel like a network rather than a one-off.
 - Bus shelters are scenery. `busRouting.ts` has no stop list, so the bus drives past its
   own stops without slowing, and the shelters carry no route number or timetable panel.
 - The bonfire pills never react: they face the fire whoever is standing there, nothing
-  they say persists across a reload, and the phone-for-GPS trade the story calls for needs
-  a GPS item. The inventory exists since 2026-11-27 (`game/inventory/`), with a `key` kind
-  for it; the phone is still a story flag, shown in the inventory, and nothing hands out a
-  GPS yet (see [inventory](inventory.md)).
+  they say persists across a reload. The phone-for-GPS trade once planned for them is
+  overtaken: the GPS lies at Kaknästornet (see [inventory](inventory.md)).
 - Post boxes are scenery: nothing can be posted, and there is no letter to post. (Since
   2026-11-26 the abandoned stations, shops and diners are interactive on foot; see
   [places](places.md).)

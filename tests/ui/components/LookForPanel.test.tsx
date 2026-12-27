@@ -64,7 +64,7 @@ describe('looking for a type of place', () => {
     await press('Gas stations');
     await press('the driver sends you');
     expect(lastTargets()).toMatchObject({ pickedId: KAKNASTORNET.id, places: [{ name: 'Kaknästornet' }] });
-    expect(within(screen.getByRole('group', { name: 'Looking for' })).getByText('Buy a GPS')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Looking for' })).getByText('Get a GPS')).toBeInTheDocument();
     await press('Stop looking');
     expect(lastTargets()).toBeNull();
     expect(screen.queryByRole('group', { name: 'Looking for' })).not.toBeInTheDocument();

@@ -19,6 +19,7 @@ import { isBlobControlScheme, type BlobControlScheme } from '@/game/player/playe
 import { DEFAULT_RADIO_VOLUME } from '@/game/audio/radio';
 import { isRadioStationId, OPENING_STATION, type RadioStationId } from '@/game/audio/radioStations';
 import { DEFAULT_QUICK_MENU, normalizeQuickMenu, withQuickMenuEntry, type QuickMenuId } from '@/game/quickMenu';
+import { GPS_SPANS, type GpsSpan } from '@/game/gps/gpsScreen';
 import { DEFAULT_TIME_OF_DAY } from '@/world/render/timeOfDay';
 import { WEATHER_CHOICES, type WeatherChoice } from '@/world/render/weather';
 
@@ -47,6 +48,9 @@ export interface UserSettings {
   showSmsToast: boolean;
   /** The buttons the player keeps on screen (quickMenu.ts). */
   quickMenu: readonly QuickMenuId[];
+  /** The GPS's map on screen, once there is one, and how far it reaches (gps/gpsScreen.ts). */
+  showGps: boolean;
+  gpsSpan: GpsSpan;
   /** Whether enemies come for the walker (combat/enemies.ts). Off by default: the game
    * is a quiet one until the player asks for a fight. */
   enemies: boolean;
@@ -81,6 +85,8 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   showFrameRate: true,
   showSmsToast: false,
   quickMenu: DEFAULT_QUICK_MENU,
+  showGps: true,
+  gpsSpan: 'mid',
   enemies: false,
   soundEffects: true,
   radioStation: OPENING_STATION,
@@ -122,11 +128,12 @@ export function normalizeUserSettings(raw: unknown): UserSettings {
     settings.radioVolume = Math.max(0, Math.min(1, input.radioVolume));
   }
   settings.quickMenu = normalizeQuickMenu(input.quickMenu);
+  if (typeof input.gpsSpan === 'string' && Object.hasOwn(GPS_SPANS, input.gpsSpan)) settings.gpsSpan = input.gpsSpan as GpsSpan;
   if (typeof input.timeOfDay === 'number' && Number.isFinite(input.timeOfDay)) {
     settings.timeOfDay = ((input.timeOfDay % 24) + 24) % 24;
   }
   if ((WEATHER_CHOICES as readonly unknown[]).includes(input.weather)) settings.weather = input.weather as WeatherChoice;
-  for (const flag of ['autoTimeOfDay', 'showNearby', 'showFrameRate', 'showSmsToast', 'enemies', 'soundEffects', 'devMode', 'showDevPerf', 'showDevLog', 'showDevState', 'verboseSystemLog'] as const) {
+  for (const flag of ['autoTimeOfDay', 'showNearby', 'showFrameRate', 'showSmsToast', 'showGps', 'enemies', 'soundEffects', 'devMode', 'showDevPerf', 'showDevLog', 'showDevState', 'verboseSystemLog'] as const) {
     if (typeof input[flag] === 'boolean') settings[flag] = input[flag];
   }
   return settings;

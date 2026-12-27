@@ -131,6 +131,7 @@ interface SettingsPanelProps {
   worldPhase: string;
   /** Whether the phone has been found; until then its buttons are not offered. */
   hasPhone: boolean;
+  hasGps: boolean;
   onReset: () => void;
   onRestart: () => void;
   /** Records a minute of play and reports how fast it ran (SpeedTest.tsx). Absent, with the
@@ -187,7 +188,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         </Section>
         <p className="settings-note is-keys"><kbd>Z</kbd> hides or brings back everything but the buttons below.</p>
         <Section icon="grid" title="Buttons under the menu">
-          {QUICK_MENU_ENTRIES.filter((entry) => !entry.needsPhone || props.hasPhone).map(({ id, label, when }) => {
+          {QUICK_MENU_ENTRIES.filter((entry) => (!entry.needsPhone || props.hasPhone) && (!entry.needsGps || props.hasGps)).map(({ id, label, when }) => {
             const shown = settings.quickMenu.includes(id);
             return (
               <div key={id} className="render-option">

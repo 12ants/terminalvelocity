@@ -13,9 +13,9 @@ function renderMenu(overrides: Partial<Record<QuickMenuId, QuickAction | null>> 
 
 describe('GameMenu', () => {
   it('has every button that would do something now, and no other', () => {
-    renderMenu({ phone: null, headlights: null });
+    renderMenu({ phone: null, gps: null, headlights: null });
     expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')))
-      .toEqual(QUICK_MENU.filter(({ id }) => id !== 'phone' && id !== 'headlights').map(({ label }) => label));
+      .toEqual(QUICK_MENU.filter(({ id }) => id !== 'phone' && id !== 'gps' && id !== 'headlights').map(({ label }) => label));
   });
 
   it('shows what a button would do now, what is on, and what is waiting', () => {
