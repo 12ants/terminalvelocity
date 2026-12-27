@@ -15,9 +15,12 @@
  * - **A street under two such bridges stays down between them.**
  * - **A low house under one is gone.** It stands under the street, on the lower street's level,
  *   and with the two level it stood across the lanes.
+ * - **A low house any other bridge runs through has a gap there**, as wide as the road and what
+ *   goes beside it. The two bridges at Tegelbacken and the one over Sveavägen ended in a wall.
  */
 import { getRoadFamily, getRoadStyleKey } from './roadStyle';
 import { boundsOfPoints, boundsOverlap } from '@/world/spatialGrid';
+import { bufferPolylines, differenceToPolygons, offsetPaths, polygonPaths, type ClipPaths } from './polygonOps';
 import type { RoadCrossing, RoadElevationSample } from './roadElevationProfile';
 import type { LocalPoint, WorldBuilding, WorldRoad } from '@/world/types';
 
@@ -39,6 +42,15 @@ const LOW_HOUSE = 9;
 const UNDER_BRIDGE = 3;
 /** Metres between the places along a bridge that houses are looked for at. */
 const PROBE_STEP = 1;
+/** Within this of where a bridge leaves the ground its road is not yet over a low house's roof,
+ * metres along it: 5 m up at the 5 % such a ramp climbs. Further on the house stands under it. */
+const CLIMBS_WITHIN = 110;
+/** The gap a road has in a house past each edge of it, metres: its pavement and railing, or on a
+ * motorway or a trunk road the railing. */
+const GAP_WALKED = 3.5;
+const GAP_DRIVEN = 1.5;
+/** What is left of a house either side is no house where it is narrower than twice this, metres. */
+const LEAST_HALF_WIDTH = 2;
 
 function lengthOf(points: readonly LocalPoint[]): number {
   let length = 0;
@@ -218,25 +230,94 @@ function inRings(rings: ReadonlyArray<readonly LocalPoint[]>, x: number, z: numb
   return inside;
 }
 
-/** `buildings` without the low ones a town's street bridge runs over. */
-export function withoutHousesUnderStreets(buildings: WorldBuilding[], roads: readonly WorldRoad[]): WorldBuilding[] {
-  const bridges = roads.filter(isStreetBridge);
-  if (bridges.length === 0) return buildings;
-  const places = bridges.map(({ points }) => {
-    const out: LocalPoint[] = [];
-    for (let at = 1; at < points.length; at += 1) {
-      const a = points[at - 1];
-      const b = points[at];
-      const steps = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.z - a.z) / PROBE_STEP));
-      for (let step = 0; step < steps; step += 1) out.push({ x: a.x + ((b.x - a.x) * (step + 0.5)) / steps, z: a.z + ((b.z - a.z) * (step + 0.5)) / steps });
+/** The places along `road` houses are looked for at, each with how far along it is. */
+function placesAlong({ points }: WorldRoad): Array<LocalPoint & { along: number }> {
+  const out: Array<LocalPoint & { along: number }> = [];
+  let along = 0;
+  for (let at = 1; at < points.length; at += 1) {
+    const a = points[at - 1];
+    const b = points[at];
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.max(1, Math.round(length / PROBE_STEP));
+    for (let step = 0; step < steps; step += 1) {
+      const t = (step + 0.5) / steps;
+      out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, along: along + length * t });
     }
-    return { out, box: boundsOfPoints(points)! };
-  });
-  return buildings.filter((building) => {
-    if (building.height > LOW_HOUSE || (building.minHeight ?? 0) > 0) return true;
-    const box = boundsOfPoints(building.rings[0] ?? []);
-    if (!box) return true;
-    return !places.some((bridge) => boundsOverlap(bridge.box, box)
-      && bridge.out.filter(({ x, z }) => inRings(building.rings, x, z)).length * PROBE_STEP >= UNDER_BRIDGE);
-  });
+    along += length;
+  }
+  return out;
+}
+
+const pointKey = ({ x, z }: LocalPoint) => `${Math.round(x * 10)},${Math.round(z * 10)}`;
+
+/** How far a place on a bridge is from the ground, along the bridges it is one of a row of. */
+function climbOf(bridges: readonly WorldRoad[], roads: readonly WorldRoad[]): (bridge: WorldRoad, along: number) => number {
+  const ends = bridges.map(({ points }) => ({ from: pointKey(points[0]), to: pointKey(points[points.length - 1]), length: lengthOf(points) }));
+  const away = new Map<string, number>();
+  for (const { from, to } of ends) away.set(from, Infinity).set(to, Infinity);
+  for (const { structure, kind, points } of roads) {
+    if (structure === 'bridge' || getRoadFamily(kind) === 'path') continue;
+    for (const point of points) if (away.has(pointKey(point))) away.set(pointKey(point), 0);
+  }
+  for (let settled = false; !settled;) {
+    settled = true;
+    for (const { from, to, length } of ends) {
+      for (const [one, other] of [[from, to], [to, from]]) {
+        const by = away.get(one)! + length;
+        if (by >= away.get(other)! || by > CLIMBS_WITHIN) continue;
+        away.set(other, by);
+        settled = false;
+      }
+    }
+  }
+  return (bridge, along) => {
+    const { from, to, length } = ends[bridges.indexOf(bridge)];
+    return Math.min(away.get(from)! + along, away.get(to)! + length - along);
+  };
+}
+
+/** `building` with `gaps` cut through it: a house of the same colour for each piece worth one. */
+function withGaps(building: WorldBuilding, gaps: ClipPaths): WorldBuilding[] {
+  const { id, height, properties, appearance } = building;
+  const partOf = building.partOf ?? { id, height, properties, appearance };
+  return differenceToPolygons(polygonPaths(building.rings[0], building.rings.slice(1)), gaps)
+    .filter(({ outer, holes }) => offsetPaths(polygonPaths(outer, holes), -LEAST_HALF_WIDTH).length > 0)
+    .map(({ outer, holes }, index) => ({ ...building, id: index === 0 ? id : `${id}:${index}`, rings: [outer, ...holes], partOf }));
+}
+
+/** `buildings` without the low ones a town's street bridge runs over, and with a gap in those
+ * another bridge runs through. */
+export function withoutHousesUnderStreets(buildings: WorldBuilding[], roads: readonly WorldRoad[]): WorldBuilding[] {
+  const bridges = roads.filter((road) => road.structure === 'bridge' && road.points.length > 1 && getRoadFamily(road.kind) !== 'path');
+  if (bridges.length === 0) return buildings;
+  const strips = bridges.map((road) => ({ road, box: boundsOfPoints(road.points)!, places: null as ReturnType<typeof placesAlong> | null }));
+  let climb: ReturnType<typeof climbOf> | null = null;
+  let changed = false;
+  const out: WorldBuilding[] = [];
+  for (const building of buildings) {
+    const box = building.height > LOW_HOUSE || (building.minHeight ?? 0) > 0 ? null : boundsOfPoints(building.rings[0] ?? []);
+    const through: WorldRoad[] = [];
+    let gone = false;
+    for (const strip of box ? strips : []) {
+      if (!boundsOverlap(strip.box, box!)) continue;
+      const inside = (strip.places ??= placesAlong(strip.road)).filter(({ x, z }) => inRings(building.rings, x, z));
+      if (inside.length * PROBE_STEP < UNDER_BRIDGE) continue;
+      if (isStreetBridge(strip.road)) {
+        gone = true;
+        break;
+      }
+      climb ??= climbOf(bridges, roads);
+      if (inside.some(({ along }) => climb!(strip.road, along) < CLIMBS_WITHIN)) through.push(strip.road);
+    }
+    changed ||= gone || through.length > 0;
+    if (gone) continue;
+    if (through.length === 0) out.push(building);
+    else {
+      out.push(...withGaps(building, through.flatMap((road) => {
+        const driven = getRoadStyleKey(road.kind) === 'highway' || road.kind.startsWith('trunk') || road.ramp;
+        return bufferPolylines([road.points], road.width / 2 + (driven ? GAP_DRIVEN : GAP_WALKED), 'butt');
+      })));
+    }
+  }
+  return changed ? out : buildings;
 }

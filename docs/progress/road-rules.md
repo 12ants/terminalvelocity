@@ -21,12 +21,14 @@ rule holds everywhere. A place that looks wrong gets a better rule, not an excep
 | A hole in a deck under 60 m² that is nearly round is paved, not railed. | `DECK_SCRAP` in `roads/bridgeDecks.ts` |
 | **Railings are of metal**: a tall one with a handrail and two rails wherever people walk, in one of three paints a bridge, and a guardrail on motorways and trunk roads. No concrete. | `railingLookFor` in `roads/bridgeRailings.ts`, `roads/railingMeshes.ts` |
 | A railing goes straight past a tooth in a deck's outline (under 3 m round and back to where it left), and a cutting's railing ends where its wall runs out under a junction's asphalt, unless the drop there is over 1.5 m. | `withoutKnots`, `offTheAsphalt` in `roads/tunnelGeometry.ts` |
+| A guardrail's posts stand at least 1.2 m apart, round corners too. | `postsOf` in `roads/railingMeshes.ts` |
 | **A bridge's lamps stand in its railing**, evenly from one end of the railing to the other, those on one side between those on the other. No lamp of the street's own stands on a deck or beside a railing. | `props/bridgeLamps.ts` |
 | **A short street bridge among houses stays level with its doors, and the street under it goes down.** Up to 90 m, over streets on the ground, and by 4.2 m from road to road. As far down as the junctions near by allow at a dig's grade, and never under 2 m over the sea; the bridge is lifted for what is left. A viaduct, and a bridge over a main road or a tunnel's ramp, is lifted as before. | `roads/townBridges.ts` |
 | Between two such bridges the lower street stays down, if they are within 160 m and no junction between them holds it up. A tram's rails go down with the street they are set in. | `stayDownBetween`, `roads/roadElevationProfile.ts` |
 | **Such a bridge is only the part over the drop.** From 1.2 m behind the wall it stands on it is ordinary street and pavement, and its railings end there too. | `markOver`, `deckSeat`, `standsOnGround` |
 | Where such a deck begins it is level with the street, and it comes up from there by 2.5 cm a metre at most until it is where it should be. | `easeOffEnds` in `roads/roadElevationProfile.ts` |
 | A house of up to 9 m under a street's bridge is gone: it would stand across the lanes. | `withoutHousesUnderStreets` |
+| A house of up to 9 m that any other bridge runs through has a gap there: the road and 3.5 m past each edge of it, or 1.5 m on motorways, trunk roads and slip roads. Not where the bridge is over 110 m from the ground along it, since there it passes over the roof. | `withoutHousesUnderStreets` in `roads/townBridges.ts` |
 | **Two dug carriageways up to 5 m apart are one cutting** with a paved strip between them. Where the ground between them begins, one wall runs across it from the one road's wall to the other's. | `roads/tunnelPlan.ts` (`MEDIAN_MAX`) |
 | **No road hovers.** One less than 0.1 m over the ground lies on it. | `settleJob` in `roads/roadElevationProfile.ts` |
 | A slab under 0.3 m thick has no underside: it lies on the ground there and would shade itself. | `DECK_UNDERSIDE_FROM` |
@@ -34,5 +36,6 @@ rule holds everywhere. A place that looks wrong gets a better rule, not an excep
 To check them: `scripts/road-survey.mjs` drives every road in 40 places and lists steps, jolts,
 leans and ledges. The numbers behind each rule are in
 [the first log](../logs/2026-12-27-roads-that-come-together.md),
-[the one about pavements](../logs/2026-12-27-pavements-that-lead-somewhere.md) and
-[the one about town bridges](../logs/2026-12-27-streets-level-over-the-ones-below.md).
+[the one about pavements](../logs/2026-12-27-pavements-that-lead-somewhere.md),
+[the one about town bridges](../logs/2026-12-27-streets-level-over-the-ones-below.md) and
+[the one about houses in the way](../logs/2026-12-27-bridges-through-low-houses.md).

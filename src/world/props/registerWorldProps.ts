@@ -316,10 +316,12 @@ export function railingProps(batch: RailingBatch, anchorX: number, anchorZ: numb
       colliders: own.map((part) => boxOf(part, own[0].centre)),
       kick,
     });
+    const posts = drawn.filter((part) => part.mesh === 'world:railings:posts');
     const pieces = item.look.style === 'railing'
       ? [piece('panel', drawn, { along: 0.5, up: 0.5, spin: 1.5 })]
       : [
-        piece('post', drawn.filter((part) => part.mesh === 'world:railings:posts'), { along: 0, up: 0, spin: 0 }),
+        // None on a short section round a corner (railingMeshes.ts' postsOf).
+        ...posts.length ? [piece('post', posts, { along: 0, up: 0, spin: 0 })] : [],
         piece('beams', drawn.filter((part) => part.mesh === 'world:railings:beams'), { along: 1, up: 0.8, spin: 2 }),
       ];
     return {
