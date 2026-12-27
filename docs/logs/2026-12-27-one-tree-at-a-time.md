@@ -29,3 +29,6 @@ what brought them in crowds. `farArrivalPace` and `arrivalStep` are gone.
   about 21 s, from 2.4 s. One a frame all the way took about 44 s. This is the trade-off.
 - Moving at 30 m/s for 30 s from 18.1100, 59.3265: as many trees stand as before from the first
   seconds on, so a drive does not outrun them.
+- `tsc` clean, ESLint 0 errors, Vitest 5,135 passed and 3 skipped, Playwright `@lean` 12 passed.
+  `pnpm check`'s three were run again after a last merge of main. The full Playwright suite was
+  not run. Not measured on a phone.
