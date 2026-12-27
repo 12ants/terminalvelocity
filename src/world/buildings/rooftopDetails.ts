@@ -35,10 +35,10 @@ export interface RooftopBuildingInput {
   capLift: number;
 }
 
-const MAX_CHIMNEYS = 160;
-const MAX_HVAC = 220;
-const MAX_SKYLIGHTS = 90;
-const MAX_FINIALS = 24;
+const MAX_CHIMNEYS = 800;
+const MAX_HVAC = 1_000;
+const MAX_SKYLIGHTS = 400;
+const MAX_FINIALS = 80;
 
 const SKYLIGHT_USE = /industrial|warehouse|school|university|commercial|retail|office|public|hospital/;
 
@@ -54,18 +54,15 @@ function buildingUse(building: WorldBuilding): string {
 
 /**
  * Generates rooftop attachment placements for near-tier buildings (passed nearest-first),
- * honouring an optional anchor/radius cutoff so distant near-tier blocks skip fine
- * rooftop geometry.
+ * the farthest going without past the caps.
  */
 export function collectRooftopDetails(
   inputs: readonly RooftopBuildingInput[],
-  anchor?: { x: number; z: number; radius: number },
 ): RooftopDetailsBatch {
   const chimneys: RooftopPlacement[] = [];
   const hvac: RooftopPlacement[] = [];
   const skylights: RooftopPlacement[] = [];
   const finials: RooftopPlacement[] = [];
-  const radiusSq = anchor ? anchor.radius * anchor.radius : Infinity;
 
   for (const input of inputs) {
     const { building, baseY, roofShape, roofRise, capLift } = input;
@@ -77,11 +74,6 @@ export function collectRooftopDetails(
     const area = polygonArea(ring);
     if (area < 36) continue;
     const rect = minAreaOrientedRect(ring);
-    if (anchor) {
-      const dx = rect.center.x - anchor.x;
-      const dz = rect.center.z - anchor.z;
-      if (dx * dx + dz * dz > radiusSq) continue;
-    }
 
     const widthIsLong = rect.halfWidth >= rect.halfDepth;
     const halfLong = widthIsLong ? rect.halfWidth : rect.halfDepth;

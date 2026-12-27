@@ -66,29 +66,12 @@ describe('collectRooftopDetails', () => {
       },
     ];
 
-    const batch = collectRooftopDetails(inputs, { x: 0, z: 0, radius: 300 });
+    const batch = collectRooftopDetails(inputs);
     expect(batch.chimneys.length).toBeGreaterThan(0);
     expect(batch.hvac.length).toBeGreaterThan(0);
     expect(batch.skylights).toHaveLength(1);
     expect(batch.finials).toHaveLength(1);
     expect(batch.finials[0].y).toBeCloseTo(16 + 0.15 + 9.5, 4);
     expect(batch.hvac.every((item) => item.y > 19)).toBe(true);
-  });
-
-  it('respects the anchor distance cutoff', () => {
-    const batch = collectRooftopDetails([{
-      building: {
-        id: 'far-office',
-        height: 18,
-        rings: [rect(500, 0, 26, 16)],
-        properties: { type: 'office', class: 'office' },
-      },
-      baseY: 0,
-      roofShape: 'flat',
-      roofRise: 0,
-      capLift: 0.04,
-    }], { x: 0, z: 0, radius: 160 });
-    expect(batch.hvac).toHaveLength(0);
-    expect(batch.skylights).toHaveLength(0);
   });
 });
