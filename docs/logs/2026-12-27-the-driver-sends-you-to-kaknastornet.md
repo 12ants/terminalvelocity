@@ -49,7 +49,14 @@ again. The errand is also a beat in `terminalvelocity-opening.json`, so it stand
 
 ## Verification
 
-VERIFY
+```
+pnpm check                      # 464 files, 5158 tests passed, 3 skipped; lint 0 errors
+playwright test --grep @lean    # 12 passed
+```
+
+Ridden from NEW GAME in a production build: B refused after the wake-up, the bus standing at the
+end of its route with the talk due, the errand and its bar and tag, "yes", and on foot beside the
+road with Kaknästornet 1.2 km off.
 
 ## Follow-ups
 
