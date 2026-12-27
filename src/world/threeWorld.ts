@@ -56,7 +56,7 @@ import {
   type SkylineWall,
 } from '@/world/buildings/buildingSkyline';
 import { createSkylineBlocks, type SkylineBlockCell } from '@/world/buildings/skylineBlocks';
-import { applyLodFade, createLodFadeUniforms, LOD_FADE_BAND, LOD_INSTANCE_REACH, setLodFade, withLodFade, withLodGrowth } from '@/world/render/lodFade';
+import { applyLodFade, applyPropFade, createLodFadeUniforms, LOD_FADE_BAND, LOD_INSTANCE_REACH, setLodFade, withLodFade, withLodGrowth } from '@/world/render/lodFade';
 import { createBuildScheduler, type BuildJob } from './buildScheduler';
 import type { LocalPoint, WorldArea, WorldBuilding, WorldData, WorldRailway, WorldRoad } from './types';
 import {
@@ -1815,17 +1815,24 @@ export function createThreeWorld(
 
   let anchorX = 0;
   let anchorZ = 0;
-  /** Near-building-style dithered spawn-in fade for lights, trees and street props: tracks
+  /** Near-building-style dithered spawn-in fade for trees and parked cars: tracks
    * the live player anchor at effective.propDistance so detail dissolves in and out
    * smoothly around the player instead of popping at the street-layer edge. */
   const propLodFade = createLodFadeUniforms();
+  /** The same, nearer, for the lamps, signals, shelters and boards (effective.postDistance),
+   * and for the benches, bins and other small things (effective.furnitureDistance). What is
+   * built and what gives way to what is the same as ever: only what is drawn stops sooner. */
+  const postLodFade = createLodFadeUniforms();
+  const furnitureLodFade = createLodFadeUniforms();
   /** While a new world's near trees are still to come, the far ones stand in for them right up
    * to the player (farTrees.ts), and are built first: a wood is there with its ground. */
   let farTreesFirst = false;
   const footShadeMaterial = createFootShadeMaterial();
   const syncPropLodFade = () => {
     setLodFade(propLodFade, anchorX, anchorZ, effective.propDistance);
-    setFootShadeReach(footShadeMaterial, effective.propDistance);
+    setLodFade(postLodFade, anchorX, anchorZ, effective.postDistance);
+    setLodFade(furnitureLodFade, anchorX, anchorZ, effective.furnitureDistance);
+    setFootShadeReach(footShadeMaterial, effective.furnitureDistance);
   };
   syncPropLodFade();
   let travelSpeed = 0;
@@ -2028,7 +2035,8 @@ export function createThreeWorld(
   /** Patched and, the first time, compiled while off screen, so the program warmed is the
    * one that draws it (warmShadersJob). */
   const prepareCell = (group: THREE.Object3D, kind: 'lamps' | 'trees', seenFromAfar?: (mesh: THREE.Mesh) => boolean) => {
-    applyLodFade(group, propLodFade, seenFromAfar);
+    if (kind === 'lamps') applyPropFade(group, postLodFade, seenFromAfar);
+    else applyLodFade(group, propLodFade, seenFromAfar);
     revealFade.prepare(group);
     fixTransforms(group);
     if (!cellsWarmed[kind] && shaderWarmup) {
@@ -2946,7 +2954,7 @@ export function createThreeWorld(
     streetShortOfCars = null;
     const group = street && createParkedCarInstances(street.heldCars);
     if (!group) return;
-    applyLodFade(group, propLodFade);
+    applyPropFade(group, propLodFade);
     revealFade.prepare(group);
     shaderWarmup?.(group);
     fixTransforms(group);
@@ -5472,8 +5480,8 @@ export function createThreeWorld(
     const { data, visibleRoads, terrainIndex } = context;
     const { target, anchor: streetAnchor } = street;
     const { x: atX, z: atZ } = streetAnchor;
-    // Lights, trees and props dissolve in at effective.propDistance (the dithered
-    // ring the near buildings have, farther out). Build them out past that by the street-rebuild travel margin
+    // Trees dissolve in at effective.propDistance (the dithered ring the near buildings
+    // have, farther out), lights and props nearer. Build them out past that by the street-rebuild travel margin
     // (plus any forward lead) so nothing pops in ahead of the fade band while skipping the
     // distant blocks the fade hides.
     const propBuildRadius = propReachRound(streetAnchor);
@@ -5798,7 +5806,7 @@ export function createThreeWorld(
         for (const head of grounded) occupancy.occupy(head.x, head.z, SIGNAL_FOOTPRINT, 'signal', { top: SIGNAL_TOP });
         street.trafficLights = createTrafficLights(grounded);
         street.signals = knockedOver.size ? grounded.filter((head) => !knockedOver.has(head.id)) : grounded;
-        applyLodFade(street.trafficLights.group, propLodFade);
+        applyPropFade(street.trafficLights.group, postLodFade);
         grounded.forEach((head, index) => {
           street.signalIndexById.set(head.id, index);
           if (knockedOver.has(head.id)) street.trafficLights?.setLit(index, false);
@@ -5830,7 +5838,7 @@ export function createThreeWorld(
         const grounded = standOnGround(stops, streetGroundAt);
         placedStops = grounded;
         street.busStops = createBusStopInstances(grounded);
-        applyLodFade(street.busStops.group, propLodFade);
+        applyPropFade(street.busStops.group, postLodFade);
         target.add(street.busStops.group);
         street.props.push(...busStopProps(street.busStops.group, grounded, atX, atZ));
       }
@@ -5895,14 +5903,14 @@ export function createThreeWorld(
       const objects = nearObjects.concat(generated);
       const groundAt = streetGroundAt;
       const objectInstances = createObjectInstances({ ...data, objects }, groundAt);
-      applyLodFade(objectInstances, propLodFade);
+      applyPropFade(objectInstances, furnitureLodFade);
       target.add(objectInstances);
       street.props.push(...mappedObjectProps(objectInstances, objects, atX, atZ, groundAt));
       street.objects = objects.length;
       if (artworks.length && options.artworks !== 'off') {
         yield;
         const artworkGroup = yield* createArtworkGroup(artworks, options.artworks, data.source, groundAt);
-        applyLodFade(artworkGroup, propLodFade);
+        applyPropFade(artworkGroup, furnitureLodFade);
         target.add(artworkGroup);
         street.props.push(...artworkProps(artworks, atX, atZ, groundAt));
       }
@@ -5922,7 +5930,7 @@ export function createThreeWorld(
         if (parkedCarsHeld) street.heldCars = parkedCars;
         const carGroup = parkedCarsHeld ? null : createParkedCarInstances(parkedCars);
         if (carGroup) {
-          applyLodFade(carGroup, propLodFade);
+          applyPropFade(carGroup, propLodFade);
           target.add(carGroup);
           street.props.push(...parkedCarProps(carGroup, parkedCars, atX, atZ));
         }
@@ -5939,6 +5947,7 @@ export function createThreeWorld(
         });
         const playgroundGroup = createPlaygroundEquipmentInstances(playgroundItems);
         if (playgroundGroup) {
+          applyPropFade(playgroundGroup, furnitureLodFade);
           target.add(playgroundGroup);
           street.props.push(...playgroundEquipmentProps(playgroundGroup, playgroundItems, atX, atZ));
         }
@@ -5952,7 +5961,7 @@ export function createThreeWorld(
           groundAt,
         );
         if (pitchEquipment) {
-          applyLodFade(pitchEquipment, propLodFade);
+          applyPropFade(pitchEquipment, furnitureLodFade);
           target.add(pitchEquipment);
         }
       }
@@ -5984,7 +5993,7 @@ export function createThreeWorld(
       if (mailboxes.length) {
         const grounded = standOnGround(mailboxes, streetGroundAt);
         const mailboxInstances = createMailboxInstances(grounded);
-        applyLodFade(mailboxInstances, propLodFade);
+        applyPropFade(mailboxInstances, furnitureLodFade);
         target.add(mailboxInstances);
         street.props.push(...mailboxProps(mailboxInstances, grounded, atX, atZ));
       }
@@ -6009,7 +6018,7 @@ export function createThreeWorld(
         street.standingBoards = signs;
         street.boards = knockedOver.size ? grounded.filter((sign) => !knockedOver.has(sign.id)) : grounded;
         street.noSigns = createNoSigns(grounded);
-        applyLodFade(street.noSigns.group, propLodFade);
+        applyPropFade(street.noSigns.group, postLodFade);
         grounded.forEach((sign, index) => {
           street.boardIndexById.set(sign.id, index);
           if (knockedOver.has(sign.id)) street.noSigns?.setLit(index, false);

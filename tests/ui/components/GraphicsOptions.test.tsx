@@ -20,7 +20,7 @@ describe('graphics options: artworks', () => {
     const onUpdate = vi.fn();
     const { rerender } = render(<GraphicsOptions renderOptions={DEFAULT_RENDER_OPTIONS} onUpdate={onUpdate} />);
     const group = screen.getByRole('group', { name: 'Artworks' });
-    expect(within(group).getByRole('button', { name: 'Detailed' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(group).getByRole('button', { name: 'Simple' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(group).getByRole('button', { name: 'Intricate' }));
     expect(onUpdate).toHaveBeenCalledWith({ ...DEFAULT_RENDER_OPTIONS, artworks: 'intricate' });
     rerender(<GraphicsOptions renderOptions={{ ...DEFAULT_RENDER_OPTIONS, streetFurniture: false }} onUpdate={onUpdate} />);
