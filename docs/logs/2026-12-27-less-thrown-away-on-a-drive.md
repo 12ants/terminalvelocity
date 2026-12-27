@@ -46,5 +46,6 @@ what is kept for a while (each new piece of map), not what is thrown away at onc
 
 - `pnpm perf:build -- --location Sergels`: the world's fingerprint is `85f1fea4` before and after.
 - Lint 0 errors, types clean, Vitest 457 files, 5,065 passed, 3 skipped.
-- `@lean` Playwright slice: 12 passed. After newer bridge changes were merged in, types, lint and
-  the tests ran again (below in the pull request).
+- `@lean` Playwright slice: 12 passed.
+- PR 242 was merged in after that: fingerprint `220e76c2` with and without this change, lint and
+  types clean, Vitest 458 files, 5,076 passed, 3 skipped. The browser slice was not run again.
