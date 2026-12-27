@@ -57,4 +57,5 @@ haze from a height.
 
 ## Checks
 
-CHECKS
+Type-check and lint clean; Vitest 4953 passed, 3 skipped. The `@lean` slice: 12 passed (before the last
+merge of main, which brought the menus).
