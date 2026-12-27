@@ -2,9 +2,10 @@
  * The opening film's shot list: what the camera does over the bus ride until WAKE UP.
  *
  * The cinematic director cuts between three set-ups at random, which suits a ride being
- * watched, but the opening is always the same ride, so it is storyboarded. It opens on the
- * sign: the camera rises slowly from the verge to "point of no return", and then the bus
- * comes from behind it and drives past. After that the shots go round in order.
+ * watched, but the opening is always the same ride, so it is storyboarded. The shots go round
+ * in order, and one is called by the road instead: as the bus nears the sign, the film cuts
+ * to it, the camera rises slowly from the verge to "point of no return", and the bus comes
+ * from behind it and drives past.
  *
  * Mounted shots are given in the bus's own frame and held rigidly there, as if clamped to
  * it; planted ones stand still in the world and pan. A shot whose view is blocked when its
@@ -85,29 +86,40 @@ const PLANTED: Record<'oncoming' | 'kerb', PlantedShot> = {
 const PLANT_MIN_LEAD = 20;
 const PLANT_MAX_MS = 11_000;
 
+/** The shots in the order they go round; the sign's is not among them (SIGN_RUN_UP). */
 export const FILM_ORDER: readonly FilmShotKind[] = [
-  'sign', 'wheel', 'oncoming', 'overhead', 'nose', 'roof', 'kerb', 'rise', 'orbit',
+  'rise', 'wheel', 'oncoming', 'overhead', 'nose', 'roof', 'kerb', 'orbit',
 ];
+
+/** Metres the bus has left to the sign when the film cuts to it: nine and a half seconds at
+ * its cruise, which is the jib and a moment more. */
+export const SIGN_RUN_UP = 118;
+/** Nearer than this to that cut, ms at the bus's speed, a shot that is over is held for it
+ * rather than followed by one that would only flash by. The bus is still gathering speed
+ * there, so it takes less than this. */
+const SIGN_HOLD_MS = 7_000;
 
 /** The sign shot. Metres the camera stands before the sign, and from the bus's lane: near
  * enough the road for the bus to brush past it. */
-const SIGN_BACK = 5.5;
+const SIGN_BACK = 6;
 const SIGN_ASIDE = 3.1;
 export const SIGN_FOV = 50;
-/** From the lane to the sign's middle; its near edge is then clear of a 6 m street. */
+/** From the lane to the sign's middle; its near corner is then clear of a 6 m street. */
 export const SIGN_LANE_OFFSET = 3.9;
 /** Half the plate, and air beside it, that must be in the frame. */
-const SIGN_HALF_WIDTH = 1.45;
+const SIGN_HALF_WIDTH = 1.5;
 /** How far off the middle of the frame the sign is held, leaving the road for the bus and
  * the middle of the screen for WAKE UP. */
-const SIGN_OFF_CENTRE = 1.9;
-/** The jib: seconds before it starts and that it takes. The film comes up out of black over
- * the first ten seconds, and the bus arrives after about thirteen. */
-const JIB_DELAY = 3;
-const JIB_SECONDS = 10;
+const SIGN_OFF_CENTRE = 2.5;
+/** The jib: seconds before it starts and that it takes. */
+const JIB_DELAY = 0.4;
+const JIB_SECONDS = 8;
 const JIB_CAMERA = [0.65, 2.1] as const;
 /** Looking into the verge at first, with the plate out of the top of the frame. */
-const JIB_LOOK = [-1.1, 1.35] as const;
+const JIB_LOOK = [-1.6, 1.95] as const;
+/** Where it ends when the frame has no room beside the sign: the plate stands above WAKE UP
+ * instead of next to it. */
+const JIB_LOOK_UPRIGHT = 0.75;
 const SIGN_DONE_PAST = 26;
 const SIGN_MAX_MS = 26_000;
 
@@ -120,6 +132,8 @@ export interface OpeningFilmState {
   /** Whether it had a clear view when it was chosen; only such a shot is cut for losing it. */
   startedClear: boolean;
   hiddenSinceMs: number | null;
+  /** The sign has had its shot. */
+  signShown: boolean;
   /** A planted shot's camera, and the road beside it. */
   plant: THREE.Vector3;
   roadX: number;
@@ -129,7 +143,7 @@ export interface OpeningFilmState {
 
 export function createOpeningFilm(): OpeningFilmState {
   return {
-    index: -1, kind: 'wheel', startMs: 0, durationMs: 0, startedClear: true, hiddenSinceMs: null,
+    index: -1, kind: 'wheel', startMs: 0, durationMs: 0, startedClear: true, hiddenSinceMs: null, signShown: false,
     plant: new THREE.Vector3(), roadX: 0, roadZ: 0, roadHeading: 0,
   };
 }
@@ -195,8 +209,10 @@ function placeSign(state: OpeningFilmState, input: FilmInput, sign: FilmSign): v
   const x = sign.x - sin * SIGN_BACK + cos * aside;
   const z = sign.z - cos * SIGN_BACK - sin * aside;
   position.set(x, Math.max(ground, input.groundHeightAt(x, z)) + THREE.MathUtils.lerp(JIB_CAMERA[0], JIB_CAMERA[1], t), z);
-  const off = roadwardOf(input, signOffCentre(input.aspect));
-  lookAt.set(sign.x + cos * off, ground + THREE.MathUtils.lerp(JIB_LOOK[0], JIB_LOOK[1], t), sign.z - sin * off);
+  const beside = signOffCentre(input.aspect);
+  const off = roadwardOf(input, beside);
+  const end = beside < SIGN_HALF_WIDTH ? JIB_LOOK_UPRIGHT : JIB_LOOK[1];
+  lookAt.set(sign.x + cos * off, ground + THREE.MathUtils.lerp(JIB_LOOK[0], end, t), sign.z - sin * off);
 }
 
 /** Sets `position` and `lookAt` for the shot on screen, and returns its lens. */
@@ -213,7 +229,8 @@ function placeShot(state: OpeningFilmState, input: FilmInput): number {
   }
   const shot = MOUNTED[kind];
   // Eased at both ends would stop dead before the cut; a steady move is still moving.
-  const t = THREE.MathUtils.clamp((input.nowMs - state.startMs) / state.durationMs, 0, 1);
+  // Past its length it is being held for the sign, and goes on as it was going.
+  const t = Math.max(0, (input.nowMs - state.startMs) / state.durationMs);
   mounted(input, shot.from, shot.to, t, position);
   mounted(input, shot.lookFrom, shot.lookTo, t, lookAt);
   return shot.fov;
@@ -226,11 +243,10 @@ function setUp(state: OpeningFilmState, input: FilmInput, kind: FilmShotKind): b
   state.hiddenSinceMs = null;
   if (kind === 'sign') {
     state.durationMs = SIGN_MAX_MS;
-    if (!input.sign) return false;
-    state.roadX = input.sign.x;
-    state.roadZ = input.sign.z;
-    state.roadHeading = input.sign.heading;
-    return pastPlant(state, input) < -SIGN_BACK;
+    state.roadX = input.sign!.x;
+    state.roadZ = input.sign!.z;
+    state.roadHeading = input.sign!.heading;
+    return true;
   }
   if (kind === 'oncoming' || kind === 'kerb') {
     state.durationMs = PLANT_MAX_MS;
@@ -253,8 +269,20 @@ function nextShot(state: OpeningFilmState, input: FilmInput): void {
   state.startedClear = false;
 }
 
+/** Metres to the cut to the sign, or Infinity when there is none to come. */
+function toSignShot(state: OpeningFilmState, input: FilmInput): number {
+  if (!input.sign || state.signShown) return Infinity;
+  const { x, z, heading } = input.sign;
+  return (x - input.position.x) * Math.sin(heading) + (z - input.position.z) * Math.cos(heading) - SIGN_RUN_UP;
+}
+
+/** So near the cut to the sign that another shot before it would only flash by. */
+function signIsNear(state: OpeningFilmState, input: FilmInput): boolean {
+  return toSignShot(state, input) <= (input.speed * SIGN_HOLD_MS) / 1000;
+}
+
 function done(state: OpeningFilmState, input: FilmInput): boolean {
-  if (input.nowMs - state.startMs >= state.durationMs) return true;
+  if (input.nowMs - state.startMs >= state.durationMs) return !signIsNear(state, input);
   if (state.kind === 'sign') return pastPlant(state, input) > SIGN_DONE_PAST;
   if (state.kind === 'oncoming' || state.kind === 'kerb') return pastPlant(state, input) > PLANTED[state.kind].past;
   return false;
@@ -274,13 +302,17 @@ function lost(state: OpeningFilmState, input: FilmInput): boolean {
     return false;
   }
   state.hiddenSinceMs ??= input.nowMs;
-  return input.nowMs - state.hiddenSinceMs >= SCREENED_CUT_MS && input.nowMs - state.startMs >= SCREENED_MIN_SHOT_MS;
+  return !signIsNear(state, input) && input.nowMs - state.hiddenSinceMs >= SCREENED_CUT_MS && input.nowMs - state.startMs >= SCREENED_MIN_SHOT_MS;
 }
 
 /** This frame of the film, written to `out`. Call every frame it is on screen. */
 export function directOpeningFilm(state: OpeningFilmState, input: FilmInput, out: CinematicShot): CinematicShot {
   let cut = false;
-  if (state.index < 0 || done(state, input)) {
+  if (state.index >= 0 && toSignShot(state, input) <= 0) {
+    state.signShown = true;
+    state.startedClear = setUp(state, input, 'sign');
+    cut = true;
+  } else if (state.index < 0 || done(state, input)) {
     nextShot(state, input);
     cut = true;
   }
