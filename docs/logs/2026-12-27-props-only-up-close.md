@@ -50,4 +50,7 @@ Draws a frame, before and after, standing still under software WebGL: Medborgarp
 52 and 38, Hornstull at 22:00 67 and 59. Triangles went from 24.8 to 20.0 thousand at the first
 and were about level at the second (39.6 and 40.8). Frame time on a phone is not measured.
 
-RESULTS
+```
+pnpm check                          # 0 errors, 448 files, 4993 tests passed, 3 skipped
+playwright test --grep @lean        # 12 passed
+```
