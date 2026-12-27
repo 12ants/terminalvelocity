@@ -35,6 +35,7 @@ import { LookForBar, LookForPanel } from '@/ui/components/LookForPanel';
 import { HudPlaceTags } from '@/ui/components/HudPlaceTags';
 import { HudSpeech, type SpeechLine } from '@/ui/components/HudSpeech';
 import { HudNotice, type HudNoticeLine } from '@/ui/components/HudNotice';
+import { SkyPanel } from '@/ui/components/SkyOptions';
 import { TimeOfDayBar } from '@/ui/components/TimeOfDayBar';
 // Both overlays pull in maplibre-gl, which the rest of the game never touches — the
 // renderer only ever consumes vector tiles as data (see README "Where the world comes
@@ -1549,6 +1550,7 @@ export default function App() {
     character: opens('character'),
     inventory: opens('inventory'),
     camera: { onPress: cycleCamera, detail: CAMERA_LABELS[cameraMode] },
+    sky: opens('sky'),
     radio: { ...opens('radio'), pressed: radioOn },
     inspect: { onPress: () => setInspectorEnabled((enabled) => !enabled), pressed: inspectorEnabled },
     multiplayer: { ...opens('multiplayer'), pressed: playersInRoom > 0, detail: playersInRoom ? `${playersInRoom} in room` : undefined },
@@ -1933,6 +1935,8 @@ export default function App() {
           auto={settings.autoTimeOfDay}
           onChange={(next) => updateSettings({ timeOfDay: next, autoTimeOfDay: false })}
           onToggleAuto={() => updateSettings({ autoTimeOfDay: !settings.autoTimeOfDay })}
+          expanded={activeOverlay === 'sky'}
+          onOpen={(button) => toggleOverlay('sky', button)}
         />
       ) : null}
 
@@ -2015,6 +2019,8 @@ export default function App() {
       ) : null}
 
       {activeOverlay === 'lookfor' ? <LookForPanel look={lookFor} onClose={closeOverlay} /> : null}
+
+      {activeOverlay === 'sky' ? <SkyPanel settings={settings} onSettings={updateSettings} onClose={closeOverlay} /> : null}
 
       {activeOverlay === 'radio' ? <RadioMenu radio={radioControls} onClose={closeOverlay} /> : null}
 
