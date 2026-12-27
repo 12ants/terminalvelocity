@@ -22,7 +22,7 @@ const SIDE_GAP = 0.9;
 /** How many people a vehicle carries, driver included. Sized to the vehicle: the road
  * trip's four in a car, a motorhome's table, a helicopter's bench, a bus's rows, two in
  * the aeroplane's cockpit. `length` is the model's length in metres, which only the
- * ambient cars (kind 'traffic') vary in. */
+ * ambient cars (kind 'traffic') and the boats vary in. */
 export function seatCapacity(kind: string | null, length = 4.2): number {
   switch (kind) {
     case 'sedan': return 4;
@@ -33,6 +33,9 @@ export function seatCapacity(kind: string | null, length = 4.2): number {
       if (length >= BUS_LENGTH) return 10;
       if (length >= 5) return 6;
       return 4;
+    case 'boat':
+      if (length >= 7) return 6;
+      return length >= 5 ? 4 : 3;
     default: return 1;
   }
 }

@@ -31,6 +31,9 @@ import { TANKS } from './fuel';
 import {
   attachGtaVehicleLights, updateGtaVehicleLights, type GtaVehicleLights, type VehicleLightSource,
 } from './vehicleLightRig';
+import { boatMetadata, createBoatScene } from './boatModel';
+import { boatModel, type BoatModel } from './boatCatalog';
+import { createBoatState, stepBoat, type BoatState, type BoatWorld } from './boatMotion';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 
 /** Sketchbook mounts every strut 0.2 units above its wheel node (Vehicle.ts). */
@@ -109,10 +112,13 @@ export interface GtaVehicle {
   surfaces: { aileron: number; elevator: number; rudder: number };
   /** The Winnebago's steering wheel and doors; null for everything else. */
   camper: CamperState | null;
+  /** How a boat lies in the water; null for everything else. */
+  boat: BoatState | null;
   /** The ambient cars' own wheel nodes, spun and steered from the nearest physics wheel.
    * Empty for the gta11 vehicles, whose wheels are the pivots above. */
   visualWheels: VisualWheel[];
-  /** The model file an ambient car was drawn from; null for the gta11 vehicles. */
+  /** The model file an ambient car was drawn from, or which boat this is (boatCatalog.ts);
+   * null for the gta11 vehicles. */
   modelFile: string | null;
   /** Which of that model's liveries it is in (carPaint.ts), so a room can show the same car. */
   paint: number;
@@ -199,6 +205,11 @@ export function createTrafficVehicle(
   return buildGtaVehicle('traffic', scene, id, metadata, null, visualWheels, modelFile, options);
 }
 
+/** A boat of the catalogue's `model`, afloat once placeGtaVehicle puts it on the water. */
+export function createBoatVehicle(model: BoatModel, id: string, options: CreateTrafficVehicleOptions = {}): GtaVehicle {
+  return buildGtaVehicle('boat', createBoatScene(model, options.paint ?? 0), id, boatMetadata(model), null, [], model.id, options);
+}
+
 /** Switches an unentered ambient vehicle's headlights on the first time a player boards it. */
 export function markGtaVehicleEntered(vehicle: GtaVehicle): void {
   if (!vehicle.entered) {
@@ -221,6 +232,7 @@ export function gtaVehicleDisplayLabel(vehicle: Pick<GtaVehicle, 'kind' | 'model
   if (vehicle.kind === 'traffic') {
     return trafficModelLabel(vehicle.modelFile) ?? GTA_VEHICLES.traffic.label;
   }
+  if (vehicle.kind === 'boat') return boatModel(vehicle.modelFile)?.label ?? GTA_VEHICLES.boat.label;
   return GTA_VEHICLES[vehicle.kind].label;
 }
 
@@ -232,7 +244,8 @@ function buildGtaVehicle(
 ): GtaVehicle {
   const definition = GTA_VEHICLES[kind];
   const scale = definition.scale;
-  const title = kind === 'traffic' ? (trafficModelLabel(modelFile) ?? definition.label) : definition.label;
+  const boat = kind === 'boat' ? boatModel(modelFile) : null;
+  const title = gtaVehicleDisplayLabel({ kind, modelFile });
   const group = new THREE.Group();
   group.name = `gta-vehicle:${kind}`;
   group.add(scene);
@@ -246,21 +259,24 @@ function buildGtaVehicle(
 
   const body = createBody({
     id: `vehicle:${id}`,
-    mass: definition.mass,
+    mass: boat?.mass ?? definition.mass,
     colliders: metadata.colliders,
     friction: 0.45,
     restitution: 0.1,
     // Damping is per unit of mass, so the figure that costs the sedan a few hundred
     // newtons at speed is a two-kilonewton brake on five tonnes, more than top gear pulls.
-    linearDamping: kind === 'winnebago' ? 0.01 : 0.03,
+    // A boat's drag is its own, by the way it points (boatMotion.ts).
+    linearDamping: boat ? 0 : kind === 'winnebago' ? 0.01 : 0.03,
     angularDamping: definition.handling === 'car' ? 1.2 : 0.6,
-    userData: { kind: `gta-${kind}`, category: CATEGORY_CAR, mask: CATEGORY_ALL },
+    neverSleep: !!boat,
+    // `carried` spares a boat the ground, which runs on under the water at its level.
+    userData: { kind: `gta-${kind}`, category: CATEGORY_CAR, mask: CATEGORY_ALL, ...(boat ? { carried: true } : {}) },
   });
 
   const setup = GEAR[kind];
   let gear: RaycastVehicle | null = null;
   const wheelPivots: THREE.Group[] = [];
-  let restHeight = -metadata.hullBottom;
+  let restHeight = boat ? 0 : -metadata.hullBottom;
   if (setup && metadata.wheels.length > 0) {
     // The sedan is all-wheel drive like the game's own car (see carPhysics.ts); the airplane's
     // wheels are never driven, its thrust is the propeller's.
@@ -307,6 +323,7 @@ function buildGtaVehicle(
     restHeight,
     surfaces: { aileron: 0, elevator: 0, rudder: 0 },
     camper,
+    boat: boat ? createBoatState(boat) : null,
     visualWheels,
     modelFile,
     paint: options.paint ?? 0,
@@ -360,7 +377,8 @@ export function wreckGtaVehicle(vehicle: GtaVehicle): void {
   });
 }
 
-/** Stands the vehicle at rest on the ground at (x, groundY, z), facing `heading`. */
+/** Stands the vehicle at rest on the ground at (x, groundY, z), facing `heading`; for a boat
+ * `groundY` is the water's surface. */
 export function placeGtaVehicle(vehicle: GtaVehicle, x: number, groundY: number, z: number, heading: number): void {
   const { body } = vehicle;
   body.position.set(x, groundY + vehicle.restHeight + 0.02, z);
@@ -371,6 +389,10 @@ export function placeGtaVehicle(vehicle: GtaVehicle, x: number, groundY: number,
   body.sleepTimer = 0;
   vehicle.flight = createFlightState(heading);
   vehicle.sedan = createSedanState();
+  if (vehicle.boat) {
+    vehicle.boat = createBoatState(vehicle.boat.model);
+    vehicle.boat.level = groundY;
+  }
   vehicle.previousVelocity.set(0, 0, 0);
   vehicle.braking = false;
   vehicle.reversing = false;
@@ -379,9 +401,12 @@ export function placeGtaVehicle(vehicle: GtaVehicle, x: number, groundY: number,
 
 /**
  * One fixed tick of control, before the physics step. `controls` is null for every
- * vehicle nobody is in, which is all but one of them at most.
+ * vehicle nobody is in, which is all but one of them at most. `water` is what a boat floats
+ * in; without it one is left to fall.
  */
-export function stepGtaVehicle(vehicle: GtaVehicle, controls: GtaVehicleControls | null, gravity: number, dt: number): void {
+export function stepGtaVehicle(
+  vehicle: GtaVehicle, controls: GtaVehicleControls | null, gravity: number, dt: number, water: BoatWorld | null = null,
+): void {
   const piloted = controls !== null;
   const input = controls ?? NO_CONTROLS;
   const { body, gear } = vehicle;
@@ -405,6 +430,11 @@ export function stepGtaVehicle(vehicle: GtaVehicle, controls: GtaVehicleControls
     }
     case 'helicopter':
       stepHelicopter(body, input, vehicle.flight, piloted, gravity, dt);
+      vehicle.braking = false;
+      vehicle.reversing = false;
+      break;
+    case 'boat':
+      if (vehicle.boat && water) stepBoat(body, input, vehicle.boat, piloted && !vehicle.wrecked, gravity, dt, water);
       vehicle.braking = false;
       vehicle.reversing = false;
       break;
@@ -472,6 +502,8 @@ export function syncGtaVehicle(vehicle: GtaVehicle, dt: number, nightFactor = 0)
   for (const elevator of metadata.elevators) elevator.rotation.y = surfaces.elevator;
   if (metadata.rudder) metadata.rudder.rotation.y = surfaces.rudder;
 
+  // Moored and dark, a boat's five lamps would be five more draws of nothing much.
+  if (vehicle.boat) vehicle.lights.group.visible = vehicle.headlightsOn;
   updateGtaVehicleLights(vehicle.lights, {
     headlightsOn: vehicle.headlightsOn,
     braking: vehicle.braking,

@@ -122,6 +122,13 @@ export const GTA_VEHICLE_RIGS: Record<GtaVehicleKind, CameraRig> = {
     ...VEHICLE_RIG,
     targetUp: 0.4, chaseUp: 7.6, cinematicUp: 5,
   },
+  // Its origin is the waterline. Lower than behind a car: the wake and the shore ahead are
+  // what there is to see, and nothing stands in the way of them.
+  boat: {
+    ...VEHICLE_RIG,
+    targetUp: 1.3, chaseBack: 13, chaseUp: 5,
+    cinematicBack: 19, cinematicSide: 9, cinematicUp: 4,
+  },
 };
 
 /**

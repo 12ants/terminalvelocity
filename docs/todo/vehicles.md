@@ -75,3 +75,12 @@ destination, and the vehicle follows the road network obeying signals (car, hors
   fetch, seconds on a slow link, and the vehicle stops for it rather than driving on.
 - A HUD indicator beyond the legend chip and the touch button, and a Playwright spec.
 - Bus and truck GtaVehicles are untested with it.
+
+## Boats (2026-12-27)
+
+- Speeds, turning and how many lie where (`boatCatalog.ts`, `boatField.ts`) are worked out,
+  not played, and their cost on a phone is unmeasured.
+- They make no sound: no engine, no water along the hull.
+- Moored boats are each player's own; only the one driven or just left is shared.
+- Nobody can walk about on one under way: it slides from under their feet.
+- No sailing boats, and none of the city's ferries running to a timetable.

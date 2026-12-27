@@ -51,6 +51,15 @@ describe('TouchControls', () => {
     expect(screen.queryByRole('button', { name: 'Change weapon', hidden: true })).toBeNull();
   });
 
+  it('gives a boat a way to slow down and no auto drive, which follows roads', () => {
+    const props = { ...baseProps, mode: 'vehicle' as const, onAutoDrive: vi.fn() };
+    const { rerender } = render(<TouchControls {...props} vehicleKind="sedan" />);
+    expect(screen.getByRole('button', { name: 'Auto drive', hidden: true })).toBeInTheDocument();
+    rerender(<TouchControls {...props} vehicleKind="boat" />);
+    expect(screen.queryByRole('button', { name: 'Auto drive', hidden: true })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Slow down', hidden: true })).toBeInTheDocument();
+  });
+
   it('takes a press on the view that did not look round as a tap', () => {
     const onTap = vi.fn();
     render(<TouchControls {...baseProps} onLook={vi.fn()} onTap={onTap} />);
