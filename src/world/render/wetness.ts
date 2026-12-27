@@ -63,7 +63,7 @@ export const WET_GLOSS = { road: 1.7, paved: 0.8, soil: 0.1 } as const;
 const glslFloat = (value: number) => value.toFixed(4);
 
 /** How much of its colour a soaked surface loses, and one under a puddle. */
-const WET_DARKENING = 0.38;
+export const WET_DARKENING = 0.38;
 const PUDDLE_DARKENING = 0.55;
 /** Share of the bare sky a street shows: the rest of what it would mirror is housefronts. */
 const SKY_SEEN = 0.75;

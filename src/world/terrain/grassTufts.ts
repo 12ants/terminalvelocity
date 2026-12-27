@@ -1,345 +1,325 @@
 /**
- * Grass blades round the player, bent by the wind (render/wind.ts).
+ * Grass blades round the player, bent by the wind (render/wind.ts): one instanced draw of
+ * tufts, four blades each, in the places grassPatches.ts planted. Dense, with
+ * the wind rolling through in waves, as in James Smyth's three-grass-demo, which leonel pointed
+ * to (2026-12-27). A blade is one triangle: at the seven centimetres they are now, the bend
+ * a second piece gave them could not be seen, and it was two fifths of the corners.
  *
- * Every blade is a single triangle, two or three to a tuft, and none is placed on the CPU.
- * The geometry is a fixed lattice of slots that never changes; the vertex shader wraps each
- * slot onto the lattice cell of its residue nearest the player, so the tufts stay where
- * they are in the world as the lattice slides under them, and nothing is uploaded as the
- * player moves but the grass field's strips (grassField.ts). From the field it reads where
- * the ground is, how tall the tufts are, how many stand, and their colour. Everything else
- * (a blade's turn, its lean, its height in the tuft) is hashed from the cell.
+ * The first version (2026-11-29) was a lattice wrapped round the player in the vertex shader:
+ * 39 thousand vertices whatever there was to see, behind the camera and on bare streets too,
+ * each reading two textures and hashing its place. Here the CPU knows which tufts stand and
+ * which are in view, and those are all that is drawn; what a tuft needs is in its instance,
+ * twenty bytes. The buffers are written again when the camera has turned a few degrees or
+ * moved a metre, a few dozen copies of memory.
  *
- * Two rings: a dense one of fine blades close to, and one at half its density with blades
- * twice as wide beyond it, crossing over by thinning one as the other fills in, so the
- * count of blades drawn falls off with the pixels they would cover. Past the outer ring the
- * blades would be under a pixel, and a meadow's gusts are left to its colour
- * (surfacePattern.ts' sway).
+ * Tufts are thinned with distance and what is left drawn wider, so the grass covers as much
+ * while a blade never falls under a pixel, and their colour goes over into the ground's: the
+ * meadow's own patches carry on where the last blade ends.
  *
- * Lit as the ground is (straight up, both sides): a blade is darker at its root and lighter
- * at its tip than the ground it stands on, so it reads against it without changing what
- * colour the ground reads as from further off. Off at the performance tier.
+ * Lit as the ground is, a tuft at a time and in the vertex shader (groundLight): all a pixel
+ * has left to do is the fog. A blade is darker at its root and lighter at its tip than the
+ * ground it stands on, so it reads against it without changing what colour the ground reads as
+ * from further off. Off at the performance tier.
  */
 import * as THREE from 'three';
 
-import { withLampPools, type LampLightUniforms } from '@/world/render/shaderLighting';
+import { GROUND_LIGHT_UNIFORMS, GROUND_LIGHT_VERTEX_GLSL, type LampLightUniforms } from '@/world/render/shaderLighting';
 import { getWindUniforms, windGlsl } from '@/world/render/wind';
-import { createGrassField, type GrassField, type GrassGround } from './grassField';
+import type { GrassGround } from './grassGround';
+import {
+  createGrassPatches, GRASS_FULL, GRASS_LAST, GRASS_MOST, GRASS_REACH, TALLEST_TUFT, type GrassPatches,
+} from './grassPatches';
 import { getSurfaceNoise, SURFACE_NOISE_SPREAD } from './surfacePattern';
 
-export interface GrassRing {
-  name: string;
-  /** Metres between two tufts' cells. */
-  spacing: number;
-  /** Slots along a side of the lattice: it reaches half of `slots * spacing` either way. */
-  slots: number;
-  blades: number;
-  /** Metres across a blade's root. */
-  width: number;
-  /** Metres a blade's root stands out from the tuft's middle. */
-  spread: number;
-  /** Metres from the player the ring thins in over, and thins out over:
-   * (in from, in to, out from, out to). */
-  fade: readonly [number, number, number, number];
-}
+/** A tuft's blades: the way each leans (radians), how far its root is from the middle and its
+ * tip out from its root (metres, and of its height), its height and its width (of the tuft's
+ * and of BLADE_WIDTH). Every tuft is these four, turned. */
+const BLADES = [
+  { lean: 0.3, out: 0.012, over: 0.2, height: 1.15, width: 1 },
+  { lean: 1.9, out: 0.035, over: 0.5, height: 0.9, width: 1.1 },
+  { lean: 3.4, out: 0.042, over: 0.35, height: 1, width: 0.95 },
+  { lean: 4.9, out: 0.03, over: 0.55, height: 0.8, width: 1.15 },
+] as const;
+/** A blade's corners: how far up it, and which way across and how much of its root's width. */
+const CORNERS = [[0, -0.5], [0, 0.5], [1, 0]] as const;
+/** Metres across a blade's root close to, and how much of that is added for each metre of
+ * distance. */
+const BLADE_WIDTH = 0.021;
+const WIDER_PER_METER = 0.15;
 
-/**
- * Under SwiftShader a blade costs about as much for its three vertices as for its pixels,
- * and a vertex the same whether its blade stands or not: so the count is what is tuned. Fine
- * blades close to; past 6.5 m two to a tuft, twice as wide, at half the density, which under
- * the PS2 look's 448 lines is still two pixels a blade at 10 m. The outer ring ends at 17 m,
- * where its blades are a pixel or two and the meadow's own colour carries the wind on: it
- * reached 21 m, for two fifths more vertices than these 39 thousand.
- */
-export const GRASS_RINGS: readonly GrassRing[] = [
-  { name: 'near', spacing: 0.3, slots: 44, blades: 3, width: 0.045, spread: 0.04, fade: [-2, -1, 5, 6.5] },
-  { name: 'far', spacing: 0.6, slots: 60, blades: 2, width: 0.085, spread: 0.08, fade: [5, 6.5, 13.5, 17] },
-];
-
-/** Metres past the outer ring's reach a camera still draws the blades from. Further, from
- * the air or a camera left behind, every blade is under a pixel or two: the rings are not
- * drawn at all, rather than drawn for their vertices' cost and nothing seen. */
-const CAMERA_REACH = 20;
-
-/** The grass field: half-metre texels, 48 m a side, 6 m past the outer ring's lattice for
- * the strips coming in to be worked out before they are reached. */
-const GRASS_FIELD = { size: 96, texel: 0.5 } as const;
-
-/** Metres a blade's root is sunk into the ground, under the centimetres a filtered
- * height differs from the mesh it stands on. */
-const ROOT_SINK = 0.03;
+/** Metres a blade's root is sunk into the ground, under the centimetres its height, worked
+ * out between two samples, differs from the mesh it stands on. */
+const ROOT_SINK = 0.008;
 /** A blade's colour at its root and at its tip, as a multiple of the ground's: shaded in
  * the tuft at the root, catching the sun and a little yellower at the tip. Lit as the ground
  * is, this is all that sets a blade apart from the ground behind it. */
-const ROOT_SHADE = 0.6;
-const TIP_LIGHT = [1.5, 1.46, 1.22] as const;
-/** How much lighter or darker one blade is than the next, either way. */
-const BLADE_SHADE = 0.14;
+const ROOT_SHADE = 0.5;
+const TIP_LIGHT = [1.5, 1.48, 1.2] as const;
 /** How much lighter a tip is in a gust of one standard deviation, in a full wind. */
-const GUST_SHEEN = 0.08;
+const GUST_SHEEN = 0.14;
+/** The waves a wind sends through the grass: metres from one to the next, and how far each
+ * bends it over in a still air and for a full wind on top. */
+const WAVE = { length: 4.5, still: 0.08, wind: 0.24 } as const;
+/** The grass is shorter the further from the player it stands (leonel, 2026-12-27): whole to so
+ * many metres, and what is left of its height at the end of the reach, where it lies down into
+ * the ground rather than ending at an edge. */
+const TAPER = { from: 0.25, left: 0.2 } as const;
+/** Seconds the grass takes to draw in under a player who gets on something, and to come out. */
+const GETTING_OFF = 0.5;
+/** Metres round the player's middle the blades are pressed aside in. */
+const PARTED = { full: 0.1, none: 0.3 } as const;
 
 const glslFloat = (value: number) => value.toFixed(4);
 
 const TUFT_VERTEX_PARS = /* glsl */ `
-uniform sampler2D uGrassField;
-uniform sampler2D uGrassColor;
+${GROUND_LIGHT_VERTEX_GLSL}
+attribute vec2 bladeReach;
+attribute vec2 bladeCorner;
+attribute vec3 tuftRoot;
+attribute vec4 tuftShape;
+attribute vec3 tuftTint;
 uniform sampler2D uSurfaceNoise;
-// (field span, base height, player x, player z)
-uniform vec4 uGrassWindow;
-// (spacing, slots, blade width, spread)
-uniform vec4 uGrassRing;
-// (in from, in to, out from, out to)
-uniform vec4 uGrassFade;
+uniform float uGrassReach;
+uniform vec2 uGrassBody;
 varying vec3 vGrassColor;
 ${windGlsl(SURFACE_NOISE_SPREAD)}
-// Hoskins' hash: no sin(), whose argument here would be a cell index kilometres out.
-float grassHash(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
+// grassShare in grassPatches.ts, which leaves out whole runs of tufts by it.
+float grassShare(float away) {
+  float full = ${glslFloat(GRASS_FULL)} * uGrassReach;
+  float near = full / max(away, full);
+  return ${glslFloat(GRASS_MOST)} * near * near
+    * clamp((${glslFloat(GRASS_REACH)} * uGrassReach - away) / (${glslFloat(GRASS_LAST)} * uGrassReach), 0.0, 1.0);
 }
 `;
 
 /**
- * In place of begin_vertex. `position` is not a position: x and y are the slot, z the
- * blade and its corner (blade * 3 + corner: the root's two corners, then the tip).
+ * In place of begin_vertex. `position` is a blade's root in the tuft, its y how tall the blade
+ * is; `bladeReach` how far over its tip hangs, in heights of the tuft; `bladeCorner` where on
+ * the blade the corner is: how far up, and across in widths of the root.
  */
 const TUFT_VERTEX = /* glsl */ `
 vec3 transformed;
 {
-  float spacing = uGrassRing.x;
-  float slots = uGrassRing.y;
-  float blade = floor(position.z / 3.0 + 0.01);
-  float corner = position.z - blade * 3.0;
-  // The cell of this slot's residue nearest the player: the lattice slides, the tufts stay.
-  vec2 first = floor(uGrassWindow.zw / spacing) - floor(slots * 0.5);
-  vec2 cell = first + mod(position.xy - first, slots);
-  vec2 root = (cell + 0.5 + (vec2(grassHash(cell), grassHash(cell + 17.31)) - 0.5) * 0.9) * spacing;
-  vec2 fieldAt = root / uGrassWindow.x;
-  vec4 field = texture2D(uGrassField, fieldAt);
-
-  float reach = distance(root, uGrassWindow.zw);
-  float keep = field.z * smoothstep(uGrassFade.x, uGrassFade.y, reach) * (1.0 - smoothstep(uGrassFade.z, uGrassFade.w, reach));
-  // Grown in over a band of the threshold rather than switched, so a tuft at the edge of a
-  // ring or a lawn comes up out of the ground instead of appearing.
-  float rank = grassHash(cell + 5.17);
-  float grow = smoothstep(rank, rank + 0.12, keep);
-  float seed = grassHash(cell + blade * 7.13 + 0.5);
-  float height = field.y * grow * (0.65 + 0.7 * seed);
-
-  float ground = field.x + uGrassWindow.y - ${glslFloat(ROOT_SINK)};
-  // A blade not standing is its three corners at its root, which draws nothing. Most slots
-  // hold one (past a ring's fade, on a road, thinned out of a lawn), and the vertices are
-  // most of what the grass costs: they stop here, before the wind, the colour and the trig.
-  transformed = vec3(root.x, ground, root.y);
-  vGrassColor = vec3(0.0);
-  if (height > 0.004) {
-    float turn = grassHash(cell + blade * 3.71 + 9.1) * 6.2832;
-    vec2 outward = vec2(cos(turn), sin(turn));
-    vec2 side = vec2(-outward.y, outward.x);
-    vec2 base = root + outward * uGrassRing.w;
-    float halfWidth = uGrassRing.z * (0.75 + 0.5 * seed) * 0.5;
-
+  float away = distance(tuftRoot, cameraPosition);
+  float fromBody = distance(tuftRoot.xz, uGrassBody);
+  float share = grassShare(fromBody);
+  // The last in the order to stand at this distance are on their way into the ground.
+  float grow = clamp((share - tuftShape.y) / (0.25 * share + 0.001), 0.0, 1.0);
+  float taper = mix(1.0, ${glslFloat(TAPER.left)}, clamp((fromBody - ${glslFloat(TAPER.from)}) / max(${glslFloat(GRASS_REACH)} * uGrassReach - ${glslFloat(TAPER.from)}, 0.1), 0.0, 1.0));
+  float height = taper * tuftShape.x * ${glslFloat(TALLEST_TUFT)} * grow;
+  vec2 turn = tuftShape.zw * 2.0 - 1.0;
+  mat2 turned = mat2(turn.x, turn.y, -turn.y, turn.x);
+  vec2 at = tuftRoot.xz + turned * position.xz;
+  // From where the ground is seen as a surface, a blade is as light as it. A lawn's are a few
+  // pixels each, and stood out from it as gravel does.
+  float contrast = mix(0.7, 1.0, smoothstep(0.02, 0.06, tuftShape.x * ${glslFloat(TALLEST_TUFT)}));
+  contrast *= 1.0 - smoothstep(${glslFloat(GRASS_FULL)}, ${glslFloat(GRASS_REACH)}, fromBody);
+  float up = bladeCorner.x;
+  vec2 across = turned * normalize(vec2(-bladeReach.y, bladeReach.x));
+  at += across * (bladeCorner.y * ${glslFloat(BLADE_WIDTH)} * (1.0 + ${glslFloat(WIDER_PER_METER)} * away) * (0.8 + 0.2 * taper) * step(0.001, grow));
+  vec3 light = vec3(${glslFloat(ROOT_SHADE)});
+  float lift = 0.0;
+  if (up > 0.0) {
     // Pressed downwind by the gust over it, fluttering about that; a lawn's short blades
-    // stiffer than a meadow's. Worked out for the root corners too, which do not move:
-    // neighbouring vertices are shaded together, and branching the root's off saved nothing.
-    float gust = clamp(windGust(root), -2.0, 2.0);
+    // stiffer than a meadow's.
+    float gust = clamp(windGust(tuftRoot.xz), -2.0, 2.0);
     float push = uWind.z * (0.3 + 0.7 * smoothstep(-1.2, 1.5, gust));
-    float flutter = sin(uWind.w + dot(root, vec2(0.83, 0.57)) + blade * 1.9) * (0.08 + 0.12 * uWind.z);
-    float bend = (push + flutter) * mix(0.3, 1.0, smoothstep(0.04, 0.3, field.y));
-    vec2 tip = base + outward * height * (0.18 + 0.3 * grassHash(cell + blade + 2.2)) + uWind.xy * bend * height;
+    // Downwind, each tuft a little out of step with its neighbours.
+    float wave = sin(uWind.w - dot(tuftRoot.xz, uWind.xy) * ${glslFloat(2 * Math.PI / WAVE.length)} + tuftShape.y * 1.5 + position.y * 2.0);
+    float bend = (push + wave * (${glslFloat(WAVE.still)} + ${glslFloat(WAVE.wind)} * uWind.z)) * mix(0.3, 1.0, smoothstep(0.01, 0.09, height));
+    vec2 aside = tuftRoot.xz - uGrassBody;
+    float parted = 1.0 - smoothstep(${glslFloat(PARTED.full)}, ${glslFloat(PARTED.none)}, length(aside));
+    at += (turned * bladeReach + uWind.xy * bend + aside / max(length(aside), 0.05) * parted) * height;
     // A bent blade is shorter, not longer: its tip comes down as it goes over.
-    float lift = height * (1.0 - 0.45 * bend * bend);
-
-    vec2 at = corner < 0.5 ? base - side * halfWidth : (corner < 1.5 ? base + side * halfWidth : tip);
-    transformed = vec3(at.x, ground + (corner > 1.5 ? lift : 0.0), at.y);
-
-    vec3 soil = texture2D(uGrassColor, fieldAt).rgb * (1.0 + (seed - 0.5) * ${glslFloat(BLADE_SHADE * 2)});
-    vGrassColor = soil * (corner > 1.5
-      ? vec3(${TIP_LIGHT.map(glslFloat).join(', ')}) * (1.0 + ${glslFloat(GUST_SHEEN)} * max(gust, 0.0) * uWind.z)
-      : vec3(${glslFloat(ROOT_SHADE)}));
+    lift = position.y * height * (1.0 - 0.45 * bend * bend) * (1.0 - 0.75 * parted);
+    light = vec3(${TIP_LIGHT.map(glslFloat).join(', ')}) * (1.0 + ${glslFloat(GUST_SHEEN)} * max(gust + wave, 0.0) * uWind.z);
   }
+  transformed = vec3(at.x, tuftRoot.y - ${glslFloat(ROOT_SINK)} + lift, at.y);
+  // Folded away, it draws nothing: a tuft gathered for a step the camera has not taken yet.
+  vGrassColor = grow > 0.0 ? groundLight(tuftRoot, tuftTint * tuftTint) * mix(vec3(1.0), light, contrast) : vec3(0.0);
 }
 `;
 
 export interface GrassUniforms {
   [name: string]: THREE.IUniform;
-  uGrassField: THREE.IUniform<THREE.Texture>;
-  uGrassColor: THREE.IUniform<THREE.Texture>;
-  uGrassWindow: THREE.IUniform<THREE.Vector4>;
   uSurfaceNoise: THREE.IUniform<THREE.Texture>;
+  /** What is left of the reach at the quality drawn at, 1 for all. */
+  uGrassReach: THREE.IUniform<number>;
+  /** Where the player stands: x and z. */
+  uGrassBody: THREE.IUniform<THREE.Vector2>;
 }
 
-/** Where a ring's material keeps its own uniforms. */
-export const GRASS_RING_UNIFORMS_KEY = 'grassRing';
+/** The light is in already, so this is only what every pixel of the scene ends on. */
+const TUFT_FRAGMENT = /* glsl */ `
+varying vec3 vGrassColor;
+#include <common>
+#include <fog_pars_fragment>
+#include <logdepthbuf_pars_fragment>
+void main() {
+  #include <logdepthbuf_fragment>
+  gl_FragColor = vec4(vGrassColor, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}
+`;
 
-/** A MeshStandardMaterial drawing `ring` from the field `shared` points at, lit as the
- * ground is, the lamps' pools included. One program for both rings. */
-export function createGrassTuftMaterial(ring: GrassRing, shared: GrassUniforms, lampPools: LampLightUniforms): THREE.MeshStandardMaterial {
-  const material = withLampPools(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: THREE.DoubleSide }), lampPools);
-  const before = material.onBeforeCompile.bind(material);
-  const key = material.customProgramCacheKey.bind(material);
-  const own = {
-    uGrassRing: { value: new THREE.Vector4(ring.spacing, ring.slots, ring.width, ring.spread) },
-    uGrassFade: { value: new THREE.Vector4(...ring.fade) },
-  };
-  material.onBeforeCompile = (shader, renderer) => {
-    before(shader, renderer);
-    Object.assign(shader.uniforms, shared, own, getWindUniforms());
+/** Draws the tufts. One of three's own lit materials underneath, for the lights, the shadow
+ * maps and the fog it is handed each frame. */
+export function createGrassTuftMaterial(uniforms: GrassUniforms, lampPools: LampLightUniforms): THREE.MeshLambertMaterial {
+  const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms, getWindUniforms(), lampPools, GROUND_LIGHT_UNIFORMS);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${TUFT_VERTEX_PARS}`)
-      // Straight up, as the ground's normal is.
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
+      .replace('#include <shadowmap_pars_vertex>', `#include <shadowmap_pars_vertex>\n${TUFT_VERTEX_PARS}`)
       .replace('#include <begin_vertex>', TUFT_VERTEX);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGrassColor;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vGrassColor;')
-      // Both faces lit from above: a blade's back is not its underside.
-      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
+    shader.fragmentShader = TUFT_FRAGMENT;
   };
-  material.customProgramCacheKey = () => `${key()}|grassTufts`;
-  material.userData[GRASS_RING_UNIFORMS_KEY] = own;
+  material.customProgramCacheKey = () => 'grassTufts';
   return material;
 }
 
-/** The ring's lattice: one triangle a blade, its vertices carrying slot, blade and corner
- * (see TUFT_VERTEX). Built once; nothing in it changes. */
-export function createGrassTuftGeometry(ring: GrassRing): THREE.BufferGeometry {
-  const corners = ring.blades * 3;
-  const positions = new Float32Array(ring.slots * ring.slots * corners * 3);
-  let offset = 0;
-  for (let j = 0; j < ring.slots; j += 1) {
-    for (let i = 0; i < ring.slots; i += 1) {
-      for (let corner = 0; corner < corners; corner += 1) {
-        positions[offset] = i;
-        positions[offset + 1] = j;
-        positions[offset + 2] = corner;
-        offset += 3;
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  const slots = new THREE.BufferAttribute(positions, 3);
-  geometry.setAttribute('position', slots);
-  // Three draws a standard material over a geometry with no normals flat-shaded, a normal
-  // per face out of the screen derivatives, which is a blade lit edge-on. The shader never
-  // reads this (its normal is straight up), so it is the slots' own buffer, dropped by the
-  // compiler and never uploaded twice.
-  geometry.setAttribute('normal', slots);
-  // Its positions are slots, not places: any bounds worked out from them would be wrong.
+/** One tuft, and the instances' buffers over what grassPatches.ts gathers. */
+export function createGrassTuftGeometry(patches: Pick<GrassPatches, 'out'>): THREE.InstancedBufferGeometry {
+  const vertices = BLADES.length * CORNERS.length;
+  const positions = new Float32Array(vertices * 3);
+  const reaches = new Float32Array(vertices * 2);
+  const places = new Float32Array(vertices * 2);
+  BLADES.forEach(({ lean, out, over, height, width }, blade) => {
+    const x = Math.cos(lean);
+    const z = Math.sin(lean);
+    CORNERS.forEach(([up, across], corner) => {
+      const at = blade * CORNERS.length + corner;
+      positions.set([x * out, height, z * out], at * 3);
+      reaches.set([x * over, z * over], at * 2);
+      places.set([up, across * width], at * 2);
+    });
+  });
+  const geometry = new THREE.InstancedBufferGeometry();
+  const position = new THREE.BufferAttribute(positions, 3);
+  geometry.setAttribute('position', position);
+  // Three takes a lit geometry with no normals to be flat-shaded, another program. Nothing reads
+  // this, so it is the positions' own buffer.
+  geometry.setAttribute('normal', position);
+  geometry.setAttribute('bladeReach', new THREE.BufferAttribute(reaches, 2));
+  geometry.setAttribute('bladeCorner', new THREE.BufferAttribute(places, 2));
+  const { roots, shapes, tints } = patches.out;
+  geometry.setAttribute('tuftRoot', new THREE.InstancedBufferAttribute(roots, 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('tuftShape', new THREE.InstancedBufferAttribute(shapes, 4, true).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('tuftTint', new THREE.InstancedBufferAttribute(tints, 4, true).setUsage(THREE.DynamicDrawUsage));
+  geometry.instanceCount = 0;
+  // Only what is in view is ever in it.
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
   return geometry;
 }
 
+const INSTANCED = ['tuftRoot', 'tuftShape', 'tuftTint'] as const;
+
 export interface GrassLayer {
-  /** Both rings; outside every rebuild, like the skyline. */
-  readonly group: THREE.Group;
-  readonly field: GrassField;
+  /** Outside every rebuild, like the skyline. */
+  readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshLambertMaterial>;
   /** What grows where, from a new build; null for none. */
   setGround(ground: GrassGround | null): void;
   /** The same ground, asked again: something it reads (the pavements) has changed. */
   refresh(): void;
-  /** Where the player is: the field and the rings follow. */
+  /** Where the player is: the grass stands round them, and parts at their feet. */
   setFocus(x: number, z: number): void;
-  /** Works out what the field still needs for up to `budgetMs`, and uploads what changed. */
-  fill(budgetMs: number): void;
-  /** Draws the rings for `camera` only where they would show: with grass round the player,
-   * and the camera near enough to it. Before every render, once three has placed it. */
-  cull(camera: THREE.Camera): void;
+  /** Whether the player walks: in a vehicle or on a horse there is no grass round them, which
+   * would only be hidden under it (leonel, 2026-12-27: "only while on foot"). */
+  setOnFoot(onFoot: boolean): void;
+  /** Plants what has come within reach, for up to `budgetMs`. */
+  plant(budgetMs: number): void;
+  /** Has the tufts `camera` sees drawn, `reach` (0..1) of the way out. Before every render,
+   * once three has placed it. */
+  look(camera: THREE.Camera, reach: number): void;
   setEnabled(enabled: boolean): void;
+  /** Patches in reach not planted yet. */
+  pending(): number;
   dispose(): void;
 }
 
 export function createGrassLayer(lampPools: LampLightUniforms): GrassLayer {
-  const field = createGrassField(GRASS_FIELD);
-  const span = field.size * field.texel;
-  const texture = <T extends THREE.DataTexture>(made: T): T => {
-    made.wrapS = THREE.RepeatWrapping;
-    made.wrapT = THREE.RepeatWrapping;
-    made.minFilter = THREE.LinearFilter;
-    made.magFilter = THREE.LinearFilter;
-    made.generateMipmaps = false;
-    made.needsUpdate = true;
-    return made;
-  };
-  const values = texture(new THREE.DataTexture(field.values, field.size, field.size, THREE.RGBAFormat, THREE.HalfFloatType));
-  values.colorSpace = THREE.NoColorSpace;
-  const colors = texture(new THREE.DataTexture(field.colors, field.size, field.size, THREE.RGBAFormat, THREE.UnsignedByteType));
-  colors.colorSpace = THREE.SRGBColorSpace;
-  const shared: GrassUniforms = {
-    uGrassField: { value: values },
-    uGrassColor: { value: colors },
-    uGrassWindow: { value: new THREE.Vector4(span, 0, 0, 0) },
+  // Not before the first time it is on: a megabyte and a half, for a tier that has none.
+  let patches: GrassPatches | null = null;
+  const uniforms: GrassUniforms = {
     uSurfaceNoise: { value: getSurfaceNoise() },
+    uGrassReach: { value: 1 },
+    uGrassBody: { value: new THREE.Vector2(Infinity, Infinity) },
   };
-  const group = new THREE.Group();
-  group.name = 'world:grass';
-  const meshes: THREE.Mesh[] = [];
-  for (const ring of GRASS_RINGS) {
-    const mesh = new THREE.Mesh(createGrassTuftGeometry(ring), createGrassTuftMaterial(ring, shared, lampPools));
-    mesh.name = `world:grass:${ring.name}`;
-    // It surrounds the camera wherever it is, and is placed in the shader. Not culled in
-    // pieces either: measured, the part behind the camera is clipped before it costs much,
-    // and sixteen draws a ring would cost a GPU more than they saved.
-    mesh.frustumCulled = false;
-    mesh.matrixAutoUpdate = false;
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
-    mesh.raycast = () => {};
-    group.add(mesh);
-    meshes.push(mesh);
-  }
+  const mesh = new THREE.Mesh(new THREE.InstancedBufferGeometry(), createGrassTuftMaterial(uniforms, lampPools));
+  mesh.name = 'world:grass';
+  mesh.frustumCulled = false;
+  mesh.matrixAutoUpdate = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  mesh.raycast = () => {};
+  mesh.visible = false;
   let ground: GrassGround | null = null;
-  let enabled = true;
+  let enabled = false;
+  let walking = true;
+  /** When they last got on or off, seconds: the grass goes and comes over GETTING_OFF. */
+  let since = -Infinity;
+  const eye = new THREE.Vector3(0, -Infinity, 0);
 
   return {
-    group,
-    field,
+    mesh,
     setGround(next) {
       ground = next;
-      if (enabled) field.setGround(next);
+      if (enabled) patches?.setGround(next);
     },
     refresh() {
-      if (enabled && ground) field.setGround(ground);
+      if (enabled && ground) patches?.setGround(ground);
     },
     setFocus(x, z) {
-      shared.uGrassWindow.value.z = x;
-      shared.uGrassWindow.value.w = z;
-      if (enabled) field.moveTo(x, z);
+      uniforms.uGrassBody.value.set(x, z);
     },
-    fill(budgetMs) {
-      if (!enabled) return;
-      field.fill(budgetMs);
-      if (!field.takeChanged()) return;
-      values.needsUpdate = true;
-      colors.needsUpdate = true;
-      shared.uGrassWindow.value.y = field.base();
+    setOnFoot(onFoot) {
+      if (onFoot === walking) return;
+      walking = onFoot;
+      since = performance.now() / 1000;
     },
-    cull(camera) {
-      if (!enabled) return;
-      const x = shared.uGrassWindow.value.z;
-      const z = shared.uGrassWindow.value.w;
-      const underfoot = field.heightAt(x, z);
-      const y = Number.isNaN(underfoot) ? field.base() : underfoot;
-      const at = camera.matrixWorld.elements;
-      const reach = GRASS_RINGS[GRASS_RINGS.length - 1].fade[3] + CAMERA_REACH;
-      group.visible = field.grassy() > 0 && (at[12] - x) ** 2 + (at[13] - y) ** 2 + (at[14] - z) ** 2 < reach * reach;
+    plant(budgetMs) {
+      if (!enabled || !patches || !walking) return;
+      const body = uniforms.uGrassBody.value;
+      patches.plant(body.x, eye.y, body.y, budgetMs);
+    },
+    look(camera, reach) {
+      if (!enabled || !patches) return;
+      eye.setFromMatrixPosition(camera.matrixWorld);
+      const body = uniforms.uGrassBody.value;
+      const now = performance.now() / 1000;
+      const gone = Math.min(1, (now - since) / GETTING_OFF);
+      const gathered = patches.gather(camera, body.x, body.y, reach * (walking ? gone : 1 - gone), now);
+      uniforms.uGrassReach.value = patches.reach();
+      if (!gathered) return;
+      const count = patches.drawn();
+      const { geometry } = mesh;
+      geometry.instanceCount = count;
+      mesh.visible = count > 0;
+      if (!count) return;
+      for (const name of INSTANCED) {
+        const attribute = geometry.getAttribute(name) as THREE.InstancedBufferAttribute;
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0, count * attribute.itemSize);
+        attribute.needsUpdate = true;
+      }
     },
     setEnabled(next) {
       if (next === enabled) return;
       enabled = next;
-      group.visible = next;
-      // Picked up again from wherever the player is by then.
-      field.setGround(next ? ground : null);
-      if (next) field.moveTo(shared.uGrassWindow.value.z, shared.uGrassWindow.value.w);
-    },
-    dispose() {
-      group.removeFromParent();
-      for (const mesh of meshes) {
+      if (next && !patches) {
+        patches = createGrassPatches();
         mesh.geometry.dispose();
-        (mesh.material as THREE.Material).dispose();
+        mesh.geometry = createGrassTuftGeometry(patches);
       }
-      values.dispose();
-      colors.dispose();
+      if (!next) mesh.visible = false;
+      patches?.setGround(next ? ground : null);
+    },
+    pending: () => (enabled && patches ? patches.pending() : 0),
+    dispose() {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      mesh.material.dispose();
     },
   };
 }

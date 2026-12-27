@@ -1,147 +1,167 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
+import { CLOUD_SHADOW_UNIFORMS } from '@/world/render/cloudShadow';
 import { createLampLightUniforms } from '@/world/render/shaderLighting';
+import { WET_UNIFORMS } from '@/world/render/wetness';
 import { getWindUniforms } from '@/world/render/wind';
-import {
-  createGrassLayer,
-  createGrassTuftGeometry,
-  createGrassTuftMaterial,
-  GRASS_RING_UNIFORMS_KEY,
-  GRASS_RINGS,
-  type GrassUniforms,
-} from '@/world/terrain/grassTufts';
+import type { GrassSample } from '@/world/terrain/grassGround';
+import { createGrassPatches, MOST_TUFTS } from '@/world/terrain/grassPatches';
+import { createGrassLayer, createGrassTuftGeometry, createGrassTuftMaterial, type GrassUniforms } from '@/world/terrain/grassTufts';
 
-/** Runs a material's onBeforeCompile against a stand-in for the shader three would hand it. */
-function compiled(material: THREE.Material) {
-  const shader = {
-    uniforms: {} as Record<string, THREE.IUniform>,
-    vertexShader: ['#include <common>', 'void main() {', '#include <beginnormal_vertex>', '#include <begin_vertex>', '#include <project_vertex>', '}'].join('\n'),
-    fragmentShader: ['#include <common>', 'void main() {', '#include <normal_fragment_begin>', '#include <color_fragment>', '#include <lights_physical_fragment>', '#include <lights_fragment_end>', '}'].join('\n'),
-  };
-  material.onBeforeCompile(shader as never, null as never);
-  return shader;
-}
-
-/** The world cell TUFT_VERTEX puts a slot on, as the shader does it. */
-const cellOf = (slot: number, focus: number, spacing: number, slots: number) => {
-  const first = Math.floor(focus / spacing) - Math.floor(slots / 2);
-  return first + ((((slot - first) % slots) + slots) % slots);
-};
-
-describe('the tuft lattice', () => {
-  it('is one triangle a blade, every vertex carrying its slot and its blade\'s corner', () => {
-    const ring = GRASS_RINGS[0];
-    const geometry = createGrassTuftGeometry(ring);
-    const position = geometry.getAttribute('position');
-    expect(position.count).toBe(ring.slots * ring.slots * ring.blades * 3);
-    expect([position.getX(0), position.getY(0), position.getZ(0)]).toEqual([0, 0, 0]);
-    expect([position.getX(position.count - 1), position.getY(position.count - 1), position.getZ(position.count - 1)])
-      .toEqual([ring.slots - 1, ring.slots - 1, ring.blades * 3 - 1]);
-    // A normal for three to see, so it does not shade the blades flat; the slots' own buffer.
-    expect(geometry.getAttribute('normal')).toBe(position);
-  });
-
-  it('wraps each slot onto the cell of its residue nearest the player', () => {
-    const slots = 8;
-    for (const focus of [0, 3.3, -17.9, 1234.5]) {
-      const cells = Array.from({ length: slots }, (_, slot) => cellOf(slot, focus, 1, slots));
-      // Every cell of the square round the player, each once.
-      const middle = Math.floor(focus);
-      expect([...cells].sort((a, b) => a - b)).toEqual(Array.from({ length: slots }, (_, index) => middle - slots / 2 + index));
-    }
+describe('createGrassTuftGeometry', () => {
+  it('is one small tuft, drawn as often as was gathered', () => {
+    const patches = createGrassPatches();
+    const geometry = createGrassTuftGeometry(patches);
+    // Four blades of a triangle each.
+    expect(geometry.getAttribute('position').count).toBe(12);
+    expect(geometry.instanceCount).toBe(0);
+    // The gathered buffers themselves, not copies.
+    expect(geometry.getAttribute('tuftRoot').array).toBe(patches.out.roots);
+    expect(geometry.getAttribute('tuftShape').array).toBe(patches.out.shapes);
+    expect(geometry.getAttribute('tuftTint').array).toBe(patches.out.tints);
+    expect(geometry.getAttribute('tuftRoot').count).toBe(MOST_TUFTS);
+    // A normal for three to see, so it does not shade the blades flat; the positions' own buffer.
+    expect(geometry.getAttribute('normal')).toBe(geometry.getAttribute('position'));
   });
 });
 
 describe('createGrassTuftMaterial', () => {
-  const shared: GrassUniforms = {
-    uGrassField: { value: new THREE.Texture() },
-    uGrassColor: { value: new THREE.Texture() },
-    uGrassWindow: { value: new THREE.Vector4(64, 0, 0, 0) },
-    uSurfaceNoise: { value: new THREE.Texture() },
-  };
-
-  it('places the blades in the vertex shader, lit straight up, in the colour it worked out', () => {
-    const material = createGrassTuftMaterial(GRASS_RINGS[0], shared, createLampLightUniforms());
-    const shader = compiled(material);
-    expect(shader.vertexShader).toContain('vec3 objectNormal = vec3(0.0, 1.0, 0.0);');
-    expect(shader.vertexShader).not.toContain('#include <begin_vertex>');
-    expect(shader.vertexShader).toContain('vec4 field = texture2D(uGrassField, fieldAt);');
-    expect(shader.fragmentShader).toContain('diffuseColor.rgb *= vGrassColor;');
-    expect(shader.fragmentShader).toContain('normal = normalize(vNormal);');
-    // The field, the wind and the ring's own, shared by reference.
-    expect(shader.uniforms.uGrassWindow).toBe(shared.uGrassWindow);
-    expect(shader.uniforms.uWind).toBe(getWindUniforms().uWind);
-    expect(shader.uniforms.uGrassRing).toBe(material.userData[GRASS_RING_UNIFORMS_KEY].uGrassRing);
-    expect(material.side).toBe(THREE.DoubleSide);
-  });
-
-  it('shares one program between the rings', () => {
+  it('places and lights the blades in the vertex shader, and leaves a pixel the fog alone', () => {
+    const uniforms: GrassUniforms = {
+      uSurfaceNoise: { value: new THREE.Texture() }, uGrassReach: { value: 1 }, uGrassBody: { value: new THREE.Vector2() },
+    };
     const lamps = createLampLightUniforms();
-    const [near, far] = GRASS_RINGS.map((ring) => createGrassTuftMaterial(ring, shared, lamps));
-    expect(near.customProgramCacheKey()).toBe(far.customProgramCacheKey());
-    expect(near.customProgramCacheKey()).toContain('grassTufts');
+    const material = createGrassTuftMaterial(uniforms, lamps);
+    // Three's own source, so that a chunk it renames fails here.
+    const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: THREE.ShaderLib.lambert.fragmentShader };
+    material.onBeforeCompile(shader as never, null as never);
+    expect(shader.vertexShader).toContain('attribute vec3 tuftRoot;');
+    expect(shader.vertexShader).not.toContain('#include <begin_vertex>');
+    expect(shader.vertexShader).toContain('groundLight(tuftRoot,');
+    // Shorter the further from the player.
+    expect(shader.vertexShader).toMatch(/float taper = mix\(1\.0, [^;]*fromBody[^;]*;\s*float height = taper \*/);
+    expect(shader.fragmentShader).not.toContain('lights_');
+    expect(shader.fragmentShader).toContain('#include <fog_fragment>');
+    expect(shader.uniforms.uGrassReach).toBe(uniforms.uGrassReach);
+    expect(shader.uniforms.uWind).toBe(getWindUniforms().uWind);
+    // The lamps, the clouds and the wet, by reference: the ground's own.
+    expect(shader.uniforms.uLampMap).toBe(lamps.uLampMap);
+    expect(shader.uniforms.uCloudShadow).toBe(CLOUD_SHADOW_UNIFORMS.uCloudShadow);
+    expect(shader.uniforms.uWetness).toBe(WET_UNIFORMS.uWetness);
+    expect(material.side).toBe(THREE.DoubleSide);
+    expect(material.transparent).toBe(false);
+    expect(material.customProgramCacheKey()).toBe('grassTufts');
   });
 });
 
 describe('createGrassLayer', () => {
-  const meshesOf = (layer: ReturnType<typeof createGrassLayer>) => {
-    const meshes: THREE.Mesh[] = [];
-    layer.group.traverse((object) => { if (object instanceof THREE.Mesh) meshes.push(object); });
-    return meshes;
+  const lawn = (_x: number, _z: number, out: GrassSample) => { out.height = 5; out.tuft = 0.2; out.density = 1; out.color.setRGB(0, 1, 0); };
+  const cameraAt = (x: number, y: number, z: number) => {
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(x, y, z);
+    camera.rotation.x = -1.2;
+    camera.updateMatrixWorld();
+    return camera;
   };
 
-  it('draws each ring as one mesh, out of every rebuild and every raycast', () => {
+  it('is one draw, out of every raycast, and none where nothing grows or the camera is far over it', () => {
     const layer = createGrassLayer(createLampLightUniforms());
-    const meshes = meshesOf(layer);
-    expect(meshes.map((mesh) => mesh.name)).toEqual(GRASS_RINGS.map((ring) => `world:grass:${ring.name}`));
-    for (const mesh of meshes) {
-      expect(mesh.frustumCulled).toBe(false);
-      const hits: THREE.Intersection[] = [];
-      mesh.raycast(new THREE.Raycaster(new THREE.Vector3(0, 10, 0), new THREE.Vector3(0, -1, 0)), hits);
-      expect(hits).toHaveLength(0);
-    }
-    layer.dispose();
-  });
+    layer.setEnabled(true);
+    const { mesh } = layer;
+    const hits: THREE.Intersection[] = [];
+    mesh.raycast(new THREE.Raycaster(new THREE.Vector3(0, 10, 0), new THREE.Vector3(0, -1, 0)), hits);
+    expect(hits).toHaveLength(0);
+    expect(mesh.castShadow).toBe(false);
 
-  it('draws the rings only with grass round the player and a camera near enough to see it', () => {
-    const layer = createGrassLayer(createLampLightUniforms());
-    const camera = new THREE.PerspectiveCamera();
+    layer.setGround(lawn);
     const look = (x: number, y: number, z: number) => {
-      camera.position.set(x, y, z);
-      camera.updateMatrixWorld();
-      layer.cull(camera);
-      return layer.group.visible;
+      layer.setFocus(x, z);
+      layer.look(cameraAt(x, y, z), 1);
+      layer.plant(Infinity);
+      layer.look(cameraAt(x, y, z), 1);
+      return mesh.visible;
     };
-    layer.setFocus(100, 100);
-    let tuft = 0.2;
-    layer.setGround((_x, _z, out) => { out.height = 5; out.tuft = tuft; out.density = 1; out.color.setRGB(0, 1, 0); });
-    layer.fill(Infinity);
-    expect(look(100, 7, 104)).toBe(true);
-    // From the air, or left far behind.
+    layer.setFocus(100, 104);
+    layer.look(cameraAt(100, 7, 104), 1);
+    layer.plant(Infinity);
+    expect(layer.pending()).toBe(0);
     expect(look(100, 80, 104)).toBe(false);
-    expect(look(160, 7, 104)).toBe(false);
-    // On a road, a car park, a square: nothing to draw.
-    tuft = 0;
-    layer.refresh();
-    layer.fill(Infinity);
+    layer.setGround((x, z, out) => { lawn(x, z, out); out.tuft = 0; });
     expect(look(100, 7, 104)).toBe(false);
     layer.dispose();
   });
 
-  it('works nothing out and draws nothing while switched off', () => {
+  it('uploads only the tufts drawn', async () => {
+    const layer = createGrassLayer(createLampLightUniforms());
+    layer.setEnabled(true);
+    layer.setGround(lawn);
+    layer.setFocus(0, 0);
+    layer.look(cameraAt(0, 7, 0), 1);
+    layer.plant(Infinity);
+    // Past the time a patch takes to fill in.
+    await new Promise((done) => { setTimeout(done, 700); });
+    layer.look(cameraAt(0, 7, 0), 1);
+    const { geometry } = layer.mesh;
+    expect(layer.mesh.visible).toBe(true);
+    expect(geometry.instanceCount).toBeGreaterThan(100);
+    const root = geometry.getAttribute('tuftRoot') as THREE.InstancedBufferAttribute;
+    expect(root.updateRanges).toEqual([{ start: 0, count: geometry.instanceCount * 3 }]);
+    const { version } = root;
+    layer.look(cameraAt(0, 7, 0), 1);
+    expect(root.version).toBe(version);
+    layer.dispose();
+  });
+
+  it('stands round a walker only, and draws in under one who gets on something', async () => {
+    const layer = createGrassLayer(createLampLightUniforms());
+    layer.setEnabled(true);
+    let asked = 0;
+    layer.setGround((x, z, out) => { asked += 1; lawn(x, z, out); });
+    layer.setFocus(0, 0);
+    layer.look(cameraAt(0, 7, 0), 1);
+    layer.plant(Infinity);
+    await new Promise((done) => { setTimeout(done, 700); });
+    layer.look(cameraAt(0, 7, 0), 1);
+    const standing = layer.mesh.geometry.instanceCount;
+    expect(standing).toBeGreaterThan(100);
+
+    layer.setOnFoot(false);
+    await new Promise((done) => { setTimeout(done, 250); });
+    layer.look(cameraAt(0, 7, 0), 1);
+    expect(layer.mesh.geometry.instanceCount).toBeLessThan(standing);
+    await new Promise((done) => { setTimeout(done, 350); });
+    layer.look(cameraAt(0, 7, 0), 1);
+    expect(layer.mesh.visible).toBe(false);
+    // Driving over a meadow plants nothing.
+    const before = asked;
+    layer.setFocus(200, 0);
+    layer.plant(Infinity);
+    expect(asked).toBe(before);
+
+    layer.setOnFoot(true);
+    layer.plant(Infinity);
+    await new Promise((done) => { setTimeout(done, 700); });
+    layer.look(cameraAt(200, 7, 0), 1);
+    layer.look(cameraAt(200, 7, 0), 1);
+    expect(layer.mesh.visible).toBe(true);
+    layer.dispose();
+  });
+
+  it('asks nothing and draws nothing while switched off', () => {
     const layer = createGrassLayer(createLampLightUniforms());
     let asked = 0;
-    layer.setGround((_x, _z, out) => { asked += 1; out.height = 0; out.tuft = 0.2; out.density = 1; out.color.setRGB(0, 1, 0); });
-    layer.setEnabled(false);
+    layer.setGround((x, z, out) => { asked += 1; lawn(x, z, out); });
     layer.setFocus(10, 10);
-    layer.fill(Infinity);
+    layer.look(cameraAt(10, 7, 10), 1);
+    layer.plant(Infinity);
     expect(asked).toBe(0);
-    expect(layer.group.visible).toBe(false);
+    expect(layer.mesh.visible).toBe(false);
     layer.setEnabled(true);
-    layer.fill(Infinity);
-    expect(asked).toBe(layer.field.size * layer.field.size);
-    expect(layer.group.visible).toBe(true);
+    layer.plant(Infinity);
+    expect(asked).toBeGreaterThan(0);
+    layer.setEnabled(false);
+    expect(layer.mesh.visible).toBe(false);
     layer.dispose();
   });
 });

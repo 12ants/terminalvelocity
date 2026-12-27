@@ -120,8 +120,7 @@ import { createBodySilhouettes, type SilhouetteRenderer } from '@/world/props/bo
 import { matchStorefrontsJob, type StorefrontMatch } from '@/world/buildings/storefrontFrontage';
 import { placeDoorway } from '@/world/places/placeLayout';
 import { mappedTrees, scatterTrees, treeFormOf, undergrowthAt, type Bush, type TreePlacement } from '@/world/terrain/vegetation';
-import type { GrassGround } from '@/world/terrain/grassField';
-import { buildGrassGroundJob } from '@/world/terrain/grassGround';
+import { buildGrassGroundJob, type GrassGround } from '@/world/terrain/grassGround';
 import { createGrassLayer } from '@/world/terrain/grassTufts';
 import { setWindTime } from '@/world/render/wind';
 import { buildCrownIndex, type CrownIndex } from '@/world/terrain/treeCrowns';
@@ -347,8 +346,8 @@ import {
   createBusStopInstances,
   createMailboxInstances,
   createObjectInstances,
-  GRASS_FILL_BUSY_MS,
-  GRASS_FILL_MS,
+  GRASS_PLANT_BUSY_MS,
+  GRASS_PLANT_MS,
   TREES_PER_YIELD,
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
@@ -798,6 +797,8 @@ export interface ThreeWorld {
    * sized just past the camera's far plane/fog, not the whole world, so they must
    * track the camera or the ground disappears once it drives away from the origin. */
   setAnchor(x: number, z: number): void;
+  /** Whether the player walks: the grass stands round a walker only. */
+  setOnFoot(onFoot: boolean): void;
   /** How fast the anchor moves over the ground, metres a second: a faster player's street
    * layer is built further ahead of them (STREET_LEAD_SECONDS). */
   setTravelSpeed(metresPerSecond: number): void;
@@ -1814,7 +1815,7 @@ export function createThreeWorld(
     const inner = effective.propDistance - LOD_FADE_BAND - LOD_INSTANCE_REACH;
     const view = viewWatch.look(camera, fogOpaqueDepth(scene.fog as THREE.Fog | THREE.FogExp2 | null));
     const gathered = farTrees.update(farTreeSources(), viewWatch, view, anchorX, anchorZ, inner, treesTaken);
-    grass.cull(camera);
+    grass.look(camera, effective.grassReach);
     // Last: what is above has said which meshes are drawn at all.
     // Without a canvas (a test's stand-in renderer) nothing is too small to draw.
     const lines = (renderer as THREE.WebGLRenderer | null)?.getRenderTarget?.()?.height ?? renderer?.domElement?.height ?? Infinity;
@@ -1958,8 +1959,8 @@ export function createThreeWorld(
   propCellGroup.name = 'world:prop-cells';
   markStaticShadowCaster(propCellGroup);
   scene.add(propCellGroup);
-  /** The blades round the player: outside every rebuild like the skyline, since what they
-   * stand on is a grid that follows the player, not a build (grassTufts.ts). */
+  /** The blades round the camera: outside every rebuild like the skyline, since they are
+   * planted as it moves, not by a build (grassTufts.ts). */
   const grass = createGrassLayer(lampPoolUniforms);
   grass.setEnabled(effective.grassBlades);
   /** Whether a build has handed the grass to the shader warm-up yet. */
@@ -5208,8 +5209,9 @@ export function createThreeWorld(
       for (let index = 0; index < nearbyParks.length; index += 1) {
         const whole = nearbyParks[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
-        // Gusts roll across a meadow only with the grass blowing in them.
-        const surface = effective.grassBlades ? surfacePatternFor(whole.kind, whole.cover) : stillSurface(surfacePatternFor(whole.kind, whole.cover));
+        // Gusts roll across a meadow only with the grass blowing in them, and only on High: they
+        // cost every pixel of it a texture read, and the blades show the wind close to.
+        const surface = effective.meadowGusts ? surfacePatternFor(whole.kind, whole.cover) : stillSurface(surfacePatternFor(whole.kind, whole.cover));
         const surfaceFrame = effective.surfacePatterns ? surfaceFrameFor(whole.rings[0] ?? [], surface) : null;
         // What is left of it outside the cuttings; itself, where none crosses it.
         // In outlines with no holes: a park's mound is built from its outline alone.
@@ -6735,7 +6737,7 @@ export function createThreeWorld(
       }
       // Compiled with the first build that has it on, which the switch turning it on
       // starts, rather than on the frame it is first drawn.
-      if (effective.grassBlades && !grassWarmed) yield* warmShadersJob([grass.group]);
+      if (effective.grassBlades && !grassWarmed) yield* warmShadersJob([grass.mesh]);
       if (previewStaging !== staging) yield* uploadStagedJob(staging.target);
 
       let kept: THREE.Object3D[] = [];
@@ -6763,7 +6765,7 @@ export function createThreeWorld(
       if (street) adoptStreet(street);
       streetContext = context;
       grass.setGround(context.grassGround);
-      if (!grass.group.parent) scene.add(grass.group);
+      if (!grass.mesh.parent) scene.add(grass.mesh);
       if (effective.grassBlades && shaderWarmup) grassWarmed = true;
       note('build', () => `full rebuild swapped in: ${jobTiming()}; ${builtCounts.roads} roads, `
         + `${builtCounts.parks} parks, ${builtCounts.water} water, `
@@ -7016,7 +7018,7 @@ export function createThreeWorld(
       // The grass first, and a small share: what it works out is the ground under the
       // player's feet, and at a run it is a strip of texels a frame.
       const building = scheduler.isBusy() || queuedData !== null;
-      grass.fill(Math.min(building ? GRASS_FILL_BUSY_MS : GRASS_FILL_MS, budget));
+      grass.plant(Math.min(building ? GRASS_PLANT_BUSY_MS : GRASS_PLANT_MS, budget));
       // Reserve the scheduler's share up front when a build is active so a forced
       // collider-reach skyline cell cannot overrun the deadline and starve an in-flight
       // buildings or street job down to one slice per frame, while still letting missing
@@ -7159,6 +7161,9 @@ export function createThreeWorld(
       syncPropLodFade();
       grass.setFocus(x, z);
       for (const object of groundAnchored) object.position.set(x, object.position.y, z);
+    },
+    setOnFoot(onFoot) {
+      grass.setOnFoot(onFoot);
     },
     setTravelSpeed(metresPerSecond) {
       travelSpeed = Number.isFinite(metresPerSecond) ? Math.max(0, metresPerSecond) : 0;

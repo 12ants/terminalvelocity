@@ -25,7 +25,7 @@ const MATTE_METALNESS = 0.3;
 /** What the reflected sky gave such a surface, as shares of the light that already falls on
  * it from all round: on its own, and by its colour. Without it black awnings went to nothing
  * and the ground was a twentieth darker. */
-const MATTE_SKY = { gloss: 0.04, diffuse: 0.05 } as const;
+export const MATTE_SKY = { gloss: 0.04, diffuse: 0.05 } as const;
 
 const MATTE_PARS = `
 uniform float uMatteShading;

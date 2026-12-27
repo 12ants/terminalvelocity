@@ -99,9 +99,8 @@ export interface RenderOptions {
   resolution: ResolutionScale;
   /** Changing it rebuilds nothing: the runtime hands it to the post pass alone. */
   antialias: Antialiasing;
-  /** Grass blades round the player in the wind, and the wind's gusts across a meadow
-   * (terrain/grassTufts.ts). Switched off for now (GRASS_AVAILABLE): no setting shows it and
-   * a stored one is read as off. */
+  /** Grass blades round the camera in the wind (terrain/grassTufts.ts). On by default since
+   * 2026-12-27; none at the performance tier's simple lighting. */
   grass: boolean;
   /** The patches, stripes and plots over the bare ground and the landuse
    * (terrain/surfacePattern.ts). On by default, on every tier: without them a lawn, a field
@@ -137,10 +136,6 @@ celShaded: boolean;
    * worldGeneration.ts. */
   world: WorldGeneration;
 }
-
-/** Whether the grass can be had at all. Off for now: the setting is hidden and a stored one
- * is read as off; the layer and its tests stay, so it comes back by turning this on. */
-export const GRASS_AVAILABLE = false;
 
 /** What pressing a quality tier sets. Anything changed afterwards makes the settings Custom
  * (matchesQualityPreset) until a tier is pressed again. The PS2 look, the street lights and
@@ -205,7 +200,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   quality: 'balanced', autoQuality: false, steadyFrames: true, ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
-  grass: false, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
+  grass: true, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
   postEffects: { ...DEFAULT_POST_EFFECTS },
   terrain: { ...DEFAULT_GROUND },
@@ -267,7 +262,6 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
     if ((CHOICES[key] as readonly unknown[]).includes(value)) (options as unknown as Record<string, unknown>)[key] = value;
   };
   for (const key of Object.keys(CHOICES) as Array<keyof typeof CHOICES>) pick(key);
-  if (!GRASS_AVAILABLE) options.grass = false;
   options.postEffects = normalizePostEffects(input.postEffects);
   options.terrain = normalizeTerrainSettings(input.terrain, DEFAULT_GROUND);
   options.world = normalizeWorldGeneration(input.world);
@@ -306,8 +300,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   2026-12-25), so all three are read as on, today's default. The grade stays as stored.
  * - Before 13: Balanced modelled the artworks Detailed (until 2026-12-27), so a Balanced
  *   payload stored with that is read as Simple, the tier's since.
+ * - Before 14: there was no grass to be had (until 2026-12-27), so every payload says off,
+ *   and is read as on, today's default.
  */
-export const RENDER_OPTIONS_REVISION = 13;
+export const RENDER_OPTIONS_REVISION = 14;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -351,6 +347,7 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     }
     if (revision < 11) options.autoQuality = DEFAULT_RENDER_OPTIONS.autoQuality;
     if (revision < 12) options.postEffects = { ...DEFAULT_POST_EFFECTS, grade: options.postEffects.grade };
+    if (revision < 14) options.grass = DEFAULT_RENDER_OPTIONS.grass;
     return options;
   } catch {
     return { ...DEFAULT_RENDER_OPTIONS };
@@ -608,9 +605,12 @@ export interface EffectiveRenderQuality {
   lampLightTexel: number;
   /** The patches, stripes and plots over the ground and landuse (terrain/surfacePattern.ts). */
   surfacePatterns: boolean;
-  /** The grass blades round the player, in the wind, and the gusts across a meadow
-   * (terrain/grassTufts.ts, SurfacePattern.sway). */
+  /** The grass blades round the player, in the wind (terrain/grassTufts.ts). */
   grassBlades: boolean;
+  /** How far out they are drawn, 1 for all of their reach. */
+  grassReach: number;
+  /** The wind's gusts across a meadow's colour (SurfacePattern.sway). */
+  meadowGusts: boolean;
   /** Lambert in place of the physically based shading on the ground, the landuse and the
    * pavements (worldMaterials.ts' groundSurfaceMaterial): the largest surfaces on screen,
    * all but rough and unlit by anything but the sun, the sky and the lamps, where PBR's
@@ -623,6 +623,9 @@ export interface EffectiveRenderQuality {
   /** Whether to use cell-shaded (toon) lighting. */
   celShaded: boolean;
 }
+
+/** The least of the grass's reach: a step or two round the player at the lowest quality. */
+const MIN_GRASS_REACH = 0.6;
 
 export function resolveEffectiveRenderQuality(
   options: RenderOptions,
@@ -681,9 +684,12 @@ export function resolveEffectiveRenderQuality(
     // only tints the diffuse colour, which the Lambert ground has as well, and with it off
     // the default tier drew every lawn as one flat colour.
     surfacePatterns: options.groundPatterns,
-    // Not scaled by the budget either: two draws whose cost is their vertices, a fixed
-    // count, and a frame budget dipping would only make the grass round the player blink.
     grassBlades: options.grass && full,
+    // Scaled by the budget: nothing is built again for it, and the blades that go do so by
+    // shrinking into the ground.
+    grassReach: Math.max(MIN_GRASS_REACH, scale),
+    // Built into the ground, so not the budget's.
+    meadowGusts: options.grass && full && options.quality === 'high',
     // Not scaled by the budget: a change of material is a rebuild of the whole ground.
     simpleLighting: !full,
     propDensity: PROP_DENSITY[options.propDensity],

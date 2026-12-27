@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import type { GrassGround, GrassSample } from '@/world/terrain/grassField';
-import { buildGrassGroundJob, type GrassGroundInputs } from '@/world/terrain/grassGround';
+import { buildGrassGroundJob, type GrassGround, type GrassGroundInputs, type GrassSample } from '@/world/terrain/grassGround';
 import { LAWN_TUFTS, surfacePatternFor } from '@/world/terrain/surfacePattern';
 import type { LocalPoint, WorldArea } from '@/world/types';
 

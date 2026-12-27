@@ -89,13 +89,14 @@ export function createObjectInstances(data: WorldData, groundAt: (x: number, z: 
  * had driven most of that way.
  */
 export const ANCHOR_DRIFT = 520;
-/** What of a frame the grass round the player is given to work out its field: a
+/** What of a frame the grass round the camera is given to be planted in: a
  * millisecond while nothing is building, which keeps up with a car, and a fifth of one while
- * something is, which keeps up with a runner. A texel is about 5 µs. Given its millisecond
+ * something is, which keeps up with a runner. A question to the
+ * ground is about 5 µs. Given its millisecond
  * out of a build's four, it held up the street layer a slow machine was waiting on by a
  * quarter (54 s against 70 under SwiftShader at the rail spot of e2e/tunnels.spec.ts). */
-export const GRASS_FILL_MS = 1;
-export const GRASS_FILL_BUSY_MS = 0.2;
+export const GRASS_PLANT_MS = 1;
+export const GRASS_PLANT_BUSY_MS = 0.2;
 
 /** Trees added to the pavement-occupancy index, or asked whether they stand clear of it,
  * between two yields: about a millisecond's worth of either. */

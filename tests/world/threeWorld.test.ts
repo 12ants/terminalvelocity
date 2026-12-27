@@ -622,7 +622,7 @@ describe('Three.js world geometry', () => {
       world.dispose();
     });
 
-    it('grows grass round the player from what the build laid when asked for, bends it with the clock, and grows none by default', () => {
+    it('grows grass round the camera on what the build laid, bends it with the clock, and grows none with it off', async () => {
       const data = worldData('maplibre');
       data.parks.push({ id: 'meadow', kind: 'grass', cover: 'meadow', rings: [[{ x: -40, z: -40 }, { x: 40, z: -40 }, { x: 40, z: 40 }, { x: -40, z: 40 }]] });
       data.roads.push({ id: 'lane', kind: 'residential', width: 6, points: [{ x: 10, z: -60 }, { x: 10, z: 60 }] });
@@ -637,9 +637,10 @@ describe('Three.js world geometry', () => {
         return meadow.geometry.getAttribute(SURFACE_GROWTH_ATTRIBUTE).getZ(meadow.geometry.index ? meadow.geometry.index.getX(face * 3) : face * 3);
       };
 
-      // By default: no blades, and no gusts across the meadow either.
+      // Switched off: no blades, and no gusts across the meadow either.
       const plain = new THREE.Scene();
       const without = createThreeWorld(plain);
+      without.setRenderOptions({ ...TEST_RENDER_OPTIONS, grass: false });
       without.replace(data);
       without.setAnchor(0, 0);
       for (let frame = 0; frame < 30; frame += 1) without.pump(16);
@@ -652,47 +653,43 @@ describe('Three.js world geometry', () => {
       world.setRenderOptions({ ...TEST_RENDER_OPTIONS, grass: true });
       world.replace(data);
       world.setAnchor(0, 0);
+      // At the edge of the lane through the meadow, the camera behind.
+      world.setAnchor(13, 0);
+      const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2500);
+      const draw = (y: number) => {
+        camera.position.set(13, y, 5);
+        camera.updateMatrixWorld();
+        scene.onBeforeRender(null as never, scene, camera, null as never, null as never, null as never);
+      };
+      draw(2);
       for (let frame = 0; frame < 300; frame += 1) world.pump(16);
-      const grass = scene.getObjectByName('world:grass');
-      expect(grass?.visible).toBe(true);
-      expect(meadowSway(scene)).toBe(surfacePatternFor('meadow').sway);
+      draw(2);
+      await new Promise((done) => { setTimeout(done, 700); });
+      draw(2);
+      const grass = scene.getObjectByName('world:grass') as THREE.Mesh<THREE.InstancedBufferGeometry>;
+      expect(grass.visible).toBe(true);
+      // The meadow's own gusts are High's alone.
+      expect(meadowSway(scene)).toBe(0);
       // Outside every rebuild, like the skyline: a second build keeps the same one.
       world.replace(data);
       expect(scene.getObjectByName('world:grass')).toBe(grass);
 
-      const near = scene.getObjectByName('world:grass:near') as THREE.Mesh;
-      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>' };
-      (near.material as THREE.Material).onBeforeCompile(shader as never, null as never);
-      const field = (shader.uniforms.uGrassField.value as THREE.DataTexture).image.data as Uint16Array;
-      const size = (shader.uniforms.uGrassField.value as THREE.DataTexture).image.width;
-      const tuftAt = (x: number, z: number) => {
-        const column = ((Math.floor(x / 0.5) % size) + size) % size;
-        const row = ((Math.floor(z / 0.5) % size) + size) % size;
-        return THREE.DataUtils.fromHalfFloat(field[(row * size + column) * 4 + 1]);
-      };
-      // The meadow's long grass, and none on the lane through it.
-      expect(tuftAt(-15.2, 3.1)).toBeGreaterThan(surfacePatternFor('meadow').tufts!.height * 0.7);
-      expect(tuftAt(10.1, 3.1)).toBe(0);
+      const roots = grass.geometry.getAttribute('tuftRoot');
+      const tufts = Array.from({ length: grass.geometry.instanceCount }, (_, index) => ({ x: roots.getX(index), z: roots.getZ(index) }));
+      expect(tufts.length).toBeGreaterThan(50);
+      expect(tufts.some(({ x }) => x > 13)).toBe(true);
+      // None on the lane.
+      expect(tufts.some(({ x, z }) => z > -40 && Math.abs(x - 10) < 2.7)).toBe(false);
 
+      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <lights_physical_fragment>\n#include <lights_fragment_end>' };
+      (grass.material as THREE.Material).onBeforeCompile(shader as never, null as never);
       world.setAnimationTime(30);
       const wind = windAt(30);
       expect(shader.uniforms.uWind.value.toArray()).toEqual([wind.direction.x, wind.direction.z, wind.strength, wind.flutter]);
 
-      // Drawn for a camera near the player, not for one high over it.
-      const camera = new THREE.PerspectiveCamera();
-      camera.position.set(0, 2, 5);
-      camera.updateMatrixWorld();
-      scene.onBeforeRender(null as never, scene, camera, null as never, null as never, null as never);
-      expect(grass?.visible).toBe(true);
-      camera.position.set(0, 120, 5);
-      camera.updateMatrixWorld();
-      scene.onBeforeRender(null as never, scene, camera, null as never, null as never, null as never);
-      expect(grass?.visible).toBe(false);
-
-      world.setRenderOptions({ ...applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'), grass: true });
-      expect(grass?.visible).toBe(false);
-      world.dispose();
-      expect(grass?.parent).toBeNull();
+      // Not for a camera high over it.
+      draw(120);
+      expect(grass.visible).toBe(false);
     });
 
     it('lets a buildings layer asked for by a budget change finish, however often the near tier is checked', () => {
@@ -3434,6 +3431,7 @@ describe('Three.js world geometry', () => {
     const world = createThreeWorld(scene);
     const compiled: string[] = [];
     world.setShaderWarmup((object) => compiled.push(object.name));
+    world.setRenderOptions({ ...TEST_RENDER_OPTIONS, grass: false });
     world.replace(worldData('maplibre'));
     expect(compiled).not.toContain('world:grass');
     world.setRenderOptions({ ...TEST_RENDER_OPTIONS, grass: true });

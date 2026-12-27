@@ -13,7 +13,6 @@ import {
   RENDER_QUALITY,
   RETRO_BUILDING_DISTANCE,
   RETRO_SKYLINE_DISTANCE,
-  GRASS_AVAILABLE,
   loadRenderOptions,
   normalizeRenderOptions,
   fogDensityFor,
@@ -194,19 +193,33 @@ describe('render options', () => {
     expect(normalizeRenderOptions({}).groundPatterns).toBe(true);
   });
 
-  it('grows grass only when asked for, which it is not by default, and never at the performance tier', () => {
-    expect(DEFAULT_RENDER_OPTIONS.grass).toBe(false);
-    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 1).grassBlades).toBe(false);
+  it('grows grass by default, nearer in at a low budget, and never at the performance tier', () => {
+    expect(DEFAULT_RENDER_OPTIONS.grass).toBe(true);
+    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 1).grassBlades).toBe(true);
+    expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, grass: false }, 1).grassBlades).toBe(false);
     for (const quality of ['balanced', 'high'] as const) {
       for (const scale of [0, 1]) {
         expect(resolveEffectiveRenderQuality({ ...tier(quality), grass: true }, scale).grassBlades).toBe(true);
       }
     }
     expect(resolveEffectiveRenderQuality({ ...tier('performance'), grass: true }, 1).grassBlades).toBe(false);
-    // Switched off for now: a stored or authored on is read as off, and nothing can turn it on.
-    expect(GRASS_AVAILABLE).toBe(false);
-    expect(normalizeRenderOptions({ grass: true }).grass).toBe(false);
-    expect(normalizeRenderOptions({ grass: 'yes' }).grass).toBe(false);
+    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 1).grassReach).toBe(1);
+    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 0.9).grassReach).toBe(0.9);
+    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 0.35).grassReach).toBe(0.6);
+    // The gusts in the meadow's own colour are High's alone.
+    expect(resolveEffectiveRenderQuality(tier('balanced'), 1).meadowGusts).toBe(false);
+    expect(resolveEffectiveRenderQuality(tier('high'), 1).meadowGusts).toBe(true);
+    expect(resolveEffectiveRenderQuality({ ...tier('high'), grass: false }, 1).meadowGusts).toBe(false);
+    expect(normalizeRenderOptions({ grass: false }).grass).toBe(false);
+    expect(normalizeRenderOptions({ grass: 'yes' }).grass).toBe(true);
+  });
+
+  it('turns the grass on once for whoever stored their options while there was none', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    for (const revision of [undefined, 9, 13]) {
+      expect(loadRenderOptions(stored({ ...DEFAULT_RENDER_OPTIONS, grass: false, revision })).grass).toBe(true);
+    }
+    expect(loadRenderOptions(stored({ ...DEFAULT_RENDER_OPTIONS, grass: false, revision: 14 })).grass).toBe(false);
   });
 
   it('applies user flags and clamps adaptive scale from 0.35 to 1', () => {

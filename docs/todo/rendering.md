@@ -220,15 +220,13 @@ a `logs/` entry.
   - **Stripes and plots follow a smallest enclosing rectangle**, arbitrary for an L-shaped
     golf course; allotment plots are a grid, not the mapped plots.
   - **Trees go by class, not cover**: scrub could have bushes, a meadow taller tufts.
-- Grass blades and wind (2026-11-29, `logs/2026-11-29-grass-blades-and-wind.md`;
-  a setting off by default since `logs/2026-11-29-grass-off-by-default.md`).
-  Open from it:
-  - **Nothing parts the grass**: a body walking through a meadow could push the blades
-    aside; the player's position is already one of its uniforms.
+- Grass (2026-12-27, `logs/2026-12-27-grass-that-costs-what-is-seen.md`). Open from it:
+  - **Not timed on a phone.**
+  - **Only the player parts it**: horses and animals stand in it as it is.
   - **Trees stand still in the wind.** The crowns could sway with the same uniforms.
-  - **The grass follows the player, not the camera**: in the freecam it stays round the body.
-  - **A new street layer asks the whole field again** for its pavements; only the texels
-    near a pavement that came or went need it.
+  - **A new street layer asks every patch again** for its pavements; only those near a pavement
+    that came or went need it.
+  - **A tuft can stand through a bin or a bench**: nothing keeps the grass off props.
 
 - Post effects (2026-12-12, `docs/logs/2026-12-12-post-effects.md`), still open:
   - No measured GPU cost on real hardware yet: only checked under SwiftShader, where the

@@ -84,10 +84,10 @@ const pattern = (patches: number, dry: number, damp: number, clumps: number, ext
 const tufts = (height: number, density: number): SurfaceTufts => ({ height, density });
 
 /** The blades of a lawn, wherever a surface's lawn patches are (SurfacePattern.lawn). */
-export const LAWN_TUFTS: SurfaceTufts = tufts(0.1, 1);
+export const LAWN_TUFTS: SurfaceTufts = tufts(0.15, 1);
 
 /** Mown grass: kept subtle so parks sit cleanly within the surrounding ground. */
-const MOWN = pattern(0.07, 0.14, 0.03, 0.05, { flecks: 0.002, tufts: tufts(0.1, 0.9) });
+const MOWN = pattern(0.07, 0.14, 0.03, 0.05, { flecks: 0.002, tufts: tufts(0.16, 0.9) });
 /** Grass the map says nothing more about: a verge, a bank, a strip between blocks. */
 const ROUGH = pattern(0.09, 0.25, 0.05, 0.07, { flecks: 0.004, tufts: tufts(0.18, 1), sway: 0.5 });
 const LONG_GRASS = pattern(0.1, 0.3, 0.05, 0.08, { flecks: 0.015, tufts: tufts(0.36, 1), sway: 1 });
@@ -104,18 +104,18 @@ const WORN = pattern(0.07, 0.22, 0.04, 0.04, { lawn: 0.16, tufts: tufts(0.12, 0.
 const BUILT = pattern(0.07, 0.16, 0.04, 0.04, { lawn: 0.42 });
 /** Weeds. */
 const WASTE = pattern(0.08, 0.22, 0.07, 0.07, { lawn: 0.14, tufts: tufts(0.26, 0.3), sway: 0.3 });
-const PITCH = pattern(0.03, 0.1, 0, 0.02, { stripes: { amplitude: 0.045, period: 5.5, runs: 'across' }, tufts: tufts(0.05, 0.85) });
+const PITCH = pattern(0.03, 0.1, 0, 0.02, { stripes: { amplitude: 0.045, period: 5.5, runs: 'across' }, tufts: tufts(0.07, 0.85) });
 
 /** By OSM tag where the map gives one (WorldArea.cover), else by class. */
 const SURFACE_PATTERNS: Readonly<Record<string, SurfacePattern>> = {
-  grass: ROUGH, park: MOWN, garden: pattern(0.05, 0.1, 0.02, 0.05, { flecks: 0.012, tufts: tufts(0.1, 0.7) }),
+  grass: ROUGH, park: MOWN, garden: pattern(0.05, 0.1, 0.02, 0.05, { flecks: 0.012, tufts: tufts(0.15, 0.8) }),
   village_green: MOWN, recreation_ground: MOWN,
   meadow: LONG_GRASS, grassland: LONG_GRASS,
   heath: pattern(0.09, 0.22, 0.04, 0.11, { flecks: 0.01, tufts: tufts(0.2, 0.75), sway: 0.6 }),
   flowerbed: pattern(0.04, 0, 0, 0.07, { flecks: 0.12, tufts: tufts(0.12, 0.5) }),
   scrub: BUSHES, shrubbery: BUSHES,
   allotments: pattern(0.04, 0.08, 0, 0.05, { plots: { amplitude: 0.07, length: 9, width: 4.5, bare: 0.22 }, tufts: tufts(0.14, 0.45) }),
-  golf_course: pattern(0.03, 0.06, 0, 0.02, { stripes: { amplitude: 0.03, period: 8, runs: 'across' }, tufts: tufts(0.06, 0.9) }),
+  golf_course: pattern(0.03, 0.06, 0, 0.02, { stripes: { amplitude: 0.03, period: 8, runs: 'across' }, tufts: tufts(0.08, 0.9) }),
   pitch: PITCH,
   stadium: { ...PITCH, stripes: { amplitude: 0.03, period: 5.5, runs: 'across' } },
   playground: WORN, dog_park: WORN, track: pattern(0.02, 0, 0, 0.02),

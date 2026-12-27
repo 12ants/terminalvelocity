@@ -8200,6 +8200,7 @@ function WorldScene({
     // Keep the world anchor on the active player/vehicle even in freecam so flying the
     // free camera does not rebuild buildings, street detail, or streamed chunks around it.
     world.setAnchor(active.position.x, active.position.z);
+    world.setOnFoot(control.mode === 'foot' && !control.seat && !insideBusRef.current);
     world.setTravelSpeed(groundSpeedRef.current.sample(active.position.x, active.position.z, rawDelta));
     // The world reports its builds only while the developer's system log is on.
     const systemLogging = isSystemLogging();

@@ -24,11 +24,12 @@ import {
   lampStrike,
   type LampLightBinding,
 } from '@/world/props/lampLightMap';
-import { CLOUD_SHADOW_UNIFORMS, cloudShadowPars } from './cloudShadow';
-import { MATTE_UNIFORMS } from './matteShading';
+import { CLOUD_SHADOW_GLSL, CLOUD_SHADOW_UNIFORMS, cloudShadowPars } from './cloudShadow';
+import { MATTE_SKY, MATTE_UNIFORMS } from './matteShading';
+import { SHADOW_EDGE_FADE_WIDTH } from './shadowEdgeFade';
 import { SPOT_FACING_GLSL } from './unlitLights';
 import { noiseLatticeUniform } from './noiseLattice';
-import { WET_GLOSS, WET_PARS_GLSL, WET_SURFACE_GLSL, WET_UNIFORMS } from './wetness';
+import { WET_DARKENING, WET_GLOSS, WET_PARS_GLSL, WET_SURFACE_GLSL, WET_UNIFORMS } from './wetness';
 
 export interface SceneLighting {
   /** World-space direction from a surface toward the key light (normalized). That is
@@ -342,6 +343,82 @@ export function withLampPools<T extends THREE.MeshStandardMaterial | THREE.MeshL
   material.userData[LAMP_POOL_UNIFORMS_KEY] = uniforms;
   return material;
 }
+
+const SUN_SHADOW_GLSL = `
+    #if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+    if ( receiveShadow ) {
+      vec4 shade = directionalShadowMatrix[ i ] * vec4( at + vec3( 0.0, directionalLightShadows[ i ].shadowNormalBias, 0.0 ), 1.0 );
+      shade.xyz /= shade.w;
+      vec2 edge = min( shade.xy, 1.0 - shade.xy );
+      if ( min( edge.x, edge.y ) > 0.0 && shade.z <= 1.0 ) {
+        // One tap of the four a filtered read takes, where a pixel's shadow takes twenty: what is
+        // lit this way is a few pixels wide.
+        sun *= mix( 1.0, texture( directionalShadowMap[ i ], vec3( shade.xy, shade.z + directionalLightShadows[ i ].shadowBias ) ),
+          directionalLightShadows[ i ].shadowIntensity * smoothstep( 0.0, ${glslFloat(SHADOW_EDGE_FADE_WIDTH)}, min( edge.x, edge.y ) ) );
+      }
+    }
+    #endif`;
+
+/**
+ * The light level ground takes, for a vertex shader: `groundLight(at, tint)`, what a matte
+ * surface of colour `tint` facing straight up at `at` sends to the eye.
+ *
+ * For things too many and too small to be lit a pixel at a time, which stand on the ground and
+ * have to match it (grass blades: nine tenths of what they cost a frame was lighting them as
+ * the ground is, over again for every pixel and the three beside it that a thin triangle
+ * shades). The same sums as withLampPools' on a matte surface (matteShading.ts): the sun with
+ * its shadow map and the clouds, the headlights, the sky, the lamps' pools and the wet.
+ *
+ * Goes after three's shadowmap_pars_vertex. GROUND_LIGHT_UNIFORMS and a lamp set go with it.
+ */
+export const GROUND_LIGHT_VERTEX_GLSL = `
+#include <lights_pars_begin>
+#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS > 0
+  uniform sampler2DShadow directionalShadowMap[ NUM_DIR_LIGHT_SHADOWS ];
+#endif
+${LAMP_LIGHT_PARS_GLSL}${CLOUD_SHADOW_GLSL}${SPOT_FACING_GLSL}
+  uniform float uWetness;
+
+  vec3 groundLight( vec3 at, vec3 tint ) {
+    vec3 up = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
+    vec3 seen = ( viewMatrix * vec4( at, 1.0 ) ).xyz;
+    vec3 direct = vec3( 0.0 );
+    #if NUM_DIR_LIGHTS > 0
+    vec3 sun;
+    #pragma unroll_loop_start
+    for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+    sun = directionalLights[ i ].color * saturate( dot( up, directionalLights[ i ].direction ) ) * cloudSunlight( at );${SUN_SHADOW_GLSL}
+    direct += sun;
+    }
+    #pragma unroll_loop_end
+    #endif
+    #if NUM_SPOT_LIGHTS > 0
+    IncidentLight beam;
+    #pragma unroll_loop_start
+    for ( int i = 0; i < NUM_SPOT_LIGHTS; i ++ ) {
+    if ( spotLights[ i ].color != vec3( 0.0 ) ) {
+      getSpotLightInfo( spotLights[ i ], seen, beam );
+      direct += beam.color * spotFacing( saturate( dot( up, beam.direction ) ) );
+    }
+    }
+    #pragma unroll_loop_end
+    #endif
+    vec3 sky = getAmbientLightIrradiance( ambientLightColor );
+    #if NUM_HEMI_LIGHTS > 0
+    #pragma unroll_loop_start
+    for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) {
+    sky += getHemisphereLightIrradiance( hemisphereLights[ i ], up );
+    }
+    #pragma unroll_loop_end
+    #endif
+    vec3 soaked = tint * ( 1.0 - uWetness * ${glslFloat(WET_DARKENING)} );
+    direct += lampPoolLight( at, vec3( 0.0, 1.0, 0.0 ) ) * ${glslFloat(LAMP_POOL_GROUND_RESPONSE)};
+    return RECIPROCAL_PI * ( soaked * ( direct + sky ) + sky * ( ${glslFloat(MATTE_SKY.gloss)} + ${glslFloat(MATTE_SKY.diffuse)} * soaked ) );
+  }
+`;
+
+/** What GROUND_LIGHT_VERTEX_GLSL reads besides three's lights and a lamp set. */
+export const GROUND_LIGHT_UNIFORMS = { ...CLOUD_SHADOW_UNIFORMS, uWetness: WET_UNIFORMS.uWetness };
 
 /** How hard the pools hit a body, on the ground's scale (LAMP_POOL_GROUND_RESPONSE). */
 const LAMP_POOL_BODY_RESPONSE = 0.6;

@@ -1,6 +1,6 @@
 /**
- * What grows where, for the grass round the player (grassField.ts): a world build's
- * answer, worked out a texel at a time as the player moves.
+ * What grows where, for the grass round the player (grassPatches.ts): a world build's
+ * answer, asked a point at a time as the player moves.
  *
  * Nothing grows on what is drawn over the ground: a road or a path, the paving, a square,
  * a building, water, or what the caller adds (a cutting's walls, the track, a pavement).
@@ -17,7 +17,6 @@ import { isInAnyWater, isInsideAnyBuilding, isPointOnAnyRoad } from '@/world/roa
 import { boundsOfPoints, createSpatialGrid, type Bounds, type SpatialGrid } from '@/world/spatialGrid';
 import type { WorldArea, WorldBuilding, WorldPlaza, WorldRoad } from '@/world/types';
 import { groundBlendAt, type GroundBlend, type GroundTone } from './groundBlend';
-import type { GrassGround, GrassSample } from './grassField';
 import {
   groundPattern,
   LAWN_TUFTS,
@@ -28,6 +27,20 @@ import {
   type SurfaceNoise,
   type SurfacePattern,
 } from './surfacePattern';
+
+export interface GrassSample {
+  /** The ground's height, metres. */
+  height: number;
+  /** Metres, how tall the tufts stand here; 0 where nothing grows. */
+  tuft: number;
+  /** Share of the tufts' places with one standing in it, 0..1. */
+  density: number;
+  /** The tufts' colour, linear: the ground's under them. */
+  color: THREE.Color;
+}
+
+/** What grows at (x, z), written into `out`. */
+export type GrassGround = (x: number, z: number, out: GrassSample) => void;
 
 export interface GrassGroundInputs {
   /** The landuse drawn. */
