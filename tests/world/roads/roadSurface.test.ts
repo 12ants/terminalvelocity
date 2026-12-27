@@ -150,19 +150,6 @@ describe('planRoadSurface', () => {
     for (const z of [57, 60, 63]) expect(pointInPolygons(sidewalk, 68, z)).toBe(false);
   });
 
-  it('takes a wedge out of the carriageway and gives it to the sidewalk beside', () => {
-    // From 1.6 m at the joint to nothing 20 m back along the south kerb.
-    const wedge: SurfaceWay = { points: [{ x: 64, z: 56.8 }, { x: 44, z: 56 }], halfWidth: 0.85, endHalfWidth: 0.05, layer: 'narrow', pavement: 0 };
-    const plan = planRoadSurface([street4([{ x: 14, z: 60 }, { x: 114, z: 60 }]), wedge]);
-    const sidewalk = planTileSidewalk(plan.tiles[0]);
-    expect(onCarriageway(plan, 63, 57.2)).toBe(false);
-    expect(pointInPolygons(sidewalk, 63, 57.2)).toBe(true);
-    // Half as far in half way along, and the other kerb where it was.
-    expect(onCarriageway(plan, 54, 57.2)).toBe(true);
-    expect(pointInPolygons(sidewalk, 54, 56.5)).toBe(true);
-    expect(onCarriageway(plan, 63, 63.8)).toBe(true);
-  });
-
   it('leaves no scrap of a round end between the cuts of two ramps going different ways', () => {
     // A street ending at x = 64, where two ramps leave it 140 degrees apart: their cuts
     // take the round end's sides and leave a wedge of it dead ahead, between them.

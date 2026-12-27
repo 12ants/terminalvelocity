@@ -70,7 +70,7 @@ export interface SurfaceWays {
    * `raised` is a stretch that stands over its grade somewhere, not one only dug. */
   lifted: Array<{ road: WorldRoad; points: LocalPoint[]; raised: boolean }>;
   /** Where a street on the ground runs on into a raised stretch: the stretch's points from
-   * that joint on, half its road's width (deckKerbs.ts) and the road. */
+   * that joint on, half its road's width and the road. */
   landings: Array<{ points: LocalPoint[]; halfWidth: number; road?: WorldRoad }>;
 }
 

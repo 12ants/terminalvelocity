@@ -24,7 +24,6 @@ import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type Surf
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { cuttingWalksJob } from '@/world/roads/cuttingWalks';
 import { approachPavementsJob } from '@/world/roads/approachPavements';
-import { deckKerbsJob } from '@/world/roads/deckKerbs';
 import { pavementTapersJob } from '@/world/roads/pavementTapers';
 import { createStairMesh, isGroundFlight, stairFooting, stairTreadsJob, type StairFooting } from '@/world/roads/stairways';
 import { mergedTriangles, surfaceGeometry, tileTrianglesJob, type SurfaceGround, type SurfaceTriangles } from '@/world/roads/roadSurfaceMesh';
@@ -4459,6 +4458,7 @@ export function createThreeWorld(
         lifted.filter(({ raised }) => raised),
         takesDeckSidewalk,
         (points) => !!density && points.some((point) => densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY),
+        landings.map(({ points }) => points[0]),
       );
       // And down on the ground the street goes on with one, until it joins another.
       const surfaceWays = yield* approachPavementsJob(landings.filter(({ road }) => !!road && walkedOn.has(road)), groundWays);
@@ -4533,14 +4533,15 @@ export function createThreeWorld(
       yield;
       const onGroundRoad = nearWays(surfaceWays, carriagewayReach);
       yield;
+      const onGroundPavement = nearWays(surfaceWays, (way) => (way.pavement > 0 && carriagewayReach(way) !== null ? way.halfWidth + way.pavement : null));
+      yield;
       const deckSheets = yield* planDeckSheetsJob(deckWays, {
         footways,
         cache: deckSheetCache,
         roadAt: onGroundRoad,
+        pavedAt: onGroundPavement,
         slopeAt: (x, z) => !density || densityAt(density, x, z) < PAVEMENT_MIN_DENSITY || onGroundRoad(x, z),
       });
-      // The street's own kerbs, closed in to meet the sidewalks the decks were given.
-      const kerbWedges = yield* deckKerbsJob(landings, deckSheets, surfaceWays);
       const pavementTapers = yield* pavementTapersJob(surfaceWays);
       for (const sheet of deckSheets) if (sheet.sidewalk) deckSidewalks.push(sheet.sidewalk);
       for (const sheet of deckSheets) paintSlopes(sheet, onGroundRoad);
@@ -4609,7 +4610,7 @@ export function createThreeWorld(
       yield;
       // Begun here and finished where the surface is drawn, below: in between, the workers
       // plan its tiles while this thread draws the platforms, steps and decks.
-      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...kerbWedges, ...pavementTapers, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
+      const surfacePlanning = yield* beginRoadSurfacePlanJob([...surfaceWays, ...pavementTapers, ...doorPaving, ...mouths, ...crossings.map(({ place }) => crossingWalkLine(place))], { cache: surfaceTileCache, bake: surfaceBake, areas: squares, offload: surfaceOffload });
       staging.surfacePlanning = surfacePlanning;
       // While the workers plan it.
       yield* plantTrees();

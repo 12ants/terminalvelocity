@@ -13,11 +13,14 @@ rule holds everywhere. A place that looks wrong gets a better rule, not an excep
 | A railing is open where another road or street carries on at its height, and nowhere else. It slopes down to each end. | `carriesOnPastRailing`, `meetsGroundRoad`, `endsLowered` |
 | **A bridge is walked on or it is not.** A street is; a motorway, a trunk road, a slip road and a driveway are not. | `takesDeckSidewalk` in `roads/pavements.ts` |
 | A walked bridge has its pavement from one end to the other, ramps included, if houses stand along any piece of it, or of its other carriageway. | `roads/walkableDecks.ts` |
+| **The whole way or not at all.** A street's deck that runs on as a trunk road or a slip road has no pavement, back to where another street with one leaves it or it is on the ground. | `leadingOn` in `roads/walkableDecks.ts` |
+| **A deck's pavement lies beside its lanes, as on the ground.** It is 2 m wide and the deck is that much wider for it, so the kerb runs on in line from the street and the lanes keep their width. | `sidewalkBandJob` in `roads/bridgeDecks.ts` |
+| It is walked onto from the street's own: it begins square there, with no railing across. | `onPavement`, `walkedOnto` in `roads/bridgeDecks.ts` |
 | **A bridge's pavement joins a pavement on the ground.** From where it lands there is one by the shortest way along the streets to the nearest that has one already, on each side of the bridge; with none within 250 m, to the first corner. | `roads/approachPavements.ts` |
 | It follows the outside of the whole bridge, round the corner between two decks that join, and across no lanes. | `joiningStrips` in `roads/bridgeDecks.ts` |
-| Where the deck's kerb and the street's are not in line, the street's closes in to it, over 1.6 m where a side street leaves no more room. | `roads/deckKerbs.ts` |
+| Another deck beside it takes it away only where it leaves less than 2.6 m of room. | `SIDEWALK_ROOM` in `roads/bridgeDecks.ts` |
 | It has none on the inside, between the two one-way carriageways of one bridge. | `insidesOf` in `roads/bridgeDecks.ts` |
-| Where a pavement has to begin or end part way along a deck its kerb comes in at a slant over 9 m, or a third of its length if that is less. | `sidewalkTapers` in `roads/bridgeDecks.ts` |
+| Where a pavement has to begin or end part way along a deck its back edge comes out from the kerb at a slant over 9 m, or a third of its length if that is less. | `sidewalkTapers` in `roads/bridgeDecks.ts` |
 | A hole in a deck under 60 m² that is nearly round is paved, not railed. | `DECK_SCRAP` in `roads/bridgeDecks.ts` |
 | **Railings are of metal**: a tall one with a handrail and two rails wherever people walk, in one of three paints a bridge, and a guardrail on motorways and trunk roads. No concrete. | `railingLookFor` in `roads/bridgeRailings.ts`, `roads/railingMeshes.ts` |
 | A railing goes straight past a tooth in a deck's outline (under 3 m round and back to where it left), and a cutting's railing ends where its wall runs out under a junction's asphalt, unless the drop there is over 1.5 m. | `withoutKnots`, `offTheAsphalt` in `roads/tunnelGeometry.ts` |
@@ -37,5 +40,6 @@ To check them: `scripts/road-survey.mjs` drives every road in 40 places and list
 leans and ledges. The numbers behind each rule are in
 [the first log](../logs/2026-12-27-roads-that-come-together.md),
 [the one about pavements](../logs/2026-12-27-pavements-that-lead-somewhere.md),
-[the one about town bridges](../logs/2026-12-27-streets-level-over-the-ones-below.md) and
-[the one about houses in the way](../logs/2026-12-27-bridges-through-low-houses.md).
+[the one about town bridges](../logs/2026-12-27-streets-level-over-the-ones-below.md),
+[the one about houses in the way](../logs/2026-12-27-bridges-through-low-houses.md) and
+[the one about sidewalks the whole way](../logs/2026-12-27-sidewalks-the-whole-way-over.md).

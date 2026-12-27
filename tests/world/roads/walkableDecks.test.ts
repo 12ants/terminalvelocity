@@ -9,7 +9,7 @@ const stretch = (id: string, from: number, to: number, kind = 'residential'): Ra
 const walked = (road: RaisedStretch['road']) => road.kind !== 'motorway';
 /** Houses stand west of x = 0. */
 const builtUp = (points: ReadonlyArray<{ x: number }>) => points.some(({ x }) => x < 0);
-const ids = (stretches: RaisedStretch[]) => [...walkableStretches(stretches, walked, builtUp).keys()].map((road) => road.id).sort();
+const ids = (stretches: RaisedStretch[], landed: number[] = []) => [...walkableStretches(stretches, walked, builtUp, landed.map((x) => ({ x, z: 0 }))).keys()].map((road) => road.id).sort();
 
 describe('walkableStretches', () => {
   it('gives a whole bridge a pavement where any piece of it has houses beside it', () => {
@@ -35,8 +35,23 @@ describe('walkableStretches', () => {
     expect(ids([out, half('away', 90, 10, 60)])).toEqual(['out']);
   });
 
-  it('gives none to a road nobody walks along, and does not carry one across it', () => {
-    expect(ids([stretch('town', -20, 40), stretch('motorway', 40, 100, 'motorway'), stretch('far', 100, 140)])).toEqual(['town']);
+  it('gives none to a street\'s deck that runs on as a road nobody walks along, back to the ground', () => {
+    const ramp = [stretch('foot', -40, -20), stretch('town', -20, 40)];
+    const motorway = stretch('motorway', 40, 100, 'motorway');
+    expect(ids(ramp, [-40])).toEqual(['foot', 'town']);
+    expect(ids([...ramp, motorway], [-40])).toEqual([]);
+    // Nor to one that ends on the middle of such a road's deck.
+    const across = { ...motorway, points: [{ x: 40, z: -50 }, { x: 40, z: 0 }, { x: 40, z: 50 }] };
+    expect(ids([...ramp, across], [-40])).toEqual([]);
+  });
+
+  it('keeps one that is on the ground where such a road begins, or goes on as another street', () => {
+    const town = stretch('town', -20, 40);
+    const motorway = stretch('motorway', 40, 100, 'motorway');
+    expect(ids([town, motorway], [-20, 40])).toEqual(['town']);
+    expect(ids([town, motorway, stretch('street', 40, 120)], [-20, 120])).toEqual(['street', 'town']);
+    // That other street has to lead somewhere itself.
+    expect(ids([town, motorway, stretch('street', 40, 120), stretch('ramp', 120, 160, 'motorway')], [-20])).toEqual([]);
   });
 
   it('keeps every raised stretch of one road', () => {
