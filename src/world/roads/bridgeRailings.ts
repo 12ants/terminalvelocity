@@ -247,36 +247,49 @@ function* smoothRunJob<T extends { x: number; y: number; z: number }>(line: read
   for (let index = 1; index < walked.length; index += 1) {
     along.push(along[index - 1] + hypot2(walked[index].x - walked[index - 1].x, walked[index].z - walked[index - 1].z));
   }
-  /** Unit direction of each step of the walk, the step ending at that index. */
-  const heading: Array<[number, number, number]> = [[0, 0, 0]];
+  // The walk's places as plain numbers: read off the points themselves, whose fields differ
+  // from one railing to the next, each number read was a small object thrown away, a ninth of
+  // all the memory a drive through the city went through (2026-12-27).
+  const xs = new Float64Array(walked.length);
+  const ys = new Float64Array(walked.length);
+  const zs = new Float64Array(walked.length);
+  for (let index = 0; index < walked.length; index += 1) {
+    const point = walked[index];
+    xs[index] = point.x;
+    ys[index] = point.y;
+    zs[index] = point.z;
+  }
+  /** Unit direction of each step of the walk, the step ending at that index: x, y, z each. */
+  const heading = new Float64Array(walked.length * 3);
   for (let index = 1; index < walked.length; index += 1) {
-    const dx = walked[index].x - walked[index - 1].x;
-    const dy = walked[index].y - walked[index - 1].y;
-    const dz = walked[index].z - walked[index - 1].z;
+    const dx = xs[index] - xs[index - 1];
+    const dy = ys[index] - ys[index - 1];
+    const dz = zs[index] - zs[index - 1];
     const length = hypot3(dx, dy, dz) || 1;
-    heading.push([dx / length, dy / length, dz / length]);
+    heading[index * 3] = dx / length;
+    heading[index * 3 + 1] = dy / length;
+    heading[index * 3 + 2] = dz / length;
   }
   const cosTurn = Math.cos(SECTION_TURN);
   /** Whether the line turns by no more than SECTION_TURN between its step into `from` and
    * its step into `to`: then a section along it turns no more than that from the next. */
   const straight = (from: number, to: number) => {
-    const [ax, ay, az] = heading[from + 1];
-    const [bx, by, bz] = heading[to];
-    return ax * bx + ay * by + az * bz >= cosTurn;
+    const a = (from + 1) * 3;
+    const b = to * 3;
+    return heading[a] * heading[b] + heading[a + 1] * heading[b + 1] + heading[a + 2] * heading[b + 2] >= cosTurn;
   };
   const sagSq = SECTION_SAG * SECTION_SAG;
   const withinSag = (from: number, to: number) => {
-    const a = walked[from];
-    const b = walked[to];
-    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const ax = xs[from], ay = ys[from], az = zs[from];
+    const dx = xs[to] - ax, dy = ys[to] - ay, dz = zs[to] - az;
     const length2 = dx * dx + dy * dy + dz * dz;
     walkedSinceYield += to - from;
     for (let index = from + 1; index < to; index += 1) {
-      const p = walked[index];
-      const t = length2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / length2)) : 0;
-      const ox = p.x - a.x - dx * t;
-      const oy = p.y - a.y - dy * t;
-      const oz = p.z - a.z - dz * t;
+      const px = xs[index] - ax, py = ys[index] - ay, pz = zs[index] - az;
+      const t = length2 > 1e-12 ? Math.max(0, Math.min(1, (px * dx + py * dy + pz * dz) / length2)) : 0;
+      const ox = px - dx * t;
+      const oy = py - dy * t;
+      const oz = pz - dz * t;
       const distSq = ox * ox + oy * oy + oz * oz;
       if (distSq > sagSq && (distSq - sagSq > 1e-9 || hypot3(ox, oy, oz) > SECTION_SAG)) {
         return false;
@@ -294,12 +307,10 @@ function* smoothRunJob<T extends { x: number; y: number; z: number }>(line: read
    * sections turns: the steps inside a piece only bound it to within a step's own turn. */
   const follows = (piece: number, from: number, to: number) => {
     if (piece < 1) return true;
-    const p = walked[breaks[piece - 1]];
-    const q = walked[breaks[piece]];
-    const a = walked[from];
-    const b = walked[to];
-    const ux = q.x - p.x, uy = q.y - p.y, uz = q.z - p.z;
-    const vx = b.x - a.x, vy = b.y - a.y, vz = b.z - a.z;
+    const p = breaks[piece - 1];
+    const q = breaks[piece];
+    const ux = xs[q] - xs[p], uy = ys[q] - ys[p], uz = zs[q] - zs[p];
+    const vx = xs[to] - xs[from], vy = ys[to] - ys[from], vz = zs[to] - zs[from];
     return ux * vx + uy * vy + uz * vz >= cosTurn * (hypot3(ux, uy, uz) * hypot3(vx, vy, vz));
   };
   const fits = (piece: number, to: number) => {

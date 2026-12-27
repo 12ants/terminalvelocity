@@ -1221,13 +1221,18 @@ export function* planDeckSheetsJob(
     const nearestWays: number[] = [];
     const nearestAlong: number[] = [];
     const nearestAcross: number[] = [];
+    // Counted, not emptied: an array emptied gives its store back, and three new ones for
+    // every height asked for were most of what a height threw away.
+    let found = 0;
     const keepNearest = (way: number, along: number, across: number) => {
       if (!inSheet.has(way)) return;
-      const at = nearestWays.indexOf(way);
-      if (at < 0) {
-        nearestWays.push(way);
-        nearestAlong.push(along);
-        nearestAcross.push(across);
+      let at = 0;
+      while (at < found && nearestWays[at] !== way) at += 1;
+      if (at === found) {
+        nearestWays[at] = way;
+        nearestAlong[at] = along;
+        nearestAcross[at] = across;
+        found += 1;
       } else if (Math.abs(across) < Math.abs(nearestAcross[at])) {
         nearestAlong[at] = along;
         nearestAcross[at] = across;
@@ -1240,13 +1245,11 @@ export function* planDeckSheetsJob(
     const ends = new Map<number, [WayEnd, WayEnd]>();
     for (const way of inSheet) ends.set(way, [wayEnd(ways[way], true), wayEnd(ways[way], false)]);
     return (x: number, z: number): number => {
-      nearestWays.length = 0;
-      nearestAlong.length = 0;
-      nearestAcross.length = 0;
+      found = 0;
       near(x, z, reach + 1, keepNearest, inSheet);
       let total = 0;
       let weights = 0;
-      for (let at = 0; at < nearestWays.length; at += 1) {
+      for (let at = 0; at < found; at += 1) {
         const way = ways[nearestWays[at]];
         const half = way.road.width / 2;
         const across = nearestAcross[at];
