@@ -56,8 +56,8 @@ Part of the [progress folder](README.md).
     road, falling to 4 cm over the ground behind. `PavementIndex.topAt` and the
     pavement occupancy are answered from them.
   - Decks adjoining at one height are one sheet (`bridgeDecks.ts`): one outline, one slab,
-    heights blended across its ways, a railing only on the outline from 1.2 m off the
-    ground and open where a road carries on. Physics stands on the sheet.
+    heights blended across its ways, a railing only on the outline and open where a
+    road carries on ([the rules](road-rules.md)). Physics stands on the sheet.
   - Tiles' outlines, triangles and sidewalks are cached across snapshots. First build at
     the start location 2.44 s (was 1.73 s); a streamed rebuild's street layer 1.03 s (was
     1.98 s).

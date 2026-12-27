@@ -8,6 +8,7 @@ import type { LocalPoint, WorldRoad } from '@/world/types';
 import { roadRibbonFrames, roadEndpointExtension, extendRoadEndpoints, ribbonQuadCut } from '@/world/roads/roadRibbon';
 import {
   BRIDGE_DECK_THICKNESS,
+  DECK_UNDERSIDE_FROM,
   drapeRoadPolyline,
   ROAD_BASE_ELEVATION,
   ROAD_DECK_LIFT,
@@ -280,6 +281,7 @@ function extrudeDeckUnderside(
     underside.push(copyVertex(index * 2, true), copyVertex(index * 2 + 1, true));
   }
   for (let index = 0; index < count - 1; index += 1) {
+    if (thickness[index] + thickness[index + 1] <= 2 * DECK_UNDERSIDE_FROM) continue;
     const a = underside[index * 2], b = underside[index * 2 + 1];
     const c = underside[(index + 1) * 2], d = underside[(index + 1) * 2 + 1];
     indices.push(a, b, d, a, d, c);

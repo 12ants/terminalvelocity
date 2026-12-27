@@ -37,6 +37,7 @@ that one file, so any two of them conflicted.
 | [Procedural generation](procedural-generation.md) | Scatter, rules and world settings. |
 | [World richness](world-richness.md) | The 2026-12-01 and 2026-12-02 passes over props, roofs, waterways and doors. |
 | [Roads, junctions and bridges](rendering-roads.md) | How roads are drawn and stood on. |
+| [Road rules](road-rules.md) | How roads, bridges, kerbs, railings and lamps come together. |
 | [Tunnels and rails](tunnels-and-rails.md) | Drivable tunnels, rail lines, trains. |
 | [Buildings and facades](rendering-buildings.md) | Facades, shopfronts, doorsteps, the skyline. |
 | [Ground, landuse and water](rendering-ground-and-water.md) | Ground patterns, grass, water and swimming. |

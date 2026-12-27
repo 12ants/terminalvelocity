@@ -44,6 +44,9 @@ export interface RailingPart {
   quaternion: THREE.Quaternion;
   /** Zero for a part a look does not have. */
   half: THREE.Vector3;
+  /** How much higher its far end stands than its near one: where a railing comes down to its
+   * end, a part is drawn slanted, with its own ends upright. Collided with as the level box. */
+  rise: number;
 }
 
 /** A section, placed as a prop. */
@@ -114,7 +117,7 @@ function sectionParts(section: RailingSection, look: RailingLook): RailingPart[]
   const toLocal = standing.clone().invert();
   /** A box whose foot is `along` metres down the run from the section's middle, `lift`
    * up the run's own up, `height` tall. */
-  const part = (mesh: string, slot: number, along: number, lift: number, size: THREE.Vector3): RailingPart => {
+  const part = (mesh: string, slot: number, along: number, lift: number, size: THREE.Vector3, rise = 0): RailingPart => {
     const world = foot.clone().addScaledVector(forward, along).addScaledVector(up, lift);
     return {
       mesh,
@@ -122,15 +125,20 @@ function sectionParts(section: RailingSection, look: RailingLook): RailingPart[]
       centre: world.sub(foot).applyQuaternion(toLocal),
       quaternion: local.clone(),
       half: size.clone().multiplyScalar(0.5),
+      rise,
     };
   };
   const share = (t: number) => (section.a.height + (section.b.height - section.a.height) * t) / RAILING_HEIGHT;
+  const climb = share(1) - share(0);
   if (look.style === 'parapet') {
     return [0, 1].map((slot) => {
       const t = (slot + 0.5) / 2;
-      const height = look.height * share(t) + EMBED;
-      return part('world:railings:blocks', slot, (t - 0.5) * length, height / 2 - EMBED,
-        new THREE.Vector3(PARAPET_THICKNESS, height, length / 2 - BLOCK_GAP));
+      const rise = (look.height * climb) / 2;
+      // Slanted, its foot slants with it: sunk far enough that the high end's stays in the deck.
+      const sunk = EMBED + Math.abs(rise) / 2;
+      const height = look.height * share(t) + sunk;
+      return part('world:railings:blocks', slot, (t - 0.5) * length, height / 2 - sunk,
+        new THREE.Vector3(PARAPET_THICKNESS, height, length / 2 - BLOCK_GAP), rise);
     });
   }
   const postHeight = GUARDRAIL_POST_HEIGHT * share(0) + EMBED;
@@ -139,7 +147,7 @@ function sectionParts(section: RailingSection, look: RailingLook): RailingPart[]
     part('world:railings:posts', 0, -length / 2 + GUARDRAIL_POST_SIDE / 2, postHeight / 2 - EMBED,
       new THREE.Vector3(GUARDRAIL_POST_SIDE, postHeight, GUARDRAIL_POST_SIDE)),
     ...BEAM_CENTRES.map((centre, slot) => part('world:railings:beams', slot, 0, centre * beamShare,
-      slot < look.beams ? new THREE.Vector3(BEAM_DEPTH, BEAM_HEIGHT * beamShare, length) : new THREE.Vector3())),
+      slot < look.beams ? new THREE.Vector3(BEAM_DEPTH, BEAM_HEIGHT * beamShare, length) : new THREE.Vector3(), centre * climb)),
   ];
 }
 
@@ -164,6 +172,7 @@ function* batchOfJob(
   const matrix = new THREE.Matrix4();
   const base = new THREE.Matrix4();
   const partMatrix = new THREE.Matrix4();
+  const slant = new THREE.Matrix4();
   const standing = new THREE.Quaternion();
   const at = new THREE.Vector3();
   const scale = new THREE.Vector3();
@@ -183,6 +192,7 @@ function* batchOfJob(
         if (piece.half.lengthSq() > 0) scale.copy(piece.half).multiplyScalar(2);
         else scale.set(0, 0, 0);
         partMatrix.compose(piece.centre, piece.quaternion, scale);
+        if (piece.rise && scale.y > 0) partMatrix.multiply(slant.makeShear(0, 0, 0, 0, 0, piece.rise / scale.y));
         matrix.multiplyMatrices(base, partMatrix);
         mesh.setMatrixAt(index * spec.perItem + piece.slot, matrix);
         if (spec.tinted) mesh.setColorAt(index * spec.perItem + piece.slot, colour.setHex(PARAPET_TONES[item.look.tone]));

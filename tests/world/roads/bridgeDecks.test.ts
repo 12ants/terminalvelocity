@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 
-import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
+import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, type DeckFootway, type DeckSheetCache, type DeckWay } from '@/world/roads/bridgeDecks';
+import { RAILING_NEED_LIFT } from '@/world/roads/bridgeRailings';
 import { SLOPE_ON_ROAD_WEIGHT, SLOPE_WEIGHT } from '@/world/roads/roadStyle';
 import { buildSidewalkIndex, KERB_HEIGHT } from '@/world/roads/sidewalks';
 import type { LocalPoint } from '@/world/types';
@@ -65,7 +66,7 @@ describe('deck sheets', () => {
     expect(rail.filter((point) => point.z > 1 && point.z < 12 && Math.abs(point.x) < 50)).toEqual([]);
     expect(rail.some((point) => point.z < -4)).toBe(true);
     expect(rail.some((point) => point.z > 17)).toBe(true);
-    for (const point of rail) expect(point.lift).toBeGreaterThanOrEqual(RAILING_MIN_LIFT);
+    for (const point of rail) expect(point.lift).toBeGreaterThanOrEqual(RAILING_NEED_LIFT);
   });
 
   it('leaves two level bridges with an open gap between them two, and paves nothing across it', () => {
@@ -110,9 +111,9 @@ describe('deck sheets', () => {
     ]);
     const long = pair(120).flatMap((sheet) => sheet.railingLines.flat());
     expect(long.length).toBeGreaterThan(0);
-    for (const point of long) expect(point.lift).toBeGreaterThanOrEqual(RAILING_MIN_LIFT);
+    for (const point of long) expect(point.lift).toBeGreaterThanOrEqual(RAILING_NEED_LIFT);
     const short = pair(10).flatMap((sheet) => sheet.railingLines.flat());
-    expect(short.filter((point) => point.lift >= RAILING_MIN_LIFT)).toEqual([]);
+    expect(short.filter((point) => point.lift >= RAILING_NEED_LIFT)).toEqual([]);
   });
 
   it('slopes a low deck\'s sides down to the ground, for wheels too, and walls a high one\'s', () => {
@@ -523,10 +524,28 @@ describe('deck sheets', () => {
     expect(topAt(sheet.geometry, 60, 0)).toBeCloseTo(3, 1);
     // Round the outline, the deck is off the ground only toward its far end.
     const rail = sheet.railingLines.flat();
-    expect(rail.some((point) => point.lift >= RAILING_MIN_LIFT)).toBe(true);
-    expect(rail.some((point) => point.lift < RAILING_MIN_LIFT)).toBe(true);
-    for (const point of rail) if (point.x < 20) expect(point.lift).toBeLessThan(RAILING_MIN_LIFT);
+    expect(rail.some((point) => point.lift >= RAILING_NEED_LIFT)).toBe(true);
+    expect(rail.some((point) => point.lift < RAILING_NEED_LIFT)).toBe(true);
+    for (const point of rail) if (point.x < 15) expect(point.lift).toBeLessThan(RAILING_NEED_LIFT);
     expect(plan([])).toEqual([]);
+  });
+
+  it('has an underside only where the slab is thick, so a ramp\'s foot casts no shadow on itself', () => {
+    const points = [{ x: 0, z: 0 }, { x: 80, z: 0 }];
+    const [sheet] = plan([{
+      road: { id: 'ramp', kind: 'primary', width: 10, points }, points,
+      heightAt: (along) => along * 0.05, liftAt: (along) => along * 0.05, thicknessAt: (along) => along * 0.005,
+    }]);
+    const position = sheet.geometry.getAttribute('position');
+    const index = sheet.geometry.getIndex()!;
+    const downAt: number[] = [];
+    for (let at = 0; at < index.count; at += 3) {
+      const [a, b, c] = [index.getX(at), index.getX(at + 1), index.getX(at + 2)];
+      const up = (position.getZ(b) - position.getZ(a)) * (position.getX(c) - position.getX(a)) - (position.getX(b) - position.getX(a)) * (position.getZ(c) - position.getZ(a));
+      if (up < -1e-3) downAt.push((position.getX(a) + position.getX(b) + position.getX(c)) / 3);
+    }
+    expect(downAt.length).toBeGreaterThan(0);
+    expect(Math.min(...downAt)).toBeGreaterThan(50);
   });
 
   describe('sidewalks', () => {
@@ -570,16 +589,50 @@ describe('deck sheets', () => {
       // between two roads, not yet open.
       const roadAt = (x: number, z: number) => z > 5 && x < 30;
       const cache = createDeckSheetCache();
-      const [open] = plan([street(20, 80)], [], cache);
-      const [closed] = plan([street(20, 80)], [], cache, undefined, roadAt);
+      // Landing: 0.4m off the ground.
+      const landing = { ...street(20, 80), liftAt: () => 0.4 };
+      const [open] = plan([landing], [], cache);
+      const [closed] = plan([landing], [], cache, undefined, roadAt);
       const [before, after] = [open, closed].map((sheet) => buildSidewalkIndex([sheet.sidewalk!]));
       // Into its corners, on either side: rounded, each left a notch of deck.
       for (const z of [-4.55, -3.25, 5.15, 3.85]) expect(before.topAt(20.3, z), `${z}`).not.toBeNull();
       expect(after.topAt(20.3, -4.55)).not.toBeNull();
       expect(after.topAt(24, 4.4)).toBeNull();
       expect(after.topAt(28, 4.4)).toBeNull();
-      expect(after.topAt(34, 4.5)).not.toBeNull();
+      expect(after.topAt(42, 4.5)).not.toBeNull();
       expect(closed.paved.length).toBeGreaterThan(0);
+    });
+
+    it('is whole to its end where the deck is still in the air, whatever lies on the ground under it', () => {
+      const [sheet] = plan([street()], [], undefined, undefined, (x, z) => z > 5 && x < 30);
+      const walk = buildSidewalkIndex([sheet.sidewalk!]);
+      for (const x of [2, 10, 24]) expect(walk.topAt(x, 4.3), `${x}`).not.toBeNull();
+    });
+
+    it('comes in at a slant where it begins part way along', () => {
+      // Landing, with asphalt beside it on the north side as far as x = 30.
+      const [sheet] = plan([{ ...street(), liftAt: () => 0.4 }], [], undefined, undefined, (x, z) => z > 5 && x < 30);
+      const walk = buildSidewalkIndex([sheet.sidewalk!]);
+      // The first metre with any of it, by the railing and by the carriageway.
+      const from = (z: number) => Array.from({ length: 60 }, (_, step) => 10 + step).find((x) => walk.topAt(x, z) !== null)!;
+      expect(from(5) + 2).toBeLessThan(from(4.1));
+      expect(from(4.1) - from(5)).toBeLessThan(12);
+    });
+
+    it('lies along the outside of a bridge\'s two one-way carriageways, not between them', () => {
+      // Kerbs 1m apart, each its own way, both with houses along them.
+      const oneWay = (id: string, points: LocalPoint[]): DeckWay => ({
+        ...deck(id, points, 6), road: { id, kind: 'residential', width: 10, structure: 'bridge', points, oneway: 1 }, sidewalks: [points],
+      });
+      const sheets = plan([
+        oneWay('north', [{ x: 80, z: 0 }, { x: 0, z: 0 }]),
+        oneWay('south', [{ x: 0, z: 11 }, { x: 80, z: 11 }]),
+      ]);
+      const walk = buildSidewalkIndex(sheets.flatMap((sheet) => (sheet.sidewalk ? [sheet.sidewalk] : [])));
+      expect(walk.topAt(40, -4.2)).not.toBeNull();
+      expect(walk.topAt(40, 15.2)).not.toBeNull();
+      expect(walk.topAt(40, 4.2)).toBeNull();
+      expect(walk.topAt(40, 6.8)).toBeNull();
     });
 
     it('lays none round the gap between the two carriageways of one bridge', () => {
@@ -604,7 +657,7 @@ describe('deck sheets', () => {
 
     it('lays a short one only where it carries on at both ends', () => {
       const across = [{ x: 0, z: 0 }, { x: 18, z: 0 }];
-      const short: DeckWay = { ...deck('short', across, 6), sidewalks: [across] };
+      const short: DeckWay = { ...deck('short', across, 6), sidewalks: [across], liftAt: () => 0.4 };
       expect(plan([short])[0].sidewalk).not.toBeNull();
       // Asphalt beside its far end, as where a ramp comes in to a street at a slant.
       const [stub] = plan([short], [], undefined, undefined, (x) => x > 14);

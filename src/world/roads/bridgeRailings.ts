@@ -23,14 +23,22 @@ import { hypot2, hypot3 } from '@/world/hypot';
  * European road parapet is built to. */
 export const RAILING_HEIGHT = 1.15;
 
-/** Deck lift at which a railing starts to show, and the lift at which it reaches full
- * height. Below the first there is nothing to fall off; by the second the deck is a
- * structure and wants a full parapet. Both are read against the road's own at-grade
- * baseline, the same quantity `ROAD_DECK_LIFT` is measured in. From 0.5 and 1.6: every
- * approach ramp in town grew a railing from knee height, and a city of ramps read as a
- * city of fences. */
-const RAILING_START_LIFT = 1.2;
-export const RAILING_FULL_LIFT = 2;
+/**
+ * A bridge's railing by its need, not by the lift under each post. A deck this far off the
+ * ground needs one, and one that is needed anywhere along an edge runs on down the ramp to
+ * where the road leaves the ground, and a little past it. Faded in by lift, from 1.2 m to
+ * 2 m, it began half way up every ramp, as a row of blocks each taller than the last, with
+ * a metre of bare edge before it. The need keeps town from being a city of fences: a road
+ * that never climbs this high has none, however long it lies a little over the grass.
+ * Lifts are read against the road's own at-grade baseline, as `ROAD_DECK_LIFT` is.
+ */
+export const RAILING_NEED_LIFT = 0.8;
+/** Under this a road is on the ground, and past it a railing runs on RAILING_LEAD metres. */
+const RAILING_FOOT_LIFT = 0.12;
+const RAILING_LEAD = 3;
+/** The height of a railing's free end, as a share of its full height: its last section
+ * comes down to this, so it ends rather than stops. */
+const RAILING_END_SHARE = 0.55;
 /** The steel post-and-rail railing's own ramp, which the parapets round a tunnel cutting
  * keep (tunnelGeometry.ts): a cutting's edge is a drop from the first half metre. */
 const STEEL_RAILING_RAMP = { start: 0.5, full: 1.6 } as const;
@@ -110,16 +118,18 @@ interface RailPoint {
   x: number;
   y: number;
   z: number;
-  /** Parapet height at this point, already faded in by the deck's own lift. */
+  /** Railing height at this point, 0 where none stands. */
   height: number;
 }
 
-/**
- * Parapet height for a given lift above the road's at-grade baseline. Smoothstep rather
- * than a linear ramp so the railing neither pops nor spends the whole approach as a
- * knee-high stub.
- */
-export function railingHeightForLift(lift: number, start = RAILING_START_LIFT, full = RAILING_FULL_LIFT): number {
+/** A post's place along an edge, before it is known whether the edge needs a railing. */
+interface EdgePoint extends Omit<RailPoint, 'height'> {
+  lift: number;
+}
+
+/** The steel railing's height for a given drop: smoothstep rather than a linear ramp, so it
+ * neither pops nor spends the whole edge as a knee-high stub. */
+function railingHeightForLift(lift: number, start: number, full: number): number {
   const t = Math.min(1, Math.max(0, (lift - start) / (full - start)));
   return RAILING_HEIGHT * t * t * (3 - 2 * t);
 }
@@ -367,10 +377,42 @@ function sampleEdge(
     // the other stood off it on posts that did not reach.
     y: elevations[index] + side * insetScale * (tilts?.[index] ?? 0) / 2,
     z: point.z + frames[index].offsetZ * insetScale * side,
-    height: railingHeightForLift(lifts[index]),
+    lift: lifts[index],
   }));
 
-  return smoothRun(edge, spacing);
+  return standWhereNeeded(smoothRun(edge, spacing));
+}
+
+/**
+ * An edge's posts with their heights: full along every stretch off the ground that somewhere
+ * climbs to `need`, from RAILING_LEAD before it leaves the ground to as far after it comes
+ * back, and none anywhere else. An opening in the edge does not end a stretch: a side street
+ * joining half way up a ramp leaves the ramp under it as much in need as the ramp over it.
+ */
+function standWhereNeeded(edge: readonly EdgePoint[], need = RAILING_NEED_LIFT): RailPoint[] {
+  const samples = edge.map(({ x, y, z }): RailPoint => ({ x, y, z, height: 0 }));
+  for (let from = 0; from < edge.length; from += 1) {
+    if (edge[from].lift < RAILING_FOOT_LIFT) continue;
+    let to = from;
+    let highest = edge[from].lift;
+    while (to + 1 < edge.length && edge[to + 1].lift >= RAILING_FOOT_LIFT) {
+      to += 1;
+      highest = Math.max(highest, edge[to].lift);
+    }
+    if (highest >= need) {
+      for (const [end, step] of [[from, -1], [to, 1]] as const) {
+        let lead = 0;
+        for (let at = end + step; at >= 0 && at < edge.length; at += step) {
+          lead += hypot2(edge[at].x - edge[at - step].x, edge[at].z - edge[at - step].z);
+          if (lead > RAILING_LEAD + 1e-6) break;
+          samples[at].height = RAILING_HEIGHT;
+        }
+      }
+      for (let at = from; at <= to; at += 1) samples[at].height = RAILING_HEIGHT;
+    }
+    from = to;
+  }
+  return samples;
 }
 
 interface Vec3 { x: number; y: number; z: number }
@@ -525,16 +567,14 @@ export function* buildLineRailingGeometryJob(
  * query, and an interchange's sheet railed in one step took 15ms and more. */
 let lineSamplesSinceYield = 0;
 
-/** A line's posts at `spacing`, each with the height its lift earns, or 0 where it is under
- * `minLift` or `open`. Shared by the steel railing and the bridge sections, so the two
- * cannot disagree about where a railing stands. */
+/** The steel railing's posts along a line at `spacing`, each with the height its lift earns,
+ * or 0 where it is under `minLift` or `open`. */
 function* lineSamplesJob(
   line: readonly RailingLinePoint[],
   minLift: number,
   open: (x: number, y: number, z: number) => boolean,
   ramp: { start: number; full: number },
   spacing: number,
-  dropAt: (x: number, y: number, z: number) => number = () => 0,
 ): Generator<void, RailPoint[], void> {
   const samples: RailPoint[] = [];
   const heightAt = (lift: number, x: number, y: number, z: number) =>
@@ -545,7 +585,7 @@ function* lineSamplesJob(
       yield;
     }
     lineSamplesSinceYield += 1;
-    samples.push({ x: point.x, y: point.y, z: point.z, height: heightAt(Math.max(point.lift, dropAt(point.x, point.y, point.z)), point.x, point.y, point.z) });
+    samples.push({ x: point.x, y: point.y, z: point.z, height: heightAt(point.lift, point.x, point.y, point.z) });
   }
   return samples;
 }
@@ -597,8 +637,8 @@ export function roadRailingSections(
   dug?: (x: number, y: number, z: number) => boolean,
 ): RailingSection[] {
   if (points.length < 2 || road.width <= 2 * RAILING_INSET) return [];
-  const effectiveLifts = railsWholeSpan(road) ? lifts.map((lift) => Math.max(lift, RAILING_FULL_LIFT)) : lifts;
-  if (!effectiveLifts.some((lift) => railingHeightForLift(lift) >= MIN_RAILING_HEIGHT)) return [];
+  const effectiveLifts = railsWholeSpan(road) ? lifts.map((lift) => Math.max(lift, RAILING_NEED_LIFT)) : lifts;
+  if (!effectiveLifts.some((lift) => lift >= RAILING_NEED_LIFT)) return [];
   const inJunction = (x: number, y: number, z: number) => !!profiles && carriesOnPastRailing(x, y, z, profiles, road.id);
   const crossesJunction = (a: RailPoint, b: RailPoint) => {
     // A way tagged as a bridge whose road dips into a tunnel's cutting or tube, as the
@@ -616,7 +656,11 @@ export function roadRailingSections(
   };
   const sections: RailingSection[] = [];
   for (const side of [1, -1] as const) {
-    sections.push(...sectionsOf(sampleEdge(points, elevations, tilts, effectiveLifts, road.width, side, SECTION_LENGTH), crossesJunction));
+    const samples = sampleEdge(points, elevations, tilts, effectiveLifts, road.width, side, SECTION_LENGTH);
+    // Where the way itself ends off the ground the next one's railing goes on from there.
+    const carried = [effectiveLifts[0], effectiveLifts[effectiveLifts.length - 1]].map((lift) => lift >= RAILING_NEED_LIFT);
+    const kept = [samples[0], samples[samples.length - 1]].filter((_, end) => carried[end]);
+    for (const run of runsOf(sectionsOf(samples, crossesJunction), false)) sections.push(...endsLowered(run, kept));
   }
   return sections;
 }
@@ -684,19 +728,29 @@ function runsOf(sections: readonly RailingSection[], closed: boolean): RailingSe
   return runs;
 }
 
+/** A run of railing with its free ends brought down (RAILING_END_SHARE), but for an end at
+ * one of `joined`, where another's railing goes on from it. */
+function endsLowered(run: readonly RailingSection[], joined: ReadonlyArray<{ x: number; z: number }>): RailingSection[] {
+  const out = run.slice();
+  const free = (foot: RailingFoot) => !joined.some((joint) => hypot2(joint.x - foot.x, joint.z - foot.z) < JOINT_REACH);
+  const last = out.length - 1;
+  if (last >= 0 && free(out[0].a)) out[0] = { ...out[0], a: { ...out[0].a, height: out[0].a.height * RAILING_END_SHARE } };
+  if (last >= 1 && free(out[last].b)) out[last] = { ...out[last], b: { ...out[last].b, height: out[last].b.height * RAILING_END_SHARE } };
+  return out;
+}
+
 /** A bridge's railing along lines (a deck sheet's outline, bridgeDecks.ts), as sections:
- * the line walk of buildLineRailingGeometryJob at SECTION_LENGTH, on the bridge ramp.
+ * the line walk of buildLineRailingGeometryJob at SECTION_LENGTH, standing by `need`.
  * `dropAt` is how far down it is from a foot where the ground a lift is measured from has
  * been dug away: a street level with the grass either side, on a bridge over a motorway in
  * a cutting, had no railing five metres over the traffic. */
 export function* lineRailingSectionsJob(
   lines: ReadonlyArray<readonly RailingLinePoint[]>,
-  minLift: number,
+  need: number,
   open: (x: number, y: number, z: number, joint: boolean) => boolean = () => false,
   dropAt?: (x: number, y: number, z: number) => number,
 ): Generator<void, RailingSection[], void> {
   const sections: RailingSection[] = [];
-  const ramp = { start: RAILING_START_LIFT, full: RAILING_FULL_LIFT };
   for (const line of lines) {
     if (line.length < 2) continue;
     const first = line[0];
@@ -704,12 +758,26 @@ export function* lineRailingSectionsJob(
     const joints = [first, last].filter((point) => point.joint);
     const shut = (x: number, y: number, z: number) =>
       open(x, y, z, joints.some((joint) => hypot2(joint.x - x, joint.z - z) < JOINT_REACH));
-    const standing = sectionsOf(upToOpenings(yield* lineSamplesJob(line, minLift, shut, ramp, SECTION_LENGTH, dropAt), shut));
+    const edge: EdgePoint[] = [];
+    for (const { x, y, z, lift } of yield* smoothRunJob(line, SECTION_LENGTH)) {
+      edge.push({ x, y, z, lift: Math.max(lift, dropAt?.(x, y, z) ?? 0) });
+    }
+    const samples = standWhereNeeded(edge, need);
+    for (const sample of samples) {
+      if (sample.height === 0) continue;
+      if (lineSamplesSinceYield >= POSTS_PER_YIELD) {
+        lineSamplesSinceYield = 0;
+        yield;
+      }
+      lineSamplesSinceYield += 1;
+      if (shut(sample.x, sample.y, sample.z)) sample.height = 0;
+    }
+    const standing = sectionsOf(upToOpenings(samples, shut));
     const closed = line.length > 2 && hypot2(first.x - last.x, first.z - last.z) < 1e-6;
     for (const run of runsOf(standing, closed)) {
       let length = 0;
       for (const { a, b } of run) length += hypot2(b.x - a.x, b.z - a.z);
-      if (length >= MIN_RAILING_RUN) sections.push(...run);
+      if (length >= MIN_RAILING_RUN) sections.push(...(closed && run.length === standing.length ? run : endsLowered(run, joints)));
     }
   }
   return sections;

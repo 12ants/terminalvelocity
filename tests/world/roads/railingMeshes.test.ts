@@ -65,6 +65,22 @@ describe('createRailingBatches', () => {
     const blocks = mesh(createRailingBatches([{ id: 'r', look: parapet, sections: [low] }]).parapet!.group, 'blocks');
     expect(instanceBox(blocks, 0).max.y - 1).toBeCloseTo(0.5, 1);
   });
+
+  it('slants a section that comes down to its end, in one line across its blocks, with no foot in the air', () => {
+    const last: RailingSection = { a: { x: 0, y: 1, z: 0, height: RAILING_HEIGHT }, b: { x: 3, y: 1, z: 0, height: RAILING_HEIGHT / 2 } };
+    const blocks = mesh(createRailingBatches([{ id: 'r', look: parapet, sections: [last] }]).parapet!.group, 'blocks');
+    const matrix = new THREE.Matrix4();
+    /** The height over the deck of a block's top or foot at either end of it: the run is the box's z. */
+    const at = (index: number, y: number, z: number) => {
+      blocks.getMatrixAt(index, matrix);
+      return new THREE.Vector3(0, y, z).applyMatrix4(matrix).y - 1;
+    };
+    expect(at(0, 0.5, -0.5)).toBeCloseTo(1, 6);
+    expect(at(0, 0.5, 0.5)).toBeCloseTo(0.75, 6);
+    expect(at(1, 0.5, -0.5)).toBeCloseTo(0.75, 6);
+    expect(at(1, 0.5, 0.5)).toBeCloseTo(0.5, 6);
+    for (const [index, end] of [[0, -0.5], [0, 0.5], [1, -0.5], [1, 0.5]]) expect(at(index, -0.5, end)).toBeLessThan(0);
+  });
 });
 
 describe('railingCells', () => {
