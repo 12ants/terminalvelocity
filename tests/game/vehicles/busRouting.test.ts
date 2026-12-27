@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildRoadGraph,
   findRoute,
+  findRouteAcrossGaps,
   DRAWN_SNAP_REACH,
   HIDDEN_ROAD_COST,
   WRONG_WAY_COST,
@@ -151,6 +152,17 @@ describe('findRoute', () => {
     expect(path).not.toBeNull();
     expect(path).toHaveLength(3);
     expect(path![path!.length - 1]).toEqual({ x: 100, z: 100 });
+  });
+
+  it('starts the way across a gap at the nearest street that leads anywhere', () => {
+    const graph = buildRoadGraph([road('drive', [[0, 0], [20, 0]]), road('street', [[0, 100], [200, 100], [400, 100]])]);
+    const from = { x: 0, z: 0 };
+    const to = { x: 400, z: 110 };
+    expect(findRoute(graph, from, to)).toBeNull();
+    const path = findRouteAcrossGaps(graph, from, to)!;
+    expect(path[0]).toEqual({ x: 0, z: 100 });
+    expect(path.at(-1)).toEqual({ x: 400, z: 100 });
+    expect(findRouteAcrossGaps(buildRoadGraph([]), from, to)).toBeNull();
   });
 
   it('returns null when the destination is on a disconnected road', () => {

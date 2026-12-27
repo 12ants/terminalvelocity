@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type Overlay = 'world' | 'map' | 'bus' | 'autodrive' | 'hud' | 'dev' | 'vehicles' | 'inventory' | 'lookfor' | 'radio'
-  | 'character' | 'multiplayer' | 'saves' | 'sky';
+  | 'character' | 'multiplayer' | 'saves' | 'sky' | 'objectives' | 'gps' | 'gpsmap';
 
-const COVERS_GAME: ReadonlySet<Overlay> = new Set<Overlay>(['map', 'bus', 'autodrive']);
+const COVERS_GAME: ReadonlySet<Overlay> = new Set<Overlay>(['map', 'bus', 'autodrive', 'gpsmap']);
 
 /** Whether an overlay hides the game. The maps fill the screen, so the game holds still
  * under them; every other one is a panel beside the view, and the game is played on. */

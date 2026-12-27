@@ -43,6 +43,8 @@ export interface PlaceTagLayer {
     camera: THREE.Camera,
     groundAt: (x: number, z: number) => number,
     look?: LookTargets | null,
+    /** What stands on the left edge of the screen, for the tags to keep clear of. */
+    corner?: HTMLElement | null,
   ): void;
   /** Moves the tags to where this frame's camera sees their places. */
   place(camera: THREE.Camera, width: number, height: number): void;
@@ -61,6 +63,7 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
   /** The slots in use, best place first, which is the order they are given room in. */
   let ranked: Slot[] = [];
   let looking = false;
+  let cornerBox: { right: number; top: number; bottom: number } | null = null;
   const clip = new THREE.Vector4();
 
   const project = (camera: THREE.Camera, x: number, y: number, z: number) => clip
@@ -86,8 +89,10 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
   };
 
   return {
-    refresh(labels, origin, currentStreet, camera, groundAt, look = null) {
+    refresh(labels, origin, currentStreet, camera, groundAt, look = null, corner = null) {
       if (container.hidden) return;
+      const box = corner && !corner.hidden ? corner.getBoundingClientRect() : null;
+      cornerBox = box && { right: box.right, top: box.top, bottom: box.bottom };
       const kept = new Set(slots.flatMap((slot) => (slot.tag ? [slot.tag.key] : [])));
       const inView = (x: number, z: number) => {
         project(camera, x, groundAt(x, z) + PLACE_LIFT, z);
@@ -155,8 +160,8 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
         };
       });
       const offsets = looking
-        ? stackPlaceTags(boxes, width, LOOK_TOP_MARGIN, LOOK_RIGHT_MARGIN)
-        : stackPlaceTags(boxes, width);
+        ? stackPlaceTags(boxes, width, LOOK_TOP_MARGIN, LOOK_RIGHT_MARGIN, cornerBox)
+        : stackPlaceTags(boxes, width, undefined, undefined, cornerBox);
       offsets.forEach((offset, index) => {
         const slot = ranked[index];
         const box = boxes[index];

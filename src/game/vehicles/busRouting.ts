@@ -515,6 +515,46 @@ export function findRoute(graph: RoadGraph, startLocal: LocalPoint, destLocal: L
   return searchRoute(graph, start.nearest, goal.nearest);
 }
 
+/** The largest set of junctions joined to each other, by node id. Links count both ways:
+ * wrong way along a one-way street is dear, not forbidden. */
+function mainNetwork(graph: RoadGraph): Set<number> {
+  const seen = new Set<number>();
+  let largest = new Set<number>();
+  graph.forEachNode((node) => {
+    if (seen.has(node.id as number)) return;
+    const group = new Set([node.id as number]);
+    // A set is iterated in the order it is added to, so it is its own queue.
+    for (const id of group) {
+      seen.add(id);
+      graph.forEachLinkedNode(id, (next) => { group.add(next.id as number); }, false);
+    }
+    if (group.size > largest.size) largest = group;
+  });
+  return largest;
+}
+
+/**
+ * findRoute for someone who can cross what is between: where the nearest streets are an
+ * island in the map (Kaknästornet's own drive is one), the way starts or ends at the nearest
+ * street that leads anywhere. Not for a bus, which would have to drive there over the grass.
+ */
+export function findRouteAcrossGaps(graph: RoadGraph, startLocal: LocalPoint, destLocal: LocalPoint): LocalPoint[] | null {
+  const found = findRoute(graph, startLocal, destLocal);
+  if (found) return found;
+  const main = mainNetwork(graph);
+  const nearest = (point: LocalPoint) => {
+    let best = -1;
+    let least = Infinity;
+    for (const id of main) {
+      const away = distance(graph.getNode(id)!.data, point);
+      if (away < least) [best, least] = [id, away];
+    }
+    return best;
+  };
+  const start = nearest(startLocal);
+  return start < 0 ? null : searchRoute(graph, start, nearest(destLocal));
+}
+
 /**
  * Default simplification tolerance, in meters. Sized against what actually produces the
  * jitter: road polylines are Chaikin-smoothed on import (geo.smoothPolyline), which

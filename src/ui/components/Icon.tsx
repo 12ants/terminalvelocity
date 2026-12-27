@@ -66,6 +66,10 @@ const PATHS = {
   grass: 'M12 21c0-6 0-10 0-15M12 21c-1-5-3-9-7-11M12 21c1-5 3-9 7-11M4 21h16',
   // The arrow a map draws where its reader is.
   locate: 'M20.5 3.5 3.5 10.8l7.2 2.5 2.5 7.2z',
+  // A list with its first line done.
+  objectives: 'M3.5 6.5 5 8l3-3.5M11.5 6.5H20M4 13h3v3H4zM11.5 14.5H20M11.5 20.5H20M4 20.5h3',
+  // A handheld with an aerial, and an arrow on its screen.
+  satnav: 'M6 6h12a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM7.5 6V2.5M12 9l3 6-3-1.5L9 15zM9 18h6',
   gps: 'M12 2v3M12 19v3M2 12h3M19 12h3M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 12h.01',
 } as const;
 

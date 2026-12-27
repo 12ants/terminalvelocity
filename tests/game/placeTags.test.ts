@@ -93,6 +93,14 @@ describe('stackPlaceTags', () => {
     expect(stackPlaceTags([box(395, 300)], 400)[0]!.dx).toBe(-53);
   });
 
+  it('stands beside what is on the left edge rather than under it', () => {
+    const gps = { right: 170, top: 60, bottom: 250 };
+    // Its left end 4 px off, from a place at the edge of the screen.
+    expect(stackPlaceTags([box(0, 200)], 400, 70, 8, gps)[0]!.dx).toBe(224);
+    expect(stackPlaceTags([box(0, 400)], 400, 70, 8, gps)[0]!.dx).toBe(58);
+    expect(stackPlaceTags([box(300, 200)], 400, 70, 8, gps)[0]!.dx).toBe(0);
+  });
+
   it('keeps clear of the buttons at the right when told to', () => {
     expect(stackPlaceTags([box(400, 300)], 400, 70, 62)[0]!.dx).toBe(-112);
   });

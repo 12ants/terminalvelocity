@@ -49,6 +49,7 @@ const captured: {
   onStamina?: (reading: { current: number; max: number; balled: boolean; climbing: boolean }) => void;
   onPickup?: (pickup: { max: number; grew: boolean; key: number }) => void;
   onPhoneFound?: () => void;
+  onGpsFound?: () => void;
   onVehicleKind?: (kind: 'sedan' | 'helicopter' | 'airplane' | null) => void;
   onHeadlights?: (on: boolean) => void;
   onAutoDrive?: (active: boolean) => void;
@@ -126,6 +127,10 @@ const runtime = {
   setPlaceTags: vi.fn(),
   setLookFor: vi.fn(),
   setPhonePickupAvailable: vi.fn(),
+  setGpsPickupAvailable: vi.fn(),
+  setGps: vi.fn(),
+  setGpsRoute: vi.fn(),
+  setGpsSpan: vi.fn(),
   setFlashlight: vi.fn(),
   // The runtime announces the close rather than leaving App to assume it.
   hearDriverErrand: vi.fn(),
@@ -174,6 +179,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onStamina: NonNullable<typeof captured.onStamina>;
     onPickup: NonNullable<typeof captured.onPickup>;
     onPhoneFound: NonNullable<typeof captured.onPhoneFound>;
+    onGpsFound: NonNullable<typeof captured.onGpsFound>;
     onVehicleKind: NonNullable<typeof captured.onVehicleKind>;
     onHeadlights?: typeof captured.onHeadlights;
     onAutoDrive?: typeof captured.onAutoDrive;
@@ -205,6 +211,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     captured.onStamina = options.onStamina;
     captured.onPickup = options.onPickup;
     captured.onPhoneFound = options.onPhoneFound;
+    captured.onGpsFound = options.onGpsFound;
     captured.onVehicleKind = options.onVehicleKind;
     captured.onHeadlights = options.onHeadlights;
     captured.onAutoDrive = options.onAutoDrive;
@@ -236,6 +243,7 @@ vi.mock('@/game/vehicles/busCorridor', () => ({
     etaSeconds: 30,
     signalStops: [],
   })),
+  resolveGuideRoute: vi.fn(async () => ({ ok: true as const, path: ROUTE_PATH, lengthMeters: 100 })),
 }));
 
 // jsdom has no WebGL context, so the real maplibre-gl Map constructor (used by
@@ -786,7 +794,7 @@ describe('App', () => {
       place: { lng: 18.0985, lat: 59.3210 },
       stamina: { max: 175, collected: [4, 9] },
     });
-    expect(slot?.story).toEqual({ flags: [], fired: [], questLog: [] });
+    expect(slot?.story).toEqual({ flags: ['opening:boarded'], fired: [], questLog: [] });
   });
 
   it('loads a slot from the start screen: its progress becomes the running one, with a place to resume at', () => {
@@ -819,6 +827,17 @@ describe('App', () => {
     showWorld();
     expect(screen.getByRole('button', { name: 'Load game' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Load game' })).toHaveTextContent('no saved games yet');
+  });
+
+  it('goes on leading a loaded game to the tower, in the world as well as on the bar', () => {
+    localStorage.setItem(RESUME_STORAGE_KEY, JSON.stringify({ place: { lng: 18.0717, lat: 59.3257 }, timeOfDay: 12 }));
+    localStorage.setItem(STORY_ENGINE_STORAGE_KEY, JSON.stringify({ flags: ['errand:buy-gps'], fired: [], questLog: [] }));
+    runtime.setLookFor.mockClear();
+    showTitle();
+    render(<App />);
+    expect(screen.getByRole('group', { name: 'Looking for' })).toHaveTextContent('Kaknästornet');
+    // The targets are set before there is a runtime, which has to be told of them.
+    expect(runtime.setLookFor).toHaveBeenLastCalledWith(expect.objectContaining({ pickedId: 'story:kaknastornet' }));
   });
 
   it('resumes a load past the start screen, at the saved place and clock, once', () => {
@@ -902,7 +921,7 @@ describe('App', () => {
     expect(quick()).toBeNull();
     const menu = () => screen.queryByRole('navigation', { name: 'Game menu' });
     expect(within(menu()!).getAllByRole('button').map((entry) => entry.getAttribute('aria-label'))).toEqual([
-      'Map', 'Look for', 'Bus route', 'Random place', 'Travel to my location', 'Vehicles', 'Character', 'Inventory', 'Change camera, Chase',
+      'Objectives', 'Map', 'Look for', 'Bus route', 'Random place', 'Travel to my location', 'Vehicles', 'Character', 'Inventory', 'Change camera, Chase',
       'Weather & time', 'Radio', 'Inspect world', 'Multiplayer', 'Save & load', 'Settings', 'Dev tools',
     ]);
     // The camera can be pressed on through its modes; what is done once takes the menu away.
@@ -1909,6 +1928,48 @@ describe('App', () => {
     render(<App />);
     expect(menuButton(/^Phone/)).toBeInTheDocument();
     expect(runtime.setPhonePickupAvailable).not.toHaveBeenCalledWith(true);
+  });
+
+  it('leads to the GPS from Objectives, and has the GPS to guide with once it is found', async () => {
+    const first = render(<App />);
+    expect(runtime.setGpsPickupAvailable).toHaveBeenLastCalledWith(true);
+    fireEvent.keyDown(window, { key: 'y' });
+    expect(screen.queryByRole('dialog', { name: 'GPS' })).not.toBeInTheDocument();
+    act(() => { captured.onDriverDialogue?.(true, true); });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    act(() => { captured.onDriverDialogue?.(false); });
+
+    // The finder is on from the driver's word; off and on again from the list.
+    fireEvent.keyDown(window, { key: 'h' });
+    fireEvent.click(screen.getByRole('button', { name: /^Stop showing the way/ }));
+    expect(screen.queryByRole('group', { name: 'Looking for' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Show the way/ }));
+    expect(screen.queryByRole('dialog', { name: 'Objectives' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Looking for' })).getByText('Kaknästornet')).toBeInTheDocument();
+
+    const device = runtime.setGps.mock.lastCall?.[0] as HTMLElement;
+    expect(device.hidden).toBe(true);
+    act(() => { captured.onGpsFound?.(); });
+    expect(device.hidden).toBe(false);
+    expect(runtime.setGpsPickupAvailable).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByRole('group', { name: 'Looking for' })).not.toBeInTheDocument();
+
+    fireEvent.click(device);
+    const panel = within(screen.getByRole('dialog', { name: 'GPS' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Far' }));
+    expect(runtime.setGpsSpan).toHaveBeenLastCalledWith('far');
+    fireEvent.click(panel.getByRole('switch', { name: 'Map on screen' }));
+    expect(device.hidden).toBe(true);
+    fireEvent.click(panel.getByRole('button', { name: 'Choose on the map' }));
+    const map = await screen.findByRole('dialog', { name: 'Guide me to' });
+    fireEvent.click(within(map).getByRole('button', { name: /Sergels Torg/ }));
+    expect(within(screen.getByRole('group', { name: 'Looking for' })).getByText('Sergels Torg')).toBeInTheDocument();
+    first.unmount();
+
+    // Kept with the story and the settings.
+    render(<App />);
+    expect(menuButton(/^GPS/)).toBeInTheDocument();
+    expect(runtime.setGpsSpan).toHaveBeenLastCalledWith('far');
   });
 
   it('hands the runtime an ENTER button that gets in when clicked', () => {

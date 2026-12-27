@@ -21,3 +21,6 @@ Part of the [progress folder](README.md).
 - The first errand is live: on the opening ride the driver has to be heard before the bus lets
   the rider off, and he sends them to Kaknästornet for a GPS (`driver-errand`, flag
   `errand:buy-gps`), with the way there on screen (`leadTo` in `useLookFor.ts`).
+- Objectives (2026-12-27, H or the menu's first button; `quests/objectives.ts`) lists what the
+  story's flags make current, with a finder for each that has a place. So far two: the driver,
+  and the GPS at Kaknästornet, which is picked up there (`gps:found`).
