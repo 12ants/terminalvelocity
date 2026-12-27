@@ -161,6 +161,41 @@ describe('the runs in view', () => {
     runs.after();
   });
 
+  it('leaves out the slivers along a kerb before the kerb itself, and none of the paving', () => {
+    const mesh = strip(true);
+    const position = mesh.geometry.attributes.position as THREE.BufferAttribute;
+    // In fours: paving, a sliver of paving, a stone's bevel, a stone's side.
+    const kinds = new Float32Array(COUNT * 3);
+    for (let face = 0; face < COUNT; face += 1) {
+      const x = (face - COUNT / 2) * 2;
+      const kind = face % 4;
+      if (kind === 1 || kind === 2) position.setXYZ(face * 3 + 2, x, 0, 0.02);
+      if (kind === 3) position.setXYZ(face * 3 + 2, x, 1, 0);
+      kinds.fill(kind > 1 ? 1 : 0, face * 3, face * 3 + 3);
+    }
+    mesh.geometry.setAttribute('kind', new THREE.BufferAttribute(kinds, 1));
+    mesh.userData.viewDetail = { uprightSize: 0.2, trim: { size: 0.05, thinner: 0.04, of: ['kind', 0, 1] } };
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    const view = watch.look(cameraAt(0), 400);
+    for (let frame = 0; frame < 2; frame += 1) {
+      runs.before([mesh], watch, view, undefined, 250);
+      runs.after();
+    }
+    runs.before([mesh], watch, view, undefined, 250);
+    const farthest = [0, 1, 2, 3].map((kind) => Math.max(...drawnAt(mesh).filter((x) => ((x / 2) + COUNT / 2) % 4 === kind)));
+    expect(farthest[0]).toBeGreaterThan(390);
+    expect(farthest[1]).toBeGreaterThan(390);
+    // Seen to 50 m and to 200 m, and a run of sixteen past that: they are 128 m long here.
+    expect(farthest[2]).toBeGreaterThan(48);
+    expect(farthest[2]).toBeLessThan(50 + VIEW_MOVE + 128);
+    expect(farthest[3]).toBeGreaterThan(farthest[2]);
+    expect(farthest[3]).toBeLessThan(200 + VIEW_MOVE + 128);
+    runs.after();
+    // All of it is there again, and once each.
+    expect(mesh.geometry.index!.count).toBe(COUNT * 3);
+  });
+
   it('draws the far part of a street with fewer triangles, once they are made', async () => {
     const mesh = strip(true);
     mesh.userData.viewDetail = { coarse: { size: 0.1 } };

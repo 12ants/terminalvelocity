@@ -71,7 +71,21 @@ export interface FarModel {
 export interface ViewDetail {
   size?: number;
   uprightSize?: number;
+  trim?: TrimDetail;
   coarse?: CoarseDetail;
+}
+
+/** The slivers along something that is otherwise worth its triangles far further off: a kerb
+ * stone's bevel and its back. They are half of the stone's triangles and gone from sight in a
+ * tenth of the distance its side is. */
+export interface TrimDetail {
+  /** Metres of them that show. */
+  size: number;
+  /** Metres across, under which a triangle is one. */
+  thinner: number;
+  /** Which triangles may be: those whose first corner has `value` there. A sliver of the
+   * paving itself, or of a street, is part of a surface and would leave a slit. */
+  of: readonly [attribute: string, component: number, value: number];
 }
 /** Of a pixel, the least across that is drawn. What is left of the colour of a line that thin
  * is lost in the haze, where the frame has as few lines as the PS2 look's. */
@@ -106,9 +120,12 @@ interface Cut {
   /** Whether everything lies behind the runs in view in `index`, for the shadow map. */
   casts: boolean;
   detail: ViewDetail;
-  /** Where the upright triangles begin in `corners`, behind the others; null while they are
-   * being told apart, `sorted` corners in. */
-  upright: number | null;
+  /** Where the trim (TrimDetail) begins in `corners`, behind all that lies flat, and the
+   * upright triangles behind that; null while they are being told apart, `sorted` corners in. */
+  flat: number | null;
+  upright: number;
+  /** The trim's corners found so far, until they are all sorted. */
+  trim: number[];
   sorted: number;
   front: number;
   back: number;
@@ -200,7 +217,7 @@ function cutOf(whole: THREE.BufferGeometry, casts: boolean, detail: ViewDetail):
   const total = (whole.index ?? position).count;
   const Corners = position.count > 65_535 ? Uint32Array : Uint16Array;
   const own = whole.index?.array;
-  const sorts = !!detail.uprightSize;
+  const sorts = !!detail.uprightSize || !!detail.trim;
   const corners = own instanceof Corners && !sorts ? own : own && !sorts ? Corners.from(own) : new Corners(total);
   if (!whole.index && !sorts) for (let corner = 0; corner < total; corner += 1) corners[corner] = corner;
   const boxes = new Float32Array(Math.ceil(total / (RUN_TRIANGLES * 3)) * 6);
@@ -215,18 +232,20 @@ function cutOf(whole: THREE.BufferGeometry, casts: boolean, detail: ViewDetail):
   whole.addEventListener('dispose', () => shown.dispose());
   const cut: Cut = {
     whole, shown, index, corners, boxes, boxed: 0, measured: versionOf(whole), view: -1, count: 0, casts,
-    detail, upright: sorts ? null : total, sorted: 0, front: 0, back: total, coarse: null,
+    detail, flat: sorts ? null : total, upright: total, trim: [], sorted: 0, front: 0, back: total, coarse: null,
   };
   shownCuts.set(shown, cut);
   return cut;
 }
 
-/** Puts up to `triangles` more in their place in `corners`: the upright ones behind the rest,
- * which keep their order. */
+/** Puts up to `triangles` more in their place in `corners`: the trim and the upright ones behind
+ * the rest, which keep their order. */
 function sortUpright(cut: Cut, triangles: number): void {
   const { corners, whole } = cut;
   const position = whole.attributes.position as THREE.BufferAttribute;
   const own = whole.index?.array;
+  const trim = cut.detail.trim;
+  const kinds = trim && whole.attributes[trim.of[0]] as THREE.BufferAttribute | undefined;
   const until = Math.min(corners.length, cut.sorted + triangles * 3);
   for (let from = cut.sorted; from < until; from += 3) {
     const a = own ? own[from] : from;
@@ -242,7 +261,14 @@ function sortUpright(cut: Cut, triangles: number): void {
     const y2 = position.getY(c) - y;
     const z2 = position.getZ(c) - z;
     const up = z1 * x2 - x1 * z2;
-    const isUpright = Math.abs(up) < UPRIGHT * hypot3(y1 * z2 - z1 * y2, up, x1 * y2 - y1 * x2);
+    const area = hypot3(y1 * z2 - z1 * y2, up, x1 * y2 - y1 * x2);
+    // Its height over its longest side: twice its area by that.
+    if (kinds && kinds.getComponent(a, trim.of[1]) === trim.of[2]
+      && area < trim.thinner * Math.max(hypot3(x1, y1, z1), hypot3(x2, y2, z2), hypot3(x2 - x1, y2 - y1, z2 - z1))) {
+      cut.trim.push(a, b, c);
+      continue;
+    }
+    const isUpright = !!cut.detail.uprightSize && Math.abs(up) < UPRIGHT * area;
     const at = isUpright ? cut.back -= 3 : cut.front;
     if (!isUpright) cut.front += 3;
     corners[at] = a;
@@ -251,7 +277,10 @@ function sortUpright(cut: Cut, triangles: number): void {
   }
   cut.sorted = until;
   if (until < corners.length) return;
-  cut.upright = cut.front;
+  cut.flat = cut.front;
+  cut.upright = cut.back;
+  corners.set(cut.trim, cut.flat);
+  cut.trim = [];
   if (cut.casts) cut.index.array.set(corners, corners.length);
 }
 
@@ -287,7 +316,7 @@ function measureBox(
 
 /** Measures up to `triangles` more of a mesh. True once all of it is. */
 function measure(cut: Cut, triangles: number): boolean {
-  if (cut.upright === null) {
+  if (cut.flat === null) {
     sortUpright(cut, triangles);
     return false;
   }
@@ -307,7 +336,7 @@ function makeCoarse(cut: Cut, detail: CoarseDetail, simplify: Simplify): boolean
   const { corners, whole } = cut;
   const position = whole.attributes.position as THREE.BufferAttribute;
   const perRun = RUN_TRIANGLES * 3;
-  const flat = cut.upright ?? corners.length;
+  const flat = cut.flat ?? corners.length;
   const perPiece = COARSE_RUNS * perRun;
   const pieces = Math.ceil(flat / perPiece);
   const Corners = corners.constructor as Uint16ArrayConstructor | Uint32ArrayConstructor;
@@ -359,13 +388,16 @@ const isSeen = (watch: ViewWatch, reach: number, boxes: Float32Array, at: number
 const LONG_STRETCH = 480;
 
 function pick(cut: Cut, watch: ViewWatch, focal: number): void {
-  const { corners, boxes, index, detail: { size = Infinity, uprightSize = Infinity, coarse: { size: coarseSize } = { size: Infinity } }, upright } = cut;
+  const { corners, boxes, index, detail: { size = Infinity, uprightSize = Infinity, trim, coarse: { size: coarseSize } = { size: Infinity } } } = cut;
   const coarse = isMade(cut.coarse) ? cut.coarse : null;
   const perRun = RUN_TRIANGLES * 3;
   const reach = (size * focal) / LEAST_PIXELS;
   const uprightReach = Math.min(reach, (uprightSize * focal) / LEAST_PIXELS);
-  /** The first run of nothing but upright triangles. */
-  const uprightRun = Math.ceil((upright ?? corners.length) / perRun);
+  const trimReach = Math.min(reach, ((trim?.size ?? Infinity) * focal) / LEAST_PIXELS);
+  /** The first run with nothing flat in it, and the first of nothing but upright triangles. The
+   * run that has both trim and upright ones goes by the upright, which show for longer. */
+  const flatRuns = Math.ceil((cut.flat ?? corners.length) / perRun);
+  const trimRuns = Math.floor(cut.upright / perRun);
   const runs = boxes.length / 6;
   const pieces = coarse?.made ?? 0;
   const coarseReach = (coarseSize * focal) / LEAST_PIXELS;
@@ -388,13 +420,13 @@ function pick(cut: Cut, watch: ViewWatch, focal: number): void {
         for (let start = coarse.starts[piece], at = piece * COARSE_RUNS * 6; start < end; start += perRun, at += 6) {
           if (isSeen(watch, reach, coarse.runBoxes, at)) put(coarse.corners, start, Math.min(end, start + perRun));
         }
-        // On to the next piece, or to what stands upright, which is behind the last.
-        run = Math.min(run + COARSE_RUNS, uprightRun) - 1;
+        // On to the next piece, or to the trim and what stands upright, behind the last.
+        run = Math.min(run + COARSE_RUNS, flatRuns) - 1;
         continue;
       }
     }
     const at = run * 6;
-    const far = run < uprightRun ? reach : uprightReach;
+    const far = run < flatRuns ? reach : run < trimRuns ? trimReach : uprightReach;
     const seen = run < runs && isSeen(watch, far, boxes, at);
     if (seen && from < 0) from = run * perRun;
     if (seen || from < 0) continue;

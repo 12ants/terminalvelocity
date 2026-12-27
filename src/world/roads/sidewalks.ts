@@ -28,7 +28,7 @@
 import * as THREE from 'three';
 
 import { droppedAt, KERB_DROP, withKerbDropVertices, type KerbDrop } from './kerbDrops';
-import { outlinePlace, outlineProbe, type Box, type OutlinePlace, type Polygon } from './polygonOps';
+import { outlineGuide, outlineProbe, type Box, type Polygon } from './polygonOps';
 import { type SquareField, type SquareFields } from './squarePaving';
 import { triangulateOnGroundJob, type SurfaceGround, type SurfaceTriangles } from './roadSurfaceMesh';
 import { hasTriangleGrid, topOnGrid, triangleGridOf, type TriangleGrid } from './triangleGrid';
@@ -93,9 +93,10 @@ export interface SidewalkPiece {
   /** Per vertex of `top`, metres behind the kerb line, up to BEHIND_REACH: what the paving's
    * grit along the kerb is laid by. None reads as far from any kerb. */
   behind?: number[];
-  /** Per vertex of `top`, metres along the kerb line it is behind, NaN with no kerb within
-   * BEHIND_REACH: kept for diagnostics and geometry tests. */
-  along?: number[];
+  /** Per triangle of `top`, the way its slabs are laid, in steps of a quarter turn
+   * (`OutlineGuide.turnAt`): along the kerb it lies behind, or with none in reach along the
+   * paving's own edge. None lays them along the world's axes. */
+  turns?: number[];
   /** Per triangle of `top`, the square it is laid in (squarePaving.ts) or null on plain
    * pavement. None where the tile has no square. */
   squares?: Array<SquareField | null>;
@@ -247,16 +248,28 @@ export function* buildSidewalkPieceJob(
     stones.push(meets[a] === 1 && !onSeam(a) ? 1 : 0, meets[b] === 1 && !onSeam(b) ? 1 : 0);
   }
   yield;
-  const fromKerb = outlinePlace(carriageway, BEHIND_REACH);
+  const isCut = (a: { x: number; z: number }, b: { x: number; z: number }) =>
+    (Math.abs(a.x - b.x) < 1e-6 && (Math.abs(a.x - box.minX) < 1e-6 || Math.abs(a.x - box.maxX) < 1e-6))
+    || (Math.abs(a.z - b.z) < 1e-6 && (Math.abs(a.z - box.minZ) < 1e-6 || Math.abs(a.z - box.maxZ) < 1e-6));
+  const kerbs = outlineGuide(carriageway, BEHIND_REACH, isCut);
   yield;
-  const place: OutlinePlace = { distance: Infinity, along: NaN };
   const behind = new Array<number>(x.length);
-  const along = new Array<number>(x.length);
   for (let index = 0; index < x.length; index += 1) {
     if (index > 0 && index % PLACED_PER_YIELD === 0) yield;
-    fromKerb(x[index], z[index], place);
-    behind[index] = kerb[index] ? 0 : Math.min(BEHIND_REACH, place.distance);
-    along[index] = place.along;
+    behind[index] = kerb[index] ? 0 : Math.min(BEHIND_REACH, kerbs.distanceAt(x[index], z[index]));
+  }
+  yield;
+  // By the triangle's middle, so the joints between two ways of laying run along the
+  // triangles' own edges, most of them straight across the pavement, as a mason cuts them.
+  let edges: ReturnType<typeof outlineGuide> | null = null;
+  const turns = new Array<number>(indices.length / 3);
+  for (let at = 0; at < indices.length; at += 3) {
+    if (at > 0 && at % (3 * PLACED_PER_YIELD) === 0) yield;
+    const a = indices[at], b = indices[at + 1], c = indices[at + 2];
+    const px = (x[a] + x[b] + x[c]) / 3, pz = (z[a] + z[b] + z[c]) / 3;
+    let turn = kerbs.turnAt(px, pz);
+    if (turn < 0) turn = (edges ??= outlineGuide(sidewalk, BEHIND_REACH, isCut)).turnAt(px, pz);
+    turns[at / 3] = Math.max(0, turn);
   }
   // The caller's own work after a piece (a deck's slab and parapets) starts a slice fresh.
   yield;
@@ -267,7 +280,7 @@ export function* buildSidewalkPieceJob(
     inSquare.push(squares.at((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3));
   }
   return {
-    top, faces: kerbFaces.concat(skirts), kerbFaces: kerbFaces.length / 8, stones, behind, along,
+    top, faces: kerbFaces.concat(skirts), kerbFaces: kerbFaces.length / 8, stones, behind, turns,
     ...(inSquare.some(Boolean) ? { squares: inSquare } : {}),
   };
 }
@@ -299,10 +312,11 @@ export function* tileSidewalkPieceJob(
 
 /**
  * The pieces as one geometry for the paving material (pavements.ts's withPavingPattern):
- * `aPave` is the kind of surface in z (0 paving, -1 paving with no kerb in reach, 1 kerb
- * stone, 2 the back's edging), and in x and y a stone's metres along its face, or on the
- * paving its metres along the kerb and behind it, which its slabs are laid by. In a square
- * (squarePaving.ts) z is -2 less its style, and x and y are metres in the square's own frame.
+ * `aPave` is the kind of surface in z (0 paving, 1 kerb stone, 2 the back's edging), and in x a
+ * stone's metres along its face, or on the paving the way its slabs are laid
+ * (`SidewalkPiece.turns`, one for all three corners of a triangle) and in y its metres behind
+ * the kerb. In a square (squarePaving.ts) z is -2 less its style, and x and y are metres in the
+ * square's own frame.
  * Null with nothing to draw.
  */
 export function sidewalkGeometry(pieces: readonly SidewalkPiece[], drape?: PavingDrape): THREE.BufferGeometry | null {
@@ -432,7 +446,6 @@ function partGeometry(part: PavingPart): THREE.BufferGeometry {
   geometry.setAttribute('position', new THREE.BufferAttribute(part.positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(part.normals, 3));
   geometry.setAttribute('aPave', new THREE.BufferAttribute(part.pave, 3));
-  geometry.setAttribute('aPaveTactile', new THREE.BufferAttribute(new Float32Array(part.positions.length / 3), 1));
   geometry.setIndex(new THREE.BufferAttribute(part.index, 1));
   return geometry;
 }
@@ -445,19 +458,26 @@ function pavingPart(piece: SidewalkPiece): PavingPart {
   const stoned = piece.stones ? piece.kerbFaces : 0;
   vertices += piece.top.x.length + (faces - stoned) * 4 + stoned * STONE_VERTICES;
   // A square's corners are its own: the pavement beside it carries other values at the same
-  // places. One of them per square and place.
-  const squareCorners = new Map<SquareField, Map<number, number>>();
-  let squareVertices = 0;
-  piece.squares?.forEach((square, triangle) => {
-    if (!square) return;
-    let own = squareCorners.get(square);
-    if (!own) squareCorners.set(square, own = new Map());
+  // places. One of them per square and place. So are the corners where the slabs turn: each
+  // place has the first way it is laid, and one more for every other.
+  const ownCorners = new Map<SquareField | number, Map<number, number>>();
+  let ownVertices = 0;
+  const laid = new Int16Array(piece.top.x.length).fill(-1);
+  const triangles = piece.top.indices.length / 3;
+  for (let triangle = 0; triangle < triangles; triangle += 1) {
+    const kind = piece.squares?.[triangle] ?? piece.turns?.[triangle] ?? 0;
+    let own = ownCorners.get(kind);
     for (let at = triangle * 3; at < triangle * 3 + 3; at += 1) {
       const index = piece.top.indices[at];
-      if (!own.has(index)) own.set(index, piece.top.x.length + squareVertices++);
+      if (typeof kind === 'number') {
+        if (laid[index] < 0) laid[index] = kind;
+        if (laid[index] === kind) continue;
+      }
+      if (!own) ownCorners.set(kind, own = new Map());
+      if (!own.has(index)) own.set(index, piece.top.x.length + ownVertices++);
     }
-  });
-  vertices += squareVertices;
+  }
+  vertices += ownVertices;
   corners += piece.top.indices.length + (faces - stoned) * 6 + stoned * STONE_CORNERS;
   if (piece.stones) {
     for (let face = 0; face < piece.kerbFaces; face += 1) {
@@ -542,23 +562,27 @@ function pavingPart(piece: SidewalkPiece): PavingPart {
   const base = vertex;
   const firstCorner = corner;
   for (let at = 0; at < x.length; at += 1) {
-    const along = piece.along ? piece.along[at] : NaN;
-    if (Number.isNaN(along)) put(x[at], y[at], z[at], x[at], BEHIND_REACH, -1);
-    else put(x[at], y[at], z[at], along, piece.behind ? piece.behind[at] : BEHIND_REACH, 0);
+    put(x[at], y[at], z[at], Math.max(0, laid[at]), piece.behind ? piece.behind[at] : BEHIND_REACH, 0);
   }
   // In the order they were numbered above: a map keeps the order it was filled in only
   // within one square, so each is put at its own number.
-  for (const [square, own] of squareCorners) {
+  for (const [square, own] of ownCorners) {
     for (const [from, to] of own) {
+      if (typeof square === 'number') {
+        vertex = base + to;
+        put(x[from], y[from], z[from], square, piece.behind ? piece.behind[from] : BEHIND_REACH, 0);
+        continue;
+      }
       const dx = x[from] - square.x, dz = z[from] - square.z;
       vertex = base + to;
       put(x[from], y[from], z[from], dx * square.cos + dz * square.sin, dz * square.cos - dx * square.sin, -2 - square.style);
     }
   }
-  vertex = base + x.length + squareVertices;
+  vertex = base + x.length + ownVertices;
   for (let at = 0; at < indices.length; at += 1) {
-    const square = piece.squares?.[Math.floor(at / 3)];
-    index[corner++] = base + (square ? squareCorners.get(square)!.get(indices[at])! : indices[at]);
+    const triangle = Math.floor(at / 3);
+    const own = ownCorners.get(piece.squares?.[triangle] ?? piece.turns?.[triangle] ?? 0);
+    index[corner++] = base + (own?.get(indices[at]) ?? indices[at]);
   }
   const stones = piece.stones;
   for (let at = 0, face = 0; at < piece.faces.length; at += 8, face += 1) {
