@@ -39,9 +39,9 @@ const encoded = (value) => Math.round(255 * clamp01(value <= 0.0031308 ? value *
 const channels = (hex) => [hex >> 16, (hex >> 8) & 255, hex & 255];
 
 /** How strongly the wear is laid on, outside and in. At 1 the bus looked wrecked rather than
- * old, and the wear was all one saw of it. */
-const PAINT_WEAR = 0.45;
-const GRIME_WEAR = 0.5;
+ * old, and at half the dirt was still the first thing one saw of it. */
+const PAINT_WEAR = 0.18;
+const GRIME_WEAR = 0.18;
 
 const PAINT = 0x86201c;
 /** A replaced panel, resprayed from a tin that did not quite match. */
