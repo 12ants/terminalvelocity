@@ -41,8 +41,10 @@ Nothing changes nearer than half a haze (120 m) or under eye level.
   before does.
 - The sun's disc, the moon and the stars are not in it: one behind a far tower comes out as the tower goes.
 - Trees and rooftop chimneys still end on the plain fog colour. They stand little over the horizon.
-- Not seen on leonel's computer, so that this is the flicker meant is a judgement from photos.
+- Not seen on leonel's computer, so that this is the flicker meant is judged from photos.
 
 ## Checks
 
-CHECKS
+Type-check and lint clean; Vitest 5014 passed, 3 skipped. The `@lean` slice: 12 passed, before the last
+merge of main. Photos by day, at a low sun and at night from 34 m over 18.0757, 59.3150, and from the street at
+18.0649, 59.3326. Frame times differed more between two runs than between the two builds.
