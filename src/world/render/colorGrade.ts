@@ -20,11 +20,30 @@ export interface PostEffects {
   filmGrain: boolean;
   /** Red and blue pulled apart toward the frame's edges, as a cheap lens does. */
   chromaticAberration: boolean;
+  /** How strong each of the three is while it is on, 1 as it was made. */
+  bloomStrength: number;
+  filmGrainStrength: number;
+  chromaticAberrationStrength: number;
+  /** The player's own, on top of whichever grade: 1 leaves the picture alone. */
+  brightness: number;
+  contrast: number;
+  saturation: number;
 }
+
+/** What their sliders go between, shared with the normalizer. */
+export const POST_EFFECT_BOUNDS = {
+  bloomStrength: { min: 0, max: 5, step: 0.05 },
+  filmGrainStrength: { min: 0, max: 5, step: 0.05 },
+  chromaticAberrationStrength: { min: 0, max: 5, step: 0.05 },
+  brightness: { min: 0.2, max: 3, step: 0.05 },
+  contrast: { min: 0.3, max: 2.5, step: 0.05 },
+  saturation: { min: 0, max: 4, step: 0.05 },
+} as const satisfies Partial<Record<keyof PostEffects, { min: number; max: number; step: number }>>;
 
 /** The three effects are on by default since 2026-12-25, the grade still neutral. */
 export const DEFAULT_POST_EFFECTS: Readonly<PostEffects> = {
   grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true,
+  bloomStrength: 1, filmGrainStrength: 1, chromaticAberrationStrength: 1, brightness: 1, contrast: 1, saturation: 1,
 };
 
 export const COLOR_GRADE_NAMES: readonly ColorGradeName[] = ['neutral', 'filmic', 'tealOrange', 'nordic', 'noir', 'bleach'];
@@ -82,24 +101,40 @@ export const COLOR_GRADES: Readonly<Record<ColorGradeName, Readonly<ColorGrade>>
 /** Whether anything is on: with nothing, no pass runs at all and the frame is drawn
  * straight to the screen as before, tone mapped in each material's own shader. */
 export function postEffectsActive(effects: PostEffects): boolean {
-  return effects.grade !== 'neutral' || effects.bloom || effects.filmGrain || effects.chromaticAberration;
+  return isGraded(effects) || effects.bloom || effects.filmGrain || effects.chromaticAberration;
+}
+
+/** Whether the grade does anything at all, the player's own part of it included. */
+export function isGraded(effects: PostEffects): boolean {
+  return effects.grade !== 'neutral' || effects.brightness !== 1 || effects.contrast !== 1 || effects.saturation !== 1;
 }
 
 export function samePostEffects(a: PostEffects, b: PostEffects): boolean {
-  return a.grade === b.grade && a.bloom === b.bloom && a.filmGrain === b.filmGrain
-    && a.chromaticAberration === b.chromaticAberration;
+  return (Object.keys(DEFAULT_POST_EFFECTS) as Array<keyof PostEffects>).every((key) => a[key] === b[key]);
+}
+
+/** A stored number within its slider's bounds, or `otherwise` where there is none. */
+export function clampedOr(value: unknown, { min, max }: { min: number; max: number }, otherwise: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : otherwise;
 }
 
 /** A stored payload as settings; anything missing or unknown is the default. */
 export function normalizePostEffects(raw: unknown): PostEffects {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_POST_EFFECTS };
   const input = raw as Record<string, unknown>;
-  const flag = (key: keyof Omit<PostEffects, 'grade'>): boolean =>
+  const flag = (key: 'bloom' | 'filmGrain' | 'chromaticAberration'): boolean =>
     typeof input[key] === 'boolean' ? input[key] : DEFAULT_POST_EFFECTS[key];
+  const dial = (key: keyof typeof POST_EFFECT_BOUNDS): number => clampedOr(input[key], POST_EFFECT_BOUNDS[key], DEFAULT_POST_EFFECTS[key]);
   return {
     grade: (COLOR_GRADE_NAMES as readonly unknown[]).includes(input.grade) ? input.grade as ColorGradeName : DEFAULT_POST_EFFECTS.grade,
     bloom: flag('bloom'),
     filmGrain: flag('filmGrain'),
     chromaticAberration: flag('chromaticAberration'),
+    bloomStrength: dial('bloomStrength'),
+    filmGrainStrength: dial('filmGrainStrength'),
+    chromaticAberrationStrength: dial('chromaticAberrationStrength'),
+    brightness: dial('brightness'),
+    contrast: dial('contrast'),
+    saturation: dial('saturation'),
   };
 }

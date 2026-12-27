@@ -33,7 +33,7 @@
  */
 import * as THREE from 'three';
 
-import { COLOR_GRADES, postEffectsActive, type PostEffects } from './colorGrade';
+import { COLOR_GRADES, isGraded, postEffectsActive, type PostEffects } from './colorGrade';
 import type { Antialiasing } from './renderOptions';
 
 /** Linear luminance, before exposure, from which a pixel starts to glow. Above white: the
@@ -417,14 +417,14 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
       const grade = COLOR_GRADES[effects.grade];
       const u = composite.uniforms;
       // Averaged over the levels, since each upsample adds its own level's light again.
-      u.uBloom.value = effects.bloom ? BLOOM_STRENGTH / BLOOM_LEVELS : 0;
-      lens.uniforms.uAberration.value = effects.chromaticAberration ? ABERRATION_AMOUNT * 4 : 0;
-      u.uGrain.value = effects.filmGrain ? GRAIN_AMOUNT : 0;
-      u.uGraded.value = effects.grade === 'neutral' ? 0 : 1;
-      u.uGradeExposure.value = grade.exposure;
+      u.uBloom.value = effects.bloom ? effects.bloomStrength * BLOOM_STRENGTH / BLOOM_LEVELS : 0;
+      lens.uniforms.uAberration.value = effects.chromaticAberration ? effects.chromaticAberrationStrength * ABERRATION_AMOUNT * 4 : 0;
+      u.uGrain.value = effects.filmGrain ? effects.filmGrainStrength * GRAIN_AMOUNT : 0;
+      u.uGraded.value = isGraded(effects) ? 1 : 0;
+      u.uGradeExposure.value = grade.exposure * effects.brightness;
       (u.uWhiteBalance.value as THREE.Vector3).fromArray(grade.whiteBalance);
-      u.uSaturation.value = grade.saturation;
-      u.uContrast.value = grade.contrast;
+      u.uSaturation.value = grade.saturation * effects.saturation;
+      u.uContrast.value = grade.contrast * effects.contrast;
       (u.uShadowTint.value as THREE.Vector3).fromArray(grade.shadowTint);
       (u.uHighlightTint.value as THREE.Vector3).fromArray(grade.highlightTint);
     },

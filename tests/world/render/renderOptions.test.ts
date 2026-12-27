@@ -7,10 +7,14 @@ import {
   groundCellSizeFor,
   groundGridSpecFor,
   matchesQualityPreset,
+  onlyLiveOptionsChanged,
   QUALITY_PRESETS,
   RENDER_OPTIONS_REVISION,
   RENDER_OPTIONS_STORAGE_KEY,
   RENDER_QUALITY,
+  RESOLUTION_BOUNDS,
+  SIGHT_BOUNDS,
+  SLIDER_BOUNDS,
   RETRO_BUILDING_DISTANCE,
   RETRO_SKYLINE_DISTANCE,
   loadRenderOptions,
@@ -112,7 +116,7 @@ describe('render options', () => {
     // A fixed resolution is not moved by the frame budget; Auto is.
     expect(resolveEffectiveRenderQuality({ ...base, resolution: 0.5 }, 0.35).pixelRatioCap).toBe(RENDER_QUALITY.performance.pixelRatio * 0.5);
     expect(resolveEffectiveRenderQuality({ ...base, resolution: 'dynamic' }, 0.5).pixelRatioCap).toBe(RENDER_QUALITY.performance.pixelRatio * 0.5);
-    expect(normalizeRenderOptions({ resolution: 0.6, shadows: 'always', propDensity: 'dense' })).toMatchObject({
+    expect(normalizeRenderOptions({ resolution: 'huge', shadows: 'always', propDensity: 'dense' })).toMatchObject({
       resolution: 'dynamic', shadows: DEFAULT_RENDER_OPTIONS.shadows, propDensity: 'dense',
     });
   });
@@ -215,8 +219,12 @@ describe('render options', () => {
     // A payload from before the size could be set is the size it was.
     expect(normalizeRenderOptions({ grass: true }).grassSize).toBe(1);
     expect(normalizeRenderOptions({ grassSize: 1.7 }).grassSize).toBe(1.7);
-    expect(normalizeRenderOptions({ grassSize: 40 }).grassSize).toBe(3);
-    expect(normalizeRenderOptions({ grassSize: 0 }).grassSize).toBe(0.5);
+    expect(normalizeRenderOptions({ grassSize: 40 }).grassSize).toBe(SLIDER_BOUNDS.grassSize.max);
+    expect(normalizeRenderOptions({ grassSize: 0 }).grassSize).toBe(SLIDER_BOUNDS.grassSize.min);
+    expect(normalizeRenderOptions({ haze: 0, sightMeters: 9, resolution: 9 })).toMatchObject({
+      haze: 0, sightMeters: SIGHT_BOUNDS.min, resolution: RESOLUTION_BOUNDS.max,
+    });
+    expect(normalizeRenderOptions({ sightMeters: null }).sightMeters).toBeNull();
     expect(normalizeRenderOptions({ grassSize: Number.NaN }).grassSize).toBe(1);
   });
 
@@ -533,9 +541,9 @@ describe('terrain settings', () => {
   });
 
   it('keeps the post effects off the tiers but Performance, and on by default', () => {
-    expect(DEFAULT_RENDER_OPTIONS.postEffects).toEqual({ grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true });
+    expect(DEFAULT_RENDER_OPTIONS.postEffects).toMatchObject({ grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true });
     const stored = normalizeRenderOptions({ quality: 'high', postEffects: { grade: 'noir', bloom: false } });
-    expect(stored.postEffects).toEqual({ grade: 'noir', bloom: false, filmGrain: true, chromaticAberration: true });
+    expect(stored.postEffects).toMatchObject({ grade: 'noir', bloom: false, filmGrain: true, chromaticAberration: true });
     expect(applyQualityPreset(stored, 'balanced').postEffects).toEqual(stored.postEffects);
     expect(matchesQualityPreset({ ...applyQualityPreset(stored, 'high'), postEffects: { ...stored.postEffects, filmGrain: false } })).toBe(true);
   });
@@ -592,9 +600,9 @@ describe('terrain settings', () => {
       }),
     }).postEffects;
     for (const revision of [undefined, 11]) {
-      expect(load(revision)).toEqual({ grade: 'noir', bloom: true, filmGrain: true, chromaticAberration: true });
+      expect(load(revision)).toMatchObject({ grade: 'noir', bloom: true, filmGrain: true, chromaticAberration: true });
     }
-    expect(load(12)).toEqual({ grade: 'noir', bloom: false, filmGrain: false, chromaticAberration: false });
+    expect(load(12)).toMatchObject({ grade: 'noir', bloom: false, filmGrain: false, chromaticAberration: false });
   });
 
   it('reads automatic quality stored on before revision 11, its default then, as off', () => {
@@ -640,7 +648,7 @@ describe('terrain settings', () => {
   });
 
   it('gives up bloom and MSAA on a low budget without ever switching the post pass off', () => {
-    const bloom = { grade: 'neutral', bloom: true, filmGrain: false, chromaticAberration: false } as const;
+    const bloom = { ...DEFAULT_RENDER_OPTIONS.postEffects, filmGrain: false, chromaticAberration: false };
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.85)).toEqual({ postEffects: bloom, antialias: 'msaa4' });
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.7))
       .toEqual({ postEffects: { ...bloom, bloom: false }, antialias: 'fxaa' });
@@ -650,5 +658,31 @@ describe('terrain settings', () => {
     expect(budgetedPostPass({ postEffects: both, antialias: 'fxaa' }, 0.85)).toEqual({ postEffects: bloom, antialias: 'fxaa' });
     // Bloom alone keeps the pass on, and a frame without the pass is other programs.
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'off' }, 0.35)).toEqual({ postEffects: bloom, antialias: 'off' });
+  });
+
+  it('closes the haze where a sight of the player\'s own ends, however short or long, and thins it on top', () => {
+    const at = (patch: object) => resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, ...patch }, 1);
+    const usual = at({});
+    expect(usual.fogDensity).toBe(fogDensityFor(usual.skylineDistance, true));
+    // As much is left of a house at the edge of any sight.
+    for (const sightMeters of [50, 150, 700, 1_300]) {
+      const own = at({ sightMeters });
+      expect(own.skylineDistance).toBe(sightMeters);
+      expect(own.buildingDistance).toBeLessThanOrEqual(sightMeters);
+      expect(own.fogDensity * sightMeters).toBeCloseTo(at({ sightMeters: 400 }).fogDensity * 400);
+    }
+    expect(at({ haze: 0.5 }).fogDensity).toBeCloseTo(usual.fogDensity / 2);
+    expect(at({ haze: 0 }).fogDensity).toBe(0);
+    expect(at({ detailScale: 2 }).propDistance).toBe(usual.propDistance * 2);
+    // Every other line of the PS2 look's, not only a lower cap it was under already.
+    expect(at({ resolution: 0.5 }).retroLineScale).toBe(0.5);
+  });
+
+  it('knows a change that rebuilds nothing from one that does', () => {
+    const is = (patch: object) => onlyLiveOptionsChanged({ ...DEFAULT_RENDER_OPTIONS, ...patch }, DEFAULT_RENDER_OPTIONS);
+    expect(is({ haze: 2, sightMeters: 700, grassWind: 0, detailScale: 3, resolution: 0.3 })).toBe(true);
+    expect(is({ postEffects: { ...DEFAULT_RENDER_OPTIONS.postEffects, brightness: 2 } })).toBe(true);
+    expect(is({ haze: 2, trees: 1, lighting: 'simple' })).toBe(false);
+    expect(is({ terrain: { ...DEFAULT_RENDER_OPTIONS.terrain } })).toBe(false);
   });
 });

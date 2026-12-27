@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import '@/world/render/rendererSetup';
-import type { PostEffects } from '@/world/render/colorGrade';
+import { DEFAULT_POST_EFFECTS, type PostEffects } from '@/world/render/colorGrade';
 import { createPostPipeline } from '@/world/render/postEffects';
 
 /** Records what the pass draws and where, without a GL context. */
@@ -32,7 +32,7 @@ function fakeRenderer({ halfFloat = true, reversed = false } = {}) {
   return { renderer: renderer as unknown as Parameters<typeof createPostPipeline>[0], draws, compiled, info, discarded, current: () => target };
 }
 
-const NOTHING_ON: PostEffects = { grade: 'neutral', bloom: false, filmGrain: false, chromaticAberration: false };
+const NOTHING_ON: PostEffects = { ...DEFAULT_POST_EFFECTS, bloom: false, filmGrain: false, chromaticAberration: false };
 
 describe('the post pass', () => {
   it('stays out of the way with nothing on', () => {
@@ -136,7 +136,7 @@ describe('the post pass', () => {
   it('draws the aberration ahead of every other effect, and all of them from what it drew', () => {
     const { renderer, draws } = fakeRenderer();
     const post = createPostPipeline(renderer);
-    const everything: PostEffects = { grade: 'filmic', bloom: true, filmGrain: true, chromaticAberration: true };
+    const everything: PostEffects = { ...DEFAULT_POST_EFFECTS, grade: 'filmic', bloom: true, filmGrain: true, chromaticAberration: true };
     post.configure(everything, 'fxaa');
     post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 0);
     const [scene, lens, glow] = draws;

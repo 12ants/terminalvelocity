@@ -693,10 +693,11 @@ describe('Three.js world geometry', () => {
 
       // Another size is planted, not built.
       expect(world.isBuilding()).toBe(false);
-      world.setGrassSize(2);
+      world.setLiveOptions({ ...TEST_RENDER_OPTIONS, grass: true, grassSize: 2, grassWind: 0 });
       expect(world.isBuilding()).toBe(false);
       expect(shader.uniforms.uGrassSize.value).toBe(2);
-      world.setGrassSize(1);
+      expect(shader.uniforms.uGrassLook.value.z).toBe(0);
+      world.setLiveOptions({ ...TEST_RENDER_OPTIONS, grass: true });
 
       // Not for a camera high over it.
       draw(120);

@@ -1,15 +1,15 @@
-import type { ColorGradeName, PostEffects } from '@/world/render/colorGrade';
+import { POST_EFFECT_BOUNDS, type ColorGradeName, type PostEffects } from '@/world/render/colorGrade';
 import type { RenderOptions } from '@/world/render/renderOptions';
 import { ChoiceRow, type Choice } from './ChoiceRow';
+import { SliderRow } from './SliderRow';
 
 const GRADES: Choice<ColorGradeName>[] = [
   { value: 'neutral', label: 'Neutral' }, { value: 'filmic', label: 'Filmic' },
   { value: 'tealOrange', label: 'Teal' }, { value: 'nordic', label: 'Nordic' },
   { value: 'noir', label: 'Noir' }, { value: 'bleach', label: 'Bleach' },
 ];
-const ON_OFF: Choice<'off' | 'on'>[] = [{ value: 'off', label: 'Off' }, { value: 'on', label: 'On' }];
 
-type Effect = Exclude<keyof PostEffects, 'grade'>;
+type Effect = 'bloom' | 'filmGrain' | 'chromaticAberration';
 
 /**
  * The post pass's options (colorGrade.ts, postEffects.ts): what the frame looks like, not
@@ -21,15 +21,24 @@ export function LookOptions({ renderOptions, onUpdate }: {
 }) {
   const post = renderOptions.postEffects;
   const setPost = (patch: Partial<PostEffects>) => onUpdate({ ...renderOptions, postEffects: { ...post, ...patch } });
-  const effect = (key: Effect, label: string, hint: string) => (
-    <ChoiceRow info={key} label={label} hint={hint} choices={ON_OFF} value={post[key] ? 'on' : 'off'} onPick={(value) => setPost({ [key]: value === 'on' })} />
+  const dial = (key: 'brightness' | 'contrast' | 'saturation', label: string) => (
+    <SliderRow info={key} label={label} bounds={POST_EFFECT_BOUNDS[key]} value={post[key]} onChange={(value) => setPost({ [key]: value })} />
+  );
+  // None of it is the effect switched off, which saves its passes.
+  const effect = (key: Effect, label: string) => (
+    <SliderRow info={key} label={label} bounds={POST_EFFECT_BOUNDS[`${key}Strength`]} value={post[key] ? post[`${key}Strength`] : 0}
+      format={(value) => (value > 0 ? `${Math.round(value * 100)}%` : 'Off')}
+      onChange={(value) => setPost(value > 0 ? { [key]: true, [`${key}Strength`]: value } : { [key]: false, [`${key}Strength`]: 1 })} />
   );
   return (
     <div className="world-options">
       <ChoiceRow info="grade" label="Color grade" hint="the whole frame's colour; teal is teal shadows, orange lights" choices={GRADES} value={post.grade} onPick={(grade) => setPost({ grade })} />
-      {effect('bloom', 'Bloom', 'glow round lamps, neon and headlights')}
-      {effect('filmGrain', 'Film grain', 'fine moving grain over the frame')}
-      {effect('chromaticAberration', 'Chromatic aberration', 'colour fringes toward the edges')}
+      {dial('brightness', 'Brightness')}
+      {dial('contrast', 'Contrast')}
+      {dial('saturation', 'Color')}
+      {effect('bloom', 'Bloom')}
+      {effect('filmGrain', 'Film grain')}
+      {effect('chromaticAberration', 'Chromatic aberration')}
     </div>
   );
 }

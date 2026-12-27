@@ -800,8 +800,9 @@ export interface ThreeWorld {
    * sized just past the camera's far plane/fog, not the whole world, so they must
    * track the camera or the ground disappears once it drives away from the origin. */
   setAnchor(x: number, z: number): void;
-  /** RenderOptions.grassSize alone, which rebuilds nothing. */
-  setGrassSize(size: number): void;
+  /** Takes options that differ only in those that rebuild nothing (onlyLiveOptionsChanged). What
+   * a longer reach adds is built in the background, as it is while driving. */
+  setLiveOptions(options: RenderOptions): void;
   /** Whether the player walks: the grass stands round a walker only. */
   setOnFoot(onFoot: boolean): void;
   /** How fast the anchor moves over the ground, metres a second: a faster player's street
@@ -1939,6 +1940,8 @@ export function createThreeWorld(
     `${street.lamps.length} lamps, ${street.props.length} props, ${street.objects} furniture, `
     + `${street.pavements ? 'pavements' : 'no pavements'}, ${street.signBoards.size} neon fascias`;
   let forceRebuild = false;
+  /** The street detail is asked for further out than the layer that stands was built to. */
+  let streetOutgrown = false;
   let revision = 0;
   /** A previewed build in the scene ahead of its commit (RebuildOptions.preview): its
    * materials are lit and clocked along with the committed world's until it is one. */
@@ -1967,7 +1970,7 @@ export function createThreeWorld(
   /** The blades round the camera: outside every rebuild like the skyline, since they are
    * planted as it moves, not by a build (grassTufts.ts). */
   const grass = createGrassLayer(lampPoolUniforms);
-  grass.setSize(options.grassSize);
+  grass.setLook(options);
   grass.setEnabled(effective.grassBlades);
   /** Whether a build has handed the grass to the shader warm-up yet. */
   let grassWarmed = false;
@@ -7021,7 +7024,8 @@ export function createThreeWorld(
   const startStreetIfDue = (): boolean => {
     if (rebuildingAll || pendingStreet || !streetContext || !streetFrom || scheduler.isBusy()) return false;
     const moved = Math.hypot(anchorX - streetFrom.x, anchorZ - streetFrom.z);
-    if (!(moved > effective.buildingDistance * STREET_REBUILD_FRACTION)) return false;
+    if (!streetOutgrown && !(moved > effective.buildingDistance * STREET_REBUILD_FRACTION)) return false;
+    streetOutgrown = false;
     const { at, from } = streetTarget();
     note('build', () => `street layer started: player ${Math.round(moved)} m from where the last was asked for, `
       + `building round ${spot(at.x, at.z)}, ${Math.round(Math.hypot(at.x - from.x, at.z - from.z))} m ahead`);
@@ -7156,8 +7160,8 @@ export function createThreeWorld(
       options = { ...nextOptions };
       effective = resolveEffectiveRenderQuality(options, budgetScale);
       syncPropLodFade();
-      grass.setSize(options.grassSize);
-  grass.setEnabled(effective.grassBlades);
+      grass.setLook(options);
+      grass.setEnabled(effective.grassBlades);
       effectiveVersion += 1;
       // The ground a cell stands on follows the terrain settings: every built cell is
       // stale, though each stays up until it is rebuilt.
@@ -7213,9 +7217,20 @@ export function createThreeWorld(
       grass.setFocus(x, z);
       for (const object of groundAnchored) object.position.set(x, object.position.y, z);
     },
-    setGrassSize(size) {
-      options = { ...options, grassSize: size };
-      grass.setSize(size);
+    setLiveOptions(nextOptions) {
+      const before = effective;
+      options = { ...nextOptions };
+      effective = resolveEffectiveRenderQuality(options, budgetScale);
+      grass.setLook(options);
+      const sightMoved = effective.skylineDistance !== before.skylineDistance;
+      const detailMoved = effective.propDistance !== before.propDistance || effective.buildingDistance !== before.buildingDistance;
+      if (!sightMoved && !detailMoved) return;
+      syncPropLodFade();
+      effectiveVersion += 1;
+      if (sightMoved) skylinePlanned = false;
+      if (detailMoved) forceRebuild = true;
+      // Shorter, what is there is only drawn less far.
+      if (effective.propDistance > before.propDistance || effective.buildingDistance > before.buildingDistance) streetOutgrown = true;
     },
     setOnFoot(onFoot) {
       grass.setOnFoot(onFoot);
