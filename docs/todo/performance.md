@@ -23,7 +23,7 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   walls' windows was timed and left: at most a tenth of a frame
   ([log](../logs/2026-12-26-what-the-walls-cost.md)).
 - **Performance is the default tier since 2026-11-29** (16 m ground grid, Lambert ground,
-  380 m sight line, no drawing under the loading curtain;
+  320 m sight line, no drawing under the loading curtain;
   `logs/2026-11-29-performance-default.md`).
   `perf:baseline`'s default scenario is now `initial-default` (was `initial-balanced`, which
   measured a tier that is no longer the default); `initial-balanced` remains as an explicit

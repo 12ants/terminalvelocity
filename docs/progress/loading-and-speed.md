@@ -151,7 +151,7 @@ Part of the [progress folder](README.md).
 ## One level of detail for the city in sight (2026-12-27)
 
 - Full facades Medium, the default, draws every building in full out to the PS2 look's skyline
-  (380 m), where it was 90 m, and the automatic quality no longer pulls that in. Nothing
+  (320 m, 380 until the evening of the same day), where it was 90 m, and the automatic quality no longer pulls that in. Nothing
   dissolves into anything in view; the skyline is left for what stands in the haze between two
   builds of the layer, for ground just streamed in, and for Near. The layer is built again each
   64 m rather than at each cell's edge. Ornament on a wall goes by its size on screen.

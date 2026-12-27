@@ -3915,7 +3915,7 @@ describe('Three.js world geometry', () => {
       const lines: string[] = [];
       world.setLogSink((_category, message) => lines.push(message));
 
-      world.setAnchor(270, 0);
+      world.setAnchor(200, 0);
       const cellRevision = world.cellRevision();
       world.updateStreetDetail({ incremental: true });
       let guard = 0;
@@ -4095,7 +4095,7 @@ describe('Three.js world geometry', () => {
       // Lamps' reach as by default, so that the ones asked about have their shade.
       world.setRenderOptions({ ...TEST_RENDER_OPTIONS, facadeDistance: 'medium' });
       world.replace(longStreet());
-      const lamps = world.getStreetLamps();
+      const lamps = [...world.getStreetLamps()].sort((a, b) => Math.abs(a.x) - Math.abs(b.x));
       expect(lamps.length).toBeGreaterThan(2);
       const target = lamps[0];
       expect(target.id).toBeTruthy();
@@ -4345,7 +4345,7 @@ describe('Three.js world geometry', () => {
       const colliders = world.getBridgeColliders().length;
       expect(colliders).toBeGreaterThan(0);
 
-      world.setAnchor(330, 0);
+      world.setAnchor(390, 0);
       world.updateStreetDetail();
       expect(railingGroups().length).toBeGreaterThan(0);
       expect(world.getProps().some((prop) => prop.kind === 'railing')).toBe(true);
@@ -4365,7 +4365,7 @@ describe('Three.js world geometry', () => {
       world.setAnchor(300, 0);
       world.updateStreetDetail();
       expect(lines.some((line) => line.startsWith('build: street layer started: player 300 m'))).toBe(true);
-      expect(lines.some((line) => /^build: street layer swapped in round \(394, 0\): .*lamps/.test(line))).toBe(true);
+      expect(lines.some((line) => /^build: street layer swapped in round \(379, 0\): .*lamps/.test(line))).toBe(true);
 
       world.setRenderBudgetScale(0.5);
       expect(lines.some((line) => line.startsWith('render: render budget 0.50'))).toBe(true);
@@ -4446,7 +4446,7 @@ describe('Three.js world geometry', () => {
     it('draws a nearby building in full and a distant one as skyline, never both and never neither', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
-      // The PS2 look's near tier reaches 90m to a cell's nearest point, its skyline 380m.
+      // The PS2 look's near tier reaches 90m to a cell's nearest point, its skyline 320m.
       world.replace(worldOf(block('near', 20), block('far', 370), block('beyond', 1_100)));
 
       expect(roofOf(scene, 'near')).toBeDefined();
@@ -4490,7 +4490,7 @@ describe('Three.js world geometry', () => {
         expect(roofOf(scene, 'ahead')).toBeUndefined();
         const roofs = scene.getObjectByName('world:roofs');
 
-        // Its cell starts at x = 512, 377 m off.
+        // Its cell starts at x = 512, and is in sight from 320 m.
         world.setAnchor(50, 0);
         world.updateVisibleBuildings();
         expect(scene.getObjectByName('world:roofs')).toBe(roofs);
@@ -4498,7 +4498,7 @@ describe('Three.js world geometry', () => {
         world.updateVisibleBuildings();
         expect(scene.getObjectByName('world:roofs')).toBe(roofs);
 
-        world.setAnchor(135, 0);
+        world.setAnchor(195, 0);
         world.updateVisibleBuildings();
         expect(roofOf(scene, 'ahead')).toBeDefined();
         expect(skylineCovers(scene, 520, 0)).toBe(false);
@@ -4867,7 +4867,7 @@ describe('Three.js world geometry', () => {
       const world = createThreeWorld(scene);
       world.replace(worldOf(block('start', 20)));
       world.setAnchor(3_000, 0);
-      const there = worldOf(block('near', 3_040), block('far', 3_370));
+      const there = worldOf(block('near', 3_040), block('far', 3_310));
       there.roads.push({ id: 'there', kind: 'residential', width: 8, points: [{ x: 2_900, z: 30 }, { x: 3_500, z: 30 }] });
       let roadsIn = false;
       world.setLogSink((_category, message) => { roadsIn ||= message.startsWith('roads in'); });
@@ -4876,11 +4876,11 @@ describe('Three.js world geometry', () => {
       while (!roadsIn && guard < 100_000) {
         world.pump(0);
         guard += 1;
-        if (!roadsIn) expect(skylineCovers(scene, 3_040, 0) || skylineCovers(scene, 3_370, 0)).toBe(false);
+        if (!roadsIn) expect(skylineCovers(scene, 3_040, 0) || skylineCovers(scene, 3_310, 0)).toBe(false);
       }
       expect(roadsIn).toBe(true);
       while (world.pump(1_000) || world.skylinePending()) { /* the rest */ }
-      expect(skylineCovers(scene, 3_370, 0)).toBe(true);
+      expect(skylineCovers(scene, 3_310, 0)).toBe(true);
     });
 
     it('renders missing skyline cells in a newly entered area while a street layer is building', () => {

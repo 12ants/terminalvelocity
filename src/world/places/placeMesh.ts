@@ -260,7 +260,7 @@ function slopeTiltAt(resolve: Resolver, x: number, z: number, out: THREE.Matrix4
 
 /** Every box of a layer, merged into one geometry in the place's own frame.
  *
- * Plain arithmetic rather than a Matrix4 per vertex: a supermarket is over 1,600 boxes, and
+ * Plain arithmetic rather than a Matrix4 per vertex: a supermarket is hundreds of boxes, and
  * built in the frame it comes into reach, every vertex is paid for in that frame. */
 function* mergeBoxesJob(boxes: readonly PlaceBox[], resolve: Resolver, colorOf: (box: PlaceBox) => THREE.Color): Generator<void, THREE.BufferGeometry, void> {
   const count = UNIT_POSITIONS.count;
@@ -446,7 +446,7 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
   }
   const owned: THREE.Material[] = [];
   const geometries: THREE.BufferGeometry[] = [];
-  function* meshOf(layer: PlaceLayer, material: THREE.Material, parent: THREE.Object3D, shadows: boolean): Generator<void, THREE.Mesh | null, void> {
+  function* meshOf(layer: PlaceLayer, material: THREE.Material, parent: THREE.Object3D, shadows: boolean, casts = shadows): Generator<void, THREE.Mesh | null, void> {
     const boxes = byLayer.get(layer);
     if (!boxes?.length) return null;
     const geometry = yield* mergeBoxesJob(boxes, resolve, colorOf);
@@ -454,7 +454,7 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
     geometries.push(geometry);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = `place:${layer}`;
-    mesh.castShadow = shadows;
+    mesh.castShadow = casts;
     mesh.receiveShadow = shadows;
     parent.add(mesh);
     return mesh;
@@ -464,7 +464,8 @@ export function* buildPlaceModelJob(place: WorldPlace, layout: PlaceLayout, grou
   owned.push(roofMaterial);
   const roof = yield* meshOf('roof', roofMaterial, group, true);
   yield* meshOf('forecourt', sharedOpaque(), group, true);
-  yield* meshOf('inside', sharedOpaque(), inside, true);
+  // Under the roof's shadow already, cut away or not, so the fittings are not drawn into the map.
+  yield* meshOf('inside', sharedOpaque(), inside, true, false);
   yield* meshOf('glass', sharedGlass(), group, false);
 
   const record: WorldInspectionRecord = {

@@ -36,7 +36,7 @@ const LIGHT_REACH = 420;
  * tile seam's copy of its building can move its rectangle a metre. */
 const SAME_PLACE = 3;
 /** Milliseconds a frame spends building a place's model (buildPlaceModelJob): at least one
- * slice a frame, then on while this lasts. A supermarket is 1,600 boxes, 15ms cold all at once. */
+ * slice a frame, then on while this lasts. */
 const BUILD_BUDGET_MS = 1.5;
 /** A place in a new snapshot moved further than this from where it was built is built again
  * where it now is. */

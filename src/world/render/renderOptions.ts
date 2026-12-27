@@ -461,15 +461,21 @@ export function groundCellSizeFor(options: Pick<RenderOptions, 'groundDetail' | 
  * furniture and near buildings of the console's short sight line. The skyline beyond it
  * reaches RETRO_SKYLINE_DISTANCE, and this has to stay short of it, or the fog would move with
  * the render budget. */
-export const RETRO_BUILDING_DISTANCE = 375;
+export const RETRO_BUILDING_DISTANCE = 315;
+/** What the PS2 look's shares of the building distance are of (PROP_DISTANCE_SHARE,
+ * NEAR_FACADE_SHARE), metres. Not the
+ * distance above, which came in from this with the skyline: trees and lamps a hundred metres
+ * off are in plain sight, and cheap. */
+const RETRO_STREET_BASE = 375;
 /** How far buildings are drawn at all with the PS2 look on. Short of the plain look's,
  * under its thicker fog, but far past the street detail: the city reads as far as its
  * roads do rather than stopping a few blocks out while the street lights carry on.
  * 850 and then 600 until 2026-12-24: the fog, and so the ground, roads and landuse behind it,
  * come in with this, which is a tenth of a phone's frame for blocks a pixel or two high.
  * 450 until 2026-12-27: shapes were two thirds of a laptop's frame in the city, and a closer
- * skyline, which is most to be seen from the air, was chosen for the speed. */
-export const RETRO_SKYLINE_DISTANCE = 380;
+ * skyline, which is most to be seen from the air, was chosen for the speed. 380 until the
+ * same evening: three in ten of the buildings in sight, for haze a block nearer. */
+export const RETRO_SKYLINE_DISTANCE = 320;
 
 /** The lowest the render budget pulls the building distance to, as a fraction of the
  * tier's. Below this the near buildings' edge came in to a couple of blocks, which is a
@@ -627,12 +633,11 @@ export function resolveEffectiveRenderQuality(
   const distanceScale = Math.max(MIN_DISTANCE_SCALE, scale);
   const detail = RENDER_QUALITY[VIEW_DISTANCE_TIER[options.detailDistance]].buildingDistance;
   const sight = RENDER_QUALITY[VIEW_DISTANCE_TIER[options.drawDistance]].skylineDistance;
-  const buildingDistance = Math.max(1, Math.round(
-    (options.retro ? Math.min(detail, RETRO_BUILDING_DISTANCE) : detail) * distanceScale,
-  ));
+  const reach = (cap: number) => Math.max(1, Math.round((options.retro ? Math.min(detail, cap) : detail) * distanceScale));
+  const buildingDistance = reach(RETRO_BUILDING_DISTANCE);
   const skylineDistance = options.retro ? Math.min(sight, RETRO_SKYLINE_DISTANCE) : sight;
   const full = options.lighting === 'full';
-  const propDistance = Math.max(1, Math.round(buildingDistance * PROP_DISTANCE_SHARE[options.facadeDistance]));
+  const propDistance = Math.max(1, Math.round(reach(RETRO_STREET_BASE) * PROP_DISTANCE_SHARE[options.facadeDistance]));
   const streetReach = (share: number) => Math.min(propDistance, Math.max(LEAST_FURNITURE_DISTANCE, Math.round(propDistance * share)));
   return {
     pixelRatioCap: tier.pixelRatio * (options.resolution === 'dynamic' ? scale : options.resolution),
@@ -658,7 +663,7 @@ export function resolveEffectiveRenderQuality(
     facadeInstances: tier.facadeInstances,
     buildingDistance,
     nearBuildingDistance: options.facadeDistance === 'near'
-      ? Math.max(1, Math.round(buildingDistance * NEAR_FACADE_SHARE))
+      ? Math.max(1, Math.round(reach(RETRO_STREET_BASE) * NEAR_FACADE_SHARE))
       : Math.min(FACADE_DISTANCE[options.facadeDistance], Math.max(buildingDistance, skylineDistance)),
     propDistance,
     postDistance: streetReach(POST_DISTANCE_SHARE),
@@ -705,7 +710,7 @@ const MAX_FOG_DENSITY = 0.0046;
 /** The PS2 look's fog: thicker at its shorter skyline so distant skyline and streamed
  * edges vanish cleanly before the draw cutoff. */
 const RETRO_FOG_OPACITY_AT_DRAW_DISTANCE = 2.6;
-const RETRO_MAX_FOG_DENSITY = 0.0075;
+const RETRO_MAX_FOG_DENSITY = 0.0085;
 
 /**
  * FogExp2 density that reaches the same opacity at whatever skyline distance the tier
