@@ -192,7 +192,7 @@ export function* deckKerbsJob(landings: readonly Landing[], sheets: readonly Dec
     for (let dx = -1; dx <= 1; dx += 1) for (let dz = -1; dz <= 1; dz += 1) near.add(cellOf(joint.x + dx * CELL, joint.z + dz * CELL));
   }
   const passes = new PointNodes<Pass[]>(SAME_NODE);
-  const beside: SurfaceWay[] = [];
+  const beside: Beside[] = [];
   for (let at = 0; at < ways.length; at += 1) {
     if (at % WAYS_PER_YIELD === WAYS_PER_YIELD - 1) yield;
     const way = ways[at];
@@ -203,13 +203,16 @@ export function* deckKerbsJob(landings: readonly Landing[], sheets: readonly Dec
       passes.ensure(point, () => []).push({ way, index });
       filed = true;
     });
-    if (filed) beside.push(way);
+    if (filed) beside.push(besideWay(way));
   }
   yield;
 
   for (const { landing, sides } of joints) {
     const deckKerb = landing.halfWidth - DECK_SIDEWALK;
     for (const side of sides) {
+      // Every kerb point is asked of every street near any joint: over a city's bridges the
+      // whole loop, in one go, was the longest pause of a drive (2026-12-27).
+      yield;
       // Long enough for the widest street there is; cut to what this one needs below.
       const back = streetBack(landing, side, passes, (DECK_SIDEWALK + landing.halfWidth) / TAPER_GRADE);
       if (!back) continue;
@@ -225,7 +228,7 @@ export function* deckKerbsJob(landings: readonly Landing[], sheets: readonly Dec
         const kerb = besideLine(back.points, length, side, () => back.halfWidth + by);
         for (let index = 0; index < kerb.length && along < length; index += 1) {
           if (index) along += Math.hypot(kerb[index].x - kerb[index - 1].x, kerb[index].z - kerb[index - 1].z);
-          if (beside.some((way) => !back.ways.has(way) && distanceTo(way.points, kerb[index]) < way.halfWidth - OVERLAP)) {
+          if (beside.some((other) => liesOver(other, kerb[index]) && !back.ways.has(other.way))) {
             // Over the kerb itself it is a street that crosses: short of its rounded corner too.
             length = Math.min(length, by ? along : along - 2 * CLOSE_RADIUS);
           }
@@ -259,6 +262,30 @@ const GAP_PROBES = [0, CLOSE_RADIUS, 2 * CLOSE_RADIUS];
 /** How far past the carriageway's own edge a wedge reaches, so no sliver of asphalt is left
  * along it. */
 const EDGE = 0.05;
+
+/** A street near a joint, and the box its carriageway lies in. */
+interface Beside {
+  way: SurfaceWay;
+  minX: number; maxX: number; minZ: number; maxZ: number;
+}
+
+function besideWay(way: SurfaceWay): Beside {
+  const box: Beside = { way, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  for (const { x, z } of way.points) {
+    box.minX = Math.min(box.minX, x - way.halfWidth);
+    box.maxX = Math.max(box.maxX, x + way.halfWidth);
+    box.minZ = Math.min(box.minZ, z - way.halfWidth);
+    box.maxZ = Math.max(box.maxZ, z + way.halfWidth);
+  }
+  return box;
+}
+
+/** Whether the street comes in over this point of a kerb. The box first: nearly every street
+ * asked about is at another joint. */
+function liesOver({ way, minX, maxX, minZ, maxZ }: Beside, point: LocalPoint): boolean {
+  return point.x >= minX && point.x <= maxX && point.z >= minZ && point.z <= maxZ
+    && distanceTo(way.points, point) < way.halfWidth - OVERLAP;
+}
 
 function distanceTo(points: readonly LocalPoint[], { x, z }: LocalPoint): number {
   let nearest = Infinity;

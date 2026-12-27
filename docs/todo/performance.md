@@ -162,6 +162,9 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   tile once with every path touching it would need paths taken in to the reach plus a
   tile's diagonal in every other stage too (profiles, junctions), for perhaps 2-3% of a
   rebuild's CPU; not done.
+- **The number of street lamps a street layer builds varies from run to run** (seen 2026-12-27 at
+  Sergels Torg with `perf:build`, on unchanged code,
+  [log](../logs/2026-12-27-bridge-edges-in-slices.md)), so its fingerprint cannot be compared.
 - **`perf:drive` is Node only.** It models a frame as a fixed draw cost plus the builder's
   pump; check the same drives in a browser (`perf:baseline`) and on a GPU before tuning
   `FAST_WORLD_BUILD_BUDGET_MS` or the street lead further.

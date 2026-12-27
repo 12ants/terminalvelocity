@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RailingSection } from '@/world/roads/bridgeRailings';
-import { deckGutters } from '@/world/roads/deckEdges';
+import { deckGuttersJob } from '@/world/roads/deckEdges';
 import type { EdgePoint } from '@/world/roads/roadEdges';
 import { planRoadMarkingsJob } from '@/world/roads/roadMarkings';
 
@@ -20,10 +20,17 @@ const kerb = (from: number, to: number, into: number) => ({
   stones: [0, into, 0, into, 0, 0],
 });
 
+function deckGutters(...given: Parameters<typeof deckGuttersJob>): EdgePoint[][] {
+  const job = deckGuttersJob(...given);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
 const flat = () => 6;
 const zs = (line: EdgePoint[]) => line.map(({ z }) => Number(z.toFixed(3)));
 
-describe('deckGutters', () => {
+describe('deck gutters', () => {
   it('runs along the foot of a parapet that stands on the roadway, fading at its open ends', () => {
     const [line, ...others] = deckGutters(flat, railing(0, 30, flat), null);
     expect(others).toHaveLength(0);
@@ -64,6 +71,19 @@ describe('deckGutters', () => {
   it('leaves out a scrap, and stops where the parapet is open', () => {
     expect(deckGutters(flat, railing(0, 30, flat).slice(0, 1).map(({ a, b }) => ({ a, b: { ...b, x: 2 } })), null)).toHaveLength(0);
     expect(deckGutters(flat, [...railing(0, 12, flat), ...railing(18, 30, flat)], null)).toHaveLength(2);
+  });
+
+  it('works a long bridge through in slices', () => {
+    let asked = 0;
+    let most = 0;
+    const job = deckGuttersJob(() => { asked += 1; return 6; }, railing(0, 3000, flat), null);
+    for (let step = job.next(); !step.done; step = job.next()) {
+      most = Math.max(most, asked);
+      asked = 0;
+    }
+    expect(most).toBeGreaterThan(0);
+    // Two heights a section at most, over one yield's worth of them.
+    expect(most).toBeLessThanOrEqual(100);
   });
 
   it('is laid as strips that face up, apart from the paint', () => {
