@@ -219,6 +219,9 @@ describe('render options', () => {
     // A payload from before the size could be set is the size it was.
     expect(normalizeRenderOptions({ grass: true }).grassSize).toBe(1);
     expect(normalizeRenderOptions({ grassSize: 1.7 }).grassSize).toBe(1.7);
+    expect(normalizeRenderOptions({ grass: true })).toMatchObject({ grassArea: 1, grassWindSpeed: 1, grassOrigin: 'player' });
+    expect(normalizeRenderOptions({ grassOrigin: 'camera', grassWind: 0.002 })).toMatchObject({ grassOrigin: 'camera', grassWind: 0.002 });
+    expect(normalizeRenderOptions({ grassOrigin: 'moon' as never }).grassOrigin).toBe('player');
     expect(normalizeRenderOptions({ grassSize: 40 }).grassSize).toBe(SLIDER_BOUNDS.grassSize.max);
     expect(normalizeRenderOptions({ grassSize: 0 }).grassSize).toBe(SLIDER_BOUNDS.grassSize.min);
     expect(normalizeRenderOptions({ haze: 0, sightMeters: 9, resolution: 9 })).toMatchObject({

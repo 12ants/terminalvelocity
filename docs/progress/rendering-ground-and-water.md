@@ -12,7 +12,10 @@ Part of the [progress folder](README.md).
   (`SurfacePattern.tufts`: a mown lawn short, a meadow long, a wood sparse, a lawn's patches in
   the yards), none on roads, paving, buildings or water. They part round the player's feet. A low
   automatic quality draws them to 0.8 m. In a vehicle or on the horse there are none (`setOnFoot`).
-  Sliders set its size, height, density, blade width, wind and contrast, without a rebuild. One wind for the world, wandering and gusting as a
+  Sliders set its size, height, density, blade width, wind and contrast, without a rebuild. Area
+  takes it from 0.3 to 42 m out with the blades as they are, thinner far out where the whole would
+  be over 40,960 tufts (`fullFor`), and it stands round the camera instead where "Grass around" says
+  so. Its wind has a strength and a speed of its own (`grassWind`, `grassWindSpeed`). One wind for the world, wandering and gusting as a
   pure function of the clock; on High its gusts roll across a meadow's colour past the blades.
 - **The ground and its landuse have patches, stripes, plots and flowers** (2026-11-28,
   `terrain/surfacePattern.ts`). A world-space tint in the shader the ground and every landuse

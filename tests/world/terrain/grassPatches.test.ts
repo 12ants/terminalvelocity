@@ -235,4 +235,36 @@ describe('createGrassPatches', () => {
     expect(at(0.2, 1) / usual).toBeLessThan(0.3);
     expect(at(1, 10)).toBeGreaterThanOrEqual(usual);
   });
+
+  it('covers as wide a circle as asked for, all of it, with room for what is in view', () => {
+    const at = (area: number, density = 1) => {
+      const patches = createGrassPatches();
+      patches.setArea(area);
+      patches.setGrowth(density, 1);
+      patches.setGround(meadow);
+      patches.plant(0, 42, 0, Infinity);
+      patches.gather(cameraAt(0, 42, 0, 0, -0.2), 0, 0, 1, 100);
+      patches.gather(cameraAt(0, 42, 0, 0, -0.2), 0, 0, 1, 101);
+      const { roots } = patches.out;
+      let out = 0;
+      for (let index = 0; index < patches.drawn(); index += 1) out = Math.max(out, Math.hypot(roots[index * 3], roots[index * 3 + 2]));
+      return { patches, out, count: patches.drawn(), full: patches.full() };
+    };
+    // As it was made, all of it stands as far out as ever.
+    expect(at(1).full).toBeCloseTo(GRASS_FULL);
+    for (const [area, density] of [[4, 1], [10, 1], [30, 1], [30, 5]]) {
+      const { out, count, full } = at(area, density);
+      expect(out).toBeGreaterThan(GRASS_REACH * area * 0.85);
+      expect(out).toBeLessThan(GRASS_REACH * area + 1.5);
+      expect(count).toBeLessThan(MOST_TUFTS);
+      expect(full).toBeGreaterThan(1.4);
+    }
+    // Back again, over what was planted for the wide one.
+    const { patches } = at(30);
+    patches.setArea(1);
+    patches.plant(0, 42, 0, Infinity);
+    patches.gather(cameraAt(0, 42, 0, 0, -0.2), 0, 0, 1, 200);
+    patches.gather(cameraAt(0, 42, 0, 0, -0.2), 0, 0, 1, 201);
+    expect(patches.drawn()).toBe(at(1).count);
+  });
 });

@@ -2851,6 +2851,7 @@ export function createThreeWorld(
     // By day no pool shows, and what is sent of the map would be sent for nothing.
     if ((sceneLighting?.nightFactor ?? 0) > 0) lampLight?.flicker(animationTime, anchorX, anchorZ);
     setWindTime(animationTime);
+    grass.setTime(animationTime);
     // One uniform write per material, and there is one pair of them for the whole build.
     for (const material of waterMaterials) setWaterAnimationTime(material, animationTime);
     for (const material of previewStaging?.waterMaterials ?? []) setWaterAnimationTime(material, animationTime);
