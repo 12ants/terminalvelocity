@@ -436,6 +436,25 @@ describe('terrain settings', () => {
     expect(loadRenderOptions(stored({ ...then, world: { ...then.world, roads: 'main' as const }, revision: 9 })).world.roads).toBe('main');
   });
 
+  it('models the artworks simply by default, for a Balanced stored before as well, once', () => {
+    const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
+    expect(DEFAULT_RENDER_OPTIONS.artworks).toBe('simple');
+    const then = { ...DEFAULT_RENDER_OPTIONS, artworks: 'detailed' as const };
+    expect(loadRenderOptions(stored({ ...then, revision: 12 })).artworks).toBe('simple');
+    expect(loadRenderOptions(stored({ ...then, revision: 13 })).artworks).toBe('detailed');
+    // Not a default of its day: picked, or High's own.
+    expect(loadRenderOptions(stored({ ...then, artworks: 'intricate', revision: 12 })).artworks).toBe('intricate');
+  });
+
+  it('draws the small props nearest, then the lamps, then the trees', () => {
+    const { furnitureDistance, postDistance, propDistance } = resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 1);
+    expect([furnitureDistance, postDistance, propDistance]).toEqual([60, 90, 120]);
+    // Never past what the detail distance reaches, however little that is.
+    const near = resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, detailDistance: 'near', facadeDistance: 'near' }, 0.35);
+    expect(near.furnitureDistance).toBe(50);
+    expect(near.furnitureDistance).toBeLessThanOrEqual(near.propDistance);
+  });
+
   it('moves Performance facade defaults stored before revision 4 onto near and simple, once', () => {
     const stored = (payload: unknown) => ({ getItem: () => JSON.stringify(payload) });
     // Live shadows make it a customised Performance, which revision 5 leaves on Performance.

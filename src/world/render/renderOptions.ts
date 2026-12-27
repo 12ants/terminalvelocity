@@ -168,7 +168,7 @@ export const QUALITY_PRESETS: Readonly<Record<RenderQuality, Readonly<QualityPre
     // FXAA, not MSAA, since 2026-12-14: four samples a pixel were most of the frame at Nacka
     // (0.9 fps against 3.1 under SwiftShader), for edges the PS2 look's hard pixels and
     // dither mostly hide anyway. High keeps them.
-    streetFurniture: true, propDensity: 'normal', artworks: 'detailed', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
+    streetFurniture: true, propDensity: 'normal', artworks: 'simple', resolution: 'dynamic', celShaded: false, antialias: 'fxaa',
   },
   high: {
     cinematicMaterials: true, facadeDetails: true, lampLight: 'high', shadows: 'baked', shadowResolution: 'high',
@@ -304,8 +304,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   on is read as off, today's default.
  * - Before 12: bloom, film grain and chromatic aberration were off by default (until
  *   2026-12-25), so all three are read as on, today's default. The grade stays as stored.
+ * - Before 13: Balanced modelled the artworks Detailed (until 2026-12-27), so a Balanced
+ *   payload stored with that is read as Simple, the tier's since.
  */
-export const RENDER_OPTIONS_REVISION = 12;
+export const RENDER_OPTIONS_REVISION = 13;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -315,6 +317,10 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     let options = normalizeRenderOptions(raw);
     const stamp = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).revision : undefined;
     const revision = typeof stamp === 'number' && Number.isFinite(stamp) ? stamp : 0;
+    // Ahead of the moves that ask whether a payload matches its tier.
+    if (revision < 13 && options.quality === 'balanced' && options.artworks === 'detailed') {
+      options.artworks = QUALITY_PRESETS.balanced.artworks;
+    }
     if (revision < 2 && options.quality === 'balanced') options = applyQualityPreset(options, 'performance');
     if (revision < 3 && options.terrain.enabled) {
       options.terrain = { ...options.terrain, enabled: DEFAULT_GROUND.enabled };
@@ -481,10 +487,18 @@ const MIN_TREE_SCALE = 0.6;
  * skyline, merged per cell. Tightened so fewer blocks pay for full facades and per-roof
  * draws while the skyline handles everything past the immediate neighbourhood. */
 const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.15, medium: 0.24, far: 0.4 };
-/** Share of it out to which lamps, trees and street props are drawn, by the same option.
- * Farther than the full facades: a block becoming its skyline is still a block, and a lamp
- * or a bench past its distance is nothing at all. */
+/** Share of it out to which the near trees and the parked cars are drawn, by the same option.
+ * Farther than the full facades: a block becoming its skyline is still a block, and a car
+ * past its distance is nothing at all. */
 const PROP_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.2, medium: 0.32, far: 0.5 };
+/** Of that, how far what stands along the street is drawn: leonel wants no props far out
+ * (2026-12-27). The tall and lit (lamps, signals, shelters, boards) go a little farther than
+ * the benches, bins and artworks, which are a few pixels high by then. */
+const POST_DISTANCE_SHARE = 0.75;
+const FURNITURE_DISTANCE_SHARE = 0.5;
+/** The least of either, metres, where the distance itself is no shorter: the fade takes the
+ * last 24 m, and a bench dissolving at arm's length is worse than one drawn. */
+const LEAST_FURNITURE_DISTANCE = 50;
 
 /** At and under these budget scales more is given up than the counts and distances:
  * the costliest post effects first, then how closely the sun's shadows follow the player. */
@@ -565,8 +579,12 @@ export interface EffectiveRenderQuality {
   /** Within this, buildings are drawn in full (threeWorld's near tier): facades, roofs,
    * shadows. Measured to the nearest point of a building cell, see buildingSkyline.ts. */
   nearBuildingDistance: number;
-  /** How far from the player street props are drawn, in metres. */
+  /** How far from the player trees are drawn in full, and parked cars at all, in metres. */
   propDistance: number;
+  /** The same for lamps, signals, shelters and boards. */
+  postDistance: number;
+  /** And for the small things: benches, bins, post boxes, playgrounds, artworks. */
+  furnitureDistance: number;
   /** Out to this, every building is drawn as the merged skyline. Never pulled in by the
    * render budget: a cell is one draw call, and the fog is set by this distance. */
   skylineDistance: number;
@@ -611,6 +629,8 @@ export function resolveEffectiveRenderQuality(
   ));
   const skylineDistance = options.retro ? Math.min(sight, RETRO_SKYLINE_DISTANCE) : sight;
   const full = options.lighting === 'full';
+  const propDistance = Math.max(1, Math.round(buildingDistance * PROP_DISTANCE_SHARE[options.facadeDistance]));
+  const streetReach = (share: number) => Math.min(propDistance, Math.max(LEAST_FURNITURE_DISTANCE, Math.round(propDistance * share)));
   return {
     pixelRatioCap: tier.pixelRatio * (options.resolution === 'dynamic' ? scale : options.resolution),
     retroLineScale: options.resolution === 'dynamic'
@@ -633,7 +653,9 @@ export function resolveEffectiveRenderQuality(
     facadeInstances: Math.max(1, Math.round(tier.facadeInstances * scale)),
     buildingDistance,
     nearBuildingDistance: Math.max(1, Math.round(buildingDistance * FACADE_DISTANCE_SHARE[options.facadeDistance])),
-    propDistance: Math.max(1, Math.round(buildingDistance * PROP_DISTANCE_SHARE[options.facadeDistance])),
+    propDistance,
+    postDistance: streetReach(POST_DISTANCE_SHARE),
+    furnitureDistance: streetReach(FURNITURE_DISTANCE_SHARE),
     skylineDistance: Math.max(buildingDistance, skylineDistance),
     // Not scaled by the budget: the lamps are baked light, one instanced draw, and a
     // street going dark as the frame rate dips is the wrong thing to give up.
