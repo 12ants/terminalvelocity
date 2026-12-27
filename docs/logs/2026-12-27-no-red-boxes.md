@@ -23,7 +23,10 @@ By day and on ordinary streets there are now at most two enemies, where there we
 ## Verification
 
 ```
-CHECKS
+pnpm lint            # 0 errors, 476 warnings
+pnpm typecheck       # clean
+pnpm test            # 479 files, 5284 passed, 3 skipped
+playwright @lean     # 13 passed
 ```
 
 ## Follow-ups
