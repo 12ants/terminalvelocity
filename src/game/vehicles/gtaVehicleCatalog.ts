@@ -10,8 +10,9 @@
 
 export const GTA_VEHICLE_KINDS = ['sedan', 'helicopter', 'airplane', 'winnebago'] as const;
 /** The four the spawn menu lists by hand, plus 'traffic': the ambient parked cars drawn
- * from the model library (trafficVehicles.ts) and streamed along the roads. */
-export type GtaVehicleKind = typeof GTA_VEHICLE_KINDS[number] | 'traffic';
+ * from the model library (trafficVehicles.ts) and streamed along the roads, and 'boat': the
+ * boats of boatCatalog.ts, moored along the shores. */
+export type GtaVehicleKind = typeof GTA_VEHICLE_KINDS[number] | 'traffic' | 'boat';
 
 /**
  * Sketchbook units to metres. Its character is 1.03 units tall and the boxman stands
@@ -39,6 +40,8 @@ export const GTA_VEHICLE_LAYOUT: Record<GtaVehicleKind, {
   // a longer model is parked further off (applySpawnVehicle). Reach and button height are
   // a saloon's.
   traffic: { side: 1.9, back: 0, reach: 3.4, spawnAhead: 6, buttonLift: 1.8 },
+  // Put on the nearest water rather than at a set distance (applySpawnVehicle).
+  boat: { side: 1.6, back: 0, reach: 3.4, spawnAhead: 6, buttonLift: 1.9 },
 };
 
 interface GtaVehicleDefinition {
@@ -48,7 +51,7 @@ interface GtaVehicleDefinition {
   /** Kilograms. Decides what it shoves aside and what shoves it. */
   mass: number;
   /** How the frame loop drives it. */
-  handling: 'car' | 'helicopter' | 'airplane';
+  handling: 'car' | 'helicopter' | 'airplane' | 'boat';
   /** What the scene is multiplied by to be in metres. */
   scale: number;
 }
@@ -66,6 +69,8 @@ export const GTA_VEHICLES: Record<GtaVehicleKind, GtaVehicleDefinition> = {
   // transmission. Their scenes are normalized to metres by trafficVehicles.ts, so the
   // scale is 1. Not in GTA_VEHICLE_KINDS, so the spawn menu never lists it.
   traffic: { kind: 'traffic', label: 'Parked car', mass: 1200, handling: 'car', scale: 1 },
+  // Each boat has a mass of its own (boatCatalog.ts); this is only where none is given.
+  boat: { kind: 'boat', label: 'Boat', mass: 900, handling: 'boat', scale: 1 },
 };
 
 /** How many spawned vehicles stand in the world at once. A spawn past this removes the

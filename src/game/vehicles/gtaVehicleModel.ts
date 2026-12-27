@@ -57,6 +57,9 @@ export interface GtaVehicleMetadata {
   wheels: GtaWheelNode[];
   /** The model's own lamp lenses. Absent or empty, lenses are placed on its bounding box. */
   lamps?: GtaLampNode[];
+  /** Where a boat carries its lamps, the port one of each pair: its box is no guide, being
+   * widest where the fenders hang and longest where the stem is a point. */
+  lampSpots?: { head: THREE.Vector3; nav: THREE.Vector3 };
   rotors: THREE.Object3D[];
   leftAileron: THREE.Object3D | null;
   rightAileron: THREE.Object3D | null;
@@ -161,7 +164,10 @@ export function readGtaVehicleMetadata(scene: THREE.Object3D, scale: number): Gt
   return metadata;
 }
 
-const MODEL_URLS: Record<GtaVehicleKind, string> = {
+/** The kinds that come from a file: a boat is built in code (boatModel.ts). */
+export type FileVehicleKind = Exclude<GtaVehicleKind, 'boat'>;
+
+const MODEL_URLS: Record<FileVehicleKind, string> = {
   sedan: new URL('../../assets/models/gta/car.glb', import.meta.url).href,
   helicopter: new URL('../../assets/models/gta/heli.glb', import.meta.url).href,
   airplane: new URL('../../assets/models/gta/airplane.glb', import.meta.url).href,
@@ -171,10 +177,10 @@ const MODEL_URLS: Record<GtaVehicleKind, string> = {
   traffic: new URL('../../assets/models/vehicles/car_toyota_ae86.glb', import.meta.url).href,
 };
 
-const templates = new Map<GtaVehicleKind, Promise<GLTF>>();
+const templates = new Map<FileVehicleKind, Promise<GLTF>>();
 
 /** The decoded GLB for `kind`, fetched once per session however many are spawned. */
-function loadTemplate(kind: GtaVehicleKind): Promise<GLTF> {
+function loadTemplate(kind: FileVehicleKind): Promise<GLTF> {
   let pending = templates.get(kind);
   if (!pending) {
     pending = gltfLoader().loadAsync(MODEL_URLS[kind]).then((gltf) => {
@@ -199,7 +205,7 @@ function loadTemplate(kind: GtaVehicleKind): Promise<GLTF> {
 
 /** A fresh, independent copy of the vehicle's scene. Geometry and materials are shared
  * with the template and every other copy, so removing one disposes nothing. */
-export async function instantiateGtaVehicleScene(kind: GtaVehicleKind): Promise<THREE.Object3D> {
+export async function instantiateGtaVehicleScene(kind: FileVehicleKind): Promise<THREE.Object3D> {
   const gltf = await loadTemplate(kind);
   return gltf.scene.clone(true);
 }

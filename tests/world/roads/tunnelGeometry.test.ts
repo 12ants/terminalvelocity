@@ -164,6 +164,20 @@ describe('buildTunnelGeometry', () => {
     }
   });
 
+  it('shades the top of a wall as the paving where it has not risen yet', () => {
+    const plan = fixture();
+    const wall = plan.walls.find(({ kind }) => kind === 'cutting')!;
+    const shadesOver = (rise: number) => {
+      const flat = { ...plan, walls: [{ ...wall, top: wall.floor.map((height) => height + rise) }] };
+      const geometry = buildTunnelGeometry(flat).cuttingWalls!;
+      const color = geometry.getAttribute('color');
+      return faceNormals(geometry).flatMap(({ normal }, face) => (normal.y > 0.9 ? [color.getX(face * 3)] : []));
+    };
+    expect(shadesOver(0.1).length).toBeGreaterThan(0);
+    for (const shade of shadesOver(0.1)) expect(shade).toBeCloseTo(0.58, 2);
+    for (const shade of shadesOver(2)) expect(shade).toBeCloseTo(1, 2);
+  });
+
   it('leaves the parapet open where a road runs at its height', () => {
     const plan = fixture();
     const job = buildTunnelGeometryJob(plan, (_x, _y, z) => z > -30 && z < -20);

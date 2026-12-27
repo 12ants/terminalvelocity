@@ -557,6 +557,7 @@ function* buildTunnelsInto(
     const receives = kind === 'portal' || kind === 'cutting' || kind === 'cutting-floor' || kind === 'parapet' || kind.startsWith('throat');
     for (const mesh of yield* tiledMeshesJob(geometry, material, TUNNEL_TILES, fogCulled, TUBE_PARTS.has(kind) ? 'tube' : undefined)) {
       mesh.name = name;
+      mesh.userData.viewDetail = TUNNEL_DETAIL;
       mesh.castShadow = casts;
       mesh.receiveShadow = receives;
       mesh.userData[INSPECTION_USER_DATA_KEY] = record;
@@ -1116,11 +1117,18 @@ const DECK_TILES = { tileSize: 768, minTriangles: 4_000 };
 const TUNNEL_TILES = { tileSize: 256, minTriangles: 1_500 };
 /** The parts of a tunnel only seen from outside through its mouths. */
 const TUBE_PARTS: ReadonlySet<TunnelMaterialKind | 'parapet'> = new Set(['wall', 'ceiling', 'floor', 'end', 'throat-wall', 'throat-ceiling', 'throat-floor']);
-/** What the paving is of (aPave in sidewalks.ts), the white stones at a crossing, and the top
- * from the side: told apart in its far version too. */
-const PAVING_KINDS = [['aPave', 2], ['aPaveTactile', 0], ['normal', 1, 0.3]] as const;
+/** What the paving is of (aPave in sidewalks.ts), and the top from the side: told apart in its
+ * far version too. */
+const PAVING_KINDS = [['aPave', 2], ['normal', 1, 0.3]] as const;
+/** What of the paving is given up on the way there: a kerb stone's bevel and the hand of its
+ * back that stands over the slabs from some 25 m under the PS2 look, its side from 95 m. */
+const PAVING_DETAIL: ViewDetail = {
+  uprightSize: KERB_HEIGHT, trim: { size: 0.021, thinner: 0.045, of: ['aPave', 2, 1] }, coarse: { size: 0.15, keep: PAVING_KINDS },
+};
 /** The same of a bridge or a ramp: where on it a corner is, and its top from its sides. */
 const DECK_KINDS = [['aRoadUV', 0], ['aRoadUV', 1], ['aRoadUV', 2], ['aRoadPaint', 0], ['normal', 1, 0.3]] as const;
+/** The walls, floors and parapets of tunnels and cuttings: far off, all of them in fewer. */
+const TUNNEL_DETAIL: ViewDetail = { coarse: { size: 0.15, keep: [['color', 0, 0.1], ['normal', 0, 0.3], ['normal', 1, 0.3], ['normal', 2, 0.3]] } };
 /** Tiles for the pavements round the player: about half the street's reach. */
 const PAVING_TILES = { tileSize: 512, minTriangles: 1_500 };
 /** The road surface is drawn in blocks of this many planner tiles a side (roadSurface.ts):
@@ -5894,9 +5902,14 @@ export function createThreeWorld(
         yield;
       }
       // The refuge islands within reach, kerbed over the carriageway they stand in.
-      for (const island of context.islands) {
-        if (!withinDrawDistance(island, atX, atZ, reach)) continue;
-        pieces.push(yield* islandSidewalkPieceJob(island, pavingGround.roadAt));
+      const islandsHere = context.islands.filter((island) => withinDrawDistance(island, atX, atZ, reach));
+      if (islandsHere.length) {
+        // Not where the map has a paved median already: a ring of kerb stones on a sidewalk.
+        const paved = yield* buildSidewalkIndexJob(pieces);
+        for (const island of islandsHere) {
+          const piece = yield* islandSidewalkPieceJob(island, pavingGround.roadAt, (x, z) => paved.topAt(x, z) !== null);
+          if (piece) pieces.push(piece);
+        }
       }
       // Laid on the ground's own triangles like the road beside it, its top and its kerb
       // both (latticeDrape.ts): a piece at a time, each kept laid for the next layer over it.
@@ -5904,7 +5917,7 @@ export function createThreeWorld(
       const geometry = yield* sidewalkGeometryJob(pieces, sampler ? { sampler, within: context.fineBounds } : undefined);
       yield;
       /** A mesh of paving, white: the paving pattern's tint is the colour (withPavingPattern). */
-      const layPaving = function* (pavingGeometry: THREE.BufferGeometry, name: string, raised = false): Generator<void, void, void> {
+      const layPaving = function* (pavingGeometry: THREE.BufferGeometry, name: string): Generator<void, void, void> {
         const material = withPavingPattern(withLampPools(
           groundSurfaceMaterial({ color: 0xffffff, roughness: 0.93, dithering: GROUND_DITHERING }, effective.simpleLighting),
           lampPoolUniforms,
@@ -5913,9 +5926,7 @@ export function createThreeWorld(
         // Culled by the view alone: none of it is far enough off to be under the fog.
         for (const mesh of yield* tiledMeshesJob(pavingGeometry, material, PAVING_TILES, sampler ? [] : undefined)) {
           mesh.name = name;
-          mesh.userData.viewDetail = {
-            ...(raised ? {} : { uprightSize: 0.12 }), coarse: { size: 0.15, keep: PAVING_KINDS },
-          } satisfies ViewDetail;
+          mesh.userData.viewDetail = PAVING_DETAIL;
           // Ten centimetres of kerb: its shadow would be a dark line along every street
           // edge in the shadow map, for detail the map is too coarse to draw.
           mesh.castShadow = false;
@@ -5963,7 +5974,7 @@ export function createThreeWorld(
         yield;
         const deckGeometry = yield* sidewalkGeometryJob(deckPieces);
         if (deckGeometry) {
-          yield* layPaving(deckGeometry, 'world:pavements:decks', true);
+          yield* layPaving(deckGeometry, 'world:pavements:decks');
           yield;
           deckIndex = yield* buildSidewalkIndexJob(deckPieces);
         }

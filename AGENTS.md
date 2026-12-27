@@ -144,7 +144,8 @@ src/
   game/                  terminalVelocityRuntime.tsx (canvas, loop, streaming), config, input, settings
     camera/              camera modes, rigs, the cinematic director
     vehicles/            bus (model, routing, driver, lifecycle), car, horse, and the
-                         spawnable sedan, helicopter and airplane (gta*.ts)
+                         spawnable sedan, helicopter and airplane (gta*.ts), and the
+                         moored boats (boat*.ts)
     player/              the pill (the walker, drawn as the boxman), ball and blob forms,
                          climbing, swimming, stamina and its save
     wildlife/            gulls, deer and foxes

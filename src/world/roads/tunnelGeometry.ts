@@ -165,9 +165,18 @@ function addWallQuad(
   else builder.quad(lowerA, lowerB, upperB, upperA, [shadeLowerA, shadeLowerB, shadeUpperB, shadeUpperA]);
 }
 
+/** Where a cutting begins there is no wall to see yet, only its top, level with the pavement
+ * either side: a pale stripe down the middle of it. Up to the first of these rises over the
+ * road, metres, it is the shade of the paving, and from the second the concrete's own. */
+const FLUSH_RISE = [0.3, 0.8] as const;
+/** The paving's grey as a share of the concrete's (pavements.ts, DECK_CONCRETE_COLOR), linear. */
+const FLUSH_SHADE = 0.58;
+
 /** The top of a cutting's wall, out to where the ground is cut (TUNNEL_WALL_THICKNESS):
  * with none, the sky showed through a slit behind the wall along every ramp. */
-function addCoping(builder: Builder, { points, top, side }: TunnelWallLine): void {
+function addCoping(builder: Builder, { points, top, floor, side }: TunnelWallLine): void {
+  const shades = top.map((height, index) => FLUSH_SHADE
+    + (1 - FLUSH_SHADE) * THREE.MathUtils.smoothstep(height - floor[index], FLUSH_RISE[0], FLUSH_RISE[1]));
   const outer = points.map((point, index) => {
     const before = points[Math.max(0, index - 1)];
     const after = points[Math.min(points.length - 1, index + 1)];
@@ -179,8 +188,9 @@ function addCoping(builder: Builder, { points, top, side }: TunnelWallLine): voi
     const a = new THREE.Vector3(points[index - 1].x, top[index - 1], points[index - 1].z);
     const b = new THREE.Vector3(points[index].x, top[index], points[index].z);
     // Seen from above, whichever side of the road it is on.
-    if (side === 1) builder.quad(a, outer[index - 1], outer[index], b);
-    else builder.quad(outer[index - 1], a, b, outer[index]);
+    const [from, to] = [shades[index - 1], shades[index]];
+    if (side === 1) builder.quad(a, outer[index - 1], outer[index], b, [from, from, to, to]);
+    else builder.quad(outer[index - 1], a, b, outer[index], [from, from, to, to]);
   }
 }
 

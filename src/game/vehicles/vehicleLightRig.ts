@@ -249,10 +249,12 @@ export function attachGtaVehicleLights(
     beamPeak = AIRCRAFT_HEADLIGHT_PEAK;
     beamRange = AIRCRAFT_HEADLIGHT_RANGE;
     beamAngle = AIRCRAFT_HEADLIGHT_ANGLE;
+    // A boat's lamps are an aircraft's: a pair ahead, red to port and green to starboard.
     const isHeli = handling === 'helicopter';
-    const headHalfX = isHeli ? 0.3 : 0.44;
-    const headY = bounds.min.y + height * (isHeli ? 0.26 : 0.34);
-    const frontZ = isHeli ? bounds.max.z + 0.02 : bounds.max.z - 0.1;
+    const spots = metadata.lampSpots;
+    const headHalfX = spots?.head.x ?? (isHeli ? 0.3 : 0.44);
+    const headY = spots?.head.y ?? bounds.min.y + height * (isHeli ? 0.26 : 0.34);
+    const frontZ = spots?.head.z ?? (isHeli ? bounds.max.z + 0.02 : bounds.max.z - 0.1);
 
     for (const side of [1, -1] as const) {
       const lens = new THREE.Mesh(SHARED_LENS_BOX, headlightLensMaterial);
@@ -275,9 +277,9 @@ export function attachGtaVehicleLights(
       emissiveIntensity: 0,
       toneMapped: false,
     });
-    const navX = isHeli ? width * 0.48 : width * 0.49;
-    const navY = bounds.min.y + height * (isHeli ? 0.36 : 0.44);
-    const navZ = isHeli ? centerX : (bounds.min.z + bounds.max.z) * 0.5 + 0.25;
+    const navX = spots?.nav.x ?? width * (isHeli ? 0.48 : 0.49);
+    const navY = spots?.nav.y ?? bounds.min.y + height * (isHeli ? 0.36 : 0.44);
+    const navZ = spots?.nav.z ?? (isHeli ? centerX : (bounds.min.z + bounds.max.z) * 0.5 + 0.25);
     const portLamp = new THREE.Mesh(SHARED_NAV_SPHERE, navPortMaterial);
     portLamp.name = 'gta-vehicle:nav-port';
     portLamp.position.set(centerX + navX, navY, navZ);
