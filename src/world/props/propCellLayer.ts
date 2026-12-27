@@ -1,10 +1,7 @@
 import * as THREE from 'three';
 import type { WorldProp } from './propRegistry';
-import { instanceArrivals, orderArrivals, showFirst, shownAt, type ArrivalFront, type Arrivals } from './propArrivals';
+import { instanceArrivals, orderArrivals, shownAt, type ArrivalFront, type Arrivals } from './propArrivals';
 import { planCellSwap, type PropCell } from './propCells';
-
-/** `now`: nobody sees it come. `turn`: one a frame. `wait`: not yet. */
-export type Turn = 'now' | 'turn' | 'wait';
 
 /** One cell's drawn batch. */
 export interface CellBatch {
@@ -33,13 +30,6 @@ export interface PropCellLayerOptions<T, B extends CellBatch> {
   /** Called with each item as it comes in, one already standing in the cell's last batch
    * excepted. */
   onArrive?(item: T): void;
-  /** When an item may come in. With it the clock brings in none: each frame has in whatever may
-   * come at once, up to the first in each cell that has to take turns or wait, and of those
-   * whose turn it could be the nearest one alone. */
-  turnOf?(item: T): Turn;
-  /** The share of a frame's turn an item takes up, 1 unless given: with a third, three may come
-   * in one frame. */
-  turnShare?(item: T): number;
 }
 
 interface LiveCell<T, B> {
@@ -66,8 +56,6 @@ export interface PropCellLayer<T, B extends CellBatch> {
   pending(): number;
   /** Brings in the items due by `seconds`, on the world's animation clock. */
   setTime(seconds: number): void;
-  /** Every item that is in. */
-  standing(): IterableIterator<T>;
   /** Whether any built cell still has items to come in. */
   arriving(): boolean;
   /** Bumped whenever a cell goes in or comes out. */
@@ -116,46 +104,13 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
   };
 
   const bringIn = (entry: LiveCell<T, B>, seconds: number) => {
-    if (entry.arrivals) arrived(entry, entry.arrivals.shown, shownAt(entry.arrivals, seconds));
-  };
-
-  const arrived = (entry: LiveCell<T, B>, before: number, shown: number) => {
+    if (!entry.arrivals) return;
+    const before = entry.arrivals.shown;
+    const shown = shownAt(entry.arrivals, seconds);
     for (let index = before; index < shown; index += 1) options.onArrive?.(entry.items[index]);
     if (shown < entry.items.length) return;
     entry.arrivals = null;
     arrivingCells.delete(entry);
-  };
-
-  /** One frame's worth, where items take turns. */
-  const takeTurns = (turnOf: (item: T) => Turn) => {
-    for (let left = 1; left > 1e-6;) left -= takeTurn(turnOf, left);
-  };
-
-  /** Has in what comes at once, and the nearest item if its share is `left` of the turn.
-   * Returns the share it took, or all that was left if nothing came. */
-  const takeTurn = (turnOf: (item: T) => Turn, left: number): number => {
-    let next: LiveCell<T, B> | null = null;
-    let nearest = Infinity;
-    for (const entry of [...arrivingCells]) {
-      const arrivals = entry.arrivals!;
-      const before = arrivals.shown;
-      let shown = before;
-      let turn: Turn = 'now';
-      while (shown < entry.items.length && (turn = turnOf(entry.items[shown])) === 'now') shown += 1;
-      arrived(entry, before, showFirst(arrivals, shown));
-      if (turn !== 'turn') continue;
-      const { x, z } = entry.items[shown];
-      const distance = Math.hypot(x - playerX, z - playerZ);
-      if (distance >= nearest) continue;
-      nearest = distance;
-      next = entry;
-    }
-    if (!next) return left;
-    const { shown } = next.arrivals!;
-    const share = options.turnShare?.(next.items[shown]) ?? 1;
-    if (share > left + 1e-6) return left;
-    arrived(next, shown, showFirst(next.arrivals!, shown + 1));
-    return share;
   };
 
   /** A batch's frames are read off its meshes, each part up to its mesh's `count`: asked
@@ -182,9 +137,7 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
     const entry: LiveCell<T, B> = { items, batch, props: [], arrivals: null };
     entry.props = propsWhole(entry);
     if (times) {
-      // Due by the clock only if it stood here already; flush() has everything in all the same.
-      const due = options.turnOf ? times.map((time) => (time === -Infinity ? time : Infinity)) : times;
-      entry.arrivals = instanceArrivals(options.arriving!(batch, items), due);
+      entry.arrivals = instanceArrivals(options.arriving!(batch, items), times);
       arrivingCells.add(entry);
       bringIn(entry, atOnce ? Infinity : now);
     }
@@ -225,14 +178,7 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
     pending: () => queue.length,
     setTime(seconds) {
       now = seconds;
-      if (options.turnOf) takeTurns(options.turnOf);
-      else for (const entry of [...arrivingCells]) bringIn(entry, now);
-    },
-    *standing() {
-      for (const { items, arrivals } of live.values()) {
-        const shown = arrivals?.shown ?? items.length;
-        for (let index = 0; index < shown; index += 1) yield items[index];
-      }
+      for (const entry of [...arrivingCells]) bringIn(entry, now);
     },
     arriving: () => arrivingCells.size > 0,
     version: () => version,

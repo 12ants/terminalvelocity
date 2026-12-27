@@ -252,7 +252,7 @@ describe('Three.js world geometry', () => {
       expect((plain.getObjectByName('world:parked-cars:body') as THREE.InstancedMesh).count).toBe(bodies.count);
     });
 
-    it('puts a previewed world\'s woods in ahead of its buildings and street, one tree in view a frame round the player, and loses none as the near ones take over', () => {
+    it('puts a previewed world\'s woods in ahead of its buildings and street, all at once, and loses none as the near ones take over', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
       const data = busyWorld();
@@ -291,29 +291,21 @@ describe('Three.js world geometry', () => {
       expect(scene.getObjectByName('world:buildings-layer')).toBeUndefined();
       expect(scene.getObjectByName('world:street')).toBeUndefined();
 
-      let seconds = 0;
+      // A cell a pump, each whole once built: nothing is held back for the clock or a turn.
+      for (let count = 0; count < 8; count += 1) world.pump(0);
+      expect(scene.getObjectByName('world:street')).toBeUndefined();
       let trees = draw();
-      const frame = () => {
-        // Slow ones, which bring no more than quick ones do.
-        world.setAnimationTime(seconds += 0.5);
+      const first = trees.size;
+      expect(first).toBeGreaterThan(60);
+      while (world.pump(0) && guard < 20_000) guard += 1;
+      for (let count = 1; count <= 60; count += 1) {
+        world.pump(4);
+        world.setAnimationTime(count / 30);
         const next = draw();
-        const come = [...next].filter((place) => !trees.has(place));
-        const near = come.filter((place) => Math.hypot(...(place.split(',').map(Number) as [number, number])) < 150);
-        expect(near.length).toBeLessThanOrEqual(1);
-        expect(come.length).toBeLessThanOrEqual(4);
         expect([...trees].filter((place) => !next.has(place))).toEqual([]);
         trees = next;
-      };
-      for (let count = 0; count < 30; count += 1) frame();
-      expect(trees.size).toBeGreaterThan(10);
-      expect(trees.size).toBeLessThan(31);
-
-      while (world.pump(0) && guard < 20_000) guard += 1;
-      for (let count = 0; count < 400; count += 1) {
-        world.pump(4);
-        frame();
       }
-      expect(trees.size).toBeGreaterThan(60);
+      expect(trees.size).toBe(first);
       expect(instancedNamed(scene, 'world:near-trees:low-cone')[0].count).toBeGreaterThan(0);
     });
 
