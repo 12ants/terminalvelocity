@@ -34,7 +34,6 @@ test('logs the world build, and builds the street round the player once they hav
   await expect.poll(async () => (await snapshot()).mode, { timeout: 30_000 }).toBe('foot');
 
   await page.keyboard.press('z');
-  await expect(page.getByRole('button', { name: 'World settings' })).toBeVisible();
 
   const log = page.getByRole('region', { name: 'Game log' });
   await expect(log).toBeVisible();

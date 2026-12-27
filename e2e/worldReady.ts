@@ -1,8 +1,21 @@
 import { expect, type Page } from '@playwright/test';
 
-/** Opens the settings from the action bar (Z shows it), at one of their tabs. */
+/** Skips the title screen, which has no menu, the way a loaded save does: call before goto. */
+export async function skipTitle(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place: { lng: 18.0715, lat: 59.3145 }, timeOfDay: 12 }));
+  });
+}
+
+/** Presses one of the buttons under the menu button. */
+export async function openFromMenu(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Game menu' }).getByRole('button', { name }).click();
+}
+
+/** Opens the settings from the game menu, at one of their tabs. */
 export async function openSettings(page: Page, tab: 'Game' | 'Screen' | 'Camera' | 'Graphics' | 'Look' | 'World'): Promise<void> {
-  await page.getByRole('button', { name: 'World settings' }).click();
+  await openFromMenu(page, 'Settings');
   await page.getByRole('group', { name: 'Settings sections' }).getByRole('button', { name: tab }).click();
 }
 
