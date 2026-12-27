@@ -121,6 +121,7 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
     strokeWays(sheetCtx, near, COLOURS.minor, pixel, (road) => road.kind !== 'path' && !MAJOR.has(road.kind));
     strokeWays(sheetCtx, near, COLOURS.major, pixel * 1.6, (road) => MAJOR.has(road.kind));
     sheetOf = { data, span, x, z };
+    return sheetOf;
   };
 
   return {
@@ -135,8 +136,9 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
       if (timeMs >= drawnAt && timeMs - drawnAt < REDRAW_MS) return;
       drawnAt = timeMs;
       const slack = span * SHEET_SLACK;
-      if (!sheetOf || sheetOf.data !== data || sheetOf.span !== span
-        || Math.hypot(x - sheetOf.x, z - sheetOf.z) > slack) drawSheet(data, x, z);
+      let shown = sheetOf;
+      if (!shown || shown.data !== data || shown.span !== span
+        || Math.hypot(x - shown.x, z - shown.z) > slack) shown = drawSheet(data, x, z);
 
       const middle = GPS_PIXELS / 2;
       const scale = middle / span;
@@ -149,7 +151,7 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
       ctx.setTransform(-cos * scale, -sin * scale, sin * scale, -cos * scale,
         middle + (x * cos - z * sin) * scale, middle + (x * sin + z * cos) * scale);
       const reach = span * SHEET_REACH;
-      ctx.drawImage(sheet, sheetOf!.x - reach, sheetOf!.z - reach, reach * 2, reach * 2);
+      ctx.drawImage(sheet, shown.x - reach, shown.z - reach, reach * 2, reach * 2);
 
       const goal = look && goalOf(look, x, z);
       const along = goal && route ? alongRoute(route, x, z) : null;

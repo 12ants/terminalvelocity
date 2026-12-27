@@ -356,7 +356,7 @@ export default function App({ newGame = false }: {
     runtimeRef.current?.setGpsPickupAvailable(!hasGps);
   }, [hasGps]);
   /** Ends the finder of what has just been done, and of nothing the player has since chosen. */
-  const stopLeadingRef = useRef((_placeId: string) => {});
+  const stopLeadingRef = useRef<(placeId: string) => void>(() => {});
   useEffect(() => { stopLeadingRef.current = (placeId) => { if (lookFor.led?.id === placeId) lookFor.choose(null); }; });
   const objectives = useMemo(() => objectivesFor(storyFlags), [storyFlags]);
   /** What is led to now: the story's place, the one picked, or the nearest of what is looked for. */
