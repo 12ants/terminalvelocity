@@ -1552,9 +1552,14 @@ const signLamp = (hash: number, lamp: LampPlacement): number => {
 /** A side of a cell of far trees, metres. Twice the near cells': a cell is up to three draws,
  * and what a phone spends the most on is the number of them. */
 const FAR_TREE_CELL_METERS = 512;
-/** Metres a second the far trees fill in outwards at: the haze is reached in two seconds. The
- * near ones' pace took four, with the far shore of a lake bare for most of it. */
-const FAR_ARRIVAL_SPEED = 300;
+/** Metres a second the far trees fill in outwards at, and the most seconds of that one frame
+ * brings: a wood is seen to fill in tree after tree, the nearest at once and those in the haze
+ * some five seconds later. At 300 it was there in a blink. */
+const FAR_ARRIVAL_SPEED = 90;
+const FAR_ARRIVAL_STEP = 0.1;
+/** Whether the woods have bushes between their trunks (undergrowthAt). Off for now: leonel's
+ * call, 2026-12-27. */
+const WOODS_HAVE_BUSHES: boolean = false;
 /** What a wood's colour is taken down by: the shade of its own canopy, which no tree there
  * casts one by one past the shadow map's reach, and what the gaps between trunks show. */
 const CANOPY_SHADE = 0.88;
@@ -2080,6 +2085,7 @@ export function createThreeWorld(
     }),
     onArrive: (tree) => revealFade.markCircle('planted', tree.x, tree.z, 0),
     arrivalSpeed: FAR_ARRIVAL_SPEED,
+    arrivalStep: FAR_ARRIVAL_STEP,
     dispose: (batch) => {
       for (const mesh of batch.meshes) mesh.dispose();
     },
@@ -5839,6 +5845,7 @@ export function createThreeWorld(
         const relief = terrainIndex();
         tree.slopeX = (terrainHeightAtXZIndexed(tree.x + 1, tree.z, relief) - terrainHeightAtXZIndexed(tree.x - 1, tree.z, relief)) / 2;
         tree.slopeZ = (terrainHeightAtXZIndexed(tree.x, tree.z + 1, relief) - terrainHeightAtXZIndexed(tree.x, tree.z - 1, relief)) / 2;
+        if (!WOODS_HAVE_BUSHES) continue;
         tree.undergrowth = undergrowthAt(tree, (x, z, radius) => isPavementClear(x, z, context.pavedWays, radius + BUSH_ROAD_CLEARANCE, data.buildings)
           && !isInAnyWater(x, z, data.water) && !(context.keepOut?.contains(x, z) ?? false) && !(context.onTrack?.(x, z) ?? false));
       }

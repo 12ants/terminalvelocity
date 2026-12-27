@@ -42,8 +42,9 @@ const SHRINK_BAND = 0.12;
 
 /** Half the size of the box a tree is looked for by, metres: no crown is taller or wider. */
 const TREE_BOUNDS = { wide: 8, tall: 12 } as const;
-/** Frames between gathers while trees are coming in one by one (nearTrees.ts). */
-const ARRIVING_FRAMES = 6;
+/** Frames between gathers while trees are coming in one by one: at a phone's 30 a second and
+ * six of them, a wood came in as rings twenty metres deep. */
+const ARRIVING_FRAMES = 3;
 
 /** The share of a wood's trees that stand `distance` metres from the player, all of them out
  * to `wholeTo`. */
