@@ -298,6 +298,7 @@ import { placeFloatingButton as placeFloatingButtonOnScreen } from '@/game/float
 import { loadBlobModel, type BlobModel } from '@/game/player/blobModel';
 import { pointerViewOffset, resolveBlobbyControl, resolveDirectDrag } from '@/game/player/blobControls';
 import { loadHorseModel, type HorseModel } from '@/game/vehicles/horseModel';
+import { createHaunts } from '@/game/combat/haunts';
 import { createWildlife, type Wildlife } from '@/game/wildlife/wildlifeLayer';
 import { createHorseHerd, HERD_RANGE, idleClock, watchOf, type HerdTick, type HorseHerd, type LooseHorse } from '@/game/vehicles/horseHerd';
 import { createHorseRoam, stepRoam, type HorseRoam } from '@/game/vehicles/horseRoam';
@@ -3314,10 +3315,12 @@ function WorldScene({
         },
       }));
     };
+    const haunts = createHaunts();
     const combat = createCombatSystem({
       physics,
       groundAt: (x, z, maxHeight) => physics.groundHeightAt(x, z, maxHeight),
       canSpawnAt: (x, z) => surfaceUnderBody(x, z).waterY === null,
+      hauntAt: (x, z) => (currentDataRef.current ? haunts.at(x, z, currentDataRef.current.parks) : null),
       vehicles: () => gtaVehiclesRef.current,
       wreck: (target) => {
         // Any of them: a crash or another player's shot can wreck an ambient car too.
@@ -7573,6 +7576,7 @@ function WorldScene({
           // A rider aims where the view looks, whichever way the horse is going.
           aimYaw: mounted ? wrapAngle(horseStateRef.current.heading + lookRef.current.yaw) : personHeadingRef.current,
           mounted,
+          viewYaw: wrapAngle((mounted ? horseStateRef.current.heading : personHeadingRef.current) + lookRef.current.yaw),
           aimPitch: aimPitchFromLook(lookRef.current.pitchDeg),
           walkerBody: personBody,
           onFoot: standing || mounted,
@@ -7580,6 +7584,7 @@ function WorldScene({
             || (standing && walkerCanFight(control.cameraMode, ball.active, personSwimRef.current.swimming, motion.climbing, approaching || scriptHolds)),
           trigger: control.trigger || input.attack,
           enemiesOn: control.enemies,
+          night: nightFactorRef.current,
           random: Math.random,
         });
         if (result.downed) sayRef.current('Knocked flat. They scatter, for now.');

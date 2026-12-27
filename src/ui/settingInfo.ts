@@ -337,7 +337,7 @@ export const SETTING_INFO = {
   },
   enemies: {
     impact: 'low',
-    what: 'Red boxes that come after you when you are on foot.',
+    what: 'Red boxes and bearmen that come after you when you are on foot. At night, zombies by graveyards, works and railways, and stalkers and wolves in woods and parks.',
     cost: 'A few more things to move and draw while they are near. Not measured.',
   },
   devMode: {

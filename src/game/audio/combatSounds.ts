@@ -25,7 +25,10 @@ export type CombatSound =
   | 'hurt'
   | 'down'
   | 'empty'
-  | 'pickup';
+  | 'pickup'
+  | 'groan'
+  | 'shriek'
+  | 'growl';
 
 interface Sweep {
   from: number;
@@ -118,6 +121,27 @@ export const COMBAT_SOUNDS: Record<CombatSound, CombatSoundRecipe> = {
     layers: [
       { source: 'triangle', pitch: { from: 660, to: 680 }, gain: 0.3, length: 0.06 },
       { source: 'triangle', pitch: { from: 880, to: 900 }, gain: 0.3, delay: 0.06, length: 0.08 },
+    ],
+  },
+  // A zombie near by: a low open throat, falling away.
+  groan: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 92, to: 64 }, filter: { type: 'bandpass', frequency: { from: 320, to: 620 }, q: 2.2 }, gain: 0.4, attack: 0.3, length: 1 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 500, to: 260 }, q: 1.4 }, gain: 0.08, attack: 0.25, length: 0.7 },
+    ],
+  },
+  // A stalker breaking cover: a thin rising scream over its breath.
+  shriek: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 520, to: 1350 }, filter: { type: 'bandpass', frequency: { from: 1200, to: 2600 }, q: 3 }, gain: 0.3, attack: 0.05, length: 0.55 },
+      { source: 'noise', filter: { type: 'highpass', frequency: { from: 1800, to: 3600 } }, gain: 0.18, attack: 0.08, length: 0.6 },
+    ],
+  },
+  // A wolf coming: a short rough growl.
+  growl: {
+    layers: [
+      { source: 'sawtooth', pitch: { from: 78, to: 110 }, filter: { type: 'lowpass', frequency: { from: 500, to: 900 } }, gain: 0.4, attack: 0.08, length: 0.5 },
+      { source: 'noise', filter: { type: 'bandpass', frequency: { from: 700, to: 400 }, q: 1.5 }, gain: 0.15, attack: 0.08, length: 0.45 },
     ],
   },
   // Knocked flat: the grunt, longer and lower, and a fall.

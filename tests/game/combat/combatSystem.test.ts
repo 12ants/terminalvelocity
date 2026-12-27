@@ -24,6 +24,7 @@ function setup(options: {
   hitPeerVehicle?: CombatWorld['hitPeerVehicle'];
   quarry?: Quarry[];
   driven?: RigidBody;
+  hauntAt?: CombatWorld['hauntAt'];
 } = {}) {
   const physics = createPhysicsWorld();
   const vehicles = options.vehicles ?? [];
@@ -40,6 +41,7 @@ function setup(options: {
     physics,
     groundAt: () => 0,
     canSpawnAt: options.canSpawnAt ?? (() => true),
+    hauntAt: options.hauntAt,
     vehicles: () => vehicles,
     wreck,
     hasWeapon: (kind) => carried.has(kind),
@@ -704,5 +706,40 @@ describe('enemies', () => {
     physics.addBody(car);
     run(0.5, { enemiesOn: true, onFoot: false });
     expect(bear2.diedAt).not.toBeNull();
+  });
+
+  it('are the night\'s own in a haunt after dark, the usual ones elsewhere and by day', () => {
+    let roll = 0;
+    const random = () => { roll = (roll + 0.618) % 1; return roll; };
+    const { combat, run } = setup({ hauntAt: () => 'graves' });
+    run(8, { enemiesOn: true, random });
+    expect(combat.director.enemies.every(({ kind }) => kind === 'box' || kind === 'bearman')).toBe(true);
+    const night = setup({ hauntAt: () => 'graves' });
+    night.run(8, { enemiesOn: true, night: 1, random });
+    const kinds = night.combat.director.enemies.map(({ kind }) => kind);
+    expect(kinds.length).toBeGreaterThan(2);
+    expect(kinds.every((kind) => kind === 'zombie' || kind === 'stalker')).toBe(true);
+    const street = setup({ hauntAt: () => null });
+    street.run(5, { enemiesOn: true, night: 1, random });
+    expect(street.combat.director.enemies.some(({ kind }) => kind === 'box')).toBe(true);
+    // Morning: they fall, and are nobody's kill.
+    night.run(1, { enemiesOn: true, night: 0, onFoot: false, random });
+    expect(night.combat.director.enemies).toHaveLength(0);
+    expect(night.combat.director.kills).toBe(0);
+  });
+
+  it('are heard: a groan near by, and a stalker once as it breaks cover', () => {
+    const { combat, now } = setup();
+    combat.spawnEnemyAt(0, 6, 0, 0, now(), 'stalker');
+    combat.spawnEnemyAt(8, 8, 0, 0, now(), 'zombie');
+    const sounds: string[] = [];
+    for (let t = 1; t < 40; t += 1) {
+      sounds.push(...combat.tick({
+        now: now() + t * DT, dt: DT, position: new THREE.Vector3(), aimYaw: 0, aimPitch: 0, walkerBody: null,
+        onFoot: true, armed: false, trigger: false, enemiesOn: true, night: 1, random: () => 0.5,
+      }).sounds);
+    }
+    expect(sounds.filter((sound) => sound === 'shriek')).toHaveLength(1);
+    expect(sounds.filter((sound) => sound === 'groan')).toHaveLength(1);
   });
 });
