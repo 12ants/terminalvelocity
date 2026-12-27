@@ -79,6 +79,30 @@ export function poseGroundAnimal(shape: AnimalShape, kind: 'deer' | 'fox', input
   return out;
 }
 
+/** Half the thickness of each lying on its side, metres. */
+const LYING_LIFT = { deer: 0.14, fox: 0.09, gull: 0.08 } as const;
+
+/** Lays a pose already made over onto its right side, `share` of the way, and lets it go limp.
+ * `afloat` for a gull in the water, half under. */
+export function poseFallen(shape: AnimalShape, kind: 'deer' | 'fox' | 'gull', share: number, afloat: boolean, out: AnimalPose): AnimalPose {
+  out.roll = lerp(out.roll, Math.PI / 2, share);
+  out.pitch *= 1 - share;
+  out.lift = lerp(out.lift, afloat ? 0 : LYING_LIFT[kind], share);
+  shape.parts.forEach(({ name }, k) => {
+    const joint = out.joints[k];
+    if (name === 'neck') {
+      joint.pitch = lerp(joint.pitch, kind === 'deer' ? 0.5 : 0.2, share);
+      // On its side "right" is down: the head goes on to the ground past the shoulder.
+      joint.roll = (kind === 'deer' ? 0.18 : 0.1) * share;
+    } else if (name === 'foreL') joint.pitch = lerp(joint.pitch, 0.3, share);
+    else if (name === 'foreR') joint.pitch = lerp(joint.pitch, -0.15, share);
+    else if (name === 'hindL') joint.pitch = lerp(joint.pitch, -0.35, share);
+    else if (name === 'hindR') joint.pitch = lerp(joint.pitch, 0.1, share);
+    else if (name.endsWith('Low')) joint.pitch = lerp(joint.pitch, 0.3, share);
+  });
+  return out;
+}
+
 export interface GullPoseInput {
   flying: boolean;
   ashore: boolean;

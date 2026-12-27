@@ -13,6 +13,7 @@ export type ItemId =
   | 'water'
   | 'chocolate'
   | 'glucose'
+  | 'meat'
   | 'crowbar'
   | 'pistol'
   | 'shotgun'
@@ -62,6 +63,10 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   glucose: {
     id: 'glucose', kind: 'consumable', label: 'GLUCOSE', stack: CONSUMABLE_STACK, staminaShare: 0.5, health: 25,
     description: 'Tablets, still sealed. Some stamina and some health back.',
+  },
+  meat: {
+    id: 'meat', kind: 'consumable', label: 'MEAT', stack: CONSUMABLE_STACK, staminaShare: 0.25, health: 50,
+    description: 'Cut from something you killed. A lot of health back, and a little stamina.',
   },
   crowbar: {
     id: 'crowbar', kind: 'weapon', label: 'CROWBAR', stack: 1, weapon: 'crowbar',

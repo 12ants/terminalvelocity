@@ -5,7 +5,8 @@ import { ENEMY, ENEMY_SPECS } from '@/game/combat/enemies';
 import { hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, VEHICLE_HEALTH } from '@/game/combat/health';
 import { WEAPONS, type WeaponKind } from '@/game/combat/weapons';
 import type { ItemStack } from '@/game/inventory/inventory';
-import { createBody } from '@/physics/rigidBody';
+import { QUARRY, type Quarry, type QuarryKind } from '@/game/hunting/quarry';
+import { createBody, type RigidBody } from '@/physics/rigidBody';
 import { box, collider, CATEGORY_BUILDINGS, CATEGORY_CAR, CATEGORY_PROPS, CATEGORY_TRAINS } from '@/physics/types';
 import { createPhysicsWorld, type PhysicsWorld } from '@/physics/world';
 
@@ -21,6 +22,8 @@ function setup(options: {
   room?: boolean;
   hitPeer?: CombatWorld['hitPeer'];
   hitPeerVehicle?: CombatWorld['hitPeerVehicle'];
+  quarry?: Quarry[];
+  driven?: RigidBody;
 } = {}) {
   const physics = createPhysicsWorld();
   const vehicles = options.vehicles ?? [];
@@ -28,6 +31,11 @@ function setup(options: {
   const carried = options.carried ?? new Set<WeaponKind>(['crowbar', 'pistol', 'shotgun']);
   const rounds: Partial<Record<WeaponKind, number>> = options.rounds ?? { pistol: 999, shotgun: 999 };
   const pockets: ItemStack[] = [];
+  const dead = new Set<Quarry>();
+  for (const animal of options.quarry ?? []) {
+    const { hit } = animal;
+    animal.hit = (damage) => { const killed = hit.call(animal, damage); if (killed) dead.add(animal); return killed; };
+  }
   const world: CombatWorld = {
     physics,
     groundAt: () => 0,
@@ -44,6 +52,8 @@ function setup(options: {
     },
     hitPeer: options.hitPeer,
     hitPeerVehicle: options.hitPeerVehicle,
+    quarry: () => (options.quarry ?? []).filter((animal) => !dead.has(animal)),
+    driven: () => options.driven ?? null,
     take: (stacks) => {
       if (options.room === false) return false;
       pockets.push(...stacks);
@@ -100,6 +110,86 @@ function peerWalker(physics: PhysicsWorld, id: string, z: number) {
   physics.addBody(body);
   return body;
 }
+
+/** An animal standing at (x, z), its feet `y` up. */
+function animal(kind: QuarryKind, z: number, x = 0, y = 0): Quarry & { hurt: number } {
+  return {
+    kind, x, y: y + QUARRY[kind].centreY, z, hurt: 0,
+    hit(damage) {
+      this.hurt += damage;
+      return this.hurt >= QUARRY[kind].hp;
+    },
+  };
+}
+
+describe('animals', () => {
+  it('are killed by shots, a deer by its second, with a kill heard', () => {
+    const deer = animal('deer', 20, 1);
+    const { combat, run } = setup({ quarry: [deer] });
+    combat.selectWeapon('pistol');
+    run(DT * 2, { trigger: true });
+    expect(deer.hurt).toBe(25);
+    expect(combat.lastHit()?.what).toBe('deer');
+    run(0.4, { trigger: true });
+    expect(deer.hurt).toBe(50);
+    run(1, { trigger: true });
+    expect(deer.hurt).toBe(50);
+  });
+
+  it('are shot out of the air, but not from straight overhead', () => {
+    const over = animal('gull', 20, 0, 9);
+    const above = animal('gull', 3, 0, 15);
+    const { combat, run } = setup({ quarry: [above, over] });
+    combat.selectWeapon('pistol');
+    run(DT * 2, { trigger: true });
+    expect(over.hurt).toBeGreaterThan(0);
+    expect(above.hurt).toBe(0);
+  });
+
+  it('draw no fire off a box, or off something nearer in the way', () => {
+    const fox = animal('fox', 12, -0.8);
+    const first = setup({ quarry: [fox] });
+    first.combat.spawnEnemyAt(0.6, 14, 0, 0, 0, 'box');
+    first.combat.selectWeapon('pistol');
+    first.run(DT * 2, { trigger: true, enemiesOn: true });
+    expect(first.combat.lastHit()?.what).toBe('enemy');
+    const second = setup({ quarry: [animal('fox', 12)] });
+    postBox(second.physics, 5);
+    second.combat.selectWeapon('pistol');
+    second.run(DT * 2, { trigger: true });
+    expect(second.combat.lastHit()?.what).toBe('prop:box');
+  });
+
+  it('are hit with the crowbar at the walker\'s feet, and not out of reach', () => {
+    const fox = animal('fox', 1.4);
+    const far = animal('fox', 4);
+    const { combat, run } = setup({ quarry: [fox, far] });
+    combat.selectWeapon('crowbar');
+    run(DT * 2, { trigger: true });
+    expect(fox.hurt).toBeGreaterThan(QUARRY.fox.hp);
+    expect(far.hurt).toBe(0);
+  });
+
+  it('are run over by the vehicle being driven, which a horse slows', () => {
+    const drive = (speed: number) => {
+      const body = createBody({
+        id: 'driven', type: 'dynamic', mass: 1200, colliders: [collider(box(0.9, 0.7, 2.2), new THREE.Vector3(0, 0.8, 0))],
+        position: new THREE.Vector3(0, 0, 10), userData: { category: CATEGORY_CAR },
+      });
+      body.linearVelocity.set(0, 0, speed);
+      const horse = animal('horse', 12.5);
+      const { run } = setup({ quarry: [horse], driven: body });
+      run(DT);
+      return { horse, body };
+    };
+    const slow = drive(3);
+    expect(slow.horse.hurt).toBe(0);
+    const fast = drive(15);
+    expect(fast.horse.hurt).toBe(Infinity);
+    expect(fast.body.linearVelocity.z).toBeLessThan(13);
+    expect(fast.body.linearVelocity.z).toBeGreaterThan(8);
+  });
+});
 
 describe('other players', () => {
   it('reports a pistol shot at a player as one hit, though its body is carried', () => {

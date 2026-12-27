@@ -22,6 +22,7 @@ describe('the item catalogue', () => {
       ['water', 0.5, 20],
       ['chocolate', 0, 40],
       ['glucose', 0.5, 25],
+      ['meat', 0.25, 50],
     ];
     for (const [id, staminaShare, health] of effects) {
       expect(ITEMS[id].kind, id).toBe('consumable');

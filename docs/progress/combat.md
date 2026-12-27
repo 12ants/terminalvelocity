@@ -15,6 +15,8 @@ Part of the [progress folder](README.md).
   burnt out, thrown, and no longer boarded. A health bar, the weapon and the tally show
   while there is a fight (`game/combat/`,
   `logs/2026-11-27-enemies-and-weapons.md`).
+- Animals and horses can be shot, struck and run over too, enemies or no enemies
+  ([wildlife](wildlife.md)).
 - The fight is heard, from sounds made in the browser (`game/audio/combatSounds.ts`, with
   a Sound effects switch), and vehicles take part: a parked one blocks the boxes, and a
   car, the bus or a train going faster than a walk runs one over.
