@@ -63,7 +63,10 @@ after: the shadow in the square was missing from afar before, and is the same in
 a frame took 158 ms before and 163 after, within the noise. Not measured on a phone.
 
 ```
-CHECKS
+pnpm lint        0 errors, 391 warnings
+pnpm typecheck   clean
+pnpm test        447 files, 4966 passed, 3 skipped
+@lean slice      12 of 12 passed; the first six ran before the menu change (PR 217) was merged in
 ```
 
 ## Follow-ups
