@@ -21,8 +21,8 @@ import {
   terrainRampProfile,
   type TerrainIndex,
 } from './terrain';
-import { fallingRivers, type WaterSurfaceAt } from './riverFall';
-import { waterSurfaceHeights } from './waterLevels';
+import { fallingRiversJob, type WaterSurfaceAt } from './riverFall';
+import { waterSurfaceHeightsJob } from './waterLevels';
 import type { LocalPoint, WorldArea } from '@/world/types';
 
 interface WaterBody {
@@ -54,9 +54,19 @@ export interface WaterIndex {
 const WATER_CELL_METERS = 64;
 
 export function buildWaterIndex(water: readonly WorldArea[], terrain: TerrainIndex): WaterIndex {
+  const job = buildWaterIndexJob(water, terrain);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** `buildWaterIndex` in slices. */
+export function* buildWaterIndexJob(water: readonly WorldArea[], terrain: TerrainIndex): Generator<void, WaterIndex, void> {
   const bodies: WaterBody[] = [];
-  const surfaces = waterSurfaceHeights(water, terrain);
-  const falling = fallingRivers(water, terrain);
+  const surfaces = yield* waterSurfaceHeightsJob(water, terrain);
+  yield;
+  const falling = yield* fallingRiversJob(water, terrain);
+  yield;
   for (const area of water) {
     const outer = area.rings[0];
     if (!outer || outer.length < 3) continue;

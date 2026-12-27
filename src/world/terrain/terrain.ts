@@ -245,8 +245,20 @@ export function computeTerrainClearance(
   parks: WorldArea[],
   settings: TerrainSettings = DEFAULT_TERRAIN_SETTINGS,
 ): TerrainClearance[] {
+  const job = computeTerrainClearanceJob(parks, settings);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** Areas measured between two yields. */
+const AREAS_PER_YIELD = 200;
+
+function* computeTerrainClearanceJob(parks: WorldArea[], settings: TerrainSettings): Generator<void, TerrainClearance[], void> {
   const bounds: TerrainClearance[] = [];
+  let measured = 0;
   for (const park of parks) {
+    if ((measured += 1) % AREAS_PER_YIELD === 0) yield;
     const ring = park.rings[0];
     if (!ring || ring.length < 3) continue;
     const { minX, maxX, minZ, maxZ } = ringBounds(ring);
@@ -626,11 +638,35 @@ export function buildGroundIndex(
   data: { parks: WorldArea[]; elevation?: WorldElevation },
   settings: TerrainSettings = DEFAULT_TERRAIN_SETTINGS,
 ): TerrainIndex {
-  return buildTerrainIndex(
-    terrainClearanceFor(parksEnabled, data.parks, settings),
+  const job = buildGroundIndexJob(parksEnabled, data, settings);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** The last ground built of a snapshot's landuse. The physics and the renderer each ask for
+ * theirs as a snapshot comes in, under the same settings: the second was the same work over
+ * again, in a frame that had the first one's to do as well. */
+const lastGrounds = new WeakMap<readonly WorldArea[], { key: string; elevation: WorldElevation | undefined; index: TerrainIndex }>();
+
+/** `buildGroundIndex` in slices. */
+export function* buildGroundIndexJob(
+  parksEnabled: boolean,
+  data: { parks: WorldArea[]; elevation?: WorldElevation },
+  settings: TerrainSettings = DEFAULT_TERRAIN_SETTINGS,
+): Generator<void, TerrainIndex, void> {
+  const key = `${parksEnabled}:${JSON.stringify(settings)}`;
+  const last = lastGrounds.get(data.parks);
+  if (last && last.key === key && last.elevation === data.elevation) return last.index;
+  const terrain = parksEnabled ? yield* computeTerrainClearanceJob(data.parks, settings) : [];
+  yield;
+  const index = buildTerrainIndex(
+    terrain,
     TERRAIN_INDEX_DEFAULT_CELL_SIZE,
     elevationSamplerFor(data.elevation, settings.elevation ?? DEFAULT_TERRAIN_SETTINGS.elevation),
   );
+  lastGrounds.set(data.parks, { key, elevation: data.elevation, index });
+  return index;
 }
 
 /** The real ground under (x, z), without the relief over it: 0 in the flat world. */

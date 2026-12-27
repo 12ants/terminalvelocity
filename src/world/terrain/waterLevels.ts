@@ -12,6 +12,8 @@ const BEYOND_SEAM = 0.5;
 /** Two waters of different kinds surveyed further apart than this, metres, are not made level:
  * a river mapped on into the lake it falls to. */
 const LEVEL_TOLERANCE = 1.5;
+/** Areas whose height is read between two yields. */
+const AREAS_PER_YIELD = 16;
 
 /**
  * The surface heights of `water` over `index`. On surveyed ground the pieces a lake is cut
@@ -21,12 +23,33 @@ const LEVEL_TOLERANCE = 1.5;
  * cliff beside the water, and not only in the small pieces: the tile of Mälaren west of
  * Stockholm comes out at 7.8 m where the lake lies at 1.
  */
-export function waterSurfaceHeights(water: readonly WorldArea[], index: TerrainIndex): Map<WorldArea, number> {
-  const levels = index.elevation ? joinedLevels(water, index.elevation) : null;
-  return new Map(water.map((area) => [area, waterSurfaceHeightAtIndexed(area.rings[0] ?? [], index, levels?.get(area))]));
+export function waterSurfaceHeights(water: readonly WorldArea[], index: TerrainIndex): ReadonlyMap<WorldArea, number> {
+  const job = waterSurfaceHeightsJob(water, index);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
 }
 
-function joinedLevels(water: readonly WorldArea[], elevation: NonNullable<TerrainIndex['elevation']>): Map<WorldArea, number> {
+const known = new WeakMap<TerrainIndex, WeakMap<readonly WorldArea[], ReadonlyMap<WorldArea, number>>>();
+
+/** `waterSurfaceHeights` in slices. Kept per snapshot and ground: the water index and the
+ * rivers that fall (riverFall.ts) both start from it. */
+export function* waterSurfaceHeightsJob(water: readonly WorldArea[], index: TerrainIndex): Generator<void, ReadonlyMap<WorldArea, number>, void> {
+  let byWater = known.get(index);
+  if (!byWater) known.set(index, byWater = new WeakMap());
+  const done = byWater.get(water);
+  if (done) return done;
+  const levels = index.elevation ? yield* joinedLevels(water, index.elevation) : null;
+  const heights = new Map<WorldArea, number>();
+  for (const area of water) {
+    if (heights.size % AREAS_PER_YIELD === AREAS_PER_YIELD - 1) yield;
+    heights.set(area, waterSurfaceHeightAtIndexed(area.rings[0] ?? [], index, levels?.get(area)));
+  }
+  byWater.set(water, heights);
+  return heights;
+}
+
+function* joinedLevels(water: readonly WorldArea[], elevation: NonNullable<TerrainIndex['elevation']>): Generator<void, Map<WorldArea, number>, void> {
   const boxes = new Map(water.map((area) => [area, ringBounds(area.rings[0] ?? [])]));
   const extent = (area: WorldArea) => {
     const box = boxes.get(area)!;
@@ -57,10 +80,12 @@ function joinedLevels(water: readonly WorldArea[], elevation: NonNullable<Terrai
   };
   const neighbours = new Map<WorldArea, Set<WorldArea>>(water.map((area) => [area, new Set()]));
   for (const area of water) {
+    if (!area.seams) continue;
     for (const other of beyond(area)) {
       neighbours.get(area)!.add(other);
       neighbours.get(other)!.add(area);
     }
+    yield;
   }
   const bySize = [...water].sort((a, b) => extent(b) - extent(a));
   /** Each piece's whole water: itself and what of its own kind it runs on into. Not rivers,
@@ -72,6 +97,7 @@ function joinedLevels(water: readonly WorldArea[], elevation: NonNullable<Terrai
     wholes.set(first, whole);
     for (const piece of whole.pieces) {
       whole.level = Math.min(whole.level, waterLevelAt(piece.rings[0] ?? [], elevation));
+      yield;
       if (piece.kind === 'river') continue;
       for (const other of neighbours.get(piece)!) {
         if (other.kind !== piece.kind || wholes.has(other)) continue;

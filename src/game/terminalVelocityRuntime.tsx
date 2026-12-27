@@ -47,6 +47,7 @@ import { lookupPrecomputedArea } from '@/world/providers/areaManifestCache';
 import { markLoadStage } from '@/performance/loadMarks';
 import { loadSurfaceBake } from '@/world/providers/surfaceBakeSource';
 import { cancelSoon, scheduleSoon } from '@/performance/scheduleSoon';
+import { arriveNow, arriveOverFrames } from './snapshotArrival';
 import { startPlaceElevation, startSnapshotElevation } from '@/world/providers/snapshotGround';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
@@ -3577,7 +3578,7 @@ function WorldScene({
         // route-finding fetch queued behind it — see WorldDataProvider.load's priority.
         signal => resolveWorldData(cacheKey, center, signal, corridor, groundGrid),
         controller.signal,
-      ).then((loaded) => {
+      ).then(async (loaded) => {
         if (disposedRef.current || request !== generationRef.current) {
           sys('stream', () => `load #${request} arrived after a newer one and was dropped`);
           return;
@@ -3596,18 +3597,32 @@ function WorldScene({
           source, phase: 'loading', mode, progress: FETCH_PROGRESS_SHARE,
           message: 'Assembling streets, water and rooftops', retryable: false,
         });
+        // A little a frame while the player is on the move; at once behind the curtain and
+        // for a player just set down, who has nothing else to stand on.
+        const settings = controlRef.current.renderOptions;
+        let arrived = streaming && !teleport
+          ? await arriveOverFrames(loaded, settings, () => !disposedRef.current && request === generationRef.current)
+          : arriveNow(loaded, settings);
+        if (!arrived) {
+          sys('stream', () => `load #${request} was overtaken by a newer one and dropped`);
+          return;
+        }
+        // Changed on the way: the ground must be the one the world is about to be built on.
+        const wanted = controlRef.current.renderOptions;
+        if (!sameWorldGeneration(wanted.world, settings.world) || wanted.parks !== settings.parks
+          || JSON.stringify(wanted.terrain) !== JSON.stringify(settings.terrain)) arrived = arriveNow(loaded, wanted);
         // Everything below builds from the generated snapshot, the colliders included, so
         // a building the settings leave out is not an invisible wall.
         rawDataRef.current = loaded;
-        generatedWithRef.current = controlRef.current.renderOptions.world;
-        const data = applyWorldGeneration(loaded, generatedWithRef.current);
+        generatedWithRef.current = wanted.world;
+        const { data } = arrived;
         currentDataRef.current = data;
         // The physics ground follows the rendered terrain, so it has to be refreshed from
         // the same snapshot the renderer is about to build from.
         const previousGround = terrainIndexRef.current;
-        terrainIndexRef.current = groundIndexFor(data, controlRef.current.renderOptions);
+        terrainIndexRef.current = arrived.ground;
         regroundAfter(previousGround);
-        waterIndexRef.current = buildWaterIndex(data.water, terrainIndexRef.current);
+        waterIndexRef.current = arrived.water;
         // Collision uses the full building set, not whatever threeWorld currently has
         // instanced (rendering visibility must not control collision — backlog item 4).
         landmarkLayer.setTerrain(terrainIndexRef.current);

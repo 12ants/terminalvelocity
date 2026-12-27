@@ -164,7 +164,7 @@ import { pointInRing, ringBounds, ringCentroid } from './geo';
 import { createWaterBasin, WATER_BED_DEPTH } from '@/world/terrain/waterBasin';
 import { WATER_SHELF_WIDTH } from '@/world/terrain/waterIndex';
 import { bentSheet, fallingRivers, fallingRiversJob, withShortEdges } from '@/world/terrain/riverFall';
-import { waterSurfaceHeights } from '@/world/terrain/waterLevels';
+import { waterSurfaceHeightsJob } from '@/world/terrain/waterLevels';
 import { waterOpeningFor } from '@/world/terrain/waterOpening';
 import { buildWaterwaysGeometryJob } from '@/world/terrain/waterways';
 import { buildPitchMarkingsGeometry, createPitchEquipmentGroup, planSportsPitches, type PlannedPitch } from '@/world/terrain/sportsPitches';
@@ -2343,7 +2343,9 @@ export function createThreeWorld(
   const buildingTerrainIndexFor = (data: WorldData): TerrainIndex => {
     const cached = buildingTerrainCache.get(data);
     if (cached && cached.options === options) return cached.index;
-    const index = buildGroundIndex(options.parks, data, options.terrain);
+    // An object of its own: the doors, facades and footings below are kept by it, and the
+    // ground is shared by snapshots and settings under which those differ.
+    const index = { ...buildGroundIndex(options.parks, data, options.terrain) };
     buildingTerrainCache.set(data, { options, index });
     return index;
   };
@@ -4096,8 +4098,8 @@ export function createThreeWorld(
     };
     /** Each water polygon's surface height, worked out once per build, for the sheet drawn
      * at it, its banks and the pier decks standing over it. */
-    let waterSurfaces: Map<WorldArea, number> | null = null;
-    const waterSurfaceOf = (water: WorldArea) => (waterSurfaces ??= waterSurfaceHeights(data.water, terrainIndex())).get(water)!;
+    const waterSurfaces = data.water.length ? yield* waterSurfaceHeightsJob(data.water, terrainIndex()) : null;
+    const waterSurfaceOf = (water: WorldArea) => waterSurfaces!.get(water)!;
     if (data.water.length) yield* fallingRiversJob(data.water, terrainIndex());
     const riverSurfaceOf = (water: WorldArea) => fallingRivers(data.water, terrainIndex()).get(water);
 
