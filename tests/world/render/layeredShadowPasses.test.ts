@@ -114,6 +114,9 @@ describe('installStaticShadowCache', () => {
     const passes: Array<{ lights: string[]; drew: string[]; cleared: boolean }> = [];
     const copies: Array<[string, string]> = [];
     let cleared = false;
+    /** What the frame is drawn into, and what the chip would draw into. */
+    const target = new THREE.WebGLRenderTarget(8, 8);
+    let bound: unknown = target;
     const renderer = {
       shadowMap: {
         enabled: true,
@@ -141,10 +144,18 @@ describe('installStaticShadowCache', () => {
       },
       copyTextureToTexture(src: THREE.Texture, dst: THREE.Texture) {
         copies.push([src.name || 'cache', dst.name || 'cache']);
+        // As three's does: nothing of the render's own is bound after it.
+        bound = null;
       },
       initRenderTarget() {},
+      getRenderTarget: () => target,
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      setRenderTarget(next: unknown) {
+        bound = next;
+      },
     };
-    return { renderer, passes, copies };
+    return { renderer, passes, copies, target, bound: () => bound };
   }
 
   function sceneWith(...children: Array<[string, boolean]>) {
@@ -194,6 +205,19 @@ describe('installStaticShadowCache', () => {
     expect(passes).toEqual([{ lights: ['sun'], drew: ['car'], cleared: false }]);
     expect(copies).toEqual([['cache', 'sun.map']]);
     expect(cache.counts()).toEqual({ full: 1, cached: 1 });
+  });
+
+  it('leaves the frame\'s own target bound where no pass follows the copy', () => {
+    const { renderer, target, bound } = fakeRenderer();
+    const cache = installStaticShadowCache(renderer);
+    cache.setStillOnly(true);
+    const scene = sceneWith(['city', true], ['car', false]);
+    const light = sun();
+    for (let pass = 0; pass < 2; pass += 1) {
+      renderer.shadowMap.needsUpdate = true;
+      renderer.shadowMap.render([light], scene, new THREE.PerspectiveCamera());
+      expect(bound()).toBe(target);
+    }
   });
 
   it('keeps the city through the frames that draw no pass at all', () => {

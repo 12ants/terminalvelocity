@@ -184,6 +184,10 @@ interface CacheRenderer {
   clear: (color?: boolean, depth?: boolean, stencil?: boolean) => void;
   copyTextureToTexture: THREE.WebGLRenderer['copyTextureToTexture'];
   initRenderTarget: (target: THREE.WebGLRenderTarget) => void;
+  getRenderTarget: THREE.WebGLRenderer['getRenderTarget'];
+  getActiveCubeFace: THREE.WebGLRenderer['getActiveCubeFace'];
+  getActiveMipmapLevel: THREE.WebGLRenderer['getActiveMipmapLevel'];
+  setRenderTarget: THREE.WebGLRenderer['setRenderTarget'];
 }
 
 interface CachedLight {
@@ -410,6 +414,10 @@ export function installStaticShadowCache(renderer: CacheRenderer): StaticShadowC
     still.children = [];
     moving.children = [];
     shadowMap.needsUpdate = false;
+    // A copy leaves the screen bound and three unaware of it. Where no pass follows the copy
+    // (`stillOnly`, the nights) the scene was then drawn to the screen, under the last frame
+    // the post pass still held: a frame lost at each redraw of the shadows.
+    renderer.setRenderTarget(renderer.getRenderTarget(), renderer.getActiveCubeFace(), renderer.getActiveMipmapLevel());
   };
 
   const cache: StaticShadowCache = {

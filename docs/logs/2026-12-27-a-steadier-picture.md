@@ -51,8 +51,7 @@ haze from a height.
 - The skyline stands closer, most of all from a roof or the air.
 - A machine at 14 to 22 frames a second is now drawn at a lower quality.
 - Going back further than the last few areas loads them again.
-- The warning's text was not seen and could not be brought out here, so that it is gone is not
-  confirmed.
+- The console warning was not this: see [no frame lost to a shadow](2026-12-27-no-frame-lost-to-a-shadow.md).
 - Next: a reversed depth buffer, chosen in the same round, as a pull request of its own.
 
 ## Checks
