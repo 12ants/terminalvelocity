@@ -24,4 +24,5 @@ A jump to Djurgården (18.1145, 59.3259), counting the trees drawn each frame:
 | After | 35 | 131 trees | 5.9 s |
 
 The trade-off is the last column: the woods in the haze are bare for some seconds longer after
-a jump or a load. Not measured on a phone.
+a jump or a load. `tsc` clean, ESLint 0 errors, Vitest 4,951 passed and 3 skipped, Playwright
+`@lean` 12 passed. The full Playwright suite was not run. Not measured on a phone.
