@@ -240,9 +240,9 @@ const WATER_REFLECTION_CHUNK = `
 `;
 
 export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStandardMaterial {
-  // The polygonOffset below is inert under a logarithmic depth buffer; the
-  // bias applied after construction is what keeps a lake sheet off the ground plane a
-  // few centimetres beneath it. See depthBias.ts.
+  // The bias applied after construction is what keeps a lake sheet off the ground plane a
+  // few centimetres beneath it, and not a polygonOffset, which near the horizon brings the
+  // far shore's water in front of walls. See depthBias.ts.
   const material = new THREE.MeshStandardMaterial({
     color: 0x2d7186,
     roughness: 0.18,
@@ -250,9 +250,6 @@ export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStan
     transparent: true,
     opacity: 0.9,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
     // Each pixel of water drawn once, by whichever sheet gets there first. The map overlaps
     // polygons of one stretch of water (a strait over the bay it opens into), and seen from
     // above, at 77% opacity, a second sheet over the first was a darker patch with a hard

@@ -1268,12 +1268,9 @@ export function getOrCreateRoadMaterial(
     depthWrite: elevated && styleKey !== 'paint',
     fog: true,
     lights: true,
-    // Dead under the log depth buffer this scene runs with, and kept only so the
-    // separation survives if that is ever switched off — the bias above is what actually
-    // holds a road off the terrain today. See depthBias.ts.
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    // No polygonOffset: the pull above holds a road off the terrain, and an offset on top
+    // of it has no cap, so a road seen along the ground came up in front of walls half as
+    // far off. See depthBias.ts.
   });
   // Put in after the merge above, which copies: these are the one shared set.
   Object.assign(material.uniforms, groundLookUniforms(ground), WET_UNIFORMS, CLOUD_SHADOW_UNIFORMS, { uGroundWear: groundWearUniform(), uAsphalt: asphaltUniform(), uNoiseLattice: noiseLatticeUniform() });

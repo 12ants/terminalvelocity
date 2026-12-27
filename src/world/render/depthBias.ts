@@ -24,7 +24,10 @@
  * Where the depth is reversed instead (createWorldRenderer) it is the near plane over the
  * distance, and the same biases are a share of it: in the vertex shader on `gl_Position.z`,
  * which leaves the chip its early test, and in the fragment shader where the pull has a cap.
- * `polygonOffset` works there, and comes on top.
+ * `polygonOffset` works there, so keep it off anything that lies on the ground: its slope
+ * term has no cap, and some drivers add it to `gl_FragCoord.z` before the shader reads it, so
+ * it came on top of the pulls below too, and roads near the horizon were drawn over walls
+ * half as far away.
  */
 import * as THREE from 'three';
 
@@ -87,20 +90,24 @@ export const GROUND_SURFACE_PULL = { fraction: 0.002, cap: 0.08 } as const;
  * level being a ninth of a pixel or so; `surface` is what is laid over any of it. What it
  * costs is that much of a pixel of whatever stands on the ground, at its foot.
  *
- * Near the horizon a pixel holds more ground than there is between it and the camera, and
- * the pull put that ground in front of everything: walls right by the player had white
- * pinpricks along eye level. `SLOPE_PULL_SHARE` is the most of its distance a surface comes
- * nearer by, reached some 200 m off from eye height, and by its own pixels a little more, so
- * the order still holds out there. It also holds the edges of a triangle, whose derivatives
- * are of points outside it and can be anything.
+ * It is taken in one over the distance, which is what moves evenly across the screen: there
+ * it is a shift of the surface by so many pixels and nothing else. Taken in metres it ran
+ * away toward the horizon, where the next pixel is hundreds of metres nearer, and hazy ground
+ * half a kilometre off came down in front of the houses: a broken pale line along eye level.
+ *
+ * `SLOPE_PULL_SHARE` caps the shift, a pixel of it, as a share of one over the distance. A
+ * surface seen all but edge on (the top of a rise) comes right up to the eye within a pixel,
+ * and the edges of a triangle have derivatives of points outside it, which can be anything.
+ * So no wall loses to ground more than a sixth further off than it is. The cap goes with the
+ * pixels, so the order still holds where it is reached.
  */
 export const SLOPE_PULL_PIXELS = { under: 0.1, landuse: 1, surface: 1.15 } as const;
-const SLOPE_PULL_SHARE = { base: 0.5, perPixel: 0.1 } as const;
+const SLOPE_PULL_SHARE = 0.15;
 
 /** What the shader in pulledFragmentDepth takes off a depth whose neighbouring pixel is
  * `slope` metres off, for a surface pulled by `pixels` of that. */
 export function slopePullAt(depth: number, slope: number, pixels: number): number {
-  return Math.min(slope * pixels, depth * (SLOPE_PULL_SHARE.base + SLOPE_PULL_SHARE.perPixel * pixels));
+  return depth - depth / (1 + Math.min(slope / depth, SLOPE_PULL_SHARE) * pixels);
 }
 
 const VERTEX_HOOK = '#include <logdepthbuf_vertex>';
@@ -108,23 +115,30 @@ const FRAGMENT_HOOK = '#include <logdepthbuf_fragment>';
 
 /**
  * `logdepthbuf_fragment` with the depth it writes pulled `pull` metres nearer and by `pixels`
- * of its slope (SLOPE_PULL_PIXELS), both GLSL, `pull` over `vFragDepth`.
+ * of its slope (SLOPE_PULL_PIXELS), both GLSL, `pull` over `groundDepth`, one more than the
+ * distance as `vFragDepth` is.
  *
  * In the fragment shader, because a pull with a cap is not linear and a vertex's is
  * blended across its triangle: on the 64 m ground grid a triangle from 30 m behind the
  * camera to 60 m in front of it was pulled 1 mm at 10 m where the pull there is 6 mm, less
  * than a smaller polygon lying under it, and the two traded places as the camera moved.
+ *
+ * From `gl_FragCoord.w`, one over the distance, floored: along an edge the rasteriser can ask
+ * for a point just outside a triangle seen edge on, past the horizon, where that is zero or
+ * less, and the distance made from it was behind the camera and so in front of everything.
  */
 function pulledFragmentDepth(pull: string, pixels: string): string {
-  return `#ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-    gl_FragDepth = vIsPerspective == 0.0 ? gl_FragCoord.z : log2( max( vFragDepth - ${pull}
-      - min( fwidth( vFragDepth ) * ${pixels}, vFragDepth * ( ${SLOPE_PULL_SHARE.base.toFixed(4)} + ${SLOPE_PULL_SHARE.perPixel.toFixed(4)} * ${pixels} ) ), 1.0 ) ) * logDepthBufFC * 0.5;
-  #elif defined( USE_REVERSED_DEPTH_BUFFER )
-    // The depth is the near plane over the distance, so a distance shorter by a share is a
-    // depth larger by it.
-    float vFragDepth = 1.0 + 1.0 / gl_FragCoord.w;
-    gl_FragDepth = gl_FragCoord.z * vFragDepth / max( vFragDepth - ${pull}
-      - min( fwidth( vFragDepth ) * ${pixels}, vFragDepth * ( ${SLOPE_PULL_SHARE.base.toFixed(4)} + ${SLOPE_PULL_SHARE.perPixel.toFixed(4)} * ${pixels} ) ), 1.0 );
+  return `#if defined( USE_LOGARITHMIC_DEPTH_BUFFER ) || defined( USE_REVERSED_DEPTH_BUFFER )
+    float groundNearness = max( gl_FragCoord.w, 1e-6 );
+    float groundDepth = 1.0 + 1.0 / groundNearness;
+    float groundPulled = groundNearness + min( fwidth( gl_FragCoord.w ), groundNearness * ${SLOPE_PULL_SHARE.toFixed(4)} ) * ${pixels};
+    groundPulled /= 1.0 - ( ${pull} ) * groundPulled;
+  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+    gl_FragDepth = vIsPerspective == 0.0 ? gl_FragCoord.z : log2( 1.0 + 1.0 / groundPulled ) * logDepthBufFC * 0.5;
+  #else
+    // The depth is the near plane over the distance, so it grows as that does.
+    gl_FragDepth = max( gl_FragCoord.z, 0.0 ) * groundPulled / groundNearness;
+  #endif
   #endif`;
 }
 
@@ -150,7 +164,7 @@ export function withGroundSurfacePull(fragmentShader: string): string {
     throw new Error('withGroundSurfacePull needs a fragment shader that includes logdepthbuf_fragment');
   }
   return fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
-    `min(vFragDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`,
+    `min(groundDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`,
     SLOPE_PULL_PIXELS.surface.toFixed(4),
   ));
 }
@@ -178,7 +192,7 @@ export function applyGroundShadePull<T extends THREE.Material>(material: T): T {
     }
     const { fraction, cap, pixels } = GROUND_SHADE_PULL;
     shader.fragmentShader = shader.fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
-      `min(vFragDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)})`, pixels.toFixed(4),
+      `min(groundDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)})`, pixels.toFixed(4),
     ));
   };
   material.customProgramCacheKey = () => 'groundShadePull';
@@ -266,7 +280,7 @@ export function withLanduseDepthOrder<T extends THREE.Material>(material: T): T 
     shader.vertexShader = `attribute float ${LANDUSE_ORDER_ATTRIBUTE};\nvarying float vLanduseOrder;\n${
       shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}\n  vLanduseOrder = ${LANDUSE_ORDER_ATTRIBUTE};`)}`;
     shader.fragmentShader = `varying float vLanduseOrder;\n${shader.fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
-      `(min(vFragDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)}) + vFragDepth * ${far.toFixed(6)})`
+      `(min(groundDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)}) + groundDepth * ${far.toFixed(6)})`
       + ` * (${floor.toFixed(4)} + ${(1 - floor).toFixed(4)} * vLanduseOrder)`,
       `mix(${SLOPE_PULL_PIXELS.under.toFixed(4)}, ${SLOPE_PULL_PIXELS.landuse.toFixed(4)}, vLanduseOrder)`,
     ))}`;

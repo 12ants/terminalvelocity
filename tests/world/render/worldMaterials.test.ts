@@ -41,7 +41,8 @@ describe('world materials', () => {
   it('creates stable translucent water with cinematic normal detail', () => {
     const material = createWaterMaterial(true);
     expect(material.depthWrite).toBe(false);
-    expect(material.polygonOffset).toBe(true);
+    // It has no cap, and at the horizon drew the water over the walls in front of it.
+    expect(material.polygonOffset).toBe(false);
     expect(material.normalMap).not.toBeNull();
     material.dispose();
   });
