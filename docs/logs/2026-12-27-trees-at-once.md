@@ -29,3 +29,8 @@ In software rendering, not on a phone.
 - The higher count alone, on a processor slowed four times: trees after the Nacka jump 6.6 to 6.9 s
   against 5.5 to 6.8 s, two runs each. Turning round in the dense wood at 18.1400, 59.2850 a middle
   frame took 39 and 40 ms against 35 and 37 ms.
+
+## Checked
+
+`tsc` clean, ESLint 0 errors, Vitest 5,205 passed and 3 skipped, Playwright `@lean` 13 passed.
+`pnpm check`'s three were run again after a last merge of main. The full Playwright suite was not run.
