@@ -58,8 +58,16 @@ const COARSE_RUNS = 16;
 /** Such pieces made coarser a frame: about half a millisecond of a phone's each. */
 const COARSENED_PER_FRAME = 2;
 
+/** What a row's model is swapped for, as `userData.farModel`, once none of those in view is as
+ * near as a thing `size` metres across is seen: a cell of railings is one draw either way. */
+export interface FarModel {
+  geometry: THREE.BufferGeometry;
+  size: number;
+}
+
 /** What of a mesh is given up with distance, as `userData.viewDetail`: metres across, of all of
- * it, or of what stands upright in it (the kerb's side under a pavement). */
+ * it, or of what stands upright in it (the kerb's side under a pavement). Of a row, the `size`
+ * of each instance. */
 export interface ViewDetail {
   size?: number;
   uprightSize?: number;
@@ -136,6 +144,8 @@ interface Sorted {
   count: number;
   /** Those that throw a shadow: all, or behind an edge those within it, in view or not. */
   casting: number;
+  /** Whether those in view are all so far off that the model has a simpler one. */
+  far: boolean;
   /** Where the edge was: x, z, radius. */
   edge: THREE.Vector3;
 }
@@ -430,7 +440,7 @@ function sortedOf(mesh: THREE.InstancedMesh): Sorted {
     geometry.setIndex(whole.index);
     whole.addEventListener('dispose', () => geometry.dispose());
   }
-  return { geometry, whole, pairs, matrices, colors, versions: -1, given: -1, view: -1, count: 0, casting: 0, edge: new THREE.Vector3() };
+  return { geometry, whole, pairs, matrices, colors, versions: -1, given: -1, view: -1, count: 0, casting: 0, far: false, edge: new THREE.Vector3() };
 }
 
 /** Whether `sorted` is still of what `mesh` is drawn from: it may have been given longer
@@ -441,12 +451,19 @@ const isOf = (sorted: Sorted, mesh: THREE.InstancedMesh): boolean =>
 
 const versionsOf = ({ pairs }: Sorted): number => pairs.reduce((sum, { from }) => sum + from.version, 0);
 
-function sortInstances(mesh: THREE.InstancedMesh, sorted: Sorted, watch: ViewWatch): void {
+const farModelOf = (mesh: THREE.InstancedMesh): FarModel | undefined => mesh.userData.farModel as FarModel | undefined;
+
+function sortInstances(mesh: THREE.InstancedMesh, sorted: Sorted, watch: ViewWatch, focal: number): void {
   const { geometry, count } = mesh;
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
   const { center, radius } = geometry.boundingSphere!;
   const edge = edgeOf(mesh);
   if (edge) sorted.edge.set(edge.uLodCenter.value.x, edge.uLodCenter.value.y, edge.uLodRadius.value);
+  const reachOf = (size = Infinity) => (size * focal) / LEAST_PIXELS;
+  const smallest = reachOf((mesh.userData.viewDetail as ViewDetail | undefined)?.size);
+  const simpler = farModelOf(mesh);
+  const near = simpler ? reachOf(simpler.size) : 0;
+  sorted.far = !!simpler;
   let first = 0;
   let last = count;
   _unseen.length = 0;
@@ -460,9 +477,13 @@ function sortInstances(mesh: THREE.InstancedMesh, sorted: Sorted, watch: ViewWat
     _instance.fromArray(mesh.instanceMatrix.array, index * 16);
     _center.copy(center).applyMatrix4(_instance);
     const reach = radius * _instance.getMaxScaleOnAxis();
-    if (edge && !isInside(edge, _center.x, _center.z, reach)) put(index, --last);
-    else if (watch.sees(_center.x, _center.y, _center.z, reach, reach, reach)) put(index, first++);
-    else _unseen.push(index);
+    // One scaled to nothing is only kept for its place: a guardrail's second beam that it has not.
+    if (!reach || (edge && !isInside(edge, _center.x, _center.z, reach))) put(index, --last);
+    else if (watch.sees(_center.x, _center.y, _center.z, reach, reach, reach)
+      && (smallest === Infinity || watch.within(smallest, _center.x, _center.y, _center.z, reach, reach, reach))) {
+      put(index, first++);
+      if (sorted.far && watch.within(near, _center.x, _center.y, _center.z, reach, reach, reach)) sorted.far = false;
+    } else _unseen.push(index);
   }
   _unseen.forEach((index, behind) => put(index, first + behind));
   sorted.count = first;
@@ -608,7 +629,7 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
         const crossed = !!edge && (edge.uLodRadius.value !== sorted.edge.z
           || hypot2(edge.uLodCenter.value.x - sorted.edge.x, edge.uLodCenter.value.y - sorted.edge.y) > EDGE_MOVE);
         if (crossed || due(sorted.view) || sorted.given !== mesh.count || sorted.versions !== versions) {
-          sortInstances(mesh, sorted, watch);
+          sortInstances(mesh, sorted, watch, focal);
           sorted.view = view;
           sorted.versions = versions;
           written += (mesh.castShadow ? sorted.casting : sorted.count) * sorted.pairs.reduce((sum, { to }) => sum + to.itemSize * 4, 0);
@@ -617,7 +638,7 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
         // Three works it out of the instances counted, which are about to be those in view.
         if (!mesh.boundingSphere) mesh.computeBoundingSphere();
         swappedRows.push({ mesh, whole: mesh.geometry, matrices: mesh.instanceMatrix, colors: mesh.instanceColor, count: mesh.count, layers: mesh.layers.mask });
-        mesh.geometry = sorted.geometry;
+        mesh.geometry = sorted.far ? farModelOf(mesh)!.geometry : sorted.geometry;
         mesh.instanceMatrix = sorted.matrices;
         mesh.instanceColor = sorted.colors;
         mesh.count = sorted.count;

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 
 import { ringCentroid } from '@/world/geo';
-import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
+import { FaceRecords, INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import { DRAWN_BY_BLOCK_LAYER } from '@/world/buildings/skylineBlocks';
 import { LAMP_HALO_RENDER_ORDER } from '@/world/props/lampHalos';
 import { applyGroundSurfacePull } from '@/world/render/depthBias';
@@ -28,8 +28,12 @@ export function recordForIntersection(
   const records = intersection.object.userData[INSPECTION_USER_DATA_KEY] as
     | WorldInspectionRecord
     | WorldInspectionRecord[]
+    | FaceRecords
     | undefined;
   if (!records) return null;
+  // Merged per-material meshes (e.g. roads — see threeWorld.ts's road merge): there is no
+  // instance to index by.
+  if (records instanceof FaceRecords) return Number.isInteger(intersection.faceIndex) ? records.at(intersection.faceIndex as number) : null;
   if (!Array.isArray(records)) {
     // One record for a whole batch (the trees): told apart by which of them was hit.
     return intersection.object instanceof THREE.InstancedMesh && Number.isInteger(intersection.instanceId)
@@ -38,12 +42,6 @@ export function recordForIntersection(
   }
   if (Number.isInteger(intersection.instanceId)) {
     return records[intersection.instanceId as number] ?? null;
-  }
-  // Merged per-material meshes (e.g. roads — see threeWorld.ts's road merge) carry one
-  // record per triangle instead of one per InstancedMesh instance, since there's no
-  // instance to index by.
-  if (Number.isInteger(intersection.faceIndex)) {
-    return records[intersection.faceIndex as number] ?? null;
   }
   return null;
 }
@@ -61,23 +59,14 @@ export function recordForIntersection(
 export function highlightGeometryForIntersection(intersection: THREE.Intersection): THREE.BufferGeometry {
   const source = (intersection.object as THREE.Mesh).geometry;
   const records = intersection.object.userData[INSPECTION_USER_DATA_KEY];
-  if (
-    intersection.object instanceof THREE.InstancedMesh
-    || !Array.isArray(records)
-    || !Number.isInteger(intersection.faceIndex)
-  ) {
-    return source;
-  }
-  const faceIndex = intersection.faceIndex as number;
-  const record = records[faceIndex];
-  let start = faceIndex;
-  while (start > 0 && records[start - 1] === record) start -= 1;
-  let end = faceIndex;
-  while (end < records.length - 1 && records[end + 1] === record) end += 1;
+  const run = records instanceof FaceRecords && Number.isInteger(intersection.faceIndex)
+    ? records.runOf(intersection.faceIndex as number)
+    : null;
+  if (!run) return source;
   const partial = new THREE.BufferGeometry();
   partial.index = source.index;
   for (const name in source.attributes) partial.setAttribute(name, source.attributes[name]);
-  partial.setDrawRange(start * 3, (end - start + 1) * 3);
+  partial.setDrawRange(run.start * 3, run.count * 3);
   return partial;
 }
 
@@ -274,7 +263,7 @@ const PARTS_LIMIT = 80;
 /** Every drawn piece of what was hit: a lamp is a post, an arm and a head in three meshes. */
 export function highlightParts({ intersection, owner, record }: InspectionPick): HighlightPart[] {
   const hit = intersection.object as THREE.Mesh;
-  const records = owner.userData[INSPECTION_USER_DATA_KEY] as WorldInspectionRecord | WorldInspectionRecord[];
+  const records = owner.userData[INSPECTION_USER_DATA_KEY] as WorldInspectionRecord | WorldInspectionRecord[] | FaceRecords;
   if (hit instanceof THREE.InstancedMesh) {
     const only = [{ source: hit, geometry: hit.geometry, instance: intersection.instanceId ?? 0 }];
     if (!Array.isArray(records) || !hit.parent) return only;
@@ -288,7 +277,7 @@ export function highlightParts({ intersection, owner, record }: InspectionPick):
     }
     return parts.length ? parts : only;
   }
-  if (Array.isArray(records) || owner === hit) {
+  if (records instanceof FaceRecords || owner === hit) {
     return [{ source: hit, geometry: highlightGeometryForIntersection(intersection), instance: null }];
   }
   const parts: HighlightPart[] = [];

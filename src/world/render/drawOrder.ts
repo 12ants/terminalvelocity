@@ -3,6 +3,14 @@ import * as THREE from 'three';
 /** three numbers its materials, as its own order reads, but its types leave that out. */
 const materialId = (material: THREE.Material): number => (material as THREE.Material & { id: number }).id;
 
+/**
+ * The walls' render order: ahead of every other opaque surface. In a street they cover most of
+ * what lies behind them, and the ground, the landuse and the props there are then passed over by
+ * the depth test (on a reversed depth: createWorldRenderer) rather than shaded and painted over.
+ * The streets come after them as it is, in the see-through pass.
+ */
+export const WALLS_RENDER_ORDER = -2;
+
 /** What three sorts: the fields of its render items that the order reads. */
 export interface DrawItem {
   id: number;

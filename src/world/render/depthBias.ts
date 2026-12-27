@@ -102,7 +102,7 @@ export const GROUND_SURFACE_PULL = { fraction: 0.002, cap: 0.08 } as const;
  * pixels, so the order still holds where it is reached.
  */
 export const SLOPE_PULL_PIXELS = { under: 0.1, landuse: 1, surface: 1.15 } as const;
-const SLOPE_PULL_SHARE = 0.15;
+export const SLOPE_PULL_SHARE = 0.15;
 
 /** What the shader in pulledFragmentDepth takes off a depth whose neighbouring pixel is
  * `slope` metres off, for a surface pulled by `pixels` of that. */
@@ -112,6 +112,47 @@ export function slopePullAt(depth: number, slope: number, pixels: number): numbe
 
 const VERTEX_HOOK = '#include <logdepthbuf_vertex>';
 const FRAGMENT_HOOK = '#include <logdepthbuf_fragment>';
+
+/**
+ * How much of its nearness a pulled surface's triangles are brought forward by where the
+ * pull's own depth is only ever taken back from that: more than any pull comes to (a sixth
+ * by SLOPE_PULL_SHARE, and two hundredths by GROUND_SURFACE_PULL's fraction close to).
+ *
+ * A shader that writes its depth costs the chip its early test: it has to work out a pixel's
+ * colour before it knows the pixel is behind a wall, and in a street most of the ground is.
+ * Moving the pull to the vertex shader would give the test back, and the flicker with it
+ * (pulledFragmentDepth says why). EXT_conservative_depth is the third way: a shader that
+ * promises to write a depth no nearer than its triangle's lets the chip pass over what is
+ * hidden by the triangle's own. So the triangle goes to the front of anything the pull can
+ * ask for, and the shader takes it back to where it did ask. What is hidden by less than
+ * this share is worked out as before, and drawn right all the same.
+ *
+ * Only on a reversed depth, whose test the triangle's depth is made for. The one cost is
+ * that ground within an eighth of a metre of the camera is clipped, not a tenth.
+ */
+export const EARLY_DEPTH_SHARE = 1.25;
+/** Defined by the driver's compiler once the context was asked for the extension, for both
+ * shaders of a program alike (enableConservativeDepth). */
+const EARLY_DEPTH_GLSL = 'defined( USE_REVERSED_DEPTH_BUFFER ) && defined( GL_EXT_conservative_depth )';
+const EARLY_DEPTH_FRAGMENT_PARS = `#if ${EARLY_DEPTH_GLSL}
+  layout( depth_less ) out highp float gl_FragDepth;
+#endif
+`;
+const VERSION_LINE = '#version 300 es\n';
+
+/**
+ * Asks `context` for EXT_conservative_depth and has the shaders that use it say so: the line has
+ * to come before any other in the source, where three has no place for one of ours. Where the
+ * context has no such extension nothing changes and the pulled surfaces go without the early test.
+ */
+export function enableConservativeDepth(context: Pick<WebGL2RenderingContext, 'getExtension' | 'shaderSource'>): boolean {
+  if (!context.getExtension('EXT_conservative_depth')) return false;
+  const shaderSource = context.shaderSource.bind(context);
+  context.shaderSource = (shader, source) => shaderSource(shader, source.includes(EARLY_DEPTH_FRAGMENT_PARS)
+    ? source.replace(VERSION_LINE, `${VERSION_LINE}#extension GL_EXT_conservative_depth : enable\n`)
+    : source);
+  return true;
+}
 
 /**
  * `logdepthbuf_fragment` with the depth it writes pulled `pull` metres nearer and by `pixels`
@@ -137,9 +178,27 @@ function pulledFragmentDepth(pull: string, pixels: string): string {
     gl_FragDepth = vIsPerspective == 0.0 ? gl_FragCoord.z : log2( 1.0 + 1.0 / groundPulled ) * logDepthBufFC * 0.5;
   #else
     // The depth is the near plane over the distance, so it grows as that does.
+  #ifdef GL_EXT_conservative_depth
+    gl_FragDepth = min( max( gl_FragCoord.z, 0.0 ) * ${(1 / EARLY_DEPTH_SHARE).toFixed(4)} * groundPulled / groundNearness, gl_FragCoord.z );
+  #else
     gl_FragDepth = max( gl_FragCoord.z, 0.0 ) * groundPulled / groundNearness;
   #endif
+  #endif
   #endif`;
+}
+
+type ShaderSources = Pick<THREE.WebGLProgramParametersWithUniforms, 'vertexShader' | 'fragmentShader'>;
+
+/** `shader` with its depth pulled as pulledFragmentDepth does. */
+function pullDepth(shader: ShaderSources, pull: string, pixels: string): void {
+  if (!shader.vertexShader.includes(VERTEX_HOOK) || !shader.fragmentShader.includes(FRAGMENT_HOOK)) {
+    throw new Error('a pulled depth needs shaders that include logdepthbuf_vertex and logdepthbuf_fragment');
+  }
+  shader.vertexShader = shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}
+  #if ${EARLY_DEPTH_GLSL}
+    gl_Position.z *= ${EARLY_DEPTH_SHARE.toFixed(4)};
+  #endif`);
+  shader.fragmentShader = EARLY_DEPTH_FRAGMENT_PARS + shader.fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(pull, pixels));
 }
 
 /**
@@ -159,22 +218,21 @@ export function logDepthBiasChunk(bias: number): string {
 /** `withLogDepthBias` for a surface laid on the ground: pulled by GROUND_SURFACE_PULL
  * rather than by a fraction alone, so a fragment shader's to do (pulledFragmentDepth).
  * `vFragDepth` is one more than the view depth, in metres. */
-export function withGroundSurfacePull(fragmentShader: string): string {
-  if (!fragmentShader.includes(FRAGMENT_HOOK)) {
-    throw new Error('withGroundSurfacePull needs a fragment shader that includes logdepthbuf_fragment');
-  }
-  return fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
+export function pullGroundSurface<T extends ShaderSources>(shader: T): T {
+  pullDepth(
+    shader,
     `min(groundDepth * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)})`,
     SLOPE_PULL_PIXELS.surface.toFixed(4),
-  ));
+  );
+  return shader;
 }
 
-/** withGroundSurfacePull for a built-in material with no shader hook of its own: anything
+/** pullGroundSurface for a built-in material with no shader hook of its own: anything
  * thin that lies on the ground (a pitch's lines, a track's bed and rails), which landuse
  * pulled by most of a pixel would otherwise cover from a few dozen metres off. */
 export function applyGroundSurfacePull<T extends THREE.Material>(material: T): T {
   material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = withGroundSurfacePull(shader.fragmentShader);
+    pullGroundSurface(shader);
   };
   material.customProgramCacheKey = () => 'groundSurfacePull';
   return material;
@@ -243,13 +301,8 @@ const GROUND_SHADE_PULL = { fraction: 0.0013, cap: 0.045, pixels: 1.08 } as cons
 /** applyGroundSurfacePull for a patch of shade on the ground (a tree's roots). */
 export function applyGroundShadePull<T extends THREE.Material>(material: T): T {
   material.onBeforeCompile = (shader) => {
-    if (!shader.fragmentShader.includes(FRAGMENT_HOOK)) {
-      throw new Error('applyGroundShadePull needs a fragment shader that includes logdepthbuf_fragment');
-    }
     const { fraction, cap, pixels } = GROUND_SHADE_PULL;
-    shader.fragmentShader = shader.fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
-      `min(groundDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)})`, pixels.toFixed(4),
-    ));
+    pullDepth(shader, `min(groundDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)})`, pixels.toFixed(4));
   };
   material.customProgramCacheKey = () => 'groundShadePull';
   return material;
@@ -329,17 +382,16 @@ export function withLanduseDepthOrder<T extends THREE.Material>(material: T): T 
   const key = material.customProgramCacheKey.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
     before(shader, renderer);
-    if (!shader.vertexShader.includes(VERTEX_HOOK) || !shader.fragmentShader.includes(FRAGMENT_HOOK)) {
-      throw new Error('withLanduseDepthOrder needs shaders that include logdepthbuf_vertex and logdepthbuf_fragment');
-    }
     const { fraction, cap, far, floor } = LANDUSE_PULL;
-    shader.vertexShader = `attribute float ${LANDUSE_ORDER_ATTRIBUTE};\nvarying float vLanduseOrder;\n${
-      shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}\n  vLanduseOrder = ${LANDUSE_ORDER_ATTRIBUTE};`)}`;
-    shader.fragmentShader = `varying float vLanduseOrder;\n${shader.fragmentShader.replace(FRAGMENT_HOOK, pulledFragmentDepth(
+    pullDepth(
+      shader,
       `(min(groundDepth * ${fraction.toFixed(6)}, ${cap.toFixed(4)}) + groundDepth * ${far.toFixed(6)})`
       + ` * (${floor.toFixed(4)} + ${(1 - floor).toFixed(4)} * vLanduseOrder)`,
       `mix(${SLOPE_PULL_PIXELS.under.toFixed(4)}, ${SLOPE_PULL_PIXELS.landuse.toFixed(4)}, vLanduseOrder)`,
-    ))}`;
+    );
+    shader.vertexShader = `attribute float ${LANDUSE_ORDER_ATTRIBUTE};\nvarying float vLanduseOrder;\n${
+      shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}\n  vLanduseOrder = ${LANDUSE_ORDER_ATTRIBUTE};`)}`;
+    shader.fragmentShader = `varying float vLanduseOrder;\n${shader.fragmentShader}`;
   };
   material.customProgramCacheKey = () => `${key()}|landuseOrder`;
   return material;

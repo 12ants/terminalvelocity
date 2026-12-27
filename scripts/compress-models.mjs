@@ -3,8 +3,8 @@
  * Recompresses a GLB for the wire: what made the boxman 757 KB to 318 KB and the gta
  * vehicles about a fifth of their size (docs/logs/2026-11-29-performance-default.md).
  *
- * GLBs are not compressed in transit (hosts commonly do not compress model/gltf-binary), so
- * the file is what a player downloads. Every step leaves the node tree exactly as it was,
+ * Vercel sends GLBs with Brotli (checked 2026-12-27); a host that does not sends the file as it
+ * is. Every step leaves the node tree exactly as it was,
  * because the game reads it: the vehicles' seats, entrances and colliders are empty nodes
  * found by name and extras, and a collider's size is its node's scale
  * (gtaVehicleModel.ts). So, no quantization (it rewrites node transforms), no joining or
@@ -17,6 +17,10 @@
  *   decoded by gltfLoaders.ts' MeshoptDecoder): float data stays float, normals to
  *   8-bit octahedral, rotations to 16-bit.
  *
+ * A Draco-compressed model is read and written without it: the game has no Draco decoder
+ * (gltfLoaders.ts). Compare each with the original, both under Brotli, before keeping it, since
+ * hosts do compress GLBs now and meshopt can make a small model larger there (the horse).
+ *
  * It refuses a model that already uses EXT_meshopt_compression: compressing again would
  * compound the loss. Recompress from the original in git history instead.
  *
@@ -25,7 +29,7 @@
  *
  *   mkdir -p /tmp/gltf-tools && cd /tmp/gltf-tools && echo '{}' > package.json
  *   pnpm add @gltf-transform/core@4.5.1 @gltf-transform/extensions@4.5.1 \
- *     @gltf-transform/functions@4.5.1 meshoptimizer@1.3.0 sharp@0.35.6
+ *     @gltf-transform/functions@4.5.1 meshoptimizer@1.3.0 sharp@0.35.6 draco3dgltf@1.5.9
  *   node scripts/compress-models.mjs --tools /tmp/gltf-tools in.glb out.glb
  */
 import { createRequire } from 'node:module';
@@ -61,18 +65,23 @@ const { ALL_EXTENSIONS, EXTMeshoptCompression } = await load('@gltf-transform/ex
 const { dedup, prune, resample, textureCompress } = await load('@gltf-transform/functions');
 const { MeshoptEncoder, MeshoptDecoder } = await load('meshoptimizer');
 const sharp = (await load('sharp')).default;
+const draco3d = (await load('draco3dgltf')).default;
 
 await MeshoptEncoder.ready;
 await MeshoptDecoder.ready;
 const io = new NodeIO()
   .registerExtensions(ALL_EXTENSIONS)
-  .registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
+  .registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder, 'draco3d.decoder': await draco3d.createDecoderModule() });
 
 const [input, output] = files;
 const document = await io.read(input);
 if (document.getRoot().listExtensionsUsed().some((extension) => extension.extensionName === 'EXT_meshopt_compression')) {
   console.error(`${input} is already meshopt-compressed; compress the original instead.`);
   process.exit(1);
+}
+
+for (const extension of document.getRoot().listExtensionsUsed()) {
+  if (extension.extensionName === 'KHR_draco_mesh_compression') extension.dispose();
 }
 
 const nodeTree = () => JSON.stringify(document.getRoot().listNodes().map((node) => [

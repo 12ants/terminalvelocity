@@ -24,7 +24,7 @@ import { SILHOUETTE_TILE, type BodySilhouettes, type SilhouetteRenderer } from '
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { NO_SIGN_LIGHT_HEIGHT, type NoSignPlacement } from './noSigns';
 import { flickerSpecForPosition, lightLevel, signFlicker, type FlickerSpec } from '@/world/render/lightFlicker';
-import { withGroundSurfacePull } from '@/world/render/depthBias';
+import { pullGroundSurface } from '@/world/render/depthBias';
 import { SIGNAL_SPILL_RADIUS, signalLightPosition, type TrafficSignal } from '@/world/roads/trafficLights';
 
 export const MAX_LIGHT_SHADOWS = 3;
@@ -313,8 +313,7 @@ interface Decal {
 
 function createDecal(group: THREE.Group, index: number, silhouettes: BodySilhouettes | null): Decal {
   const material = new THREE.ShaderMaterial({
-    vertexShader: VERTEX_SHADER,
-    fragmentShader: withGroundSurfacePull(FRAGMENT_SHADER),
+    ...pullGroundSurface({ vertexShader: VERTEX_SHADER, fragmentShader: FRAGMENT_SHADER }),
     uniforms: {
       uStrength: { value: 0 },
       uLength: { value: 1 },
