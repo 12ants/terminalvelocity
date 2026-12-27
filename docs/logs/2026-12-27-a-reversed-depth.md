@@ -36,8 +36,7 @@ A picture at the same size, ms, standing / turning, in software WebGL:
 
 Flicker: pixels that change as the camera moves a few millimetres. The ground and landuse alone:
 none in the city, 10 of 4 million in the hills at Nacka. Everything drawn: as many as before within
-a quarter, all along edges and shadows' borders. Photos by day and night, over water, in woods and
-over a bridge look the same.
+a third, nearly all along edges and shadows' borders. Photos by day and night, over water and in woods look the same.
 
 ## Trade-offs and things left undone
 
@@ -46,4 +45,4 @@ over a bridge look the same.
 
 ## Checks
 
-CHECKS
+Type-check and lint clean; Vitest 4985 passed, 3 skipped; the `@lean` slice: 12 passed.
