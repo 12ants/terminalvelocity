@@ -45,7 +45,7 @@ one ribbon with a material of three's own, so no new shader.
 
 ## Verification
 
-- `pnpm typecheck` and `pnpm lint`: no errors. Vitest: 5195 passed, 3 skipped, 468 files.
+- `pnpm typecheck` and `pnpm lint`: no errors. Vitest: 5203 passed, 3 skipped, 468 files.
 - `@lean` Playwright: 13 passed, `e2e/boats.spec.ts` (board, drive, leave at Nybroviken) among them.
 - Played at Nybroviken: boarding, driving, turning, stepping off onto the quay and into the
   water, climbing back aboard, lamps at night, all five models.
