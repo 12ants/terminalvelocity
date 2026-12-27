@@ -489,7 +489,7 @@ export function* partitionPolygonsJob(polygons: readonly Polygon[], allCurves: C
   const curves = curvesThatCut(subject, allCurves);
   const subjectVertices = subject.reduce((sum, ring) => sum + ring.length, 0);
   const curveVertices = curves.reduce((sum, curve) => sum + curve.length, 0);
-  if (subjectVertices * curveVertices <= PARTITION_WHOLE_WORK) return partitionSubject(subject, curves);
+  if (subjectVertices * curveVertices <= PARTITION_WHOLE_WORK) return yield* partitionSubject(subject, curves);
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const ring of subject) {
@@ -507,14 +507,14 @@ export function* partitionPolygonsJob(polygons: readonly Polygon[], allCurves: C
       const y1 = Math.min(maxY, y0 + PARTITION_CELL);
       const cell = clipToPaths('intersection', subject, [[{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }]]);
       if (!cell.length) continue;
-      pieces.push(...partitionSubject(cell, curvesThatCut(cell, curves)));
+      pieces.push(...yield* partitionSubject(cell, curvesThatCut(cell, curves)));
       yield;
     }
   }
   return pieces;
 }
 
-function partitionSubject(subject: ClipPaths, curves: ClipPaths): Polygon[] {
+function* partitionSubject(subject: ClipPaths, curves: ClipPaths): Generator<void, Polygon[], void> {
   const pieces: Polygon[] = [];
   // With none left the difference is the polygons themselves, made strictly simple as
   // the pieces would have been: one sweep of their own edges.
@@ -530,6 +530,8 @@ function partitionSubject(subject: ClipPaths, curves: ClipPaths): Polygon[] {
       // across the curve between them.
       strictlySimple: true,
     }), pieces);
+    // Each clip walks everything over again: the two in one were up to 32 ms of a slowed frame.
+    yield;
   }
   return wholeOf(subject, pieces);
 }

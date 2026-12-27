@@ -130,12 +130,23 @@ export function roadIsLaid(kind: string, network: RoadNetwork, cycleways = true)
 }
 
 export function applyWorldGeneration(data: WorldData, generation: WorldGeneration): WorldData {
+  const job = applyWorldGenerationJob(data, generation);
+  let step = job.next();
+  while (!step.done) step = job.next();
+  return step.value;
+}
+
+/** `applyWorldGeneration` in slices, one for each walk over all of the roads. */
+export function* applyWorldGenerationJob(data: WorldData, generation: WorldGeneration): Generator<void, WorldData, void> {
   const { buildings: share, buildingHeight, roads: network, roadWidth, trees, cycleways } = generation;
   const kept = data.roads.filter((road) => roadIsLaid(road.kind, network, cycleways));
+  yield;
   const hiddenWalks = data.roads.filter((road) => CROSSED_ON_FOOT.has(road.kind) && !roadIsLaid(road.kind, network));
+  yield;
   // The archways into courtyards are tagged as tunnels too. They stay, for the traffic.
   const tunnels = generation.tunnels || !kept.some((road) => road.structure === 'tunnel') ? null
     : drivableTunnelIds(kept, (x, z) => isInsideAnyBuilding(x, z, data.buildings));
+  yield;
   const railways = generation.tunnels ? data.railways : data.railways?.filter((rail) => rail.structure !== 'tunnel');
   if (kept.length === data.roads.length && !tunnels?.size && railways?.length === data.railways?.length
     && share >= 1 && buildingHeight === 1 && roadWidth === 1 && trees === 1) return data;

@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { pointInRing, ringBounds } from '@/world/geo';
 import type { LocalPoint, WorldArea } from '@/world/types';
 import { ringWinding, terrainHeightAtXZIndexed, WATER_SURFACE_EPSILON, type TerrainIndex } from './terrain';
-import { waterSurfaceHeights } from './waterLevels';
+import { waterSurfaceHeightsJob } from './waterLevels';
 
 /** World height of the water at (x, z). */
 export type WaterSurfaceAt = (x: number, z: number) => number;
@@ -70,7 +70,7 @@ function* findFalling(water: readonly WorldArea[], index: TerrainIndex): Generat
   const groundAt = (x: number, z: number) => terrainHeightAtXZIndexed(x, z, index);
   const rivers = water.filter((area) => area.kind === 'river' && (area.rings[0]?.length ?? 0) >= 3);
   const boxes = new Map(rivers.map((area) => [area, ringBounds(area.rings[0])]));
-  let levels: Map<WorldArea, number> | null = null;
+  let levels: ReadonlyMap<WorldArea, number> | null = null;
   const seen = new Set<WorldArea>();
   for (const first of rivers) {
     if (seen.has(first)) continue;
@@ -97,7 +97,7 @@ function* findFalling(water: readonly WorldArea[], index: TerrainIndex): Generat
       high = Math.max(high, height);
     }
     if (high - low < MIN_FALL) continue;
-    levels ??= waterSurfaceHeights(water, index);
+    levels ??= yield* waterSurfaceHeightsJob(water, index);
     const samples: Sample[] = [];
     for (const piece of pieces) {
       const box = boxes.get(piece)!;
