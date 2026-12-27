@@ -23,7 +23,7 @@ import { easeVehicleMove } from '@/game/player/vehicleMoves';
 import { BUS_FLOOR_Y, BUS_OPENING_ROW_BACK_Z, BUS_SEAT_CUSHION_TOP_Y, BUS_SEAT_X } from './busModel';
 
 /**
- * Where the sitting body's origin goes, in the bus's frame: the second low-floor row, on
+ * Where the sitting body's origin goes, in the bus's frame: the second row before the door, on
  * the kerb side, so the pass-by shot (which stands on the kerb) looks in at them through
  * the window. The seat by the aisle and not the window: getting up from the window went
  * through the seat between. The row behind is level with the door.
