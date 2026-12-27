@@ -7,7 +7,7 @@ import type { CameraMode } from '@/game/terminalVelocityRuntime';
 import type { UserSettings } from '@/game/userSettings';
 import { QUICK_MENU_ENTRIES, withQuickMenuEntry } from '@/game/quickMenu';
 import {
-  applyQualityPreset, GRASS_SIZE_BOUNDS, matchesQualityPreset, type RenderOptions, type RenderQuality,
+  applyQualityPreset, DEFAULT_RENDER_OPTIONS, matchesQualityPreset, SLIDER_BOUNDS, type RenderOptions, type RenderQuality, type SliderOption,
 } from '@/world/render/renderOptions';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
 import { Icon, type IconName } from '@/ui/components/Icon';
@@ -15,6 +15,7 @@ import { ImpactBars } from '@/ui/components/ImpactBars';
 import { LookOptions } from '@/ui/components/LookOptions';
 import { SettingRow } from '@/ui/components/SettingRow';
 import { SkyOptions } from '@/ui/components/SkyOptions';
+import { SliderRow } from '@/ui/components/SliderRow';
 import { SwitchRow } from '@/ui/components/SwitchRow';
 import { WorldOptions } from '@/ui/components/WorldOptions';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
@@ -54,7 +55,7 @@ const QUALITIES: ReadonlyArray<{ value: RenderQuality; label: string }> = [
 // game log, per-surface toggles and the terrain sliders are developer tools and only
 // render in dev mode (see devMode.ts).
 const QUALITY_OPTIONS: ReadonlyArray<{
-  key: keyof Pick<RenderOptions, 'retro' | 'cinematicMaterials' | 'streetLights' | 'facadeDetails' | 'groundPatterns' | 'grass'>;
+  key: keyof Pick<RenderOptions, 'retro' | 'cinematicMaterials' | 'streetLights' | 'facadeDetails' | 'groundPatterns'>;
   label: string;
 }> = [
   { key: 'retro', label: 'PS2 look' },
@@ -62,8 +63,19 @@ const QUALITY_OPTIONS: ReadonlyArray<{
   { key: 'streetLights', label: 'Street lights' },
   { key: 'facadeDetails', label: 'Facade details' },
   { key: 'groundPatterns', label: 'Ground patterns' },
-  { key: 'grass', label: 'Grass' },
 ];
+
+type GrassDial = Extract<SliderOption, `grass${string}`>;
+
+const GRASS_DIALS: ReadonlyArray<{ key: GrassDial; label: string }> = [
+  { key: 'grassSize', label: 'Grass size' },
+  { key: 'grassHeight', label: 'Height' },
+  { key: 'grassDensity', label: 'Density' },
+  { key: 'grassWidth', label: 'Blade width' },
+  { key: 'grassWind', label: 'Wind' },
+  { key: 'grassContrast', label: 'Contrast' },
+];
+const DEFAULT_GRASS = Object.fromEntries(GRASS_DIALS.map(({ key }) => [key, DEFAULT_RENDER_OPTIONS[key]])) as Pick<RenderOptions, GrassDial>;
 
 type CameraDial = 'distance' | 'pitch' | 'responsiveness' | 'fov' | 'speedEffects';
 
@@ -244,14 +256,26 @@ export function SettingsPanel(props: SettingsPanelProps) {
             <SwitchRow key={key} info={key} label={label} checked={renderOptions[key]}
               onToggle={() => props.onRenderOptions({ ...renderOptions, [key]: !renderOptions[key] })} />
           ))}
-          <SettingRow info="grassSize" label="Grass size">
-            <label className="render-slider">
-              <span>Grass size</span>
-              <input type="range" aria-label="Grass size" {...GRASS_SIZE_BOUNDS} value={renderOptions.grassSize} disabled={!renderOptions.grass}
-                onChange={(event) => props.onRenderOptions({ ...renderOptions, grassSize: Number(event.target.value) })} />
-              <output>{Math.round(renderOptions.grassSize * 100)}%</output>
-            </label>
-          </SettingRow>
+        </Section>
+        <Section icon="grass" title="Grass">
+          <SwitchRow info="grass" label="Grass" checked={renderOptions.grass}
+            onToggle={() => props.onRenderOptions({ ...renderOptions, grass: !renderOptions.grass })} />
+          {renderOptions.grass ? (
+            <>
+              {GRASS_DIALS.map(({ key, label }) => (
+                <SliderRow key={key} info={key} label={label} bounds={SLIDER_BOUNDS[key]} value={renderOptions[key]}
+                  onChange={(value) => props.onRenderOptions({ ...renderOptions, [key]: value })} />
+              ))}
+              <div className="render-option">
+                <span>Grass defaults</span>
+                <button type="button" aria-label="Reset grass settings"
+                  disabled={GRASS_DIALS.every(({ key }) => renderOptions[key] === DEFAULT_GRASS[key])}
+                  onClick={() => props.onRenderOptions({ ...renderOptions, ...DEFAULT_GRASS })}>
+                  Reset
+                </button>
+              </div>
+            </>
+          ) : null}
         </Section>
         <Section icon="grid" title="Detail">
           <GraphicsOptions renderOptions={renderOptions} onUpdate={props.onRenderOptions} />

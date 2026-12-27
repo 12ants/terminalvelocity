@@ -29,7 +29,7 @@ describe('createGrassTuftGeometry', () => {
 describe('createGrassTuftMaterial', () => {
   it('places and lights the blades in the vertex shader, and leaves a pixel the fog alone', () => {
     const uniforms: GrassUniforms = {
-      uSurfaceNoise: { value: new THREE.Texture() }, uGrassReach: { value: 1 }, uGrassSize: { value: 1 }, uGrassBody: { value: new THREE.Vector2() },
+      uSurfaceNoise: { value: new THREE.Texture() }, uGrassReach: { value: 1 }, uGrassSize: { value: 1 }, uGrassLook: { value: new THREE.Vector4(1, 1, 1, 1) }, uGrassBody: { value: new THREE.Vector2() },
     };
     const lamps = createLampLightUniforms();
     const material = createGrassTuftMaterial(uniforms, lamps);
@@ -151,7 +151,7 @@ describe('createGrassLayer', () => {
 
   it('keeps a size given before it was first on', () => {
     const layer = createGrassLayer(createLampLightUniforms());
-    layer.setSize(2);
+    layer.setLook({ grassSize: 2, grassHeight: 1, grassDensity: 1, grassWidth: 1, grassWind: 1, grassContrast: 1 });
     layer.setEnabled(true);
     let furthest = 0;
     layer.setGround((x, z, out) => { furthest = Math.max(furthest, Math.hypot(x, z)); lawn(x, z, out); });
