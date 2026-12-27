@@ -27,6 +27,7 @@ import type {
   WorldWaterway,
 } from '@/world/types';
 import { normalizeBuildingAppearance } from '@/world/normalizeAppearance';
+import { withoutHousesUnderStreets } from '@/world/roads/townBridges';
 import { dropOverlappingBuildings, dropOverlappingBuildingsJob } from '@/world/buildings/buildingDuplicates';
 import { settleBuildingParts, settleBuildingPartsJob } from '@/world/buildings/buildingParts';
 import { normalizeRoadStructure } from '@/world/roads/roadElevationProfile';
@@ -470,8 +471,9 @@ function* joinLandusePiecesJob(acc: NormalizeAccumulator): Generator<void, void,
 
 function finishAccumulator(
   acc: NormalizeAccumulator,
-  buildings: WorldData['buildings'] = dropOverlappingBuildings(settleBuildingParts(acc.buildings)),
+  whole: WorldData['buildings'] = dropOverlappingBuildings(settleBuildingParts(acc.buildings)),
 ): Omit<WorldData, 'source'> {
+  const buildings = withoutHousesUnderStreets(whole, acc.roads);
   markInnerWaterEdges(acc.water);
   annotateWorshipBuildings(buildings, acc.objects);
   // Railway station labels drive train stops and timetables: keep every mapped station

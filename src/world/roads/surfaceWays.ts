@@ -21,7 +21,7 @@
  * pavement's width either side as well, and it stopped square, on bare ground.
  */
 import { MAJOR_PAVEMENT_WIDTH, takesDeckSidewalk } from './pavements';
-import type { RoadElevationProfile } from './roadElevationProfile';
+import type { RoadElevationProfile, RoadElevationSample } from './roadElevationProfile';
 import { getRoadFamily, PAVED_FOOTWAY_KIND, PIER_KIND, roadSurfaceOverride } from './roadStyle';
 import { CLOSE_RADIUS, type SurfaceLayer, type SurfaceWay } from './roadSurface';
 import { firstMetres, taperStretch, type WidthTaper } from './widthTapers';
@@ -83,6 +83,15 @@ function surfaceLayerOf(road: WorldRoad): SurfaceLayer {
   return road.kind === PAVED_FOOTWAY_KIND ? 'paved' : 'gravel';
 }
 
+/** Whether a road is the ground's own surface at a sample of its profile, and not a deck. */
+function liesOnGround({ height, grade, over }: RoadElevationSample, base: number): boolean {
+  return !over && Math.abs(height - (grade ?? base)) <= GRADE_TOLERANCE;
+}
+
+/** Whether a stretch open at an end of its way ends there at the ground, as a bridge's does at
+ * its abutment. */
+const endsAtGround = ({ height, grade }: RoadElevationSample, base: number) => Math.abs(height - (grade ?? base)) <= END_AT_GROUND;
+
 /** The stretches between the runs at grade, each from the last sample at grade to the next,
  * with whether each end is down at a run: as far as the deck is drawn (offGradeSpans), so
  * that its sidewalk begins with it. Begun where the ground's surface stops, one sample into
@@ -90,7 +99,7 @@ function surfaceLayerOf(road: WorldRoad): SurfaceLayer {
  * its own. A road that starts or ends off the ground has a stretch to that end, open there. */
 function liftedStretches(profile: RoadElevationProfile, base: number): Array<{ points: LocalPoint[]; fromGround: boolean; toGround: boolean; raised: boolean; low: [number, number] }> {
   const { samples } = profile;
-  const atGrade = samples.map((sample) => Math.abs(sample.height - (sample.grade ?? base)) <= GRADE_TOLERANCE);
+  const atGrade = samples.map((sample) => liesOnGround(sample, base));
   const stretches: Array<{ points: LocalPoint[]; fromGround: boolean; toGround: boolean; raised: boolean; low: [number, number] }> = [];
   let index = 0;
   while (index < samples.length) {
@@ -100,9 +109,9 @@ function liftedStretches(profile: RoadElevationProfile, base: number): Array<{ p
     const stretch = samples.slice(Math.max(0, index - 1), end + 2);
     stretches.push({
       points: stretch.map((sample) => sample.point),
-      fromGround: index > 0,
-      toGround: end < samples.length - 1,
-      raised: stretch.some((sample) => sample.height - (sample.grade ?? base) > GRADE_TOLERANCE),
+      fromGround: index > 0 || (profile.level === true && endsAtGround(samples[0], base)),
+      toGround: end < samples.length - 1 || (profile.level === true && endsAtGround(samples[samples.length - 1], base)),
+      raised: stretch.some((sample) => sample.over || sample.height - (sample.grade ?? base) > GRADE_TOLERANCE),
       low: [lowReach(stretch, base), lowReach(stretch.slice().reverse(), base)],
     });
     index = end + 1;
@@ -121,7 +130,7 @@ function liftedStretches(profile: RoadElevationProfile, base: number): Array<{ p
  */
 export function offGradeSpans(profile: RoadElevationProfile, base: number): Array<[number, number]> {
   const { samples } = profile;
-  const atGrade = samples.map((sample) => Math.abs(sample.height - (sample.grade ?? base)) <= GRADE_TOLERANCE);
+  const atGrade = samples.map((sample) => liesOnGround(sample, base));
   const spans: Array<[number, number]> = [];
   let index = 0;
   while (index < samples.length) {
@@ -132,6 +141,19 @@ export function offGradeSpans(profile: RoadElevationProfile, base: number): Arra
     index = end + 1;
   }
   return spans;
+}
+
+/** Metres over which a level bridge's slab thins out into the ground it ends on. */
+const SEAT_LAP = 1;
+
+/** How much of its full thickness a level bridge's slab has along it: none at an end that lies
+ * on the ground. Its end wall is drawn nearer than it is, as decks are, and showed through the
+ * asphalt laid over it as a line of concrete across the street. */
+export function deckSeat(profile: RoadElevationProfile, base: number): (along: number) => number {
+  const { samples } = profile;
+  const down = (index: number) => Math.abs(samples[index].height - (samples[index].grade ?? base)) <= GRADE_TOLERANCE;
+  const ends = offGradeSpans(profile, base).flatMap((span) => span.filter(down).map((index) => samples[index].distanceAlong));
+  return (along) => ends.reduce((share, end) => Math.min(share, Math.abs(along - end) / SEAT_LAP), 1);
 }
 
 function lengthOf(points: readonly LocalPoint[]): number {
@@ -255,7 +277,7 @@ function lowReach(samples: readonly RoadElevationProfile['samples'][number][], b
 /** The runs of consecutive points at grade, each one point into the climb either side. */
 function gradeRuns(profile: RoadElevationProfile, base: number): LocalPoint[][] {
   const { samples } = profile;
-  const atGrade = samples.map((sample) => Math.abs(sample.height - (sample.grade ?? base)) <= GRADE_TOLERANCE);
+  const atGrade = samples.map((sample) => liesOnGround(sample, base));
   const runs: LocalPoint[][] = [];
   let index = 0;
   while (index < samples.length) {
@@ -343,7 +365,7 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
     if (sorted % ROADS_PER_YIELD === 0) yield;
     if (road.points.length < 2 || !(road.width > 0)) continue;
     const woodPath = roadSurfaceOverride(road.surface) === 'wood' && getRoadFamily(road.kind) === 'path';
-    if (road.kind === PIER_KIND || woodPath || road.structure === 'bridge' || road.structure === 'tunnel') {
+    if (road.kind === PIER_KIND || woodPath || (road.structure === 'bridge' && !context.profileOf(road)?.level) || road.structure === 'tunnel') {
       ribbons.push(road);
       const ribbonLayer = surfaceLayerOf(road);
       if (road.kind !== PIER_KIND && !woodPath && (ribbonLayer === 'carriageway' || ribbonLayer === 'cobble')) {
@@ -365,7 +387,7 @@ export function* surfaceWaysForJob(roads: readonly WorldRoad[], context: Surface
     const profile = context.profileOf(road);
     if (profile && profile.samples.length >= 2) {
       const base = context.baseElevation(road);
-      const leaves = profile.samples.some((sample) => Math.abs(sample.height - (sample.grade ?? base)) > GRADE_TOLERANCE);
+      const leaves = profile.samples.some((sample) => !liesOnGround(sample, base));
       if (leaves) {
         ribbons.push(road);
         runs = gradeRuns(profile, base);

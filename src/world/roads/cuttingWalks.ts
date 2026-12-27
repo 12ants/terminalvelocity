@@ -141,7 +141,7 @@ export function* cuttingWalksJob(
 ): Generator<void, SidewalkPiece[], void> {
   const strips = [
     ...plan.walls.flatMap((wall) => (wall.kind === 'cutting' && !wall.across ? wallStrips(wall, (point) => isPaved(wall.roadId, point)) : [])),
-    ...plan.medians.flatMap((median) => medianStrips(median, (point) => isPaved(median.roadId, point))),
+    ...plan.medians.flatMap((median) => medianStrips(median, (point) => median.apart === true || isPaved(median.roadId, point))),
   ];
   yield;
   const pieces: SidewalkPiece[] = [];

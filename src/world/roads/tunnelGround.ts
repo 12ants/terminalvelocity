@@ -67,6 +67,8 @@ interface FootprintSegment {
 }
 
 const FOOTPRINT_CELL = 16;
+/** Room past a middle strip's own edges, metres: its pieces and its halves only touch. */
+const STRIP_SLACK = 0.05;
 
 export function createTunnelFootprints(
   plan: TunnelPlan,
@@ -98,6 +100,32 @@ export function createTunnelFootprints(
     minZ: Math.min(segment.az, segment.bz) - segment.reach,
     maxZ: Math.max(segment.az, segment.bz) + segment.reach,
   }), { cellMeters: FOOTPRINT_CELL });
+  // The middle strips wider than the shoulders and walls that lie under their roads' reach.
+  const strips = plan.medians.flatMap((median) => median.points.slice(1).flatMap((b, index) => {
+    const a = median.points[index];
+    const room = Math.max(median.room[index], median.room[index + 1]);
+    const length = hypot2(b.x - a.x, b.z - a.z);
+    if (room <= TUNNEL_SHOULDER + TUNNEL_WALL_THICKNESS || length < 1e-6) return [];
+    const along = { x: (b.x - a.x) / length, z: (b.z - a.z) / length };
+    return [{ a, length, along, out: { x: -along.z * median.side, z: along.x * median.side }, room, median, index }];
+  }));
+  const stripGrid = createSpatialGrid(strips, ({ a, length, room }) => ({
+    minX: a.x - length - room, maxX: a.x + length + room, minZ: a.z - length - room, maxZ: a.z + length + room,
+  }), { cellMeters: FOOTPRINT_CELL });
+  /** The road's height at a point of a middle strip out of its roads' own reach. */
+  const stripFloor = (x: number, z: number): number | null => {
+    let floor: number | null = null;
+    stripGrid.forEachNear(box, ({ a, length, along, out, room, median, index }) => {
+      const on = (x - a.x) * along.x + (z - a.z) * along.z;
+      const off = (x - a.x) * out.x + (z - a.z) * out.z;
+      if (on < -STRIP_SLACK || on > length + STRIP_SLACK || off < 0 || off > room + STRIP_SLACK) return;
+      const t = Math.min(1, Math.max(0, on / length));
+      const near = median.floor[index] + (median.floor[index + 1] - median.floor[index]) * t;
+      const far = median.far[index] + (median.far[index + 1] - median.far[index]) * t;
+      floor = near + (far - near) * Math.min(1, off / room);
+    });
+    return floor;
+  };
   const box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
   return {
     at(x, z) {
@@ -119,7 +147,10 @@ export function createTunnelFootprints(
         bestDistance = distance;
         bestAlong = along;
       });
-      if (!best) return null;
+      if (!best) {
+        const floor = strips.length ? stripFloor(x, z) : null;
+        return floor === null ? null : { kind: 'cutting', floor, onRoad: false };
+      }
       const found: FootprintSegment = best;
       const spot: TunnelSpot = {
         kind: found.kind,

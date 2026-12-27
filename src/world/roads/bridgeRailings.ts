@@ -749,6 +749,32 @@ function endsLowered(run: readonly RailingSection[], joined: ReadonlyArray<{ x: 
   return out;
 }
 
+/** A detour in a deck's outline up to this long, metres, that comes back to within this share
+ * of it of where it left: a tooth between two ways' ends, not an edge anyone falls off. */
+const KNOT_LENGTH = 3;
+const KNOT_SHARE = 0.4;
+
+/** `line` straight past every such tooth. A railing went round each, its posts all standing in
+ * half a metre: a knot of steel on Klarabergsviadukten and three more bridges. */
+export function withoutKnots(line: readonly RailingLinePoint[]): readonly RailingLinePoint[] {
+  let kept: RailingLinePoint[] | null = null;
+  for (let from = 0; from < line.length; from += 1) {
+    kept?.push(line[from]);
+    let past = from;
+    let along = 0;
+    for (let to = from + 1; to < line.length; to += 1) {
+      along += hypot2(line[to].x - line[to - 1].x, line[to].z - line[to - 1].z);
+      if (along > KNOT_LENGTH) break;
+      if (to > from + 1 && hypot2(line[to].x - line[from].x, line[to].z - line[from].z) < along * KNOT_SHARE) past = to;
+    }
+    // Never the whole of a short line, nor an end other railings join at.
+    if (past === from || past === line.length - 1) continue;
+    kept ??= line.slice(0, from + 1);
+    from = past - 1;
+  }
+  return kept ?? line;
+}
+
 /** A bridge's railing along lines (a deck sheet's outline, bridgeDecks.ts), as sections:
  * the line walk of buildLineRailingGeometryJob at SECTION_LENGTH, standing by `need`.
  * `dropAt` is how far down it is from a foot where the ground a lift is measured from has
@@ -761,8 +787,9 @@ export function* lineRailingSectionsJob(
   dropAt?: (x: number, y: number, z: number) => number,
 ): Generator<void, RailingSection[], void> {
   const sections: RailingSection[] = [];
-  for (const line of lines) {
-    if (line.length < 2) continue;
+  for (const outline of lines) {
+    if (outline.length < 2) continue;
+    const line = withoutKnots(outline);
     const first = line[0];
     const last = line[line.length - 1];
     const joints = [first, last].filter((point) => point.joint);

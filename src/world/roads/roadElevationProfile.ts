@@ -37,6 +37,7 @@ import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
 import { lowerOverliftedRoadsJob } from './overliftedRoads';
 import { joinLooseEndsJob } from './joinedEnds';
+import { markOver, nearestAlong, stayDownBetween, townBridges, TOWN_CLEARANCE, TOWN_LOWEST_BED, TRACK_IN_STREET } from './townBridges';
 import { hypot2 } from '@/world/hypot';
 
 interface RoadStructureInfo {
@@ -421,6 +422,9 @@ export interface RoadElevationSample {
    * road lies on a bank that rises across it; absent means level.
    */
   tilt?: number;
+  /** On a level bridge, over what it crosses: a deck there, though it stands no higher than
+   * the street, which it is before and after (townBridges.ts's markOver). */
+  over?: true;
 }
 
 export interface RoadElevationProfile {
@@ -448,6 +452,9 @@ export interface RoadElevationProfile {
    * the ways the tunnel planner (tunnelPlan.ts) builds tubes and cuttings along. Absent on
    * every other road, a dug footpath underpass's approaches included. */
   tunnel?: 'tube' | 'approach';
+  /** A street's bridge in town, level with the street while what it crosses goes down
+   * (townBridges.ts). */
+  level?: true;
 }
 
 /**
@@ -1696,6 +1703,9 @@ export function* buildRoadElevationProfilesJob(
     carriageway?: (road: WorldRoad) => boolean;
     /** Which ways carry trains: they meet each other at nodes, and never a road. */
     track?: (road: WorldRoad) => boolean;
+    /** Which streets have houses along them: a bridge of one stays level with its doors, and
+     * the street under it is dug for the clearance (townBridges). */
+    inTown?: (road: WorldRoad) => boolean;
   } = {},
 ): Generator<void, Map<string, RoadElevationProfile>, void> {
   const clearance = options.clearance ?? CROSSING_VERTICAL_CLEARANCE;
@@ -2012,6 +2022,68 @@ export function* buildRoadElevationProfilesJob(
   }
   yield;
 
+  /** The span of a crossing on its other way. */
+  const mirroredSpan = (crossing: RoadCrossing): CrossingSpan => crossingSpan({
+    ...crossing,
+    roadId: crossing.otherRoadId,
+    otherRoadId: crossing.roadId,
+    distanceAlong: crossing.otherDistanceAlong,
+    otherDistanceAlong: crossing.distanceAlong,
+  }, found, positionOf);
+  // The streets under a town's street bridges, dug first: whatever they cannot give, held by
+  // a junction near by, the bridge is lifted for below.
+  const levelBridges = new Set<string>();
+  const clearanceUnder = (roadId: string) => (levelBridges.has(roadId) ? Math.min(clearance, TOWN_CLEARANCE) : clearance);
+  /** Crossings of a tram's rails in one of those streets: the street's own crossing is what
+   * the bridge clears, and the rails are laid in it once its heights are settled. */
+  const inStreet = new Set<RoadCrossing>();
+  /** What each level bridge crosses. */
+  const crossedBy = new Map<string, RoadCrossing[]>();
+  if (options.inTown && terrainIndex.elevation) {
+    const under = townBridges(crossings, (roadId) => roadById.get(roadId)!, options.inTown, isCarriageway);
+    /** The stretches each street is dug over, along it. */
+    const dugOver = new Map<string, CrossingSpan[]>();
+    for (const [roadId, over] of under) {
+      yield;
+      levelBridges.add(roadId);
+      crossedBy.set(roadId, over);
+      for (const crossing of over) {
+        const otherId = crossing.otherRoadId;
+        if (!isCarriageway(roadById.get(otherId)!)) {
+          if (options.track?.(roadById.get(otherId)!) && over.some((street) => isCarriageway(roadById.get(street.otherRoadId)!)
+            && Math.abs(street.distanceAlong - crossing.distanceAlong) <= roadById.get(street.otherRoadId)!.width / 2 + TRACK_IN_STREET)) {
+            inStreet.add(crossing);
+            ensure(otherId);
+          }
+          continue;
+        }
+        const roadDist = cumDist.get(roadId)!;
+        const roof = baselineHeightAt(baseline.get(roadId)!, roadDist, crossing.distanceAlong)
+          + baselineHeightAt(datumOf.get(roadId)!, roadDist, crossing.distanceAlong) - clearanceUnder(roadId);
+        const span = mirroredSpan(crossing);
+        const cap = rawCap.get(otherId)!;
+        const base = baseline.get(otherId)!;
+        const datum = datumOf.get(otherId)!;
+        for (const vertex of spanVertices(cumDist.get(otherId)!, span)) {
+          const wanted = Math.max(roof, TOWN_LOWEST_BED) - datum[vertex];
+          if (wanted >= Math.min(cap[vertex], base[vertex]) - JUNCTION_HEIGHT_EPSILON) continue;
+          cap[vertex] = wanted;
+          offGround.add(otherId);
+          deep.add(otherId);
+        }
+        crossingReads.delete(otherId);
+        const spans = dugOver.get(otherId);
+        if (spans) spans.push(span);
+        else dugOver.set(otherId, [span]);
+      }
+    }
+    for (const [roadId, spans] of dugOver) {
+      const pin = pins.get(roadId);
+      stayDownBetween(spans, cumDist.get(roadId)!, datumOf.get(roadId)!, rawCap.get(roadId)!, (vertex) => !!pin && pin.high[vertex] !== Infinity);
+    }
+    yield;
+  }
+
   // A tagged bridge is a deck whether or not the crossing search found a road beneath it
   // — see BRIDGE_MIN_DECK_LIFT. Crossings read this lift too: an upper deck must
   // clear the lower bridge itself, not the terrain below both of them.
@@ -2062,6 +2134,7 @@ export function* buildRoadElevationProfilesJob(
     }
     if (structureInfo(road).structure !== 'bridge') continue;
     ensure(road.id);
+    if (levelBridges.has(road.id)) continue;
     const distances = cumDist.get(road.id);
     if (!distances || distances.length < 2) continue;
     const deckLift = bridgeDeckLift(distances[distances.length - 1], maxGrade, deckLiftCeiling);
@@ -2088,14 +2161,6 @@ export function* buildRoadElevationProfilesJob(
   /** The stretches of each road a crossing lifted it over, which rounding its bends must not
    * lower: the clearance there is exact, with nothing to spare for a curve. */
   const clearSpans = new Map<string, CrossingSpan[]>();
-  /** The span of a crossing on its other way. */
-  const mirroredSpan = (crossing: RoadCrossing): CrossingSpan => crossingSpan({
-    ...crossing,
-    roadId: crossing.otherRoadId,
-    otherRoadId: crossing.roadId,
-    distanceAlong: crossing.otherDistanceAlong,
-    otherDistanceAlong: crossing.distanceAlong,
-  }, found, positionOf);
   /** Each crossing whose lower way, a tunnel, was dug under the other, to dig again once
    * the way over it has been dug itself. */
   const dugUnder: RoadCrossing[] = [];
@@ -2152,7 +2217,7 @@ export function* buildRoadElevationProfilesJob(
     }
     // Each undirected crossing is emitted twice (once from each road's perspective) —
     // only process the 'road'-side entry so the winner/loser pair below is handled once.
-    if (crossing.resolution !== 'road') continue;
+    if (crossing.resolution !== 'road' || inStreet.has(crossing)) continue;
 
     const roadId = crossing.roadId;
     const otherId = crossing.otherRoadId;
@@ -2177,7 +2242,7 @@ export function* buildRoadElevationProfilesJob(
     } else {
       // No tunnel evidence on the loser: the winner (a bridge, or the higher-layer side
       // of an otherwise plain pair) is the one that physically rises to clear it.
-      const floor = otherHeightHere + otherDatumHere + clearance;
+      const floor = otherHeightHere + otherDatumHere + clearanceUnder(roadId);
       const roadDatum = datumOf.get(roadId)!;
       const span = spanOf.get(crossing)!;
       for (const vertex of spanVertices(roadDist, span)) lift(roadId, vertex, floor - roadDatum[vertex]);
@@ -2235,7 +2300,7 @@ export function* buildRoadElevationProfilesJob(
       const otherDist = cumDist.get(otherId)!;
       const otherDatumHere = baselineHeightAt(datumOf.get(otherId)!, otherDist, otherDistanceAlong);
       const roof = baselineHeightAt(currentHeights(roadId), roadDist, distanceAlong)
-        + baselineHeightAt(datumOf.get(roadId)!, roadDist, distanceAlong) - clearance;
+        + baselineHeightAt(datumOf.get(roadId)!, roadDist, distanceAlong) - clearanceUnder(roadId);
       const lower = baselineHeightAt(currentHeights(otherId), otherDist, otherDistanceAlong);
       if (lower + otherDatumHere - roof <= SHORTFALL_TOLERANCE) continue;
       if (lower > baselineHeightAt(baseline.get(otherId)!, otherDist, otherDistanceAlong) + SHORTFALL_TOLERANCE) continue;
@@ -2317,7 +2382,9 @@ export function* buildRoadElevationProfilesJob(
   // clearance below it again was buried five metres under the hillside, out of sight. A
   // drivable tunnel's approach is cut open over it (tunnelPlan.ts), so it is a cutting to
   // drive down rather than a buried street, and only such a dig may do it.
-  const dugAllowed = (roadId: string) => !terrainIndex.elevation || infoById.get(roadId)!.structure === 'tunnel' || deep.has(roadId);
+  /** Rails laid in a dug street: in its cutting, with none of their own. */
+  const laidInStreet = new Set<string>();
+  const dugAllowed = (roadId: string) => laidInStreet.has(roadId) || !terrainIndex.elevation || infoById.get(roadId)!.structure === 'tunnel' || deep.has(roadId);
   const finals = new Map<string, number[]>();
   let sinceYield = 0;
   for (const roadId of baseline.keys()) {
@@ -2333,6 +2400,37 @@ export function* buildRoadElevationProfilesJob(
   }
   if (nodesAt) yield* closeSeamsJob(finals, roads, roadIndexById, datumOf, cumDist, nodesAt);
   yield;
+  if (inStreet.size) {
+    // The rails of a tram go down with the street they are set in.
+    const streets = [...deep].filter((roadId) => finals.has(roadId) && isCarriageway(roadById.get(roadId)!));
+    for (const roadId of finals.keys()) {
+      const road = roadById.get(roadId)!;
+      if (!options.track?.(road) || infoById.get(roadId)!.structure !== 'ground') continue;
+      const heights = finals.get(roadId)!;
+      const datum = datumOf.get(roadId)!;
+      // Of the lines, so grown by the reach: rails straight down a straight street share no box.
+      const { minX, minZ, maxX, maxZ } = index.bounds[roadIndexById.get(roadId)!];
+      let laid = false;
+      for (const streetId of streets) {
+        const street = roadById.get(streetId)!;
+        const reach = street.width / 2 + TRACK_IN_STREET;
+        if (!boundsOverlap({ minX: minX - reach, minZ: minZ - reach, maxX: maxX + reach, maxZ: maxZ + reach }, index.bounds[roadIndexById.get(streetId)!])) continue;
+        const bed = finals.get(streetId)!;
+        const bedDatum = datumOf.get(streetId)!;
+        const along = cumDist.get(streetId)!;
+        road.points.forEach((point, vertex) => {
+          const at = nearestAlong(street.points, along, point, reach);
+          if (at === null) return;
+          const height = baselineHeightAt(bed, along, at) + baselineHeightAt(bedDatum, along, at) - datum[vertex];
+          if (height >= heights[vertex]) return;
+          heights[vertex] = height;
+          laid = true;
+        });
+      }
+      if (laid) laidInStreet.add(roadId);
+      yield;
+    }
+  }
 
   const profiles = new Map<string, RoadElevationProfile>();
   /** The bridge carriageways fairDeck faired, for the paths beside them to follow. */
@@ -2416,6 +2514,7 @@ export function* buildRoadElevationProfilesJob(
       width: road.width,
       samples,
       unresolvedCrossings: unresolved.get(roadId) ?? [],
+      ...(levelBridges.has(roadId) ? { level: true as const } : {}),
       ...(deep.has(roadId) ? { tunnel: options.drivableTunnel?.(road) ? 'tube' as const : 'approach' as const } : {}),
     });
   }
@@ -2477,7 +2576,100 @@ export function* buildRoadElevationProfilesJob(
     },
   });
   yield* trimJoinedStubs(profiles, (roadId) => baseElevationOf(roadById.get(roadId)!));
+  yield* settleJob(profiles, (roadId) => isCarriageway(roadById.get(roadId)!) && roadById.get(roadId)!.kind !== PIER_KIND);
+  for (const [roadId, over] of crossedBy) {
+    const profile = profiles.get(roadId);
+    if (!profile || profile.samples.length < 2) continue;
+    profile.samples = markOver(profile.samples, profile.width, over.map((crossing) => {
+      const other = roadById.get(crossing.otherRoadId)!;
+      const along = directionAt(roadById.get(roadId)!.points, cumDist.get(roadId)!, crossing.distanceAlong);
+      const across = directionAt(other.points, cumDist.get(crossing.otherRoadId)!, crossing.otherDistanceAlong);
+      return { along: crossing.distanceAlong, width: other.width, sine: Math.abs(along.x * across.z - along.z * across.x) };
+    }));
+    easeOffEnds(profile);
+    if (terrainIndex.elevation) tiltWithGround(profile, terrainIndex.elevation);
+  }
   return profiles;
+}
+
+/** A road this little over the ground lies on it, metres; and from the second up it stands as
+ * high as it was built. */
+const SETTLED_LIFT = 0.1;
+const STANDING_LIFT = 0.5;
+/** Up to this the ground's surface draws the road, at the ground (surfaceWays.ts's
+ * GRADE_TOLERANCE): left over it, the deck that goes on from there began with a step. */
+const DRAWN_ON_GROUND = 0.05;
+
+/**
+ * Roads that hover a few centimetres laid on the ground. A bridge is a straight line between
+ * its ends and the ground under them is not, so a deck level with the street began two to nine
+ * centimetres over it: a line across the asphalt and round the pavement at every such bridge,
+ * its slab's edge seen from the side. Between the two heights the lift comes in evenly.
+ */
+function* settleJob(profiles: ReadonlyMap<string, RoadElevationProfile>, isCarriageway: (roadId: string) => boolean): Generator<void, void, void> {
+  let work = 0;
+  for (const [roadId, profile] of profiles) {
+    if (!isCarriageway(roadId)) continue;
+    work += profile.samples.length;
+    for (const [index, sample] of profile.samples.entries()) {
+      if (sample.grade === undefined) continue;
+      const lift = sample.height - sample.grade;
+      if (lift <= 0 || lift >= STANDING_LIFT) continue;
+      const settled = Math.max(0, lift - SETTLED_LIFT) * STANDING_LIFT / (STANDING_LIFT - SETTLED_LIFT);
+      profile.samples[index] = { ...sample, height: sample.grade + (settled < DRAWN_ON_GROUND ? 0 : settled) };
+    }
+    if (work > 4_000) {
+      work = 0;
+      yield;
+    }
+  }
+}
+
+/** How fast a level bridge comes up off the street at an end that lies on it, metres a metre. */
+const EASE_GRADE = 0.025;
+
+/**
+ * A level bridge that stands a little over the ground in its middle, coming up over the length
+ * of its deck. Where the ground falls away it did so in its last two metres, and its pavement
+ * ended eight centimetres over the street's, in a step to trip on. It lies on the ground as far
+ * as it is street (townBridges.ts's markOver), not only at its very end: a deck begun four
+ * centimetres up drew a line across the pavement at Kungsgatan.
+ */
+export function easeOffEnds(profile: Pick<RoadElevationProfile, 'samples'>): void {
+  const { samples } = profile;
+  const liftOf = ({ height, grade }: RoadElevationSample) => height - (grade ?? height);
+  /** How far in from an end that lies on the ground the bridge is street, or null at one that does not. */
+  const streetTo = (inward: readonly RoadElevationSample[]): number | null => {
+    if (Math.abs(liftOf(inward[0])) >= DRAWN_ON_GROUND) return null;
+    const deck = inward.findIndex((sample) => sample.over);
+    const street = inward.slice(0, Math.max(deck, 1));
+    return (street.some((sample) => liftOf(sample) >= STANDING_LIFT) ? inward[0] : street[street.length - 1]).distanceAlong;
+  };
+  const start = streetTo(samples) ?? -Infinity;
+  const end = streetTo([...samples].reverse()) ?? Infinity;
+  profile.samples = samples.map((sample) => {
+    const lift = liftOf(sample);
+    if (lift <= 0 || lift >= STANDING_LIFT) return sample;
+    const eased = Math.min(lift, Math.max(0, Math.min(sample.distanceAlong - start, end - sample.distanceAlong)) * EASE_GRADE);
+    return eased === lift ? sample : { ...sample, height: sample.height - lift + (!sample.over && eased < DRAWN_ON_GROUND ? 0 : eased) };
+  });
+}
+
+/** A level bridge leaning across as the ground does where it lies on it: held level, one of its
+ * pavements began two centimetres under the street's and the other as much over it. */
+function tiltWithGround(profile: RoadElevationProfile, ground: { heightAt(x: number, z: number): number }): void {
+  const { samples, width } = profile;
+  profile.samples = samples.map((sample, index) => {
+    const share = 1 - (sample.height - (sample.grade ?? sample.height)) / STANDING_LIFT;
+    if (share <= 0) return sample;
+    const from = samples[Math.max(0, index - 1)].point;
+    const to = samples[Math.min(samples.length - 1, index + 1)].point;
+    const length = hypot2(to.x - from.x, to.z - from.z) || 1;
+    const outX = (-(to.z - from.z) / length) * (width / 2);
+    const outZ = ((to.x - from.x) / length) * (width / 2);
+    const { x, z } = sample.point;
+    return { ...sample, tilt: Math.min(1, share) * (ground.heightAt(x + outX, z + outZ) - ground.heightAt(x - outX, z - outZ)) };
+  });
 }
 
 /** An end this far over its grade is up on a ramp or a deck, where its stub is a slab
