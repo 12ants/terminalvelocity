@@ -56,3 +56,18 @@ trusted from software.
 - Not measured on a phone, whose chip may like the facades' longer shader less.
 - On a long build of a new snapshot at 60 m/s the player can still outrun the facades.
 
+## Verification
+
+```
+pnpm lint       # 0 errors, 391 warnings
+pnpm typecheck  # clean
+pnpm test       # 448 files, 4,995 passed, 3 skipped (main merged in)
+@lean           # 12 passed (before the last merge of main)
+```
+
+Photographed at Södermalm by day and night and at Sergels torg without the PS2 look: no holes, no
+doubled walls. The full Playwright suite was not run.
+
+## Follow-ups
+
+- A phone's speed test in the city, against the one before this.
