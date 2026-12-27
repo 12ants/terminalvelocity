@@ -102,6 +102,33 @@ describe('createGrassPatches', () => {
     expect(patches.drawn()).toBe(behind.length);
   });
 
+  it('grows as a whole with its size, as many tufts at any', () => {
+    const patches = planted();
+    const camera = cameraAt(0, 46, 0, 0, -Math.PI / 2);
+    const at = (size: number) => {
+      patches.setSize(size);
+      expect(patches.pending()).toBeGreaterThan(0);
+      patches.plant(0, 46, 0, Infinity);
+      patches.gather(camera, 0, 0, 1, 200 * size);
+      patches.gather(camera, 0, 0, 1, 200 * size + 100);
+      const tufts = tuftsOf(patches);
+      for (const { x, y, z } of tufts) {
+        expect(y).toBeCloseTo(40 + x * 0.1 - z * 0.05, 2);
+        // Off the road still, its patches being larger: a question's half width at the most.
+        expect(x > 2.2 && x < 4.8).toBe(false);
+      }
+      return { count: tufts.length, reach: patches.reach(), out: Math.max(...tufts.map(({ x, z }) => Math.hypot(x, z))) };
+    };
+    const small = at(0.5);
+    const large = at(3);
+    expect(small.reach).toBeCloseTo(0.5);
+    expect(large.reach).toBeCloseTo(3);
+    expect(small.out).toBeLessThan(GRASS_REACH * 0.5 + 0.3);
+    expect(large.out).toBeGreaterThan(GRASS_REACH * 2.5);
+    expect(large.count).toBeLessThan(MOST_TUFTS);
+    expect(large.count).toBeGreaterThan(small.count * 0.4);
+  });
+
   it('copies nothing again until the camera has turned or moved, or the reach has changed', () => {
     const patches = planted();
     expect(patches.gather(cameraAt(0, 42, 0), 0, 0, 1, 101)).toBe(false);

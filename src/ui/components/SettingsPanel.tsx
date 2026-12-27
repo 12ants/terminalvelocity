@@ -7,7 +7,7 @@ import type { CameraMode } from '@/game/terminalVelocityRuntime';
 import type { UserSettings } from '@/game/userSettings';
 import { QUICK_MENU_ENTRIES, withQuickMenuEntry } from '@/game/quickMenu';
 import {
-  applyQualityPreset, matchesQualityPreset, type RenderOptions, type RenderQuality,
+  applyQualityPreset, GRASS_SIZE_BOUNDS, matchesQualityPreset, type RenderOptions, type RenderQuality,
 } from '@/world/render/renderOptions';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
 import { Icon, type IconName } from '@/ui/components/Icon';
@@ -244,6 +244,14 @@ export function SettingsPanel(props: SettingsPanelProps) {
             <SwitchRow key={key} info={key} label={label} checked={renderOptions[key]}
               onToggle={() => props.onRenderOptions({ ...renderOptions, [key]: !renderOptions[key] })} />
           ))}
+          <SettingRow info="grassSize" label="Grass size">
+            <label className="render-slider">
+              <span>Grass size</span>
+              <input type="range" aria-label="Grass size" {...GRASS_SIZE_BOUNDS} value={renderOptions.grassSize} disabled={!renderOptions.grass}
+                onChange={(event) => props.onRenderOptions({ ...renderOptions, grassSize: Number(event.target.value) })} />
+              <output>{Math.round(renderOptions.grassSize * 100)}%</output>
+            </label>
+          </SettingRow>
         </Section>
         <Section icon="grid" title="Detail">
           <GraphicsOptions renderOptions={renderOptions} onUpdate={props.onRenderOptions} />

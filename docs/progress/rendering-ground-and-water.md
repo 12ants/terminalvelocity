@@ -11,7 +11,8 @@ Part of the [progress folder](README.md).
   their colour goes over into the ground's. How tall and how many go by the surface
   (`SurfacePattern.tufts`: a mown lawn short, a meadow long, a wood sparse, a lawn's patches in
   the yards), none on roads, paving, buildings or water. They part round the player's feet. A low
-  automatic quality draws them to 0.8 m. In a vehicle or on the horse there are none (`setOnFoot`). One wind for the world, wandering and gusting as a
+  automatic quality draws them to 0.8 m. In a vehicle or on the horse there are none (`setOnFoot`).
+  A slider sizes the whole of it, 50 to 300 % (`grassSize`), without a rebuild. One wind for the world, wandering and gusting as a
   pure function of the clock; on High its gusts roll across a meadow's colour past the blades.
 - **The ground and its landuse have patches, stripes, plots and flowers** (2026-11-28,
   `terrain/surfacePattern.ts`). A world-space tint in the shader the ground and every landuse

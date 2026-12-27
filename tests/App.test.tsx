@@ -1085,6 +1085,20 @@ describe('App', () => {
     }));
   });
 
+  it('sizes the grass with a slider that is off with it, and leaves the tier as it was', () => {
+    render(<App />);
+    revealHud();
+    openSettings('Graphics');
+    const slider = screen.getByRole('slider', { name: 'Grass size' });
+    expect(slider).toHaveValue('1');
+    fireEvent.change(slider, { target: { value: '2' } });
+    expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({ grass: true, grassSize: 2 }));
+    expect(within(screen.getByRole('group', { name: 'Render quality' })).getByRole('button', { name: 'Balanced' })).toHaveAttribute('aria-pressed', 'true');
+    expect(JSON.parse(localStorage.getItem('terminalvelocity:render-options')!).grassSize).toBe(2);
+    fireEvent.click(screen.getByRole('switch', { name: 'Grass' }));
+    expect(slider).toBeDisabled();
+  });
+
   it('sets every graphics option, shows the tier as Custom once one is changed, and a tier puts them all back', () => {
     render(<App />);
     revealHud();

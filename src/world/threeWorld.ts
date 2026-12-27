@@ -800,6 +800,8 @@ export interface ThreeWorld {
    * sized just past the camera's far plane/fog, not the whole world, so they must
    * track the camera or the ground disappears once it drives away from the origin. */
   setAnchor(x: number, z: number): void;
+  /** RenderOptions.grassSize alone, which rebuilds nothing. */
+  setGrassSize(size: number): void;
   /** Whether the player walks: the grass stands round a walker only. */
   setOnFoot(onFoot: boolean): void;
   /** How fast the anchor moves over the ground, metres a second: a faster player's street
@@ -1964,6 +1966,7 @@ export function createThreeWorld(
   /** The blades round the camera: outside every rebuild like the skyline, since they are
    * planted as it moves, not by a build (grassTufts.ts). */
   const grass = createGrassLayer(lampPoolUniforms);
+  grass.setSize(options.grassSize);
   grass.setEnabled(effective.grassBlades);
   /** Whether a build has handed the grass to the shader warm-up yet. */
   let grassWarmed = false;
@@ -7110,7 +7113,8 @@ export function createThreeWorld(
       options = { ...nextOptions };
       effective = resolveEffectiveRenderQuality(options, budgetScale);
       syncPropLodFade();
-      grass.setEnabled(effective.grassBlades);
+      grass.setSize(options.grassSize);
+  grass.setEnabled(effective.grassBlades);
       effectiveVersion += 1;
       // The ground a cell stands on follows the terrain settings: every built cell is
       // stale, though each stays up until it is rebuilt.
@@ -7165,6 +7169,10 @@ export function createThreeWorld(
       syncPropLodFade();
       grass.setFocus(x, z);
       for (const object of groundAnchored) object.position.set(x, object.position.y, z);
+    },
+    setGrassSize(size) {
+      options = { ...options, grassSize: size };
+      grass.setSize(size);
     },
     setOnFoot(onFoot) {
       grass.setOnFoot(onFoot);
