@@ -128,7 +128,7 @@ export const SETTING_INFO = {
   grass: {
     impact: 'low',
     what: 'Blades of grass right by you that move in the wind.',
-    cost: 'Only the grass in view is drawn, so a street without any costs nothing. Off saved about 5% in an open park when tested without a graphics chip.',
+    cost: 'Only the grass in view is drawn, so a street without any costs nothing. Off saved about 2% in an open park when tested without a graphics chip.',
   },
   lighting: {
     impact: 'medium',

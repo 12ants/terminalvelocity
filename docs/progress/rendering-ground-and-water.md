@@ -5,13 +5,13 @@ Part of the [progress folder](README.md).
 - **Grass blades round the player, in a wind that changes** (2026-12-27,
   `terrain/grassPatches.ts`, `terrain/grassTufts.ts`, `render/wind.ts`; the first version was
   2026-11-29's). On by default, a setting ("Grass"), never at the performance tier. The ground
-  within 4 m of the player is planted in 2 m patches, 3 m ahead, as it comes within reach, a slice a frame,
-  and what is drawn is one instanced draw of the tufts in view: some 1,250 on open ground, four
-  bending blades each, none at all on a bare street. They get shorter and thin out away from the player, and
+  within 2.6 m of the player is planted in 1.5 m patches, 3 m ahead, as it comes within reach, a slice a frame,
+  and what is drawn is one instanced draw of the tufts in view: some 1,450 on open ground, four
+  triangles each, none at all on a bare street. They get shorter and thin out away from the player, and
   their colour goes over into the ground's. How tall and how many go by the surface
   (`SurfacePattern.tufts`: a mown lawn short, a meadow long, a wood sparse, a lawn's patches in
   the yards), none on roads, paving, buildings or water. They part round the player's feet. A low
-  automatic quality draws them to 2.4 m. One wind for the world, wandering and gusting as a
+  automatic quality draws them to 1.6 m. One wind for the world, wandering and gusting as a
   pure function of the clock; on High its gusts roll across a meadow's colour past the blades.
 - **The ground and its landuse have patches, stripes, plots and flowers** (2026-11-28,
   `terrain/surfacePattern.ts`). A world-space tint in the shader the ground and every landuse

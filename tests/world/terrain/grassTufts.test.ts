@@ -13,9 +13,8 @@ describe('createGrassTuftGeometry', () => {
   it('is one small tuft, drawn as often as was gathered', () => {
     const patches = createGrassPatches();
     const geometry = createGrassTuftGeometry(patches);
-    // Four blades of five corners and three triangles.
-    expect(geometry.getAttribute('position').count).toBe(20);
-    expect(geometry.index!.count).toBe(36);
+    // Four blades of a triangle each.
+    expect(geometry.getAttribute('position').count).toBe(12);
     expect(geometry.instanceCount).toBe(0);
     // The gathered buffers themselves, not copies.
     expect(geometry.getAttribute('tuftRoot').array).toBe(patches.out.roots);

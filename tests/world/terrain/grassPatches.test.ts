@@ -14,7 +14,7 @@ const meadow: GrassGround = (x, z, out) => {
   out.color.setRGB(0.04, 0.16, 0.01, THREE.LinearSRGBColorSpace);
 };
 
-function cameraAt(x: number, y: number, z: number, yaw = 0, pitch = -0.1) {
+function cameraAt(x: number, y: number, z: number, yaw = 0, pitch = -0.6) {
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2500);
   camera.position.set(x, y, z);
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -59,8 +59,8 @@ describe('createGrassPatches', () => {
     for (const { x, y, z, height } of tufts) {
       expect(y).toBeCloseTo(40 + x * 0.1 - z * 0.05, 2);
       expect(x > 2 && x < 5).toBe(false);
-      expect(height).toBeGreaterThan(0.07);
-      expect(height).toBeLessThan(0.35);
+      expect(height).toBeGreaterThan(0.04);
+      expect(height).toBeLessThan(0.24);
     }
     // In patches, some taller and some shorter, not one height all over.
     const heights = tufts.map(({ height }) => height);
@@ -72,8 +72,10 @@ describe('createGrassPatches', () => {
     const tufts = tuftsOf(patches);
     // Looking down -z from the origin: a little behind the camera's sides for the margin.
     expect(tufts.every(({ z }) => z < 3)).toBe(true);
-    const near = tufts.filter(({ x, z }) => Math.hypot(x, z) < GRASS_FULL).length / GRASS_FULL ** 2;
-    const far = tufts.filter(({ x, z }) => { const away = Math.hypot(x, z); return away > 3 && away < 3.6; }).length / (3.6 ** 2 - 3 ** 2);
+    // Of those gathered for a step to come, the ones the shader stands up now.
+    const standing = tufts.filter(({ x, z, rank }) => rank < grassShare(Math.hypot(x, z), 1));
+    const near = standing.filter(({ x, z }) => Math.hypot(x, z) < GRASS_FULL).length / GRASS_FULL ** 2;
+    const far = standing.filter(({ x, z }) => { const away = Math.hypot(x, z); return away > 2 && away < 2.4; }).length / (2.4 ** 2 - 2 ** 2);
     expect(far).toBeGreaterThan(0);
     expect(far).toBeLessThan(near / 2);
     // Every tuft the shader would draw is there: those whose place in the order is under the share.
@@ -88,8 +90,8 @@ describe('createGrassPatches', () => {
     // Six metres behind them, looking over them.
     patches.gather(cameraAt(0, 44, 6), 0, 0, 1, 100);
     const behind = tuftsOf(patches);
-    expect(behind.some(({ z }) => z > 2)).toBe(true);
-    expect(behind.some(({ z }) => z < -2)).toBe(true);
+    expect(behind.some(({ z }) => z > 1.3)).toBe(true);
+    expect(behind.some(({ z }) => z < -1.3)).toBe(true);
     expect(behind.every(({ x, z }) => Math.hypot(x, z) < GRASS_REACH + 0.5)).toBe(true);
     expect(patches.reach()).toBe(1);
     patches.gather(cameraAt(0, 44, 25), 0, 0, 1, 100);
@@ -117,7 +119,7 @@ describe('createGrassPatches', () => {
     patches.setGround((x, z, out) => { asked += 1; meadow(x, z, out); });
     patches.plant(1, 42, 1, Infinity);
     const all = asked;
-    patches.plant(1.5, 42, 1.5, Infinity);
+    patches.plant(1.2, 42, 1.2, Infinity);
     expect(asked).toBe(all);
     patches.plant(1 + PATCH_METERS, 42, 1, Infinity);
     expect(asked - all).toBeGreaterThan(0);

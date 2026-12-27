@@ -19,27 +19,27 @@ import * as THREE from 'three';
 import type { GrassGround, GrassSample } from './grassGround';
 
 /** Metres along a patch's side. */
-export const PATCH_METERS = 2;
+export const PATCH_METERS = 1.5;
 /** Metres between two questions to the ground, which is what keeps blades off a road's edge. */
 const SAMPLE_METERS = 0.5;
 const SAMPLES = PATCH_METERS / SAMPLE_METERS;
-/** Tufts on a patch grown full: thirty-six a square metre. Under 256, as a byte tells each one's
+/** Tufts on a patch grown full: seventy-two a square metre. Under 256, as a byte tells each one's
  * place in the order. */
-export const TUFTS_PER_PATCH = 144;
+export const TUFTS_PER_PATCH = 162;
 
 /** Metres from the player all of them are drawn to, and to which any are. Round the player and
  * not the camera, as leonel asked (2026-12-27): it stays with them however far back the camera
  * is, and none of it is spent on the ground between the two. */
-export const GRASS_FULL = 2;
-export const GRASS_REACH = 4;
+export const GRASS_FULL = 1.7;
+export const GRASS_REACH = 2.6;
 /** The last stretch of the reach, over which what is left goes. */
-export const GRASS_LAST = 2;
+export const GRASS_LAST = 0.9;
 /** The share at the player's feet, over one so that the last tuft in the order is grown
  * whole there. */
 export const GRASS_MOST = 1.3;
 
 /** The tallest tuft a byte tells, metres. */
-export const TALLEST_TUFT = 0.5;
+export const TALLEST_TUFT = 0.35;
 /** Metres from the camera to the player's ground the grass is gone at, and over which it goes:
  * from a helicopter it is a dark spot under them. */
 const SEEN = { none: 30, over: 10 } as const;
@@ -49,9 +49,9 @@ const AHEAD = 3;
 /** How far the camera turns, radians, or moves, metres, before the patches in view are picked
  * again. Picked with a margin for both, or grass would be missing at the edge meanwhile. */
 const NEXT_TURN = 5 * Math.PI / 180;
-const NEXT_MOVE = 0.5;
+const NEXT_MOVE = 0.4;
 /** Metres a tuft leans out from where it stands. */
-const TUFT_LEAN = 0.6;
+const TUFT_LEAN = 0.3;
 /** Seconds a patch planted in view takes to fill in, and between two copies meanwhile. */
 const SPROUT_SECONDS = 0.6;
 const SPROUT_STEP = 0.06;
@@ -63,7 +63,7 @@ const NOWHERE = 0x7fffffff;
 
 /** The most tufts drawn at once: more than stand round the player on a meadow.
  * What is over is left out from the far end. */
-export const MOST_TUFTS = 1536;
+export const MOST_TUFTS = 2048;
 
 /** The share of a patch's tufts standing `distance` metres from the player, `reach` being what is left of
  * GRASS_REACH at the quality drawn at (1 is all). grassShareGlsl is the same in the shader. */
@@ -126,7 +126,7 @@ function hash(a: number, b: number, c: number): number {
 
 /** How tall the tufts stand for what their kind of ground says, metres. Short all over, as
  * leonel asked, and a meadow brought down further than a lawn, which would be specks. */
-const short = (tuft: number) => 0.05 + 0.45 * tuft;
+const short = (tuft: number) => 0.03 + 0.3 * tuft;
 
 /** Metres between the taller and the shorter patches of a meadow, and how much taller and
  * shorter they are: all at one height it stood like a brush. */
