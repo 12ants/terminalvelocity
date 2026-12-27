@@ -17,7 +17,7 @@ budget protects. Working agreements and the command reference are in
 | `src/game/player/` | The pill (the code's name for the walker, drawn as the boxman), ball and blob forms, climbing, swimming, stamina and its save. |
 | `src/game/wildlife/` | Gulls, deer and foxes: where they live, what they do, their shapes and the one mesh they are drawn in. |
 | `src/game/quests/` | Story-linked places and items: bonfire camp, phone, phone pickup. |
-| `src/game/combat/` | Enemies (boxes that chase the walker; zombies, stalkers and wolves at night), weapons (crowbar, pistol, shotgun), health and the damage done to props and vehicles; `combatSystem.ts` is what the runtime ticks. |
+| `src/game/combat/` | Enemies (bearmen that chase the walker; zombies, stalkers and wolves at night), weapons (crowbar, pistol, shotgun), health and the damage done to props and vehicles; `combatSystem.ts` is what the runtime ticks. |
 | `src/game/places/` | The places round the player: built, made solid, and played in with E (`placeLayer.ts`, `placeState.ts`). |
 | `src/world/` | The `WorldData` model, geo, spatial index, cache, the preview-grid fallback (`previewWorld.ts`), and `threeWorld.ts` (the scene builder) with `buildScheduler.ts`. |
 | `src/world/providers/` | Data sources. `vectorTileSource.ts` fetches, a Web Worker decodes, `maplibreProvider.ts` interprets; `elevationSource.ts` fetches and decodes the Mapterhorn terrain tiles a snapshot stands on. |

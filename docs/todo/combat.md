@@ -5,7 +5,7 @@ The enemies and the weapons (`src/game/combat/`, 2026-11-27). Part of the
 a `logs/` entry. Built in
 `logs/2026-11-27-enemies-and-weapons.md`.
 
-- **No pathfinding.** A box heads straight for the walker and walks along a wall it is
+- **No pathfinding.** A bearman heads straight for the walker and walks along a wall it is
   stopped by, turning back at a corner. That gets round a building but not out of a closed
   courtyard. A navigation grid from the building footprints would do it.
 - ~~Boxes pass through vehicles, and a car cannot run one over.~~ Done 2026-11-27: vehicles
@@ -18,8 +18,8 @@ a `logs/` entry. Built in
 - **In a vehicle, enemies still chase but neither spawn nor hurt.** Getting into a car is
   the way out of a fight (and now a way to fight back), which may not be what a story
   wants.
-- **Each box is moved through the walker's character controller**, which walks every
-  body's bounds on every call. Eight boxes cost what eight walkers would. The static
+- **Each enemy is moved through the walker's character controller**, which walks every
+  body's bounds on every call. Eight enemies cost what eight walkers would. The static
   broadphase grid item in [`play.md`](play.md) would fix both.
 - **A prop shot loose rocks rather than settles on its side.** The engine turns a loose
   body about its origin, which the prop generators put at the base. Struck by a car, props
@@ -35,7 +35,7 @@ a `logs/` entry. Built in
 - ~~No sound.~~ Done 2026-11-27: shots, the swing and its thud, a box hit and killed, a
   prop broken, a vehicle wrecked and the walker hurt or knocked down, each made in the
   browser (`game/audio/combatSounds.ts`), with a Sound effects switch. Not placed in space:
-  a box killed by a train down the street sounds as close as one at the walker's feet.
+  an enemy killed by a train down the street sounds as close as one at the walker's feet.
 - ~~No ammunition, reloading or pickups.~~ Done 2026-11-27 with the inventory: guns are
   found in places and fed rounds, a shot spends one, and boxes drop ammunition. Still no reloading:
   a gun fires straight from what is carried.

@@ -43,7 +43,7 @@ export interface GunWeapon extends WeaponBase {
   /** Radians of scatter at the edge of the pattern. */
   spread: number;
   /** Radians either side of the aim within which a shot bends onto an enemy. The view
-   * is a chase camera with no crosshair to line up, so without this a box a few degrees
+   * is a chase camera with no crosshair to line up, so without this an enemy a few degrees
    * off the walker's facing could not be hit at all. */
   assistCone: number;
 }
@@ -58,7 +58,7 @@ export const WEAPONS: Record<WeaponKind, WeaponSpec> = {
     range: 80, pellets: 1, spread: 0.006, assistCone: 0.1,
   },
   // Most of its pellets land at close range and drop an enemy in one; at twenty metres
-  // the pattern is wider than a box and it takes two.
+  // the pattern is wider than a zombie and it takes two.
   shotgun: {
     kind: 'gun', label: 'SHOTGUN', damage: 11, cooldown: 0.9, knockback: 0.8, push: 140,
     range: 35, pellets: 8, spread: 0.075, assistCone: 0.14,
@@ -137,7 +137,7 @@ export interface AimTarget extends Vec3Like {
 /**
  * The target a shot fired along `yaw` from `origin` bends onto, or -1. Within the cone
  * either side of the aim and inside the range; of those, the one nearest the aim line,
- * with distance as the tie-break so a box behind another is not chosen over it.
+ * with distance as the tie-break so one behind another is not chosen over it.
  */
 export function pickAssistTarget(
   origin: Vec3Like,
@@ -154,7 +154,7 @@ export function pickAssistTarget(
     const dz = target.z - origin.z;
     const distance = Math.hypot(dx, dz);
     if (distance > range || distance < 1e-3) continue;
-    // A box's own width widens the cone near it: up close a box fills more of the view.
+    // An enemy's own width widens the cone near it: up close it fills more of the view.
     const off = Math.abs(wrapAngle(Math.atan2(dx, dz) - yaw)) - Math.atan(target.radius / distance);
     if (off > cone) continue;
     const score = Math.max(0, off) + distance * 0.002;
@@ -176,7 +176,7 @@ export function aimAt(origin: Vec3Like, target: Vec3Like): { yaw: number; pitch:
 /**
  * Every target a swing from `origin` along `yaw` connects with: within `reach` of the
  * walker counting the target's own size, inside the arc, and not far above or below the
- * swing (a box on a wall the walker is standing under is not in reach of a crowbar).
+ * swing (one on a wall the walker is standing under is not in reach of a crowbar).
  */
 export function meleeTargets(
   origin: Vec3Like,

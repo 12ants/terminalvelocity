@@ -1,5 +1,5 @@
 /**
- * How the night's enemies go about it, where a box or a bearman just walks at the walker:
+ * How the night's enemies go about it, where a bearman just walks at the walker:
  *
  * - a zombie shambles straight at them, weaving, and lurches the last few metres;
  * - a stalker creeps up behind and stands stock still while looked at, until it is near, or

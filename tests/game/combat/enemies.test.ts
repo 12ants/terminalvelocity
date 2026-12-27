@@ -5,6 +5,7 @@ import {
 } from '@/game/combat/enemies';
 
 const DT = 1 / 60;
+const BEAR = ENEMY_SPECS.bearman;
 const flat: EnemyWorld = {
   groundAt: () => 0,
   move: (_feetY, _fromX, _fromZ, toX, toZ) => ({ x: toX, z: toZ }),
@@ -34,7 +35,7 @@ describe('spawning', () => {
     let spawned = 0;
     run(60, (now) => {
       if (!wantsSpawn(director, now)) return;
-      addEnemy(director, 30, 0, 0, 0, 0, now);
+      addEnemy(director, 30, 0, 0, 0, 0, now, 'zombie');
       spawned += 1;
     });
     expect(spawned).toBe(ENEMY.maxAlive);
@@ -52,11 +53,11 @@ describe('chasing', () => {
     const director = createEnemyDirector();
     const enemy = addEnemy(director, 0, 0, 30, 0, 0, 0);
     run(1, (now) => { stepEnemies(director, walker, now, DT, flat); });
-    expect(30 - enemy.z).toBeCloseTo(ENEMY.speed, 1);
+    expect(30 - enemy.z).toBeCloseTo(BEAR.speed, 1);
     run(20, (now) => { stepEnemies(director, walker, now, DT, flat); }, 1);
     const gap = Math.hypot(enemy.x, enemy.z);
-    expect(gap).toBeGreaterThan(ENEMY.size / 2 + walker.radius * 0.5);
-    expect(gap).toBeLessThanOrEqual(ENEMY.size / 2 + walker.radius + ENEMY.contactGap);
+    expect(gap).toBeGreaterThan(BEAR.radius + walker.radius * 0.5);
+    expect(gap).toBeLessThanOrEqual(BEAR.radius + walker.radius + BEAR.contactGap);
   });
 
   it('turns toward a walker behind it rather than snapping round', () => {
@@ -64,7 +65,7 @@ describe('chasing', () => {
     // Spawned facing away (+z), with the walker at -z.
     const enemy = addEnemy(director, 0, 0, 10, 0, 20, 0);
     stepEnemies(director, walker, DT, DT, flat);
-    expect(Math.abs(enemy.heading)).toBeLessThan(ENEMY.turnRate * DT + 1e-9);
+    expect(Math.abs(enemy.heading)).toBeLessThan(BEAR.turnRate * DT + 1e-9);
   });
 
   it('is held by a wall the world will not let it through', () => {
@@ -78,7 +79,7 @@ describe('chasing', () => {
   it('walks round a wall it is stopped by rather than standing at it', () => {
     const director = createEnemyDirector();
     const enemy = addEnemy(director, 0, 0, 20, 0, 0, 0);
-    // A wall across z = 10 from x = -6 to x = 6, between the box and the walker.
+    // A wall across z = 10 from x = -6 to x = 6, between the enemy and the walker.
     const wall: EnemyWorld = {
       ...flat,
       move: (_y, _fromX, fromZ, toX, toZ) => (toZ < 10.5 && fromZ >= 10.5 && Math.abs(toX) < 6 ? { x: toX, z: 10.5 } : { x: toX, z: toZ }),
@@ -110,8 +111,8 @@ describe('contact', () => {
     addEnemy(director, 0, 0, 1, 0, 0, 0);
     let damage = 0;
     run(2, (now) => { damage += stepEnemies(director, walker, now, DT, flat); });
-    // At 0, 0.9 and 1.8 s.
-    expect(damage).toBe(ENEMY.contactDamage * 3);
+    // At 0 and 1.15 s.
+    expect(damage).toBe(BEAR.contactDamage * 2);
   });
 
   it('cannot reach a walker a storey above it', () => {
@@ -127,18 +128,18 @@ describe('damage', () => {
   it('dies at zero, counts the kill once, and is shoved along the hit', () => {
     const director = createEnemyDirector();
     const enemy = addEnemy(director, 0, 0, 10, 0, 0, 0);
-    expect(damageEnemy(director, enemy, 34, 0, 1, 5, 1)).toBe(false);
-    expect(enemy.knockZ).toBeCloseTo(5, 6);
-    expect(damageEnemy(director, enemy, 34, 0, 1, 5, 2)).toBe(true);
+    expect(damageEnemy(director, enemy, 80, 0, 1, 5, 1)).toBe(false);
+    expect(enemy.knockZ).toBeCloseTo(5 * BEAR.knockbackScale, 6);
+    expect(damageEnemy(director, enemy, 80, 0, 1, 5, 2)).toBe(true);
     expect(enemy.diedAt).toBe(2);
     expect(damageEnemy(director, enemy, 34, 0, 1, 5, 3)).toBe(false);
     expect(director.kills).toBe(1);
   });
 
-  it('a dead box neither moves nor hurts, and is pruned once it has shrunk away', () => {
+  it('a dead one neither moves nor hurts, and is pruned once it has shrunk away', () => {
     const director = createEnemyDirector();
     const enemy = addEnemy(director, 0, 0, 1, 0, 0, 0);
-    damageEnemy(director, enemy, ENEMY.maxHp, 0, 1, 0, 0);
+    damageEnemy(director, enemy, BEAR.maxHp, 0, 1, 0, 0);
     expect(stepEnemies(director, walker, 0.1, DT, flat)).toBe(0);
     expect(enemy.z).toBe(1);
     pruneEnemies(director, ENEMY.dyingSeconds / 2, 0, 0);
@@ -147,7 +148,7 @@ describe('damage', () => {
     expect(director.enemies).toHaveLength(0);
   });
 
-  it('drops a live box left far behind', () => {
+  it('drops a live one left far behind', () => {
     const director = createEnemyDirector();
     addEnemy(director, 0, 0, 30, 0, 0, 0);
     pruneEnemies(director, 0, 0, 30 - ENEMY.despawnRadius + 1);
@@ -158,14 +159,13 @@ describe('damage', () => {
 });
 
 describe('bearman enemy type', () => {
-  it('picks bearman up to the live cap and boxes otherwise', () => {
+  it('comes up to the live cap and then nobody does', () => {
     const director = createEnemyDirector();
-    expect(pickSpawnKind(director, () => 0.1)).toBe('bearman');
-    expect(pickSpawnKind(director, () => 0.9)).toBe('box');
+    expect(pickSpawnKind(director)).toBe('bearman');
     for (let i = 0; i < ENEMY.maxBearmen; i += 1) {
       addEnemy(director, 20 + i * 5, 0, 0, 0, 0, i, 'bearman');
     }
-    expect(pickSpawnKind(director, () => 0)).toBe('box');
+    expect(pickSpawnKind(director)).toBeNull();
   });
 
   it('stalks at walk speed from afar, charges within sprint range, and idles at reach', () => {
@@ -191,7 +191,7 @@ describe('bearman enemy type', () => {
     expect(bear.moveState).toBe('idle');
   });
 
-  it('hits harder and resists knockback compared to a box', () => {
+  it('hits harder and resists knockback', () => {
     const director = createEnemyDirector();
     const bear = addEnemy(director, 0, 0, 1.2, 0, 0, 0, 'bearman');
     const damage = stepEnemies(director, walker, DT, DT, flat);
