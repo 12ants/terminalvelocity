@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 import { createTransformHistory, presentInterpolated, recordTick, restoreSimulated, type TransformHistory } from '@/game/renderInterpolation';
+import { fallenShare, QUARRY, type Carcass, type Quarry } from '@/game/hunting/quarry';
 import { canMount, createHorseState, stepHorse, type HorseState } from './horseBody';
 import { horseCoat } from './horseCoats';
 import { FIELD_CELL, gatherFieldsJob, horsesInCell, type FieldData, type FieldMap, type HorseSpot } from './horseField';
@@ -32,6 +33,10 @@ const SLOPE_REACH = 0.7;
 const MAX_SLOPE = 0.45;
 /** Two horses are kept this far apart, middle to middle, metres. */
 const ELBOW_ROOM = 2;
+/** How far to the side of where it stood the middle of a dead one lies, metres. */
+const FALLEN_ASIDE = 1;
+/** How fast one killed on the run stops, seconds. */
+const SLIDE_SECONDS = 0.25;
 
 export interface LooseHorse {
   /** Its place in the fields, or null for one that has none (summoned). */
@@ -40,6 +45,8 @@ export interface LooseHorse {
   state: HorseState;
   model: HorseModel;
   roam: HorseRoam;
+  /** Damage it has taken so far. */
+  hurt?: number;
 }
 
 interface Member extends LooseHorse {
@@ -51,6 +58,9 @@ interface Member extends LooseHorse {
   owed: number;
   settled: number;
   shadowed: boolean;
+  /** Seconds since it was killed, or null alive; and the meat left on it. */
+  dead: number | null;
+  meat: number;
 }
 
 export interface HerdGround {
@@ -83,9 +93,12 @@ export interface HorseHerd {
   inReach(point: { x: number; z: number }): { horse: LooseHorse; distance: number } | null;
   take(horse: LooseHorse): void;
   give(horse: LooseHorse): void;
+  /** The living ones, to be shot at, and the dead ones with meat on them. */
+  quarry(): Quarry[];
+  carcasses(): Carcass[];
   /** Those near enough to cast a shadow, for the shadow pass to watch. */
   casters(): THREE.Object3D[];
-  states(): HorseState[];
+  states(): Array<HorseState & { dead: boolean }>;
   /** Their footing again, the ground under them having changed. */
   reground(): void;
   dispose(): void;
@@ -130,6 +143,7 @@ export function createHorseHerd(scene: THREE.Object3D, load: (seed: number) => P
     scene.add(group);
     const member: Member = {
       ...horse, group, history: createTransformHistory(), slope: Number.NaN, turning: 0, owed: 0, settled: 0, shadowed: true,
+      dead: null, meat: QUARRY.horse.meat,
     };
     members.push(member);
     return member;
@@ -147,6 +161,35 @@ export function createHorseHerd(scene: THREE.Object3D, load: (seed: number) => P
   const bringIn = (spot: HorseSpot, model: HorseModel, ground: HerdGround) => {
     const state = createHorseState(spot.x, spot.z, spot.heading, ground.groundAt(spot, Infinity));
     add({ key: spot.key, seed: spot.seed, state, model, roam: createHorseRoam(spot.seed, spot.home, HERD_RANGE) });
+  };
+
+  const kill = (member: Member) => {
+    member.dead = 0;
+    member.state = { ...member.state, mode: 'idle', gait: 'stand' };
+  };
+  /** Down off a leap it was killed in, and its footing now and then, as a standing one's is. */
+  const lieStill = (member: Member, dt: number, tick: HerdTick) => {
+    let { state } = member;
+    member.dead = (member.dead ?? 0) + dt;
+    if (state.speed > 0) {
+      // Killed on the run it goes down over a few metres, not on the spot.
+      const speed = state.speed < 0.1 ? 0 : state.speed * Math.exp(-dt / SLIDE_SECONDS);
+      const on = tick.slide({ x: state.x + Math.sin(state.heading) * speed * dt, z: state.z + Math.cos(state.heading) * speed * dt }, state.y);
+      state = tick.canStandAt(on, state.y) ? { ...state, ...on, speed, y: state.vy === null ? tick.groundAt(on, state.y) : state.y } : { ...state, speed: 0 };
+      member.state = state;
+    }
+    member.settled += 1;
+    if (state.vy !== null) {
+      const vy = state.vy - 9.8 * dt;
+      const floor = tick.groundAt(state, state.y);
+      const y = state.y + vy * dt;
+      member.state = y > floor ? { ...state, y, vy } : { ...state, y: floor, vy: null };
+    } else if (member.settled % 40 === 0 || Number.isNaN(member.slope)) {
+      member.state = { ...state, y: tick.groundAt(state, state.y) };
+      member.slope = slopeUnder(member.state, tick.groundAt);
+    }
+    member.group.position.set(state.x, member.state.y, state.z);
+    recordTick(member.history, member.group);
   };
 
   return {
@@ -208,6 +251,10 @@ export function createHorseHerd(scene: THREE.Object3D, load: (seed: number) => P
       const open: RoamSurroundings['open'] = (x, z) => map?.open(x, z) ?? false;
       for (const member of members) {
         const { state } = member;
+        if (member.dead !== null) {
+          lieStill(member, dt, tick);
+          continue;
+        }
         const input = stepRoam(member.roam, state, dt, { open, person: tick.person, threat: tick.threatTo(state) });
         member.settled += 1;
         if (input.gait === 'stand' && state.speed === 0 && state.vy === null) {
@@ -251,7 +298,8 @@ export function createHorseHerd(scene: THREE.Object3D, load: (seed: number) => P
         const every = off < 50 ? 1 : off < 120 ? 2 : 4;
         if ((frame + index) % every) return;
         const { state, model } = member;
-        model.update(member.owed, {
+        if (member.dead !== null) model.lie(fallenShare(member.dead), Number.isNaN(member.slope) ? 0 : member.slope);
+        else model.update(member.owed, {
           speed: state.speed, turning: member.turning, ridden: false, vy: state.vy,
 watch: state.speed === 0 ? watchOf(state, person) : null,
         }, idleClock(clock, member.seed), Number.isNaN(member.slope) ? 0 : member.slope);
@@ -263,7 +311,7 @@ watch: state.speed === 0 ? watchOf(state, person) : null,
     inReach(point) {
       let best: { horse: LooseHorse; distance: number } | null = null;
       for (const member of members) {
-        if (!canMount(member.state, point)) continue;
+        if (member.dead !== null || !canMount(member.state, point)) continue;
         const distance = Math.hypot(member.state.x - point.x, member.state.z - point.z);
         if (!best || distance < best.distance) best = { horse: member, distance };
       }
@@ -276,9 +324,30 @@ watch: state.speed === 0 ? watchOf(state, person) : null,
       shade(horse.model, true);
       if (horse.key) away.add(horse.key);
     },
-    give(horse) { add(horse); },
+    give(horse) {
+      const member = add(horse);
+      if (horse.hurt !== undefined && horse.hurt >= QUARRY.horse.hp) kill(member);
+    },
+    quarry: () => members.filter((member) => member.dead === null).map((member) => ({
+      kind: 'horse', x: member.state.x, y: member.state.y + QUARRY.horse.centreY, z: member.state.z,
+      hit(damage) {
+        if (member.dead !== null) return false;
+        member.hurt = (member.hurt ?? 0) + damage;
+        if (member.hurt < QUARRY.horse.hp) return false;
+        kill(member);
+        return true;
+      },
+    })),
+    carcasses: () => members.filter((member) => member.dead !== null).map((member) => {
+      const { x, y, z, heading } = member.state;
+      return {
+        // It goes over to its right, off its own feet.
+        kind: 'horse', x: x - Math.cos(heading) * FALLEN_ASIDE, y, z: z + Math.sin(heading) * FALLEN_ASIDE, meat: member.meat,
+        cut(pieces) { member.meat -= pieces; },
+      };
+    }),
     casters: () => members.filter((member) => member.shadowed).map((member) => member.group),
-    states: () => members.map((member) => member.state),
+    states: () => members.map((member) => ({ ...member.state, dead: member.dead !== null })),
     reground() { for (const member of members) member.slope = Number.NaN; },
     dispose() {
       disposed = true;

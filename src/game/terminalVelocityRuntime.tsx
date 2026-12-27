@@ -399,6 +399,7 @@ import type { CombatSound } from '@/game/audio/combatSounds';
 import {
   addAll, countOf, newGameInventory, removeSlot, spend, type Inventory, type ItemStack,
 } from '@/game/inventory/inventory';
+import { carcassInReach, QUARRY, takeMeat, type Carcass, type Quarry } from '@/game/hunting/quarry';
 import { AMMO_ITEM, isItemId, ITEMS, WEAPON_ITEM } from '@/game/inventory/items';
 import { installCombatDebugBridge } from '@/game/combat/combatDebugBridge';
 import { bodyHeading, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
@@ -873,6 +874,8 @@ const FLOATING_BUTTON_MARGIN = 8;
 /** How far above a vehicle's origin (its ground contact) the ENTER button floats: just
  * over the roof, and over a horse's head rather than in front of it. */
 const ENTER_BUTTON_LIFT = { car: 1.9, horse: 2.6 } as const;
+/** TAKE MEAT over a dead animal, clear of a horse's side. */
+const CARCASS_BUTTON_LIFT = 1.1;
 /** TALK beside the bus driver, bus-local metres above the saloon floor: down at their feet,
  * not over the cap where it covered the face that is being talked to. */
 const DRIVER_BUTTON_LIFT = 0.12;
@@ -1021,6 +1024,7 @@ interface PeerSeatOffer {
 /** Where the touch RIDE button floats: over a peer's vehicle, which has no Object3D of its
  * own on this page that the runtime holds. */
 const _peerSeatAnchor = new THREE.Object3D();
+const _carcassAnchor = new THREE.Object3D();
 
 /**
  * Door reach is measured in 3D so an aircraft overhead cannot be boarded. `entrance` is
@@ -2084,7 +2088,7 @@ function WorldScene({
    * by rider input while mounted and left standing still otherwise. */
   const horseStateRef = useRef<HorseState>(createHorseState(0, 0));
   /** Which horse it is, as the fields know it, and what it is up to when nobody is on it. */
-  const horseSelfRef = useRef<{ key: string | null; seed: number; roam: HorseRoam }>({
+  const horseSelfRef = useRef<{ key: string | null; seed: number; roam: HorseRoam; hurt?: number }>({
     key: null, seed: FIRST_HORSE_SEED, roam: createHorseRoam(FIRST_HORSE_SEED, { x: 0, z: 0 }, HERD_RANGE),
   });
   /** The other horses, loose in the fields round about (horseHerd.ts). */
@@ -2095,6 +2099,8 @@ function WorldScene({
   /** The last shot fired, for the horses near it. */
   const startleRef = useRef<{ x: number; z: number; left: number } | null>(null);
   /** The horse model's one load, shared by the startup load and a summon. */
+  /** The dead animal within reach that has meat left on it. */
+  const carcassNearRef = useRef<() => Carcass | null>(() => null);
   const horseLoadRef = useRef<ReturnType<typeof loadHorseModel> | null>(null);
   /** Whether the horse is still where the opening put it, in the meadow the ride ends by
    * (OPENING_RIDE.horse), and so is not to be brought to the stop the player gets off at. */
@@ -2954,7 +2960,7 @@ function WorldScene({
           mode: controlRef.current.mode,
           bus: { x: bus.position.x, z: bus.position.z, rotationY: bus.rotation.y },
           person: { x: activePerson.position.x, z: activePerson.position.z, heading: activePerson.rotation.y },
-          herd: herdRef.current?.states().map(({ x, y, z, heading, speed }) => ({ x, y, z, heading, speed })) ?? [],
+          herd: herdRef.current?.states().map(({ x, y, z, heading, speed, dead }) => ({ x, y, z, heading, speed, dead })) ?? [],
           wildlife: wildlifeRef.current?.states() ?? [],
           horse: horseReadyRef.current ? (() => {
             const hs = horseStateRef.current;
@@ -3261,6 +3267,47 @@ function WorldScene({
       inventoryRef.current = next;
       return true;
     };
+    /** The player's own horse, with nobody on it or getting on: as good a mark as any other. */
+    const ownHorseAsQuarry = (): Quarry | null => {
+      const state = horseStateRef.current;
+      const horse = horseRef.current;
+      const model = horseModelRef.current;
+      if (!horse || !model || !horseReadyRef.current || state.mode !== 'idle' || controlRef.current.mode === 'horse'
+        || approachRef.current || riderRef.current.squaring) return null;
+      return {
+        kind: 'horse', x: state.x, y: state.y + QUARRY.horse.centreY, z: state.z,
+        hit(damage) {
+          const self = horseSelfRef.current;
+          self.hurt = (self.hurt ?? 0) + damage;
+          if (self.hurt < QUARRY.horse.hp || !herdRef.current) return false;
+          // It lies among the herd, which keeps the dead, and there is no horse of the player's
+          // own until another is walked up to or called.
+          horse.remove(model.group);
+          herdRef.current.give({ ...self, state, model });
+          horseModelRef.current = null;
+          horseReadyRef.current = false;
+          horseLoadRef.current = null;
+          horseInMeadowRef.current = false;
+          horseSelfRef.current = { key: null, seed: FIRST_HORSE_SEED, roam: self.roam };
+          return true;
+        },
+      };
+    };
+    const drivenBody = () => (controlRef.current.mode === 'car' ? carVehicleRef.current?.chassis
+      : controlRef.current.mode === 'vehicle' ? activeVehicleRef.current?.body : null) ?? null;
+    const huntedAnimals = (): Quarry[] => {
+      const own = ownHorseAsQuarry();
+      return [...(wildlifeRef.current?.quarry() ?? []), ...(herdRef.current?.quarry() ?? []), ...(own ? [own] : [])].map((animal) => ({
+        ...animal,
+        hit(damage) {
+          // Hurt or killed without a shot, by the crowbar or a car, it scatters the rest as one does.
+          const { mode } = controlRef.current;
+          const { x, z } = drivenBody()?.position ?? (mode === 'horse' ? horseStateRef.current : person.position);
+          startleRef.current = { x, z, left: HORSE_STARTLE_SECONDS };
+          return animal.hit(damage);
+        },
+      }));
+    };
     const combat = createCombatSystem({
       physics,
       groundAt: (x, z, maxHeight) => physics.groundHeightAt(x, z, maxHeight),
@@ -3285,6 +3332,8 @@ function WorldScene({
         return true;
       },
       take: takeItems,
+      quarry: () => huntedAnimals(),
+      driven: drivenBody,
       hitPeer: (peerId, damage, weapon) => { controlRef.current.multiplayer?.sendHit(peerId, damage, weapon); },
       hitPeerVehicle: (peerId, damage, weapon) => { controlRef.current.multiplayer?.sendHit(peerId, damage, weapon, true); },
     });
@@ -4274,6 +4323,13 @@ function WorldScene({
         boardTrain(boardable);
         return;
       }
+      const carcass = carcassNearRef.current();
+      if (carcass) {
+        const taken = takeMeat(carcass, takeItems);
+        sayRef.current(taken > 0 ? `${ITEMS.meat.label}, ${taken}` : 'No room to carry it.');
+        if (taken > 0) callbacksRef.current.onCombatSound('pickup');
+        return;
+      }
       // Horse mounting is checked ahead of the car: the two are placed a stone's throw
       // apart from the same drop-off (see beginAutomaticAlight), so whichever the rider
       // is actually standing next to wins — canMount's own range check does the real
@@ -4564,12 +4620,12 @@ function WorldScene({
         horse.remove(left.model.group);
         herd.give(left);
       }
-      const { key, seed, roam, state, model } = found.horse;
+      const { key, seed, roam, hurt, state, model } = found.horse;
       if (!horse.parent) scene.add(horse);
       horse.add(model.group);
       horseModelRef.current = model;
       horseReadyRef.current = true;
-      horseSelfRef.current = { key, seed, roam };
+      horseSelfRef.current = { key, seed, roam, hurt };
       horseStateRef.current = state;
       horse.position.set(state.x, state.y, state.z);
       horse.rotation.y = state.heading;
@@ -4577,6 +4633,9 @@ function WorldScene({
       horseInMeadowRef.current = false;
     };
     adoptNearestHorseRef.current = adoptNearestHorse;
+    carcassNearRef.current = () => carcassInReach(
+      [...(wildlifeRef.current?.carcasses() ?? []), ...(herdRef.current?.carcasses() ?? [])], person.position,
+    );
     const approachHorse = () => {
       const local = toFrameLocal(horseFrame(), person.position.x, person.position.z);
       const side = local.x >= 0 ? 1 : -1;
@@ -7954,6 +8013,7 @@ function WorldScene({
         )
         : -1;
       campListenerRef.current = listener;
+      const carcass = carcassNearRef.current();
       placeSpotRef.current = listener >= 0 || !places
         ? null
         : places.spotAt(person.position.x, person.position.y, person.position.z, state.clock.elapsedTime);
@@ -7963,6 +8023,10 @@ function WorldScene({
         setHintRef.current(placeSpotRef.current.prompt);
       } else if (trains?.boardable(person.position.x, person.position.z)) {
         setHintRef.current('E · BOARD TRAIN');
+      } else if (carcass) {
+        setHintRef.current('E · TAKE MEAT');
+        _carcassAnchor.position.set(carcass.x, carcass.y, carcass.z);
+        enterTarget = { object: _carcassAnchor, label: 'TAKE MEAT', lift: CARCASS_BUTTON_LIFT };
       } else if (adoptNearestHorseRef.current(), horseReadyRef.current && canMountHorse(horseStateRef.current, { x: person.position.x, z: person.position.z })) {
         setHintRef.current('E · MOUNT HORSE');
         enterTarget = horseRef.current ? { object: horseRef.current, label: 'MOUNT', lift: ENTER_BUTTON_LIFT.horse } : null;

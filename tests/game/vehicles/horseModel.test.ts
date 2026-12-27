@@ -75,4 +75,12 @@ describe('the horse model', () => {
     expect(lowest).toBeGreaterThan(-0.04);
     expect(highest).toBeGreaterThan(0.1);
   });
+
+  it('lies on its side when dead, and stands again for the next horse it is', () => {
+    model.lie(1);
+    expect(height(model, 'body')).toBeLessThan(0.6);
+    for (const leg of ['LFtip', 'RFtip', 'LHtip', 'RHtip']) expect(Math.abs(height(model, leg)), leg).toBeLessThan(0.7);
+    model.update(1 / 60, { speed: 0, turning: 0, ridden: false, watch: null }, 0.1);
+    expect(height(model, 'body')).toBeGreaterThan(0.9);
+  });
 });

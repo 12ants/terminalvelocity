@@ -52,7 +52,7 @@ export interface TerminalVelocityBusRiderSnapshot {
   /** The gulls, deer and foxes out (wildlife/wildlifeLayer.ts). */
   wildlife?: { kind: string; x: number; y: number; z: number; mood: string }[];
   /** The loose horses in the fields round about. Additive too. */
-  herd?: { x: number; y: number; z: number; heading: number; speed: number }[];
+  herd?: { x: number; y: number; z: number; heading: number; speed: number; dead?: boolean }[];
   /** The CRT TV beside the newest sedan (crtTelevision/), for a spec that cannot pick it
    * out on screen: where it is, the way its screen faces on the ground plane, how level it
    * stands (1 upright, 0 on its side) and the sedan it belongs to. Additive, so the schema

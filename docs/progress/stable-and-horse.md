@@ -43,6 +43,7 @@ Part of the [progress folder](README.md).
   trot, forward at a gallop, turns to aim, and down again. `riderRig.ts` bends the
   character's own arms and legs to it, so every character rides.
 - The pistol, the shotgun and the crowbar work from its back, all the way round.
+- Horses can be killed for meat, the player's own too when nobody is on it; see [wildlife](wildlife.md).
 - `e2e/horse-riding.spec.ts` plays it: mount, shoot, ride, jump, dismount.
 
 ## Dog companion (item 16): removed 2026-10-21

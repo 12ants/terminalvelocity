@@ -30,6 +30,8 @@ const NEUTRAL_REACH = { fore: 0.01, hind: -0.18 } as const;
 const ROOT_SWING = 0.42;
 /** How much longer the neck is let out to graze, as a share of itself. */
 const NECK_LET_OUT = 0.35;
+/** Half its thickness, which is how high its middle lies when it is on its side, metres. */
+const LYING_LIFT = 0.27;
 
 export interface HorseModel {
   /** Add this to the scene; driven by the caller each tick from `HorseState`. */
@@ -38,6 +40,8 @@ export interface HorseModel {
   /** Moves it on by `dt` and poses it. `slope` is the ground's fall ahead, radians, nose
    * down positive, so all four feet meet a hill. */
   update(dt: number, input: HorseMotionInput, clock: number, slope?: number): void;
+  /** Poses it dead on its side, `share` of the way over; `update` stands it up again. */
+  lie(share: number, slope?: number): void;
   /** The frame a rider is posed in: the horse's own, tipped with the ground under it. */
   frame: THREE.Object3D;
   /** Where a rider sits in that frame, as last posed. */
@@ -208,8 +212,25 @@ export function createHorseModel(scene: THREE.Object3D): HorseModel {
     motion,
     update(dt, input, clock, slope = 0) {
       stepHorseMotion(motion, input, dt);
-      tilt.rotation.x = slope;
+      tilt.rotation.set(slope, 0, 0);
+      tilt.position.y = 0;
       apply(sampleHorsePose(motion, clock, pose));
+    },
+    lie(share, slope = 0) {
+      tilt.rotation.set(slope, 0, share * Math.PI / 2);
+      tilt.position.y = share * LYING_LIFT;
+      const limp = createHorsePose();
+      // The neck let down in front of it and the legs a little drawn up, none quite alike.
+      limp.neckLow = 0.45 * share;
+      limp.neckHigh = 0.2 * share;
+      limp.tail = 0.9;
+      limp.legs.forEach((leg, index) => {
+        leg.reach = [0.16, 0.3, -0.12, 0.08][index] * share;
+        leg.lift = [0.14, 0.05, 0.05, 0.16][index] * share;
+        leg.toe = 0.5 * share;
+      });
+      apply(limp);
+      neckLow.rotation.z = 0.12 * share;
     },
     seat(out) {
       return out.copy(seatLocal).applyQuaternion(body.quaternion).add(body.position);

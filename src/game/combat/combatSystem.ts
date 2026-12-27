@@ -12,6 +12,7 @@
  * - a piece of street furniture loses health and, at none, is torn loose through the
  *   physics world's own dislodge, so the prop layer remembers it lying where it falls;
  * - a spawned vehicle loses health and, at none, is wrecked: burnt out and thrown;
+ * - an animal (hunting/quarry.ts) loses health and, at none, falls and lies there;
  * - anything else loose (a prop already down, the car) is shoved;
  * - buildings and the ground take the puff and nothing else.
  */
@@ -27,6 +28,7 @@ import type { PhysicsWorld } from '@/physics/world';
 import type { PropKind } from '@/world/props/propProfiles';
 import type { GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
 import type { CombatSound } from '@/game/audio/combatSounds';
+import { QUARRY, type Quarry, type QuarryKind } from '@/game/hunting/quarry';
 import type { ItemStack } from '@/game/inventory/inventory';
 import { createCombatModels, type CombatModels } from './combatModels';
 import {
@@ -68,6 +70,11 @@ export interface CombatWorld {
   spendRound(kind: WeaponKind): boolean;
   /** Puts what was picked up in the walker's pockets, all of it or none. */
   take(stacks: readonly ItemStack[]): boolean;
+  /** The animals alive round the player, the one under them left out. */
+  quarry?(): readonly Quarry[];
+  /** The vehicle the player is at the wheel of, which runs animals over: other traffic does
+   * not, or a horse left by the road would be dead when its rider came back for it. */
+  driven?(): RigidBody | null;
   /** Another player was hit: `damage` is the whole of one shot or swing, its pellets summed.
    * Absent where there is no room to be in. */
   hitPeer?(peerId: string, damage: number, weapon: WeaponKind): void;
@@ -203,6 +210,11 @@ const PUSH_SPEED_CAP = 4;
 const RUN_OVER_SPEED = 4;
 /** Share of the vehicle's speed a box run over is thrown on at. */
 const RUN_OVER_THROW = 0.8;
+/** Slower than this, m/s, a vehicle kills no animal at all. */
+const SLOWEST_KILL = Math.min(...Object.values(QUARRY).map(({ runOver }) => runOver));
+/** How far above or below the aim a shot still bends onto an animal, radians: a gull going
+ * over, but not one straight overhead. */
+const QUARRY_PITCH = 0.75;
 const NO_SOUNDS: CombatSound[] = [];
 const NOTHING_PICKED: readonly ItemStack[] = [];
 /** Chance a box leaves ammunition where it dies, and of that being rounds over shells. */
@@ -313,6 +325,41 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     return { picked, noRoom };
   };
   const movers: RigidBody[] = [];
+  const quarryProbes = new Map<QuarryKind, RigidBody>();
+
+  const hitQuarry = (animal: Quarry, damage: number, now: number) => {
+    centre.set(animal.x, animal.y, animal.z);
+    models.addPuff(centre, PUFF_ENEMY, now);
+    heard.add(animal.hit(damage) ? 'kill' : 'hit');
+  };
+
+  /** Kills every animal the vehicle being driven is in, if it is going fast enough. */
+  const runOverQuarry = (now: number) => {
+    const body = world.driven?.();
+    if (!body || !world.quarry) return;
+    const speed = body.linearVelocity.length();
+    if (speed < SLOWEST_KILL) return;
+    for (const animal of world.quarry()) {
+      const spec = QUARRY[animal.kind];
+      if (speed < spec.runOver) continue;
+      let probe = quarryProbes.get(animal.kind);
+      if (!probe) {
+        probe = createBody({ id: `combat:quarry-probe:${animal.kind}`, colliders: [collider(sphere(spec.radius))], neverSleep: true });
+        probe.type = 'dynamic';
+        quarryProbes.set(animal.kind, probe);
+      }
+      probe.position.set(animal.x, animal.y, animal.z);
+      updateBodyDerived(probe);
+      if (!aabbOverlaps(probe.aabb, body.aabb)) continue;
+      contacts.length = 0;
+      collideBodies(probe, body, contacts);
+      if (!contacts.some((manifold) => manifold.points.some((point) => point.penetration > 0))) continue;
+      hitQuarry(animal, Infinity, now);
+      heard.add('thud');
+      impulse.copy(body.linearVelocity).multiplyScalar(-body.mass * spec.drag);
+      applyImpulse(body, impulse, body.position);
+    }
+  };
 
   /** Kills every box a vehicle going faster than RUN_OVER_SPEED is in, and throws it on
    * along the vehicle's way. The count of those it killed. */
@@ -500,13 +547,40 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
    * auto-aim did. A wall in the way still stops it: only a ray whose first hit is a target
    * counts.
    */
-  const assistedPitch = (yaw: number, aimPitch: number, range: number, walkerBody: RigidBody | null): number => {
+  const assistedPitch = (yaw: number, aimPitch: number, range: number, walkerBody: RigidBody | null): { pitch: number; distance: number } => {
     for (const dip of PITCH_ASSIST) {
       aimDirection(yaw, aimPitch + dip, direction);
       const hit = world.physics.raycast(origin, direction, range, walkerBody);
-      if (hit && isTarget(hit.body)) return aimPitch + dip;
+      if (hit && isTarget(hit.body)) return { pitch: aimPitch + dip, distance: hit.distance };
     }
-    return aimPitch;
+    return { pitch: aimPitch, distance: Infinity };
+  };
+
+  /**
+   * Where a shot from `origin` goes. Onto a box before an animal, so a gull passing over does
+   * not draw fire off something with its fists up; and onto an animal only where it can be
+   * seen and nothing else to shoot at stands nearer, so aiming at a car hits the car.
+   */
+  const aimShot = (spec: GunWeapon, input: CombatTickInput, enemies: readonly AimTarget[], animals: readonly AimTarget[]) => {
+    const locked = pickAssistTarget(origin, input.aimYaw, enemies, spec.assistCone, spec.range);
+    if (locked >= 0) return { ...aimAt(origin, enemies[locked]), target: enemies[locked] };
+    const straight = assistedPitch(input.aimYaw, input.aimPitch, spec.range, input.walkerBody);
+    const near = animals.filter((animal) => Math.abs(aimAt(origin, animal).pitch - input.aimPitch) < QUARRY_PITCH);
+    const picked = pickAssistTarget(origin, input.aimYaw, near, spec.assistCone, spec.range);
+    if (picked >= 0) {
+      const target = near[picked];
+      const away = Math.hypot(target.x - origin.x, target.y - origin.y, target.z - origin.z);
+      const at = aimAt(origin, target);
+      aimDirection(at.yaw, at.pitch, direction);
+      if (away < straight.distance && away <= spec.range
+        && !world.physics.raycast(origin, direction, Math.max(0, away - target.radius), input.walkerBody)) return { ...at, target };
+    }
+    return { yaw: input.aimYaw, pitch: straight.pitch, target: null };
+  };
+
+  const quarryTargets = (): { animals: readonly Quarry[]; marks: AimTarget[] } => {
+    const animals = world.quarry?.() ?? [];
+    return { animals, marks: animals.map(({ kind, x, y, z }) => ({ x, y, z, radius: QUARRY[kind].radius })) };
   };
 
   const muzzleWorld = (kind: WeaponKind, out: THREE.Vector3) => {
@@ -519,11 +593,8 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   const fireGun = (spec: GunWeapon, kind: WeaponKind, input: CombatTickInput) => {
     origin.set(input.position.x, input.position.y + chestHeight(input), input.position.z);
     const { enemies, targets } = enemyTargets();
-    let yaw = input.aimYaw;
-    let pitch = input.aimPitch;
-    const locked = pickAssistTarget(origin, yaw, targets, spec.assistCone, spec.range);
-    if (locked >= 0) ({ yaw, pitch } = aimAt(origin, targets[locked]));
-    else pitch = assistedPitch(yaw, pitch, spec.range, input.walkerBody);
+    const { animals, marks } = quarryTargets();
+    const { yaw, pitch } = aimShot(spec, input, targets, marks);
     const from = muzzleWorld(kind, muzzle);
 
     for (let pellet = 0; pellet < spec.pellets; pellet += 1) {
@@ -538,10 +609,18 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         nearest = distance;
         enemyHit = i;
       }
+      let animalHit = -1;
+      for (let i = 0; i < marks.length; i += 1) {
+        const distance = raySphere(origin, direction, marks[i], marks[i].radius, nearest);
+        if (distance === null || distance >= nearest) continue;
+        nearest = distance;
+        animalHit = i;
+      }
       end.copy(origin).addScaledVector(direction, nearest);
       models.addTracer(from, end, input.now);
-      last = { what: enemyHit >= 0 ? 'enemy' : worldHit ? worldHit.body.id : null, distance: nearest, pitch };
-      if (enemyHit >= 0) {
+      last = { what: animalHit >= 0 ? animals[animalHit].kind : enemyHit >= 0 ? 'enemy' : worldHit ? worldHit.body.id : null, distance: nearest, pitch };
+      if (animalHit >= 0) hitQuarry(animals[animalHit], spec.damage, input.now);
+      else if (enemyHit >= 0) {
         hitEnemy(enemies[enemyHit], spec.damage, direction.x, direction.z, spec.knockback, input.now);
         models.addPuff(end, PUFF_ENEMY, input.now);
       } else if (worldHit) {
@@ -555,8 +634,14 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     const { enemies, targets } = enemyTargets();
     const reach = spec.reach + (input.mounted ? MOUNTED_REACH : 0);
     const struck = meleeTargets(origin, input.aimYaw, targets, reach, spec.halfArc);
+    const { animals, marks } = quarryTargets();
+    // From where the crowbar comes down to, not the chest: a fox or a gull is at its feet.
+    origin.y = input.position.y + SWING_HEIGHTS[1];
+    const caught = meleeTargets(origin, input.aimYaw, marks, reach, spec.halfArc);
+    origin.y = input.position.y + CHEST_HEIGHT;
     heard.add('swing');
-    if (struck.length > 0) heard.add('thud');
+    if (struck.length + caught.length > 0) heard.add('thud');
+    for (const index of caught) hitQuarry(animals[index], spec.damage, input.now);
     for (const index of struck) {
       const enemy = enemies[index];
       hitEnemy(enemy, spec.damage, enemy.x - origin.x, enemy.z - origin.z, spec.knockback, input.now);
@@ -578,7 +663,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         }
       }
     }
-    last = { what: best ? best.body.id : struck.length > 0 ? 'enemy' : null, distance: best ? best.distance : 0, pitch: 0 };
+    last = { what: best ? best.body.id : struck.length > 0 ? 'enemy' : caught.length > 0 ? animals[caught[0]].kind : null, distance: best ? best.distance : 0, pitch: 0 };
     if (best) {
       heard.add('thud');
       aimDirection(bestDirection, 0, direction);
@@ -602,18 +687,16 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     if (spec.kind !== 'gun') return;
     origin.set(input.position.x, input.position.y + chestHeight(input), input.position.z);
     const { targets } = enemyTargets();
-    const locked = pickAssistTarget(origin, input.aimYaw, targets, spec.assistCone, spec.range);
-    if (locked >= 0) {
-      const target = targets[locked];
+    const { yaw, pitch, target } = aimShot(spec, input, targets, quarryTargets().marks);
+    if (target) {
       reticleState.point.set(target.x, target.y, target.z);
     } else {
-      const pitch = assistedPitch(input.aimYaw, input.aimPitch, spec.range, input.walkerBody);
-      aimDirection(input.aimYaw, pitch, direction);
+      aimDirection(yaw, pitch, direction);
       const hit = world.physics.raycast(origin, direction, spec.range, input.walkerBody);
       reticleState.point.copy(origin).addScaledVector(direction, hit ? hit.distance : spec.range);
     }
     reticleState.visible = true;
-    reticleState.locked = locked >= 0;
+    reticleState.locked = target !== null;
   };
 
   return {
@@ -703,6 +786,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         }
         pruneEnemies(director, now, input.position.x, input.position.z);
       }
+      runOverQuarry(now);
       stepPlayerHealth(health, now, dt);
 
       // Kept to put back on a dry click: the swing, the kick and the muzzle flash are all

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { createAnimalPose, poseGroundAnimal, poseGull } from '@/game/wildlife/animalPose';
+import { createAnimalPose, poseFallen, poseGroundAnimal, poseGull } from '@/game/wildlife/animalPose';
 import { buildAnimalShapes } from '@/game/wildlife/animalShapes';
 import { createWildlife, WILDLIFE_MOST, writeAnimal, type WildlifeFrame } from '@/game/wildlife/wildlifeLayer';
 import type { WildData } from '@/game/wildlife/wildlifeSites';
@@ -123,5 +123,60 @@ describe('the animals round the player', () => {
     expect(near).toBeGreaterThan(0);
     expect(moved).toBeGreaterThanOrEqual(near);
     wildlife.dispose();
+  });
+});
+
+describe('killing them', () => {
+  const kill = (wildlife: ReturnType<typeof createWildlife>, kind: string, where: (y: number) => boolean = () => true) => {
+    const found = wildlife.quarry().find((each) => each.kind === kind && where(each.y))!;
+    expect(found.hit(5)).toBe(false);
+    expect(found.hit(1000)).toBe(true);
+    expect(found.hit(1000)).toBe(false);
+    return found;
+  };
+
+  it('lays a deer down where it was, with meat on it, and brings in no other there', () => {
+    const wildlife = settled();
+    const before = wildlife.states().length;
+    const { x, z } = kill(wildlife, 'deer');
+    for (let k = 0; k < 90; k += 1) wildlife.update(0.03, k * 0.03, frame({ shot: { x: 0, z: 0 } }));
+    const dead = wildlife.states().filter(({ mood }) => mood === 'dead');
+    expect(dead).toHaveLength(1);
+    expect(Math.hypot(dead[0].x - x, dead[0].z - z)).toBeLessThan(0.01);
+    expect(wildlife.states()).toHaveLength(before);
+    const [carcass] = wildlife.carcasses();
+    expect(carcass.meat).toBe(3);
+    expect(Math.hypot(carcass.x - x, carcass.z - z)).toBeLessThan(1);
+    carcass.cut(2);
+    expect(wildlife.carcasses()[0].meat).toBe(1);
+    wildlife.dispose();
+  });
+
+  it('drops a gull out of the air', () => {
+    const wildlife = settled();
+    kill(wildlife, 'gull', (y) => y > 5);
+    for (let k = 0; k < 150; k += 1) wildlife.update(0.03, k * 0.03, frame());
+    const [carcass] = wildlife.carcasses();
+    expect(carcass.kind).toBe('gull');
+    expect(carcass.y).toBeLessThanOrEqual(1);
+    wildlife.dispose();
+  });
+
+  it('lies on its side on the ground, no part of it far under', () => {
+    const shapes = buildAnimalShapes();
+    for (const kind of ['deer', 'fox', 'gull'] as const) {
+      const shape = shapes[kind];
+      const out = createAnimalPose(shape);
+      if (kind === 'gull') poseGull(shape, { flying: false, ashore: true, bank: 0, climb: 0, effort: 0, beat: 0, clock: 0 }, out);
+      else poseGroundAnimal(shape, kind, { speed: 0, stride: 0, graze: 0, look: 0, clock: 0, buck: false }, out);
+      poseFallen(shape, kind, 1, false, out);
+      const positions = new Float32Array(shape.positions.length);
+      const root = new THREE.Matrix4().makeRotationZ(out.roll).setPosition(0, out.lift, 0);
+      writeAnimal(shape, out, root, positions, new Float32Array(positions.length), 0);
+      const { min, max } = new THREE.Box3().setFromArray(positions);
+      expect(min.y, kind).toBeGreaterThan(-0.12);
+      expect(min.y, kind).toBeLessThan(0.03);
+      expect(max.y, kind).toBeLessThan(kind === 'deer' ? 0.45 : 0.3);
+    }
   });
 });
