@@ -165,6 +165,36 @@ describe('withoutHousesUnderStreets', () => {
     expect(withoutHousesUnderStreets(houses, town).map(({ id }) => id)).toEqual(['tall', 'over', 'beside']);
     expect(withoutHousesUnderStreets(houses, [west, east, under])).toBe(houses);
   });
+
+  /** A bridge of `length` from x = 0, the street it leaves and the one it comes to. */
+  const viaduct = (length: number) => [
+    road('from', [[-100, 0], [0, 0]]), road('long', [[0, 0], [length, 0]], { structure: 'bridge', layer: 1 }), road('to', [[length, 0], [length + 100, 0]]),
+  ];
+  const block = (x: number, halfDepth = 20): WorldBuilding => ({
+    id: 'block', height: 8, properties: {}, rings: [[{ x: x - 8, z: -halfDepth }, { x: x + 8, z: -halfDepth }, { x: x + 8, z: halfDepth }, { x: x - 8, z: halfDepth }]],
+  } as WorldBuilding);
+
+  it('opens a low house for a longer bridge that runs through it, in one colour either side', () => {
+    const pieces = withoutHousesUnderStreets([block(60)], viaduct(120));
+    expect(pieces.map(({ id }) => id)).toEqual(['block', 'block:1']);
+    // Three metres of road and three and a half beside it.
+    for (const { rings, partOf } of pieces) {
+      expect(Math.min(...rings[0].map(({ z }) => Math.abs(z)))).toBeCloseTo(6.5, 1);
+      expect(partOf?.id).toBe('block');
+    }
+    // What is left of a narrow one is not a house.
+    expect(withoutHousesUnderStreets([block(60, 9)], viaduct(120))).toEqual([]);
+  });
+
+  it('leaves a house that stands under a viaduct far from either end', () => {
+    const houses = [block(200)];
+    expect(withoutHousesUnderStreets(houses, viaduct(400))).toBe(houses);
+    expect(withoutHousesUnderStreets([block(60)], viaduct(400))).toHaveLength(2);
+    // The same viaduct mapped in pieces.
+    const pieces = [0, 100, 200, 300].map((x) => road(`part${x}`, [[x, 0], [x + 100, 0]], { structure: 'bridge', layer: 1, kind: 'trunk' }));
+    const [from, , to] = viaduct(400);
+    expect(withoutHousesUnderStreets(houses, [from, ...pieces, to])).toHaveLength(1);
+  });
 });
 
 describe('the two halves of a dug street', () => {

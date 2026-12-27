@@ -30,6 +30,9 @@ const EMBED = 0.03;
 /** A guardrail's post, metres: its height over the deck and its square side. */
 export const GUARDRAIL_POST_HEIGHT = 0.75;
 const GUARDRAIL_POST_SIDE = 0.1;
+/** The least between two of its posts, metres. Round a corner sections are cut short to follow
+ * it, and with a post to each, six stood in a metre where a ramp widens into a street. */
+const GUARDRAIL_POST_GAP = 1.2;
 /** A beam's height and depth, and where its centre stands over the deck. */
 const BEAM_HEIGHT = 0.33;
 const BEAM_DEPTH = 0.08;
@@ -153,8 +156,20 @@ function sectionFrame(section: RailingSection) {
   return { foot, yaw, length, up, forward, local, standing };
 }
 
-/** The parts of one section, in its prop frame. */
-function sectionParts(section: RailingSection, look: RailingLook): RailingPart[] {
+/** Which of a guardrail's `sections`, in their order along it, have a post at their start. */
+export function postsOf(sections: readonly RailingSection[]): boolean[] {
+  let since = Infinity;
+  return sections.map(({ a, b }, index) => {
+    const before = sections[index - 1];
+    if (!before || Math.hypot(before.b.x - a.x, before.b.z - a.z) > 1e-3) since = Infinity;
+    const stands = since >= GUARDRAIL_POST_GAP;
+    since = (stands ? 0 : since) + Math.hypot(b.x - a.x, b.z - a.z);
+    return stands;
+  });
+}
+
+/** The parts of one section, in its prop frame; `post` is whether a guardrail's has one. */
+function sectionParts(section: RailingSection, look: RailingLook, post: boolean): RailingPart[] {
   const { foot, length, up, forward, local, standing } = sectionFrame(section);
   const toLocal = standing.clone().invert();
   /** A box whose foot is `along` metres down the run from the section's middle, `lift`
@@ -183,7 +198,7 @@ function sectionParts(section: RailingSection, look: RailingLook): RailingPart[]
   const beamShare = share(0.5);
   return [
     part('world:railings:posts', 0, -length / 2 + GUARDRAIL_POST_SIDE / 2, postHeight / 2 - EMBED,
-      new THREE.Vector3(GUARDRAIL_POST_SIDE, postHeight, GUARDRAIL_POST_SIDE)),
+      post ? new THREE.Vector3(GUARDRAIL_POST_SIDE, postHeight, GUARDRAIL_POST_SIDE) : new THREE.Vector3()),
     ...BEAM_CENTRES.map((centre, slot) => part('world:railings:beams', slot, 0, centre * beamShare,
       slot < look.beams ? new THREE.Vector3(BEAM_DEPTH, BEAM_HEIGHT * beamShare, length) : new THREE.Vector3(), centre * climb)),
   ];
@@ -195,16 +210,16 @@ const SECTIONS_PER_YIELD = 400;
 
 function* batchOfJob(
   name: string,
-  entries: ReadonlyArray<{ section: RailingSection; look: RailingLook }>,
+  entries: ReadonlyArray<{ section: RailingSection; look: RailingLook; post: boolean }>,
   meshes: ReadonlyArray<{ name: string; geometry: THREE.BufferGeometry; material: THREE.Material; perItem: number; tinted?: boolean }>,
 ): Generator<void, RailingBatch | null, void> {
   if (!entries.length) return null;
   const group = new THREE.Group();
   group.name = name;
   const items: RailingItem[] = [];
-  for (const { section, look } of entries) {
+  for (const { section, look, post } of entries) {
     const { foot, yaw } = sectionFrame(section);
-    items.push({ x: foot.x, y: foot.y, z: foot.z, yaw, look, parts: sectionParts(section, look) });
+    items.push({ x: foot.x, y: foot.y, z: foot.z, yaw, look, parts: sectionParts(section, look, post) });
     if (items.length % SECTIONS_PER_YIELD === 0) yield;
   }
   const matrix = new THREE.Matrix4();
@@ -289,7 +304,10 @@ export function* createRailingBatchesJob(
 ): Generator<void, RailingBatches, void> {
   const of = (style: RailingLook['style']) => entries
     .filter((entry) => entry.look.style === style)
-    .flatMap((entry) => entry.sections.map((section) => ({ section, look: entry.look })));
+    .flatMap(({ sections, look }) => {
+      const posts = style === 'guardrail' ? postsOf(sections) : [];
+      return sections.map((section, index) => ({ section, look, post: posts[index] ?? true }));
+    });
   const tall = of('railing');
   const guardrails = of('guardrail');
   const railing = yield* batchOfJob('world:railings:railing', tall, [

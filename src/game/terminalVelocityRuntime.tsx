@@ -336,10 +336,11 @@ import {
 } from '@/world/render/shadowCasterMotion';
 import { beginCameraBlend, blendedFov, stepCameraBlend, type CameraBlend } from '@/game/camera/cameraBlend';
 import {
-  OPENING_SHOT_FOV,
-  OPENING_SHOT_PACE,
   createCinematicDirectorState, createCinematicShot, directCinematicShot, type CinematicShot,
 } from '@/game/camera/cinematicDirector';
+import { createOpeningFilm, directOpeningFilm, type FilmInput, type FilmSign } from '@/game/camera/openingFilm';
+import { isPointOnAnyRoad } from '@/world/roads/roadClearance';
+import { chooseSignPlace, createOpeningSign, type OpeningSign } from '@/game/openingSign';
 import {
   applySpeedDolly, applySpeedShake, createSpeedFeel, easeSpeedFovBoost, resolveSpeedFeel,
   SPEED_FOV_WRITE_EPSILON, type SpeedFeelBody,
@@ -2218,6 +2219,9 @@ function WorldScene({
   const cabinLensRef = useRef(0);
   /** The cinematic mode's director and the shot it last called (see cinematicDirector.ts). */
   const cinematicDirectorRef = useRef(createCinematicDirectorState());
+  const openingFilmRef = useRef(createOpeningFilm());
+  const openingSignRef = useRef<OpeningSign | null>(null);
+  const openingSignPlaceRef = useRef<FilmSign | null>(null);
   const cinematicShotRef = useRef(createCinematicShot());
   /**
    * The one answer to "what is the surface here": the physics ground callback once the
@@ -2988,7 +2992,7 @@ function WorldScene({
             const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(quaternion).applyAxisAngle(new THREE.Vector3(0, 1, 0), -bus.rotation.y);
             return {
               mode: controlRef.current.cameraMode, blend: cameraBlendRef.current?.elapsed ?? null,
-              shot: cinematicDirectorRef.current.kind, fromRider: fromRider.toArray(), forward: forward.toArray(),
+              shot: cinematicShotRef.current.kind, fromRider: fromRider.toArray(), forward: forward.toArray(),
             };
           })(),
           crtTelevision: crtTelevisionRef.current && crtSedanRef.current ? {
@@ -3492,6 +3496,7 @@ function WorldScene({
       const nightFactor = lighting.nightFactor;
       nightFactorRef.current = nightFactor;
       setBusNightFactor(busModel, nightFactor);
+      openingSignRef.current?.setNight(nightFactor);
       applyNightGlow(nightGlowMaterialsRef.current, nightFactor);
     };
 
@@ -5353,6 +5358,36 @@ function WorldScene({
       setMode('foot');
     };
 
+    /** Stands the film's sign beside the ride's first stretch, where nothing is in its way
+     * or in the camera's. */
+    const standOpeningSign = (path: LocalPoint[]) => {
+      const roads = currentDataRef.current?.roads ?? [];
+      const seen = (from: THREE.Vector3, to: THREE.Vector3) => {
+        const direction = to.clone().sub(from);
+        const length = direction.length();
+        direction.normalize();
+        return castBuildings(from, direction, length) === null && castTreeCrowns(from, direction, length) === null;
+      };
+      const place = chooseSignPlace((metres) => sampleRide(path, metres), busKerbSideRef.current, (sign) => {
+        if (isWaterAt(sign.x, sign.z) || isPointOnAnyRoad(sign.x, sign.z, roads, 0.4)) return false;
+        const middle = new THREE.Vector3(sign.x, groundHeightAt(sign.x, sign.z) + 2, sign.z);
+        const back = new THREE.Vector3(Math.sin(sign.heading), 0, Math.cos(sign.heading)).multiplyScalar(-7);
+        const across = new THREE.Vector3(Math.cos(sign.heading), 0, -Math.sin(sign.heading)).multiplyScalar(1.3);
+        return [-1, 0, 1].every((side) => {
+          const point = middle.clone().addScaledVector(across, side);
+          return seen(point.clone().add(back), point);
+        });
+      });
+      openingSignPlaceRef.current = place;
+      if (!place) return;
+      if (!openingSignRef.current) {
+        openingSignRef.current = createOpeningSign();
+        scene.add(openingSignRef.current.group);
+      }
+      openingSignRef.current.setNight(nightFactorRef.current);
+      openingSignRef.current.stand(place, groundHeightAt(place.x, place.z));
+    };
+
     /** `opening` is the scripted opening ride alone (see beginOpeningRide): the planner's
      * rides and the debug board's are ordinary rides and never hold the camera. */
     const applyStartBusRide = (path: LocalPoint[], signalStops: RouteSignalStop[] = [], opening = false) => {
@@ -5420,7 +5455,11 @@ function WorldScene({
       // Begun only here, past both guards, so a ride that never boarded holds nothing.
       // Camera mode stays switchable from here on regardless — the player can still
       // choose any other mode at any time.
-      if (opening) openingHoldRef.current = beginOpeningHold(openingHoldRef.current);
+      if (opening) {
+        openingHoldRef.current = beginOpeningHold(openingHoldRef.current);
+        openingFilmRef.current = createOpeningFilm();
+        standOpeningSign(path);
+      }
       setCamera(openingHoldRef.current === 'holding' ? OPENING_HOLD_CAMERA : 'chase');
       // The car keeps sitting exactly where it was parked; zero its velocity so it
       // does not coast on for a frame when control comes back.
@@ -8482,7 +8521,7 @@ function WorldScene({
       applySpeedDolly(placement, viewMode, playerFov, playerFov + speedFovBoostRef.current);
       let directed: CinematicShot | null = null;
       if (viewMode === 'cinematic') {
-        directed = directCinematicShot(cinematicDirectorRef.current, {
+        const filming: FilmInput = {
           nowMs: time,
           subjectKey: cameraSubject.kind,
           position: subject,
@@ -8496,13 +8535,19 @@ function WorldScene({
           isWater: isWaterAt,
           cast: castBuildings,
           screen: castTreeCrowns,
-          shotPace: holding ? OPENING_SHOT_PACE : 1,
-        }, cinematicShotRef.current);
+          sign: openingSignPlaceRef.current,
+          aspect: screenAspect,
+        };
+        // The ground under the sign sharpens as the world streams in round it.
+        const sign = openingSignRef.current;
+        if (holding && sign) sign.group.position.y = groundHeightAt(sign.group.position.x, sign.group.position.z);
+        directed = holding
+          ? directOpeningFilm(openingFilmRef.current, filming, cinematicShotRef.current)
+          : directCinematicShot(cinematicDirectorRef.current, filming, cinematicShotRef.current);
         placement.position.copy(directed.placement.position);
         placement.lookAt.copy(directed.placement.lookAt);
-        // The opening film has its own, wider lens (see OPENING_SHOT_FOV), opened up for an
-        // upright screen the way the player's is.
-        directedFov = holding ? fovForAspect(OPENING_SHOT_FOV[directed.kind], screenAspect) : directed.fov;
+        // The film's lens is opened up for an upright screen the way the player's is.
+        directedFov = holding ? fovForAspect(directed.fov, screenAspect) : directed.fov;
       }
       clampPlacementAboveGround(placement, groundHeightAt, CAMERA.groundClearance);
       // Aboard, the bus is not an obstacle to the camera: the boom goes wherever the rig
@@ -8532,7 +8577,7 @@ function WorldScene({
         tau: followTau,
         anchorTau: Math.min(FOLLOW_ANCHOR_HEIGHT_TAU, followTau),
       }, state.camera, followPoseRef.current);
-      if (directed?.planted) {
+      if (directed?.planted || directed?.exact) {
         // Fixed in the world: eased in the subject's frame it would trail behind the
         // plant by the subject's speed times the ease. Re-seeded every frame so that
         // whatever comes next sweeps from where the camera really is.
@@ -8542,7 +8587,7 @@ function WorldScene({
       }
       // Every boom can reach into a building, aboard too now that it can leave the bus. Not
       // a planted shot, whose sightline the director has already checked.
-      const boomed = !directed?.planted;
+      const boomed = !directed?.planted && !directed?.exact;
       if (boomed) {
         resolveBoomOcclusion(pose.lookAt, pose.position, castBuildings, boomOcclusionRef.current, dt);
       } else {

@@ -7,7 +7,7 @@ import { box, collider } from '@/physics/types';
 import { createPhysicsWorld } from '@/physics/world';
 import { railingProps } from '@/world/props/registerWorldProps';
 import { RAILING_HEIGHT, type RailingLook, type RailingSection } from '@/world/roads/bridgeRailings';
-import { createRailingBatches, GUARDRAIL_POST_HEIGHT, railingCells } from '@/world/roads/railingMeshes';
+import { createRailingBatches, GUARDRAIL_POST_HEIGHT, postsOf, railingCells } from '@/world/roads/railingMeshes';
 
 const tall: RailingLook = { style: 'railing', height: 1, tone: 1, beams: 1 };
 const guardrail = (beams: 1 | 2): RailingLook => ({ style: 'guardrail', height: 1, tone: 0, beams });
@@ -149,5 +149,35 @@ describe('railingProps', () => {
     };
     expect(struck(7)).toBe(1);
     expect(struck(5)).toBe(0);
+  });
+});
+
+describe('postsOf', () => {
+  /** Sections one after another along +x, of these lengths. */
+  const run = (lengths: readonly number[], from = 0) => {
+    let x = from;
+    return lengths.map((length): RailingSection => {
+      const a = { x, y: 0, z: 0, height: RAILING_HEIGHT };
+      x += length;
+      return { a, b: { ...a, x } };
+    });
+  };
+
+  it('stands one to a section, but no bunch of them round a corner', () => {
+    expect(postsOf(run([3, 3, 3]))).toEqual([true, true, true]);
+    expect(postsOf(run([3, 0.4, 0.4, 0.4, 0.4, 3, 3]))).toEqual([true, true, false, false, true, false, true]);
+  });
+
+  it('starts every run of railing with one', () => {
+    expect(postsOf([...run([0.5]), ...run([0.5], 2)])).toEqual([true, true]);
+  });
+
+  it('leaves the beams as they were', () => {
+    const { guardrail: batch } = createRailingBatches([{ id: 'ramp', look: guardrail(1), sections: run([3, 0.4, 0.4]) }]);
+    const posts = [0, 1, 2].map((index) => instanceBox(mesh(batch!.group, 'posts'), index).getSize(new THREE.Vector3()).y);
+    expect(posts.map((height) => height > 0.5)).toEqual([true, true, false]);
+    expect(instanceBox(mesh(batch!.group, 'beams'), 4).getSize(new THREE.Vector3()).x).toBeCloseTo(0.4, 1);
+    // And one without a post is still knocked down.
+    expect(railingProps(batch!, 0, 0).map(({ pieces }) => pieces?.length)).toEqual([2, 2, 1]);
   });
 });

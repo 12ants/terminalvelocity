@@ -37,9 +37,9 @@ a `logs/` entry.
     (-2679, 343) and a dead end at Skanstull (-5742, 354) that end under a road;
     no zebra crossing on a street that climbs (Stadshuset, -6793, -2130).
   - A street at grade over the edge of a cutting has no railing toward the drop.
-  - Left from `docs/logs/2026-12-27-streets-level-over-the-ones-below.md`: the bridge over Sveavägen
-    at Sergels torg (local -6368, -2686) is longer than a town bridge, climbs, and runs into the
-    terrace house it crosses in life; pavements in a cutting are 1 m wide; at Danvikstull
+  - Left from `docs/logs/2026-12-27-streets-level-over-the-ones-below.md`: where a ramp without a
+    pavement becomes a street with one, the pavement begins square beside a notch of asphalt
+    (Tegelbacken, -6580, -2212); pavements in a cutting are 1 m wide; at Danvikstull
     (-3958, -362) the strip between two ramps ends bluntly where one is 1.4 m over the other; a
     short roofed piece between two bridges shows its lit wall by day (Marieberg, -8802, -2156).
   - Footpaths and platforms that run out over water are drawn as gravel on the lake (24
