@@ -221,7 +221,7 @@ a `logs/` entry.
     golf course; allotment plots are a grid, not the mapped plots.
   - **Trees go by class, not cover**: scrub could have bushes, a meadow taller tufts.
 - Grass (2026-12-27, `logs/2026-12-27-grass-that-costs-what-is-seen.md`). Open from it:
-  - **Not timed on a phone.**
+  - **Not timed on a phone**, the wide areas least of all.
   - **Only the player parts it**: horses and animals stand in it as it is.
   - **Trees stand still in the wind.** The crowns could sway with the same uniforms.
   - **A new street layer asks every patch again** for its pavements; only those near a pavement

@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { CLOUD_SHADOW_UNIFORMS } from '@/world/render/cloudShadow';
 import { createLampLightUniforms } from '@/world/render/shaderLighting';
 import { WET_UNIFORMS } from '@/world/render/wetness';
-import { getWindUniforms } from '@/world/render/wind';
 import type { GrassSample } from '@/world/terrain/grassGround';
+import { DEFAULT_RENDER_OPTIONS } from '@/world/render/renderOptions';
+import { windAt } from '@/world/render/wind';
 import { createGrassPatches, MOST_TUFTS } from '@/world/terrain/grassPatches';
 import { createGrassLayer, createGrassTuftGeometry, createGrassTuftMaterial, type GrassUniforms } from '@/world/terrain/grassTufts';
 
@@ -30,6 +31,7 @@ describe('createGrassTuftMaterial', () => {
   it('places and lights the blades in the vertex shader, and leaves a pixel the fog alone', () => {
     const uniforms: GrassUniforms = {
       uSurfaceNoise: { value: new THREE.Texture() }, uGrassReach: { value: 1 }, uGrassSize: { value: 1 }, uGrassLook: { value: new THREE.Vector4(1, 1, 1, 1) }, uGrassBody: { value: new THREE.Vector2() },
+      uGrassFull: { value: 1 }, uGrassMiddle: { value: new THREE.Vector2() }, uWind: { value: new THREE.Vector4() }, uWindDrift: { value: new THREE.Vector2() },
     };
     const lamps = createLampLightUniforms();
     const material = createGrassTuftMaterial(uniforms, lamps);
@@ -40,12 +42,12 @@ describe('createGrassTuftMaterial', () => {
     expect(shader.vertexShader).not.toContain('#include <begin_vertex>');
     expect(shader.vertexShader).toContain('groundLight(tuftRoot,');
     // Shorter the further from the player.
-    expect(shader.vertexShader).toMatch(/float taper = mix\(1\.0, [^;]*fromBody[^;]*;[^;]*;\s*float height = taper \*/);
+    expect(shader.vertexShader).toMatch(/float taper = mix\(1\.0, [^;]*fromMiddle[^;]*;[^;]*;\s*float height = taper \*/);
     expect(shader.fragmentShader).not.toContain('lights_');
     expect(shader.fragmentShader).toContain('#include <fog_fragment>');
     expect(shader.uniforms.uGrassReach).toBe(uniforms.uGrassReach);
     expect(shader.uniforms.uGrassSize).toBe(uniforms.uGrassSize);
-    expect(shader.uniforms.uWind).toBe(getWindUniforms().uWind);
+    expect(shader.uniforms.uWind).toBe(uniforms.uWind);
     // The lamps, the clouds and the wet, by reference: the ground's own.
     expect(shader.uniforms.uLampMap).toBe(lamps.uLampMap);
     expect(shader.uniforms.uCloudShadow).toBe(CLOUD_SHADOW_UNIFORMS.uCloudShadow);
@@ -151,7 +153,7 @@ describe('createGrassLayer', () => {
 
   it('keeps a size given before it was first on', () => {
     const layer = createGrassLayer(createLampLightUniforms());
-    layer.setLook({ grassSize: 2, grassHeight: 1, grassDensity: 1, grassWidth: 1, grassWind: 1, grassContrast: 1 });
+    layer.setLook({ ...DEFAULT_RENDER_OPTIONS, grassSize: 2 });
     layer.setEnabled(true);
     let furthest = 0;
     layer.setGround((x, z, out) => { furthest = Math.max(furthest, Math.hypot(x, z)); lawn(x, z, out); });
@@ -159,6 +161,30 @@ describe('createGrassLayer', () => {
     layer.look(cameraAt(0, 7, 0), 1);
     layer.plant(Infinity);
     expect(furthest).toBeGreaterThan(5);
+    layer.dispose();
+  });
+
+  it('stands round the player or the camera, and blows at its own speed', () => {
+    const lamps = createLampLightUniforms();
+    const layer = createGrassLayer(lamps);
+    const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '', fragmentShader: '' };
+    layer.mesh.material.onBeforeCompile(shader as never, null as never);
+    const asked: number[] = [];
+    layer.setEnabled(true);
+    layer.setGround((x, z, out) => { asked.push(x); lawn(x, z, out); });
+    layer.setFocus(0, 0);
+    layer.look(cameraAt(50, 7, 0), 1);
+    layer.plant(Infinity);
+    expect(Math.max(...asked)).toBeLessThan(10);
+    asked.length = 0;
+    layer.setLook({ ...DEFAULT_RENDER_OPTIONS, grassOrigin: 'camera', grassWindSpeed: 0.5 });
+    layer.plant(Infinity);
+    expect(Math.min(...asked)).toBeGreaterThan(40);
+    // The blades still part at the player's feet.
+    expect(shader.uniforms.uGrassBody.value.x).toBe(0);
+    expect(shader.uniforms.uGrassMiddle.value.x).toBe(50);
+    layer.setTime(30);
+    expect(shader.uniforms.uWind.value.w).toBeCloseTo(windAt(15).flutter);
     layer.dispose();
   });
 

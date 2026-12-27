@@ -223,7 +223,7 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   quality: 'balanced', autoQuality: false, steadyFrames: true, ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
-  grass: true, grassSize: 1, grassHeight: 1, grassDensity: 1, grassWidth: 1, grassWind: 1, grassContrast: 1,
+  grass: true, grassSize: 1, grassArea: 1, grassOrigin: 'player', grassHeight: 1, grassDensity: 1, grassWidth: 1, grassWind: 1, grassWindSpeed: 1, grassContrast: 1,
   haze: 1, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
   postEffects: { ...DEFAULT_POST_EFFECTS },
@@ -236,10 +236,13 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
  * and low". */
 export const SLIDER_BOUNDS = {
   grassSize: { min: 0.2, max: 8, step: 0.05 },
+  grassArea: { min: 0.2, max: 30, step: 0.05 },
   grassHeight: { min: 0.1, max: 10, step: 0.05 },
   grassDensity: { min: 0.05, max: 5, step: 0.05 },
   grassWidth: { min: 0.2, max: 6, step: 0.05 },
-  grassWind: { min: 0, max: 5, step: 0.05 },
+  // A thousandth at the least: leonel asked for "super low wind" (2026-12-27).
+  grassWind: { min: 0, max: 5, step: 0.001 },
+  grassWindSpeed: { min: 0, max: 5, step: 0.001 },
   grassContrast: { min: 0, max: 3, step: 0.05 },
   haze: { min: 0, max: 5, step: 0.05 },
   detailScale: { min: 0.3, max: 5, step: 0.05 },
@@ -255,7 +258,7 @@ export const RESOLUTION_BOUNDS = { min: 0.1, max: 3, step: 0.05 } as const;
  * hands them to what draws by them (its applyLiveOptions). Any other rebuilds the world. */
 const LIVE_OPTIONS: ReadonlySet<keyof RenderOptions> = new Set<keyof RenderOptions>([
   ...Object.keys(SLIDER_BOUNDS) as SliderOption[],
-  'sightMeters', 'resolution', 'postEffects', 'antialias', 'autoQuality', 'steadyFrames',
+  'grassOrigin', 'sightMeters', 'resolution', 'postEffects', 'antialias', 'autoQuality', 'steadyFrames',
 ]);
 
 /** Whether `next` is `previous` but for live options. The nested terrain and world settings are
@@ -309,6 +312,7 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
   for (const key of Object.keys(SLIDER_BOUNDS) as SliderOption[]) {
     options[key] = clampedOr(input[key], SLIDER_BOUNDS[key], options[key]);
   }
+  if (input.grassOrigin === 'camera' || input.grassOrigin === 'player') options.grassOrigin = input.grassOrigin;
   if (typeof input.sightMeters === 'number') options.sightMeters = clampedOr(input.sightMeters, SIGHT_BOUNDS, SIGHT_BOUNDS.max);
   const fromPresets = typeof input.lighting === 'string';
   for (const flag of PRESET_FLAGS) {
