@@ -31,16 +31,10 @@ a `logs/` entry.
   - A pavement on the ground meets a deck's sidewalk with a seam of 1 to 4 cm (Skanstull).
   - A slit of 3 cm, 2 m long, in the asphalt of a deck at local -10059, -2643, and one of 1 cm, 3 m
     long, at -6900, -2224 (`docs/logs/2026-12-25-no-slits-in-the-decks.md`).
-  - A bridge whose sidewalk starts within 4 m of a junction still has it start square, 1.6 m in from
-    the street's kerb (Slussen, local -5826, -1352; Gullmarsplan, -5754, 1423; Liljeholmsbron,
-    -8478, -160). There is no room on the street for the kerb to close in; it could on the deck
-    (`docs/logs/2026-12-25-kerbs-that-run-on.md`).
   - Left from `docs/logs/2026-12-27-roads-that-come-together.md`: 108 m of deck edge over 0.7 m up
     without a railing where two decks run side by side at different heights (Gullmarsplan, local
     -5393, 1100; Stadshuset, -6883, -2208; the start, 177, -58); a garage ramp at Sickla
-    (-2679, 343) and a dead end at Skanstull (-5742, 354) that end under a road; a low guardrail
-    on some bridges that are walked on, where a parapet would suit better; a mound of asphalt a
-    metre or two across where the street meets the deck's rounded end at Liljeholmsbron (-8474, -163);
+    (-2679, 343) and a dead end at Skanstull (-5742, 354) that end under a road;
     no zebra crossing on a street that climbs (Stadshuset, -6793, -2130).
   - A street at grade over the edge of a cutting has no railing toward the drop.
   - Footpaths and platforms that run out over water are drawn as gravel on the lake (24

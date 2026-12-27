@@ -23,6 +23,18 @@ describe('walkableStretches', () => {
     expect(ids([stretch('town', -20, 40), stretch('country', 42, 100)])).toEqual(['town']);
   });
 
+  it('gives one to both carriageways of a divided bridge where houses stand by the one', () => {
+    const half = (id: string, from: number, to: number, z: number): RaisedStretch => {
+      const points = [{ x: from, z }, { x: to, z }];
+      return { road: { id, kind: 'tertiary', width: 8, points, oneway: 1 }, points };
+    };
+    const out = half('out', -20, 80, 0);
+    expect(ids([out, half('back', 90, 10, 11)])).toEqual(['back', 'out']);
+    // Not to one driven the same way beside it, nor to one on another bridge.
+    expect(ids([out, half('beside', 10, 90, 11)])).toEqual(['out']);
+    expect(ids([out, half('away', 90, 10, 60)])).toEqual(['out']);
+  });
+
   it('gives none to a road nobody walks along, and does not carry one across it', () => {
     expect(ids([stretch('town', -20, 40), stretch('motorway', 40, 100, 'motorway'), stretch('far', 100, 140)])).toEqual(['town']);
   });

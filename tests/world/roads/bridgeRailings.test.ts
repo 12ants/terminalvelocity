@@ -375,28 +375,20 @@ describe('railingLookFor', () => {
     }
   });
 
-  it('never puts a motorway guardrail along a footbridge', () => {
-    for (const look of looks('path')) expect(look.style).toBe('parapet');
-  });
-
-  it('puts most motorways behind a guardrail, two beams high', () => {
-    const motorway = looks('motorway');
-    const share = motorway.filter((look) => look.style === 'guardrail').length / motorway.length;
-    expect(share).toBeGreaterThan(0.7);
-    expect(share).toBeLessThan(0.9);
-    for (const look of motorway) if (look.style === 'guardrail') expect(look.beams).toBe(2);
-  });
-
-  it('gives most streets a concrete parapet, of a height and a tone of its own', () => {
-    const street = looks('residential');
-    const parapets = street.filter((look) => look.style === 'parapet');
-    expect(parapets.length / street.length).toBeGreaterThan(0.65);
-    expect(parapets.length / street.length).toBeLessThan(0.85);
-    for (const look of parapets) {
-      expect(look.height).toBeGreaterThanOrEqual(0.85);
-      expect(look.height).toBeLessThanOrEqual(1.05);
+  it('has a tall railing wherever people walk, of a height and a paint of its own', () => {
+    for (const kind of ['path', 'residential', 'primary']) {
+      const street = looks(kind);
+      for (const look of street) {
+        expect(look.style).toBe('railing');
+        expect(look.height).toBeGreaterThanOrEqual(1.05);
+        expect(look.height).toBeLessThanOrEqual(1.2);
+      }
+      expect(new Set(street.map((look) => look.tone)).size).toBe(3);
     }
-    expect(new Set(parapets.map((look) => look.tone)).size).toBe(3);
-    for (const look of street) if (look.style === 'guardrail') expect(look.beams).toBe(1);
+  });
+
+  it('puts motorways and trunk roads behind a guardrail, a motorway\'s two beams high', () => {
+    for (const look of looks('motorway')) expect(look).toMatchObject({ style: 'guardrail', beams: 2 });
+    for (const look of looks('trunk')) expect(look).toMatchObject({ style: 'guardrail', beams: 1 });
   });
 });

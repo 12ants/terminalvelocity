@@ -295,7 +295,7 @@ export function playgroundEquipmentProps(
 
 /**
  * A bridge railing's sections (railingMeshes.ts), one breakable prop each: collided with
- * as the boxes it is drawn as, and broken into its blocks, or a guardrail's post and its
+ * as the boxes it is drawn as, and knocked off as a panel, or as a guardrail's post and its
  * beams. Named by where the section stands, like every generated batch here, so a section
  * knocked off a bridge is still lying where it fell after the street layer is rebuilt.
  */
@@ -316,8 +316,8 @@ export function railingProps(batch: RailingBatch, anchorX: number, anchorZ: numb
       colliders: own.map((part) => boxOf(part, own[0].centre)),
       kick,
     });
-    const pieces = item.look.style === 'parapet'
-      ? drawn.map((part, index) => piece(index === 0 ? 'a' : 'b', [part], { along: 0.5, up: 0.4, spin: 1 }))
+    const pieces = item.look.style === 'railing'
+      ? [piece('panel', drawn, { along: 0.5, up: 0.5, spin: 1.5 })]
       : [
         piece('post', drawn.filter((part) => part.mesh === 'world:railings:posts'), { along: 0, up: 0, spin: 0 }),
         piece('beams', drawn.filter((part) => part.mesh === 'world:railings:beams'), { along: 1, up: 0.8, spin: 2 }),

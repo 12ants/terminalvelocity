@@ -98,9 +98,9 @@ const KINDS: Record<PropKind, KindProfile> = {
   // A lightbox, mostly air behind its face, about 435kg in all, on two pillars set in the
   // pavement: sturdier than a lamp's sheared base plate, so it takes a car at about 30 km/h.
   'no-sign': { density: 160, anchorPerKg: 12, minAnchor: 10_000, friction: 0.55, restitution: 0.1 },
-  // A bridge's parapet section, concrete or a guardrail's steel, given the density it
-  // behaves as rather than what it is made of: at concrete's own a section outweighed the
-  // car and stopped it dead. Held by the floor alone, so it gives at about 24 km/h in a
+  // A bridge railing's section, tall or a guardrail's, as the box round it and so given the
+  // density it behaves as rather than steel's own, at which a section outweighed the car and
+  // stopped it dead. Held by the floor alone, so it gives at about 24 km/h in a
   // 1500kg car whatever it is made of.
   railing: { density: 600, anchorPerKg: 0, minAnchor: 10_000, friction: 0.6, restitution: 0.05 },
 };
