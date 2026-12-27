@@ -4654,7 +4654,9 @@ describe('Three.js world geometry', () => {
       });
       expect(lodRadius).toBeGreaterThan(0);
       expect(lodRadius).toBeLessThanOrEqual(128);
-    });
+      // 3,200 houses is what it takes to pass the cap: 4 s on a quiet machine, past the usual
+      // 5 s limit on GitHub's.
+    }, 30_000);
 
     it('has every skyline cell take shadows at any quality, so no wall darkens as it gets its facade', () => {
       const runWith = (options: typeof TEST_RENDER_OPTIONS) => {
