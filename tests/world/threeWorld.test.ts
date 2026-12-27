@@ -4025,6 +4025,47 @@ describe('Three.js world geometry', () => {
       expect(world.isBuilding()).toBe(true);
     });
 
+    it('has a knocked-over board stutter before it goes out, through a street rebuild too', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.replace(longStreet());
+      const [board] = world.getNoSignBoards();
+      expect(board).toBeDefined();
+      const stands = () => world.getNoSignBoards().some((other) => other.id === board.id);
+      const litAt = () => {
+        const faces = scene.getObjectByName('world:no-signs:faces') as THREE.InstancedMesh;
+        const matrix = new THREE.Matrix4();
+        for (let index = 0; index < faces.count; index += 1) {
+          faces.getMatrixAt(index, matrix);
+          if (Math.hypot(matrix.elements[12] - board.x, matrix.elements[14] - board.z) < 0.2) return faces.geometry.getAttribute('aLit').getX(index);
+        }
+        return null;
+      };
+      world.setAnimationTime(10);
+      world.propKnockedOver(board.id!);
+      const levels: Array<number | null> = [];
+      const until = (end: number) => {
+        for (let time = 10 + levels.length / 60; time < end; time += 1 / 60) {
+          world.setAnimationTime(time);
+          levels.push(litAt());
+        }
+      };
+      until(10.6);
+      expect(stands()).toBe(true);
+      world.updateStreetDetail();
+      until(11.3);
+      expect(stands()).toBe(true);
+      expect(levels.filter((level) => level! > 0.4).length).toBeGreaterThan(5);
+      expect(levels.filter((level) => level! < 0.1).length).toBeGreaterThan(5);
+
+      world.setAnimationTime(11.5);
+      expect(stands()).toBe(false);
+      expect(litAt()).toBe(0);
+      world.updateStreetDetail();
+      expect(stands()).toBe(false);
+      expect(litAt()).toBe(0);
+    });
+
     it('turns off a knocked-over lamp across bulbs, halos, rig candidates and street rebuilds', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);

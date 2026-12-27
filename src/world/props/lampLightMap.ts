@@ -22,6 +22,7 @@ import type { BusStopPlacement } from '@/world/roads/busStops';
 import type { LampPlacement, LampStyle } from './streetLights';
 import type { NeonSignPlacement } from '@/world/buildings/neonSigns';
 import type { NoSignPlacement } from './noSigns';
+import { flickerSpecForPosition, flickerSpecForSeed, lightLevel, MEAN_LIGHT, signFlicker, type FlickerSpec } from '@/world/render/lightFlicker';
 
 /**
  * Target size of one texel, in meters. A pool is LAMP_POOL_RADIUS or so across in each
@@ -143,6 +144,8 @@ export interface LampLightSource {
   r: number;
   g: number;
   b: number;
+  /** The fixture's own flicker, which its pool follows (LampLightBinding.flicker). Steady without. */
+  flicker?: FlickerSpec;
 }
 
 function linearColor(hex: number, intensity: number): { r: number; g: number; b: number } {
@@ -168,6 +171,7 @@ export function streetLampSources(lamps: readonly LampPlacement[]): LampLightSou
       radius: along,
       ...(across === along ? {} : { oval: { x: -z, z: x, across } }),
       ...color,
+      flicker: flickerSpecForPosition(lamp.x, lamp.z, 'street_light'),
     };
   });
 }
@@ -175,7 +179,10 @@ export function streetLampSources(lamps: readonly LampPlacement[]): LampLightSou
 /** A small cool pool under each shelter's tube. */
 export function shelterLightSources(stops: readonly BusStopPlacement[]): LampLightSource[] {
   const color = linearColor(SHELTER_POOL_COLOR, SHELTER_POOL_INTENSITY);
-  return stops.map((stop) => ({ x: stop.x, z: stop.z, y: stop.y ?? 0, radius: SHELTER_POOL_RADIUS, ...color }));
+  return stops.map((stop) => ({
+    x: stop.x, z: stop.z, y: stop.y ?? 0, radius: SHELTER_POOL_RADIUS, ...color,
+    flicker: flickerSpecForPosition(stop.x, stop.z, 'bus_shelter'),
+  }));
 }
 
 /** Coloured spill under each neon sign. A sign carries its own mounting height, not the
@@ -187,7 +194,10 @@ export function neonSpillSources(
   return signs.map((sign) => {
     const x = sign.x + Math.sin(sign.yaw) * NEON_SPILL_REACH;
     const z = sign.z + Math.cos(sign.yaw) * NEON_SPILL_REACH;
-    return { x, z, y: groundAt(x, z), radius: NEON_SPILL_RADIUS, ...linearColor(sign.color, NEON_SPILL_INTENSITY) };
+    return {
+      x, z, y: groundAt(x, z), radius: NEON_SPILL_RADIUS, ...linearColor(sign.color, NEON_SPILL_INTENSITY),
+      flicker: flickerSpecForSeed(sign.seed, 'neon_sign'),
+    };
   });
 }
 
@@ -200,6 +210,7 @@ export function noSignSpillSources(signs: readonly NoSignPlacement[]): LampLight
     y: sign.y ?? 0,
     radius: NO_SIGN_SPILL_RADIUS,
     ...linearColor(sign.color, NO_SIGN_SPILL_INTENSITY),
+    flicker: signFlicker(sign),
   }));
 }
 
@@ -272,6 +283,10 @@ export interface LampLightMap {
   sources: LampLightSource[];
   /** 1 while active, 0 once knocked over. */
   active: Uint8Array;
+  /** How much of its light each source gives as baked, 0..1. */
+  levels: Float32Array;
+  /** The texels each source reaches, or null outside the map. */
+  bounds: Array<TexelBounds | null>;
 }
 
 /** Lights splatted between two yields. A pool is a couple of hundred texels, so a few
@@ -321,6 +336,7 @@ function sourceTexelBounds(source: LampLightSource, rect: LampLightRect): TexelB
 
 function splatSourceInto(
   source: LampLightSource,
+  level: number,
   bounds: TexelBounds,
   data: Uint8Array,
   dominance: Uint8Array,
@@ -337,8 +353,8 @@ function splatSourceInto(
   const c1 = Math.min(bounds.c1, clipC1);
   const r0 = Math.max(bounds.r0, clipR0);
   const r1 = Math.min(bounds.r1, clipR1);
-  if (c0 > c1 || r0 > r1) return;
-  const scale = 255 / LAMP_MAP_RANGE;
+  if (c0 > c1 || r0 > r1 || level <= 0) return;
+  const scale = (255 / LAMP_MAP_RANGE) * level;
   const red = source.r * scale;
   const green = source.g * scale;
   const blue = source.b * scale;
@@ -390,14 +406,17 @@ export function* splatLampLightJob(
    * channels — what decides whose height the alpha channel carries. */
   const dominance = new Uint8Array(size * size);
   const active = new Uint8Array(sources.length).fill(1);
+  const levels = Float32Array.from(sources, ({ flicker }) => (flicker ? MEAN_LIGHT[flicker.tier] : 1));
+  const allBounds: LampLightMap['bounds'] = [];
   for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
     if (sourceIndex > 0 && sourceIndex % SOURCES_PER_YIELD === 0) yield;
     const source = sources[sourceIndex];
     const bounds = sourceTexelBounds(source, rect);
+    allBounds.push(bounds);
     if (!bounds) continue;
-    splatSourceInto(source, bounds, data, dominance, size, 0, 0, size, 1, size - 2, 1, size - 2);
+    splatSourceInto(source, levels[sourceIndex], bounds, data, dominance, size, 0, 0, size, 1, size - 2, 1, size - 2);
   }
-  return { data, rect, coverageRadius: Math.max(0, coverageRadius), sources: sources.slice(), active };
+  return { data, rect, coverageRadius: Math.max(0, coverageRadius), sources: sources.slice(), active, levels, bounds: allBounds };
 }
 
 /** The whole splat in one call, for anything outside the sliced world build. */
@@ -412,59 +431,53 @@ export function splatLampLight(
   return step.value;
 }
 
-/** The texels a change to the map wrote. */
-interface DirtyTexels {
-  c0: number;
-  c1: number;
-  r0: number;
-  r1: number;
-}
+/** How far from the player pools flicker, metres. Past it each keeps its fixture's average:
+ * a pool that far down the street is a few pixels deep. */
+export const POOL_FLICKER_REACH = 90;
+/** The flickering pools are looked at this many times a second. Each look that finds a change
+ * sends texels to a texture the GPU may still be reading, which a phone's driver can answer by
+ * copying the whole of it; no fixture but a breaking one changes faster than this. */
+const POOL_FLICKER_RATE = 20;
+/** A pool is baked again once its fixture has strayed this far from it. Over the hum of a lamp
+ * that is only old (0.08), which would otherwise redraw one lamp in seven for nothing seen. */
+const POOL_FLICKER_STEP = 0.1;
 
 /**
- * Changes every active source called `id`: to `color`, or with none out of the map. Clears
- * its own texel rectangle and re-splats it from the active sources that reach it. Leaves
- * `coverageRadius` untouched so knocking lamps down makes the street darker rather than
- * reverting it to flat night fill. Null where nothing in the map changed.
+ * Bakes the texels under single sources again, in place, after a change to one: its rectangle
+ * is cleared and laid with every active source that reaches it, so overlapping pools and the
+ * heights come out as a fresh splat has them.
  */
-function relightSource(map: LampLightMap, id: string, color: { r: number; g: number; b: number } | null): DirtyTexels | null {
-  const { rect, data, sources, active } = map;
-  let dirtyC0 = rect.size;
-  let dirtyC1 = -1;
-  let dirtyR0 = rect.size;
-  let dirtyR1 = -1;
-  for (let i = 0; i < sources.length; i += 1) {
-    if (!active[i] || sources[i].id !== id) continue;
-    if (color) {
-      const { r, g, b } = sources[i];
-      if (r === color.r && g === color.g && b === color.b) continue;
-      sources[i] = { ...sources[i], ...color };
-    } else active[i] = 0;
-    const bounds = sourceTexelBounds(sources[i], rect);
-    if (!bounds) continue;
-    if (bounds.c0 < dirtyC0) dirtyC0 = bounds.c0;
-    if (bounds.c1 > dirtyC1) dirtyC1 = bounds.c1;
-    if (bounds.r0 < dirtyR0) dirtyR0 = bounds.r0;
-    if (bounds.r1 > dirtyR1) dirtyR1 = bounds.r1;
-  }
-  if (dirtyC0 > dirtyC1 || dirtyR0 > dirtyR1) return null;
-  const width = dirtyC1 - dirtyC0 + 1;
-  const height = dirtyR1 - dirtyR0 + 1;
-  for (let row = dirtyR0; row <= dirtyR1; row += 1) {
-    const start = (row * rect.size + dirtyC0) * 4;
-    data.fill(0, start, start + width * 4);
-  }
-  const dominance = new Uint8Array(width * height);
-  for (let i = 0; i < sources.length; i += 1) {
-    if (!active[i]) continue;
-    const bounds = sourceTexelBounds(sources[i], rect);
-    if (!bounds || bounds.c1 < dirtyC0 || bounds.c0 > dirtyC1 || bounds.r1 < dirtyR0 || bounds.r0 > dirtyR1) continue;
-    splatSourceInto(
-      sources[i], bounds, data, dominance, rect.size,
-      dirtyC0, dirtyR0, width,
-      dirtyC0, dirtyC1, dirtyR0, dirtyR1,
-    );
-  }
-  return { c0: dirtyC0, c1: dirtyC1, r0: dirtyR0, r1: dirtyR1 };
+function createRelighter(map: LampLightMap): (index: number) => void {
+  const { rect, data, sources, active, levels, bounds } = map;
+  /** Who reaches into each source's rectangle, found at its first change: none ever moves. */
+  const reaching: number[][] = [];
+  let dominance = new Uint8Array(0);
+  return (index) => {
+    const own = bounds[index];
+    if (!own) return;
+    const { c0, c1, r0, r1 } = own;
+    reaching[index] ??= sources.flatMap((_, other) => {
+      const at = bounds[other];
+      return at && at.c1 >= c0 && at.c0 <= c1 && at.r1 >= r0 && at.r0 <= r1 ? [other] : [];
+    });
+    const width = c1 - c0 + 1;
+    const texels = width * (r1 - r0 + 1);
+    if (dominance.length < texels) dominance = new Uint8Array(texels);
+    else dominance.fill(0, 0, texels);
+    for (let row = r0; row <= r1; row += 1) {
+      const start = (row * rect.size + c0) * 4;
+      data.fill(0, start, start + width * 4);
+    }
+    for (const other of reaching[index]) {
+      const reach = bounds[other];
+      if (!active[other] || !reach) continue;
+      splatSourceInto(
+        sources[other], levels[other], reach, data, dominance, rect.size,
+        c0, r0, width,
+        c0, c1, r0, r1,
+      );
+    }
+  };
 }
 
 /**
@@ -478,6 +491,10 @@ export interface LampLightBinding {
   extinguish(id: string): boolean;
   /** Gives a source another colour, in place. False when it had it already. */
   recolor(id: string, color: { r: number; g: number; b: number }): boolean;
+  /** Has the pools round (x, z) follow their fixtures' flicker at `timeSeconds`, the clock
+   * the lenses go by. Leaves `coverageRadius` alone, as putting a lamp out does: where a lamp
+   * fails the street gets darker rather than going back to the flat fill. */
+  flicker(timeSeconds: number, x: number, z: number): void;
 }
 
 export function createLampLightBinding(map: LampLightMap): LampLightBinding {
@@ -498,21 +515,55 @@ export function createLampLightBinding(map: LampLightMap): LampLightBinding {
   // upload, which must be of the whole.
   let uploaded = false;
   texture.onUpdate = () => { uploaded = true; };
-  const relight = (id: string, color: { r: number; g: number; b: number } | null) => {
-    const dirty = relightSource(map, id, color);
-    if (!dirty) return false;
+  const { sources, active, levels, bounds } = map;
+  const relightAt = createRelighter(map);
+  const relight = (index: number) => {
+    const own = bounds[index];
+    if (!own) return false;
+    relightAt(index);
     if (uploaded) {
-      for (let row = dirty.r0; row <= dirty.r1; row += 1) {
-        texture.addUpdateRange((row * rect.size + dirty.c0) * 4, (dirty.c1 - dirty.c0 + 1) * 4);
+      for (let row = own.r0; row <= own.r1; row += 1) {
+        texture.addUpdateRange((row * rect.size + own.c0) * 4, (own.c1 - own.c0 + 1) * 4);
       }
     }
     texture.needsUpdate = true;
     return true;
   };
+  /** Changes every active source called `id`: to `color`, or with none out of the map. */
+  const change = (id: string, color: { r: number; g: number; b: number } | null) => {
+    let changed = false;
+    for (let index = 0; index < sources.length; index += 1) {
+      if (!active[index] || sources[index].id !== id) continue;
+      if (color) {
+        const { r, g, b } = sources[index];
+        if (r === color.r && g === color.g && b === color.b) continue;
+        sources[index] = { ...sources[index], ...color };
+      } else active[index] = 0;
+      changed = relight(index) || changed;
+    }
+    return changed;
+  };
+  const flickering = sources.flatMap(({ flicker }, index) => (flicker && bounds[index] ? [index] : []));
+  let lookedAt = NaN;
   return {
     texture,
     rect: new THREE.Vector4(rect.centerX, rect.centerZ, 1 / rect.extent, map.coverageRadius),
-    extinguish: (id) => relight(id, null),
-    recolor: relight,
+    extinguish: (id) => change(id, null),
+    recolor: change,
+    flicker(timeSeconds, x, z) {
+      const look = Math.floor(timeSeconds * POOL_FLICKER_RATE);
+      if (look === lookedAt) return;
+      lookedAt = look;
+      for (const index of flickering) {
+        const { flicker, x: atX, z: atZ } = sources[index];
+        if (!flicker || !active[index] || (flicker.tier === 0 && flicker.brokenAt === undefined)) continue;
+        const near = (atX - x) ** 2 + (atZ - z) ** 2 < POOL_FLICKER_REACH ** 2;
+        const level = near || flicker.brokenAt !== undefined ? lightLevel(flicker, timeSeconds) : MEAN_LIGHT[flicker.tier];
+        // Levels are kept in 32 bits, so one that is there already is never quite equal.
+        if (Math.abs(level - levels[index]) < (near ? POOL_FLICKER_STEP : 1e-3)) continue;
+        levels[index] = level;
+        relight(index);
+      }
+    },
   };
 }

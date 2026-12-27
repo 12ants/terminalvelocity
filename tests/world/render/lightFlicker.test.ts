@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  BREAKING_SECONDS,
+  breakingLight,
   evaluateLightFlicker,
   flickerSpecForPosition,
   flickerTierFor,
   GLSL_LIGHT_FLICKER,
+  lightLevel,
+  MEAN_LIGHT,
   packFlickerAttributes,
   spatialFlickerSeed,
   type FlickerKind,
@@ -101,5 +105,26 @@ describe('lightFlicker', () => {
   it('exports GLSL helpers matching the CPU contract', () => {
     expect(GLSL_LIGHT_FLICKER).toContain('float flickerHash(float n)');
     expect(GLSL_LIGHT_FLICKER).toContain('float lightFlicker(float timeSeconds, float seed, float tier)');
+  });
+
+  it('gives each tier the average its flicker comes to', () => {
+    for (const tier of [0, 1, 2, 3, 4] as const) {
+      let sum = 0;
+      for (let step = 0; step < 40_000; step += 1) sum += evaluateLightFlicker(step * 0.037, (step % 40) / 40, tier);
+      expect(sum / 40_000).toBeCloseTo(MEAN_LIGHT[tier], 1);
+    }
+  });
+
+  it('stutters rapidly when broken, more and more weakly, and then is out for good', () => {
+    for (const seed of [0.05, 0.3, 0.62, 0.97]) {
+      const at = Array.from({ length: 200 }, (_, step) => breakingLight((step / 200) * BREAKING_SECONDS, seed));
+      const changes = at.filter((level, step) => step > 0 && level < 0.2 !== at[step - 1] < 0.2).length;
+      expect(changes).toBeGreaterThanOrEqual(6);
+      const half = (from: number) => at.slice(from, from + 100).reduce((sum, level) => sum + level, 0);
+      expect(half(0)).toBeGreaterThan(half(100));
+      expect(breakingLight(BREAKING_SECONDS, seed)).toBe(0);
+      expect(lightLevel({ seed, tier: 0, brokenAt: 5 }, 500)).toBe(0);
+      expect(lightLevel({ seed, tier: 0 }, 500)).toBe(1);
+    }
   });
 });

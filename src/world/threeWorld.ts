@@ -108,6 +108,7 @@ import { createMastShadows, planMastShadows, type MastShadowBatch } from '@/worl
 import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
 import { createNoSigns, generateNoSigns, noSignsStillStanding, type NoSignBatch, type NoSignPlacement } from '@/world/props/noSigns';
+import { BREAKING_SECONDS, breakingLight, signFlicker } from '@/world/render/lightFlicker';
 import {
   createContactShadow, createLightShadows, lampShadowSources, MAX_LIGHT_SHADOWS, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
 } from '@/world/props/lightShadows';
@@ -897,7 +898,8 @@ export interface ThreeWorld {
   /** The committed build's vehicle signal heads still standing, which share them too. */
   getTrafficSignals(): readonly TrafficSignal[];
   /** For whatever is knocked over: takes the shade from under it and turns off every light
-   * channel of a street lamp, ad board, or traffic signal. Remembered across street rebuilds. */
+   * channel of a street lamp, ad board, or traffic signal, a board's after a last rapid
+   * stutter. Remembered across street rebuilds. */
   propKnockedOver(propId: string): void;
   getBridgeColliders(): readonly BridgeCollider[];
   /**
@@ -1995,6 +1997,10 @@ export function createThreeWorld(
   /** Ids of the props knocked over this session, kept across street rebuilds so that no lamp
    * comes back on and no shade back under where one stood. */
   const knockedOver = new Set<string>();
+  /** Of those, the lit boards whose light is still going out, and when each was hit. They stay
+   * among the lit ones until it has. */
+  const signsBreaking = new Map<string, number>();
+  const isOut = (id: string) => knockedOver.has(id) && !signsBreaking.has(id);
   let bridgeColliders: BridgeCollider[] = [];
   /** The committed build's flights of steps, stood on like the doorsteps. */
   let stairs: StairFooting | null = null;
@@ -2703,6 +2709,23 @@ export function createThreeWorld(
     lampLight.recolor(walkSpillId(signal.id), walk);
   };
 
+  /** Takes each board being broken a step further, and puts out those that are done. */
+  const breakSigns = () => {
+    for (const [id, brokenAt] of signsBreaking) {
+      const elapsed = animationTime - brokenAt;
+      if (elapsed >= BREAKING_SECONDS) {
+        signsBreaking.delete(id);
+        applyKnockedOver(id);
+        continue;
+      }
+      const board = streetBoards.find((candidate) => candidate.id === id);
+      const index = boardIndexById.get(id);
+      if (!board?.flicker || index === undefined) continue;
+      board.flicker.brokenAt = brokenAt;
+      noSigns?.setLevel(index, breakingLight(elapsed, board.seed));
+    }
+  };
+
   /** Pushes the current clock into whatever animates itself. Safe to call every frame
    * and safe to call with nothing built: both batches no-op when empty. */
   const refreshAnimation = () => {
@@ -2711,6 +2734,11 @@ export function createThreeWorld(
     for (const batch of lampCells.batches()) batch.setTime(animationTime);
     busStops?.setTime(animationTime);
     noSigns?.setTime(animationTime);
+    mastShadows?.setTime(animationTime);
+    lightShadows?.setTime(animationTime);
+    breakSigns();
+    // By day no pool shows, and what is sent of the map would be sent for nothing.
+    if ((sceneLighting?.nightFactor ?? 0) > 0) lampLight?.flicker(animationTime, anchorX, anchorZ);
     setWindTime(animationTime);
     // One uniform write per material, and there is one pair of them for the whole build.
     for (const material of waterMaterials) setWaterAnimationTime(material, animationTime);
@@ -2856,8 +2884,8 @@ export function createThreeWorld(
       mastShadows?.setDisabled(propId);
     }
     const boardIndex = boardIndexById.get(propId);
-    if (boardIndex !== undefined) {
-      noSigns?.setLit(boardIndex, false);
+    if (boardIndex !== undefined && !signsBreaking.has(propId)) {
+      noSigns?.setLevel(boardIndex, 0);
       if (streetBoards.some((board) => board.id === propId)) {
         streetBoards = streetBoards.filter((board) => board.id !== propId);
       }
@@ -6004,15 +6032,15 @@ export function createThreeWorld(
       layer.commit(signs);
       if (signs.length) {
         const boardIdOf = placedIds('no-sign');
-        const grounded = standOnGround(signs, streetGroundAt).map((sign) => ({ ...sign, id: boardIdOf(sign) }));
+        const grounded = standOnGround(signs, streetGroundAt).map((sign) => ({ ...sign, id: boardIdOf(sign), flicker: signFlicker(sign) }));
         placedNoSigns = grounded;
         street.standingBoards = signs;
-        street.boards = knockedOver.size ? grounded.filter((sign) => !knockedOver.has(sign.id)) : grounded;
+        street.boards = knockedOver.size ? grounded.filter((sign) => !isOut(sign.id)) : grounded;
         street.noSigns = createNoSigns(grounded);
         applyLodFade(street.noSigns.group, propLodFade);
         grounded.forEach((sign, index) => {
           street.boardIndexById.set(sign.id, index);
-          if (knockedOver.has(sign.id)) street.noSigns?.setLit(index, false);
+          if (isOut(sign.id)) street.noSigns?.setLevel(index, 0);
         });
         target.add(street.noSigns.group);
         street.props.push(...noSignProps(street.noSigns.group, grounded, atX, atZ));
@@ -7105,6 +7133,7 @@ export function createThreeWorld(
     propKnockedOver(propId) {
       if (knockedOver.has(propId)) return;
       knockedOver.add(propId);
+      if (boardIndexById.has(propId)) signsBreaking.set(propId, animationTime);
       applyKnockedOver(propId);
     },
     doorstepSurfaceAt(x, z, feetY) {
@@ -7165,6 +7194,7 @@ export function createThreeWorld(
       revealFade.dispose();
       queuedData = null;
       knockedOver.clear();
+      signsBreaking.clear();
       scheduler.cancel();
       sidewalksAhead?.job?.return();
       sidewalksAhead = null;
