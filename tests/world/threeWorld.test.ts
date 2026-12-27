@@ -4239,8 +4239,14 @@ describe('Three.js world geometry', () => {
           staged.traverseVisible((object) => {
             if (!(object instanceof THREE.Mesh)) return;
             shown += 1;
-            // Listed, so uploaded, and drawn not at all.
-            expect(object.geometry.drawRange.count).toBe(0);
+            // Listed wherever the camera looks, so uploaded, and drawn not at all.
+            expect(object.frustumCulled).toBe(false);
+            if (object instanceof THREE.InstancedMesh) expect(object.count).toBe(0);
+            else expect(object.geometry.drawRange.count).toBe(0);
+          });
+          // What is on screen meanwhile is all still drawn, shared geometry and all.
+          oldRoot.traverseVisible((object) => {
+            if (object instanceof THREE.Mesh) expect(object.geometry.drawRange.count).not.toBe(0);
           });
         }
         draw();
@@ -4250,9 +4256,13 @@ describe('Three.js world geometry', () => {
       // In, whole: one root, nothing left at an empty draw range.
       const roots = scene.getObjectsByProperty('name', 'world:maplibre');
       expect(roots).toHaveLength(1);
+      let culled = 0;
       roots[0].traverse((object) => {
-        if (object instanceof THREE.Mesh) expect(object.geometry.drawRange.count).not.toBe(0);
+        if (!(object instanceof THREE.Mesh)) return;
+        expect(object.geometry.drawRange.count).not.toBe(0);
+        if (object.frustumCulled) culled += 1;
       });
+      expect(culled).toBeGreaterThan(0);
       world.dispose();
     });
 

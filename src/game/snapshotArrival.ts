@@ -45,7 +45,8 @@ export function arriveNow(loaded: WorldData, settings: SnapshotSettings): Arrive
   return step.value;
 }
 
-function nextFrame(): Promise<void> {
+/** The next frame, or soon after without one. */
+export function nextFrame(): Promise<void> {
   return new Promise((resolve) => {
     let frame = 0;
     const timer = setTimeout(() => { cancelAnimationFrame(frame); resolve(); }, NO_FRAME_MS);

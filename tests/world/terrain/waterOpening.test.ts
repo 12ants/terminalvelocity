@@ -47,6 +47,14 @@ describe('waterOpeningJob', () => {
     expect(opening.covers!({ minX: 300, maxX: 600, minZ: 0, maxZ: 100 })).toBe(false);
   });
 
+  it('leaves an island that fills a cell of its own', () => {
+    const wide: WorldArea = { id: 'i', kind: 'lake', rings: [box(-512, 512, -512, 512), box(-10, 266, -10, 266)] };
+    const opening = run(waterOpeningJob([wide]))!;
+    expect(opening.contains(64, 64)).toBe(false);
+    expect(opening.covers!({ minX: 10, maxX: 100, minZ: 10, maxZ: 100 })).toBe(false);
+    expect(opening.covers!({ minX: -500, maxX: -300, minZ: -500, maxZ: -300 })).toBe(true);
+  });
+
   it('leaves no ground between the two halves a tile border cut a lake into', () => {
     const west: WorldArea = { id: 'w', kind: 'lake', rings: [box(-200, 7.123, -200, 200)], seams: [[false, true, false, false]] };
     const east: WorldArea = { id: 'e', kind: 'lake', rings: [box(7.123, 200, -200, 200)], seams: [[false, false, false, true]] };

@@ -18,6 +18,8 @@ import createClipperModule, {
   type NativePolyNode,
 } from 'js-angusj-clipper/web/wasm/clipper-wasm.js';
 
+import { answeredPaths, answeredPolygons } from './clipAnswers';
+
 export interface IntPoint {
   X: number;
   Y: number;
@@ -144,15 +146,22 @@ function clipperFor(subject: ReadonlyPaths, clip: ReadonlyPaths | null, options:
   clipper.addPaths(subjectPaths, native.PolyType.Subject, true);
   subjectPaths.delete();
   if (clip && clip.length) {
-    const clipPaths = toNative(clip);
-    clipper.addPaths(clipPaths, native.PolyType.Clip, true);
-    clipPaths.delete();
+    const clipNative = toNative(clip);
+    clipper.addPaths(clipNative, native.PolyType.Clip, true);
+    clipNative.delete();
   }
   return clipper;
 }
 
+const clipQuestion = (as: string, kind: ClipKind, options: ClipOptions) => () =>
+  [as, kind, options.subjectFill, options.clipFill, options.preserveCollinear, options.strictlySimple].join();
+
 /** `subject` clipped by `clip`, both closed, as paths. */
 export function clipToPaths(kind: ClipKind, subject: ReadonlyPaths, clip: ReadonlyPaths | null, options: ClipOptions = {}): Paths {
+  return answeredPaths(clipQuestion('paths', kind, options), [subject, clip], () => clipPaths(kind, subject, clip, options));
+}
+
+function clipPaths(kind: ClipKind, subject: ReadonlyPaths, clip: ReadonlyPaths | null, options: ClipOptions): Paths {
   const clipper = clipperFor(subject, clip, options);
   const out = new native.Paths();
   clipper.executePathsWithFillTypes(CLIP[kind], out, FILL[options.subjectFill ?? 'nonZero'], FILL[options.clipFill ?? 'nonZero']);
@@ -162,6 +171,10 @@ export function clipToPaths(kind: ClipKind, subject: ReadonlyPaths, clip: Readon
 
 /** `subject` clipped by `clip`, both closed, as outlines with their holes. */
 export function clipToExPolygons(kind: ClipKind, subject: ReadonlyPaths, clip: ReadonlyPaths | null, options: ClipOptions = {}): ExPolygon[] {
+  return answeredPolygons(clipQuestion('polygons', kind, options), [subject, clip], () => clipPolygons(kind, subject, clip, options));
+}
+
+function clipPolygons(kind: ClipKind, subject: ReadonlyPaths, clip: ReadonlyPaths | null, options: ClipOptions): ExPolygon[] {
   const clipper = clipperFor(subject, clip, options);
   const tree = new native.PolyTree();
   clipper.executePolyTreeWithFillTypes(CLIP[kind], tree, FILL[options.subjectFill ?? 'nonZero'], FILL[options.clipFill ?? 'nonZero']);
@@ -184,6 +197,11 @@ export interface OffsetOptions {
 
 /** The paths offset by `delta` (in, if negative), the result joined where it overlaps. */
 export function offsetToPaths(paths: ReadonlyPaths, delta: number, options: OffsetOptions): Paths {
+  return answeredPaths(() => ['offset', delta, options.join, options.end, options.miterLimit, options.arcTolerance].join(), [paths],
+    () => offsetPaths(paths, delta, options));
+}
+
+function offsetPaths(paths: ReadonlyPaths, delta: number, options: OffsetOptions): Paths {
   const offset = new native.ClipperOffset(options.miterLimit, options.arcTolerance);
   const input = toNative(paths);
   offset.addPaths(
@@ -200,6 +218,10 @@ export function offsetToPaths(paths: ReadonlyPaths, delta: number, options: Offs
 
 /** The paths without vertices within `distance` of the line between their neighbours. */
 export function cleanToPaths(paths: ReadonlyPaths, distance: number): Paths {
+  return answeredPaths(() => `clean,${distance}`, [paths], () => cleanedPaths(paths, distance));
+}
+
+function cleanedPaths(paths: ReadonlyPaths, distance: number): Paths {
   const inOut = toNative(paths);
   native.cleanPolygons(inOut, distance);
   return fromNative(inOut);

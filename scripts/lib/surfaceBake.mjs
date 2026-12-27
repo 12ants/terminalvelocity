@@ -62,17 +62,25 @@ export async function bakeSurfaces(load, area, center) {
   const { WORLD_ORIGIN } = await load('/src/game/worldOrigin.ts');
   const { lngLatToLocal } = await load('/src/world/geo.ts');
   const anchor = lngLatToLocal(WORLD_ORIGIN, center);
-  const { mergeSurfaceBakes } = await load('/src/world/roads/surfaceBake.ts');
+  const { mergeSurfaceBakes, openSurfaceBake } = await load('/src/world/roads/surfaceBake.ts');
+  const { recordClipAnswers } = await load('/src/world/roads/clipAnswers.ts');
   const shipped = await shippedWorld(load, area, center);
   if (!shipped) return null;
-  return mergeSurfaceBakes(BUDGET_SCALES.map((scale) => {
+  const build = (scale, bake) => {
     const world = createThreeWorld(shipped.createScene());
     world.setRenderOptions(shipped.settings);
     world.setRenderBudgetScale(scale);
+    world.setSurfaceBake(bake);
     world.setAnchor(anchor.x, anchor.z);
-    world.replace(shipped.data);
-    const bake = world.surfaceBakeFile();
+    // Its own copy of the water: the opening over it is kept by it, and would be asked for once.
+    world.replace({ ...shipped.data, water: [...shipped.data.water] });
+    const file = world.surfaceBakeFile();
     world.dispose();
-    return bake;
-  }));
+    return file;
+  };
+  const planned = mergeSurfaceBakes(BUDGET_SCALES.map((scale) => build(scale, null)));
+  // Again by what was planned, for what the clipper is asked even so.
+  const clips = {};
+  for (const scale of BUDGET_SCALES) Object.assign(clips, recordClipAnswers(() => build(scale, openSurfaceBake(planned))));
+  return { ...planned, clips };
 }

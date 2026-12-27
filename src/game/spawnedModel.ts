@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { gltfLoader } from './gltfLoaders';
 import { modelFitTransform, type RemoteModel } from '@/world/modelLibrary';
+import { disposeModel } from '@/world/render/disposeModel';
 
 /** Metres the longest side of a spawned model is scaled to — so every spawn lands inside a
  * box this big whatever its shape. Roughly a delivery van: big enough to read from the
@@ -152,12 +153,7 @@ export function loadSpawnedModel(model: RemoteModel): Promise<SpawnedModel> {
           dispose() {
             mixer?.stopAllAction();
             group.removeFromParent();
-            group.traverse((object) => {
-              if (!(object instanceof THREE.Mesh)) return;
-              object.geometry.dispose();
-              const materials = Array.isArray(object.material) ? object.material : [object.material];
-              for (const material of materials) material.dispose();
-            });
+            disposeModel(group);
           },
         });
       },

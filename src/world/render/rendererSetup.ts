@@ -7,6 +7,7 @@ import * as THREE from 'three';
 
 import { enableConservativeDepth } from './depthBias';
 import { installCloudShadow } from './cloudShadow';
+import { setKtx2Renderer } from './ktx2Textures';
 import { installMatteShading } from './matteShading';
 import { installRetroToneMapping } from './retroLook';
 import { installShadowEdgeFade } from './shadowEdgeFade';
@@ -74,7 +75,7 @@ export function createWorldRenderer(parameters: Omit<THREE.WebGLRendererParamete
   const context = canvas.getContext('webgl2', attributes) as WebGL2RenderingContext | null;
   const reversed = !!context && canReverseDepth(context);
   if (reversed) enableConservativeDepth(context);
-  return new THREE.WebGLRenderer({
+  const renderer = new THREE.WebGLRenderer({
     ...WORLD_RENDERER_PARAMS,
     ...parameters,
     canvas,
@@ -85,6 +86,8 @@ export function createWorldRenderer(parameters: Omit<THREE.WebGLRendererParamete
     reversedDepthBuffer: reversed,
     ...(context ? { context } : {}),
   });
+  setKtx2Renderer(renderer);
+  return renderer;
 }
 
 /** Whether the frame can be drawn on a reversed depth: the extension, and the half-float target

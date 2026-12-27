@@ -10,7 +10,8 @@
  */
 import { ringBounds } from '@/world/geo';
 import { polygonArea } from '@/world/orientedRect';
-import { cutPathsToBox, polygonPaths, toPolygons, type ClipPaths, type Polygon } from '@/world/roads/polygonOps';
+import { pathArea } from '@/world/roads/clipperNative';
+import { CLIP_UNITS_PER_METER, cutPathsToBox, polygonPaths, toPolygons, type ClipPaths, type Polygon } from '@/world/roads/polygonOps';
 import type { Bounds } from '@/world/spatialGrid';
 import type { WorldArea } from '@/world/types';
 import { groundCutsOf, type GroundCuts } from './groundCuts';
@@ -32,6 +33,13 @@ export function* waterOpeningFor(water: readonly WorldArea[]): Generator<void, G
   const opening = yield* waterOpeningJob(water);
   openings.set(water, opening);
   return opening;
+}
+
+/** Whether one of a cell's paths covers all of it, and none is a hole wound against it. */
+function filledByOne(paths: ClipPaths): boolean {
+  const areas = paths.map(pathArea);
+  const full = (OPENING_CELL * OPENING_CELL - FULL_SLACK) * CLIP_UNITS_PER_METER ** 2;
+  return areas.some((area) => Math.abs(area) >= full) && areas.every((area) => area * areas[0] > 0);
 }
 
 export function* waterOpeningJob(water: readonly WorldArea[]): Generator<void, GroundCuts | null, void> {
@@ -61,10 +69,12 @@ export function* waterOpeningJob(water: readonly WorldArea[]): Generator<void, G
   const full = new Set<string>();
   let done = 0;
   for (const [key, { box, paths }] of cells) {
-    // Joined: the copies two tiles carry of one lake overlap or touch.
-    const joined = toPolygons(paths);
+    // Joined: the copies two tiles carry of one lake overlap or touch. Not asked where one of
+    // them fills the cell alone, as out on open water, which most cells are.
+    const filled = filledByOne(paths);
+    const joined = filled ? [] : toPolygons(paths);
     const area = joined.reduce((sum, { outer, holes }) => sum + polygonArea(outer) - holes.reduce((taken, hole) => taken + polygonArea(hole), 0), 0);
-    if (area >= OPENING_CELL * OPENING_CELL - FULL_SLACK) {
+    if (filled || area >= OPENING_CELL * OPENING_CELL - FULL_SLACK) {
       full.add(key);
       polygons.push({
         outer: [{ x: box.minX, z: box.minZ }, { x: box.maxX, z: box.minZ }, { x: box.maxX, z: box.maxZ }, { x: box.minX, z: box.maxZ }],

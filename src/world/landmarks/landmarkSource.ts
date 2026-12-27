@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { ChunkKey, LngLat } from '@/world/types';
+import { disposeModel } from '@/world/render/disposeModel';
 import {
   LANDMARK_TILE_ZOOM,
   parseLandmarkScene,
@@ -105,20 +106,7 @@ function createLandmarkGltfLoader(): GLTFLoader {
 
 /** Disposes all GPU resources owned by a list of parsed LandmarkRecords. */
 export function disposeLandmarkRecords(records: readonly LandmarkRecord[]): void {
-  for (const record of records) {
-    record.group.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      obj.geometry.dispose();
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const mat of mats) {
-        if (!mat) continue;
-        for (const value of Object.values(mat)) {
-          if (value instanceof THREE.Texture) value.dispose();
-        }
-        mat.dispose();
-      }
-    });
-  }
+  for (const record of records) disposeModel(record.group);
 }
 
 async function fetchDirectTile(

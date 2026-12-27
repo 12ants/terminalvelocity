@@ -20,6 +20,7 @@ import { planSquareFields, type SquareFields } from '@/world/roads/squarePaving'
 import { buildSidewalkIndexJob, KERB_HEIGHT, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
 import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
+import { setClipAnswers } from '@/world/roads/clipAnswers';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
 import { cuttingWalksJob } from '@/world/roads/cuttingWalks';
@@ -852,6 +853,8 @@ export interface ThreeWorld {
   /** Skyline cells in range still waiting to be built or rebuilt. They are built in
    * whatever is left of `pump`'s budget once nothing else is building. */
   skylinePending(): number;
+  /** Whether lamp or tree cells are still to be built (benchmarks compare finished worlds). */
+  propCellsPending(): boolean;
   /**
    * Pushes the current time-of-day lighting into every custom ShaderMaterial this world
    * owns (facades, roads). Those shaders can't be reached by Three's own light uniforms,
@@ -6557,17 +6560,26 @@ export function createThreeWorld(
    * Three uploads a mesh as it lists it for a frame, before it draws, and draws nothing
    * of a geometry whose draw range is empty. So the staged root stands in the scene with
    * every draw range emptied and every mesh hidden, and a few megabytes' worth of its
-   * meshes are shown each frame: listed, uploaded, not drawn. A mesh out of the camera's
-   * view is not listed, and goes up when it is first drawn, as before.
+   * meshes are shown each frame: listed, uploaded, not drawn. Those out of the camera's view
+   * are listed too, or the first turn of the head sent all of what lay behind in one frame.
+   *
+   * A row of instances is counted as none instead of emptying its geometry, which the rows on
+   * screen may share: the lamps of the layer this one replaces would go out while it uploads.
+   * What else shares with the screen is up already.
    *
    * Only while frames are being drawn: under the loading curtain, in Node and in the
    * tests none are, and after UPLOAD_PATIENCE pumps without one it stops waiting.
    */
   function* uploadStagedJob(target: THREE.Object3D): Generator<void, void, void> {
     const meshes: Array<THREE.Mesh | THREE.Line | THREE.Points> = [];
+    const onScreen = new Set<THREE.BufferGeometry>();
+    scene.traverse((object) => {
+      if ((object as THREE.Mesh).geometry) onScreen.add((object as THREE.Mesh).geometry);
+    });
     target.traverseVisible((object) => {
       if ((object as THREE.Mesh).isMesh || (object as THREE.Line).isLine || (object as THREE.Points).isPoints) {
-        meshes.push(object as THREE.Mesh);
+        const mesh = object as THREE.Mesh;
+        if ((mesh as Partial<THREE.InstancedMesh>).isInstancedMesh || !onScreen.has(mesh.geometry)) meshes.push(mesh);
       }
     });
     if (!meshes.length) return;
@@ -6603,9 +6615,15 @@ export function createThreeWorld(
       batchBytes += bytes;
     }
     const ranges = new Map<THREE.BufferGeometry, number>();
+    const counts = new Map<THREE.InstancedMesh, number>();
+    const culled = new Set(meshes.filter((mesh) => mesh.frustumCulled));
     for (const mesh of meshes) {
       mesh.visible = false;
-      if (!ranges.has(mesh.geometry)) {
+      mesh.frustumCulled = false;
+      if ((mesh as Partial<THREE.InstancedMesh>).isInstancedMesh) {
+        counts.set(mesh as THREE.InstancedMesh, (mesh as THREE.InstancedMesh).count);
+        (mesh as THREE.InstancedMesh).count = 0;
+      } else if (!ranges.has(mesh.geometry)) {
         ranges.set(mesh.geometry, mesh.geometry.drawRange.count);
         mesh.geometry.drawRange.count = 0;
       }
@@ -6613,7 +6631,17 @@ export function createThreeWorld(
     scene.add(target);
     try {
       for (const batch of batches) {
-        for (const mesh of batch) mesh.visible = true;
+        for (const mesh of batch) {
+          // Measured now as well, or the frame it goes in measures all of them. A row by its
+          // full count: anything that had asked meanwhile was told it is empty.
+          const count = counts.get(mesh as THREE.InstancedMesh);
+          if (count !== undefined) {
+            (mesh as THREE.InstancedMesh).count = count;
+            (mesh as THREE.InstancedMesh).computeBoundingSphere();
+            (mesh as THREE.InstancedMesh).count = 0;
+          } else if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+          mesh.visible = true;
+        }
         const seen = framesDrawn;
         for (let waited = 0; framesDrawn === seen && waited < UPLOAD_PATIENCE; waited += 1) {
           scheduler.endPump();
@@ -6626,6 +6654,8 @@ export function createThreeWorld(
     } finally {
       scene.remove(target);
       for (const mesh of meshes) mesh.visible = true;
+      for (const mesh of culled) mesh.frustumCulled = true;
+      for (const [mesh, count] of counts) mesh.count = count;
       for (const [geometry, count] of ranges) geometry.drawRange.count = count;
     }
   }
@@ -6910,6 +6940,7 @@ export function createThreeWorld(
     try {
       yield* buildStreetInto(street, context);
       yield* warmShadersJob([...street.target.children]);
+      yield* uploadStagedJob(street.target);
       // A newer snapshot cancels this job when it starts, so this is a guard, not a path.
       if (streetContext !== context) return;
       const boards = signBoards;
@@ -6958,6 +6989,7 @@ export function createThreeWorld(
         radius: near.radius,
       });
       yield* warmShadersJob([layer]);
+      yield* uploadStagedJob(layer);
       if (currentData) {
         yield* ensureSkylineFor(currentData, near);
         yield* ensureBuildingShadowsFor(currentData, near);
@@ -7054,6 +7086,8 @@ export function createThreeWorld(
       }
       queuedData = null;
       currentData = data;
+      // Another place's questions would only be hashed for nothing.
+      if (surfaceBake?.clips && surfaceBake.areaId !== data.areaId) setClipAnswers(null);
       skylinePlanned = false;
       startRebuildAll(data, rebuild, `new ${data.source} snapshot`);
       if (!rebuild?.incremental) {
@@ -7157,7 +7191,7 @@ export function createThreeWorld(
       effective = resolveEffectiveRenderQuality(options, budgetScale);
       syncPropLodFade();
       grass.setSize(options.grassSize);
-  grass.setEnabled(effective.grassBlades);
+      grass.setEnabled(effective.grassBlades);
       effectiveVersion += 1;
       // The ground a cell stands on follows the terrain settings: every built cell is
       // stale, though each stays up until it is rebuilt.
@@ -7176,6 +7210,7 @@ export function createThreeWorld(
     },
     setSurfaceBake(bake) {
       surfaceBake = bake;
+      setClipAnswers(bake?.clips ?? null);
     },
     surfaceBakeFile() {
       const levels = currentData && landuseLevelsCache.get(currentData);
@@ -7374,11 +7409,15 @@ export function createThreeWorld(
       note('render', () => `render budget ${clamped.toFixed(2)}: building distance ${effective.buildingDistance} m, `
         + `near ${effective.nearBuildingDistance} m, facade cap ${effective.facadeInstances}, trees ${effective.treeInstances}`);
     },
+    propCellsPending() {
+      return Boolean(lampCells.pending() || treeCells.pending() || farTreeCells.pending());
+    },
     skylinePending() {
       if (skylineNeedsPlan()) planSkyline();
       return missingSkylineQueue.length + skylineQueue.length;
     },
     dispose() {
+      if (surfaceBake?.clips) setClipAnswers(null);
       silhouettes.dispose();
       contactShadow.group.removeFromParent();
       for (const child of contactShadow.group.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {

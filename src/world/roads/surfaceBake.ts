@@ -16,6 +16,7 @@
  * Pure: no three.js, no fetching (providers/surfaceBakeSource.ts).
  */
 import type { LocalPoint, WorldArea, WorldData } from '@/world/types';
+import type { ClipAnswers } from './clipAnswers';
 import type { IntPoint } from './clipperNative';
 import type { KerbDrop } from './kerbDrops';
 import type { Polygon } from './polygonOps';
@@ -45,6 +46,8 @@ export interface SurfaceBakeFile {
   doorPaving: { ways: SurfaceWay[]; plans: Array<{ key: string; ways: number[] }> };
   /** By the area file's own order of its parks; -1 for one without a level. */
   landuse: { areaId: string; levels: number[] } | null;
+  /** What a build that goes by all of the above still asks the clipper. */
+  clips?: ClipAnswers;
 }
 
 /** Everything a tile is drawn from. Without its closed carriageway, half the file again:
@@ -60,6 +63,10 @@ export interface BakedTileShapes {
 
 /** What a build asks of a bake. */
 export interface SurfaceBake {
+  /** The area it was planned from. */
+  areaId: string | null;
+  /** For clipAnswers.ts. */
+  clips: ClipAnswers | null;
   tile(key: string, signature: number): BakedTileShapes | null;
   doorPaving(key: string): SurfaceWay[] | null;
   landuseLevels(data: WorldData): Map<WorldArea, number> | null;
@@ -149,6 +156,8 @@ export function openSurfaceBake(file: SurfaceBakeFile): SurfaceBake {
   const idOf = (key: string, signature: number) => `${key}:${signature}`;
   const tiles = new Map(file.tiles.map((tile) => [idOf(tile.key, tile.signature), tile]));
   return {
+    areaId: file.landuse?.areaId ?? null,
+    clips: file.clips ?? null,
     tile(key, signature) {
       const tile = tiles.get(idOf(key, signature));
       if (!tile) return null;

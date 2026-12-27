@@ -182,8 +182,11 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   9 to about 100 at 128 m cells, so they are 256 m cells since the same day
   (`logs/2026-12-13-fewer-draw-calls.md`); check on a hardware capture that per-cell culling
   pays for what is left.
-- **The GPU upload of a swapped-in world is one frame.** The build is sliced, but its
-  geometry reaches the GPU on the first frame that draws it.
+- ~~**The GPU upload of a swapped-in world is one frame.**~~ Done 2026-12-27 for the street and
+  building layers as well ([log](../logs/2026-12-27-less-at-once-and-less-in-memory.md)), up to 4 MB a frame.
+- **`bufferSubData: srcOffset + length too large`** is warned of two or three times after a
+  library car is spawned (seen 2026-12-27, also before that day's changes): some update range
+  reaches past its array. Not looked into.
 - **Two programs still link after the curtain**: the boxman's and the shadow depth
   material's, 1.2-3.3s each under SwiftShader on a first visit (seen 2026-11-01 by logging
   links in the page). The shader warm-up world has no boxman and draws no shadow pass.

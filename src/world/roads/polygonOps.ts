@@ -11,6 +11,7 @@
  * `ClipPaths` is what the operations hand each other. It is deliberately opaque: rings in
  * no particular order, holes wound against their outlines. `toPolygons` is the way out.
  */
+import { answeredPolygons } from './clipAnswers';
 import {
   cleanToPaths,
   clipToExPolygons,
@@ -43,6 +44,8 @@ export type ClipPaths = ReadonlyArray<ReadonlyArray<IntPoint>>;
 
 /** Clipper units per metre. */
 const SCALE = 100;
+/** For who measures ClipPaths themselves. */
+export const CLIP_UNITS_PER_METER = SCALE;
 
 /** How far a rounded corner's chords may stand off the true arc, in clipper units. Five
  * centimetres draws a 3m kerb radius as 17 chords a turn: round from a driver's seat, and
@@ -204,9 +207,11 @@ export function fillSmallHoles(paths: ClipPaths, small: SmallHole): ClipPaths {
  */
 export function toPolygons(paths: ClipPaths, box?: Box): Polygon[] {
   if (paths.length === 0) return [];
-  const cleaned = cleanToPaths(paths, CLEAN_DISTANCE);
+  const clip = box ? boxPath(box) : null;
   const polygons: Polygon[] = [];
-  treePolygons(box ? clipToExPolygons('intersection', cleaned, boxPath(box)) : clipToExPolygons('union', cleaned, null), polygons);
+  // Filed as one: the cleaned paths in between are as long as the answer.
+  treePolygons(answeredPolygons(() => `cleaned,${CLEAN_DISTANCE}`, [paths, clip], () => (
+    clipToExPolygons(clip ? 'intersection' : 'union', cleanToPaths(paths, CLEAN_DISTANCE), clip))), polygons);
   return polygons;
 }
 
