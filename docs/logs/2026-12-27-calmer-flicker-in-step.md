@@ -44,7 +44,12 @@ Lit boards: poster 1.6 to 0.72, glow 0.85 to 0.32, pool 0.8 to 0.36, real light 
 
 ## Verification
 
-CHECKS_HERE
+```
+eslint                      # 0 errors, 476 warnings
+tsc --noEmit                # clean
+vitest                      # 479 files, 5284 passed, 3 skipped
+playwright --grep @lean     # 13 passed, in two shards
+```
 
 ## Follow-ups
 
