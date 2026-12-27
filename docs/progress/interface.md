@@ -3,8 +3,8 @@
 Part of the [progress folder](README.md).
 
 - The GPS (2026-12-27, once found; Y or a press on it; `game/gps/`, `HudGps`, `GpsPanel`) is a
-  small map on screen, the way the player faces up, with the way along the streets in amber to an
-  objective, a place looked for, or a point chosen on the map.
+  round, see-through map in the menus' black and white, the way the player faces up. The way along
+  the streets is its bright line, to an objective, a place looked for, or a point on the map.
 - "Look for" (2026-12-25, J or the menu's button; `LookForPanel`, `useLookFor`,
   `game/lookFor.ts`, `world/providers/poiSearch.ts`): pick one of 14 types of place, gas
   stations first, and get the eight nearest within 4 km, read from the map tiles rather than
