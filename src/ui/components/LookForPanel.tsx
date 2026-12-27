@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { LOOK_FOR, LOOK_FOR_TYPES } from '@/game/lookFor';
 import { distanceWords } from '@/game/placeTags';
 import { Icon } from '@/ui/components/Icon';
+import { LandmarkSearch } from '@/ui/components/LandmarkSearch';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 import type { LookForState } from '@/ui/hooks/useLookFor';
 import { SEARCH_RADIUS } from '@/world/providers/poiSearch';
@@ -15,45 +16,15 @@ function statusLine({ type, places, phase }: LookForState): string | null {
   return `None within ${SEARCH_RADIUS / 1000} km`;
 }
 
-/** Choosing a type of place to look for, and then, in its place, one of the nearest of them:
- * with both up at once, a phone showed the types and left what was found out of sight. */
-export function LookForPanel({ look, onClose }: { look: LookForState; onClose: () => void }) {
-  const panelRef = useRef<HTMLElement>(null);
-  useDialogFocus(panelRef, onClose, true);
+/** The nearest of the type looked for, each a button that leads there. */
+function PlaceList({ look, onClose }: { look: LookForState; onClose: () => void }) {
   const { type, places, pickedId } = look;
   const status = statusLine(look);
-  const [choosing, setChoosing] = useState(type === null);
-  const listed = type !== null && !choosing;
+  if (!type) return null;
   return (
-    <section ref={panelRef} className="world-panel look-for-panel" data-game-panel tabIndex={-1} role="dialog" aria-label="Look for">
-      <div className="panel-heading">
-        <h2>{listed ? LOOK_FOR[type].label : 'Look for'}</h2>
-        <button type="button" onClick={onClose} aria-label="Close look for"><Icon name="close" size={18} /></button>
-      </div>
-      {listed ? (
-        <button type="button" className="look-for-back" onClick={() => setChoosing(true)}>
-          <Icon name="chevron" size={13} />All types
-        </button>
-      ) : (
-        <div className="look-for-types" role="group" aria-label="Types of place">
-          {LOOK_FOR_TYPES.map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={type === value}
-              onClick={() => {
-                // The one already looked for goes back to its list, with nothing lost.
-                if (type !== value) look.choose(value);
-                setChoosing(false);
-              }}
-            >
-              {LOOK_FOR[value].label}
-            </button>
-          ))}
-        </div>
-      )}
-      <div aria-live="polite">{listed && status ? <p className="look-for-status">{status}</p> : null}</div>
-      {listed && places.length ? (
+    <>
+      <div aria-live="polite">{status ? <p className="look-for-status">{status}</p> : null}</div>
+      {places.length ? (
         <ul className="look-for-places" aria-label={`Nearest: ${LOOK_FOR[type].label}`}>
           {places.map((place) => (
             <li key={place.id}>
@@ -76,6 +47,58 @@ export function LookForPanel({ look, onClose }: { look: LookForState; onClose: (
           ))}
         </ul>
       ) : null}
+    </>
+  );
+}
+
+/** Choosing a type of place to look for, and then, in its place, one of the nearest of them:
+ * with both up at once, a phone showed the types and left what was found out of sight. */
+export function LookForPanel({ look, onClose }: { look: LookForState; onClose: () => void }) {
+  const panelRef = useRef<HTMLElement>(null);
+  useDialogFocus(panelRef, onClose, true);
+  const { type } = look;
+  const [choosing, setChoosing] = useState(type === null);
+  const listed = type !== null && !choosing;
+  return (
+    <section ref={panelRef} className="world-panel look-for-panel" data-game-panel tabIndex={-1} role="dialog" aria-label="Look for">
+      <div className="panel-heading">
+        <h2>{listed ? LOOK_FOR[type].label : 'Look for'}</h2>
+        <button type="button" onClick={onClose} aria-label="Close look for"><Icon name="close" size={18} /></button>
+      </div>
+      {listed ? (
+        <button type="button" className="look-for-back" onClick={() => setChoosing(true)}>
+          <Icon name="chevron" size={13} />All types
+        </button>
+      ) : null}
+      {/* Over the types and over the landmarks: a name typed among the hotels finds none. */}
+      {listed && type !== 'landmark' ? <PlaceList look={look} onClose={onClose} /> : (
+        <LandmarkSearch
+          getHere={look.getHere}
+          onPick={(landmark) => {
+            look.pickLandmark(landmark);
+            onClose();
+          }}
+        >
+          {listed ? <PlaceList look={look} onClose={onClose} /> : (
+            <div className="look-for-types" role="group" aria-label="Types of place">
+              {LOOK_FOR_TYPES.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={type === value}
+                  onClick={() => {
+                    // The one already looked for goes back to its list, with nothing lost.
+                    if (type !== value) look.choose(value);
+                    setChoosing(false);
+                  }}
+                >
+                  {LOOK_FOR[value].label}
+                </button>
+              ))}
+            </div>
+          )}
+        </LandmarkSearch>
+      )}
     </section>
   );
 }

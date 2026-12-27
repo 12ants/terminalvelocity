@@ -99,8 +99,8 @@ function ringArea(ring: readonly LocalPoint[]): number {
 }
 
 /** The named places the map puts inside a footprint, once each. */
-function placesInside(building: WorldBuilding, labels: readonly WorldLabel[]): WorldLabel[] {
-  const outer = building.rings[0];
+function placesInside(rings: WorldBuilding['rings'], labels: readonly WorldLabel[]): WorldLabel[] {
+  const outer = rings[0];
   if (!outer) return [];
   const box = ringBounds(outer);
   const seen = new Set<string>();
@@ -108,20 +108,55 @@ function placesInside(building: WorldBuilding, labels: readonly WorldLabel[]): W
     if (label.category !== 'POI') return false;
     const { x, z } = label.point;
     if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) return false;
-    if (seen.has(label.text) || !pointInFootprint(label.point, building.rings)) return false;
+    if (seen.has(label.text) || !pointInFootprint(label.point, rings)) return false;
     seen.add(label.text);
     return true;
   });
 }
 
+/** The kind of building a place in it makes it. */
+const kindOf = (label: WorldLabel): string | null =>
+  (label.detail && label.detail !== 'place' ? PLACE_CLASSES[label.detail] ?? readable(label.detail) : null);
+
+/** The place a building goes by, of those in it. */
+const namingPlace = (inside: readonly WorldLabel[]): WorldLabel | null =>
+  inside.find((label) => BUILDING_NAMING_CLASSES.has(label.detail ?? '')) ?? (inside.length === 1 ? inside[0] : null);
+
+function insideFact(inside: readonly WorldLabel[], named: string | undefined): InspectionDetails['facts'] {
+  const others = inside.map((label) => label.text).filter((text) => text !== named);
+  if (!others.length) return [];
+  const more = others.length - NAMES_LISTED;
+  return [{ label: 'Inside', value: others.slice(0, NAMES_LISTED).join(', ') + (more > 0 ? ` and ${more} more` : '') }];
+}
+
+/**
+ * A landmark's own model stands where the map's buildings do, which are not drawn. It goes by
+ * what is written down of it (landmarks/landmarkPlaces.ts); one that is not listed, as in any
+ * city but Stockholm, by the place the map has in it.
+ */
+function describeLandmark(record: WorldInspectionRecord, point: LocalPoint, world: InspectedWorld | null): InspectionDetails {
+  const { name, kind, height, built, architect, also } = record.properties;
+  const seen = new Set<string>();
+  const inside = world ? (record.rings ?? []).flatMap((ring) => placesInside([ring], namesOf(world)))
+    .filter((label) => !seen.has(label.text) && seen.add(label.text)) : [];
+  const found = name ? null : namingPlace(inside);
+  const title = name ? String(name) : found?.text ?? 'Landmark';
+  const what = kind ? String(kind) : (found && kindOf(found)) ?? 'Landmark';
+  const street = world && resolveCurrentStreet(point, world.roads, namesOf(world), STREET_BESIDE);
+  const facts: InspectionDetails['facts'] = [];
+  if (built) facts.push({ label: 'Built', value: String(built) });
+  if (architect) facts.push({ label: 'Architect', value: String(architect) });
+  facts.push({ label: 'Height', value: metres(Number(height)) });
+  if (also) facts.push({ label: 'Also called', value: String(also) });
+  return { title, subtitle: street ? `${what} by ${street}` : what === title ? null : what, facts: [...facts, ...insideFact(inside, title)] };
+}
+
 function describeBuilding(building: WorldBuilding, point: LocalPoint, world: InspectedWorld): InspectionDetails {
-  const inside = placesInside(building, namesOf(world));
-  const named = inside.find((label) => BUILDING_NAMING_CLASSES.has(label.detail ?? ''))
-    ?? (inside.length === 1 ? inside[0] : null);
+  const inside = placesInside(building.rings, namesOf(world));
+  const named = namingPlace(inside);
   const appearance = building.appearance;
   const use = appearance?.buildingUse ?? appearance?.buildingKind;
-  const kind = named?.detail && named.detail !== 'place' ? PLACE_CLASSES[named.detail] ?? readable(named.detail)
-    : use && use !== 'yes' ? readable(use) : 'Building';
+  const kind = (named && kindOf(named)) ?? (use && use !== 'yes' ? readable(use) : 'Building');
   const street = resolveCurrentStreet(point, world.roads, namesOf(world), STREET_BESIDE);
   const address = street && appearance?.houseNumber ? `${street} ${appearance.houseNumber}` : street;
   const place = address ? `${kind} on ${address}` : kind;
@@ -135,11 +170,7 @@ function describeBuilding(building: WorldBuilding, point: LocalPoint, world: Ins
   const area = building.rings.reduce((sum, ring, index) => sum + (index ? -1 : 1) * ringArea(ring), 0);
   if (area >= 1) facts.push({ label: 'Footprint', value: `${Math.round(area).toLocaleString('en-GB')} m²` });
   if (appearance?.material) facts.push({ label: 'Walls', value: readable(appearance.material) });
-  const others = inside.filter((label) => label !== named).map((label) => label.text);
-  if (others.length) {
-    const more = others.length - NAMES_LISTED;
-    facts.push({ label: 'Inside', value: others.slice(0, NAMES_LISTED).join(', ') + (more > 0 ? ` and ${more} more` : '') });
-  }
+  facts.push(...insideFact(inside, named?.text));
   return { title: named?.text ?? place, subtitle: named ? place : null, facts };
 }
 
@@ -227,6 +258,7 @@ export function describeInspection(
       if (road) return describeRoad(road, point, world);
     }
   }
+  if (record.category === 'landmark') return describeLandmark(record, point, world);
   if (record.category === 'building' || record.category === 'roof') return { title: 'Building', subtitle: null, facts: [] };
 
   const near = world && record.category !== 'vehicle' && record.category !== 'player'

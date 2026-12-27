@@ -4,6 +4,7 @@
  * on the main thread and the ground worker is posted the answer (groundProtocol.ts): the
  * grading it runs then carries none of the renderer with it.
  */
+import type { LandmarkRect } from '@/world/landmarks/landmarkPlaces';
 import type { WorldRoad } from '@/world/types';
 import { getRoadFamily, getRoadStyleKey } from '@/world/roads/roadStyle';
 import type { WorldElevation } from './elevation';
@@ -37,15 +38,12 @@ export function gradingStreets(roads: readonly GradedRoad[]): GradingStreet[] {
   return streets;
 }
 
-function* gradeElevationUnderRoadsJob(
+export function gradeElevationUnderRoads(
   elevation: WorldElevation,
   roads: readonly GradedRoad[],
-): Generator<void, WorldElevation, void> {
-  return yield* gradeElevationUnderStreetsJob(elevation, gradingStreets(roads));
-}
-
-export function gradeElevationUnderRoads(elevation: WorldElevation, roads: readonly GradedRoad[]): WorldElevation {
-  const job = gradeElevationUnderRoadsJob(elevation, roads);
+  landmarks: readonly LandmarkRect[] = [],
+): WorldElevation {
+  const job = gradeElevationUnderStreetsJob(elevation, gradingStreets(roads), landmarks);
   let step = job.next();
   while (!step.done) step = job.next();
   return step.value;

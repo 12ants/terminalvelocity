@@ -6,6 +6,8 @@
  * stretch at a time, so a cancel or a later snapshot's tiles are read between stretches
  * rather than after a whole grading.
  */
+import { landmarkRectsIn } from '@/world/landmarks/landmarkGround';
+import type { LandmarkRect } from '@/world/landmarks/landmarkPlaces';
 import { gradeElevationUnderStreetsJob } from '@/world/terrain/roadGrading';
 import type { WorldElevation } from '@/world/terrain/elevation';
 import { canDecodeElevation, loadWorldElevation, sliceRunner, type SliceRunner } from './elevationSource';
@@ -27,6 +29,7 @@ const GROUND_LOAD_TTL_MS = 5 * 60_000;
 interface Load {
   controller: AbortController;
   elevation: Promise<WorldElevation | undefined>;
+  landmarks: LandmarkRect[];
   startedAt: number;
 }
 
@@ -67,8 +70,8 @@ export function createGroundWorkerHandler(
       }
       const elevation = await load.elevation;
       if (signal.aborted) return;
-      const graded = elevation && streets
-        ? await run(gradeElevationUnderStreetsJob(elevation, unpackStreets(streets)), signal)
+      const graded = elevation
+        ? await run(gradeElevationUnderStreetsJob(elevation, streets ? unpackStreets(streets) : [], load.landmarks), signal)
         : elevation;
       const response: GroundResponse = { id, ok: true, elevation: graded ?? null };
       post(response, elevationTransfers(response.elevation));
@@ -89,7 +92,7 @@ export function createGroundWorkerHandler(
         // A load that fails is a snapshot with no ground, as on the main thread; an abort is
         // only ever this worker's own, for a load nobody will answer.
         .catch(() => undefined);
-      loads.set(message.id, { controller, elevation, startedAt: now });
+      loads.set(message.id, { controller, elevation, landmarks: landmarkRectsIn(message.origin, message.bounds), startedAt: now });
       return;
     }
     const load = loads.get(message.id);
