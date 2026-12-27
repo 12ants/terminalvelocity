@@ -88,7 +88,7 @@ const PATH_CLOSE_RADIUS = 1;
  * mouth rather than in a round end out over it (surfaceWays.ts' passageMouths). `walk` draws
  * nothing either: it is a zebra crossing's walking line, where the kerb comes down to the
  * road (kerbDrops.ts). */
-export type SurfaceLayer = 'carriageway' | 'cobble' | 'paved' | 'gravel' | 'cut' | 'mouth' | 'walk' | 'narrow' | 'ramp';
+export type SurfaceLayer = 'carriageway' | 'cobble' | 'paved' | 'gravel' | 'cut' | 'mouth' | 'walk' | 'ramp';
 
 /** One way, or one stretch of one, as the planner sees it. */
 export interface SurfaceWay {
@@ -441,12 +441,6 @@ function* tileShapesJob(runs: readonly SurfaceWay[], box: Box): Generator<void, 
   const mouths = ofLayer(runs, 'mouth');
   if (mouths.length && closedCarriageway.length) {
     closedCarriageway = differencePaths(closedCarriageway, mouths.flatMap((run) => bufferPolylines([run.points], run.halfWidth, 'butt')));
-    yield;
-  }
-  // After the closing, which would fill a wedge this thin along a kerb straight back in.
-  const narrows = ofLayer(runs, 'narrow');
-  if (narrows.length && closedCarriageway.length) {
-    closedCarriageway = differencePaths(closedCarriageway, widened(narrows, (run) => run.halfWidth));
     yield;
   }
   const carriageway = toPolygons(closedCarriageway, box);

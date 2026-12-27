@@ -165,10 +165,12 @@ const LINK_STEP = 4;
 const CELL = 16;
 /** A slab thinner than this has no walls worth drawing. */
 const MIN_THICKNESS = 1e-3;
-/** How far in from a deck's edge its sidewalk reaches: a Stockholm street bridge's, inside
- * the parapet. The ground's pavement (pavements.ts) is two to four times as wide; on a
- * deck that width is carriageway. */
-export const DECK_SIDEWALK = 1.6;
+/** How wide a deck's sidewalk is, metres: a Stockholm street bridge's, inside the railing. The
+ * ground's pavement (pavements.ts) is two to four times as wide. It lies beside the lanes, as
+ * the ground's does, and the deck is that much wider for it: taken off the lanes until
+ * 2026-12-27, the kerb had to come in by its width at the foot of every ramp, and the pavement
+ * began metres late, at a slant, or as a square stub in the road. */
+export const DECK_SIDEWALK = 2;
 /** A footway mapped on its own deck within this of a street deck's edge is that street's
  * sidewalk there, and the deck gets none of its own. */
 const FOOTWAY_BESIDE = 3;
@@ -202,9 +204,8 @@ const INSIDE_SHARE = 0.25;
  * no more than this (a cosine). */
 const CARRIES_ON = 0.75;
 const CARRIES_ON_TURN = 0.7;
-/** How far along a deck the kerb of a sidewalk that begins part way along takes to come in
- * from the edge to its own line, metres: as a street's does (deckKerbs.ts). Begun square, it
- * was the end of a slab standing across the lane. */
+/** How far along a deck a sidewalk that begins part way along takes to come out from the kerb
+ * to its whole width, metres. Begun square, it was the end of a slab beside the lane. */
 const SIDEWALK_TAPER = 9;
 /** A sidewalk starting this near the end of its stretch starts with it, metres: what comes
  * before, the ground's pavement or the next deck's, carries it on. */
@@ -212,13 +213,14 @@ const TAPER_CLEAR = 1.2;
 
 /**
  * What is cut off `paved`, a deck's sidewalks along `walkways`, where one begins or ends part
- * way: a wedge from the deck's edge there to the kerb's own line SIDEWALK_TAPER on. Read off
+ * way: a wedge from the kerb there to the sidewalk's back edge SIDEWALK_TAPER on. Read off
  * the sidewalk as cut, so it holds whatever stopped it there: a fork's nose, another deck
- * alongside, a footway joining.
+ * alongside, a footway joining. Not where it begins at `onPavement`, the ground's own: that is
+ * where one walks onto it, and a wedge there led the railing across the way.
  */
 function sidewalkTapers(
   walkways: ReadonlyArray<{ line: readonly LocalPoint[]; halfWidth: number }>, paved: readonly Polygon[],
-  byEdge: (x: number, z: number) => boolean,
+  byEdge: (x: number, z: number) => boolean, onPavement: (x: number, z: number) => boolean,
 ): LocalPoint[][] {
   const out: LocalPoint[][] = [];
   if (!paved.length) return out;
@@ -242,7 +244,7 @@ function sidewalkTapers(
         return { x: x + dz * side * across, z: z - dx * side * across };
       };
       const on = steps.map((_, index) => {
-        const { x, z } = at(index, halfWidth - DECK_SIDEWALK / 2);
+        const { x, z } = at(index, halfWidth + DECK_SIDEWALK / 2);
         return pointInPolygons(paved, x, z);
       });
       for (let index = 1; index < on.length; index += 1) {
@@ -250,21 +252,23 @@ function sidewalkTapers(
         const first = on[index] ? index : index - 1;
         const way = on[index] ? 1 : -1;
         if ((on[index] ? index : on.length - index) <= TAPER_CLEAR) continue;
-        // Only along the outside of the bridge: where a way's own edge runs in over another's
-        // lanes it is the other's pavement it came to, whole, and the wedge cut a gap in that.
+        // Only along the outside of the lanes: where a way's own edge runs in over another's it
+        // is the other's pavement it came to, whole, and the wedge cut a gap in that.
         const [here, before] = [at(index, halfWidth), at(index - 1, halfWidth)];
         if (!byEdge(here.x, here.z) || !byEdge(before.x, before.z)) continue;
+        const outside = at(on[index] ? index - 1 : index, halfWidth + DECK_SIDEWALK / 2);
+        if (onPavement(outside.x, outside.z)) continue;
         // A short pavement keeps most of its length whole: tapered over nine metres, the ten
         // of the last ramp at Slussen were a splinter.
         let run = 1;
         while (on[first + run * way]) run += 1;
         const taper = Math.max(2, Math.min(SIDEWALK_TAPER, Math.floor(run / 3)));
-        const kerb: LocalPoint[] = [];
+        const back: LocalPoint[] = [];
         for (let step = first - 2 * way; step !== first + (taper + 1) * way && step >= 0 && step < on.length; step += way) {
-          kerb.push(at(step, halfWidth - DECK_SIDEWALK - 0.1));
+          back.push(at(step, halfWidth + DECK_SIDEWALK + 0.1));
         }
         const from = Math.max(0, Math.min(on.length - 1, first - 2 * way));
-        const ring = [...kerb, at(from, halfWidth + CLOSE_RADIUS)];
+        const ring = [...back, at(from, halfWidth - 0.1)];
         if (ring.length < 3) continue;
         out.push(ring.reduce((sum, p, corner) => sum + p.x * ring[(corner + 1) % ring.length].z - ring[(corner + 1) % ring.length].x * p.z, 0) < 0 ? ring.reverse() : ring);
       }
@@ -272,6 +276,52 @@ function sidewalkTapers(
   }
   return out;
 }
+/**
+ * What closes `band`, a deck's sidewalks, onto the next deck's on the outside of a bend at a
+ * cut: half of the wedge the two square ends leave open there, the next deck laying the other.
+ * Of the sidewalk alone, since under it the asphalt already runs on (JOINT_TONGUE).
+ */
+function jointWedges(cuts: readonly CutLine[], band: readonly Polygon[]): LocalPoint[][] {
+  return cuts.flatMap(({ x, z, dx, dz, half, open }) => {
+    if (Math.abs(open) * (half + DECK_SIDEWALK) < ON_CUT) return [];
+    const side = Math.sign(open);
+    const at = (across: number, on: number) => ({ x: x - dz * across * side + dx * on, z: z + dx * across * side + dz * on });
+    const inside = at(half + DECK_SIDEWALK / 2, -0.3);
+    if (!pointInPolygons(band, inside.x, inside.z)) return [];
+    const beyond = (across: number) => at(across, (across * Math.abs(open)) / 2 + 0.01);
+    const ring = [at(half, -0.02), at(half + DECK_SIDEWALK, -0.02), beyond(half + DECK_SIDEWALK), beyond(half)];
+    return [side > 0 ? ring.reverse() : ring];
+  });
+}
+
+type Walkway = { line: readonly LocalPoint[]; halfWidth: number; way: number };
+
+/** Metres either side of a joint between two walkways that walkwayBends lays. */
+const BEND = 1.5;
+
+/** A short length of walkway over each joint where one runs on into the next: two strips cut
+ * square and met at a bend leave a wedge open on the outside of it. */
+function walkwayBends(walkways: readonly Walkway[]): Walkway[] {
+  const out: Walkway[] = [];
+  walkways.forEach(({ line, halfWidth, way }, index) => {
+    for (const atStart of [true, false]) {
+      const from = atStart ? line : line.slice().reverse();
+      for (let next = index + 1; next < walkways.length; next += 1) {
+        const other = walkways[next].line;
+        const onto = [other, other.slice().reverse()].find(([start]) => hypot2(start.x - from[0].x, start.z - from[0].z) <= CARRIES_ON);
+        if (!onto) continue;
+        const [a, b] = [pointAlong(from, BEND), pointAlong(onto, BEND)];
+        const straight = ((from[0].x - a.x) * (b.x - from[0].x) + (from[0].z - a.z) * (b.z - from[0].z)) / (BEND * BEND);
+        // As the first is drawn, so that its inside is on the same hand.
+        if (straight > CARRIES_ON_TURN) out.push({ line: atStart ? [b, from[0], a] : [a, from[0], b], halfWidth: Math.min(halfWidth, walkways[next].halfWidth), way });
+      }
+    }
+  });
+  return out;
+}
+
+const polygonPaths = (polygons: readonly Polygon[]) => ringsToPaths(polygons.flatMap(({ outer, holes }) => [outer, ...holes]));
+
 /** An edge of a sheet this near the line its way was cut on is the cut, metres. */
 const ON_CUT = 0.06;
 /** At a cut the next deck carries the road on, and a sheet has no wall there: its concrete
@@ -311,16 +361,16 @@ function flareShare(lift: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** A deck at the same level whose kerb comes within this of a sheet's is its partner: the
- * other carriageway of the same road, or a ramp alongside. The sheet has no sidewalk on the
- * side facing it, as it has none round a gap between two carriageways that are one sheet. */
+/** A one-way deck at the same level, driven the other way, whose kerb comes within this of
+ * another's is the other half of its road, metres (insidesOf). */
 const PARTNER_GAP = 12;
+/** Another deck this near a sheet's kerb leaves no room for a sidewalk between the two, metres:
+ * less than its width and a railing. It was PARTNER_GAP for any deck until 2026-12-27, and the
+ * tram's beside Hammarby's street, nine metres off, took 55 m out of the street's pavement. */
+const SIDEWALK_ROOM = DECK_SIDEWALK + 0.6;
 /** Metres between the points a way is compared with a possible partner at. */
 const PARTNER_STEP = 8;
-/** A partner whose kerb comes this near is no other carriageway across a gap but the same
- * bridge going on, or a street that joins it, metres. */
-const PARTNER_TOUCHES = 0.6;
-/** Two decks lying over each other are one crossing up to this far apart in height, metres: a
+/** Two decks this near each other are in each other's way up to this far apart in height, metres: a
  * steep street joining Gullmarsplan's roundabout is lower than it before it is out of its
  * lanes, and the roundabout's pavement went on across its mouth. */
 const JOIN_LEVEL = 1;
@@ -328,15 +378,14 @@ const JOIN_LEVEL = 1;
 const JOIN_STEP = 2;
 
 /**
- * The strips of those `partners` that touch the sheet, over the stretches where they lie at its
- * height, and which they are.
+ * The lanes of those `partners`, over the stretches where they lie at the sheet's height and
+ * leave no room for a sidewalk beside its own.
  */
 function joiningStrips(
   partners: ReadonlySet<number>, group: readonly number[], ways: readonly DeckWay[], runs: ReadonlyArray<readonly LocalPoint[]>,
   boxes: ReadonlyArray<{ minX: number; maxX: number; minZ: number; maxZ: number }>,
-): { strips: Array<ClipPaths[number]>; ways: ReadonlySet<number> } {
+): Array<ClipPaths[number]> {
   const strips: Array<ClipPaths[number]> = [];
-  const joined = new Set<number>();
   /** Kerb to kerb from a point of a way `width` across to the sheet's nearest way, if that is
    * at `height` there. */
   const reachAt = (x: number, z: number, width: number, height: number) => {
@@ -345,26 +394,21 @@ function joiningStrips(
     for (const way of group) {
       const half = (ways[way].road.width + width) / 2;
       const { minX, maxX, minZ, maxZ } = boxes[way];
-      const far = half + Math.min(reach, PARTNER_GAP);
+      const far = half + Math.min(reach, SIDEWALK_ROOM);
       if (x < minX - far || x > maxX + far || z < minZ - far || z > maxZ + far) continue;
       const found = closestAlong(runs[way], x, z);
       if (found.distance - half >= reach) continue;
       reach = found.distance - half;
-      level = Math.abs(ways[way].heightAt(found.along, 0) - height) <= (reach <= PARTNER_TOUCHES ? JOIN_LEVEL : SAME_LEVEL);
+      level = Math.abs(ways[way].heightAt(found.along, 0) - height) <= JOIN_LEVEL;
     }
     return level ? reach : Infinity;
   };
   for (const other of partners) {
     const { road, heightAt } = ways[other];
     let stretch: LocalPoint[] = [];
-    let touches = false;
     const close = () => {
-      if (touches && stretch.length > 1) {
-        strips.push(...bufferPolylines([stretch], road.width / 2, 'butt'));
-        joined.add(other);
-      }
+      if (stretch.length > 1) strips.push(...bufferPolylines([stretch], road.width / 2, 'butt'));
       stretch = [];
-      touches = false;
     };
     let along = 0;
     const points = runs[other];
@@ -378,18 +422,17 @@ function joiningStrips(
         const x = a.x + (b.x - a.x) * t;
         const z = a.z + (b.z - a.z) * t;
         const reach = reachAt(x, z, road.width, heightAt(along + length * t, 0));
-        if (reach > PARTNER_GAP) {
+        if (reach > SIDEWALK_ROOM) {
           close();
           continue;
         }
         stretch.push({ x, z });
-        touches ||= reach <= PARTNER_TOUCHES;
       }
       along += length;
     }
     close();
   }
-  return { strips, ways: joined };
+  return strips;
 }
 
 /** What a sheet's planning made, kept for the next snapshot with the same sheet in it. */
@@ -1225,15 +1268,17 @@ function meetNear(a: DeckWay, b: DeckWay, x: number, z: number): boolean {
  *
  * `roadAt` says where the ground has a carriageway: a sidewalk that ends beside one has
  * nothing to carry on into, and is rounded off.
+ * `pavedAt` says where the ground has a pavement: a sidewalk that begins beside one is walked
+ * onto from it, with no railing across.
  * `slopeAt` says where a low deck's side may slope down to the ground (FLARE); anywhere, when
  * absent. Not among buildings: a street's pavement comes up to the deck there, and the slope
  * lay over it as a strip of gravel.
  */
 export function* planDeckSheetsJob(
   given: readonly DeckWay[],
-  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache; slopeAt?: (x: number, z: number) => boolean; roadAt?: (x: number, z: number) => boolean } = {},
+  options: { footways?: readonly DeckFootway[]; cache?: DeckSheetCache; slopeAt?: (x: number, z: number) => boolean; roadAt?: (x: number, z: number) => boolean; pavedAt?: (x: number, z: number) => boolean } = {},
 ): Generator<void, DeckSheet[], void> {
-  const { cache, slopeAt, roadAt } = options;
+  const { cache, slopeAt, roadAt, pavedAt } = options;
   if (given.length === 0) return [];
   const { ways, apart: parted, cuts: partings } = yield* splitDivergingJob(given);
   const near = indexWays(ways);
@@ -1479,16 +1524,6 @@ export function* planDeckSheetsJob(
   });
   const leadOf = (sheet: number) => leads.get(bridge(sheet))!.road;
 
-  /** Whether two one-way ways are driven opposite ways, by their ends. */
-  const opposes = (one: number, other: number) => {
-    const [a, b] = [one, other].map((way) => {
-      const { points, road } = ways[way];
-      const from = points[0];
-      const to = points[points.length - 1];
-      return { x: (to.x - from.x) * road.oneway!, z: (to.z - from.z) * road.oneway! };
-    });
-    return a.x * b.x + a.z * b.z < 0;
-  };
   const sheets: DeckSheet[] = [];
   for (const group of members) {
     if (group.length === 0) continue;
@@ -1502,6 +1537,12 @@ export function* planDeckSheetsJob(
       return best;
     };
     const heightAt = sheetHeights(inSheet);
+    /** Whether the ground's pavement lies there, at the deck's foot. */
+    const onPavement = (x: number, z: number) => {
+      if (!pavedAt?.(x, z)) return false;
+      const found = nearestAt(x, z);
+      return !!found && ways[found.way].liftAt(found.along) < NOSE_LIFT;
+    };
     /** Whether another sheet's deck is there at this one's height: an edge of this one is
      * then no edge of the bridge, and its wall was a pale crescent on the other's asphalt
      * round every end that is rounded onto the next way. */
@@ -1516,7 +1557,7 @@ export function* planDeckSheetsJob(
 
     // What its sidewalk runs along and keeps clear of, worked out before anything is built:
     // it is part of what makes this the sheet planned last time.
-    const walkways: Array<{ line: readonly LocalPoint[]; halfWidth: number; way: number }> = [];
+    const walkways: Walkway[] = [];
     for (const way of group) {
       for (const line of ways[way].sidewalks ?? []) walkways.push({ line, halfWidth: ways[way].road.width / 2, way });
     }
@@ -1555,7 +1596,7 @@ export function* planDeckSheetsJob(
               // The way's direction here is (tx, tz), back along the deck; the side is the end's.
               const ox = tz * side;
               const oz = -tx * side;
-              inner.push({ x: px + ox * (halfWidth - DECK_SIDEWALK - 0.1), z: pz + oz * (halfWidth - DECK_SIDEWALK - 0.1) });
+              inner.push({ x: px + ox * (halfWidth - 0.1), z: pz + oz * (halfWidth - 0.1) });
               outside.push({ x: px + ox * outer, z: pz + oz * outer });
               clear = roadBeside(px, pz, ox, oz) ? 0 : clear + 1;
               return back <= DECK_SIDEWALK + 0.2 || (back < NOSE_REACH && clear < NOSE_CLEAR && !overLanes(px, pz, ox, oz));
@@ -1579,7 +1620,7 @@ export function* planDeckSheetsJob(
           } else {
             const at = (across: number, inwards: number) => ({ x: x - dz * across * side - dx * inwards, z: z + dx * across * side - dz * inwards });
             carriesOn.push([at(0, 0), at(outer, 0), at(outer, 2 * SIDEWALK_NECK), at(0, 2 * SIDEWALK_NECK)]);
-            pavedOn.push(at(halfWidth - DECK_SIDEWALK / 2, SIDEWALK_NECK));
+            pavedOn.push(at(halfWidth + DECK_SIDEWALK / 2, SIDEWALK_NECK));
           }
           ends = Math.imul(ends, 31) + Math.ceil(back);
         }
@@ -1589,26 +1630,20 @@ export function* planDeckSheetsJob(
     for (const ring of [...carriesOn, ...noses]) {
       if (ring.reduce((sum, p, index) => sum + p.x * ring[(index + 1) % ring.length].z - ring[(index + 1) % ring.length].x * p.z, 0) < 0) ring.reverse();
     }
-    // Decks of other sheets at the same level whose kerb comes within PARTNER_GAP of one
-    // of this sheet's: it has no sidewalk on the side facing them.
+    // Decks of other sheets in the way of a sidewalk of this one's (joiningStrips).
     const partners = new Set<number>();
-    /** And those that are the other half of a one-way road, which it only has to do with where
-     * the two touch. */
-    const facing = new Set<number>();
     for (const way of walkways.length ? group : []) {
       const { road } = ways[way];
       const points = runs[way];
       const box = wayBoxes[way];
       for (let other = 0; other < ways.length; other += 1) {
-        // The other carriageway of a one-way road is what its inside faces (insidesOf).
-        const found = road.oneway && ways[other].road.oneway && !ways[other].footway && opposes(way, other) ? facing : partners;
-        if (inSheet.has(other) || found.has(other)) continue;
-        const within = road.width / 2 + ways[other].road.width / 2 + PARTNER_GAP;
+        if (inSheet.has(other) || partners.has(other)) continue;
+        const within = road.width / 2 + ways[other].road.width / 2 + SIDEWALK_ROOM;
         const otherBox = wayBoxes[other];
         if (otherBox.minX > box.maxX + within || otherBox.maxX < box.minX - within
           || otherBox.minZ > box.maxZ + within || otherBox.maxZ < box.minZ - within) continue;
         let walkedAlong = 0;
-        for (let index = 0; index < points.length - 1 && !found.has(other); index += 1) {
+        for (let index = 0; index < points.length - 1 && !partners.has(other); index += 1) {
           const a = points[index];
           const b = points[index + 1];
           const length = hypot2(b.x - a.x, b.z - a.z);
@@ -1618,8 +1653,8 @@ export function* planDeckSheetsJob(
             const nearest = closestAlong(runs[other], a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
             if (nearest.distance > within) continue;
             const here = ways[way].heightAt(walkedAlong + length * t, 0);
-            if (Math.abs(ways[other].heightAt(nearest.along, 0) - here) <= SAME_LEVEL) {
-              found.add(other);
+            if (Math.abs(ways[other].heightAt(nearest.along, 0) - here) <= JOIN_LEVEL) {
+              partners.add(other);
               break;
             }
           }
@@ -1663,10 +1698,10 @@ export function* planDeckSheetsJob(
           mixer.mix(ways[way].heightAt(along, 1));
           mixer.mix(ways[way].liftAt(along));
           mixer.mix(ways[way].thicknessAt(along));
-          if (slopeAt) {
-            const { x, z } = points[index];
-            const by = road.width / 2 + SLOPE_PROBE;
-            mixer.whole((slopeAt(x - by, z) ? 1 : 0) + (slopeAt(x + by, z) ? 2 : 0) + (slopeAt(x, z - by) ? 4 : 0) + (slopeAt(x, z + by) ? 8 : 0));
+          const { x, z } = points[index];
+          const by = road.width / 2 + SLOPE_PROBE;
+          for (const lies of [slopeAt, walkways.length ? pavedAt : undefined]) {
+            if (lies) mixer.whole((lies(x - by, z) ? 1 : 0) + (lies(x + by, z) ? 2 : 0) + (lies(x, z - by) ? 4 : 0) + (lies(x, z + by) ? 8 : 0));
           }
         }
         for (const line of ways[way].sidewalks ?? []) for (const point of line) { mixer.mix(point.x); mixer.mix(point.z); }
@@ -1679,7 +1714,7 @@ export function* planDeckSheetsJob(
         mixer.mix(-1);
       }
       mixer.whole(ends);
-      for (const other of [...partners, ...facing].sort((a, b) => a - b)) {
+      for (const other of [...partners].sort((a, b) => a - b)) {
         mixer.mix(ways[other].road.width);
         for (const point of ways[other].points) { mixer.mix(point.x); mixer.mix(point.z); }
       }
@@ -1716,6 +1751,72 @@ export function* planDeckSheetsJob(
         continue;
       }
     }
+
+    /**
+     * The sheet's sidewalks and the outlines their kerbs lie on: a strip DECK_SIDEWALK wide
+     * beside each way that has one, less every lane there is, the sheet's own and those of the
+     * decks beside it. So it begins on the line the ground's stopped on, opens where a road
+     * joins, and leaves the lanes as wide as they were.
+     */
+    const sidewalkBandJob = function* (lanes: readonly Polygon[]): Generator<void, { band: Polygon[]; kerbs: Polygon[] }, void> {
+      const footwayWays = group.filter((way) => ways[way].footway);
+      const carriagewayWays = group.filter((way) => !ways[way].footway);
+      // A footway of the sheet beside a carriageway of it is the sidewalk there: its strip,
+      // out to the outline, off the carriageway. A sheet of footways alone has no kerb.
+      const footwaySidewalk = footwayWays.length > 0 && carriagewayWays.length > 0;
+      if (!walkways.length && !footwaySidewalk) return { band: [], kerbs: [] };
+      // Beside a hole in the lanes too: filled here until 2026-12-27, as the median of a divided
+      // road, it left the street through Stadshuset's loops of ramps without a sidewalk for 75 m
+      // in the middle of its bridge. A median is the inside of its two halves (insidesOf).
+      const blocked = unionPaths([
+        ...polygonPaths(lanes),
+        ...group.flatMap((way) => (ways[way].footway ? [] : bufferPolylines([ways[way].points], ways[way].road.width / 2))),
+        ...(partners.size ? joiningStrips(partners, group, ways, runs, wayBoxes) : []),
+      ]);
+      yield;
+      let paths: ClipPaths = [];
+      if (walkways.length) {
+        const strips = [...walkways, ...walkwayBends(walkways)];
+        // Of a one-way half of a road, the outer side alone. Its inner one was cut out of them all
+        // before, and where the two halves part, still over each other, that took the other's.
+        paths = differencePaths(unionPaths(strips.flatMap(({ line, halfWidth, way }) => (insides[way]
+          ? sideStrip(line, -insides[way], halfWidth + DECK_SIDEWALK)
+          : bufferPolylines([line], halfWidth + DECK_SIDEWALK, 'butt')))), blocked);
+        if (beside.length && paths.length) {
+          paths = differencePaths(paths, unionPaths(beside.flatMap((footway) => bufferPolylines([footway.points], footway.halfWidth + FOOTWAY_BESIDE))));
+        }
+        if (noses.length && paths.length) paths = differencePaths(paths, unionPaths(ringsToPaths(noses)));
+        yield;
+      }
+      /** The carriageways' own strips, whose edge is the kerb of a footway's sidewalk. */
+      let carriageway: ClipPaths = [];
+      if (footwaySidewalk) {
+        carriageway = unionPaths(carriagewayWays.flatMap((way) => bufferPolylines([ways[way].points], ways[way].road.width / 2)));
+        const footwayStrips = footwayWays.flatMap((way) => bufferPolylines([ways[way].points], ways[way].road.width / 2 + CLOSE_RADIUS));
+        yield;
+        const footBand = intersectPaths(differencePaths(unionPaths(footwayStrips), carriageway), polygonPaths(lanes));
+        paths = paths.length ? unionPaths([...paths, ...footBand]) : footBand;
+        yield;
+      }
+      if (!paths.length) return { band: [], kerbs: [] };
+      // Its points and necks taken off: opened, and never wider than it was. Not where it
+      // ends, though: the opening rounded that off, and what goes on from there, the ground's
+      // pavement or the next deck's, begins square on the same line, a notch of deck between.
+      const opened = offsetPaths(offsetPaths(unionPaths(paths), -SIDEWALK_NECK), SIDEWALK_NECK);
+      paths = intersectPaths(carriesOn.length ? unionPaths([...opened, ...unionPaths(ringsToPaths(carriesOn))]) : opened, paths);
+      const tapers = sidewalkTapers(walkways, toPolygons(paths), outlineProbe(toPolygons(blocked), 0.5), onPavement);
+      if (tapers.length) paths = differencePaths(paths, unionPaths(ringsToPaths(tapers)));
+      yield;
+      // Along an edge of the deck: a footway that crosses it leaves its strip between two
+      // carriageways, a paved island with nothing round it.
+      const byEdge = outlineProbe(toPolygons(unionPaths([...polygonPaths(lanes), ...offsetPaths(paths, 0.01)])), 0.5);
+      const band = toPolygons(paths).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_AREA
+        && polygon.outer.some((point) => byEdge(point.x, point.z))
+        && (footwaySidewalk || polygonArea(polygon) >= MIN_SIDEWALK_LENGTH * DECK_SIDEWALK
+          || pavedOn.some((point) => pointInPolygons([polygon], point.x, point.z))));
+      yield;
+      return { band, kerbs: [...toPolygons(blocked), ...toPolygons(carriageway)] };
+    };
 
     // The outline: each way's strip, joined and closed like the carriageway on the ground.
     // Square across an end where the deck has come down to the ground and the ground's
@@ -1781,7 +1882,11 @@ export function* planDeckSheetsJob(
     }
     const joined = byWidth.size > 1 || landing.length > 0 ? unionPaths(strips) : strips;
     yield;
-    const polygons = toPolygons(offsetPaths(joined, -CLOSE_RADIUS));
+    const lanes = toPolygons(offsetPaths(joined, -CLOSE_RADIUS));
+    const { band, kerbs } = yield* sidewalkBandJob(lanes);
+    // The deck: the lanes, and the sidewalks beside them. A hair wider in the joining, or the
+    // two could keep a line between them that is on neither.
+    const polygons = band.length ? toPolygons(unionPaths([...polygonPaths(lanes), ...offsetPaths(polygonPaths(band), 0.01)])) : lanes;
     // A scrap of a gap is paved on a deck as it is on the ground (ISLAND): where a slip road
     // runs close beside the main one it left a hole the size of a car in the middle of the
     // lanes. Only where the deck round it is level enough to be one surface across it.
@@ -1823,9 +1928,6 @@ export function* planDeckSheetsJob(
     if (top.indices.length === 0) continue;
     yield;
 
-    // The sidewalk: the inner DECK_SIDEWALK of the outline, along the stretches of the
-    // sheet's ways that have one, butt-ended so it starts on the line the ground's stopped
-    // on, and not beside a partner or a footway with a deck of its own.
     const cutLines = group.flatMap((way): CutLine[] => {
       const { points, road, stretch } = ways[way];
       return [
@@ -1834,104 +1936,16 @@ export function* planDeckSheetsJob(
       ];
     });
     let sidewalk: SidewalkPiece | null = null;
-    let sidewalkPolygons: Polygon[] = [];
-    // A footway of the sheet beside a carriageway of it is the sidewalk there: its strip,
-    // out to the outline, off the carriageway. A sheet of footways alone has no kerb.
-    const footwayWays = group.filter((way) => ways[way].footway);
-    const carriagewayWays = group.filter((way) => !ways[way].footway);
-    const footwaySidewalk = footwayWays.length > 0 && carriagewayWays.length > 0;
-    if (walkways.length || footwaySidewalk) {
-      // Round the outside only: a hole in a sheet is the gap between two carriageways of
-      // one road, a median with a railing round it, and nobody walks round that.
-      // And round the whole bridge, not this sheet of it: with the decks that join this one at
-      // its height, so a pavement comes round the corner between two of them, and does not stop
-      // short of it on both.
-      const own = ringsToPaths(polygons.map((polygon) => polygon.outer));
-      const joining = joiningStrips(new Set([...partners, ...facing]), group, ways, runs, wayBoxes);
-      const outside = joining.strips.length ? unionPaths([...own, ...joining.strips]) : own;
-      const inner = offsetPaths(outside, -DECK_SIDEWALK);
-      const along: Array<ClipPaths[number]> = [];
-      // Past the way's own kerb, so the band takes in the outline the closing rounded out.
-      for (const { line, halfWidth } of walkways) along.push(...bufferPolylines([line], halfWidth + CLOSE_RADIUS, 'butt'));
-      yield;
-      // And on the deck: where a hole comes within a sidewalk's width of the outside, not
-      // out over it.
-      const deck = ringsToPaths(polygons.flatMap((polygon) => [polygon.outer, ...polygon.holes]));
-      let band = along.length ? intersectPaths(intersectPaths(differencePaths(outside, inner), along), deck) : [];
-      /** The carriageways' own strips, whose edge is the kerb of a footway's sidewalk. */
-      let carriageway: ClipPaths = [];
-      if (partners.size) {
-        const across: Array<ClipPaths[number]> = [];
-        // Beside it and no further: rounded past its end, the next way of the same bridge kept
-        // the pavement off this one's first sixteen metres (Slussen).
-        for (const other of partners) if (!joining.ways.has(other)) across.push(...bufferPolylines([ways[other].points], ways[other].road.width / 2 + PARTNER_GAP, 'butt'));
-        if (across.length && band.length) band = differencePaths(band, across);
-      }
-      if (group.some((way) => insides[way] !== 0)) {
-        const inside: Array<ClipPaths[number]> = [];
-        for (const { line, halfWidth, way } of walkways) if (insides[way]) inside.push(...sideStrip(line, insides[way], halfWidth + CLOSE_RADIUS));
-        if (inside.length && band.length) band = differencePaths(band, unionPaths(inside));
-      }
-      if (beside.length) {
-        const footways: Array<ClipPaths[number]> = [];
-        for (const footway of beside) footways.push(...bufferPolylines([footway.points], footway.halfWidth + FOOTWAY_BESIDE));
-        band = differencePaths(band, footways);
-      }
-      // Nor across the carriageway at a cut or where the deck lands, which are edges of the
-      // sheet and not the deck's.
-      const across = [...cutLines, ...landing.flatMap(({ line, width, start, end }) => [
-        ...(start ? [endLine(line[0], line[1], width - CLOSE_RADIUS)] : []),
-        ...(end ? [endLine(line[line.length - 1], line[line.length - 2], width - CLOSE_RADIUS)] : []),
-      ])];
-      if (across.length && band.length) {
-        band = differencePaths(band, ringsToPaths(across.flatMap(({ x, z, dx, dz, half }) => {
-          const wide = half - DECK_SIDEWALK;
-          const deep = DECK_SIDEWALK + 0.2;
-          return wide > 0.1 ? [[
-            { x: x - dz * wide - dx * deep, z: z + dx * wide - dz * deep }, { x: x + dz * wide - dx * deep, z: z - dx * wide - dz * deep },
-            { x: x + dz * wide + dx, z: z - dx * wide + dz }, { x: x - dz * wide + dx, z: z + dx * wide + dz },
-          ]] : [];
-        })));
-      }
-      if (noses.length && band.length) band = differencePaths(band, unionPaths(ringsToPaths(noses)));
-      // Then the footways' own, which the street's gave way to.
-      if (footwaySidewalk) {
-        carriageway = unionPaths(carriagewayWays.flatMap((way) => bufferPolylines([ways[way].points], ways[way].road.width / 2)));
-        const footwayStrips = footwayWays.flatMap((way) => bufferPolylines([ways[way].points], ways[way].road.width / 2 + CLOSE_RADIUS));
-        yield;
-        const footBand = intersectPaths(differencePaths(unionPaths(footwayStrips), carriageway), deck);
-        band = band.length ? unionPaths([...band, ...footBand]) : footBand;
-        yield;
-      }
-      // Its points and necks taken off: opened, and never wider than it was. Not where it
-      // ends, though: the opening rounded that off, and what goes on from there, the ground's
-      // pavement or the next deck's, begins square on the same line, a notch of deck between.
-      if (band.length) {
-        const opened = offsetPaths(offsetPaths(unionPaths(band), -SIDEWALK_NECK), SIDEWALK_NECK);
-        band = intersectPaths(carriesOn.length ? unionPaths([...opened, ...unionPaths(ringsToPaths(carriesOn))]) : opened, band);
-        const tapers = sidewalkTapers(walkways, toPolygons(band), outlineProbe(toPolygons(outside), 0.5));
-        if (tapers.length) band = differencePaths(band, unionPaths(ringsToPaths(tapers)));
-      }
-      yield;
-      // Along an edge of the deck: a footway that crosses it leaves its strip between two
-      // carriageways, a paved island with nothing round it.
-      const byEdge = outlineProbe(polygons, 0.5);
-      sidewalkPolygons = toPolygons(band).filter((polygon) => polygonArea(polygon) >= MIN_SIDEWALK_AREA
-        && polygon.outer.some((point) => byEdge(point.x, point.z))
-        && (footwaySidewalk || polygonArea(polygon) >= MIN_SIDEWALK_LENGTH * DECK_SIDEWALK
-          || pavedOn.filter((point) => pointInPolygons([polygon], point.x, point.z)).length >= 1));
-      yield;
-      if (sidewalkPolygons.length) {
-        // Flat at a kerb's height over the deck, its kerb on the inner edge and its back
-        // stepping down to the deck along the outline; cut on the deck's own cells, so each
-        // piece is a plane like the deck under it. A box round it all: a sheet has no seams.
-        // Its kerb on the band's inner edge, and on a footway's along the carriageway.
-        const kerbLine = carriageway.length ? [...toPolygons(inner), ...toPolygons(carriageway)] : toPolygons(inner);
-        sidewalk = yield* buildSidewalkPieceJob(sidewalkPolygons, kerbLine, {
-          paving: { heightAt: (px, pz) => heightAt(px, pz) + KERB_HEIGHT, contoursIn: () => cuts },
-          roadAt: heightAt,
-        }, around);
-      }
+    if (band.length) {
+      // Flat at a kerb's height over the deck, its kerb along the lanes and its back stepping
+      // down to the deck along the outline; cut on the deck's own cells, so each piece is a
+      // plane like the deck under it. A box round it all: a sheet has no seams.
+      const wedges = jointWedges(cutLines, band);
+      const paved = wedges.length ? toPolygons(unionPaths([...polygonPaths(band), ...ringsToPaths(wedges)])) : band;
+      sidewalk = yield* buildSidewalkPieceJob(paved, kerbs, {
+        paving: { heightAt: (px, pz) => heightAt(px, pz) + KERB_HEIGHT, contoursIn: () => cuts },
+        roadAt: heightAt,
+      }, around);
     }
 
     const { x, y, z, indices } = top;
@@ -1986,6 +2000,23 @@ export function* planDeckSheetsJob(
     const cutUnder = (a: number, b: number) => cutLines.find((cut) => [a, b].every((at) => (
       Math.abs((x[at] - cut.x) * cut.dx + (z[at] - cut.z) * cut.dz) < ON_CUT
         && Math.abs((x[at] - cut.x) * cut.dz - (z[at] - cut.z) * cut.dx) < cut.half + CLOSE_RADIUS)));
+    const onBand = band.length ? outlineProbe(band, 0.05) : () => false;
+    /** Whether an outline edge is the end of a sidewalk across the way, with the ground's
+     * pavement before it: nobody's railing. */
+    const walkedOnto = (a: number, b: number) => {
+      const [mx, mz] = [(x[a] + x[b]) / 2, (z[a] + z[b]) / 2];
+      if (!onBand(mx, mz)) return false;
+      const length = hypot2(x[b] - x[a], z[b] - z[a]);
+      if (length < 1e-6) return false;
+      const [dx, dz] = [(x[b] - x[a]) / length, (z[b] - z[a]) / length];
+      const found = nearestAt(mx, mz);
+      if (!found) return false;
+      const { points } = ways[found.way];
+      const [from, to] = [pointAlong(points, Math.max(0, found.along - 1)), pointAlong(points, found.along + 1)];
+      const run = hypot2(to.x - from.x, to.z - from.z) || 1;
+      // The deck lies on its outline's left, and the ground's pavement would be on its right.
+      return Math.abs((to.x - from.x) * dx + (to.z - from.z) * dz) < 0.7 * run && onPavement(mx - dz * 0.5, mz + dx * 0.5);
+    };
     /** What the asphalt run on under the next deck adds to what is stood on: a wheel on the
      * line itself fell through to the ground under the bridge. */
     const tongues: number[] = [];
@@ -2017,7 +2048,7 @@ export function* planDeckSheetsJob(
         for (const at of [a0, b1, b0, a0, a1, b1]) tongues.push(positions[at * 3], positions[at * 3 + 1], positions[at * 3 + 2]);
         continue;
       }
-      next.set(a, b);
+      if (!walkedOnto(a, b)) next.set(a, b);
       if (covered((x[a] + x[b]) / 2, (y[a] + y[b]) / 2, (z[a] + z[b]) / 2)) continue;
       if (thickness[a] + thickness[b] <= MIN_THICKNESS) continue;
       sides.push([a, b]);
@@ -2117,7 +2148,7 @@ export function* planDeckSheetsJob(
         // The deck's height where the post stands, not at the edge beside it: a deck that
         // falls across its width had one parapet sunk in it and the other on stilts. On
         // the sidewalk where there is one.
-        const kerb = sidewalkPolygons.length && pointInPolygons(sidewalkPolygons, px, pz) ? KERB_HEIGHT : 0;
+        const kerb = band.length && pointInPolygons(band, px, pz) ? KERB_HEIGHT : 0;
         line.push({ x: px, y: heightAt(px, pz) + kerb, z: pz, lift: lift[at], ...(!closed && (index === 0 || index === loop.length - 1) ? { joint: true } : {}) });
       }
       lines.push(line);
@@ -2137,7 +2168,7 @@ export function* planDeckSheetsJob(
       railingLines: lines,
       heightAt,
       sidewalk,
-      paved: sidewalkPolygons,
+      paved: band,
       lead: leadOf(sheetOf[group[0]]),
     });
     if (cache) {
@@ -2149,7 +2180,7 @@ export function* planDeckSheetsJob(
         surface,
         railingLines: lines,
         sidewalk,
-        paved: sidewalkPolygons,
+        paved: band,
       });
       for (const key of cache.sheets.keys()) {
         if (cache.sheets.size <= CACHE_LIMIT) break;
