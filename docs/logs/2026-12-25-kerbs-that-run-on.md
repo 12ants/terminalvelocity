@@ -1,7 +1,7 @@
 # Kerbs that run on
 
 Date: 2026-12-25
-Branch: `claude/project-thread-pmav01` (open)
+Branch: `claude/project-thread-pmav01` (merged to `main`, PR 164)
 Worktree: none (in place)
 
 ## Scope

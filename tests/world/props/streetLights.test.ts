@@ -95,6 +95,15 @@ describe('generateStreetLights', () => {
     }
   });
 
+  it('leaves the decks, and the verge beside a railing, to the lamps in the railings', () => {
+    const road: WorldRoad = { id: 'ramp', kind: 'secondary', width: 10, points: [{ x: 0, z: 0 }, { x: 300, z: 0 }] };
+    const lights = generateStreetLights([road], [], { railedAt: (x) => x < 150 });
+    expect(lights.length).toBeGreaterThan(1);
+    for (const lamp of lights) expect(lamp.x).toBeGreaterThanOrEqual(150);
+    const bridge: WorldRoad = { ...road, structure: 'bridge', layer: 1 };
+    expect(generateStreetLights([bridge], [], { deckHeightAlong: () => 6, railedAt: () => false })).toEqual([]);
+  });
+
   it('skips pedestrian-scale ways (paths/footways/cycleways)', () => {
     const path: WorldRoad = {
       id: 'path', kind: 'footway', width: 2,

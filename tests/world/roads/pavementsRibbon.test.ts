@@ -56,6 +56,7 @@ describe('takesPavement', () => {
     expect(takesPavement(road({ kind: 'footway' }))).toBe(false);
     expect(takesPavement(road({ kind: 'motorway' }))).toBe(false);
     expect(takesDeckSidewalk(road({ kind: 'motorway' }))).toBe(false);
+    expect(takesDeckSidewalk(road({ ramp: true }))).toBe(false);
   });
 
   it('a narrow service road is a driveway and gets no pavement of its own', () => {

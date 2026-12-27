@@ -32,9 +32,16 @@ a `logs/` entry.
   - A slit of 3 cm, 2 m long, in the asphalt of a deck at local -10059, -2643, and one of 1 cm, 3 m
     long, at -6900, -2224 (`docs/logs/2026-12-25-no-slits-in-the-decks.md`).
   - A bridge whose sidewalk starts within 4 m of a junction still has it start square, 1.6 m in from
-    the street's kerb (Slussen, local -5826, -1352; Gullmarsplan, -5754, 1423). There is no room on
-    the street for the kerb to close in; it could on the deck
+    the street's kerb (Slussen, local -5826, -1352; Gullmarsplan, -5754, 1423; Liljeholmsbron,
+    -8478, -160). There is no room on the street for the kerb to close in; it could on the deck
     (`docs/logs/2026-12-25-kerbs-that-run-on.md`).
+  - Left from `docs/logs/2026-12-27-roads-that-come-together.md`: 108 m of deck edge over 0.7 m up
+    without a railing where two decks run side by side at different heights (Gullmarsplan, local
+    -5393, 1100; Stadshuset, -6883, -2208; the start, 177, -58); a garage ramp at Sickla
+    (-2679, 343) and a dead end at Skanstull (-5742, 354) that end under a road; a low guardrail
+    on some bridges that are walked on, where a parapet would suit better; a mound of asphalt a
+    metre or two across where the street meets the deck's rounded end at Liljeholmsbron (-8474, -163);
+    no zebra crossing on a street that climbs (Stadshuset, -6793, -2130).
   - A street at grade over the edge of a cutting has no railing toward the drop.
   - Footpaths and platforms that run out over water are drawn as gravel on the lake (24
     on the map); they could become piers.
@@ -146,10 +153,8 @@ a `logs/` entry.
   - **A pier through a lower deck** at Gullmarsplan: a column of an upper deck stands
     through the deck under it, which stands where the stacked decks' profiles put it
     (`todo/elevation.md`).
-  - **Lamps on a deck stand 0.7 m in from their carriageway's edge**, which is the street's
-    own deck sidewalk, or since 2026-11-28 out on a joined footway's.
-    Where a sheet's outline lies well outside the way the lamp is planted along (a wide
-    gore, a slip road beside), the lamp can still stand in a lane of the sheet.
+  - ~~**Lamps on a deck stand 0.7 m in from their carriageway's edge.**~~ Done 2026-12-27: they
+    stand in the railing ([log](../logs/2026-12-27-roads-that-come-together.md)).
   - **A dead end is a round end**, not a turning circle, and still ignores OSM's
     `turning_circle` / `turning_loop` nodes and their size. The tiles do not carry those
     nodes (checked 2026-12-19), and a dead end alone is as often a tile edge's cut or a

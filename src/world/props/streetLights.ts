@@ -121,6 +121,10 @@ export interface LampSurface {
    * where none is. Where a footway is part of a street's deck (bridgeDecks.ts) the sidewalk
    * is outside the carriageway, and a lamp stands on it rather than in the lane. */
   deckSidewalkAt?: (x: number, z: number, deck: number) => number | null;
+  /** Whether a railing stands by (x, z), given where the raised roads have theirs. Those are
+   * lit from their railings (bridgeLamps.ts): this walk then leaves out every deck, and the
+   * verge beside a ramp's foot that a railing already runs along. */
+  railedAt?: (x: number, z: number) => boolean;
   /** Water a verge lamp must not stand in. A shore road's verge is often a metre from
    * the lake, and a post planted there stands on the lake bed. */
   water?: readonly WorldArea[];
@@ -396,7 +400,9 @@ export function* generateStreetLightsJob(
         // Back across the offset, toward the centreline: the same direction whether the
         // post stands on the verge outboard of the edge or on a deck inboard of it.
         const facing = Math.atan2(-normalX * side, -normalZ * side);
-        if (onDeck) {
+        if (surface.railedAt && (onDeck || surface.railedAt(x, z))) {
+          // Its railing's to light.
+        } else if (onDeck) {
           // Asked again out where the post stands: a deck lying across a bank falls from
           // one kerb to the other (RoadElevationSample.tilt), and a post planted at the
           // centreline's height floated over the low side and was buried in the high one.

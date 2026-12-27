@@ -36,6 +36,7 @@ import { getRoadFamily, PIER_KIND } from './roadStyle';
 import { runsBesideCarriageway } from './sidewalkWays';
 import type { LocalPoint, RoadStructure, WorldRoad } from '@/world/types';
 import { lowerOverliftedRoadsJob } from './overliftedRoads';
+import { joinLooseEndsJob } from './joinedEnds';
 import { hypot2 } from '@/world/hypot';
 
 interface RoadStructureInfo {
@@ -441,6 +442,8 @@ export interface RoadElevationProfile {
    * answers with the sheet's own surface there, which is attached, rather than with this
    * way's, which the sheet blends into its neighbours' across the seams between them. */
   sheeted?: true;
+  /** Roads whose lanes it climbs to and ends on, with no node between them (joinedEnds.ts). */
+  joins?: string[];
   /** A drivable tunnel (`'tube'`), or a road its dig was carried out into (`'approach'`):
    * the ways the tunnel planner (tunnelPlan.ts) builds tubes and cuttings along. Absent on
    * every other road, a dug footpath underpass's approaches included. */
@@ -509,6 +512,10 @@ export const PIER_FREEBOARD = 0.25;
  * geometry because the clearance below has to be measured from the underside: a deck
  * lifted by only the headroom would leave its own slab hanging in that headroom. */
 export const BRIDGE_DECK_THICKNESS = 0.4;
+/** A slab thinner than this has no underside. It lies on the ground there, where nobody sees
+ * one, and the underside is what the slab casts its shadow with: right beneath the top it
+ * drew the road's own shadow on it, as stripes over the foot of every ramp. */
+export const DECK_UNDERSIDE_FROM = 0.3;
 
 /** Vertical clearance a road resolved "above" a crossing keeps over whatever it passes
  * over — enough for ordinary road/bus traffic underneath, not a rail loading gauge.
@@ -2462,6 +2469,13 @@ export function* buildRoadElevationProfilesJob(
   }
   // Last of what moves a height: everything above settles where two ways' ends stand.
   if (nodesAt) yield* roundJointsJob(profiles, roads, roadIndexById, cumDist, nodesAt, clearSpans, isCarriageway, baseElevationOf);
+  yield* joinLooseEndsJob(profiles, roads, {
+    isCarriageway,
+    layOnGround: (road) => {
+      const { points, distances, elevations, grades, tilts } = drapeRoadPolyline(road.points, road.width, baseElevationOf(road), terrainIndex, undefined, { elevationBreaks: true });
+      return points.map((point, at) => ({ point, distanceAlong: distances[at], height: elevations[at], grade: grades[at], tilt: tilts[at] }));
+    },
+  });
   yield* trimJoinedStubs(profiles, (roadId) => baseElevationOf(roadById.get(roadId)!));
   return profiles;
 }

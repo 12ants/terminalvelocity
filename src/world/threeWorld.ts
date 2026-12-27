@@ -14,6 +14,7 @@ import { generateStreetFurniture } from '@/world/props/streetFurniture';
 import { buildFacadeRecord, resolveBuildingDoors, resolveBuildingWallColor, type TerminalVelocityFacadeBuilding } from '@/world/buildings/facadeRecords';
 import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/carriagewayIndex';
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
+import { walkableStretches } from '@/world/roads/walkableDecks';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { planSquareFields, type SquareFields } from '@/world/roads/squarePaving';
 import { buildSidewalkIndexJob, KERB_HEIGHT, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
@@ -68,6 +69,7 @@ import {
 } from '@/world/render/renderOptions';
 import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, ROADS_BLEND_INTO_GROUND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
+import { bridgeLampsJob, railingProbeJob } from '@/world/props/bridgeLamps';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, LAMP_SHAPES, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, createStreetLightMaterials, LAMP_HALOS_NAME, type StreetLightBatch } from '@/world/props/streetLightMeshes';
 import { groupIntoCells, hashMix, hashString, propCellDistanceSq, propCellOf, type PropCell } from '@/world/props/propCells';
@@ -82,6 +84,7 @@ import {
   carriesOnPastRailing,
   RAILING_JUNCTION_MARGIN,
   railingLookFor,
+  RAILING_NEED_LIFT,
   roadRailingSections,
   type RailingLook,
   type RailingSection,
@@ -238,7 +241,7 @@ import {
 import { crossingWalkLine, planRoadCrossingsJob } from '@/world/roads/roadCrossings';
 import { planCrossingSignalsJob } from '@/world/roads/crossingSignals';
 import { islandSidewalkPieceJob, refugesOf, type CrossingIsland } from '@/world/roads/crossingIslands';
-import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, RAILING_MIN_LIFT, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
+import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
 import { applyGroundSurfacePull, LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
 import { buildGroundBlendJob, createGroundBlendUniforms, hasOwnEdge, showGroundBlend, type BlendArea, type GroundBlend } from '@/world/terrain/groundBlend';
@@ -1213,6 +1216,11 @@ export const DOORSTEP_STEP_REACH = 0.6;
 /** A deck's sidewalk within this of the deck's height is the one a lamp beside it stands
  * on, not one on a deck over or under it. */
 const DECK_SIDEWALK_REACH = 0.5;
+/** A railing's foot this near the ground is level with a street on it, metres, and in its
+ * lanes where the street is on every side of the foot this far out: a street that only runs
+ * edge to edge with a ramp is what the railing is there to part it from. */
+const RAILING_GROUND_LEVEL = 0.6;
+const RAILING_GROUND_PROBES = [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]] as const;
 /** How far a deck's faces can be from the heights they are fitted to, metres, with some to
  * spare (bridgeDecks.ts's DECK_FIT): paint looks for the face it lies on within this, so
  * a deck over or under it is never taken for it. */
@@ -4422,30 +4430,36 @@ export function createThreeWorld(
       // part of the deck physics stands on.
       // A street on a deck has a sidewalk along it off the ground where it would on the
       // ground: among buildings.
-      const liftedOf = new Map<WorldRoad, LocalPoint[][]>();
-      for (const { road, points, raised } of lifted) {
-        // A stretch only dug has a cutting's walls either side, not a parapet.
-        if (!raised) continue;
-        const known = liftedOf.get(road);
-        if (known) known.push(points);
-        else liftedOf.set(road, [points]);
-      }
-      const builtUp = (points: readonly LocalPoint[]) => !!density
-        && points.some((point) => densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY);
+      // A stretch only dug has a cutting's walls either side, not a parapet.
+      const walkedOn = walkableStretches(
+        lifted.filter(({ raised }) => raised),
+        takesDeckSidewalk,
+        (points) => !!density && points.some((point) => densityAt(density, point.x, point.z) >= PAVEMENT_MIN_DENSITY),
+      );
       const deckWays: DeckWay[] = [];
       const markedRibbons = ribbons.filter((road) => {
         const profile = roadElevationProfiles.get(road.id);
         return !!profile && profile.samples.length >= 2 && takesMarkings(road);
       });
-      const decked = carriedOnDecks(
+      const isDeck = new Set(markedRibbons.filter((road) => road.structure === 'bridge' || drawnAsDeck(road)));
+      const withThoseTheyCarry = () => carriedOnDecks(
         markedRibbons,
-        new Set(markedRibbons.filter((road) => road.structure === 'bridge' || drawnAsDeck(road))),
+        isDeck,
         (road, end) => {
           const profile = roadElevationProfiles.get(road.id)!;
           const sample = end === 'start' ? profile.samples[0] : profile.samples[profile.samples.length - 1];
           return sample.height - (sample.grade ?? roadSurfaceElevation(road)) > GRADE_TOLERANCE;
         },
       );
+      let decked = withThoseTheyCarry();
+      // A street that climbs to a deck's lanes is that deck's too, though they share no
+      // point: on its own it stood as a second slab across the deck's pavement and railing.
+      const onDeck = new Set([...decked].map((road) => road.id));
+      const joining = markedRibbons.filter((road) => !decked.has(road) && roadElevationProfiles.get(road.id)!.joins?.some((id) => onDeck.has(id)));
+      if (joining.length) {
+        for (const road of joining) isDeck.add(road);
+        decked = withThoseTheyCarry();
+      }
       for (const road of markedRibbons) {
         const profile = roadElevationProfiles.get(road.id)!;
         if (!decked.has(road)) continue;
@@ -4459,7 +4473,7 @@ export function createThreeWorld(
           thicknessAt: (along) => (road.structure === 'bridge'
             ? BRIDGE_DECK_THICKNESS
             : BRIDGE_DECK_THICKNESS * Math.min(1, Math.max(0, liftAt(along) / ROAD_DECK_LIFT))),
-          sidewalks: takesDeckSidewalk(road) ? (liftedOf.get(road) ?? []).filter(builtUp) : undefined,
+          sidewalks: walkedOn.get(road),
           // A tagged bridge is a deck end to end; anything else only where it leaves the ground.
           spans: road.structure === 'bridge' ? undefined : offGradeSpans(profile, base),
         });
@@ -4702,7 +4716,10 @@ export function createThreeWorld(
         // commoner at-grade road never pays for re-deriving its deck samples here. A
         // tagged bridge is asked even when it sits low: it was surveyed as a bridge, and
         // a bridge without a railing is the one detail that gives away a flat slab.
-        if (elevated || road.structure === 'bridge') {
+        const isStructure = elevated || road.structure === 'bridge';
+        // And one that climbs only as far as wants a railing: a drive up to a ramp's side.
+        const climbs = !sheeted && !!profile && profile.samples.some(({ height, grade }) => height - (grade ?? height) >= RAILING_NEED_LIFT);
+        if (isStructure || climbs) {
           const samples = roadDeckSamples(road, terrainClearance, profile, terrainIndex());
           // Drawn, and given props to collide with, by the street layer near the player.
           // Past the footpaths' reach nobody can get to it before the next build: there it was
@@ -4714,7 +4731,7 @@ export function createThreeWorld(
               roadElevationProfiles, samples.tilts, railingDug,
             )
             : [];
-          const thickness = deckThicknessProfile(road, samples.lifts);
+          const thickness = isStructure ? deckThicknessProfile(road, samples.lifts) : null;
           if (thickness) {
             staging.bridgeColliders.push(...bridgeDeckColliders(
               road.id, samples.points, samples.elevations, samples.tilts, thickness, road.width,
@@ -4751,6 +4768,11 @@ export function createThreeWorld(
         if (bucket) bucket.entries.push(...entries);
         else byBucket.set(key, { styleKey, elevated, tunnel: inTube, entries });
       }
+      /** Whether a street on the ground runs level through where a railing would stand: a
+       * ramp's foot, or a side street off it, before either has a height of its own. */
+      const meetsGroundRoad = (x: number, y: number, z: number) =>
+        y - terrainHeightAtXZIndexed(x, z, terrainIndex()) < RAILING_GROUND_LEVEL && onGroundRoad(x, z)
+        && RAILING_GROUND_PROBES.every(([dx, dz]) => onGroundRoad(x + dx, z + dz));
       const gutters: EdgePoint[][] = [];
       const bedded = nearbyRails.filter((rail) => hasBallastBed(rail.kind));
       const beddedRails = new Set(bedded.map((rail) => rail.id));
@@ -4768,8 +4790,8 @@ export function createThreeWorld(
         else byBucket.set(key, { styleKey, elevated: true, entries: [{ road, geometry: sheet.geometry }] });
         if (!sheet.ways.some((way) => roadReaches(way.road, buildAnchor, pathReach))) continue;
         const own = `deck-sheet:${index}`;
-        const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_MIN_LIFT, (x, y, z, joint) =>
-          carriesOnPastRailing(x, y, z, roadElevationProfiles, own, joint)
+        const railing = yield* lineRailingSectionsJob(sheet.railingLines, RAILING_NEED_LIFT, (x, y, z, joint) => meetsGroundRoad(x, y, z)
+          || carriesOnPastRailing(x, y, z, roadElevationProfiles, own, joint)
           // A railway's deck level with the road's is not more road, but where the road crosses it.
           && (beddedRails.size === 0 || carriesOnPastRailing(x, y, z, roadElevationProfiles, own, joint, beddedRails)
             || crossesTrack(sheet.ways, x, z)), railingDrop);
@@ -5920,6 +5942,11 @@ export function createThreeWorld(
       // lamps nearest the player — a road in range still runs on past the radius, and a
       // plain slice kept whichever lamps the walk happened to reach first.
       const layer = occupancy.layer();
+      // The raised roads' first, in their railings, so the streets' keep clear of them.
+      const bridgeLamps = yield* bridgeLampsJob(nearRailings, layer);
+      yield;
+      const railedAt = nearRailings.length ? yield* railingProbeJob(nearRailings) : () => false;
+      yield;
       const walked = yield* generateStreetLightsJob(
         streetRoads(),
         data.buildings,
@@ -5939,6 +5966,7 @@ export function createThreeWorld(
               return top !== null && top >= deck - DECK_SIDEWALK_REACH ? top : null;
             }
             : undefined,
+          railedAt,
           water: data.water,
           occupancy: layer,
         },
@@ -5946,7 +5974,7 @@ export function createThreeWorld(
       const lampIdOf = placedIds('street-light');
       // Within the building draw distance still, as the signals and shelters are: a cell
       // reaching past it is clipped there.
-      const keptLights = keepNearest(walked.filter(inPropCell), streetAnchor, effective.streetLightInstances, effective.buildingDistance);
+      const keptLights = keepNearest(bridgeLamps.concat(walked).filter(inPropCell), streetAnchor, effective.streetLightInstances, effective.buildingDistance);
       layer.commit(keptLights);
       const lights = keptLights.map((lamp) => ({ ...lamp, id: lampIdOf(lamp) }));
       placedLamps = lights;

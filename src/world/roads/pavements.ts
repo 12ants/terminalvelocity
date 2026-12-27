@@ -40,18 +40,18 @@ export function takesPavement(road: WorldRoad): boolean {
   return getRoadFamily(road.kind) !== 'path' && getRoadStyleKey(road.kind) !== 'highway';
 }
 
-/** A narrow service road: a driveway, with no pavement of its own. */
 /**
  * Whether a street carried on a deck has a sidewalk along it there (bridgeDecks.ts): the
  * streets `takesPavement` gives one on the ground, bridges and their layer included. Not a
- * tunnel, which has no deck to lay one on.
+ * tunnel, which has no deck to lay one on, nor a slip road, which nobody walks up.
  */
 export function takesDeckSidewalk(road: WorldRoad): boolean {
-  if (road.structure === 'tunnel' || isDriveway(road)) return false;
+  if (road.structure === 'tunnel' || road.ramp || isDriveway(road)) return false;
   if (road.kind === PIER_KIND || road.points.length < 2) return false;
   return getRoadFamily(road.kind) !== 'path' && getRoadStyleKey(road.kind) !== 'highway';
 }
 
+/** A narrow service road: a driveway, with no pavement of its own. */
 export function isDriveway(road: WorldRoad): boolean {
   return road.kind === 'service' && road.width <= DRIVEWAY_MAX_WIDTH;
 }
