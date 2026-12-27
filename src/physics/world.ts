@@ -509,7 +509,9 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
     groundHeightAt,
     regroundBodies(previousGround) {
       for (const body of all) {
-        if (body.type !== 'dynamic') continue;
+        // A carried body (a boat, a train) stands on its water or track, never on the ground: the
+        // ground goes on under a harbour, and a boat lying there was thrown metres into the air.
+        if (body.type !== 'dynamic' || body.userData.carried) continue;
         const x = body.position.x;
         const z = body.position.z;
         const bottom = body.aabb.min.y;

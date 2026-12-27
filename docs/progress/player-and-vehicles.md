@@ -80,7 +80,9 @@ Part of the [progress folder](README.md).
   `scripts/lib/characterRigs.mjs`), so the boxman's loader and animator drive all of them
   unchanged. The swap is live, keeps the stride, and the old body stays on until the new
   one has loaded.
-- Boats (2026-12-27): five kinds moored along the map's quays and jetties and at anchor, a
+- Boats (2026-12-27): six kinds, half of them rowing boats, moored along the map's quays and jetties and at anchor, a
   function of the map as the parked cars are (`boatField.ts`), built in code
   (`boatModel.ts`) and driven through the same seats, camera and gas as the spawned
   vehicles. `boatMotion.ts` floats them and stops them at the shore.
+  Where the map has a ship as a footprint on the water (`world/mappedShips.ts`), one of 50 to
+  155 m is moored (`shipField.ts`), driven like the rest.

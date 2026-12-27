@@ -11,6 +11,7 @@
  */
 import { elevationLattice, type LocalBounds, type WorldElevation } from '@/world/terrain/elevation';
 import { taggedElevationJob, withTaggedTops } from '@/world/terrain/taggedHeights';
+import { layShoresJob } from '@/world/terrain/shoreGround';
 import { gradeElevationUnderStreetsJob } from '@/world/terrain/roadGrading';
 import { gradingStreets, type GradedRoad } from '@/world/terrain/gradedStreets';
 import type { LngLat, WorldArea, WorldHeightTag } from '@/world/types';
@@ -32,6 +33,14 @@ interface Groundable {
 
 type Attach = <T extends Groundable>(data: T) => Promise<T>;
 
+/** `attach`, and the ground it brings then laid down to the water along every shore. Here
+ * and not in the worker or the bake, neither of which has the water: they grade by streets. */
+const withShores = (attach: Attach, signal: AbortSignal): Attach => async (data) => {
+  const grounded = await attach(data);
+  if (!grounded.elevation || !data.water?.length) return grounded;
+  return { ...grounded, elevation: await runOnMainThread(layShoresJob(grounded.elevation, data.water), signal) };
+};
+
 /**
  * `startSnapshotElevation` for a load that may be of a place whose ground was baked by the
  * build: that ground where it is exactly the one wanted, the live one otherwise.
@@ -49,22 +58,24 @@ export function startPlaceElevation(
   cellOrOptions: number | ElevationLoadOptions,
   client: GroundWorkerClient = groundWorkerClient,
 ): Attach {
-  const live = () => startSnapshotElevation(origin, center, radius, corridor, signal, cellOrOptions, client);
+  const live = () => startSurveyedElevation(origin, center, radius, corridor, signal, cellOrOptions, client);
   // A ribbon along a route is centred on wherever the bus is, and ground raised from the
   // map's own tags has no tiles to save: neither is baked.
-  if (corridor || (typeof cellOrOptions === 'object' && cellOrOptions.tagged)) return live();
+  if (corridor || (typeof cellOrOptions === 'object' && cellOrOptions.tagged)) {
+    return startSnapshotElevation(origin, center, radius, corridor, signal, cellOrOptions, client);
+  }
   const { bounds, options } = snapshotElevationArea(origin, center, radius, corridor, cellOrOptions);
   const starting = lookupPrecomputedGround(origin, bounds, options, signal)
     .then((baked) => ({ baked, attach: baked || signal.aborted ? null : live() }));
 
-  return async (data) => {
+  return withShores(async (data) => {
     const { baked, attach } = await untilAborted(starting, signal);
     if (attach) return attach(data);
     if (baked && streetsFingerprint(gradingStreets(data.roads ?? [])) === baked.streets) {
       return { ...data, elevation: baked.elevation };
     }
     return live()(data);
-  };
+  }, signal);
 }
 
 /**
@@ -83,6 +94,21 @@ export function startSnapshotElevation(
   signal: AbortSignal,
   cellOrOptions: number | ElevationLoadOptions,
   client: GroundWorkerClient = groundWorkerClient,
+): Attach {
+  const attach = startSurveyedElevation(origin, center, radius, corridor, signal, cellOrOptions, client);
+  // Raised from the map's own tags, the ground is at 0 along the water already.
+  return typeof cellOrOptions === 'object' && cellOrOptions.tagged ? attach : withShores(attach, signal);
+}
+
+/** The ground as surveyed and graded, before its shores. */
+function startSurveyedElevation(
+  origin: LngLat,
+  center: LngLat,
+  radius: number,
+  corridor: { from: LngLat; to: LngLat; padMeters: number } | undefined,
+  signal: AbortSignal,
+  cellOrOptions: number | ElevationLoadOptions,
+  client: GroundWorkerClient,
 ): Attach {
   const { bounds, options } = snapshotElevationArea(origin, center, radius, corridor, cellOrOptions);
   if (options.tagged) return attachTaggedGround(bounds, options.outerCellSize, signal);

@@ -4,7 +4,7 @@
  */
 import { pointInRing, ringBounds } from '@/world/geo';
 import type { WorldArea } from '@/world/types';
-import { waterLevelAt } from './elevation';
+import { waterLevelAt, type ElevationSampler } from './elevation';
 import { waterSurfaceHeightAtIndexed, type TerrainIndex } from './terrain';
 
 /** Metres past a seam the water on its other side is looked for. */
@@ -12,6 +12,16 @@ const BEYOND_SEAM = 0.5;
 /** Two waters of different kinds surveyed further apart than this, metres, are not made level:
  * a river mapped on into the lake it falls to. */
 const LEVEL_TOLERANCE = 1.5;
+/** The sea's level in the terrain model, everywhere: what lies in a water's own samples is the
+ * grid's mean of water and quay, which put one sea at 1.0 m in town and at 0 a mile out. */
+const SEA_LEVEL = 0;
+/** What opens on to the sea lies at most this far over it, metres: Mälaren behind its locks.
+ * Sampled for itself, the sliver of it in sight from Danvik was at 3.6 and Norrström at 5.9. */
+const OVER_THE_SEA = 1;
+/** The side of the box a short channel lies in, metres. */
+const SHORT_CHANNEL = 400;
+/** Less than this between two waters that meet is one sheet, metres. */
+const LEAST_STEP = 0.05;
 /** Areas whose height is read between two yields. */
 const AREAS_PER_YIELD = 16;
 
@@ -39,7 +49,16 @@ export function* waterSurfaceHeightsJob(water: readonly WorldArea[], index: Terr
   if (!byWater) known.set(index, byWater = new WeakMap());
   const done = byWater.get(water);
   if (done) return done;
-  const levels = index.elevation ? yield* joinedLevels(water, index.elevation) : null;
+  const { elevation } = index;
+  let levels: Map<WorldArea, number> | null = null;
+  if (elevation) {
+    // Read before the shores were laid down to them (shoreGround.ts), where they were: the
+    // ground is no longer the survey's by then.
+    const surveyed = elevation.waterLevels;
+    if (surveyed && water.every((area) => surveyed.has(area.id))) {
+      levels = new Map(water.map((area) => [area, surveyed.get(area.id)! * elevation.scale]));
+    } else levels = yield* surveyedLevelsJob(water, elevation);
+  }
   const heights = new Map<WorldArea, number>();
   for (const area of water) {
     if (heights.size % AREAS_PER_YIELD === AREAS_PER_YIELD - 1) yield;
@@ -49,7 +68,27 @@ export function* waterSurfaceHeightsJob(water: readonly WorldArea[], index: Terr
   return heights;
 }
 
-function* joinedLevels(water: readonly WorldArea[], elevation: NonNullable<TerrainIndex['elevation']>): Generator<void, Map<WorldArea, number>, void> {
+/** For each of `water`, the waters it meets at a seam that lie lower: where the higher one ends
+ * in a step, a lock or a weir, there is a face to draw between them (waterBasin.ts). */
+export function lowerWaters(water: readonly WorldArea[], heights: ReadonlyMap<WorldArea, number>): Map<WorldArea, WorldArea[]> {
+  const lower = new Map<WorldArea, WorldArea[]>();
+  const boxes = new Map(water.map((area) => [area, ringBounds(area.rings[0] ?? [])]));
+  for (const area of water) {
+    if (!area.seams) continue;
+    const box = boxes.get(area)!;
+    const found = water.filter((other) => {
+      const near = boxes.get(other)!;
+      return heights.get(area)! - heights.get(other)! > LEAST_STEP
+        && near.minX <= box.maxX + BEYOND_SEAM && near.maxX >= box.minX - BEYOND_SEAM
+        && near.minZ <= box.maxZ + BEYOND_SEAM && near.maxZ >= box.minZ - BEYOND_SEAM;
+    });
+    if (found.length) lower.set(area, found);
+  }
+  return lower;
+}
+
+/** The level each water was surveyed at, on ground as it was surveyed. */
+export function* surveyedLevelsJob(water: readonly WorldArea[], elevation: ElevationSampler): Generator<void, Map<WorldArea, number>, void> {
   const boxes = new Map(water.map((area) => [area, ringBounds(area.rings[0] ?? [])]));
   const extent = (area: WorldArea) => {
     const box = boxes.get(area)!;
@@ -122,5 +161,24 @@ function* joinedLevels(water: readonly WorldArea[], elevation: NonNullable<Terra
       }
     }
   }
+  const sea = SEA_LEVEL * elevation.scale;
+  const lake = (SEA_LEVEL + OVER_THE_SEA) * elevation.scale;
+  // Every piece of a lake whose one end meets the sea, or it would step at a tile's border.
+  const held = new Set<WorldArea>();
+  for (const area of water) {
+    if (area.kind !== 'ocean') continue;
+    levels.set(area, sea);
+    for (const other of neighbours.get(area)!) {
+      if (other.kind === 'ocean') continue;
+      for (const piece of wholes.get(other)!.pieces) held.add(piece);
+    }
+  }
+  // And a short channel between two reaches of one, as Riddarholmen's.
+  for (const area of water) {
+    const beside = neighbours.get(area)!;
+    if (area.kind !== 'river' || held.has(area) || beside.size === 0 || extent(area) > SHORT_CHANNEL ** 2) continue;
+    if ([...beside].every((other) => held.has(other) || other.kind === 'ocean')) held.add(area);
+  }
+  for (const area of held) levels.set(area, /dock|pond|basin/.test(area.kind) ? sea : Math.max(sea, Math.min(lake, levels.get(area)!)));
   return levels;
 }

@@ -13,6 +13,7 @@
  * chance, come from its own id, so the same setting gives the same city on every load and
  * every streamed snapshot, and raising a setting only adds to what was there.
  */
+import { takeShips } from './mappedShips';
 import { polygonArea } from './orientedRect';
 import { isInsideAnyBuilding } from './roads/roadClearance';
 import { baseRoadKind } from './roads/roadStyle';
@@ -137,7 +138,10 @@ export function applyWorldGeneration(data: WorldData, generation: WorldGeneratio
 }
 
 /** `applyWorldGeneration` in slices, one for each walk over all of the roads. */
-export function* applyWorldGenerationJob(data: WorldData, generation: WorldGeneration): Generator<void, WorldData, void> {
+export function* applyWorldGenerationJob(mapped: WorldData, generation: WorldGeneration): Generator<void, WorldData, void> {
+  const { buildings: standing, ships } = takeShips(mapped.buildings, mapped.water);
+  const data = ships.length ? { ...mapped, buildings: standing, ships } : mapped;
+  yield;
   const { buildings: share, buildingHeight, roads: network, roadWidth, trees, cycleways } = generation;
   const kept = data.roads.filter((road) => roadIsLaid(road.kind, network, cycleways));
   yield;

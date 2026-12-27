@@ -34,7 +34,7 @@ export function seatCapacity(kind: string | null, length = 4.2): number {
       if (length >= 5) return 6;
       return 4;
     case 'boat':
-      if (length >= 7) return 6;
+      if (length >= 7) return length >= 20 ? 10 : 6;
       return length >= 5 ? 4 : 3;
     default: return 1;
   }

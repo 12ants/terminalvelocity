@@ -257,6 +257,7 @@ import {
   BOAT_CELL, BOAT_DESPAWN_RADIUS, BOAT_MIN_PLAYER_DISTANCE, BOAT_SPAWN_INTERVAL_MS, BOAT_SPAWN_RADIUS, BOAT_TARGET,
   boatCellKey, boatsInCell, gatherMooringsJob, type BoatMap, type BoatSpot,
 } from './vehicles/boatField';
+import { shipBerth, SHIP_DESPAWN_RADIUS, SHIP_SPAWN_RADIUS } from './vehicles/shipField';
 import { boatFloatsAt, type BoatWorld } from './vehicles/boatMotion';
 import { createBoatWake, type BoatWake } from './vehicles/boatWake';
 import { createTireTracks, type TireTracks, type TrackGround } from './vehicles/tireTracks';
@@ -4231,14 +4232,17 @@ function WorldScene({
     const chooseBoatExit = (state: VehicleInteraction, vehicle: GtaVehicle): THREE.Vector3 | null => {
       const { body } = vehicle;
       const half = Math.abs(state.entrance.position.x);
+      // From beside the helm, or on a ship by whichever gangway: the one boarded by first.
+      const gangways = vehicle.boat?.model.ship ? [state.entrance, ...state.seat.entrances].map(({ position }) => position.z) : [state.seat.position.z];
+      const steps = gangways.flatMap((z) => BOAT_EXIT_ALONG.map((along) => z + along));
       const near = Math.sign(state.entrance.position.x) || 1;
       const point = new THREE.Vector3();
       for (const footing of ['land', 'shallows', 'deep'] as const) {
         const ashore = footing !== 'deep';
         for (const outward of ashore ? BOAT_EXIT_ASHORE : BOAT_EXIT_OVERBOARD) {
-          for (const along of BOAT_EXIT_ALONG) {
+          for (const z of steps) {
             for (const side of [near, -near]) {
-              point.set(side * (half + outward), 0, state.seat.position.z + along).applyQuaternion(body.quaternion).add(body.position);
+              point.set(side * (half + outward), 0, z).applyQuaternion(body.quaternion).add(body.position);
               const { standY, waterY } = surfaceUnderBody(point.x, point.z, body.position.y + BOAT_EXIT_CLIMB);
               const found = waterY === null ? 'land' : waterY - standY < 0.3 ? 'shallows' : 'deep';
               if (found !== footing || Math.abs(standY - body.position.y) > (ashore ? BOAT_EXIT_CLIMB : Infinity)) continue;
@@ -5229,8 +5233,25 @@ function WorldScene({
       job: null as ReturnType<typeof gatherMooringsJob> | null,
       map: null as BoatMap | null,
       cells: new Map<string, BoatSpot[]>(),
+      /** The berth of each mapped ship asked for so far, by its id. */
+      berths: new Map<string, BoatSpot | null>(),
       taken: new Set<string>(),
       lastAt: 0,
+    };
+    /** Puts a boat at its mooring, unless something lies there already. */
+    const moorBoat = (spot: BoatSpot, time: number) => {
+      moorings.lastAt = time;
+      const model = BOAT_MODELS[spot.modelIndex];
+      if (boatBerthTaken(model, spot.x, spot.surface, spot.z, spot.heading)) {
+        moorings.taken.add(spot.key);
+        return;
+      }
+      vehicleCounterRef.current += 1;
+      const vehicle = createBoatVehicle(model, `boat-${vehicleCounterRef.current}`, {
+        headlightsOn: false, entered: false, paint: spot.paint, fuel: spot.fuel,
+      });
+      launchBoat(vehicle, spot.x, spot.surface, spot.z, spot.heading);
+      boatsRef.current.set(spot.key, vehicle);
     };
     /**
      * Keeps boats moored round the player, as streamTraffic keeps cars parked: the same
@@ -5241,7 +5262,8 @@ function WorldScene({
       for (const vehicle of [...boatsRef.current.values()]) {
         if (vehicle === activeVehicleRef.current) continue;
         const { x, z } = vehicle.body.position;
-        if (Math.hypot(x - player.x, z - player.z) > BOAT_DESPAWN_RADIUS) removeGtaVehicle(vehicle);
+        const farthest = vehicle.boat?.model.ship ? SHIP_DESPAWN_RADIUS : BOAT_DESPAWN_RADIUS;
+        if (Math.hypot(x - player.x, z - player.z) > farthest) removeGtaVehicle(vehicle);
       }
       const data = currentDataRef.current;
       if (landmarkHoldRef.current || !data) return;
@@ -5262,10 +5284,28 @@ function WorldScene({
       if (moorings.water !== waterIndexRef.current) {
         moorings.water = waterIndexRef.current;
         moorings.cells.clear();
+        moorings.berths.clear();
         moorings.taken.clear();
       }
       const { map } = moorings;
-      if (!map || !moorings.water.count || boatsRef.current.size >= BOAT_TARGET || time - moorings.lastAt < BOAT_SPAWN_INTERVAL_MS) return;
+      if (!map || !moorings.water.count || time - moorings.lastAt < BOAT_SPAWN_INTERVAL_MS) return;
+      // The ships first, or a rowing boat lies where one is to be; and one at a time, each
+      // asking for the water along the whole of itself at many places.
+      for (const ship of data.ships ?? []) {
+        if (Math.hypot(ship.x - player.x, ship.z - player.z) > SHIP_SPAWN_RADIUS) continue;
+        const known = moorings.berths.get(ship.id);
+        if (known === undefined) {
+          const moored = [...moorings.berths.values()].filter((berth) => berth !== null);
+          moorings.berths.set(ship.id, shipBerth(ship, moored, boatWorldRef.current.waterAt));
+          return;
+        }
+        if (!known || boatsRef.current.has(known.key) || moorings.taken.has(known.key)) continue;
+        moorBoat(known, time);
+        return;
+      }
+      let small = 0;
+      for (const { boat } of boatsRef.current.values()) if (!boat?.model.ship) small += 1;
+      if (small >= BOAT_TARGET) return;
       let nearest: BoatSpot | null = null;
       let nearestAt = BOAT_SPAWN_RADIUS;
       let asked = 0;
@@ -5294,19 +5334,7 @@ function WorldScene({
           }
         }
       }
-      if (!nearest) return;
-      moorings.lastAt = time;
-      const model = BOAT_MODELS[nearest.modelIndex];
-      if (boatBerthTaken(model, nearest.x, nearest.surface, nearest.z, nearest.heading)) {
-        moorings.taken.add(nearest.key);
-        return;
-      }
-      vehicleCounterRef.current += 1;
-      const vehicle = createBoatVehicle(model, `boat-${vehicleCounterRef.current}`, {
-        headlightsOn: false, entered: false, paint: nearest.paint, fuel: nearest.fuel,
-      });
-      launchBoat(vehicle, nearest.x, nearest.surface, nearest.z, nearest.heading);
-      boatsRef.current.set(nearest.key, vehicle);
+      if (nearest) moorBoat(nearest, time);
     };
     streamBoatsRef.current = streamBoats;
 
@@ -5319,7 +5347,7 @@ function WorldScene({
         : mode === 'car' ? car : mode === 'blob' ? blob : mode === 'horse' ? horseRef.current ?? person : person;
       const facing = personHeadingRef.current + (mode === 'foot' ? lookRef.current.yaw : 0);
       const { waterAt } = boatWorldRef.current;
-      for (let radius = model.length / 2 + 2; radius <= BOAT_LAUNCH_REACH; radius += 3) {
+      for (let radius = model.length / 2 + 2; radius <= BOAT_LAUNCH_REACH + model.length; radius += model.ship ? 12 : 3) {
         const directions = Math.max(12, Math.ceil(radius));
         for (let index = 0; index < directions; index += 1) {
           // From straight ahead round to behind, both ways at once.
@@ -7761,7 +7789,7 @@ function WorldScene({
           }
         }
         if (!riddenControls) riddenControls = gtaControls(input, ridden.kind);
-        if (!ridden.wrecked) {
+        if (!ridden.wrecked && !ridden.boat?.model.oars) {
           const before = ridden.fuel;
           ridden.fuel = burnFuel(ridden.kind, before, riddenControls, dt);
           if (ridden.fuel <= 0) {
@@ -8438,6 +8466,7 @@ function WorldScene({
         ? {
           kind: activeVehicleRef.current.kind,
           heading: bodyHeading(activeVehicleRef.current.body),
+          boatLength: activeVehicleRef.current.boat?.model.length,
           // On foot in its cabin, or on the way into or out of its seat: the camera goes in
           // with the walker. Sat at the wheel it frames the vehicle, like any other.
           cabinHeading: !camperCabinRef.current || vehicleInteractionRef.current?.state.phase === 'driving' ? null
@@ -8683,7 +8712,7 @@ function WorldScene({
       const driven = control.mode === 'vehicle' ? activeVehicleRef.current : null;
       const cans = countOf(inventoryRef.current, 'gas-can');
       const gauge = control.mode === 'car' ? fuelReading('car', carFuelRef.current, cans)
-        : driven && !driven.wrecked && vehicleInteractionRef.current?.state.phase === 'driving'
+        : driven && !driven.wrecked && !driven.boat?.model.oars && vehicleInteractionRef.current?.state.phase === 'driving'
           ? fuelReading(driven.kind, driven.fuel, cans) : null;
       if (!sameFuelReading(fuelReportedRef.current, gauge)) {
         fuelReportedRef.current = gauge;

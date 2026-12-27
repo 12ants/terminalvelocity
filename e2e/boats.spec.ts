@@ -17,8 +17,9 @@ test('a boat moored at Nybroviken can be boarded, driven and left @lean', async 
   await gotoWorldReady(page, '/?dev=1', { start: false });
 
   const boats = () => page.evaluate(() => window.__TERMINALVELOCITY_TRAFFIC__?.boats() ?? []);
-  await expect.poll(async () => (await boats()).length, { timeout: 150_000 }).toBeGreaterThan(2);
-  const [first] = await boats();
+  await expect.poll(async () => (await boats()).length, { timeout: 150_000 }).toBeGreaterThan(3);
+  // Not a ship: it takes longer than this test waits to get under way.
+  const first = (await boats()).find(({ model }) => !model?.startsWith('ship_'))!;
   const boat = async () => (await boats()).find(({ id }) => id === first.id);
   const rider = () => page.evaluate(() => {
     const state = window.__TERMINALVELOCITY_BUS_RIDER__!.get();
