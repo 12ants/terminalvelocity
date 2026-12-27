@@ -130,9 +130,19 @@ export const SETTING_INFO = {
     what: 'Short grass round your feet while you walk, moving in the wind.',
     cost: 'Next to nothing: too little to measure in an open park without a graphics chip.',
   },
+  grassOrigin: {
+    impact: 'none',
+    what: 'Whether the grass stands round you or round the camera. The camera is a few metres behind you, so a small area round it is out of the picture.',
+    cost: 'The same grass, somewhere else.',
+  },
+  grassArea: {
+    impact: 'medium',
+    what: 'How far out the grass goes, in metres. The blades keep their size. Far out in a large area there are fewer of them, and they are broader.',
+    cost: 'More of it is more to plant and to draw, up to thirty times as many blades as normal.',
+  },
   grassSize: {
     impact: 'none',
-    what: 'The whole of it larger or smaller: how far out round your feet it goes, and the blades with it. 100% is about a metre and a half.',
+    what: 'The whole of it larger or smaller, the area and the blades together.',
     cost: 'As many blades are drawn at any size. Not measured on its own.',
   },
   grassHeight: {
@@ -153,6 +163,11 @@ export const SETTING_INFO = {
   grassWind: {
     impact: 'none',
     what: 'How far the wind bends the grass. At 0% it stands still.',
+    cost: 'It is a number handed to the graphics chip.',
+  },
+  grassWindSpeed: {
+    impact: 'none',
+    what: 'How fast the wind goes through the grass. At 0% it stands bent as it is.',
     cost: 'It is a number handed to the graphics chip.',
   },
   grassContrast: {
