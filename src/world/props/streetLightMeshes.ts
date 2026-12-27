@@ -151,7 +151,7 @@ export function createStreetLightMaterials(): StreetLightMaterials {
         .replace('#include <common>', '#include <common>\nuniform vec3 uLampGlow;\nvarying float vGlow;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uLampGlow * vGlow;');
     };
-    material.customProgramCacheKey = () => 'street-light-metal-glow';
+    material.customProgramCacheKey = () => 'street-light-metal-glow-v2';
     return withWear(material, { foot: 0, rust: 0.6 });
   };
   const bulbMaterial = new THREE.MeshBasicMaterial({ color: BULB_DARK });
@@ -160,14 +160,14 @@ export function createStreetLightMaterials(): StreetLightMaterials {
     shader.uniforms.uTime = timeUniform;
     shader.uniforms.uLensRim = { value: LENS_RIM };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aLit;\nattribute vec2 aFlicker;\nvarying float vLit;\nvarying vec2 vFlicker;\nvarying float vFacing;')
+      .replace('#include <common>', `#include <common>\nattribute float aLit;\nattribute vec2 aFlicker;\nuniform float uTime;\nvarying float vLit;\nvarying float vFacing;\n${GLSL_LIGHT_FLICKER}`)
       .replace('#include <project_vertex>', '#include <project_vertex>\nvFacing = dot(normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * normal), normalize(-mvPosition.xyz));')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvFlicker = aFlicker;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit * lightFlicker(uTime, aFlicker.x, aFlicker.y);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uBulbDark;\nuniform float uTime;\nuniform vec3 uLensRim;\nvarying float vLit;\nvarying vec2 vFlicker;\nvarying float vFacing;\n${GLSL_LIGHT_FLICKER}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat lampFlicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);\nfloat lensFacing = clamp(vFacing, 0.0, 1.0);\nvec3 lensLit = mix(min(uLensRim, diffuseColor.rgb), diffuseColor.rgb, smoothstep(0.1, 0.75, lensFacing));\ndiffuseColor.rgb = mix(uBulbDark * (0.7 + 0.4 * lensFacing), lensLit, vLit * lampFlicker);');
+      .replace('#include <common>', '#include <common>\nuniform vec3 uBulbDark;\nuniform vec3 uLensRim;\nvarying float vLit;\nvarying float vFacing;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat lensFacing = clamp(vFacing, 0.0, 1.0);\nvec3 lensLit = mix(min(uLensRim, diffuseColor.rgb), diffuseColor.rgb, smoothstep(0.1, 0.75, lensFacing));\ndiffuseColor.rgb = mix(uBulbDark * (0.7 + 0.4 * lensFacing), lensLit, vLit);');
   };
-  bulbMaterial.customProgramCacheKey = () => 'street-light-bulb-lit-v3';
+  bulbMaterial.customProgramCacheKey = () => 'street-light-bulb-lit-v4';
   return {
     materials: {
       base: lampMetal({ color: 0x24272a, roughness: 0.65, metalness: 0.3 }),

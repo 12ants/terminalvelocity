@@ -315,20 +315,22 @@ const NEON_VERTEX_SHADER = `
   attribute vec3 aNeonColor;
   attribute float aSeed;
   attribute vec2 aFlicker;
+  uniform float uTime;
   varying vec2 vNeonUv;
   varying vec3 vNeonColor;
   varying float vSeed;
   varying float vFogDepth;
-  varying vec2 vFlicker;
+  varying float vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
+  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     vNeonUv = uv;
     vNeonColor = aNeonColor;
     vSeed = aSeed;
-    vFlicker = aFlicker;
+    vFlicker = lightFlicker(uTime, aFlicker.x, aFlicker.y);
     #include <begin_vertex>
     #include <project_vertex>
     vFogDepth = -mvPosition.z;
@@ -353,11 +355,10 @@ const NEON_FRAGMENT_SHADER = `
   varying vec3 vNeonColor;
   varying float vSeed;
   varying float vFogDepth;
-  varying vec2 vFlicker;
+  varying float vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
-  ${GLSL_LIGHT_FLICKER}
 
   /** Signed distance to a rounded rectangle, negative inside. */
   float roundedBox(vec2 point, vec2 halfSize, float radius) {
@@ -388,7 +389,7 @@ const NEON_FRAGMENT_SHADER = `
     // The halo the tube throws onto its own backing plate.
     float halo = exp(-abs(border) * 2.6) * 0.4;
 
-    float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
+    float flicker = vFlicker;
 
     float energy = (tube + glyphs * 0.85 + halo) * flicker * mix(0.3, 1.0, uNight);
 

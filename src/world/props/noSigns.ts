@@ -233,28 +233,35 @@ const ATLAS_CELL_PX = { x: AD_CELL_WIDTH + AD_ATLAS_PADDING * 2, y: AD_CELL_HEIG
 
 /** What a broken board's face shows of its poster, against one that is only switched off. */
 const BROKEN_FACE = 0.35;
+/** How far past its own colours a lit face is driven, bare and with its poster. At 1.6 a poster's
+ * pale parts burnt out to white and the board outshone the street lamps beside it. */
+const FACE_LIT = { bare: 1.2, printed: 0.72 } as const;
+/** The light in the air round a lit board. */
+const GLOW_STRENGTH = 0.32;
 
 const FACE_VERTEX_SHADER = `
   attribute vec3 aSignColor;
   attribute float aPoster;
   attribute float aLit;
   attribute vec2 aFlicker;
+  uniform float uTime;
   varying vec2 vSignUv;
   varying vec3 vSignColor;
   varying float vPoster;
   varying float vFogDepth;
   varying float vLit;
-  varying vec2 vFlicker;
+  varying float vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
+  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     vSignUv = uv;
     vSignColor = aSignColor;
     vPoster = aPoster;
     vLit = aLit;
-    vFlicker = aFlicker;
+    vFlicker = lightFlicker(uTime, aFlicker.x, aFlicker.y);
     #include <begin_vertex>
     #include <project_vertex>
     vFogDepth = -mvPosition.z;
@@ -282,11 +289,10 @@ const FACE_FRAGMENT_SHADER = `
   varying float vPoster;
   varying float vFogDepth;
   varying float vLit;
-  varying vec2 vFlicker;
+  varying float vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
-  ${GLSL_LIGHT_FLICKER}
 
   float signBox(vec2 p, vec2 halfSize) {
     vec2 d = abs(p) - halfSize;
@@ -338,16 +344,15 @@ const FACE_FRAGMENT_SHADER = `
     vec2 atlasUv = vec2(atlasPx.x / (cellPx.x * ${glslFloat(AD_ATLAS_COLUMNS)}), 1.0 - atlasPx.y / (cellPx.y * ${glslFloat(AD_ATLAS_ROWS)}));
     vec3 poster = texture2D(uPosters, atlasUv).rgb;
 
-    // Lit from behind: a flat panel by day, well past white at its core by night, which
-    // tone mapping folds back into a saturated glow. vLit falls below 1 only on a broken
-    // board: its backlight goes with it, and its face ends up darker than one merely unlit,
-    // by day too, or a dead board looked like one waiting for the evening. A semi-broken
-    // backlight flickers between lit and unlit.
-    float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
+    // Lit from behind: a flat panel by day, driven to FACE_LIT by night. vLit falls below 1
+    // only on a broken board: its backlight goes with it, and its face ends up darker than one
+    // merely unlit, by day too, or a dead board looked like one waiting for the evening. A
+    // semi-broken backlight flickers between lit and unlit.
+    float flicker = vFlicker;
     float night = uNight * vLit * flicker;
     float whole = mix(${glslFloat(BROKEN_FACE)}, 1.0, vLit);
-    vec3 bare = vSignColor * mix((0.9 * uDaylight + 0.15) * whole, vec3(2.6), night);
-    vec3 printed = poster * mix((0.95 * uDaylight + 0.1) * whole, vec3(1.6), night);
+    vec3 bare = vSignColor * mix((0.9 * uDaylight + 0.15) * whole, vec3(${glslFloat(FACE_LIT.bare)}), night);
+    vec3 printed = poster * mix((0.95 * uDaylight + 0.1) * whole, vec3(${glslFloat(FACE_LIT.printed)}), night);
     vec3 lit = mix(bare, printed, uPosterReady);
     vec3 frame = vec3(0.05, 0.05, 0.055) * uDaylight;
     vec3 color = mix(frame, lit, face);
@@ -367,20 +372,22 @@ const GLOW_VERTEX_SHADER = `
   attribute vec3 aSignColor;
   attribute float aLit;
   attribute vec2 aFlicker;
+  uniform float uTime;
   varying vec2 vGlowUv;
   varying vec3 vSignColor;
   varying float vFogDepth;
   varying float vLit;
-  varying vec2 vFlicker;
+  varying float vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
+  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     vGlowUv = uv;
     vSignColor = aSignColor;
     vLit = aLit;
-    vFlicker = aFlicker;
+    vFlicker = lightFlicker(uTime, aFlicker.x, aFlicker.y);
     if (aLit <= 0.001) {
       vFogDepth = 0.0;
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -408,11 +415,10 @@ const GLOW_FRAGMENT_SHADER = `
   varying vec3 vSignColor;
   varying float vFogDepth;
   varying float vLit;
-  varying vec2 vFlicker;
+  varying float vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
-  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     const float ASPECT = ${glslFloat(NO_SIGN_WIDTH / NO_SIGN_HEIGHT)};
@@ -426,9 +432,9 @@ const GLOW_FRAGMENT_SHADER = `
     // Faded out to the quad's own edge, so its rim never shows.
     vec2 edge = abs(vGlowUv - 0.5) * 2.0;
     glow *= 1.0 - smoothstep(0.75, 1.0, max(edge.x, edge.y));
-    float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
+    float flicker = vFlicker;
     float transmit = exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor = vec4(vSignColor * glow * 0.85 * uNight * vLit * flicker * transmit, 1.0);
+    gl_FragColor = vec4(vSignColor * glow * ${glslFloat(GLOW_STRENGTH)} * uNight * vLit * flicker * transmit, 1.0);
 
     #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>

@@ -53,20 +53,22 @@ const glslFloat = (value: number) => value.toFixed(4);
 const HALO_VERTEX_SHADER = `
   attribute float aLit;
   attribute vec2 aFlicker;
+  uniform float uTime;
   uniform float uRadius;
   uniform float uMinScreen;
   varying vec2 vHaloUv;
   varying float vHaloFade;
   varying float vFogDepth;
   varying float vLit;
-  varying vec2 vFlicker;
+  varying float vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_vertex>
+  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     vLit = aLit;
-    vFlicker = aFlicker;
+    vFlicker = lightFlicker(uTime, aFlicker.x, aFlicker.y);
     // Only the instance's position is used: the disc always faces the camera, whatever
     // the post's yaw — or its tilt, once a knocked lamp is falling. Because scale is ignored
     // here, a knocked-over lamp turns off via aLit rather than zeroing its matrix.
@@ -102,11 +104,10 @@ const HALO_FRAGMENT_SHADER = `
   varying float vHaloFade;
   varying float vFogDepth;
   varying float vLit;
-  varying vec2 vFlicker;
+  varying float vFlicker;
 
   #include <common>
   #include <logdepthbuf_pars_fragment>
-  ${GLSL_LIGHT_FLICKER}
 
   void main() {
     float r2 = dot(vHaloUv, vHaloUv);
@@ -114,7 +115,7 @@ const HALO_FRAGMENT_SHADER = `
     // light seen through night air; the last factor takes it to exactly zero at the quad's
     // edge so the square never shows.
     float glow = (exp(-r2 * 3.5) * 0.1 + exp(-r2 * 19.0) * 0.42 + exp(-r2 * 126.0)) * max(1.0 - r2, 0.0);
-    float flicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);
+    float flicker = vFlicker;
     // Fog takes energy away with distance instead of mixing toward the fog colour, as
     // the neon signs do: blending an additive glow toward fog would make a far lamp shine
     // brighter through the haze, and its cut-off at the lamps' reach would show.

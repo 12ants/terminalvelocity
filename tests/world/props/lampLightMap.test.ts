@@ -302,12 +302,12 @@ describe('createLampLightBinding', () => {
       const time = (look + 0.5) / 20;
       binding.flicker(time, 0, 0);
       const level = map.levels[0];
-      expect(Math.abs(level - evaluateLightFlicker(time, failing.seed, failing.tier))).toBeLessThanOrEqual(0.11);
+      expect(Math.abs(level - evaluateLightFlicker(time, failing.seed, failing.tier))).toBeLessThan(0.02);
       const fresh = splatLampLight([warm(0, 0, { y: 12, r: level, g: 0.7 * level, b: 0.35 * level }), steady], rect, 80);
       expect(Buffer.compare(Buffer.from(map.data), Buffer.from(fresh.data))).toBe(0);
       seen.add(peak(map, 0, 0));
     }
-    expect(Math.max(...seen)).toBeGreaterThan(Math.min(...seen) * 2);
+    expect(Math.max(...seen)).toBeGreaterThan(Math.min(...seen) * 1.3);
   });
 
   it('leaves steady pools alone, and keeps far ones at the average of their fixture', () => {

@@ -113,7 +113,7 @@ import { createMastShadows, planMastShadows, type MastShadowBatch } from '@/worl
 import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
 import { createNoSigns, generateNoSigns, noSignsStillStanding, type NoSignBatch, type NoSignPlacement } from '@/world/props/noSigns';
-import { BREAKING_SECONDS, breakingLight, signFlicker } from '@/world/render/lightFlicker';
+import { BREAKING_SECONDS, lightLevel, signFlicker } from '@/world/render/lightFlicker';
 import {
   createContactShadow, createLightShadows, lampShadowSources, MAX_LIGHT_SHADOWS, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
 } from '@/world/props/lightShadows';
@@ -2759,7 +2759,7 @@ export function createThreeWorld(
       const index = boardIndexById.get(id);
       if (!board?.flicker || index === undefined) continue;
       board.flicker.brokenAt = brokenAt;
-      noSigns?.setLevel(index, breakingLight(elapsed, board.seed));
+      noSigns?.setLevel(index, lightLevel(board.flicker, animationTime));
     }
   };
 

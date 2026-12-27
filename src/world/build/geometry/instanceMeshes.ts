@@ -212,13 +212,13 @@ export function createBusStopInstances(stops: BusStopPlacement[]): BusStopBatch 
     shader.uniforms.uTubeDark = { value: dark };
     shader.uniforms.uTime = timeUniform;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aFlicker;\nvarying vec2 vFlicker;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlicker = aFlicker;');
+      .replace('#include <common>', `#include <common>\nattribute vec2 aFlicker;\nuniform float uTime;\nvarying float vFlicker;\n${GLSL_LIGHT_FLICKER}`)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlicker = lightFlicker(uTime, aFlicker.x, aFlicker.y);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 uTubeDark;\nuniform float uTime;\nvarying vec2 vFlicker;\n${GLSL_LIGHT_FLICKER}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat tubeFlicker = lightFlicker(uTime, vFlicker.x, vFlicker.y);\ndiffuseColor.rgb = mix(uTubeDark, diffuseColor.rgb, tubeFlicker);');
+      .replace('#include <common>', '#include <common>\nuniform vec3 uTubeDark;\nvarying float vFlicker;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(uTubeDark, diffuseColor.rgb, vFlicker);');
   };
-  tubeMaterial.customProgramCacheKey = () => 'bus-shelter-tube-flicker';
+  tubeMaterial.customProgramCacheKey = () => 'bus-shelter-tube-flicker-v2';
 
   // Four corner bars, running the full height and carrying the roof.
   const barGeometry = new THREE.CylinderGeometry(SHELTER_BAR_RADIUS, SHELTER_BAR_RADIUS, SHELTER_WALL_TOP, 8);
