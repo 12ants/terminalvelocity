@@ -149,6 +149,10 @@ const PUMP = { w: 0.95, h: 1.75, d: 0.55 };
 const GONDOLA = { depth: 0.9, height: 1.5, aisle: 1.45 };
 const FRIDGE = { w: 1, h: 2.1, d: 0.8 };
 const COUNTER = { depth: 0.7, height: 1 };
+/** Metres of shelf to a run of goods (goodsRuns). */
+const GOODS_RUN = 1.3;
+/** The most litter a room has, however large. */
+const MAX_LITTER = 16;
 
 /** Plain accent colours: a red, a blue, a green, an orange, a teal, a yellow, a purple. */
 const ACCENTS = [0xb8322c, 0x2f5fa8, 0x2f8a4a, 0xd9762b, 0x2a8c8c, 0xd8b52a, 0x6a3f8f];
@@ -360,10 +364,10 @@ function wall(
         const shard = place(opening.from + t * length, edge, 0.12 + b.random() * 0.3, h, 0.02, 0);
         b.box('glass', 'trim', shard.x, shard.y, shard.z, shard.w, shard.h, shard.d, { roll: (b.random() - 0.5) * 0.8 });
       }
-      for (let index = 0; index < 8; index += 1) {
+      for (let index = 0; index < 3; index += 1) {
         const side = (b.random() < 0.6 ? 1 : -1) * inward;
         const reach = 0.2 + b.random() * 1.4;
-        const bit = place(opening.from + b.random() * length, 0.012, 0.08 + b.random() * 0.15, 0.01, 0.06 + b.random() * 0.12, side * (WALL / 2 + reach));
+        const bit = place(opening.from + b.random() * length, 0.012, 0.14 + b.random() * 0.2, 0.01, 0.1 + b.random() * 0.15, side * (WALL / 2 + reach));
         b.box('glass', 'trim', bit.x, bit.y, bit.z, bit.w, bit.h, bit.d, { yaw: b.random() * Math.PI });
       }
     }
@@ -391,7 +395,7 @@ function shell(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' 
   b.box('inside', 'floor', 0, 0.004, 0, ix * 2, 0.008, iz * 2, { shade: b.shade(0.1) });
   b.solid('floor', 0, -FLOOR_SLAB / 2, 0, hw * 2, FLOOR_SLAB, hd * 2, { stretch: 'down' });
   // Grime: darker patches trodden into the floor.
-  for (let index = 0; index < 6; index += 1) {
+  for (let index = 0; index < 3; index += 1) {
     const w = 0.8 + b.random() * 2.2;
     const d = 0.6 + b.random() * 1.8;
     b.box('inside', 'floor', (b.random() - 0.5) * (ix * 2 - w), 0.009, (b.random() - 0.5) * (iz * 2 - d), w, 0.002, d, {
@@ -437,7 +441,7 @@ function shell(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' 
   // The ceiling, a grid of tiles with some fallen out, and the roof over it.
   b.box('roof', 'ceiling', 0, ceiling + 0.02, 0, ix * 2, 0.04, iz * 2, { shade: b.shade(0.08) });
   const tile = 0.6;
-  const holes = Math.floor(ix * iz * 0.25);
+  const holes = Math.min(8, Math.floor(ix * iz * 0.12));
   for (let index = 0; index < holes; index += 1) {
     const x = Math.round(((b.random() - 0.5) * (ix * 2 - tile)) / tile) * tile;
     const z = Math.round(((b.random() - 0.5) * (iz * 2 - tile)) / tile) * tile;
@@ -488,6 +492,18 @@ function shell(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, 'boxes' 
   }
 }
 
+/** What is left on a length of shelf: a block of one colour for each run of goods, and gaps
+ * between. Item by item a supermarket was 1,600 boxes, and under the PS2 look a tin is a pixel. */
+function* goodsRuns(b: Builder, length: number): Generator<{ at: number; size: number; h: number }> {
+  const count = Math.max(1, Math.round(length / GOODS_RUN));
+  const run = length / count;
+  for (let index = 0; index < count; index += 1) {
+    if (b.random() < 0.5) continue;
+    const size = run * (0.4 + b.random() * 0.45);
+    yield { at: -length / 2 + index * run + size / 2 + b.random() * (run - size), size, h: 0.16 + b.random() * 0.14 };
+  }
+}
+
 /** Along a wall, shelving to the ceiling's height, mostly emptied. */
 function wallShelving(b: Builder, x: number, z: number, length: number, alongZ: boolean, facing: number): void {
   const depth = 0.45;
@@ -496,19 +512,10 @@ function wallShelving(b: Builder, x: number, z: number, length: number, alongZ: 
   b.box('inside', 'shelf', x, height / 2, z, w, height, d, { shade: b.shade(0.15) });
   b.solid('fixture', x, height / 2, z, w, height, d);
   b.occupy(x, z, w + 0.2, d + 0.2);
-  for (const y of [0.45, 0.85, 1.25, 1.65]) {
-    let along = -length / 2 + 0.1;
-    while (along < length / 2 - 0.15) {
-      const size = 0.12 + b.random() * 0.25;
-      if (b.random() < 0.28) {
-        const h = 0.12 + b.random() * 0.2;
-        const at = along + size / 2;
-        const out = facing * (depth / 2 + 0.01 - 0.15);
-        b.box('inside', b.goodsTone(), alongZ ? x + out : x + at, y + h / 2, alongZ ? z + at : z + out, alongZ ? 0.22 : size, h, alongZ ? size : 0.22, {
-          shade: b.shade(0.35), yaw: (b.random() - 0.5) * 0.4,
-        });
-      }
-      along += size + 0.05;
+  for (const y of [0.45, 0.95, 1.45]) {
+    for (const { at, size, h } of goodsRuns(b, length - 0.2)) {
+      const out = facing * (depth / 2 - 0.1);
+      b.box('inside', b.goodsTone(), alongZ ? x + out : x + at, y + h / 2, alongZ ? z + at : z + out, alongZ ? 0.24 : size, h, alongZ ? size : 0.24, { shade: b.shade(0.35) });
     }
   }
 }
@@ -522,15 +529,13 @@ function gondola(b: Builder, x: number, z: number, length: number, fallen: boole
     b.box('inside', 'shelf', x + side * height / 2, depth / 2, z, depth, height, length, { roll: side * (Math.PI / 2 - 0.06), yaw, shade: b.shade(0.15) });
     b.solid('fixture', x + side * height / 2, depth / 2, z, height, depth, length);
     b.occupy(x + side * height / 2, z, height + 0.2, length + 0.2);
-    // What was on it, everywhere.
-    for (let index = 0; index < Math.round(length * 6); index += 1) {
+    // Some of what was on it.
+    for (let index = 0; index < Math.min(6, Math.round(length)); index += 1) {
       const clampTo = (value: number, half: number) => Math.max(-half + 0.2, Math.min(half - 0.2, value));
-      const px = clampTo(x + side * (height + 0.2 + b.random() * 1.4) - side * b.random() * 0.3, room.halfWidth);
+      const px = clampTo(x + side * (height + 0.2 + b.random() * 1.1), room.halfWidth);
       const pz = clampTo(z + (b.random() - 0.5) * (length + 1), room.halfDepth);
-      const size = 0.1 + b.random() * 0.22;
-      b.box('inside', b.goodsTone(), px, size * 0.3, pz, size, size * 0.6, size * 0.8, {
-        yaw: b.random() * Math.PI, roll: (b.random() - 0.5) * 1.2, shade: b.shade(0.4),
-      });
+      const size = 0.18 + b.random() * 0.2;
+      b.box('inside', b.goodsTone(), px, size * 0.3, pz, size, size * 0.6, size * 0.8, { yaw: b.random() * Math.PI, shade: b.shade(0.4) });
     }
     return;
   }
@@ -540,56 +545,35 @@ function gondola(b: Builder, x: number, z: number, length: number, fallen: boole
   b.box('inside', 'accent', x, height + 0.08, z, 0.08, 0.16, length, { shade: 0.8 });
   b.solid('fixture', x, height / 2, z, depth, height, length);
   b.occupy(x, z, depth + 0.2, length + 0.2);
-  for (const y of [0.45, 0.85, 1.25]) {
+  for (const y of [0.55, 1.05]) {
     b.box('inside', 'shelf', x, y, z, depth, 0.03, length, { shade: b.shade(0.1) });
-    for (const side of [-1, 1]) {
-      let along = -length / 2 + 0.08;
-      while (along < length / 2 - 0.1) {
-        const size = 0.1 + b.random() * 0.2;
-        if (b.random() < 0.22) {
-          const h = 0.1 + b.random() * 0.22;
-          b.box('inside', b.goodsTone(), x + side * (depth / 4), y + 0.015 + h / 2, z + along + size / 2, 0.3, h, size, {
-            shade: b.shade(0.35), yaw: (b.random() - 0.5) * 0.5,
-          });
-        }
-        along += size + 0.04;
-      }
+    // Right through the spine, so one block is what is left on both sides.
+    for (const { at, size, h } of goodsRuns(b, length - 0.2)) {
+      b.box('inside', b.goodsTone(), x, y + 0.015 + h / 2, z + at, depth * 0.72, h, size, { shade: b.shade(0.35) });
     }
-  }
-  // A shelf end hanging off its brackets.
-  if (b.random() < 0.4) {
-    const end = (b.random() < 0.5 ? -1 : 1) * (length / 2 - 0.3);
-    b.box('inside', 'shelf', x + (b.random() < 0.5 ? -1 : 1) * depth / 4, 0.6, z + end, depth / 2, 0.03, 0.6, { roll: 0.5 });
   }
 }
 
-/** A row of drinks fridges against the back wall, doors gone or hanging open. */
-function fridges(b: Builder, from: number, to: number, z: number): number[] {
+/** A row of drinks fridges against the back wall: one cabinet, a dark front with the doors'
+ * frames between, and a run of bottles here and there. Returns the middle of the row. */
+function fridges(b: Builder, from: number, to: number, z: number): number {
   const count = Math.floor((to - from) / FRIDGE.w);
-  const xs: number[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const x = from + (index + 0.5) * FRIDGE.w;
-    xs.push(x);
-    b.box('inside', 'fridge', x, FRIDGE.h / 2, z, FRIDGE.w - 0.04, FRIDGE.h, FRIDGE.d, { shade: b.shade(0.12) });
-    b.box('inside', 'dark', x, FRIDGE.h / 2 + 0.05, z + FRIDGE.d / 2 - 0.04, FRIDGE.w - 0.16, FRIDGE.h - 0.4, 0.04);
-    b.solid('fixture', x, FRIDGE.h / 2, z, FRIDGE.w, FRIDGE.h, FRIDGE.d);
-    for (const y of [0.55, 0.95, 1.35, 1.75]) {
-      if (b.random() < 0.3) {
-        b.box('inside', b.goodsTone(), x + (b.random() - 0.5) * 0.5, y, z + FRIDGE.d / 2 - 0.12, 0.08, 0.2, 0.08, { shade: b.shade(0.3) });
-      }
-    }
-    const door = b.random();
-    if (door < 0.4) {
-      b.box('glass', 'trim', x, FRIDGE.h / 2 + 0.05, z + FRIDGE.d / 2 + 0.01, FRIDGE.w - 0.12, FRIDGE.h - 0.35, 0.02);
-    } else if (door < 0.75) {
-      // Swung open on its hinge.
-      const swing = 0.9 + b.random() * 0.6;
-      const hinge = x - FRIDGE.w / 2 + 0.05;
-      b.box('glass', 'trim', hinge + Math.cos(swing) * (FRIDGE.w / 2), FRIDGE.h / 2 + 0.05, z + FRIDGE.d / 2 + Math.sin(swing) * (FRIDGE.w / 2), FRIDGE.w - 0.12, FRIDGE.h - 0.35, 0.02, { yaw: -swing });
+  const length = count * FRIDGE.w;
+  const x = from + length / 2;
+  const face = z + FRIDGE.d / 2;
+  b.box('inside', 'fridge', x, FRIDGE.h / 2, z, length - 0.04, FRIDGE.h, FRIDGE.d, { shade: b.shade(0.12) });
+  b.box('inside', 'dark', x, FRIDGE.h / 2 + 0.05, face, length - 0.16, FRIDGE.h - 0.4, 0.04);
+  for (let index = 1; index < count; index += 1) {
+    b.box('inside', 'fridge', from + index * FRIDGE.w, FRIDGE.h / 2 + 0.05, face + 0.02, 0.08, FRIDGE.h - 0.38, 0.04);
+  }
+  for (const y of [0.65, 1.25]) {
+    for (const { at, size, h } of goodsRuns(b, length - 0.3)) {
+      b.box('inside', b.goodsTone(), x + at, y + h / 2, face, size, h, 0.055, { shade: b.shade(0.3) });
     }
   }
+  b.solid('fixture', x, FRIDGE.h / 2, z, length, FRIDGE.h, FRIDGE.d);
   b.occupy((from + to) / 2, z, to - from, FRIDGE.d + 0.4);
-  return xs;
+  return x;
 }
 
 /** The till: a counter with a register on it, and the shelf of cigarettes behind. */
@@ -599,44 +583,36 @@ function tillCounter(b: Builder, x: number, z: number, length: number, alongZ: b
   b.box('inside', 'dark', x, COUNTER.height + 0.02, z, w + 0.04, 0.04, d + 0.04);
   b.solid('fixture', x, COUNTER.height / 2, z, w, COUNTER.height, d);
   b.occupy(x, z, w + 0.3, d + 0.3);
-  // The register, its drawer out.
   const rx = alongZ ? x : x - length * 0.25;
   const rz = alongZ ? z - length * 0.25 : z;
   b.box('inside', 'dark', rx, COUNTER.height + 0.15, rz, 0.4, 0.22, 0.35, { yaw: 0.2 });
   b.box('inside', 'screen', rx, COUNTER.height + 0.33, rz, 0.3, 0.18, 0.03, { yaw: 0.2, pitch: -0.3 });
-  b.box('inside', 'metal', rx + (alongZ ? -0.3 : 0), COUNTER.height - 0.08, rz + (alongZ ? 0 : 0.3), 0.36, 0.08, 0.3);
   if (backX !== null && alongZ) {
     b.box('inside', 'counter', backX, 1.5, z, 0.35, 1.6, length * 0.8, { shade: 0.5 + b.random() * 0.15 });
-    // In slots along each shelf, one packet a slot: two of one size where they overlapped
-    // shared their faces, and flickered between their colours.
-    const taken = new Set<string>();
-    for (let index = 0; index < 14; index += 1) {
-      if (b.random() < 0.5) continue;
-      const shelf = Math.floor(b.random() * 5);
-      const slot = Math.round(((b.random() - 0.5) * length * 0.7) / 0.08);
-      if (taken.has(`${shelf}:${slot}`)) continue;
-      taken.add(`${shelf}:${slot}`);
-      b.box('inside', b.goodsTone(), backX + 0.2 * Math.sign(x - backX), 0.9 + shelf * 0.28, z + slot * 0.08, 0.05, 0.1, 0.06, { shade: 0.9 });
+    for (const y of [1.2, 1.75]) {
+      for (const { at, size } of goodsRuns(b, length * 0.7)) {
+        b.box('inside', b.goodsTone(), backX + 0.17 * Math.sign(x - backX), y, z + at, 0.05, 0.12, size, { shade: 0.9 });
+      }
     }
   }
 }
 
-/** Litter: cardboard, paper, cans and baskets wherever the floor is free. */
-function litter(b: Builder, ix: number, iz: number, count: number): void {
+/** Litter: a few boxes, papers and baskets wherever the floor is free, for as much floor as
+ * there is up to a count. */
+function litter(b: Builder, ix: number, iz: number): void {
+  const count = Math.min(MAX_LITTER, Math.round(ix * iz * 0.4));
   for (let index = 0; index < count; index += 1) {
     const x = (b.random() - 0.5) * (ix * 2 - 0.6);
     const z = (b.random() - 0.5) * (iz * 2 - 0.6);
     if (!b.isFree(x, z, 0.15)) continue;
     const roll = b.random();
     if (roll < 0.35) {
-      b.box('inside', 'paper', x, 0.012, z, 0.21 + b.random() * 0.1, 0.004, 0.3, { yaw: b.random() * Math.PI, shade: b.shade(0.3) });
-    } else if (roll < 0.6) {
+      b.box('inside', 'paper', x, 0.012, z, 0.3, 0.004, 0.4, { yaw: b.random() * Math.PI, shade: b.shade(0.3) });
+    } else if (roll < 0.8) {
       const size = 0.3 + b.random() * 0.35;
-      b.box('inside', 'cardboard', x, size * 0.35, z, size, size * 0.7, size * 0.8, { yaw: b.random() * Math.PI, roll: b.random() < 0.3 ? 1.2 : 0, shade: b.shade(0.3) });
-    } else if (roll < 0.85) {
-      b.box('inside', b.goodsTone(), x, 0.035, z, 0.07, 0.07, 0.12, { yaw: b.random() * Math.PI, shade: b.shade(0.4) });
+      b.box('inside', 'cardboard', x, size * 0.35, z, size, size * 0.7, size * 0.8, { yaw: b.random() * Math.PI, shade: b.shade(0.3) });
     } else {
-      b.box('inside', 'accent', x, 0.12, z, 0.45, 0.24, 0.3, { yaw: b.random() * Math.PI, roll: b.random() < 0.5 ? 1.5 : 0, shade: 0.7 });
+      b.box('inside', 'accent', x, 0.12, z, 0.45, 0.24, 0.3, { yaw: b.random() * Math.PI, shade: 0.7 });
     }
   }
 }
@@ -657,7 +633,7 @@ function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, '
     wallShelving(b, 0, -iz + 0.25, ix * 2 - 0.4, false, 1);
     b.spots.push({ id: 'till', kind: 'till', x: 0, z: counterZ + 0.8, base: 'floor', reach: 1.8 });
     b.spots.push({ id: 'shelves', kind: 'shelves', x: 0, z: counterZ - 0.7, base: 'floor', reach: 2 });
-    litter(b, ix, iz, Math.round(ix * iz * 2));
+    litter(b, ix, iz);
     return;
   }
   // The till beside the door, along the side wall on the door's side of the room.
@@ -675,8 +651,7 @@ function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, '
   const fridgeFrom = backDoorSide < 0 && ix > 2 ? -ix + 1.9 : -ix + 0.1;
   const fridgeTo = backDoorSide > 0 && ix > 2 ? ix - 1.9 : ix - 0.1;
   if (fridgeTo - fridgeFrom >= FRIDGE.w && iz * 2 > 4) {
-    const xs = fridges(b, fridgeFrom, fridgeTo, -iz + FRIDGE.d / 2 + 0.02);
-    const middle = xs[Math.floor(xs.length / 2)];
+    const middle = fridges(b, fridgeFrom, fridgeTo, -iz + FRIDGE.d / 2 + 0.02);
     b.spots.push({ id: 'fridge', kind: 'fridge', x: middle, z: -iz + FRIDGE.d + 0.6, base: 'floor', reach: 1.8 });
   }
   // The station's corner: coffee and a grill on a low counter by the other wall.
@@ -710,7 +685,7 @@ function shopInterior(b: Builder, place: WorldPlace, layout: Omit<PlaceLayout, '
       if (index !== fallen) b.spots.push({ id: `shelves:${index}`, kind: 'shelves', x, z: front + 0.6, base: 'floor', reach: 1.6 });
     }
   }
-  litter(b, ix, iz, Math.round(ix * iz * 1.6));
+  litter(b, ix, iz);
 }
 
 /** Somewhere to eat: the counter and kitchen across the back, tables and chairs, some over. */
@@ -730,17 +705,12 @@ function dinerInterior(b: Builder, layout: Omit<PlaceLayout, 'boxes' | 'solids' 
     b.box('inside', 'steel', x, 1.07, counterZ, length + 0.04, 0.04, COUNTER.depth + 0.06);
     b.solid('fixture', x, 0.525, counterZ, length, 1.05, COUNTER.depth);
     b.occupy(x, counterZ, length + 0.3, COUNTER.depth + 0.3);
-    for (let index = 0; index < Math.max(1, Math.floor(length / 2.2)); index += 1) {
-      const rx = counterFrom + 0.6 + index * 2.2;
-      b.box('inside', 'dark', rx, 1.2, counterZ, 0.4, 0.24, 0.35, { yaw: (b.random() - 0.5) * 0.6 });
-    }
+    b.box('inside', 'dark', counterFrom + 0.6, 1.2, counterZ, 0.4, 0.24, 0.35, { yaw: 0.2 });
     b.spots.push({ id: 'till', kind: 'till', x: counterFrom + 0.6, z: counterZ + 0.9, base: 'floor', reach: 1.8 });
     if (deep) {
-      // The kitchen: fryers and a grill along the back wall, steel worktops, a hood.
-      for (let at = -ix + 0.5; at < ix - 0.5; at += 1) {
-        const tone: PlaceTone = b.random() < 0.6 ? 'steel' : 'dark';
-        b.box('inside', tone, at, 0.45, -iz + 0.4, 0.95, 0.9, 0.7, { shade: b.shade(0.25) });
-      }
+      // The kitchen: a steel worktop along the back wall, a dark grill in it, a hood over.
+      b.box('inside', 'steel', 0, 0.45, -iz + 0.4, ix * 2 - 0.9, 0.9, 0.7, { shade: b.shade(0.25) });
+      b.box('inside', 'dark', -ix * 0.4, 0.46, -iz + 0.42, 1.1, 0.92, 0.72);
       b.box('inside', 'steel', 0, layout.ceiling - 0.5, -iz + 0.45, ix * 2 - 1, 0.5, 0.9);
       b.solid('fixture', 0, 0.45, -iz + 0.4, ix * 2 - 0.8, 0.9, 0.7);
       b.occupy(0, -iz + 0.4, ix * 2, 1);
@@ -752,32 +722,25 @@ function dinerInterior(b: Builder, layout: Omit<PlaceLayout, 'boxes' | 'solids' 
   // Tables in the front of the room, with their chairs, a few kicked over.
   const tableFrom = counterZ + 1.6;
   const tableTo = iz - 2.0;
-  for (let z = tableFrom; z <= tableTo; z += 2.1) {
-    for (let x = -ix + 1.1; x <= ix - 1.1; x += 2.2) {
+  for (let z = tableFrom; z <= tableTo; z += 2.4) {
+    for (let x = -ix + 1.1; x <= ix - 1.1; x += 2.8) {
       if (!b.isFree(x, z, 0.9)) continue;
-      const tipped = b.random() < 0.2;
-      if (tipped) {
+      if (b.random() < 0.2) {
         b.box('inside', 'wood', x, 0.4, z, 0.8, 0.04, 0.8, { roll: Math.PI / 2 - 0.1, yaw: b.random() * Math.PI });
-        b.box('inside', 'metal', x + 0.35, 0.05, z, 0.7, 0.06, 0.06, { yaw: b.random() * Math.PI });
       } else {
         b.box('inside', 'wood', x, 0.74, z, 0.8, 0.04, 0.8, { shade: b.shade(0.2) });
-        b.box('inside', 'metal', x, 0.37, z, 0.07, 0.72, 0.07);
-        b.box('inside', 'metal', x, 0.02, z, 0.5, 0.04, 0.5);
+        b.box('inside', 'metal', x, 0.36, z, 0.12, 0.72, 0.12);
         b.solid('fixture', x, 0.37, z, 0.8, 0.76, 0.8);
-        if (b.random() < 0.5) b.box('inside', 'paper', x + 0.1, 0.77, z - 0.1, 0.25, 0.02, 0.18, { yaw: b.random() });
       }
       b.occupy(x, z, 1, 1);
-      for (const [cx, cz] of [[-0.6, 0], [0.6, 0], [0, -0.6], [0, 0.6]]) {
+      // A stool either side, one block each.
+      for (const side of [-1, 1]) {
         if (b.random() < 0.25) continue;
-        const over = b.random() < 0.3;
-        b.box('inside', 'seat', x + cx + (b.random() - 0.5) * 0.2, over ? 0.2 : 0.44, z + cz, 0.42, 0.05, 0.42, {
-          yaw: b.random() * 0.6, ...(over ? { roll: Math.PI / 2 } : {}), shade: b.shade(0.25),
-        });
-        if (!over) b.box('inside', 'metal', x + cx, 0.22, z + cz, 0.04, 0.44, 0.04);
+        b.box('inside', 'seat', x + side * 0.65 + (b.random() - 0.5) * 0.2, 0.225, z, 0.4, 0.45, 0.4, { yaw: b.random() * 0.6, shade: b.shade(0.25) });
       }
     }
   }
-  litter(b, ix, iz, Math.round(ix * iz * 1.2));
+  litter(b, ix, iz);
 }
 
 /** A station's forecourt: the canopy, its pillars and lights, the islands and their pumps. */

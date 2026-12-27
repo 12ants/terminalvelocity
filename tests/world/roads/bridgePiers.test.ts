@@ -149,10 +149,10 @@ describe('piers in a built world', () => {
   });
 
   it('stands a bridge far beyond the building distance on piers too, still off its street', () => {
-    // The same bridge and street 700m away: past every tier's building distance (650m at
-    // most), where it used to float and where the lamps' street roads no longer reach, but
-    // inside the 1200m the roads are built to.
-    const far = (road: WorldData['roads'][number]) => ({ ...road, points: road.points.map((p) => ({ x: p.x + 700, z: p.z })) });
+    // The same bridge and street 560m away: past the building distance (315m under the PS2
+    // look), where it used to float and where the lamps' street roads no longer reach, but
+    // within what the haze shows at the corner of the widest view.
+    const far = (road: WorldData['roads'][number]) => ({ ...road, points: road.points.map((p) => ({ x: p.x + 560, z: p.z })) });
     const scene = new THREE.Scene();
     const world = createThreeWorld(scene);
     world.replace({ ...data(), roads: data().roads.map(far) });
