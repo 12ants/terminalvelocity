@@ -488,6 +488,18 @@ describe('App', () => {
     expect(screen.queryByRole('navigation', { name: 'Choose your character' })).not.toBeInTheDocument();
   });
 
+  it('starts a new game by itself for a link to one, with no title before it', () => {
+    showTitle();
+    runtime.startOpeningRide.mockReturnValueOnce(true);
+    render(<App newGame />);
+    expect(runtime.startOpeningRide).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
+    showWorld();
+    expect(screen.getByTestId('opening-veil')).not.toHaveClass('is-lifted');
+    act(() => { captured.onOpeningReady?.(); });
+    expect(screen.getByTestId('opening-veil')).toHaveClass('is-lifted');
+  });
+
   it('asks who to be before a new game, and starts as the one chosen', () => {
     showTitle();
     render(<App />);
@@ -889,7 +901,7 @@ describe('App', () => {
     expect(quick()).toBeNull();
     const menu = () => screen.queryByRole('navigation', { name: 'Game menu' });
     expect(within(menu()!).getAllByRole('button').map((entry) => entry.getAttribute('aria-label'))).toEqual([
-      'Map', 'Look for', 'Bus route', 'Random place', 'Vehicles', 'Character', 'Inventory', 'Change camera, Chase',
+      'Map', 'Look for', 'Bus route', 'Random place', 'Travel to my location', 'Vehicles', 'Character', 'Inventory', 'Change camera, Chase',
       'Weather & time', 'Radio', 'Inspect world', 'Multiplayer', 'Save & load', 'Settings', 'Dev tools',
     ]);
     // The camera can be pressed on through its modes; what is done once takes the menu away.
@@ -1465,6 +1477,35 @@ describe('App', () => {
     fireEvent.click(menuButton('Map'));
     fireEvent.click(await screen.findByText('Gamla Stan'));
     expect(hudNotice()).toHaveTextContent('GET OFF THE BUS FIRST');
+  });
+
+  it('travels to where the player really is, and says why when it cannot', async () => {
+    let answer: (ok: PositionCallback, no: PositionErrorCallback) => void = () => {};
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, {
+      geolocation: { getCurrentPosition: (ok: PositionCallback, no: PositionErrorCallback) => answer(ok, no) },
+    }));
+    try {
+      render(<App />);
+      showWorld();
+      revealHud();
+      act(() => { captured.onMode?.('foot'); });
+      runtime.teleportTo.mockClear();
+      const at = (longitude: number, latitude: number) => (ok: PositionCallback) => ok({ coords: { longitude, latitude } } as GeolocationPosition);
+      answer = at(18.0717, 59.3257);
+      fireEvent.click(menuButton('Travel to my location'));
+      await waitFor(() => expect(hudNotice()).toHaveTextContent('WENT TO YOUR LOCATION'));
+      expect(runtime.teleportTo).toHaveBeenCalledExactlyOnceWith(18.0717, 59.3257);
+      answer = (_ok, no) => no({ code: 1 } as GeolocationPositionError);
+      fireEvent.click(menuButton('Travel to my location'));
+      await waitFor(() => expect(hudNotice()).toHaveTextContent('ALLOW LOCATION'));
+      // Too far for this page's frame: left for the page after it.
+      answer = at(2.3212, 48.8656);
+      fireEvent.click(menuButton('Travel to my location'));
+      await waitFor(() => expect(readResume(localStorage)?.place).toEqual({ lng: 2.3212, lat: 48.8656 }));
+      expect(runtime.teleportTo).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('says so when no open place could be found, and lets the notice go', () => {

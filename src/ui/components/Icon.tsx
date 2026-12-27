@@ -64,6 +64,8 @@ const PATHS = {
   // A lamp from the side, its beam going left, as on a dashboard.
   headlights: 'M13 5h1.5a7 7 0 0 1 0 14H13a22 22 0 0 0 0-14zM9 6.5 3 8M9.5 12H3M9 17.5 3 16',
   grass: 'M12 21c0-6 0-10 0-15M12 21c-1-5-3-9-7-11M12 21c1-5 3-9 7-11M4 21h16',
+  // The arrow a map draws where its reader is.
+  locate: 'M20.5 3.5 3.5 10.8l7.2 2.5 2.5 7.2z',
   gps: 'M12 2v3M12 19v3M2 12h3M19 12h3M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 12h.01',
 } as const;
 

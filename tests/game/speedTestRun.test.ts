@@ -88,7 +88,7 @@ describe('the automatic speed test', () => {
     expect(readSpeedTestRun(sessionStorage)).toBeNull();
     expect(prepareSpeedTestRun(sessionStorage, localStorage, BACK)).toBe(true);
     expect(readResume(localStorage)).toEqual({ place: SPEED_TEST_LEGS[0].from, timeOfDay: 12 });
-    expect(readSpeedTestRun(sessionStorage)).toEqual(BACK);
+    expect(readSpeedTestRun(sessionStorage)).toEqual({ back: BACK });
     clearSpeedTestRun(sessionStorage);
     expect(readSpeedTestRun(sessionStorage)).toBeNull();
   });

@@ -75,7 +75,8 @@ export function normalizeBasePath(base?: string): string {
  * until the bundle had downloaded and run and the manifest had come back.
  *
  * A script and not two `<link>` tags because a load or a far jump leaves a resume to boot
- * from somewhere else (saveGame.ts), where the area would be a wasted download.
+ * from somewhere else (saveGame.ts), where the area would be a wasted download, and so would
+ * it be for a link to a place or the speed test (src/game/startLink.ts).
  * `crossorigin` is what makes the preload match the game's own fetch; without it the file
  * is downloaded twice. Low priority, so that a server that heeds it sends the scripts first.
  */
@@ -85,7 +86,7 @@ export function startPreloadScript(root: string, base = '/'): string | null {
     if (!start || !existsSync(resolve(root, AREAS, start))) return null;
     const prefix = normalizeBasePath(base);
     const url = (file: string) => JSON.stringify(`${prefix}worldcache/areas/${file}`);
-    return `try{if(!localStorage.getItem(${JSON.stringify(RESUME_KEY)}))for(const u of [${url('manifest.json')},${url(start)}]){`
+    return `try{if(!localStorage.getItem(${JSON.stringify(RESUME_KEY)})&&/^(new\\/?|index\\.html)?$/i.test(location.pathname.slice(${prefix.length})))for(const u of [${url('manifest.json')},${url(start)}]){`
       + 'const l=document.createElement("link");l.rel="preload";l.as="fetch";l.crossOrigin="anonymous";l.fetchPriority="low";l.href=u;document.head.append(l)}}catch{}';
   } catch {
     return null;

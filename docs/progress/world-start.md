@@ -8,6 +8,11 @@ Part of the [progress folder](README.md).
   still the origin, and only that. See `docs/logs/2026-12-25-one-world-from-the-title.md`.
 - NEW GAME's bus rides 1.6 km from there to the Rosendal meadow, where the horse stands
   (`OPENING_RIDE`). See `docs/logs/2026-12-25-bus-ride-on-djurgarden.md`.
+- Links that start the game (2026-12-27, `game/startLink.ts`): `/new` a new game on the
+  default settings, `/test` the automatic speed test, `/me` where the player really is, any
+  other single name the place Nominatim finds by it. "Travel to my location" in the menu goes
+  there during play. See `docs/logs/2026-12-27-links-that-start-the-game.md` and
+  `docs/logs/2026-12-27-travel-to-my-location.md`.
 - Anywhere in the world (2026-11-17): the title's MAP and the map in play take a place
   anywhere on the globe, walking, driving or flying. Every LocalPoint is measured from
   `WORLD_ORIGIN` (`game/worldOrigin.ts`), chosen once per page: `START_LOCATION` within

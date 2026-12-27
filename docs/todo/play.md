@@ -162,8 +162,9 @@ origin of its own (`game/worldOrigin.ts`,
 `logs/2026-11-17-spawn-anywhere.md`). What that
 left undone:
 
-- The map has no search. A place is found by zooming out and panning to it; a geocoder
-  (Nominatim, Photon) would be one more outside service and its usage terms.
+- The map has no search. A place is found by zooming out and panning to it, or since
+  2026-12-27 by a link with its name (`/tokyo`, `game/placeLookup.ts`). A search box on the
+  map could ask the same Nominatim, on submit only: its terms forbid asking as one types.
 - ~~Open sea, and anywhere else with too little map data, gets the preview grid's made-up
   city (`mergeWithPreview`), not water.~~ Done 2026-11-28: the grid is only for a load with
   nothing at all (`hasMapData`); the mid-Atlantic is sea, and the player swims.

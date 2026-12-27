@@ -54,10 +54,11 @@ const WHEEL_LIMIT_MS = 30_000;
 /** Between the place being ready and the recording, for what comes in just after. */
 const BREATHER_MS = 3_000;
 
-/** Leaves the run for the reload that follows. False, with nothing left behind, when the
+/** Leaves the run for the reload that follows, and the way back after it: null is the title
+ * screen, for a run a link started (startLink.ts), which left no game. False, with nothing left behind, when the
  * browser stores nothing. */
 export function prepareSpeedTestRun(
-  session: Pick<Storage, 'setItem' | 'removeItem'>, local: Pick<Storage, 'setItem'>, back: Resume,
+  session: Pick<Storage, 'setItem' | 'removeItem'>, local: Pick<Storage, 'setItem'>, back: Resume | null,
 ): boolean {
   try {
     session.setItem(SPEED_TEST_RUN_STORAGE_KEY, JSON.stringify(back));
@@ -69,12 +70,19 @@ export function prepareSpeedTestRun(
   return false;
 }
 
-/** Where the player is to be put back after the run this page was loaded for; null when it
- * was loaded for none. Only read, for the reason readResume is. */
-export function readSpeedTestRun(session: Pick<Storage, 'getItem'>): Resume | null {
+export interface SpeedTestRun {
+  /** Where the player is to be put back after it; null is the title screen. */
+  back: Resume | null;
+}
+
+/** The run this page was loaded for; null when it was loaded for none. Only read, for the reason readResume is. */
+export function readSpeedTestRun(session: Pick<Storage, 'getItem'>): SpeedTestRun | null {
   try {
     const raw = session.getItem(SPEED_TEST_RUN_STORAGE_KEY);
-    return raw ? normalizeResume(JSON.parse(raw)) : null;
+    if (!raw) return null;
+    const stored: unknown = JSON.parse(raw);
+    const back = normalizeResume(stored);
+    return back || stored === null ? { back } : null;
   } catch {
     return null;
   }

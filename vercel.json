@@ -10,6 +10,10 @@
   "installCommand": "pnpm install --frozen-lockfile",
   "buildCommand": "pnpm run build:release",
   "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/:start([^/.]+)", "destination": "/index.html" },
+    { "source": "/:start([^/.]+)/", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",

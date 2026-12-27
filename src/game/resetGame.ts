@@ -76,6 +76,16 @@ export const TERMINALVELOCITY_PROGRESS_STORAGE_KEYS: readonly string[] = [
   RESUME_STORAGE_KEY,
 ];
 
+/**
+ * For a link to a new game on the default settings (startLink.ts): the progress and every
+ * setting. The save slots and the autosave stay, as they do with NEW GAME.
+ */
+export function resetForNewGameLink(storage: Pick<Storage, 'removeItem'>): { failed: string[] } {
+  return removeKeys(storage, [
+    ...TERMINALVELOCITY_PROGRESS_STORAGE_KEYS, RENDER_OPTIONS_STORAGE_KEY, USER_SETTINGS_STORAGE_KEY,
+  ]);
+}
+
 /** Removes the progress keys and nothing else, collecting failures like resetTerminalVelocityStorage. */
 export function resetTerminalVelocityProgress(storage: Pick<Storage, 'removeItem'>): { failed: string[] } {
   return removeKeys(storage, TERMINALVELOCITY_PROGRESS_STORAGE_KEYS);

@@ -46,6 +46,7 @@ const BusOverMap = lazy(async () => ({ default: (await import('@/ui/components/B
 import type { LngLat, LocalPoint } from '@/world/types';
 import { START_LOCATION, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
 import { firstPlace } from '@/game/firstArea';
+import { findMyLocation } from '@/game/myLocation';
 import { AT_HOME, WORLD_ORIGIN, isFarFrom } from '@/game/worldOrigin';
 import { lngLatToLocal } from '@/world/geo';
 import { isTap } from '@/ui/tap';
@@ -193,7 +194,11 @@ const STORY_PLACES: Readonly<Record<string, LocalPoint>> = CAMP_ENABLED
   : {};
 const resolveStoryPlace = (placeId: string): LocalPoint | null => STORY_PLACES[placeId] ?? null;
 
-export default function App() {
+export default function App({ newGame = false }: {
+  /** Opened by a link to a new game (game/startLink.ts): NEW GAME starts by itself, with no
+   * title before it. */
+  newGame?: boolean;
+} = {}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<TerminalVelocityRuntime | null>(null);
   /** The ENTER button the runtime floats over a vehicle in reach — see setEnterButton. */
@@ -227,13 +232,13 @@ export default function App() {
   /** A loaded save's place, left by the load for the reload it made (saveGame.ts). While
    * it is pending the start screen is skipped, and it is cleared once the player is there. */
   const [resume, setResume] = useState(() => readResume(localStorage));
-  /** This page was loaded for the automatic speed test (speedTestRun.ts): where its player is
-   * put back afterwards. Nothing the page does is saved, for it is not the player's doing. */
+  /** This page was loaded for the automatic speed test (speedTestRun.ts), with where its
+   * player is put back afterwards. Nothing the page does is saved, for it is not the player's doing. */
   const [speedTestRun] = useState(() => (resume ? readSpeedTestRun(sessionStorage) : null));
   /** The title screen (StartScreen.tsx's TitleScreen): the first thing shown. Skipped for
    * a load's resume, which goes straight to the saved place.
    * Nothing plays behind it: the bus intro runs only once NEW GAME starts it. */
-  const [titleOpen, setTitleOpen] = useState(() => !resume);
+  const [titleOpen, setTitleOpen] = useState(() => !resume && !newGame);
   /** Whether the title's MAP is open, waiting for a place picked on it, and how the player
    * starts there. */
   const [titleMapOpen, setTitleMapOpen] = useState(false);
@@ -245,7 +250,7 @@ export default function App() {
   });
   /** NEW GAME is pressed and its bus is not boarded yet. The intro fades up on a finished
    * world with the bus in it, so unlike any other start it is not shown filling in. */
-  const [introPending, setIntroPending] = useState(false);
+  const [introPending, setIntroPending] = useState(newGame);
   const resumePlaceRef = useRef(resume?.place);
   const startupSourceRef = useRef(source);
   const startupRenderOptionsRef = useRef(renderOptions);
@@ -437,6 +442,8 @@ export default function App() {
   const [mode, setMode] = useState<PlayerMode>('car');
   /** Which spawned vehicle the player is in, mirrored from onVehicleKind like `mode`. */
   const [vehicleKind, setVehicleKind] = useState<GtaVehicleKind | null>(null);
+  const vehicleKindRef = useRef(vehicleKind);
+  useEffect(() => { vehicleKindRef.current = vehicleKind; }, [vehicleKind]);
   /** Whether the active vehicle's headlights are on, mirrored from onHeadlights. */
   const [headlightsOn, setHeadlightsOn] = useState(true);
   /** Whether autopilot is currently driving or flying the active vehicle, mirrored from onAutoDrive. */
@@ -1292,12 +1299,18 @@ export default function App() {
       setIntroPending(!multiplayerSessionRef.current);
       if (!runtime.startOpeningRide()) {
         setIntroPending(false);
+        setTitleOpen(true);
         return;
       }
     }
     setTitleOpen(false);
     beginNewGame();
   }, [beginNewGame, eraseProgress, hasSavedProgress]);
+  // After the effect that makes the runtime, which holds the ask until its world is up.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the press of NEW GAME, which needs the runtime an effect makes
+    if (newGame) startNewGame();
+  }, [newGame, startNewGame]);
 
   /**
    * A jump to a place too far from WORLD_ORIGIN for this page's frame to hold it
@@ -1331,7 +1344,7 @@ export default function App() {
     else notify('THE BROWSER REFUSED TO STORE THE TEST');
   }, [notify, vehicleKind]);
   const leaveAutoSpeedTest = useCallback(() => {
-    if (speedTestRun) writeResume(localStorage, speedTestRun);
+    if (speedTestRun?.back) writeResume(localStorage, speedTestRun.back);
     window.location.reload();
   }, [speedTestRun]);
 
@@ -1475,6 +1488,27 @@ export default function App() {
     else notify(`WENT TO ${target.name.toUpperCase()}`);
     closeOverlay();
   }, [closeOverlay, jumpFar, notify, refuse, vehicleKind]);
+  /** To where the player really is, by the map's own rules. The answer can be long in coming,
+   * with the browser's question up first, so what they are doing is looked at after it. */
+  const locatingRef = useRef(false);
+  const goToMyLocation = useCallback(async () => {
+    const onBus = () => modeRef.current === 'bus';
+    if (locatingRef.current) return;
+    if (onBus()) {
+      refuse('move');
+      return;
+    }
+    locatingRef.current = true;
+    notify('FINDING WHERE YOU ARE');
+    const place = await findMyLocation();
+    locatingRef.current = false;
+    if (place === 'denied') notify('ALLOW LOCATION FOR THIS SITE IN THE BROWSER FIRST');
+    else if (place === 'unavailable') notify('YOUR DEVICE COULD NOT SAY WHERE YOU ARE');
+    else if (onBus()) refuse('move');
+    else if (isFarFrom(WORLD_ORIGIN, place)) jumpFar(place, modeRef.current === 'vehicle' ? vehicleKindRef.current : null);
+    else if (!runtimeRef.current?.teleportTo(place.lng, place.lat)) refuse('move');
+    else notify('WENT TO YOUR LOCATION');
+  }, [jumpFar, notify, refuse]);
   const spawnCar = useCallback(() => {
     const runtime = runtimeRef.current;
     if (runtime && !runtime.spawnCar()) refuse('car');
@@ -1546,6 +1580,7 @@ export default function App() {
     lookfor: opens('lookfor'),
     bus: { onPress: handleBusAction, pressed: mode === 'bus', detail: mode === 'bus' ? 'Get off' : undefined },
     random: { onPress: spawnRandomPlace },
+    mylocation: { onPress: () => { void goToMyLocation(); } },
     vehicles: opens('vehicles'),
     character: opens('character'),
     inventory: opens('inventory'),

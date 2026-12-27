@@ -64,6 +64,20 @@ describe('the start area\'s preload', () => {
     expect(run()).toEqual([]);
   });
 
+  it('asks for it for a link to a new game, and not for one to a place or the speed test', () => {
+    try {
+      window.history.replaceState(null, '', '/new');
+      expect(run()).toHaveLength(2);
+      document.head.replaceChildren();
+      for (const path of ['/tokyo', '/test', '/newport']) {
+        window.history.replaceState(null, '', path);
+        expect(run(), path).toEqual([]);
+      }
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
   it('is left out of a build that has no start area', () => {
     rmSync(join(areas, AREA));
     expect(startPreloadScript(root)).toBeNull();
