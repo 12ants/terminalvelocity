@@ -39,7 +39,7 @@ a `logs/` entry. Built in
 - **Nothing combat does is saved.**
   - The damage ledger is per session: a lamp shot twice and reloaded needs three shots
     again.
-  - Props knocked over stay down only for the session, as with a car.
+  - Props knocked over are gone (after ten seconds) only for the session.
 - **Not every vehicle can be hurt.**
   - The game's own car is shoved by shots but takes no damage; only the spawned gta vehicles
     have hit points.

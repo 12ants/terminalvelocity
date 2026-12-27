@@ -901,6 +901,9 @@ export interface ThreeWorld {
    * channel of a street lamp, ad board, or traffic signal, a board's after a last rapid
    * stutter. Remembered across street rebuilds. */
   propKnockedOver(propId: string): void;
+  /** For a tree planted at (x, z) that was knocked over and has been taken away: it no longer
+   * stands there from far off either. */
+  treeRemoved(x: number, z: number): void;
   getBridgeColliders(): readonly BridgeCollider[];
   /**
    * The committed build's `RoadElevationProfile` per road id — see backlog item 8. This
@@ -2116,11 +2119,13 @@ export function createThreeWorld(
   propCellGroup.add(nearTrees.group);
   /** The trees the live street layer took out for its lamps and benches, by key. */
   let clearedTrees: ReadonlySet<number> = new Set();
+  /** The felled ones that have been taken away, kept for the session. */
+  const removedTrees = new Set<number>();
   const treesTaken = {
     revision: 0,
     reach: 0,
     drawnNear: nearTrees.draws,
-    cleared: (key: number) => clearedTrees.has(key),
+    cleared: (key: number) => clearedTrees.has(key) || removedTrees.has(key),
   };
   /** The live street layer's root shade and undergrowth, hidden as the cells are. */
   let atTheRoots: THREE.InstancedMesh[] = [];
@@ -7145,6 +7150,10 @@ export function createThreeWorld(
       if (boardIndexById.has(propId)) signsBreaking.set(propId, animationTime);
       applyKnockedOver(propId);
     },
+    treeRemoved(x, z) {
+      removedTrees.add(treeKey(x, z));
+      treesTaken.revision += 1;
+    },
     doorstepSurfaceAt(x, z, feetY) {
       const tread = facadeRenderer.doorstepTreadAt(x, z);
       const kerb = pavements?.topAt(x, z, feetY + DOORSTEP_STEP_REACH) ?? null;
@@ -7203,6 +7212,7 @@ export function createThreeWorld(
       revealFade.dispose();
       queuedData = null;
       knockedOver.clear();
+      removedTrees.clear();
       signsBreaking.clear();
       scheduler.cancel();
       sidewalksAhead?.job?.return();
