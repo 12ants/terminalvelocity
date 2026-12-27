@@ -1,5 +1,5 @@
 /**
- * Parapet railings for road decks: the posts and rails that stand along both edges of a
+ * Railings for road decks: the posts and rails that stand along both edges of a
  * bridge and of the approach ramps carrying it back to street level.
  *
  * Placed off the same mitered ribbon frame the carriageway itself is built from
@@ -14,7 +14,6 @@
  */
 import * as THREE from 'three';
 import { roadRibbonFrames } from './roadRibbon';
-import { getRoadFamily } from './roadStyle';
 import { roadElevationAtPoint, type RoadElevationProfile } from './roadElevationProfile';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import { hypot2, hypot3 } from '@/world/hypot';
@@ -52,8 +51,8 @@ const STEEL_RAILING_RAMP = { start: 0.5, full: 1.6 } as const;
  */
 export const RAILING_MIN_SPAN = 15;
 
-/** Metres between a bridge railing's sections: a precast parapet unit's length, and a
- * guardrail's post spacing. */
+/** Metres between a bridge railing's sections: one panel of a tall railing, and
+ * a guardrail's post spacing. */
 export const SECTION_LENGTH = 3;
 
 /** Below this the parapet is a kerb nobody would model, and its posts cost more triangles
@@ -794,23 +793,21 @@ export function* lineRailingSectionsJob(
   return sections;
 }
 
-export type RailingStyle = 'parapet' | 'guardrail';
+/** A tall railing people walk beside, or a crash barrier. */
+export type RailingStyle = 'railing' | 'guardrail';
 
 /** How one bridge's railing looks: picked per bridge, so a bridge keeps its look. */
 export interface RailingLook {
   style: RailingStyle;
-  /** A parapet's height at full lift, metres. A guardrail stands at its own fixed height. */
+  /** A tall railing's height, metres. A guardrail stands at its own fixed height. */
   height: number;
-  /** Which of the concrete greys, 0 pale to 2 weathered. */
+  /** Which of the paints a tall railing has (railingMeshes.ts). */
   tone: 0 | 1 | 2;
   /** A guardrail's beams: two on a motorway, one elsewhere. */
   beams: 1 | 2;
 }
 
-/** The share of fast roads' bridges given a guardrail, and of every other road's. */
-const GUARDRAIL_SHARE_FAST = 0.8;
-const GUARDRAIL_SHARE = 0.25;
-const PARAPET_HEIGHTS: readonly [number, number] = [0.85, 1.05];
+const RAILING_HEIGHTS: readonly [number, number] = [1.05, 1.2];
 
 /** FNV-1a over the id, then a mulberry32 step per draw: the same bridge, the same look. */
 function lookRandom(id: string): () => number {
@@ -832,24 +829,23 @@ function lookRandom(id: string): () => number {
  * The mapped way a road id names, without the tile it was cut from and the piece of it this
  * is (maplibreProvider.ts builds ids as `maplibre:<layer>:<tile>:<feature>`, and a way split
  * at a junction or a seam takes a `:<n>` after that). Keyed on the id as it came, a bridge
- * over a tile seam was a parapet on one side of the seam and a guardrail on the other.
+ * over a tile seam had one railing on one side of the seam and another on the other.
  */
 function lookKey(id: string): string {
   const way = /^maplibre:[^:]+:[^:]*:([^:]+)/.exec(id);
   return way ? `way:${way[1]}` : id;
 }
 
-/** A bridge's railing look, from its id and the kind of road it carries. Motorways and
- * trunk roads mostly behind a guardrail, the rest of town mostly behind concrete, and a
- * footbridge always: a crash barrier along a footway is guarding nothing. */
+/** A bridge's railing look, from its id and the kind of road it carries: a crash barrier
+ * along a motorway or a trunk road, and everywhere people walk a tall one of steel. Both are
+ * metal: leonel prefers it to the concrete parapets most streets had until 2026-12-27, and
+ * the water and the city show through it. */
 export function railingLookFor(id: string, kind: string): RailingLook {
   const random = lookRandom(lookKey(id));
-  const fast = kind.startsWith('motorway') || kind.startsWith('trunk');
-  const share = getRoadFamily(kind) === 'path' ? 0 : fast ? GUARDRAIL_SHARE_FAST : GUARDRAIL_SHARE;
-  const style: RailingStyle = random() < share ? 'guardrail' : 'parapet';
-  const height = PARAPET_HEIGHTS[0] + (PARAPET_HEIGHTS[1] - PARAPET_HEIGHTS[0]) * random();
+  const style: RailingStyle = kind.startsWith('motorway') || kind.startsWith('trunk') ? 'guardrail' : 'railing';
+  const height = RAILING_HEIGHTS[0] + (RAILING_HEIGHTS[1] - RAILING_HEIGHTS[0]) * random();
   const tone = Math.min(2, Math.floor(random() * 3)) as 0 | 1 | 2;
-  return { style, height, tone, beams: style === 'guardrail' && kind.startsWith('motorway') ? 2 : 1 };
+  return { style, height, tone, beams: kind.startsWith('motorway') ? 2 : 1 };
 }
 
 /** Galvanised steel: dark, fairly rough, and metallic enough to pick up the sky the way a

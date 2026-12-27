@@ -203,8 +203,8 @@ Part of the [progress folder](README.md).
   to street level are extruded as the same structure and taper into the ground where they
   reach grade, instead of the tagged span ending on an end cap with a bare ribbon
   continuing off it.
-- Decks and their ramps carry parapet railings (`bridgeRailings.ts`), merged into one draw
-  call, built off the same mitered ribbon frame (`roadRibbon.ts`) as the carriageway so a
+- Decks and their ramps carry steel railings (`bridgeRailings.ts`, `railingMeshes.ts`:
+  instanced, a tall one where people walk and a guardrail on motorways and trunk roads), built off the same mitered ribbon frame (`roadRibbon.ts`) as the carriageway so a
   post cannot drift off the deck at a bend. Height grows with the deck's own lift rather
   than switching on at a threshold, so a railing rises out of the approach as it climbs.
 - **Bridges are solid from both sides, and the space under them is empty.** A committed

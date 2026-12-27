@@ -655,14 +655,36 @@ describe('deck sheets', () => {
       expect(walk.topAt(30, -13.4)).toBeNull();
     });
 
-    it('lays a short one only where it carries on at both ends', () => {
+    it('lays a short one only where it carries on at one of its ends', () => {
       const across = [{ x: 0, z: 0 }, { x: 18, z: 0 }];
       const short: DeckWay = { ...deck('short', across, 6), sidewalks: [across], liftAt: () => 0.4 };
       expect(plan([short])[0].sidewalk).not.toBeNull();
       // Asphalt beside its far end, as where a ramp comes in to a street at a slant.
-      const [stub] = plan([short], [], undefined, undefined, (x) => x > 14);
+      const [ramp] = plan([short], [], undefined, undefined, (x) => x > 14);
+      const walk = buildSidewalkIndex([ramp.sidewalk!]);
+      expect(walk.topAt(4, 3.4)).not.toBeNull();
+      expect(walk.topAt(16, 3.4)).toBeNull();
+      // And beside both: between two roads that meet it, from nowhere to nowhere.
+      const [stub] = plan([short], [], undefined, undefined, (x) => x > 14 || x < 4);
       expect(stub.sidewalk).toBeNull();
       expect(stub.paved).toHaveLength(0);
+    });
+
+    it('comes round the corner where a street joins a bridge, on both of them', () => {
+      const across = [{ x: 0, z: 0 }, { x: 40, z: 0 }, { x: 80, z: 0 }];
+      const up = [{ x: 40, z: 0 }, { x: 40, z: 30 }, { x: 40, z: 60 }];
+      // The street comes down from the bridge: level with it for its first metres only.
+      const joins: DeckWay = { ...deck('up', up, 6), heightAt: (along) => 6 - Math.max(0, along - 14) * 0.08, sidewalks: [up] };
+      const sheets = plan([{ ...deck('across', across, 6), sidewalks: [across] }, joins]);
+      const walk = buildSidewalkIndex(sheets.flatMap((sheet) => (sheet.sidewalk ? [sheet.sidewalk] : [])));
+      for (const side of [1, -1]) {
+        for (const [x, z] of [[20, 4.2], [10, 4.2], [5.6, 4.2], [4.2, 5.6], [4.2, 10], [4.2, 30]]) {
+          expect(walk.topAt(40 + side * x, z), `${side * x},${z}`).not.toBeNull();
+        }
+      }
+      // And none across the street's mouth, nor a break in the other side of the bridge.
+      expect(walk.topAt(40, 4.2)).toBeNull();
+      expect(walk.topAt(40, -4.2)).not.toBeNull();
     });
 
     it('lays none on a deck with no sidewalk, nor beside a footway on a deck of its own', () => {
@@ -822,6 +844,12 @@ describe('carriedOnDecks', () => {
     const farther = way('farther', [[60, 0], [90, 0]]);
     const decked = carriedOnDecks([deck, far, farther], new Set([deck]), () => true);
     expect([...decked].map((road) => road.id).sort()).toEqual(['deck', 'far', 'farther']);
+  });
+
+  it('takes in one that lies in the next tile, whose cut moved the end they share', () => {
+    const deck = way('deck', [[0, 0], [30, 0]]);
+    const over = way('over', [[30.2, 0.1], [60, 0]]);
+    expect(carriedOnDecks([deck, over], new Set([deck]), () => true).size).toBe(2);
   });
 
   it('leaves a way that leaves the deck where it is back on the ground, or meets it nowhere', () => {

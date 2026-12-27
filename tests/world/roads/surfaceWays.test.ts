@@ -93,6 +93,16 @@ describe('surfaceWaysFor', () => {
     expect(cuts.find((cut) => cut.points[0].x === 60)!.points[1].x).toBe(50);
   });
 
+  it('cuts the ground\'s paving away under all of a long ramp that is lower than half a metre', () => {
+    const ramp = road('ramp', 'primary', line(0, 120));
+    // Down at both ends: a decimetre or two up for 60 m at the one, straight up at the other.
+    const profile = profileOf(ramp, [0, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 1.2, 2.4, 3, 3, 1.5, 0]);
+    const cuts = surfaceWaysFor([ramp], context({ ramp: profile })).ways.filter((way) => way.layer === 'ramp');
+    const [low, steep] = cuts.sort((a, b) => a.points[0].x - b.points[0].x);
+    expect(low.points[low.points.length - 1].x).toBeGreaterThanOrEqual(60);
+    expect(steep.points[steep.points.length - 1].x).toBeGreaterThan(90);
+  });
+
   it('treats a profiled road that never leaves its grade as a plain street', () => {
     const street = road('street', 'residential', line(0, 40));
     const { ways, ribbons } = surfaceWaysFor([street], context({ street: profileOf(street, [0, 0.01, 0.02, 0, 0]) }));

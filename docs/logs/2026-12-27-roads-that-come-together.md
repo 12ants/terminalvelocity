@@ -1,7 +1,7 @@
 # Roads, bridges, kerbs and railings that come together
 
 Date: 2026-12-27
-Branch: `claude/project-thread-pmav01` (open)
+Branch: `claude/project-thread-pmav01` (merged to `main`, PR 239)
 Worktree: none (in place)
 
 ## Scope

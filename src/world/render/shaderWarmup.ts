@@ -43,7 +43,7 @@ const SHADER_WARMUP_WORLD: WorldData = {
       points: [{ x: 40, z: 90 }, { x: 40, z: 60 }, { x: 40, z: 30 }],
     },
     // A second bridge, for the guardrail: railingLookFor gives this one a guardrail where
-    // the bridge above has a concrete parapet, so both railings' programs are compiled.
+    // the bridge above has a tall railing, so both railings' programs are compiled.
     {
       id: 'warmup-flyover', kind: 'motorway', width: 12, structure: 'bridge', layer: 1,
       points: [{ x: -40, z: 90 }, { x: -40, z: 30 }],
