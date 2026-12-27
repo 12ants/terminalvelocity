@@ -1,11 +1,12 @@
 /**
  * Bridge railings as instanced meshes, a section at a time (bridgeRailings.ts'
- * RailingSection), in the two looks a bridge can have:
+ * RailingSection), in the two looks a bridge can have, both of metal:
  *
- * - **A concrete parapet**: a solid wall, two precast blocks to a section so the seam
- *   between them reads as a joint, in the bridge's own grey and at its own height.
- * - **A guardrail**: a post at the start of each section and a corrugated steel beam along
- *   it; on a motorway a second beam under the first.
+ * - **A tall railing** where people walk: two posts, a handrail and two rails under it, in
+ *   the bridge's own paint and at its own height. One shape to a section, so a whole
+ *   bridge's is as many instances as it has sections.
+ * - **A guardrail** along a fast road: a post at the start of each section and a corrugated
+ *   steel beam along it; on a motorway a second beam under the first.
  *
  * Instanced, not merged as the steel railing was, so a section can be knocked down: each is
  * a prop (registerWorldProps.ts' railingProps) whose parts are its instances, and every part
@@ -18,12 +19,11 @@ import * as THREE from 'three';
 import { RAILING_HEIGHT, type RailingLook, type RailingSection } from './bridgeRailings';
 import { withWear } from '@/world/render/wear';
 
-/** A parapet's thickness, metres. */
-const PARAPET_THICKNESS = 0.25;
-/** The concrete greys a parapet can be, pale to weathered (RailingLook.tone). */
-const PARAPET_TONES = [0xb9b6ae, 0xa7a59f, 0x8f8c84] as const;
-/** The gap left between two blocks, metres, which is what draws the joint. */
-const BLOCK_GAP = 0.012;
+/** A tall railing's depth across the run, metres: its handrail's, the widest part of it. */
+const PANEL_DEPTH = 0.08;
+/** The paints a tall railing comes in: galvanised, dark grey, and the city's green
+ * (RailingLook.tone). */
+const RAILING_PAINTS = [0x98a0a3, 0x4b5256, 0x3c5a48] as const;
 /** How far a part is sunk into the deck, so no slit of light shows under it on a slope. */
 const EMBED = 0.03;
 
@@ -89,6 +89,48 @@ function beamGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * One section of the tall railing, in the unit box: x across it, y up, z along the run. Rails
+ * have no ends and posts no feet or tops, since what goes on from them hides those: 40
+ * triangles, where a solid parapet's two blocks were 24.
+ */
+function panelGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  /** A box with only the faces round one of its axes: `along` its length, open at both ends. */
+  const tube = (min: [number, number, number], max: [number, number, number], along: 1 | 2) => {
+    const [u, v] = along === 1 ? [2, 0] : [0, 1];
+    const ring = [[min[u], min[v]], [max[u], min[v]], [max[u], max[v]], [min[u], max[v]]];
+    ring.forEach((from, side) => {
+      const to = ring[(side + 1) % 4];
+      const base = positions.length / 3;
+      for (const [[a, b], end] of [[from, min[along]], [to, min[along]], [to, max[along]], [from, max[along]]] as const) {
+        const corner = [0, 0, 0];
+        corner[u] = a;
+        corner[v] = b;
+        corner[along] = end;
+        positions.push(...corner);
+      }
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    });
+  };
+  for (const [bottom, top, across] of PANEL_RAILS) tube([-across / 2, bottom - 0.5, -0.5], [across / 2, top - 0.5, 0.5], 2);
+  for (const at of [-0.5 + POST_SHARE / 2, 0]) tube([-0.3, -0.5, at - POST_SHARE / 2], [0.3, PANEL_RAILS[0][0] - 0.5, at + POST_SHARE / 2], 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  // Every railing mesh has one, so that both looks compile to one program.
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2));
+  return geometry;
+}
+
+/** The handrail and the two under it: from and to, as shares of the height, and how deep, as a
+ * share of PANEL_DEPTH. */
+const PANEL_RAILS: ReadonlyArray<readonly [number, number, number]> = [[0.94, 1, 1], [0.62, 0.655, 0.5], [0.3, 0.335, 0.5]];
+/** A post's width along the run, as a share of a section's length: 5 cm. */
+const POST_SHARE = 0.017;
+
+/**
  * The frame of a section: its foot midpoint, its yaw, and the basis its parts are laid in,
  * square to the deck along the run and level across it (bridgeRailings.ts' pushPrism), so a
  * railing on a ramp leans with the ramp rather than standing on steps.
@@ -130,16 +172,12 @@ function sectionParts(section: RailingSection, look: RailingLook): RailingPart[]
   };
   const share = (t: number) => (section.a.height + (section.b.height - section.a.height) * t) / RAILING_HEIGHT;
   const climb = share(1) - share(0);
-  if (look.style === 'parapet') {
-    return [0, 1].map((slot) => {
-      const t = (slot + 0.5) / 2;
-      const rise = (look.height * climb) / 2;
-      // Slanted, its foot slants with it: sunk far enough that the high end's stays in the deck.
-      const sunk = EMBED + Math.abs(rise) / 2;
-      const height = look.height * share(t) + sunk;
-      return part('world:railings:blocks', slot, (t - 0.5) * length, height / 2 - sunk,
-        new THREE.Vector3(PARAPET_THICKNESS, height, length / 2 - BLOCK_GAP), rise);
-    });
+  if (look.style === 'railing') {
+    const rise = look.height * climb;
+    // Slanted, its feet slant with it: sunk far enough that the high end's stays in the deck.
+    const sunk = EMBED + Math.abs(rise) / 2;
+    const height = look.height * share(0.5) + sunk;
+    return [part('world:railings:panels', 0, 0, height / 2 - sunk, new THREE.Vector3(PANEL_DEPTH, height, length), rise)];
   }
   const postHeight = GUARDRAIL_POST_HEIGHT * share(0) + EMBED;
   const beamShare = share(0.5);
@@ -195,7 +233,7 @@ function* batchOfJob(
         if (piece.rise && scale.y > 0) partMatrix.multiply(slant.makeShear(0, 0, 0, 0, 0, piece.rise / scale.y));
         matrix.multiplyMatrices(base, partMatrix);
         mesh.setMatrixAt(index * spec.perItem + piece.slot, matrix);
-        if (spec.tinted) mesh.setColorAt(index * spec.perItem + piece.slot, colour.setHex(PARAPET_TONES[item.look.tone]));
+        if (spec.tinted) mesh.setColorAt(index * spec.perItem + piece.slot, colour.setHex(RAILING_PAINTS[item.look.tone]));
       }
       if (index % SECTIONS_PER_YIELD === SECTIONS_PER_YIELD - 1) yield;
     }
@@ -234,34 +272,34 @@ export function railingCells(entries: readonly RailingEntry[]): RailingEntry[][]
   return [...cells.values()];
 }
 
-type RailingBatches = { parapet: RailingBatch | null; guardrail: RailingBatch | null };
+type RailingBatches = { railing: RailingBatch | null; guardrail: RailingBatch | null };
 
-/** The railings of `entries`, one batch per look, either null where no section has it. */
 /** What railings are drawn with; one set does for every cell of them. */
 export function createRailingMaterials() {
   return {
-    concrete: withWear(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 }), { fixed: true }),
+    painted: withWear(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.35 }), { fixed: true, rust: 0.3 }),
     steel: withWear(new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.45, metalness: 0.7 }), { fixed: true, rust: 0.6 }),
   };
 }
 
+/** The railings of `entries`, one batch per look, either null where no section has it. */
 export function* createRailingBatchesJob(
   entries: readonly RailingEntry[],
-  { concrete, steel } = createRailingMaterials(),
+  { painted, steel } = createRailingMaterials(),
 ): Generator<void, RailingBatches, void> {
   const of = (style: RailingLook['style']) => entries
     .filter((entry) => entry.look.style === style)
     .flatMap((entry) => entry.sections.map((section) => ({ section, look: entry.look })));
-  const parapets = of('parapet');
+  const tall = of('railing');
   const guardrails = of('guardrail');
-  const parapet = yield* batchOfJob('world:railings:parapet', parapets, [
-    { name: 'world:railings:blocks', geometry: new THREE.BoxGeometry(1, 1, 1), material: concrete, perItem: 2, tinted: true },
+  const railing = yield* batchOfJob('world:railings:railing', tall, [
+    { name: 'world:railings:panels', geometry: panelGeometry(), material: painted, perItem: 1, tinted: true },
   ]);
   const guardrail = yield* batchOfJob('world:railings:guardrail', guardrails, [
     { name: 'world:railings:posts', geometry: new THREE.BoxGeometry(1, 1, 1), material: steel, perItem: 1 },
     { name: 'world:railings:beams', geometry: beamGeometry(), material: steel, perItem: 2 },
   ]);
-  return { parapet, guardrail };
+  return { railing, guardrail };
 }
 
 /** `createRailingBatchesJob` run to the end. */

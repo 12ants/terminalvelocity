@@ -101,6 +101,9 @@ export interface SurfaceWay {
   /** How far a sidewalk reaches beyond each kerb, metres; 0 for none. Only read on a
    * carriageway or cobble street. */
   pavement: number;
+  /** A road nobody walks along, as a slip road or a driveway: a pavement is not led along it
+   * (approachPavements.ts). */
+  unwalked?: true;
 }
 
 /**

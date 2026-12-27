@@ -9,11 +9,39 @@
  *   round each: over water there are none. Asked piece by piece, a pavement ran up a ramp and
  *   stopped where the bridge began, or began half way across it. So every raised stretch that
  *   carries on end to end into the next has one if any of them does.
+ * - **By both its carriageways.** The two halves of a divided road share no node, and houses on
+ *   the one side gave the one a pavement and the other, eleven metres away over the same water,
+ *   none (Vikdal).
  */
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
 /** Two stretches whose ends are this near are one bridge going on, metres. */
 const JOINED = 0.75;
+/** The most between the middles of the two carriageways of one bridge, metres. */
+const OTHER_HALF = 20;
+
+/** The middle of a stretch and the way it is driven there. */
+function middleOf({ road, points }: RaisedStretch): { x: number; z: number; dx: number; dz: number } {
+  const at = Math.max(1, points.length >> 1);
+  const a = points[at - 1];
+  const b = points[at];
+  const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, dx: ((b.x - a.x) / length) * (road.oneway ?? 0), dz: ((b.z - a.z) / length) * (road.oneway ?? 0) };
+}
+
+/** Whether one-way `stretch` is driven past `middle` the other way, near by. */
+function isOtherHalf({ road, points }: RaisedStretch, middle: { x: number; z: number; dx: number; dz: number }): boolean {
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const dx = points[index].x - a.x;
+    const dz = points[index].z - a.z;
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-6 || ((dx * middle.dx + dz * middle.dz) / length) * road.oneway! > -0.8) continue;
+    const t = Math.max(0, Math.min(1, ((middle.x - a.x) * dx + (middle.z - a.z) * dz) / (length * length)));
+    if (Math.hypot(a.x + dx * t - middle.x, a.z + dz * t - middle.z) <= OTHER_HALF) return true;
+  }
+  return false;
+}
 
 export interface RaisedStretch {
   road: WorldRoad;
@@ -54,6 +82,17 @@ export function walkableStretches(
   });
   const paved = new Set<number>();
   kept.forEach(({ points }, index) => { if (!paved.has(bridgeOf(index)) && builtUp(points)) paved.add(bridgeOf(index)); });
+  const oneWay = kept.map((stretch, index) => ({ stretch, index })).filter(({ stretch }) => stretch.road.oneway);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const { stretch, index } of oneWay) {
+      if (paved.has(bridgeOf(index))) continue;
+      const middle = middleOf(stretch);
+      if (!oneWay.some((other) => paved.has(bridgeOf(other.index)) && isOtherHalf(other.stretch, middle))) continue;
+      paved.add(bridgeOf(index));
+      grew = true;
+    }
+  }
   const out = new Map<WorldRoad, LocalPoint[][]>();
   kept.forEach(({ road, points }, index) => {
     if (!paved.has(bridgeOf(index))) return;
