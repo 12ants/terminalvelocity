@@ -26,6 +26,7 @@ import * as THREE from 'three';
 import { createLodFadeUniforms, LOD_FADE_PARS_GLSL, type LodFadeUniforms } from '@/world/render/lodFade';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
 import { CLOUD_SHADOW_GLSL, CLOUD_SHADOW_UNIFORMS } from '@/world/render/cloudShadow';
+import { HAZE_GLSL, SKY_COLOR_UNIFORMS } from '@/world/render/skyColor';
 import { WET_SURFACE_GLSL, WET_UNIFORMS, WET_WALL_GLSL } from '@/world/render/wetness';
 import type { LocalPoint, WorldBuilding } from '@/world/types';
 import {
@@ -717,7 +718,7 @@ const SKYLINE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}${HAZE_GLSL}
 
   const float BELT_HALF = ${glsl(ORNAMENT_METRICS.belt / 2)};
   const float FASCIA = ${glsl(SM.fascia)};
@@ -783,8 +784,11 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
     #include <logdepthbuf_fragment>
     float fogDepth = -vViewPosition.z;
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * fogDepth * fogDepth);
+    // The sky's colour where the sky is behind: these are what stands up into it.
+    gl_FragColor = vec4(0.0);
+    vec3 haze = hazeBehind(fogColor, fogFactor, lampWorldPosition(vViewPosition) - cameraPosition);
     if (fogFactor > 0.985) {
-      gl_FragColor = vec4(fogColor, 1.0);
+      gl_FragColor = vec4(haze, 1.0);
       return;
     }
     vec3 wall = vAlbedo;
@@ -959,7 +963,7 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
     // Last, as the near tier's walls and roofs are: the colour comes graded (skyFog.ts).
     // Mixed in linear light, the haze lifted a dark roof into a pale one beside the same
     // roof up close.
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, haze, fogFactor);
   }
 `;
 
@@ -998,6 +1002,7 @@ export function createSkylineMaterial(lod: LodFadeUniforms = createLodFadeUnifor
       ...lod,
       ...WET_UNIFORMS,
       ...CLOUD_SHADOW_UNIFORMS,
+      ...SKY_COLOR_UNIFORMS,
       uSurfaceWear: surfaceWearUniform(),
     },
     vertexColors: true,

@@ -27,6 +27,7 @@ import { ORNAMENT_BITS, ORNAMENT_METRICS, SHOPFRONT_METRICS, SIGN_PALETTE } from
 import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP } from './facadeQuad';
 import { createSceneLightingUniforms, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
 import { CLOUD_SHADOW_GLSL, CLOUD_SHADOW_UNIFORMS } from '@/world/render/cloudShadow';
+import { HAZE_GLSL, SKY_COLOR_UNIFORMS } from '@/world/render/skyColor';
 import { WET_SURFACE_GLSL, WET_UNIFORMS, WET_WALL_GLSL } from '@/world/render/wetness';
 import { WALL_WEAR_GLSL } from '@/world/render/wear';
 import { surfaceWearUniform } from '@/world/render/wearTextures';
@@ -567,7 +568,7 @@ export const FACADE_FRAGMENT_SHADER = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
   #include <logdepthbuf_pars_fragment>
-${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}
+${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GLSL}${WET_WALL_GLSL}${HAZE_GLSL}
 
   // Ornament feature bits — generated from ORNAMENT_BITS (facadeOrnament.ts).
 ${ORNAMENT_BIT_GLSL}
@@ -1213,7 +1214,9 @@ ${ORNAMENT_BIT_GLSL}
     #include <colorspace_fragment>
     // Last, as three's own: the colour comes graded (skyFog.ts).
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
+    // The sky's colour where the sky is behind: a wall is what stands up into it.
+    vec3 haze = hazeBehind(fogColor, fogFactor, lampWorldPosition(vViewPosition) - cameraPosition);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, haze, fogFactor);
   }
 `;
 
@@ -1280,6 +1283,7 @@ export function getOrCreateFacadeMaterial(
       ...lod,
       ...WET_UNIFORMS,
       ...CLOUD_SHADOW_UNIFORMS,
+      ...SKY_COLOR_UNIFORMS,
       uSurfaceWear: surfaceWearUniform(),
     },
     /**
