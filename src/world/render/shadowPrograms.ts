@@ -17,10 +17,13 @@ interface Caster {
   instanced?: boolean;
   tinted?: boolean;
   skinned?: boolean;
+  /** Without normals, as the buildings' volumes are (buildingShadows.ts). */
+  bare?: boolean;
 }
 
 const CASTERS: readonly Caster[] = [
   { side: THREE.BackSide },
+  { side: THREE.BackSide, bare: true },
   { side: THREE.BackSide, instanced: true },
   { side: THREE.BackSide, instanced: true, tinted: true },
   { side: THREE.DoubleSide, map: true },
@@ -37,11 +40,13 @@ export function createShadowStandIns(): THREE.Group {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
   // Its normals decide the program too, though none reads them.
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+  const bareGeometry = new THREE.BufferGeometry();
+  bareGeometry.setAttribute('position', geometry.getAttribute('position'));
   const map = new THREE.Texture();
-  for (const { side, map: mapped, instanced, tinted, skinned } of CASTERS) {
+  for (const { side, map: mapped, instanced, tinted, skinned, bare } of CASTERS) {
     const material = new THREE.MeshDepthMaterial({ side, map: mapped ? map : null });
     const mesh = instanced ? new THREE.InstancedMesh(geometry, material, 1)
-      : skinned ? new THREE.SkinnedMesh(geometry, material) : new THREE.Mesh(geometry, material);
+      : skinned ? new THREE.SkinnedMesh(geometry, material) : new THREE.Mesh(bare ? bareGeometry : geometry, material);
     if (tinted) (mesh as THREE.InstancedMesh).setColorAt(0, new THREE.Color());
     group.add(mesh);
   }

@@ -5,8 +5,10 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
-  installLayeredShadowPasses, installStaticShadowCache, markStaticShadowCaster, STATIC_SHADOW_MAX_REUSE, STATIC_SHADOW_SLICES,
+  installLayeredShadowPasses, installStaticShadowCache, markStaticShadowCaster, SHADOW_ONLY_LAYER, STATIC_SHADOW_MAX_REUSE, STATIC_SHADOW_SLICES,
 } from '@/world/render/layeredShadowPasses';
+
+const shadowOnly = 1 << SHADOW_ONLY_LAYER;
 
 /** A stand-in for three's WebGLShadowMap: records each render call as three would see it,
  * and clears needsUpdate at the end of every call as three does. */
@@ -36,7 +38,7 @@ describe('installLayeredShadowPasses', () => {
     installLayeredShadowPasses(map);
     const camera = new THREE.PerspectiveCamera();
     map.render([light('sun'), light('other')], new THREE.Scene(), camera);
-    expect(calls).toEqual([{ lights: ['sun', 'other'], cameraMask: 1, needsUpdate: true }]);
+    expect(calls).toEqual([{ lights: ['sun', 'other'], cameraMask: 1 | shadowOnly, needsUpdate: true }]);
   });
 
   it('draws each layered light with the camera on its shadow camera\'s layers, then puts them back', () => {
@@ -47,8 +49,8 @@ describe('installLayeredShadowPasses', () => {
     const mainMask = camera.layers.mask;
     map.render([light('sun'), light('lamp-0', 3), light('lamp-1', 3)], new THREE.Scene(), camera);
     expect(calls).toEqual([
-      // The sun by whatever the main camera sees, as before.
-      { lights: ['sun'], cameraMask: mainMask, needsUpdate: true },
+      // The sun by whatever the main camera sees, and what only casts; a lamp by neither.
+      { lights: ['sun'], cameraMask: mainMask | shadowOnly, needsUpdate: true },
       // And the lamps by their own layer, still asked to update though the first call ended.
       { lights: ['lamp-0', 'lamp-1'], cameraMask: 1 << 3, needsUpdate: true },
     ]);

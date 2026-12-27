@@ -84,7 +84,8 @@ describe('createFacadeRenderer', () => {
     }
     expect(new Set(Array.from({ length: mesh.count }, (_, index) => facadeParams.getX(index))))
       .toEqual(new Set(walls.map(wall => windowNoiseKey(wall.seed))));
-    expect(mesh.castShadow).toBe(true);
+    // Its cell's volume casts for it (buildingShadows.ts).
+    expect(mesh.castShadow).toBe(false);
     expect(mesh.receiveShadow).toBe(true);
 
     renderer.dispose();

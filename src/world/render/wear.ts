@@ -27,6 +27,14 @@ const SOOT = '#35302A';
 const DUST = '#766D60';
 const RUST = '#74452B';
 
+/**
+ * Whether housefronts show their dirt and get wet in the rain. Off for now, since
+ * 2026-12-27: true brings back both, as they were. Known when the shaders are
+ * compiled, so off costs a wall nothing. The streets, the roofs and what stands in the street
+ * wear and soak as before.
+ */
+export const WEATHERED_FACADES: boolean = false;
+
 /** How far soot covers a wall where it runs thickest, and at a soaked foot. */
 const RUN_STRENGTH = 0.2;
 const FOOT_STRENGTH = 0.17;
@@ -38,7 +46,7 @@ const PATCH_SWING = 0.13;
  * they meet. Needs WET_SURFACE_GLSL before it, for its low quality switch and the rain, and `uSurfaceWear`
  * (surfaceWearUniform) among the uniforms.
  */
-export const WALL_WEAR_GLSL = `
+export const WALL_WEAR_GLSL = `${WEATHERED_FACADES ? '\n  #define WEATHERED_FACADES' : ''}
   uniform sampler2D uSurfaceWear;
 
   /** The wall's pattern at a place on it, for its dirt and for the rain (WET_WALL_GLSL). */
@@ -133,6 +141,10 @@ export interface WearOptions {
    * the street and be pushed along, carries its own instead. */
   fixed?: boolean;
 }
+
+/** `withWear` for what is part of a housefront, a doorstep or a balcony: dirt and rain on it
+ * go with the wall's. */
+export const withFacadeWear: typeof withWear = (material, options) => (WEATHERED_FACADES ? withWear(material, options) : material);
 
 /** Wears a prop's material, after whatever it already does before compiling, and has it get wet:
  * what stands out in the dirt stands out in the rain. All worn materials are one program: how

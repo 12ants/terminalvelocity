@@ -29,7 +29,7 @@ import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
 import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
 import { withLodFade, type LodFadeUniforms } from '@/world/render/lodFade';
 import { parsedColor } from '@/world/render/parsedColor';
-import { withWear } from '@/world/render/wear';
+import { withFacadeWear } from '@/world/render/wear';
 
 export { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OVERLAP };
 
@@ -425,7 +425,9 @@ function createBatchMesh(
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.userData[INSPECTION_USER_DATA_KEY] = batch.walls.map((wall) => wall.inspection);
   mesh.name = `terminalvelocity-facades:${profileKey}`;
-  mesh.castShadow = true;
+  // The building's shadow is its cell's volume (buildingShadows.ts), which stays when these
+  // walls are swapped for others.
+  mesh.castShadow = false;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
 
@@ -581,7 +583,7 @@ function addFoundations(
   if (!walls.length) return;
   let material = materials.get('foundation');
   if (!material) {
-    material = withWear(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }), { fixed: true });
+    material = withFacadeWear(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }), { fixed: true });
     if (lodFade) withLodFade(material, lodFade);
     materials.set('foundation', material);
   }
@@ -657,7 +659,7 @@ function addDoorsteps(
   const materialFor = (key: string, color: string) => {
     let material = materials.get(key);
     if (!material) {
-      material = withWear(new THREE.MeshStandardMaterial({ color, roughness: 0.9 }), { fixed: true });
+      material = withFacadeWear(new THREE.MeshStandardMaterial({ color, roughness: 0.9 }), { fixed: true });
       if (lodFade) withLodFade(material, lodFade);
       materials.set(key, material);
     }

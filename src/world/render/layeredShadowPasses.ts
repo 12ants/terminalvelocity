@@ -19,6 +19,14 @@ import * as THREE from 'three';
 /** The mask of a camera whose layers were never changed: layer 0 alone. */
 const DEFAULT_LAYER_MASK = 1;
 
+/**
+ * What casts a shadow and is never seen (buildingShadows.ts): on this layer alone, which no
+ * camera looks at. three decides what a light draws by the main camera's layers, so the sun's
+ * pass has it added to them.
+ */
+export const SHADOW_ONLY_LAYER = 30;
+const SHADOW_ONLY_MASK = 1 << SHADOW_ONLY_LAYER;
+
 type ShadowRender = (lights: THREE.Light[], scene: THREE.Scene, camera: THREE.Camera) => void;
 
 interface ShadowMapLike {
@@ -42,7 +50,17 @@ function hasShadowMap(light: THREE.Light): boolean {
 export function installLayeredShadowPasses(shadowMap: ShadowMapLike): void {
   if (installed.has(shadowMap)) return;
   installed.add(shadowMap);
-  const render = shadowMap.render.bind(shadowMap) as ShadowRender;
+  const renderSeen = shadowMap.render.bind(shadowMap) as ShadowRender;
+  const render: ShadowRender = (lights, scene, camera) => {
+    const { mask } = camera.layers;
+    // A lamp's pass is given its own layer below, and the city stays out of it.
+    if (mask & DEFAULT_LAYER_MASK) camera.layers.mask = mask | SHADOW_ONLY_MASK;
+    try {
+      renderSeen(lights, scene, camera);
+    } finally {
+      camera.layers.mask = mask;
+    }
+  };
   const groups = new Map<number, THREE.Light[]>();
   let lastType = shadowMap.type;
   const lit: THREE.Light[] = [];

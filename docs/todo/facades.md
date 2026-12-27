@@ -29,6 +29,8 @@ and the four logs before it:
   with edge-cell context upgrade, smooth `detailFade`, Bayer phase decorrelation against the
   retro pass, `WALL_OUTWARD_STANDOFF` subtraction, instanced `withLodFade`, and roof-slit
   closure.
+- **Dirt and rain on housefronts are off for now** (leonel, 2026-12-27): `WEATHERED_FACADES` in
+  `render/wear.ts` brings them back ([log](../logs/2026-12-27-one-shadow-a-building.md)).
 - **Wear has only been looked at in Stockholm, and its cost not on a phone.** Walls, roofs, props
   (`render/wear.ts`) and the ground (`render/groundWear.ts`) have been photographed in fair weather
   and rain; the ground by night too. Unchecked: walls at night, the PS2 look, other regions. In
