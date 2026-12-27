@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { createFacadeProfile, getOrCreateFacadeMaterial } from '@/world/buildings/buildingFacade';
+import { getFacadeProfile, getOrCreateFacadeMaterial } from '@/world/buildings/buildingFacade';
 import { createSkylineMaterial } from '@/world/buildings/buildingSkyline';
 import { cloudLight } from '@/world/render/clouds';
 import { withRoofPattern } from '@/world/render/roofPattern';
@@ -22,7 +22,7 @@ function roofShader() {
 
 describe('the haze over eye level', () => {
   const surfaces = {
-    facade: () => getOrCreateFacadeMaterial('test', createFacadeProfile('residential'), new Map()),
+    facade: () => getOrCreateFacadeMaterial('test', getFacadeProfile(null), new Map()),
     skyline: () => createSkylineMaterial(),
     roof: roofShader,
   };
