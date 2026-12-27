@@ -18,3 +18,6 @@ Part of the [progress folder](README.md).
   mount-horse beats, gated through `storyRuntime`'s flags. The tranquilizer is a flag
   (`stable:tranquilizer-taken`) the stable sets, per the backlog's stated fallback, since
   no inventory/carry system exists.
+- The first errand is live: on the opening ride the driver has to be heard before the bus lets
+  the rider off, and he sends them to Kaknästornet for a GPS (`driver-errand`, flag
+  `errand:buy-gps`), with the way there on screen (`leadTo` in `useLookFor.ts`).

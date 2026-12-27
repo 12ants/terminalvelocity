@@ -327,7 +327,7 @@ import {
 } from '@/game/camera/openingCinematic';
 import { isShortcutChord, isTextEntryTarget } from './keyboardCommands';
 import { CAMP_ENABLED, CAR_ENABLED, HORSE_ENABLED } from './features';
-import { canTalkToDriver, drivingHint } from '@/game/vehicles/busDriver';
+import { canTalkToDriver, DRIVER_FIRST_LINE, drivingHint, waitsAtRouteEnd, type DriverErrand } from '@/game/vehicles/busDriver';
 import { BUS_DOOR_BUTTON_ANCHOR, canGetOffAtDoor } from '@/game/vehicles/busExit';
 import {
   createOpeningSeat, leaveOpeningSeat, OPENING_STAND_SPOT, openingSeatPose, stepOpeningSeat, takeOpeningSeat,
@@ -508,6 +508,9 @@ export interface TerminalVelocityRuntime {
   /** Ends the conversation with the driver, announcing it through onDriverDialogue. The
    * runtime ends it by itself when the bus stops driving. A no-op when none is open. */
   closeDriverDialogue(): void;
+  /** The driver has said where to go, which is what the opening ride lets the rider off
+   * for (busDriver.ts's DriverErrand). A no-op on any other ride. */
+  hearDriverErrand(): void;
   /** Parks a car within reach of the player and returns whether one is now there. The
    * world opens with no car on the road, so this is how one first appears; called again
    * later it recalls the same car rather than adding a second. False means the request
@@ -673,8 +676,9 @@ interface RuntimeOptions {
    * like onMode: it opens it on E (toggleVehicle) and closes it on closeDriverDialogue or
    * when the bus stops driving, which App cannot see, so App mirrors this and never
    * decides it. Fired only on change. While it is open the runtime reads no movement
-   * input, so the rider stands still to listen while the bus drives on. */
-  onDriverDialogue: (open: boolean) => void;
+   * input, so the rider stands still to listen while the bus drives on. `errand` is whether
+   * he has the opening ride's errand to give. */
+  onDriverDialogue: (open: boolean, errand: boolean) => void;
   /** The ball's stamina and what the ball is doing, for the HUD's meter. Fired only when
    * stamina crosses a notch of the meter (BALL.stamina.meterStep), its maximum changes, or
    * the ball curls up, uncurls, or starts or stops climbing: a climb drains it every tick,
@@ -1307,6 +1311,7 @@ interface SceneApi {
   applyBoardNewVehicle(kind: GtaVehicleKind): Promise<boolean>;
   applyToggleVehicle(): void;
   applyCloseDriverDialogue(): void;
+  applyHearDriverErrand(): void;
   applySpawnCar(): boolean;
   applySpawnModel(model: RemoteModel): Promise<RemoteModel>;
   applyClearSpawnedModels(): number;
@@ -2127,6 +2132,7 @@ function WorldScene({
   const setHintRef = useRef<(hint: string | null) => void>(() => {});
   /** Whether the rider is in conversation with the bus driver — see onDriverDialogue. */
   const driverDialogueOpenRef = useRef(false);
+  const driverErrandRef = useRef<DriverErrand>('none');
   const setDriverDialogueRef = useRef<(open: boolean) => void>(() => {});
   /** Whether the talk-to-the-driver prompt is up, as the last frame's proximity test found
    * it. E reads this rather than testing again, the way it reads campListenerRef. */
@@ -3982,7 +3988,7 @@ function WorldScene({
     const setDriverDialogue = (open: boolean) => {
       if (driverDialogueOpenRef.current === open) return;
       driverDialogueOpenRef.current = open;
-      callbacksRef.current.onDriverDialogue(open);
+      callbacksRef.current.onDriverDialogue(open, driverErrandRef.current !== 'none');
     };
     setDriverDialogueRef.current = setDriverDialogue;
     /** One line, said once. Repeats are legitimate — a pill's sequence wraps — so the
@@ -5446,6 +5452,7 @@ function WorldScene({
       busKerbSideRef.current = laneShift(inferDrivingSide(currentDataRef.current?.roads ?? []) ?? 'right', 1);
       busSpeedRef.current = 0;
       busStopAtRef.current = null;
+      driverErrandRef.current = opening ? 'due' : 'none';
       const start = sampleRide(path, 0);
       // Traveled distance measures the front axle, so at zero the body sits half a
       // wheelbase back from the start of the route — the same place the frame loop will
@@ -5595,6 +5602,11 @@ function WorldScene({
       if (!profile) {
         return;
       }
+      if (driverErrandRef.current === 'due') {
+        // Not over the driver, who is saying it.
+        if (!driverDialogueOpenRef.current) say(DRIVER_FIRST_LINE);
+        return;
+      }
       // Stop where the bus can actually stop, not where it happens to be: brake at
       // BUS_STOP_BRAKE from the current speed, clamped to the end of the route.
       busStopAtRef.current = Math.min(
@@ -5632,6 +5644,7 @@ function WorldScene({
       const heading = bus.rotation.y + local.heading;
 
       setDriverDialogue(false);
+      driverErrandRef.current = 'none';
       leaveOpeningSeat(openingSeatRef.current);
       busLifecycleRef.current = createBusLifecycle();
       debugBusAwayRef.current = false;
@@ -5941,6 +5954,9 @@ function WorldScene({
       && !activeVehicleRef.current.wrecked && vehicleInteractionRef.current?.state.phase === 'driving';
 
     const applyCloseDriverDialogue = () => setDriverDialogue(false);
+    const applyHearDriverErrand = () => {
+      if (driverErrandRef.current === 'due') driverErrandRef.current = 'told';
+    };
     const applyToggleHeadlights = () => {
       const mode = controlRef.current.mode;
       if (mode === 'car') {
@@ -5999,7 +6015,7 @@ function WorldScene({
 
     onReadyRef.current({
       applySource, applyRenderOptions, applyLiveOptions, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
-      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
+      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applyHearDriverErrand, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
@@ -6497,7 +6513,11 @@ function WorldScene({
       // profile, and both drop the creep floor — that floor exists to stop the bus
       // stalling mid-route and is exactly what would prevent it ever reaching
       // standstill at a stop or a signal.
-      const stopsAheadAt = [stopAt, blockingSignal?.traveledMeters ?? null]
+      // The end of the route is one too while the driver is still to be heard: creeping on,
+      // the wheels would turn under a bus with no road left to move along.
+      const waiting = waitsAtRouteEnd(driverErrandRef.current, driverDialogueOpenRef.current)
+        && busProfile!.length - busTraveledRef.current <= RIDE_ARRIVAL_EPSILON;
+      const stopsAheadAt = [stopAt, blockingSignal?.traveledMeters ?? null, waiting ? busProfile!.length : null]
         .filter((value): value is number => value !== null);
       // A stop the rider asked for is pulled in to at the firmer BUS_STOP_BRAKE; a red is
       // still approached at the service rate the corner planning assumes.
@@ -6505,6 +6525,7 @@ function WorldScene({
         profileSpeedLimit(busProfile!, busTraveledRef.current),
         stopAt === null ? Infinity : stoppingSpeedLimit(stopAt - busTraveledRef.current, BUS_STOP_BRAKE),
         blockingSignal ? stoppingSpeedLimit(blockingSignal.traveledMeters - busTraveledRef.current) : Infinity,
+        waiting ? 0 : Infinity,
       );
       busSpeedRef.current = advanceRideSpeed(
         previousSpeed, limit, dt, stopsAheadAt.length === 0 ? BUS_CREEP_SPEED : 0,
@@ -7336,6 +7357,7 @@ function WorldScene({
       lifecycle.phase === 'driving'
       && busProfile
       && busProfile.length - busTraveledRef.current <= RIDE_ARRIVAL_EPSILON
+      && !waitsAtRouteEnd(driverErrandRef.current, driverDialogueOpenRef.current)
     ) {
       busStopAtRef.current = busProfile.length;
       lifecycle = advanceBusLifecycle(lifecycle, {
@@ -8007,7 +8029,7 @@ function WorldScene({
     driverInReachRef.current = canTalkToDriver(
       control.mode, currentPhase, insideBusRef.current, control.cameraMode, riderLocalOffsetRef.current,
     );
-    busDoorInReachRef.current = !!bus && canGetOffAtDoor(
+    busDoorInReachRef.current = !!bus && driverErrandRef.current !== 'due' && canGetOffAtDoor(
       control.mode, currentPhase, insideBusRef.current, openingHoldRef.current, control.cameraMode,
       riderLocalOffsetRef.current,
     );
@@ -8063,6 +8085,7 @@ function WorldScene({
       // the rider to get up by themselves (OPENING_AUTO_GET_UP_SECONDS).
       setHintRef.current(openingSeatRef.current.phase !== 'none' ? null : drivingHint(
         openingHoldRef.current, driverInReachRef.current && !driverDialogueOpenRef.current, busDoorInReachRef.current,
+        driverErrandRef.current === 'due', driverDialogueOpenRef.current,
       ));
     } else if (currentPhase === 'braking') {
       setHintRef.current('PULLING IN…');
@@ -9607,6 +9630,9 @@ export function createTerminalVelocityRuntime({
     },
     closeDriverDialogue() {
       sceneApi?.applyCloseDriverDialogue();
+    },
+    hearDriverErrand() {
+      sceneApi?.applyHearDriverErrand();
     },
     spawnCar() {
       return sceneApi?.applySpawnCar() ?? false;

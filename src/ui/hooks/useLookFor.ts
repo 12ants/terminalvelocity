@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { landmarksAround, type FoundLandmark } from '@/game/landmarkSearch';
-import { isLookedFor, LOOK_FOR, type LookForType, type LookTargets } from '@/game/lookFor';
+import { isLookedFor, LOOK_FOR, type LedPlace, type LookForType, type LookTargets } from '@/game/lookFor';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
 import { greatCircleMeters, lngLatToLocal } from '@/world/geo';
 import { searchPlaces, type FoundPlace } from '@/world/providers/poiSearch';
@@ -17,6 +17,9 @@ export interface LookForState {
   places: readonly FoundPlace[];
   phase: 'searching' | 'done' | 'failed';
   pickedId: string | null;
+  /** The one place the story leads to, in place of a type; choosing anything ends it. */
+  led: LedPlace | null;
+  leadTo: (place: LedPlace) => void;
   choose: (type: LookForType | null) => void;
   pick: (id: string | null) => void;
   /** Leads to a landmark found by name, with the other landmarks as the list behind it. */
@@ -31,11 +34,13 @@ export interface LookForState {
 export function useLookFor(
   getHere: () => LngLat | null,
   setTargets: (targets: LookTargets | null) => void,
+  initialLed: LedPlace | null = null,
 ): LookForState {
   const [type, setType] = useState<LookForType | null>(null);
   const [found, setFound] = useState<readonly FoundPlace[]>([]);
   const [phase, setPhase] = useState<LookForState['phase']>('done');
   const [picked, setPicked] = useState<FoundPlace | null>(null);
+  const [led, setLed] = useState<LedPlace | null>(initialLed);
   const [here, setHere] = useState<LngLat | null>(null);
   const getHereRef = useRef(getHere);
   const setTargetsRef = useRef(setTargets);
@@ -45,11 +50,16 @@ export function useLookFor(
   });
 
   const choose = useCallback((next: LookForType | null) => {
+    setLed(null);
     setType(next);
     setFound([]);
     setPicked(null);
     setPhase(next ? 'searching' : 'done');
   }, []);
+  const leadTo = useCallback((place: LedPlace) => {
+    choose(null);
+    setLed(place);
+  }, [choose]);
 
   useEffect(() => {
     if (!type) return undefined;
@@ -112,7 +122,10 @@ export function useLookFor(
   // From what was found rather than from the list above, which is new every time the player moves.
   useEffect(() => {
     if (!type) {
-      setTargetsRef.current(null);
+      setTargetsRef.current(led && {
+        pickedId: led.id,
+        places: [{ id: led.id, name: led.name, ...lngLatToLocal(WORLD_ORIGIN, led) }],
+      });
       return;
     }
     const all = picked && !found.some((place) => place.id === picked.id) ? [...found, picked] : found;
@@ -124,7 +137,7 @@ export function useLookFor(
         ...lngLatToLocal(WORLD_ORIGIN, place),
       })),
     });
-  }, [type, found, picked, pickedId]);
+  }, [type, found, picked, pickedId, led]);
 
   const placesRef = useRef(places);
   useEffect(() => { placesRef.current = places; }, [places]);
@@ -133,10 +146,11 @@ export function useLookFor(
   }, []);
 
   const pickLandmark = useCallback((landmark: FoundLandmark) => {
-    choose('landmark');
+    // Choosing the type already up would empty its list with nothing to fill it again.
+    if (type !== 'landmark') choose('landmark');
     setPicked(landmark);
-  }, [choose]);
+  }, [choose, type]);
   const hereNow = useCallback(() => getHereRef.current(), []);
 
-  return { type, places, phase, pickedId, choose, pick, pickLandmark, getHere: hereNow };
+  return { type, places, phase, pickedId, led, leadTo, choose, pick, pickLandmark, getHere: hereNow };
 }

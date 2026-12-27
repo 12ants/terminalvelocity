@@ -5,6 +5,13 @@ import './driver-dialogue.css';
 
 export type DriverChoice = 'yes' | 'no';
 
+/** What the driver says on the opening ride before he asks: where the story goes first. */
+const ERRAND_LINES = [
+  'hey kid,',
+  'you look lost.',
+  'go to kaknästornet and buy a gps.',
+  'the tall tower north of here.',
+] as const;
 /** What the driver says, in order, exactly as written: lower case is how he talks. */
 const DRIVER_LINES = [
   'hey kid,',
@@ -21,7 +28,7 @@ const DRIVER_REPLY = 'ok';
  */
 export const DRIVER_REPLY_HOLD_MS = 1600;
 
-type Stage = { kind: 'question' } | { kind: 'reply'; choice: DriverChoice };
+type Stage = { kind: 'errand' } | { kind: 'question' } | { kind: 'reply'; choice: DriverChoice };
 
 const CHOICE_KEYS: ReadonlyMap<string, DriverChoice> = new Map([['y', 'yes'], ['1', 'yes'], ['n', 'no'], ['2', 'no']]);
 const PREVIOUS_KEYS = new Set(['ArrowLeft', 'ArrowUp']);
@@ -41,9 +48,16 @@ const CONFIRM_KEYS = new Set(['Enter', ' ']);
  * that answered cannot, held a moment too long, also dismiss "ok".
  */
 export function DriverDialogue({
+  errand = false,
+  onErrandTold,
   onChoose,
   onFinish,
 }: {
+  /** Whether he has the errand to give before the question (the opening ride). */
+  errand?: boolean;
+  /** The player has moved on from the errand, so has heard it. Not on Escape from it, which
+   * walks away from him before he is done. */
+  onErrandTold?: () => void;
   /** The player answered. Fired at the answer, before "ok", so a ride that ends while "ok"
    * is still up has the answer on record all the same. */
   onChoose?: (choice: DriverChoice) => void;
@@ -54,7 +68,7 @@ export function DriverDialogue({
   const dialogRef = useRef<HTMLElement>(null);
   const choiceRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const continueRef = useRef<HTMLButtonElement>(null);
-  const [stage, setStage] = useState<Stage>({ kind: 'question' });
+  const [stage, setStage] = useState<Stage>({ kind: errand ? 'errand' : 'question' });
   const [selected, setSelected] = useState(0);
   // Read at the first render, before useDialogFocus moves focus in: this is where it goes
   // back to, which for E is usually nowhere in particular.
@@ -63,8 +77,8 @@ export function DriverDialogue({
   const linesId = useId();
 
   // The window listener is added once, so everything it reads goes through refs.
-  const callbacksRef = useRef({ onChoose, onFinish });
-  useLayoutEffect(() => { callbacksRef.current = { onChoose, onFinish }; });
+  const callbacksRef = useRef({ onErrandTold, onChoose, onFinish });
+  useLayoutEffect(() => { callbacksRef.current = { onErrandTold, onChoose, onFinish }; });
   const stageRef = useRef<Stage>(stage);
   const selectedRef = useRef(selected);
   /** The timer and a press can both move on from "ok"; only the first may act. */
@@ -85,12 +99,17 @@ export function DriverDialogue({
   const moveOn = useCallback(() => {
     const current = stageRef.current;
     if (current.kind === 'reply') finish(current.choice);
+    if (current.kind !== 'errand') return;
+    const next: Stage = { kind: 'question' };
+    stageRef.current = next;
+    setStage(next);
+    callbacksRef.current.onErrandTold?.();
   }, [finish]);
-  /** Escape. At the question it is "never mind"; at "ok" the answer has been given, and
+  /** Escape. At the errand and the question it is "never mind"; at "ok" the answer has been given, and
    * walking away from the reply is moving on from it. */
   const walkAway = useCallback(() => {
-    if (stageRef.current.kind === 'question') finish(null);
-    else moveOn();
+    if (stageRef.current.kind === 'reply') moveOn();
+    else finish(null);
   }, [finish, moveOn]);
   const select = useCallback((index: number) => {
     selectedRef.current = index;
@@ -103,12 +122,14 @@ export function DriverDialogue({
   useDialogFocus(dialogRef, walkAway);
 
   useEffect(() => {
+    // The errand's arrow has gone, and focus with it.
+    if (errand && stage.kind === 'question') choiceRefs.current[selectedRef.current]?.focus();
     if (stage.kind !== 'reply') return;
     // The answer's buttons have gone, and focus with them.
     continueRef.current?.focus();
     const timer = window.setTimeout(() => finish(stage.choice), DRIVER_REPLY_HOLD_MS);
     return () => window.clearTimeout(timer);
-  }, [stage, finish]);
+  }, [errand, stage, finish]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -150,13 +171,13 @@ export function DriverDialogue({
       aria-labelledby={speakerId}
       aria-describedby={linesId}
       tabIndex={-1}
-      // "ok" is a line to move on from, and a tap anywhere on the box is the one gesture
+      // The errand and "ok" are lines to move on from, and a tap anywhere on the box is the one gesture
       // a touch player is sure to try.
-      onClick={stage.kind === 'reply' ? moveOn : undefined}
+      onClick={stage.kind === 'question' ? undefined : moveOn}
     >
       <h2 className="driver-dialogue-speaker" id={speakerId}>Driver</h2>
       <div className="driver-dialogue-lines" id={linesId} aria-live="polite">
-        {DRIVER_LINES.map((line, index) => (
+        {(stage.kind === 'errand' ? ERRAND_LINES : errand ? DRIVER_LINES.slice(1) : DRIVER_LINES).map((line, index) => (
           <p key={line} className="driver-dialogue-line" style={{ '--line': index } as CSSProperties}>{line}</p>
         ))}
         {stage.kind === 'reply' ? (
@@ -183,7 +204,7 @@ export function DriverDialogue({
           ))}
         </div>
       ) : (
-        <button ref={continueRef} type="button" className="driver-dialogue-continue" aria-label="Continue" onClick={moveOn}>
+        <button ref={continueRef} type="button" className="driver-dialogue-continue" aria-label="Continue" onClick={(event) => { event.stopPropagation(); moveOn(); }}>
           <span aria-hidden="true">▼</span>
         </button>
       )}

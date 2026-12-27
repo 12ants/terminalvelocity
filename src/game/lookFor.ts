@@ -4,6 +4,7 @@
  * charging posts, which have no gas to loot.
  */
 import type { PoiKind } from '@/world/providers/poiSearch';
+import type { LngLat } from '@/world/types';
 
 export type LookForType =
   | 'landmark' | 'gas' | 'food' | 'cafe' | 'bar' | 'grocery' | 'shop' | 'hotel' | 'train' | 'bus'
@@ -59,6 +60,19 @@ export interface LookTarget {
   x: number;
   z: number;
 }
+
+/** One place the story sends the player to, shown as what is being looked for. */
+export interface LedPlace extends LngLat {
+  id: string;
+  name: string;
+  /** What there is to do there, if anything, as the bar at the top of the screen says it. */
+  errand?: string;
+}
+
+/** Where the bus driver sends the player (DriverDialogue). */
+export const KAKNASTORNET: LedPlace = {
+  id: 'story:kaknastornet', name: 'Kaknästornet', errand: 'Buy a GPS', lng: 18.12676, lat: 59.33473,
+};
 
 /** What the place tags show in place of the ordinary names while something is looked for. */
 export interface LookTargets {

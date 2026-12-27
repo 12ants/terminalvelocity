@@ -108,13 +108,14 @@ export function LookForPanel({ look, onClose }: { look: LookForState; onClose: (
  * the way to stop. Without it the ordinary names would be gone with nothing to say why.
  */
 export function LookForBar({ look, onOpen }: { look: LookForState; onOpen: (trigger: HTMLElement) => void }) {
-  if (!look.type) return null;
+  if (!look.type && !look.led) return null;
+  const note = look.led ? look.led.errand : statusLine(look);
   return (
     <div className="look-for-bar" role="group" aria-label="Looking for">
       <button type="button" className="look-for-open" onClick={(event) => onOpen(event.currentTarget)}>
         <Icon name="pin" size={14} />
-        <span>{LOOK_FOR[look.type].label}</span>
-        {statusLine(look) ? <small>{statusLine(look)}</small> : null}
+        <span>{look.type ? LOOK_FOR[look.type].label : look.led?.name}</span>
+        {note ? <small>{note}</small> : null}
       </button>
       <button type="button" aria-label="Stop looking" onClick={() => look.choose(null)}><Icon name="close" size={14} /></button>
     </div>
