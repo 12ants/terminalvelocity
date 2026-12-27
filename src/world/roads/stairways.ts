@@ -21,7 +21,8 @@
  */
 import * as THREE from 'three';
 
-import { BACK_LIP, KERB_HEIGHT } from '@/world/roads/sidewalks';
+import { ROAD_BASE_ELEVATION } from '@/world/roads/roadElevationProfile';
+import { KERB_HEIGHT } from '@/world/roads/sidewalks';
 import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -32,7 +33,7 @@ export const STAIR_GOING = 0.3;
 /** How far a tread stands over the highest ground under it, and how far its foot is sunk
  * under the lowest: no gap below, and above clear of the pavement a street's steps are laid
  * through, which came up between them in a row of blades down every hill of San Francisco. */
-export const TREAD_LIFT = KERB_HEIGHT + BACK_LIP + 0.02;
+export const TREAD_LIFT = ROAD_BASE_ELEVATION + KERB_HEIGHT + 0.03;
 const TREAD_SINK = 0.3;
 /** A way shorter than this is a single step the path's own drape already shows. */
 const MIN_FLIGHT = 1;

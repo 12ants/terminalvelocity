@@ -2,18 +2,17 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { withPavingPattern } from '@/world/roads/pavements';
-import { planRoadSurface, planTileSidewalk, tileRamps } from '@/world/roads/roadSurface';
+import { planRoadSurface, planTileSidewalk } from '@/world/roads/roadSurface';
 import {
-  BACK_LIP, BACK_SINK, KERB_HEIGHT, KERB_STONE_LIP, KERB_STONE_WIDTH, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, tileSidewalkPieceJob,
+  KERB_HEIGHT, KERB_STONE_LIP, KERB_STONE_WIDTH, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, tileSidewalkPieceJob,
   type SidewalkGround, type SidewalkPiece,
 } from '@/world/roads/sidewalks';
 import { ElevationSampler } from '@/world/terrain/elevation';
 import { drapeOnLattice } from '@/world/terrain/latticeDrape';
 
 const ROAD = 0.05;
-const GROUND = 0.02;
 const ground: SidewalkGround = {
-  paving: { heightAt: () => GROUND + BACK_LIP, contoursIn: () => [] },
+  paving: { heightAt: () => ROAD + KERB_HEIGHT, contoursIn: () => [] },
   roadAt: () => ROAD,
 };
 
@@ -42,7 +41,6 @@ function arrays(geometry: THREE.BufferGeometry) {
     position: Array.from(geometry.getAttribute('position').array),
     normal: Array.from(geometry.getAttribute('normal').array),
     pave: Array.from(geometry.getAttribute('aPave').array),
-    blend: Array.from(geometry.getAttribute('aPaveBlend').array),
     index: Array.from(geometry.getIndex()!.array),
   };
 }
@@ -74,46 +72,31 @@ function verticesOf(piece: ReturnType<typeof street>): number {
 }
 
 describe('sidewalks', () => {
-  it('stands level with the ramp it lies beside, and is let down to the ground everywhere else', () => {
+  it('stands level with the ramp it lies beside', () => {
     // A street ending at x = 64, its sidewalk going on round the end either side of a ramp.
     const plan = planRoadSurface([
       { points: [{ x: 14, z: 60 }, { x: 64, z: 60 }], halfWidth: 4, layer: 'carriageway', pavement: 5.8 },
       { points: [{ x: 64, z: 60 }, { x: 90, z: 60 }], halfWidth: 4, layer: 'ramp', pavement: 0 },
     ]);
     const [tile] = plan.tiles;
-    const lay = (ramps: Parameters<typeof buildSidewalkPiece>[6]) => buildSidewalkPiece(planTileSidewalk(tile), tile.carriageway, {
-      ...ground, backSink: BACK_SINK,
-    }, tile.box, [], null, ramps);
-    expect(tileRamps(tile)).toHaveLength(1);
-    // Beside the ramp: under the ground without it known, a kerb over the road with.
-    expect(topOfAll([lay([])], 68, 64.02)!).toBeLessThan(GROUND + 0.001);
-    const piece = lay(tileRamps(tile));
-    expect(topOfAll([piece], 68, 64.02)!).toBeGreaterThan(ROAD + KERB_HEIGHT - 0.01);
-    // Its outer edge still goes down into the lawn.
-    const { top } = piece;
-    for (let index = 0; index < top.x.length; index += 1) {
-      if (Math.hypot(top.x[index] - 64, top.z[index] - 60) > 9.7 && top.x[index] > 64 && Math.abs(top.z[index] - 60) > 4.05) expect(top.y[index]).toBeCloseTo(GROUND + BACK_LIP - BACK_SINK, 6);
-    }
+    const piece = buildSidewalkPiece(planTileSidewalk(tile), tile.carriageway, ground, tile.box);
+    expect(topOfAll([piece], 68, 64.02)!).toBeCloseTo(ROAD + KERB_HEIGHT, 6);
   });
 
-  it('raises the paving to the kerb along the carriageway and lets it down to the ground behind', () => {
+  it('lies level from the kerb to its back, a kerb over the road', () => {
     const { top } = street();
-    let kerb = 0;
     let back = 0;
     for (let index = 0; index < top.x.length; index += 1) {
-      const fromCentre = Math.abs(top.z[index] - 60);
-      // The straight of it: round the street's two ends the band is an arc.
-      if (top.x[index] < 13.99 || top.x[index] > 114.01) continue;
-      if (Math.abs(fromCentre - 4) < 0.02) {
-        expect(top.y[index]).toBeCloseTo(ROAD + KERB_HEIGHT, 6);
-        kerb += 1;
-      } else if (Math.abs(fromCentre - 6.5) < 0.02) {
-        expect(top.y[index]).toBeCloseTo(GROUND + BACK_LIP, 6);
-        back += 1;
-      }
+      expect(top.y[index]).toBeCloseTo(ROAD + KERB_HEIGHT, 6);
+      if (Math.abs(Math.abs(top.z[index] - 60) - 6.5) < 0.02) back += 1;
     }
-    expect(kerb).toBeGreaterThanOrEqual(4);
     expect(back).toBeGreaterThanOrEqual(4);
+  });
+
+  it('follows its street down a hill without leaning across it', () => {
+    const roadAt = (x: number) => ROAD + x * 0.05;
+    const { top } = street({ paving: { heightAt: (x) => roadAt(x) + KERB_HEIGHT, contoursIn: () => [] }, roadAt });
+    for (let index = 0; index < top.x.length; index += 1) expect(top.y[index]).toBeCloseTo(roadAt(top.x[index]) + KERB_HEIGHT, 6);
   });
 
   it('stands a kerb face along the carriageway and a skirt along the back, and nothing else', () => {
@@ -132,7 +115,9 @@ describe('sidewalks', () => {
           expect(faceTop).toBeCloseTo(ROAD + KERB_HEIGHT, 6);
           expect(foot).toBeLessThan(ROAD);
         } else {
-          expect(foot).toBeLessThan(faceTop);
+          // Down past the ground, so no light shows under the back.
+          expect(faceTop).toBeCloseTo(ROAD + KERB_HEIGHT, 6);
+          expect(foot).toBeLessThan(0);
         }
       }
     }
@@ -145,7 +130,6 @@ describe('sidewalks', () => {
     const pave = geometry.getAttribute('aPave');
     expect(pave.count).toBe(position.count);
     expect(geometry.getAttribute('aPaveTactile').count).toBe(position.count);
-    expect(geometry.getAttribute('aPaveBlend').count).toBe(position.count);
     expect(position.count).toBe(verticesOf(piece));
     // The paving looks up, and a kerb face out over the road.
     const normal = geometry.getAttribute('normal');
@@ -219,27 +203,6 @@ describe('sidewalks', () => {
     }
   });
 
-  it('lets the back down under the ground where asked, with no skirt left to stand over it', () => {
-    const piece = street({ ...ground, backSink: BACK_SINK });
-    const { top } = piece;
-    let back = 0;
-    for (let index = 0; index < top.x.length; index += 1) {
-      if (top.x[index] < 14.01 || top.x[index] > 113.99) continue;
-      if (Math.abs(Math.abs(top.z[index] - 60) - 6.5) < 0.02) {
-        expect(top.y[index]).toBeCloseTo(GROUND + BACK_LIP - BACK_SINK, 6);
-        expect(top.y[index]).toBeLessThan(GROUND);
-        back += 1;
-      }
-    }
-    expect(back).toBeGreaterThanOrEqual(4);
-    // Every face left has a kerb end: the back's skirts went with the step they hid.
-    for (let face = piece.kerbFaces; face < piece.faces.length / 8; face += 1) {
-      const [, , aTop, , , , bTop] = piece.faces.slice(face * 8, face * 8 + 8);
-      expect(Math.max(aTop, bTop)).toBeGreaterThan(GROUND);
-    }
-    expect(piece.faces.length / 8 - piece.kerbFaces).toBeLessThan(street().faces.length / 8 - street().kerbFaces);
-  });
-
   it('measures each vertex of the paving from the kerb', () => {
     const { top, behind } = street();
     for (let index = 0; index < top.x.length; index += 1) {
@@ -255,7 +218,7 @@ describe('sidewalks', () => {
     const pairs: [number, number][] = [];
     for (let index = 0; index < top.x.length; index += 1) {
       // On the far kerb, and measured from it rather than round the carriageway's end.
-      if (top.z[index] < 60 || behind![index] >= 8 || Math.abs(behind![index] - (top.z[index] - 64)) > 0.01) continue;
+      if (top.z[index] < 60 || behind![index] >= 12 || Math.abs(behind![index] - (top.z[index] - 64)) > 0.01) continue;
       expect(Number.isNaN(along![index])).toBe(false);
       pairs.push([top.x[index], along![index]]);
     }
@@ -278,11 +241,8 @@ describe('sidewalks', () => {
   it('answers the paving\'s top where there is paving and nothing elsewhere', () => {
     const index = buildSidewalkIndex([street()]);
     const top = index.topAt(60, 65.25);
-    // Half way down from the kerb to the back.
     expect(top).not.toBeNull();
-    expect(top!).toBeGreaterThan(GROUND + BACK_LIP);
-    expect(top!).toBeLessThan(ROAD + KERB_HEIGHT);
-    expect(index.topAt(60, 64.2)!).toBeGreaterThan(top!);
+    expect(top!).toBeCloseTo(ROAD + KERB_HEIGHT, 6);
     // On the carriageway, past the back, off the map.
     expect(index.topAt(60, 60)).toBeNull();
     expect(index.topAt(60, 70)).toBeNull();
@@ -295,24 +255,7 @@ describe('sidewalks', () => {
     expect(buildSidewalkIndex([street()], () => 10).topAt(60, 65.25)!).toBeCloseTo(top! + 10, 6);
   });
 
-  it('marks sunk outer edges for ground blending and lays paving slabs in world XZ without warping', () => {
-    const piece = street({ ...ground, backSink: BACK_SINK });
-    const geometry = sidewalkGeometry([piece])!;
-    const position = geometry.getAttribute('position');
-    const pave = geometry.getAttribute('aPave');
-    const blend = geometry.getAttribute('aPaveBlend');
-    let blendedBack = 0;
-    for (let index = 0; index < position.count; index += 1) {
-      if (pave.getZ(index) === 0 && Math.abs(Math.abs(position.getZ(index) - 60) - 6.5) < 0.02
-        && position.getX(index) > 14.01 && position.getX(index) < 113.99) {
-        expect(blend.getX(index)).toBe(1);
-        blendedBack += 1;
-      } else if (pave.getZ(index) === 1) {
-        expect(blend.getX(index)).toBe(0);
-      }
-    }
-    expect(blendedBack).toBeGreaterThanOrEqual(4);
-
+  it('lays paving slabs in world XZ without warping', () => {
     const material = withPavingPattern(new THREE.MeshStandardMaterial({ color: 0xffffff }));
     const shader = {
       uniforms: {} as Record<string, THREE.IUniform>,
@@ -320,7 +263,6 @@ describe('sidewalks', () => {
       fragmentShader: '#include <common>\n#include <color_fragment>\n#include <logdepthbuf_fragment>',
     };
     material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
-    expect(shader.vertexShader).toContain('vPaveBlend = aPaveBlend;');
     expect(shader.fragmentShader).toContain('vec2 slabFrame = vPaveWorld;');
     expect(shader.fragmentShader).not.toContain('alongRate');
   });
@@ -337,7 +279,7 @@ describe('sidewalks laid again', () => {
     expect(first.position.slice(0, alone.position.length)).toEqual(alone.position);
     expect(first.index.slice(0, alone.index.length)).toEqual(alone.index);
     const second = arrays(sidewalkGeometry([other, piece])!);
-    const vertices = second.blend.length - alone.blend.length;
+    const vertices = (second.position.length - alone.position.length) / 3;
     expect(second.position.slice(vertices * 3)).toEqual(alone.position);
     expect(second.index.slice(second.index.length - alone.index.length)).toEqual(alone.index.map((corner) => corner + vertices));
   });

@@ -75,6 +75,8 @@ Part of the [progress folder](README.md).
   localStorage with a pagehide flush.
 - The speed, the clock, street names and speech show from the start of play, the list of keys
   only after Z (2026-12-27). On a touch screen the clock is text, without its slider.
+- Weather & time is a menu of its own (`SkyOptions.tsx`), opened by pressing the clock or from the
+  menu, with the same rows as Settings > Game > Sky (2026-12-27).
 - A Developer mode switch in the settings panel turns the developer surface on and off
   without rebuilding the runtime, and the choice is remembered. `?dev=1` still switches
   it on at load without saving it.

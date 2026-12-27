@@ -88,8 +88,8 @@ export interface RenderOptions {
   drawDistance: ViewDistance;
   /** How far the street detail reaches: the level of detail. */
   detailDistance: ViewDistance;
-  /** How much of the detail distance the buildings are drawn in full (facades, roofs,
-   * doorsteps); past it they are the skyline's (FACADE_DISTANCE_SHARE). */
+  /** How far the buildings are drawn in full (facades, roofs); past it they are the
+   * skyline's (FACADE_DISTANCE). */
   facadeDistance: ViewDistance;
   distantBuildings: DistantBuildings;
   groundDetail: GroundDetail;
@@ -374,8 +374,8 @@ export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: Re
  * comes in drops a band of them out of every frame. */
 export const RENDER_QUALITY = {
   performance: { pixelRatio: 1, facadeInstances: 400, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 4_500 },
-  balanced: { pixelRatio: 1.5, facadeInstances: 1_400, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 9_000 },
-  high: { pixelRatio: 2, facadeInstances: 2_600, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 15_000 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 14_000, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 9_000 },
+  high: { pixelRatio: 2, facadeInstances: 24_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 15_000 },
 } as const;
 
 /** The tier whose distance each ViewDistance is. */
@@ -482,14 +482,16 @@ const MIN_DISTANCE_SCALE = 0.75;
  * phone's hills bare. */
 const MIN_TREE_SCALE = 0.6;
 
-/** Share of the building distance within which buildings are drawn in full, by the Full
- * facades option: facades, a roof each, shadows and doorsteps. Past it they are the
- * skyline, merged per cell. Tightened so fewer blocks pay for full facades and per-roof
- * draws while the skyline handles everything past the immediate neighbourhood. */
-const FACADE_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.15, medium: 0.24, far: 0.4 };
-/** Share of it out to which the near trees and the parked cars are drawn, by the same option.
- * Farther than the full facades: a block becoming its skyline is still a block, and a car
- * past its distance is nothing at all. */
+/** How far buildings are drawn in full, by the Full facades option. Near is a share of the
+ * building distance, for a slow machine; past it they are the skyline. The others are metres,
+ * never past the skyline's own distance: at Medium that is the whole city in sight under the
+ * PS2 look, so a building has one level of detail, from the haze to the player's feet. It was
+ * 90 m until 2026-12-27, and a driver was often ahead of the last facades built: they changed
+ * from the plain ones beside the car. */
+const NEAR_FACADE_SHARE = 0.15;
+const FACADE_DISTANCE: Readonly<Record<Exclude<ViewDistance, 'near'>, number>> = { medium: RETRO_SKYLINE_DISTANCE, far: Infinity };
+/** Share of the building distance out to which the near trees, the doorsteps and the parked
+ * cars are drawn, by the same option. */
 const PROP_DISTANCE_SHARE: Readonly<Record<ViewDistance, number>> = { near: 0.2, medium: 0.32, far: 0.5 };
 /** Of that, how far what stands along the street is drawn: leonel wants no props far out
  * (2026-12-27). The tall and lit (lamps, signals, shelters, boards) go a little farther than
@@ -579,7 +581,8 @@ export interface EffectiveRenderQuality {
   /** Within this, buildings are drawn in full (threeWorld's near tier): facades, roofs,
    * shadows. Measured to the nearest point of a building cell, see buildingSkyline.ts. */
   nearBuildingDistance: number;
-  /** How far from the player trees are drawn in full, and parked cars at all, in metres. */
+  /** How far from the player trees are drawn in full, and doorsteps and parked cars at all, in
+   * metres. */
   propDistance: number;
   /** The same for lamps, signals, shelters and boards. */
   postDistance: number;
@@ -650,9 +653,13 @@ export function resolveEffectiveRenderQuality(
     // The PS2 look keeps its shadows on the smallest map: a 448-line frame cannot show the
     // finer texels of the larger ones, and the shadow pass is the cost the look trims.
     shadowTier: options.retro ? 'performance' : SHADOW_RESOLUTION_TIER[options.shadowResolution],
-    facadeInstances: Math.max(1, Math.round(tier.facadeInstances * scale)),
+    // Not scaled by the budget: a wall is one instance, and the city losing its facades and
+    // getting them back as the frame rate moves is the change of detail this is without.
+    facadeInstances: tier.facadeInstances,
     buildingDistance,
-    nearBuildingDistance: Math.max(1, Math.round(buildingDistance * FACADE_DISTANCE_SHARE[options.facadeDistance])),
+    nearBuildingDistance: options.facadeDistance === 'near'
+      ? Math.max(1, Math.round(buildingDistance * NEAR_FACADE_SHARE))
+      : Math.min(FACADE_DISTANCE[options.facadeDistance], Math.max(buildingDistance, skylineDistance)),
     propDistance,
     postDistance: streetReach(POST_DISTANCE_SHARE),
     furnitureDistance: streetReach(FURNITURE_DISTANCE_SHARE),

@@ -8,7 +8,7 @@ finished moves to [`progress/`](../progress/README.md) and gets a `logs/` entry.
 From `logs/2026-11-07-title-screen-relief-facades-pavements-lamps.md`:
 
 - **Wheels step up a kerb.** The raised pavement is footing for walkers only; cars and the
-  bus drive through its 10 cm kerb.
+  bus drive through its 8 cm kerb, and a traffic island's 16 cm.
 - **Dropped kerbs at crossings.** Done 2026-11-07 where a path reaches the kerb and at every
   pavement end,
   open again from 2026-11-16 (the sidewalk grown from the road surface had one kerb height

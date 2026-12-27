@@ -1,7 +1,7 @@
 /**
  * The sidewalk: the band of paving the road surface plan grows round the carriageway
- * (roadSurface.ts's planTileSidewalk), raised a kerb's height where it meets the road and
- * falling to the ground behind it.
+ * (roadSurface.ts's planTileSidewalk), standing a kerb's height over the road, level from the
+ * kerb to its back.
  *
  * It used to be planned a street at a time, a station every two metres along each kerb
  * asking what stood in the way, with a case for a junction's corner, a driveway, a path
@@ -9,14 +9,14 @@
  * carriageway cut back out of it, it has a rounded corner wherever the road has one and
  * goes round every island, with none of them a case.
  *
- * The paving is laid like the road surface, on the same triangles (roadSurfaceMesh.ts): a
- * surface a few centimetres over the ground, cut along the banks so no lawn comes up
- * through it. Then every corner of it that lies on the carriageway's edge is raised to the
- * kerb's height, which only ever lifts it further clear, and a face is stood along that
- * edge. So the paving slopes away from the kerb and ends level with what is behind it,
- * rather than on a step, and a footway leaving the street is the same paving carrying on.
- * On the ground its back edge is let down a few centimetres under the ground
- * (`SidewalkGround.backSink`), so the lawn behind meets the paving rather than a step of it.
+ * The paving is laid like the road surface, on the same triangles (roadSurfaceMesh.ts),
+ * a kerb over the height the road has or would have there, cut along the banks so no lawn
+ * comes up through it. It follows the street up and down a hill and does not lean away from
+ * it. A face is stood along the carriageway's edge and a skirt along the back, down past the
+ * ground. Until 2026-12-27 the back was let down into the lawn behind, and every pavement
+ * leaned 2 in 100 away from its street, twice that beside a narrow one. The height is one
+ * rule for every corner, not one by the distance to the kerb: a tile does not know the
+ * kerbs of the next, and the two would part along the seam between them.
  *
  * Along the kerb a granite stone stands a little proud of the paving, its road-side edge
  * bevelled: the lip that catches the light along every street edge. It is drawn from the
@@ -35,38 +35,32 @@ import { hypot2, hypot3 } from '@/world/hypot';
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
 
-/** How far the kerb stands above the carriageway: subtle enough that the paving behind
- * it slopes gently to meet the ground. */
-export const KERB_HEIGHT = 0.06;
+/** How far the kerb, and the paving behind it, stands above the carriageway. */
+export const KERB_HEIGHT = 0.08;
 /** The granite kerb stone's top, from the kerb face back to where the paving starts: what
  * the paving material offsets its slabs by (pavements.ts). */
 export const KERB_STONE_WIDTH = 0.16;
-/** The paving's back edge stands this far over the ground before being let down: a low
- * lip, keeping the cross-slope gentle. */
-export const BACK_LIP = 0.025;
 /** The kerb face reaches this far below the road surface it rises from, so no slit of
  * ground shows at its foot where the carriageway's edge is a centimetre off it. */
 const KERB_FOOT = 0.06;
-/** Down past the ground on the back edge, so a pavement over a gentle bank shows no gap. */
-const SKIRT = 0.08;
+/** From the paving down past the ground on the back edge, so a pavement over a gentle bank
+ * shows no gap: the kerb, the road's own height over the ground, and some to spare. */
+const SKIRT = KERB_HEIGHT + 0.08;
 /** How far the kerb stone's top stands over the paving's own edge at the kerb, and how far
  * in from the face its bevel reaches: subtle sawn-granite arris along the street edge. */
 export const KERB_STONE_LIP = 0.012;
 const KERB_STONE_BEVEL = 0.015;
-/** How far under the paving the stone's back face reaches, so the paving's slope away from
- * the kerb never opens a slit under it. */
+/** How far under the paving the stone's back face reaches, so the paving's climb out of a
+ * dropped kerb never opens a slit under it. */
 const STONE_BACK_FOOT = 0.03;
 /** The most a mitered corner of the stone is stretched: past it, at a hairpin of the kerb,
  * the miter would spike out across the paving. */
 const MAX_MITER = 2.5;
 /** How far behind the kerb a vertex's distance is measured (`SidewalkPiece.behind`): past
  * the widest pavement, so a triangle from the kerb to the back interpolates it exactly. */
-const BEHIND_REACH = 10;
+const BEHIND_REACH = 12;
 /** Paving vertices placed from the kerb between two yields. */
 const PLACED_PER_YIELD = 4_000;
-/** How far under the ground the paving's back edge is laid where it is let down: just
- * enough to meet the ground and landuse cleanly without creating a steep drop. */
-export const BACK_SINK = BACK_LIP + 0.025;
 
 /** A corner of the paving within this of the carriageway's edge is on the kerb. The two
  * outlines come from one clip, so they agree to the centimetre the clipper works in. */
@@ -76,14 +70,11 @@ const KERB_REACH = 0.03;
 const OUTLINE_REACH = 0.02;
 
 export interface SidewalkGround {
-  /** The ground the paving lies on, in the frame it is built in: its `heightAt` already
-   * BACK_LIP over it. */
+  /** What the paving is laid on, in the frame it is built in: its `heightAt` already
+   * KERB_HEIGHT over the road's. */
   paving: SurfaceGround;
   /** The carriageway's surface height at (x, z): the kerb's foot. */
   roadAt(x: number, z: number): number;
-  /** How far the paving's back edge is let down from `paving`'s height, into the ground
-   * behind it. None on a deck or an island, whose back is a deck's edge or another kerb. */
-  backSink?: number;
 }
 
 /** One tile's sidewalk: the paving's triangles and the faces standing along its edges. */
@@ -104,9 +95,6 @@ export interface SidewalkPiece {
   /** Per vertex of `top`, metres along the kerb line it is behind, NaN with no kerb within
    * BEHIND_REACH: kept for diagnostics and geometry tests. */
   along?: number[];
-  /** Per vertex of `top`, 1 on the sunk outer edge where paving meets the ground and 0
-   * elsewhere, used to soften the outer border into the ground. */
-  backBlend?: number[];
   /** Per triangle of `top`, the square it is laid in (squarePaving.ts) or null on plain
    * pavement. None where the tile has no square. */
   squares?: Array<SquareField | null>;
@@ -116,10 +104,7 @@ export interface SidewalkPiece {
  * One tile's sidewalk from its outlines: `sidewalk` laid on the ground, its corners on the
  * edge of `carriageway` raised to the kerb, a kerb face along that edge and a skirt along
  * the back. `box` is the tile's own: an edge of the paving on it carries on in the next
- * tile and gets neither. Over each of `drops` the kerb is lowered (kerbDrops.ts). `ramps` are
- * the outlines of what climbs out of the street beside the paving: along them it is no back,
- * let down into a lawn, but stands as high as at the kerb, level with the sidewalk that goes
- * on up the ramp. Let down, all of the paving there went with it, under the ground.
+ * tile and gets neither. Over each of `drops` the kerb is lowered (kerbDrops.ts).
  */
 export function buildSidewalkPiece(
   sidewalk: readonly Polygon[],
@@ -128,9 +113,8 @@ export function buildSidewalkPiece(
   box: Box,
   drops: readonly KerbDrop[] = [],
   squares: SquareFields | null = null,
-  ramps: readonly Polygon[] = [],
 ): SidewalkPiece {
-  return runJob(buildSidewalkPieceJob(sidewalk, carriageway, ground, box, drops, squares, ramps));
+  return runJob(buildSidewalkPieceJob(sidewalk, carriageway, ground, box, drops, squares));
 }
 
 /** Runs a job straight through. */
@@ -149,7 +133,6 @@ export function* buildSidewalkPieceJob(
   box: Box,
   drops: readonly KerbDrop[] = [],
   squares: SquareFields | null = null,
-  ramps: readonly Polygon[] = [],
 ): Generator<void, SidewalkPiece, void> {
   // A corner on the kerb at each drop's sides and the foot of its ramps, to stand at the
   // drop's height or its own.
@@ -165,24 +148,17 @@ export function* buildSidewalkPieceJob(
   const { x, y, z, indices } = top;
   const onKerbLine = outlineProbe(carriageway, KERB_REACH);
   const onOwnEdge = outlineProbe(sidewalk, OUTLINE_REACH);
-  const onRamp = ramps.length ? outlineProbe(ramps, KERB_REACH) : null;
-  const beside = new Uint8Array(x.length);
   const lowered = droppedAt(drops);
   const kerb = new Uint8Array(x.length);
   const foot = new Float64Array(x.length);
   yield;
   for (let index = 0; index < x.length; index += 1) {
-    if (!onKerbLine(x[index], z[index])) {
-      if (onRamp?.(x[index], z[index])) {
-        beside[index] = 1;
-        y[index] = Math.max(y[index], ground.roadAt(x[index], z[index]) + KERB_HEIGHT);
-      }
-      continue;
-    }
+    if (!onKerbLine(x[index], z[index])) continue;
     kerb[index] = 1;
     const road = ground.roadAt(x[index], z[index]);
     foot[index] = road - KERB_FOOT;
-    y[index] = Math.max(y[index], road + (lowered(x[index], z[index]) ? KERB_DROP : KERB_HEIGHT));
+    if (lowered(x[index], z[index])) y[index] = road + KERB_DROP;
+    else y[index] = Math.max(y[index], road + KERB_HEIGHT);
   }
   // The paving's own edges: used by one triangle. Vertices are one a place, so an edge
   // between two triangles is the same pair of them in both.
@@ -219,18 +195,6 @@ export function* buildSidewalkPieceJob(
     if (kerb[a] && kerb[b]) kerbEdges.push(a, b);
     else backEdges.push(a, b);
   }
-  // The back let down into the ground. Only a corner of a back edge: one on a tile's seam
-  // in the middle of the paving is the next tile's paving carrying on, and let down it
-  // would be a trench along the seam.
-  const sink = ground.backSink ?? 0;
-  const sunk = new Uint8Array(x.length);
-  if (sink > 0) {
-    for (const index of backEdges) {
-      if (kerb[index] || beside[index] || sunk[index]) continue;
-      sunk[index] = 1;
-      y[index] -= sink;
-    }
-  }
   const kerbFaces: number[] = [];
   for (let at = 0; at < kerbEdges.length; at += 2) {
     const a = kerbEdges[at], b = kerbEdges[at + 1];
@@ -239,9 +203,7 @@ export function* buildSidewalkPieceJob(
   const skirts: number[] = [];
   for (let at = 0; at < backEdges.length; at += 2) {
     const a = backEdges[at], b = backEdges[at + 1];
-    // Under the ground from end to end: nothing for a skirt to hide.
-    if (sunk[a] && sunk[b]) continue;
-    skirts.push(x[a], z[a], y[a], y[a] - (kerb[a] ? KERB_HEIGHT + KERB_FOOT : SKIRT), x[b], z[b], y[b], y[b] - (kerb[b] ? KERB_HEIGHT + KERB_FOOT : SKIRT));
+    skirts.push(x[a], z[a], y[a], y[a] - SKIRT, x[b], z[b], y[b], y[b] - SKIRT);
   }
   yield;
   // The stone's reach into the paving at each end of each kerb face: the face's own inward
@@ -297,7 +259,6 @@ export function* buildSidewalkPieceJob(
   }
   // The caller's own work after a piece (a deck's slab and parapets) starts a slice fresh.
   yield;
-  const backBlend = sink > 0 ? Array.from(sunk) : undefined;
   const inSquare: Array<SquareField | null> = [];
   for (let at = 0; squares && squareLines.length && at < indices.length; at += 3) {
     if (at > 0 && at % (3 * PLACED_PER_YIELD) === 0) yield;
@@ -305,7 +266,7 @@ export function* buildSidewalkPieceJob(
     inSquare.push(squares.at((x[a] + x[b] + x[c]) / 3, (z[a] + z[b] + z[c]) / 3));
   }
   return {
-    top, faces: kerbFaces.concat(skirts), kerbFaces: kerbFaces.length / 8, stones, behind, along, backBlend,
+    top, faces: kerbFaces.concat(skirts), kerbFaces: kerbFaces.length / 8, stones, behind, along,
     ...(inSquare.some(Boolean) ? { squares: inSquare } : {}),
   };
 }
@@ -323,11 +284,10 @@ export function* tileSidewalkPieceJob(
   groundSignature: number,
   drops: readonly KerbDrop[] = [],
   squares: SquareFields | null = null,
-  ramps: readonly Polygon[] = [],
 ): Generator<void, SidewalkPiece, void> {
   const known = kept.get(tile);
   if (known && known.signature === groundSignature) return known.piece;
-  const piece = yield* buildSidewalkPieceJob(sidewalk, tile.carriageway, ground, tile.box, drops, squares, ramps);
+  const piece = yield* buildSidewalkPieceJob(sidewalk, tile.carriageway, ground, tile.box, drops, squares);
   // Laid meanwhile by another job (the street layer, or the sidewalks laid ahead of it):
   // that one is kept, so what was laid of it already is not laid again for this one.
   const meanwhile = kept.get(tile);
@@ -370,7 +330,6 @@ interface PavingPart {
   positions: Float32Array;
   normals: Float32Array;
   pave: Float32Array;
-  blend: Float32Array;
   index: Uint16Array | Uint32Array;
 }
 
@@ -435,7 +394,6 @@ function* drapedPart(part: PavingPart, drape: PavingDrape): Generator<void, Pavi
     positions: draped.getAttribute('position').array as Float32Array,
     normals: draped.getAttribute('normal').array as Float32Array,
     pave: draped.getAttribute('aPave').array as Float32Array,
-    blend: draped.getAttribute('aPaveBlend').array as Float32Array,
     index: index ? index.array as Uint16Array | Uint32Array : new Uint16Array(0),
   };
 }
@@ -445,14 +403,13 @@ function joinedParts(parts: readonly PavingPart[]): THREE.BufferGeometry | null 
   let vertices = 0;
   let corners = 0;
   for (const part of parts) {
-    vertices += part.blend.length;
+    vertices += part.positions.length / 3;
     corners += part.index.length;
   }
   if (corners === 0) return null;
   const positions = new Float32Array(vertices * 3);
   const normals = new Float32Array(vertices * 3);
   const pave = new Float32Array(vertices * 3);
-  const blend = new Float32Array(vertices);
   const index = vertices > 65_535 ? new Uint32Array(corners) : new Uint16Array(corners);
   let vertex = 0;
   let corner = 0;
@@ -460,13 +417,12 @@ function joinedParts(parts: readonly PavingPart[]): THREE.BufferGeometry | null 
     positions.set(part.positions, vertex * 3);
     normals.set(part.normals, vertex * 3);
     pave.set(part.pave, vertex * 3);
-    blend.set(part.blend, vertex);
     const from = part.index;
     for (let at = 0; at < from.length; at += 1) index[corner + at] = vertex + from[at];
-    vertex += part.blend.length;
+    vertex += part.positions.length / 3;
     corner += from.length;
   }
-  return partGeometry({ positions, normals, pave, blend, index });
+  return partGeometry({ positions, normals, pave, index });
 }
 
 /** A part, or the joined parts, as the paving material's geometry. */
@@ -475,8 +431,7 @@ function partGeometry(part: PavingPart): THREE.BufferGeometry {
   geometry.setAttribute('position', new THREE.BufferAttribute(part.positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(part.normals, 3));
   geometry.setAttribute('aPave', new THREE.BufferAttribute(part.pave, 3));
-  geometry.setAttribute('aPaveTactile', new THREE.BufferAttribute(new Float32Array(part.blend.length), 1));
-  geometry.setAttribute('aPaveBlend', new THREE.BufferAttribute(part.blend, 1));
+  geometry.setAttribute('aPaveTactile', new THREE.BufferAttribute(new Float32Array(part.positions.length / 3), 1));
   geometry.setIndex(new THREE.BufferAttribute(part.index, 1));
   return geometry;
 }
@@ -513,18 +468,16 @@ function pavingPart(piece: SidewalkPiece): PavingPart {
   const positions = new Float32Array(vertices * 3);
   const normals = new Float32Array(vertices * 3);
   const pave = new Float32Array(vertices * 3);
-  const paveBlend = new Float32Array(vertices);
   const index = vertices > 65_535 ? new Uint32Array(corners) : new Uint16Array(corners);
   let vertex = 0;
   let corner = 0;
-  const put = (px: number, py: number, pz: number, u: number, v: number, kind: number, blend = 0) => {
+  const put = (px: number, py: number, pz: number, u: number, v: number, kind: number) => {
     positions[vertex * 3] = px;
     positions[vertex * 3 + 1] = py;
     positions[vertex * 3 + 2] = pz;
     pave[vertex * 3] = u;
     pave[vertex * 3 + 1] = v;
     pave[vertex * 3 + 2] = kind;
-    paveBlend[vertex] = blend;
     vertex += 1;
   };
   /** Triangle (a, b, c) of vertex numbers, wound so it faces along (wx, wy, wz). */
@@ -589,9 +542,8 @@ function pavingPart(piece: SidewalkPiece): PavingPart {
   const firstCorner = corner;
   for (let at = 0; at < x.length; at += 1) {
     const along = piece.along ? piece.along[at] : NaN;
-    const blend = piece.backBlend ? piece.backBlend[at] : 0;
-    if (Number.isNaN(along)) put(x[at], y[at], z[at], x[at], BEHIND_REACH, -1, blend);
-    else put(x[at], y[at], z[at], along, piece.behind ? piece.behind[at] : BEHIND_REACH, 0, blend);
+    if (Number.isNaN(along)) put(x[at], y[at], z[at], x[at], BEHIND_REACH, -1);
+    else put(x[at], y[at], z[at], along, piece.behind ? piece.behind[at] : BEHIND_REACH, 0);
   }
   // In the order they were numbered above: a map keeps the order it was filled in only
   // within one square, so each is put at its own number.
@@ -599,7 +551,7 @@ function pavingPart(piece: SidewalkPiece): PavingPart {
     for (const [from, to] of own) {
       const dx = x[from] - square.x, dz = z[from] - square.z;
       vertex = base + to;
-      put(x[from], y[from], z[from], dx * square.cos + dz * square.sin, dz * square.cos - dx * square.sin, -2 - square.style, piece.backBlend ? piece.backBlend[from] : 0);
+      put(x[from], y[from], z[from], dx * square.cos + dz * square.sin, dz * square.cos - dx * square.sin, -2 - square.style);
     }
   }
   vertex = base + x.length + squareVertices;
@@ -655,7 +607,7 @@ function pavingPart(piece: SidewalkPiece): PavingPart {
     index[corner++] = first; index[corner++] = first + 3; index[corner++] = first + 2;
   }
   addNormals(firstCorner, corner, base, vertex);
-  return { positions, normals, pave, blend: paveBlend, index };
+  return { positions, normals, pave, index };
 }
 
 export interface PavementIndex {

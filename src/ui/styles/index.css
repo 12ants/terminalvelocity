@@ -266,6 +266,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 /* The menu's own switches cost nothing, and its column is too narrow to spend on saying so. */
 .game-menu .impact-none { display: none; }
 .choice-switch { display: grid; gap: 6px; }
+.choice-switch button .hud-icon { display: block; margin: 0 auto 5px; }
+.sky-panel { padding: 4px 6px 6px; }
 .choice-switch button { min-width: 0; padding: 9px 2px; border: 1px solid #36413f; border-radius: 4px; color: #aeb9b3; background: #202928; cursor: pointer; font: 700 9px/1 ui-monospace, monospace; }
 .model-library { display: grid; gap: 6px; }
 .model-library select { width: 100%; padding: 7px 8px; border: 1px solid #303a38; border-radius: 4px; color: #cbd3ce; background: #182120; font: 600 10px/1.2 ui-monospace, monospace; }
@@ -397,9 +399,16 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .time-bar-clock {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  min-width: 52px;
-  color: rgba(244, 246, 239, .72);
+  min-width: 64px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 13px;
+  background: rgba(13, 20, 20, .55);
+  cursor: pointer;
+  color: rgba(244, 246, 239, .8);
   font: 600 11px/1 ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
@@ -418,7 +427,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   font-size: 9px;
   line-height: 1;
 }
-.time-bar-auto:hover, .time-bar-auto:focus-visible { color: #ff9b89; outline: none; }
+.time-bar-auto:hover, .time-bar-auto:focus-visible,
+.time-bar-clock:hover, .time-bar-clock:focus-visible, .time-bar-clock[aria-expanded="true"] { color: #ff9b89; outline: none; }
 
 /* The corner buttons: fullscreen top left, the game menu top right, the chrome that is
    always up. Faint until pointed at, so they stay out of the picture, and a 44px target
@@ -772,10 +782,18 @@ button:focus-visible,
 @media (pointer: coarse) {
   .control-hint { display: none; }
   /* The clock alone, under the speed. The bottom of the screen is the touch controls', and a
-     slider beside the stick changes the hour under a thumb; the settings have it (Game). */
+     slider beside the stick changes the hour under a thumb; a tap on the clock opens one. */
   .time-bar { top: calc(max(10px, env(safe-area-inset-top)) + 36px); bottom: auto; left: max(14px, env(safe-area-inset-left)); width: auto; }
   .corner-fullscreen ~ .time-bar { left: calc(max(10px, env(safe-area-inset-left)) + 52px); }
   .time-bar input, .time-bar-auto { display: none; }
+  /* A thumb's target round the small pill. Down and right: the fullscreen button is to the left. */
+  .time-bar-clock { position: relative; }
+  .time-bar-clock::after { content: ""; position: absolute; inset: -4px -14px -16px 0; }
+}
+/* Under the clock that opens it, which it would half cover. Not on a short phone, where the
+   stick and the buttons need the room. */
+@media (pointer: coarse) and (orientation: portrait) and (min-height: 640px) {
+  .game-menu:has(.sky-panel) { top: calc(max(10px, env(safe-area-inset-top)) + 70px); }
 }
 
 @media (pointer: coarse) and (orientation: landscape) {

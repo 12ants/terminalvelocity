@@ -16,8 +16,8 @@ import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/c
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { planSquareFields, type SquareFields } from '@/world/roads/squarePaving';
-import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
-import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileRamps, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
+import { buildSidewalkIndexJob, KERB_HEIGHT, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
+import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
@@ -1164,11 +1164,10 @@ const SIDEWALK_OFFLOAD_MIN_TILES = 4;
 /** Hard ceiling on buildings drawn at once, whatever the quality tier or how dense the
  * area is. Applied after a nearest-first sort, so the cap costs the farthest buildings
  * rather than an arbitrary slice of the source data. */
-const MAX_VISIBLE_BUILDINGS = 600;
-/** Radius around the anchor within which 3D secondary facade details (awnings, doorsteps,
- * canopies, balconies) are emitted when facadeDetails is on: wide enough to cover the
- * player's cell and adjacent blocks without dressing the outer edge of a far near tier. */
-const FACADE_DETAIL_RADIUS = 160;
+const MAX_VISIBLE_BUILDINGS = 3_000;
+/** Metres the player gets from the point the buildings layer was built round before it is
+ * built again for them. */
+const NEAR_REBUILD_METERS = 64;
 
 /** One mast a crossing: more than the densest part of central Stockholm has crossings inside
  * the building draw distance. */
@@ -3015,8 +3014,10 @@ export function createThreeWorld(
       materials: facadeMaterials,
       secondaryDetails: effective.secondaryDetails,
       detailCastShadow: effective.shadowTier !== 'performance',
-      detailAnchor: { x: detailX, z: detailZ, radius: FACADE_DETAIL_RADIUS },
+      // Built that much farther than they are seen: they dissolve in with the street's props.
+      detailAnchor: { x: detailX, z: detailZ, radius: effective.propDistance + NEAR_REBUILD_METERS },
       lodFade,
+      detailFade: propLodFade,
       celShaded: effective.celShaded,
     });
 
@@ -3052,7 +3053,7 @@ export function createThreeWorld(
     if (facadeRecords) {
       let wallBudget = effective.facadeInstances;
       let solved = 0;
-      const facadeCutoffSq = nearBounds && skylineShown() ? (nearBounds.radius + 2) ** 2 : Infinity;
+      const facadeCutoffSq = nearBounds && skylineShown() && !coversSkyline(nearBounds.radius) ? (nearBounds.radius + 2) ** 2 : Infinity;
       for (let index = 0; index < visibleBuildings.length; index += 1) {
         const building = visibleBuildings[index];
         // Elevated parts (skybridges, overhangs) render via the near-skyline path so
@@ -3162,11 +3163,7 @@ export function createThreeWorld(
       }
       if (effective.secondaryDetails && rooftopInputs.length > 0) {
         yield;
-        const details = collectRooftopDetails(rooftopInputs, {
-          x: anchorX,
-          z: anchorZ,
-          radius: FACADE_DETAIL_RADIUS,
-        });
+        const details = collectRooftopDetails(rooftopInputs);
         const detailCastShadow = effective.shadowTier !== 'performance';
         if (
           details.chimneys.length
@@ -3409,7 +3406,14 @@ export function createThreeWorld(
   /** Whether a near cell reaches past the inside of the fade's band: its skyline is drawn
    * there, dissolving in, so it has to be built before the fade can start. */
   const nearCellOnEdge = (cx: number, cz: number, x: number, z: number, radius: number): boolean =>
-    skylineCellFarthest(cx, cz, x, z) > radius - LOD_FADE_BAND;
+    !coversSkyline(radius) && skylineCellFarthest(cx, cz, x, z) > radius - LOD_FADE_BAND;
+
+  /** Whether a near tier of this radius is all of the city in sight. Nothing fades then: its
+   * edge is in the haze, and so are the few skyline cells past it, which the player comes up to
+   * between two builds of it. */
+  function coversSkyline(radius: number): boolean {
+    return radius >= effective.skylineDistance;
+  }
 
   /**
    * Whether the near tier on screen can dissolve into the skyline: there is one, and every
@@ -3516,7 +3520,7 @@ export function createThreeWorld(
    */
   const applySkylineVisibility = () => {
     const fade = lodFadeReady();
-    setLodFade(lodFade, nearLodX, nearLodZ, fade ? nearLodRadius : null);
+    setLodFade(lodFade, nearLodX, nearLodZ, fade && !coversSkyline(nearLodRadius) ? nearLodRadius : null);
     // In every tier, and the far cells too: the shadow map reaches past the near tier at any
     // quality, and a wall that only took a shadow once it had its facade went dark as the
     // player came up to it. Past the map it is one comparison a pixel and no fetch.
@@ -3601,6 +3605,9 @@ export function createThreeWorld(
       const onEdge = nearCells.has(cell.key) && nearCellOnEdge(cell.cx, cell.cz, nearLodX, nearLodZ, nearLodRadius);
       if (distanceSq > enterSq || !skylineStale(cell, data, onEdge)) continue;
       const hidden = nearCells.has(cell.key) && !onEdge;
+      // Never drawn, while all in sight is in full: one leaving the near tier is built with the
+      // layer without it (ensureSkylineFor).
+      if (hidden && coversSkyline(nearLodRadius)) continue;
       if (!hidden && !skylineMeshes.has(cell.key)) {
         if (!waitsForRoads(cell, distanceSq)) missing.push({ cell, distanceSq });
         continue;
@@ -3741,6 +3748,9 @@ export function createThreeWorld(
   /** Builds one cell's volume; the one it replaces casts until it is whole. */
   function* buildingShadowJobFor(data: WorldData, cell: SkylineCell): BuildJob {
     const epoch = skylineEpoch;
+    const terrain = buildingTerrainIndexFor(data);
+    // A corner stands off the centroid's ground only where the ground is real (footprintGroundOf).
+    const groundAt = terrain.elevation ? (x: number, z: number) => terrainHeightAtXZIndexed(x, z, terrain) : undefined;
     const build = beginBuildingShadows();
     for (let index = 0; index < cell.metrics.length; index += 1) {
       if (index % BUILDING_SHADOWS_PER_YIELD === BUILDING_SHADOWS_PER_YIELD - 1) yield;
@@ -3752,6 +3762,7 @@ export function createThreeWorld(
         yards: courtyardsOf(building),
         baseY: ground.base,
         footing: ground.low,
+        groundAt,
         height: building.height,
         minHeight: building.minHeight ?? 0,
         capLift: style.capLift,
@@ -5423,11 +5434,10 @@ export function createThreeWorld(
   /** What a street layer lays its sidewalks on over `relief` (sidewalks.ts). */
   const sidewalkGroundOn = (relief: TerrainIndex): SidewalkGround => ({
     paving: {
-      heightAt: (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief) + BACK_LIP,
+      heightAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief) + KERB_HEIGHT,
       contoursIn: (box) => reliefContoursIn(box, relief, 0),
     },
     roadAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
-    backSink: BACK_SINK,
   });
 
   /**
@@ -5452,7 +5462,7 @@ export function createThreeWorld(
     if (polygons.length === 0) return null;
     const drops = tileKerbDrops(tile);
     const signature = (terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief) + (context.squareFields?.signatureIn(box) ?? 0)) >>> 0;
-    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, signature, drops, context.squareFields, tileRamps(tile));
+    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, signature, drops, context.squareFields);
     yield;
     return piece;
   }
@@ -7022,10 +7032,13 @@ export function createThreeWorld(
       // same reason; this check comes round again four times a second.
       if (rebuildingAll || pendingStreet) return;
       const near = computeNearTier();
-      const detailMoved = Math.hypot(near.x - lastDetailAnchorX, near.z - lastDetailAnchorZ) > FACADE_DETAIL_RADIUS * 0.4;
+      const detailMoved = Math.hypot(near.x - lastDetailAnchorX, near.z - lastDetailAnchorZ) > NEAR_REBUILD_METERS;
       const pendingMatches = near.key === pendingNearKey
-        && Math.hypot(near.x - pendingDetailAnchorX, near.z - pendingDetailAnchorZ) <= FACADE_DETAIL_RADIUS * 0.4;
-      if (!forceRebuild && ((near.key === lastNearKey && !detailMoved) || pendingMatches)) return;
+        && Math.hypot(near.x - pendingDetailAnchorX, near.z - pendingDetailAnchorZ) <= NEAR_REBUILD_METERS;
+      // With all in sight drawn in full, what comes into range is deep in the haze and can wait
+      // for the next build of the layer.
+      const cellsMoved = near.key !== lastNearKey && !(nearCells.size && coversSkyline(near.radius));
+      if (!forceRebuild && ((!cellsMoved && !detailMoved) || pendingMatches)) return;
       // Moving across a cell edge while a buildings rebuild is already in flight used to
       // cancel and discard it every 250ms, starving both near facades and the skyline.
       // Let an overlapping build finish and commit; still replace immediately on a
