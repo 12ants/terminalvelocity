@@ -26,6 +26,14 @@ function fixture() {
 }
 
 describe('composeGroundHeight', () => {
+  it('adds the street laid on the terrain to it, and to nothing else', () => {
+    expect(composeGroundHeight(10, null, null, 0, 0.12)).toBeCloseTo(10.12, 9);
+    expect(composeGroundHeight(10, 12, null, Infinity, 0.12)).toBe(12);
+    expect(composeGroundHeight(10, null, { kind: 'cutting', floor: -4 }, 0, 0.12)).toBe(-4);
+    expect(composeGroundHeight(10, null, { kind: 'tube', floor: -6 }, -5, 0.12)).toBe(-6);
+    expect(composeGroundHeight(10, null, { kind: 'tube', floor: -6 }, 11, 0.12)).toBeCloseTo(10.12, 9);
+  });
+
   it('is today\'s answer outside any tunnel', () => {
     expect(composeGroundHeight(10, null, null, 0)).toBe(10);
     expect(composeGroundHeight(10, 12, null, Infinity)).toBe(12);

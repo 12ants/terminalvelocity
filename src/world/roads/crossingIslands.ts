@@ -13,8 +13,8 @@
  *   to a nose, laid as sidewalk (sidewalks.ts) whose whole rim is kerb, at ISLAND_HEIGHT
  *   over the road, twice a pavement's, so it is seen from a car in time. Between the two halves ISLAND_GAP is left to the road: it is where people walk,
  *   and a plateau right across the stripes was a step up and a step down in the middle of
- *   every crossing. Not a collider, like every kerb in this world: a
- *   walker steps up onto it through the pavement index and a wheel rolls through it.
+ *   every crossing. Not a collider, like every kerb in this world, but
+ *   part of the ground: a walker steps up onto it and a wheel rolls up it (streetFooting.ts).
  * - **Its post:** the traffic light, on the centreline, ISLAND_POST_OFFSET back from the
  *   crossing's middle. No street lamp: the ones along the kerbs light the crossing.
  */

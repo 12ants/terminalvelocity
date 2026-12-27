@@ -79,6 +79,26 @@ describe('suspension', () => {
     expect(strut(0.8, 0)).toBeCloseTo(flat, 1);
   });
 
+  it('climbs a kerb and stays on it, without leaving the ground or leaning far', () => {
+    for (const speed of [3, 14, 25]) {
+      const { world, vehicle } = onGround();
+      drive(vehicle, world, 2, { forward: 0, turn: 0 });
+      const rest = vehicle.chassis.position.y;
+      // A refuge island's kerb, twice a pavement's.
+      world.setGroundHeight((_x, z) => (z > 4 ? 0.16 : 0));
+      vehicle.chassis.linearVelocity.z = speed;
+      let upright = 1;
+      for (let tick = 0; tick < 120; tick += 1) {
+        drive(vehicle, world, 1 / 60, { forward: 0.3, turn: 0 });
+        expect(vehicle.wheels.some((wheel) => wheel.grounded)).toBe(true);
+        upright = Math.min(upright, new THREE.Vector3(0, 1, 0).applyQuaternion(vehicle.chassis.quaternion).y);
+      }
+      expect(vehicle.chassis.position.z).toBeGreaterThan(8);
+      expect(vehicle.chassis.position.y).toBeCloseTo(rest + 0.16, 1);
+      expect(upright).toBeGreaterThan(Math.cos((8 * Math.PI) / 180));
+    }
+  });
+
   it('compresses only the strut whose own wheel is on a bump', () => {
     const world = createPhysicsWorld();
     // A kerb under the front wheel at (-1.08, 1.35) and nothing under the other three.

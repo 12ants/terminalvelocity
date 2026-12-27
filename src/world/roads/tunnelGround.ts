@@ -267,10 +267,11 @@ export function* streetsAtCuttingsJob(
 
 /**
  * The ground under (x, z) for a body asking from `maxHeight`, given the terrain there, the
- * highest road surface at or under `maxHeight` (or null), and the tunnel footprint there.
+ * highest road surface at or under `maxHeight` (or null), the tunnel footprint there, and how
+ * far the streets laid on the terrain stand over it (streetFooting.ts).
  */
-export function composeGroundHeight(terrain: number, road: number | null, spot: TunnelSpot | null, maxHeight: number): number {
-  const open = road === null ? terrain : Math.max(terrain, road);
+export function composeGroundHeight(terrain: number, road: number | null, spot: TunnelSpot | null, maxHeight: number, rise = 0): number {
+  const open = road === null ? terrain + rise : Math.max(terrain + rise, road);
   if (!spot) return open;
   if (spot.kind === 'cutting') return spot.street && maxHeight >= terrain ? open : road ?? spot.floor;
   // Asked from the hill over the tube, or with no height to go by (a spawn, a teleport):

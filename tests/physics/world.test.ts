@@ -84,6 +84,17 @@ describe('raycast', () => {
     expect(hit!.normal.y).toBeCloseTo(1, 3);
   });
 
+  it('answers a kerb beside the point with level ground, and a bank with its slope', () => {
+    const world = createPhysicsWorld();
+    const down = new THREE.Vector3(0, -1, 0);
+    const normalAt = (x: number) => world.raycast(new THREE.Vector3(x, 1, 0), down, 5)!.normal;
+    world.setGroundHeight((x) => (x > 0 ? 0.12 : 0));
+    expect(normalAt(-0.1).y).toBeCloseTo(1, 9);
+    expect(normalAt(0.1).y).toBeCloseTo(1, 9);
+    world.setGroundHeight((x) => x * 0.2);
+    expect(normalAt(0.1).x / normalAt(0.1).y).toBeCloseTo(-0.2, 6);
+  });
+
   it('follows a slope, and reports its normal leaning with it', () => {
     const world = createPhysicsWorld();
     world.setGroundHeight((x) => x * 0.5);

@@ -22,8 +22,8 @@
  * bevelled: the lip that catches the light along every street edge. It is drawn from the
  * kerb face's own line, mitered where two faces meet, so it bends round a corner unbroken.
  *
- * Not a collider, like the pavement it replaces: a body on foot steps up through
- * `PavementIndex.topAt`, and a wheel rolls through the kerb.
+ * Not a collider, like the pavement it replaces, but part of the ground: what is on foot
+ * steps up onto it and a wheel rolls up it, both by `PavementIndex.topAt` (streetFooting.ts).
  */
 import * as THREE from 'three';
 
@@ -31,6 +31,7 @@ import { droppedAt, KERB_DROP, withKerbDropVertices, type KerbDrop } from './ker
 import { outlinePlace, outlineProbe, type Box, type OutlinePlace, type Polygon } from './polygonOps';
 import { type SquareField, type SquareFields } from './squarePaving';
 import { triangulateOnGroundJob, type SurfaceGround, type SurfaceTriangles } from './roadSurfaceMesh';
+import { hasTriangleGrid, topOnGrid, triangleGridOf, type TriangleGrid } from './triangleGrid';
 import { hypot2, hypot3 } from '@/world/hypot';
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob } from '@/world/terrain/latticeDrape';
@@ -615,9 +616,6 @@ export interface PavementIndex {
   topAt(x: number, z: number, maxHeight?: number): number | null;
 }
 
-/** Cell of the grid the paving's triangles are looked up in, metres. */
-const INDEX_CELL = 4;
-
 /**
  * What stands on the paving asks here how high it is: the triangle of it under a point.
  * `lift` is added to every answer's height, for a world whose real ground the pieces were
@@ -627,57 +625,38 @@ export function buildSidewalkIndex(pieces: readonly SidewalkPiece[], lift: (x: n
   return runJob(buildSidewalkIndexJob(pieces, lift));
 }
 
-/** A piece's paving triangles by the cells of a grid over its own extent: kept by the
- * piece, so a street layer rebuilt over the same tiles indexes only the new ones. */
-interface PieceGrid {
-  minX: number;
-  minZ: number;
-  maxX: number;
-  maxZ: number;
-  columns: number;
-  /** Per cell, the first corner of each triangle crossing it. */
-  cells: Map<number, number[]>;
-}
-
-const pieceGrids = new WeakMap<SidewalkPiece, PieceGrid | null>();
-
 /** Cell of the grid the pieces' extents are looked up in, metres: a tile's piece (128m)
  * crosses nine at most. */
 const PIECE_CELL = 64;
 
 /** Indexes a piece as `buildSidewalkIndexJob` would and keeps it: see laySidewalkPieceJob. */
 export function indexSidewalkPiece(piece: SidewalkPiece): void {
-  if (!pieceGrids.has(piece)) pieceGrids.set(piece, pieceGrid(piece));
+  triangleGridOf(piece.top);
+  triangleGridOf(stoneTopsOf(piece));
 }
 
-function pieceGrid(piece: SidewalkPiece): PieceGrid | null {
-  const { x, z, indices } = piece.top;
-  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-  for (let at = 0; at < x.length; at += 1) {
-    if (x[at] < minX) minX = x[at];
-    if (x[at] > maxX) maxX = x[at];
-    if (z[at] < minZ) minZ = z[at];
-    if (z[at] > maxZ) maxZ = z[at];
-  }
-  if (!(maxX >= minX) || indices.length === 0) return null;
-  const columns = Math.floor((maxX - minX) / INDEX_CELL) + 1;
-  const cells = new Map<number, number[]>();
-  for (let at = 0; at < indices.length; at += 3) {
-    const a = indices[at], b = indices[at + 1], c = indices[at + 2];
-    const fromColumn = Math.floor((Math.min(x[a], x[b], x[c]) - minX) / INDEX_CELL);
-    const toColumn = Math.floor((Math.max(x[a], x[b], x[c]) - minX) / INDEX_CELL);
-    const fromRow = Math.floor((Math.min(z[a], z[b], z[c]) - minZ) / INDEX_CELL);
-    const toRow = Math.floor((Math.max(z[a], z[b], z[c]) - minZ) / INDEX_CELL);
-    for (let row = fromRow; row <= toRow; row += 1) {
-      for (let column = fromColumn; column <= toColumn; column += 1) {
-        const key = row * columns + column;
-        const cell = cells.get(key);
-        if (cell) cell.push(at);
-        else cells.set(key, [at]);
+const stoneTops = new WeakMap<SidewalkPiece, SurfaceTriangles>();
+
+/** The tops of a piece's kerb stones, KERB_STONE_LIP over the paving, as sidewalkGeometryJob
+ * draws them: two triangles a stone. Kept by the piece, like its paving's grid. */
+function stoneTopsOf(piece: SidewalkPiece): SurfaceTriangles {
+  let tops = stoneTops.get(piece);
+  if (tops) return tops;
+  tops = { x: [], y: [], z: [], indices: [] };
+  const { faces, stones } = piece;
+  for (let face = 0; stones && face < piece.kerbFaces; face += 1) {
+    const at = face * 8, reach = face * 6, first = tops.x.length;
+    for (const [corner, stone] of [[at, reach], [at + 4, reach + 2]]) {
+      for (const width of [0, KERB_STONE_WIDTH]) {
+        tops.x.push(faces[corner] + stones[stone] * width);
+        tops.y.push(faces[corner + 2] + KERB_STONE_LIP);
+        tops.z.push(faces[corner + 1] + stones[stone + 1] * width);
       }
     }
+    tops.indices.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
   }
-  return { minX, minZ, maxX, maxZ, columns, cells };
+  stoneTops.set(piece, tops);
+  return tops;
 }
 
 /** `buildSidewalkIndex` a few pieces a slice: a street layer's paving at once took up to
@@ -686,17 +665,15 @@ export function* buildSidewalkIndexJob(
   pieces: readonly SidewalkPiece[],
   lift: (x: number, z: number) => number = () => 0,
 ): Generator<void, PavementIndex, void> {
-  const grids: PieceGrid[] = [];
+  const grids: TriangleGrid[] = [];
   const of: SidewalkPiece[] = [];
   let made = 0;
   for (const piece of pieces) {
-    let grid = pieceGrids.get(piece);
-    if (grid === undefined) {
+    if (!hasTriangleGrid(piece.top)) {
       if (made > 0 && made % PIECES_PER_YIELD === 0) yield;
       made += 1;
-      grid = pieceGrid(piece);
-      pieceGrids.set(piece, grid);
     }
+    const grid = triangleGridOf(piece.top);
     if (!grid) continue;
     grids.push(grid);
     of.push(piece);
@@ -732,24 +709,16 @@ export function* buildSidewalkIndexJob(
       const near = cells.get(Math.floor((pz - minZ) / PIECE_CELL) * columns + Math.floor((px - minX) / PIECE_CELL));
       if (!near) return null;
       let best: number | null = null;
+      const ceiling = maxHeight === Infinity ? Infinity : maxHeight - lift(px, pz);
       for (const id of near) {
-        const grid = grids[id];
-        // And off the piece's, for the same reason.
-        if (px < grid.minX || px > grid.maxX || pz < grid.minZ || pz > grid.maxZ) continue;
-        const cell = grid.cells.get(Math.floor((pz - grid.minZ) / INDEX_CELL) * grid.columns + Math.floor((px - grid.minX) / INDEX_CELL));
-        if (!cell) continue;
-        const { x, y, z, indices } = of[id].top;
-        for (const at of cell) {
-          const a = indices[at], b = indices[at + 1], c = indices[at + 2];
-          const det = (z[b] - z[c]) * (x[a] - x[c]) + (x[c] - x[b]) * (z[a] - z[c]);
-          if (Math.abs(det) < 1e-12) continue;
-          const u = ((z[b] - z[c]) * (px - x[c]) + (x[c] - x[b]) * (pz - z[c])) / det;
-          const v = ((z[c] - z[a]) * (px - x[c]) + (x[a] - x[c]) * (pz - z[c])) / det;
-          if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
-          const height = u * y[a] + v * y[b] + (1 - u - v) * y[c] + lift(px, pz);
-          if (height <= maxHeight && (best === null || height > best)) best = height;
-        }
+        const height = topOnGrid(grids[id], of[id].top, px, pz, ceiling);
+        if (height !== null && (best === null || height > best)) best = height;
+        const stones = stoneTopsOf(of[id]);
+        const curb = triangleGridOf(stones);
+        const stone = curb && topOnGrid(curb, stones, px, pz, ceiling);
+        if (stone !== null && (best === null || stone > best)) best = stone;
       }
+      if (best !== null) best += lift(px, pz);
       return best;
     },
   };

@@ -25,7 +25,7 @@ a `logs/` entry.
 
 ## Tire tracks (2026-12-25)
 
-- None over a pavement: its raised slab hides them, as the physics ground has no kerbs.
+- Over a pavement they lie on its top since 2026-12-27; not yet looked at in a picture.
 - None from the bus or from other players' vehicles, which have no simulated wheels here.
 - How dark, how long (90 s) and what they cost want a look on a phone.
 

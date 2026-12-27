@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
+import { pointSegmentDistanceSquared } from '@/world/geo';
 import { withPavingPattern } from '@/world/roads/pavements';
 import { planRoadSurface, planTileSidewalk } from '@/world/roads/roadSurface';
 import {
@@ -300,14 +301,35 @@ describe('sidewalks laid again', () => {
     const pieces = [street(), street(ground, 300), street({ ...ground, roadAt: () => 1 }, 64)];
     const index = buildSidewalkIndex(pieces);
     let found = 0;
+    // Clear of the kerb stones, which stand over the paving (the next test).
+    const onKerb = pieces.map((piece) => {
+      const ends: Array<{ x: number; z: number }> = [];
+      for (let at = 0; at < piece.kerbFaces * 8; at += 8) ends.push({ x: piece.faces[at], z: piece.faces[at + 1] }, { x: piece.faces[at + 4], z: piece.faces[at + 5] });
+      return ends;
+    });
+    const nearKerb = (x: number, z: number) => onKerb.some((ends) => {
+      for (let at = 0; at < ends.length; at += 2) if (pointSegmentDistanceSquared(x, z, ends[at], ends[at + 1]) < 0.09) return true;
+      return false;
+    });
     for (let z = 40; z <= 320; z += 0.75) {
       for (let x = 0; x <= 130; x += 1.5) {
+        if (nearKerb(x, z)) continue;
         const expected = topOfAll(pieces, x, z);
         expect(index.topAt(x, z)).toBe(expected);
         if (expected !== null) found += 1;
       }
     }
     expect(found).toBeGreaterThan(200);
+  });
+
+  it('stands on the kerb stone where it is over it, and on the paving behind it', () => {
+    const index = buildSidewalkIndex([street()]);
+    // The street runs along x with its kerbs at z = 56 and 64.
+    for (const [side, kerb] of [[-1, 56], [1, 64]]) {
+      expect(index.topAt(61, kerb + side * KERB_STONE_WIDTH / 2)).toBeCloseTo(ROAD + KERB_HEIGHT + KERB_STONE_LIP, 6);
+      expect(index.topAt(61, kerb + side * (KERB_STONE_WIDTH + 0.05))).toBeCloseTo(ROAD + KERB_HEIGHT, 6);
+      expect(index.topAt(61, kerb - side * 0.05)).toBeNull();
+    }
   });
 
   it('keeps the piece laid first when two jobs lay one tile at once', () => {
