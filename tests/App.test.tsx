@@ -1068,11 +1068,11 @@ describe('App', () => {
     revealHud();
     openSettings('Graphics');
 
-    for (const label of ['Cinematic materials', 'Street lights', 'Facade details']) {
+    for (const label of ['Cinematic materials', 'Street lights', 'Facade details', 'Grass']) {
       fireEvent.click(screen.getByRole('switch', { name: label }));
     }
-    // Their places taken by Shadows and Resolution, and the grass switched off for now.
-    for (const gone of ['High-quality shadows', 'Dynamic resolution', 'Grass']) {
+    // Their places taken by Shadows and Resolution.
+    for (const gone of ['High-quality shadows', 'Dynamic resolution']) {
       expect(screen.queryByRole('switch', { name: gone })).not.toBeInTheDocument();
     }
 
@@ -1081,6 +1081,7 @@ describe('App', () => {
       cinematicMaterials: false,
       streetLights: false,
       facadeDetails: false,
+      grass: false,
     }));
   });
 

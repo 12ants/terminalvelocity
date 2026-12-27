@@ -106,8 +106,8 @@ Part of the [progress folder](README.md).
   Lighting, Lamp light, Shadows (off, baked, live) and their detail, Draw and Detail distance,
   Ground detail, Props (street furniture density) and Resolution. Changing one shows Custom.
 - The landuse relief (Height differences) is off by default, over the real ground; a relief
-  stored under the old default is moved off once. The grass is switched off for now
-  (`GRASS_AVAILABLE`), its setting hidden.
+  stored under the old default is moved off once. The grass was switched off
+  until 2026-12-27.
 
 ## Distant buildings and fast driving (2026-11-29)
 

@@ -7,7 +7,7 @@ import type { CameraMode } from '@/game/terminalVelocityRuntime';
 import type { UserSettings } from '@/game/userSettings';
 import { QUICK_MENU_ENTRIES, withQuickMenuEntry } from '@/game/quickMenu';
 import {
-  applyQualityPreset, GRASS_AVAILABLE, matchesQualityPreset, type RenderOptions, type RenderQuality,
+  applyQualityPreset, matchesQualityPreset, type RenderOptions, type RenderQuality,
 } from '@/world/render/renderOptions';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
 import { Icon, type IconName } from '@/ui/components/Icon';
@@ -62,8 +62,7 @@ const QUALITY_OPTIONS: ReadonlyArray<{
   { key: 'streetLights', label: 'Street lights' },
   { key: 'facadeDetails', label: 'Facade details' },
   { key: 'groundPatterns', label: 'Ground patterns' },
-  // Switched off for now (GRASS_AVAILABLE): no switch for what cannot be had.
-  ...(GRASS_AVAILABLE ? [{ key: 'grass' as const, label: 'Grass' }] : []),
+  { key: 'grass', label: 'Grass' },
 ];
 
 type CameraDial = 'distance' | 'pitch' | 'responsiveness' | 'fov' | 'speedEffects';

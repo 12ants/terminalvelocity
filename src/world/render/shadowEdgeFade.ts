@@ -25,7 +25,7 @@ const POINT_SHADOW_START = 'float getPointShadow(';
 export const SHADOW_EDGE_FADE_SITES = 3;
 /** Width of the fade, as a fraction of the shadow map's side: a fifth of the map's
  * half-width on each edge, about 26 m on the default 130 m frustum. */
-const SHADOW_EDGE_FADE_WIDTH = 0.1;
+export const SHADOW_EDGE_FADE_WIDTH = 0.1;
 
 const FADED_RETURN = `vec2 shadowEdge = min( shadowCoord.xy, 1.0 - shadowCoord.xy );
 			return mix( 1.0, shadow, shadowIntensity * smoothstep( 0.0, ${SHADOW_EDGE_FADE_WIDTH.toFixed(2)}, min( shadowEdge.x, shadowEdge.y ) ) );`;

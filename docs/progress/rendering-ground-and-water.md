@@ -2,18 +2,17 @@
 
 Part of the [progress folder](README.md). 
 
-- **Grass blades round the player, in a wind that changes** (2026-11-29,
-  `terrain/grassTufts.ts`, `render/wind.ts`). A setting ("Grass"), off by default, and with it
-  off nothing of the grass or its wind is built or drawn.
-  Single-triangle blades within about 17 m, in two rings, placed and bent on the GPU from a
-  48 m grid the CPU keeps up to date a strip at a time as the player moves (`grassField.ts`),
-  and not drawn at all with no grass round the player or a camera far from it: how tall and
-  how many by the surface they grow
-  in (`SurfacePattern.tufts`: a mown lawn short, a meadow long, a wood sparse, a lawn's
-  patches in the yards), none on roads, paving, buildings or water, in the ground's own
-  colour under them. One wind for the world, wandering and gusting as a pure function of the
-  clock; past the blades its gusts roll across a meadow's colour. Never at the performance
-  tier.
+- **Grass blades round the camera, in a wind that changes** (2026-12-27,
+  `terrain/grassPatches.ts`, `terrain/grassTufts.ts`, `render/wind.ts`; the first version was
+  2026-11-29's). On by default, a setting ("Grass"), never at the performance tier. The ground
+  within 32 m of the camera is planted in 4 m patches as it comes within reach, a slice a frame,
+  and what is drawn is one instanced draw of the tufts in view: some 1,900 on open ground, four
+  triangles each, none at all on a bare street. They thin out with distance and widen as they do, and
+  their colour goes over into the ground's. How tall and how many go by the surface
+  (`SurfacePattern.tufts`: a mown lawn short, a meadow long, a wood sparse, a lawn's patches in
+  the yards), none on roads, paving, buildings or water. They part round the player's feet. A low
+  automatic quality draws them half as far. One wind for the world, wandering and gusting as a
+  pure function of the clock; on High its gusts roll across a meadow's colour past the blades.
 - **The ground and its landuse have patches, stripes, plots and flowers** (2026-11-28,
   `terrain/surfacePattern.ts`). A world-space tint in the shader the ground and every landuse
   polygon share, per kind and per OSM tag under the class (`WorldArea.cover`: a `grass` is a

@@ -126,9 +126,9 @@ export const SETTING_INFO = {
     cost: 'Off saved about a sixth by day and little by night.',
   },
   grass: {
-    impact: 'medium',
+    impact: 'low',
     what: 'Blades of grass around you that move in the wind.',
-    cost: 'More to draw wherever there are lawns. Not measured.',
+    cost: 'Only the grass in view is drawn, so a street without any costs nothing. Off saved about 5% in an open park when tested without a graphics chip.',
   },
   lighting: {
     impact: 'medium',
