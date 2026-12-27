@@ -1,5 +1,6 @@
 /**
- * Lamps and trees coming in one by one, rather than a whole 256 m cell of them at a time.
+ * Lamps coming in one by one, rather than a whole 256 m cell of them at a time. The trees do not:
+ * a cell of them is there the moment it is built (threeWorld.ts).
  *
  * A cell is still one batch, built and handed to the GPU whole; what grows is how many of
  * its instances are drawn (`InstancedMesh.count`). They are put in the batch in the order
@@ -7,9 +8,7 @@
  * know. A front runs out from the player at ARRIVAL_SPEED and each stands as it passes, so
  * the street fills in from where the player is, across cells as within one.
  *
- * What is in is a function of the animation clock alone, like everything else that moves. The
- * trees are the exception: they come in one a frame, so that no frame brings a crowd of them
- * however late it is (propCellLayer.ts' `turnOf`).
+ * What is in is a function of the animation clock alone, like everything else that moves.
  */
 import type * as THREE from 'three';
 import { hashMix } from './propCells';
@@ -79,15 +78,9 @@ export function instanceArrivals(meshes: Arrivals['meshes'], times: readonly num
 
 /** Draws every item due by `seconds`. Returns how many are in. */
 export function shownAt(arrivals: Arrivals, seconds: number): number {
-  const { times } = arrivals;
+  const { meshes, times } = arrivals;
   let shown = arrivals.shown;
   while (shown < times.length && times[shown] <= seconds) shown += 1;
-  return showFirst(arrivals, shown);
-}
-
-/** Draws the first `shown` items. Returns how many are in. */
-export function showFirst(arrivals: Arrivals, shown: number): number {
-  const { meshes } = arrivals;
   if (shown === arrivals.shown) return shown;
   arrivals.shown = shown;
   for (const { mesh, itemOf } of meshes) {
