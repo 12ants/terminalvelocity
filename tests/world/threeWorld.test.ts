@@ -31,7 +31,7 @@ import { buildRoadElevationProfiles, ROAD_BASE_ELEVATION, ROAD_TERRAIN_CLEARANCE
  * (renderOptions.ts), and the tests about either set it themselves. */
 /** With the near tier short of the skyline, which is what most of these tests are about; the
  * default draws all in sight in full. */
-const TEST_RENDER_OPTIONS = { ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'balanced'), facadeDistance: 'near' as const, terrain: { ...DEFAULT_TERRAIN_SETTINGS } };
+const TEST_RENDER_OPTIONS: typeof DEFAULT_RENDER_OPTIONS = { ...applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'balanced'), facadeDistance: 'near', terrain: { ...DEFAULT_TERRAIN_SETTINGS } };
 const createThreeWorld: typeof createWorld = (...args) => {
   const world = createWorld(...args);
   world.setRenderOptions(TEST_RENDER_OPTIONS);
@@ -4028,6 +4028,8 @@ describe('Three.js world geometry', () => {
     it('turns off a knocked-over lamp across bulbs, halos, rig candidates and street rebuilds', () => {
       const scene = new THREE.Scene();
       const world = createThreeWorld(scene);
+      // Lamps' reach as by default, so that the ones asked about have their shade.
+      world.setRenderOptions({ ...TEST_RENDER_OPTIONS, facadeDistance: 'medium' });
       world.replace(longStreet());
       const lamps = world.getStreetLamps();
       expect(lamps.length).toBeGreaterThan(2);
