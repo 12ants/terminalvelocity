@@ -1286,8 +1286,8 @@ interface RuntimeControl {
  * first regardless of whether this is available yet; once it becomes available,
  * whatever's currently in `control` is replayed once — see this file's top comment.
  */
-/** The options the post pass reads (postEffects.ts), and the only ones that change without
- * a rebuild of the world. */
+/** The options the post pass reads (postEffects.ts), which change without a rebuild of the
+ * world. */
 type PostPassOptions = Pick<RenderOptions, 'postEffects' | 'antialias'>;
 const POST_PASS_KEYS: ReadonlySet<keyof RenderOptions> = new Set<keyof RenderOptions>(['postEffects', 'antialias']);
 
@@ -1296,6 +1296,8 @@ interface SceneApi {
   applyRenderOptions(options: RenderOptions): void;
   /** The post pass alone (effects and antialiasing), for a change that touches nothing else. */
   applyPostPass(options: PostPassOptions): void;
+  /** RenderOptions.grassSize alone, so its slider can be dragged. */
+  applyGrassSize(size: number): void;
   applyCameraMode(mode: CameraMode): void;
   applyTimeOfDay(hours: number): void;
   applyTeleport(lng: number, lat: number, vehicleHeading?: number): boolean;
@@ -5966,7 +5968,7 @@ function WorldScene({
     const applyStopAutoDrive = () => clearAutoDrive();
 
     onReadyRef.current({
-      applySource, applyRenderOptions, applyPostPass, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
+      applySource, applyRenderOptions, applyPostPass, applyGrassSize: (size) => world.setGrassSize(size), applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
       applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
@@ -9489,6 +9491,11 @@ export function createTerminalVelocityRuntime({
       const postChanged = !samePostEffects(options.postEffects, previous.postEffects) || options.antialias !== previous.antialias;
       if (postOnly && postChanged) {
         sceneApi?.applyPostPass(options);
+        return;
+      }
+      if (options.grassSize !== previous.grassSize
+        && (Object.keys(options) as Array<keyof RenderOptions>).every((key) => key === 'grassSize' || options[key] === previous[key])) {
+        sceneApi?.applyGrassSize(options.grassSize);
         return;
       }
       // Automatic quality and the steady frame rate alone rebuild nothing either: the frame
