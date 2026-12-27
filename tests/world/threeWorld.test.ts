@@ -266,7 +266,10 @@ describe('Three.js world geometry', () => {
       const early = farTrees()!.count;
       expect(early).toBeGreaterThan(0);
       expect(early).toBeLessThan(total);
+      // One slow frame does not bring them all.
       world.setAnimationTime(2);
+      expect(farTrees()!.count).toBeLessThan(total);
+      for (let second = 2; second < 8; second += 0.1) world.setAnimationTime(second);
       expect(farTrees()!.count).toBe(total);
       expect(scene.getObjectByName('world:buildings-layer')).toBeUndefined();
       expect(scene.getObjectByName('world:street')).toBeUndefined();
@@ -295,7 +298,7 @@ describe('Three.js world geometry', () => {
       expect(before.length).toBeGreaterThan(0);
 
       while (world.pump(0) && guard < 20_000) guard += 1;
-      for (let second = 3; second < 20; second += 1) {
+      for (let second = 8; second < 20; second += 0.5) {
         world.pump(4);
         world.setAnimationTime(second);
       }
