@@ -18,4 +18,7 @@ sides, and a gravel road's ruts with grass between them, which lie down its midd
 ## Checked
 
 Photos before and after of a gravel road (18.1770, 59.31706) and an asphalt one
-(18.19055, 59.30023) in Nacka. CHECKS
+(18.19055, 59.30023) in Nacka.
+`tsc` clean, ESLint 0 errors, Vitest 5014 passed and 3 skipped with newest main merged, Playwright `@lean`
+12 passed before that merge. The full Playwright suite was not run. Not measured on a phone; there is
+only less to draw.
