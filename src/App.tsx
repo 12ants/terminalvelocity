@@ -193,7 +193,11 @@ const STORY_PLACES: Readonly<Record<string, LocalPoint>> = CAMP_ENABLED
   : {};
 const resolveStoryPlace = (placeId: string): LocalPoint | null => STORY_PLACES[placeId] ?? null;
 
-export default function App() {
+export default function App({ newGame = false }: {
+  /** Opened by a link to a new game (game/startLink.ts): NEW GAME starts by itself, with no
+   * title before it. */
+  newGame?: boolean;
+} = {}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<TerminalVelocityRuntime | null>(null);
   /** The ENTER button the runtime floats over a vehicle in reach — see setEnterButton. */
@@ -227,13 +231,13 @@ export default function App() {
   /** A loaded save's place, left by the load for the reload it made (saveGame.ts). While
    * it is pending the start screen is skipped, and it is cleared once the player is there. */
   const [resume, setResume] = useState(() => readResume(localStorage));
-  /** This page was loaded for the automatic speed test (speedTestRun.ts): where its player is
-   * put back afterwards. Nothing the page does is saved, for it is not the player's doing. */
+  /** This page was loaded for the automatic speed test (speedTestRun.ts), with where its
+   * player is put back afterwards. Nothing the page does is saved, for it is not the player's doing. */
   const [speedTestRun] = useState(() => (resume ? readSpeedTestRun(sessionStorage) : null));
   /** The title screen (StartScreen.tsx's TitleScreen): the first thing shown. Skipped for
    * a load's resume, which goes straight to the saved place.
    * Nothing plays behind it: the bus intro runs only once NEW GAME starts it. */
-  const [titleOpen, setTitleOpen] = useState(() => !resume);
+  const [titleOpen, setTitleOpen] = useState(() => !resume && !newGame);
   /** Whether the title's MAP is open, waiting for a place picked on it, and how the player
    * starts there. */
   const [titleMapOpen, setTitleMapOpen] = useState(false);
@@ -245,7 +249,7 @@ export default function App() {
   });
   /** NEW GAME is pressed and its bus is not boarded yet. The intro fades up on a finished
    * world with the bus in it, so unlike any other start it is not shown filling in. */
-  const [introPending, setIntroPending] = useState(false);
+  const [introPending, setIntroPending] = useState(newGame);
   const resumePlaceRef = useRef(resume?.place);
   const startupSourceRef = useRef(source);
   const startupRenderOptionsRef = useRef(renderOptions);
@@ -1292,12 +1296,18 @@ export default function App() {
       setIntroPending(!multiplayerSessionRef.current);
       if (!runtime.startOpeningRide()) {
         setIntroPending(false);
+        setTitleOpen(true);
         return;
       }
     }
     setTitleOpen(false);
     beginNewGame();
   }, [beginNewGame, eraseProgress, hasSavedProgress]);
+  // After the effect that makes the runtime, which holds the ask until its world is up.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the press of NEW GAME, which needs the runtime an effect makes
+    if (newGame) startNewGame();
+  }, [newGame, startNewGame]);
 
   /**
    * A jump to a place too far from WORLD_ORIGIN for this page's frame to hold it
@@ -1331,7 +1341,7 @@ export default function App() {
     else notify('THE BROWSER REFUSED TO STORE THE TEST');
   }, [notify, vehicleKind]);
   const leaveAutoSpeedTest = useCallback(() => {
-    if (speedTestRun) writeResume(localStorage, speedTestRun);
+    if (speedTestRun?.back) writeResume(localStorage, speedTestRun.back);
     window.location.reload();
   }, [speedTestRun]);
 
