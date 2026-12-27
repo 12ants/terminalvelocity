@@ -26,4 +26,7 @@ A jump to Djurgården (18.1145, 59.3259), counting the trees drawn each frame:
 | Before | 30 | 163 trees | 5.3 s |
 | After | 47 | 89 trees | 2.4 s |
 
-Photographed at the edge of a wood (18.1330, 59.3275). Not measured on a phone.
+Photographed at the edge of a wood (18.1330, 59.3275). `tsc` clean, ESLint 0 errors, Vitest 5,068
+passed and 3 skipped, Playwright `@lean` 12 passed, all before the last merge of main (PR 242),
+after which `pnpm check` was run again. The full Playwright suite was not run. Not measured on a
+phone.
