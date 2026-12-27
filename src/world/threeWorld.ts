@@ -16,8 +16,8 @@ import { buildCarriagewayIndexJob, type CarriagewayIndex } from '@/world/roads/c
 import { buildWalkableIndexJob, lineBlocked, type WalkableIndex } from '@/world/roads/walkableIndex';
 import { PAVEMENT_MIN_DENSITY, pavementWidthFor, takesDeckSidewalk, takesPavement, withPavingPattern } from '@/world/roads/pavements';
 import { planSquareFields, type SquareFields } from '@/world/roads/squarePaving';
-import { BACK_LIP, BACK_SINK, buildSidewalkIndexJob, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
-import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileRamps, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
+import { buildSidewalkIndexJob, KERB_HEIGHT, indexSidewalkPiece, laySidewalkPieceJob, sidewalkGeometryJob, tileSidewalkPieceJob, type PavementIndex, type SidewalkGround, type SidewalkPiece } from '@/world/roads/sidewalks';
+import { adoptTileSidewalk, beginRoadSurfacePlanJob, cachedTileShapes, createSurfaceTileCache, onCarriageway, planTileSidewalkJob, SURFACE_TILE, tileKerbDrops, tileSidewalkInputs, type RoadSurfacePlan, type RoadSurfacePlanning, type SurfaceArea, type SurfaceTile, type SurfaceTileOffload, type SurfaceWay } from '@/world/roads/roadSurface';
 import { surfacePlanClient } from '@/world/roads/surfacePlanClient';
 import { bakeLanduseLevels, bakeTile, doorPavingKey, type SurfaceBake, type SurfaceBakeFile } from '@/world/roads/surfaceBake';
 import { buildPavingGridJob, doorPavingJob, type PavedBuilding } from '@/world/roads/doorPaving';
@@ -5426,11 +5426,10 @@ export function createThreeWorld(
   /** What a street layer lays its sidewalks on over `relief` (sidewalks.ts). */
   const sidewalkGroundOn = (relief: TerrainIndex): SidewalkGround => ({
     paving: {
-      heightAt: (x, z) => terrainReliefEnvelopeAtXZIndexed(x, z, relief) + BACK_LIP,
+      heightAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief) + KERB_HEIGHT,
       contoursIn: (box) => reliefContoursIn(box, relief, 0),
     },
     roadAt: (x, z) => roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, relief),
-    backSink: BACK_SINK,
   });
 
   /**
@@ -5455,7 +5454,7 @@ export function createThreeWorld(
     if (polygons.length === 0) return null;
     const drops = tileKerbDrops(tile);
     const signature = (terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief) + (context.squareFields?.signatureIn(box) ?? 0)) >>> 0;
-    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, signature, drops, context.squareFields, tileRamps(tile));
+    const piece = yield* tileSidewalkPieceJob(tile, polygons, ground, signature, drops, context.squareFields);
     yield;
     return piece;
   }

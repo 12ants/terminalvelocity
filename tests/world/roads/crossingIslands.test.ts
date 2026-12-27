@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   crossingIslandFor,
   ISLAND_GAP,
+  ISLAND_HEIGHT,
   ISLAND_LENGTH,
   ISLAND_POST_OFFSET,
   ISLAND_WIDTH,
@@ -10,7 +11,7 @@ import {
   islandSidewalkPieceJob,
 } from '@/world/roads/crossingIslands';
 import { CROSSING_WIDTH } from '@/world/roads/roadCrossings';
-import { KERB_HEIGHT, type SidewalkPiece } from '@/world/roads/sidewalks';
+import { type SidewalkPiece } from '@/world/roads/sidewalks';
 import type { WorldRoad } from '@/world/types';
 
 const street = (kind: string, width: number): WorldRoad => ({
@@ -46,7 +47,7 @@ describe('crossingIslandFor', () => {
 describe('islandOutlines', () => {
   const island = crossingIslandFor('i', street('secondary', 8.4), 10, 0, 1, 0)!;
 
-  it('lies on the centreline, seven metres along the street and a metre across', () => {
+  it('lies on the centreline, longer along the street than across it', () => {
     const ring = islandOutlines(island).flatMap((half) => half.outer);
     const xs = ring.map((point) => point.x);
     const zs = ring.map((point) => point.z);
@@ -68,7 +69,7 @@ describe('islandOutlines', () => {
   it('tapers each end to a nose', () => {
     const ring = islandOutlines(island).flatMap((half) => half.outer);
     const tip = ring.filter((point) => Math.abs(point.x - (10 + ISLAND_LENGTH / 2)) < 1e-9);
-    expect(Math.max(...tip.map((point) => Math.abs(point.z))) * 2).toBeCloseTo(0.4);
+    expect(Math.max(...tip.map((point) => Math.abs(point.z))) * 2).toBeCloseTo(0.8);
   });
 
   it('turns with the street', () => {
@@ -85,10 +86,10 @@ describe('islandSidewalkPieceJob', () => {
   const island = crossingIslandFor('i', street('secondary', 8.4), 10, 0, 1, 0)!;
   const piece: SidewalkPiece = runJob(islandSidewalkPieceJob(island, roadAt));
 
-  it('stands a kerb over the road it lies on, everywhere, on a slope too', () => {
+  it('stands its height over the road it lies on, everywhere, on a slope too', () => {
     const { x, y } = piece.top;
     expect(x.length).toBeGreaterThan(0);
-    for (let index = 0; index < x.length; index += 1) expect(y[index]).toBeCloseTo(roadAt(x[index]) + KERB_HEIGHT, 3);
+    for (let index = 0; index < x.length; index += 1) expect(y[index]).toBeCloseTo(roadAt(x[index]) + ISLAND_HEIGHT, 3);
   });
 
   it('is kerbed all the way round', () => {
