@@ -51,7 +51,12 @@ Södermalm (18.0440, 59.3180) at 23:00, 118 lamps and 6 boards, map of 258 texel
 second of some 17 rows each. Photographed: a failing lamp lit and out, and a board before, during
 and after a hit.
 
-CHECKS_HERE
+```
+eslint                      # 0 errors, 392 warnings
+tsc --noEmit                # clean
+vitest                      # 449 files, 5007 passed, 3 skipped
+playwright --grep @lean     # 12 passed, in two shards
+```
 
 ## Follow-ups
 
