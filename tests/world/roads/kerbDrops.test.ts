@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { DROP_RAMP, KERB_DROP, droppedAt, kerbDropsFor, withKerbDropVertices } from '@/world/roads/kerbDrops';
 import { polygonArea } from '@/world/roads/polygonOps';
 import { planRoadSurface, planTileSidewalk, tileKerbDrops, type SurfaceWay } from '@/world/roads/roadSurface';
-import { BACK_LIP, KERB_HEIGHT, buildSidewalkPiece, type SidewalkGround } from '@/world/roads/sidewalks';
+import { KERB_HEIGHT, buildSidewalkPiece, type SidewalkGround } from '@/world/roads/sidewalks';
 
 const ROAD = 0.05;
 const ground: SidewalkGround = {
-  paving: { heightAt: () => BACK_LIP, contoursIn: () => [] },
+  paving: { heightAt: () => ROAD + KERB_HEIGHT, contoursIn: () => [] },
   roadAt: () => ROAD,
 };
 

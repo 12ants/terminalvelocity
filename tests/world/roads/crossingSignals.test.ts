@@ -49,7 +49,7 @@ describe('planCrossingSignalsJob', () => {
         expect(line.x * line.dirX).toBeCloseTo(-2.6, 5);
         const middle = (line.acrossStart + line.acrossEnd) / 2;
         expect(Math.sign(middle)).toBe(drives === 'right' ? 1 : -1);
-        expect(Math.min(Math.abs(line.acrossStart), Math.abs(line.acrossEnd))).toBeCloseTo(0.5, 5);
+        expect(Math.min(Math.abs(line.acrossStart), Math.abs(line.acrossEnd))).toBeCloseTo(ISLAND_WIDTH / 2, 5);
       }
     }
   });
