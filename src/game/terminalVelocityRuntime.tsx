@@ -3256,6 +3256,7 @@ function WorldScene({
 
     const propLayer = createPropLayer(physics, {
       onBreak: (propId) => worldRef.current?.propKnockedOver(propId),
+      onRemove: (prop) => { if (prop.kind === 'tree') worldRef.current?.treeRemoved(prop.position.x, prop.position.z); },
     });
     propLayerRef.current = propLayer;
 
@@ -7818,7 +7819,7 @@ function WorldScene({
       }
       const focus = playerBody(control.mode, bus).position;
       propLayer.update(focus);
-      propLayer.sync();
+      propLayer.sync(simTicksRef.current * SIMULATION.fixedDt);
       buildingLayerRef.current?.update(focus);
       // Reused rather than rebuilt per frame — the overlay is usually off, and this ran
       // before update could bail on that.

@@ -66,7 +66,7 @@ import {
   type EffectiveRenderQuality,
   type RenderOptions,
 } from '@/world/render/renderOptions';
-import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
+import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, ROADS_BLEND_INTO_GROUND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, LAMP_SHAPES, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, createStreetLightMaterials, LAMP_HALOS_NAME, type StreetLightBatch } from '@/world/props/streetLightMeshes';
@@ -910,6 +910,9 @@ export interface ThreeWorld {
   /** The committed build's pavement on a bridge or in a dip over (x, z), the highest at or
    * under `maxHeight`, or null. */
   deckPavementAt(x: number, z: number, maxHeight: number): number | null;
+  /** For a tree planted at (x, z) that was knocked over and has been taken away: it no longer
+   * stands there from far off either. */
+  treeRemoved(x: number, z: number): void;
   getBridgeColliders(): readonly BridgeCollider[];
   /**
    * The committed build's `RoadElevationProfile` per road id — see backlog item 8. This
@@ -2135,11 +2138,13 @@ export function createThreeWorld(
   propCellGroup.add(nearTrees.group);
   /** The trees the live street layer took out for its lamps and benches, by key. */
   let clearedTrees: ReadonlySet<number> = new Set();
+  /** The felled ones that have been taken away, kept for the session. */
+  const removedTrees = new Set<number>();
   const treesTaken = {
     revision: 0,
     reach: 0,
     drawnNear: nearTrees.draws,
-    cleared: (key: number) => clearedTrees.has(key),
+    cleared: (key: number) => clearedTrees.has(key) || removedTrees.has(key),
   };
   /** The live street layer's root shade and undergrowth, hidden as the cells are. */
   let atTheRoots: THREE.InstancedMesh[] = [];
@@ -4907,16 +4912,16 @@ export function createThreeWorld(
         heightAt: (x, z) => roadReliefGradeAtXZ(x, z, base, relief),
         contoursIn: (box) => reliefContoursIn(box, relief, base - ROAD_TERRAIN_CLEARANCE),
       });
-      // Gravel thins out toward its edges, so it is cut along where it starts to as well.
-      const gravel = gravelEdges([...surfaceWays, ...doorPaving]);
+      // Where gravel thins out toward its edges it is cut along where it starts to as well.
+      const gravel = ROADS_BLEND_INTO_GROUND ? gravelEdges([...surfaceWays, ...doorPaving]) : null;
       yield;
       const pathGround = groundFor(ROAD_BASE_ELEVATION);
       const surfaceLayers: Array<{
         name: string; kind: string; polygonsOf: (tile: SurfaceTile) => Polygon[]; ground: SurfaceGround; outAt?: (x: number, z: number) => number;
       }> = [
         {
-          name: 'paths', kind: 'path', polygonsOf: (tile: SurfaceTile) => tile.gravel, outAt: gravel.outAt,
-          ground: { ...pathGround, contoursIn: (box) => [...pathGround.contoursIn(box), ...gravel.coresIn(box)] },
+          name: 'paths', kind: 'path', polygonsOf: (tile: SurfaceTile) => tile.gravel, outAt: gravel?.outAt,
+          ground: !gravel ? pathGround : { ...pathGround, contoursIn: (box) => [...pathGround.contoursIn(box), ...gravel.coresIn(box)] },
         },
         {
           name: 'carriageway', kind: 'residential', polygonsOf: (tile: SurfaceTile) => tile.carriageway, ground: groundFor(CARRIAGEWAY_BASE_ELEVATION),
@@ -7178,6 +7183,10 @@ export function createThreeWorld(
       if (boardIndexById.has(propId)) signsBreaking.set(propId, animationTime);
       applyKnockedOver(propId);
     },
+    treeRemoved(x, z) {
+      removedTrees.add(treeKey(x, z));
+      treesTaken.revision += 1;
+    },
     doorstepSurfaceAt(x, z, feetY) {
       const tread = facadeRenderer.doorstepTreadAt(x, z);
       const kerb = pavements?.topAt(x, z, feetY + DOORSTEP_STEP_REACH) ?? null;
@@ -7243,6 +7252,7 @@ export function createThreeWorld(
       revealFade.dispose();
       queuedData = null;
       knockedOver.clear();
+      removedTrees.clear();
       signsBreaking.clear();
       scheduler.cancel();
       sidewalksAhead?.job?.return();

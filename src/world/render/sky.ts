@@ -9,7 +9,8 @@
  */
 import * as THREE from 'three';
 
-import { CLOUD_GLSL, cloudDrift, cloudEdge, FAIR_COVER_EDGE, getCloudTexture, type CloudLight } from './clouds';
+import { cloudDrift, cloudEdge, type CloudLight } from './clouds';
+import { SKY_COLOR_GLSL, SKY_COLOR_UNIFORMS } from './skyColor';
 
 /** Comfortably inside WORLD_CAMERA_FAR (rendererSetup.ts) so the dome never gets
  * clipped, but far enough out that nothing in the world reads as "inside" it. The margin
@@ -36,20 +37,15 @@ const SKY_VERTEX_SHADER = `
 `;
 
 export const SKY_FRAGMENT_SHADER = `
-  uniform vec3 uHorizonColor;
-  uniform vec3 uZenithColor;
   uniform vec3 uMoonDirection;
   uniform float uStarVisibility;
-  uniform vec3 uSunDirection;
-  uniform vec3 uSunColor;
-  uniform float uSunGlow;
   uniform float uRainbow;
 
   varying vec3 vDir;
 
   #include <common>
   #include <dithering_pars_fragment>
-${CLOUD_GLSL}
+${SKY_COLOR_GLSL}
 
   float hash(vec3 p) {
     p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -70,30 +66,8 @@ ${CLOUD_GLSL}
       return;
     }
 
-    // Vertical gradient: horizon color at eye level, zenith color straight up. Eased
-    // (pow < 1) so the color shifts faster near the horizon, matching how a real sky
-    // reads — the band right above the horizon changes more than the deep zenith does.
-    float height = clamp(dir.y, 0.0, 1.0);
-    vec3 color = mix(uHorizonColor, uZenithColor, pow(height, 0.55));
-
-    // Forward scatter around the sun: a wide warm wash plus a tighter halo, strongest
-    // at golden hour (see SkyState.sunGlow). Without it the whole horizon was one colour
-    // at sunset, the side facing away from the sun as red as the side facing it, and
-    // nothing in the sky said where the sun was. Both this and the darkening of the
-    // side away from the sun ramp in from exactly zero at the horizon line: that is
-    // where the fogged ground meets the dome in the plain fog colour, and anything left
-    // there draws the horizon as a seam.
-    float sunMu = dot(dir, normalize(uSunDirection));
-    float towardSun = max(sunMu, 0.0);
-    float glowLift = smoothstep(0.0, 0.08, dir.y);
-    // To the sixth and the 48th.
-    float wash = towardSun * towardSun * towardSun;
-    wash *= wash;
-    float halo = wash * wash;
-    halo *= halo;
-    halo *= halo;
-    color += uSunColor * uSunGlow * glowLift * (wash * 0.35 + halo * 0.8);
-    color *= 1.0 - 0.18 * uSunGlow * max(-sunMu, 0.0) * (1.0 - height) * smoothstep(0.0, 0.15, dir.y);
+    vec3 color = clearSky(dir);
+    float sunMu = dot(dir, normalize(uSkySunDirection));
 
     // The disc itself. Far brighter than anything else in the frame, so tone mapping
     // rolls it to white with a rim of the sun's own colour, and it fades out with the
@@ -103,7 +77,7 @@ ${CLOUD_GLSL}
     // stood in it for minutes after sunset.
     float horizonSink = smoothstep(-0.004, 0.0, dir.y);
     float sunDisc = smoothstep(0.99990, 0.99996, sunMu) * horizonSink;
-    color += uSunColor * sunDisc * 12.0 * (1.0 - uStarVisibility);
+    color += uSkySunColor * sunDisc * 12.0 * (1.0 - uStarVisibility);
 
     // By day there is neither, and the two are a quarter of the sky's arithmetic.
     if (uStarVisibility > 0.0) {
@@ -187,20 +161,10 @@ export function createSkyDome(): SkyDome {
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER,
     uniforms: {
-      uHorizonColor: { value: new THREE.Color(0x91aeb7) },
-      uZenithColor: { value: new THREE.Color(0x2f7fb8) },
+      ...SKY_COLOR_UNIFORMS,
       uMoonDirection: { value: new THREE.Vector3(0, 1, 0) },
       uStarVisibility: { value: 0 },
-      uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
-      uSunColor: { value: new THREE.Color(0xfff0cf) },
-      uSunGlow: { value: 0 },
       uRainbow: { value: 0 },
-      uCloudMap: { value: getCloudTexture() },
-      uCloudDrift: { value: new THREE.Vector4() },
-      uCloudLit: { value: new THREE.Color(0xffffff) },
-      uCloudShade: { value: new THREE.Color(0x8a97a3) },
-      uCloudLightDirection: { value: new THREE.Vector3(0, 1, 0) },
-      uCloudEdge: { value: FAIR_COVER_EDGE },
     },
     side: THREE.BackSide,
     // Defines DITHERING for <dithering_fragment>; see the note on it in the shader.
@@ -236,21 +200,21 @@ export function createSkyDome(): SkyDome {
   return {
     object: mesh,
     update({ horizonColor, zenithColor, starVisibility, moonDirection, sunDirection, sunColor, sunGlow, clouds, cover, rainbow }) {
-      (material.uniforms.uHorizonColor.value as THREE.Color).copy(horizonColor);
-      (material.uniforms.uZenithColor.value as THREE.Color).copy(zenithColor);
+      SKY_COLOR_UNIFORMS.uHorizonColor.value.copy(horizonColor);
+      SKY_COLOR_UNIFORMS.uZenithColor.value.copy(zenithColor);
+      SKY_COLOR_UNIFORMS.uSkySunDirection.value.copy(sunDirection);
+      SKY_COLOR_UNIFORMS.uSkySunColor.value.copy(sunColor);
+      SKY_COLOR_UNIFORMS.uSunGlow.value = sunGlow;
+      SKY_COLOR_UNIFORMS.uCloudLit.value.copy(clouds.lit);
+      SKY_COLOR_UNIFORMS.uCloudShade.value.copy(clouds.shade);
+      SKY_COLOR_UNIFORMS.uCloudLightDirection.value.copy(clouds.direction);
+      SKY_COLOR_UNIFORMS.uCloudEdge.value = cloudEdge(cover);
       material.uniforms.uStarVisibility.value = starVisibility;
       (material.uniforms.uMoonDirection.value as THREE.Vector3).copy(moonDirection);
-      (material.uniforms.uSunDirection.value as THREE.Vector3).copy(sunDirection);
-      (material.uniforms.uSunColor.value as THREE.Color).copy(sunColor);
-      material.uniforms.uSunGlow.value = sunGlow;
-      (material.uniforms.uCloudLit.value as THREE.Color).copy(clouds.lit);
-      (material.uniforms.uCloudShade.value as THREE.Color).copy(clouds.shade);
-      (material.uniforms.uCloudLightDirection.value as THREE.Vector3).copy(clouds.direction);
-      material.uniforms.uCloudEdge.value = cloudEdge(cover);
       material.uniforms.uRainbow.value = rainbow;
     },
     setAnimationTime(seconds) {
-      cloudDrift(seconds, material.uniforms.uCloudDrift.value as THREE.Vector4);
+      cloudDrift(seconds, SKY_COLOR_UNIFORMS.uCloudDrift.value);
     },
     dispose() {
       geometry.dispose();

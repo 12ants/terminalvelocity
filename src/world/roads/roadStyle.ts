@@ -645,6 +645,10 @@ const NIGHT_ASPHALT = 0.34;
 /** Share of the flat night fill (not of the lamps' pools) a gravel path or a pier takes. */
 const NIGHT_PATH = 0.15;
 
+/** Whether a road with no pavement is blended into the ground beside it: grass and loose gravel
+ * over an asphalt road's edge (the verge strip), and a gravel road thinned out toward its own
+ * (gravelEdges.ts). Off: leonel's call, 2026-12-27. Each then ends in its own clean line. */
+export const ROADS_BLEND_INTO_GROUND: boolean = false;
 /**
  * The strips along a carriageway's edge (roadEdges.ts), drawn in the paint's material: how far
  * either side of its own middle one reaches, how far out of the road that middle lies, and
@@ -839,9 +843,9 @@ ${NOISE_LATTICE_GLSL}
       vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * vWorldPosition.xz;
       float pebbles = latticeNoise(vWorldPosition.xz * 5.3) * 0.5 + latticeNoise(turned * 8.7) * 0.5;
       float ragged = broad * 0.7 + (latticeNoise(vWorldPosition.xz * 1.3) - 0.5) * 0.6 + (pebbles - 0.5) * 0.4 * near;
-      // Nothing at the very outline, however thick the patch: the last of it showed as a line.
+${ROADS_BLEND_INTO_GROUND ? `      // Nothing at the very outline, however thick the patch: the last of it showed as a line.
       alpha *= smoothstep(0.02, 0.85, 1.0 - side + ragged * 0.75) * smoothstep(0.0, 0.3, 1.0 - side);
-      // Pebbles, and stretches that are paler or more worn into the earth.
+` : ''}      // Pebbles, and stretches that are paler or more worn into the earth.
       color *= 1.0 + broad * 0.16 + (latticeNoise(vWorldPosition.xz * 0.9 + 3.0) - 0.5) * 0.12
         + (latticeNoise(turned * 13.0) * 0.5 + pebbles * 0.5 - 0.5) * 0.14 * near;
     } else if (uEdgeFade > 0.5 && geometryNormal.y > 0.45) {

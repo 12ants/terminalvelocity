@@ -202,6 +202,59 @@ describe('a prop that breaks into pieces', () => {
   });
 });
 
+describe('a prop knocked over', () => {
+  const scaleOf = (mesh: THREE.InstancedMesh): number => {
+    const matrix = new THREE.Matrix4();
+    mesh.getMatrixAt(0, matrix);
+    return matrix.getMaxScaleOnAxis();
+  };
+
+  it.each(['whole', 'in pieces'])('is taken away %s after ten seconds, and stays away in a rebuilt world', (how) => {
+    const make = () => (how === 'whole' ? lampProp('a', 0, 0) : piecedLamp('a', 0, 0).prop);
+    const removed: string[] = [];
+    const world = createPhysicsWorld();
+    const layer = createPropLayer(world, { onRemove: (prop) => removed.push(prop.id) });
+    const prop = make();
+    const standing = lampProp('b', 30, 0);
+    layer.setProps([prop, standing]);
+    layer.update(new THREE.Vector3());
+    crash(world, layer);
+    const bodies = () => world.bodies().filter((body) => body.id.startsWith('prop:a'));
+    layer.sync(9.5);
+    expect(bodies().length).toBeGreaterThan(0);
+    expect(prop.parts.map(({ mesh }) => scaleOf(mesh)).every((scale) => Math.abs(scale - 1) < 1e-4)).toBe(true);
+    // On its way: the base a lamp leaves standing goes with the rest.
+    layer.sync(9.8);
+    for (const { mesh } of prop.parts) expect(scaleOf(mesh)).toBeCloseTo(0.5, 4);
+    layer.sync(10);
+    expect(bodies()).toHaveLength(0);
+    for (const { mesh } of prop.parts) expect(scaleOf(mesh)).toBe(0);
+    expect(removed).toEqual(['a']);
+    expect(scaleOf(standing.parts[0].mesh)).toBeCloseTo(1);
+    expect(layer.dislodgedCount()).toBe(1);
+
+    const fresh = make();
+    layer.setProps([fresh, lampProp('b', 30, 0)]);
+    for (const { mesh } of fresh.parts) expect(scaleOf(mesh)).toBe(0);
+    layer.update(new THREE.Vector3());
+    expect(bodies()).toHaveLength(0);
+  });
+
+  it('wakes what lay on it as it goes', () => {
+    const world = createPhysicsWorld();
+    const layer = createPropLayer(world);
+    layer.setProps([lampProp('a', 0, 0)]);
+    layer.update(new THREE.Vector3());
+    crash(world, layer);
+    const lamp = world.bodies().find((body) => body.id === 'prop:a')!;
+    const crate = createBody({ id: 'crate', mass: 20, colliders: [collider(box(0.2, 0.2, 0.2))], position: lamp.position.clone().setY(0.5) });
+    crate.sleeping = true;
+    world.addBody(crate);
+    layer.sync(10);
+    expect(crate.sleeping).toBe(false);
+  });
+});
+
 describe('createPropLayer', () => {
   it('only gives bodies to props near the focus point', () => {
     const world = createPhysicsWorld();
