@@ -67,7 +67,7 @@ levelling that bent the roads at Slussen. Af Chapman is a ship and floats at the
 ## Verification
 
 ```
-pnpm check                  # 470 files, 5222 tests passed, 3 skipped; lint 0 errors
+pnpm check                  # 470 files, 5227 tests passed, 3 skipped; lint 0 errors
 playwright --grep @lean     # 12 of 13 specs passed, as two shards; the boats one is below
 prefetch-world --offline    # 6 areas and 18 grounds written
 ```
