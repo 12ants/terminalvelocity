@@ -30,7 +30,7 @@ import { widthTapersJob } from '@/world/roads/widthTapers';
 import { gravelEdges } from '@/world/roads/gravelEdges';
 import { GRADE_TOLERANCE, offGradeSpans, passageMouths, surfaceWaysForJob } from '@/world/roads/surfaceWays';
 import { reliefContoursIn } from '@/world/roads/reliefContours';
-import { deckGutters } from '@/world/roads/deckEdges';
+import { deckGuttersJob } from '@/world/roads/deckEdges';
 import { carriagewayReach, nearWays, type EdgePoint } from '@/world/roads/roadEdges';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
 import { markStaticShadowCaster, SHADOW_ONLY_LAYER } from '@/world/render/layeredShadowPasses';
@@ -4696,7 +4696,7 @@ export function createThreeWorld(
         }
         yield;
         // On the sheet's faces, as its paint is.
-        gutters.push(...deckGutters((x, z) => {
+        gutters.push(...yield* deckGuttersJob((x, z) => {
           const height = sheet.heightAt(x, z);
           return roadElevationAtPoint(x, z, roadElevationProfiles, 0, height + PAINT_FIT, height - PAINT_FIT) ?? height;
         }, railing, sheet.sidewalk));
