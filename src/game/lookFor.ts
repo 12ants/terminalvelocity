@@ -7,7 +7,7 @@ import type { PoiKind } from '@/world/providers/poiSearch';
 import type { LngLat } from '@/world/types';
 
 export type LookForType =
-  | 'gas' | 'food' | 'cafe' | 'bar' | 'grocery' | 'shop' | 'hotel' | 'train' | 'bus'
+  | 'landmark' | 'gas' | 'food' | 'cafe' | 'bar' | 'grocery' | 'shop' | 'hotel' | 'train' | 'bus'
   | 'parking' | 'sight' | 'park' | 'sport' | 'health';
 
 interface LookForEntry {
@@ -26,6 +26,8 @@ const entry = (label: string, one: string, classes: string[], filter: { only?: s
 });
 
 export const LOOK_FOR: Readonly<Record<LookForType, LookForEntry>> = {
+  // Listed by name, not by what the tiles call them (landmarkSearch.ts).
+  landmark: entry('Landmarks', 'Landmark', []),
   gas: entry('Gas stations', 'Gas station', ['fuel'], { only: ['fuel'] }),
   food: entry('Restaurants', 'Restaurant', ['restaurant', 'fast_food']),
   cafe: entry('Cafés', 'Café', ['cafe', 'bakery', 'ice_cream']),

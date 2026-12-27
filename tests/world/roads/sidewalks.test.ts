@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { pointSegmentDistanceSquared } from '@/world/geo';
 import { withPavingPattern } from '@/world/roads/pavements';
+import { TURN_STEPS } from '@/world/roads/polygonOps';
 import { planRoadSurface, planTileSidewalk } from '@/world/roads/roadSurface';
 import {
   KERB_HEIGHT, KERB_STONE_LIP, KERB_STONE_WIDTH, buildSidewalkIndex, buildSidewalkPiece, sidewalkGeometry, tileSidewalkPieceJob,
@@ -130,7 +131,6 @@ describe('sidewalks', () => {
     const position = geometry.getAttribute('position');
     const pave = geometry.getAttribute('aPave');
     expect(pave.count).toBe(position.count);
-    expect(geometry.getAttribute('aPaveTactile').count).toBe(position.count);
     expect(position.count).toBe(verticesOf(piece));
     // The paving looks up, and a kerb face out over the road.
     const normal = geometry.getAttribute('normal');
@@ -212,20 +212,32 @@ describe('sidewalks', () => {
     }
   });
 
-  it('measures each vertex along the kerb, so the slabs run with it', () => {
-    const { top, behind, along } = street();
-    // Along one straight kerb the coordinate moves with x one for one, whichever way round
-    // the outline runs: the slabs' rows are square to the kerb, not to the world.
-    const pairs: [number, number][] = [];
-    for (let index = 0; index < top.x.length; index += 1) {
-      // On the far kerb, and measured from it rather than round the carriageway's end.
-      if (top.z[index] < 60 || behind![index] >= 12 || Math.abs(behind![index] - (top.z[index] - 64)) > 0.01) continue;
-      expect(Number.isNaN(along![index])).toBe(false);
-      pairs.push([top.x[index], along![index]]);
+  it('lays the slabs along the kerb, each triangle square and one way', () => {
+    // The same street turned 30 degrees: six steps of five.
+    const angle = Math.PI / 6;
+    const plan = planRoadSurface([{
+      points: [{ x: 20, z: 20 }, { x: 20 + 90 * Math.cos(angle), z: 20 + 90 * Math.sin(angle) }], halfWidth: 4, layer: 'carriageway', pavement: 2.5,
+    }]);
+    const [tile] = plan.tiles;
+    const piece = buildSidewalkPiece(planTileSidewalk(tile), tile.carriageway, ground, tile.box);
+    expect(piece.turns).toHaveLength(piece.top.indices.length / 3);
+    expect(new Set(piece.turns)).toEqual(new Set([Math.PI / 6 / (Math.PI / 2 / TURN_STEPS)]));
+    expect(new Set(street().turns)).toEqual(new Set([0]));
+  });
+
+  it('gives a corner where the slabs turn a vertex for each way', () => {
+    const piece = street();
+    piece.turns = piece.turns!.map((_, triangle) => triangle % 3);
+    const geometry = sidewalkGeometry([piece])!;
+    const pave = geometry.getAttribute('aPave');
+    const position = geometry.getAttribute('position');
+    const index = geometry.getIndex()!;
+    for (let at = 0; at < piece.top.indices.length; at += 1) {
+      const vertex = index.getX(at);
+      expect(pave.getX(vertex)).toBe(Math.floor(at / 3) % 3);
+      expect(position.getX(vertex)).toBeCloseTo(piece.top.x[piece.top.indices[at]], 3);
+      expect(position.getZ(vertex)).toBeCloseTo(piece.top.z[piece.top.indices[at]], 3);
     }
-    expect(pairs.length).toBeGreaterThan(1);
-    const [x0, a0] = pairs[0];
-    for (const [x, a] of pairs) expect(Math.abs(a - a0)).toBeCloseTo(Math.abs(x - x0), 3);
   });
 
   it('gives each vertex the normal three.js would, a piece at a time', () => {
@@ -256,7 +268,7 @@ describe('sidewalks', () => {
     expect(buildSidewalkIndex([street()], () => 10).topAt(60, 65.25)!).toBeCloseTo(top! + 10, 6);
   });
 
-  it('lays paving slabs in world XZ without warping', () => {
+  it('lays paving slabs in metres turned to the street', () => {
     const material = withPavingPattern(new THREE.MeshStandardMaterial({ color: 0xffffff }));
     const shader = {
       uniforms: {} as Record<string, THREE.IUniform>,
@@ -264,8 +276,8 @@ describe('sidewalks', () => {
       fragmentShader: '#include <common>\n#include <color_fragment>\n#include <logdepthbuf_fragment>',
     };
     material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
-    expect(shader.fragmentShader).toContain('vec2 slabFrame = vPaveWorld;');
-    expect(shader.fragmentShader).not.toContain('alongRate');
+    expect(shader.fragmentShader).toContain('vec2 slabFrame = vPaveSlab;');
+    expect(shader.vertexShader).toContain('vPaveSlab = ');
   });
 });
 

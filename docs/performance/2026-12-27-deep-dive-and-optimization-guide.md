@@ -14,6 +14,7 @@
 > | P1.5 prop cells | Half done | `perf:build --shipped` waits for the lamp and tree cells ([log](../logs/2026-12-27-less-at-once-and-less-in-memory.md)). |
 > | P2.2 disposal | Done, but for the grass | `disposeModel` ([log](../logs/2026-12-27-less-at-once-and-less-in-memory.md)). |
 > | P2.5 cars after loading | Done, but for the diagnostics | They already came 900 ms apart, not all at once; now one at a time and after the landmarks. |
+> | P1.4 simpler sidewalks | Done | Since 2026-12-26; bridge sidewalks and cuttings too since 2026-12-27 ([log](../logs/2026-12-27-slabs-along-the-street.md)). |
 > | The rest of P1 to P3 | Not started | Posters and eight vehicles have KTX2 textures since. |
 
 This document records a full empirical audit of how Terminal Velocity boots, streams, builds, culls, and renders on `main` (`3fff88a`, 2026-12-27), together with a prioritized optimization roadmap and a practical guide to applying [`performance_threejs.md`](performance_threejs.md) safely against the installed engine (`three@0.185.1`, `@react-three/fiber@9.7.0`, WebGL 2).
