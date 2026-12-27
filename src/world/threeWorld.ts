@@ -36,6 +36,7 @@ import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
 import { markStaticShadowCaster, SHADOW_ONLY_LAYER } from '@/world/render/layeredShadowPasses';
 import { addBuildingShadow, beginBuildingShadows, finishBuildingShadows } from '@/world/buildings/buildingShadows';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
+import { createStreetFooting, streetRise, type LaidTile, type StreetFooting } from '@/world/roads/streetFooting';
 import { upwardTriangles } from '@/world/roads/drawnSurface';
 import { roadEndpointExtension } from '@/world/roads/roadRibbon';
 import { createFacadeRenderer, type TerminalVelocityFacadeRenderer } from '@/world/buildings/facadeRenderer';
@@ -901,6 +902,14 @@ export interface ThreeWorld {
    * channel of a street lamp, ad board, or traffic signal, a board's after a last rapid
    * stutter. Remembered across street rebuilds. */
   propKnockedOver(propId: string): void;
+  /**
+   * How far the committed build's streets and pavements stand over the bare ground at
+   * (x, z), 0 off them: what physics adds to the terrain (streetFooting.ts).
+   */
+  groundRiseAt(x: number, z: number): number;
+  /** The committed build's pavement on a bridge or in a dip over (x, z), the highest at or
+   * under `maxHeight`, or null. */
+  deckPavementAt(x: number, z: number, maxHeight: number): number | null;
   /** For a tree planted at (x, z) that was knocked over and has been taken away: it no longer
    * stands there from far off either. */
   treeRemoved(x: number, z: number): void;
@@ -1392,6 +1401,8 @@ interface SurfaceBuild {
    * none in range. See getTunnelFootprints. */
   tunnelPlan: TunnelPlan | null;
   tunnelFootprints: TunnelFootprints | null;
+  /** The streets this build laid on the ground, to stand on, and the relief they lie over. */
+  streetFooting: { streets: StreetFooting; relief: TerrainIndex } | null;
   /** The rail lines in range, as built. See getRailways. */
   railways: WorldRailway[];
   /** The flights of steps this build drew (stairways.ts), to stand on: null on flat
@@ -1548,6 +1559,9 @@ interface StreetBuild {
   treeCrowns: CrownIndex | null;
   /** The raised pavements this build drew (pavements.ts), stood on like the doorsteps. */
   pavements: PavementIndex | null;
+  /** Those on the ground alone, in the relief frame, and those on the decks alone. */
+  groundPaving: PavementIndex | null;
+  deckPaving: PavementIndex | null;
   /** The street lamps this build placed, for the real lights in the nearest of them. */
   lamps: LampPlacement[];
   /** The vehicle signal heads this build stood up and that still stand, which share those
@@ -1653,6 +1667,8 @@ const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number
     heldCarShade: [],
     treeCrowns: null,
     pavements: null,
+    groundPaving: null,
+    deckPaving: null,
     lamps: [],
     signals: [],
     boards: [],
@@ -1997,6 +2013,8 @@ export function createThreeWorld(
   let streetShortOfCars: StreetBuild | null = null;
   let treeCrowns: CrownIndex | null = null;
   let pavements: PavementIndex | null = null;
+  let groundPaving: PavementIndex | null = null;
+  let deckPaving: PavementIndex | null = null;
   let streetLamps: readonly LampPlacement[] = [];
   let streetSignals: readonly TrafficSignal[] = [];
   let streetBoards: readonly NoSignPlacement[] = [];
@@ -2014,6 +2032,7 @@ export function createThreeWorld(
   let bridgeColliders: BridgeCollider[] = [];
   /** The committed build's flights of steps, stood on like the doorsteps. */
   let stairs: StairFooting | null = null;
+  let streetFooting: { streets: StreetFooting; relief: TerrainIndex } | null = null;
   let tunnelPlan: TunnelPlan | null = null;
   let tunnelFootprints: TunnelFootprints | null = null;
   let railways: WorldRailway[] = [];
@@ -2814,6 +2833,7 @@ export function createThreeWorld(
     mastShadows = null;
     // Nor stood on: a flight no longer drawn is no longer there.
     stairs = null;
+    streetFooting = null;
     props = [];
     neonSigns = null;
     noSigns = null;
@@ -2964,6 +2984,8 @@ export function createThreeWorld(
     treesTaken.revision += 1;
     treeCrowns = street.treeCrowns;
     pavements = street.pavements;
+    groundPaving = street.groundPaving;
+    deckPaving = street.deckPaving;
     streetLamps = street.lamps;
     streetSignals = street.signals;
     streetBoards = street.boards;
@@ -4917,6 +4939,7 @@ export function createThreeWorld(
         else blocks.set(key, [tile]);
       }
       const within = fineBounds;
+      const laid = new Map<SurfaceTile, LaidTile>();
       for (const tiles of blocks.values()) {
         for (const layer of surfaceLayers) {
           // Tile by tile, in slices: a tile's triangles are cut on every landuse bank under
@@ -4926,7 +4949,11 @@ export function createThreeWorld(
             const polygons = layer.polygonsOf(tile);
             if (polygons.length === 0) continue;
             const { box } = tile;
-            parts.push(yield* tileTrianglesJob(tile, layer.name, polygons, layer.ground, terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief)));
+            const triangles = yield* tileTrianglesJob(tile, layer.name, polygons, layer.ground, terrainSignatureInBox(box.minX, box.maxX, box.minZ, box.maxZ, relief));
+            parts.push(triangles);
+            const known = laid.get(tile);
+            if (known) known.surfaces.push(triangles);
+            else laid.set(tile, { box, surfaces: [triangles] });
             yield;
           }
           let geometry = parts.length ? surfaceGeometry(mergedTriangles(parts), layer.outAt) : null;
@@ -4960,6 +4987,8 @@ export function createThreeWorld(
           yield;
         }
       }
+      const footing = createStreetFooting([...laid.values()]);
+      if (footing) staging.streetFooting = { streets: footing, relief };
 
       // A previewed build shows its roads now, ahead of their paint and of the tunnels, the
       // track, the landuse and the water: those were half of what is left of the surfaces,
@@ -5790,6 +5819,7 @@ export function createThreeWorld(
         }
         // Built over the relief; what stands on it stands on the real ground under that.
         groundIndex = yield* buildSidewalkIndexJob(pieces, sampler ? (x, z) => sampler.heightAt(x, z) : undefined);
+        street.groundPaving = sampler ? yield* buildSidewalkIndexJob(pieces) : groundIndex;
       }
       // The sidewalks on the decks within reach: on the decks' own heights, which stand on
       // their own datum, so laid as they were built rather than draped.
@@ -5814,6 +5844,7 @@ export function createThreeWorld(
         }
       }
       deckPavements = deckIndex;
+      street.deckPaving = deckIndex;
       pavementIndex = joinedPavementIndex(groundIndex, deckIndex);
       if (pavementIndex) street.pavements = pavementIndex;
     }
@@ -6490,6 +6521,7 @@ export function createThreeWorld(
       roadElevationProfiles: new Map(),
       tunnelPlan: null,
       tunnelFootprints: null,
+      streetFooting: null,
       railways: [],
     };
     staging.target.name = `world:${data.source}`;
@@ -6643,6 +6675,7 @@ export function createThreeWorld(
       waterMaterials = staging.waterMaterials;
       bridgeColliders = staging.bridgeColliders;
       stairs = staging.stairs;
+      streetFooting = staging.streetFooting;
       fogCulled = staging.fogCulled;
       builtCounts = {
         ...staging.builtCounts,
@@ -7165,6 +7198,13 @@ export function createThreeWorld(
       }
       return top;
     },
+    groundRiseAt(x, z) {
+      // A street layer on its own, before any surfaces: nothing laid to stand on yet.
+      if (!streetFooting) return 0;
+      const { streets, relief } = streetFooting;
+      return streetRise(x, z, streets, groundPaving, relief);
+    },
+    deckPavementAt: (x, z, maxHeight) => deckPaving?.topAt(x, z, maxHeight) ?? null,
     getBridgeColliders: () => bridgeColliders,
     getRoadElevationProfiles: () => roadElevationProfiles,
     getTunnelFootprints: () => tunnelFootprints,

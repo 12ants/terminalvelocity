@@ -192,6 +192,18 @@ function takeLooseColliders(body: RigidBody): void {
   if (Array.isArray(loose)) body.colliders = loose as RigidBody['colliders'];
 }
 
+/** A rise no higher than this between two ground samples may be a kerb, which a wheel rolls
+ * up: a refuge island's is 0.17 m. Higher is a bank or a cliff, which its slope stops a body at. */
+const KERB_RISE = 0.2;
+
+/** The ground's rise a sample step at a point, from the rise up to it and the one past it:
+ * between them on a bank, the gentler where the other may be a kerb. */
+function slopeOver(a: number, b: number): number {
+  if (Math.max(Math.abs(a), Math.abs(b)) > KERB_RISE) return (a + b) / 2;
+  if (a * b <= 0) return 0;
+  return Math.abs(a) < Math.abs(b) ? a : b;
+}
+
 export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWorld {
   const gravity = new THREE.Vector3(0, -(options.gravity ?? 9.81), 0);
   const iterations = options.iterations ?? 8;
@@ -283,14 +295,19 @@ export function createPhysicsWorld(options: PhysicsWorldOptions = {}): PhysicsWo
    * Finite-difference normal, so a wheel on a landuse slope leans with it.
    *
    * Returns a shared scratch vector: this is asked once per collider per tick from the
-   * contact path, and four ground samples plus an allocation each time is a real cost at
+   * contact path, and five ground samples plus an allocation each time is a real cost at
    * that rate. Callers that keep the answer past their own statement copy it.
+   *
+   * Beside a kerb it is the slope the point is on, not the slope across the step (slopeOver):
+   * a kerb by a wheel read as a 13 degree bank, and pushed a car away from every pavement
+   * it was parked along.
    */
   const groundNormalAt = (x: number, z: number, maxHeight: number): THREE.Vector3 => {
     const step = 0.35;
-    const dy = groundHeightAt(x + step, z, maxHeight) - groundHeightAt(x - step, z, maxHeight);
-    const dz = groundHeightAt(x, z + step, maxHeight) - groundHeightAt(x, z - step, maxHeight);
-    return _normal.set(-dy / (2 * step), 1, -dz / (2 * step)).normalize();
+    const here = groundHeightAt(x, z, maxHeight);
+    const slopeX = slopeOver(groundHeightAt(x + step, z, maxHeight) - here, here - groundHeightAt(x - step, z, maxHeight));
+    const slopeZ = slopeOver(groundHeightAt(x, z + step, maxHeight) - here, here - groundHeightAt(x, z - step, maxHeight));
+    return _normal.set(-slopeX / step, 1, -slopeZ / step).normalize();
   };
 
   /**

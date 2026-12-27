@@ -26,9 +26,10 @@ a `logs/` entry.
   decides which stands. Only the lamps walk in an order of the roads' own geometry, so a
   restream can still swap which of two such stands at a tile seam.
 - Audio: there is none at all.
-- Roads contribute no kerbs and no camber to the physics ground profile; the ground the
-  simulation stands on is the landuse extrusion, plus a `RoadElevationProfile` wherever
-  grade separation reaches (decks, the roads they clear, and the approach ramps between).
+- The ground the simulation stands on is the terrain, the streets and pavements as drawn on it
+  (`streetFooting.ts`, since 2026-12-27), and a `RoadElevationProfile` wherever grade
+  separation reaches (decks, the roads they clear, and the approach ramps between). A
+  railway's gravel bed is not in it: a body on the track stands about 12 cm down in it.
 - Footpath underpasses have no cut/portal geometry; road tunnels do since 2026-11-17 (see
   [tunnels and rails](tunnels-and-rails.md)). Bridge decks stand on piers now (2026-10-17,
   `bridgePiers.ts`).

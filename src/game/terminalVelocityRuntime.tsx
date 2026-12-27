@@ -3165,10 +3165,15 @@ function WorldScene({
     // tube the roof a body under it does not stand on (composeGroundHeight).
     physics.setGroundHeight((x, z, maxHeight = Infinity) => {
       const terrain = terrainHeightAtXZIndexed(x, z, terrainIndexRef.current);
+      // What a street and its pavement add to the terrain they are laid on (streetFooting.ts).
+      const rise = world.groundRiseAt(x, z);
       const profiles = world.getRoadElevationProfiles();
-      if (profiles.size === 0) return terrain;
+      if (profiles.size === 0) return terrain + rise;
       const roadHeight = roadElevationAtPoint(x, z, profiles, 0, maxHeight);
-      return composeGroundHeight(terrain, roadHeight, world.getTunnelFootprints()?.at(x, z) ?? null, maxHeight);
+      // A deck's own pavement stands a kerb over its road.
+      const paving = world.deckPavementAt(x, z, maxHeight);
+      const stoodOn = paving !== null && (roadHeight === null || paving > roadHeight) ? paving : roadHeight;
+      return composeGroundHeight(terrain, stoodOn, world.getTunnelFootprints()?.at(x, z) ?? null, maxHeight, rise);
     });
     physicsRef.current = physics;
 
@@ -3980,7 +3985,9 @@ function WorldScene({
      */
     const regroundAfter = (previous: TerrainIndex) => {
       const before = (x: number, z: number) => terrainHeightAtXZIndexed(x, z, previous);
-      physicsRef.current?.regroundBodies(before);
+      // A body on a street stood on the asphalt, not on the terrain: measured from the terrain,
+      // every one was lifted by the street's own rise each time a snapshot came in.
+      physicsRef.current?.regroundBodies((x, z) => before(x, z) + world.groundRiseAt(x, z));
       const next = terrainIndexRef.current;
       if (tireTracksRef.current?.mesh.visible) {
         trackGroundsRef.current.push({
@@ -3993,7 +4000,8 @@ function WorldScene({
       const reground = (object: THREE.Object3D) => {
         const { x, z } = object.position;
         const after = terrainHeightAtXZIndexed(x, z, terrainIndexRef.current);
-        object.position.y = regroundFeetY(object.position.y, before(x, z), after, (feetY) => settleOnSurface(x, z, feetY).y);
+        const rise = world.groundRiseAt(x, z);
+        object.position.y = regroundFeetY(object.position.y, before(x, z) + rise, after + rise, (feetY) => settleOnSurface(x, z, feetY).y);
       };
       if (controlRef.current.mode === 'foot' && !insideBusRef.current) reground(person);
       else if (controlRef.current.mode === 'blob') reground(blob);
