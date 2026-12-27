@@ -3250,11 +3250,7 @@ function WorldScene({
     };
 
     const propLayer = createPropLayer(physics, {
-      onBreak: (propId, kind) => {
-        if (kind === 'street-light' || kind === 'no-sign' || kind === 'traffic-signal') {
-          worldRef.current?.extinguishProp(propId);
-        }
-      },
+      onBreak: (propId) => worldRef.current?.propKnockedOver(propId),
     });
     propLayerRef.current = propLayer;
 

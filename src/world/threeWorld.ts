@@ -103,7 +103,7 @@ import {
   type TrafficSignal,
 } from '@/world/roads/trafficLights';
 import { createTrafficLights, type TrafficLightBatch } from '@/world/roads/trafficLightMeshes';
-import { createFootShade, createFootShadeMaterial, planPropShade, setFootShadeReach, type FootedProp, type FootPatch } from '@/world/props/footShade';
+import { createFootShade, createFootShadeMaterial, planPropShade, setFootShadeReach, type FootedProp, type FootPatch, type FootShade } from '@/world/props/footShade';
 import { createMastShadows, planMastShadows, type MastShadowBatch } from '@/world/props/mastShadows';
 import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
@@ -896,9 +896,9 @@ export interface ThreeWorld {
   getNoSignBoards(): readonly NoSignPlacement[];
   /** The committed build's vehicle signal heads still standing, which share them too. */
   getTrafficSignals(): readonly TrafficSignal[];
-  /** Turns off every light channel of a knocked-over street lamp, ad board, or traffic
-   * signal and remembers it across future street rebuilds. */
-  extinguishProp(propId: string): void;
+  /** For whatever is knocked over: takes the shade from under it and turns off every light
+   * channel of a street lamp, ad board, or traffic signal. Remembered across street rebuilds. */
+  propKnockedOver(propId: string): void;
   getBridgeColliders(): readonly BridgeCollider[];
   /**
    * The committed build's `RoadElevationProfile` per road id — see backlog item 8. This
@@ -1527,6 +1527,8 @@ interface StreetBuild {
   treeCells: Map<number, PropCell<TreePlacement>> | null;
   /** The root shade and the undergrowth, which nearTrees draws from. */
   atTheRoots: THREE.InstancedMesh[];
+  /** The shade under whatever else stands on the ground (footShade.ts), but the held cars. */
+  footShade: FootShade | null;
   /** The scattered trees that gave way to what this layer placed (treeKey). */
   clearedTrees: Set<number>;
   /** The surfaces build's (StreetContext.farTreeCells). */
@@ -1551,7 +1553,7 @@ interface StreetBuild {
   boards: NoSignPlacement[];
   /** Every "no" board it placed, the dark ones too: where the next layer stands them again. */
   standingBoards: NoSignPlacement[];
-  /** Every lamp id this build placed, broken or not: what extinguishProp recognises as a lamp. */
+  /** Every lamp id this build placed, broken or not: what propKnockedOver recognises as a lamp. */
   lampIds: Set<string>;
   /** Maps stable prop id to batch instance index so broken lights can be extinguished in place. */
   boardIndexById: Map<string, number>;
@@ -1586,6 +1588,9 @@ const FAR_ARRIVAL_STEP = 0.1;
 /** Whether the woods have bushes between their trunks (undergrowthAt). Off for now: leonel's
  * call, 2026-12-27. */
 const WOODS_HAVE_BUSHES: boolean = false;
+/** Whether trees have a soft dark patch at their roots (createRootShadeInstances), which in a
+ * wood is their only shadow. Off: leonel's call, 2026-12-27. */
+const TREES_HAVE_ROOT_SHADE: boolean = false;
 /** What a wood's colour is taken down by: the shade of its own canopy, which no tree there
  * casts one by one past the shadow map's reach, and what the gaps between trunks show. */
 const CANOPY_SHADE = 0.88;
@@ -1635,6 +1640,7 @@ const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number
     lampCells: null,
     treeCells: null,
     atTheRoots: [],
+    footShade: null,
     clearedTrees: new Set(),
     farTreeCells: new Map(),
     busStops: null,
@@ -1987,9 +1993,9 @@ export function createThreeWorld(
   let lampIds: ReadonlySet<string> = new Set();
   let boardIndexById = new Map<string, number>();
   let signalIndexById = new Map<string, number>();
-  /** Prop ids of street lights, ad boards, and traffic signals knocked over this session,
-   * kept across street rebuilds so broken props never pop back on. */
-  const brokenLightIds = new Set<string>();
+  /** Ids of the props knocked over this session, kept across street rebuilds so that no lamp
+   * comes back on and no shade back under where one stood. */
+  const knockedOver = new Set<string>();
   let bridgeColliders: BridgeCollider[] = [];
   /** The committed build's flights of steps, stood on like the doorsteps. */
   let stairs: StairFooting | null = null;
@@ -2053,7 +2059,7 @@ export function createThreeWorld(
     build: (lamps) => {
       const batch = createStreetLightInstances(lamps, effective.cinematicMaterials, lampMaterials);
       lamps.forEach((lamp, index) => {
-        if (lamp.id && brokenLightIds.has(lamp.id)) batch.setLit(index, false);
+        if (lamp.id && knockedOver.has(lamp.id)) batch.setLit(index, false);
       });
       if (sceneLighting) batch.setNight(sceneLighting.nightFactor);
       batch.setTime(animationTime);
@@ -2105,6 +2111,7 @@ export function createThreeWorld(
   };
   /** The live street layer's root shade and undergrowth, hidden as the cells are. */
   let atTheRoots: THREE.InstancedMesh[] = [];
+  let footShade: FootShade | null = null;
   const nearTreeSources = () => [...treeCells.batches()].flatMap(({ group }) => instancedMeshesIn(group)).concat(atTheRoots);
   /** The trees past the near ones' edge, out to the haze: kept, not drawn, as the near ones
    * are (farTrees.ts draws the ones in view out of them). Nothing collides with them, and
@@ -2834,8 +2841,10 @@ export function createThreeWorld(
     lampLight = null;
   };
 
-  /** Turns off every active light channel owned by `propId` on the committed street layer. */
-  const applyExtinguishToLive = (propId: string) => {
+  /** Turns off every active light channel owned by `propId` on the committed street layer, and
+   * takes the shade from its foot. */
+  const applyKnockedOver = (propId: string) => {
+    footShade?.lift(propId);
     if (lampIds.has(propId)) {
       // Its cell may not be built yet; one built later switches it off itself.
       const lamp = lampCells.find(propId);
@@ -2910,6 +2919,7 @@ export function createThreeWorld(
         + `tree cells: ${trees.kept} kept, ${trees.queued} to build, ${trees.dropped} dropped`);
     }
     atTheRoots = street.atTheRoots;
+    footShade = street.footShade;
     clearedTrees = street.clearedTrees;
     treesTaken.revision += 1;
     treeCrowns = street.treeCrowns;
@@ -2923,7 +2933,7 @@ export function createThreeWorld(
     signalIndexById = street.signalIndexById;
     lampLight = street.lampLight;
     // Replay anything knocked over while this street build was staged in the background.
-    for (const id of brokenLightIds) applyExtinguishToLive(id);
+    for (const id of knockedOver) applyKnockedOver(id);
     builtCounts = { ...builtCounts, objects: street.objects };
     streetFrom = street.from;
     streetAt = street.anchor;
@@ -2946,8 +2956,8 @@ export function createThreeWorld(
     const cars = parkedCarProps(group, street.heldCars, street.anchor.x, street.anchor.z);
     const shade = createFootShade(street.heldCarShade, footShadeMaterial, street.anchor.x, street.anchor.z);
     if (shade) {
-      fixTransforms(shade);
-      street.target.add(shade);
+      fixTransforms(shade.mesh);
+      street.target.add(shade.mesh);
     }
     streetProps = streetProps.concat(cars);
     cellPropsVersion = -1;
@@ -5777,11 +5787,11 @@ export function createThreeWorld(
         const grounded = standOnGround(allSignals, streetGroundAt).map((signal) => ({ ...signal, id: signalIdOf(signal) }));
         for (const head of grounded) occupancy.occupy(head.x, head.z, SIGNAL_FOOTPRINT, 'signal', { top: SIGNAL_TOP });
         street.trafficLights = createTrafficLights(grounded);
-        street.signals = brokenLightIds.size ? grounded.filter((head) => !brokenLightIds.has(head.id)) : grounded;
+        street.signals = knockedOver.size ? grounded.filter((head) => !knockedOver.has(head.id)) : grounded;
         applyLodFade(street.trafficLights.group, propLodFade);
         grounded.forEach((head, index) => {
           street.signalIndexById.set(head.id, index);
-          if (brokenLightIds.has(head.id)) street.trafficLights?.setLit(index, false);
+          if (knockedOver.has(head.id)) street.trafficLights?.setLit(index, false);
         });
         target.add(street.trafficLights.group);
         street.props.push(...trafficSignalProps(street.trafficLights.group, grounded, atX, atZ));
@@ -5858,7 +5868,7 @@ export function createThreeWorld(
       layer.commit(keptLights);
       const lights = keptLights.map((lamp) => ({ ...lamp, id: lampIdOf(lamp) }));
       placedLamps = lights;
-      street.lamps = brokenLightIds.size ? lights.filter((lamp) => !brokenLightIds.has(lamp.id)) : lights;
+      street.lamps = knockedOver.size ? lights.filter((lamp) => !knockedOver.has(lamp.id)) : lights;
       for (const lamp of lights) street.lampIds.add(lamp.id);
       if (lights.length) {
         yield;
@@ -5987,12 +5997,12 @@ export function createThreeWorld(
         const grounded = standOnGround(signs, streetGroundAt).map((sign) => ({ ...sign, id: boardIdOf(sign) }));
         placedNoSigns = grounded;
         street.standingBoards = signs;
-        street.boards = brokenLightIds.size ? grounded.filter((sign) => !brokenLightIds.has(sign.id)) : grounded;
+        street.boards = knockedOver.size ? grounded.filter((sign) => !knockedOver.has(sign.id)) : grounded;
         street.noSigns = createNoSigns(grounded);
         applyLodFade(street.noSigns.group, propLodFade);
         grounded.forEach((sign, index) => {
           street.boardIndexById.set(sign.id, index);
-          if (brokenLightIds.has(sign.id)) street.noSigns?.setLit(index, false);
+          if (knockedOver.has(sign.id)) street.noSigns?.setLit(index, false);
         });
         target.add(street.noSigns.group);
         street.props.push(...noSignProps(street.noSigns.group, grounded, atX, atZ));
@@ -6013,9 +6023,9 @@ export function createThreeWorld(
         if (occupancy.treeStandsClear(tree)) trees.push(tree);
         else street.clearedTrees.add(treeKey(tree.x, tree.z));
       }
-      // The shade at the roots: only where it is drawn before the next street layer, and one
-      // draw for all of it rather than one a cell.
-      const rooted = trees.filter((tree) => (tree.x - atX) ** 2 + (tree.z - atZ) ** 2 <= propReachSq);
+      // The shade at the roots and the bushes: only where they are drawn before the next street
+      // layer, and one draw for all of either rather than one a cell.
+      const rooted = !TREES_HAVE_ROOT_SHADE && !WOODS_HAVE_BUSHES ? [] : trees.filter((tree) => (tree.x - atX) ** 2 + (tree.z - atZ) ** 2 <= propReachSq);
       for (let index = 0; index < rooted.length; index += 1) {
         if (index % SLOPES_PER_YIELD === 0) yield;
         const tree = rooted[index];
@@ -6028,7 +6038,7 @@ export function createThreeWorld(
         tree.undergrowth = undergrowthAt(tree, (x, z, radius) => isPavementClear(x, z, context.pavedWays, radius + BUSH_ROAD_CLEARANCE, data.buildings)
           && !isInAnyWater(x, z, data.water) && !(context.keepOut?.contains(x, z) ?? false) && !(context.onTrack?.(x, z) ?? false));
       }
-      for (const wood of [false, true]) {
+      for (const wood of TREES_HAVE_ROOT_SHADE ? [false, true] : []) {
         const alike = rooted.filter((tree) => Boolean(tree.stand) === wood);
         if (alike.length) street.atTheRoots.push(createRootShadeInstances(alike, wood ? treeMaterials.woodShade : treeMaterials.roots, wood));
       }
@@ -6086,18 +6096,18 @@ export function createThreeWorld(
       const footed: FootedProp[] = street.props.concat();
       for (const lamp of placedLamps) {
         footed.push({
-          kind: 'street-light', position: new THREE.Vector3(lamp.x, lamp.y, lamp.z), yaw: lamp.yaw,
+          id: lamp.id ?? '', kind: 'street-light', position: new THREE.Vector3(lamp.x, lamp.y, lamp.z), yaw: lamp.yaw,
           colliders: streetLightColliders(LAMP_SHAPES[lamp.style].poleHeight),
         });
       }
       const near = footed.filter(({ position }) => (position.x - atX) ** 2 + (position.z - atZ) ** 2 <= propReachSq);
       const patches = planPropShade(near, streetGroundAt);
       street.heldCarShade = planPropShade(street.heldCars.map((car) => ({
-        kind: 'fountain', position: new THREE.Vector3(car.x, car.y, car.z), yaw: -car.yaw, colliders: parkedCarColliders(),
+        id: car.id, kind: 'fountain', position: new THREE.Vector3(car.x, car.y, car.z), yaw: -car.yaw, colliders: parkedCarColliders(),
       })), streetGroundAt);
       yield;
-      const shade = createFootShade(patches, footShadeMaterial, atX, atZ);
-      if (shade) target.add(shade);
+      street.footShade = createFootShade(patches, footShadeMaterial, atX, atZ);
+      if (street.footShade) target.add(street.footShade.mesh);
     }
     // Last, because it bakes what every stage above placed: the lamps' pools, plus the
     // shelters' tubes and the neon spill where those were built. With the Lamp light setting
@@ -7079,10 +7089,10 @@ export function createThreeWorld(
     getStreetLamps: () => streetLamps,
     getTrafficSignals: () => streetSignals,
     getNoSignBoards: () => streetBoards,
-    extinguishProp(propId) {
-      if (brokenLightIds.has(propId)) return;
-      brokenLightIds.add(propId);
-      applyExtinguishToLive(propId);
+    propKnockedOver(propId) {
+      if (knockedOver.has(propId)) return;
+      knockedOver.add(propId);
+      applyKnockedOver(propId);
     },
     doorstepSurfaceAt(x, z, feetY) {
       const tread = facadeRenderer.doorstepTreadAt(x, z);
@@ -7141,7 +7151,7 @@ export function createThreeWorld(
       }
       revealFade.dispose();
       queuedData = null;
-      brokenLightIds.clear();
+      knockedOver.clear();
       scheduler.cancel();
       sidewalksAhead?.job?.return();
       sidewalksAhead = null;
