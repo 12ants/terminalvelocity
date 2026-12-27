@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { crossingIslandFor, ISLAND_GAP, ISLAND_LENGTH, refugesOf, type CrossingPlace } from '@/world/roads/crossingIslands';
+import { crossingIslandFor, ISLAND_GAP, ISLAND_LENGTH, ISLAND_WIDTH, refugesOf, type CrossingPlace } from '@/world/roads/crossingIslands';
 import { planCrossingSignalsJob, trafficSignalsOn } from '@/world/roads/crossingSignals';
 import { findRouteSignalStops } from '@/world/roads/trafficLights';
 import type { WorldRoad } from '@/world/types';
