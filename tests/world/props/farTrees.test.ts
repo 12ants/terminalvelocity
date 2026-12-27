@@ -85,41 +85,15 @@ describe('the far trees', () => {
     expect(placesOf(fading)).toEqual([130]);
   });
 
-  it('adds trees that have just come in, each frame, to those already drawn', () => {
+  it('leaves out a whole cell that is out of view, and draws it once turned to', () => {
     const trees = createFarTrees();
-    const { watch, view } = lookAlong(1);
-    const [here, there] = [cell([200, -210, 220, 230]), cell([300, 310])];
-    here.count = 1;
-    there.count = 1;
-    const update = () => trees.update([here, there], watch, view, 0, 0, 100, NEAR);
-    update();
-    const drawn = trees.group.children[0] as THREE.InstancedMesh;
-    expect(placesOf(drawn)).toEqual([200, 300]);
-    // As the renderer does once it has sent them.
-    drawn.instanceMatrix.clearUpdateRanges();
-    here.count = 3;
-    expect(update()).toBe(true);
-    expect(placesOf(drawn)).toEqual([200, 220, 300]);
-    // Only the new one is sent.
-    expect(drawn.instanceMatrix.updateRanges).toEqual([{ start: 32, count: 16 }]);
-    here.count = 4;
-    there.count = 2;
-    update();
-    expect(placesOf(drawn)).toEqual([200, 220, 230, 300, 310]);
-    expect(update()).toBe(false);
-  });
-
-  it('dissolves a tree that comes in on the edge all the same', () => {
-    const trees = createFarTrees();
-    const { watch, view } = lookAlong(1);
-    const park = cell([60, 130]);
-    park.count = 1;
-    trees.update([park], watch, view, 0, 0, 100, taking([130]));
-    park.count = 2;
-    trees.update([park], watch, view, 0, 0, 100, taking([130]));
-    const [whole, fading] = trees.group.children as THREE.InstancedMesh[];
-    expect(placesOf(whole)).toEqual([60]);
-    expect(placesOf(fading)).toEqual([130]);
+    const behind = cell([-200, -210]);
+    const ahead = lookAlong(1);
+    trees.update([cell([200]), behind], ahead.watch, ahead.view, 0, 0, 100, NEAR);
+    expect(placesOf(trees.group.children[0] as THREE.InstancedMesh)).toEqual([200]);
+    const back = lookAlong(-1);
+    trees.update([behind], back.watch, back.view, 0, 0, 100, NEAR);
+    expect(placesOf(trees.group.children[0] as THREE.InstancedMesh)).toEqual([-210, -200]);
   });
 
   it('thins a wood with distance, the rest as much wider, and never a tree outside one', () => {

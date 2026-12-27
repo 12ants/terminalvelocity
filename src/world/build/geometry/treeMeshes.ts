@@ -771,7 +771,7 @@ function placeSimpleTrees(mesh: THREE.InstancedMesh, trees: readonly TreePlaceme
 }
 
 /** Which of a wood's trees are left out first with distance (FAR_TREE_RANKS_KEY). */
-export const farRankOf = (tree: TreePlacement): number => (tree.stand ? treeHash(tree.tint, tree.yaw, 11) : 0);
+const farRankOf = (tree: TreePlacement): number => (tree.stand ? treeHash(tree.tint, tree.yaw, 11) : 0);
 
 const modelledFar = new Map<FarShape, THREE.BufferGeometry>();
 

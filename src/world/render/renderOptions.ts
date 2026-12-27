@@ -437,11 +437,16 @@ export function saveRenderOptions(storage: Pick<Storage, 'setItem'>, options: Re
  * Performance's skyline is short of the others' because the fog is tied to it
  * (fogDensityFor) and the fog is what culls the ground (fogCull.ts): over real elevation the
  * ground, landuse and roads in view are most of a frame's vertices, and each 100 m the fog
- * comes in drops a band of them out of every frame. */
+ * comes in drops a band of them out of every frame.
+ *
+ * The trees are spent nearest first, so the count is how far out a wood goes before it stops
+ * short. At MIN_TREE_SCALE it fills solid forest as far as trees are planted at the usual haze
+ * (840 m, 160 a hectare). Only the ones in view are drawn (farTrees.ts), so the rest cost
+ * memory and a moment of planting, not frames. */
 export const RENDER_QUALITY = {
-  performance: { pixelRatio: 1, facadeInstances: 400, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 4_500 },
-  balanced: { pixelRatio: 1.5, facadeInstances: 14_000, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 9_000 },
-  high: { pixelRatio: 2, facadeInstances: 24_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 15_000 },
+  performance: { pixelRatio: 1, facadeInstances: 400, buildingDistance: 350, skylineDistance: 450, streetLightInstances: 160, treeInstances: 60_000 },
+  balanced: { pixelRatio: 1.5, facadeInstances: 14_000, buildingDistance: 500, skylineDistance: 1_000, streetLightInstances: 320, treeInstances: 60_000 },
+  high: { pixelRatio: 2, facadeInstances: 24_000, buildingDistance: 650, skylineDistance: 1_200, streetLightInstances: 500, treeInstances: 60_000 },
 } as const;
 
 /** The tier whose distance each ViewDistance is. */
