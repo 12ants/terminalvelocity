@@ -128,7 +128,7 @@ import { createNightLights, type NightLights } from '@/world/render/nightLights'
 import { installProgramGate, type ProgramGate } from '@/world/render/programGate';
 import { createLinkWatch, createProgramPrimer, type ProgramPrimer } from '@/world/render/programPrimer';
 import { samePostEffects } from '@/world/render/colorGrade';
-import { createPostPipeline, postPassSupported, type PostPipeline } from '@/world/render/postEffects';
+import { createPostPipeline, type PostPipeline } from '@/world/render/postEffects';
 import { worldPixelRatio, worldToneMapping } from '@/world/render/retroLook';
 import { DEFAULT_TIME_OF_DAY, HOME_SUN_PATH, lightingFrom, sceneLighting, skyState, SUN_DISTANCE, sunPathFor } from '@/world/render/timeOfDay';
 import { cloudLight } from '@/world/render/clouds';
@@ -8725,7 +8725,7 @@ function WorldScene({
     // a second instead, so the one long gap after a hidden tab is still one slow frame.
     // Not behind the loading curtain, whose frames are long for the build and hardly drawn:
     // counted, a phone began play at the lowest quality for a slowness it did not have. With
-    // automatic quality off nothing is lowered until the game nears ten frames a second.
+    // automatic quality off nothing is lowered until the game is under some twenty frames a second.
     const budget = renderBudgetRef.current;
     const budgetChanged = !behindCurtain && budget.sample(
       Math.max(0, Math.min(rawDelta, 1) - buildExtraMsRef.current / 1000),
@@ -9192,20 +9192,15 @@ function TerminalVelocityScene({
   /** The frame's pixel ratio, once WorldScene has sized it for the quality (see its
    * applyResolution); R3F's own device range until then. */
   const [canvasDpr, setCanvasDpr] = useState<number | [number, number]>([1, 2]);
-  /** Whether the canvas gets MSAA of its own. Not where the post pass can run: there the
-   * Antialiasing option is the pass's, live, and a canvas's own samples would be paid for
-   * on every frame drawn through the pass, on top of the target's. Where it cannot, the
-   * canvas's are the only antialiasing to be had, as before the option. Asked once: a
-   * context's MSAA is fixed when it is made. */
-  const [canvasAntialias] = useState(() => !postPassSupported());
-
   return (
     <>
       <Canvas
         gl={{
           // The settings the world is authored against: see rendererSetup.
           ...WORLD_RENDERER_PARAMS,
-          antialias: canvasAntialias,
+          // The Antialiasing option is the post pass's, live. A canvas's own samples are fixed
+          // when it is made, and would be paid for on every frame drawn through the pass.
+          antialias: false,
           powerPreference: 'high-performance',
         }}
         dpr={canvasDpr}

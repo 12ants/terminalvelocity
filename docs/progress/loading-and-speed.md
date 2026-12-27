@@ -93,7 +93,7 @@ Part of the [progress folder](README.md).
 - The default quality is Performance; a Balanced stored under the old default is moved onto
   it once (`RENDER_OPTIONS_REVISION` 2). Balanced and High draw as they did.
 - Performance cuts the ground on a 16 m elevation grid (8 m at the others), lights the
-  ground, landuse and pavements with Lambert, and sees 450 m (was 650 m). Changing the grid
+  ground, landuse and pavements with Lambert, and sees 380 m (was 650 m). Changing the grid
   loads the place again, as Hills does.
 - Nothing is drawn while a world loads under the curtain, and the programs a build compiles
   are finished a few at a time before the frame that first draws with them
