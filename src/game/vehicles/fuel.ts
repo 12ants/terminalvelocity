@@ -30,6 +30,7 @@ export const TANKS: Readonly<Record<FuelKind, Tank>> = {
   // Always working to stay up, so most of what it burns it burns hovering.
   helicopter: { litres: 120, idle: 0.12, throttle: 0.08 },
   airplane: { litres: 90, idle: 0.01, throttle: 0.14 },
+  boat: { litres: 60, idle: 0.006, throttle: 0.08 },
 };
 
 /** Shift burns this many times what full throttle does. */
@@ -41,9 +42,9 @@ export const LOW_FUEL_SHARE = 0.15;
 /** Faster than this, m/s, nobody is standing at the filler with a can. */
 export const REFUEL_MAX_SPEED = 2;
 
-/** What an ambient car was left with, litres, from a 0..1 roll: never full, never dry. */
-export function leftoverFuel(roll: number): number {
-  return TANKS.traffic.litres * (0.15 + Math.min(1, Math.max(0, roll)) * 0.5);
+/** What an ambient car, or a moored boat, was left with, litres, from a 0..1 roll: never full, never dry. */
+export function leftoverFuel(roll: number, kind: 'traffic' | 'boat' = 'traffic'): number {
+  return TANKS[kind].litres * (0.15 + Math.min(1, Math.max(0, roll)) * 0.5);
 }
 
 /** The tank after `dt` seconds of these controls. */

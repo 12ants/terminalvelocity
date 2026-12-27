@@ -46,6 +46,8 @@ export interface TerminalVelocityTrafficBridge {
   /** Quads of tire track laid so far, by any vehicle (tireTracks.ts). */
   tracks(): number;
   list(): TerminalVelocityTrafficCar[];
+  /** The boats moored round the player (boatField.ts). `board` takes their ids too. */
+  boats(): TerminalVelocityTrafficCar[];
   /** Stands the player at the car's door and gets in, as E would. False if it could not. */
   board(id: string): boolean;
   /** The rider against the car they are in, or null when not in a parked car. */
@@ -63,6 +65,7 @@ interface InstallTrafficDebugBridgeOptions {
   search?: string;
   count: TerminalVelocityTrafficBridge['count'];
   list: TerminalVelocityTrafficBridge['list'];
+  boats?: TerminalVelocityTrafficBridge['boats'];
   tracks?: TerminalVelocityTrafficBridge['tracks'];
   board?: TerminalVelocityTrafficBridge['board'];
   riderFit?: TerminalVelocityTrafficBridge['riderFit'];
@@ -74,6 +77,7 @@ export function installTrafficDebugBridge({
   search = target.location.search,
   count,
   list,
+  boats = () => [],
   tracks = () => 0,
   board = () => false,
   riderFit = () => null,
@@ -84,6 +88,7 @@ export function installTrafficDebugBridge({
     count: () => count(),
     tracks: () => tracks(),
     list: () => list(),
+    boats: () => boats(),
     board: (id) => board(id),
     riderFit: () => riderFit(),
   };

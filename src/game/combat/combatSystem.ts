@@ -33,9 +33,10 @@ import type { ItemStack } from '@/game/inventory/inventory';
 import { createCombatModels, type CombatModels } from './combatModels';
 import {
   addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY, ENEMY_SPECS, isAlive, pickSpawnKind,
-  pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type Enemy, type EnemyDirector, type EnemyKind,
+  endNight, pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type Enemy, type EnemyDirector, type EnemyKind,
   type EnemyWorld,
 } from './enemies';
+import { isNightKind, NIGHT, pickNightKind, type Haunt } from './haunts';
 import {
   createDamageLedger, createPlayerHealth, hurtPlayer, PLAYER_HEALTH, PROP_HEALTH, stepPlayerHealth, VEHICLE_HEALTH,
   type DamageLedger, type PlayerHealth,
@@ -59,6 +60,8 @@ export interface CombatWorld {
   groundAt(x: number, z: number, maxHeight?: number): number;
   /** Whether an enemy may be put here: dry ground, not open water. */
   canSpawnAt(x: number, z: number): boolean;
+  /** What kind of place this is after dark (haunts.ts), if any. */
+  hauntAt?(x: number, z: number): Haunt | null;
   vehicles(): readonly CombatVehicle[];
   /** Burns a vehicle out (gtaVehicles.ts's wreckGtaVehicle). */
   wreck(vehicle: CombatVehicle): void;
@@ -103,6 +106,9 @@ export interface CombatTickInput {
   /** Which way a shot goes: the walker's facing, squared up to the view. */
   aimYaw: number;
   aimPitch: number;
+  /** Which way the view looks, which a stalker minds: what it hides from is being seen on
+   * the screen, not the walker's nose. Absent is the aim's. */
+  viewYaw?: number;
   /** The walker's own body, which its own shots pass through. */
   walkerBody: RigidBody | null;
   /** On horseback: the shot leaves from higher up, the crowbar is swung down past the
@@ -114,6 +120,8 @@ export interface CombatTickInput {
   armed: boolean;
   trigger: boolean;
   enemiesOn: boolean;
+  /** 0 by day to 1 at night (timeOfDay.ts's nightFactor). Absent is day. */
+  night?: number;
   random: () => number;
 }
 
@@ -220,6 +228,11 @@ const NOTHING_PICKED: readonly ItemStack[] = [];
 /** Chance a box leaves ammunition where it dies, and of that being rounds over shells. */
 const DROP_CHANCE = 0.35;
 const DROP_ROUNDS_SHARE = 0.6;
+/** Seconds before a place with all it may hold is asked again. */
+const FULL_HAUNT_WAIT = 1;
+/** A zombie near enough to be heard, metres, and the seconds between one groan and the next. */
+const GROAN_RANGE = 18;
+const GROAN_EVERY: readonly [number, number] = [4, 9];
 /** Seconds ammunition lies before it is gone, and how many lie at once. */
 const PICKUP_SECONDS = 60;
 const MAX_PICKUPS = 16;
@@ -273,10 +286,9 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     body.type = 'dynamic';
     return body;
   };
-  const probes: Record<EnemyKind, RigidBody> = {
-    box: makeProbe('box', ENEMY_SPECS.box.radius),
-    bearman: makeProbe('bearman', ENEMY_SPECS.bearman.radius),
-  };
+  const probes = Object.fromEntries(Object.entries(ENEMY_SPECS).map(
+    ([kind, spec]) => [kind, makeProbe(kind as EnemyKind, spec.radius)],
+  )) as Record<EnemyKind, RigidBody>;
   const contacts: Manifold[] = [];
   const heard = new Set<CombatSound>();
   const pendingSounds = new Set<CombatSound>();
@@ -288,7 +300,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     const killed = damageEnemy(director, enemy, damage, dirX, dirZ, knockback, now);
     heard.add(killed ? 'kill' : 'hit');
     if (killed && random() < DROP_CHANCE) {
-      const stacks: ItemStack[] = random() < DROP_ROUNDS_SHARE
+      const stacks: ItemStack[] = enemy.kind === 'wolf' ? [{ item: 'meat', count: 1 }] : random() < DROP_ROUNDS_SHARE
         ? [{ item: 'pistol-rounds', count: 6 + Math.floor(random() * 7) }]
         : [{ item: 'shotgun-shells', count: 4 + Math.floor(random() * 5) }];
       pickups.push({ x: enemy.x, y: enemy.y, z: enemy.z, stacks, droppedAt: now, refused: false });
@@ -411,6 +423,27 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     if (roof && roof.point.y > y + spec.height) return false;
     const settled = resolve(y, x, z, spec.radius);
     return Math.hypot(settled.x - x, settled.z - z) < SPAWN_CLEARANCE_SLOP;
+  };
+
+  /** Stalkers and wolves heard already on this rush of theirs, by id. */
+  const rushing = new Set<number>();
+  let nextGroanAt = 0;
+  /** The voices of the night, each as it starts for the walker, and a groan now and then. */
+  const listen = ({ position }: CombatTickInput, now: number) => {
+    let groaner = false;
+    for (const enemy of director.enemies) {
+      if (!isNightKind(enemy.kind)) continue;
+      const alive = isAlive(enemy);
+      if (enemy.kind === 'zombie') {
+        groaner ||= alive && Math.hypot(enemy.x - position.x, enemy.z - position.z) < GROAN_RANGE;
+      } else if (alive && enemy.mood === 'rush') {
+        if (!rushing.has(enemy.id)) heard.add(enemy.kind === 'wolf' ? 'growl' : 'shriek');
+        rushing.add(enemy.id);
+      } else rushing.delete(enemy.id);
+    }
+    if (!groaner || now < nextGroanAt) return;
+    heard.add('groan');
+    nextGroanAt = now + GROAN_EVERY[0] + random() * (GROAN_EVERY[1] - GROAN_EVERY[0]);
   };
 
   const origin = new THREE.Vector3();
@@ -760,21 +793,28 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
       } else {
         if (input.onFoot && wantsSpawn(director, now)) {
           const point = spawnPointAround(input.position.x, input.position.z, input.random);
-          const kind = pickSpawnKind(director, input.random);
+          const haunt = (input.night ?? 0) >= NIGHT.comes ? world.hauntAt?.(point.x, point.z) ?? null : null;
+          const kind = haunt ? pickNightKind(director, haunt, input.random) : pickSpawnKind(director, input.random);
+          // Nobody else fills up a haunt that has all it may hold.
+          if (kind === null) director.nextSpawnAt = now + FULL_HAUNT_WAIT;
           // Open water and the inside of a building are no place for an enemy. Tried again
           // next tick rather than looped here: a walker on a jetty has water most of the
           // way round, and one in an alley walls.
-          const groundY = world.groundAt(point.x, point.z);
-          if (world.canSpawnAt(point.x, point.z) && inTheOpen(point.x, groundY, point.z, kind)) {
-            addEnemy(director, point.x, groundY, point.z, input.position.x, input.position.z, now, kind);
+          else if (world.canSpawnAt(point.x, point.z)) {
+            const groundY = world.groundAt(point.x, point.z);
+            if (inTheOpen(point.x, groundY, point.z, kind)) {
+              addEnemy(director, point.x, groundY, point.z, input.position.x, input.position.z, now, kind);
+            }
           }
         }
         // Checked before stepEnemies so a fast car that moved into an enemy during the last
         // physics tick runs it over instead of the character controller pushing it clear first.
         runOver(now);
+        if ((input.night ?? 0) < NIGHT.goes) endNight(director, now);
         const damage = stepEnemies(director, {
-          x: input.position.x, y: input.position.y, z: input.position.z, radius: input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS,
+          x: input.position.x, y: input.position.y, z: input.position.z, radius: input.mounted ? MOUNTED_RADIUS : WALKER_RADIUS, facing: input.viewYaw ?? input.aimYaw,
         }, now, dt, enemyWorld);
+        listen(input, now);
         if (input.onFoot && damage > 0) {
           if (hurtPlayer(health, damage, now)) {
             downed = true;

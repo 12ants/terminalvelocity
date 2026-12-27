@@ -4,6 +4,8 @@ Scripted content, interaction, audio and the ground physics stands on. Part of t
 [backlog](README.md); anything finished moves to [`progress/`](../progress/README.md) and gets
 a `logs/` entry.
 
+- The bus driver sends the player to Kaknästornet for a GPS, and there is none there yet: it
+  needs a shop, the GPS as an item with something to do, and a beat for arriving.
 - The opening ride is the only scripted content. Timetabled services, or a second route,
   would make the bus system feel like a network rather than a one-off.
 - Bus shelters are scenery. `busRouting.ts` has no stop list, so the bus drives past its

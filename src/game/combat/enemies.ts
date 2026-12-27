@@ -1,6 +1,7 @@
 /**
  * The enemies: red boxes and heavy axe-wielding bearmen that turn up out of sight round
- * the walker and close in on it.
+ * the walker and close in on it; and at night, in the places haunts.ts names, zombies,
+ * stalkers and wolves instead, whose ways are nightMinds.ts's.
  *
  * Rudimentary on purpose. An enemy has no pathfinding: it heads straight for the walker
  * and slides along whatever is in the way, through the same character controller the
@@ -11,7 +12,9 @@
  * so it is tested without a scene or a physics world.
  */
 
-export type EnemyKind = 'box' | 'bearman';
+import { afterHitting, afterHurt, thinkAtNight, type EnemyMood } from './nightMinds';
+
+export type EnemyKind = 'box' | 'bearman' | 'zombie' | 'stalker' | 'wolf';
 
 export type EnemyMoveState = 'idle' | 'walk' | 'sprint';
 
@@ -83,6 +86,59 @@ export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
     contactHeight: 2.2,
     knockbackScale: 0.4,
     separation: 1.35,
+  },
+  // The speeds of the last three are their minds' (nightMinds.ts); these say which stride
+  // is a walk and which a run.
+  zombie: {
+    radius: 0.42,
+    height: 1.75,
+    hitCenterY: 1,
+    hitRadius: 0.68,
+    maxHp: 90,
+    speed: 1.5,
+    sprintSpeed: 2.6,
+    sprintRange: 0,
+    turnRate: 2.2,
+    contactGap: 0.45,
+    contactDamage: 14,
+    attackInterval: 1.4,
+    contactHeight: 1.8,
+    knockbackScale: 0.7,
+    separation: 0.95,
+  },
+  stalker: {
+    radius: 0.4,
+    height: 2.3,
+    hitCenterY: 1.2,
+    hitRadius: 0.78,
+    maxHp: 80,
+    speed: 3.4,
+    sprintSpeed: 7,
+    sprintRange: 0,
+    turnRate: 7,
+    contactGap: 0.6,
+    contactDamage: 28,
+    attackInterval: 1,
+    contactHeight: 2.2,
+    knockbackScale: 0.8,
+    separation: 1.4,
+  },
+  wolf: {
+    radius: 0.4,
+    height: 0.95,
+    hitCenterY: 0.6,
+    hitRadius: 0.62,
+    maxHp: 55,
+    speed: 1.4,
+    sprintSpeed: 7,
+    sprintRange: 0,
+    turnRate: 5,
+    contactGap: 0.5,
+    contactDamage: 10,
+    attackInterval: 1,
+    contactHeight: 1.5,
+    knockbackScale: 1,
+    separation: 1.5,
   },
 };
 
@@ -159,6 +215,15 @@ export interface Enemy {
   detourStartedAt: number;
   /** +1 turns left of the walker's bearing, -1 right. */
   detourSide: 1 | -1;
+  /** Metres walked, for its stride to be drawn from. */
+  walked: number;
+  /** The rest is nightMinds.ts's; a box and a bearman only ever hunt. */
+  mood: EnemyMood;
+  moodUntil: number;
+  /** Seconds a stalker has been stared at since it last did anything about it. */
+  watched: number;
+  roamHeading: number;
+  choices: number;
 }
 
 /** What an enemy needs of the world to move through it. */
@@ -176,6 +241,8 @@ export interface EnemyTarget {
   z: number;
   /** Horizontal radius of the target's own body. */
   radius: number;
+  /** Which way it looks, which a stalker minds. */
+  facing?: number;
 }
 
 export interface EnemyDirector {
@@ -201,7 +268,7 @@ export function aliveCount(director: EnemyDirector): number {
   return count;
 }
 
-function aliveCountByKind(director: EnemyDirector, kind: EnemyKind): number {
+export function aliveCountByKind(director: EnemyDirector, kind: EnemyKind): number {
   let count = 0;
   for (const enemy of director.enemies) if (isAlive(enemy) && enemy.kind === kind) count += 1;
   return count;
@@ -240,13 +307,14 @@ export function addEnemy(
   kind: EnemyKind = 'box',
 ): Enemy {
   const spec = ENEMY_SPECS[kind];
+  const heading = Math.atan2(faceX - x, faceZ - z);
   const enemy: Enemy = {
     id: director.nextId,
     kind,
     x,
     y,
     z,
-    heading: Math.atan2(faceX - x, faceZ - z),
+    heading,
     hp: spec.maxHp,
     maxHp: spec.maxHp,
     moveState: 'walk',
@@ -260,6 +328,12 @@ export function addEnemy(
     detourStartedAt: Number.NEGATIVE_INFINITY,
     // Alternating by id, so two enemies stopped by the same wall go round it both ways.
     detourSide: director.nextId % 2 === 0 ? 1 : -1,
+    walked: 0,
+    mood: kind === 'wolf' ? 'roam' : kind === 'stalker' ? 'stalk' : 'hunt',
+    moodUntil: now,
+    watched: 0,
+    roamHeading: heading,
+    choices: 0,
   };
   director.nextId += 1;
   director.enemies.push(enemy);
@@ -290,7 +364,10 @@ export function damageEnemy(
     enemy.knockX += (dirX / length) * scaled;
     enemy.knockZ += (dirZ / length) * scaled;
   }
-  if (enemy.hp > 0) return false;
+  if (enemy.hp > 0) {
+    afterHurt(enemy, now);
+    return false;
+  }
   enemy.diedAt = now;
   director.kills += 1;
   return true;
@@ -319,17 +396,19 @@ export function stepEnemies(
     const dz = target.z - enemy.z;
     const distance = Math.hypot(dx, dz);
 
+    const bearing = Math.atan2(dx, dz);
+    const intent = enemy.kind === 'box' || enemy.kind === 'bearman' ? null : thinkAtNight(enemy, target, bearing, distance, now, dt);
     const detouring = now < enemy.detourUntil;
-    const wanted = Math.atan2(dx, dz) + (detouring ? enemy.detourSide * Math.PI / 2 : 0);
+    const wanted = (intent ? intent.heading : bearing) + (detouring ? enemy.detourSide * Math.PI / 2 : 0);
     const turn = wrap(wanted - enemy.heading);
     const maxTurn = spec.turnRate * dt;
     enemy.heading = wrap(enemy.heading + Math.max(-maxTurn, Math.min(maxTurn, turn)));
 
     // Stops at arm's length rather than pressing into the walker: it is there to hit, not
     // to shove, and an enemy inside the walker's own collider would be inside its swing too.
-    const sprinting = spec.sprintRange > 0 && distance <= spec.sprintRange;
-    const moveSpeed = sprinting ? spec.sprintSpeed : spec.speed;
-    const chase = distance > reach * 0.9 ? moveSpeed : 0;
+    const sprinting = intent ? intent.speed > spec.speed : spec.sprintRange > 0 && distance <= spec.sprintRange;
+    const moveSpeed = intent ? intent.speed : sprinting ? spec.sprintSpeed : spec.speed;
+    const chase = distance > reach * 0.9 || (intent && !intent.closing) ? moveSpeed : 0;
     enemy.moveState = chase === 0 ? 'idle' : sprinting ? 'sprint' : 'walk';
 
     const vx = Math.sin(enemy.heading) * chase + enemy.knockX;
@@ -341,6 +420,7 @@ export function stepEnemies(
       const progress = Math.hypot(moved.x - enemy.x, moved.z - enemy.z);
       enemy.x = moved.x;
       enemy.z = moved.z;
+      if (chase > 0) enemy.walked += progress;
       enemy.y = world.groundAt(enemy.x, enemy.z, enemy.y + ENEMY.stepUp);
       // Stopped while chasing: walk along the wall for a while. Stopped well into the way
       // round as well, a corner: the other way. Not in its first half, which is mostly the
@@ -357,9 +437,10 @@ export function stepEnemies(
       }
     }
 
-    if (distance <= reach && Math.abs(target.y - enemy.y) <= spec.contactHeight && now >= enemy.nextAttackAt) {
+    if (enemy.mood !== 'away' && distance <= reach && Math.abs(target.y - enemy.y) <= spec.contactHeight && now >= enemy.nextAttackAt) {
       damage += spec.contactDamage;
       enemy.nextAttackAt = now + spec.attackInterval;
+      afterHitting(enemy, now);
     }
   }
 
@@ -401,6 +482,19 @@ export function pruneEnemies(director: EnemyDirector, now: number, cx: number, c
     const dz = enemy.z - cz;
     return dx * dx + dz * dz <= far;
   });
+}
+
+/** Day has come: the dead and the stalkers fall where they are, which is nobody's kill, and
+ * the wolves make off. */
+export function endNight(director: EnemyDirector, now: number): void {
+  for (const enemy of director.enemies) {
+    if (!isAlive(enemy)) continue;
+    if (enemy.kind === 'zombie' || enemy.kind === 'stalker') enemy.diedAt = now;
+    else if (enemy.kind === 'wolf') {
+      enemy.mood = 'away';
+      enemy.moodUntil = Infinity;
+    }
+  }
 }
 
 /** Every enemy gone, and none spawning for `pauseSeconds`. */

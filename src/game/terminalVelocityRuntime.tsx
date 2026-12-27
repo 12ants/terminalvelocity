@@ -252,6 +252,13 @@ import { createPropLayer, type PropLayer } from '@/physics/propLayer';
 import { createCrashDebris, type CrashDebris } from './crashDebris';
 import { createWheelSpray, type WheelSpray } from './vehicles/wheelSpray';
 import { wetRoadGrip } from './vehicles/wetRoad';
+import { BOAT_MODELS, type BoatModel } from './vehicles/boatCatalog';
+import {
+  BOAT_CELL, BOAT_DESPAWN_RADIUS, BOAT_MIN_PLAYER_DISTANCE, BOAT_SPAWN_INTERVAL_MS, BOAT_SPAWN_RADIUS, BOAT_TARGET,
+  boatCellKey, boatsInCell, gatherMooringsJob, type BoatMap, type BoatSpot,
+} from './vehicles/boatField';
+import { boatFloatsAt, type BoatWorld } from './vehicles/boatMotion';
+import { createBoatWake, type BoatWake } from './vehicles/boatWake';
 import { createTireTracks, type TireTracks, type TrackGround } from './vehicles/tireTracks';
 import { createTrackSurface } from './vehicles/trackSurface';
 import type { PropKind } from '@/world/props/propProfiles';
@@ -298,6 +305,7 @@ import { placeFloatingButton as placeFloatingButtonOnScreen } from '@/game/float
 import { loadBlobModel, type BlobModel } from '@/game/player/blobModel';
 import { pointerViewOffset, resolveBlobbyControl, resolveDirectDrag } from '@/game/player/blobControls';
 import { loadHorseModel, type HorseModel } from '@/game/vehicles/horseModel';
+import { createHaunts } from '@/game/combat/haunts';
 import { createWildlife, type Wildlife } from '@/game/wildlife/wildlifeLayer';
 import { createHorseHerd, HERD_RANGE, idleClock, watchOf, type HerdTick, type HorseHerd, type LooseHorse } from '@/game/vehicles/horseHerd';
 import { createHorseRoam, stepRoam, type HorseRoam } from '@/game/vehicles/horseRoam';
@@ -326,7 +334,7 @@ import {
 } from '@/game/camera/openingCinematic';
 import { isShortcutChord, isTextEntryTarget } from './keyboardCommands';
 import { CAMP_ENABLED, CAR_ENABLED, HORSE_ENABLED } from './features';
-import { canTalkToDriver, drivingHint } from '@/game/vehicles/busDriver';
+import { canTalkToDriver, DRIVER_FIRST_LINE, drivingHint, waitsAtRouteEnd, type DriverErrand } from '@/game/vehicles/busDriver';
 import { BUS_DOOR_BUTTON_ANCHOR, canGetOffAtDoor } from '@/game/vehicles/busExit';
 import {
   createOpeningSeat, leaveOpeningSeat, OPENING_STAND_SPOT, openingSeatPose, stepOpeningSeat, takeOpeningSeat,
@@ -380,7 +388,7 @@ import {
   burnFuel, dryControls, fuelReading, pourCan, REFUEL_MAX_SPEED, sameFuelReading, TANKS, type FuelReading,
 } from '@/game/vehicles/fuel';
 import {
-  createGtaVehicle, createTrafficVehicle, gtaVehicleDisplayLabel, gtaVehicleLightSource, gtaVehicleSpeed,
+  createBoatVehicle, createGtaVehicle, createTrafficVehicle, gtaVehicleDisplayLabel, gtaVehicleLightSource, gtaVehicleSpeed,
   markGtaVehicleEntered, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle,
   wreckGtaVehicle, type GtaVehicle,
 } from '@/game/vehicles/gtaVehicles';
@@ -507,6 +515,9 @@ export interface TerminalVelocityRuntime {
   /** Ends the conversation with the driver, announcing it through onDriverDialogue. The
    * runtime ends it by itself when the bus stops driving. A no-op when none is open. */
   closeDriverDialogue(): void;
+  /** The driver has said where to go, which is what the opening ride lets the rider off
+   * for (busDriver.ts's DriverErrand). A no-op on any other ride. */
+  hearDriverErrand(): void;
   /** Parks a car within reach of the player and returns whether one is now there. The
    * world opens with no car on the road, so this is how one first appears; called again
    * later it recalls the same car rather than adding a second. False means the request
@@ -672,8 +683,9 @@ interface RuntimeOptions {
    * like onMode: it opens it on E (toggleVehicle) and closes it on closeDriverDialogue or
    * when the bus stops driving, which App cannot see, so App mirrors this and never
    * decides it. Fired only on change. While it is open the runtime reads no movement
-   * input, so the rider stands still to listen while the bus drives on. */
-  onDriverDialogue: (open: boolean) => void;
+   * input, so the rider stands still to listen while the bus drives on. `errand` is whether
+   * he has the opening ride's errand to give. */
+  onDriverDialogue: (open: boolean, errand: boolean) => void;
   /** The ball's stamina and what the ball is doing, for the HUD's meter. Fired only when
    * stamina crosses a notch of the meter (BALL.stamina.meterStep), its maximum changes, or
    * the ball curls up, uncurls, or starts or stops climbing: a climb drains it every tick,
@@ -1035,6 +1047,20 @@ const _carcassAnchor = new THREE.Object3D();
  * null for a camper, which is entered on foot through its side door rather than straight
  * into the driver's seat.
  */
+/** A deck over the water lower than this, metres, is a jetty and stops a boat; over it, a
+ * bridge, which boats go under. Most of the town's bridges are drawn a storey up. */
+const BOAT_DECK_CLEARANCE = 1.2;
+/** Squares of moorings worked out at a time (streamBoats). */
+const BOAT_CELLS_AT_ONCE = 6;
+/** How far off the garage looks for water, metres. */
+const BOAT_LAUNCH_REACH = 120;
+/** How far a quay may stand over the water, or a shore under the gunwale, and be stepped onto. */
+const BOAT_EXIT_CLIMB = 2.4;
+/** Out from the side and along it, metres, where stepping out is tried. */
+const BOAT_EXIT_ASHORE = [0.35, 0.9, 1.5, 2.1, 2.8] as const;
+const BOAT_EXIT_OVERBOARD = [0.5, 1, 1.6] as const;
+const BOAT_EXIT_ALONG = [0, 1.2, -1.2, 2.4, -2.4] as const;
+
 function nearestGtaVehicleInReach(vehicles: readonly GtaVehicle[], player: THREE.Vector3) {
   let best: { vehicle: GtaVehicle; entrance: ReturnType<typeof nearestDriverEntrance>; distance: number } | null = null;
   for (const vehicle of vehicles) {
@@ -1306,6 +1332,7 @@ interface SceneApi {
   applyBoardNewVehicle(kind: GtaVehicleKind): Promise<boolean>;
   applyToggleVehicle(): void;
   applyCloseDriverDialogue(): void;
+  applyHearDriverErrand(): void;
   applySpawnCar(): boolean;
   applySpawnModel(model: RemoteModel): Promise<RemoteModel>;
   applyClearSpawnedModels(): number;
@@ -1908,7 +1935,7 @@ function WorldScene({
     const person = personRef.current;
     const vehicle = mode === 'vehicle' ? activeVehicleRef.current
       : mode === 'foot' && person ? nearestGtaVehicleInReach(
-        [...gtaVehiclesRef.current, ...trafficVehiclesRef.current], person.position,
+        [...gtaVehiclesRef.current, ...trafficVehiclesRef.current, ...boatsRef.current.values()], person.position,
       )?.vehicle ?? null : null;
     if (mode !== 'car' && !vehicle) {
       sayRef.current('Nothing here to pour it into.');
@@ -2046,9 +2073,13 @@ function WorldScene({
   /** Whether an ambient car is on its way: the next is not asked for until it stands. */
   const trafficComingRef = useRef(false);
   const streamTrafficRef = useRef<(time: number, player: THREE.Vector3) => void>(() => {});
+  /** The boats moored round the player (boatField.ts), by the mooring each lay at. */
+  const boatsRef = useRef(new Map<string, GtaVehicle>());
+  const streamBoatsRef = useRef<(time: number, player: THREE.Vector3) => void>(() => {});
+  const boatWakeRef = useRef<BoatWake | null>(null);
   /** Every vehicle in the world, spawned and ambient alike. A stable callback so the frame
    * loop and the effects can all read the one list. */
-  const allGtaVehicles = useCallback(() => [...gtaVehiclesRef.current, ...trafficVehiclesRef.current], []);
+  const allGtaVehicles = useCallback(() => [...gtaVehiclesRef.current, ...trafficVehiclesRef.current, ...boatsRef.current.values()], []);
   const activeVehicleRef = useRef<GtaVehicle | null>(null);
   const vehicleInteractionRef = useRef<{ vehicle: GtaVehicle; state: VehicleInteraction; previousPosition: THREE.Vector3; previousRotation: THREE.Quaternion } | null>(null);
   const exitBlockedUntilRef = useRef(0);
@@ -2126,6 +2157,7 @@ function WorldScene({
   const setHintRef = useRef<(hint: string | null) => void>(() => {});
   /** Whether the rider is in conversation with the bus driver — see onDriverDialogue. */
   const driverDialogueOpenRef = useRef(false);
+  const driverErrandRef = useRef<DriverErrand>('none');
   const setDriverDialogueRef = useRef<(open: boolean) => void>(() => {});
   /** Whether the talk-to-the-driver prompt is up, as the last frame's proximity test found
    * it. E reads this rather than testing again, the way it reads campListenerRef. */
@@ -2306,6 +2338,20 @@ function WorldScene({
     }
     return { standY: water.surface - water.depth, waterY: water.surface };
   }, [groundHeightAt]);
+  /**
+   * What a boat floats in (boatMotion.ts): the water at a point, or null on land and where a
+   * jetty stands over it. A deck higher than a gunwale is a bridge, and is gone under.
+   */
+  const boatWorldRef = useRef<BoatWorld>({
+    waterAt: (x, z) => {
+      const water = waterSampleAtXZ(x, z, waterIndexRef.current);
+      if (!water) return null;
+      const over = groundHeightAt(x, z, water.surface + BOAT_DECK_CLEARANCE);
+      return over > water.surface + 0.12 && over > terrainHeightAtXZIndexed(x, z, terrainIndexRef.current) + 0.05 ? null : water;
+    },
+    groundAt: groundHeightAt,
+    now: 0,
+  });
   /** A horse, ridden or loose, wades the shallows and refuses the rest: see
    * HORSE_MAX_WADE_DEPTH. Without this it walked along the seabed, which the implied bed made
    * visible. */
@@ -2888,21 +2934,23 @@ function WorldScene({
         return found ? { runId, train, car, kind: found.kind, x: found.x, y: found.y, z: found.z, atStop: found.atStop, yaw: found.yaw } : null;
       },
     });
+    const describeVehicle = (vehicle: GtaVehicle) => ({
+      id: vehicle.id,
+      model: vehicle.modelFile ?? '',
+      x: vehicle.body.position.x,
+      y: vehicle.body.position.y,
+      z: vehicle.body.position.z,
+      heading: bodyHeading(vehicle.body),
+      speed: vehicle.body.linearVelocity.length(),
+      wrecked: vehicle.wrecked,
+    });
     const disposeTrafficDebugBridge = installTrafficDebugBridge({
       count: () => trafficVehiclesRef.current.length,
       tracks: () => tireTracksRef.current?.laid() ?? 0,
-      list: () => trafficVehiclesRef.current.map((vehicle) => ({
-        id: vehicle.id,
-        model: vehicle.modelFile ?? '',
-        x: vehicle.body.position.x,
-        y: vehicle.body.position.y,
-        z: vehicle.body.position.z,
-        heading: bodyHeading(vehicle.body),
-        speed: vehicle.body.linearVelocity.length(),
-        wrecked: vehicle.wrecked,
-      })),
+      list: () => trafficVehiclesRef.current.map(describeVehicle),
+      boats: () => [...boatsRef.current.values()].map(describeVehicle),
       board: (id) => {
-        const vehicle = trafficVehiclesRef.current.find((candidate) => candidate.id === id);
+        const vehicle = allGtaVehicles().find((candidate) => candidate.id === id);
         const entrance = vehicle?.metadata.seats.find((seat) => seat.driver)?.entrances[0];
         const person = personRef.current;
         if (!vehicle || !entrance || !person || controlRef.current.mode !== 'foot') return false;
@@ -3314,10 +3362,12 @@ function WorldScene({
         },
       }));
     };
+    const haunts = createHaunts();
     const combat = createCombatSystem({
       physics,
       groundAt: (x, z, maxHeight) => physics.groundHeightAt(x, z, maxHeight),
       canSpawnAt: (x, z) => surfaceUnderBody(x, z).waterY === null,
+      hauntAt: (x, z) => (currentDataRef.current ? haunts.at(x, z, currentDataRef.current.parks) : null),
       vehicles: () => gtaVehiclesRef.current,
       wreck: (target) => {
         // Any of them: a crash or another player's shot can wreck an ambient car too.
@@ -3354,6 +3404,9 @@ function WorldScene({
     // The tracks wheels leave (tireTracks.ts), on the same clock.
     const tireTracks = createTireTracks();
     tireTracksRef.current = tireTracks;
+    const boatWake = createBoatWake();
+    boatWakeRef.current = boatWake;
+    scene.add(boatWake.mesh);
     scene.add(tireTracks.mesh);
     const wheelSpray = createWheelSpray();
     wheelSprayRef.current = wheelSpray;
@@ -3832,6 +3885,8 @@ function WorldScene({
       clearAutoDrive();
       exitMomentumRef.current.set(0, 0, 0);
       const local = lngLatToLocal(WORLD_ORIGIN, { lng, lat });
+      // A boat stays on its water: the place asked for is most likely a street.
+      if (activeVehicleRef.current?.boat) setModeRef.current('foot');
       const ridden = controlRef.current.mode === 'vehicle' ? activeVehicleRef.current : null;
       if (ridden) {
         // The vehicle goes with the player, set down on the ground there whatever height
@@ -3979,7 +4034,7 @@ function WorldScene({
     const setDriverDialogue = (open: boolean) => {
       if (driverDialogueOpenRef.current === open) return;
       driverDialogueOpenRef.current = open;
-      callbacksRef.current.onDriverDialogue(open);
+      callbacksRef.current.onDriverDialogue(open, driverErrandRef.current !== 'none');
     };
     setDriverDialogueRef.current = setDriverDialogue;
     /** One line, said once. Repeats are legitimate — a pill's sequence wraps — so the
@@ -4169,6 +4224,32 @@ function WorldScene({
       return Math.hypot(resolved.x - point.x, resolved.z - point.z) < 0.05
         && isVehicleExitClear(physics.bodies().filter((body) => body !== removedBody), new THREE.Vector3(point.x, feetY, point.z), personBodyRef.current);
     };
+    /**
+     * Where to step out of a boat, in its own frame: up onto a quay or a jetty if there is one
+     * within a stride of either side, then into the shallows, and over the side if not.
+     */
+    const chooseBoatExit = (state: VehicleInteraction, vehicle: GtaVehicle): THREE.Vector3 | null => {
+      const { body } = vehicle;
+      const half = Math.abs(state.entrance.position.x);
+      const near = Math.sign(state.entrance.position.x) || 1;
+      const point = new THREE.Vector3();
+      for (const footing of ['land', 'shallows', 'deep'] as const) {
+        const ashore = footing !== 'deep';
+        for (const outward of ashore ? BOAT_EXIT_ASHORE : BOAT_EXIT_OVERBOARD) {
+          for (const along of BOAT_EXIT_ALONG) {
+            for (const side of [near, -near]) {
+              point.set(side * (half + outward), 0, state.seat.position.z + along).applyQuaternion(body.quaternion).add(body.position);
+              const { standY, waterY } = surfaceUnderBody(point.x, point.z, body.position.y + BOAT_EXIT_CLIMB);
+              const found = waterY === null ? 'land' : waterY - standY < 0.3 ? 'shallows' : 'deep';
+              if (found !== footing || Math.abs(standY - body.position.y) > (ashore ? BOAT_EXIT_CLIMB : Infinity)) continue;
+              point.y = ashore ? standY : body.position.y;
+              if (clearVehicleExit(point)) return point.sub(body.position).applyQuaternion(body.quaternion.clone().invert());
+            }
+          }
+        }
+      }
+      return null;
+    };
     /** Sets a walker down where they stand in a camper's frame and lets go of them: the end
      * of stepping out, on the ground by the door, or the camper being taken away from
      * round them, on its floor, from which they drop. */
@@ -4228,7 +4309,11 @@ function WorldScene({
       personFadeRef.current = 1;
       exitMomentumRef.current.copy(momentum); exitMomentumRef.current.y = 0;
       personVerticalRef.current = { verticalVelocity: momentum.y, grounded: feetY - ground < 0.15 && momentum.y <= 0 };
-      personSwimRef.current = initialSwimBody();
+      // Over the side of a boat they are swimming from the first tick, not walking the bed.
+      personSwimRef.current = {
+        ...initialSwimBody(),
+        swimming: !!vehicle.boat && settleOnSurface(pose.position.x, pose.position.z, feetY).swimming,
+      };
       insideBusRef.current = false;
       velocityRef.current = momentum.length();
       setMode('foot');
@@ -4288,7 +4373,8 @@ function WorldScene({
       if (mode === 'vehicle' && riddenVehicle) {
         const state = vehicleInteractionRef.current?.state;
         if (!state || state.phase !== 'driving') return;
-        const exit = chooseVehicleExit(state, riddenVehicle.body, clearVehicleExit);
+        const exit = riddenVehicle.boat ? chooseBoatExit(state, riddenVehicle)
+          : chooseVehicleExit(state, riddenVehicle.body, clearVehicleExit);
         if (!exit) { exitBlockedUntilRef.current = performance.now() + 2000; exitBlockedReasonRef.current = 'EXIT BLOCKED'; setHint('EXIT BLOCKED'); return; }
         const worldExit = occupantWorldPose(riddenVehicle.body, exit, state.entrance.quaternion).position;
         const ground = groundHeightAt(worldExit.x, worldExit.z, worldExit.y + 0.5);
@@ -4994,6 +5080,9 @@ function WorldScene({
       for (const [key, entry] of trafficCellsRef.current) {
         if (entry === vehicle) trafficCellsRef.current.delete(key);
       }
+      for (const [key, entry] of boatsRef.current) {
+        if (entry === vehicle) boatsRef.current.delete(key);
+      }
       if (crtSedanRef.current === vehicle) removeCrtTelevision();
     };
 
@@ -5118,6 +5207,151 @@ function WorldScene({
     };
     streamTrafficRef.current = streamTraffic;
 
+    /** Whether some other body, a boat or a pier, is where this one would float. */
+    const boatBerthTaken = (model: BoatModel, x: number, y: number, z: number, heading: number) => {
+      const cos = Math.abs(Math.cos(heading));
+      const sin = Math.abs(Math.sin(heading));
+      const hx = (model.beam * cos + model.length * sin) / 2;
+      const hz = (model.beam * sin + model.length * cos) / 2;
+      return physics.bodies().some(({ aabb, id }) => id !== physics.ground.id
+        && aabb.max.x > x - hx && aabb.min.x < x + hx && aabb.max.z > z - hz && aabb.min.z < z + hz
+        && aabb.max.y > y - model.draft && aabb.min.y < y + model.freeboard);
+    };
+    const launchBoat = (vehicle: GtaVehicle, x: number, surface: number, z: number, heading: number) => {
+      placeGtaVehicle(vehicle, x, surface, z, heading);
+      scene.add(vehicle.group);
+      physics.addBody(vehicle.body);
+    };
+    /** The moorings of the map being played (boatField.ts), and the one being gathered. */
+    const moorings = {
+      data: null as WorldData | null,
+      water: null as WaterIndex | null,
+      job: null as ReturnType<typeof gatherMooringsJob> | null,
+      map: null as BoatMap | null,
+      cells: new Map<string, BoatSpot[]>(),
+      taken: new Set<string>(),
+      lastAt: 0,
+    };
+    /**
+     * Keeps boats moored round the player, as streamTraffic keeps cars parked: the same
+     * boats at the same quay every time, the nearest first, one an interval. Called with it.
+     */
+    const streamBoats = (time: number, player: THREE.Vector3) => {
+      if (disposedRef.current || !drawWorldRef.current) return;
+      for (const vehicle of [...boatsRef.current.values()]) {
+        if (vehicle === activeVehicleRef.current) continue;
+        const { x, z } = vehicle.body.position;
+        if (Math.hypot(x - player.x, z - player.z) > BOAT_DESPAWN_RADIUS) removeGtaVehicle(vehicle);
+      }
+      const data = currentDataRef.current;
+      if (landmarkHoldRef.current || !data) return;
+      if (moorings.data !== data) {
+        moorings.data = data;
+        moorings.job = gatherMooringsJob(data);
+      }
+      if (moorings.job) {
+        const step = moorings.job.next();
+        if (step.done) {
+          moorings.job = null;
+          moorings.map = step.value;
+          moorings.water = null;
+        }
+        return;
+      }
+      // Other water, or the same at another height: whatever was worked out from it is stale.
+      if (moorings.water !== waterIndexRef.current) {
+        moorings.water = waterIndexRef.current;
+        moorings.cells.clear();
+        moorings.taken.clear();
+      }
+      const { map } = moorings;
+      if (!map || !moorings.water.count || boatsRef.current.size >= BOAT_TARGET || time - moorings.lastAt < BOAT_SPAWN_INTERVAL_MS) return;
+      let nearest: BoatSpot | null = null;
+      let nearestAt = BOAT_SPAWN_RADIUS;
+      let asked = 0;
+      const reach = Math.ceil(BOAT_SPAWN_RADIUS / BOAT_CELL);
+      const homeX = Math.floor(player.x / BOAT_CELL);
+      const homeZ = Math.floor(player.z / BOAT_CELL);
+      // Outward ring by ring, a few new squares at a time: each asks the water's depth at
+      // some dozens of points.
+      for (let ring = 0; ring <= reach && asked < BOAT_CELLS_AT_ONCE; ring += 1) {
+        for (let cx = -ring; cx <= ring; cx += 1) {
+          for (let cz = -ring; cz <= ring; cz += Math.abs(cx) === ring ? 1 : Math.max(1, ring * 2)) {
+            const key = boatCellKey(homeX + cx, homeZ + cz);
+            let spots = moorings.cells.get(key);
+            if (!spots) {
+              if (asked >= BOAT_CELLS_AT_ONCE) continue;
+              asked += 1;
+              spots = boatsInCell(map, homeX + cx, homeZ + cz, boatWorldRef.current.waterAt);
+              moorings.cells.set(key, spots);
+            }
+            for (const spot of spots) {
+              const away = Math.hypot(spot.x - player.x, spot.z - player.z);
+              if (away >= nearestAt || away < BOAT_MIN_PLAYER_DISTANCE || boatsRef.current.has(spot.key) || moorings.taken.has(spot.key)) continue;
+              nearest = spot;
+              nearestAt = away;
+            }
+          }
+        }
+      }
+      if (!nearest) return;
+      moorings.lastAt = time;
+      const model = BOAT_MODELS[nearest.modelIndex];
+      if (boatBerthTaken(model, nearest.x, nearest.surface, nearest.z, nearest.heading)) {
+        moorings.taken.add(nearest.key);
+        return;
+      }
+      vehicleCounterRef.current += 1;
+      const vehicle = createBoatVehicle(model, `boat-${vehicleCounterRef.current}`, {
+        headlightsOn: false, entered: false, paint: nearest.paint, fuel: nearest.fuel,
+      });
+      launchBoat(vehicle, nearest.x, nearest.surface, nearest.z, nearest.heading);
+      boatsRef.current.set(nearest.key, vehicle);
+    };
+    streamBoatsRef.current = streamBoats;
+
+    /** A boat from the garage, on the nearest water there is room on. */
+    const applySpawnBoat = (modelIndex: number): boolean => {
+      const model = BOAT_MODELS[modelIndex];
+      if (!model) return false;
+      const mode = controlRef.current.mode;
+      const anchor = mode === 'vehicle' && activeVehicleRef.current ? activeVehicleRef.current.group
+        : mode === 'car' ? car : mode === 'blob' ? blob : mode === 'horse' ? horseRef.current ?? person : person;
+      const facing = personHeadingRef.current + (mode === 'foot' ? lookRef.current.yaw : 0);
+      const { waterAt } = boatWorldRef.current;
+      for (let radius = model.length / 2 + 2; radius <= BOAT_LAUNCH_REACH; radius += 3) {
+        const directions = Math.max(12, Math.ceil(radius));
+        for (let index = 0; index < directions; index += 1) {
+          // From straight ahead round to behind, both ways at once.
+          const turn = Math.ceil(index / 2) * (index % 2 ? 1 : -1) * (Math.PI * 2 / directions);
+          const x = anchor.position.x + Math.sin(facing + turn) * radius;
+          const z = anchor.position.z + Math.cos(facing + turn) * radius;
+          for (const heading of [facing + turn + Math.PI / 2, facing + turn]) {
+            const surface = boatFloatsAt(model, x, z, heading, waterAt, 0.2);
+            if (surface === null || boatBerthTaken(model, x, surface, z, heading)) continue;
+            vehicleCounterRef.current += 1;
+            const vehicle = createBoatVehicle(model, `gta-boat-${vehicleCounterRef.current}`, { paint: vehicleCounterRef.current % model.colors.length });
+            launchBoat(vehicle, x, surface, z, heading);
+            keepSpawnedVehicle(vehicle);
+            pushLog('info', 'vehicles', `spawned ${model.label.toLowerCase()}`);
+            return true;
+          }
+        }
+      }
+      sayRef.current('No water near enough for a boat.');
+      return true;
+    };
+    /** Counts a vehicle among the ones asked for. Over the cap, the oldest goes, unless it is
+     * the one being driven. */
+    const keepSpawnedVehicle = (vehicle: GtaVehicle) => {
+      gtaVehiclesRef.current = [...gtaVehiclesRef.current, vehicle];
+      while (gtaVehiclesRef.current.length > MAX_GTA_VEHICLES) {
+        const oldest = gtaVehiclesRef.current.find((entry) => entry !== activeVehicleRef.current);
+        if (!oldest) break;
+        removeGtaVehicle(oldest);
+      }
+    };
+
     /**
      * Parks a gta11 vehicle in front of whatever the player is, facing the way they face,
      * standing on the ground there. A new vehicle each time, unlike the car: they are
@@ -5126,6 +5360,7 @@ function WorldScene({
     const applySpawnVehicle = async (kind: GtaVehicleKind, modelIndex = 0): Promise<boolean> => {
       if (!canRelocateWorld(busLifecycleRef.current)) return false;
       if (controlRef.current.mode === 'bus') return false;
+      if (kind === 'boat') return applySpawnBoat(modelIndex);
       // A library model is built the way an ambient car is (its metadata synthesized from the
       // model's bounds), then parked and kept like any hand-spawned vehicle, so the traffic
       // stream never takes it away behind the player.
@@ -5175,15 +5410,9 @@ function WorldScene({
       scene.add(vehicle.group);
       physics.addBody(vehicle.body);
       if (vehicle.gear) physics.addVehicle(vehicle.gear);
-      gtaVehiclesRef.current = [...gtaVehiclesRef.current, vehicle];
-      // Before the cap below, so the sedan it leaves is the one it belongs to now.
+      // Before the cap, so the sedan it leaves is the one it belongs to now.
       if (kind === 'sedan') placeCrtTelevision(vehicle);
-      // Over the cap, the oldest goes, unless it is the one being driven.
-      while (gtaVehiclesRef.current.length > MAX_GTA_VEHICLES) {
-        const oldest = gtaVehiclesRef.current.find((entry) => entry !== activeVehicleRef.current);
-        if (!oldest) break;
-        removeGtaVehicle(oldest);
-      }
+      keepSpawnedVehicle(vehicle);
       pushLog('info', 'vehicles', `spawned ${(libraryModel?.label ?? GTA_VEHICLES[kind].label).toLowerCase()}`);
       return true;
     };
@@ -5443,6 +5672,7 @@ function WorldScene({
       busKerbSideRef.current = laneShift(inferDrivingSide(currentDataRef.current?.roads ?? []) ?? 'right', 1);
       busSpeedRef.current = 0;
       busStopAtRef.current = null;
+      driverErrandRef.current = opening ? 'due' : 'none';
       const start = sampleRide(path, 0);
       // Traveled distance measures the front axle, so at zero the body sits half a
       // wheelbase back from the start of the route — the same place the frame loop will
@@ -5592,6 +5822,11 @@ function WorldScene({
       if (!profile) {
         return;
       }
+      if (driverErrandRef.current === 'due') {
+        // Not over the driver, who is saying it.
+        if (!driverDialogueOpenRef.current) say(DRIVER_FIRST_LINE);
+        return;
+      }
       // Stop where the bus can actually stop, not where it happens to be: brake at
       // BUS_STOP_BRAKE from the current speed, clamped to the end of the route.
       busStopAtRef.current = Math.min(
@@ -5629,6 +5864,7 @@ function WorldScene({
       const heading = bus.rotation.y + local.heading;
 
       setDriverDialogue(false);
+      driverErrandRef.current = 'none';
       leaveOpeningSeat(openingSeatRef.current);
       busLifecycleRef.current = createBusLifecycle();
       debugBusAwayRef.current = false;
@@ -5938,6 +6174,9 @@ function WorldScene({
       && !activeVehicleRef.current.wrecked && vehicleInteractionRef.current?.state.phase === 'driving';
 
     const applyCloseDriverDialogue = () => setDriverDialogue(false);
+    const applyHearDriverErrand = () => {
+      if (driverErrandRef.current === 'due') driverErrandRef.current = 'told';
+    };
     const applyToggleHeadlights = () => {
       const mode = controlRef.current.mode;
       if (mode === 'car') {
@@ -5975,7 +6214,7 @@ function WorldScene({
             next.airborne = true;
             next.climbedOut = true;
           }
-        } else {
+        } else if (handling === 'car') {
           next = createAutoDrive('ground', path, { y: vehicle.body.position.y }, { signalStops });
         }
       }
@@ -5996,7 +6235,7 @@ function WorldScene({
 
     onReadyRef.current({
       applySource, applyRenderOptions, applyLiveOptions, applyCameraMode: setCamera, applyTimeOfDay, applyTeleport, applySpawnRandomPlace,
-      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applySpawnCar,
+      applyStartBusRide, applyStopBusRide, applyStartAutoDrive, applyStopAutoDrive, applyLeaveOpeningRide, applyStartOpeningRide, applyResetProgress, applyBoardNewVehicle, applyToggleVehicle, applyCloseDriverDialogue, applyHearDriverErrand, applySpawnCar,
       applySpawnModel, applyClearSpawnedModels, applyTipLastSpawnedModel, applyToggleBlobForm, applyCharacter,
       applySpawnVehicle, applySummonHorse, applyClearVehicles, applyToggleHeadlights, retryWorldLoad,
       startPerformanceCapture, snapshotPerformanceCapture, stopPerformanceCapture,
@@ -6016,7 +6255,7 @@ function WorldScene({
       worldDataCache.clear();
       applyClearSpawnedModels();
       applyClearVehicles();
-      for (const ambient of [...trafficVehiclesRef.current]) removeGtaVehicle(ambient);
+      for (const ambient of [...trafficVehiclesRef.current, ...boatsRef.current.values()]) removeGtaVehicle(ambient);
       vehicleInteractionRef.current = null;
       exitMomentumRef.current = new THREE.Vector3();
       boxmanRef.current?.dispose();
@@ -6043,6 +6282,9 @@ function WorldScene({
       scene.remove(tireTracks.mesh);
       tireTracks.dispose();
       tireTracksRef.current = null;
+      scene.remove(boatWake.mesh);
+      boatWake.dispose();
+      boatWakeRef.current = null;
       scene.remove(wheelSpray.points);
       wheelSpray.dispose();
       wheelSprayRef.current = null;
@@ -6493,7 +6735,11 @@ function WorldScene({
       // profile, and both drop the creep floor — that floor exists to stop the bus
       // stalling mid-route and is exactly what would prevent it ever reaching
       // standstill at a stop or a signal.
-      const stopsAheadAt = [stopAt, blockingSignal?.traveledMeters ?? null]
+      // The end of the route is one too while the driver is still to be heard: creeping on,
+      // the wheels would turn under a bus with no road left to move along.
+      const waiting = waitsAtRouteEnd(driverErrandRef.current, driverDialogueOpenRef.current)
+        && busProfile!.length - busTraveledRef.current <= RIDE_ARRIVAL_EPSILON;
+      const stopsAheadAt = [stopAt, blockingSignal?.traveledMeters ?? null, waiting ? busProfile!.length : null]
         .filter((value): value is number => value !== null);
       // A stop the rider asked for is pulled in to at the firmer BUS_STOP_BRAKE; a red is
       // still approached at the service rate the corner planning assumes.
@@ -6501,6 +6747,7 @@ function WorldScene({
         profileSpeedLimit(busProfile!, busTraveledRef.current),
         stopAt === null ? Infinity : stoppingSpeedLimit(stopAt - busTraveledRef.current, BUS_STOP_BRAKE),
         blockingSignal ? stoppingSpeedLimit(blockingSignal.traveledMeters - busTraveledRef.current) : Infinity,
+        waiting ? 0 : Infinity,
       );
       busSpeedRef.current = advanceRideSpeed(
         previousSpeed, limit, dt, stopsAheadAt.length === 0 ? BUS_CREEP_SPEED : 0,
@@ -7332,6 +7579,7 @@ function WorldScene({
       lifecycle.phase === 'driving'
       && busProfile
       && busProfile.length - busTraveledRef.current <= RIDE_ARRIVAL_EPSILON
+      && !waitsAtRouteEnd(driverErrandRef.current, driverDialogueOpenRef.current)
     ) {
       busStopAtRef.current = busProfile.length;
       lifecycle = advanceBusLifecycle(lifecycle, {
@@ -7526,9 +7774,10 @@ function WorldScene({
       // Down a tunnel the road is dry, for all that it rains over it.
       const roadGrip = undergroundRef.current ? 1 : wetRoadGrip(weatherRef.current.wet);
       carVehicle.setRoadGrip(roadGrip);
+      boatWorldRef.current.now = (simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt;
       for (const vehicle of allGtaVehicles()) {
         vehicle.gear?.setRoadGrip(roadGrip);
-        stepGtaVehicle(vehicle, vehicle === ridden ? riddenControls : null, -physics.gravity.y, dt);
+        stepGtaVehicle(vehicle, vehicle === ridden ? riddenControls : null, -physics.gravity.y, dt, boatWorldRef.current);
       }
 
       // The cars near the player, where the timetable has them at this tick: a body carried
@@ -7573,6 +7822,7 @@ function WorldScene({
           // A rider aims where the view looks, whichever way the horse is going.
           aimYaw: mounted ? wrapAngle(horseStateRef.current.heading + lookRef.current.yaw) : personHeadingRef.current,
           mounted,
+          viewYaw: wrapAngle((mounted ? horseStateRef.current.heading : personHeadingRef.current) + lookRef.current.yaw),
           aimPitch: aimPitchFromLook(lookRef.current.pitchDeg),
           walkerBody: personBody,
           onFoot: standing || mounted,
@@ -7580,6 +7830,7 @@ function WorldScene({
             || (standing && walkerCanFight(control.cameraMode, ball.active, personSwimRef.current.swimming, motion.climbing, approaching || scriptHolds)),
           trigger: control.trigger || input.attack,
           enemiesOn: control.enemies,
+          night: nightFactorRef.current,
           random: Math.random,
         });
         if (result.downed) sayRef.current('Knocked flat. They scatter, for now.');
@@ -7600,6 +7851,16 @@ function WorldScene({
       applyCollisionsRef.current((simTicksRef.current - fixedStepsThisFrame.steps + fixedStep + 1) * dt);
 
       for (const vehicle of allGtaVehicles()) syncGtaVehicle(vehicle, dt);
+      const boat = control.mode === 'vehicle' ? activeVehicleRef.current : null;
+      if (boat?.boat && !boat.boat.beached) {
+        const { body, boat: { model, level } } = boat;
+        const heading = bodyHeading(body);
+        const stern = model.length * 0.42;
+        boatWakeRef.current?.lay(
+          body.position.x - Math.sin(heading) * stern, level, body.position.z - Math.cos(heading) * stern,
+          heading, body.linearVelocity.length(), model.beam, boatWorldRef.current.now,
+        );
+      }
       const tireTracks = tireTracksRef.current;
       const trackGround = trackGroundRef.current;
       if (tireTracks && trackGround) {
@@ -8001,7 +8262,7 @@ function WorldScene({
     driverInReachRef.current = canTalkToDriver(
       control.mode, currentPhase, insideBusRef.current, control.cameraMode, riderLocalOffsetRef.current,
     );
-    busDoorInReachRef.current = !!bus && canGetOffAtDoor(
+    busDoorInReachRef.current = !!bus && driverErrandRef.current !== 'due' && canGetOffAtDoor(
       control.mode, currentPhase, insideBusRef.current, openingHoldRef.current, control.cameraMode,
       riderLocalOffsetRef.current,
     );
@@ -8057,6 +8318,7 @@ function WorldScene({
       // the rider to get up by themselves (OPENING_AUTO_GET_UP_SECONDS).
       setHintRef.current(openingSeatRef.current.phase !== 'none' ? null : drivingHint(
         openingHoldRef.current, driverInReachRef.current && !driverDialogueOpenRef.current, busDoorInReachRef.current,
+        driverErrandRef.current === 'due', driverDialogueOpenRef.current,
       ));
     } else if (currentPhase === 'braking') {
       setHintRef.current('PULLING IN…');
@@ -8067,7 +8329,11 @@ function WorldScene({
       // nothing else worth saying while the footwell is filling up.
       setHintRef.current(driveControlEnabled(carWaterRef.current.phase) ? 'WATER — BACK OUT' : 'ENGINE DEAD');
     } else if (currentlyOnFoot && personSwimRef.current.swimming) {
-      setHintRef.current('SWIM FOR SHORE');
+      // A boat within reach is as good as the shore, and E climbs aboard.
+      const within = nearestGtaVehicleInReach(allGtaVehicles(), person.position)?.vehicle;
+      const enterLabel = within?.boat ? `ENTER ${gtaVehicleDisplayLabel(within).toUpperCase()}` : null;
+      setHintRef.current(enterLabel ? `E · ${enterLabel}` : 'SWIM FOR SHORE');
+      if (within && enterLabel) enterTarget = { object: within.group, label: enterLabel, lift: GTA_VEHICLE_LAYOUT.boat.buttonLift };
     } else if (camperCabinRef.current && !vehicleInteractionRef.current) {
       // In a camper's cabin E is the door or the wheel, whichever the walker is at.
       const occupant = camperCabinRef.current.occupant;
@@ -8396,6 +8662,7 @@ function WorldScene({
       newGrounds.length = 0;
     }
     tireTracksRef.current?.update(simTicksRef.current * SIMULATION.fixedDt);
+    boatWakeRef.current?.update(simTicksRef.current * SIMULATION.fixedDt);
     wheelSprayRef.current?.update(simTicksRef.current * SIMULATION.fixedDt);
     const combat = combatRef.current;
     if (combat) {
@@ -8999,6 +9266,8 @@ function WorldScene({
       const currentData = currentDataRef.current;
       // Keep the streets sparsely parked with ambient cars (trafficVehicles.ts).
       streamTrafficRef.current(time, active.position);
+      // And boats at the quays (boatField.ts).
+      streamBoatsRef.current(time, active.position);
       if (bus && busModel && isBusShown(busModel) && currentData && time - lastBusDisplayAtRef.current >= 250) {
         lastBusDisplayAtRef.current = time;
 
@@ -9601,6 +9870,9 @@ export function createTerminalVelocityRuntime({
     },
     closeDriverDialogue() {
       sceneApi?.applyCloseDriverDialogue();
+    },
+    hearDriverErrand() {
+      sceneApi?.applyHearDriverErrand();
     },
     spawnCar() {
       return sceneApi?.applySpawnCar() ?? false;

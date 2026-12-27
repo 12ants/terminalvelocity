@@ -8,6 +8,11 @@ Part of the [progress folder](README.md).
   health it is knocked down: the boxes are cleared, health comes back, and spawning
   pauses. 1, 2 and 3 draw a crowbar, a pistol and a shotgun; the left button or R attacks
   (touch: ARM and FIRE).
+- At night, in some places, others come instead (`haunts.ts`, `nightMinds.ts`): zombies and a
+  few stalkers on burial ground and round industry, railways, hospitals, quarries and building
+  sites; stalkers and wolves in woods and parks. A stalker stands still while on screen and
+  creeps up when not; a wolf wanders, bites whoever comes near and backs off. By day the dead
+  and the stalkers fall and the wolves leave (`logs/2026-12-27-zombies-stalkers-and-wolves.md`).
 - Shots aim along the walker, which a drag now turns while armed. They bend onto an enemy
   a few degrees off and dip onto something they can damage under the aim.
 - Street furniture has hit points by kind and is torn loose at none, through the same

@@ -28,6 +28,50 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('the errand on the opening ride', () => {
+  function setupErrand() {
+    const onErrandTold = vi.fn();
+    const onFinish = vi.fn();
+    const onChoose = vi.fn();
+    render(<DriverDialogue errand onErrandTold={onErrandTold} onChoose={onChoose} onFinish={onFinish} />);
+    return { onErrandTold, onFinish, onChoose };
+  }
+
+  it('comes first, and is told once the player moves on to the question', () => {
+    const { onErrandTold, onFinish, onChoose } = setupErrand();
+    expect(lines()).toContain('go to kaknästornet and buy a gps.');
+    expect(screen.queryByRole('group', { name: 'Your answer' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toHaveFocus();
+    // An answer to a question he has not asked yet.
+    press('y');
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(onErrandTold).not.toHaveBeenCalled();
+    press('e');
+    expect(onErrandTold).toHaveBeenCalledTimes(1);
+    expect(lines()).toEqual(LINES.slice(1));
+    expect(screen.getByRole('button', { name: 'yes' })).toHaveFocus();
+    press('Enter');
+    expect(onChoose).toHaveBeenCalledWith('yes');
+    expect(onErrandTold).toHaveBeenCalledTimes(1);
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
+  it.each(['Continue', 'dialog'])('moves on one step with a tap on %s', (target) => {
+    const { onErrandTold, onFinish } = setupErrand();
+    fireEvent.click(target === 'dialog' ? screen.getByRole('dialog') : screen.getByRole('button', { name: target }));
+    expect(onErrandTold).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('group', { name: 'Your answer' })).toBeInTheDocument();
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
+  it('is not told by walking away from it', () => {
+    const { onErrandTold, onFinish } = setupErrand();
+    press('Escape');
+    expect(onFinish).toHaveBeenCalledWith(null);
+    expect(onErrandTold).not.toHaveBeenCalled();
+  });
+});
+
 describe('DriverDialogue', () => {
   it('is a modal dialog, named for the driver, whose description is his lines in order', () => {
     setup();
