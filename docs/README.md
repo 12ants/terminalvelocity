@@ -131,6 +131,11 @@ downloads, how to measure each stage, and what to change first.
 [`performance/2026-12-06-benchmark-run.md`](performance/2026-12-06-benchmark-run.md) is
 the latest numbers from every harness (build per location and tier, drive, stream,
 bundle, browser), on a low-end CPU, with a comparison against 2026-12-01.
+[`performance/performance_threejs.md`](performance/performance_threejs.md) is general
+reference rather than measurements of this game: 100 Three.js performance tips, an unedited
+copy of <https://12ants.github.io/performance_threejs.md> taken 2026-12-27. It is written
+for three.js r186 and leans on WebGPU, which this game does not use, so check a tip against
+the installed version and the guides above first.
 
 Four separate budgets, each with its own knob:
 
