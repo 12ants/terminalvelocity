@@ -85,6 +85,16 @@ metre in 1.5 m patches, a meadow about 14 cm tall and a lawn 7. As it was, with 
 pieces, it cost 8 to 9 ms; at fourteen centimetres the bend could not be seen, so a blade is one
 triangle again, and it costs 1 to 3.
 
+## At a walker's feet
+
+Asked for it smaller twice more, leonel compared three (2.6 m and 14 cm, 1.7 m and 9 cm, 1.1 m and
+6 cm) and chose: "do c but only while on foot and do it a bit bigger". So 1.4 m round the player,
+two hundred tufts a square metre, a meadow about 7 cm tall and a lawn 4, in 1 m patches asked of
+the ground every 25 cm, as blades this short show the ground's height being out by a few.
+
+`ThreeWorld.setOnFoot`: in a vehicle, on the horse, in a seat or on the bus there is none and none
+is planted. It draws in over half a second as the player gets on, and comes out as they get off.
+
 ## Settings
 
 - On by default, and `GRASS_AVAILABLE` is gone. Every stored payload says off, since nothing else
@@ -99,7 +109,7 @@ triangle again, and it costs 1 to 3.
 
 - A tuft is one brightness: the edge of a shadow falls between tufts, not across a blade.
 - Blades are single triangles. Seen from a hand's breadth they look it.
-- A mown lawn's blades are short and still read as specks.
+- From the usual camera the blades are a few pixels each and read as a texture, not as blades.
 - None at the performance tier, whose ground is lit another way.
 - Nothing keeps the grass off bins and benches, and only the player parts it.
 
@@ -115,11 +125,12 @@ and shown in turn, the median of 126 frames each, two runs of each build in turn
 | New, only near | 8,200 | 10 m | 132.1, 132.2 ms | 135.8, 134.0 ms | 2 to 4 ms |
 | New, lusher | 18,300 | 10 m | 133.7, 130.7 ms | 141.5, 138.3 ms | 8 ms |
 | New, round the player | 25,000 | 4 m from the player | 136.0, 136.7, 142.9, 140.1 ms | 141.7, 142.9, 145.3, 148.7 ms | 2 to 9 ms, 6 in the middle |
-| Now, closer | 17,400 | 2.6 m from the player | 149.4, 154.0 ms | 152.4, 155.4 ms | 1 to 3 ms |
+| New, closer | 17,400 | 2.6 m from the player | 149.4, 154.0 ms | 152.4, 155.4 ms | 1 to 3 ms |
+| Now, at the feet | 15,300 | 1.4 m from the player | 157.1, 166.3 ms | 152.5, 162.7 ms | lost in the noise |
 
 Before the light moved to the vertex shader it was 11 to 20 ms. On a street in Södermalm (18.0757,
 59.3150) 21 tufts are drawn, on a verge.
 
-`pnpm check`: ESLint 0 errors, types clean, Vitest 5,110 passed and 3 skipped. Playwright `@lean`: 12 passed. The full Playwright suite was not run.
+`pnpm check`: ESLint 0 errors, types clean, Vitest 5,113 passed and 3 skipped. Playwright `@lean`: 12 passed. The full Playwright suite was not run.
 
 Not timed on a phone.

@@ -14,7 +14,7 @@ const meadow: GrassGround = (x, z, out) => {
   out.color.setRGB(0.04, 0.16, 0.01, THREE.LinearSRGBColorSpace);
 };
 
-function cameraAt(x: number, y: number, z: number, yaw = 0, pitch = -0.6) {
+function cameraAt(x: number, y: number, z: number, yaw = 0, pitch = -1) {
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2500);
   camera.position.set(x, y, z);
   camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -59,8 +59,8 @@ describe('createGrassPatches', () => {
     for (const { x, y, z, height } of tufts) {
       expect(y).toBeCloseTo(40 + x * 0.1 - z * 0.05, 2);
       expect(x > 2 && x < 5).toBe(false);
-      expect(height).toBeGreaterThan(0.04);
-      expect(height).toBeLessThan(0.24);
+      expect(height).toBeGreaterThan(0.02);
+      expect(height).toBeLessThan(0.13);
     }
     // In patches, some taller and some shorter, not one height all over.
     const heights = tufts.map(({ height }) => height);
@@ -75,7 +75,7 @@ describe('createGrassPatches', () => {
     // Of those gathered for a step to come, the ones the shader stands up now.
     const standing = tufts.filter(({ x, z, rank }) => rank < grassShare(Math.hypot(x, z), 1));
     const near = standing.filter(({ x, z }) => Math.hypot(x, z) < GRASS_FULL).length / GRASS_FULL ** 2;
-    const far = standing.filter(({ x, z }) => { const away = Math.hypot(x, z); return away > 2 && away < 2.4; }).length / (2.4 ** 2 - 2 ** 2);
+    const far = standing.filter(({ x, z }) => { const away = Math.hypot(x, z); return away > 1.1 && away < 1.3; }).length / (1.3 ** 2 - 1.1 ** 2);
     expect(far).toBeGreaterThan(0);
     expect(far).toBeLessThan(near / 2);
     // Every tuft the shader would draw is there: those whose place in the order is under the share.
@@ -90,8 +90,8 @@ describe('createGrassPatches', () => {
     // Six metres behind them, looking over them.
     patches.gather(cameraAt(0, 44, 6), 0, 0, 1, 100);
     const behind = tuftsOf(patches);
-    expect(behind.some(({ z }) => z > 1.3)).toBe(true);
-    expect(behind.some(({ z }) => z < -1.3)).toBe(true);
+    expect(behind.some(({ z }) => z > 0.8)).toBe(true);
+    expect(behind.some(({ z }) => z < -0.8)).toBe(true);
     expect(behind.every(({ x, z }) => Math.hypot(x, z) < GRASS_REACH + 0.5)).toBe(true);
     expect(patches.reach()).toBe(1);
     patches.gather(cameraAt(0, 44, 25), 0, 0, 1, 100);
@@ -117,11 +117,11 @@ describe('createGrassPatches', () => {
     let asked = 0;
     const patches = createGrassPatches();
     patches.setGround((x, z, out) => { asked += 1; meadow(x, z, out); });
-    patches.plant(1, 42, 1, Infinity);
+    patches.plant(1.1, 42, 1.1, Infinity);
     const all = asked;
-    patches.plant(1.2, 42, 1.2, Infinity);
+    patches.plant(1.8, 42, 1.8, Infinity);
     expect(asked).toBe(all);
-    patches.plant(1 + PATCH_METERS, 42, 1, Infinity);
+    patches.plant(1.1 + PATCH_METERS, 42, 1.1, Infinity);
     expect(asked - all).toBeGreaterThan(0);
     expect(asked - all).toBeLessThan(all / 5);
     expect(patches.pending()).toBe(0);
@@ -129,20 +129,21 @@ describe('createGrassPatches', () => {
 
   it('keeps to its budget, nearest patches first, and picks up where it left', () => {
     const patches = createGrassPatches();
-    patches.setGround(meadow);
+    const places: number[] = [];
+    patches.setGround((x, z, out) => { places.push(Math.hypot(x + 10, z)); meadow(x, z, out); });
     let clock = 0;
     const slow = () => { clock += 1; return clock; };
     const asked: number[] = [];
     for (let frame = 0; frame < 6; frame += 1) asked.push(patches.plant(-10, 42, 0, 3, slow));
     expect(Math.max(...asked)).toBeLessThanOrEqual(32);
-    const left = patches.pending();
-    expect(left).toBeGreaterThan(0);
-    patches.gather(cameraAt(-10, 42, 0), -10, 0, 1, 0);
-    patches.gather(cameraAt(-10, 42, 0), -10, 0, 1, 100);
-    expect(patches.drawn()).toBeGreaterThan(0);
-    expect(tuftsOf(patches).every(({ x, z }) => Math.hypot(x + 10, z) < GRASS_REACH)).toBe(true);
+    expect(patches.pending()).toBeGreaterThan(0);
+    const first = places.length;
     patches.plant(-10, 42, 0, Infinity);
     expect(patches.pending()).toBe(0);
+    const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+    expect(mean(places.slice(0, first))).toBeLessThan(mean(places.slice(first)) * 0.7);
+    // Each place once: nothing asked again for having stopped in the middle.
+    expect(places.length - 1).toBe(asked.reduce((sum, value) => sum + value, 0) + (places.length - first));
   });
 
   it('plants nothing for a camera far over the ground', () => {

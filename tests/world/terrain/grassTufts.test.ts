@@ -60,6 +60,7 @@ describe('createGrassLayer', () => {
   const cameraAt = (x: number, y: number, z: number) => {
     const camera = new THREE.PerspectiveCamera();
     camera.position.set(x, y, z);
+    camera.rotation.x = -1.2;
     camera.updateMatrixWorld();
     return camera;
   };
@@ -109,6 +110,41 @@ describe('createGrassLayer', () => {
     const { version } = root;
     layer.look(cameraAt(0, 7, 0), 1);
     expect(root.version).toBe(version);
+    layer.dispose();
+  });
+
+  it('stands round a walker only, and draws in under one who gets on something', async () => {
+    const layer = createGrassLayer(createLampLightUniforms());
+    layer.setEnabled(true);
+    let asked = 0;
+    layer.setGround((x, z, out) => { asked += 1; lawn(x, z, out); });
+    layer.setFocus(0, 0);
+    layer.look(cameraAt(0, 7, 0), 1);
+    layer.plant(Infinity);
+    await new Promise((done) => { setTimeout(done, 700); });
+    layer.look(cameraAt(0, 7, 0), 1);
+    const standing = layer.mesh.geometry.instanceCount;
+    expect(standing).toBeGreaterThan(100);
+
+    layer.setOnFoot(false);
+    await new Promise((done) => { setTimeout(done, 250); });
+    layer.look(cameraAt(0, 7, 0), 1);
+    expect(layer.mesh.geometry.instanceCount).toBeLessThan(standing);
+    await new Promise((done) => { setTimeout(done, 350); });
+    layer.look(cameraAt(0, 7, 0), 1);
+    expect(layer.mesh.visible).toBe(false);
+    // Driving over a meadow plants nothing.
+    const before = asked;
+    layer.setFocus(200, 0);
+    layer.plant(Infinity);
+    expect(asked).toBe(before);
+
+    layer.setOnFoot(true);
+    layer.plant(Infinity);
+    await new Promise((done) => { setTimeout(done, 700); });
+    layer.look(cameraAt(200, 7, 0), 1);
+    layer.look(cameraAt(200, 7, 0), 1);
+    expect(layer.mesh.visible).toBe(true);
     layer.dispose();
   });
 

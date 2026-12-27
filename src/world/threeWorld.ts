@@ -798,6 +798,8 @@ export interface ThreeWorld {
    * sized just past the camera's far plane/fog, not the whole world, so they must
    * track the camera or the ground disappears once it drives away from the origin. */
   setAnchor(x: number, z: number): void;
+  /** Whether the player walks: the grass stands round a walker only. */
+  setOnFoot(onFoot: boolean): void;
   /** How fast the anchor moves over the ground, metres a second: a faster player's street
    * layer is built further ahead of them (STREET_LEAD_SECONDS). */
   setTravelSpeed(metresPerSecond: number): void;
@@ -7158,6 +7160,9 @@ export function createThreeWorld(
       syncPropLodFade();
       grass.setFocus(x, z);
       for (const object of groundAnchored) object.position.set(x, object.position.y, z);
+    },
+    setOnFoot(onFoot) {
+      grass.setOnFoot(onFoot);
     },
     setTravelSpeed(metresPerSecond) {
       travelSpeed = Number.isFinite(metresPerSecond) ? Math.max(0, metresPerSecond) : 0;

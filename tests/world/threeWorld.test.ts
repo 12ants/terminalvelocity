@@ -654,10 +654,10 @@ describe('Three.js world geometry', () => {
       world.replace(data);
       world.setAnchor(0, 0);
       // At the edge of the lane through the meadow, the camera behind.
-      world.setAnchor(12, 0);
+      world.setAnchor(13, 0);
       const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2500);
       const draw = (y: number) => {
-        camera.position.set(12, y, 5);
+        camera.position.set(13, y, 5);
         camera.updateMatrixWorld();
         scene.onBeforeRender(null as never, scene, camera, null as never, null as never, null as never);
       };
