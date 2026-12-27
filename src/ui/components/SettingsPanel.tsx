@@ -3,20 +3,19 @@ import { CAMERA_LABELS, CAMERA_MODES } from '@/game/camera/cameraModes';
 import {
   CAMERA_SETTING_BOUNDS, DEFAULT_CAMERA_SETTINGS, isDefaultCameraSettings, type CameraSettings,
 } from '@/game/camera/cameraSettings';
-import { formatClock } from '@/game/formatClock';
 import type { CameraMode } from '@/game/terminalVelocityRuntime';
 import type { UserSettings } from '@/game/userSettings';
 import { QUICK_MENU_ENTRIES, withQuickMenuEntry } from '@/game/quickMenu';
 import {
   applyQualityPreset, GRASS_AVAILABLE, matchesQualityPreset, type RenderOptions, type RenderQuality,
 } from '@/world/render/renderOptions';
-import type { WeatherChoice } from '@/world/render/weather';
-import { ChoiceRow, type Choice } from '@/ui/components/ChoiceRow';
 import { GraphicsOptions } from '@/ui/components/GraphicsOptions';
 import { Icon, type IconName } from '@/ui/components/Icon';
 import { ImpactBars } from '@/ui/components/ImpactBars';
 import { LookOptions } from '@/ui/components/LookOptions';
 import { SettingRow } from '@/ui/components/SettingRow';
+import { SkyOptions } from '@/ui/components/SkyOptions';
+import { SwitchRow } from '@/ui/components/SwitchRow';
 import { WorldOptions } from '@/ui/components/WorldOptions';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
 import type { HudRegion, HudVisibility } from '@/ui/hooks/useHudVisibility';
@@ -67,12 +66,6 @@ const QUALITY_OPTIONS: ReadonlyArray<{
   ...(GRASS_AVAILABLE ? [{ key: 'grass' as const, label: 'Grass' }] : []),
 ];
 
-const WEATHER_CHOICES: Choice<WeatherChoice>[] = [
-  { value: 'changing', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'fair', label: 'Fair' },
-  { value: 'cloudy', label: 'Cloudy' }, { value: 'mist', label: 'Mist' }, { value: 'overcast', label: 'Overcast' },
-  { value: 'rain', label: 'Rain' }, { value: 'clearing', label: 'After rain' },
-];
-
 type CameraDial = 'distance' | 'pitch' | 'responsiveness' | 'fov' | 'speedEffects';
 
 /** One dial per row, each a transform on whichever body rig is active — see
@@ -88,27 +81,6 @@ const CAMERA_DIALS: ReadonlyArray<{
   { key: 'fov', label: 'Field of view', name: 'Camera field of view', info: 'cameraFov', format: (value) => `${value}°` },
   { key: 'speedEffects', label: 'Speed effects', name: 'Camera speed effects', info: 'cameraSpeedEffects', format: (value) => `${Math.round(value * 100)}%` },
 ];
-
-function SwitchRow({ info, label, name = label, hint, checked, onToggle }: {
-  info: SettingId;
-  label: string;
-  /** The accessible name, where it says more than the visible words. */
-  name?: string;
-  hint?: string;
-  checked: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <SettingRow info={info} label={label}>
-      <div className={hint ? 'render-option auto-quality' : 'render-option'}>
-        <span>{label}{hint ? <small>{hint}</small> : null}</span>
-        <button type="button" role="switch" aria-label={name} aria-checked={checked} onClick={onToggle}>
-          {checked ? 'On' : 'Off'}
-        </button>
-      </div>
-    </SettingRow>
-  );
-}
 
 function Section({ icon, title, children }: { icon: IconName; title: string; children: ReactNode }) {
   return (
@@ -169,19 +141,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
           <SwitchRow info="enemies" label="Enemies" checked={settings.enemies} onToggle={props.onToggleEnemies} />
         </Section>
         <Section icon="sun" title="Sky">
-          <SwitchRow info="autoTimeOfDay" label="Cycle time of day" name="Cycle time of day automatically" checked={settings.autoTimeOfDay}
-            onToggle={() => props.onSettings({ autoTimeOfDay: !settings.autoTimeOfDay })} />
-          <ChoiceRow info="weather" label="Weather" hint="changing makes every day different" choices={WEATHER_CHOICES} columns={4}
-            value={settings.weather} onPick={(weather) => props.onSettings({ weather })} />
-          <SettingRow info="timeOfDay" label="Time of day">
-            <label className="render-slider">
-              <span>Time</span>
-              {/* Setting the hour stops the clock there, as the slider on the screen does. */}
-              <input type="range" aria-label="Set time of day" min={0} max={24} step={0.25} value={settings.timeOfDay}
-                onChange={(event) => props.onSettings({ timeOfDay: Number(event.target.value), autoTimeOfDay: false })} />
-              <output>{formatClock(settings.timeOfDay)}</output>
-            </label>
-          </SettingRow>
+          <SkyOptions settings={settings} onSettings={props.onSettings} />
         </Section>
         <Section icon="code" title="Advanced">
           <SwitchRow info="devMode" label="Developer mode" checked={props.devMode} onToggle={props.onToggleDevMode} />

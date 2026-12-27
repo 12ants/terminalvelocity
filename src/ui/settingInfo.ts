@@ -302,7 +302,7 @@ export const SETTING_INFO = {
   },
   hudStatus: {
     impact: 'none',
-    what: 'Your speed and the time, in the corner of the screen.',
+    what: 'Your speed and the time, in the corner of the screen. Press the time to change the hour and the weather.',
     cost: 'It is a little text over the picture.',
   },
   hudContext: {
