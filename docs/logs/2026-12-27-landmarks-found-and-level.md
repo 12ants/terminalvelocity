@@ -67,10 +67,14 @@ levelling that bent the roads at Slussen. Af Chapman is a ship and floats at the
 ## Verification
 
 ```
-pnpm check                  # 469 files, 5192 tests passed, 3 skipped; lint 0 errors
-playwright --grep @lean     # 12 specs passed, as two shards
+pnpm check                  # 470 files, 5222 tests passed, 3 skipped; lint 0 errors
+playwright --grep @lean     # 12 of 13 specs passed, as two shards; the boats one is below
 prefetch-world --offline    # 6 areas and 18 grounds written
 ```
+
+The boats spec failed there and in 1 of 4 reruns, and passed 4 of 4 on `main`. Traced on both,
+the boat makes the same short hop of about 2 m when it is put astern, so the spec fails
+whenever its one reading of the height falls within the hop. Not caused by the level ground.
 
 Looked at in the built game with software WebGL: Katarina kyrka and Naturhistoriska
 riksmuseet before and after, the inspector, "Look for" and the teleport map at 1280x720 and
