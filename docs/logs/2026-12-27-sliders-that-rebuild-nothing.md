@@ -34,11 +34,13 @@ height etc", and "let the sliders go very high and low".
 
 ## Verification
 
-Every slider was dragged to both ends in the browser, in a park (18.1303, 59.3266), an open field
+Every slider was set to its top end in the browser, and size, density, draw distance, haze, detail
+distance, resolution, brightness and color to the bottom one as well, in a park (18.1303, 59.3266), an open field
 (18.1145, 59.3259) and a street (18.0757, 59.3150): ground, landuse and road meshes stayed the same
 objects throughout, and the panel was looked at on a Pixel 7 screen.
 
-CHECKS
+`pnpm check`: ESLint 0 errors, types clean, Vitest 5,125 passed and 3 skipped. Playwright `@lean`: 12
+passed. The full Playwright suite was not run.
 
 ## Not done
 

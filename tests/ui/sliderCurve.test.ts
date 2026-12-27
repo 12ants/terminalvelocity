@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { positionOf, valueAt } from '@/ui/components/SliderRow';
+import { positionOf, valueAt } from '@/ui/sliderCurve';
 
 describe('a slider with what is normal in its middle', () => {
   const bounds = { min: 0.1, max: 10, step: 0.05 };
