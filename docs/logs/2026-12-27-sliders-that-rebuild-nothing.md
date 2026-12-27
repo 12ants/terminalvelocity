@@ -39,7 +39,7 @@ distance, resolution, brightness and color to the bottom one as well, in a park 
 (18.1145, 59.3259) and a street (18.0757, 59.3150): ground, landuse and road meshes stayed the same
 objects throughout, and the panel was looked at on a Pixel 7 screen.
 
-`pnpm check` with main (PR 255) merged in: ESLint 0 errors, types clean, Vitest 5,141 passed and 3
+`pnpm check` with main (PR 257) merged in: ESLint 0 errors, types clean, Vitest 5,142 passed and 3
 skipped. Playwright `@lean`: 12 passed, before that merge. The full Playwright suite was not run.
 
 ## Not done
