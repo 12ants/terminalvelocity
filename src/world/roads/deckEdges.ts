@@ -22,6 +22,10 @@ const PARAPET_FACE = 0.12;
 const JOINED = 0.05;
 /** A shorter run is a scrap in a corner. */
 const MIN_RUN = 3;
+/** Pieces or points worked through between two yields. A long bridge has thousands, and each
+ * asks the deck's height or looks for the piece that follows it: one deck in one go stopped a
+ * slow machine for a tenth of a second (2026-12-27). */
+const PIECES_PER_YIELD = 48;
 
 interface Piece {
   ax: number; az: number; bx: number; bz: number;
@@ -30,11 +34,11 @@ interface Piece {
 }
 
 /** The gutters of one deck: `heightAt` is its roadway's surface. */
-export function deckGutters(
+export function* deckGuttersJob(
   heightAt: (x: number, z: number) => number,
   railing: readonly RailingSection[],
   sidewalk: Pick<SidewalkPiece, 'faces' | 'kerbFaces' | 'stones'> | null,
-): EdgePoint[][] {
+): Generator<void, EdgePoint[][], void> {
   const pieces: Piece[] = [];
   const add = (ax: number, az: number, bx: number, bz: number, inset: number, side: number) => {
     const length = Math.hypot(bx - ax, bz - az);
@@ -44,12 +48,15 @@ export function deckGutters(
     pieces.push({ ax: ax - outX * inset, az: az - outZ * inset, bx: bx - outX * inset, bz: bz - outZ * inset, outX, outZ });
   };
   // A railing's line has the deck on the one hand all the way round (bridgeDecks.ts).
-  for (const { a, b } of railing) {
+  for (let section = 0; section < railing.length; section += 1) {
+    if (section % PIECES_PER_YIELD === PIECES_PER_YIELD - 1) yield;
+    const { a, b } = railing[section];
     if (a.y - heightAt(a.x, a.z) > ON_SIDEWALK || b.y - heightAt(b.x, b.z) > ON_SIDEWALK) continue;
     add(a.x, a.z, b.x, b.z, PARAPET_FACE, 1);
   }
   if (sidewalk?.stones) {
     for (let face = 0; face < sidewalk.kerbFaces; face += 1) {
+      if (face % PIECES_PER_YIELD === PIECES_PER_YIELD - 1) yield;
       const [ax, az, , , bx, bz] = sidewalk.faces.slice(face * 8, face * 8 + 6);
       // The stone reaches into the paving, which is out of the carriageway.
       const [atAX, atAZ, atBX, atBZ] = sidewalk.stones.slice(face * 6, face * 6 + 4);
@@ -59,12 +66,22 @@ export function deckGutters(
   }
   // As high as the deck is under the strip's middle, which lies in from the edge.
   const { middle } = ROAD_EDGE_STRIPS.gutter;
-  return chained(pieces).map((line) => bends(line.map((point) => (
-    { ...point, y: heightAt(point.x + point.outX * middle, point.z + point.outZ * middle) }))));
+  const lines: EdgePoint[][] = [];
+  let raised = 0;
+  for (const line of yield* chainedJob(pieces)) {
+    const onDeck: EdgePoint[] = [];
+    for (const point of line) {
+      raised += 1;
+      if (raised % PIECES_PER_YIELD === 0) yield;
+      onDeck.push({ ...point, y: heightAt(point.x + point.outX * middle, point.z + point.outZ * middle) });
+    }
+    lines.push(bends(onDeck));
+  }
+  return lines;
 }
 
 /** The pieces joined end to end into lines, mitered where they meet and faded at open ends. */
-function chained(pieces: readonly Piece[]): EdgePoint[][] {
+function* chainedJob(pieces: readonly Piece[]): Generator<void, EdgePoint[][], void> {
   const keyOf = (x: number, z: number) => (Math.round(x / JOINED) + 67_108_864) * 134_217_728 + (Math.round(z / JOINED) + 67_108_864);
   const startsAt = new Map<number, number[]>();
   pieces.forEach(({ ax, az }, index) => {
@@ -74,7 +91,7 @@ function chained(pieces: readonly Piece[]): EdgePoint[][] {
     else startsAt.set(key, [index]);
   });
   /** The piece that carries `index` on. An end rounds to a cell beside its fellow's as often as not. */
-  const next = pieces.map(({ bx, bz }, index) => {
+  const following = ({ bx, bz }: Piece, index: number) => {
     let best = -1;
     let nearest = JOINED + PARAPET_FACE;
     for (let dx = -3; dx <= 3; dx += 1) {
@@ -88,7 +105,12 @@ function chained(pieces: readonly Piece[]): EdgePoint[][] {
       }
     }
     return best;
-  });
+  };
+  const next: number[] = [];
+  for (let index = 0; index < pieces.length; index += 1) {
+    if (index % PIECES_PER_YIELD === PIECES_PER_YIELD - 1) yield;
+    next.push(following(pieces[index], index));
+  }
   const hasBefore = new Uint8Array(pieces.length);
   for (const other of next) if (other >= 0) hasBefore[other] = 1;
   const used = new Uint8Array(pieces.length);
