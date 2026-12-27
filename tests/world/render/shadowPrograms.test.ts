@@ -12,6 +12,7 @@ describe('createShadowStandIns', () => {
     const kinds = casters.map((mesh, index) => [
       materials[index].side, !!materials[index].map, mesh instanceof THREE.SkinnedMesh,
       mesh instanceof THREE.InstancedMesh, !!(mesh as THREE.InstancedMesh).instanceColor,
+      mesh.geometry.hasAttribute('normal'),
     ].join());
     expect(new Set(kinds).size).toBe(kinds.length);
   });

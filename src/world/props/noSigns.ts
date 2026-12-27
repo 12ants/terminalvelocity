@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 
 import { getRoadFamily } from '@/world/roads/roadStyle';
-import { isInAnyWater, isPavementClear } from '@/world/roads/roadClearance';
+import { isInAnyWater, isPavementClear, isPointOnAnyRoad } from '@/world/roads/roadClearance';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { PavementOccupancy } from './pavementOccupancy';
 import {
@@ -121,6 +121,42 @@ function hashString(text: string): number {
   return hash | 0;
 }
 
+/** Whether a board whose panel runs along (dirX, dirZ) has clear ground at (x, z). */
+function canStand(
+  x: number, z: number, dirX: number, dirZ: number,
+  roads: WorldRoad[], occupancy: PavementOccupancy, buildings: WorldBuilding[], water: readonly WorldArea[],
+): boolean {
+  // Both pillars stand outside the panel's ends, so they must be on clear pavement too.
+  const halfPanel = NO_SIGN_WIDTH / 2 + 0.45;
+  const clear = (px: number, pz: number) => isPavementClear(px, pz, roads, 0.4, buildings)
+    && !isInAnyWater(px, pz, water);
+  return clear(x, z)
+    && clear(x + dirX * halfPanel, z + dirZ * halfPanel) && clear(x - dirX * halfPanel, z - dirZ * halfPanel)
+    && occupancy.isClear(x, z, NO_SIGN_FOOTPRINT, NO_SIGN_TOP);
+}
+
+/**
+ * Those of the boards the player has seen that can still stand where they did, taking their
+ * place in `occupancy`: a road still beside them, and no house, water or surveyed thing that
+ * has come in with more of the map on the spot. generateNoSigns fills in round them, so what
+ * the map brings later adds boards and never moves one.
+ */
+export function noSignsStillStanding(
+  seen: readonly NoSignPlacement[],
+  roads: WorldRoad[],
+  occupancy: PavementOccupancy,
+  buildings: WorldBuilding[] = [],
+  water: readonly WorldArea[] = [],
+): NoSignPlacement[] {
+  return seen.filter((sign) => {
+    // The panel runs across its normal.
+    if (!canStand(sign.x, sign.z, Math.cos(sign.yaw), -Math.sin(sign.yaw), roads, occupancy, buildings, water)) return false;
+    if (!isPointOnAnyRoad(sign.x, sign.z, roads, NO_SIGN_SETBACK + 0.5)) return false;
+    occupancy.occupy(sign.x, sign.z, NO_SIGN_FOOTPRINT, 'billboard', { owner: sign, top: NO_SIGN_TOP });
+    return true;
+  });
+}
+
 /**
  * Walks every carriageway long enough and drops a board at a random interval round
  * NO_SIGN_SPACING, on a random kerb. A board keeps out of whatever already stands there
@@ -137,8 +173,6 @@ export function generateNoSigns(
   isLifted: (road: WorldRoad, distanceAlong: number) => boolean = () => false,
 ): NoSignPlacement[] {
   const signs: NoSignPlacement[] = [];
-  // Both pillars stand outside the panel's ends, so they must be on clear pavement too.
-  const halfPanel = NO_SIGN_WIDTH / 2 + 0.45;
   for (const road of roads) {
     const family = getRoadFamily(road.kind);
     if (family === 'path' || road.kind === 'motorway' || road.kind === 'motorway_link') continue;
@@ -174,12 +208,8 @@ export function generateNoSigns(
         const color = AD_POSTERS[poster].color;
         const x = a.x + dirX * traveled + normalX * offset * side;
         const z = a.z + dirZ * traveled + normalZ * offset * side;
-        const clear = (px: number, pz: number) => isPavementClear(px, pz, roads, 0.4, buildings)
-          && !isInAnyWater(px, pz, water);
         if (isLifted(road, alongRoad + traveled)) continue;
-        if (!clear(x, z)) continue;
-        if (!clear(x + dirX * halfPanel, z + dirZ * halfPanel) || !clear(x - dirX * halfPanel, z - dirZ * halfPanel)) continue;
-        if (!occupancy.isClear(x, z, NO_SIGN_FOOTPRINT, NO_SIGN_TOP)) continue;
+        if (!canStand(x, z, dirX, dirZ, roads, occupancy, buildings, water)) continue;
         if (occupancy.hasKindWithin(x, z, 'billboard', MIN_SEPARATION)) continue;
         // Facing back across the kerb it stands on, at the road.
         const sign: NoSignPlacement = { x, z, yaw: Math.atan2(-normalX * side, -normalZ * side), color, poster, seed };

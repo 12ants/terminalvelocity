@@ -166,7 +166,7 @@ export interface SkylineBuilding {
 
 /** Walls run this far into the ground, so a box on a slope or a mound shows no gap
  * under its downhill side. */
-const WALL_SINK = 0.4;
+export const WALL_SINK = 0.4;
 /** The fallback generic window module when no WorldBuilding is supplied. */
 const SKYLINE_BAY_WIDTH = 3.2;
 const SKYLINE_FLOOR_HEIGHT = 3.1;
@@ -820,7 +820,9 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
         cornice = mix(cornice, trim * 1.08, above(t, 0.86, tPixel));
         albedo = mix(albedo, cornice, above(y, corniceBottom, pixelY));
       }
+      #ifdef WEATHERED_FACADES
       albedo = wornWall(albedo, x, y, groundHere, wallTop, floor(vSkyLit.w + 0.5), 0.0, 1.0);
+      #endif
 
       float ww = vSkyWindow.x;
       float wh = vSkyWindow.y;
@@ -936,7 +938,9 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
       // Ground contact shadow matching FACADE_FRAGMENT_SHADER's bottom 0.6m darkening.
       float groundContact = 1.0 - smoothstep(0.0, 0.6, y);
       albedo *= 1.0 - groundContact * 0.3;
+      #ifdef WEATHERED_FACADES
       if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, x, y, floor(vSkyLit.w + 0.5), max(pixelX, pixelY));
+      #endif
     } else if (uWetness > 0.0) {
       albedo *= wetBodyTint(vWorldNormal);
     }

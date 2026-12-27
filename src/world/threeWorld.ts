@@ -33,7 +33,8 @@ import { reliefContoursIn } from '@/world/roads/reliefContours';
 import { deckGutters } from '@/world/roads/deckEdges';
 import { carriagewayReach, nearWays, type EdgePoint } from '@/world/roads/roadEdges';
 import { planRoadMarkingsJob, takesMarkings } from '@/world/roads/roadMarkings';
-import { markStaticShadowCaster } from '@/world/render/layeredShadowPasses';
+import { markStaticShadowCaster, SHADOW_ONLY_LAYER } from '@/world/render/layeredShadowPasses';
+import { addBuildingShadow, beginBuildingShadows, finishBuildingShadows } from '@/world/buildings/buildingShadows';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
 import { upwardTriangles } from '@/world/roads/drawnSurface';
 import { roadEndpointExtension } from '@/world/roads/roadRibbon';
@@ -106,7 +107,7 @@ import { createFootShade, createFootShadeMaterial, planPropShade, setFootShadeRe
 import { createMastShadows, planMastShadows, type MastShadowBatch } from '@/world/props/mastShadows';
 import { inferDrivingSideJob } from '@/world/roads/drivingSide';
 import { createNeonSigns, generateNeonSignsJob, type NeonSignBatch, type NeonSignPlacement } from '@/world/buildings/neonSigns';
-import { createNoSigns, generateNoSigns, type NoSignBatch, type NoSignPlacement } from '@/world/props/noSigns';
+import { createNoSigns, generateNoSigns, noSignsStillStanding, type NoSignBatch, type NoSignPlacement } from '@/world/props/noSigns';
 import {
   createContactShadow, createLightShadows, lampShadowSources, MAX_LIGHT_SHADOWS, signShadowSources, trafficSignalShadowSources, type LightShadowBatch, type LightShadowCaster,
 } from '@/world/props/lightShadows';
@@ -346,7 +347,7 @@ import {
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
 import { createFarTreeInstances, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances, setWoodShadeLight, treePartsOf } from '@/world/build/geometry/treeMeshes';
-import { withWear } from '@/world/render/wear';
+import { withFacadeWear, withWear } from '@/world/render/wear';
 
 export {
   atGradeCarriagewayTest,
@@ -1179,6 +1180,8 @@ const MAX_NEON_SIGNS = 180;
 /** "No" boards in one build: four draws however many, so this bounds the shadow-casting
  * posts and frames and keeps them an occasional sight rather than a forest. */
 const MAX_NO_SIGNS = 20;
+/** Boards whose places are remembered: a drive across town and back. */
+const MAX_REMEMBERED_BOARDS = 400;
 
 /** Whole kinds of thing the world can be built with or without. */
 interface ThreeWorldFeatures {
@@ -1310,6 +1313,27 @@ interface NearTier {
 const SKYLINE_RELEASE_MARGIN = 160;
 /** How far the anchor moves before the skyline's work list is drawn up again. */
 const SKYLINE_REPLAN_METERS = 16;
+
+/** What one cell's buildings cast. Outside the world root, as its skyline is. */
+interface BuildingShadowEntry {
+  cx: number;
+  cz: number;
+  mesh: THREE.Mesh | null;
+  signature: string;
+  epoch: number;
+  /** The ground under its first building. */
+  baseY: number;
+}
+/** How far round the player buildings cast, metres: as far off as one can stand and still lay
+ * a shadow in the map (its half-width, led ahead, and its depth under a low sun). What the
+ * light does not meet is culled from the pass, so a high sun does not pay for it. */
+const BUILDING_SHADOW_REACH = 320;
+/** How much farther a cell's volume is kept, so that turning back builds nothing. */
+const BUILDING_SHADOW_RELEASE_MARGIN = 128;
+/** Milliseconds a pump spends on them at most, with a building or eight at least. */
+const BUILDING_SHADOW_BUDGET_MS = 1;
+/** Buildings added to a cell's volume between two looks at the clock. */
+const BUILDING_SHADOWS_PER_YIELD = 8;
 /** Maximum milliseconds per pump spent filling missing visible skyline cells ahead of the
  * main scheduler job, so newly entered areas show buildings within frames while surfaces
  * or street detail are still building. */
@@ -1525,6 +1549,8 @@ interface StreetBuild {
   signals: TrafficSignal[];
   /** The lit "no" boards this build stood up, which share those lights (lampLightRig.ts). */
   boards: NoSignPlacement[];
+  /** Every "no" board it placed, the dark ones too: where the next layer stands them again. */
+  standingBoards: NoSignPlacement[];
   /** Every lamp id this build placed, broken or not: what extinguishProp recognises as a lamp. */
   lampIds: Set<string>;
   /** Maps stable prop id to batch instance index so broken lights can be extinguished in place. */
@@ -1620,6 +1646,7 @@ const createStreetBuild = (anchor: LocalPoint, from: LocalPoint, objects: number
     lamps: [],
     signals: [],
     boards: [],
+    standingBoards: [],
     lampIds: new Set(),
     boardIndexById: new Map(),
     signalIndexById: new Map(),
@@ -1665,7 +1692,7 @@ export function createThreeWorld(
    * visibility rebuilds like facadeMaterials so crossing a cell edge never reallocates
    * or recompiles MeshStandardMaterials. */
   const roofMaterials = new Map<string, THREE.MeshStandardMaterial>();
-  const plinthMaterial = withLodFade(withWear(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), { fixed: true }), lodFade);
+  const plinthMaterial = withLodFade(withFacadeWear(new THREE.MeshStandardMaterial({ color: 0x77716a, roughness: 0.95 }), { fixed: true }), lodFade);
   const rooftopMaterials = {
     chimney: withLodFade(withWear(rainedOn(new THREE.MeshStandardMaterial({ color: 0x7d4b3c, roughness: 0.9 })), { fixed: true }), lodFade),
     hvac: withLodFade(withWear(rainedOn(new THREE.MeshStandardMaterial({ color: 0x868c90, roughness: 0.65, metalness: 0.2 })), { fixed: true, rust: 0.5 }), lodFade),
@@ -1903,6 +1930,18 @@ export function createThreeWorld(
     for (const { cx, cz, mesh } of skylineMeshes.values()) if (mesh?.visible && mesh.material === skylineMaterial) yield { cx, cz, mesh };
   }
   let skylineEpoch = 0;
+  /** What the buildings cast, a volume a cell, whichever tier draws them (buildingShadows.ts). */
+  const buildingShadowGroup = new THREE.Group();
+  buildingShadowGroup.name = 'world:building-shadows';
+  markStaticShadowCaster(buildingShadowGroup);
+  scene.add(buildingShadowGroup);
+  /** Seen from behind only, as every closed caster is: a lit wall never shades itself. */
+  const buildingShadowMaterial = new THREE.MeshBasicMaterial();
+  sharedMaterials.add(buildingShadowMaterial);
+  const buildingShadows = new Map<number, BuildingShadowEntry>();
+  /** A cell being built between pumps. */
+  let buildingShadowJob: BuildJob | null = null;
+  let buildingShadowsPlanned: { data: WorldData; x: number; z: number; epoch: number; shown: number } | null = null;
   /** A cell's geometry build in progress, kept across pumps when a dense cell has more
    * buildings than fit SKYLINE_GEOMETRY_SLICE_MS: one central-Stockholm cell cost up to
    * 58ms built whole. Keyed by cell, not cell.key, since a stale cell dropped from the
@@ -1959,6 +1998,10 @@ export function createThreeWorld(
   let railways: WorldRailway[] = [];
   let neonSigns: NeonSignBatch | null = null;
   let noSigns: NoSignBatch | null = null;
+  /** The "no" boards the player has been near. A board's place depends on what else is on the
+   * map there, and more of it comes in after the first street is up: each stays where it was
+   * first seen, for as long as it could stand there at all. */
+  const rememberedBoards = new Map<string, NoSignPlacement>();
   let lightShadows: LightShadowBatch | null = null;
   /** The committed build's SurfaceBuild.signBoards. */
   let signBoards: ReadonlySet<string> = new Set();
@@ -2826,6 +2869,20 @@ export function createThreeWorld(
     }
   };
 
+  const rememberBoards = (placed: readonly NoSignPlacement[]) => {
+    // Kept in the order they were first stood in, so the ones a full memory loses are the
+    // ones longest left behind.
+    for (const board of placed) {
+      const key = `${board.x}:${board.z}`;
+      rememberedBoards.delete(key);
+      rememberedBoards.set(key, board);
+    }
+    for (const key of rememberedBoards.keys()) {
+      if (rememberedBoards.size <= MAX_REMEMBERED_BOARDS) break;
+      rememberedBoards.delete(key);
+    }
+  };
+
   /** Makes `street` the live street layer: what animates, lights, collides and is stood on. */
   const adoptStreet = (street: StreetBuild) => {
     trafficLights = street.trafficLights;
@@ -2860,6 +2917,7 @@ export function createThreeWorld(
     streetLamps = street.lamps;
     streetSignals = street.signals;
     streetBoards = street.boards;
+    rememberBoards(street.standingBoards);
     lampIds = street.lampIds;
     boardIndexById = street.boardIndexById;
     signalIndexById = street.signalIndexById;
@@ -3076,7 +3134,8 @@ export function createThreeWorld(
           if (!merged) continue;
           const mesh = new THREE.Mesh(merged, bucket.material);
           mesh.name = `world:roof:${key}`;
-          mesh.castShadow = true;
+          // Its shadow is the cell's (buildingShadows.ts), as the walls' is.
+          mesh.castShadow = false;
           mesh.receiveShadow = true;
           mesh.userData[INSPECTION_USER_DATA_KEY] = bucket.records;
           roofs.add(mesh);
@@ -3147,8 +3206,8 @@ export function createThreeWorld(
       if (geometry) {
         const mesh = new THREE.Mesh(geometry, nearSkylineMaterial);
         mesh.name = 'world:buildings:fallback';
-        mesh.castShadow = true;
-        mesh.receiveShadow = false;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
         const records = fallbacks.map((building) => buildingRecord(building, data.source));
         mesh.userData[INSPECTION_USER_DATA_KEY] = faces.map((index) => records[index]);
         buildingsGroup.add(mesh);
@@ -3189,7 +3248,7 @@ export function createThreeWorld(
       if (plinths) {
         const mesh = new THREE.Mesh(plinths, plinthMaterial);
         mesh.name = 'world:building-plinths';
-        mesh.castShadow = true;
+        mesh.castShadow = false;
         mesh.receiveShadow = true;
         group('plinths').add(mesh);
       }
@@ -3397,7 +3456,7 @@ export function createThreeWorld(
       mesh = new THREE.Mesh(geometry, skylineMaterial);
       mesh.name = `world:skyline:${cell.cx}:${cell.cz}`;
       mesh.castShadow = false;
-      mesh.receiveShadow = false;
+      mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       mesh.visible = !nearCells.has(cell.key);
       // Its records are the skyline's own or the near tier's (skylineRecordOf): none of the
@@ -3440,17 +3499,15 @@ export function createThreeWorld(
   const applySkylineVisibility = () => {
     const fade = lodFadeReady();
     setLodFade(lodFade, nearLodX, nearLodZ, fade ? nearLodRadius : null);
-    // On Balanced/High with shadows on, directional shadows reach across the 104-128m
-    // crossfade band; enable shadows on visible edge cells only so shadowed walls and
-    // roofs do not jump brightness through the dither while distant skyline stays free.
-    const edgeShadows = effective.shadows && effective.shadowTier !== 'performance';
-    skylineFadeMaterial.uniforms.uReceiveShadow.value = edgeShadows ? 1 : 0;
+    // In every tier, and the far cells too: the shadow map reaches past the near tier at any
+    // quality, and a wall that only took a shadow once it had its facade went dark as the
+    // player came up to it. Past the map it is one comparison a pixel and no fetch.
+    for (const material of skylineMaterials) material.uniforms.uReceiveShadow.value = effective.shadows ? 1 : 0;
     skylineBlocks.touch();
     for (const [key, entry] of skylineMeshes) {
       if (!entry.mesh) continue;
       if (!nearCells.has(key)) {
         entry.mesh.material = skylineMaterial;
-        entry.mesh.receiveShadow = false;
         entry.mesh.visible = true;
         continue;
       }
@@ -3460,7 +3517,6 @@ export function createThreeWorld(
         entry.mesh.material = skylineFadeMaterial;
         revealFade.prepare(entry.mesh);
       }
-      entry.mesh.receiveShadow = edgeShadows && visibleEdge;
       entry.mesh.visible = visibleEdge;
       if (visibleEdge) revealFade.reveal(entry.mesh);
     }
@@ -3647,10 +3703,126 @@ export function createThreeWorld(
     }
   };
 
+  const disposeBuildingShadow = (key: number) => {
+    const mesh = buildingShadows.get(key)?.mesh;
+    if (mesh) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      cellRevision += 1;
+    }
+    buildingShadows.delete(key);
+  };
+
+  const buildingShadowStale = (data: WorldData, cell: SkylineCell): boolean => {
+    const entry = buildingShadows.get(cell.key);
+    return !entry || entry.signature !== cell.signature || entry.epoch !== skylineEpoch
+      // The same houses on ground that has come in since: theirs would hang over them.
+      || Math.abs(entry.baseY - baseYOf(data, cell.metrics[0].building)) > 0.1;
+  };
+
+  /** Builds one cell's volume; the one it replaces casts until it is whole. */
+  function* buildingShadowJobFor(data: WorldData, cell: SkylineCell): BuildJob {
+    const epoch = skylineEpoch;
+    const build = beginBuildingShadows();
+    for (let index = 0; index < cell.metrics.length; index += 1) {
+      if (index % BUILDING_SHADOWS_PER_YIELD === BUILDING_SHADOWS_PER_YIELD - 1) yield;
+      const { building } = cell.metrics[index];
+      const { style, pitched } = roofOf(data, building);
+      const ground = footprintGroundOf(data, building);
+      addBuildingShadow(build, {
+        ring: building.rings[0] ?? [],
+        yards: courtyardsOf(building),
+        baseY: ground.base,
+        footing: ground.low,
+        height: building.height,
+        minHeight: building.minHeight ?? 0,
+        capLift: style.capLift,
+        pitched,
+      });
+    }
+    const geometry = finishBuildingShadows(build);
+    disposeBuildingShadow(cell.key);
+    let mesh: THREE.Mesh | null = null;
+    if (geometry) {
+      mesh = new THREE.Mesh(geometry, buildingShadowMaterial);
+      mesh.name = `world:building-shadow:${cell.cx}:${cell.cz}`;
+      mesh.castShadow = true;
+      mesh.layers.set(SHADOW_ONLY_LAYER);
+      mesh.matrixAutoUpdate = false;
+      buildingShadowGroup.add(mesh);
+      // The runtime draws the sun's shadows again when this moves.
+      cellRevision += 1;
+    }
+    buildingShadows.set(cell.key, { cx: cell.cx, cz: cell.cz, mesh, signature: cell.signature, epoch, baseY: baseYOf(data, cell.metrics[0].building) });
+  }
+
+  /** The nearest cell in reach with buildings on screen and no volume of its own, or an old
+   * one. Lets go of those far behind. */
+  const nextBuildingShadow = (data: WorldData): SkylineCell | null => {
+    const cells = skylineCellsFor(data);
+    const keepSq = (BUILDING_SHADOW_REACH + BUILDING_SHADOW_RELEASE_MARGIN) ** 2;
+    // Those of a snapshot still being built stand on until it is in, as the skyline's do.
+    const previewing = queuedData !== null || rebuildingAll;
+    for (const [key, { cx, cz }] of buildingShadows) {
+      if (skylineCellDistanceSq(cx, cz, anchorX, anchorZ) > keepSq || (!previewing && !cells.has(key))) disposeBuildingShadow(key);
+    }
+    let nearest: SkylineCell | null = null;
+    let nearestSq = BUILDING_SHADOW_REACH ** 2;
+    for (const cell of cells.values()) {
+      // No shadow of a house that is not there yet.
+      if (!skylineMeshes.has(cell.key) && !nearCells.has(cell.key)) continue;
+      const distanceSq = skylineCellDistanceSq(cell.cx, cell.cz, anchorX, anchorZ);
+      if (distanceSq > nearestSq || (nearest && distanceSq === nearestSq) || !buildingShadowStale(data, cell)) continue;
+      nearest = cell;
+      nearestSq = distanceSq;
+    }
+    return nearest;
+  };
+
+  /** Builds the volumes missing round the player until `deadline`. */
+  const pumpBuildingShadows = (deadline: number) => {
+    const data = latestSkylineData();
+    if (!data || !skylineShown() || !effective.shadows) {
+      buildingShadowJob = null;
+      buildingShadowsPlanned = null;
+      for (const key of [...buildingShadows.keys()]) disposeBuildingShadow(key);
+      return;
+    }
+    const was = buildingShadowsPlanned;
+    const shown = skylineMeshes.size + nearCells.size * 0x10000;
+    // Asked every frame: with every volume up, nothing is looked through until something moves.
+    if (!buildingShadowJob && was && was.data === data && was.epoch === skylineEpoch && was.shown === shown
+      && Math.hypot(anchorX - was.x, anchorZ - was.z) <= SKYLINE_REPLAN_METERS) return;
+    // One begun on another snapshot or ground would file its volume as today's.
+    if (was && (was.data !== data || was.epoch !== skylineEpoch)) buildingShadowJob = null;
+    buildingShadowsPlanned = { data, x: anchorX, z: anchorZ, epoch: skylineEpoch, shown };
+    do {
+      if (!buildingShadowJob) {
+        const cell = nextBuildingShadow(data);
+        if (!cell) return;
+        buildingShadowJob = buildingShadowJobFor(data, cell);
+      }
+      if (buildingShadowJob.next().done) buildingShadowJob = null;
+    } while (performance.now() < deadline);
+    // More to do: look again at the next pump.
+    if (!buildingShadowJob) buildingShadowsPlanned = null;
+  };
+
+  /** The volumes of an incoming near tier, up before its walls are. */
+  function* ensureBuildingShadowsFor(data: WorldData, next: NearTier): BuildJob {
+    if (!skylineShown() || !effective.shadows) return;
+    const cells = skylineCellsFor(data);
+    for (const key of next.cells) {
+      const cell = cells.get(key);
+      if (cell && buildingShadowStale(data, cell)) yield* buildingShadowJobFor(data, cell);
+    }
+  }
+
   /** Builds every queued cell straight through: a blocking rebuild, and the tests. */
   const flushSkyline = () => {
     planSkyline();
     while (missingSkylineQueue.length || skylineQueue.length) pumpSkyline(-Infinity, true);
+    pumpBuildingShadows(Infinity);
   };
 
   /**
@@ -5584,6 +5756,12 @@ export function createThreeWorld(
       pavementIndex = joinedPavementIndex(groundIndex, deckIndex);
       if (pavementIndex) street.pavements = pavementIndex;
     }
+    const boardsWanted = features.noSigns && options.streetFurniture && visibleRoads.length > 0;
+    // The boards already seen, before anything this build is free to place elsewhere.
+    const standing = boardsWanted ? noSignsStillStanding(
+      keepNearest([...rememberedBoards.values()], streetAnchor, MAX_NO_SIGNS, propBuildRadius),
+      streetRoads(), occupancy, data.buildings, data.water,
+    ) : [];
     if (options.streetLights && visibleRoads.length) {
       yield;
       // The traffic lights ride the street-lighting toggle: they are lights on poles, they
@@ -5791,23 +5969,24 @@ export function createThreeWorld(
         street.props.push(...mailboxProps(mailboxInstances, grounded, atX, atZ));
       }
     }
-    if (features.noSigns && options.streetFurniture && visibleRoads.length) {
+    if (boardsWanted) {
       yield;
       // After the furniture that has a job to do, which they give way to; before the
       // scattered trees, which give way to them. Clipped like the post boxes, for the
       // same reason: one batch is culled as a unit.
       const layer = occupancy.layer();
-      const signs = keepNearest(
+      const signs = standing.concat(keepNearest(
         generateNoSigns(streetRoads(), layer, data.buildings, data.water, roadLiftedAt),
         streetAnchor,
-        MAX_NO_SIGNS,
+        MAX_NO_SIGNS - standing.length,
         propBuildRadius,
-      );
+      ));
       layer.commit(signs);
       if (signs.length) {
         const boardIdOf = placedIds('no-sign');
         const grounded = standOnGround(signs, streetGroundAt).map((sign) => ({ ...sign, id: boardIdOf(sign) }));
         placedNoSigns = grounded;
+        street.standingBoards = signs;
         street.boards = brokenLightIds.size ? grounded.filter((sign) => !brokenLightIds.has(sign.id)) : grounded;
         street.noSigns = createNoSigns(grounded);
         applyLodFade(street.noSigns.group, propLodFade);
@@ -6368,6 +6547,7 @@ export function createThreeWorld(
         });
         yield* stageLayer(layer, [layer]);
         yield* ensureSkylineFor(data, near);
+        yield* ensureBuildingShadowsFor(data, near);
         staging.builtCounts.buildings = options.buildings || options.facades ? near.buildings.length : 0;
       };
       const streetIn = function* (): BuildJob {
@@ -6558,7 +6738,10 @@ export function createThreeWorld(
         radius: near.radius,
       });
       yield* warmShadersJob([layer]);
-      if (currentData) yield* ensureSkylineFor(currentData, near);
+      if (currentData) {
+        yield* ensureSkylineFor(currentData, near);
+        yield* ensureBuildingShadowsFor(currentData, near);
+      }
       builtCounts = { ...builtCounts, buildings: options.buildings || options.facades ? visible.length : 0 };
       disposeBuildingsLayer();
       facadeRenderer = renderer;
@@ -6682,6 +6865,7 @@ export function createThreeWorld(
       if (skylineActive) {
         const missingShare = Math.min(MISSING_SKYLINE_BUDGET_MS, Math.max(0, deadline - performance.now()));
         pumpMissingSkyline(performance.now() + missingShare);
+        pumpBuildingShadows(performance.now() + Math.min(BUILDING_SHADOW_BUDGET_MS, Math.max(0, deadline - performance.now())));
       }
       // The lamp and tree cells a street layer left queued: at least one a pump, so they
       // come in nearest first within frames of it, whatever else is building.
@@ -6969,6 +7153,10 @@ export function createThreeWorld(
       drainRetired(Infinity);
       for (const key of [...skylineMeshes.keys()]) disposeSkylineEntry(key);
       skylineGroup.removeFromParent();
+      buildingShadowJob = null;
+      for (const key of [...buildingShadows.keys()]) disposeBuildingShadow(key);
+      buildingShadowGroup.removeFromParent();
+      buildingShadowMaterial.dispose();
       skylineBlocks.dispose();
       skylineBlockGroup.removeFromParent();
       lampCells.clear();

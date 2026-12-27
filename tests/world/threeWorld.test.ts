@@ -42,7 +42,7 @@ const createThreeWorld: typeof createWorld = (...args) => {
  */
 /** The scene's world roots: everything the world adds but its skyline, its grass and its
  * lamp and tree cells, which live outside the root so that a rebuild never takes them down. */
-const OUTSIDE_ROOT = new Set(['world:skyline', 'world:skyline-blocks', 'world:grass', 'world:prop-cells']);
+const OUTSIDE_ROOT = new Set(['world:building-shadows', 'world:skyline', 'world:skyline-blocks', 'world:grass', 'world:prop-cells']);
 const worldRoots = (scene: THREE.Scene) =>
   scene.children.filter((child) => child.name.startsWith('world:') && !OUTSIDE_ROOT.has(child.name));
 
@@ -2569,6 +2569,11 @@ describe('Three.js world geometry', () => {
     scene.traverse((object) => { if (object instanceof THREE.Mesh) meshes.push(object); });
     expect(meshes.length).toBeGreaterThan(0);
     for (const mesh of meshes) {
+      // Only ever cast: no camera sees them (buildingShadows.ts).
+      if (mesh.name.startsWith('world:building-shadow:')) {
+        expect([mesh.name, mesh.castShadow, mesh.layers.isEnabled(0)]).toEqual([mesh.name, true, false]);
+        continue;
+      }
       if ((Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) instanceof THREE.MeshBasicMaterial) {
         // A self-lit lens is the light, not a thing the light falls on: it must neither
         // cast (a hard blob under every lamp post at a low sun) nor receive.
@@ -2588,10 +2593,9 @@ describe('Three.js world geometry', () => {
         expect([mesh.name, mesh.castShadow, mesh.receiveShadow]).toEqual([mesh.name, false, false]);
         continue;
       }
-      // The skyline lies wholly past the near tier, and so outside the shadow map, which
-      // reaches a couple of hundred metres at most: it neither casts nor receives.
-      if (mesh.name.startsWith('world:skyline:')) {
-        expect([mesh.name, mesh.castShadow, mesh.receiveShadow]).toEqual([mesh.name, false, false]);
+      // A building's shadow is its cell's volume, whichever tier it is drawn in.
+      if (/^(world:(skyline|roof|building-plinths|buildings:fallback)|terminalvelocity-facades:(?!store-|street-))/.test(mesh.name)) {
+        expect([mesh.name, mesh.castShadow, mesh.receiveShadow]).toEqual([mesh.name, false, true]);
         continue;
       }
       expect([mesh.name, mesh.receiveShadow]).toEqual([mesh.name, true]);
@@ -2968,6 +2972,26 @@ describe('Three.js world geometry', () => {
     data.objects.push({ id: 'shop', kind: 'storefront', point: { x: 6, z: -3 }, properties: { class: 'bar' } });
     world.replace(data);
     expect(scene.getObjectByName('world:neon-signs')).toBeUndefined();
+  });
+
+  it('leaves every "no" board where it was first seen when more of the map comes in', () => {
+    const scene = new THREE.Scene();
+    const world = createThreeWorld(scene);
+    const first = worldData('maplibre');
+    first.roads.push({ id: 'long-street', kind: 'residential', width: 9, points: [{ x: -600, z: 60 }, { x: 600, z: 60 }] });
+    world.replace(first);
+    const places = () => world.getProps().filter((prop) => prop.kind === 'no-sign').map((prop) => prop.id).sort();
+    const before = places();
+    expect(before.length).toBeGreaterThan(0);
+    // The same street cut otherwise by the tiles that have come in, and one more beside it,
+    // read first: each picks its boards by its own id, and keeps them clear of the last one's.
+    const more = worldData('maplibre');
+    more.roads.unshift(
+      { id: 'beside', kind: 'residential', width: 9, points: [{ x: -600, z: 100 }, { x: 600, z: 100 }] },
+      { id: 'long-street-and-on', kind: 'residential', width: 9, points: [{ x: -900, z: 60 }, { x: 900, z: 60 }] },
+    );
+    world.replace(more);
+    expect(places()).toEqual(expect.arrayContaining(before));
   });
 
   it('stands lit "no" boards along a long street, on the street-furniture toggle', () => {
@@ -4475,7 +4499,7 @@ describe('Three.js world geometry', () => {
       expect(lodRadius).toBeLessThanOrEqual(128);
     });
 
-    it('enables directional shadow reception on visible edge skyline cells only under Balanced/High shadows', () => {
+    it('has every skyline cell take shadows at any quality, so no wall darkens as it gets its facade', () => {
       const runWith = (options: typeof TEST_RENDER_OPTIONS) => {
         const scene = new THREE.Scene();
         const world = createThreeWorld(scene);
@@ -4492,15 +4516,46 @@ describe('Three.js world geometry', () => {
       };
 
       const balanced = runWith({ ...applyQualityPreset(TEST_RENDER_OPTIONS, 'balanced'), retro: false });
-      expect(balanced.edgeReceive).toBe(true);
-      expect(balanced.edgeUniform).toBe(1);
-      expect(balanced.farReceive).toBe(false);
-      expect(balanced.farUniform).toBe(0);
+      const taking = { edgeReceive: true, edgeUniform: 1, farReceive: true, farUniform: 1 };
+      expect(balanced).toEqual(taking);
+      const performance = applyQualityPreset(TEST_RENDER_OPTIONS, 'performance');
+      expect(runWith({ ...performance, shadows: 'baked' })).toEqual(taking);
+      expect(runWith({ ...performance, shadows: 'off' })).toMatchObject({ edgeUniform: 0, farUniform: 0 });
+    });
 
-      const perf = runWith(applyQualityPreset(TEST_RENDER_OPTIONS, 'performance'));
-      expect(perf.edgeReceive).toBe(false);
-      expect(perf.edgeUniform).toBe(0);
-      expect(perf.farReceive).toBe(false);
+    const shadowVolumes = (scene: THREE.Scene) =>
+      (scene.getObjectByName('world:building-shadows')?.children ?? []) as THREE.Mesh[];
+
+    it('keeps each building\'s one shadow as the walls it is drawn with are swapped', () => {
+      const scene = new THREE.Scene();
+      const world = createThreeWorld(scene);
+      world.setRenderOptions({ ...applyQualityPreset(TEST_RENDER_OPTIONS, 'balanced'), shadows: 'baked' });
+      world.replace(worldOf(block('here', 20), block('ahead', 280)));
+      const before = [...shadowVolumes(scene)];
+      // The one ahead casts from past the near tier, before it has a facade.
+      expect(before.map(({ name }) => name).sort()).toEqual(['world:building-shadow:0:0', 'world:building-shadow:2:0']);
+      const facades = () => {
+        const ids = new Set<string>();
+        scene.traverse((child) => {
+          if (!child.name.startsWith('terminalvelocity-facades:residential')) return;
+          for (const record of child.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>) ids.add(record.id);
+        });
+        return [...ids];
+      };
+      expect(facades()).toEqual(['here']);
+
+      world.setAnchor(280, 0);
+      world.updateVisibleBuildings();
+      expect(facades()).toEqual(['ahead']);
+      expect(shadowVolumes(scene)).toEqual(before);
+
+      // And as the automatic quality pulls the near tier in.
+      world.setRenderBudgetScale(0.5);
+      world.updateVisibleBuildings();
+      expect(shadowVolumes(scene)).toEqual(before);
+
+      world.setRenderOptions({ ...applyQualityPreset(TEST_RENDER_OPTIONS, 'balanced'), shadows: 'off' });
+      expect(shadowVolumes(scene)).toEqual([]);
     });
 
     it('casts no shadow from the skyline and lights its windows by the hour', () => {

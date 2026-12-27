@@ -124,6 +124,7 @@ export function createSkylineBlocks(parent: THREE.Object3D, material: THREE.Mate
         if (meshes.length < 2) continue;
         const mesh = new THREE.Mesh(mergeSkylineCells(meshes.map((cell) => cell.geometry)), material);
         mesh.name = `world:skyline-block:${key}`;
+        mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
         const next: Block = { mesh, members: new Map() };
         let start = 0;
