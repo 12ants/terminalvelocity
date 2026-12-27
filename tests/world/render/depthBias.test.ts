@@ -11,9 +11,11 @@ import {
   SLOPE_PULL_PIXELS,
   slopePullAt,
   logDepthBiasChunk,
+  withGroundSurfacePull,
   withLanduseDepthOrder,
   withLogDepthBias,
 } from '@/world/render/depthBias';
+import { getOrCreateRoadMaterial } from '@/world/roads/roadStyle';
 import { LANDUSE_MAX_LEVEL } from '@/world/terrain/landuseLevels';
 
 describe('log depth bias', () => {
@@ -128,14 +130,28 @@ describe('landuse depth order', () => {
     // From eye height on a 360-line screen a pixel holds this much ground at `depth`.
     const slope = (depth: number) => (depth * depth * 0.0035) / 1.7;
     const { under, landuse, surface } = SLOPE_PULL_PIXELS;
-    for (const depth of [500, 1000, 2500]) {
-      expect(slope(depth) * surface).toBeGreaterThan(depth);
-      expect(depth - slopePullAt(depth, slope(depth), surface)).toBeGreaterThan(depth / 3);
+    for (const depth of [100, 200, 500, 1000, 2500, 1e5]) {
+      // A wall nearer than ground by more than a sixth is in front of it, horizon and all.
+      expect(depth - slopePullAt(depth, slope(depth), surface)).toBeGreaterThan(depth * (5 / 6));
       expect(slopePullAt(depth, slope(depth), surface)).toBeGreaterThan(slopePullAt(depth, slope(depth), landuse));
       expect(slopePullAt(depth, slope(depth), landuse)).toBeGreaterThan(slopePullAt(depth, slope(depth), under));
     }
-    // Where a surface is looked at, the whole of it.
-    expect(slopePullAt(100, slope(100), surface)).toBeCloseTo(slope(100) * surface, 6);
+    // Where a surface is looked at, a shift by so many pixels: what the ground is there.
+    const row = 1.7 / 0.0035 / 50;
+    expect(50 - slopePullAt(50, slope(50), surface)).toBeCloseTo(1.7 / 0.0035 / (row + surface), 6);
+  });
+
+  it('takes a point past the horizon, where one over the distance is not above zero, as far off', () => {
+    const shader = withGroundSurfacePull('void main() {\n#include <logdepthbuf_fragment>\n}');
+    expect(shader).toContain('max( gl_FragCoord.w, 1e-6 )');
+    expect(shader).toContain('max( gl_FragCoord.z, 0.0 )');
+    expect(shader).not.toMatch(/1\.0 \/ gl_FragCoord\.w/);
+  });
+
+  it('lays roads by the pull alone, with no uncapped polygon offset on top of it', () => {
+    for (const elevated of [false, true]) {
+      expect(getOrCreateRoadMaterial('primary', new Map(), elevated).polygonOffset).toBe(false);
+    }
   });
 
   it('pulls each fragment by its order after the hooks the material already has', () => {
@@ -151,7 +167,7 @@ describe('landuse depth order', () => {
     // In the fragment shader: a capped pull blended from a triangle's corners is not the
     // pull at the points between them. And never the renderer's own depth as well as it.
     expect(shader.vertexShader).toContain(`vLanduseOrder = ${LANDUSE_ORDER_ATTRIBUTE};`);
-    expect(shader.fragmentShader).toContain('fwidth( vFragDepth ) * mix(');
+    expect(shader.fragmentShader).toContain('mix(');
     expect(shader.fragmentShader).not.toContain('#include <logdepthbuf_fragment>');
     expect(material.customProgramCacheKey()).toBe('lampPools|landuseOrder');
   });

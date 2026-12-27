@@ -330,9 +330,6 @@ function createDecal(group: THREE.Group, index: number, silhouettes: BodySilhoue
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
   });
   const mesh = new THREE.Mesh(shadowStrip(), material);
   mesh.name = `${group.name}:${index}`;
