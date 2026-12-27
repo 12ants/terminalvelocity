@@ -9,8 +9,8 @@ import { readGtaVehicleMetadata } from '@/game/vehicles/gtaVehicleModel';
 import { createGtaVehicle, placeGtaVehicle, stepGtaVehicle, syncGtaVehicle, type GtaVehicle } from '@/game/vehicles/gtaVehicles';
 import { bodyHeading, NO_CONTROLS, type GtaVehicleControls } from '@/game/vehicles/gtaFlight';
 
-/** The three with Sketchbook's markers. The Winnebago has none and is Draco-compressed,
- * which Node cannot decode; it has its own tests (winnebagoModel.test.ts). */
+/** The three with Sketchbook's markers. The Winnebago has none, and its own tests
+ * (winnebagoModel.test.ts). */
 type SketchbookKind = Exclude<GtaVehicleKind, 'winnebago' | 'traffic'>;
 const SKETCHBOOK_KINDS = GTA_VEHICLE_KINDS.filter((kind): kind is SketchbookKind => kind !== 'winnebago');
 const FILES: Record<SketchbookKind, string> = { sedan: 'car.glb', helicopter: 'heli.glb', airplane: 'airplane.glb' };

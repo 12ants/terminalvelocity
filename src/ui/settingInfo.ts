@@ -213,7 +213,7 @@ export const SETTING_INFO = {
   bloom: {
     impact: 'low',
     what: 'A soft glow around lamps, neon signs and headlights.',
-    cost: 'About 8% by night. Automatic quality turns it off first when the game runs slowly.',
+    cost: 'About 8% by night. Performance goes without it, and automatic quality turns it off when the game runs slowly.',
   },
   filmGrain: {
     impact: 'low',
@@ -223,7 +223,7 @@ export const SETTING_INFO = {
   chromaticAberration: {
     impact: 'low',
     what: 'Red and blue fringes toward the edges of the picture, like a cheap lens.',
-    cost: 'About 5%, close to nothing.',
+    cost: 'About 5%, close to nothing. Performance goes without it, and automatic quality turns it off first when the game runs slowly.',
   },
   buildings: {
     impact: 'medium',

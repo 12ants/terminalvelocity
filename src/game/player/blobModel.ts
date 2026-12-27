@@ -2,7 +2,7 @@
  * The "blob" playable form: a skinned GLTF character (idle/walk/run) borrowed from the
  * docs/misc/blobby prototype, as an alternative to the on-foot capsule. Unlike every
  * other body in this file it is an authored asset rather than procedural geometry, so
- * loading is async — `loadBlobModel` resolves once the GLB (Draco-compressed) has been
+ * loading is async — `loadBlobModel` resolves once the GLB has been
  * fetched and decoded, and the caller is responsible for not showing `group` before then.
  */
 import * as THREE from 'three';
@@ -30,8 +30,6 @@ export interface BlobModel {
 const MODEL_URL = new URL('../../assets/models/blobCharacter.glb', import.meta.url).href;
 
 export function loadBlobModel(): Promise<BlobModel> {
-  // One decoder for the process, per the DRACOLoader docs' own recommendation — now
-  // shared with the model library's spawns rather than private to this module.
   const loader = gltfLoader();
 
   return new Promise((resolve, reject) => {

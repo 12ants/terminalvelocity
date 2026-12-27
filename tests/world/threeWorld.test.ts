@@ -15,6 +15,7 @@ import { applyQualityPreset, DEFAULT_RENDER_OPTIONS } from '@/world/render/rende
 import { streamLeadMeters } from '@/world/streamPrediction';
 import { sceneLighting } from '@/world/render/timeOfDay';
 import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
+import { recordList } from './faceRecords';
 import { SURFACE_GROWTH_ATTRIBUTE, SURFACE_LAWN_ATTRIBUTE, SURFACE_TONE_ATTRIBUTE, SURFACE_UNIFORMS_KEY, surfacePatternFor, type SurfaceUniforms } from '@/world/terrain/surfacePattern';
 import { windAt } from '@/world/render/wind';
 import { ORNAMENT_BITS } from '@/world/buildings/facadeOrnament';
@@ -140,7 +141,7 @@ describe('Three.js world geometry', () => {
     (scene.getObjectByName('world:roofs')?.children ?? []) as THREE.Mesh[];
   const roofRecordsFor = (scene: THREE.Scene, id: string) => {
     for (const mesh of roofMeshes(scene)) {
-      const records = (mesh.userData[INSPECTION_USER_DATA_KEY] ?? []) as Array<{ id: string; properties: Record<string, unknown> }>;
+      const records = recordList(mesh);
       const matched = records.filter((record) => record.id === id);
       if (matched.length > 0) return { mesh, records: matched };
     }
@@ -149,7 +150,7 @@ describe('Three.js world geometry', () => {
   const roofBuildingIds = (scene: THREE.Scene) => {
     const ids = new Set<string>();
     for (const mesh of roofMeshes(scene)) {
-      const records = (mesh.userData[INSPECTION_USER_DATA_KEY] ?? []) as Array<{ id: string }>;
+      const records = recordList(mesh);
       for (const record of records) ids.add(record.id);
     }
     return ids;
@@ -492,22 +493,22 @@ describe('Three.js world geometry', () => {
         const ground = scene.getObjectByName('world:ground')?.children[0] as THREE.Mesh;
         const meshes = (scene.getObjectByName('world:parks')?.children ?? []) as THREE.Mesh[];
         const parks = new Map(meshes
-          .filter((mesh) => !Array.isArray(mesh.userData[INSPECTION_USER_DATA_KEY]))
+          .filter((mesh) => !recordList(mesh).length)
           .map((mesh) => [(mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }).id, mesh.material as THREE.MeshStandardMaterial]));
         // Every polygon's material, the merged meshes' included: a pattern with no frame of
         // its own is drawn together with the others of its kind.
         const materials = new Map<string, THREE.MeshStandardMaterial>();
         for (const mesh of meshes) {
-          const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string } | { id: string }[];
-          for (const record of Array.isArray(records) ? records : [records]) materials.set(record.id, mesh.material as THREE.MeshStandardMaterial);
+          const records = recordList(mesh);
+          for (const record of records.length ? records : [mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }]) materials.set(record.id, mesh.material as THREE.MeshStandardMaterial);
         }
         // Each polygon's colour, wherever it is drawn: its material's, or its vertices' in a
         // merged mesh, read at the first corner of its first triangle there.
         const colors = new Map<string, THREE.Color>();
         for (const mesh of meshes) {
-          const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string } | { id: string }[];
-          if (!Array.isArray(records)) {
-            colors.set(records.id, (mesh.material as THREE.MeshStandardMaterial).color);
+          const records = recordList(mesh);
+          if (!records.length) {
+            colors.set((mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }).id, (mesh.material as THREE.MeshStandardMaterial).color);
             continue;
           }
           const color = mesh.geometry.getAttribute('color');
@@ -520,8 +521,7 @@ describe('Three.js world geometry', () => {
         /** A merged polygon's pattern attribute, at its first corner. */
         const laid = (id: string, name: string) => {
           for (const mesh of meshes) {
-            const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }[];
-            const face = Array.isArray(records) ? records.findIndex((record) => record.id === id) : -1;
+            const face = recordList(mesh).findIndex((record) => record.id === id);
             if (face < 0) continue;
             return new THREE.Vector4().fromBufferAttribute(
               mesh.geometry.getAttribute(name) as THREE.BufferAttribute, mesh.geometry.index ? mesh.geometry.index.getX(face * 3) : face * 3,
@@ -589,7 +589,7 @@ describe('Three.js world geometry', () => {
       // Without it the pitch's map is flatter than the verge's and the meadow's: two.
       const mapped = build('performance', false, false);
       expect(mapped.meshes.map((mesh) => (mesh.material as THREE.MeshLambertMaterial).normalScale.x).sort()).toEqual([0.25, 0.35]);
-      expect(new Set(mapped.meshes.flatMap((mesh) => (mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }[]).map((record) => record.id))))
+      expect(new Set(mapped.meshes.flatMap((mesh) => recordList(mesh).map((record) => record.id))))
         .toEqual(new Set(['meadow', 'verge', 'pitch']));
       mapped.world.dispose();
     });
@@ -608,8 +608,7 @@ describe('Three.js world geometry', () => {
       world.replace(data);
       const meshes = (scene.getObjectByName('world:parks')?.children ?? []) as THREE.Mesh[];
       const yards = meshes.filter((mesh) => {
-        const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string }[];
-        return Array.isArray(records) && records.some((record) => record.id.startsWith('yard-'));
+        return recordList(mesh).some((record) => record.id.startsWith('yard-'));
       });
       expect(yards).toHaveLength(1);
       const yardLawn = surfacePatternFor('residential').lawn;
@@ -629,10 +628,9 @@ describe('Three.js world geometry', () => {
       const meadowSway = (scene: THREE.Scene) => {
         const meadow = ((scene.getObjectByName('world:parks')?.children ?? []) as THREE.Mesh[])
           .find((mesh) => {
-            const records = mesh.userData[INSPECTION_USER_DATA_KEY] as { id: string } | { id: string }[];
-            return (Array.isArray(records) ? records : [records]).some((record) => record.id === 'meadow');
+            return recordList(mesh).some((record) => record.id === 'meadow');
           })!;
-        const records = meadow.userData[INSPECTION_USER_DATA_KEY] as { id: string }[];
+        const records = recordList(meadow);
         const face = records.findIndex((record) => record.id === 'meadow');
         return meadow.geometry.getAttribute(SURFACE_GROWTH_ATTRIBUTE).getZ(meadow.geometry.index ? meadow.geometry.index.getX(face * 3) : face * 3);
       };
@@ -2537,7 +2535,7 @@ describe('Three.js world geometry', () => {
     expect(facadeOwners).toEqual(new Map([['round-10', 60], ['round-30', 60]]));
     // The rest drawn as the skyline draws them, in one mesh that still names each building.
     const fallback = scene.getObjectByName('world:buildings:fallback') as THREE.Mesh;
-    const faceRecords = fallback.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
+    const faceRecords = recordList(fallback);
     expect(faceRecords).toHaveLength(fallback.geometry.getIndex()!.count / 3);
     expect(new Set(faceRecords.map((record) => record.id))).toEqual(new Set(['round-50']));
     expect(roofBuildingIds(scene)).toEqual(new Set(['round-10', 'round-30', 'round-50']));
@@ -3238,7 +3236,7 @@ describe('Three.js world geometry', () => {
     for (const layer of ['surface', 'shallows', 'shoreline']) expect(drawn(layer)).toHaveLength(1);
     const [surface] = drawn('surface');
     // Still told apart by the inspector: a record a triangle.
-    const records = surface.userData[INSPECTION_USER_DATA_KEY] as Array<{ id: string }>;
+    const records = recordList(surface);
     expect(records).toHaveLength(surface.geometry.index!.count / 3);
     expect([...new Set(records.map((record) => record.id))]).toEqual(['pond0', 'pond1', 'pond2', 'pond3']);
     // And no band is drawn once for each of its sides.

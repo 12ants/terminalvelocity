@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
+import { recordList } from '../faceRecords';
 import { artworkColliders, artworkProps, createArtworkGroup, planArtworks } from '@/world/props/artworks';
 import { ARTWORK_FORMS, sculptArtwork } from '@/world/props/artworkForms';
 import type { WorldBuilding, WorldObject, WorldRoad } from '@/world/types';
@@ -88,7 +88,7 @@ describe('drawing artworks', () => {
     const meshes = group.children as THREE.Mesh[];
     expect(meshes).toHaveLength(2);
     expect(meshes[0].material).toBe(meshes[1].material);
-    const records = meshes[0].userData[INSPECTION_USER_DATA_KEY] as { id: string; title: string }[];
+    const records = recordList(meshes[0]);
     expect(records).toHaveLength(meshes[0].geometry.getAttribute('position').count / 3);
     expect([...new Set(records.map((record) => record.id))]).toEqual(['one', 'two']);
     expect(records[0].title).toBe('Vision');

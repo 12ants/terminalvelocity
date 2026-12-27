@@ -1,26 +1,28 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 interface GltfNode { name?: string; children?: number[]; translation?: number[]; rotation?: number[]; scale?: number[] }
-interface GltfAccessor { bufferView: number; byteOffset?: number; componentType: number; count: number; type: 'SCALAR' | 'VEC3' | 'VEC4' }
+interface GltfAccessor { normalized?: boolean; bufferView: number; byteOffset?: number; componentType: number; count: number; type: 'SCALAR' | 'VEC3' | 'VEC4' }
 interface GltfJson {
   scenes: { nodes: number[] }[];
   nodes: GltfNode[];
   accessors: GltfAccessor[];
-  bufferViews: { byteOffset?: number; byteStride?: number }[];
+  bufferViews: { extensions: { EXT_meshopt_compression: { byteOffset?: number; byteLength: number; byteStride: number; count: number; mode: string; filter?: string } } }[];
   animations: { name?: string; channels: { sampler: number; target: { node: number; path: string } }[]; samplers: { input: number; output: number }[] }[];
 }
+
+await MeshoptDecoder.ready;
 
 const SIZES = { SCALAR: 1, VEC3: 3, VEC4: 4 } as const;
 
 /**
  * The shipped Winnebago GLB's node tree and clip, without its meshes.
  *
- * The meshes are Draco-compressed, which Node cannot decode, but everything the vehicle
- * code reads by name is not: the hierarchy, each node's transform and the clip's
- * keyframes sit in the file uncompressed. Reading those keeps these tests on the real
- * asset, so one swapped for a model with other node names fails here and not in the game.
+ * What the vehicle code reads by name is the hierarchy, each node's transform and the clip's
+ * keyframes. Reading those keeps these tests on the real asset, so one swapped for a model with
+ * other node names fails here and not in the game.
  *
  * Named as GLTFLoader names things: a unique `name` to bind tracks by, and the file's own
  * name, which several nodes share, in `userData.name`.
@@ -33,14 +35,19 @@ export function loadWinnebagoSkeleton(): THREE.Group {
 
   const read = (index: number): number[] => {
     const accessor = json.accessors[index];
-    if (accessor.componentType !== 5126) throw new Error('winnebago test asset: keyframes are not floats');
-    const view = json.bufferViews[accessor.bufferView];
+    const isShort = accessor.componentType === 5122 && accessor.normalized;
+    if (!isShort && accessor.componentType !== 5126) throw new Error('winnebago test asset: keyframes are neither floats nor normalized shorts');
+    const { byteOffset = 0, byteLength, byteStride, count, mode, filter } = json.bufferViews[accessor.bufferView].extensions.EXT_meshopt_compression;
+    const decoded = new Uint8Array(count * byteStride);
+    MeshoptDecoder.decodeGltfBuffer(decoded, count, byteStride, bin.subarray(byteOffset, byteOffset + byteLength), mode, filter);
+    const view = new DataView(decoded.buffer);
     const size = SIZES[accessor.type];
-    const stride = view.byteStride ?? size * 4;
-    const start = (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
     const values: number[] = [];
     for (let item = 0; item < accessor.count; item += 1) {
-      for (let part = 0; part < size; part += 1) values.push(bin.readFloatLE(start + item * stride + part * 4));
+      const start = (accessor.byteOffset ?? 0) + item * byteStride;
+      for (let part = 0; part < size; part += 1) {
+        values.push(isShort ? Math.max(-1, view.getInt16(start + part * 2, true) / 32767) : view.getFloat32(start + part * 4, true));
+      }
     }
     return values;
   };

@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 
 import { RAILING_HEIGHT, type RailingLook, type RailingSection } from './bridgeRailings';
+import type { FarModel, ViewDetail } from '@/world/render/viewRuns';
 import { withWear } from '@/world/render/wear';
 
 /** A tall railing's depth across the run, metres: its handrail's, the widest part of it. */
@@ -74,7 +75,8 @@ export interface RailingEntry {
 }
 
 /** A corrugated beam: a W in profile, one metre long down +z and a unit square across,
- * centred, so an instance's scale is its depth, height and length. */
+ * centred, so an instance's scale is its depth, height and length. With no ends, as a rail has
+ * none: the next section hides them, and they were 16 of its 36 triangles. */
 function beamGeometry(): THREE.BufferGeometry {
   const front: Array<[number, number]> = [[0.5, 0.5], [0.5, 0.28], [-0.05, 0], [0.5, -0.28], [0.5, -0.5]];
   const shape = new THREE.Shape();
@@ -83,7 +85,13 @@ function beamGeometry(): THREE.BufferGeometry {
   // The back follows the front a plate's thickness behind it.
   for (const [x, y] of [...front].reverse()) shape.lineTo(x - 0.45, y);
   shape.closePath();
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });
+  const closed = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });
+  const [ends] = closed.groups;
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(closed.attributes)) {
+    const { itemSize, array } = attribute as THREE.BufferAttribute;
+    geometry.setAttribute(name, new THREE.BufferAttribute(array.slice((ends.start + ends.count) * itemSize), itemSize));
+  }
   geometry.computeBoundingBox();
   const box = geometry.boundingBox!;
   geometry.translate(-(box.min.x + box.max.x) / 2, -(box.min.y + box.max.y) / 2, -0.5);
@@ -126,6 +134,34 @@ function panelGeometry(): THREE.BufferGeometry {
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2));
   return geometry;
 }
+
+/** Flat strips along the run, each seen from both sides and with a top: from and to, up the unit
+ * box, and how deep. What a railing is a hundred metres off. */
+function stripsGeometry(strips: ReadonlyArray<readonly [number, number, number]>): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const quad = (...corners: Array<readonly [number, number, number]>) => {
+    const base = positions.length / 3;
+    for (const corner of corners) positions.push(...corner);
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  for (const [bottom, top, across] of strips) {
+    const x = across / 2;
+    quad([x, bottom, 0.5], [x, bottom, -0.5], [x, top, -0.5], [x, top, 0.5]);
+    quad([-x, bottom, -0.5], [-x, bottom, 0.5], [-x, top, 0.5], [-x, top, -0.5]);
+    quad([-x, top, 0.5], [x, top, 0.5], [x, top, -0.5], [-x, top, -0.5]);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2));
+  return geometry;
+}
+
+/** What is less than this across is under a quarter of a pixel (viewRuns.ts) where the simple
+ * models take over, some 120 m off at the PS2 look's 448 lines: posts, and the folds of a beam. */
+const FAR_SIZE = 0.1;
 
 /** The handrail and the two under it: from and to, as shares of the height, and how deep, as a
  * share of PANEL_DEPTH. */
@@ -211,7 +247,10 @@ const SECTIONS_PER_YIELD = 400;
 function* batchOfJob(
   name: string,
   entries: ReadonlyArray<{ section: RailingSection; look: RailingLook; post: boolean }>,
-  meshes: ReadonlyArray<{ name: string; geometry: THREE.BufferGeometry; material: THREE.Material; perItem: number; tinted?: boolean }>,
+  meshes: ReadonlyArray<{
+    name: string; geometry: THREE.BufferGeometry; material: THREE.Material; perItem: number; tinted?: boolean;
+    farModel?: FarModel; viewDetail?: ViewDetail;
+  }>,
 ): Generator<void, RailingBatch | null, void> {
   if (!entries.length) return null;
   const group = new THREE.Group();
@@ -233,6 +272,8 @@ function* batchOfJob(
   for (const spec of meshes) {
     const mesh = new THREE.InstancedMesh(spec.geometry, spec.material, items.length * spec.perItem);
     mesh.name = spec.name;
+    if (spec.farModel) mesh.userData.farModel = spec.farModel;
+    if (spec.viewDetail) mesh.userData.viewDetail = spec.viewDetail;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     for (let index = 0; index < items.length; index += 1) {
@@ -289,6 +330,11 @@ export function railingCells(entries: readonly RailingEntry[]): RailingEntry[][]
 
 type RailingBatches = { railing: RailingBatch | null; guardrail: RailingBatch | null };
 
+/** The handrail alone: the rails under it and the posts are a tenth of a pixel by there. Made
+ * once and kept, as the cells that share them come and go. */
+const FAR_PANEL: FarModel = { geometry: stripsGeometry([[PANEL_RAILS[0][0] - 0.5, PANEL_RAILS[0][1] - 0.5, 1]]), size: FAR_SIZE };
+const FAR_BEAM: FarModel = { geometry: stripsGeometry([[-0.5, 0.5, 1]]), size: FAR_SIZE };
+
 /** What railings are drawn with; one set does for every cell of them. */
 export function createRailingMaterials() {
   return {
@@ -311,11 +357,11 @@ export function* createRailingBatchesJob(
   const tall = of('railing');
   const guardrails = of('guardrail');
   const railing = yield* batchOfJob('world:railings:railing', tall, [
-    { name: 'world:railings:panels', geometry: panelGeometry(), material: painted, perItem: 1, tinted: true },
+    { name: 'world:railings:panels', geometry: panelGeometry(), material: painted, perItem: 1, tinted: true, farModel: FAR_PANEL },
   ]);
   const guardrail = yield* batchOfJob('world:railings:guardrail', guardrails, [
-    { name: 'world:railings:posts', geometry: new THREE.BoxGeometry(1, 1, 1), material: steel, perItem: 1 },
-    { name: 'world:railings:beams', geometry: beamGeometry(), material: steel, perItem: 2 },
+    { name: 'world:railings:posts', geometry: new THREE.BoxGeometry(1, 1, 1), material: steel, perItem: 1, viewDetail: { size: GUARDRAIL_POST_SIDE } },
+    { name: 'world:railings:beams', geometry: beamGeometry(), material: steel, perItem: 2, farModel: FAR_BEAM },
   ]);
   return { railing, guardrail };
 }

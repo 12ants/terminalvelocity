@@ -60,7 +60,8 @@ Part of the [progress folder](README.md).
 - The hashed build is cached for a year (now the `headers` in `vercel.json`). Vector tiles
   were sent as `application/x-protobuf`, which Vercel does not compress; since 2026-12-22
   they are `application/octet-stream`, which it does.
-- The blob model and the Draco decoder load only when the blob form is on.
+- The blob model loads only when the blob form is on. There is no Draco decoder: every
+  compressed model is a meshopt one (`scripts/compress-models.mjs`).
 - Committed tiles load without waiting on openfreemap's TileJSON; the tile manifest is
   written from the tiles on disk and is what decides whether a tile is asked for locally.
 - At Hills Flat a load fetches and resamples no elevation;

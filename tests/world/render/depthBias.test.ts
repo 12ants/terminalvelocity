@@ -5,14 +5,17 @@ import {
   DEPTH_BIAS,
   GROUND_SURFACE_PULL,
   applyLogDepthBias,
+  EARLY_DEPTH_SHARE,
+  enableConservativeDepth,
   LANDUSE_ORDER_ATTRIBUTE,
   landuseOrder,
   landusePullAt,
   SLOPE_PULL_PIXELS,
+  SLOPE_PULL_SHARE,
   slopePullAt,
   standingPullShare,
   logDepthBiasChunk,
-  withGroundSurfacePull,
+  pullGroundSurface,
   withLanduseDepthOrder,
   withLogDepthBias,
 } from '@/world/render/depthBias';
@@ -117,7 +120,7 @@ describe('landuse depth order', () => {
     for (const [height, focal] of [[0.4, 310], [1.7, 310], [2.2, 467], [15, 900]]) {
       for (const depth of [2, 5, 12, 40, 120]) {
         if (depth < height) continue;
-        // What withGroundSurfacePull takes off level ground there, as nearness: a pixel is worth
+        // What pullGroundSurface takes off level ground there, as nearness: a pixel is worth
         // 1 / (height * focal) of it.
         const slope = depth * depth / (height * focal);
         const pulled = 1 / (depth - slopePullAt(depth, slope, SLOPE_PULL_PIXELS.surface));
@@ -163,10 +166,35 @@ describe('landuse depth order', () => {
   });
 
   it('takes a point past the horizon, where one over the distance is not above zero, as far off', () => {
-    const shader = withGroundSurfacePull('void main() {\n#include <logdepthbuf_fragment>\n}');
+    const shader = pullGroundSurface({ vertexShader: '#include <logdepthbuf_vertex>', fragmentShader: 'void main() {\n#include <logdepthbuf_fragment>\n}' }).fragmentShader;
     expect(shader).toContain('max( gl_FragCoord.w, 1e-6 )');
     expect(shader).toContain('max( gl_FragCoord.z, 0.0 )');
     expect(shader).not.toMatch(/1\.0 \/ gl_FragCoord\.w/);
+  });
+
+  it('brings a pulled surface\'s triangles further forward than any pull takes it', () => {
+    // What the fragment shader makes of one over the distance, at most (pulledFragmentDepth).
+    for (const depth of [0.125, 0.5, 2, 40, 400, 2_500]) {
+      const pulled = (1 + SLOPE_PULL_SHARE * SLOPE_PULL_PIXELS.surface) / depth;
+      const metres = Math.min((depth + 1) * GROUND_SURFACE_PULL.fraction, GROUND_SURFACE_PULL.cap);
+      expect(pulled / (1 - metres * pulled) * depth).toBeLessThan(EARLY_DEPTH_SHARE);
+    }
+  });
+
+  it('asks for the early test where the context has it, in the shaders that pull their depth alone', () => {
+    const sent: string[] = [];
+    const contextWith = (extension: object | null) => ({
+      getExtension: () => extension, shaderSource: (_shader: WebGLShader, source: string) => { sent.push(source); },
+    }) as unknown as Pick<WebGL2RenderingContext, 'getExtension' | 'shaderSource'>;
+    const version = '#version 300 es\n';
+    const { fragmentShader } = pullGroundSurface({ vertexShader: '#include <logdepthbuf_vertex>', fragmentShader: '#include <logdepthbuf_fragment>' });
+    const context = contextWith({});
+    expect(enableConservativeDepth(context)).toBe(true);
+    context.shaderSource({}, version + fragmentShader);
+    context.shaderSource({}, `${version}void main() {}`);
+    expect(sent[0].startsWith(`${version}#extension GL_EXT_conservative_depth : enable\n`)).toBe(true);
+    expect(sent[1]).toBe(`${version}void main() {}`);
+    expect(enableConservativeDepth(contextWith(null))).toBe(false);
   });
 
   it('lays roads by the pull alone, with no uncapped polygon offset on top of it', () => {

@@ -79,10 +79,13 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   [log](../logs/2026-12-23-night-lights-by-day.md)); those that are out are no longer sent
   ([log](../logs/2026-12-23-lights-out-are-not-sent.md)). A smaller night set at the lowest
   automatic quality would shorten the loop.
-- **What lies on the ground still writes its own depth** under the reversed depth buffer
-  (2026-12-27, [log](../logs/2026-12-27-a-reversed-depth.md)), so the chip cannot pass over
-  a hidden pixel of it. The opaque surfaces are also still drawn by program before distance;
-  nearest first may now pay. Check on a device whose speed test says `reversed depth`.
+- **See on a phone what hidden ground now saves** (2026-12-27,
+  [log](../logs/2026-12-27-the-guides-first-five.md)): walls are drawn first, and what lies on
+  the ground promises its depth to the chip, which software rendering cannot show the gain of.
+  Take a speed test on a device that says `reversed depth`. The opaque surfaces are otherwise
+  still drawn by program before distance; nearest first may now pay.
+- **P1 to P3 of the [deep dive guide](../performance/2026-12-27-deep-dive-and-optimization-guide.md)**
+  (section 5) are not started: draw calls, slices in dense city, a smaller main chunk, memory.
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
   frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
   ranked until this exists.

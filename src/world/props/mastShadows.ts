@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three';
 
-import { withGroundSurfacePull } from '@/world/render/depthBias';
+import { pullGroundSurface } from '@/world/render/depthBias';
 import { SIGNAL_TOP, type TrafficSignal } from '@/world/roads/trafficLights';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { lampPoolFalloff, lampStrike } from './lampLightMap';
@@ -153,8 +153,7 @@ export function createMastShadows(
     packFlickerAttributes(shadows.map(({ flicker }) => flicker ?? { seed: 0, tier: 0 })), 2,
   ));
   const material = new THREE.ShaderMaterial({
-    vertexShader: VERTEX_SHADER,
-    fragmentShader: withGroundSurfacePull(FRAGMENT_SHADER),
+    ...pullGroundSurface({ vertexShader: VERTEX_SHADER, fragmentShader: FRAGMENT_SHADER }),
     uniforms: { uNight: { value: 0 }, uTime: { value: 0 } },
     transparent: true,
     depthWrite: false,

@@ -168,6 +168,14 @@ describe('postsOf', () => {
     expect(postsOf(run([3, 0.4, 0.4, 0.4, 0.4, 3, 3]))).toEqual([true, true, false, false, true, false, true]);
   });
 
+  it('has no ends to its beams, which the next section hides, and a flat far model', () => {
+    const beams = mesh(createRailingBatches([{ id: 'ramp', look: guardrail(1), sections: run([3, 3]) }]).guardrail!.group, 'beams');
+    expect(beams.geometry.getAttribute('position').count / 3).toBe(20);
+    beams.geometry.computeBoundingBox();
+    expect(beams.geometry.boundingBox!.getSize(new THREE.Vector3()).toArray().map((side) => Math.round(side * 1e6) / 1e6)).toEqual([1, 1, 1]);
+    expect(beams.userData.farModel.geometry.index.count / 3).toBe(6);
+  });
+
   it('starts every run of railing with one', () => {
     expect(postsOf([...run([0.5]), ...run([0.5], 2)])).toEqual([true, true]);
   });

@@ -122,7 +122,7 @@ describe('tree instances', () => {
   it('draws a wood\'s shade away from the light: long under a low sun, round under a closed sky', () => {
     const material = createTreeMaterials().woodShade;
     const shader = {
-      uniforms: {} as Record<string, { value: THREE.Vector2 }>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <logdepthbuf_fragment>',
+      uniforms: {} as Record<string, { value: THREE.Vector2 }>, vertexShader: '#include <common>\n#include <begin_vertex>\n#include <logdepthbuf_vertex>', fragmentShader: '#include <common>\n#include <logdepthbuf_fragment>',
     };
     material.onBeforeCompile(shader as never, null as never);
     const away = shader.uniforms.uWoodShadeAway.value;

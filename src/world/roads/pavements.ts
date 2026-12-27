@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 
-import { withGroundSurfacePull } from '@/world/render/depthBias';
+import { pullGroundSurface } from '@/world/render/depthBias';
 import type { WorldRoad } from '@/world/types';
 import { KERB_STONE_WIDTH } from './sidewalks';
 import { getRoadFamily, getRoadStyleKey, PAVING_SLAB, PIER_KIND } from './roadStyle';
@@ -243,7 +243,7 @@ export function withPavingPattern<T extends THREE.MeshStandardMaterial | THREE.M
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPave = aPave;\nvPaveTactile = aPaveTactile;\nvPaveWorld = (modelMatrix * vec4(transformed, 1.0)).xz;');
     // The road surface's own pull, so the kerb and the road beside it are still ordered
     // by where they are, and the paving is as clear of the ground under it as the road is.
-    shader.fragmentShader = withGroundSurfacePull(shader.fragmentShader)
+    shader.fragmentShader = pullGroundSurface(shader).fragmentShader
       .replace('#include <common>', `#include <common>\n${PAVING_FRAGMENT_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${PAVING_FRAGMENT}`);
   };

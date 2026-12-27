@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 
 import { GROUND_MUTING, muteColor } from '@/world/mutedPalette';
-import { DEPTH_BIAS, withGroundSurfacePull, withLogDepthBias } from '@/world/render/depthBias';
+import { DEPTH_BIAS, pullGroundSurface, withLogDepthBias } from '@/world/render/depthBias';
 
 import { createSceneLightingUniforms, LAMP_POOL_GROUND_RESPONSE, SCENE_LIGHTING_PARS_GLSL } from '@/world/render/shaderLighting';
 import { CLOUD_SHADOW_GLSL, CLOUD_SHADOW_UNIFORMS } from '@/world/render/cloudShadow';
@@ -1212,10 +1212,10 @@ export function getOrCreateRoadMaterial(
   const material = new THREE.ShaderMaterial({
     // On the ground: pulled clear of the terrain it lies on, like every surface laid there
     // (GROUND_SURFACE_PULL). A pier is a deck over the water whichever variant draws it.
-    vertexShader: pulled
-      ? ROAD_VERTEX_SHADER
-      : withLogDepthBias(ROAD_VERTEX_SHADER, styleKey === 'path' || styleKey === 'paved' ? PAVEMENT_DECK_DEPTH_BIAS : DEPTH_BIAS.surface),
-    fragmentShader: pulled ? withGroundSurfacePull(ROAD_FRAGMENT_SHADER) : ROAD_FRAGMENT_SHADER,
+    ...(pulled ? pullGroundSurface({ vertexShader: ROAD_VERTEX_SHADER, fragmentShader: ROAD_FRAGMENT_SHADER }) : {
+      vertexShader: withLogDepthBias(ROAD_VERTEX_SHADER, styleKey === 'path' || styleKey === 'paved' ? PAVEMENT_DECK_DEPTH_BIAS : DEPTH_BIAS.surface),
+      fragmentShader: ROAD_FRAGMENT_SHADER,
+    }),
     // THREE.UniformsLib.fog supplies fogColor/fogDensity — for built-in material
     // types WebGLPrograms auto-merges that in, but for a plain ShaderMaterial the
     // renderer's per-frame uniform cache is just `material.uniforms` verbatim, so
