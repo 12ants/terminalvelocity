@@ -15,7 +15,15 @@ interface PendingLoad {
   promise: Promise<WorldData>;
 }
 
-export function createWorldDataCache(maxEntries = 12): WorldDataCache {
+/**
+ * Snapshots kept: the one played in, the one ahead, the one just left and one to spare. Each
+ * holds on to all that is worked out of it (facades, indexes), 40 to 50 MB in the city, and
+ * twelve of them, as it was, were half a gigabyte for the browser to go through at every
+ * clean-up. Going further back than that loads the place again, from the tiles on disk.
+ */
+const KEPT_SNAPSHOTS = 4;
+
+export function createWorldDataCache(maxEntries = KEPT_SNAPSHOTS): WorldDataCache {
   const limit = Math.max(1, Math.floor(maxEntries));
   const resolved = new Map<string, WorldData>();
   const pending = new Map<string, PendingLoad>();

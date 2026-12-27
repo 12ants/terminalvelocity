@@ -7,12 +7,14 @@
  * only ever narrows what that tier allows, never widens past it — scale 1 reproduces
  * the tier exactly.
  *
- * Deliberately asymmetric hysteresis (react to slowness in under a second, only
- * restore after several seconds of headroom) — stepping back up too eagerly would
- * flap the instance count right back into the slowdown that triggered the step down.
+ * Down in a second or two, up after a quarter of a minute at the least, and a minute for a
+ * level that was already too slow: every move rebuilds the near buildings and changes the
+ * resolution, which is a hitch and a change of picture of its own. A drive through the city
+ * moved between 40 and 85% all the way (speed test of 2026-12-26), so it rather stays a
+ * little lower than it could.
  *
  * With automatic quality off it is a floor instead ('floor'): the player's settings stand
- * until the game nears ten frames a second, at which it can hardly be steered.
+ * until the game is under some twenty frames a second.
  */
 export type BudgetAim = 'smooth' | 'floor';
 
@@ -32,61 +34,56 @@ const SAMPLE_WINDOW = 30;
  * stops the scale from oscillating right at the boundary. */
 const STEP_DOWN_FRAME_MS = 1000 / 45;
 const STEP_UP_FRAME_MS = 1000 / 55;
-/** The floor's: acted on at 14 a second, so that ten is not reached first. Up again above the
- * 50 ms at which the frame pacer holds a slow game's frames (framePacer.ts), or a held one
- * would never be. */
-const FLOOR_DOWN_FRAME_MS = 1000 / 14;
-const FLOOR_UP_FRAME_MS = 1000 / 18.5;
-/** Frames this long are under the floor already, and lose two steps at once. */
+/** The floor's, either side of the rates the frame pacer holds a slow game at (framePacer.ts):
+ * one held at 20 a second is lowered until it can be held at 30, and only one that is held at
+ * 30 has anything to spare. */
+const FLOOR_DOWN_FRAME_MS = 1000 / 22;
+const FLOOR_UP_FRAME_MS = 1000 / 28;
+/** Frames this long are under the floor already, and lose two levels at once. */
 const UNDER_FLOOR_MS = 95;
 /** Consecutive *sampled* (not necessarily consecutive real) frames the rolling average
  * must stay past a threshold before the scale actually moves. */
 const STEP_DOWN_AFTER = 45;
-const STEP_UP_AFTER = 180;
 /**
- * The same streaks in time, for a machine too slow for the frame counts: at 3 fps, 45
- * frames was 15 s a step, and the four steps a software-rendered Nacka needed to reach its
+ * The same streak in time, for a machine too slow for the frame counts: at 3 fps, 45
+ * frames was 15 s a step, and the steps a software-rendered Nacka needed to reach its
  * level took a minute after the curtain lifted, all of it at a third of the frame rate it
  * settled at. Counted only over frames that are past the threshold themselves, not over a
  * rolling average one stall holds past it for a whole window, and over a few frames at
  * least, so a single long frame never moves the scale.
  */
 const STEP_DOWN_AFTER_MS = 1_500;
-const FLOOR_DOWN_AFTER_MS = 700;
-const STEP_UP_AFTER_MS = 6_000;
-const MIN_TIMED_STREAK = 4;
-/**
- * A step up that is undone within RELAPSE_MS did not hold, so the next one waits twice as
- * long, up to MAX_PATIENCE times. Without it a phone fast enough at one level and too slow at
- * the next went up and down between them every eight seconds for as long as it was played,
- * rebuilding the near buildings and changing the resolution each time.
- *
- * It is the level that is remembered, not the step: a slow frame rate loses two at once, and
- * the first of the two steps back holds, which used to clear the way for the one that does not.
- */
-const RELAPSE_MS = 15_000;
-const MAX_PATIENCE = 16;
-const MIN_SCALE = 0.35;
-const SCALE_STEP = 0.15;
+const FLOOR_DOWN_AFTER_MS = 1_300;
+const MIN_TIMED_STREAK = 6;
+/** Time on end with headroom before a step up, in time alone: 180 frames was three seconds
+ * at 60 a second. */
+const STEP_UP_AFTER_MS = 15_000;
+/** The same before going back to a level that was too slow, doubled each time it is again
+ * (up to MAX_PATIENCE times). Forgotten once the level has held for as long as it waited. */
+const RETRY_AFTER_MS = 60_000;
+const MAX_PATIENCE = 8;
+/** Few and far apart, so that one move is enough to help. The last is what
+ * resolveEffectiveRenderQuality takes at the least; 0.7 is without the bloom, and 0.5 with
+ * the smaller shadow maps. */
+const LEVELS = [1, 0.7, 0.5, 0.35] as const;
 
 export function createRenderBudget(): RenderBudget {
   const samples: number[] = [];
   let sum = 0;
-  let scale = 1;
+  let level = 0;
   let aim: BudgetAim = 'smooth';
   let slowStreak = 0;
-  let fastStreak = 0;
-  /** Runs of frames each past its threshold, in frames and in their milliseconds. */
+  /** Frames on end each past the slow threshold, in frames and in their milliseconds. */
   let slowRun = 0;
   let slowRunMs = 0;
-  let fastRun = 0;
-  let fastRunMs = 0;
-  /** How many times longer than usual the next step up waits, and the time since the last
-   * one, or Infinity once it has held (or there was none). */
+  /** Milliseconds on end with the average under the fast threshold. */
+  let fastMs = 0;
+  /** The lowest level that was too slow, or -1, and how many times longer than usual the next
+   * try at it waits. */
+  let failed = -1;
   let patience = 1;
-  let sinceStepUpMs = Infinity;
-  /** The level that did not hold: patience is for going back to it, not for those under it. */
-  let failed = Infinity;
+  /** Time spent at or above `failed` since it was last tried. */
+  let heldMs = 0;
 
   /** After a step the window still holds the frames from before it, which at a few frames
    * a second would be read as the new scale's for seconds and step again on their account. */
@@ -94,19 +91,17 @@ export function createRenderBudget(): RenderBudget {
     samples.length = 0;
     sum = 0;
     slowStreak = 0;
-    fastStreak = 0;
     slowRun = 0;
     slowRunMs = 0;
-    fastRun = 0;
-    fastRunMs = 0;
+    fastMs = 0;
   };
 
   const reset = () => {
-    const changed = scale !== 1;
-    scale = 1;
+    const changed = level !== 0;
+    level = 0;
+    failed = -1;
     patience = 1;
-    failed = Infinity;
-    sinceStepUpMs = Infinity;
+    heldMs = 0;
     restart();
     return changed;
   };
@@ -125,27 +120,18 @@ export function createRenderBudget(): RenderBudget {
       sum += ms;
       if (samples.length > SAMPLE_WINDOW) sum -= samples.shift()!;
       const average = sum / samples.length;
-      if (sinceStepUpMs !== Infinity) {
-        sinceStepUpMs += ms;
-        if (sinceStepUpMs > RELAPSE_MS) {
-          sinceStepUpMs = Infinity;
-          if (scale > failed - SCALE_STEP / 2) {
-            patience = 1;
-            failed = Infinity;
-          }
+      if (failed >= 0 && level <= failed) {
+        heldMs += ms;
+        if (heldMs > RETRY_AFTER_MS * patience) {
+          // Nothing is known of the one above it but that it was too slow once.
+          failed = level - 1;
+          patience = 1;
+          heldMs = 0;
         }
       }
 
-      if (average > downMs) {
-        slowStreak += 1;
-        fastStreak = 0;
-      } else if (average < upMs) {
-        fastStreak += 1;
-        slowStreak = 0;
-      } else {
-        slowStreak = 0;
-        fastStreak = 0;
-      }
+      slowStreak = average > downMs ? slowStreak + 1 : 0;
+      fastMs = average < upMs ? fastMs + ms : 0;
       if (ms > downMs) {
         slowRun += 1;
         slowRunMs += ms;
@@ -153,36 +139,25 @@ export function createRenderBudget(): RenderBudget {
         slowRun = 0;
         slowRunMs = 0;
       }
-      if (ms < upMs) {
-        fastRun += 1;
-        fastRunMs += ms;
-      } else {
-        fastRun = 0;
-        fastRunMs = 0;
-      }
 
-      const slow = slowStreak >= STEP_DOWN_AFTER || (slowRun >= MIN_TIMED_STREAK && slowRunMs >= (floor ? FLOOR_DOWN_AFTER_MS : STEP_DOWN_AFTER_MS));
-      if (slow && scale > MIN_SCALE) {
-        if (sinceStepUpMs !== Infinity) {
-          patience = Math.min(MAX_PATIENCE, patience * 2);
-          failed = scale;
-        }
-        sinceStepUpMs = Infinity;
+      const slow = slowStreak >= STEP_DOWN_AFTER
+        || (slowRun >= MIN_TIMED_STREAK && slowRunMs >= (floor ? FLOOR_DOWN_AFTER_MS : STEP_DOWN_AFTER_MS));
+      if (slow && level < LEVELS.length - 1) {
+        patience = failed >= 0 && level <= failed ? Math.min(MAX_PATIENCE, patience * 2) : 1;
+        failed = level;
         const steps = floor && slowRun > 0 && slowRunMs / slowRun > UNDER_FLOOR_MS ? 2 : 1;
-        scale = Math.max(MIN_SCALE, scale - SCALE_STEP * steps);
+        level = Math.min(LEVELS.length - 1, level + steps);
         restart();
         return true;
       }
-      const wait = scale + SCALE_STEP > failed - SCALE_STEP / 2 ? patience : 1;
-      const fast = fastStreak >= STEP_UP_AFTER * wait || (fastRun >= MIN_TIMED_STREAK && fastRunMs >= STEP_UP_AFTER_MS * wait);
-      if (fast && scale < 1) {
-        scale = Math.min(1, scale + SCALE_STEP);
-        sinceStepUpMs = 0;
+      if (level > 0 && fastMs >= (level - 1 <= failed ? RETRY_AFTER_MS * patience : STEP_UP_AFTER_MS)) {
+        level -= 1;
+        heldMs = 0;
         restart();
         return true;
       }
       return false;
     },
-    getScale: () => scale,
+    getScale: () => LEVELS[level],
   };
 }

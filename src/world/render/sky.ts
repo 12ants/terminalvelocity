@@ -2,8 +2,10 @@
  * Sky dome: a gradient (horizon → zenith) backdrop with the sun and its glow, drifting
  * clouds (clouds.ts), a fading
  * procedural star field and a moon, replacing what used to be a single flat clear color.
- * One large inside-out sphere, recentred on whichever camera is drawing it, so it always
- * surrounds the viewer regardless of how far the world has streamed from the origin.
+ * One large inside-out box, recentred on whichever camera is drawing it, so it always
+ * surrounds the viewer regardless of how far the world has streamed from the origin. A box
+ * and not a sphere: the colour goes by the direction alone, which twelve triangles give a
+ * pixel as exactly as the sphere's 1,184 did.
  */
 import * as THREE from 'three';
 
@@ -19,9 +21,10 @@ const SKY_VERTEX_SHADER = `
   varying vec3 vDir;
 
   void main() {
-    // The dome is a plain, unrotated sphere centered on the viewer — object-space
-    // position already points in the right direction, no need for a world matrix.
-    vDir = normalize(position);
+    // The dome is unrotated and centered on the viewer — object-space position already
+    // points in the right direction, no need for a world matrix. Not normalized here: the
+    // blend between two unit vectors is not the direction of the point between them.
+    vDir = position;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     // On the far plane exactly: what a cleared depth buffer holds, and behind all else.
     gl_Position.z = gl_Position.w;
@@ -53,6 +56,16 @@ ${CLOUD_GLSL}
   void main() {
     vec3 dir = normalize(vDir);
 
+    // Under eye level there is only the fog's own colour, which everything below ramps in
+    // from. From a roof or the air it is a third of the sky's pixels.
+    if (dir.y < -0.004) {
+      gl_FragColor = vec4(uHorizonColor, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      #include <dithering_fragment>
+      return;
+    }
+
     // Vertical gradient: horizon color at eye level, zenith color straight up. Eased
     // (pow < 1) so the color shifts faster near the horizon, matching how a real sky
     // reads — the band right above the horizon changes more than the deep zenith does.
@@ -69,8 +82,13 @@ ${CLOUD_GLSL}
     float sunMu = dot(dir, normalize(uSunDirection));
     float towardSun = max(sunMu, 0.0);
     float glowLift = smoothstep(0.0, 0.08, dir.y);
-    color += uSunColor * uSunGlow * glowLift
-      * (pow(towardSun, 6.0) * 0.35 + pow(towardSun, 48.0) * 0.8);
+    // To the sixth and the 48th.
+    float wash = towardSun * towardSun * towardSun;
+    wash *= wash;
+    float halo = wash * wash;
+    halo *= halo;
+    halo *= halo;
+    color += uSunColor * uSunGlow * glowLift * (wash * 0.35 + halo * 0.8);
     color *= 1.0 - 0.18 * uSunGlow * max(-sunMu, 0.0) * (1.0 - height) * smoothstep(0.0, 0.15, dir.y);
 
     // The disc itself. Far brighter than anything else in the frame, so tone mapping
@@ -83,23 +101,26 @@ ${CLOUD_GLSL}
     float sunDisc = smoothstep(0.99990, 0.99996, sunMu) * horizonSink;
     color += uSunColor * sunDisc * 12.0 * (1.0 - uStarVisibility);
 
-    // Procedural star field — a sparse hashed point per grid cell on the sphere
-    // direction, no texture needed. Only above the horizon, and only once
-    // uStarVisibility (driven by how far the sun has set) fades them in. Ranked by the
-    // same hash: a field of identically bright points reads as a pattern, not a sky.
-    float starHash = hash(floor(dir * 400.0));
-    float starRank = clamp((starHash - 0.9975) / 0.0025, 0.0, 1.0);
-    float star = step(0.9975, starHash) * smoothstep(0.0, 0.12, dir.y) * mix(0.3, 1.0, pow(starRank, 3.0));
-    color += vec3(star) * uStarVisibility;
+    // By day there is neither, and the two are a quarter of the sky's arithmetic.
+    if (uStarVisibility > 0.0) {
+      // Procedural star field — a sparse hashed point per grid cell on the sphere
+      // direction, no texture needed. Only above the horizon, and only once
+      // uStarVisibility (driven by how far the sun has set) fades them in. Ranked by the
+      // same hash: a field of identically bright points reads as a pattern, not a sky.
+      float starHash = hash(floor(dir * 400.0));
+      float starRank = clamp((starHash - 0.9975) / 0.0025, 0.0, 1.0);
+      float star = step(0.9975, starHash) * smoothstep(0.0, 0.12, dir.y) * mix(0.3, 1.0, pow(starRank, 3.0));
+      color += vec3(star) * uStarVisibility;
 
-    // Moon: a bright disc with a soft surrounding glow, aimed along uMoonDirection —
-    // fades in/out with the same uStarVisibility factor as the stars.
-    float moonDot = dot(dir, normalize(uMoonDirection));
-    float moonDisc = smoothstep(0.9993, 0.9998, moonDot) * horizonSink;
-    float moonGlow = smoothstep(0.985, 0.9993, moonDot) * 0.3 * horizonSink;
-    vec3 moonColor = vec3(0.93, 0.95, 0.92);
-    color = mix(color, moonColor, moonDisc * uStarVisibility);
-    color += moonColor * moonGlow * uStarVisibility;
+      // Moon: a bright disc with a soft surrounding glow, aimed along uMoonDirection —
+      // fades in/out with the same uStarVisibility factor as the stars.
+      float moonDot = dot(dir, normalize(uMoonDirection));
+      float moonDisc = smoothstep(0.9993, 0.9998, moonDot) * horizonSink;
+      float moonGlow = smoothstep(0.985, 0.9993, moonDot) * 0.3 * horizonSink;
+      vec3 moonColor = vec3(0.93, 0.95, 0.92);
+      color = mix(color, moonColor, moonDisc * uStarVisibility);
+      color += moonColor * moonGlow * uStarVisibility;
+    }
 
     color = cloudsOver(dir, color, uHorizonColor);
 
@@ -155,7 +176,9 @@ interface SkyDome {
 }
 
 export function createSkyDome(): SkyDome {
-  const geometry = new THREE.SphereGeometry(SKY_RADIUS, 32, 20);
+  // Its corners at the radius.
+  const side = (SKY_RADIUS * 2) / Math.sqrt(3);
+  const geometry = new THREE.BoxGeometry(side, side, side);
   const material = new THREE.ShaderMaterial({
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER,
