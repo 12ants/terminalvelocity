@@ -72,13 +72,15 @@ const PARTS = {
  * game lights them by. `sheet` is the wear drawn over it (lib/busWear.mjs). */
 const MATERIALS = {
   paint: { color: PAINT_FACTOR, roughness: 0.54, sheet: 'paint' },
-  // The largest surface in the saloon: a pale one lit up the whole bus at night.
-  lining: { color: 0x89867c, roughness: 0.92, sheet: 'grime' },
-  floor: { color: 0x383b3e, roughness: 0.86, sheet: 'grime' },
+  // The saloon is darker than its stuffs are: the sky's light reaches in here as if there
+  // were no roof, so the shade under one is in the colours. The lining most of all, the
+  // largest surface aboard.
+  lining: { color: 0x4d4c46, roughness: 0.92, sheet: 'grime' },
+  floor: { color: 0x242628, roughness: 0.86, sheet: 'grime' },
   // SL's blue upholstery and yellow grab poles.
-  seat: { color: 0x324c6a, roughness: 0.97, sheet: 'grime' },
-  pole: { color: 0xc3921e, roughness: 0.5, sheet: 'grime' },
-  dash: { color: 0x25272a, roughness: 0.77, sheet: 'grime' },
+  seat: { color: 0x1e2f44, roughness: 0.97, sheet: 'grime' },
+  pole: { color: 0x815f10, roughness: 0.5, sheet: 'grime' },
+  dash: { color: 0x1b1d1f, roughness: 0.77, sheet: 'grime' },
   trim: { color: 0x202021, roughness: 0.71, sheet: 'grime' },
   'trim-gloss': { color: 0x121314, roughness: 0.41, sheet: 'grime' },
   rubber: { color: 0x1f1f1e, roughness: 0.97 },
