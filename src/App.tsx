@@ -11,16 +11,17 @@ import { loadRenderOptions, saveRenderOptions, type RenderOptions } from '@/worl
 import { advanceTimeOfDay } from '@/world/render/timeOfDay';
 import { dayCharacter } from '@/world/render/weather';
 import { loadUserSettings, saveUserSettings, type UserSettings } from '@/game/userSettings';
-import { nextCameraMode } from '@/game/camera/cameraModes';
+import { CAMERA_LABELS, nextCameraMode } from '@/game/camera/cameraModes';
 import { CAMERA_BLEND_SECONDS } from '@/game/camera/cameraBlend';
 import { createRadio, type Radio } from '@/game/audio/radio';
 import { OPENING_STATION, RADIO_STATIONS, stationAlong, stationLabel } from '@/game/audio/radioStations';
 import { createCombatSounds, type CombatSounds } from '@/game/audio/combatSounds';
 import { createRainSound, type RainSound } from '@/game/audio/rainSound';
 import { loadInventory, saveInventory } from '@/game/inventory/inventorySave';
-import { withQuickMenuEntry } from '@/game/quickMenu';
+import type { QuickMenuId } from '@/game/quickMenu';
 import { RadioMenu, type RadioControls } from '@/ui/components/RadioPanel';
-import { QuickMenu, type QuickActions } from '@/ui/components/QuickMenu';
+import { QuickMenu } from '@/ui/components/QuickMenu';
+import type { QuickAction, QuickActions } from '@/ui/quickActions';
 import { InventoryPanel } from '@/ui/components/InventoryPanel';
 import { newGameInventory, type Inventory } from '@/game/inventory/inventory';
 import { Icon } from '@/ui/components/Icon';
@@ -50,12 +51,11 @@ import { isTap } from '@/ui/tap';
 import { WorldInspectorPanel } from '@/ui/components/WorldInspectorPanel';
 import { WorldLoading } from '@/ui/components/WorldLoading';
 import { useHudVisibility } from '@/ui/hooks/useHudVisibility';
-import { coversGame, useOverlayController } from '@/ui/hooks/useOverlayController';
+import { coversGame, useOverlayController, type Overlay } from '@/ui/hooks/useOverlayController';
 import { useLookFor } from '@/ui/hooks/useLookFor';
 import { useOutsidePress } from '@/ui/hooks/useOutsidePress';
 import { useFullscreen } from '@/ui/hooks/useFullscreen';
 import { usePointerFocusRelease } from '@/ui/hooks/usePointerFocusRelease';
-import { HudActions } from '@/ui/components/HudActions';
 import { DevToolsPanel } from '@/ui/components/DevToolsPanel';
 import { DevPerfPanel } from '@/ui/components/DevPerfPanel';
 import { DevGameLogPanel } from '@/ui/components/DevGameLogPanel';
@@ -97,6 +97,8 @@ import terminalVelocityOpeningProject from '@/story/projects/terminalvelocity-op
 import type { StoryProject } from '@/story/types';
 import { CAMP_LOCATION } from '@/game/quests/bonfireCamp';
 import { GameMenu } from '@/ui/components/GameMenu';
+import { CharacterPanel, MenuPanel, SavesPanel } from '@/ui/components/MenuPanels';
+import { MultiplayerPanel } from '@/ui/components/MultiplayerPanel';
 import type { ChatMessage, MultiplayerSession, MultiplayerStatus } from '@/game/multiplayer/multiplayerClient';
 import {
   apinatorConfig, randomRoomCode, randomUserId, readPlayerName, roomFromSearch, withRoom, writePlayerName,
@@ -140,14 +142,14 @@ import { isDevModeEnabled, isDevModeRequested, setDevModeEnabled } from '@/game/
 import { isShortcutChord, isTextEntryTarget } from '@/game/keyboardCommands';
 
 /**
- * The hints zen mode hides, which every session boots in. Only this one. A hint is up only
+ * The hints that go with the key legend, hidden while it is. Only this one. A hint is up only
  * while it applies and says what can be done or what is happening right now (E · LISTEN,
  * SWIM FOR SHORE, PULLING IN…), which is not chrome: hidden, the player walked past the
  * fire never knowing the pills would talk, and a B pressed at speed answered nothing for
  * seconds. The riding legend is the exception, up for the whole ride and the key legend in
- * all but name, so it goes with the rest of the HUD.
+ * all but name, so it goes with that.
  */
-const ZEN_HIDDEN_HINTS: ReadonlySet<string> = new Set([RIDING_HINT]);
+const LEGEND_HINTS: ReadonlySet<string> = new Set([RIDING_HINT]);
 /** How the runtime's prompts for E begin ('E · ENTER CAR'): the touch interact button is
  * up while one is, named by the rest. */
 /** The clock a new game starts at: 00:01, in the hours timeOfDay is kept in. */
@@ -177,6 +179,9 @@ function introStatus(status: RuntimeStatus): RuntimeStatus {
     ? { ...status, phase: 'loading', mode: 'initial', progress: 0.97, groundShown: false }
     : { ...status, groundShown: false };
 }
+
+/** The menu's buttons that leave it open: each press shows on the button or in the view. */
+const MENU_STAYS_FOR: ReadonlySet<QuickMenuId> = new Set<QuickMenuId>(['camera', 'flashlight', 'headlights']);
 
 const STORY_PROJECTS: readonly StoryProject[] = [terminalVelocityOpeningProject as unknown as StoryProject];
 // Where 'ryssbergen-camp', the one authored place terminalvelocity-opening uses, actually is in
@@ -1383,7 +1388,7 @@ export default function App() {
   );
   /** Dev mode from the settings: remembered, and live at once, with nothing rebuilt for it.
    * The switch lives in the settings panel, so the dev tools dialog it would take away
-   * cannot be open at the same time. */
+   * cannot be open at the same time. The dev tools button switches it on too. */
   const toggleDevMode = useCallback(() => {
     const next = !devMode;
     setDevModeEnabled(next);
@@ -1418,7 +1423,7 @@ export default function App() {
     openOverlay('map', trigger);
   }, [openOverlay]);
 
-  const hintShown = !!hint && (visibility.context || !ZEN_HIDDEN_HINTS.has(hint));
+  const hintShown = !!hint && (visibility.controls || !LEGEND_HINTS.has(hint));
   const hintPrompt = hint ? readHintPrompt(hint) : null;
   /** A hint's button does what its key does: E reaches the runtime as the key would, and B
    * is the bus action, from anywhere aboard. */
@@ -1517,7 +1522,6 @@ export default function App() {
     onAutoDrive: () => handleAutoDriveAction(),
     onRadio: toggleRadio,
   }), [cycleCamera, handleAutoDriveAction, handleBusAction, toggleAll, toggleBlobControlScheme, toggleOverlay, toggleEnemies, toggleRadio]);
-  /** The same again for the buttons the player keeps on screen (quickMenu.ts). */
   const radioControls: RadioControls = {
     on: radioOn,
     station: settings.radioStation,
@@ -1528,28 +1532,57 @@ export default function App() {
     onVolume: (radioVolume) => updateSettings({ radioVolume }),
     onNextTrack: () => radioRef.current?.nextTrack(),
   };
+  /** The same again for the menu's buttons (quickMenu.ts). */
   const inVehicle = mode === 'car' || mode === 'vehicle';
+  const flying = mode === 'vehicle' && (vehicleKind === 'helicopter' || vehicleKind === 'airplane');
+  /** What a button that opens a panel does: that panel, or away with it. */
+  const opens = (overlay: Overlay) => ({
+    onPress: (button: HTMLElement) => toggleOverlay(overlay, button), expanded: activeOverlay === overlay,
+  });
+  const playersInRoom = multiplayerRoom && multiplayerStatus?.connection === 'connected' ? multiplayerStatus.peers.length + 1 : 0;
   const quickActions: QuickActions = {
-    inventory: { onPress: (button) => toggleOverlay('inventory', button), expanded: activeOverlay === 'inventory' },
     map: { onPress: openMap },
-    lookfor: { onPress: (button) => toggleOverlay('lookfor', button), expanded: activeOverlay === 'lookfor' },
-    vehicles: { onPress: (button) => toggleOverlay('vehicles', button), expanded: activeOverlay === 'vehicles' },
+    lookfor: opens('lookfor'),
+    bus: { onPress: handleBusAction, pressed: mode === 'bus', detail: mode === 'bus' ? 'Get off' : undefined },
+    random: { onPress: spawnRandomPlace },
+    vehicles: opens('vehicles'),
+    character: opens('character'),
+    inventory: opens('inventory'),
+    camera: { onPress: cycleCamera, detail: CAMERA_LABELS[cameraMode] },
+    radio: { ...opens('radio'), pressed: radioOn },
+    inspect: { onPress: () => setInspectorEnabled((enabled) => !enabled), pressed: inspectorEnabled },
+    multiplayer: { ...opens('multiplayer'), pressed: playersInRoom > 0, detail: playersInRoom ? `${playersInRoom} in room` : undefined },
+    saves: opens('saves'),
+    settings: opens('world'),
+    devtools: {
+      ...opens('dev'),
+      // The button is asking for them, so it does not first send the player to a switch.
+      onPress: (button) => {
+        if (!devMode) toggleDevMode();
+        toggleOverlay('dev', button);
+      },
+    },
     phone: hasPhone
       ? { onPress: () => { closeOverlay(); setPhoneOpen((open) => !open); }, expanded: phoneOpen, waiting: unreadCount(inbox) }
       : null,
     flashlight: hasPhone ? { onPress: () => setFlashlight((on) => !on), pressed: flashlight } : null,
-    camera: { onPress: cycleCamera },
-    radio: { onPress: (button) => toggleOverlay('radio', button), pressed: radioOn, expanded: activeOverlay === 'radio' },
+    autodrive: inVehicle || mode === 'horse'
+      ? { onPress: handleAutoDriveAction, pressed: autoDriveOn, detail: autoDriveOn ? 'Stop' : flying ? 'Autopilot' : undefined }
+      : null,
     headlights: inVehicle ? { onPress: () => runtimeRef.current?.toggleHeadlights(), pressed: headlightsOn } : null,
-    autodrive: inVehicle || mode === 'horse' ? { onPress: handleAutoDriveAction, pressed: autoDriveOn } : null,
-    bus: { onPress: handleBusAction, pressed: mode === 'bus' },
-    random: { onPress: spawnRandomPlace },
-    inspect: { onPress: () => setInspectorEnabled((enabled) => !enabled), pressed: inspectorEnabled },
-    settings: { onPress: (button) => toggleOverlay('world', button), expanded: activeOverlay === 'world' },
+  };
+  /** A press in the open menu. It goes, unless what the button changes is worth pressing
+   * twice, and focus comes back to the menu button: the button pressed is gone by the time
+   * there is a panel to come back from. */
+  const pressInMenu = (id: QuickMenuId, action: QuickAction) => {
+    if (!MENU_STAYS_FOR.has(id)) closeOverlay();
+    if (menuButtonRef.current) action.onPress(menuButtonRef.current);
   };
 
   /** The title screen (or its map, or its settings) is what the player is looking at. */
   const onTitle = titleOpen && !resume;
+  /** The speed and the clock, which would mean nothing over the title or the opening film. */
+  const statusShown = visibility.status && !onTitle && !openingHeld;
   useEffect(() => { phoneOpenRef.current = phoneOpen; }, [phoneOpen]);
   useEffect(() => { inspectorEnabledRef.current = inspectorEnabled; }, [inspectorEnabled]);
   useEffect(() => { inPlayRef.current = !onTitle && !openingHeld; }, [onTitle, openingHeld]);
@@ -1672,10 +1705,10 @@ export default function App() {
           <Icon name={isFullscreen ? 'fullscreen-exit' : 'fullscreen'} size={18} />
         </button>
       ) : null}
-      {visibility.status ? <HudReadout speed={speed} fps={fps} qualityScale={qualityScale} status={status} /> : null}
+      {statusShown ? <HudReadout speed={speed} fps={settings.showFrameRate ? fps : null} qualityScale={qualityScale} status={status} /> : null}
       {/* Not gated on HUD visibility, which boots hidden: on a phone, where the frame rate is
           most in doubt, nobody would find it. Its own switch turns it off. */}
-      {!visibility.status && settings.showFrameRate && !onTitle && worldShown ? (
+      {!statusShown && settings.showFrameRate && !onTitle && worldShown ? (
         <div className="hud-readout" aria-label="Frame rate"><FrameRate fps={fps} qualityScale={qualityScale} /></div>
       ) : null}
       <div className="sr-only" aria-live="polite">{status.message}</div>
@@ -1690,25 +1723,6 @@ export default function App() {
         data-testid="title-backdrop"
         aria-hidden="true"
       />
-      {visibility.actions ? (
-        <HudActions
-          inspectorEnabled={inspectorEnabled}
-          onWorld={(trigger) => openOverlay('world', trigger)}
-          devMode={devMode}
-          onDev={(trigger) => openOverlay('dev', trigger)}
-          onMap={openMap}
-          onLookFor={(trigger) => toggleOverlay('lookfor', trigger)}
-          onBus={handleBusAction}
-          onInspector={() => setInspectorEnabled((enabled) => !enabled)}
-          onRandomPlace={spawnRandomPlace}
-          onSpawnVehicle={(trigger) => toggleOverlay('vehicles', trigger)}
-          hasPhone={hasPhone}
-          phoneOpen={phoneOpen}
-          phoneUnread={unreadCount(inbox)}
-          onPhone={() => setPhoneOpen((open) => !open)}
-        />
-      ) : null}
-
       {/* Over the opening film there is the WAKE UP prompt below (or X, unadvertised) and the
           dim fullscreen symbol in the top left, there for whoever wants it and easy to ignore.
           Fullscreen is its own choice rather than a side effect of starting: taking the
@@ -1732,7 +1746,8 @@ export default function App() {
           </>
         )}
       </div>
-      {openingHeld || onTitle ? null : <QuickMenu shown={settings.quickMenu} actions={quickActions} />}
+      {/* Not while the menu is open, which has the same buttons and all the rest. */}
+      {openingHeld || onTitle || activeOverlay === 'hud' ? null : <QuickMenu shown={settings.quickMenu} actions={quickActions} />}
       {onTitle && activeOverlay !== 'world' && !titleMapOpen ? (
         <TitleScreen
           ready={openingHeld || worldShown}
@@ -1869,7 +1884,7 @@ export default function App() {
         />
       ) : null}
 
-      {visibility.context && <HudAnnounce area={area} />}
+      {visibility.context && !onTitle && !openingHeld ? <HudAnnounce area={area} /> : null}
       <HudPlaceTags ref={placeTagsRef} shown={!onTitle && (lookFor.type !== null || (visibility.context && showNearby))} />
       {/* The player asked for it, so not gated on HUD visibility; the panel says it itself. */}
       {onTitle || openingHeld || activeOverlay === 'lookfor' ? null : <LookForBar look={lookFor} onOpen={(trigger) => openOverlay('lookfor', trigger)} />}
@@ -1912,7 +1927,7 @@ export default function App() {
         onSend={handleSendPreset}
       />
 
-      {visibility.status ? (
+      {statusShown ? (
         <TimeOfDayBar
           hours={timeOfDay}
           auto={settings.autoTimeOfDay}
@@ -1939,7 +1954,11 @@ export default function App() {
           onToggleDevMode={toggleDevMode}
           worldSource={source}
           worldPhase={status.phase}
+          hasPhone={hasPhone}
           onReset={() => setResetConfirmOpen(true)}
+          onRestart={() => window.location.reload()}
+          onSpeedTest={onTitle ? undefined : () => { closeOverlay(); setSpeedTestOpen(true); }}
+          onAutoSpeedTest={onTitle ? undefined : startAutoSpeedTest}
           onClose={closeOverlay}
         />
       )}
@@ -2127,88 +2146,68 @@ export default function App() {
         </Suspense>
       )}
 
-      {activeOverlay === 'hud' ? (
-        <GameMenu
-          radio={radioControls}
+      {activeOverlay === 'hud' ? <GameMenu actions={quickActions} onPress={pressInMenu} /> : null}
+
+      {activeOverlay === 'character' ? (
+        <CharacterPanel
           mode={mode}
-          cameraMode={cameraMode}
-          onCamera={chooseCamera}
-          // Each of these opens its own overlay in the menu's place; focus goes back to the
-          // menu button when it closes, the one thing still on screen to return to.
-          onMap={() => openMap(menuButtonRef.current)}
-          onLookFor={() => openOverlay('lookfor', menuButtonRef.current)}
-          onBus={() => {
-            // Aboard, it gets off rather than opening the planner.
-            if (mode === 'bus') closeOverlay();
-            handleBusAction(menuButtonRef.current);
-          }}
-          onAutoDrive={mode === 'car' || mode === 'horse' || mode === 'vehicle' ? () => {
-            // Stopping leaves nothing to show, so the menu goes with it; starting opens the
-            // planner in the menu's place.
-            if (autoDriveOn) closeOverlay();
-            handleAutoDriveAction(menuButtonRef.current);
-          } : undefined}
-          autoDriveOn={autoDriveOn}
-          flying={mode === 'vehicle' && (vehicleKind === 'helicopter' || vehicleKind === 'airplane')}
-          onRandomPlace={() => { closeOverlay(); spawnRandomPlace(); }}
-          onVehicles={() => openOverlay('vehicles', menuButtonRef.current)}
+          character={settings.character}
+          onCharacter={chooseCharacter}
           onToggleBlobForm={() => { closeOverlay(); runtimeRef.current?.toggleBlobForm(); }}
           blobControlScheme={blobControlScheme}
           onToggleBlobControlScheme={toggleBlobControlScheme}
-          character={settings.character}
-          onCharacter={chooseCharacter}
-          inspectorEnabled={inspectorEnabled}
-          // Out of the way of the pointing it is for.
-          onInspector={() => { closeOverlay(); setInspectorEnabled((enabled) => !enabled); }}
-          onPhone={hasPhone ? () => { closeOverlay(); setPhoneOpen((open) => !open); } : undefined}
-          phoneUnread={unreadCount(inbox)}
-          saveSlots={saveSlots}
-          onSaveGame={saveGame}
-          onLoadGame={loadGame}
+          onClose={closeOverlay}
+        />
+      ) : null}
+
+      {activeOverlay === 'saves' ? (
+        <SavesPanel
+          slots={saveSlots}
+          onSave={saveGame}
+          onLoad={loadGame}
           autosave={autosave}
           onLoadAutosave={loadAutosaveGame}
-          quickMenu={settings.quickMenu}
-          onQuickMenu={(id, shown) => updateSettings({ quickMenu: withQuickMenuEntry(settings.quickMenu, id, shown) })}
-          onSettings={() => openOverlay('world', menuButtonRef.current)}
-          onSpeedTest={() => { closeOverlay(); setSpeedTestOpen(true); }}
-          onAutoSpeedTest={startAutoSpeedTest}
-          onDevTools={devMode ? () => openOverlay('dev', menuButtonRef.current) : undefined}
-          onRestart={() => window.location.reload()}
-          multiplayer={{
-            room: multiplayerRoom,
-            status: multiplayerStatus,
-            name: playerName,
-            onJoin: (room, name) => {
+          onClose={closeOverlay}
+        />
+      ) : null}
+
+      {activeOverlay === 'multiplayer' ? (
+        <MenuPanel title="Multiplayer" onClose={closeOverlay}>
+          <MultiplayerPanel
+            room={multiplayerRoom}
+            status={multiplayerStatus}
+            name={playerName}
+            onJoin={(room, name) => {
               setPlayerName(name);
               writePlayerName(localStorage, name);
               setMultiplayerRoom(room);
-            },
-            onCreate: (name) => {
+            }}
+            onCreate={(name) => {
               setPlayerName(name);
               writePlayerName(localStorage, name);
               setMultiplayerRoom(randomRoomCode());
-            },
-            onLeave: () => {
+            }}
+            onLeave={() => {
               setMultiplayerRoom(null);
               setChatLog([]);
-            },
-            chat: chatLog,
-            onSendChat: (text) => {
+            }}
+            chat={chatLog}
+            onSendChat={(text) => {
               const sent = runtimeRef.current?.sendChat(text) ?? false;
               if (sent) setChatLog((log) => [...log.slice(-49), { id: 'self', name: playerName || 'You', text: text.trim(), at: Date.now() }]);
               return sent;
-            },
-            onGoTo: goToPlayer,
-            onCopyLink: async () => {
+            }}
+            onGoTo={goToPlayer}
+            onCopyLink={async () => {
               try {
                 await navigator.clipboard.writeText(withRoom(window.location.href, multiplayerRoom));
                 return true;
               } catch {
                 return false;
               }
-            },
-          }}
-        />
+            }}
+          />
+        </MenuPanel>
       ) : null}
 
       {visibility.controls && !openingHeld && !onTitle ? (

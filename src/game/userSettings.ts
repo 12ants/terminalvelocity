@@ -18,7 +18,7 @@ import { DEFAULT_CHARACTER, isCharacterId, type CharacterId } from '@/game/playe
 import { isBlobControlScheme, type BlobControlScheme } from '@/game/player/playerInput';
 import { DEFAULT_RADIO_VOLUME } from '@/game/audio/radio';
 import { isRadioStationId, OPENING_STATION, type RadioStationId } from '@/game/audio/radioStations';
-import { DEFAULT_QUICK_MENU, normalizeQuickMenu, type QuickMenuId } from '@/game/quickMenu';
+import { DEFAULT_QUICK_MENU, normalizeQuickMenu, withQuickMenuEntry, type QuickMenuId } from '@/game/quickMenu';
 import { DEFAULT_TIME_OF_DAY } from '@/world/render/timeOfDay';
 import { WEATHER_CHOICES, type WeatherChoice } from '@/world/render/weather';
 
@@ -77,7 +77,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   timeOfDay: DEFAULT_TIME_OF_DAY,
   autoTimeOfDay: true,
   weather: 'changing',
-  showNearby: true,
+  showNearby: false,
   showFrameRate: true,
   showSmsToast: false,
   quickMenu: DEFAULT_QUICK_MENU,
@@ -101,8 +101,11 @@ export const USER_SETTINGS_STORAGE_KEY = 'terminalvelocity:user-settings';
  * - Before 1: a stopped clock is read as running. Setting the hour stops the clock, so one
  *   touch of the slider had left every later session standing at midnight. One stopped since
  *   stays stopped.
+ * - Before 2: the names over nearby places are read as off and the dev tools button as on
+ *   screen, the defaults since. Every save holds every setting, so a changed default reaches
+ *   nobody who has played before without this.
  */
-export const USER_SETTINGS_REVISION = 1;
+export const USER_SETTINGS_REVISION = 2;
 
 export function normalizeUserSettings(raw: unknown): UserSettings {
   if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_USER_SETTINGS };
@@ -141,6 +144,10 @@ export function loadUserSettings(storage: Pick<Storage, 'getItem'>): UserSetting
     const stamp = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).revision : undefined;
     const revision = typeof stamp === 'number' && Number.isFinite(stamp) ? stamp : 0;
     if (revision < 1) settings.autoTimeOfDay = DEFAULT_USER_SETTINGS.autoTimeOfDay;
+    if (revision < 2) {
+      settings.showNearby = DEFAULT_USER_SETTINGS.showNearby;
+      settings.quickMenu = withQuickMenuEntry(settings.quickMenu, 'devtools', true);
+    }
     return settings;
   } catch {
     return { ...DEFAULT_USER_SETTINGS };
