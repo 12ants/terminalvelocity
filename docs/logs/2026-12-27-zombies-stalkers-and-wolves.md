@@ -47,7 +47,10 @@ In the running game at 23:00: zombies, a stalker and, off the churchyard, a box 
 two wolves and two stalkers at Rosendal.
 
 ```
-CHECKS
+pnpm lint            # 0 errors, 453 warnings
+pnpm typecheck       # clean
+pnpm test            # 467 files, 5165 passed, 3 skipped
+playwright @lean     # 12 passed
 ```
 
 ## Follow-ups
