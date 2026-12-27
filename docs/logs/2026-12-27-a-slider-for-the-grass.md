@@ -27,7 +27,7 @@ In the browser at Djurgarden: 1,764, 1,271, 1,050 and 983 tufts drawn at 50, 100
 with the ground, landuse and road meshes the same objects throughout. The slider was dragged on
 a Pixel 7 screen as well.
 
-`pnpm check`: ESLint 0 errors, types clean, Vitest 5,111 passed and 3 skipped. Playwright `@lean`: 12
-passed. The full Playwright suite was not run.
+`pnpm check` with main (PR 252) merged in: ESLint 0 errors, types clean, Vitest 5,120 passed and
+3 skipped. Playwright `@lean`: 12 passed, before that merge. The full Playwright suite was not run.
 
 Not timed on a phone.
