@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { landmarksAround, type FoundLandmark } from '@/game/landmarkSearch';
 import { isLookedFor, LOOK_FOR, type LookForType, type LookTargets } from '@/game/lookFor';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
 import { greatCircleMeters, lngLatToLocal } from '@/world/geo';
@@ -18,6 +19,9 @@ export interface LookForState {
   pickedId: string | null;
   choose: (type: LookForType | null) => void;
   pick: (id: string | null) => void;
+  /** Leads to a landmark found by name, with the other landmarks as the list behind it. */
+  pickLandmark: (landmark: FoundLandmark) => void;
+  getHere: () => LngLat | null;
 }
 
 /**
@@ -55,11 +59,18 @@ export function useLookFor(
       const first = searchedFrom === null;
       searchedFrom = from;
       running?.abort();
+      const landmarks = type === 'landmark' ? landmarksAround(from) : [];
+      if (landmarks.length) {
+        setFound(landmarks);
+        setPhase('done');
+        return;
+      }
       const search = new AbortController();
       running = search;
       searchPlaces(
         from,
-        (kind) => isLookedFor(type, kind),
+        // No landmarks are listed for this city, but the map knows its sights.
+        (kind) => isLookedFor(type === 'landmark' ? 'sight' : type, kind),
         search.signal,
         // Only the first time, when there is nothing up yet: later, the few read so far
         // would take the place of a full list for a moment.
@@ -121,5 +132,11 @@ export function useLookFor(
     setPicked(placesRef.current.find((place) => place.id === id) ?? null);
   }, []);
 
-  return { type, places, phase, pickedId, choose, pick };
+  const pickLandmark = useCallback((landmark: FoundLandmark) => {
+    choose('landmark');
+    setPicked(landmark);
+  }, [choose]);
+  const hereNow = useCallback(() => getHereRef.current(), []);
+
+  return { type, places, phase, pickedId, choose, pick, pickLandmark, getHere: hereNow };
 }

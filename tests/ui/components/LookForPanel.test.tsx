@@ -91,6 +91,29 @@ describe('looking for a type of place', () => {
     expect(lastTargets()).not.toBeNull();
   });
 
+  it('finds a landmark by name, leads to it, and lists the rest behind it', async () => {
+    render(<Harness />);
+    const field = panel().getByRole('searchbox', { name: 'Search landmarks' });
+    await act(async () => { fireEvent.change(field, { target: { value: 'globen' } }); });
+    // What is typed takes the place of the types.
+    expect(panel().queryByRole('button', { name: 'Hotels' })).not.toBeInTheDocument();
+    await press(/^Avicii Arena/);
+    expect(lastTargets()).toMatchObject({ pickedId: 'landmark:Avicii Arena' });
+    expect(lastTargets().places.length).toBeGreaterThan(100);
+    expect(onClose).toHaveBeenCalled();
+    // From the list, not from the map's tiles.
+    expect(searchPlaces).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.change(field, { target: { value: 'eiffel' } }); });
+    expect(panel().getByText('No landmark by that name')).toBeInTheDocument();
+  });
+
+  it('takes the sights the map has for landmarks in a city with none listed', async () => {
+    here = { lng: 139.7, lat: 35.68 };
+    render(<Harness />);
+    await press('Landmarks');
+    expect(searchPlaces.mock.lastCall?.[1]({ class: 'castle', subclass: 'castle' })).toBe(true);
+  });
+
   it('stops from the bar, and forgets what was found', async () => {
     render(<Harness />);
     await press('Gas stations');

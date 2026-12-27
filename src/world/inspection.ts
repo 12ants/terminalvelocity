@@ -1,13 +1,15 @@
-import type { WorldSource } from './types';
+import type { LocalPoint, WorldSource } from './types';
 
 export const INSPECTION_USER_DATA_KEY = 'terminalVelocityInspection';
 
 export interface WorldInspectionRecord {
   id: string;
-  category: 'building' | 'roof' | 'road' | 'area' | 'water' | 'object' | 'vehicle' | 'player';
+  category: 'building' | 'roof' | 'landmark' | 'road' | 'area' | 'water' | 'object' | 'vehicle' | 'player';
   title: string;
   source: WorldSource | 'runtime';
   properties: Record<string, string | number | boolean>;
+  /** What it stands on, for a thing that is not among the map's buildings to look that up in. */
+  rings?: LocalPoint[][];
 }
 
 /**
