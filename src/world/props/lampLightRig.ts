@@ -55,10 +55,10 @@ const LAMP_LIGHT_ANGLE = 1.05;
 const LAMP_LIGHT_PENUMBRA = 0.65;
 const LAMP_LIGHT_DECAY = 1.6;
 const LAMP_SHADOW_MAP = 512;
-/** A board's light, three times a lamp's: its face is twelve square metres of light against
+/** A board's light, a third over a lamp's: its face is twelve square metres of light against
  * a lamp's lens, and a body beside one should be washed in its colour from a few metres
  * off, the street round it brightening with it. */
-const BOARD_LIGHT_INTENSITY = 36;
+const BOARD_LIGHT_INTENSITY = 16;
 const BOARD_LIGHT_RANGE = 20;
 /** Wide, as a flat face lights a half-space rather than a cone under a lens. */
 const BOARD_LIGHT_ANGLE = 1.3;
@@ -66,8 +66,8 @@ const BOARD_LIGHT_PENUMBRA = 0.85;
 /** How far out in front of the face, on the ground, the light is aimed. */
 const BOARD_LIGHT_AIM = 6;
 /**
- * A traffic light's: two thirds of a board's, in the colour it shows (signalLightColor),
- * over the same reach. At a quarter of a board's it was there to measure and not to see: a
+ * A traffic light's: one and a half times a board's, in the colour it shows (signalLightColor),
+ * over the same reach. At a third of this it was there to measure and not to see: a
  * body waiting at a red should stand in red and lay a shadow back from the mast, which is
  * the moment the crossing reads as lit by its signals.
  */

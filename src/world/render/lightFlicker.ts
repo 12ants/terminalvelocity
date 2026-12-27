@@ -9,15 +9,20 @@
  * so a rebuild, a pause, or a dropped frame changes nothing about what is on screen.
  *
  * `evaluateLightFlicker` and `GLSL_LIGHT_FLICKER` implement the exact same piecewise
- * formula so a lamp's lens, its halo, and its real shadow-casting SpotLight stay in lockstep.
+ * formula so a lamp's lens, its halo, its pool and its real shadow-casting SpotLight stay in
+ * lockstep. What they roll is a hash of whole numbers, which comes out the same to the last bit
+ * on both sides: one of a sine did not (its argument runs to half a million, where a GPU's 32
+ * bits are 0.03 apart), and a lens and its own light flickered each to a rhythm of its own.
+ *
+ * The flicker is a gentle one: a failing lamp sinks to a half and never blinks out.
  */
 
 /**
  * 0 = steady
- * 1 = aging (subtle ballast hum with occasional brief shallow dips)
- * 2 = intermittent (mostly lit, periodic loose-wire cutouts and sputters)
- * 3 = failing ballast (erratic fluorescent/sodium stutter and dark lulls)
- * 4 = nearly dead (mostly dark with occasional desperate ignition sparks)
+ * 1 = aging (steady, with an occasional brief shallow dip)
+ * 2 = intermittent (mostly lit, with a loose wire's sputters now and then)
+ * 3 = failing ballast (uneven, stuttering and sinking low by turns)
+ * 4 = nearly dead (a dull glow, with an occasional weak attempt to light)
  */
 export type FlickerTier = 0 | 1 | 2 | 3 | 4;
 
@@ -63,13 +68,18 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/**
- * Hash matching GLSL's `flickerHash`. Wrapping `n` into `[0, 4096)` keeps `sin` inside a
- * range where float32 GPU drivers and float64 JS agree even hours into a session.
- */
-function flickerHash(n: number): number {
-  const wrapped = ((n % 4096) + 4096) % 4096;
-  return fract(Math.sin(wrapped * 127.1 + 311.7) * 43758.5453123);
+/** Seeds are told apart to this fine a step, which 32 bits hold exactly. */
+const SEED_STEPS = 65536;
+/** A seed as the whole number the rolls are made of. */
+const seedKey = (seed: number) => Math.floor(seed * SEED_STEPS);
+
+/** `[0, 1)` for the whole numbers `n` and `key`, bit for bit what GLSL's `flickerHash` gives. */
+function flickerHash(n: number, key: number): number {
+  let h = Math.imul(n, 0x9e3779b1) ^ Math.imul(key, 0x85ebca77);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  h ^= h >>> 15;
+  return (h >>> 8) / 16777216;
 }
 
 /**
@@ -81,15 +91,18 @@ export function spatialFlickerSeed(x: number, z: number): number {
   const zi = Math.round(z * 10) | 0;
   let h = Math.imul(xi, 374761393) ^ Math.imul(zi, 668265263);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  return ((h ^ (h >>> 16)) >>> 16) / SEED_STEPS;
 }
+
+/** Before any beat of the clock, so that the tier has nothing to do with the rhythm. */
+const TIER_ROLL = -1;
 
 /**
  * Maps a fixture's `[0, 1)` seed to a brokenness tier. Hashes the seed first so the tier
  * selection is uncorrelated with the phase offset driven by the same seed.
  */
 export function flickerTierFor(seed: number, kind: FlickerKind): FlickerTier {
-  const roll = flickerHash(seed * 913.7 + 17.3);
+  const roll = flickerHash(TIER_ROLL, seedKey(seed));
   const [t1, t2, t3, t4] = TIER_THRESHOLDS[kind];
   if (roll < t1) return 0;
   if (roll < t2) return 1;
@@ -119,7 +132,7 @@ export function packFlickerAttributes(specs: readonly FlickerSpec[], copiesPerIt
     const { seed, tier } = specs[index];
     for (let copy = 0; copy < copiesPerItem; copy += 1) {
       const offset = (index * copiesPerItem + copy) * 2;
-      data[offset] = seed;
+      data[offset] = seedKey(seed) / SEED_STEPS;
       data[offset + 1] = tier;
     }
   }
@@ -133,52 +146,39 @@ export function packFlickerAttributes(specs: readonly FlickerSpec[], copiesPerIt
 export function evaluateLightFlicker(timeSeconds: number, seed: number, tier: FlickerTier): number {
   if (tier < 0.5) return 1;
 
-  const t = Math.max(0, timeSeconds) + seed * 97.3;
-  const s = seed * 53.7;
+  const key = seedKey(seed);
+  const t = Math.max(0, timeSeconds) + (key / SEED_STEPS) * 97;
 
   if (tier < 1.5) {
-    // Tier 1: aging ballast — subtle hum with an occasional brief shallow dip.
-    const hum = 0.96 + 0.04 * Math.sin(t * (22 + seed * 14));
-    const win = Math.floor(t * 0.55);
-    const phase = fract(t * 0.55);
-    const hasDip = flickerHash(win + s) >= 0.78 ? 1 : 0;
-    const dipEnv = smoothstep(0.30, 0.36, phase) * (1 - smoothstep(0.46, 0.56, phase));
-    const dipDepth = 0.52 + 0.18 * flickerHash(win * 3.1 + s);
-    return hum * (1 + (dipDepth - 1) * hasDip * dipEnv);
+    // Tier 1: aging ballast — steady, with an occasional brief shallow dip.
+    const at = t * 0.55;
+    if (flickerHash(Math.floor(at), key) < 0.78) return 1;
+    const phase = fract(at);
+    return 1 - 0.2 * smoothstep(0.30, 0.36, phase) * (1 - smoothstep(0.46, 0.56, phase));
   }
 
   if (tier < 2.5) {
-    // Tier 2: intermittent / loose wire — mostly steady, periodic cutouts and sputters.
-    const macro = Math.floor(t * 0.85);
-    const macroRoll = flickerHash(macro + s);
-    if (macroRoll >= 0.28) return 0.95 + 0.05 * Math.sin(t * 19 + s);
-    const fast = Math.floor(t * 11);
-    const fRoll = flickerHash(fast + s * 2.3);
-    if (macroRoll < 0.14) return fRoll < 0.25 ? 0.55 : 0.08;
-    return fRoll < 0.45 ? 0.14 : fRoll < 0.65 ? 0.55 : 0.96;
+    // Tier 2: intermittent / loose wire — mostly steady, with sputters now and then.
+    if (flickerHash(Math.floor(t * 0.85), key) >= 0.28) return 0.95;
+    const roll = flickerHash(Math.floor(t * 8), key + SEED_STEPS);
+    return roll < 0.4 ? 0.6 : roll < 0.65 ? 0.78 : 0.95;
   }
 
   if (tier < 3.5) {
-    // Tier 3: failing ballast — erratic fluorescent/sodium stutter with dark lulls.
-    const block = Math.floor(t * 0.9);
-    const bRoll = flickerHash(block + s * 1.7);
-    const beat = Math.floor(t * (13 + seed * 5));
-    const r = flickerHash(beat + s * 3.1);
-    if (bRoll < 0.22) return r < 0.12 ? 0.45 : 0.05;
-    if (bRoll < 0.78) return r < 0.38 ? 0.06 : r < 0.58 ? 0.42 : 0.98;
-    return 0.88 + 0.12 * Math.sin(t * 29 + s);
+    // Tier 3: failing ballast — a stutter, a low lull or a steady while, by turns.
+    const block = flickerHash(Math.floor(t * 0.9), key);
+    if (block < 0.22) return 0.5;
+    if (block >= 0.78) return 0.85;
+    const roll = flickerHash(Math.floor(t * 9), key + SEED_STEPS);
+    return roll < 0.35 ? 0.5 : roll < 0.6 ? 0.68 : 0.85;
   }
 
-  // Tier 4: nearly dead — mostly dark with occasional desperate ignition bursts.
-  const slot = Math.floor(t * 0.62);
-  const sPhase = fract(t * 0.62);
-  const sRoll = flickerHash(slot + s * 2.9);
-  if (sRoll < 0.26 && sPhase >= 0.15 && sPhase < 0.48) {
-    const strike = Math.floor(t * 16);
-    const k = flickerHash(strike + s * 4.3);
-    return k < 0.45 ? 0.88 : k < 0.65 ? 0.32 : 0.04;
-  }
-  return 0.03;
+  // Tier 4: nearly dead — a dull glow, with an occasional weak attempt to light.
+  const at = t * 0.62;
+  const phase = fract(at);
+  if (flickerHash(Math.floor(at), key) >= 0.26 || phase < 0.15 || phase >= 0.48) return 0.16;
+  const strike = flickerHash(Math.floor(t * 10), key + SEED_STEPS);
+  return strike < 0.45 ? 0.42 : strike < 0.7 ? 0.28 : 0.16;
 }
 
 /** How long a light goes on stuttering once it is broken, seconds. */
@@ -189,14 +189,15 @@ const BREAKING_BEATS = 24;
 
 /**
  * A light `elapsed` seconds after it was broken, in `[0, 1]`: a rapid stutter whose flashes
- * come further apart and weaker, then nothing. A pure function of the clock, like the rest.
+ * come further apart and weaker, then nothing. Even the first is under what the light gave
+ * whole, which at this pace was a strobe. A pure function of the clock, like the rest.
  */
 export function breakingLight(elapsed: number, seed: number): number {
   if (elapsed >= BREAKING_SECONDS) return 0;
   const gone = clamp01(elapsed / BREAKING_SECONDS);
   const beat = Math.floor(Math.max(0, elapsed) * BREAKING_BEATS);
-  const roll = flickerHash(beat * 7.1 + seed * 53.7);
-  return roll < 0.7 - 0.45 * gone ? 1 - 0.55 * gone : 0.03;
+  const roll = flickerHash(beat, seedKey(seed));
+  return roll < 0.7 - 0.45 * gone ? 0.7 - 0.4 * gone : 0.08;
 }
 
 /** What a fixture gives of its light at `timeSeconds`, broken or only failing. */
@@ -205,61 +206,53 @@ export function lightLevel({ seed, tier, brokenAt }: FlickerSpec, timeSeconds: n
 }
 
 /** What a light of each tier gives on average: what one too far off to be watched is given. */
-export const MEAN_LIGHT: Readonly<Record<FlickerTier, number>> = { 0: 1, 1: 0.95, 2: 0.8, 3: 0.54, 4: 0.07 };
+export const MEAN_LIGHT: Readonly<Record<FlickerTier, number>> = { 0: 1, 1: 0.99, 2: 0.9, 3: 0.68, 4: 0.17 };
 
 /**
- * GLSL implementation matching `evaluateLightFlicker`. Injected into fragment shaders
- * for street lamp lenses, lamp halos, backlit ad boards, bus shelter tubes, and neon signs.
+ * GLSL implementation matching `evaluateLightFlicker`, for the vertex shaders of the street
+ * lamps' lenses and halos, the ad boards, the bus shelters' tubes and the neon signs. There, not
+ * per fragment: a light has one level, and a seed that has been interpolated is not quite the seed.
  */
 export const GLSL_LIGHT_FLICKER = `
-  float flickerHash(float n) {
-    return fract(sin(mod(n, 4096.0) * 127.1 + 311.7) * 43758.5453123);
+  float flickerHash(float n, highp int key) {
+    highp uint h = (uint(int(n)) * 0x9e3779b1u) ^ (uint(key) * 0x85ebca77u);
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    h ^= h >> 15u;
+    return float(h >> 8u) / 16777216.0;
   }
 
-  float lightFlicker(float timeSeconds, float seed, float tier) {
+  float lightFlicker(highp float timeSeconds, highp float seed, float tier) {
     if (tier < 0.5) return 1.0;
 
-    float t = max(0.0, timeSeconds) + seed * 97.3;
-    float s = seed * 53.7;
+    highp int key = int(floor(seed * 65536.0));
+    highp float t = max(0.0, timeSeconds) + (float(key) / 65536.0) * 97.0;
 
     if (tier < 1.5) {
-      float hum = 0.96 + 0.04 * sin(t * (22.0 + seed * 14.0));
-      float win = floor(t * 0.55);
-      float phase = fract(t * 0.55);
-      float hasDip = step(0.78, flickerHash(win + s));
-      float dipEnv = smoothstep(0.30, 0.36, phase) * (1.0 - smoothstep(0.46, 0.56, phase));
-      float dipDepth = 0.52 + 0.18 * flickerHash(win * 3.1 + s);
-      return hum * mix(1.0, dipDepth, hasDip * dipEnv);
+      highp float at = t * 0.55;
+      if (flickerHash(floor(at), key) < 0.78) return 1.0;
+      float phase = fract(at);
+      return 1.0 - 0.2 * smoothstep(0.30, 0.36, phase) * (1.0 - smoothstep(0.46, 0.56, phase));
     }
 
     if (tier < 2.5) {
-      float macro = floor(t * 0.85);
-      float macroRoll = flickerHash(macro + s);
-      if (macroRoll >= 0.28) return 0.95 + 0.05 * sin(t * 19.0 + s);
-      float fast = floor(t * 11.0);
-      float fRoll = flickerHash(fast + s * 2.3);
-      if (macroRoll < 0.14) return fRoll < 0.25 ? 0.55 : 0.08;
-      return fRoll < 0.45 ? 0.14 : (fRoll < 0.65 ? 0.55 : 0.96);
+      if (flickerHash(floor(t * 0.85), key) >= 0.28) return 0.95;
+      float roll = flickerHash(floor(t * 8.0), key + 65536);
+      return roll < 0.4 ? 0.6 : (roll < 0.65 ? 0.78 : 0.95);
     }
 
     if (tier < 3.5) {
-      float block = floor(t * 0.9);
-      float bRoll = flickerHash(block + s * 1.7);
-      float beat = floor(t * (13.0 + seed * 5.0));
-      float r = flickerHash(beat + s * 3.1);
-      if (bRoll < 0.22) return r < 0.12 ? 0.45 : 0.05;
-      if (bRoll < 0.78) return r < 0.38 ? 0.06 : (r < 0.58 ? 0.42 : 0.98);
-      return 0.88 + 0.12 * sin(t * 29.0 + s);
+      float block = flickerHash(floor(t * 0.9), key);
+      if (block < 0.22) return 0.5;
+      if (block >= 0.78) return 0.85;
+      float roll = flickerHash(floor(t * 9.0), key + 65536);
+      return roll < 0.35 ? 0.5 : (roll < 0.6 ? 0.68 : 0.85);
     }
 
-    float slot = floor(t * 0.62);
-    float sPhase = fract(t * 0.62);
-    float sRoll = flickerHash(slot + s * 2.9);
-    if (sRoll < 0.26 && sPhase >= 0.15 && sPhase < 0.48) {
-      float strike = floor(t * 16.0);
-      float k = flickerHash(strike + s * 4.3);
-      return k < 0.45 ? 0.88 : (k < 0.65 ? 0.32 : 0.04);
-    }
-    return 0.03;
+    highp float at = t * 0.62;
+    float phase = fract(at);
+    if (flickerHash(floor(at), key) >= 0.26 || phase < 0.15 || phase >= 0.48) return 0.16;
+    float strike = flickerHash(floor(t * 10.0), key + 65536);
+    return strike < 0.45 ? 0.42 : (strike < 0.7 ? 0.28 : 0.16);
   }
 `;

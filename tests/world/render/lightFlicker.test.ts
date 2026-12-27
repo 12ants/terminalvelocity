@@ -59,22 +59,22 @@ describe('lightFlicker', () => {
     expect(steady.max).toBe(1);
 
     const aging = sample(1);
-    expect(aging.mean).toBeGreaterThan(0.9);
+    expect(aging.mean).toBeGreaterThan(0.95);
     expect(aging.min).toBeLessThan(0.85);
-    expect(aging.min).toBeGreaterThan(0.4);
 
     const intermittent = sample(2);
     expect(intermittent.brightShare).toBeGreaterThan(0.5);
-    expect(intermittent.darkShare).toBeGreaterThan(0.05);
-    expect(intermittent.darkShare).toBeLessThan(0.45);
+    expect(intermittent.min).toBeLessThan(0.65);
 
+    // A gentle flicker: a failing lamp sinks but never blinks out, and never from full.
     const failing = sample(3);
-    expect(failing.darkShare).toBeGreaterThan(0.15);
-    expect(failing.brightShare).toBeGreaterThan(0.2);
+    expect(failing.min).toBeGreaterThanOrEqual(0.5);
+    expect(failing.max - failing.min).toBeLessThan(0.4);
 
     const nearlyDead = sample(4);
     expect(nearlyDead.darkShare).toBeGreaterThan(0.75);
-    expect(nearlyDead.max).toBeGreaterThan(0.7);
+    expect(nearlyDead.min).toBeGreaterThan(0.1);
+    expect(nearlyDead.max).toBeLessThan(0.5);
 
     // Mean brightness decreases monotonically as brokenness increases.
     expect(steady.mean).toBeGreaterThan(aging.mean);
@@ -103,15 +103,15 @@ describe('lightFlicker', () => {
   });
 
   it('exports GLSL helpers matching the CPU contract', () => {
-    expect(GLSL_LIGHT_FLICKER).toContain('float flickerHash(float n)');
-    expect(GLSL_LIGHT_FLICKER).toContain('float lightFlicker(float timeSeconds, float seed, float tier)');
+    expect(GLSL_LIGHT_FLICKER).toContain('float flickerHash(float n, highp int key)');
+    expect(GLSL_LIGHT_FLICKER).toContain('float lightFlicker(highp float timeSeconds, highp float seed, float tier)');
   });
 
   it('gives each tier the average its flicker comes to', () => {
     for (const tier of [0, 1, 2, 3, 4] as const) {
       let sum = 0;
       for (let step = 0; step < 40_000; step += 1) sum += evaluateLightFlicker(step * 0.037, (step % 40) / 40, tier);
-      expect(sum / 40_000).toBeCloseTo(MEAN_LIGHT[tier], 1);
+      expect(sum / 40_000).toBeCloseTo(MEAN_LIGHT[tier], 1.7);
     }
   });
 

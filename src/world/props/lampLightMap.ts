@@ -78,10 +78,10 @@ const NEON_SPILL_RADIUS = 4.5;
 const NEON_SPILL_REACH = 1.4;
 const NEON_SPILL_INTENSITY = 0.45;
 /** A lit "no" board (noSigns.ts) throws its colour round itself on both sides: a wide
- * pool, brighter than a neon sign's, since its whole face is the light, and centred on
+ * pool, dimmer than a neon sign's but wider, since its whole face is the light, and centred on
  * the post, as the board shines both ways. */
 export const NO_SIGN_SPILL_RADIUS = 7.5;
-const NO_SIGN_SPILL_INTENSITY = 0.8;
+const NO_SIGN_SPILL_INTENSITY = 0.36;
 /** A cutting wall's light: a smaller pool than a street lamp's, as it hangs lower and its
  * neighbour on the far wall is half a spacing on (tunnelGeometry.ts's cuttingLights). */
 const CUTTING_POOL_RADIUS = 11;
@@ -431,16 +431,11 @@ export function splatLampLight(
   return step.value;
 }
 
-/** How far from the player pools flicker, metres. Past it each keeps its fixture's average:
- * a pool that far down the street is a few pixels deep. */
-export const POOL_FLICKER_REACH = 90;
-/** The flickering pools are looked at this many times a second. Each look that finds a change
- * sends texels to a texture the GPU may still be reading, which a phone's driver can answer by
- * copying the whole of it; no fixture but a breaking one changes faster than this. */
-const POOL_FLICKER_RATE = 20;
-/** A pool is baked again once its fixture has strayed this far from it. Over the hum of a lamp
- * that is only old (0.08), which would otherwise redraw one lamp in seven for nothing seen. */
-const POOL_FLICKER_STEP = 0.1;
+/** How far from the player pools flicker, metres. Past it each keeps its fixture's average: a
+ * pool that far down the street is a sliver, and how many there are to redraw stays bounded. */
+export const POOL_FLICKER_REACH = 160;
+/** A pool is baked again, in the very frame its fixture changes, for any change over this. */
+const POOL_FLICKER_STEP = 0.02;
 
 /**
  * Bakes the texels under single sources again, in place, after a change to one: its rectangle
@@ -544,16 +539,12 @@ export function createLampLightBinding(map: LampLightMap): LampLightBinding {
     return changed;
   };
   const flickering = sources.flatMap(({ flicker }, index) => (flicker && bounds[index] ? [index] : []));
-  let lookedAt = NaN;
   return {
     texture,
     rect: new THREE.Vector4(rect.centerX, rect.centerZ, 1 / rect.extent, map.coverageRadius),
     extinguish: (id) => change(id, null),
     recolor: change,
     flicker(timeSeconds, x, z) {
-      const look = Math.floor(timeSeconds * POOL_FLICKER_RATE);
-      if (look === lookedAt) return;
-      lookedAt = look;
       for (const index of flickering) {
         const { flicker, x: atX, z: atZ } = sources[index];
         if (!flicker || !active[index] || (flicker.tier === 0 && flicker.brokenAt === undefined)) continue;
