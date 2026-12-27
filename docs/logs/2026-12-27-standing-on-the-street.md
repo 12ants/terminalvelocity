@@ -54,5 +54,6 @@ suspension was not touched.
 ```
 eslint src tests e2e  # 0 errors
 tsc --noEmit          # clean
-@@V
+vitest run            # 451 files: 5025 passed, 3 skipped, newest main merged in
+playwright @lean      # 12 passed
 ```
