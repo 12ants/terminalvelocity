@@ -90,14 +90,16 @@ describe('GTA_VEHICLES', () => {
     expect(GTA_VEHICLES.traffic.scale).toBe(1);
   });
 
-  it('matches handling to kind, and keeps traffic out of the menu', () => {
+  it('matches handling to kind, and keeps traffic and boats out of the menu', () => {
     expect(GTA_VEHICLES.sedan.handling).toBe('car');
     expect(GTA_VEHICLES.winnebago.handling).toBe('car');
     expect(GTA_VEHICLES.traffic.handling).toBe('car');
     expect(GTA_VEHICLES.helicopter.handling).toBe('helicopter');
     expect(GTA_VEHICLES.airplane.handling).toBe('airplane');
     expect(GTA_VEHICLE_KINDS).not.toContain('traffic');
-    expect(Object.keys(GTA_VEHICLES)).toHaveLength(5);
+    expect(GTA_VEHICLE_KINDS).not.toContain('boat');
+    expect(GTA_VEHICLES.boat.handling).toBe('boat');
+    expect(Object.keys(GTA_VEHICLES)).toHaveLength(6);
   });
 
   it('orders mass as documented: the loaded Winnebago outweighs everything', () => {
