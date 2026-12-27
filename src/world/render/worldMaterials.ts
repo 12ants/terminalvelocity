@@ -240,7 +240,7 @@ const WATER_REFLECTION_CHUNK = `
 `;
 
 export function createWaterMaterial(cinematicMaterials: boolean): THREE.MeshStandardMaterial {
-  // The polygonOffset below is inert under this scene's logarithmic depth buffer; the
+  // The polygonOffset below is inert under a logarithmic depth buffer; the
   // bias applied after construction is what keeps a lake sheet off the ground plane a
   // few centimetres beneath it. See depthBias.ts.
   const material = new THREE.MeshStandardMaterial({

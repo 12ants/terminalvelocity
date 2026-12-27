@@ -27,7 +27,11 @@ const SKY_VERTEX_SHADER = `
     vDir = position;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     // On the far plane exactly: what a cleared depth buffer holds, and behind all else.
-    gl_Position.z = gl_Position.w;
+    #ifdef USE_REVERSED_DEPTH_BUFFER
+      gl_Position.z = 0.0;
+    #else
+      gl_Position.z = gl_Position.w;
+    #endif
   }
 `;
 

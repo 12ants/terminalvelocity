@@ -119,7 +119,7 @@ import { ELEVATION_CELL_SIZE, ELEVATION_INNER_TILE_ZOOM, FINE_ELEVATION_CELL_SIZ
 import { applyWorldGeneration, DEFAULT_WORLD_GENERATION, sameWorldGeneration, type WorldGeneration } from '@/world/worldGeneration';
 import { installLayeredShadowPasses, installStaticShadowCache, staticShadowCacheOf } from '@/world/render/layeredShadowPasses';
 import { propPoseRevision } from '@/world/props/propRegistry';
-import { configureWorldOutput, WORLD_CAMERA_FAR, WORLD_EXPOSURE, WORLD_RENDERER_PARAMS, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
+import { configureWorldOutput, createWorldRenderer, WORLD_CAMERA_FAR, WORLD_EXPOSURE, WORLD_SHADOW_MAP_TYPE } from '@/world/render/rendererSetup';
 import { createFewLights, FEW_LIGHTS, type FewLights } from '@/world/render/fewLights';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
 import { applyCloudShadow, setCloudShadowTime } from '@/world/render/cloudShadow';
@@ -5826,7 +5826,8 @@ function WorldScene({
       const browser = navigator as Navigator & { deviceMemory?: number };
       return speedTestReport(result, {
         build: __BUILD_TIME__,
-        graphics: captureRendererIdentity(gl.getContext()).renderer,
+        // The depth it got as well: a browser without the extension draws every hidden pixel.
+        graphics: `${captureRendererIdentity(gl.getContext()).renderer}, ${gl.capabilities.reversedDepthBuffer ? 'reversed' : 'logarithmic'} depth`,
         browser: /(?:Firefox|SamsungBrowser|EdgA?|OPR|Chrome|Version)\/[\d.]+/.exec(navigator.userAgent)?.[0] ?? 'unknown browser',
         cores: browser.hardwareConcurrency || null,
         memoryGb: browser.deviceMemory ?? null,
@@ -9259,14 +9260,7 @@ function TerminalVelocityScene({
   return (
     <>
       <Canvas
-        gl={{
-          // The settings the world is authored against: see rendererSetup.
-          ...WORLD_RENDERER_PARAMS,
-          // The Antialiasing option is the post pass's, live. A canvas's own samples are fixed
-          // when it is made, and would be paid for on every frame drawn through the pass.
-          antialias: false,
-          powerPreference: 'high-performance',
-        }}
+        gl={createWorldRenderer}
         dpr={canvasDpr}
         camera={{ fov: DEFAULT_CAMERA_SETTINGS.fov, near: 0.1, far: WORLD_CAMERA_FAR }}
         shadows={shadowsEnabled ? SHADOW_CONFIG : false}

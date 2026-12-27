@@ -240,6 +240,7 @@ const DEPTH_AND_STENCIL = [0x821a];
 type PostRenderer = Pick<THREE.WebGLRenderer,
   'render' | 'compile' | 'getContext' | 'setRenderTarget' | 'getRenderTarget' | 'getDrawingBufferSize' | 'info'> & {
   extensions: Pick<THREE.WebGLExtensions, 'has'>;
+  capabilities: Pick<THREE.WebGLCapabilities, 'reversedDepthBuffer'>;
 };
 
 export interface PostPipeline {
@@ -295,6 +296,7 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
   // would be clamped at white before the tone mapping, which flattens every highlight and
   // leaves bloom nothing to find; the frame is drawn the plain way instead.
   const supported = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+  const reversed = renderer.capabilities.reversedDepthBuffer;
   let effects: PostEffects | null = null;
   let enabled = false;
 
@@ -307,6 +309,9 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     generateMipmaps: false,
+    // A reversed depth is only finer far off as a float (createWorldRenderer).
+    depthTexture: reversed ? new THREE.DepthTexture(1, 1, THREE.FloatType, undefined, undefined, undefined, undefined, undefined, undefined, THREE.DepthStencilFormat) : null,
+    resolveDepthBuffer: !reversed,
   });
   // Unused, it is never given any memory: three sets a target up when it is first drawn into.
   const lensTarget = bloomTarget();
@@ -399,7 +404,8 @@ export function createPostPipeline(renderer: PostRenderer): PostPipeline {
   return {
     configure(next, antialias) {
       effects = { ...next };
-      enabled = supported && (postEffectsActive(effects) || antialias !== 'off');
+      // Always under a reversed depth, which the canvas's own is too coarse for.
+      enabled = supported && (reversed || postEffectsActive(effects) || antialias !== 'off');
       const samples = SCENE_SAMPLES[antialias];
       if (sceneTarget.samples !== samples) {
         // three reads `samples` when it first sets a target up; disposed, it is set up again

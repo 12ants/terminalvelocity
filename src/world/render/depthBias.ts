@@ -1,7 +1,8 @@
 /**
  * Depth bias that survives the logarithmic depth buffer.
  *
- * The scene runs with `logarithmicDepthBuffer: true` (see the Canvas in terminalVelocityRuntime),
+ * The scene runs with a logarithmic depth buffer where it cannot have a reversed one
+ * (createWorldRenderer),
  * which is what keeps ground, landuse and roads apart at a kilometre with a 0.1m near
  * plane. The catch is that three.js implements it by having *every* fragment shader write
  * `gl_FragDepth`:
@@ -20,8 +21,10 @@
  * *number of depth-buffer units at every distance* — which is the behaviour polygon offset
  * has to approximate with its slope-scaled term, and here it comes out exactly.
  *
- * The existing `polygonOffset` settings are deliberately left in place alongside these:
- * they are correct and would take over unchanged if the log buffer were ever switched off.
+ * Where the depth is reversed instead (createWorldRenderer) it is the near plane over the
+ * distance, and the same biases are a share of it: in the vertex shader on `gl_Position.z`,
+ * which leaves the chip its early test, and in the fragment shader where the pull has a cap.
+ * `polygonOffset` works there, and comes on top.
  */
 import * as THREE from 'three';
 
@@ -116,6 +119,12 @@ function pulledFragmentDepth(pull: string, pixels: string): string {
   return `#ifdef USE_LOGARITHMIC_DEPTH_BUFFER
     gl_FragDepth = vIsPerspective == 0.0 ? gl_FragCoord.z : log2( max( vFragDepth - ${pull}
       - min( fwidth( vFragDepth ) * ${pixels}, vFragDepth * ( ${SLOPE_PULL_SHARE.base.toFixed(4)} + ${SLOPE_PULL_SHARE.perPixel.toFixed(4)} * ${pixels} ) ), 1.0 ) ) * logDepthBufFC * 0.5;
+  #elif defined( USE_REVERSED_DEPTH_BUFFER )
+    // The depth is the near plane over the distance, so a distance shorter by a share is a
+    // depth larger by it.
+    float vFragDepth = 1.0 + 1.0 / gl_FragCoord.w;
+    gl_FragDepth = gl_FragCoord.z * vFragDepth / max( vFragDepth - ${pull}
+      - min( fwidth( vFragDepth ) * ${pixels}, vFragDepth * ( ${SLOPE_PULL_SHARE.base.toFixed(4)} + ${SLOPE_PULL_SHARE.perPixel.toFixed(4)} * ${pixels} ) ), 1.0 );
   #endif`;
 }
 
@@ -128,6 +137,8 @@ export function logDepthBiasChunk(bias: number): string {
   return `${VERTEX_HOOK}
   #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
     vFragDepth *= ${(1 - bias).toFixed(8)};
+  #elif defined( USE_REVERSED_DEPTH_BUFFER )
+    gl_Position.z *= ${(1 + bias).toFixed(8)};
   #endif`;
 }
 

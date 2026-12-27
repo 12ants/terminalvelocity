@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
+  canReverseDepth,
   configureWorldOutput,
   WORLD_EXPOSURE,
   WORLD_RENDERER_PARAMS,
@@ -44,6 +45,14 @@ describe('world renderer setup', () => {
   it('asks for the logarithmic depth buffer every DEPTH_BIAS depends on', () => {
     expect(WORLD_RENDERER_PARAMS.logarithmicDepthBuffer).toBe(true);
     expect(WORLD_RENDERER_PARAMS.antialias).toBe(true);
+  });
+
+  it('reverses the depth only with the extension and a half-float target to draw into', () => {
+    const context = (...names: string[]) => ({ getExtension: (name: string) => (names.includes(name) ? {} : null) }) as Pick<WebGL2RenderingContext, 'getExtension'>;
+    expect(canReverseDepth(context('EXT_clip_control', 'EXT_color_buffer_float'))).toBe(true);
+    expect(canReverseDepth(context('EXT_clip_control', 'EXT_color_buffer_half_float'))).toBe(true);
+    expect(canReverseDepth(context('EXT_clip_control'))).toBe(false);
+    expect(canReverseDepth(context('EXT_color_buffer_float'))).toBe(false);
   });
 
   it('draws each pixel of water once, however many polygons of it overlap there', () => {

@@ -79,10 +79,10 @@ narrow (broader ideas in [`performance/2026-12-06-optimization-suggestions.md`](
   [log](../logs/2026-12-23-night-lights-by-day.md)); those that are out are no longer sent
   ([log](../logs/2026-12-23-lights-out-are-not-sent.md)). A smaller night set at the lowest
   automatic quality would shorten the loop.
-- **The logarithmic depth buffer turns off early depth rejection** for every surface but the
-  sky (2026-12-23, [log](../logs/2026-12-23-draw-what-is-in-view.md)), so a covered pixel is
-  shaded anyway. A reversed float depth buffer would bring it back where the browser has
-  `EXT_clip_control`; every bias in `render/depthBias.ts` would need its equivalent.
+- **What lies on the ground still writes its own depth** under the reversed depth buffer
+  (2026-12-27, [log](../logs/2026-12-27-a-reversed-depth.md)), so the chip cannot pass over
+  a hidden pixel of it. The opaque surfaces are also still drawn by program before distance;
+  nearest first may now pay. Check on a device whose speed test says `reversed depth`.
 - **Record a hardware baseline** (`pnpm perf:baseline -- --hardware`) on a real GPU. Every
   frame-time figure so far measures SwiftShader; nothing that depends on frame time can be
   ranked until this exists.

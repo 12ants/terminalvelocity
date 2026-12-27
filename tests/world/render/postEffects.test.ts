@@ -6,7 +6,7 @@ import type { PostEffects } from '@/world/render/colorGrade';
 import { createPostPipeline } from '@/world/render/postEffects';
 
 /** Records what the pass draws and where, without a GL context. */
-function fakeRenderer({ halfFloat = true } = {}) {
+function fakeRenderer({ halfFloat = true, reversed = false } = {}) {
   let target: THREE.WebGLRenderTarget | null = null;
   const draws: Array<{ scene: THREE.Scene; target: THREE.WebGLRenderTarget | null; material?: THREE.Material }> = [];
   const compiled: Array<{ material: THREE.Material; target: THREE.WebGLRenderTarget | null }> = [];
@@ -14,6 +14,7 @@ function fakeRenderer({ halfFloat = true } = {}) {
   const info = { autoReset: true, resets: 0, reset() { this.resets += 1; } };
   const renderer = {
     extensions: { has: (name: string) => halfFloat && name === 'EXT_color_buffer_float' },
+    capabilities: { reversedDepthBuffer: reversed },
     info,
     getDrawingBufferSize: (out: THREE.Vector2) => out.set(800, 448),
     getRenderTarget: () => target,
@@ -39,6 +40,16 @@ describe('the post pass', () => {
     const post = createPostPipeline(renderer);
     post.configure(NOTHING_ON, 'off');
     expect(post.active()).toBe(false);
+  });
+
+  it('draws every frame under a reversed depth, whose float depth only its own target has', () => {
+    const { renderer, draws } = fakeRenderer({ reversed: true });
+    const post = createPostPipeline(renderer);
+    post.configure(NOTHING_ON, 'off');
+    expect(post.active()).toBe(true);
+    post.render(new THREE.Scene(), new THREE.PerspectiveCamera(), 1);
+    expect(draws[0].target!.depthTexture?.type).toBe(THREE.FloatType);
+    expect(draws[0].target!.depthTexture?.format).toBe(THREE.DepthStencilFormat);
   });
 
   it('stays off where the device cannot draw half-float, rather than clamp the scene at white', () => {
