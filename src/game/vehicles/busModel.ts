@@ -9,11 +9,11 @@ import { instantiateTrafficScene } from './trafficVehicles';
 /**
  * The bus is bus_sl_red.glb, inside and out: nothing of its body is built here. This file
  * hangs the model's own doors, wheels and steering wheel on the axles that move them
- * (scripts/build-sl-bus.mjs cuts them out of the bodywork), and adds what a model file cannot carry: the text on the
- * signs, the lights, and the driver.
+ * (scripts/build-sl-bus.mjs models them), and adds what the file does not carry: the text on
+ * the signs, the lights, and the driver's silhouette.
  *
- * Chassis constants below are re-exports of BUS_DIMENSIONS, which is measured off the GLB:
- * the rider walks the model's own floor and sits in its own seats.
+ * Chassis constants below are re-exports of BUS_DIMENSIONS, which the GLB is built to: the
+ * rider walks the model's own floor and sits in its own seats.
  */
 export const BUS_FLOOR_Y = BUS_DIMENSIONS.floorHeight;
 /** The saloon floor's height over the bus's origin in the world, where the rider stands:
@@ -42,11 +42,10 @@ export const BUS_RIDER_RADIUS = 0.2;
 export const BUS_AISLE_HALF_WIDTH = 0.55;
 
 /**
- * The ends of the floor the rider can walk, as places for the middle of the body. At the
- * back it stops at the riser to the raised rear seats, a 0.6m step with no stairs in the
- * model; at the front, at the dashboard.
+ * The ends of the floor the rider can walk, as places for the middle of the body: the back
+ * row's seats, and the dashboard.
  */
-export const BUS_FLOOR_BACK_Z = -1.72 + BUS_RIDER_RADIUS;
+export const BUS_FLOOR_BACK_Z = -4.85 + BUS_RIDER_RADIUS;
 export const BUS_FLOOR_FRONT_Z = 5 - BUS_RIDER_RADIUS;
 
 /** Confines a bus-local point to the aisle strip running the length of the saloon. Seat
@@ -70,18 +69,21 @@ interface BusColliderBox {
 
 /** |x| of the centre of each seat beside the aisle: the model seats two abreast a side. */
 export const BUS_SEAT_X = 0.495;
-/** Height of a low-floor seat's cushion top in the bus's frame. */
+/** Height of a seat's cushion top in the bus's frame. */
 export const BUS_SEAT_CUSHION_TOP_Y = 0.83;
-/** Where the backrest of the second low-floor row meets its cushion, along the bus. Its
- * seats face forward, and nobody sits with their knees against them: the row ahead is
- * turned round to face this one. */
+/** Where the backrest of the second row in front of the door meets its cushion, along the bus. */
 export const BUS_OPENING_ROW_BACK_Z = 0.9;
 
-/** The low-floor seats, one box a side. One and not one per row: a rider let into the
- * legroom between two rows snags on the next seat on every walk up the aisle. */
+/** The seats and, behind the door, the rear wheel housings: one box a side for each block of
+ * rows. One and not one per row: a rider let into the legroom between two rows snags on the
+ * next seat on every walk up the aisle. */
 export const BUS_SEAT_COLLIDERS: BusColliderBox[] = [
-  { minX: 0.29, maxX: 1.3, minZ: -0.09, maxZ: 2.36 },
-  { minX: -1.3, maxX: -0.29, minZ: -0.09, maxZ: 2.36 },
+  { minX: 0.29, maxX: 1.3, minZ: -0.09, maxZ: 2.13 },
+  { minX: -1.3, maxX: -0.29, minZ: -0.09, maxZ: 2.13 },
+  { minX: 0.29, maxX: 1.3, minZ: -5.1, maxZ: -3.29 },
+  { minX: -1.3, maxX: -0.29, minZ: -5.1, maxZ: -3.29 },
+  { minX: 0.62, maxX: 1.3, minZ: -3.29, maxZ: -1.97 },
+  { minX: -1.3, maxX: -0.62, minZ: -3.29, maxZ: -1.97 },
 ];
 
 /** Most sweeps over BUS_RIDER_COLLIDERS per call; it stops at the first that pushes
@@ -366,19 +368,10 @@ function disposeBus(group: THREE.Group): void {
   geometries.forEach((geometry) => geometry.dispose());
 }
 
-/** Inclusive bounds along one axis, in the bus's local frame. */
-type Span = readonly [number, number];
-
-/** A box filling the given bounds, already in place, for parts batched into one mesh. */
-function boxAt(x: Span, y: Span, z: Span): THREE.BufferGeometry {
-  return new THREE.BoxGeometry(x[1] - x[0], y[1] - y[0], z[1] - z[0])
-    .translate((x[0] + x[1]) / 2, (y[0] + y[1]) / 2, (z[0] + z[1]) / 2);
-}
-
 /**
  * One geometry out of many static parts, so a batch of fittings costs one draw call
- * instead of one each. Boxes and cylinders are indexed and extrusions are not, and
- * mergeGeometries will not mix the two, so every part is flattened first.
+ * instead of one each. mergeGeometries will not mix indexed parts with others, so every one
+ * is flattened first.
  */
 function mergeParts(parts: readonly THREE.BufferGeometry[]): THREE.BufferGeometry {
   const flat = parts.map((part) => (part.index ? part.toNonIndexed() : part));
@@ -417,41 +410,33 @@ const busPresence = new WeakMap<BusModel, BusPresence>();
 const doorLeafGroups = new WeakMap<BusModel, [THREE.Group, THREE.Group]>();
 
 /**
- * The driver: the one thing aboard the model has no part for. Sat in the group's own frame,
- * whose origin is BUS_DRIVER_POSITION, on the model's seat with their hands at its wheel.
+ * The driver: a dark shape at the wheel and no more, in one flat near-black that no light
+ * reaches, so that there is somebody driving and nobody to make out. Sat in the group's own
+ * frame, whose origin is BUS_DRIVER_POSITION. Built here and not in the GLB because the
+ * garage's bus is the same file, and there the player is who drives.
  */
-function createDriver(): THREE.Group {
-  const driver = new THREE.Group();
-  driver.name = 'bus:driver';
-  driver.position.set(BUS_DRIVER_POSITION.x, BUS_DRIVER_POSITION.y, BUS_DRIVER_POSITION.z);
-  const uniform = new THREE.MeshStandardMaterial({ color: 0x273d4c, roughness: 0.9 });
-  const skin = new THREE.MeshStandardMaterial({ color: 0xc89f7c, roughness: 0.85 });
-  const limb = (from: THREE.Vector3, to: THREE.Vector3, thickness: number) => {
-    const geometry = new THREE.BoxGeometry(thickness, thickness, from.distanceTo(to));
+function createDriver(): THREE.Mesh {
+  const limb = (from: THREE.Vector3, to: THREE.Vector3, radius: number) => {
+    const geometry = new THREE.CapsuleGeometry(radius, from.distanceTo(to), 2, 6).rotateX(Math.PI / 2);
     geometry.lookAt(to.clone().sub(from));
     return geometry.translate((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
   };
-  const shoulders = [-0.19, 0.19].map((x) => new THREE.Vector3(x, 0.66, -0.13));
-  const hands = [-0.27, 0.2].map((x) => new THREE.Vector3(x, 0.53, 0.36));
-  const part = (name: string, material: THREE.Material, parts: THREE.BufferGeometry[]) => {
-    const mesh = new THREE.Mesh(mergeParts(parts), material);
-    mesh.name = name;
-    driver.add(mesh);
-  };
-  part('bus:driver-body', uniform, [
-    boxAt([-0.18, 0.18], [0.16, 0.72], [-0.26, -0.03]),
-    boxAt([-0.17, 0.17], [0.15, 0.27], [-0.15, 0.28]),
-    boxAt([-0.155, -0.045], [-0.37, 0.2], [0.17, 0.28]),
-    boxAt([0.045, 0.155], [-0.37, 0.2], [0.17, 0.28]),
-    ...shoulders.map((shoulder, index) => limb(shoulder, hands[index], 0.08)),
-    // A uniform cap: a crown over the head and a peak out over the face.
-    new THREE.CylinderGeometry(0.125, 0.138, 0.075, 8).translate(0, 0.955, -0.14),
-    boxAt([-0.11, 0.11], [0.917, 0.933], [-0.08, 0.03]),
+  const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const sides = [-1, 1].flatMap((side) => [
+    // Shoulder, elbow, a hand on the rim; then hip, knee, foot.
+    limb(at(side * 0.2, 0.63, -0.14), at(side * 0.27, 0.42, 0.06), 0.055),
+    limb(at(side * 0.27, 0.42, 0.06), at(side * 0.22, 0.55, 0.36), 0.045),
+    limb(at(side * 0.09, 0.22, -0.06), at(side * 0.1, 0.22, 0.24), 0.08),
+    limb(at(side * 0.1, 0.18, 0.25), at(side * 0.1, -0.3, 0.27), 0.06),
   ]);
-  part('bus:driver-skin', skin, [
-    new THREE.SphereGeometry(0.13, 8, 6).translate(0, 0.86, -0.14),
-    ...hands.map((hand) => boxAt([hand.x - 0.035, hand.x + 0.035], [hand.y - 0.035, hand.y + 0.035], [hand.z - 0.035, hand.z + 0.035])),
-  ]);
+  const driver = new THREE.Mesh(mergeParts([
+    new THREE.CapsuleGeometry(0.17, 0.3, 3, 8).scale(1.15, 1, 0.72).translate(0, 0.44, -0.13),
+    new THREE.CylinderGeometry(0.055, 0.075, 0.12, 6).translate(0, 0.76, -0.13),
+    new THREE.SphereGeometry(0.115, 10, 8).scale(0.92, 1.18, 1).translate(0, 0.9, -0.12),
+    ...sides,
+  ]), new THREE.MeshBasicMaterial({ color: 0x050607 }));
+  driver.name = 'bus:driver';
+  driver.position.set(BUS_DRIVER_POSITION.x, BUS_DRIVER_POSITION.y, BUS_DRIVER_POSITION.z);
   return driver;
 }
 
@@ -526,7 +511,7 @@ export function createBusModel(): BusModel {
   // The destination blind, in the model's own display over the windscreen, leaning back
   // with its glass. Read by people waiting at a stop, not by anyone aboard.
   const display = createSign('bus:display', [1.7, 0.29], 96, 0xffad32);
-  display.position.set(0, 2.82, 5.3);
+  display.position.set(0, 2.8, 5.318);
   display.rotation.x = -0.21;
   paintDisplay(display, DISPLAY_FALLBACK);
 
