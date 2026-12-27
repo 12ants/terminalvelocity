@@ -66,7 +66,7 @@ describe('collectRooftopDetails', () => {
       },
     ];
 
-    const batch = collectRooftopDetails(inputs, { x: 0, z: 0, radius: 300 });
+    const batch = collectRooftopDetails(inputs);
     expect(batch.chimneys.length).toBeGreaterThan(0);
     expect(batch.hvac.length).toBeGreaterThan(0);
     expect(batch.skylights).toHaveLength(1);

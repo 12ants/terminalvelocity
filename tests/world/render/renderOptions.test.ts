@@ -103,11 +103,11 @@ describe('render options', () => {
     expect(at({ lighting: 'simple' })).toMatchObject({ simpleLighting: true, surfacePatterns: true });
     expect(at({ groundPatterns: false }).surfacePatterns).toBe(false);
     expect(at({ propDensity: 'dense' }).propDensity).toBeGreaterThan(at({ propDensity: 'sparse' }).propDensity);
-    // Full facades: a share of the detail distance, tightened to keep fewer blocks in full facades.
+    // Full facades: a share of the detail distance at Near, then the PS2 look's sight, then all.
     const facades = (facadeDistance: 'near' | 'medium' | 'far') => at({ facadeDistance }).nearBuildingDistance;
-    expect(facades('medium')).toBe(Math.round(at({}).buildingDistance * 0.24));
+    expect(facades('medium')).toBe(RETRO_SKYLINE_DISTANCE);
     expect(facades('near')).toBeLessThan(facades('medium'));
-    expect(facades('far')).toBeGreaterThan(facades('medium'));
+    expect(facades('far')).toBe(at({}).skylineDistance);
     expect(at({ distantBuildings: 'matched' }).matchedSkyline).toBe(true);
     expect(at({ distantBuildings: 'simple' }).matchedSkyline).toBe(false);
     // A fixed resolution is not moved by the frame budget; Auto is.
@@ -226,11 +226,12 @@ describe('render options', () => {
       secondaryDetails: false,
     });
     expect(disabled.pixelRatioCap).toBe(1.5);
-    expect(low.facadeInstances).toBe(Math.round(1_400 * 0.35));
+    // How much of the city is drawn in full stays, or it would change before the player's eyes.
+    expect(low.facadeInstances).toBe(RENDER_QUALITY.balanced.facadeInstances);
     // The distance stops at three quarters: below it the near buildings' edge came in to
     // a couple of blocks for little saved.
     expect(low.buildingDistance).toBe(Math.round(500 * 0.75));
-    expect(low.nearBuildingDistance).toBe(Math.round(low.buildingDistance * 0.24));
+    expect(low.nearBuildingDistance).toBe(RETRO_SKYLINE_DISTANCE);
     expect(low.secondaryDetails).toBe(false);
   });
 
@@ -241,15 +242,16 @@ describe('render options', () => {
       const struggling = resolveEffectiveRenderQuality(options, 0.35);
       expect(struggling.streetLightInstances).toBe(healthy.streetLightInstances);
       expect(struggling.skylineDistance).toBe(healthy.skylineDistance);
-      expect(struggling.facadeInstances).toBeLessThan(healthy.facadeInstances);
+      expect(struggling.facadeInstances).toBe(healthy.facadeInstances);
+      expect(struggling.nearBuildingDistance).toBe(healthy.nearBuildingDistance);
     }
   });
 
-  it('reaches the skyline well past the near buildings and the street detail, at every tier', () => {
+  it('reaches the skyline past the street detail, and the full facades no farther than it, at every tier', () => {
     for (const quality of ['performance', 'balanced', 'high'] as const) {
       for (const retro of [false, true]) {
         const effective = resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, quality, retro }, 1);
-        expect(effective.nearBuildingDistance).toBeLessThan(effective.buildingDistance);
+        expect(effective.nearBuildingDistance).toBeLessThanOrEqual(effective.skylineDistance);
         expect(effective.skylineDistance).toBeGreaterThan(effective.buildingDistance);
       }
     }
