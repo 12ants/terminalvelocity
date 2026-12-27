@@ -76,6 +76,7 @@ export const VEHICLE_HEALTH: Record<GtaVehicleKind, number> = {
   winnebago: 260,
   // The ambient cars are ordinary saloons.
   traffic: 150,
+  boat: 160,
 };
 
 /** What a hit did to something with hit points. */

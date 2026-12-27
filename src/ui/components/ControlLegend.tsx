@@ -143,6 +143,12 @@ export function ControlLegend({
         <Key keys="SPACE" label="BRAKE" />{autoDrive}{lights}{getOut}
       </>
     );
+  } else if (mode === 'vehicle' && vehicleKind === 'boat') {
+    body = (
+      <>
+        <Key keys="WASD" label="STEER" /><Key keys="SHIFT" label="BOOST" /><Key keys="SPACE" label="SLOW DOWN" />{lights}{getOut}
+      </>
+    );
   } else if (mode === 'vehicle') {
     body = (
       <>

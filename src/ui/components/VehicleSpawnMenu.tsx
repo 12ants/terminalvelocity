@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { seatCapacity } from '@/game/multiplayer/vehicleSeats';
 import { GTA_VEHICLE_KINDS, GTA_VEHICLES, type GtaVehicleKind } from '@/game/vehicles/gtaVehicleCatalog';
+import { BOAT_MODELS } from '@/game/vehicles/boatCatalog';
 import { libraryModelNames, TRAFFIC_MODELS } from '@/game/vehicles/trafficVehicles';
 import { Icon } from '@/ui/components/Icon';
 import { useDialogFocus } from '@/ui/hooks/useDialogFocus';
@@ -12,6 +13,7 @@ const HOW_TO: Record<GtaVehicleKind, string> = {
   airplane: 'Shift throttle, W/S pitch, A/D roll, Space brake, L lights',
   winnebago: 'E at its side door to step in, E at the wheel to drive',
   traffic: 'WASD drive, Shift boost, Space handbrake, L lights',
+  boat: 'On the nearest water: WASD steer, Shift boost, Space slow down',
 };
 
 const LIBRARY_NAMES = libraryModelNames();
@@ -60,6 +62,14 @@ export function VehicleSpawnMenu({
           <div className="render-option" key={kind}>
             <span>{GTA_VEHICLES[kind].label}<small>{HOW_TO[kind]}</small></span>
             <button type="button" aria-label={`Spawn ${GTA_VEHICLES[kind].label}`} onClick={() => onSpawnVehicle(kind)}>
+              Spawn
+            </button>
+          </div>
+        ))}
+        {BOAT_MODELS.map((model, index) => (
+          <div className="render-option" key={model.id}>
+            <span>{model.label}<small>{HOW_TO.boat} · {seatCapacity('boat', model.length)} seats</small></span>
+            <button type="button" aria-label={`Spawn ${model.label}`} onClick={() => onSpawnVehicle('boat', index)}>
               Spawn
             </button>
           </div>

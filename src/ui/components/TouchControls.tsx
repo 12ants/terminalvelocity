@@ -280,6 +280,7 @@ export function TouchControls({
   else if (mode === 'horse' || mode === 'bus' || mode === 'train') use = null;
   else if (handling === 'helicopter') use = <HoldButton label="Descend" onChange={hold('crouch')}>DOWN</HoldButton>;
   else if (handling === 'airplane') use = <HoldButton label="Brake" onChange={hold('brake')}>BRAKE</HoldButton>;
+  else if (handling === 'boat') use = <HoldButton label="Slow down" onChange={hold('brake')}>SLOW</HoldButton>;
   else use = <HoldButton label="Handbrake" onChange={hold('brake')}><span>HAND</span><span>BRAKE</span></HoldButton>;
 
   const runLabel = walking || mode === 'bus' ? ['Run', 'RUN']
@@ -310,7 +311,7 @@ export function TouchControls({
 
   // The horse too: it follows a road route like a car. Stopping is the same button, since
   // the joystick that would otherwise cancel it is the thumb's only other control here.
-  const autoButton = !freecam && (mode === 'car' || mode === 'vehicle' || mode === 'horse') && onAutoDrive ? (
+  const autoButton = !freecam && (mode === 'car' || (mode === 'vehicle' && handling !== 'boat') || mode === 'horse') && onAutoDrive ? (
     <button
       type="button"
       className="touch-button"
