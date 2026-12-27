@@ -1,7 +1,7 @@
 /**
  * The soft dark patch round the foot of whatever stands on the ground: lamp posts, benches,
- * bins, shelters and parked cars. Not of houses: leonel had it taken off their walls
- * (2026-12-26).
+ * bins and parked cars. Not of houses, trees or bus shelters: leonel had it taken off them
+ * (2026-12-26 and 27).
  *
  * Where a thing meets the ground it keeps the sky's light off it, and dirt gathers that no
  * broom and no rain reaches. The sun's shadow map draws neither: on an overcast day, at noon
@@ -10,8 +10,8 @@
  * every frame; but nothing here moves, so it is known when the street layer is built. One
  * mesh and one draw for all of it, that only takes light away, by day and under a lamp alike.
  *
- * What is knocked over leaves its patch: it is dirt as much as shade. Trees have their own
- * (createRootShadeInstances), and the player's is lightShadows.ts's, which moves.
+ * What is knocked over takes its patch with it (`lift`): left behind, it was a dark spot with
+ * nothing standing on it. The player's own is lightShadows.ts's, which moves.
  */
 import * as THREE from 'three';
 
@@ -20,11 +20,13 @@ import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import type { WorldProp } from './propRegistry';
 
 /** What a prop's patch is worked out from. */
-export type FootedProp = Pick<WorldProp, 'kind' | 'position' | 'yaw' | 'colliders'>;
+export type FootedProp = Pick<WorldProp, 'id' | 'kind' | 'position' | 'yaw' | 'colliders'>;
 
 /** One patch: four corners on the ground, wound to face up, and where each lies about what
  * casts it: `at` metres from the middle of a box of half extents `half`. */
 export interface FootPatch {
+  /** The id of the prop it lies under. */
+  under: string;
   corners: readonly THREE.Vector3[];
   at: ReadonlyArray<readonly [number, number]>;
   half: readonly [number, number];
@@ -46,13 +48,16 @@ const LIFT = 0.02;
 const TOUCHES = 0.2;
 /** A prop's patch reaches further the taller it is, up to a point: metres. */
 const PROP_REACH = { least: 0.2, perMetre: 0.06, most: 0.4 } as const;
+/** An ad board stands on two thin pillars, and a patch as wide as a lamp's round each read as
+ * two dark spots rather than as the board's foot. */
+const BOARD_REACH = 0.15;
 /** leonel found 0.64 and nearly twice the reach too much (2026-12-26): it should be felt rather
  * than seen. */
 const PROP_STRENGTH = 0.42;
 /** Feet nearer together than this lie in one patch: two would darken the ground twice. */
 const JOINED = 0.35;
-/** Bridge railings stand on a deck's edge, and trees have their own. */
-const WITHOUT: ReadonlySet<string> = new Set(['railing', 'tree']);
+/** Bridge railings stand on a deck's edge; trees and shelters are leonel's call. */
+const WITHOUT: ReadonlySet<string> = new Set(['railing', 'tree', 'bus-stop']);
 
 /** The most a patch rises or falls across its reach. Steeper is a kerb's edge or a cutting's,
  * and one corner over it would tip the rest of the patch into the pavement. */
@@ -101,7 +106,8 @@ export function planPropShade(props: readonly FootedProp[], groundAt: GroundAt):
     const cos = Math.cos(prop.yaw);
     const sin = Math.sin(prop.yaw);
     for (const foot of feetOf(prop)) {
-      const reach = Math.min(PROP_REACH.most, PROP_REACH.least + foot.height * PROP_REACH.perMetre);
+      const reach = prop.kind === 'no-sign' ? BOARD_REACH
+        : Math.min(PROP_REACH.most, PROP_REACH.least + foot.height * PROP_REACH.perMetre);
       const half: [number, number] = [(foot.maxX - foot.minX) / 2, (foot.maxZ - foot.minZ) / 2];
       const midX = (foot.minX + foot.maxX) / 2;
       const midZ = (foot.minZ + foot.maxZ) / 2;
@@ -113,7 +119,7 @@ export function planPropShade(props: readonly FootedProp[], groundAt: GroundAt):
         // Three's turn about +y, which the props are placed by.
         return onGround(x + localX * cos + localZ * sin, z - localX * sin + localZ * cos, y, Math.hypot(localX, localZ), groundAt);
       });
-      patches.push({ corners, at, half, reach, strength: PROP_STRENGTH });
+      patches.push({ under: prop.id, corners, at, half, reach, strength: PROP_STRENGTH });
     }
   }
   return patches;
@@ -199,8 +205,14 @@ export function setFootShadeReach(material: THREE.ShaderMaterial, propDistance: 
   material.uniforms.uReach.value = Math.min(FURTHEST, propDistance);
 }
 
+export interface FootShade {
+  mesh: THREE.Mesh;
+  /** Takes away whatever lies under the prop `id`, for when it is knocked over. */
+  lift(id: string): void;
+}
+
 /** Every patch as one mesh, or null for none. (x, z) is somewhere near them. */
-export function createFootShade(patches: readonly FootPatch[], material: THREE.Material, x: number, z: number): THREE.Mesh | null {
+export function createFootShade(patches: readonly FootPatch[], material: THREE.Material, x: number, z: number): FootShade | null {
   if (!patches.length) return null;
   const originX = Math.round(x / TILE) * TILE;
   const originZ = Math.round(z / TILE) * TILE;
@@ -208,6 +220,7 @@ export function createFootShade(patches: readonly FootPatch[], material: THREE.M
   const foot = new Float32Array(patches.length * 16);
   const shade = new Float32Array(patches.length * 8);
   const index = new Uint32Array(patches.length * 6);
+  const under = new Map<string, number[]>();
   patches.forEach((patch, which) => {
     patch.corners.forEach((corner, side) => {
       const vertex = which * 4 + side;
@@ -215,13 +228,17 @@ export function createFootShade(patches: readonly FootPatch[], material: THREE.M
       foot.set([...patch.at[side], ...patch.half], vertex * 4);
       shade.set([patch.reach, patch.strength], vertex * 2);
     });
+    const lying = under.get(patch.under);
+    if (lying) lying.push(which);
+    else under.set(patch.under, [which]);
     const first = which * 4;
     index.set([first, first + 1, first + 2, first, first + 2, first + 3], which * 6);
   });
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
   geometry.setAttribute('aFoot', new THREE.BufferAttribute(foot, 4));
-  geometry.setAttribute('aShade', new THREE.BufferAttribute(shade, 2));
+  const shades = new THREE.BufferAttribute(shade, 2);
+  geometry.setAttribute('aShade', shades);
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = FOOT_SHADE_NAME;
@@ -232,5 +249,16 @@ export function createFootShade(patches: readonly FootPatch[], material: THREE.M
   // lights' glow.
   mesh.renderOrder = LAMP_HALO_RENDER_ORDER - 0.6;
   mesh.raycast = () => {};
-  return mesh;
+  return {
+    mesh,
+    lift(id) {
+      for (const which of under.get(id) ?? []) {
+        // No strength at any corner, which the shader draws nothing for.
+        for (let vertex = which * 4; vertex < which * 4 + 4; vertex += 1) shades.setY(vertex, 0);
+        shades.addUpdateRange(which * 8, 8);
+        shades.needsUpdate = true;
+      }
+      under.delete(id);
+    },
+  };
 }
