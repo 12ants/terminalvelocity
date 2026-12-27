@@ -36,7 +36,7 @@ import { CHEVRON_HALF_LENGTH, hatchedAreasJob, type PaintSegment } from './hatch
 import { CROSSING_WIDTH } from './roadCrossings';
 import { roadEdgesJob, type EdgePoint, type RoadEdgeSource } from './roadEdges';
 import { roadRibbonFrames } from './roadRibbon';
-import { effectiveRoadKind, getRoadFamily, PIER_KIND, ROAD_LANES, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank, ROAD_EDGE_STRIPS, RUT_HALF_WIDTH, RUT_WEIGHT } from './roadStyle';
+import { effectiveRoadKind, getRoadFamily, PIER_KIND, ROAD_LANES, ROADS_BLEND_INTO_GROUND, roadLaneCentres, roadMarkingLines, roadMarkingsOf, roadRank, ROAD_EDGE_STRIPS, RUT_HALF_WIDTH, RUT_WEIGHT } from './roadStyle';
 import { taperExtra, type WidthTaper } from './widthTapers';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 
@@ -387,6 +387,7 @@ export function* planRoadMarkingsJob(
   if (context.edges) {
     const runs = yield* roadEdgesJob(context.edges, (x, z) => covered(-1, x, z, 0, 0, 0) !== CLEAR);
     for (const { kind, points } of runs) {
+      if (kind === 'verge' && !ROADS_BLEND_INTO_GROUND) continue;
       const { half, middle, weight } = ROAD_EDGE_STRIPS[kind];
       edges.begin();
       for (const { x, z, outX, outZ, strength } of points) {

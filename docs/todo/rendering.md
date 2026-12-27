@@ -195,13 +195,13 @@ a `logs/` entry.
   paint worn more where wheels cross it; drains along the kerbs.
 - Asphalt that does not repeat (2026-12-26, `logs/2026-12-26-asphalt-that-does-not-repeat.md`).
   Open: no relaid rectangles or manhole covers; a sidewalk's cracks still repeat every 12 m.
-- Road edges that blend (2026-12-25, `logs/2026-12-25-road-edges-in-the-grounds-colour.md`). Open:
-  the clean line comes back past 150 m, where the edges are not drawn.
+- Road edges that blend (2026-12-25, `logs/2026-12-25-road-edges-in-the-grounds-colour.md`): off since
+  2026-12-27 by leonel's word (`logs/2026-12-27-roads-end-in-a-clean-line.md`). A road with no
+  pavement ends in a clean line on purpose.
 - A shade at every foot (2026-12-25, `logs/2026-12-25-a-shade-at-every-foot.md`). Open: goals on
   pitches, swimming pools and doorsteps have none. Houses (2026-12-26), trees and bus shelters
   (2026-12-27, `logs/2026-12-27-fewer-dark-circles.md`) have none on purpose.
 - Forest roads that blend (2026-12-25, `logs/2026-12-25-forest-roads-that-blend.md`).
-  - **Asphalt ends in a clean line over the gravel it meets**: gravel is dragged out onto it.
   - **`track` ways have no ruts**: the markings leave the path family out.
 - Ground that blends (2026-12-24, `logs/2026-12-24-ground-that-blends.md`).
   - **Only the ground, grass and trees are muted.** Sky, light, facades and roofs keep their
