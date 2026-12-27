@@ -46,6 +46,7 @@ const BusOverMap = lazy(async () => ({ default: (await import('@/ui/components/B
 import type { LngLat, LocalPoint } from '@/world/types';
 import { START_LOCATION, STOCKHOLM_CENTER, STOCKHOLM_MAP_ZOOM } from '@/game/config';
 import { firstPlace } from '@/game/firstArea';
+import { findMyLocation } from '@/game/myLocation';
 import { AT_HOME, WORLD_ORIGIN, isFarFrom } from '@/game/worldOrigin';
 import { lngLatToLocal } from '@/world/geo';
 import { isTap } from '@/ui/tap';
@@ -441,6 +442,8 @@ export default function App({ newGame = false }: {
   const [mode, setMode] = useState<PlayerMode>('car');
   /** Which spawned vehicle the player is in, mirrored from onVehicleKind like `mode`. */
   const [vehicleKind, setVehicleKind] = useState<GtaVehicleKind | null>(null);
+  const vehicleKindRef = useRef(vehicleKind);
+  useEffect(() => { vehicleKindRef.current = vehicleKind; }, [vehicleKind]);
   /** Whether the active vehicle's headlights are on, mirrored from onHeadlights. */
   const [headlightsOn, setHeadlightsOn] = useState(true);
   /** Whether autopilot is currently driving or flying the active vehicle, mirrored from onAutoDrive. */
@@ -1485,6 +1488,27 @@ export default function App({ newGame = false }: {
     else notify(`WENT TO ${target.name.toUpperCase()}`);
     closeOverlay();
   }, [closeOverlay, jumpFar, notify, refuse, vehicleKind]);
+  /** To where the player really is, by the map's own rules. The answer can be long in coming,
+   * with the browser's question up first, so what they are doing is looked at after it. */
+  const locatingRef = useRef(false);
+  const goToMyLocation = useCallback(async () => {
+    const onBus = () => modeRef.current === 'bus';
+    if (locatingRef.current) return;
+    if (onBus()) {
+      refuse('move');
+      return;
+    }
+    locatingRef.current = true;
+    notify('FINDING WHERE YOU ARE');
+    const place = await findMyLocation();
+    locatingRef.current = false;
+    if (place === 'denied') notify('ALLOW LOCATION FOR THIS SITE IN THE BROWSER FIRST');
+    else if (place === 'unavailable') notify('YOUR DEVICE COULD NOT SAY WHERE YOU ARE');
+    else if (onBus()) refuse('move');
+    else if (isFarFrom(WORLD_ORIGIN, place)) jumpFar(place, modeRef.current === 'vehicle' ? vehicleKindRef.current : null);
+    else if (!runtimeRef.current?.teleportTo(place.lng, place.lat)) refuse('move');
+    else notify('WENT TO YOUR LOCATION');
+  }, [jumpFar, notify, refuse]);
   const spawnCar = useCallback(() => {
     const runtime = runtimeRef.current;
     if (runtime && !runtime.spawnCar()) refuse('car');
@@ -1556,6 +1580,7 @@ export default function App({ newGame = false }: {
     lookfor: opens('lookfor'),
     bus: { onPress: handleBusAction, pressed: mode === 'bus', detail: mode === 'bus' ? 'Get off' : undefined },
     random: { onPress: spawnRandomPlace },
+    mylocation: { onPress: () => { void goToMyLocation(); } },
     vehicles: opens('vehicles'),
     character: opens('character'),
     inventory: opens('inventory'),

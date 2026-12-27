@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { WORLD_READY_TIMEOUT } from './worldReady';
+import { openFromMenu, WORLD_READY_TIMEOUT } from './worldReady';
 
 test('/new starts a new game past the title, on the default settings, once', async ({ page }) => {
   test.setTimeout(480_000);
@@ -45,4 +45,23 @@ test('/test starts the automatic speed test', async ({ page }) => {
   // Stopped, it goes to the title: a link has left no game to go back to.
   await page.getByRole('button', { name: 'Stop' }).click();
   await expect(page.getByRole('navigation', { name: 'Title' })).toBeVisible({ timeout: 60_000 });
+});
+
+test('/me starts the game where the player is, and the menu takes them there again', async ({ page, context }) => {
+  test.setTimeout(480_000);
+  const mode = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.mode ?? null);
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ longitude: 18.0715, latitude: 59.3145 });
+  await page.goto('/me?dev=1');
+  await expect(page.locator('main.terminalvelocity-shell')).toBeVisible({ timeout: 60_000 });
+  await expect.poll(mode, { timeout: WORLD_READY_TIMEOUT }).toBe('foot');
+  await expect(page.locator('.world-curtain')).toHaveCount(0, { timeout: WORLD_READY_TIMEOUT });
+  const at = () => page.evaluate(() => window.__TERMINALVELOCITY_BUS_RIDER__?.get()?.person ?? null);
+  // Medborgarplatsen is some 6 km west of the origin, and the player waits there for the resume.
+  await expect.poll(async () => (await at())?.x ?? 0, { timeout: 60_000 }).toBeLessThan(-5_500);
+  const before = (await at())!;
+  // 0.004 degrees of latitude are 445 m north, which is -z.
+  await context.setGeolocation({ longitude: 18.0715, latitude: 59.3185 });
+  await openFromMenu(page, 'Travel to my location');
+  await expect.poll(async () => before.z - ((await at())?.z ?? before.z), { timeout: 60_000 }).toBeGreaterThan(350);
 });
