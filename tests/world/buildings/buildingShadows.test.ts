@@ -65,6 +65,40 @@ describe('addBuildingShadow', () => {
     expect(Math.max(...heights)).toBe(17);
   });
 
+  it('shades from well over the ground right up to the foot of a shaded wall, on a slope too', () => {
+    // What lies nearer than this is lost to the shadow map's bias and soft edge.
+    const clear = (building: ShadowBuilding, x: number, y: number) => {
+      const build = beginBuildingShadows();
+      addBuildingShadow(build, building);
+      const mesh = new THREE.Mesh(finishBuildingShadows(build)!, new THREE.MeshBasicMaterial({ side: THREE.FrontSide }));
+      const hits = new THREE.Raycaster(new THREE.Vector3(x, y, 0), SUN.clone().normalize()).intersectObject(mesh);
+      // The map keeps the back nearest the sun.
+      return hits.length ? hits[hits.length - 1].distance : 0;
+    };
+    const slope = { groundAt: (x: number) => -x / 5, footing: -2 };
+    for (const x of [-9.9, -10.05, -10.2]) {
+      expect(clear(house(), x, 0)).toBeGreaterThan(0.5);
+      expect(clear(house(slope), x, -x / 5)).toBeGreaterThan(0.5);
+    }
+  });
+
+  it('keeps its floor back from a sunlit wall, and out of a yard', () => {
+    const floor = (building: ShadowBuilding) => {
+      const build = beginBuildingShadows();
+      addBuildingShadow(build, building);
+      const mesh = new THREE.Mesh(finishBuildingShadows(build)!, new THREE.MeshBasicMaterial({ side: THREE.FrontSide }));
+      return (x: number) => new THREE.Raycaster(new THREE.Vector3(x, 0, 0), new THREE.Vector3(0, 1, 0)).intersectObject(mesh).length > 0;
+    };
+    const closed = (size: number) => [...square(size), square(size)[0]];
+    for (const yards of [[square(10)], [closed(10)]]) {
+      const under = floor(house({ ring: closed(20), yards }));
+      expect(under(15)).toBe(true);
+      expect(under(19.9)).toBe(false);
+      expect(under(10.1)).toBe(false);
+      expect(under(5)).toBe(false);
+    }
+  });
+
   it('is nothing for a cell with nothing standing in it', () => {
     const build = beginBuildingShadows();
     addBuildingShadow(build, house({ ring: [] }));

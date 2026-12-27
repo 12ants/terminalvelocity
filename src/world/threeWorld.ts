@@ -3740,6 +3740,9 @@ export function createThreeWorld(
   /** Builds one cell's volume; the one it replaces casts until it is whole. */
   function* buildingShadowJobFor(data: WorldData, cell: SkylineCell): BuildJob {
     const epoch = skylineEpoch;
+    const terrain = buildingTerrainIndexFor(data);
+    // A corner stands off the centroid's ground only where the ground is real (footprintGroundOf).
+    const groundAt = terrain.elevation ? (x: number, z: number) => terrainHeightAtXZIndexed(x, z, terrain) : undefined;
     const build = beginBuildingShadows();
     for (let index = 0; index < cell.metrics.length; index += 1) {
       if (index % BUILDING_SHADOWS_PER_YIELD === BUILDING_SHADOWS_PER_YIELD - 1) yield;
@@ -3751,6 +3754,7 @@ export function createThreeWorld(
         yards: courtyardsOf(building),
         baseY: ground.base,
         footing: ground.low,
+        groundAt,
         height: building.height,
         minHeight: building.minHeight ?? 0,
         capLift: style.capLift,
