@@ -3,9 +3,7 @@ import { gotoWorldReady, openSettings } from './worldReady';
 
 test('loads the Djurgården world and operates its HUD @lean', async ({ page }) => {
   await gotoWorldReady(page);
-  await page.keyboard.press('z');
-  await expect(page.getByRole('button', { name: 'Open map' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'World settings' })).toBeVisible();
+  await expect(page.getByLabel('Status')).toBeVisible();
 
   await openSettings(page, 'World');
   await expect(page.getByText(/Live OpenStreetMap data via MapLibre vector tiles/)).toBeVisible();

@@ -10,8 +10,7 @@ async function resumeInTown(page: Page): Promise<void> {
   await gotoWorldReady(page, '/', { start: false });
 }
 
-/** The inspector from the game menu, the way in on a touch screen, where the action bar
- * gives the top of the screen back to the view. */
+/** The inspector from the game menu. */
 async function openInspector(page: Page): Promise<void> {
   const press = (locator: ReturnType<Page['getByRole']>) => locator.evaluate((button: HTMLButtonElement) => button.click());
   await press(page.getByRole('button', { name: 'Menu', exact: true }));

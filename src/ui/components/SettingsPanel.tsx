@@ -6,6 +6,7 @@ import {
 import { formatClock } from '@/game/formatClock';
 import type { CameraMode } from '@/game/terminalVelocityRuntime';
 import type { UserSettings } from '@/game/userSettings';
+import { QUICK_MENU_ENTRIES, withQuickMenuEntry } from '@/game/quickMenu';
 import {
   applyQualityPreset, GRASS_AVAILABLE, matchesQualityPreset, type RenderOptions, type RenderQuality,
 } from '@/world/render/renderOptions';
@@ -39,7 +40,6 @@ const COSTLY_TABS: ReadonlySet<SettingsTab> = new Set<SettingsTab>(['graphics', 
 /** Each HUD region named for what is in it. */
 const REGIONS: ReadonlyArray<{ key: HudRegion; label: string; info: SettingId }> = [
   { key: 'status', label: 'Speed & clock', info: 'hudStatus' },
-  { key: 'actions', label: 'Action bar', info: 'hudActions' },
   { key: 'context', label: 'Places & speech', info: 'hudContext' },
   { key: 'controls', label: 'Controls', info: 'hudControls' },
 ];
@@ -138,7 +138,15 @@ interface SettingsPanelProps {
   /** What the world is built from and how far it has got, shown in dev mode. */
   worldSource: string;
   worldPhase: string;
+  /** Whether the phone has been found; until then its buttons are not offered. */
+  hasPhone: boolean;
   onReset: () => void;
+  onRestart: () => void;
+  /** Records a minute of play and reports how fast it ran (SpeedTest.tsx). Absent, with the
+   * automatic one, on the title screen, where there is no play to measure. */
+  onSpeedTest?: () => void;
+  /** Reloads into a speed test that drives itself (AutoSpeedTest.tsx). */
+  onAutoSpeedTest?: () => void;
   onClose: () => void;
 }
 
@@ -178,6 +186,10 @@ export function SettingsPanel(props: SettingsPanelProps) {
         <Section icon="code" title="Advanced">
           <SwitchRow info="devMode" label="Developer mode" checked={props.devMode} onToggle={props.onToggleDevMode} />
           <div className="render-option">
+            <span>Restart the game</span>
+            <button type="button" aria-label="Restart the game" onClick={props.onRestart}>Restart</button>
+          </div>
+          <div className="render-option">
             <span>Reset all settings and restart</span>
             <button type="button" aria-label="Reset all settings and restart" onClick={props.onReset}>Reset</button>
           </div>
@@ -194,7 +206,21 @@ export function SettingsPanel(props: SettingsPanelProps) {
           <SwitchRow info="showFrameRate" label="Frame rate" name="Show frame rate" checked={settings.showFrameRate}
             onToggle={() => props.onSettings({ showFrameRate: !settings.showFrameRate })} />
         </Section>
-        <p className="settings-note is-keys"><kbd>Z</kbd> hides or brings back everything.</p>
+        <p className="settings-note is-keys"><kbd>Z</kbd> hides or brings back everything but the buttons below.</p>
+        <Section icon="grid" title="Buttons under the menu">
+          {QUICK_MENU_ENTRIES.filter((entry) => !entry.needsPhone || props.hasPhone).map(({ id, label, when }) => {
+            const shown = settings.quickMenu.includes(id);
+            return (
+              <div key={id} className="render-option">
+                <span>{label}{when ? `, ${when}` : ''}</span>
+                <button type="button" role="switch" aria-label={`${label} button`} aria-checked={shown}
+                  onClick={() => props.onSettings({ quickMenu: withQuickMenuEntry(settings.quickMenu, id, !shown) })}>
+                  {shown ? 'On' : 'Off'}
+                </button>
+              </div>
+            );
+          })}
+        </Section>
         <Section icon="pin" title="Now and then">
           <SwitchRow info="showNearby" label="Nearby areas & POIs" name="Show nearby information" checked={settings.showNearby}
             onToggle={() => props.onSettings({ showNearby: !settings.showNearby })} />
@@ -263,6 +289,18 @@ export function SettingsPanel(props: SettingsPanelProps) {
         <Section icon="grid" title="Detail">
           <GraphicsOptions renderOptions={renderOptions} onUpdate={props.onRenderOptions} />
         </Section>
+        {props.onSpeedTest && props.onAutoSpeedTest ? (
+          <Section icon="gauge" title="Speed test">
+            <div className="render-option auto-quality">
+              <span>Speed test<small>measures a minute of your own play</small></span>
+              <button type="button" aria-label="Start the speed test" onClick={props.onSpeedTest}>Start</button>
+            </div>
+            <div className="render-option auto-quality">
+              <span>Automatic speed test<small>drives by itself for some minutes, posts what it measured and brings you back here</small></span>
+              <button type="button" aria-label="Start the automatic speed test" onClick={props.onAutoSpeedTest}>Start</button>
+            </div>
+          </Section>
+        ) : null}
       </>
     ),
     look: () => (

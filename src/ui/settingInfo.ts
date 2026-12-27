@@ -305,11 +305,6 @@ export const SETTING_INFO = {
     what: 'Your speed and the time, in the corner of the screen.',
     cost: 'It is a little text over the picture.',
   },
-  hudActions: {
-    impact: 'none',
-    what: 'The row of buttons for the things you do most.',
-    cost: 'It is a few buttons over the picture.',
-  },
   hudContext: {
     impact: 'none',
     what: 'The name of the place you are in, and what people say to you.',

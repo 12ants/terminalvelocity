@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type Overlay = 'world' | 'map' | 'bus' | 'autodrive' | 'hud' | 'dev' | 'vehicles' | 'inventory' | 'lookfor' | 'radio';
+export type Overlay = 'world' | 'map' | 'bus' | 'autodrive' | 'hud' | 'dev' | 'vehicles' | 'inventory' | 'lookfor' | 'radio'
+  | 'character' | 'multiplayer' | 'saves';
 
 const COVERS_GAME: ReadonlySet<Overlay> = new Set<Overlay>(['map', 'bus', 'autodrive']);
 
