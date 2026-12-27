@@ -15,7 +15,7 @@
  */
 import * as THREE from 'three';
 
-import { withGroundSurfacePull } from '@/world/render/depthBias';
+import { pullGroundSurface } from '@/world/render/depthBias';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import type { WorldProp } from './propRegistry';
 
@@ -191,8 +191,7 @@ export const FOOT_SHADE_NAME = 'world:foot-shade';
 /** One for every street layer: a program is compiled once. */
 export function createFootShadeMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    vertexShader: VERTEX_SHADER,
-    fragmentShader: withGroundSurfacePull(FRAGMENT_SHADER),
+    ...pullGroundSurface({ vertexShader: VERTEX_SHADER, fragmentShader: FRAGMENT_SHADER }),
     uniforms: { uReach: { value: FURTHEST } },
     transparent: true,
     depthWrite: false,

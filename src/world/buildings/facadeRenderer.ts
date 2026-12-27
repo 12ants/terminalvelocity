@@ -26,6 +26,7 @@ import { WALL_BASE_SINK, WALL_CORNER_OVERLAP, WALL_OUTWARD_STANDOFF, WALL_TOP_OV
 import type { TerminalVelocityFacadeBuilding, TerminalVelocityFacadeWall } from './facadeRecords';
 import { fasciaKey } from './storefrontFrontage';
 import { INSPECTION_USER_DATA_KEY } from '@/world/inspection';
+import { WALLS_RENDER_ORDER } from '@/world/render/drawOrder';
 import { createSpatialGrid, type SpatialGrid } from '@/world/spatialGrid';
 import { withLodFade, type LodFadeUniforms } from '@/world/render/lodFade';
 import { parsedColor } from '@/world/render/parsedColor';
@@ -428,6 +429,7 @@ function createBatchMesh(
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.userData[INSPECTION_USER_DATA_KEY] = batch.walls.map((wall) => wall.inspection);
   mesh.name = `terminalvelocity-facades:${profileKey}`;
+  mesh.renderOrder = WALLS_RENDER_ORDER;
   // The building's shadow is its cell's volume (buildingShadows.ts), which stays when these
   // walls are swapped for others.
   mesh.castShadow = false;

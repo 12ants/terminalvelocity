@@ -243,6 +243,7 @@ import { planCrossingSignalsJob } from '@/world/roads/crossingSignals';
 import { islandSidewalkPieceJob, refugesOf, type CrossingIsland } from '@/world/roads/crossingIslands';
 import { carriedOnDecks, createDeckSheetCache, footwayDeckWays, paintSlopes, planDeckSheetsJob, type DeckFootway, type DeckSheet, type DeckWay } from '@/world/roads/bridgeDecks';
 import { buildDrapedParkGeometryJob, buildParkGeometry } from '@/world/terrain/terrainGeometry';
+import { WALLS_RENDER_ORDER } from '@/world/render/drawOrder';
 import { applyGroundSurfacePull, LANDUSE_ORDER_ATTRIBUTE, landuseOrder, withLanduseDepthOrder } from '@/world/render/depthBias';
 import { buildGroundBlendJob, createGroundBlendUniforms, hasOwnEdge, showGroundBlend, type BlendArea, type GroundBlend } from '@/world/terrain/groundBlend';
 import { landuseLevelsJob } from '@/world/terrain/landuseLevels';
@@ -308,6 +309,8 @@ import {
   type LampLightBinding,
 } from '@/world/props/lampLightMap';
 import {
+  faceRecordsOf,
+  FaceRecords,
   INSPECTION_USER_DATA_KEY,
   sanitizeInspectionProperties,
   type WorldInspectionRecord,
@@ -1011,7 +1014,7 @@ const LANDUSE_KINDS = [
 interface LanduseBucket {
   material: THREE.Material;
   geometries: THREE.BufferGeometry[];
-  records: WorldInspectionRecord[];
+  records: FaceRecords;
 }
 
 function faceCountOf(geometry: THREE.BufferGeometry): number {
@@ -1024,7 +1027,7 @@ interface WaterLayer {
   material: THREE.Material;
   renderOrder: number;
   pieces: Array<{ id: string; geometry: THREE.BufferGeometry }>;
-  records: WorldInspectionRecord[];
+  records: FaceRecords;
 }
 
 /** A water layer as one mesh, named for its polygon when it has but the one. */
@@ -1039,7 +1042,7 @@ function* waterLayerJob({ name, material, renderOrder, pieces, records }: WaterL
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = pieces.length === 1 ? `world:${name}:${pieces[0].id}` : `world:${name}`;
   mesh.renderOrder = renderOrder;
-  if (records.length) mesh.userData[INSPECTION_USER_DATA_KEY] = records;
+  if (records.faces) mesh.userData[INSPECTION_USER_DATA_KEY] = records;
   return mesh;
 }
 
@@ -1086,12 +1089,11 @@ function fileLanduse(
   const key = `${variant}:${column}:${row}`;
   let bucket = buckets.get(key);
   if (!bucket) {
-    bucket = { material, geometries: [], records: [] };
+    bucket = { material, geometries: [], records: new FaceRecords() };
     buckets.set(key, bucket);
   }
   bucket.geometries.push(geometry);
-  const faces = faceCountOf(geometry);
-  for (let face = 0; face < faces; face += 1) bucket.records.push(record);
+  bucket.records.add(record, faceCountOf(geometry));
 }
 /** How far a planted or built polygon's colour goes toward the bare ground's round it: the
  * land is one landscape, and a wood in it a deeper part rather than another colour. */
@@ -3175,7 +3177,7 @@ export function createThreeWorld(
     const roofBuckets = new Map<string, {
       material: THREE.MeshStandardMaterial;
       geometries: THREE.BufferGeometry[];
-      records: WorldInspectionRecord[];
+      records: FaceRecords;
     }>();
     const rooftopInputs: RooftopBuildingInput[] = [];
     if (anyWalls) {
@@ -3209,11 +3211,11 @@ export function createThreeWorld(
           };
           let bucket = roofBuckets.get(key);
           if (!bucket) {
-            bucket = { material, geometries: [], records: [] };
+            bucket = { material, geometries: [], records: new FaceRecords() };
             roofBuckets.set(key, bucket);
           }
           bucket.geometries.push(roofGeo);
-          for (let face = 0; face < faceCount; face += 1) bucket.records.push(record);
+          bucket.records.add(record, faceCount);
         }
 
         if (effective.secondaryDetails) {
@@ -3305,10 +3307,11 @@ export function createThreeWorld(
       if (geometry) {
         const mesh = new THREE.Mesh(geometry, nearSkylineMaterial);
         mesh.name = 'world:buildings:fallback';
+        mesh.renderOrder = WALLS_RENDER_ORDER;
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         const records = fallbacks.map((building) => buildingRecord(building, data.source));
-        mesh.userData[INSPECTION_USER_DATA_KEY] = faces.map((index) => records[index]);
+        mesh.userData[INSPECTION_USER_DATA_KEY] = faceRecordsOf(faces, records);
         buildingsGroup.add(mesh);
       }
     }
@@ -3347,6 +3350,7 @@ export function createThreeWorld(
       if (plinths) {
         const mesh = new THREE.Mesh(plinths, plinthMaterial);
         mesh.name = 'world:building-plinths';
+        mesh.renderOrder = WALLS_RENDER_ORDER;
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         group('plinths').add(mesh);
@@ -3561,6 +3565,7 @@ export function createThreeWorld(
     if (geometry) {
       mesh = new THREE.Mesh(geometry, skylineMaterial);
       mesh.name = `world:skyline:${cell.cx}:${cell.cz}`;
+      mesh.renderOrder = WALLS_RENDER_ORDER;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
@@ -3568,7 +3573,7 @@ export function createThreeWorld(
       // Its records are the skyline's own or the near tier's (skylineRecordOf): none of the
       // street's, so the inspector answers for each building as it does for a box.
       const records = cell.metrics.map(({ building }) => buildingRecord(building, data.source));
-      mesh.userData[INSPECTION_USER_DATA_KEY] = faces.map((index) => records[index]);
+      mesh.userData[INSPECTION_USER_DATA_KEY] = faceRecordsOf(faces, records);
       // One program for every cell: compiled with the first, before it is ever drawn.
       revealFade.prepare(mesh);
       if (!skylineWarmed && shaderWarmup) {
@@ -4865,7 +4870,7 @@ export function createThreeWorld(
         const entries = bucket.entries.slice().sort((a, b) => roadRenderOrder(a.road) - roadRenderOrder(b.road));
         yield;
         const geometries: THREE.BufferGeometry[] = [];
-        const records: WorldInspectionRecord[] = [];
+        const records = new FaceRecords();
         let facesSinceYield = 0;
         // Everything in a ground bucket lies on the ground, and is cut onto the elevation
         // grid's own triangles so it lies on it exactly (latticeDrape.ts). A deck stands on
@@ -4898,11 +4903,10 @@ export function createThreeWorld(
             source: data.source,
             properties: { kind: road.kind, width: road.width, ...(road.surface ? { surface: road.surface } : {}) },
           };
-          // One record per triangle, not per road: the merged mesh has no InstancedMesh
-          // to index inspection hits by instanceId, so recordForIntersection falls back
-          // to the hit face index instead (see worldInspector.ts).
+          // By face: the merged mesh has no InstancedMesh to index inspection hits by
+          // instanceId, so recordForIntersection goes by the hit face (worldInspector.ts).
           const faceCount = (geometry.index ? geometry.index.count : geometry.getAttribute('position').count) / 3;
-          for (let face = 0; face < faceCount; face += 1) records.push(record);
+          records.add(record, faceCount);
           facesSinceYield += faceCount;
         }
         // Sliced: merged whole, the footpath bucket alone was 30 to 48ms of one slice and
@@ -4938,7 +4942,7 @@ export function createThreeWorld(
           // The bucket's order, on every tile: what orders the buckets against each other.
           mesh.renderOrder = roadMeshRenderOrder(styleKey, elevated, false, bucket.crossing);
           const faces = split.triangles?.[piece];
-          mesh.userData[INSPECTION_USER_DATA_KEY] = faces ? Array.from(faces, (face) => records[face]) : records;
+          mesh.userData[INSPECTION_USER_DATA_KEY] = faces ? records.pick(faces) : records;
           roads.add(mesh);
           if (tiled) staging.fogCulled.push(fogCullEntry(mesh));
           if (faces) yield;
@@ -5282,9 +5286,11 @@ export function createThreeWorld(
           mesh.castShadow = false;
           mesh.receiveShadow = true;
           const faces = faceCountOf(geometry);
-          // A record a triangle, as the merged roads carry (worldInspector.ts): the polygon
-          // pointed at is the hit face's, and its triangles are one run for the highlight.
-          mesh.userData[INSPECTION_USER_DATA_KEY] = drawn.length === 1 ? bucket.records : bucket.records.slice(face, face + faces);
+          // By face, as the merged roads' are (worldInspector.ts): the polygon pointed at is
+          // the hit face's, and its triangles are one run for the highlight.
+          const from = face;
+          mesh.userData[INSPECTION_USER_DATA_KEY] = drawn.length === 1
+            ? bucket.records : bucket.records.pick(Array.from({ length: faces }, (_face, index) => from + index));
           face += faces;
           parks.add(mesh);
           if (groundSampler) staging.fogCulled.push(fogCullEntry(mesh));
@@ -5354,9 +5360,9 @@ export function createThreeWorld(
       // Every sheet and band is merged at the end into one mesh a layer: a harbour is dozens
       // of polygons of a few dozen triangles, and drawn one by one they were a quarter of a
       // phone's draw calls.
-      const surfaces: WaterLayer = { name: 'water-surface', material: waterMaterial, renderOrder: 2, pieces: [], records: [] };
-      const shelves: WaterLayer = { name: 'water-shallows', material: shallowsMaterial, renderOrder: 3, pieces: [], records: [] };
-      const foams: WaterLayer = { name: 'water-shoreline', material: foamMaterial, renderOrder: 4, pieces: [], records: [] };
+      const surfaces: WaterLayer = { name: 'water-surface', material: waterMaterial, renderOrder: 2, pieces: [], records: new FaceRecords() };
+      const shelves: WaterLayer = { name: 'water-shallows', material: shallowsMaterial, renderOrder: 3, pieces: [], records: new FaceRecords() };
+      const foams: WaterLayer = { name: 'water-shoreline', material: foamMaterial, renderOrder: 4, pieces: [], records: new FaceRecords() };
       for (let index = 0; index < nearbyWater.length; index += 1) {
         const whole = nearbyWater[index];
         if (index % AREA_CHUNK === AREA_CHUNK - 1) yield;
@@ -5386,9 +5392,7 @@ export function createThreeWorld(
         const flat = areaGeometry(piece.rings[0], waterY, piece.rings.slice(1));
         const surface = riverAt ? bentSheet(flat, riverAt) : flat;
         surfaces.pieces.push({ id: water.id, geometry: surface });
-        // A record a triangle, as the merged landuse carries.
-        const record = areaRecord(whole, data.source, 'water');
-        for (let face = faceCountOf(surface); face > 0; face -= 1) surfaces.records.push(record);
+        surfaces.records.add(areaRecord(whole, data.source, 'water'), faceCountOf(surface));
 
         basin.add(water, riverAt ?? (() => waterY), !!riverAt);
 

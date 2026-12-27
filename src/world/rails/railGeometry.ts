@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three';
 import { hasBallastBed, railCorridorWidth, railGauge, sleeperLength } from './railStyle';
-import { applyGroundSurfacePull, withGroundSurfacePull } from '@/world/render/depthBias';
+import { applyGroundSurfacePull, pullGroundSurface } from '@/world/render/depthBias';
 import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
 import type { ElevationSampler } from '@/world/terrain/elevation';
 import { drapeOnLatticeJob, type LatticeDrapeOptions } from '@/world/terrain/latticeDrape';
@@ -450,7 +450,7 @@ function softenedRail(material: THREE.MeshStandardMaterial): THREE.MeshStandardM
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n  vRailSide = ${RAIL_SIDE_ATTRIBUTE};`)}`;
     const covered = ([from, to]: readonly [number, number]) => (
       `( clamp( vRailSide + railPixel, ${from.toFixed(4)}, ${to.toFixed(4)} ) - clamp( vRailSide - railPixel, ${from.toFixed(4)}, ${to.toFixed(4)} ) ) / ( 2.0 * railPixel )`);
-    shader.fragmentShader = `varying float vRailSide;\n${withGroundSurfacePull(shader.fragmentShader)
+    shader.fragmentShader = `varying float vRailSide;\n${pullGroundSurface(shader).fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
   float railPixel = max( fwidth( vRailSide ), 1e-4 );
   float railHead = ${covered(EMBEDDED_HEAD)};

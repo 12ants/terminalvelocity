@@ -326,6 +326,41 @@ describe('the instances in view', () => {
     runs.after();
   });
 
+  it('draws a row by its simple model once all of it in view is far off, and by its own from any nearer', () => {
+    const plain = new THREE.PlaneGeometry();
+    const drawnAt = (xs: readonly number[]) => {
+      const mesh = posts(xs);
+      // At this focal length a thing half a metre across is a quarter of a pixel at 200 m.
+      mesh.userData.farModel = { geometry: plain, size: 0.5 };
+      const own = mesh.geometry;
+      const runs = createViewRuns();
+      const watch = createViewWatch();
+      runs.before([mesh], watch, watch.look(cameraAt(0), 600), undefined, 100);
+      const isPlain = mesh.geometry === plain;
+      runs.after();
+      expect(mesh.geometry).toBe(own);
+      return isPlain;
+    };
+    expect(drawnAt([300, 350, 360, 370])).toBe(true);
+    expect(drawnAt([100, 350, 360, 370])).toBe(false);
+    // One close by but behind the camera is not seen.
+    expect(drawnAt([-100, 350, 360, 370])).toBe(true);
+  });
+
+  it('leaves out an instance too thin to see, and one scaled to nothing', () => {
+    const mesh = posts([50, 300, 60, 310]);
+    mesh.setMatrixAt(2, new THREE.Matrix4().makeScale(0, 0, 0).setPosition(60, 0, 0));
+    mesh.userData.viewDetail = { size: 0.5 };
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    runs.before([mesh], watch, watch.look(cameraAt(0), 600), undefined, 100);
+    expect(told(mesh).map(([x]) => x)).toEqual([50]);
+    shadow(mesh, 'onBeforeShadow');
+    expect(told(mesh).map(([x]) => x)).toEqual([50, 300, 310]);
+    shadow(mesh, 'onAfterShadow');
+    runs.after();
+  });
+
   it('passes over a group that is only kept', () => {
     const mesh = posts([50]);
     const kept = new THREE.Group();

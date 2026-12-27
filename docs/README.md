@@ -131,6 +131,9 @@ downloads, how to measure each stage, and what to change first.
 [`performance/2026-12-06-benchmark-run.md`](performance/2026-12-06-benchmark-run.md) is
 the latest numbers from every harness (build per location and tier, drive, stream,
 bundle, browser), on a low-end CPU, with a comparison against 2026-12-01.
+[`performance/2026-12-27-deep-dive-and-optimization-guide.md`](performance/2026-12-27-deep-dive-and-optimization-guide.md)
+is the newest audit, of loading, building and drawing, with a ranked list; its table at the top
+says what has been done.
 [`performance/performance_threejs.md`](performance/performance_threejs.md) is general
 reference rather than measurements of this game: 100 Three.js performance tips, an unedited
 copy of <https://12ants.github.io/performance_threejs.md> taken 2026-12-27. It is written

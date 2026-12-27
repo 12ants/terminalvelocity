@@ -16,7 +16,7 @@ import * as THREE from 'three';
 
 import { box, collider, type Collider } from '@/physics/types';
 import { withinLocalRadius } from '@/world/geo';
-import { INSPECTION_USER_DATA_KEY, sanitizeInspectionProperties, type WorldInspectionRecord } from '@/world/inspection';
+import { FaceRecords, INSPECTION_USER_DATA_KEY, sanitizeInspectionProperties, type WorldInspectionRecord } from '@/world/inspection';
 import type { ArtworkComplexity } from '@/world/render/renderOptions';
 import { isInsideAnyBuilding, isPointOnAnyRoad } from '@/world/roads/roadClearance';
 import { getRoadFamily } from '@/world/roads/roadStyle';
@@ -241,7 +241,7 @@ export function* createArtworkGroup(
     const normal = new Float32Array(vertices * 3);
     const color = new Float32Array(vertices * 3);
     const finish = new Float32Array(vertices * 2);
-    const faces: WorldInspectionRecord[] = [];
+    const faces = new FaceRecords();
     let at = 0;
     works.forEach((work, index) => {
       const plan = cell[index];
@@ -272,7 +272,7 @@ export function* createArtworkGroup(
         id: plan.object.id, category: 'object', title: nameOf(plan.object) || plan.object.kind, source,
         properties: sanitizeInspectionProperties({ kind: plan.object.kind, form: plan.form, ...plan.object.properties }),
       };
-      for (let face = 0; face < count / 3; face += 1) faces.push(record);
+      faces.add(record, count / 3);
     });
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));

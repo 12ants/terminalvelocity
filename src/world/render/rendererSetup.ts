@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 
+import { enableConservativeDepth } from './depthBias';
 import { installCloudShadow } from './cloudShadow';
 import { installMatteShading } from './matteShading';
 import { installRetroToneMapping } from './retroLook';
@@ -72,6 +73,7 @@ export function createWorldRenderer(parameters: Omit<THREE.WebGLRendererParamete
   const attributes = { alpha, depth: true, stencil: WORLD_RENDERER_PARAMS.stencil, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference };
   const context = canvas.getContext('webgl2', attributes) as WebGL2RenderingContext | null;
   const reversed = !!context && canReverseDepth(context);
+  if (reversed) enableConservativeDepth(context);
   return new THREE.WebGLRenderer({
     ...WORLD_RENDERER_PARAMS,
     ...parameters,

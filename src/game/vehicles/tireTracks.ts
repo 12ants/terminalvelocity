@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import type { RigidBody } from '@/physics/rigidBody';
 import type { RaycastVehicle, Wheel } from '@/physics/vehicle';
 import { LAMP_HALO_RENDER_ORDER } from '@/world/props/lampHalos';
-import { withGroundSurfacePull } from '@/world/render/depthBias';
+import { pullGroundSurface } from '@/world/render/depthBias';
 import { WET_UNIFORMS } from '@/world/render/wetness';
 
 /** Quads alive at once, at most: some 500 m of a car on grass, whose two rear wheels each
@@ -166,8 +166,7 @@ const FRAGMENT_SHADER = `
 
 function createMaterial(): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
-    vertexShader: VERTEX_SHADER,
-    fragmentShader: withGroundSurfacePull(FRAGMENT_SHADER),
+    ...pullGroundSurface({ vertexShader: VERTEX_SHADER, fragmentShader: FRAGMENT_SHADER }),
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uNow: { value: 0 } }]),
     fog: true,
     transparent: true,

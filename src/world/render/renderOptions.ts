@@ -113,8 +113,9 @@ export interface RenderOptions {
 retro: boolean;
 /** Whether to use cell-shaded (toon) lighting instead of smooth shading. */
 celShaded: boolean;
-  /** The colour grade, bloom, grain and aberration (colorGrade.ts, postEffects.ts). Not a
-   * tier's, and changing it rebuilds nothing: the runtime hands it to the post pass alone. */
+  /** The colour grade, bloom, grain and aberration (colorGrade.ts, postEffects.ts). The
+   * grade and the grain are no tier's; Performance goes without the bloom and the aberration
+   * (`tierPostEffects`). Changing any of it rebuilds nothing: the runtime hands it to the post pass alone. */
   postEffects: PostEffects;
   /** Draws every collision frame, contact and suspension ray the physics world is
    * actually solving, over the top of the scene. See physics/debugRenderer.ts. */
@@ -177,7 +178,20 @@ const PRESET_KEYS = Object.keys(QUALITY_PRESETS.performance) as Array<keyof Qual
 
 /** The options with `quality` pressed: its preset over everything it sets. */
 export function applyQualityPreset(options: RenderOptions, quality: RenderQuality): RenderOptions {
-  return { ...options, quality, ...QUALITY_PRESETS[quality] };
+  return { ...options, quality, ...QUALITY_PRESETS[quality], postEffects: tierPostEffects(options, quality) };
+}
+
+/**
+ * Performance goes without the two effects that are passes of their own, the aberration a whole
+ * frame's and the bloom seven small ones; a phone's chip pays for each target it changes to. They
+ * are no part of a tier otherwise: both can be switched on again there, and are what they were by
+ * default once it is left. The grain is a few sums in a pass that is there anyway.
+ */
+function tierPostEffects({ quality: before, postEffects }: RenderOptions, quality: RenderQuality): PostEffects {
+  if (quality === 'performance') return { ...postEffects, bloom: false, chromaticAberration: false };
+  if (before !== 'performance') return postEffects;
+  const { bloom, chromaticAberration } = DEFAULT_POST_EFFECTS;
+  return { ...postEffects, bloom, chromaticAberration };
 }
 
 /** Whether every option the tier sets is still what it set; false is Custom. */
@@ -302,8 +316,10 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
  *   payload stored with that is read as Simple, the tier's since.
  * - Before 14: there was no grass to be had (until 2026-12-27), so every payload says off,
  *   and is read as on, today's default.
+ * - Before 15: Performance drew bloom and aberration as every tier did (until 2026-12-27), so
+ *   both are read as off in a stored Performance, the tier's since.
  */
-export const RENDER_OPTIONS_REVISION = 14;
+export const RENDER_OPTIONS_REVISION = 15;
 
 export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOptions {
   try {
@@ -348,6 +364,8 @@ export function loadRenderOptions(storage: Pick<Storage, 'getItem'>): RenderOpti
     if (revision < 11) options.autoQuality = DEFAULT_RENDER_OPTIONS.autoQuality;
     if (revision < 12) options.postEffects = { ...DEFAULT_POST_EFFECTS, grade: options.postEffects.grade };
     if (revision < 14) options.grass = DEFAULT_RENDER_OPTIONS.grass;
+    // On for every tier until then, so a stored Performance says nothing of what was wanted.
+    if (revision < 15 && options.quality === 'performance') options.postEffects = tierPostEffects(options, 'performance');
     return options;
   } catch {
     return { ...DEFAULT_RENDER_OPTIONS };
@@ -526,7 +544,9 @@ const LAZY_FINE_REACH = 200;
 const MIN_RETRO_LINE_SCALE = 0.65;
 
 /**
- * What the post pass runs at a budget scale. MSAA becomes FXAA, never none, and bloom only
+ * What the post pass runs at a budget scale. The aberration is the first thing given up, at
+ * any scale under 1: it is a whole frame's pass and target of its own (postEffects.ts), for
+ * fringes a pixel wide in the corners. MSAA becomes FXAA, never none, and either effect only
  * goes where something else keeps the pass on: a frame drawn without the pass needs other
  * programs (postEffects.ts), so switching it off would stop the game to compile them all.
  */
@@ -535,12 +555,13 @@ export function budgetedPostPass(
   budgetScale: number,
 ): Pick<RenderOptions, 'postEffects' | 'antialias'> {
   const { postEffects, antialias } = options;
-  if (budgetScale > CHEAP_POST_SCALE + 1e-6) return { postEffects, antialias };
-  const withoutBloom = { ...postEffects, bloom: false };
-  const passStays = antialias !== 'off' || postEffectsActive(withoutBloom);
+  if (budgetScale > 1 - 1e-6) return { postEffects, antialias };
+  const isCheap = budgetScale <= CHEAP_POST_SCALE + 1e-6;
+  const cheaper = { ...postEffects, chromaticAberration: false, bloom: postEffects.bloom && !isCheap };
+  const passStays = antialias !== 'off' || postEffectsActive(cheaper);
   return {
-    postEffects: passStays ? withoutBloom : postEffects,
-    antialias: antialias === 'msaa2' || antialias === 'msaa4' ? 'fxaa' : antialias,
+    postEffects: passStays ? cheaper : postEffects,
+    antialias: !isCheap ? antialias : antialias === 'msaa2' || antialias === 'msaa4' ? 'fxaa' : antialias,
   };
 }
 

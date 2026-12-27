@@ -2754,9 +2754,8 @@ function WorldScene({
     phonePickup.group.visible = false;
     phonePickupRef.current = phonePickup;
     scene.add(phonePickup.group);
-    // Only while the form can be entered: the blob is the one Draco asset loaded at mount,
-    // so with it switched off the load also fetched and compiled the Draco decoder, about
-    // 400 KB on a first visit for a model nobody could see. The horse is gated the same way.
+    // Only while the form can be entered: nobody could see it otherwise. The horse is gated
+    // the same way.
     if (PLAYER_FORMS.blob) {
       if (isDevModeEnabled()) pushLog('info', 'load', 'blob character model: fetching');
       loadBlobModel().then((model) => {

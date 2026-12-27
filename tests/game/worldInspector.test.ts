@@ -5,7 +5,7 @@ import {
   buildingHighlightGeometry, createWorldInspector, highlightGeometryForIntersection, highlightParts, pickInspected,
   recordForIntersection, roadHighlightGeometry, type InspectorFrame,
 } from '@/game/worldInspector';
-import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
+import { FaceRecords, INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
 
 const records: WorldInspectionRecord[] = [
   { id: 'road:a', category: 'road', title: 'Road A', source: 'maplibre', properties: {} },
@@ -13,18 +13,18 @@ const records: WorldInspectionRecord[] = [
 ];
 
 /** A stand-in for threeWorld.ts's merged per-style-key road mesh: two roads, two
- * triangles (one quad) each, sharing one buffer, with one inspection record per face —
- * road A's faces both point at the same `perFaceRecords[0]` object, road B's at
- * `perFaceRecords[1]`, exactly as the real merge builds it. */
+ * triangles (one quad) each, sharing one buffer, with its inspection records by face —
+ * road A's faces are `perFaceRecords[0]`'s, road B's `perFaceRecords[1]`'s, as the real
+ * merge builds it. */
 function mergedRoadMesh(): { mesh: THREE.Mesh; perFaceRecords: WorldInspectionRecord[] } {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(8 * 3), 3));
   geometry.setIndex([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
   const perFaceRecords = records;
-  mesh.userData[INSPECTION_USER_DATA_KEY] = [
-    perFaceRecords[0], perFaceRecords[0], perFaceRecords[1], perFaceRecords[1],
-  ];
+  const faces = new FaceRecords();
+  for (const record of perFaceRecords.slice(0, 2)) faces.add(record, 2);
+  mesh.userData[INSPECTION_USER_DATA_KEY] = faces;
   return { mesh, perFaceRecords };
 }
 

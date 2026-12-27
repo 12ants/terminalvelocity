@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three';
 
+import { WALLS_RENDER_ORDER } from '@/world/render/drawOrder';
 /** Cells along a block's side. At 128 m a cell, half a kilometre: larger, and more of a block
  * is behind the camera than is saved in draws. */
 const BLOCK_CELLS = 4;
@@ -124,6 +125,7 @@ export function createSkylineBlocks(parent: THREE.Object3D, material: THREE.Mate
         if (meshes.length < 2) continue;
         const mesh = new THREE.Mesh(mergeSkylineCells(meshes.map((cell) => cell.geometry)), material);
         mesh.name = `world:skyline-block:${key}`;
+        mesh.renderOrder = WALLS_RENDER_ORDER;
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
         const next: Block = { mesh, members: new Map() };

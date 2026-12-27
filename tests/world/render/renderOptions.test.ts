@@ -526,11 +526,11 @@ describe('terrain settings', () => {
     expect(normalizeRenderOptions({ terrain: { scale: 500 } }).terrain.scale).toBeLessThanOrEqual(8);
   });
 
-  it('keeps the post effects off the tiers, and on by default', () => {
+  it('keeps the post effects off the tiers but Performance, and on by default', () => {
     expect(DEFAULT_RENDER_OPTIONS.postEffects).toEqual({ grade: 'neutral', bloom: true, filmGrain: true, chromaticAberration: true });
     const stored = normalizeRenderOptions({ quality: 'high', postEffects: { grade: 'noir', bloom: false } });
     expect(stored.postEffects).toEqual({ grade: 'noir', bloom: false, filmGrain: true, chromaticAberration: true });
-    expect(applyQualityPreset(stored, 'performance').postEffects).toEqual(stored.postEffects);
+    expect(applyQualityPreset(stored, 'balanced').postEffects).toEqual(stored.postEffects);
     expect(matchesQualityPreset({ ...applyQualityPreset(stored, 'high'), postEffects: { ...stored.postEffects, filmGrain: false } })).toBe(true);
   });
 
@@ -620,11 +620,28 @@ describe('terrain settings', () => {
     expect(resolveEffectiveRenderQuality({ ...DEFAULT_RENDER_OPTIONS, resolution: 1 }, 0.35).retroLineScale).toBe(1);
   });
 
+  it('goes without the passes of bloom and aberration on Performance, until they are asked for or it is left', () => {
+    const performance = applyQualityPreset(DEFAULT_RENDER_OPTIONS, 'performance');
+    expect(performance.postEffects).toEqual({ ...DEFAULT_RENDER_OPTIONS.postEffects, bloom: false, chromaticAberration: false });
+    expect(applyQualityPreset(performance, 'balanced').postEffects).toEqual(DEFAULT_RENDER_OPTIONS.postEffects);
+    // Switched off on another tier, they stay off from there to the next.
+    const without = { ...DEFAULT_RENDER_OPTIONS, postEffects: { ...DEFAULT_RENDER_OPTIONS.postEffects, bloom: false } };
+    expect(applyQualityPreset(without, 'high').postEffects.bloom).toBe(false);
+    const load = (options: object, revision: number) => loadRenderOptions({ getItem: () => JSON.stringify({ ...options, revision }) });
+    const asked = { ...performance, postEffects: { ...performance.postEffects, bloom: true } };
+    expect(load(asked, 14).postEffects.bloom).toBe(false);
+    expect(load(asked, 15).postEffects.bloom).toBe(true);
+  });
+
   it('gives up bloom and MSAA on a low budget without ever switching the post pass off', () => {
     const bloom = { grade: 'neutral', bloom: true, filmGrain: false, chromaticAberration: false } as const;
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.85)).toEqual({ postEffects: bloom, antialias: 'msaa4' });
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'msaa4' }, 0.7))
       .toEqual({ postEffects: { ...bloom, bloom: false }, antialias: 'fxaa' });
+    // The aberration goes first, at the first step down.
+    const both = { ...bloom, chromaticAberration: true };
+    expect(budgetedPostPass({ postEffects: both, antialias: 'fxaa' }, 1)).toEqual({ postEffects: both, antialias: 'fxaa' });
+    expect(budgetedPostPass({ postEffects: both, antialias: 'fxaa' }, 0.85)).toEqual({ postEffects: bloom, antialias: 'fxaa' });
     // Bloom alone keeps the pass on, and a frame without the pass is other programs.
     expect(budgetedPostPass({ postEffects: bloom, antialias: 'off' }, 0.35)).toEqual({ postEffects: bloom, antialias: 'off' });
   });
