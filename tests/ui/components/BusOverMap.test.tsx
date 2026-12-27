@@ -92,6 +92,7 @@ vi.mock('maplibre-gl', () => ({
 const resolveBusRoute = vi.fn();
 vi.mock('@/game/vehicles/busCorridor', () => ({
   resolveBusRoute: (...args: unknown[]) => resolveBusRoute(...args),
+  resolveDriveRoute: (...args: unknown[]) => resolveBusRoute(...args),
 }));
 
 const ROUTE_SOURCE_ID = 'bus-route';

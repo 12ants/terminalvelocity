@@ -83,8 +83,9 @@ Part of the [progress folder](README.md).
   `docs/logs/2026-10-21-bus-routes-over-drawn-roads.md`.
 - Bus routing is `ngraph.path` NBA* over a snapped road graph, with a precomputed
   accelerate/brake speed profile so corners are eased into and the quoted ETA matches the
-  ride actually delivered. Routed paths are Douglas-Peucker simplified first, so the
-  graph's 2m quantization jitter is not mistaken for cornering.
+  ride actually delivered. The bus drives a line laid in its lane along the street
+  (`busDriveLine.ts`), all wheels on the asphalt; auto drive steers by the Douglas-Peucker
+  simplified route.
 - The saloon sign shows the street the bus is currently on plus distance remaining, and
   faces back down the bus at the seats; the front blind shows where the service
   terminates and faces the street from outside the windscreen. Both hold their last

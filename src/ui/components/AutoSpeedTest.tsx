@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { TerminalVelocityRuntime } from '@/game/terminalVelocityRuntime';
 import { runSpeedTest, SPEED_TEST_LEGS, type SpeedTestStep } from '@/game/speedTestRun';
-import { resolveBusRoute } from '@/game/vehicles/busCorridor';
+import { resolveDriveRoute } from '@/game/vehicles/busCorridor';
 import { LOAD_MEASURE } from '@/performance/loadMarks';
 import { SpeedTestReport } from './SpeedTestReport';
 import './speed-test.css';
@@ -58,7 +58,7 @@ export function AutoSpeedTest({ runtimeRef, ready, setHour, onLeave }: {
     const controller = new AbortController();
     runSpeedTest({
       runtime,
-      resolveRoute: resolveBusRoute,
+      resolveRoute: resolveDriveRoute,
       setHour: (hour) => setHourRef.current(hour),
       onStep: setStep,
       firstLoadMs: performance.getEntriesByName?.(LOAD_MEASURE)[0]?.duration ?? null,

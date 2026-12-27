@@ -12,6 +12,7 @@ import { structureInfo } from '@/world/roads/roadElevationProfile';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import { BUS_DIMENSIONS } from './busGeometry';
+import { smoothSeries } from './smoothSeries';
 import { isBusDrivableKind, PIER_KIND } from '@/world/roads/roadStyle';
 import { wrapAngle } from '@/world/angle';
 
@@ -675,6 +676,9 @@ export interface RideProfile {
    * throws — but a caller must surface this rather than silently starting a ride that
    * will clip the corner; see describeInfeasibility and routeFeasibility. */
   infeasible: CornerInfeasibility[];
+  /** Set by easeRideProfile: `vertexSpeed` is then the speed to hold all the way between
+   * two points too, rather than only a ceiling as each is passed. */
+  eased?: true;
 }
 
 export function buildRideProfile(path: LocalPoint[]): RideProfile {
@@ -727,6 +731,35 @@ export function buildRideProfile(path: LocalPoint[]): RideProfile {
   return { path, cumulative, vertexSpeed, length: cumulative[count - 1], infeasible };
 }
 
+/** Rate, m/s², the bus slows down at for what it can see coming. Half the service brake:
+ * at the full rate every bend in the road threw the riders forward. */
+const BUS_EASY_BRAKE = 1.2;
+/** Metres the changes between speeding up, holding and slowing down are spread over. */
+const BUS_EASE_SPREAD = 4;
+
+/**
+ * The speed plan of a line with a point every metre or so (busDriveLine.ts). On those the
+ * plain profile is a saw: its ceiling rises between two points and falls back at each, so
+ * the bus worked the throttle and the brakes in turn all the way round a bend. Here the
+ * plan is the speed itself, slowing down at BUS_EASY_BRAKE, getting going again at
+ * BUS_ACCEL, and eased from one into the other.
+ */
+export function easeRideProfile(profile: RideProfile): RideProfile {
+  const { cumulative, vertexSpeed } = profile;
+  const count = vertexSpeed.length;
+  if (count < 3) return profile;
+  // Squared speeds, which change evenly with distance under an even push or brake.
+  const squared = Float64Array.from(vertexSpeed, (speed) => speed * speed);
+  for (let index = 1; index < count; index += 1) {
+    squared[index] = Math.min(squared[index], squared[index - 1] + 2 * BUS_ACCEL * (cumulative[index] - cumulative[index - 1]));
+  }
+  for (let index = count - 2; index >= 0; index -= 1) {
+    squared[index] = Math.min(squared[index], squared[index + 1] + 2 * BUS_EASY_BRAKE * (cumulative[index + 1] - cumulative[index]));
+  }
+  const eased = smoothSeries(squared, (BUS_EASE_SPREAD * (count - 1)) / profile.length);
+  return { ...profile, vertexSpeed: Array.from(eased, (value) => Math.sqrt(Math.max(0, value))), eased: true };
+}
+
 /**
  * Human-readable diagnostic for a route's infeasible corners — what a caller should log
  * or surface rather than letting the bus silently clip the corner at whatever speed
@@ -760,6 +793,12 @@ export function profileSpeedLimit(profile: RideProfile, traveled: number): numbe
   }
   const index = Math.min(low, count - 2);
 
+  if (profile.eased) {
+    const from = profile.vertexSpeed[index] ** 2;
+    const to = profile.vertexSpeed[index + 1] ** 2;
+    const leg = profile.cumulative[index + 1] - profile.cumulative[index];
+    return Math.sqrt(from + (to - from) * (leg > 0 ? (position - profile.cumulative[index]) / leg : 1));
+  }
   const toNextVertex = Math.max(0, profile.cumulative[index + 1] - position);
   return Math.min(BUS_SPEED, Math.sqrt(profile.vertexSpeed[index + 1] ** 2 + 2 * BUS_BRAKE * toNextVertex));
 }

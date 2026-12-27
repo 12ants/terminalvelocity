@@ -130,7 +130,7 @@ export interface RouteSignalStop {
 
 /** How close to a stop line a route leg must run, and how closely their headings must agree,
  * for the route to be the traffic that waits at it. The route follows the street's own
- * centreline, where the line is measured from, so a few metres is only for its smoothing. */
+ * centreline or its own lane of it, so a few metres is only for that and its smoothing. */
 const ROUTE_STOP_TOLERANCE = 5;
 const ROUTE_STOP_AXIS_TOLERANCE = 0.4;
 
@@ -138,8 +138,9 @@ const ROUTE_STOP_AXIS_TOLERANCE = 0.4;
  * leg heading its own way: the other direction's lies on the crossing's far side. */
 export function findRouteSignalStops(path: LocalPoint[], signals: readonly TrafficSignal[]): RouteSignalStop[] {
   if (path.length < 2 || !signals.length) return [];
-  const stops: RouteSignalStop[] = [];
-  const matched = new Set<StopLine>();
+  // The leg nearest each line, not the first in reach: a bus's route has a point every
+  // metre, and the first of those stopped it a tolerance short.
+  const nearest = new Map<StopLine, RouteSignalStop & { distance: number }>();
   let cumulative = 0;
   for (let index = 1; index < path.length; index += 1) {
     const from = path[index - 1];
@@ -151,18 +152,19 @@ export function findRouteSignalStops(path: LocalPoint[], signals: readonly Traff
       const heading = Math.atan2(dx, dz);
       for (const signal of signals) {
         for (const line of signal.stops) {
-          if (matched.has(line)) continue;
           if (Math.abs(wrapAngle(Math.atan2(line.dirX, line.dirZ) - heading)) > ROUTE_STOP_AXIS_TOLERANCE) continue;
           const t = Math.min(1, Math.max(0, ((line.x - from.x) * dx + (line.z - from.z) * dz) / (legLength * legLength)));
-          if (Math.hypot(line.x - from.x - dx * t, line.z - from.z - dz * t) > ROUTE_STOP_TOLERANCE) continue;
-          matched.add(line);
-          stops.push({ traveledMeters: cumulative + t * legLength, signal });
+          const distance = Math.hypot(line.x - from.x - dx * t, line.z - from.z - dz * t);
+          if (distance > ROUTE_STOP_TOLERANCE || distance >= (nearest.get(line)?.distance ?? Infinity)) continue;
+          nearest.set(line, { traveledMeters: cumulative + t * legLength, signal, distance });
         }
       }
     }
     cumulative += legLength;
   }
-  return stops.sort((a, b) => a.traveledMeters - b.traveledMeters);
+  return [...nearest.values()]
+    .map(({ traveledMeters, signal }) => ({ traveledMeters, signal }))
+    .sort((a, b) => a.traveledMeters - b.traveledMeters);
 }
 
 /**

@@ -38,7 +38,8 @@ import { createGroundSpeed, FAST_WORLD_BUILD_BUDGET_MS, WORLD_BUILD_BUDGET_MS, w
 import { createTransformHistory, presentInterpolated, recordTick, restoreSimulated } from './renderInterpolation';
 import { OPENING_RIDE, ROUTE_CORRIDOR_PAD_METERS, START_PLACE, WORLD_DATA_RADIUS } from './config';
 import { AT_HOME, ORIGIN_NAME, WORLD_ORIGIN } from './worldOrigin';
-import { nextRideCorridorLeg, resolveBusRoute, type BusRouteResult } from '@/game/vehicles/busCorridor';
+import { nextRideCorridorLeg, resolveBusRoute, resolveDriveRoute, type BusRouteResult } from '@/game/vehicles/busCorridor';
+import { layDriveLine } from '@/game/vehicles/busDriveLine';
 import { nextBlockingSignalStop, type RouteSignalStop } from '@/world/roads/trafficLights';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
 import { hasMapData } from '@/world/previewWorld';
@@ -96,6 +97,7 @@ import {
   RIDE_ARRIVAL_EPSILON,
   advanceRideSpeed,
   buildRideProfile,
+  easeRideProfile,
   busStopDistance,
   describeInfeasibility,
   profileSpeedLimit,
@@ -1789,7 +1791,7 @@ function WorldScene({
    * prevents repeating the arrival announcement every tick. */
   const autoDriveArrivedRef = useRef(false);
   /** The way back when the drive is lost, asked of the same planner as the map. */
-  const autoDriveRerouterRef = useRef(createAutoDriveRerouter(resolveBusRoute));
+  const autoDriveRerouterRef = useRef(createAutoDriveRerouter(resolveDriveRoute));
   const clearAutoDrive = () => {
     autoDriveRerouterRef.current.reset();
     if (!autoDriveRef.current) return;
@@ -1797,9 +1799,9 @@ function WorldScene({
     autoDriveArrivedRef.current = false;
     callbacksRef.current.onAutoDrive?.(false);
   };
-  /** Where the bus runs off its route's centreline, along its own +x (its left): toward the
-   * kerb of the side traffic keeps to, read off the map when the ride starts. */
-  const busLaneXRef = useRef(laneShift('right', BUS.laneOffset));
+  /** Which side of the bus the kerb is on, along its own +x (its left), read off the map
+   * when the ride starts. */
+  const busKerbSideRef = useRef(laneShift('right', 1));
   const busDoorOpenRef = useRef(false);
   /** How far the doors have actually swung, 0 shut to 1 open. The lifecycle reads it to
    * know when boarding may start, so it is the animation's state rather than a value
@@ -5348,7 +5350,7 @@ function WorldScene({
       lastBusStreetRef.current = null;
       lastBusDestinationRef.current = null;
       busPathRef.current = path;
-      const profile = buildRideProfile(path);
+      const profile = easeRideProfile(buildRideProfile(path));
       // Route feasibility is a diagnostic, not a block: buildRideProfile's speed plan is
       // safe to drive even where a corner is tighter than the bus can actually turn (the
       // per-vertex floor still applies), but that clipping must not pass silently — see
@@ -5360,7 +5362,7 @@ function WorldScene({
       busTraveledRef.current = 0;
       busCorridorFetchedAtRef.current = Number.NEGATIVE_INFINITY;
       busSignalStopsRef.current = signalStops;
-      busLaneXRef.current = laneShift(inferDrivingSide(currentDataRef.current?.roads ?? []) ?? 'right', BUS.laneOffset);
+      busKerbSideRef.current = laneShift(inferDrivingSide(currentDataRef.current?.roads ?? []) ?? 'right', 1);
       busSpeedRef.current = 0;
       busStopAtRef.current = null;
       const start = sampleRide(path, 0);
@@ -5368,9 +5370,9 @@ function WorldScene({
       // wheelbase back from the start of the route — the same place the frame loop will
       // put it on its first tick.
       bus.position.set(
-        start.point.x + Math.cos(start.heading) * busLaneXRef.current - Math.sin(start.heading) * BUS_ROUTE_WHEELBASE / 2,
+        start.point.x - Math.sin(start.heading) * BUS_ROUTE_WHEELBASE / 2,
         0,
-        start.point.z - Math.sin(start.heading) * busLaneXRef.current - Math.cos(start.heading) * BUS_ROUTE_WHEELBASE / 2,
+        start.point.z - Math.cos(start.heading) * BUS_ROUTE_WHEELBASE / 2,
       );
       bus.rotation.set(0, start.heading, 0);
       busSteerRef.current = 0;
@@ -5498,7 +5500,7 @@ function WorldScene({
         }
       }
       if (!longest || longestLength < 20) return false;
-      applyStartBusRide(longest.points, []);
+      applyStartBusRide(layDriveLine(longest.points, roads, inferDrivingSide(roads) ?? 'right'), []);
       return busLifecycleRef.current.phase !== 'hidden';
     };
 
@@ -6434,17 +6436,17 @@ function WorldScene({
        * on the part of the path the front axle left a wheelbase ago, so the tail cuts
        * inside the turn exactly as a long vehicle's does.
        *
-       * The routed path runs down the centreline of each road, which would put an
-       * 11-metre bus straddling both lanes, so each axle is offset to its own side using
-       * the path's heading where that axle sits. Applying the offset here rather than
-       * baking it into the path keeps the geometry the ride profile measured — and the
-       * arrival test — as the path itself.
+       * The path is the bus's own lane already (busDriveLine.ts). Behind its start it
+       * carries on straight back, where the rear axle stands as the bus pulls away: held at
+       * the start instead, it threw the body half a wheelbase forward on the first tick and
+       * then let it creep at half speed until the axles were a wheelbase apart.
        */
       const axlePoint = (traveled: number) => {
         const sample = sampleRide(busPath!, Math.max(0, traveled));
+        const behind = Math.min(0, traveled);
         return {
-          x: sample.point.x + Math.cos(sample.heading) * busLaneXRef.current,
-          z: sample.point.z - Math.sin(sample.heading) * busLaneXRef.current,
+          x: sample.point.x + Math.sin(sample.heading) * behind,
+          z: sample.point.z + Math.cos(sample.heading) * behind,
           heading: sample.heading,
         };
       };
@@ -6455,8 +6457,8 @@ function WorldScene({
       bus!.position.set((front.x + rear.x) / 2, 0, (front.z + rear.z) / 2);
 
       const axleSpan = Math.hypot(front.x - rear.x, front.z - rear.z);
-      // Pulling away, both axle samples clamp to the start of the path and there is no
-      // line between them to take a heading from; hold the one the bus already has.
+      // A route that is a single point has no line between its axles to take a heading
+      // from; hold the one the bus already has.
       const chassisHeading = axleSpan > 0.5
         ? Math.atan2(front.x - rear.x, front.z - rear.z)
         : bus!.rotation.y;
@@ -8474,7 +8476,7 @@ function WorldScene({
           rig: framedRig,
           // Only the bus knows where it is going; anything else is planted straight ahead.
           route: cameraSubject.kind === 'bus' ? busRouteAhead : null,
-          laneOffset: busLaneXRef.current,
+          kerbSide: busKerbSideRef.current,
           groundHeightAt,
           isWater: isWaterAt,
           cast: castBuildings,

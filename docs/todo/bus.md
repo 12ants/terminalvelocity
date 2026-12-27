@@ -15,9 +15,8 @@ a `logs/` entry.
 - Since `BUS_SCALE` (2026-11-01) the rider's collider radius in the saloon is the
   character's own in the bus's frame, so 12 % wider in the world than the body; the
   seated pose's offsets into the cushion are scaled with the seat. Neither has been seen to
-  matter. `BUS.laneOffset` (1.9 m) was not widened for the bigger body, and the routing's
-  minimum turn radius check (`BUS_DIMENSIONS.minTurnRadius`) is the sheet's, not the
-  scaled bus's.
+  matter. The routing's minimum turn radius check (`BUS_DIMENSIONS.minTurnRadius`) is the
+  sheet's, not the scaled bus's.
 - On phones the bus's RUN touch button covers part of the action hint.
 - ~~Only E · TALK TO DRIVER shows in zen mode.~~ Decided 2026-10-25: every hint shows in
   zen mode except PRESS B TO GET OFF, which stays up all ride and is the key legend in all
