@@ -34,10 +34,25 @@ describe('the page a start link opens on', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const open = vi.fn();
     render(<StartLinkPage link={{ kind: 'place', name: 'tokyo' }} open={open} />);
-    const again = await screen.findByRole('button', { name: 'Try again' });
+    const again = await screen.findByRole('button', { name: 'Try again' }, { timeout: 4_000 });
     fetchImpl.mockImplementation(answer([{ lat: '35.68', lon: '139.76' }]));
     fireEvent.click(again);
     await waitFor(() => expect(open).toHaveBeenCalledOnce());
+  });
+
+  it('starts where the player is, and asks for leave when that was refused', async () => {
+    const getCurrentPosition = vi.fn((_ok: PositionCallback, no: PositionErrorCallback) => no({ code: 1 } as GeolocationPositionError));
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, { geolocation: { getCurrentPosition } }));
+    const open = vi.fn();
+    render(<StartLinkPage link={{ kind: 'me' }} open={open} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Allow location for this site');
+    // Without a fix from the satellites, the network's guess will do.
+    getCurrentPosition
+      .mockImplementationOnce((_ok, no) => no({ code: 3 } as GeolocationPositionError))
+      .mockImplementationOnce((ok) => ok({ coords: { longitude: 18.07, latitude: 59.32 } } as GeolocationPosition));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith('/'));
+    expect(readResume(localStorage)?.place).toEqual({ lng: 18.07, lat: 59.32 });
   });
 
   it('leaves the speed test to run, with the title to go back to', async () => {

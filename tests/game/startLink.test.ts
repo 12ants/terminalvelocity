@@ -14,6 +14,7 @@ describe('a link that starts the game', () => {
     expect(readStartLink('/new', '/')).toEqual({ kind: 'new' });
     expect(readStartLink('/New/', '/')).toEqual({ kind: 'new' });
     expect(readStartLink('/test', '/')).toEqual({ kind: 'test' });
+    expect(readStartLink('/me', '/')).toEqual({ kind: 'me' });
     expect(readStartLink('/tokyo', '/')).toEqual({ kind: 'place', name: 'tokyo' });
     expect(readStartLink('/New%20York', '/')).toEqual({ kind: 'place', name: 'New York' });
     expect(readStartLink('/new+york', '/')).toEqual({ kind: 'place', name: 'new york' });
@@ -52,7 +53,11 @@ describe('a link that starts the game', () => {
     const { rewrites } = JSON.parse(readFileSync(resolve(__dirname, '../../vercel.json'), 'utf8')) as {
       rewrites: Array<{ source: string; destination: string }>;
     };
-    expect(rewrites).toEqual([{ source: '/:start([^/.]+)', destination: '/index.html' }]);
+    // One each: the first does not take a link that ends in a slash.
+    expect(rewrites).toEqual([
+      { source: '/:start([^/.]+)', destination: '/index.html' },
+      { source: '/:start([^/.]+)/', destination: '/index.html' },
+    ]);
   });
 });
 
@@ -74,8 +79,9 @@ describe('looking a place up', () => {
   it('tells a place that is not there from a search that failed', async () => {
     answer([]);
     expect(await lookUpPlace('zzqqxx', signal)).toBeNull();
-    answer({}, 503);
+    const failing = answer({}, 503);
     await expect(lookUpPlace('tokyo', signal)).rejects.toThrow('503');
+    expect(failing).toHaveBeenCalledTimes(2);
     answer([{ lat: 'x' }]);
     await expect(lookUpPlace('tokyo', signal)).rejects.toThrow();
   });

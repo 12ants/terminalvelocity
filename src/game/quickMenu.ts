@@ -28,6 +28,7 @@ export const QUICK_MENU = [
   { id: 'lookfor', label: 'Look for', icon: 'pin', shortcut: 'J' },
   { id: 'bus', label: 'Bus route', short: 'Bus', icon: 'bus', shortcut: 'B' },
   { id: 'random', label: 'Random place', short: 'Random', icon: 'dice' },
+  { id: 'mylocation', label: 'Travel to my location', short: 'My location', icon: 'locate' },
   { id: 'vehicles', label: 'Vehicles', icon: 'car', shortcut: 'N' },
   { id: 'character', label: 'Character', icon: 'player' },
   { id: 'inventory', label: 'Inventory', icon: 'backpack', shortcut: 'I' },
