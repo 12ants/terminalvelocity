@@ -4036,7 +4036,7 @@ describe('Three.js world geometry', () => {
       world.setAnchor(300, 0);
       world.updateStreetDetail({ incremental: true });
       world.pump(0);
-      world.extinguishProp(target.id!);
+      world.propKnockedOver(target.id!);
 
       // Live street immediately drops it from rig candidates and zeroes its bulb aLit.
       expect(world.getStreetLamps().some((lamp) => lamp.id === target.id)).toBe(false);
@@ -4053,6 +4053,18 @@ describe('Three.js world geometry', () => {
         return null;
       };
       expect(litAt(target)).toBe(0);
+      /** How dark the patch at a lamp's foot is, over the strongest there is. */
+      const shadeAt = (lamp: { x: number; z: number }) => {
+        const mesh = scene.getObjectByName('world:foot-shade') as THREE.Mesh;
+        const position = mesh.geometry.getAttribute('position');
+        const shade = mesh.geometry.getAttribute('aShade');
+        const strengths = Array.from({ length: position.count }, (_, index) => index)
+          .filter((index) => Math.hypot(mesh.position.x + position.getX(index) - lamp.x, mesh.position.z + position.getZ(index) - lamp.z) < 1)
+          .map((index) => shade.getY(index));
+        return Math.max(...strengths);
+      };
+      expect(shadeAt(target)).toBe(0);
+      expect(shadeAt(lamps[1])).toBeGreaterThan(0);
 
       // Once the staged rebuild commits (and back at origin), the broken lamp stays dark.
       while (world.pump(1_000)) { /* finish staged street */ }
@@ -4060,6 +4072,7 @@ describe('Three.js world geometry', () => {
       world.updateStreetDetail();
       expect(world.getStreetLamps().some((lamp) => lamp.id === target.id)).toBe(false);
       expect(litAt(target)).toBe(0);
+      expect(shadeAt(target)).toBe(0);
     });
 
     it('builds a first world\'s street layer before it goes in, having none to keep up', () => {
