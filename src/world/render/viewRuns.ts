@@ -13,7 +13,8 @@
  * The order is the mesh's own, which coplanar triangles are painted over each other by.
  *
  * What stands in rows of one model (lamp posts, signals, piers, bins) goes the same way, an
- * instance for a run: those in view are drawn, off a copy with them first.
+ * instance for a run: those in view are drawn, off a copy with them first. Props past their own
+ * edge (applyPropFade) are neither drawn nor cast: the dither leaves no pixel of them.
  *
  * And what is thinner than a part of a pixel is left out (ViewDetail): of the triangles in
  * view in the middle of Stockholm two in three were over 200 m off, most of them lines of paint
@@ -28,6 +29,7 @@
  */
 import * as THREE from 'three';
 import { coarsen, loadSimplify, type CoarseDetail, type Simplify } from './coarseRuns';
+import type { LodFadeUniforms } from './lodFade';
 import type { ViewWatch } from './viewWatch';
 
 /** Triangles in a run. Fewer hug the view closer and take longer to go through: at 32 a frame
@@ -37,6 +39,10 @@ const RUN_TRIANGLES = 16;
 const LEAST_TRIANGLES = 400;
 /** As are fewer triangles than this in all the instances of one. */
 const LEAST_INSTANCED = 600;
+/** Metres the player walks before what stands past a prop's edge (applyPropFade) is told
+ * apart again. As short as it is for the shadows: what is this much past the edge still
+ * throws one. */
+const EDGE_MOVE = 4;
 /** Triangles measured a frame, of the meshes there are since: a whole tile of them in one
  * was ten milliseconds of a phone's frame. */
 const MEASURED_PER_FRAME = 3_000;
@@ -127,7 +133,21 @@ interface Sorted {
   given: number;
   view: number;
   count: number;
+  /** Those that throw a shadow: all, or behind an edge those within it, in view or not. */
+  casting: number;
+  /** Where the edge was: x, z, radius. */
+  edge: THREE.Vector3;
 }
+
+const edgeOf = (mesh: THREE.Mesh): LodFadeUniforms | null => {
+  const edge = mesh.userData.lodEdge as LodFadeUniforms | undefined;
+  return edge && edge.uLodRadius.value >= 0 ? edge : null;
+};
+
+/** Whether anything within `reach` of (x, z) may come inside `edge` before the player has
+ * walked EDGE_MOVE. */
+const isInside = (edge: LodFadeUniforms, x: number, z: number, reach: number): boolean =>
+  Math.hypot(x - edge.uLodCenter.value.x, z - edge.uLodCenter.value.y) - reach < edge.uLodRadius.value + EDGE_MOVE;
 
 const isMeasured = (cut: Cut | undefined): boolean => !!cut && cut.boxed === cut.corners.length;
 
@@ -142,7 +162,7 @@ function isPlainInstanced(mesh: THREE.InstancedMesh): boolean {
   const { geometry, instanceMatrix } = mesh;
   const position = geometry.attributes.position as THREE.BufferAttribute | undefined;
   if (!position || instanceMatrix.usage !== THREE.StaticDrawUsage || mesh.morphTexture || !mesh.matrixWorld.equals(IDENTITY)
-    || ((geometry.index ?? position).count / 3) * instanceMatrix.count < LEAST_INSTANCED || !castsPlainly(mesh)) return false;
+    || ((geometry.index ?? position).count / 3) * instanceMatrix.count < (mesh.userData.lodEdge ? 0 : LEAST_INSTANCED) || !castsPlainly(mesh)) return false;
   return Object.values(geometry.attributes).every((attribute) => !(attribute as Partial<THREE.InterleavedBufferAttribute>).isInterleavedBufferAttribute);
 }
 
@@ -403,7 +423,7 @@ function sortedOf(mesh: THREE.InstancedMesh): Sorted {
     geometry.setIndex(whole.index);
     whole.addEventListener('dispose', () => geometry.dispose());
   }
-  return { geometry, whole, pairs, matrices, colors, versions: -1, given: -1, view: -1, count: 0 };
+  return { geometry, whole, pairs, matrices, colors, versions: -1, given: -1, view: -1, count: 0, casting: 0, edge: new THREE.Vector3() };
 }
 
 /** Whether `sorted` is still of what `mesh` is drawn from: it may have been given longer
@@ -418,25 +438,34 @@ function sortInstances(mesh: THREE.InstancedMesh, sorted: Sorted, watch: ViewWat
   const { geometry, count } = mesh;
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
   const { center, radius } = geometry.boundingSphere!;
+  const edge = edgeOf(mesh);
+  if (edge) sorted.edge.set(edge.uLodCenter.value.x, edge.uLodCenter.value.y, edge.uLodRadius.value);
   let first = 0;
   let last = count;
-  for (let index = 0; index < count; index += 1) {
-    _instance.fromArray(mesh.instanceMatrix.array, index * 16);
-    _center.copy(center).applyMatrix4(_instance);
-    const reach = radius * _instance.getMaxScaleOnAxis();
-    const place = watch.sees(_center.x, _center.y, _center.z, reach, reach, reach) ? first++ : --last;
+  _unseen.length = 0;
+  const put = (index: number, place: number) => {
     for (const { from, to } of sorted.pairs) {
       const { itemSize } = from;
       for (let word = 0; word < itemSize; word += 1) to.array[place * itemSize + word] = from.array[index * itemSize + word];
     }
+  };
+  for (let index = 0; index < count; index += 1) {
+    _instance.fromArray(mesh.instanceMatrix.array, index * 16);
+    _center.copy(center).applyMatrix4(_instance);
+    const reach = radius * _instance.getMaxScaleOnAxis();
+    if (edge && !isInside(edge, _center.x, _center.z, reach)) put(index, --last);
+    else if (watch.sees(_center.x, _center.y, _center.z, reach, reach, reach)) put(index, first++);
+    else _unseen.push(index);
   }
+  _unseen.forEach((index, behind) => put(index, first + behind));
   sorted.count = first;
+  sorted.casting = last;
   sorted.given = count;
   for (const { to } of sorted.pairs) {
     to.clearUpdateRanges();
     // The rest of them are only for the shadow map.
-    to.addUpdateRange(0, (mesh.castShadow ? count : first) * to.itemSize);
-    if (mesh.castShadow || first) to.needsUpdate = true;
+    to.addUpdateRange(0, (mesh.castShadow ? last : first) * to.itemSize);
+    if (mesh.castShadow ? last : first) to.needsUpdate = true;
   }
 }
 
@@ -446,6 +475,8 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
   let meshes: THREE.Mesh[] = [];
   let unmeasured: THREE.Mesh[] = [];
   let rows: THREE.InstancedMesh[] = [];
+  /** The other meshes with an edge: drawn whole, or past it not at all. */
+  let edged: THREE.Mesh[] = [];
   /** Those measured whose far version is still to be made, and what makes it: not asked for
    * yet, or null while it loads and where it does not run. */
   let uncoarse: THREE.Mesh[] = [];
@@ -453,6 +484,7 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
   const sorts = new WeakMap<THREE.InstancedMesh, Sorted>();
   let framesSince = FIND_FRAMES;
   /** What this render has changed, to be put back. */
+  const hidden: Array<{ mesh: THREE.Mesh; layers: number }> = [];
   const swapped: Array<{ mesh: THREE.Mesh; whole: THREE.BufferGeometry; layers: number }> = [];
   const swappedRows: Array<{ mesh: THREE.InstancedMesh; whole: THREE.BufferGeometry; matrices: THREE.InstancedBufferAttribute; colors: THREE.InstancedBufferAttribute | null; count: number; layers: number }> = [];
 
@@ -460,12 +492,14 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
     meshes = [];
     unmeasured = [];
     rows = [];
+    edged = [];
     uncoarse = [];
     const walk = (object: THREE.Object3D) => {
       const mesh = object as THREE.Mesh;
       if ((object as Partial<THREE.InstancedMesh>).isInstancedMesh) {
         if (isPlainInstanced(object as THREE.InstancedMesh)) rows.push(object as THREE.InstancedMesh);
       } else if (mesh.isMesh) {
+        if (mesh.userData.lodEdge) edged.push(mesh);
         if (!isPlain(mesh)) return walkOn(object);
         const cut = cuts.get(mesh.geometry);
         (isMeasured(cut) ? meshes : unmeasured).push(mesh);
@@ -483,6 +517,8 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
   };
 
   const after = () => {
+    for (const { mesh, layers } of hidden) mesh.layers.mask = layers;
+    hidden.length = 0;
     for (const { mesh, whole, layers } of swapped) {
       mesh.geometry = whole;
       mesh.layers.mask = layers;
@@ -546,18 +582,31 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
         // Not a draw of nothing: unless it still has a shadow to throw.
         if (!cut.count && !mesh.castShadow) mesh.layers.mask = 0;
       }
+      for (const mesh of edged) {
+        const edge = edgeOf(mesh);
+        if (!edge) continue;
+        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+        const { center, radius } = mesh.geometry.boundingSphere!;
+        _center.copy(center).applyMatrix4(mesh.matrixWorld);
+        if (isInside(edge, _center.x, _center.z, radius)) continue;
+        hidden.push({ mesh, layers: mesh.layers.mask });
+        mesh.layers.mask = 0;
+      }
       for (const mesh of rows) {
         if (!mesh.visible || !mesh.count) continue;
         let sorted = sorts.get(mesh);
         if (!sorted || !isOf(sorted, mesh)) sorts.set(mesh, sorted = sortedOf(mesh));
         const versions = versionsOf(sorted);
-        if (due(sorted.view) || sorted.given !== mesh.count || sorted.versions !== versions) {
+        const edge = edgeOf(mesh);
+        const crossed = !!edge && (edge.uLodRadius.value !== sorted.edge.z
+          || Math.hypot(edge.uLodCenter.value.x - sorted.edge.x, edge.uLodCenter.value.y - sorted.edge.y) > EDGE_MOVE);
+        if (crossed || due(sorted.view) || sorted.given !== mesh.count || sorted.versions !== versions) {
           sortInstances(mesh, sorted, watch);
           sorted.view = view;
           sorted.versions = versions;
-          written += (mesh.castShadow ? sorted.given : sorted.count) * sorted.pairs.reduce((sum, { to }) => sum + to.itemSize * 4, 0);
+          written += (mesh.castShadow ? sorted.casting : sorted.count) * sorted.pairs.reduce((sum, { to }) => sum + to.itemSize * 4, 0);
         }
-        if (mesh.castShadow && !hooked.has(mesh)) castAll(mesh, () => (mesh.instanceMatrix === sorts.get(mesh)?.matrices ? sorts.get(mesh)!.given : mesh.count));
+        if (mesh.castShadow && !hooked.has(mesh)) castAll(mesh, () => (mesh.instanceMatrix === sorts.get(mesh)?.matrices ? sorts.get(mesh)!.casting : mesh.count));
         // Three works it out of the instances counted, which are about to be those in view.
         if (!mesh.boundingSphere) mesh.computeBoundingSphere();
         swappedRows.push({ mesh, whole: mesh.geometry, matrices: mesh.instanceMatrix, colors: mesh.instanceColor, count: mesh.count, layers: mesh.layers.mask });
@@ -565,7 +614,7 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
         mesh.instanceMatrix = sorted.matrices;
         mesh.instanceColor = sorted.colors;
         mesh.count = sorted.count;
-        if (!sorted.count && !mesh.castShadow) mesh.layers.mask = 0;
+        if (!sorted.count && !(mesh.castShadow && sorted.casting)) mesh.layers.mask = 0;
       }
     },
     after,
@@ -575,3 +624,5 @@ export function createViewRuns(load: () => Promise<Simplify | null> = loadSimpli
 const IDENTITY = new THREE.Matrix4();
 const _instance = new THREE.Matrix4();
 const _center = new THREE.Vector3();
+/** The instances out of view that still throw a shadow, while a row is sorted. */
+const _unseen: number[] = [];

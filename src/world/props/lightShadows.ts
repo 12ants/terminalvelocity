@@ -23,6 +23,7 @@ import { lampLensPosition, type LampPlacement } from './streetLights';
 import { SILHOUETTE_TILE, type BodySilhouettes, type SilhouetteRenderer } from './bodySilhouettes';
 import { LAMP_HALO_RENDER_ORDER } from './lampHalos';
 import { NO_SIGN_LIGHT_HEIGHT, type NoSignPlacement } from './noSigns';
+import { flickerSpecForPosition, lightLevel, signFlicker, type FlickerSpec } from '@/world/render/lightFlicker';
 import { withGroundSurfacePull } from '@/world/render/depthBias';
 import { SIGNAL_SPILL_RADIUS, signalLightPosition, type TrafficSignal } from '@/world/roads/trafficLights';
 
@@ -66,6 +67,8 @@ export interface LightShadowSource {
   /** Its real light (lampLightRig.ts) is too faint beside its pool to be seen shading it, so
    * its shadow is drawn here even where the real lights cast theirs. */
   poolOnly?: boolean;
+  /** Its flicker: a shadow is no darker than the light it is taken out of. Steady without. */
+  flicker?: FlickerSpec;
 }
 
 /** Whatever stands in the light and should throw a shadow of it. */
@@ -119,6 +122,7 @@ export function lampShadowSources(lamps: readonly LampPlacement[]): LightShadowS
       poolZ: lamp.z + Math.cos(lamp.facing) * LAMP_POOL_SHAPE[lamp.style].reach,
       radius: LAMP_POOL_SHAPE[lamp.style].along,
       poolOnly: true,
+      flicker: flickerSpecForPosition(lamp.x, lamp.z, 'street_light'),
     };
   });
 }
@@ -133,6 +137,7 @@ export function signShadowSources(signs: readonly NoSignPlacement[]): LightShado
     poolX: sign.x,
     poolZ: sign.z,
     radius: NO_SIGN_SPILL_RADIUS,
+    flicker: signFlicker(sign),
   }));
 }
 
@@ -272,6 +277,8 @@ export interface LightShadowBatch {
   group: THREE.Group;
   /** `nightFactor` (0..1): the lights are on, and so shadows, at the lamps' own strike. */
   setNight(nightFactor: number): void;
+  /** The clock the lights flicker by. Shows from the next setCaster. */
+  setTime(timeSeconds: number): void;
   /** Where the one thing that throws shadows stands now, or null for nothing. Cheap every
    * frame: it scans the lights once and draws the strongest few. */
   setCaster(caster: LightShadowCaster | null): void;
@@ -394,7 +401,7 @@ export function createLightShadows(
   const group = new THREE.Group();
   group.name = 'world:light-shadows';
   if (!sources.length) {
-    return { group, setNight: () => {}, setCaster: () => {}, drawOutlines: () => {}, setDisabled: () => {} };
+    return { group, setNight: () => {}, setTime: () => {}, setCaster: () => {}, drawOutlines: () => {}, setDisabled: () => {} };
   }
 
   const decals = Array.from({ length: MAX_LIGHT_SHADOWS }, (_, index) => createDecal(group, index, silhouettes));
@@ -403,6 +410,7 @@ export function createLightShadows(
   const centre = new THREE.Vector3();
   const toWorld = new THREE.Matrix4();
   let strike = 0;
+  let now = 0;
   let caster: LightShadowCaster | null = null;
   let outlines = 0;
   const disabled = new Set<string>();
@@ -415,7 +423,9 @@ export function createLightShadows(
         if (caster.poolOnly && !source.poolOnly) continue;
         if (Math.abs(source.poolX - caster.x) > source.radius || Math.abs(source.poolZ - caster.z) > source.radius) continue;
         const shadow = lightShadow(source, caster);
-        if (shadow) found.push({ source, shadow });
+        if (!shadow) continue;
+        if (source.flicker) shadow.strength *= lightLevel(source.flicker, now);
+        if (shadow.strength > 0) found.push({ source, shadow });
       }
       found.sort((a, b) => b.shadow.strength - a.shadow.strength);
     }
@@ -455,6 +465,9 @@ export function createLightShadows(
     setNight(nightFactor) {
       strike = lampStrike(nightFactor);
       apply();
+    },
+    setTime(timeSeconds) {
+      now = timeSeconds;
     },
     setCaster(next) {
       caster = next;

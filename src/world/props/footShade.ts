@@ -199,10 +199,10 @@ export function createFootShadeMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Has the patches gone by where the props themselves are, `propDistance` metres off: beyond
- * it a patch would lie there with nothing standing on it. */
-export function setFootShadeReach(material: THREE.ShaderMaterial, propDistance: number): void {
-  material.uniforms.uReach.value = Math.min(FURTHEST, propDistance);
+/** Has the patches gone by where the smallest props are, `furnitureDistance` metres off:
+ * beyond it a patch would lie there with nothing standing on it. */
+export function setFootShadeReach(material: THREE.ShaderMaterial, furnitureDistance: number): void {
+  material.uniforms.uReach.value = Math.min(FURTHEST, furnitureDistance);
 }
 
 export interface FootShade {

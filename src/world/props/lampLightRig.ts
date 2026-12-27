@@ -35,7 +35,7 @@ import { SILHOUETTE_LAYER } from './bodySilhouettes';
 import { LAMP_POOL_SHAPE } from './lampLightMap';
 import { NO_SIGN_LIGHT_HEIGHT, NO_SIGN_SHAPE, type NoSignPlacement } from './noSigns';
 import { lampLensPosition, type LampPlacement } from './streetLights';
-import { evaluateLightFlicker, flickerSpecForPosition, flickerSpecForSeed } from '@/world/render/lightFlicker';
+import { flickerSpecForPosition, lightLevel, signFlicker } from '@/world/render/lightFlicker';
 import { signalLightAim, signalLightColor, signalLightPosition, type TrafficSignal } from '@/world/roads/trafficLights';
 
 /** The layer the lamp lights' shadow cameras draw. Bodies that move enable it beside the
@@ -264,13 +264,8 @@ export function createLampLightRig(count = REAL_LAMP_LIGHTS): LampLightRig {
         }
         let flicker = 1;
         if (timeSeconds !== undefined) {
-          if (lamp) {
-            const spec = flickerSpecForPosition(lamp.x, lamp.z, 'street_light');
-            flicker = evaluateLightFlicker(timeSeconds, spec.seed, spec.tier);
-          } else if (board) {
-            const spec = flickerSpecForSeed(board.seed, 'ad_sign');
-            flicker = evaluateLightFlicker(timeSeconds, spec.seed, spec.tier);
-          }
+          if (lamp) flicker = lightLevel(flickerSpecForPosition(lamp.x, lamp.z, 'street_light'), timeSeconds);
+          else if (board) flicker = lightLevel(signFlicker(board), timeSeconds);
         }
         light.intensity = pick ? (board ? BOARD_LIGHT_INTENSITY : LAMP_LIGHT_INTENSITY) * nightFactor * pick.weight * flicker : 0;
         const source = lamp ?? board;

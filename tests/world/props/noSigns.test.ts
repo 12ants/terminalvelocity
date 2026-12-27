@@ -162,7 +162,12 @@ describe('createNoSigns', () => {
     ]);
     const faces = batch.group.getObjectByName('world:no-signs:faces') as THREE.InstancedMesh;
     const glow = batch.group.getObjectByName('world:no-signs:glow') as THREE.InstancedMesh;
-    batch.setLit(0, false);
+    // Half way out it shows just that, whatever its own flicker.
+    batch.setLevel(0, 0.5);
+    expect(Array.from(faces.geometry.getAttribute('aLit').array)).toEqual([0.5, 0.5, 1, 1]);
+    expect(faces.geometry.getAttribute('aFlicker').getY(0)).toBe(0);
+    expect(glow.geometry.getAttribute('aFlicker').getY(0)).toBe(0);
+    batch.setLevel(0, 0);
     expect(Array.from(faces.geometry.getAttribute('aLit').array)).toEqual([0, 0, 1, 1]);
     expect(Array.from(glow.geometry.getAttribute('aLit').array)).toEqual([0, 1]);
   });

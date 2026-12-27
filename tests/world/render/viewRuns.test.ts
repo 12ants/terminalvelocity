@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 
+import { applyPropFade, createLodFadeUniforms, setLodFade } from '@/world/render/lodFade';
 import { createViewRuns } from '@/world/render/viewRuns';
 import { createViewWatch, VIEW_MOVE } from '@/world/render/viewWatch';
 
@@ -292,6 +293,36 @@ describe('the instances in view', () => {
     lit.needsUpdate = true;
     runs.before([mesh], watch, view);
     expect(told(mesh)).toEqual([[50, 50, 0], [100, 100, 100]]);
+    runs.after();
+  });
+
+  it('neither draws nor casts what stands past its own edge, and follows the player there', () => {
+    const mesh = posts([-300, -95, 50, 150]);
+    const work = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    work.position.set(150, 0, 0);
+    const group = new THREE.Group().add(mesh, work);
+    group.updateMatrixWorld();
+    const edge = createLodFadeUniforms();
+    setLodFade(edge, 0, 0, 100);
+    applyPropFade(group, edge);
+    const runs = createViewRuns();
+    const watch = createViewWatch();
+    const view = watch.look(cameraAt(0), 400);
+    runs.before([group], watch, view);
+    expect(told(mesh)).toEqual([[50, 50, 50]]);
+    expect(work.layers.mask).toBe(0);
+    shadow(mesh, 'onBeforeShadow');
+    // The one behind the camera throws its shadow into view; those past the edge do not.
+    expect(told(mesh).map(([x]) => x)).toEqual([-95, 50]);
+    shadow(mesh, 'onAfterShadow');
+    runs.after();
+    expect([mesh.count, work.layers.mask]).toEqual([4, 1]);
+
+    // In the same view, once the player has walked up to them.
+    setLodFade(edge, 50, 0, 100);
+    runs.before([group], watch, view);
+    expect(told(mesh).map(([x]) => x)).toEqual([50, 150]);
+    expect(work.layers.mask).toBe(1);
     runs.after();
   });
 

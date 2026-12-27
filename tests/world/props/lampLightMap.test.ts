@@ -13,12 +13,14 @@ import {
   lampPoolFalloff,
   lampStrike,
   neonSpillSources,
+  POOL_FLICKER_REACH,
   shelterLightSources,
   splatLampLight,
   splatLampLightJob,
   streetLampSources,
   type LampLightSource,
 } from '@/world/props/lampLightMap';
+import { evaluateLightFlicker, MEAN_LIGHT, type FlickerSpec } from '@/world/render/lightFlicker';
 import { generateStreetLights } from '@/world/props/streetLights';
 
 const warm = (x: number, z: number, extra: Partial<LampLightSource> = {}): LampLightSource => ({
@@ -285,5 +287,41 @@ describe('createLampLightBinding', () => {
     expect(Array.from(map.data)).toEqual(Array.from(onlyB.data));
     expect(map.coverageRadius).toBe(80);
     expect(binding.rect.w).toBe(80);
+  });
+
+  const failing: FlickerSpec = { seed: 0.37, tier: 3 };
+  const peak = (map: ReturnType<typeof splatLampLight>, x: number, z: number) => map.data[texelAt(map, x, z).index];
+
+  it('has a pool follow its own fixture, as a fresh splat of that much light would have it', () => {
+    const rect = lampLightRect({ x: 0, z: 0 }, 80);
+    const steady = warm(10, 0, { y: 2 });
+    const map = splatLampLight([warm(0, 0, { y: 12, flicker: failing }), steady], rect, 80);
+    const binding = createLampLightBinding(map);
+    const seen = new Set<number>();
+    for (let look = 0; look < 160; look += 1) {
+      const time = (look + 0.5) / 20;
+      binding.flicker(time, 0, 0);
+      const level = map.levels[0];
+      expect(Math.abs(level - evaluateLightFlicker(time, failing.seed, failing.tier))).toBeLessThanOrEqual(0.11);
+      const fresh = splatLampLight([warm(0, 0, { y: 12, r: level, g: 0.7 * level, b: 0.35 * level }), steady], rect, 80);
+      expect(Buffer.compare(Buffer.from(map.data), Buffer.from(fresh.data))).toBe(0);
+      seen.add(peak(map, 0, 0));
+    }
+    expect(Math.max(...seen)).toBeGreaterThan(Math.min(...seen) * 2);
+  });
+
+  it('leaves steady pools alone, and keeps far ones at the average of their fixture', () => {
+    const far = POOL_FLICKER_REACH + 30;
+    const map = splatLampLight([warm(0, 0, { flicker: { seed: 0.2, tier: 0 } }), warm(far, 0, { flicker: failing })], lampLightRect({ x: 0, z: 0 }, 200), 200);
+    const binding = createLampLightBinding(map);
+    const { version } = binding.texture;
+    for (let time = 0; time < 5; time += 0.05) binding.flicker(time, 0, 0);
+    expect(binding.texture.version).toBe(version);
+    expect(map.levels[1]).toBeCloseTo(MEAN_LIGHT[3]);
+    // Walked up to, it flickers; left behind, it goes back.
+    for (let time = 5; time < 8; time += 0.05) binding.flicker(time, far, 0);
+    expect(binding.texture.version).toBeGreaterThan(version);
+    binding.flicker(9, 0, 0);
+    expect(map.levels[1]).toBeCloseTo(MEAN_LIGHT[3]);
   });
 });
