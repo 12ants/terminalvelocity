@@ -23,7 +23,7 @@ by day, 17 were its corners alone. The browser held up to 925 MB.
   after 15 s with headroom, and after a minute to a level that has been too slow, doubling up to
   eight. With automatic quality off it now steps in under 22 frames a second, was 14, and goes back
   above 28, so a game that the pacer holds at 20 is lowered until it can be held at 30.
-- **Shorter view**: `RETRO_SKYLINE_DISTANCE` 450 to 380 m, `RETRO_BUILDING_DISTANCE` 400 to 350.
+- **Shorter view**: `RETRO_SKYLINE_DISTANCE` 450 to 380 m, `RETRO_BUILDING_DISTANCE` 400 to 375.
   The fog, and what it hides of the ground and roads, follows.
 - **Sky** (`render/sky.ts`): a box for the sphere, which gives each pixel the same direction; no
   stars or moon worked out by day; below eye level only the fog's colour.

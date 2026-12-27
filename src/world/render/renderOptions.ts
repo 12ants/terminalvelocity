@@ -455,7 +455,7 @@ export function groundCellSizeFor(options: Pick<RenderOptions, 'groundDetail' | 
  * furniture and near buildings of the console's short sight line. The skyline beyond it
  * reaches RETRO_SKYLINE_DISTANCE, and this has to stay short of it, or the fog would move with
  * the render budget. */
-export const RETRO_BUILDING_DISTANCE = 350;
+export const RETRO_BUILDING_DISTANCE = 375;
 /** How far buildings are drawn at all with the PS2 look on. Short of the plain look's,
  * under its thicker fog, but far past the street detail: the city reads as far as its
  * roads do rather than stopping a few blocks out while the street lights carry on.
