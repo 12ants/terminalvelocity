@@ -51,6 +51,6 @@ Draws a frame, before and after, standing still under software WebGL: Medborgarp
 and were about level at the second (39.6 and 40.8). Frame time on a phone is not measured.
 
 ```
-pnpm check                          # 0 errors, 448 files, 4993 tests passed, 3 skipped
+pnpm check                          # 0 errors, 449 files, 5002 tests passed, 3 skipped
 playwright test --grep @lean        # 12 passed
 ```
