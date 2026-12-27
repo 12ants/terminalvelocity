@@ -8,14 +8,11 @@ import { gotoWorldReady, openSettings } from './worldReady';
  */
 test('toggles the nearby-information setting', async ({ page }) => {
   await gotoWorldReady(page);
-  await page.keyboard.press('z');
   await openSettings(page, 'Screen');
   const toggle = page.getByRole('switch', { name: 'Show nearby information' });
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator('.hud-place-tags')).toBeVisible();
-  await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
   await expect(page.locator('.hud-place-tags')).toBeHidden();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.hud-place-tags')).toBeVisible();
 });

@@ -44,8 +44,8 @@ describe('user settings', () => {
   });
 
   it('keeps the chosen quick buttons, less any it has no button for', () => {
-    expect(normalizeUserSettings({}).quickMenu).toEqual(['inventory']);
-    expect(normalizeUserSettings({ quickMenu: 'map' }).quickMenu).toEqual(['inventory']);
+    expect(normalizeUserSettings({}).quickMenu).toEqual(['inventory', 'devtools']);
+    expect(normalizeUserSettings({ quickMenu: 'map' }).quickMenu).toEqual(['inventory', 'devtools']);
     // None at all is a choice, not a missing one.
     expect(normalizeUserSettings({ quickMenu: [] }).quickMenu).toEqual([]);
     expect(normalizeUserSettings({ quickMenu: ['radio', 'jetpack', 'map', 'map'] }).quickMenu).toEqual(['map', 'radio']);
@@ -69,6 +69,16 @@ describe('user settings', () => {
     const load = (stored: object) => loadUserSettings({ getItem: () => JSON.stringify(stored) });
     expect(load({ autoTimeOfDay: false, enemies: true })).toEqual({ ...DEFAULT_USER_SETTINGS, enemies: true });
     expect(load({ autoTimeOfDay: false, revision: 1 }).autoTimeOfDay).toBe(false);
+  });
+
+  it('brings the names over places and the dev tools button to their new defaults, once', () => {
+    const load = (stored: object) => loadUserSettings({ getItem: () => JSON.stringify(stored) });
+    const before = load({ showNearby: true, quickMenu: ['radio'], revision: 1 });
+    expect(before.showNearby).toBe(false);
+    expect(before.quickMenu).toEqual(['radio', 'devtools']);
+    const since = load({ showNearby: true, quickMenu: ['radio'], revision: 2 });
+    expect(since.showNearby).toBe(true);
+    expect(since.quickMenu).toEqual(['radio']);
   });
 
   it('falls back to defaults for absent, unparseable or wrongly typed values', () => {

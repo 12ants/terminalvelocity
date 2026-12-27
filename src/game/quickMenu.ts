@@ -1,7 +1,7 @@
 /**
- * The quick menu: the buttons a player can put on the screen beside the game menu's, each
- * doing one thing without the menu being opened first. Which ones show is a player setting
- * (userSettings.ts). What each does is the HUD's (App), one action for every id here, so an
+ * The menu's buttons, one list for both places they stand: all of them under the menu button
+ * while the menu is open (GameMenu.tsx), and the ones the player has picked on the screen the
+ * rest of the time (QuickMenu.tsx). Which ones show is a player setting (userSettings.ts). What each does is the HUD's (App), one action for every id here, so an
  * entry added to this list fails the type-check until it does something.
  */
 import type { IconName } from '@/ui/components/Icon';
@@ -9,6 +9,8 @@ import type { IconName } from '@/ui/components/Icon';
 interface QuickMenuEntry {
   id: string;
   label: string;
+  /** The word under the symbol in the menu, where the label is too long for it. */
+  short?: string;
   icon: IconName;
   /** The keyboard's way to the same thing. */
   shortcut?: string;
@@ -19,29 +21,32 @@ interface QuickMenuEntry {
   needsPhone?: boolean;
 }
 
-/** In the order they stand on screen, whatever order they were switched on in, so a button
- * keeps its place among the others. */
+/** In the order they stand, in the menu and on screen, so a button keeps its place among the
+ * others. Those that come and go are last: one that appears moves nothing. */
 export const QUICK_MENU = [
-  { id: 'inventory', label: 'Inventory', icon: 'backpack', shortcut: 'I' },
   { id: 'map', label: 'Map', icon: 'map' },
   { id: 'lookfor', label: 'Look for', icon: 'pin', shortcut: 'J' },
+  { id: 'bus', label: 'Bus route', short: 'Bus', icon: 'bus', shortcut: 'B' },
+  { id: 'random', label: 'Random place', short: 'Random', icon: 'dice' },
   { id: 'vehicles', label: 'Vehicles', icon: 'car', shortcut: 'N' },
+  { id: 'character', label: 'Character', icon: 'player' },
+  { id: 'inventory', label: 'Inventory', icon: 'backpack', shortcut: 'I' },
+  { id: 'camera', label: 'Change camera', short: 'Camera', icon: 'camera', shortcut: 'C' },
+  { id: 'radio', label: 'Radio', icon: 'music', shortcut: 'M' },
+  { id: 'inspect', label: 'Inspect world', short: 'Inspect', icon: 'inspect', shortcut: 'O' },
+  { id: 'multiplayer', label: 'Multiplayer', short: 'Players', icon: 'players' },
+  { id: 'saves', label: 'Save & load', short: 'Saves', icon: 'save' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
+  { id: 'devtools', label: 'Dev tools', icon: 'code' },
   { id: 'phone', label: 'Phone', icon: 'phone', shortcut: 'T', needsPhone: true },
   { id: 'flashlight', label: 'Flashlight', icon: 'flashlight', shortcut: 'F', needsPhone: true },
-  { id: 'camera', label: 'Change camera', icon: 'camera', shortcut: 'C' },
-  { id: 'radio', label: 'Radio', icon: 'music', shortcut: 'M' },
-  { id: 'headlights', label: 'Headlights', icon: 'headlights', shortcut: 'L', when: 'in a vehicle' },
   { id: 'autodrive', label: 'Auto drive', icon: 'gps', shortcut: 'U', when: 'when driving' },
-  { id: 'bus', label: 'Bus route', icon: 'bus', shortcut: 'B' },
-  { id: 'random', label: 'Random place', icon: 'dice' },
-  { id: 'inspect', label: 'Inspect world', icon: 'inspect' },
-  { id: 'settings', label: 'Settings', icon: 'settings' },
+  { id: 'headlights', label: 'Headlights', icon: 'headlights', shortcut: 'L', when: 'in a vehicle' },
 ] as const satisfies readonly QuickMenuEntry[];
 
 export type QuickMenuId = (typeof QUICK_MENU)[number]['id'];
 
-/** The backpack was a fixed button in the corner before the player had a say. */
-export const DEFAULT_QUICK_MENU: readonly QuickMenuId[] = ['inventory'];
+export const DEFAULT_QUICK_MENU: readonly QuickMenuId[] = ['inventory', 'devtools'];
 
 /** The entries with what is optional about them readable on every one. */
 export const QUICK_MENU_ENTRIES: readonly (QuickMenuEntry & { id: QuickMenuId })[] = QUICK_MENU;

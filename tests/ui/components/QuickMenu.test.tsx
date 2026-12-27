@@ -2,7 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { QUICK_MENU } from '@/game/quickMenu';
-import { QuickMenu, type QuickActions } from '@/ui/components/QuickMenu';
+import { QuickMenu } from '@/ui/components/QuickMenu';
+import type { QuickActions } from '@/ui/quickActions';
 
 function actionsWith(overrides: Partial<QuickActions>): QuickActions {
   return { ...Object.fromEntries(QUICK_MENU.map(({ id }) => [id, { onPress: vi.fn() }])), ...overrides } as QuickActions;

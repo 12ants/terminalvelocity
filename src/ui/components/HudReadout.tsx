@@ -14,7 +14,8 @@ export function HudReadout({
   status,
 }: {
   speed: number;
-  fps: number;
+  /** Null with the frame rate switched off. */
+  fps: number | null;
   qualityScale: number;
   status: RuntimeStatus;
 }) {
@@ -31,7 +32,7 @@ export function HudReadout({
       <span aria-label={`${Math.round(speed)} kilometers per hour`}>
         {Math.round(speed)}<small>km/h</small>
       </span>
-      <FrameRate fps={fps} qualityScale={qualityScale} />
+      {fps === null ? null : <FrameRate fps={fps} qualityScale={qualityScale} />}
     </div>
   );
 }

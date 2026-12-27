@@ -36,10 +36,6 @@
 .look-for-bar button + button { justify-content: center; border-left: 1px solid var(--game-ui-border); }
 .look-for-bar button:hover { background: rgba(255,255,255,.08); }
 .look-for-bar small { color: var(--game-ui-muted); font-size: 10px; }
-/* The action bar pushes the area name down, onto this. */
-@media (min-width: 761px) {
-  .hud-actions ~ .look-for-bar { top: max(96px, calc(env(safe-area-inset-top) + 84px)); }
-}
 /* On a touch screen a panel is a sheet at the foot of it, over the stick. This one is
    chosen from on the way, so it stands at the top and leaves the stick alone. */
 @media (pointer: coarse) {

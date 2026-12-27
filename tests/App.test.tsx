@@ -285,9 +285,19 @@ async function startRide() {
   fireEvent.click(await screen.findByRole('button', { name: 'Go' }));
 }
 
-/** Opens the settings from the action bar, at one of their tabs. */
+/** One of the game menu's buttons, with the menu opened first if it is not. */
+function menuButton(name: string | RegExp) {
+  if (!screen.queryByRole('navigation', { name: 'Game menu' })) fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+  return within(screen.getByRole('navigation', { name: 'Game menu' })).getByRole('button', { name });
+}
+
+/** Opens the settings from the menu, at one of their tabs. */
 function openSettings(tab: 'Game' | 'Screen' | 'Camera' | 'Graphics' | 'Look' | 'World') {
-  fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+  fireEvent.click(menuButton('Settings'));
+  openTab(tab);
+}
+
+function openTab(tab: string) {
   fireEvent.click(within(screen.getByRole('group', { name: 'Settings sections' })).getByRole('button', { name: tab }));
 }
 
@@ -317,8 +327,7 @@ function talkToDriver() {
   return screen.getByRole('dialog', { name: 'Driver' });
 }
 
-/** The HUD now boots in zen mode; call this first in any test that needs an
- * action button or the World/Dev overlays. */
+/** Brings up the whole HUD, for a test that needs the key legend. */
 function revealHud() {
   fireEvent.keyDown(window, { key: 'z' });
 }
@@ -397,14 +406,33 @@ describe('App', () => {
     }
   });
 
-  it('boots in zen mode, then Z reveals and re-hides optional HUD regions', () => {
+  it('boots with the speed and clock up, and Z reveals and hides the HUD', () => {
     render(<App />);
-    expect(screen.queryByRole('button', { name: 'World settings' })).not.toBeInTheDocument();
+    const legend = () => document.querySelector('.control-hint');
+    expect(screen.getByLabelText('Status')).toBeInTheDocument();
+    expect(screen.getByLabelText('Time of day')).toBeInTheDocument();
+    expect(legend()).toBeNull();
+    fireEvent.keyDown(window, { key: 'z' });
+    expect(screen.getByLabelText('Status')).toBeInTheDocument();
+    expect(legend()).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'z' });
+    expect(screen.queryByLabelText('Status')).not.toBeInTheDocument();
+    expect(legend()).toBeNull();
     expect(screen.getByRole('button', { name: 'Menu' })).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'z' });
-    expect(screen.getByRole('button', { name: 'World settings' })).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'z' });
-    expect(screen.queryByRole('button', { name: 'World settings' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the speed, the clock and the street name off the title and the film', () => {
+    showTitle();
+    render(<App />);
+    act(() => { captured.onArea?.('Skeppsbron'); });
+    const nothing = () => {
+      expect(screen.queryByLabelText('Status')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Time of day')).not.toBeInTheDocument();
+      expect(screen.queryByText('Skeppsbron')).not.toBeInTheDocument();
+    };
+    nothing();
+    holdFilm();
+    nothing();
   });
 
   it('opens on the title screen on Djurgården with NEW GAME first, which boards the intro in the world behind it', () => {
@@ -732,8 +760,7 @@ describe('App', () => {
     saveStaminaSave(localStorage, staminaSaveScope(START_LOCATION), { max: 175, collected: [4, 9] });
     render(<App />);
     act(() => { captured.onArea?.('Sickla'); });
-    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save & load' }));
+    fireEvent.click(menuButton('Save & load'));
     expect(screen.getByRole('button', { name: 'Load slot 2' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Save to slot 2' }));
     expect(screen.getByText('Saved just now')).toBeInTheDocument();
@@ -849,52 +876,88 @@ describe('App', () => {
     expect(screen.getByTestId('opening-mood')).toHaveClass('is-lifted');
   });
 
-  it('opens a compact game menu whose sections open one at a time', () => {
-    render(<App />);
-    const button = screen.getByRole('button', { name: 'Menu' });
-    expect(button).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(button);
-    expect(button).toHaveAttribute('aria-expanded', 'true');
-    const menu = screen.getByRole('navigation', { name: 'Game menu' });
-    // What is opened mid-ride is one press away.
-    const tiles = within(within(menu).getByRole('group', { name: 'Quick actions' })).getAllByRole('button');
-    expect(tiles.map((tile) => tile.textContent)).toEqual(['Map', 'Look for', 'Vehicles', 'Inspect']);
-    // Closed sections show only their headings.
-    expect(within(menu).queryByRole('button', { name: 'Random place' })).not.toBeInTheDocument();
-    fireEvent.click(within(menu).getByRole('button', { name: 'Travel' }));
-    expect(within(menu).getByRole('button', { name: 'Random place' })).toBeInTheDocument();
-    // Opening another closes the first.
-    fireEvent.click(within(menu).getByRole('button', { name: 'Camera' }));
-    expect(within(menu).queryByRole('button', { name: 'Random place' })).not.toBeInTheDocument();
-    fireEvent.click(within(menu).getByRole('button', { name: 'Freecam' }));
-    expect(runtime.setCameraMode).toHaveBeenLastCalledWith('freecam');
-    // The radio is at the top level.
-    expect(within(menu).getByRole('switch', { name: /^Radio/ })).toBeInTheDocument();
-  });
-
-  it('opens the garage from the menu, and puts restarting the app behind More', () => {
+  it('opens every button there is under the menu button, in place of the ones on screen', () => {
     render(<App />);
     showWorld();
-    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
-    const menu = screen.getByRole('navigation', { name: 'Game menu' });
-    expect(within(menu).queryByRole('button', { name: 'Restart app' })).not.toBeInTheDocument();
-    fireEvent.click(within(menu).getByRole('button', { name: 'More' }));
-    expect(within(menu).getByRole('button', { name: 'Restart app' })).toBeInTheDocument();
+    act(() => { captured.onMode?.('foot'); });
+    const button = screen.getByRole('button', { name: 'Menu' });
+    const quick = () => screen.queryByRole('group', { name: 'Quick menu' });
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(within(quick()!).getAllByRole('button').map((entry) => entry.getAttribute('aria-label'))).toEqual(['Inventory', 'Dev tools']);
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(quick()).toBeNull();
+    const menu = () => screen.queryByRole('navigation', { name: 'Game menu' });
+    expect(within(menu()!).getAllByRole('button').map((entry) => entry.getAttribute('aria-label'))).toEqual([
+      'Map', 'Look for', 'Bus route', 'Random place', 'Vehicles', 'Character', 'Inventory', 'Change camera, Chase',
+      'Radio', 'Inspect world', 'Multiplayer', 'Save & load', 'Settings', 'Dev tools',
+    ]);
+    // The camera can be pressed on through its modes; what is done once takes the menu away.
+    fireEvent.click(menuButton(/^Change camera/));
+    expect(runtime.setCameraMode).toHaveBeenLastCalledWith('cinematic');
+    expect(menu()).toBeInTheDocument();
+    fireEvent.click(menuButton('Random place'));
+    expect(runtime.spawnRandomPlace).toHaveBeenCalledTimes(1);
+    expect(menu()).not.toBeInTheDocument();
+    expect(quick()).toBeInTheDocument();
+  });
 
-    fireEvent.click(within(menu).getByRole('button', { name: 'Vehicles' }));
-    expect(screen.queryByRole('navigation', { name: 'Game menu' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Spawn Helicopter' }));
-    expect(runtime.spawnVehicle).toHaveBeenCalledWith('helicopter', undefined);
-    expect(screen.queryByRole('dialog', { name: 'Spawn a vehicle' })).not.toBeInTheDocument();
+  it('opens a button\'s panel in the menu\'s place, and gives the focus back to the menu button', () => {
+    render(<App />);
+    showWorld();
+    for (const [button, panel] of [
+      ['Character', 'Character'], ['Multiplayer', 'Multiplayer'], ['Save & load', 'Save & load'],
+      ['Radio', 'Radio'], ['Inventory', 'Inventory'], ['Vehicles', 'Spawn a vehicle'],
+    ]) {
+      fireEvent.click(menuButton(button));
+      expect(screen.queryByRole('navigation', { name: 'Game menu' })).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: panel })).toBeInTheDocument();
+      pressKey('Escape');
+      expect(screen.queryByRole('dialog', { name: panel })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Menu' })).toHaveFocus();
+    }
+  });
+
+  it('names what the bus and auto drive buttons would do now', () => {
+    render(<App />);
+    act(() => { captured.onMode?.('bus'); });
+    fireEvent.click(menuButton('Bus route, Get off'));
+    expect(runtime.stopBusRide).toHaveBeenCalledTimes(1);
+    act(() => { captured.onMode?.('foot'); });
+    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+    expect(screen.queryByRole('button', { name: /^Auto drive/ })).not.toBeInTheDocument();
+    act(() => {
+      captured.onVehicleKind?.('helicopter');
+      captured.onMode?.('vehicle');
+    });
+    expect(menuButton('Auto drive, Autopilot')).toHaveAttribute('aria-pressed', 'false');
+    act(() => { captured.onAutoDrive?.(true); });
+    expect(menuButton('Auto drive, Stop')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('has restarting and the speed tests in the settings, the tests not on the title', () => {
+    const { unmount } = render(<App />);
+    openSettings('Game');
+    expect(screen.getByRole('button', { name: 'Restart the game' })).toBeInTheDocument();
+    openTab('Graphics');
+    expect(screen.getByRole('button', { name: 'Start the automatic speed test' })).toBeInTheDocument();
+    unmount();
+    showTitle();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    openTab('Graphics');
+    expect(screen.queryByRole('button', { name: /speed test/ })).not.toBeInTheDocument();
   });
 
   it('switches what is on screen from the settings', () => {
     render(<App />);
-    revealHud();
     openSettings('Screen');
-    expect(screen.getByRole('switch', { name: 'Speed & clock' })).toBeChecked();
-    fireEvent.click(screen.getByRole('switch', { name: 'Action bar' }));
-    expect(screen.queryByRole('navigation', { name: 'Game actions' })).not.toBeInTheDocument();
+    const status = screen.getByRole('switch', { name: 'Speed & clock' });
+    expect(status).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Places & speech' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Show nearby information' })).not.toBeChecked();
+    fireEvent.click(status);
+    expect(screen.queryByLabelText('Status')).not.toBeInTheDocument();
   });
 
   it('plays on under a menu, which a press on the view closes and a drag or a control does not', () => {
@@ -915,7 +978,7 @@ describe('App', () => {
     press(view, 160);
     expect(runtime.addLookDelta).toHaveBeenCalled();
     expect(menu()).toBeInTheDocument();
-    press(within(menu()!).getByRole('button', { name: 'Travel' }));
+    press(within(menu()!).getByRole('button', { name: 'Map' }));
     expect(menu()).toBeInTheDocument();
 
     // The click that closes a menu does not also fire what is in hand.
@@ -959,14 +1022,13 @@ describe('App', () => {
   it('keeps one overlay open, pauses input, and restores focus on Escape', () => {
     render(<App />);
     revealHud();
-    const mapButton = screen.getByRole('button', { name: 'Open map' });
-    fireEvent.click(mapButton);
+    fireEvent.click(menuButton('Map'));
     fireEvent.keyDown(window, { key: 'o' });
     expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(true);
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(true);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Teleport anywhere' })).not.toBeInTheDocument();
-    expect(mapButton).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Menu' })).toHaveFocus();
     expect(runtime.setInputPaused).toHaveBeenLastCalledWith(false);
     // One press, one thing: the inspector under the map takes another.
     expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(true);
@@ -974,19 +1036,9 @@ describe('App', () => {
     expect(runtime.setInspectorEnabled).toHaveBeenLastCalledWith(false);
   });
 
-  it('renders the Three.js stage and discoverable primary actions', () => {
+  it('renders the Three.js stage', () => {
     render(<App />);
-    revealHud();
     expect(screen.getByTestId('three-world')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'World settings' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open map' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open bus picker' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Spawn at random open place' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Spawn a vehicle' })).toBeInTheDocument();
-    // One way to each thing: the car is the vehicle menu's first entry, and dev mode is
-    // switched in the settings.
-    expect(screen.queryByRole('button', { name: 'Spawn a car' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Developer mode' })).not.toBeInTheDocument();
   });
 
   it('applies quality and surface choices from the world panel', () => {
@@ -999,7 +1051,7 @@ describe('App', () => {
       openSettings('Graphics');
       fireEvent.click(screen.getByRole('button', { name: 'Performance' }));
       fireEvent.click(screen.getByRole('button', { name: 'Close world settings' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Developer tools' }));
+      fireEvent.click(menuButton('Dev tools'));
       fireEvent.click(screen.getByRole('switch', { name: 'Render water' }));
 
       expect(runtime.setRenderOptions).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -1126,7 +1178,7 @@ describe('App', () => {
     try {
       render(<App />);
       revealHud();
-      fireEvent.click(screen.getByRole('button', { name: 'Developer tools' }));
+      fireEvent.click(menuButton('Dev tools'));
 
       // Off by default since 2026-11-29: on first, to tune.
       fireEvent.click(screen.getByRole('switch', { name: 'Landuse elevation' }));
@@ -1192,15 +1244,20 @@ describe('App', () => {
     }
   });
 
-  it('keeps the developer surface out of a normal load', () => {
+  it('keeps the developer surface out of a normal load until its button is pressed', () => {
     render(<App />);
-    revealHud();
-
-    expect(screen.queryByRole('button', { name: 'Developer tools' })).not.toBeInTheDocument();
     // The 'p' shortcut is the developer surface's own control, and does nothing without
-    // the gate — a player who never opens it sees no behavior change at all.
+    // the gate: a player who never opens it sees no behavior change at all.
     fireEvent.keyDown(window, { key: 'p' });
     expect(screen.queryByRole('region', { name: 'Performance monitor' })).not.toBeInTheDocument();
+    expect(isDevModeEnabled()).toBe(false);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Dev tools' }));
+    expect(screen.getByRole('dialog', { name: 'Developer tools panel' })).toBeInTheDocument();
+    expect(isDevModeEnabled()).toBe(true);
+    // Pressed again it closes the panel, and dev mode stays.
+    fireEvent.click(within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Dev tools' }));
+    expect(screen.queryByRole('dialog', { name: 'Developer tools panel' })).not.toBeInTheDocument();
+    expect(isDevModeEnabled()).toBe(true);
   });
 
   it('shows the developer surface behind ?dev=1', () => {
@@ -1209,7 +1266,7 @@ describe('App', () => {
     try {
       render(<App />);
       revealHud();
-      fireEvent.click(screen.getByRole('button', { name: 'Developer tools' }));
+      fireEvent.click(menuButton('Dev tools'));
 
       expect(screen.getByRole('switch', { name: 'Physics wireframe' })).toBeInTheDocument();
       expect(screen.getByRole('switch', { name: 'Performance monitor' })).toBeInTheDocument();
@@ -1227,10 +1284,9 @@ describe('App', () => {
   it('switches dev mode from the settings, at once and remembered, without rebuilding the runtime', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    fireEvent.click(menuButton('Settings'));
     const toggle = screen.getByRole('switch', { name: 'Developer mode' });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
-    expect(screen.queryByRole('button', { name: 'Developer tools' })).not.toBeInTheDocument();
 
     // The settings save on a delay, and leaving the page is what flushes one still pending.
     const saved = () => {
@@ -1242,18 +1298,17 @@ describe('App', () => {
     expect(isDevModeEnabled()).toBe(true);
     expect(saved()).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Close world settings' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Developer tools' }));
+    fireEvent.click(menuButton('Dev tools'));
     fireEvent.click(screen.getByRole('switch', { name: 'Game log' }));
     act(() => { captured.onMode?.('foot'); });
     expect(screen.getByText(/now foot/)).toBeInTheDocument();
 
     // Off again: the developer surface goes, its log with it, and the runtime that was
     // there all along is the one still there.
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    fireEvent.click(menuButton('Settings'));
     fireEvent.click(screen.getByRole('switch', { name: 'Developer mode' }));
     expect(isDevModeEnabled()).toBe(false);
     expect(saved()).toBe(false);
-    expect(screen.queryByRole('button', { name: 'Developer tools' })).not.toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: 'Game log' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Game log' })).not.toBeInTheDocument();
     expect(vi.mocked(createTerminalVelocityRuntime)).toHaveBeenCalledTimes(1);
@@ -1263,8 +1318,8 @@ describe('App', () => {
     localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ devMode: true }));
     render(<App />);
     revealHud();
-    expect(screen.getByRole('button', { name: 'Developer tools' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    expect(isDevModeEnabled()).toBe(true);
+    fireEvent.click(menuButton('Settings'));
     expect(screen.getByRole('switch', { name: 'Developer mode' })).toHaveAttribute('aria-checked', 'true');
   });
 
@@ -1274,7 +1329,7 @@ describe('App', () => {
     try {
       render(<App />);
       revealHud();
-      fireEvent.click(screen.getByRole('button', { name: 'Developer tools' }));
+      fireEvent.click(menuButton('Dev tools'));
       fireEvent.click(screen.getByRole('switch', { name: 'Game log' }));
 
       act(() => { captured.onMode?.('foot'); });
@@ -1291,7 +1346,7 @@ describe('App', () => {
     try {
       render(<App />);
       revealHud();
-      fireEvent.click(screen.getByRole('button', { name: 'Developer tools' }));
+      fireEvent.click(menuButton('Dev tools'));
       fireEvent.click(screen.getByRole('switch', { name: 'Game state' }));
 
       const panel = screen.getByRole('region', { name: 'Game state' });
@@ -1341,7 +1396,7 @@ describe('App', () => {
   it('opens and closes the overmap overlay', async () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'Open map' }));
+    fireEvent.click(menuButton('Map'));
     expect(await screen.findByText('📍 Teleport anywhere')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close map' }));
     expect(screen.queryByText('📍 Teleport anywhere')).not.toBeInTheDocument();
@@ -1350,7 +1405,7 @@ describe('App', () => {
   it('teleports the car when a preset location is selected', async () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'Open map' }));
+    fireEvent.click(menuButton('Map'));
     fireEvent.click(await screen.findByText('Gamla Stan'));
     expect(runtime.teleportTo).toHaveBeenCalledWith(18.0717, 59.3257);
   });
@@ -1358,7 +1413,7 @@ describe('App', () => {
   it('spawns a car from the HUD\'s vehicle menu', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'Spawn a vehicle' }));
+    fireEvent.click(menuButton('Vehicles'));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Spawn a vehicle' })).getByRole('button', { name: 'Spawn Car' }));
     expect(runtime.spawnCar).toHaveBeenCalledTimes(1);
     expect(hudNotice()).toBeNull();
@@ -1370,16 +1425,16 @@ describe('App', () => {
     revealHud();
     act(() => { captured.onMode?.('bus'); });
     runtime.spawnCar.mockReturnValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Spawn a vehicle' }));
+    fireEvent.click(menuButton('Vehicles'));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Spawn a vehicle' })).getByRole('button', { name: 'Spawn Car' }));
     expect(hudNotice()).toHaveTextContent('GET OFF THE BUS FIRST');
 
     runtime.spawnRandomPlace.mockReturnValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Spawn at random open place' }));
+    fireEvent.click(menuButton('Random place'));
     expect(hudNotice()).toHaveTextContent('GET OFF THE BUS FIRST');
 
     runtime.teleportTo.mockReturnValueOnce(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Open map' }));
+    fireEvent.click(menuButton('Map'));
     fireEvent.click(await screen.findByText('Gamla Stan'));
     expect(hudNotice()).toHaveTextContent('GET OFF THE BUS FIRST');
   });
@@ -1392,7 +1447,7 @@ describe('App', () => {
       revealHud();
       act(() => { captured.onMode?.('foot'); });
       runtime.spawnRandomPlace.mockReturnValueOnce(false);
-      fireEvent.click(screen.getByRole('button', { name: 'Spawn at random open place' }));
+      fireEvent.click(menuButton('Random place'));
       expect(hudNotice()).toHaveTextContent('NO OPEN PLACE IN REACH');
       act(() => { vi.advanceTimersByTime(3_000); });
       expect(hudNotice()).toBeNull();
@@ -1405,7 +1460,7 @@ describe('App', () => {
     render(<App />);
     showWorld();
     revealHud();
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Game actions' })).getByRole('button', { name: 'Spawn a vehicle' }));
+    fireEvent.click(menuButton('Vehicles'));
     const menu = screen.getByRole('dialog', { name: 'Spawn a vehicle' });
     fireEvent.click(within(menu).getByRole('button', { name: 'Spawn Helicopter' }));
     expect(runtime.spawnVehicle).toHaveBeenCalledWith('helicopter', undefined);
@@ -1482,14 +1537,15 @@ describe('App', () => {
     expect(screen.getByRole('dialog', { name: 'Mobile phone' })).toBeInTheDocument();
   });
 
-  it('puts a quick button on screen from the menu, works it, and remembers it', () => {
+  it('puts a quick button on screen from the settings, works it, and remembers it', () => {
     render(<App />);
     act(() => { captured.onMode?.('foot'); });
-    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
-    fireEvent.click(screen.getByRole('button', { name: 'On-screen buttons' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Headlights' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Inspect world' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Inventory' }));
+    openSettings('Screen');
+    // Its name is not given away before it is found.
+    expect(screen.queryByRole('switch', { name: 'Flashlight button' })).not.toBeInTheDocument();
+    for (const name of ['Headlights', 'Inspect world', 'Inventory', 'Dev tools']) {
+      fireEvent.click(screen.getByRole('switch', { name: `${name} button` }));
+    }
     const quick = () => within(screen.getByRole('group', { name: 'Quick menu' }));
     // Nothing to light on foot.
     expect(quick().getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Inspect world']);
@@ -1500,7 +1556,7 @@ describe('App', () => {
     expect(runtime.toggleHeadlights).toHaveBeenCalledTimes(1);
 
     fireEvent(window, new Event('pagehide'));
-    expect(loadUserSettings(localStorage).quickMenu).toEqual(['headlights', 'inspect']);
+    expect(loadUserSettings(localStorage).quickMenu).toEqual(['inspect', 'headlights']);
   });
 
   it('starts the runtime from the saved inventory, and saves what it reports', () => {
@@ -1556,7 +1612,7 @@ describe('App', () => {
     expect(combatSounds.play).toHaveBeenLastCalledWith('pistol');
     expect(combatSounds.setEnabled).toHaveBeenLastCalledWith(true);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    fireEvent.click(menuButton('Settings'));
     fireEvent.click(screen.getByRole('switch', { name: 'Sound effects' }));
     expect(combatSounds.setEnabled).toHaveBeenLastCalledWith(false);
   });
@@ -1622,17 +1678,10 @@ describe('App', () => {
   it('keeps actions out of the settings panel, which holds settings only', () => {
     render(<App />);
     revealHud();
-    fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+    fireEvent.click(menuButton('Settings'));
     const panel = screen.getByRole('dialog', { name: 'World settings panel' });
     expect(within(panel).queryByRole('button', { name: 'Spawn a car' })).not.toBeInTheDocument();
     expect(within(panel).queryByRole('button', { name: 'Spawn at random open place' })).not.toBeInTheDocument();
-  });
-
-  it('spawns at a random safe open place from the action bar', () => {
-    render(<App />);
-    revealHud();
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Game actions' })).getByRole('button', { name: 'Spawn at random open place' }));
-    expect(runtime.spawnRandomPlace).toHaveBeenCalledTimes(1);
   });
 
   it('presses the legend\'s action keys as their keys would', () => {
@@ -1768,23 +1817,22 @@ describe('App', () => {
 
   it('has no phone until it is picked up on Sergels torg, and keeps it after a reload', () => {
     const first = render(<App />);
-    revealHud();
     expect(runtime.setPhonePickupAvailable).toHaveBeenLastCalledWith(true);
+    menuButton('Map');
     expect(screen.queryByRole('button', { name: /^Phone/ })).not.toBeInTheDocument();
     // T does nothing without one.
     fireEvent.keyDown(window, { key: 't' });
     expect(screen.queryByRole('dialog', { name: /phone/i })).not.toBeInTheDocument();
 
     act(() => { captured.onPhoneFound?.(); });
-    expect(screen.getByRole('button', { name: /^Phone/ })).toBeInTheDocument();
+    expect(menuButton(/^Phone/)).toBeInTheDocument();
     expect(runtime.setPhonePickupAvailable).toHaveBeenLastCalledWith(false);
     first.unmount();
 
     // Saved with the story: it does not go back on the plaza.
     runtime.setPhonePickupAvailable.mockClear();
     render(<App />);
-    revealHud();
-    expect(screen.getByRole('button', { name: /^Phone/ })).toBeInTheDocument();
+    expect(menuButton(/^Phone/)).toBeInTheDocument();
     expect(runtime.setPhonePickupAvailable).not.toHaveBeenCalledWith(true);
   });
 
@@ -1832,7 +1880,7 @@ describe('App', () => {
     it('is on in a new game, at the piano, through every mode until the player turns it off', () => {
       localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ radioStation: 'puls' }));
       render(<App />);
-      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+      fireEvent.click(menuButton('Radio'));
       expect(power()).toBeChecked();
       expect(station(/^88\.8/)).toHaveAttribute('aria-pressed', 'true');
       act(() => { captured.onMode?.('foot'); });
@@ -1850,19 +1898,19 @@ describe('App', () => {
       const resume = JSON.stringify({ place: { lng: 18.07, lat: 59.32 }, timeOfDay: 12 });
       localStorage.setItem('terminalvelocity.resume.v1', resume);
       const first = render(<App />);
-      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+      fireEvent.click(menuButton('Radio'));
       expect(power()).not.toBeChecked();
       fireEvent.click(power());
       first.unmount();
       localStorage.setItem('terminalvelocity.resume.v1', resume);
       render(<App />);
-      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+      fireEvent.click(menuButton('Radio'));
       expect(power()).toBeChecked();
     });
 
     it('opens a small menu of its own from its button on the screen, which plays the station picked', () => {
       sessionStorage.clear();
-      localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'] }));
+      localStorage.setItem('terminalvelocity:user-settings', JSON.stringify({ quickMenu: ['radio'], revision: 2 }));
       localStorage.setItem('terminalvelocity.resume.v1', JSON.stringify({ place: { lng: 18.07, lat: 59.32 }, timeOfDay: 12 }));
       render(<App />);
       const button = within(screen.getByRole('group', { name: 'Quick menu' })).getByRole('button', { name: 'Radio' });
@@ -1881,7 +1929,7 @@ describe('App', () => {
 
     it('changes station with comma and period while it is on, and remembers where the dial was left', () => {
       render(<App />);
-      fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+      fireEvent.click(menuButton('Radio'));
       pressKey('.');
       expect(station(/^93\.4/)).toHaveAttribute('aria-pressed', 'true');
       pressKey(',');
@@ -1991,9 +2039,8 @@ describe('App', () => {
     }
   });
 
-  it('shows prompts and warnings in zen mode, but not the legend that stays up all ride', () => {
+  it('shows prompts and warnings without the key legend, but not the riding legend that stays up all ride', () => {
     render(<App />);
-    // Booted in zen mode: no HUD region is on.
     for (const prompt of ['SWIM FOR SHORE', 'PULLING IN…']) {
       act(() => { captured.onHint?.(prompt); });
       expect(screen.getByText(prompt)).toHaveClass('action-hint');
@@ -2008,7 +2055,7 @@ describe('App', () => {
     });
     expect(screen.getByText('PRESS B TO GET OFF')).toHaveClass('sr-only');
     expect(screen.queryByRole('button', { name: 'GET OFF' })).not.toBeInTheDocument();
-    // With the HUD up, it shows like the rest: as B, which gets off.
+    // With the legend up, it shows with it: as B, which gets off.
     revealHud();
     const getOff = screen.getByRole('button', { name: 'GET OFF' });
     expect(getOff).toHaveAttribute('aria-keyshortcuts', 'B');
@@ -2227,7 +2274,7 @@ describe('App', () => {
       render(<App />);
       revealHud();
       act(() => { captured.onPickup?.({ max: 125, grew: true, key: 5 }); });
-      fireEvent.click(screen.getByRole('button', { name: 'World settings' }));
+      fireEvent.click(menuButton('Settings'));
       fireEvent.click(screen.getByRole('button', { name: 'Reset all settings and restart' }));
       // jsdom has no navigation; the reload is the one thing this cannot let happen.
       const reload = vi.fn();
@@ -2281,7 +2328,7 @@ describe('App', () => {
     expect(runtime.setCameraMode).not.toHaveBeenCalledWith('cinematic');
     expect(runtime.setFlashlight).not.toHaveBeenCalledWith(true);
     expect(runtime.toggleVehicle).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'World settings' })).not.toBeInTheDocument();
+    expect(document.querySelector('.control-hint')).toBeNull();
   });
 
   it('still reads shortcuts after the time slider was dragged, which leaves it focused', () => {
@@ -2333,10 +2380,10 @@ describe('App', () => {
     const tags = runtime.setPlaceTags.mock.lastCall?.[0] as HTMLElement;
     expect(tags.querySelectorAll('[data-place-tag]')).toHaveLength(3);
     expect(tags.hidden).toBe(true);
-    revealHud();
-    expect(tags.hidden).toBe(false);
     openSettings('Screen');
     fireEvent.click(screen.getByRole('switch', { name: 'Show nearby information' }));
+    expect(tags.hidden).toBe(false);
+    fireEvent.click(screen.getByRole('switch', { name: 'Places & speech' }));
     expect(tags.hidden).toBe(true);
   });
 
@@ -2378,7 +2425,7 @@ describe('App', () => {
     expect(screen.queryByText(/LIVE ·/)).not.toBeInTheDocument();
   });
 
-  it('shows the frame rate with the HUD hidden, with the quality once lowered, until switched off', () => {
+  it('shows the frame rate with the HUD up or hidden, with the quality once lowered, until switched off', () => {
     render(<App />);
     showWorld();
     act(() => { captured.onFps?.(58.6, 1); });
@@ -2387,12 +2434,16 @@ describe('App', () => {
     act(() => { captured.onFps?.(41, 0.7); });
     expect(screen.getByLabelText('Automatic quality at 70 percent')).toBeInTheDocument();
 
-    revealHud();
+    expect(screen.getAllByLabelText(/frames per second/)).toHaveLength(1);
+    fireEvent.keyDown(window, { key: 'z' });
+    fireEvent.keyDown(window, { key: 'z' });
+    expect(screen.queryByLabelText('Status')).not.toBeInTheDocument();
     expect(screen.getAllByLabelText(/frames per second/)).toHaveLength(1);
     openSettings('Screen');
     fireEvent.click(screen.getByRole('switch', { name: 'Show frame rate' }));
-    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByLabelText(/frames per second/)).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'z' });
+    expect(screen.getByLabelText('Status')).toBeInTheDocument();
     expect(screen.queryByLabelText(/frames per second/)).not.toBeInTheDocument();
   });
 
@@ -2587,7 +2638,7 @@ describe('App', () => {
         captured.onMode?.('vehicle');
         captured.onVehicleKind?.('sedan');
       });
-      fireEvent.click(screen.getByRole('button', { name: 'Open map' }));
+      fireEvent.click(menuButton('Map'));
       await screen.findByRole('dialog');
       await withReload(async (reload) => {
         await act(async () => { mapHandlers['on:click']({ lngLat: PARIS }); });
@@ -2605,7 +2656,7 @@ describe('App', () => {
       showWorld();
       revealHud();
       act(() => { captured.onMode?.('foot'); });
-      fireEvent.click(screen.getByRole('button', { name: 'Open map' }));
+      fireEvent.click(menuButton('Map'));
       await screen.findByRole('dialog');
       await withReload(async () => {
         await act(async () => { mapHandlers['on:click']({ lngLat: PARIS }); });
@@ -2618,7 +2669,7 @@ describe('App', () => {
       showWorld();
       revealHud();
       act(() => { captured.onMode?.('bus'); });
-      fireEvent.click(screen.getByRole('button', { name: 'Open map' }));
+      fireEvent.click(menuButton('Map'));
       await screen.findByRole('dialog');
       await withReload(async (reload) => {
         await act(async () => { mapHandlers['on:click']({ lngLat: PARIS }); });
@@ -2632,7 +2683,7 @@ describe('App', () => {
       render(<App />);
       showWorld();
       revealHud();
-      fireEvent.click(screen.getByRole('button', { name: 'Open map' }));
+      fireEvent.click(menuButton('Map'));
       await screen.findByRole('dialog');
       await withReload(async (reload) => {
         await act(async () => { mapHandlers['on:click']({ lngLat: { lng: 17.95, lat: 59.40 } }); });
@@ -2647,7 +2698,7 @@ describe('App', () => {
         render(<App />);
         showWorld();
         revealHud();
-        fireEvent.click(screen.getByRole('button', { name: 'Open map' }));
+        fireEvent.click(menuButton('Map'));
         await screen.findByRole('dialog');
         await waitFor(() => expect(vi.mocked(maplibregl.Map)).toHaveBeenCalled());
         const options = vi.mocked(maplibregl.Map).mock.calls.at(-1)?.[0] as unknown as { center: [number, number] };
