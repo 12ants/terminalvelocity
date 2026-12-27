@@ -45,6 +45,9 @@ is not listed: it is meant to be stumbled on.
   effects, before there is a runtime; it is now told of them when it is made.
 - The finder's tag stood under the GPS when the place was to the left. Tags now stand beside it.
 
+- The browser tests take the page's one canvas for the world's. The GPS is in the page only while it
+  is on screen, so there is still one until the player has it.
+
 ## Trade-offs
 
 - Finding a way takes about 0.1 s of the main thread for 3.5 km on a desktop, more on a phone: one
@@ -53,7 +56,13 @@ is not listed: it is meant to be stumbled on.
 
 ## Verification
 
-VERIFY
+- `pnpm check`'s parts, with main's boats and landmarks merged in: lint 0 errors, types clean, Vitest
+  476 files, 5252 passed, 3 skipped. After the last change only the tests it touches were run again
+  (387 passed). The `@lean` Playwright slice: 13 passed.
+- The production build in a browser: the hint came 10.1 s after the rider was up. A saved game at the
+  tower, at 1280x720 and as a Pixel 7: walked onto the GPS, chose Sergels torg on the map, and the
+  way showed in amber, 3.8 km.
+- Not tried on a real phone.
 
 ## Follow-ups
 

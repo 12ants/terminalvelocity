@@ -218,8 +218,13 @@ export default function App({ newGame = false }: {
   const talkButtonRef = useRef<HTMLButtonElement | null>(null);
   /** The name tags the runtime keeps over nearby places; see setPlaceTags. */
   const placeTagsRef = useRef<HTMLDivElement | null>(null);
-  /** The GPS the runtime draws; see setGps. */
+  /** The GPS the runtime draws; see setGps. There only while it is on screen, so handed over
+   * as it comes and goes. */
   const gpsRef = useRef<HTMLButtonElement | null>(null);
+  const attachGps = useCallback((element: HTMLButtonElement | null) => {
+    gpsRef.current = element;
+    runtimeRef.current?.setGps(element);
+  }, []);
   // WorldSource has one live value, so this never changes at runtime — kept as state
   // rather than a constant because it still flows through onStatus, the pipeline
   // readout and the runtime the same way a selectable source would.
@@ -1991,7 +1996,7 @@ export default function App({ newGame = false }: {
       <HudPlaceTags ref={placeTagsRef} shown={!onTitle && (lookFor.type !== null || lookFor.led !== null || (visibility.context && showNearby))} />
       {/* The player asked for it, so not gated on HUD visibility; the panel says it itself. */}
       {onTitle || openingHeld || activeOverlay === 'lookfor' ? null : <LookForBar look={lookFor} onOpen={(trigger) => openOverlay('lookfor', trigger)} />}
-      <HudGps ref={gpsRef} shown={hasGps && settings.showGps && !onTitle && !openingHeld} onOpen={(button) => toggleOverlay('gps', button)} />
+      {hasGps && settings.showGps && !onTitle && !openingHeld ? <HudGps ref={attachGps} onOpen={(button) => toggleOverlay('gps', button)} /> : null}
       {/* Not gated either: a line is said in answer to the player's own press (E · LISTEN,
           E · SEARCH THE SHELVES), and in zen mode, the default, the press answered nothing. */}
       <HudSpeech speech={speech} />

@@ -8,11 +8,11 @@ import './gps.css';
  * the runtime draws the map and writes the words (game/gps/gpsScreen.ts). Pressing it opens
  * where it is set.
  */
-export function HudGps({ ref, shown, onOpen }: {
-  ref: Ref<HTMLButtonElement>; shown: boolean; onOpen: (button: HTMLElement) => void;
+export function HudGps({ ref, onOpen }: {
+  ref: Ref<HTMLButtonElement>; onOpen: (button: HTMLElement) => void;
 }) {
   return (
-    <button ref={ref} type="button" className="hud-gps" hidden={!shown} aria-label="Open GPS" onClick={(event) => onOpen(event.currentTarget)}>
+    <button ref={ref} type="button" className="hud-gps" aria-label="Open GPS" onClick={(event) => onOpen(event.currentTarget)}>
       <canvas data-gps-map="" width={GPS_PIXELS} height={GPS_PIXELS} aria-hidden="true" />
       <strong data-gps-name="" aria-hidden="true" />
       <span data-gps-note="" aria-hidden="true" />

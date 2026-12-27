@@ -91,8 +91,8 @@ export function createPlaceTagLayer(container: HTMLElement): PlaceTagLayer {
   return {
     refresh(labels, origin, currentStreet, camera, groundAt, look = null, corner = null) {
       if (container.hidden) return;
-      const box = corner && !corner.hidden ? corner.getBoundingClientRect() : null;
-      cornerBox = box && { right: box.right, top: box.top, bottom: box.bottom };
+      const box = corner?.getBoundingClientRect();
+      cornerBox = box ? { right: box.right, top: box.top, bottom: box.bottom } : null;
       const kept = new Set(slots.flatMap((slot) => (slot.tag ? [slot.tag.key] : [])));
       const inView = (x: number, z: number) => {
         project(camera, x, groundAt(x, z) + PLACE_LIFT, z);

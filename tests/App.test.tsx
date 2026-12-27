@@ -1947,10 +1947,11 @@ describe('App', () => {
     expect(screen.queryByRole('dialog', { name: 'Objectives' })).not.toBeInTheDocument();
     expect(within(screen.getByRole('group', { name: 'Looking for' })).getByText('Kaknästornet')).toBeInTheDocument();
 
-    const device = runtime.setGps.mock.lastCall?.[0] as HTMLElement;
-    expect(device.hidden).toBe(true);
+    // The one canvas is the world's until there is a GPS to draw.
+    expect(document.querySelector('.hud-gps')).toBeNull();
     act(() => { captured.onGpsFound?.(); });
-    expect(device.hidden).toBe(false);
+    const device = screen.getByRole('button', { name: 'Open GPS' });
+    expect(runtime.setGps).toHaveBeenLastCalledWith(device);
     expect(runtime.setGpsPickupAvailable).toHaveBeenLastCalledWith(false);
     expect(screen.queryByRole('group', { name: 'Looking for' })).not.toBeInTheDocument();
 
@@ -1959,7 +1960,8 @@ describe('App', () => {
     fireEvent.click(panel.getByRole('button', { name: 'Far' }));
     expect(runtime.setGpsSpan).toHaveBeenLastCalledWith('far');
     fireEvent.click(panel.getByRole('switch', { name: 'Map on screen' }));
-    expect(device.hidden).toBe(true);
+    expect(device).not.toBeInTheDocument();
+    expect(runtime.setGps).toHaveBeenLastCalledWith(null);
     fireEvent.click(panel.getByRole('button', { name: 'Choose on the map' }));
     const map = await screen.findByRole('dialog', { name: 'Guide me to' });
     fireEvent.click(within(map).getByRole('button', { name: /Sergels Torg/ }));

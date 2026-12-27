@@ -132,7 +132,7 @@ export function createGpsScreen(container: HTMLElement): GpsScreen | null {
       span = GPS_SPANS[next];
     },
     update(timeMs, data, x, z, heading, look) {
-      if (container.hidden || !data) return;
+      if (!data) return;
       if (timeMs >= drawnAt && timeMs - drawnAt < REDRAW_MS) return;
       drawnAt = timeMs;
       const slack = span * SHEET_SLACK;

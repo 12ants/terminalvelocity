@@ -69,7 +69,7 @@ describe('the GPS on screen', () => {
     expect(element.textContent).toContain('1.0 km');
   });
 
-  it('draws ten times a second at most, the streets only when it has to, and nothing while hidden', () => {
+  it('draws ten times a second at most, the streets only when it has to', () => {
     const element = device();
     const gps = createGpsScreen(element)!;
     const data = world();
@@ -89,9 +89,5 @@ describe('the GPS on screen', () => {
     expect(streets()).toBe(2);
     gps.update(400, world(), 0, 0, 1, null);
     expect(streets()).toBe(3);
-    element.hidden = true;
-    const before = calls.length;
-    gps.update(900, data, 0, 0, 0, null);
-    expect(calls).toHaveLength(before);
   });
 });
