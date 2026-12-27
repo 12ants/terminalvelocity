@@ -75,11 +75,11 @@ const MATERIALS = {
   // The saloon is darker than its stuffs are: the sky's light reaches in here as if there
   // were no roof, so the shade under one is in the colours. The lining most of all, the
   // largest surface aboard.
-  lining: { color: 0x4d4c46, roughness: 0.92, sheet: 'grime' },
-  floor: { color: 0x242628, roughness: 0.86, sheet: 'grime' },
+  lining: { color: 0x3e3d38, roughness: 0.92, sheet: 'grime' },
+  floor: { color: 0x1c1d1f, roughness: 0.86, sheet: 'grime' },
   // SL's blue upholstery and yellow grab poles.
-  seat: { color: 0x1e2f44, roughness: 0.97, sheet: 'grime' },
-  pole: { color: 0x815f10, roughness: 0.5, sheet: 'grime' },
+  seat: { color: 0x172537, roughness: 0.97, sheet: 'grime' },
+  pole: { color: 0x6a4d0b, roughness: 0.5, sheet: 'grime' },
   dash: { color: 0x1b1d1f, roughness: 0.77, sheet: 'grime' },
   trim: { color: 0x202021, roughness: 0.71, sheet: 'grime' },
   'trim-gloss': { color: 0x121314, roughness: 0.41, sheet: 'grime' },
@@ -88,8 +88,10 @@ const MATERIALS = {
   chrome: { color: 0xa9aaa9, roughness: 0.32, metalness: 0.81, sheet: 'grime' },
   vent: { color: 0x4f4f4e, roughness: 0.71, sheet: 'grime' },
   plate: { color: 0xc3c2b7, roughness: 0.64, sheet: 'grime' },
-  // Filmed over with dust, but still to be seen out of.
-  glass: { color: 0x28302c, roughness: 0.17, opacity: 0.33 },
+  // Tinted dark, but still to be seen out of. It holds back what is seen through it and no
+  // light, so the light it would keep out is off the colours aboard, above. `tinted` is what
+  // tells the game to leave it so: other vehicles' glass is held to 0.35 (fixTrafficMaterial).
+  glass: { color: 0x0e1311, roughness: 0.17, opacity: 0.62, tinted: true },
   headlght: { color: 0xdddac8, roughness: 0.25 },
   backlght: { color: 0xcac8be, roughness: 0.33 },
   rearlght: { color: 0x9b1811, roughness: 0.31 },
@@ -264,10 +266,11 @@ const sheets = {
 for (const [name, sheet] of Object.entries(sheets)) {
   sheet.texture = document.createTexture(name).setMimeType('image/png').setImage(png(sheet.size, sheet.size, 3, sheet.pixels));
 }
-const materials = new Map(Object.entries(MATERIALS).map(([name, { color, roughness, metalness = 0, opacity = 1, sheet }]) => {
+const materials = new Map(Object.entries(MATERIALS).map(([name, { color, roughness, metalness = 0, opacity = 1, sheet, tinted }]) => {
   const material = document.createMaterial(name)
     .setBaseColorFactor([linear(color >> 16), linear((color >> 8) & 255), linear(color & 255), opacity])
     .setRoughnessFactor(roughness).setMetallicFactor(metalness)
+    .setExtras(tinted ? { tinted } : {})
     .setAlphaMode(opacity < 1 ? 'BLEND' : 'OPAQUE')
     // The skin has a face for each side; everything else is a single sheet.
     .setDoubleSided(name !== 'paint' && name !== 'lining');

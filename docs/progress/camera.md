@@ -21,8 +21,8 @@ Part of the [progress folder](README.md).
   clip and stays sat after the wake-up: four game seconds on, a GET UP button (key E) comes
   up over them, and only its press stands them into the aisle on `stand_up_left` at
   0.12x, about 4.8 s, with the controls held until up (`openingSeat.ts`, 2026-11-01). The film
-  has its own shot list since 2026-12-27 (`openingFilm.ts`): it begins on the "point of no
-  return" sign (`openingSign.ts`), and its first cut comes after the fade.
+  has its own shot list since 2026-12-27 (`openingFilm.ts`): it begins behind the bus,
+  and its first cut, after the fade, is to the "point of no return" sign (`openingSign.ts`).
   Superseded on 2026-11-07 by the title screen (Interface, below), and the WAKE UP button
   by the timed wake-up: the start screen (`ui/components/StartScreen.tsx`, 2026-11-06) was how to play: WAKE UP
   rides the bus as above; WALK, DRIVE and FLY take the player off it at once
