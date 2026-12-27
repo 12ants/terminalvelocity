@@ -599,7 +599,7 @@ export interface EffectiveRenderQuality {
   lampLightTexel: number;
   /** The patches, stripes and plots over the ground and landuse (terrain/surfacePattern.ts). */
   surfacePatterns: boolean;
-  /** The grass blades round the camera, in the wind (terrain/grassTufts.ts). */
+  /** The grass blades round the player, in the wind (terrain/grassTufts.ts). */
   grassBlades: boolean;
   /** How far out they are drawn, 1 for all of their reach. */
   grassReach: number;
@@ -618,8 +618,8 @@ export interface EffectiveRenderQuality {
   celShaded: boolean;
 }
 
-/** The least of the grass's reach that still gets from the camera to the player's feet. */
-const MIN_GRASS_REACH = 0.8;
+/** The least of the grass's reach: a step or two round the player at the lowest quality. */
+const MIN_GRASS_REACH = 0.6;
 
 export function resolveEffectiveRenderQuality(
   options: RenderOptions,

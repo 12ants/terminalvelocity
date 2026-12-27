@@ -1,5 +1,5 @@
 /**
- * Grass blades round the camera, bent by the wind (render/wind.ts): one instanced draw of
+ * Grass blades round the player, bent by the wind (render/wind.ts): one instanced draw of
  * tufts, four blades each, in the places grassPatches.ts planted. A blade is two pieces, so
  * that it bends rather than tips over, as in James Smyth's three-grass-demo, which leonel
  * pointed to (2026-12-27): dense, broad blades with the wind rolling through them in waves.
@@ -44,7 +44,7 @@ const CORNERS = [[0, -0.5], [0, 0.5], [0.6, -0.33], [0.6, 0.33], [1, 0]] as cons
 const FACES = [0, 1, 2, 2, 1, 3, 2, 3, 4] as const;
 /** Metres across a blade's root close to, and how much of that is added for each metre of
  * distance. */
-const BLADE_WIDTH = 0.048;
+const BLADE_WIDTH = 0.036;
 const WIDER_PER_METER = 0.15;
 
 /** Metres a blade's root is sunk into the ground, under the centimetres its height, worked
@@ -60,8 +60,12 @@ const GUST_SHEEN = 0.14;
 /** The waves a wind sends through the grass: metres from one to the next, and how far each
  * bends it over in a still air and for a full wind on top. */
 const WAVE = { length: 4.5, still: 0.08, wind: 0.24 } as const;
+/** The grass is shorter the further from the player it stands (leonel, 2026-12-27): whole to so
+ * many metres, and what is left of its height at the end of the reach, where it lies down into
+ * the ground rather than ending at an edge. */
+const TAPER = { from: 0.8, left: 0.15 } as const;
 /** Metres round the player's middle the blades are pressed aside in. */
-const PARTED = { full: 0.2, none: 0.75 } as const;
+const PARTED = { full: 0.2, none: 0.6 } as const;
 
 const glslFloat = (value: number) => value.toFixed(4);
 
@@ -95,20 +99,22 @@ const TUFT_VERTEX = /* glsl */ `
 vec3 transformed;
 {
   float away = distance(tuftRoot, cameraPosition);
-  float share = grassShare(away);
+  float fromBody = distance(tuftRoot.xz, uGrassBody);
+  float share = grassShare(fromBody);
   // The last in the order to stand at this distance are on their way into the ground.
   float grow = clamp((share - tuftShape.y) / (0.25 * share + 0.001), 0.0, 1.0);
-  float height = tuftShape.x * ${glslFloat(TALLEST_TUFT)} * grow;
+  float taper = mix(1.0, ${glslFloat(TAPER.left)}, clamp((fromBody - ${glslFloat(TAPER.from)}) / max(${glslFloat(GRASS_REACH)} * uGrassReach - ${glslFloat(TAPER.from)}, 0.1), 0.0, 1.0));
+  float height = taper * tuftShape.x * ${glslFloat(TALLEST_TUFT)} * grow;
   vec2 turn = tuftShape.zw * 2.0 - 1.0;
   mat2 turned = mat2(turn.x, turn.y, -turn.y, turn.x);
   vec2 at = tuftRoot.xz + turned * position.xz;
   // From where the ground is seen as a surface, a blade is as light as it. A lawn's are a few
   // pixels each, and stood out from it as gravel does.
-  float contrast = mix(0.7, 1.0, smoothstep(0.12, 0.3, tuftShape.x * ${glslFloat(TALLEST_TUFT)}));
-  contrast *= 1.0 - smoothstep(${glslFloat(GRASS_FULL)}, ${glslFloat(GRASS_REACH)}, away);
+  float contrast = mix(0.7, 1.0, smoothstep(0.08, 0.2, tuftShape.x * ${glslFloat(TALLEST_TUFT)}));
+  contrast *= 1.0 - smoothstep(${glslFloat(GRASS_FULL)}, ${glslFloat(GRASS_REACH)}, fromBody);
   float up = bladeCorner.x;
   vec2 across = turned * normalize(vec2(-bladeReach.y, bladeReach.x));
-  at += across * (bladeCorner.y * ${glslFloat(BLADE_WIDTH)} * (1.0 + ${glslFloat(WIDER_PER_METER)} * away) * step(0.001, grow));
+  at += across * (bladeCorner.y * ${glslFloat(BLADE_WIDTH)} * (1.0 + ${glslFloat(WIDER_PER_METER)} * away) * (0.8 + 0.2 * taper) * step(0.001, grow));
   vec3 light = vec3(${glslFloat(ROOT_SHADE)});
   float lift = 0.0;
   if (up > 0.0) {
@@ -118,7 +124,7 @@ vec3 transformed;
     float push = uWind.z * (0.3 + 0.7 * smoothstep(-1.2, 1.5, gust));
     // Downwind, each tuft a little out of step with its neighbours.
     float wave = sin(uWind.w - dot(tuftRoot.xz, uWind.xy) * ${glslFloat(2 * Math.PI / WAVE.length)} + tuftShape.y * 1.5 + position.y * 2.0);
-    float bend = (push + wave * (${glslFloat(WAVE.still)} + ${glslFloat(WAVE.wind)} * uWind.z)) * mix(0.3, 1.0, smoothstep(0.04, 0.3, height));
+    float bend = (push + wave * (${glslFloat(WAVE.still)} + ${glslFloat(WAVE.wind)} * uWind.z)) * mix(0.3, 1.0, smoothstep(0.03, 0.2, height));
     vec2 aside = tuftRoot.xz - uGrassBody;
     float parted = 1.0 - smoothstep(${glslFloat(PARTED.full)}, ${glslFloat(PARTED.none)}, length(aside));
     // The further up the further over, which is what curves it.
@@ -217,8 +223,7 @@ export interface GrassLayer {
   setGround(ground: GrassGround | null): void;
   /** The same ground, asked again: something it reads (the pavements) has changed. */
   refresh(): void;
-  /** Where the player is: the blades part round them, and until a camera has looked they are
-   * what the grass is planted round. */
+  /** Where the player is: the grass stands round them, and parts at their feet. */
   setFocus(x: number, z: number): void;
   /** Plants what has come within reach, for up to `budgetMs`. */
   plant(budgetMs: number): void;
@@ -249,7 +254,7 @@ export function createGrassLayer(lampPools: LampLightUniforms): GrassLayer {
   mesh.visible = false;
   let ground: GrassGround | null = null;
   let enabled = false;
-  const eye = new THREE.Vector3(Number.NaN, 0, 0);
+  const eye = new THREE.Vector3(0, -Infinity, 0);
 
   return {
     mesh,
@@ -266,14 +271,15 @@ export function createGrassLayer(lampPools: LampLightUniforms): GrassLayer {
     plant(budgetMs) {
       if (!enabled || !patches) return;
       const body = uniforms.uGrassBody.value;
-      if (Number.isNaN(eye.x)) patches.plant(body.x, -Infinity, body.y, budgetMs);
-      else patches.plant(eye.x, eye.y, eye.z, budgetMs);
+      patches.plant(body.x, eye.y, body.y, budgetMs);
     },
     look(camera, reach) {
       if (!enabled || !patches) return;
       eye.setFromMatrixPosition(camera.matrixWorld);
-      uniforms.uGrassReach.value = reach;
-      if (!patches.gather(camera, reach, performance.now() / 1000)) return;
+      const body = uniforms.uGrassBody.value;
+      const gathered = patches.gather(camera, body.x, body.y, reach, performance.now() / 1000);
+      uniforms.uGrassReach.value = patches.reach();
+      if (!gathered) return;
       const count = patches.drawn();
       const { geometry } = mesh;
       geometry.instanceCount = count;

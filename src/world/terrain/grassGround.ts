@@ -1,6 +1,6 @@
 /**
- * What grows where, for the grass round the camera (grassPatches.ts): a world build's
- * answer, asked a point at a time as the camera moves.
+ * What grows where, for the grass round the player (grassPatches.ts): a world build's
+ * answer, asked a point at a time as the player moves.
  *
  * Nothing grows on what is drawn over the ground: a road or a path, the paving, a square,
  * a building, water, or what the caller adds (a cutting's walls, the track, a pavement).

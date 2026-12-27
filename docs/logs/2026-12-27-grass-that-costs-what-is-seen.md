@@ -64,11 +64,25 @@ Not taken: their brighter greens, since the ground here is muted on purpose and 
 its colour, and TSL, which the renderer does not run. Five blades and fourteen tufts a square
 metre were tried and cost 10 ms.
 
+## Round the player, not the camera
+
+leonel, on the screenshots of that: "make it shorter, denser, player centric and closer", then
+"further from the player the grass should get shorter".
+
+- Distances are from the player (`uGrassBody`, `gather`'s x and z): 4 m out, thinning over the
+  last 2. The camera only decides what is in view, and past 20 to 30 m from the player there is
+  none, so that a helicopter has no dark spot under it.
+- 36 tufts a square metre in place of 12, in patches of 2 m, planted 3 m ahead of the reach.
+- Shorter: a meadow about 21 cm where it was 36, a lawn 12 from 15 (`short`).
+- Tapered from 0.8 m out to 15 % of its height at the end (`TAPER`), and a little narrower with it.
+- The render budget pulls it in to 0.6 of the reach at the least, as the camera's distance to the
+  player no longer comes into it.
+
 ## Settings
 
 - On by default, and `GRASS_AVAILABLE` is gone. Every stored payload says off, since nothing else
   could be stored, so revision 14 turns it on once.
-- The render budget pulls its reach in, to 0.8 of it at the least. Nothing is rebuilt for it.
+- The render budget pulls its reach in, to 0.6 of it at the least. Nothing is rebuilt for it.
 - The gusts across a meadow's own colour are High's alone now: they cost every pixel of the meadow
   a texture read.
 - Lawns are 15 or 16 cm, from 10: at 448 lines the shorter ones were specks.
@@ -92,11 +106,12 @@ and shown in turn, the median of 126 frames each, two runs of each build in turn
 | First grass | 39,000 | 17 m | 137.6, 138.6 ms | 148.7, 149.1 ms | 11 ms |
 | New, first version | 21,600 | 32 m | 137.7, 135.0 ms | 143.0, 143.5 ms | 5 to 8 ms |
 | New, only near | 8,200 | 10 m | 132.1, 132.2 ms | 135.8, 134.0 ms | 2 to 4 ms |
-| Now, lusher | 18,300 | 10 m | 133.7, 130.7 ms | 141.5, 138.3 ms | 8 ms |
+| New, lusher | 18,300 | 10 m | 133.7, 130.7 ms | 141.5, 138.3 ms | 8 ms |
+| Now, round the player | 25,000 | 4 m from the player | 136.0, 136.7, 142.9, 140.1 ms | 141.7, 142.9, 145.3, 148.7 ms | 2 to 9 ms, 6 in the middle |
 
 Before the light moved to the vertex shader it was 11 to 20 ms. On a street in Södermalm (18.0757,
 59.3150) 21 tufts are drawn, on a verge.
 
-`pnpm check`: ESLint 0 errors, types clean, Vitest 5,109 passed and 3 skipped. Playwright `@lean`: 12 passed. The full Playwright suite was not run.
+`pnpm check`: ESLint 0 errors, types clean, Vitest 5,110 passed and 3 skipped. Playwright `@lean`: 12 passed. The full Playwright suite was not run.
 
 Not timed on a phone.

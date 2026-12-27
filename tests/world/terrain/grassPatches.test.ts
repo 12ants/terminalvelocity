@@ -27,8 +27,8 @@ function planted(ground: GrassGround = meadow, x = 0, z = 0) {
   patches.setGround(ground);
   patches.plant(x, 42, z, Infinity);
   // Long since come up.
-  patches.gather(cameraAt(x, 42, z), 1, 0);
-  patches.gather(cameraAt(x, 42, z), 1, 100);
+  patches.gather(cameraAt(x, 42, z), x, z, 1, 0);
+  patches.gather(cameraAt(x, 42, z), x, z, 1, 100);
   return patches;
 }
 
@@ -59,7 +59,8 @@ describe('createGrassPatches', () => {
     for (const { x, y, z, height } of tufts) {
       expect(y).toBeCloseTo(40 + x * 0.1 - z * 0.05, 2);
       expect(x > 2 && x < 5).toBe(false);
-      expect(height).toBeGreaterThan(0.12);
+      expect(height).toBeGreaterThan(0.07);
+      expect(height).toBeLessThan(0.35);
     }
     // In patches, some taller and some shorter, not one height all over.
     const heights = tufts.map(({ height }) => height);
@@ -72,24 +73,41 @@ describe('createGrassPatches', () => {
     // Looking down -z from the origin: a little behind the camera's sides for the margin.
     expect(tufts.every(({ z }) => z < 3)).toBe(true);
     const near = tufts.filter(({ x, z }) => Math.hypot(x, z) < GRASS_FULL).length / GRASS_FULL ** 2;
-    const far = tufts.filter(({ x, z }) => { const away = Math.hypot(x, z); return away > 8 && away < 9; }).length / (9 ** 2 - 8 ** 2);
+    const far = tufts.filter(({ x, z }) => { const away = Math.hypot(x, z); return away > 3 && away < 3.6; }).length / (3.6 ** 2 - 3 ** 2);
     expect(far).toBeGreaterThan(0);
     expect(far).toBeLessThan(near / 2);
     // Every tuft the shader would draw is there: those whose place in the order is under the share.
-    for (const { x, y, z, rank } of tufts) expect(rank).toBeLessThan(grassShare(Math.max(0, Math.hypot(x, y - 42, z) - 0.5), 1) + 1e-6);
+    for (const { x, z, rank } of tufts) expect(rank).toBeLessThan(grassShare(Math.max(0, Math.hypot(x, z) - 0.5), 1) + 1e-6);
 
-    expect(patches.gather(cameraAt(0, 42, 0, Math.PI), 1, 100)).toBe(true);
+    expect(patches.gather(cameraAt(0, 42, 0, Math.PI), 0, 0, 1, 100)).toBe(true);
     expect(tuftsOf(patches).every(({ z }) => z > -3)).toBe(true);
+  });
+
+  it('stands round the player wherever the camera is, and goes as the camera leaves', () => {
+    const patches = planted();
+    // Six metres behind them, looking over them.
+    patches.gather(cameraAt(0, 44, 6), 0, 0, 1, 100);
+    const behind = tuftsOf(patches);
+    expect(behind.some(({ z }) => z > 2)).toBe(true);
+    expect(behind.some(({ z }) => z < -2)).toBe(true);
+    expect(behind.every(({ x, z }) => Math.hypot(x, z) < GRASS_REACH + 0.5)).toBe(true);
+    expect(patches.reach()).toBe(1);
+    patches.gather(cameraAt(0, 44, 25), 0, 0, 1, 100);
+    expect(patches.reach()).toBeLessThan(0.6);
+    patches.gather(cameraAt(0, 44, 40), 0, 0, 1, 100);
+    expect(patches.drawn()).toBe(0);
+    patches.gather(cameraAt(0, 44, 6), 0, 0, 1, 100);
+    expect(patches.drawn()).toBe(behind.length);
   });
 
   it('copies nothing again until the camera has turned or moved, or the reach has changed', () => {
     const patches = planted();
-    expect(patches.gather(cameraAt(0, 42, 0), 1, 101)).toBe(false);
-    expect(patches.gather(cameraAt(0.1, 42, 0, 0.02), 1, 101)).toBe(false);
-    expect(patches.gather(cameraAt(0.8, 42, 0), 1, 101)).toBe(true);
-    expect(patches.gather(cameraAt(0.8, 42, 0, 0.2), 1, 101)).toBe(true);
+    expect(patches.gather(cameraAt(0, 42, 0), 0, 0, 1, 101)).toBe(false);
+    expect(patches.gather(cameraAt(0.1, 42, 0, 0.02), 0.1, 0, 1, 101)).toBe(false);
+    expect(patches.gather(cameraAt(0.8, 42, 0), 0.8, 0, 1, 101)).toBe(true);
+    expect(patches.gather(cameraAt(0.8, 42, 0, 0.2), 0.8, 0, 1, 101)).toBe(true);
     const all = patches.drawn();
-    expect(patches.gather(cameraAt(0.8, 42, 0, 0.2), 0.5, 101)).toBe(true);
+    expect(patches.gather(cameraAt(0.8, 42, 0, 0.2), 0.8, 0, 0.5, 101)).toBe(true);
     expect(patches.drawn()).toBeLessThan(all / 2);
   });
 
@@ -99,7 +117,7 @@ describe('createGrassPatches', () => {
     patches.setGround((x, z, out) => { asked += 1; meadow(x, z, out); });
     patches.plant(1, 42, 1, Infinity);
     const all = asked;
-    patches.plant(2, 42, 2, Infinity);
+    patches.plant(1.5, 42, 1.5, Infinity);
     expect(asked).toBe(all);
     patches.plant(1 + PATCH_METERS, 42, 1, Infinity);
     expect(asked - all).toBeGreaterThan(0);
@@ -113,14 +131,14 @@ describe('createGrassPatches', () => {
     let clock = 0;
     const slow = () => { clock += 1; return clock; };
     const asked: number[] = [];
-    for (let frame = 0; frame < 10; frame += 1) asked.push(patches.plant(-10, 42, 0, 3, slow));
+    for (let frame = 0; frame < 6; frame += 1) asked.push(patches.plant(-10, 42, 0, 3, slow));
     expect(Math.max(...asked)).toBeLessThanOrEqual(32);
     const left = patches.pending();
     expect(left).toBeGreaterThan(0);
-    patches.gather(cameraAt(-10, 42, 0), 1, 0);
-    patches.gather(cameraAt(-10, 42, 0), 1, 100);
+    patches.gather(cameraAt(-10, 42, 0), -10, 0, 1, 0);
+    patches.gather(cameraAt(-10, 42, 0), -10, 0, 1, 100);
     expect(patches.drawn()).toBeGreaterThan(0);
-    expect(tuftsOf(patches).every(({ x, z }) => Math.hypot(x + 10, z) < 2 * PATCH_METERS)).toBe(true);
+    expect(tuftsOf(patches).every(({ x, z }) => Math.hypot(x + 10, z) < GRASS_REACH)).toBe(true);
     patches.plant(-10, 42, 0, Infinity);
     expect(patches.pending()).toBe(0);
   });
@@ -136,15 +154,15 @@ describe('createGrassPatches', () => {
     const patches = planted();
     const before = patches.drawn();
     patches.setGround((x, z, out) => { meadow(x, z, out); out.density = 0; });
-    patches.gather(cameraAt(0, 42, 0, 0.5), 1, 101);
+    patches.gather(cameraAt(0, 42, 0, 0.5), 0, 0, 1, 101);
     expect(patches.drawn()).toBeGreaterThan(before / 2);
     patches.plant(0, 42, 0, Infinity);
-    expect(patches.gather(cameraAt(0, 42, 0, 0.5), 1, 101)).toBe(true);
+    expect(patches.gather(cameraAt(0, 42, 0, 0.5), 0, 0, 1, 101)).toBe(true);
     expect(patches.drawn()).toBe(0);
     patches.setGround(meadow);
     patches.plant(0, 42, 0, Infinity);
     patches.setGround(null);
-    patches.gather(cameraAt(0, 42, 0), 1, 102);
+    patches.gather(cameraAt(0, 42, 0), 0, 0, 1, 102);
     expect(patches.drawn()).toBe(0);
     expect(patches.plant(0, 42, 0, Infinity)).toBe(0);
   });
@@ -152,9 +170,9 @@ describe('createGrassPatches', () => {
   it('lets a patch planted in view fill in rather than appear', () => {
     const patches = createGrassPatches();
     patches.setGround(meadow);
-    patches.gather(cameraAt(0, 42, 0), 1, 50);
+    patches.gather(cameraAt(0, 42, 0), 0, 0, 1, 50);
     patches.plant(0, 42, 0, Infinity);
-    const counts = [50, 50.2, 50.4, 51].map((seconds) => { patches.gather(cameraAt(0, 42, 0), 1, seconds); return patches.drawn(); });
+    const counts = [50, 50.2, 50.4, 51].map((seconds) => { patches.gather(cameraAt(0, 42, 0), 0, 0, 1, seconds); return patches.drawn(); });
     expect(counts[0]).toBe(0);
     expect(counts[1]).toBeGreaterThan(0);
     expect(counts[2]).toBeGreaterThan(counts[1]);
@@ -166,7 +184,7 @@ describe('createGrassPatches', () => {
     const down = cameraAt(0, 46, 0, 0, -Math.PI / 2);
     down.fov = 120;
     down.updateProjectionMatrix();
-    patches.gather(down, 1, 100);
+    patches.gather(down, 0, 0, 1, 100);
     expect(patches.drawn()).toBeLessThanOrEqual(MOST_TUFTS);
     expect(patches.out.roots.length).toBe(MOST_TUFTS * 3);
     expect(TUFTS_PER_PATCH).toBeLessThan(256);

@@ -1,9 +1,9 @@
 /**
- * The tufts of grass round the camera, planted on the CPU a patch at a time and handed to the
+ * The tufts of grass round the player, planted on the CPU a patch at a time and handed to the
  * GPU only where they show (grassTufts.ts).
  *
- * The ground round the camera is cut in patches of a few metres. A patch is planted once, as
- * the camera comes within reach of it, and kept until it has gone out of it again: where its
+ * The ground round the player is cut in patches of a few metres. A patch is planted once, as
+ * the player comes within reach of it, and kept until it has gone out of it again: where its
  * tufts stand, how tall, in what colour. What is drawn is a copy of the patches in view, taken
  * again when the camera has turned or moved far enough to need another, so open ground costs
  * what is seen of it and a street costs nothing at all.
@@ -19,27 +19,32 @@ import * as THREE from 'three';
 import type { GrassGround, GrassSample } from './grassGround';
 
 /** Metres along a patch's side. */
-export const PATCH_METERS = 4;
+export const PATCH_METERS = 2;
 /** Metres between two questions to the ground, which is what keeps blades off a road's edge. */
 const SAMPLE_METERS = 0.5;
 const SAMPLES = PATCH_METERS / SAMPLE_METERS;
-/** Tufts on a patch grown full: twelve a square metre. Under 256, as a byte tells each one's
+/** Tufts on a patch grown full: thirty-six a square metre. Under 256, as a byte tells each one's
  * place in the order. */
-export const TUFTS_PER_PATCH = 192;
+export const TUFTS_PER_PATCH = 144;
 
-/** Metres from the camera all of them are drawn to, and to which any are. Only what is right by
- * the player, as leonel asked (2026-12-27): on foot the camera is some six metres behind them,
- * so much shorter than this and the grass would end before their feet. */
-export const GRASS_FULL = 5;
-export const GRASS_REACH = 10;
+/** Metres from the player all of them are drawn to, and to which any are. Round the player and
+ * not the camera, as leonel asked (2026-12-27): it stays with them however far back the camera
+ * is, and none of it is spent on the ground between the two. */
+export const GRASS_FULL = 2;
+export const GRASS_REACH = 4;
 /** The last stretch of the reach, over which what is left goes. */
-export const GRASS_LAST = 5;
-/** The share just before the camera, over one so that the last tuft in the order is grown
+export const GRASS_LAST = 2;
+/** The share at the player's feet, over one so that the last tuft in the order is grown
  * whole there. */
 export const GRASS_MOST = 1.3;
 
 /** The tallest tuft a byte tells, metres. */
-export const TALLEST_TUFT = 0.75;
+export const TALLEST_TUFT = 0.5;
+/** Metres from the camera to the player's ground the grass is gone at, and over which it goes:
+ * from a helicopter it is a dark spot under them. */
+const SEEN = { none: 30, over: 10 } as const;
+/** Metres past the reach that patches are planted, to be up when the player gets there. */
+const AHEAD = 3;
 
 /** How far the camera turns, radians, or moves, metres, before the patches in view are picked
  * again. Picked with a margin for both, or grass would be missing at the edge meanwhile. */
@@ -52,15 +57,15 @@ const SPROUT_SECONDS = 0.6;
 const SPROUT_STEP = 0.06;
 
 /** Patches along the side of the square kept: the reach either way, and one over for the
- * patch the camera is in. */
-const KEPT = 2 * Math.ceil(GRASS_REACH / PATCH_METERS) + 2;
+ * patch the player is in. */
+const KEPT = 2 * Math.ceil((GRASS_REACH + AHEAD) / PATCH_METERS) + 2;
 const NOWHERE = 0x7fffffff;
 
-/** The most tufts drawn at once: more than a camera looking straight down on a meadow sees.
+/** The most tufts drawn at once: more than stand round the player on a meadow.
  * What is over is left out from the far end. */
 export const MOST_TUFTS = 1536;
 
-/** The share of a patch's tufts standing `distance` metres off, `reach` being what is left of
+/** The share of a patch's tufts standing `distance` metres from the player, `reach` being what is left of
  * GRASS_REACH at the quality drawn at (1 is all). grassShareGlsl is the same in the shader. */
 export function grassShare(distance: number, reach: number): number {
   const full = GRASS_FULL * reach;
@@ -90,9 +95,11 @@ export interface GrassPatches {
   /** Plants for up to `budgetMs` round (x, y, z), nearest first. Returns how many questions
    * the ground was asked. */
   plant(x: number, y: number, z: number, budgetMs: number, now?: () => number): number;
-  /** Copies what `camera` sees into `out` if what is there will no longer do. True when it
-   * did. `seconds` is any clock; `reach` as in grassShare. */
-  gather(camera: THREE.Camera, reach: number, seconds: number): boolean;
+  /** Copies what `camera` sees round the player at (x, z) into `out` if what is there will no
+   * longer do. True when it did. `seconds` is any clock; `reach` as in grassShare. */
+  gather(camera: THREE.Camera, x: number, z: number, reach: number, seconds: number): boolean;
+  /** The reach to draw with: what gather was given, less for a camera far from the player. */
+  reach(): number;
   /** Patches within reach still to be planted. */
   pending(): number;
 }
@@ -117,6 +124,10 @@ function hash(a: number, b: number, c: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
+/** How tall the tufts stand for what their kind of ground says, metres. Short all over, as
+ * leonel asked, and a meadow brought down further than a lawn, which would be specks. */
+const short = (tuft: number) => 0.05 + 0.45 * tuft;
+
 /** Metres between the taller and the shorter patches of a meadow, and how much taller and
  * shorter they are: all at one height it stood like a brush. */
 const SWARD_METERS = 2.6;
@@ -133,15 +144,15 @@ function sward(x: number, z: number): number {
   return SWARD.least + (SWARD.most - SWARD.least) * (near * (1 - v) + next * v);
 }
 
-/** The patches round the one the camera is in, nearest first. */
+/** The patches round the one the player is in, nearest first. */
 const ROUND = (() => {
   const half = KEPT / 2 - 1;
   const round: Array<[number, number]> = [];
   for (let dz = -half; dz <= half; dz += 1) {
-    // Any part of it within reach of any part of the camera's own.
+    // Any part of it within reach of any part of the player's own.
     for (let dx = -half; dx <= half; dx += 1) {
       const nearest = Math.hypot(Math.max(0, Math.abs(dx) - 1), Math.max(0, Math.abs(dz) - 1));
-      if (nearest * PATCH_METERS < GRASS_REACH) round.push([dx, dz]);
+      if (nearest * PATCH_METERS < GRASS_REACH + AHEAD) round.push([dx, dz]);
     }
   }
   return round.sort((a, b) => a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2);
@@ -186,13 +197,14 @@ export function createGrassPatches(): GrassPatches {
   let middleX = NOWHERE;
   let middleZ = NOWHERE;
   let next = 0;
-  /** The ground's height at the middle: a camera far over it has nothing planted. */
+  /** The ground's height at the middle: from far over it nothing is planted. */
   let middleHeight = Number.NaN;
 
   let count = 0;
   let changed = true;
   let sprouting = false;
-  const seen = { at: new THREE.Vector3(Infinity, 0, 0), back: new THREE.Vector3(), across: 0, up: 0, reach: 0, seconds: 0 };
+  const seen = { at: new THREE.Vector3(Infinity, 0, 0), back: new THREE.Vector3(), across: 0, up: 0, reach: 0, seconds: 0, x: Infinity, z: Infinity };
+  let drawnReach = 1;
 
   const slotOf = (px: number, pz: number) => (((pz % KEPT) + KEPT) % KEPT) * KEPT + (((px % KEPT) + KEPT) % KEPT);
 
@@ -232,7 +244,7 @@ export function createGrassPatches(): GrassPatches {
       roots[to * 3 + 1] = y;
       roots[to * 3 + 2] = (pz + v) * PATCH_METERS;
       const turn = hash(px * 257 + index, pz, 14) * Math.PI * 2;
-      shapes[to * 4] = byte(tuft[at] * sward(roots[to * 3], roots[to * 3 + 2]) * (0.7 + 0.6 * hash(px * 257 + index, pz, 15)) / TALLEST_TUFT);
+      shapes[to * 4] = byte(short(tuft[at]) * sward(roots[to * 3], roots[to * 3 + 2]) * (0.7 + 0.6 * hash(px * 257 + index, pz, 15)) / TALLEST_TUFT);
       shapes[to * 4 + 1] = byte(index / TUFTS_PER_PATCH);
       shapes[to * 4 + 2] = byte(0.5 + 0.5 * Math.cos(turn));
       shapes[to * 4 + 3] = byte(0.5 + 0.5 * Math.sin(turn));
@@ -296,7 +308,7 @@ export function createGrassPatches(): GrassPatches {
         middleHeight = sample.height;
         if (Math.max(Math.abs(plantingX - px), Math.abs(plantingZ - pz)) >= KEPT / 2) forgetPlanting();
       }
-      if (y - middleHeight > GRASS_REACH) return 0;
+      if (y - middleHeight > SEEN.none) return 0;
       const deadline = now() + budgetMs;
       let done = 0;
       while (plantingX !== NOWHERE || pick()) {
@@ -318,21 +330,33 @@ export function createGrassPatches(): GrassPatches {
       }
       return done;
     },
-    gather(camera, reach, seconds) {
+    reach: () => drawnReach,
+    gather(camera, bodyX, bodyZ, fullReach, seconds) {
       clock = seconds;
       _at.setFromMatrixPosition(camera.matrixWorld);
+      const off = Math.hypot(_at.x - bodyX, Number.isNaN(middleHeight) ? 0 : _at.y - middleHeight, _at.z - bodyZ);
+      const reach = fullReach * THREE.MathUtils.clamp((SEEN.none - off) / SEEN.over, 0, 1);
+      drawnReach = Math.max(reach, 0.001);
+      if (!(reach > 0)) {
+        const had = count > 0;
+        count = 0;
+        changed = true;
+        return had;
+      }
       _back.setFromMatrixColumn(camera.matrixWorld, 2).normalize();
       const { elements } = camera.projectionMatrix;
       const across = Math.atan(1 / elements[0]);
       const up = Math.atan(1 / elements[5]);
       const turned = _back.angleTo(seen.back) + Math.max(Math.abs(across - seen.across), Math.abs(up - seen.up));
-      if (!changed && reach === seen.reach && turned < NEXT_TURN && _at.distanceTo(seen.at) < NEXT_MOVE
+      if (!changed && Math.abs(reach - seen.reach) < 0.02 && Math.hypot(bodyX - seen.x, bodyZ - seen.z) < NEXT_MOVE / 2 && turned < NEXT_TURN && _at.distanceTo(seen.at) < NEXT_MOVE
         && !(sprouting && Math.abs(seconds - seen.seconds) >= SPROUT_STEP)) return false;
       seen.at.copy(_at);
       seen.back.copy(_back);
       seen.across = across;
       seen.up = up;
       seen.reach = reach;
+      seen.x = bodyX;
+      seen.z = bodyZ;
       seen.seconds = seconds;
       changed = false;
       sprouting = false;
@@ -347,13 +371,13 @@ export function createGrassPatches(): GrassPatches {
         sides[side * 4 + 2] = normal.z;
         sides[side * 4 + 3] = constant;
       }
-      const cameraX = Math.floor(_at.x / PATCH_METERS);
-      const cameraZ = Math.floor(_at.z / PATCH_METERS);
+      const middlePatchX = Math.floor(bodyX / PATCH_METERS);
+      const middlePatchZ = Math.floor(bodyZ / PATCH_METERS);
       const before = count;
       count = 0;
       for (const [dx, dz] of ROUND) {
-        const px = cameraX + dx;
-        const pz = cameraZ + dz;
+        const px = middlePatchX + dx;
+        const pz = middlePatchZ + dz;
         const slot = slotOf(px, pz);
         const planted = counts[slot];
         if (!planted || patchX[slot] !== px || patchZ[slot] !== pz) continue;
@@ -364,8 +388,9 @@ export function createGrassPatches(): GrassPatches {
           + Math.max(low[slot] - _at.y, 0, _at.y - high[slot]) ** 2
           + Math.max(z - _at.z, 0, _at.z - z - PATCH_METERS) ** 2,
         );
-        // As near as it can come before the next gather.
-        let share = grassShare(Math.max(0, distance - NEXT_MOVE), reach);
+        // As near as the player can come before the next gather.
+        const fromBody = Math.hypot(Math.max(x - bodyX, 0, bodyX - x - PATCH_METERS), Math.max(z - bodyZ, 0, bodyZ - z - PATCH_METERS));
+        let share = grassShare(Math.max(0, fromBody - NEXT_MOVE), reach);
         if (share <= 0) continue;
         if (!inSight(sides, x + PATCH_METERS / 2, (low[slot] + high[slot]) / 2, z + PATCH_METERS / 2,
           PATCH_METERS / 2, (high[slot] - low[slot]) / 2, NEXT_MOVE + TUFT_LEAN + (distance + PATCH_METERS * Math.SQRT2) * NEXT_TURN)) continue;
@@ -381,7 +406,7 @@ export function createGrassPatches(): GrassPatches {
           const tuftY = roots[index * 3 + 1];
           const tuftZ = roots[index * 3 + 2];
           const away = Math.sqrt((tuftX - _at.x) ** 2 + (tuftY - _at.y) ** 2 + (tuftZ - _at.z) ** 2);
-          if (shapes[index * 4 + 1] >= 255 * grassShare(Math.max(0, away - NEXT_MOVE), reach)) continue;
+          if (shapes[index * 4 + 1] >= 255 * grassShare(Math.max(0, Math.hypot(tuftX - bodyX, tuftZ - bodyZ) - NEXT_MOVE), reach)) continue;
           if (!inSight(sides, tuftX, tuftY + TALLEST_TUFT / 2, tuftZ, 0, TALLEST_TUFT / 2, NEXT_MOVE + TUFT_LEAN + away * NEXT_TURN)) continue;
           out.roots[count * 3] = tuftX;
           out.roots[count * 3 + 1] = tuftY;

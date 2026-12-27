@@ -205,7 +205,7 @@ describe('render options', () => {
     expect(resolveEffectiveRenderQuality({ ...tier('performance'), grass: true }, 1).grassBlades).toBe(false);
     expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 1).grassReach).toBe(1);
     expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 0.9).grassReach).toBe(0.9);
-    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 0.35).grassReach).toBe(0.8);
+    expect(resolveEffectiveRenderQuality(DEFAULT_RENDER_OPTIONS, 0.35).grassReach).toBe(0.6);
     // The gusts in the meadow's own colour are High's alone.
     expect(resolveEffectiveRenderQuality(tier('balanced'), 1).meadowGusts).toBe(false);
     expect(resolveEffectiveRenderQuality(tier('high'), 1).meadowGusts).toBe(true);

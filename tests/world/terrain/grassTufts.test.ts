@@ -40,6 +40,8 @@ describe('createGrassTuftMaterial', () => {
     expect(shader.vertexShader).toContain('attribute vec3 tuftRoot;');
     expect(shader.vertexShader).not.toContain('#include <begin_vertex>');
     expect(shader.vertexShader).toContain('groundLight(tuftRoot,');
+    // Shorter the further from the player.
+    expect(shader.vertexShader).toMatch(/float taper = mix\(1\.0, [^;]*fromBody[^;]*;\s*float height = taper \*/);
     expect(shader.fragmentShader).not.toContain('lights_');
     expect(shader.fragmentShader).toContain('#include <fog_fragment>');
     expect(shader.uniforms.uGrassReach).toBe(uniforms.uGrassReach);
@@ -74,11 +76,13 @@ describe('createGrassLayer', () => {
 
     layer.setGround(lawn);
     const look = (x: number, y: number, z: number) => {
+      layer.setFocus(x, z);
       layer.look(cameraAt(x, y, z), 1);
       layer.plant(Infinity);
       layer.look(cameraAt(x, y, z), 1);
       return mesh.visible;
     };
+    layer.setFocus(100, 104);
     layer.look(cameraAt(100, 7, 104), 1);
     layer.plant(Infinity);
     expect(layer.pending()).toBe(0);
@@ -92,6 +96,7 @@ describe('createGrassLayer', () => {
     const layer = createGrassLayer(createLampLightUniforms());
     layer.setEnabled(true);
     layer.setGround(lawn);
+    layer.setFocus(0, 0);
     layer.look(cameraAt(0, 7, 0), 1);
     layer.plant(Infinity);
     // Past the time a patch takes to fill in.
