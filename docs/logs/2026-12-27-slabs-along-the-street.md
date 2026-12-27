@@ -67,9 +67,9 @@ Draw calls are unchanged (129 and 169). Sidewalk buffers: 4.75 to 4.33 MB at Ser
 
 ```
 tsc --noEmit                     # clean
-eslint .                         # 0 errors, 450 warnings
-vitest run                       # 464 files, 5155 passed, 3 skipped
-playwright --grep @lean, 2 shards # 12 passed
+eslint .                         # 0 errors, 457 warnings
+vitest run                       # 468 files, 5208 passed, 3 skipped (main merged in)
+playwright --grep @lean, 2 shards # 13 passed
 ```
 
 Photographed before and after by day and night on Södermalm (18.0757, 59.3150), Hornstull
