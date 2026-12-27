@@ -1,8 +1,8 @@
 # Interface
 
-Part of the [progress folder](README.md). 
+Part of the [progress folder](README.md).
 
-- "Look for" (2026-12-25, J, the menu's tile or the action bar; `LookForPanel`, `useLookFor`,
+- "Look for" (2026-12-25, J or the menu's button; `LookForPanel`, `useLookFor`,
   `game/lookFor.ts`, `world/providers/poiSearch.ts`): pick one of 14 types of place, gas
   stations first, and get the eight nearest within 4 km, read from the map tiles rather than
   the loaded world. Tags name only those while it is on; the nearest, or the one picked, is
@@ -10,8 +10,8 @@ Part of the [progress folder](README.md).
 - Names of nearby places hover over them (2026-12-24, `game/placeTags.ts`,
   `game/placeTagLayer.ts`, `HudPlaceTags`): at most three tags, each with what the place is
   and how far, a line down to the place, and room made when two would overlap. DOM elements
-  moved by the runtime, so nothing is added to the scene. They show with the HUD on, and the
-  "Nearby areas & POIs" switch turns them off. The top line names only the street you are on.
+  moved by the runtime, so nothing is added to the scene. They are off until the
+  "Nearby areas & POIs" switch turns them on (since 2026-12-27). The top line names only the street you are on.
 - E reaches further, and its floating buttons stay on screen (2026-11-29). Every press-E
   interaction has a longer reach: the car 6 m (was 4.5), a spawned vehicle's door 3.5 m
   (2.4, and the walker is carried there at no more than a run), the camper's door 2.6 m,
@@ -45,10 +45,9 @@ Part of the [progress folder](README.md).
   12ants/satie repository (23 scores; `scripts/import-satie-scores.mjs` regenerates them);
   Natt, Regn and Puls play songs written by rule (`radioSongs.ts`) on a small synth band
   (`synthBand.ts`). Off at every start, except that a new game opens with Klaver playing. The
-  game menu's Radio row switches it, and while it is on has the stations, the song playing,
+  menu's Radio button opens it, with a switch, the stations, the song playing,
   next song and volume; M switches it, comma and period turn the dial. The station and the
-  volume are saved. Its button on the screen (the quick menu's) opens the same controls in a
-  small menu of their own (`RadioMenu`, 2026-12-25).
+  volume are saved.
 - Loading curtain with rotating original verse (`loadingPoetry.ts`), the current
   build step and a real progress bar. Streaming updates draw nothing (2026-10-31): the
   world stays playable behind them, and the step is still announced to screen readers.
@@ -74,12 +73,8 @@ Part of the [progress folder](README.md).
   the whole gameplay bundle — only loads once one of those overlays actually opens.
 - HUD regions can be hidden individually or all at once; settings persist to
   localStorage with a pagehide flush.
-- The action bar (2026-10-31) is four groups of symbol buttons (`Icon.tsx`): travel
-  (map, bus, random place), vehicles, tools (inspector, phone) and the game (dev tools,
-  settings, fullscreen), each with a short word and its key in the corner; on a phone only
-  the symbols show. The CAR button is gone (the vehicle menu's first entry), and the
-  settings panel holds settings only. The key legend's single-press keys (E, B, C, N, G,
-  V, Z) are buttons too; held keys stay labels.
+- The speed, the clock, street names and speech show from the start of play, the list of keys
+  only after Z (2026-12-27). On a touch screen the clock is text, without its slider.
 - A Developer mode switch in the settings panel turns the developer surface on and off
   without rebuilding the runtime, and the choice is remembered. `?dev=1` still switches
   it on at load without saving it.
@@ -89,12 +84,10 @@ Part of the [progress folder](README.md).
   across). It follows the screen live, so turning a phone re-frames the view.
 - A faint fullscreen button sits in the top-left corner from the loading screen on, above
   the loading curtain, and never moves; the speed readout steps right to clear it. The
-  top-right corner holds the game menu
-  (2026-10-31, `GameMenu.tsx`). The menu has Map,
-  Vehicles, Phone and Inspect at its top, then sections that open one at a time (2026-12-24).
-  Under the menu button stand the quick buttons the player has switched on in the menu's
-  On-screen buttons section (2026-12-25, `QuickMenu.tsx`, listed in `src/game/quickMenu.ts`).
-  On a touch screen it replaces the action bar. Touch controls show only what does
+  top-right corner holds the menu button (2026-12-27, `GameMenu.tsx`): it opens every button
+  there is (`src/game/quickMenu.ts`) in one block under it, each doing its thing or opening its
+  own panel. The ones picked in the settings' Screen tab stay on screen while the menu is
+  closed (`QuickMenu.tsx`), the inventory and dev tools to begin with. Touch controls show only what does
   something now: the interact button only while E would, named by its prompt. The look
   pad covers the whole screen under every other piece of HUD; it was the right half, on
   top of the action bar, and swallowed its taps. See
@@ -105,8 +98,7 @@ Part of the [progress folder](README.md).
 - Keys: Ctrl/Cmd/Alt chords are the browser's; only text fields count as typing (a dragged
   slider no longer swallows shortcuts); a HUD button or slider focused by a click hands
   Space, Enter and the arrows back to the game (`keyboardCommands.ts`,
-  `usePointerFocusRelease.ts`). The action bar fits one row at 1280 px, and the nearby line
-  names each place once and never the street you are on.
+  `usePointerFocusRelease.ts`).
 - The UI is a restrained monospace, monochrome UI language with
   square controls, visible focus, safe-area-aware mobile surfaces, and 44px coarse-pointer
   targets. Dense world settings become a bottom-anchored surface on phones.

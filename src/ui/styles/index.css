@@ -420,64 +420,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 .time-bar-auto:hover, .time-bar-auto:focus-visible { color: #ff9b89; outline: none; }
 
-/* The action bar: groups of symbol buttons, a word under each symbol and the key in the
-   corner. One row on a desktop; below 761px it sits lower and scrolls instead. */
-.hud-actions {
-  position: fixed;
-  top: max(14px, env(safe-area-inset-top));
-  right: max(62px, calc(env(safe-area-inset-right) + 54px));
-  z-index: 50;
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
-}
-.hud-action-group {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid rgba(255,255,255,.14);
-  border-radius: 8px;
-  background: rgba(13,20,20,.72);
-  backdrop-filter: blur(6px);
-}
-
-/* The row reaches toward the middle of the screen, so the area name steps down under it
-   while it is up. Wide screens only. */
-@media (min-width: 761px) {
-  .hud-actions ~ .hud-announce { top: max(72px, calc(env(safe-area-inset-top) + 60px)); }
-}
-
-.hud-actions button {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 52px;
-  min-height: 44px;
-  padding: 5px 8px 4px;
-  border: 0;
-  border-radius: 6px;
-  color: rgba(244,246,239,.86);
-  background: transparent;
-  cursor: pointer;
-  font: 800 8px/1 ui-monospace, monospace;
-  letter-spacing: .08em;
-  transition: background .12s, color .12s;
-}
-.hud-actions button:hover,
-.hud-actions button:focus-visible { color: #fff; background: rgba(255,255,255,.1); }
-.hud-actions button[aria-pressed="true"] { color: #5ce0ff; background: rgba(92,224,255,.12); }
-.hud-actions kbd {
-  position: absolute;
-  top: 3px;
-  right: 4px;
-  color: #ff9b89;
-  font: 800 7px/1 ui-monospace, monospace;
-}
-.hud-actions .hud-badge { position: absolute; top: 2px; left: 4px; margin: 0; }
-
 /* The corner buttons: fullscreen top left, the game menu top right, the chrome that is
    always up. Faint until pointed at, so they stay out of the picture, and a 44px target
    round a small symbol so a thumb still finds them. */
@@ -695,8 +637,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .start-choice.is-primary::after { animation: none; }
 }
 
-/* The game menu: a short list of sections under the corner, each opening in place, one
-   at a time, so it stays a narrow column rather than a sheet over the view. */
+/* The game menu, and the small panels its buttons open in its place: a narrow block under
+   the corner rather than a sheet over the view. */
 .game-menu {
   position: fixed;
   top: calc(max(10px, env(safe-area-inset-top)) + 50px);
@@ -713,7 +655,18 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   background: var(--game-ui-bg);
   font: 700 11px/1 ui-monospace, monospace;
 }
-.game-menu-tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin-bottom: 4px; }
+.game-menu.is-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  width: min(280px, calc(100vw - 20px));
+  animation: menu-in .12s ease-out both;
+}
+@keyframes menu-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.game-menu-title { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding-left: 9px; }
+.game-menu-title h2 { margin: 0; font: inherit; letter-spacing: .04em; }
+.game-menu-title button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; color: var(--game-ui-muted); background: transparent; cursor: pointer; }
+.game-menu-title button:hover, .game-menu-title button:focus-visible { color: var(--game-ui-text); }
 .game-menu-tile {
   position: relative;
   display: flex;
@@ -732,7 +685,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 }
 .game-menu-tile:hover, .game-menu-tile:focus-visible,
 .game-menu-tile[aria-pressed="true"] { border-color: var(--game-ui-accent); color: var(--game-ui-on-accent); background: var(--game-ui-accent); }
-.game-menu .game-menu-tile .hud-badge { position: absolute; top: 4px; right: 4px; }
+.game-menu .game-menu-tile .hud-badge { position: absolute; top: 4px; left: 4px; }
+.game-menu-tile kbd { position: absolute; top: 4px; right: 5px; opacity: .55; font: 700 8px/1 ui-monospace, monospace; }
 .game-menu-item {
   display: flex;
   align-items: center;
@@ -754,16 +708,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .game-menu-item[aria-pressed="true"] { color: #7fe09b; }
 .game-menu-item[aria-pressed="true"]::after { content: "●"; font-size: 8px; }
 .game-menu-label { flex: 1; }
-/* What a row's name leaves out: when a quick button shows. */
 .game-menu-label small { margin-left: 6px; white-space: nowrap; color: var(--game-ui-muted); font: 600 9px/1 ui-monospace, monospace; }
-.game-menu-spacer { width: 15px; flex: none; }
 .game-menu-item kbd { color: var(--game-ui-muted); font: 700 9px/1 ui-monospace, monospace; }
-.game-menu-chevron { transition: transform .15s; }
-.game-menu-heading[aria-expanded="true"] .game-menu-chevron { transform: rotate(90deg); }
-.game-menu-heading[aria-expanded="true"] { color: #fff; }
-/* A section's items, indented under it. */
-.game-menu-nested { margin: 0 0 4px 16px; padding-left: 4px; border-left: 1px solid var(--game-ui-border); }
-.game-menu-nested .game-menu-item { min-height: 32px; font-weight: 600; }
 .game-menu-switch input { width: 34px; height: 18px; margin: 0; accent-color: #7fe09b; cursor: pointer; }
 .game-menu-note { margin: 4px 9px 6px; color: var(--game-ui-muted); font: 600 9px/1.4 ui-monospace, monospace; }
 .game-menu-note kbd { padding: 1px 4px; border: 1px solid rgba(255,255,255,.2); color: #fff; }
@@ -784,10 +730,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 
 /* Touch targets stay a thumb high however compact the menu is on a desktop. */
 @media (pointer: coarse) {
-  .game-menu-item, .game-menu-nested .game-menu-item { min-height: 42px; }
-  /* The menu has everything the action bar has, and on a phone the top of the screen is
-     better spent on the view. */
-  .hud-actions { display: none; }
+  .game-menu-item { min-height: 42px; }
+  .game-menu-title button { width: 44px; height: 42px; }
 }
 
 /* What is open keeps its name and its way out in sight, however far it is scrolled. */
@@ -814,18 +758,6 @@ button:focus-visible,
 }
 
 @media (max-width: 760px) {
-  .hud-actions {
-    top: max(66px, calc(env(safe-area-inset-top) + 58px));
-    right: max(12px, env(safe-area-inset-right));
-    left: max(12px, env(safe-area-inset-left));
-    gap: 6px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  /* Symbols only: the words would push half the bar off a phone's width. */
-  .hud-action-label { display: none; }
-  .hud-action-group { flex: 0 0 auto; }
-  .hud-actions button { min-width: 44px; }
   .world-panel {
     inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
     z-index: 40;
@@ -839,14 +771,15 @@ button:focus-visible,
 
 @media (pointer: coarse) {
   .control-hint { display: none; }
-  /* Clear of the touch controls, which own the bottom of the screen. */
-  .time-bar { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 120px); }
+  /* The clock alone, under the speed. The bottom of the screen is the touch controls', and a
+     slider beside the stick changes the hour under a thumb; the settings have it (Game). */
+  .time-bar { top: calc(max(10px, env(safe-area-inset-top)) + 36px); bottom: auto; left: max(14px, env(safe-area-inset-left)); width: auto; }
+  .corner-fullscreen ~ .time-bar { left: calc(max(10px, env(safe-area-inset-left)) + 52px); }
+  .time-bar input, .time-bar-auto { display: none; }
 }
 
 @media (pointer: coarse) and (orientation: landscape) {
-  .hud-actions { right: 64px; left: 140px; }
   .action-hint { bottom: max(12px, env(safe-area-inset-bottom)); }
-  .time-bar { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 76px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -861,7 +794,6 @@ button:focus-visible,
 }
 
 @media (prefers-contrast: more) {
-  .hud-actions button,
   .corner-menu,
   .game-menu,
   .world-panel,
@@ -1298,10 +1230,6 @@ color:#000000;
 .corner-menu { color: var(--game-ui-text); }
 
 .hud-action-group { border: 1px solid var(--game-ui-border); border-radius: 0; background: var(--game-ui-bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
-.hud-actions button { border-radius: 0; color: var(--game-ui-muted); }
-.hud-actions button:hover, .hud-actions button:focus-visible { color: var(--game-ui-on-accent); background: var(--game-ui-accent); }
-.hud-actions button[aria-pressed="true"] { color: var(--game-ui-on-accent); background: var(--game-ui-accent); }
-.hud-actions kbd { color: inherit; opacity: .7; }
 
 .top-icon-button, .text-button { border-radius: 0; }
 

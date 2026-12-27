@@ -32,6 +32,9 @@ export interface PropCellLayerOptions<T, B extends CellBatch> {
   onArrive?(item: T): void;
   /** Metres a second they come in outwards at; ARRIVAL_SPEED unless given. */
   arrivalSpeed?: number;
+  /** The most seconds one frame moves the arrivals on by. Without it whatever fell due during a
+   * long frame comes in at once, and a world going in is long frames: a whole wood in one. */
+  arrivalStep?: number;
 }
 
 interface LiveCell<T, B> {
@@ -83,6 +86,8 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
   let idIndex: Map<string, { batch: B; index: number }> | null = null;
   let last = { kept: 0, queued: 0, dropped: 0 };
   let now = 0;
+  /** The animation clock when `now` was last moved on. */
+  let clock = 0;
   let playerX = 0;
   let playerZ = 0;
   /** When the front the queued cells' items come in along set off, and from how far out. */
@@ -180,8 +185,10 @@ export function createPropCellLayer<T extends { x: number; z: number }, B extend
     },
     pending: () => queue.length,
     setTime(seconds) {
-      now = seconds;
-      for (const entry of [...arrivingCells]) bringIn(entry, seconds);
+      // Its own clock where steps are capped: times are only ever compared with each other.
+      now += Math.min(seconds - clock, options.arrivalStep ?? Infinity);
+      clock = seconds;
+      for (const entry of [...arrivingCells]) bringIn(entry, now);
     },
     arriving: () => arrivingCells.size > 0,
     version: () => version,
