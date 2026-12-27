@@ -10,7 +10,10 @@
  */
 import * as THREE from 'three';
 import { hasBallastBed, railCorridorWidth, railGauge, sleeperLength } from './railStyle';
-import { applyGroundSurfacePull } from '@/world/render/depthBias';
+import { applyGroundSurfacePull, withGroundSurfacePull } from '@/world/render/depthBias';
+import { mergeGeometriesJob } from '@/world/render/mergeGeometriesJob';
+import type { ElevationSampler } from '@/world/terrain/elevation';
+import { drapeOnLatticeJob, type LatticeDrapeOptions } from '@/world/terrain/latticeDrape';
 import { sampleRoadElevation, sampleRoadLift, type RoadElevationProfile } from '@/world/roads/roadElevationProfile';
 import type { LocalPoint, WorldRailway } from '@/world/types';
 
@@ -23,9 +26,20 @@ const SLEEPER_HEIGHT = 0.14;
 const SLEEPER_WIDTH = 0.26;
 const RAIL_WIDTH = 0.07;
 const RAIL_HEIGHT = 0.15;
-/** Rails set into a road: a groove's lip over the asphalt, clear of its depth band. */
-const EMBEDDED_LIFT = 0.04;
-const EMBEDDED_WIDTH = 0.09;
+/** Rails set into a road: how far a groove's lip stands over the line's base where nothing is
+ * known of the street, and over the street's own top where it is. The first alone put every
+ * rail 2 mm under the asphalt, which is 42 mm over the ground. */
+const EMBEDDED_LIFT = 0.05;
+const EMBEDDED_CLEARANCE = 0.012;
+/** A set rail across, metres from its middle, negative toward the middle of the track: the groove
+ * the wheels' flanges run in, and the head they roll on. */
+const EMBEDDED_GROOVE = [-0.075, -0.03] as const;
+const EMBEDDED_HEAD = [-0.03, 0.04] as const;
+/** The strip a set rail is drawn on reaches this far past it either side, for the shader to
+ * soften it over a pixel: at its own width it broke into dots thirty metres off. */
+const EMBEDDED_MARGIN = 0.12;
+/** Metres from the middle of its rail, an embedded vertex's, as EMBEDDED_GROOVE counts them. */
+export const RAIL_SIDE_ATTRIBUTE = 'aRailSide';
 /** Lifted this far over its own grade, a line stands on a deck. */
 const DECK_MIN_LIFT = 0.5;
 export const RAIL_DECK_THICKNESS = 0.6;
@@ -49,6 +63,15 @@ export interface RailGeometryContext {
   groundAt(x: number, z: number): number;
   /** A carriageway lies here: a level crossing, where the rails are set into the road. */
   onCarriageway(x: number, z: number): boolean;
+  /**
+   * The top of the street at (x, z) for a line whose base is at `base` there, and whether that
+   * is the ground's street rather than a deck's, or null off them all. Rails set into a road
+   * lie on this: the line has heights of its own, a few centimetres off the asphalt's.
+   */
+  streetTop?(x: number, z: number, base: number): { height: number; onGround: boolean } | null;
+  /** The ground's grid, which set rails lying on it are cut along as the asphalt is: laid
+   * straight between two stations they went under every rise between them. */
+  lattice?: { sampler: ElevationSampler; within?: LatticeDrapeOptions['within'] };
   /** Nothing of the line is drawn here: inside a tunnel past its mouth. */
   skip(rail: WorldRailway, x: number, z: number): boolean;
   /** Sleepers are drawn within this of the point only: past it they are under a pixel. */
@@ -117,6 +140,7 @@ class Builder {
   private positions = new Float32Array(3 * 6 * 64);
   private normals = new Float32Array(3 * 6 * 64);
   private length = 0;
+  private readonly sides: number[] = [];
   private readonly ab = new THREE.Vector3();
   private readonly ac = new THREE.Vector3();
   private readonly normal = new THREE.Vector3();
@@ -149,11 +173,20 @@ class Builder {
     }
   }
 
+  /** A quad of the ground's kind with each corner's distance from the middle of its rail. */
+  strip(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, inner: number, outer: number): void {
+    const flipped = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z) <= 0;
+    const sides = flipped ? [inner, inner, outer, outer] : [inner, outer, outer, inner];
+    this.quad(a, b, c, d, true);
+    for (const slot of QUAD_SLOTS) this.sides.push(sides[slot]);
+  }
+
   build(): THREE.BufferGeometry | null {
     if (!this.length) return null;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(this.positions.subarray(0, this.length), 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(this.normals.subarray(0, this.length), 3));
+    if (this.sides.length) geometry.setAttribute(RAIL_SIDE_ATTRIBUTE, new THREE.BufferAttribute(new Float32Array(this.sides), 1));
     return geometry;
   }
 }
@@ -203,6 +236,7 @@ export function* buildRailGeometryJob(rails: readonly WorldRailway[], context: R
   const bed = new Builder();
   const steel = new Builder();
   const embedded = new Builder();
+  const embeddedRaised = new Builder();
   const decks = new Builder();
   const sleepers: RailSleeper[] = [];
   const deckSpans: RailDeck[] = [];
@@ -215,6 +249,12 @@ export function* buildRailGeometryJob(rails: readonly WorldRailway[], context: R
    * street rebuild, and a line's far stations are not worth asking the ground about. */
   const detailOnlySq = (railRadius + STATION_STEP * 2) ** 2;
   let work = 0;
+  /** What a set rail lies at `across` a station: the street's top, or its line's own base. */
+  const setHeight = (station: Station, across: number): { height: number; onGround: boolean } => {
+    const top = context.streetTop?.(station.x - station.dz * across, station.z + station.dx * across, station.base);
+    return top ? { height: top.height + EMBEDDED_CLEARANCE, onGround: top.onGround }
+      : { height: station.base + EMBEDDED_LIFT, onGround: false };
+  };
 
   for (let lineIndex = 0; lineIndex < rails.length; lineIndex += 1) {
     if (work > WORK_PER_YIELD) {
@@ -310,13 +350,17 @@ export function* buildRailGeometryJob(rails: readonly WorldRailway[], context: R
       } else if (!onBed && ((!bedded && (wantBed || wantDetail)) || (wantDetail && nearRail))) {
         // In the street: a tram's whole way (emitted in the bed surface pass too so trams
         // carry on to the fog instead of stopping at detail reach) and a line's level crossing.
-        const yA = a.base + EMBEDDED_LIFT;
-        const yB = b.base + EMBEDDED_LIFT;
         for (const side of [-1, 1]) {
-          const inner = side * gaugeHalf - EMBEDDED_WIDTH / 2;
-          const outer = side * gaugeHalf + EMBEDDED_WIDTH / 2;
-          embedded.quad(at(a, inner, yA), at(a, outer, yA), at(b, outer, yB), at(b, inner, yB), true);
+          const reach = EMBEDDED_HEAD[1] + EMBEDDED_MARGIN;
+          const inner = side * gaugeHalf - reach;
+          const outer = side * gaugeHalf + reach;
+          const tops = [setHeight(a, inner), setHeight(a, outer), setHeight(b, outer), setHeight(b, inner)];
+          const onGround = !a.lifted && !b.lifted && tops.every((top) => top.onGround);
+          (onGround ? embedded : embeddedRaised).strip(
+            at(a, inner, tops[0].height), at(a, outer, tops[1].height), at(b, outer, tops[2].height), at(b, inner, tops[3].height), -reach * side, reach * side,
+          );
         }
+        work += 1;
       }
       if (wantBed && a.lifted && b.lifted) {
         const underA = a.base - RAIL_DECK_THICKNESS;
@@ -353,10 +397,22 @@ export function* buildRailGeometryJob(rails: readonly WorldRailway[], context: R
   }
 
   yield;
+  const ground = embedded.build();
+  const raised = embeddedRaised.build();
+  let set = ground;
+  if (ground && context.lattice) {
+    set = yield* drapeOnLatticeJob(ground, context.lattice.sampler, { absolute: true, within: context.lattice.within });
+    ground.dispose();
+  }
+  if (set && raised) {
+    const parts = [set.index ? set.toNonIndexed() : set, raised];
+    set = yield* mergeGeometriesJob(parts);
+    for (const part of parts) part.dispose();
+  }
   return {
     bed: bed.build(),
     rails: steel.build(),
-    embedded: embedded.build(),
+    embedded: set ?? raised,
     decks: decks.build(),
     sleepers,
     deckSpans: deckSpans.filter((deck) => deck.points.length >= 2),
@@ -374,7 +430,37 @@ const BALLAST_COLOR = 0x7a756d;
 const STEEL_COLOR = 0x5d6064;
 const SLEEPER_COLOR = 0x8f8b84;
 const DECK_COLOR = 0x9b978e;
-const EMBEDDED_COLOR = 0x4a4c4f;
+/** Polished by the wheels, so paler than the asphalt; with its groove it still tells as a line
+ * from where the two are under a pixel. One dark grey, it was the asphalt's own in the sun. */
+const EMBEDDED_COLOR = 0x94979a;
+const GROOVE_SHADE = 0.12;
+
+/**
+ * A set rail's material: in the see-through pass with the asphalt, where the render order
+ * (EMBEDDED_RAIL_RENDER_ORDER) lays it over that. As an opaque surface it was drawn before
+ * every street, and the street over it wherever the two depths came out the wrong way round.
+ * Covers as much of each pixel as the rail does, as road paint does.
+ */
+function softenedRail(material: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
+    shader.vertexShader = `attribute float ${RAIL_SIDE_ATTRIBUTE};\nvarying float vRailSide;\n${shader.vertexShader
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n  vRailSide = ${RAIL_SIDE_ATTRIBUTE};`)}`;
+    const covered = ([from, to]: readonly [number, number]) => (
+      `( clamp( vRailSide + railPixel, ${from.toFixed(4)}, ${to.toFixed(4)} ) - clamp( vRailSide - railPixel, ${from.toFixed(4)}, ${to.toFixed(4)} ) ) / ( 2.0 * railPixel )`);
+    shader.fragmentShader = `varying float vRailSide;\n${withGroundSurfacePull(shader.fragmentShader)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  float railPixel = max( fwidth( vRailSide ), 1e-4 );
+  float railHead = ${covered(EMBEDDED_HEAD)};
+  float railGroove = ${covered(EMBEDDED_GROOVE)};
+  diffuseColor.a *= railHead + railGroove;
+  diffuseColor.rgb *= mix( ${GROOVE_SHADE.toFixed(2)}, 1.0, railHead / max( railHead + railGroove, 1e-4 ) );`)}`;
+  };
+  material.customProgramCacheKey = () => `${key()}|embeddedRail`;
+  return material;
+}
 
 /** A fresh material per call: a build owns and disposes its own. */
 export function createRailMaterial(kind: 'bed' | 'rails' | 'embedded' | 'deck'): THREE.MeshStandardMaterial {
@@ -385,7 +471,9 @@ export function createRailMaterial(kind: 'bed' | 'rails' | 'embedded' | 'deck'):
       // Both faces: a rail's sides are wound as they come, and seen from either.
       return applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: STEEL_COLOR, roughness: 0.45, metalness: 0.6, side: THREE.DoubleSide }));
     case 'embedded':
-      return applyGroundSurfacePull(new THREE.MeshStandardMaterial({ color: EMBEDDED_COLOR, roughness: 0.5, metalness: 0.4 }));
+      return softenedRail(new THREE.MeshStandardMaterial({
+        color: EMBEDDED_COLOR, roughness: 0.5, metalness: 0.4, transparent: true, depthWrite: false,
+      }));
     case 'deck':
       return new THREE.MeshStandardMaterial({ color: DECK_COLOR, roughness: 0.92, side: THREE.DoubleSide });
   }

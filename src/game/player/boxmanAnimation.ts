@@ -166,6 +166,16 @@ export function boxmanClipLoops(clip: BoxmanClip): boolean {
   return !(clip in BOXMAN_CLIP_SECONDS);
 }
 
+const CLIPS_OFF_THE_GROUND: ReadonlySet<BoxmanClip> = new Set([
+  'jump_idle', 'jump_running', 'falling', 'driving', 'sitting', 'close_door_sitting_left', 'close_door_sitting_right',
+  'sit_down_left', 'sit_down_right', 'stand_up_left', 'stand_up_right', 'enter_airplane_left', 'enter_airplane_right',
+]);
+
+/** Whether the body has its feet on the ground through `clip`, for footPlant.ts to hold them there. */
+export function boxmanClipStands(clip: BoxmanClip): boolean {
+  return !CLIPS_OFF_THE_GROUND.has(clip);
+}
+
 /** How long the crossfade into `clip` takes, seconds. Sketchbook's states fade in over a
  * tenth of a second; the steady clips blend a little longer so a change of pace is not a
  * pop, and the roll goes almost straight in, since it starts from the impact. */

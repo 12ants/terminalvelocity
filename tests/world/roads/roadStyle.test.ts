@@ -273,6 +273,8 @@ describe('road styling', () => {
     for (const kind of ['footway', 'residential', 'motorway', ROAD_PAINT_KIND]) {
       expect(getOrCreateRoadMaterial(kind, cache).fragmentShader).toContain(pull);
     }
+    // A deck writes its depth, and its paint has to clear that by the slope of it too.
+    expect(getOrCreateRoadMaterial(ROAD_PAINT_KIND, cache, true).fragmentShader).toContain(pull);
     // A pier is a deck over the water, whichever variant draws it.
     expect(getOrCreateRoadMaterial('pier', cache).fragmentShader).not.toContain(pull);
     expect(GROUND_SURFACE_PULL.cap).toBeLessThan(0.2);

@@ -10,6 +10,7 @@ import {
   landusePullAt,
   SLOPE_PULL_PIXELS,
   slopePullAt,
+  standingPullShare,
   logDepthBiasChunk,
   withGroundSurfacePull,
   withLanduseDepthOrder,
@@ -109,6 +110,26 @@ describe('landuse depth order', () => {
     }
     // And under a pitch's lines, 4 cm up, as far off as a pitch is drawn.
     expect(landusePullAt(400, 1)).toBeLessThan(0.04);
+  });
+
+  it('pulls a body standing on the ground a little more than the street under it, and no further', () => {
+    // 1.7 m up on a phone's 360 lines, to a helicopter over a laptop's thousand.
+    for (const [height, focal] of [[0.4, 310], [1.7, 310], [2.2, 467], [15, 900]]) {
+      for (const depth of [2, 5, 12, 40, 120]) {
+        if (depth < height) continue;
+        // What withGroundSurfacePull takes off level ground there, as nearness: a pixel is worth
+        // 1 / (height * focal) of it.
+        const slope = depth * depth / (height * focal);
+        const pulled = 1 / (depth - slopePullAt(depth, slope, SLOPE_PULL_PIXELS.surface));
+        const metres = Math.min((depth + 1) * GROUND_SURFACE_PULL.fraction, GROUND_SURFACE_PULL.cap);
+        const street = pulled / (1 - metres * pulled) * depth - 1;
+        const body = standingPullShare(depth, height, focal);
+        expect(body).toBeGreaterThan(street);
+        expect(body).toBeLessThan(street + 0.06);
+      }
+    }
+    // Behind the player at the chase camera's distance: under five centimetres.
+    expect(5 * standingPullShare(5, 2.2, 467)).toBeLessThan(0.06);
   });
 
   it('keeps every level apart by more than the rasteriser moves a surface, and roads over all', () => {
