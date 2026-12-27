@@ -130,6 +130,11 @@ export const SETTING_INFO = {
     what: 'Short grass round your feet while you walk, moving in the wind.',
     cost: 'Next to nothing: too little to measure in an open park without a graphics chip.',
   },
+  grassSize: {
+    impact: 'none',
+    what: 'How far out round your feet the grass goes and how tall it stands, up to about 4 metres and 20 centimetres.',
+    cost: 'As many blades are drawn at any size. Not measured on its own.',
+  },
   lighting: {
     impact: 'medium',
     what: 'How light falls on the ground and the pavements. Full gives them a sheen, Simple is matt.',

@@ -29,7 +29,7 @@ describe('createGrassTuftGeometry', () => {
 describe('createGrassTuftMaterial', () => {
   it('places and lights the blades in the vertex shader, and leaves a pixel the fog alone', () => {
     const uniforms: GrassUniforms = {
-      uSurfaceNoise: { value: new THREE.Texture() }, uGrassReach: { value: 1 }, uGrassBody: { value: new THREE.Vector2() },
+      uSurfaceNoise: { value: new THREE.Texture() }, uGrassReach: { value: 1 }, uGrassSize: { value: 1 }, uGrassBody: { value: new THREE.Vector2() },
     };
     const lamps = createLampLightUniforms();
     const material = createGrassTuftMaterial(uniforms, lamps);
@@ -40,10 +40,11 @@ describe('createGrassTuftMaterial', () => {
     expect(shader.vertexShader).not.toContain('#include <begin_vertex>');
     expect(shader.vertexShader).toContain('groundLight(tuftRoot,');
     // Shorter the further from the player.
-    expect(shader.vertexShader).toMatch(/float taper = mix\(1\.0, [^;]*fromBody[^;]*;\s*float height = taper \*/);
+    expect(shader.vertexShader).toMatch(/float taper = mix\(1\.0, [^;]*fromBody[^;]*;[^;]*;\s*float height = taper \*/);
     expect(shader.fragmentShader).not.toContain('lights_');
     expect(shader.fragmentShader).toContain('#include <fog_fragment>');
     expect(shader.uniforms.uGrassReach).toBe(uniforms.uGrassReach);
+    expect(shader.uniforms.uGrassSize).toBe(uniforms.uGrassSize);
     expect(shader.uniforms.uWind).toBe(getWindUniforms().uWind);
     // The lamps, the clouds and the wet, by reference: the ground's own.
     expect(shader.uniforms.uLampMap).toBe(lamps.uLampMap);
@@ -145,6 +146,19 @@ describe('createGrassLayer', () => {
     layer.look(cameraAt(200, 7, 0), 1);
     layer.look(cameraAt(200, 7, 0), 1);
     expect(layer.mesh.visible).toBe(true);
+    layer.dispose();
+  });
+
+  it('keeps a size given before it was first on', () => {
+    const layer = createGrassLayer(createLampLightUniforms());
+    layer.setSize(2);
+    layer.setEnabled(true);
+    let furthest = 0;
+    layer.setGround((x, z, out) => { furthest = Math.max(furthest, Math.hypot(x, z)); lawn(x, z, out); });
+    layer.setFocus(0, 0);
+    layer.look(cameraAt(0, 7, 0), 1);
+    layer.plant(Infinity);
+    expect(furthest).toBeGreaterThan(5);
     layer.dispose();
   });
 

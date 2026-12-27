@@ -22,7 +22,10 @@ import type { GrassGround, GrassSample } from './grassGround';
 export const PATCH_METERS = 1;
 /** Metres between two questions to the ground, which is what keeps blades off a road's edge. */
 const SAMPLE_METERS = 0.25;
-const SAMPLES = PATCH_METERS / SAMPLE_METERS;
+/** Questions along a patch's side at the grass's size: a larger patch is asked twice as closely,
+ * or its blades would stand out over the kerb. */
+const samplesAt = (size: number) => (size > 1.5 ? 2 : 1) * PATCH_METERS / SAMPLE_METERS;
+const MOST_SAMPLES = 2 * PATCH_METERS / SAMPLE_METERS;
 /** Tufts on a patch grown full: two hundred a square metre. Under 256, as a byte
  * tells each one's place in the order. */
 export const TUFTS_PER_PATCH = 200;
@@ -92,13 +95,17 @@ export interface GrassPatches {
   /** What grows where from now on: every patch is planted again, keeping what it has until
    * then. Null clears them all. */
   setGround(ground: GrassGround | null): void;
+  /** How large the grass is, 1 as the constants above say: the circle, the blades and the ground
+   * between them all grow together, so as many tufts are drawn at any size. */
+  setSize(size: number): void;
   /** Plants for up to `budgetMs` round (x, y, z), nearest first. Returns how many questions
    * the ground was asked. */
   plant(x: number, y: number, z: number, budgetMs: number, now?: () => number): number;
   /** Copies what `camera` sees round the player at (x, z) into `out` if what is there will no
-   * longer do. True when it did. `seconds` is any clock; `reach` as in grassShare. */
+   * longer do. True when it did. `seconds` is any clock; `reach` 1 for all of it. */
   gather(camera: THREE.Camera, x: number, z: number, reach: number, seconds: number): boolean;
-  /** The reach to draw with: what gather was given, less for a camera far from the player. */
+  /** The reach to draw with, as grassShare takes it: what gather was given at the grass's size,
+   * less for a camera far from the player. */
   reach(): number;
   /** Patches within reach still to be planted. */
   pending(): number;
@@ -183,12 +190,17 @@ export function createGrassPatches(): GrassPatches {
   /** The four sides of the view, a b c d each. */
   const sides = new Float64Array(16);
 
+  // The lengths of grass drawn at `size`.
+  let size = 1;
+  let patch = PATCH_METERS;
+  let tallest = TALLEST_TUFT;
+  let samples = samplesAt(1);
   let ground: GrassGround | null = null;
   let grounds = 0;
   const sample: GrassSample = { height: 0, tuft: 0, density: 0, color: new THREE.Color() };
 
   // The patch being planted: its samples, kept between frames.
-  const sampled = { height: new Float32Array(SAMPLES * SAMPLES), tuft: new Float32Array(SAMPLES * SAMPLES), density: new Float32Array(SAMPLES * SAMPLES), color: new Float32Array(SAMPLES * SAMPLES * 3) };
+  const sampled = { height: new Float32Array(MOST_SAMPLES * MOST_SAMPLES), tuft: new Float32Array(MOST_SAMPLES * MOST_SAMPLES), density: new Float32Array(MOST_SAMPLES * MOST_SAMPLES), color: new Float32Array(MOST_SAMPLES * MOST_SAMPLES * 3) };
   let plantingX = NOWHERE;
   let plantingZ = NOWHERE;
   let asked = 0;
@@ -227,22 +239,22 @@ export function createGrassPatches(): GrassPatches {
     for (let index = 0; index < TUFTS_PER_PATCH; index += 1) {
       const u = (PLACES[index * 2] + shiftX) % 1;
       const v = (PLACES[index * 2 + 1] + shiftZ) % 1;
-      const column = Math.min(SAMPLES - 1, Math.floor(u * SAMPLES));
-      const row = Math.min(SAMPLES - 1, Math.floor(v * SAMPLES));
-      const at = row * SAMPLES + column;
+      const column = Math.min(samples - 1, Math.floor(u * samples));
+      const row = Math.min(samples - 1, Math.floor(v * samples));
+      const at = row * samples + column;
       if (!(tuft[at] > 0) || hash(px * 257 + index, pz, 13) >= density[at]) continue;
       // Between two samples the ground is a plane, or as good as one.
-      const left = row * SAMPLES + Math.max(0, column - 1);
-      const right = row * SAMPLES + Math.min(SAMPLES - 1, column + 1);
-      const above = Math.max(0, row - 1) * SAMPLES + column;
-      const below = Math.min(SAMPLES - 1, row + 1) * SAMPLES + column;
+      const left = row * samples + Math.max(0, column - 1);
+      const right = row * samples + Math.min(samples - 1, column + 1);
+      const above = Math.max(0, row - 1) * samples + column;
+      const below = Math.min(samples - 1, row + 1) * samples + column;
       const y = height[at]
-        + (u * SAMPLES - column - 0.5) * (height[right] - height[left]) / Math.max(1, right - left)
-        + (v * SAMPLES - row - 0.5) * (height[below] - height[above]) / Math.max(1, (below - above) / SAMPLES);
+        + (u * samples - column - 0.5) * (height[right] - height[left]) / Math.max(1, right - left)
+        + (v * samples - row - 0.5) * (height[below] - height[above]) / Math.max(1, (below - above) / samples);
       const to = first + planted;
-      roots[to * 3] = (px + u) * PATCH_METERS;
+      roots[to * 3] = (px + u) * patch;
       roots[to * 3 + 1] = y;
-      roots[to * 3 + 2] = (pz + v) * PATCH_METERS;
+      roots[to * 3 + 2] = (pz + v) * patch;
       const turn = hash(px * 257 + index, pz, 14) * Math.PI * 2;
       shapes[to * 4] = byte(short(tuft[at]) * sward(roots[to * 3], roots[to * 3 + 2]) * (0.7 + 0.6 * hash(px * 257 + index, pz, 15)) / TALLEST_TUFT);
       shapes[to * 4 + 1] = byte(index / TUFTS_PER_PATCH);
@@ -262,7 +274,7 @@ export function createGrassPatches(): GrassPatches {
     plantedOn[slot] = grounds;
     counts[slot] = planted;
     low[slot] = lowest;
-    high[slot] = highest + TALLEST_TUFT;
+    high[slot] = highest + tallest;
     if (!held) since[slot] = clock;
   };
 
@@ -296,10 +308,26 @@ export function createGrassPatches(): GrassPatches {
       counts.fill(0);
       changed = true;
     },
+    setSize(nextSize) {
+      if (nextSize === size) return;
+      size = nextSize;
+      patch = PATCH_METERS * size;
+      tallest = TALLEST_TUFT * size;
+      samples = samplesAt(size);
+      // Every patch lies elsewhere now.
+      patchX.fill(NOWHERE);
+      patchZ.fill(NOWHERE);
+      counts.fill(0);
+      middleX = NOWHERE;
+      middleZ = NOWHERE;
+      next = 0;
+      forgetPlanting();
+      changed = true;
+    },
     plant(x, y, z, budgetMs, now = () => performance.now()) {
       if (!ground || !Number.isFinite(x) || !Number.isFinite(z)) return 0;
-      const px = Math.floor(x / PATCH_METERS);
-      const pz = Math.floor(z / PATCH_METERS);
+      const px = Math.floor(x / patch);
+      const pz = Math.floor(z / patch);
       if (px !== middleX || pz !== middleZ || Number.isNaN(middleHeight)) {
         middleX = px;
         middleZ = pz;
@@ -314,9 +342,9 @@ export function createGrassPatches(): GrassPatches {
       while (plantingX !== NOWHERE || pick()) {
         // A row, some twentieth of a millisecond, between two looks at the clock.
         if (done && now() >= deadline) break;
-        for (let column = 0; column < SAMPLES; column += 1, asked += 1, done += 1) {
-          const row = asked / SAMPLES | 0;
-          ground((plantingX + (column + 0.5) / SAMPLES) * PATCH_METERS, (plantingZ + (row + 0.5) / SAMPLES) * PATCH_METERS, sample);
+        for (let column = 0; column < samples; column += 1, asked += 1, done += 1) {
+          const row = asked / samples | 0;
+          ground((plantingX + (column + 0.5) / samples) * patch, (plantingZ + (row + 0.5) / samples) * patch, sample);
           sampled.height[asked] = sample.height;
           sampled.tuft[asked] = sample.tuft;
           sampled.density[asked] = sample.density;
@@ -324,7 +352,7 @@ export function createGrassPatches(): GrassPatches {
           sampled.color[asked * 3 + 1] = sample.color.g;
           sampled.color[asked * 3 + 2] = sample.color.b;
         }
-        if (asked < SAMPLES * SAMPLES) continue;
+        if (asked < samples * samples) continue;
         sow(slotOf(plantingX, plantingZ), plantingX, plantingZ);
         forgetPlanting();
       }
@@ -335,7 +363,7 @@ export function createGrassPatches(): GrassPatches {
       clock = seconds;
       _at.setFromMatrixPosition(camera.matrixWorld);
       const off = Math.hypot(_at.x - bodyX, Number.isNaN(middleHeight) ? 0 : _at.y - middleHeight, _at.z - bodyZ);
-      const reach = fullReach * THREE.MathUtils.clamp((SEEN.none - off) / SEEN.over, 0, 1);
+      const reach = fullReach * size * THREE.MathUtils.clamp((SEEN.none - off) / SEEN.over, 0, 1);
       drawnReach = Math.max(reach, 0.001);
       if (!(reach > 0)) {
         const had = count > 0;
@@ -371,8 +399,8 @@ export function createGrassPatches(): GrassPatches {
         sides[side * 4 + 2] = normal.z;
         sides[side * 4 + 3] = constant;
       }
-      const middlePatchX = Math.floor(bodyX / PATCH_METERS);
-      const middlePatchZ = Math.floor(bodyZ / PATCH_METERS);
+      const middlePatchX = Math.floor(bodyX / patch);
+      const middlePatchZ = Math.floor(bodyZ / patch);
       const before = count;
       count = 0;
       for (const [dx, dz] of ROUND) {
@@ -381,19 +409,19 @@ export function createGrassPatches(): GrassPatches {
         const slot = slotOf(px, pz);
         const planted = counts[slot];
         if (!planted || patchX[slot] !== px || patchZ[slot] !== pz) continue;
-        const x = px * PATCH_METERS;
-        const z = pz * PATCH_METERS;
+        const x = px * patch;
+        const z = pz * patch;
         const distance = Math.sqrt(
-          Math.max(x - _at.x, 0, _at.x - x - PATCH_METERS) ** 2
+          Math.max(x - _at.x, 0, _at.x - x - patch) ** 2
           + Math.max(low[slot] - _at.y, 0, _at.y - high[slot]) ** 2
-          + Math.max(z - _at.z, 0, _at.z - z - PATCH_METERS) ** 2,
+          + Math.max(z - _at.z, 0, _at.z - z - patch) ** 2,
         );
         // As near as the player can come before the next gather.
-        const fromBody = Math.hypot(Math.max(x - bodyX, 0, bodyX - x - PATCH_METERS), Math.max(z - bodyZ, 0, bodyZ - z - PATCH_METERS));
+        const fromBody = Math.hypot(Math.max(x - bodyX, 0, bodyX - x - patch), Math.max(z - bodyZ, 0, bodyZ - z - patch));
         let share = grassShare(Math.max(0, fromBody - NEXT_MOVE), reach);
         if (share <= 0) continue;
-        if (!inSight(sides, x + PATCH_METERS / 2, (low[slot] + high[slot]) / 2, z + PATCH_METERS / 2,
-          PATCH_METERS / 2, (high[slot] - low[slot]) / 2, NEXT_MOVE + TUFT_LEAN + (distance + PATCH_METERS * Math.SQRT2) * NEXT_TURN)) continue;
+        if (!inSight(sides, x + patch / 2, (low[slot] + high[slot]) / 2, z + patch / 2,
+          patch / 2, (high[slot] - low[slot]) / 2, NEXT_MOVE + TUFT_LEAN * size + (distance + patch * Math.SQRT2) * NEXT_TURN)) continue;
         const age = Math.abs(seconds - since[slot]) / SPROUT_SECONDS;
         if (age < 1) {
           sprouting = true;
@@ -407,7 +435,7 @@ export function createGrassPatches(): GrassPatches {
           const tuftZ = roots[index * 3 + 2];
           const away = Math.sqrt((tuftX - _at.x) ** 2 + (tuftY - _at.y) ** 2 + (tuftZ - _at.z) ** 2);
           if (shapes[index * 4 + 1] >= 255 * grassShare(Math.max(0, Math.hypot(tuftX - bodyX, tuftZ - bodyZ) - NEXT_MOVE), reach)) continue;
-          if (!inSight(sides, tuftX, tuftY + TALLEST_TUFT / 2, tuftZ, 0, TALLEST_TUFT / 2, NEXT_MOVE + TUFT_LEAN + away * NEXT_TURN)) continue;
+          if (!inSight(sides, tuftX, tuftY + tallest / 2, tuftZ, 0, tallest / 2, NEXT_MOVE + TUFT_LEAN * size + away * NEXT_TURN)) continue;
           out.roots[count * 3] = tuftX;
           out.roots[count * 3 + 1] = tuftY;
           out.roots[count * 3 + 2] = tuftZ;

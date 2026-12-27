@@ -212,6 +212,12 @@ describe('render options', () => {
     expect(resolveEffectiveRenderQuality({ ...tier('high'), grass: false }, 1).meadowGusts).toBe(false);
     expect(normalizeRenderOptions({ grass: false }).grass).toBe(false);
     expect(normalizeRenderOptions({ grass: 'yes' }).grass).toBe(true);
+    // A payload from before the size could be set is the size it was.
+    expect(normalizeRenderOptions({ grass: true }).grassSize).toBe(1);
+    expect(normalizeRenderOptions({ grassSize: 1.7 }).grassSize).toBe(1.7);
+    expect(normalizeRenderOptions({ grassSize: 40 }).grassSize).toBe(3);
+    expect(normalizeRenderOptions({ grassSize: 0 }).grassSize).toBe(0.5);
+    expect(normalizeRenderOptions({ grassSize: Number.NaN }).grassSize).toBe(1);
   });
 
   it('turns the grass on once for whoever stored their options while there was none', () => {

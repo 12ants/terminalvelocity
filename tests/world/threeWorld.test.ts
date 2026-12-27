@@ -687,6 +687,13 @@ describe('Three.js world geometry', () => {
       const wind = windAt(30);
       expect(shader.uniforms.uWind.value.toArray()).toEqual([wind.direction.x, wind.direction.z, wind.strength, wind.flutter]);
 
+      // Another size is planted, not built.
+      expect(world.isBuilding()).toBe(false);
+      world.setGrassSize(2);
+      expect(world.isBuilding()).toBe(false);
+      expect(shader.uniforms.uGrassSize.value).toBe(2);
+      world.setGrassSize(1);
+
       // Not for a camera high over it.
       draw(120);
       expect(grass.visible).toBe(false);

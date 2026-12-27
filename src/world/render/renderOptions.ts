@@ -102,6 +102,9 @@ export interface RenderOptions {
   /** Grass blades round the camera in the wind (terrain/grassTufts.ts). On by default since
    * 2026-12-27; none at the performance tier's simple lighting. */
   grass: boolean;
+  /** How far out and how tall the grass stands, 1 as it was made. Changing it rebuilds nothing:
+   * the runtime hands it to the grass alone. */
+  grassSize: number;
   /** The patches, stripes and plots over the bare ground and the landuse
    * (terrain/surfacePattern.ts). On by default, on every tier: without them a lawn, a field
    * and a forest floor are flat sheets of one colour. Off is the cheap path, where the
@@ -200,12 +203,17 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   quality: 'balanced', autoQuality: false, steadyFrames: true, ground: true, parks: true, water: true,
   roads: true, buildings: true, facades: true, landmarks: true, streetLights: true,
   ...QUALITY_PRESETS.balanced,
-  grass: true, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
+  grass: true, grassSize: 1, groundPatterns: true, retro: true, physicsWireframe: false, celShaded: false,
   debugShowHiddenRoads: false,
   postEffects: { ...DEFAULT_POST_EFFECTS },
   terrain: { ...DEFAULT_GROUND },
   world: { ...DEFAULT_WORLD_GENERATION },
 };
+
+/** Shared by the normalizer and the slider, so it cannot offer what would be clamped away. At
+ * the most the grass is out to 4 m and some 20 cm tall, as leonel had it before choosing it
+ * smaller (2026-12-27). */
+export const GRASS_SIZE_BOUNDS = { min: 0.5, max: 3, step: 0.1 } as const;
 
 export const RENDER_OPTIONS_STORAGE_KEY = 'terminalvelocity:render-options';
 const QUALITIES: readonly RenderQuality[] = ['performance', 'balanced', 'high'];
@@ -249,6 +257,9 @@ export function normalizeRenderOptions(raw: unknown): RenderOptions {
   }
   for (const flag of FLAGS) {
     if (typeof input[flag] === 'boolean') options[flag] = input[flag];
+  }
+  if (typeof input.grassSize === 'number' && Number.isFinite(input.grassSize)) {
+    options.grassSize = Math.min(GRASS_SIZE_BOUNDS.max, Math.max(GRASS_SIZE_BOUNDS.min, input.grassSize));
   }
   const fromPresets = typeof input.lighting === 'string';
   for (const flag of PRESET_FLAGS) {
