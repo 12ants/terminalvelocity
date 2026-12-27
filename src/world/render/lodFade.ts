@@ -199,3 +199,15 @@ export function applyLodFade(root: THREE.Object3D, uniforms: LodFadeUniforms, ex
     for (const material of materials) withLodFade(material, uniforms);
   });
 }
+
+/**
+ * applyLodFade for what nothing stands in for past the edge. The meshes are marked with the
+ * edge as well, so that viewRuns.ts leaves out what lies wholly past it: the dither alone
+ * throws every pixel away only after all the corners have been worked out.
+ */
+export function applyPropFade(root: THREE.Object3D, uniforms: LodFadeUniforms, except?: (mesh: THREE.Mesh) => boolean): void {
+  applyLodFade(root, uniforms, except);
+  root.traverse((object) => {
+    if (object instanceof THREE.Mesh && !except?.(object)) object.userData.lodEdge = uniforms;
+  });
+}
