@@ -5,9 +5,9 @@
  * suspension in busSuspension.ts, the route speed profile in busRouting.ts, and the
  * runtime's placement of the body along a route.
  *
- * `BUS_DIMENSIONS` is measured off the model the bus is drawn with, bus_sl_red.glb at
- * eleven metres long (tests/game/vehicles/busModel.test.ts holds the two together), so a
- * new model needs new numbers here. Everything derived from wheelbase and
+ * `BUS_DIMENSIONS` is what the model the bus is drawn with, bus_sl_red.glb, is built to
+ * (scripts/build-sl-bus.mjs; tests/game/vehicles/busModel.test.ts holds the two together),
+ * so a change to one needs the same in the other. Everything derived from wheelbase and
  * track (minimum turn radius, maximum steering angle) is computed by the functions below
  * rather than tuned by eye, per bullet 2.
  */
@@ -35,8 +35,7 @@ interface BusDimensions {
    * suspension (busSuspension.ts wheelTravel) clamps to this, and the model's arches
    * clear a tyre by a little more. */
   suspensionTravel: number;
-  /** Height above the road of the low floor, which runs from the front to the riser behind
-   * the middle door. */
+  /** Height above the road of the saloon's floor, level from the front to the back row. */
   floorHeight: number;
   /** Height of every axle above the road at rest. */
   axleHeight: number;
