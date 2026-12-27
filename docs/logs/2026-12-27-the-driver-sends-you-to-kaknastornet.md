@@ -50,13 +50,13 @@ again. The errand is also a beat in `terminalvelocity-opening.json`, so it stand
 ## Verification
 
 ```
-pnpm check                      # 464 files, 5158 tests passed, 3 skipped; lint 0 errors
-playwright test --grep @lean    # 12 passed
+pnpm check                      # 467 files, 5173 tests passed, 3 skipped; lint 0 errors
+playwright test --grep @lean    # 12 passed, before the last merge of main (new bus, night enemies)
 ```
 
 Ridden from NEW GAME in a production build: B refused after the wake-up, the bus standing at the
 end of its route with the talk due, the errand and its bar and tag, "yes", and on foot beside the
-road with Kaknästornet 1.2 km off.
+road with Kaknästornet 1.2 km off. The talk and getting off again on the new bus after that merge.
 
 ## Follow-ups
 
