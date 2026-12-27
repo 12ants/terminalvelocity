@@ -231,10 +231,9 @@ export const BUS = {
    * pressing B at a crawl still reads as pulling in rather than stopping dead. Was 2m,
    * which the last stretch of the stop crept through at walking pace. */
   stopMargin: 1,
-  /** How far the bus sits off the centreline it is routed along, in metres, toward the
-   * kerb of the side traffic keeps to there (busGeometry's laneShift). Kept under half a
-   * typical lane so it still reads as being on the road at every width the world uses,
-   * from an 8m street up to an 11.6m motorway. */
+  /** The furthest the bus sits off the street's centreline, in metres, toward the kerb of
+   * the side traffic keeps to there. Less on a street too narrow to hold the whole bus that
+   * far out (busDriveLine.ts). */
   laneOffset: 1.9,
 } as const;
 

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SPEED_TEST_LEG_SECONDS, SPEED_TEST_LEGS } from '@/game/speedTestRun';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
-import { resolveBusRoute } from '@/game/vehicles/busCorridor';
+import { resolveDriveRoute } from '@/game/vehicles/busCorridor';
 import { lngLatToLocal } from '@/world/geo';
 import { resetTileSource } from '@/world/providers/vectorTileSource';
 
@@ -33,7 +33,7 @@ describe('the automatic speed test’s stretches', () => {
   });
 
   it.each(SPEED_TEST_LEGS)('$label has a road longer than its recording', async ({ from, to }) => {
-    const route = await resolveBusRoute(from, to, new AbortController().signal);
+    const route = await resolveDriveRoute(from, to, new AbortController().signal);
     if (!route.ok) throw new Error(route.reason);
     const start = lngLatToLocal(WORLD_ORIGIN, from);
     expect(Math.hypot(route.path[0].x - start.x, route.path[0].z - start.z)).toBeLessThan(60);

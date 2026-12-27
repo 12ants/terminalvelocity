@@ -23,7 +23,7 @@ const input = (overrides: Partial<CinematicInput>): CinematicInput => ({
   speed: 10,
   rig: VEHICLE_RIG,
   route: null,
-  laneOffset: 1.9,
+  kerbSide: 1,
   groundHeightAt: flat,
   isWater: dry,
   cast: open,

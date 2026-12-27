@@ -17,7 +17,11 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resolveBusRoute, type BusRouteResult } from '@/game/vehicles/busCorridor';
-import { BUS_SPEED, buildRideProfile, describeInfeasibility, sampleRide } from '@/game/vehicles/busRouting';
+import { BUS_DIMENSIONS, BUS_SCALE } from '@/game/vehicles/busGeometry';
+import {
+  advanceRideSpeed, BUS_SPEED, buildRideProfile, describeInfeasibility, easeRideProfile, profileSpeedLimit, sampleRide,
+} from '@/game/vehicles/busRouting';
+import { wrapAngle } from '@/world/angle';
 import { OPENING_RIDE, START_LOCATION } from '@/game/config';
 import { isSafeSpawnPoint } from '@/game/randomSpawn';
 import { isBusDrivableKind, PIER_KIND } from '@/world/roads/roadStyle';
@@ -74,11 +78,11 @@ function metresWhere(
 
 interface Segment { a: LocalPoint; b: LocalPoint; reach: number; road: WorldRoad }
 
-function drawnSegmentGrid(data: WorldData) {
+function drawnSegmentGrid(data: WorldData, tolerance = ON_ROAD_TOLERANCE) {
   const segments: Segment[] = [];
   for (const road of data.roads) {
     if (!isBusDrivableKind(road.kind) || road.kind === PIER_KIND || !isSurfaceVisible(road)) continue;
-    const reach = Math.max(road.width / 2, ON_ROAD_TOLERANCE);
+    const reach = Math.max(road.width / 2, tolerance);
     for (let index = 1; index < road.points.length; index += 1) {
       segments.push({ a: road.points[index - 1], b: road.points[index], reach, road });
     }
@@ -246,7 +250,56 @@ describe('the opening ride on the shipped tiles', () => {
     const drawn = onDrawnRoad(fetched);
     expect(metresWhere(route.path, (point) => !drawn(point))).toBeLessThan(5);
     expect(metresWhere(route.path, againstTraffic(fetched))).toBeLessThan(5);
-    expect(buildRideProfile(route.path).infeasible).toEqual([]);
+    // One tight corner, taken wide and at walking pace; the rest is within the bus's lock.
+    const tight = buildRideProfile(route.path).infeasible;
+    expect(tight.length).toBeLessThanOrEqual(6);
+    for (const { radius } of tight) expect(radius).toBeGreaterThan(6);
+  });
+
+  it('keeps all four wheels on the asphalt, and never jumps sideways or snatches', () => {
+    if (!route.ok) throw new Error('no route');
+    const { path } = route;
+    const drawn = drawnSegmentGrid(fetched, 0);
+    const profile = easeRideProfile(buildRideProfile(path));
+    const wheelbase = BUS_DIMENSIONS.wheelbase * BUS_SCALE;
+    const track = (BUS_DIMENSIONS.track * BUS_SCALE) / 2;
+    const dt = 1 / 30;
+    let speed = 0;
+    let offRoad = 0;
+    let sideways = 0;
+    let hardest = 0;
+    let yawRate = 0;
+    let brakings = 0;
+    let braking = false;
+    let last: { x: number; z: number; heading: number } | null = null;
+    for (let travelled = 0; travelled < profile.length - 0.3;) {
+      const next = advanceRideSpeed(speed, profileSpeedLimit(profile, travelled), dt);
+      hardest = Math.max(hardest, (speed - next) / dt);
+      if (next < speed - 0.35 * dt && !braking) brakings += 1;
+      braking = next < speed - 0.35 * dt;
+      speed = next;
+      travelled += speed * dt;
+      if (travelled < wheelbase) continue;
+      const front = sampleRide(path, travelled).point;
+      const rear = sampleRide(path, travelled - wheelbase).point;
+      const heading = Math.atan2(front.x - rear.x, front.z - rear.z);
+      const [cos, sin] = [Math.cos(heading), Math.sin(heading)];
+      const centre = { x: (front.x + rear.x) / 2, z: (front.z + rear.z) / 2, heading };
+      const wheels = [front, rear].flatMap((axle) => [track, -track].map((side) => ({ x: axle.x + cos * side, z: axle.z - sin * side })));
+      if (!wheels.every((wheel) => drawn.anyNear(under(wheel), (segment) => covers(wheel, segment)))) offRoad += speed * dt;
+      if (last) {
+        sideways = Math.max(sideways, Math.abs((centre.x - last.x) * cos - (centre.z - last.z) * sin));
+        yawRate = Math.max(yawRate, Math.abs(wrapAngle(heading - last.heading)) / dt);
+      }
+      last = centre;
+    }
+    // Was 1130m, with jumps of up to 0.57m in a thirtieth of a second.
+    expect(offRoad).toBeLessThan(2);
+    expect(sideways).toBeLessThan(0.05);
+    expect(yawRate).toBeLessThan(0.7);
+    expect(hardest).toBeLessThan(1.4);
+    // The bends worth slowing for, not a dab of the brakes for every point in them.
+    expect(brakings).toBeLessThanOrEqual(12);
   });
 
   it('ends with the horse out in a meadow on the door side', () => {

@@ -14,22 +14,24 @@
 import {
   buildRoadGraph,
   buildRideProfile,
+  easeRideProfile,
   estimateRideDuration,
   findRoute,
   pathLength,
   sampleRide,
   simplifyPath,
 } from './busRouting';
+import { layDriveLine } from './busDriveLine';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
 import {
   findRouteSignalStops,
   type RouteSignalStop,
 } from '@/world/roads/trafficLights';
 import { trafficSignalsOn } from '@/world/roads/crossingSignals';
-import { inferDrivingSide } from '@/world/roads/drivingSide';
+import { inferDrivingSide, type DrivingSide } from '@/world/roads/drivingSide';
 import { lngLatToLocal } from '@/world/geo';
 import { createMapLibreProvider } from '@/world/providers/maplibreProvider';
-import type { LngLat, LocalPoint, WorldDataProvider } from '@/world/types';
+import type { LngLat, LocalPoint, WorldDataProvider, WorldRoad } from '@/world/types';
 
 export type BusRouteResult =
   | { ok: true; path: LocalPoint[]; lengthMeters: number; etaSeconds: number; signalStops: RouteSignalStop[] }
@@ -43,11 +45,31 @@ const CORRIDOR_PADDING = 700;
  * accepts rather than paying for facade-grade building data we throw away. */
 const CORRIDOR_BUILDING_RADIUS = 1;
 
-export async function resolveBusRoute(
+type RouteResolver = (
+  start: LngLat, destination: LngLat, signal: AbortSignal, provider?: WorldDataProvider,
+) => Promise<BusRouteResult>;
+
+/** The bus's own way from one pick to the other: the line it drives, in its lane, with a
+ * point every metre (busDriveLine.ts). It follows it exactly, so it has to be drivable. */
+export const resolveBusRoute: RouteResolver = (start, destination, signal, provider) =>
+  resolveRoute(start, destination, signal, provider, layDriveLine,
+    (path) => estimateRideDuration(easeRideProfile(buildRideProfile(path))));
+
+/** The streets to follow from one pick to the other, down their middle, for a driver that
+ * steers towards a route rather than along it (autoDrive.ts). */
+export const resolveDriveRoute: RouteResolver = (start, destination, signal, provider) =>
+  // Without the simplification the ride profile reads the graph's quantization jitter as
+  // tight corners and crawls down a straight road; see PATH_SIMPLIFY_TOLERANCE.
+  resolveRoute(start, destination, signal, provider, (found) => simplifyPath(found),
+    (path) => estimateRideDuration(buildRideProfile(path)));
+
+async function resolveRoute(
   start: LngLat,
   destination: LngLat,
   signal: AbortSignal,
   provider: WorldDataProvider = createMapLibreProvider(),
+  lay: (found: LocalPoint[], roads: WorldRoad[], side: DrivingSide) => LocalPoint[],
+  duration: (path: LocalPoint[]) => number,
 ): Promise<BusRouteResult> {
   const startLocal = lngLatToLocal(WORLD_ORIGIN, start);
   const destLocal = lngLatToLocal(WORLD_ORIGIN, destination);
@@ -74,16 +96,13 @@ export async function resolveBusRoute(
   const found = findRoute(buildRoadGraph(roads), startLocal, destLocal);
   if (!found) return { ok: false, reason: 'no-route' };
 
-  // Strip the graph's quantization jitter before anything measures the route. Without
-  // this the ride profile reads a straight road as a chain of tight corners and the bus
-  // crawls the whole way; see PATH_SIMPLIFY_TOLERANCE.
-  const path = simplifyPath(found);
+  const side = inferDrivingSide(roads) ?? 'right';
+  const path = lay(found, roads, side);
   const lengthMeters = pathLength(path);
   // Found from the same corridor fetch the route itself used, not the render's own
   // draw-distance-limited search (threeWorld.ts) — a ride crosses ground well beyond
   // what's ever on screen at once, and the two must agree on where a route actually
   // stops regardless of what happens to be rendered at the time.
-  const side = inferDrivingSide(roads) ?? 'right';
   const signalStops = findRouteSignalStops(path, trafficSignalsOn(roads, side));
   // ETA comes from the same accelerate/brake integration the ride itself runs, not
   // from length / cruise speed, so a corner-heavy route quotes honestly.
@@ -91,7 +110,7 @@ export async function resolveBusRoute(
     ok: true,
     path,
     lengthMeters,
-    etaSeconds: estimateRideDuration(buildRideProfile(path)),
+    etaSeconds: duration(path),
     signalStops,
   };
 }
