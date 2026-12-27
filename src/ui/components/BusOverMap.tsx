@@ -10,7 +10,7 @@ import maplibregl from 'maplibre-gl';
 // See OverMap.tsx for why this loads alongside the library instead of in main.tsx.
 import 'maplibre-gl/dist/maplibre-gl.css';
 
-import { resolveBusRoute, type BusRouteResult } from '@/game/vehicles/busCorridor';
+import { resolveBusRoute, resolveDriveRoute, type BusRouteResult } from '@/game/vehicles/busCorridor';
 import { straightRoute } from '@/game/vehicles/autoDrive';
 import { lngLatToLocal, localToLngLat } from '@/world/geo';
 import { WORLD_ORIGIN } from '@/game/worldOrigin';
@@ -294,7 +294,7 @@ export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose
     const cached = routeCacheRef.current.get(key);
     const result = cached ?? (mode === 'fly'
       ? directRoute(startRef.current, hovered)
-      : await resolveBusRoute(startRef.current, hovered, controller.signal));
+      : await (mode === 'drive' ? resolveDriveRoute : resolveBusRoute)(startRef.current, hovered, controller.signal));
     if (controller.signal.aborted) return;
     routeCacheRef.current.set(key, result);
     if (!result.ok) {
@@ -364,7 +364,7 @@ export function BusOverMap({ initialLng, initialLat, mode = 'bus', onGo, onClose
       ? Promise.resolve(cached)
       : mode === 'fly'
         ? Promise.resolve(directRoute(start, destination))
-        : resolveBusRoute(start, destination, controller.signal);
+        : (mode === 'drive' ? resolveDriveRoute : resolveBusRoute)(start, destination, controller.signal);
     void pending.then((result: BusRouteResult) => {
       if (controller.signal.aborted) return;
       routeCacheRef.current.set(key, result);

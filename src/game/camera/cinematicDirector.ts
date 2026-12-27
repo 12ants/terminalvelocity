@@ -171,9 +171,10 @@ export interface CinematicInput {
   speed: number;
   /** The body's rig, with the player's settings applied. */
   rig: CameraRig;
-  /** The subject's route ahead, when it has one (the bus), and its lane offset from it. */
+  /** The subject's route ahead, when it has one (the bus), and which side of it the kerb is
+   * on: 1 for its left, -1 for its right. */
   route: RouteAhead | null;
-  laneOffset: number;
+  kerbSide: number;
   groundHeightAt: (x: number, z: number) => number;
   isWater: (x: number, z: number) => boolean;
   /** Buildings along a ray. Without one no plant can be checked, so there is no pass-by. */
@@ -286,13 +287,12 @@ function plantPassBy(state: CinematicDirectorState, input: CinematicInput, lookA
   if (input.cast === null) return false;
   const lead = THREE.MathUtils.clamp(input.speed * PASS_BY_LEAD_SECONDS, PASS_BY_MIN_LEAD, PASS_BY_MAX_LEAD);
   const ahead = input.route?.(lead) ?? null;
-  // Out past the bus's lane to its kerb, whichever side of the centreline that is.
-  const side = ahead ? input.laneOffset + Math.sign(input.laneOffset) * PASS_BY_KERB : PASS_BY_FREE_SIDE;
+  const side = ahead ? input.kerbSide * PASS_BY_KERB : PASS_BY_FREE_SIDE;
   state.roadX = ahead ? ahead.x : input.position.x + Math.sin(input.heading) * lead;
   state.roadZ = ahead ? ahead.z : input.position.z + Math.cos(input.heading) * lead;
   state.roadHeading = ahead ? ahead.heading : input.heading;
-  // Along (cos h, -sin h): the same side the bus's lane is offset to (see busGeometry's
-  // lane offset), so the plant is on its kerb rather than across the oncoming lane.
+  // Along (cos h, -sin h): the same side the bus's lane is shifted to (busGeometry's
+  // laneShift), so the plant is on its kerb rather than across the oncoming lane.
   const x = state.roadX + Math.cos(state.roadHeading) * side;
   const z = state.roadZ - Math.sin(state.roadHeading) * side;
   if (input.isWater(x, z)) return false;
