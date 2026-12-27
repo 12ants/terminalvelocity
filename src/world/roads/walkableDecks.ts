@@ -12,8 +12,14 @@
  * - **By both its carriageways.** The two halves of a divided road share no node, and houses on
  *   the one side gave the one a pavement and the other, eleven metres away over the same water,
  *   none (Vikdal).
+ * - **The whole way or not at all.** A street's deck that runs on as a trunk road or a slip
+ *   road has nowhere for its pavement to go on to: at Tegelbacken it was forty metres of one,
+ *   begun and ended square in the air. So a stretch that only such a road carries on from has
+ *   none, and neither has the one before it, back to where another street with a pavement
+ *   leaves or the bridge is on the ground.
  */
 import type { LocalPoint, WorldRoad } from '@/world/types';
+import { PointNodes } from './pointNodes';
 
 /** Two stretches whose ends are this near are one bridge going on, metres. */
 const JOINED = 0.75;
@@ -48,14 +54,47 @@ export interface RaisedStretch {
   points: LocalPoint[];
 }
 
+/** Those of `stretches` that are walked and lead on, at either end, to the ground (`landed`:
+ * where a street runs up onto a stretch) or to another that does. */
+function leadingOn(stretches: readonly RaisedStretch[], walked: (road: WorldRoad) => boolean, landed: readonly LocalPoint[]): RaisedStretch[] {
+  const nodes = new PointNodes<{ through: number[]; onGround: boolean }>(JOINED);
+  const nodeAt = (point: LocalPoint) => nodes.ensure(point, () => ({ through: [], onGround: false }));
+  for (const point of landed) nodeAt(point).onGround = true;
+  // Every point, not the ends alone: a street can end on the middle of a trunk road's deck.
+  stretches.forEach(({ points }, index) => {
+    for (const point of points) {
+      const { through } = nodeAt(point);
+      if (through[through.length - 1] !== index) through.push(index);
+    }
+  });
+  const leads = stretches.map(({ road }) => walked(road));
+  for (let found = true; found;) {
+    found = false;
+    stretches.forEach(({ points }, index) => {
+      if (!leads[index]) return;
+      const stops = [points[0], points[points.length - 1]].some((end) => {
+        const { through, onGround } = nodes.at(end)!;
+        // With nothing at all beyond it, it is the edge of what is loaded.
+        return !onGround && through.some((other) => other !== index) && !through.some((other) => other !== index && leads[other]);
+      });
+      if (!stops) return;
+      leads[index] = false;
+      found = true;
+    });
+  }
+  return stretches.filter((_, index) => leads[index]);
+}
+
 /** Those of `stretches` that have a pavement, by road: `walked` says which kinds of road are
- * walked on and `builtUp` whether houses stand along a stretch. */
+ * walked on, `builtUp` whether houses stand along a stretch, and `landed` is where a street on
+ * the ground runs up onto one. */
 export function walkableStretches(
   stretches: readonly RaisedStretch[],
   walked: (road: WorldRoad) => boolean,
   builtUp: (points: readonly LocalPoint[]) => boolean,
+  landed: readonly LocalPoint[] = [],
 ): Map<WorldRoad, LocalPoint[][]> {
-  const kept = stretches.filter(({ road, points }) => points.length >= 2 && walked(road));
+  const kept = leadingOn(stretches.filter(({ points }) => points.length >= 2), walked, landed);
   const parent = kept.map((_, index) => index);
   const bridgeOf = (index: number): number => {
     while (parent[index] !== index) index = parent[index] = parent[parent[index]];

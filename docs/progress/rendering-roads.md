@@ -94,6 +94,8 @@ Part of the [progress folder](README.md).
     cutting's walls and between two carriageways that dip together (`cuttingWalks.ts`); and each
     kerb of a street closes in to a deck's by what is on its own side alone, so a fork or a side
     street opposite no longer leaves it a square step (`deckKerbs.ts`).
+  - 2026-12-27: a deck's sidewalk is 2 m wide and lies outside its lanes, which the deck is wider
+    for, so the street's kerb runs straight on; `deckKerbs.ts` and the `narrow` layer are gone.
 - Superseded 2026-11-16 by the one road surface (top of this section). Ways that run
   side by side are drawn as the one road they make (2026-10-29,
   `roadCorridors.ts`). A pavement beside its street, a footway beside a cycle track and

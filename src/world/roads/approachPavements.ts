@@ -20,7 +20,7 @@ import type { SurfaceWays } from './surfaceWays';
 type Landing = SurfaceWays['landings'][number];
 
 const SAME_NODE = 0.3;
-/** Two ways carry on into each other when they turn less than this between them (deckKerbs.ts). */
+/** Two ways carry on into each other when they turn less than this between them, as in widthTapers.ts. */
 const CARRIES_ON = Math.cos((30 * Math.PI) / 180);
 /** With no pavement and no street for this far, metres, the road is a country road, and the
  * pavement ends on it. */
