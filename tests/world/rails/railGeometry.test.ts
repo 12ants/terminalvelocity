@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { BED_HEIGHT, buildRailGeometry, railHeadLift, SLEEPER_SPACING, type RailGeometryContext } from '@/world/rails/railGeometry';
+import { BED_HEIGHT, buildRailGeometry, createRailMaterial, railHeadLift, SLEEPER_SPACING, type RailGeometryContext } from '@/world/rails/railGeometry';
 import { railAsRoad, railCorridorWidth, railGauge } from '@/world/rails/railStyle';
 import { buildRoadElevationProfiles } from '@/world/roads/roadElevationProfile';
+import { LAMP_HALO_RENDER_ORDER } from '@/world/props/lampHalos';
+import { EMBEDDED_RAIL_RENDER_ORDER, roadMeshRenderOrder } from '@/world/roads/roadStyle';
+import { ElevationSampler } from '@/world/terrain/elevation';
 import type { WorldRailway } from '@/world/types';
 
 const line = (kind = 'rail', patch: Partial<WorldRailway> = {}): WorldRailway => ({
@@ -35,6 +38,13 @@ const centroids = (geometry: THREE.BufferGeometry) => {
     ));
   }
   return result;
+};
+
+/** Ground on a grid of 3 m, up and down along z by up to half a metre from row to row. */
+const bumpy = () => {
+  const [columns, rows] = [10, 45];
+  const heights = Float32Array.from({ length: columns * rows }, (_, at) => Math.sin(Math.floor(at / columns) * 2.1) / 4);
+  return new ElevationSampler({ minX: -15, minZ: -15, cellSize: 3, columns, rows, heights }, 1);
 };
 
 describe('buildRailGeometry', () => {
@@ -101,6 +111,32 @@ describe('buildRailGeometry', () => {
     expect(built.sleepers).toHaveLength(0);
     expect(built.embedded).not.toBeNull();
     expect(box(built.embedded!).max.y).toBeLessThan(0.1);
+  });
+
+  it('lays set rails on the street\'s own top and on every rise of the ground, a deck\'s left as they are', () => {
+    // Rises between two stations, which a rail laid straight went under.
+    const sampler = bumpy();
+    const streetTop = (_x: number, z: number) => (z > 60 ? { height: 6, onGround: false } : { height: sampler.heightAt(0, z) + 0.042, onGround: true });
+    const { embedded } = buildRailGeometry([line('tram')], flat({ groundAt: (x, z) => sampler.heightAt(x, z), streetTop, lattice: { sampler } }));
+    const mesh = new THREE.Mesh(embedded!);
+    mesh.material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const over = (z: number) => {
+      const hit = new THREE.Raycaster(new THREE.Vector3(railGauge('tram') / 2, 20, z), new THREE.Vector3(0, -1, 0)).intersectObject(mesh)[0];
+      return hit.point.y - streetTop(0, z).height;
+    };
+    for (let z = 1.3; z < 50; z += 2.7) expect(over(z)).toBeCloseTo(0.012, 3);
+    expect(over(80)).toBeCloseTo(0.012, 3);
+  });
+
+  it('draws set rails with the streets, so that the render order lays them over the asphalt', () => {
+    const material = createRailMaterial('embedded');
+    expect(material.transparent).toBe(true);
+    expect(material.depthWrite).toBe(false);
+    for (const key of ['path', 'highway', 'paint'] as const) {
+      for (const elevated of [false, true]) expect(EMBEDDED_RAIL_RENDER_ORDER).toBeGreaterThan(roadMeshRenderOrder(key, elevated));
+    }
+    expect(EMBEDDED_RAIL_RENDER_ORDER).toBeGreaterThan(roadMeshRenderOrder('minor', false, false, true));
+    expect(EMBEDDED_RAIL_RENDER_ORDER).toBeLessThan(LAMP_HALO_RENDER_ORDER - 0.75);
   });
 
   it('stops the bed and sleepers at a level crossing and sets the rails into the road', () => {

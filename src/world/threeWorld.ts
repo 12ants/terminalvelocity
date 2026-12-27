@@ -67,7 +67,7 @@ import {
   type EffectiveRenderQuality,
   type RenderOptions,
 } from '@/world/render/renderOptions';
-import { COBBLE_KIND, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, ROADS_BLEND_INTO_GROUND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
+import { COBBLE_KIND, EMBEDDED_RAIL_RENDER_ORDER, effectiveRoadKind, getOrCreateRoadMaterial, getRoadFamily, getRoadStyleKey, PIER_KIND, ROAD_PAINT_KIND, ROADS_BLEND_INTO_GROUND, roadMeshRenderOrder, roadSurfaceOverride, type RoadStyleKey } from '@/world/roads/roadStyle';
 import { isSurfaceVisible } from '@/world/roads/surfaceVisibility';
 import { bridgeLampsJob, railingProbeJob } from '@/world/props/bridgeLamps';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, LAMP_SHAPES, type LampPlacement } from '@/world/props/streetLights';
@@ -215,6 +215,7 @@ import {
   terrainClearanceFor,
   terrainHeightAtIndexed,
   terrainHeightAtXZIndexed,
+  terrainReliefAtXZIndexed,
   terrainReliefEnvelopeAtXZIndexed,
   WATER_SURFACE_EPSILON,
   type TerrainClearance,
@@ -610,6 +611,7 @@ function* buildRailDetailInto(
     if (!geometry) continue;
     const mesh = new THREE.Mesh(geometry, createRailMaterial(kind));
     mesh.name = name;
+    if (kind === 'embedded') mesh.renderOrder = EMBEDDED_RAIL_RENDER_ORDER;
     mesh.castShadow = false;
     mesh.receiveShadow = true;
     target.add(mesh);
@@ -652,6 +654,7 @@ function* buildRailsInto(
     const material = createRailMaterial(kind);
     for (const mesh of yield* tiledMeshesJob(geometry, material, ROAD_TILES, fogCulled)) {
       mesh.name = name;
+      if (kind === 'embedded') mesh.renderOrder = EMBEDDED_RAIL_RENDER_ORDER;
       if (kind === 'rails' || kind === 'embedded') mesh.userData.viewDetail = { size: 0.15 } satisfies ViewDetail;
       mesh.castShadow = casts;
       mesh.receiveShadow = true;
@@ -1225,6 +1228,8 @@ const RAILING_GROUND_PROBES = [[0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]] as cons
  * spare (bridgeDecks.ts's DECK_FIT): paint looks for the face it lies on within this, so
  * a deck over or under it is never taken for it. */
 const PAINT_FIT = 0.08;
+/** A street this near a tram line's own height, metres, is the one its rails are set in. */
+const RAIL_STREET_FIT = 0.4;
 /** How far over the terrain a pavement still counts as the street's footing for a post or
  * a bench: a street's pavement stands on a road lifted up to ROAD_DECK_LIFT over the
  * ground and a kerb over that; a bridge's sidewalk overhead is a deck, further up. */
@@ -5115,6 +5120,15 @@ export function createThreeWorld(
         profileOf: (rail) => builtProfiles.get(rail.id),
         groundAt: (x, z) => terrainHeightAtXZIndexed(x, z, terrainIndex()),
         onCarriageway: (x, z) => plan !== null && onCarriageway(plan, x, z),
+        streetTop: (x, z, base) => {
+          const index = terrainIndex();
+          const ground = roadReliefGradeAtXZ(x, z, CARRIAGEWAY_BASE_ELEVATION, index)
+            + terrainHeightAtXZIndexed(x, z, index) - terrainReliefAtXZIndexed(x, z, index);
+          const deck = roadElevationAtPoint(x, z, builtProfiles, 0, base + RAIL_STREET_FIT, base - RAIL_STREET_FIT, undefined, railIds);
+          if (Math.abs(ground - base) <= RAIL_STREET_FIT && (deck === null || deck <= ground)) return { height: ground, onGround: true };
+          return deck === null ? null : { height: deck, onGround: false };
+        },
+        lattice: groundSampler ? { sampler: groundSampler, within: fineBounds } : undefined,
         // Past a rail tunnel's mouth and its throat the line is under the hill, and nothing of
         // it is drawn.
         skip: (rail, x, z) => rail.structure === 'tunnel' && !footprints?.at(x, z),

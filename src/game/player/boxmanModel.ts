@@ -15,9 +15,11 @@
 import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
 import { CHARACTERS, DEFAULT_CHARACTER } from './characterCatalog';
+import { applyStandingPull } from '@/world/render/depthBias';
+import { createFootPlant } from './footPlant';
 import { createRiderRig } from './riderRig';
 import type { RiderPose } from './riderPose';
-import { boxmanClipLoops, boxmanFadeSeconds, type BoxmanClip } from './boxmanAnimation';
+import { boxmanClipLoops, boxmanClipStands, boxmanFadeSeconds, type BoxmanClip } from './boxmanAnimation';
 
 export const BOXMAN_HEIGHT = 1.75;
 /** Half his width across the shoulders, for the shadow a lit board throws (noSigns.ts). */
@@ -53,6 +55,7 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
         // out past: a sprinting arm would blink out at the edge of the view.
         object.frustumCulled = false;
         for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+          if (!materials.has(material)) applyStandingPull(object, material);
           materials.add(material);
         }
       });
@@ -68,6 +71,7 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
       group.add(character);
 
       const rider = createRiderRig(group);
+      const plant = createFootPlant(group, character);
       const mixer = new THREE.AnimationMixer(character);
       const actions = new Map<BoxmanClip, THREE.AnimationAction>();
       const action = (clip: BoxmanClip) => {
@@ -105,6 +109,7 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
         update(dt) {
           rider?.release();
           mixer.update(dt);
+          plant.update(current !== null && boxmanClipStands(current), dt);
         },
         ride(pose, weight) {
           rider?.apply(pose, weight);

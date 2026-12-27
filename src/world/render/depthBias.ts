@@ -180,6 +180,62 @@ export function applyGroundSurfacePull<T extends THREE.Material>(material: T): T
   return material;
 }
 
+/** How much more than the ground under it a standing body is pulled, in pixels: enough to win,
+ * where both came to the same the sole flickered. */
+const STANDING_PULL_PIXELS = SLOPE_PULL_PIXELS.surface + 0.35;
+/** How many pixels a metre is across, a metre away, for the view being drawn. */
+const STANDING_FOCAL = { value: 1_000 };
+
+/** The share of its nearness (one over the distance) a body on the ground is pulled by, `depth`
+ * metres off and seen from `height` over its feet: what level ground there is, and a bit. */
+export function standingPullShare(depth: number, height: number, focal: number): number {
+  const nearness = 1 / depth;
+  const pulled = nearness + Math.min(1 / (Math.max(height, 0.05) * focal), nearness * SLOPE_PULL_SHARE) * STANDING_PULL_PIXELS;
+  const metres = Math.min((depth + 1) * GROUND_SURFACE_PULL.fraction, GROUND_SURFACE_PULL.cap);
+  return pulled / (1 - metres * pulled) * depth - 1;
+}
+
+/**
+ * A body that stands on the ground, pulled as far as the streets under it are, so its soles are
+ * drawn over them: what lies on the ground comes up to a pixel nearer than it is, and took that
+ * much off every foot, a centimetre or two at the camera's usual distance.
+ *
+ * Reckoned for level ground from the camera's height over the mesh's origin, which has to be at
+ * the feet, and in the vertex shader: a leg's own slope says nothing of the ground's, and the
+ * chip keeps its early depth test. A few centimetres of the whole body, so it shows through
+ * nothing it is not touching.
+ */
+export function applyStandingPull(mesh: THREE.Mesh, material: THREE.Material): void {
+  const before = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    before(shader, renderer);
+    if (!shader.vertexShader.includes(VERTEX_HOOK)) {
+      throw new Error('applyStandingPull needs a vertex shader that includes logdepthbuf_vertex');
+    }
+    shader.uniforms.uStandingFocal = STANDING_FOCAL;
+    shader.vertexShader = `uniform float uStandingFocal;\n${shader.vertexShader.replace(VERTEX_HOOK, `${VERTEX_HOOK}
+  if ( projectionMatrix[ 2 ][ 3 ] != 0.0 && gl_Position.w > 0.05 ) {
+    float standNearness = 1.0 / gl_Position.w;
+    float standHeight = max( cameraPosition.y - modelMatrix[ 3 ].y, 0.05 );
+    float standPulled = standNearness + min( 1.0 / ( standHeight * uStandingFocal ), standNearness * ${SLOPE_PULL_SHARE.toFixed(4)} ) * ${STANDING_PULL_PIXELS.toFixed(4)};
+    standPulled /= 1.0 - min( ( gl_Position.w + 1.0 ) * ${GROUND_SURFACE_PULL.fraction.toFixed(6)}, ${GROUND_SURFACE_PULL.cap.toFixed(4)} ) * standPulled;
+  #ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+    vFragDepth = 1.0 + 1.0 / standPulled;
+  #elif defined( USE_REVERSED_DEPTH_BUFFER )
+    gl_Position.z *= standPulled * gl_Position.w;
+  #endif
+  }`)}`;
+  };
+  material.customProgramCacheKey = () => `${key()}|standingPull`;
+  const drawn = mesh.onBeforeRender;
+  mesh.onBeforeRender = function measure(renderer, scene, camera, ...rest) {
+    drawn.call(this, renderer, scene, camera, ...rest);
+    const lines = renderer.getRenderTarget()?.height ?? renderer.domElement.height;
+    STANDING_FOCAL.value = (lines / 2) * camera.projectionMatrix.elements[5];
+  };
+}
+
 /** What a patch of shade on the open ground is pulled by: between landuse (LANDUSE_PULL),
  * which it has to lie over, and the roads and pavements, which it has to go under. */
 const GROUND_SHADE_PULL = { fraction: 0.0013, cap: 0.045, pixels: 1.08 } as const;

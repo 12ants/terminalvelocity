@@ -296,6 +296,10 @@ export function roadMeshRenderOrder(styleKey: RoadStyleKey, elevated: boolean, j
 export const LAST_ROAD_RENDER_ORDER = Math.max(...Object.values(ROAD_STYLE_RENDER_ORDER))
   + ELEVATED_ROAD_RENDER_ORDER_OFFSET;
 
+/** Rails set into a street (railGeometry.ts): over every road and all its paint, a deck's
+ * included, and under what falls on them (tracks, shade, light). */
+export const EMBEDDED_RAIL_RENDER_ORDER = LAST_ROAD_RENDER_ORDER + 0.1;
+
 /**
  * Where a family's paint goes, in metres. The shader reads the road's own half-width per
  * vertex (aRoadSide.y), so a line is the same width on every road it is painted on.
@@ -1201,16 +1205,17 @@ export function getOrCreateRoadMaterial(
 
   const style = ROAD_STYLES[styleKey];
   const laidOnGround = !elevated && styleKey !== 'pier';
+  // Paint is pulled clear of what it marks wherever that is. A deck writes its depth, and seen
+  // along the bridge the two differ by far more than any share of the distance (SLOPE_PULL_PIXELS):
+  // pulled by DEPTH_BIAS.decal, up to a third of a deck's lines went under it from eye height.
+  const pulled = laidOnGround || styleKey === 'paint';
   const material = new THREE.ShaderMaterial({
     // On the ground: pulled clear of the terrain it lies on, like every surface laid there
     // (GROUND_SURFACE_PULL). A pier is a deck over the water whichever variant draws it.
-    vertexShader: laidOnGround
+    vertexShader: pulled
       ? ROAD_VERTEX_SHADER
-      : withLogDepthBias(ROAD_VERTEX_SHADER, styleKey === 'paint'
-        // Paint lies on the surface it marks, a deck's included, which writes depth.
-        ? DEPTH_BIAS.decal
-        : styleKey === 'path' || styleKey === 'paved' ? PAVEMENT_DECK_DEPTH_BIAS : DEPTH_BIAS.surface),
-    fragmentShader: laidOnGround ? withGroundSurfacePull(ROAD_FRAGMENT_SHADER) : ROAD_FRAGMENT_SHADER,
+      : withLogDepthBias(ROAD_VERTEX_SHADER, styleKey === 'path' || styleKey === 'paved' ? PAVEMENT_DECK_DEPTH_BIAS : DEPTH_BIAS.surface),
+    fragmentShader: pulled ? withGroundSurfacePull(ROAD_FRAGMENT_SHADER) : ROAD_FRAGMENT_SHADER,
     // THREE.UniformsLib.fog supplies fogColor/fogDensity — for built-in material
     // types WebGLPrograms auto-merges that in, but for a plain ShaderMaterial the
     // renderer's per-frame uniform cache is just `material.uniforms` verbatim, so
