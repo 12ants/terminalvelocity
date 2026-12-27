@@ -74,7 +74,7 @@ import { bridgeLampsJob, railingProbeJob } from '@/world/props/bridgeLamps';
 import { generateStreetLightsJob, STREET_LAMP_SPACING, LAMP_SHAPES, type LampPlacement } from '@/world/props/streetLights';
 import { createStreetLightInstances, createStreetLightMaterials, LAMP_HALOS_NAME, type StreetLightBatch } from '@/world/props/streetLightMeshes';
 import { groupIntoCells, hashMix, hashString, propCellDistanceSq, propCellOf, type PropCell } from '@/world/props/propCells';
-import { createFarTrees, farTreeWidth, treeKey } from '@/world/props/farTrees';
+import { createFarTrees, treeKey } from '@/world/props/farTrees';
 import { createNearTrees, GATHER_SLACK } from '@/world/props/nearTrees';
 import { streetLightColliders } from '@/world/props/propProfiles';
 import { createPropCellLayer } from '@/world/props/propCellLayer';
@@ -355,7 +355,7 @@ import {
   TREES_PER_YIELD,
   type BusStopBatch,
 } from '@/world/build/geometry/instanceMeshes';
-import { createFarTreeInstances, farRankOf, farShapeOf, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances, liftRootShade, setWoodShadeLight, treePartsOf } from '@/world/build/geometry/treeMeshes';
+import { createFarTreeInstances, createRootShadeInstances, createTreeInstances, createTreeMaterials, createUndergrowthInstances, liftRootShade, setWoodShadeLight } from '@/world/build/geometry/treeMeshes';
 import { withFacadeWear, withWear } from '@/world/render/wear';
 
 export {
@@ -1632,10 +1632,6 @@ const signLamp = (hash: number, lamp: LampPlacement): number => {
 /** A side of a cell of far trees, metres. Twice the near cells': a cell is up to three draws,
  * and what a phone spends the most on is the number of them. */
 const FAR_TREE_CELL_METERS = 512;
-/** The trees one sees come in do so one a frame out to here, metres, and four a frame past it,
- * where they are small and half in the haze: one a frame all the way took a wood 45 s. */
-const ONE_BY_ONE_METERS = 150;
-const FAR_TURN_SHARE = 1 / 4;
 /** Whether the woods have bushes between their trunks (undergrowthAt). Off for now: leonel's
  * call, 2026-12-27. */
 const WOODS_HAVE_BUSHES: boolean = false;
@@ -1672,10 +1668,6 @@ interface FarTreeBatch {
 /** Milliseconds a pump gives the lamp and tree cells while anything is queued: a cell is a
  * millisecond or two, and the nearest go first. */
 const PROP_CELL_BUDGET_MS = 2;
-
-const _sightMatrix = new THREE.Matrix4();
-const _treeBounds = new THREE.Sphere();
-const _toTree = new THREE.Vector3();
 
 const instancedMeshesIn = (group: THREE.Object3D): THREE.InstancedMesh[] =>
   group.children.filter((child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh);
@@ -1830,7 +1822,6 @@ export function createThreeWorld(
     const inner = effective.propDistance - LOD_FADE_BAND - LOD_INSTANCE_REACH;
     const depth = fogOpaqueDepth(scene.fog as THREE.Fog | THREE.FogExp2 | null);
     const view = viewWatch.look(camera, depth);
-    lookFrom(camera, depth);
     const gathered = farTrees.update(farTreeSources(), viewWatch, view, anchorX, anchorZ, inner, treesTaken);
     grass.look(camera, effective.grassReach);
     // Last: what is above has said which meshes are drawn at all.
@@ -1885,9 +1876,6 @@ export function createThreeWorld(
    * built and what gives way to what is the same as ever: only what is drawn stops sooner. */
   const postLodFade = createLodFadeUniforms();
   const furnitureLodFade = createLodFadeUniforms();
-  /** While a new world's near trees are still to come, the far ones stand in for them right up
-   * to the player (farTrees.ts), and are built first: a wood is there with its ground. */
-  let farTreesFirst = false;
   const footShadeMaterial = createFootShadeMaterial();
   const syncPropLodFade = () => {
     setLodFade(propLodFade, anchorX, anchorZ, effective.propDistance);
@@ -2128,7 +2116,6 @@ export function createThreeWorld(
   // leaves a material that is in the fade already alone.
   for (const material of [treeMaterials.crown, treeMaterials.trunk]) withLodFade(material, propLodFade, 'near', true);
   withLodFade(treeMaterials.farFading, propLodFade, 'far', true);
-  revealFade.patch(treeMaterials.farFading, 'planted');
   for (const material of [treeMaterials.roots, treeMaterials.woodShade, treeMaterials.undergrowth]) withLodGrowth(material, propLodFade);
   const streetMaterials = [footShadeMaterial, ...Object.values(treeMaterials), ...Object.values(lampMaterials.materials), ...Object.values(railingMaterials), pierMaterial];
   for (const material of streetMaterials) sharedMaterials.add(material);
@@ -2157,39 +2144,6 @@ export function createThreeWorld(
     },
     onArrive: (lamp) => revealFade.markCircle('planted', lamp.x, lamp.z, 0),
   });
-  /** The trees that have come in, near or far, by key (treeKey). */
-  let treesShown = new Set<number>();
-  const showTree = (tree: TreePlacement) => {
-    treesShown.add(treeKey(tree.x, tree.z));
-    revealFade.markCircle('planted', tree.x, tree.z, 0);
-  };
-  /** Forgets the trees whose cells have gone. */
-  const recountTreesShown = () => {
-    treesShown = new Set();
-    for (const layer of [treeCells, farTreeCells]) for (const { x, z } of layer.standing()) treesShown.add(treeKey(x, z));
-  };
-  /** What the last frame drawn showed, for whether anyone would see a tree come in. */
-  const sight = { drawn: false, frustum: new THREE.Frustum(), at: new THREE.Vector3(), toward: new THREE.Vector3(), depth: Infinity };
-  const lookFrom = (camera: THREE.Camera, depth: number) => {
-    sight.drawn = true;
-    sight.frustum.setFromProjectionMatrix(
-      _sightMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth,
-    );
-    sight.at.setFromMatrixPosition(camera.matrixWorld);
-    sight.toward.setFromMatrixColumn(camera.matrixWorld, 2).negate().normalize();
-    sight.depth = depth;
-  };
-  /** Whether `tree` coming in now would be seen: not before the world is first
-   * drawn, nor beside the view, past the fog, or where the far woods are thinned of it. */
-  const comesInSight = (tree: TreePlacement): boolean => {
-    if (!sight.drawn || treesTaken.cleared(treeKey(tree.x, tree.z))) return false;
-    if (farTreeWidth(farRankOf(tree), Math.hypot(tree.x - anchorX, tree.z - anchorZ), treesTaken.reach) <= 0) return false;
-    const { center } = _treeBounds;
-    center.set(tree.x, tree.y + tree.height / 2, tree.z);
-    _treeBounds.radius = tree.height / 2 + tree.radius;
-    if (_toTree.subVectors(center, sight.at).dot(sight.toward) > sight.depth + _treeBounds.radius) return false;
-    return sight.frustum.intersectsSphere(_treeBounds);
-  };
   /** Kept, not drawn: nearTrees draws the ones round the player out of them. */
   const treeCells = createPropCellLayer<TreePlacement, { group: THREE.Group }>({
     parent: propCellGroup,
@@ -2201,22 +2155,6 @@ export function createThreeWorld(
       prepareCell(batch.group, 'trees', (mesh) => mesh.material === treeMaterials.low);
       batch.group.visible = false;
     },
-    // Each batch is in the order of the trees.
-    arriving: (batch, trees) => instancedMeshesIn(batch.group).map((mesh) => {
-      const part = mesh.name.slice(mesh.name.lastIndexOf(':') + 1);
-      const itemOf: number[] = [];
-      trees.forEach((tree, index) => {
-        if (treePartsOf(tree).includes(part)) itemOf.push(index);
-      });
-      return { mesh, itemOf };
-    }),
-    // After its far one, which it takes over from unseen: two sets each bringing trees in would
-    // be two at a time, and nearTrees draws what has come only every few frames.
-    turnOf: (tree) => {
-      if (treesShown.has(treeKey(tree.x, tree.z)) || !comesInSight(tree)) return 'now';
-      return farTreeCells.pending() || farTreeCells.arriving() ? 'wait' : 'turn';
-    },
-    onArrive: showTree,
   });
   const nearTrees = createNearTrees();
   propCellGroup.add(nearTrees.group);
@@ -2244,25 +2182,11 @@ export function createThreeWorld(
       return { group, meshes: instancedMeshesIn(group) };
     },
     propsOf: () => [],
-    // One after another, as the near ones: a cell is up to four thousand trees, and a wood
-    // stood there from one frame to the next.
-    arriving: (batch, trees) => batch.meshes.map((mesh) => {
-      const shape = mesh.name.slice(mesh.name.lastIndexOf(':') + 1);
-      const itemOf: number[] = [];
-      trees.forEach((tree, index) => {
-        if (farShapeOf(tree) === shape) itemOf.push(index);
-      });
-      return { mesh, itemOf };
-    }),
-    onArrive: showTree,
-    turnOf: (tree) => (treesShown.has(treeKey(tree.x, tree.z)) || !comesInSight(tree) ? 'now' : 'turn'),
-    turnShare: (tree) => (Math.hypot(tree.x - anchorX, tree.z - anchorZ) < ONE_BY_ONE_METERS ? 1 : FAR_TURN_SHARE),
     dispose: (batch) => {
       for (const mesh of batch.meshes) mesh.dispose();
     },
     prepare: (batch) => {
       fixTransforms(batch.group);
-      revealFade.prepare(batch.group);
       batch.group.visible = false;
       if (cellsWarmed.farTrees || !shaderWarmup) return;
       shaderWarmup(batch.group);
@@ -2290,14 +2214,10 @@ export function createThreeWorld(
   };
   /** Builds queued lamp and tree cells, nearest first, until `deadline`. */
   const pumpPropCells = (deadline: number, atLeastOne: boolean) => {
-    // First while they stand in for the near ones: a few cells are every wood in sight.
-    if (farTreesFirst && farTreeCells.pending()) {
-      farTreeCells.pump(deadline, true);
-      return;
-    }
-    if (!lampCells.pending() && !treeCells.pending()) {
-      // Last: they are far off, in the haze.
-      farTreeCells.pump(deadline, true);
+    // The far trees first, ahead of the lamps too: they stand in for the near ones right up to
+    // the player (farTrees.ts), and a few cells are every wood in sight.
+    if (farTreeCells.pending()) {
+      farTreeCells.pump(deadline, atLeastOne);
       return;
     }
     const built = lampCells.pump(deadline, atLeastOne) + treeCells.pump(deadline, atLeastOne && !lampCells.pending());
@@ -2307,9 +2227,7 @@ export function createThreeWorld(
   };
   /** Counts the cells in once every one is built and everything in them has arrived. */
   const settlePropCells = () => {
-    if (farTreesFirst && !treeCells.pending() && !treeCells.arriving()) farTreesFirst = false;
     if (!cellsComing || lampCells.pending() || treeCells.pending() || lampCells.arriving()) return;
-    // The trees take their time, and nearTrees has the shadows drawn again as they come.
     cellsComing = false;
     cellRevision += 1;
     note('build', () => `lamp and tree cells all in: ${[...lampCells.batches()].length} lamp, ${[...treeCells.batches()].length} tree`);
@@ -3058,7 +2976,6 @@ export function createThreeWorld(
     lampCells.retarget(street.lampCells ?? new Map(), street.anchor.x, street.anchor.z, player);
     treeCells.retarget(street.treeCells ?? new Map(), street.anchor.x, street.anchor.z, player);
     farTreeCells.retarget(street.farTreeCells, street.anchor.x, street.anchor.z, player);
-    recountTreesShown();
     cellsComing ||= lampCells.pending() > 0 || treeCells.pending() > 0;
     streetProps = street.props;
     cellPropsVersion = -1;
@@ -6767,12 +6684,10 @@ export function createThreeWorld(
         const reachSq = propReachRound(player) ** 2;
         const near = groupIntoCells(trees, signTree);
         for (const [key, cell] of near) if (propCellDistanceSq(cell.cx, cell.cz, anchorX, anchorZ) > reachSq) near.delete(key);
-        farTreesFirst = true;
         treeCells.retarget(near, anchorX, anchorZ, player);
         cellsComing ||= treeCells.pending() > 0;
       }
       farTreeCells.retarget(far, anchorX, anchorZ, player);
-      recountTreesShown();
       note('build', () => `trees queued after ${scheduler.stepsRun()} slices: ${trees.length} in ${farTreeCells.pending()} far cells`);
     };
     try {

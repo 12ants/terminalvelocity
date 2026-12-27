@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { ARRIVAL_SPEED, instanceArrivals, orderArrivals, shownAt } from '@/world/props/propArrivals';
-import { createPropCellLayer, type Turn } from '@/world/props/propCellLayer';
+import { createPropCellLayer } from '@/world/props/propCellLayer';
 import { groupIntoCells, hashMix, PROP_CELL_METERS } from '@/world/props/propCells';
 import type { WorldProp } from '@/world/props/propRegistry';
 
@@ -53,7 +53,7 @@ describe('shownAt', () => {
 });
 
 describe('a cell layer whose items arrive', () => {
-  const setup = (turnOf?: (item: Item) => Turn, turnShare?: (item: Item) => number) => {
+  const setup = () => {
     const arrived: number[] = [];
     const layer = createPropCellLayer<Item, { group: THREE.Group; mesh: THREE.InstancedMesh }>({
       parent: new THREE.Group(),
@@ -66,8 +66,6 @@ describe('a cell layer whose items arrive', () => {
       dispose: () => {},
       arriving: (batch, items) => [{ mesh: batch.mesh, itemOf: items.map((_, index) => index) }],
       onArrive: (item) => arrived.push(item.x),
-      ...(turnOf ? { turnOf } : {}),
-      ...(turnShare ? { turnShare } : {}),
     });
     return { layer, arrived };
   };
@@ -116,37 +114,5 @@ describe('a cell layer whose items arrive', () => {
     layer.setTime(2);
     expect([...layer.batches()][0].mesh.count).toBe(4);
     expect(arrived).toContain(250);
-  });
-
-  it('has items take turns: one a frame of those seen to come, the nearest first, and the rest at once', () => {
-    let hold: Turn = 'turn';
-    const { layer, arrived } = setup((item) => (item.v === 1 ? 'now' : hold));
-    layer.retarget(cells({ x: 10, z: 0, v: 1 }, { x: 40, z: 0 }, { x: 50, z: 0, v: 1 }, { x: 200, z: 0 }, { x: PROP_CELL_METERS + 4, z: 0 }), 0, 0);
-    while (layer.pending()) layer.pump(-Infinity, true);
-    expect(arrived).toEqual([]);
-    // However long the frame was.
-    layer.setTime(100);
-    expect(arrived).toEqual([10, 40]);
-    layer.setTime(101);
-    expect(arrived).toEqual([10, 40, 50, 200]);
-    hold = 'wait';
-    layer.setTime(102);
-    expect([...layer.standing()].map((item) => item.x)).toEqual([10, 40, 50, 200]);
-    hold = 'turn';
-    layer.setTime(103);
-    expect(arrived.at(-1)).toBe(PROP_CELL_METERS + 4);
-    expect(layer.arriving()).toBe(false);
-  });
-
-  it('brings several that share a turn in one frame, and never more than a turn\'s worth', () => {
-    const { layer, arrived } = setup(() => 'turn', (item) => (item.x < 100 ? 1 : 0.25));
-    layer.retarget(cells(...[10, 20, 110, 120, 130, 140, 150].map((x) => ({ x, z: 0 }))), 0, 0);
-    layer.pump(-Infinity, true);
-    const each = [1, 2, 3, 4].map((seconds) => {
-      const before = arrived.length;
-      layer.setTime(seconds);
-      return arrived.length - before;
-    });
-    expect(each).toEqual([1, 1, 4, 1]);
   });
 });
