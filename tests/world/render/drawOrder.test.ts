@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { compareOpaque, type DrawItem } from '@/world/render/drawOrder';
+import { compareOpaque, compareTransparent, forReversedDepth, type DrawItem } from '@/world/render/drawOrder';
 
 describe('compareOpaque', () => {
   const [first, second, third] = [new THREE.Material(), new THREE.Material(), new THREE.Material()];
@@ -18,5 +18,19 @@ describe('compareOpaque', () => {
 
   it('never overrides the render order', () => {
     expect(sorted([['last', second, 1, 1_000], ['a', first, 9]])).toEqual(['a', 'last']);
+  });
+});
+
+describe('forReversedDepth', () => {
+  it('comes to the same order once three has turned the list round, the nearer having the larger z', () => {
+    const material = new THREE.Material();
+    const item = (id: number, renderOrder: number, distance: number): DrawItem => ({ id, groupOrder: 0, renderOrder, material, z: distance });
+    // Roads, their paint, the sky; near and far; two at one distance.
+    const items = [item(1, 5, 30), item(2, 2, 10), item(3, 2, 40), item(4, 1_000, 1), item(5, 2, 10), item(6, 5, 20)];
+    for (const compare of [compareTransparent, (a: DrawItem, b: DrawItem) => compareOpaque(a, b, () => 1)]) {
+      const plain = [...items].sort(compare).map(({ id }) => id);
+      const turned = items.map((entry) => ({ ...entry, z: 1 / entry.z })).sort(forReversedDepth(compare)).reverse().map(({ id }) => id);
+      expect(turned).toEqual(plain);
+    }
   });
 });

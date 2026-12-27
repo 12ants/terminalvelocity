@@ -36,6 +36,14 @@ describe('log depth bias', () => {
     expect(factor(0)).toBe(1);
   });
 
+  it('makes the same share of a reversed depth, which grows toward the camera, without writing it per pixel', () => {
+    const chunk = logDepthBiasChunk(DEPTH_BIAS.surface);
+    const reversed = chunk.slice(chunk.indexOf('#elif defined( USE_REVERSED_DEPTH_BUFFER )'));
+    const factor = Number(/gl_Position\.z \*= ([\d.]+)/.exec(reversed)![1]);
+    expect(factor - 1).toBeCloseTo(DEPTH_BIAS.surface, 7);
+    expect(chunk).not.toContain('gl_FragDepth');
+  });
+
   it('rewrites a shader of ours in place, and refuses one with no depth to bias', () => {
     const source = 'void main() {\n  #include <logdepthbuf_vertex>\n}';
     const biased = withLogDepthBias(source, DEPTH_BIAS.decal);

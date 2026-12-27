@@ -29,10 +29,43 @@ export function compareOpaque(a: DrawItem, b: DrawItem, programOf: (material: TH
     || a.id - b.id;
 }
 
+/** The transparent surfaces' order: three's own, the furthest first. */
+export function compareTransparent(a: DrawItem, b: DrawItem): number {
+  return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || b.z - a.z || a.id - b.id;
+}
+
+/**
+ * `compare` for a renderer with a reversed depth. There the nearer has the larger `z`, for which
+ * three turns each sorted list round, and with it everything the list is sorted by before the
+ * distance: the paint went under the roads and the sky was drawn first. So it is given the
+ * list back to front, to turn into the right one.
+ */
+export function forReversedDepth(compare: (a: DrawItem, b: DrawItem) => number): (a: DrawItem, b: DrawItem) => number {
+  const far = { id: 0, groupOrder: 0, renderOrder: 0, z: 0 } as DrawItem;
+  const near = { ...far };
+  const copy = (to: DrawItem, from: DrawItem) => {
+    to.id = from.id;
+    to.groupOrder = from.groupOrder;
+    to.renderOrder = from.renderOrder;
+    to.material = from.material;
+    to.z = -from.z;
+    return to;
+  };
+  return (a, b) => compare(copy(far, b), copy(near, a));
+}
+
 export function installDrawOrder(renderer: THREE.WebGLRenderer): void {
   // A material not drawn yet has no program: it goes first, once.
   const programOf = (material: THREE.Material): number => (
     renderer.properties.get(material) as { currentProgram?: { id: number } }
   ).currentProgram?.id ?? -1;
-  renderer.setOpaqueSort((a, b) => compareOpaque(a as DrawItem, b as DrawItem, programOf));
+  const opaque = (a: DrawItem, b: DrawItem) => compareOpaque(a, b, programOf);
+  if (!renderer.capabilities.reversedDepthBuffer) {
+    renderer.setOpaqueSort((a, b) => opaque(a as DrawItem, b as DrawItem));
+    return;
+  }
+  const opaqueTurned = forReversedDepth(opaque);
+  const transparentTurned = forReversedDepth(compareTransparent);
+  renderer.setOpaqueSort((a, b) => opaqueTurned(a as DrawItem, b as DrawItem));
+  renderer.setTransparentSort((a, b) => transparentTurned(a as DrawItem, b as DrawItem));
 }
