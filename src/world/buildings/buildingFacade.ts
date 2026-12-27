@@ -680,13 +680,14 @@ ${ORNAMENT_BIT_GLSL}
     // Detail finer than a few centimetres (glazing bars, balusters, joints) fades to the
     // tone it averages to before it is small enough on screen to alias.
     float fine = 1.0 - smoothstep(0.02, 0.05, max(pixelX, pixelY));
-    // Smooth distance LOD: fade out close-up procedural ornament and interior noise
-    // fetches before entering the dither crossfade band so mid-range facades match skyline.
-    float detailEnd = uLodRadius > 0.0
-      ? min(58.0, max(28.0, uLodRadius - max(uLodBand, 1e-3)))
-      : 55.0;
-    float detailStart = max(18.0, detailEnd - 14.0);
-    float detailFade = 1.0 - smoothstep(detailStart, detailEnd, vFogDepth);
+    // The ornament goes by how small it is on screen, not by how far off it is: from the
+    // width of a sill to that of a cornice a pixel. By distance it all came up at once, 50 m
+    // ahead of the player. Where the skyline takes over it is gone before that does.
+    float detailFade = 1.0 - smoothstep(0.12, 0.3, max(pixelX, pixelY));
+    if (uLodRadius > 0.0) {
+      float detailEnd = max(28.0, uLodRadius - max(uLodBand, 1e-3));
+      detailFade *= 1.0 - smoothstep(max(18.0, detailEnd - 14.0), detailEnd, vFogDepth);
+    }
     bool closeDetail = detailFade > 0.01;
     bool microDetail = closeDetail && fine > 0.01;
 

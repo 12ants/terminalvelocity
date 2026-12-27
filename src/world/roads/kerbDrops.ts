@@ -15,7 +15,7 @@ import type { Polygon } from './polygonOps';
 import type { LocalPoint } from '@/world/types';
 
 /** A lowered kerb's top over the road: a couple of centimetres, which a wheelchair and a
- * pram roll over, against the 10 cm it stands elsewhere (sidewalks.ts' KERB_HEIGHT). */
+ * pram roll over, against the 8 cm it stands elsewhere (sidewalks.ts' KERB_HEIGHT). */
 export const KERB_DROP = 0.02;
 /** How far past the path's own edge either side the kerb is down. */
 const DROP_MARGIN = 0.3;
@@ -24,7 +24,7 @@ export const DROP_RAMP = 0.8;
 /** How far a drop reaches across the kerb: under the road a little, and back into the
  * paving past where any sidewalk ends, so the cuts cross it whole. */
 const DROP_UNDER_ROAD = 0.5;
-const DROP_INTO_PAVING = 8;
+const DROP_INTO_PAVING = 10.5;
 /** A path crossing the kerb line more slantwise than this (45 degrees) is a footway
  * drifting along the street, not one meeting it. */
 const MIN_CROSSING_SIN = Math.SQRT1_2;

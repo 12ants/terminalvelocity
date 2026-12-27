@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { crossingIslandFor, ISLAND_GAP, ISLAND_LENGTH, refugesOf, type CrossingPlace } from '@/world/roads/crossingIslands';
+import { crossingIslandFor, ISLAND_GAP, ISLAND_LENGTH, ISLAND_WIDTH, refugesOf, type CrossingPlace } from '@/world/roads/crossingIslands';
 import { planCrossingSignalsJob, trafficSignalsOn } from '@/world/roads/crossingSignals';
 import { findRouteSignalStops } from '@/world/roads/trafficLights';
 import type { WorldRoad } from '@/world/types';
@@ -49,7 +49,7 @@ describe('planCrossingSignalsJob', () => {
         expect(line.x * line.dirX).toBeCloseTo(-2.6, 5);
         const middle = (line.acrossStart + line.acrossEnd) / 2;
         expect(Math.sign(middle)).toBe(drives === 'right' ? 1 : -1);
-        expect(Math.min(Math.abs(line.acrossStart), Math.abs(line.acrossEnd))).toBeCloseTo(0.5, 5);
+        expect(Math.min(Math.abs(line.acrossStart), Math.abs(line.acrossEnd))).toBeCloseTo(ISLAND_WIDTH / 2, 5);
       }
     }
   });

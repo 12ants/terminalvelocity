@@ -32,6 +32,7 @@ export const QUICK_MENU = [
   { id: 'character', label: 'Character', icon: 'player' },
   { id: 'inventory', label: 'Inventory', icon: 'backpack', shortcut: 'I' },
   { id: 'camera', label: 'Change camera', short: 'Camera', icon: 'camera', shortcut: 'C' },
+  { id: 'sky', label: 'Weather & time', short: 'Weather', icon: 'cloud-sun' },
   { id: 'radio', label: 'Radio', icon: 'music', shortcut: 'M' },
   { id: 'inspect', label: 'Inspect world', short: 'Inspect', icon: 'inspect', shortcut: 'O' },
   { id: 'multiplayer', label: 'Multiplayer', short: 'Players', icon: 'players' },

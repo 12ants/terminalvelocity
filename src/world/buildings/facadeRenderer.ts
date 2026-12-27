@@ -92,6 +92,8 @@ export function createFacadeRenderer(
     detailAnchor?: { x: number; z: number; radius: number };
     /** The cross-fade to the skyline its facades dissolve into (lodFade.ts). */
     lodFade?: LodFadeUniforms;
+    /** Where the secondary details end, if nearer than the facades; `lodFade` without. */
+    detailFade?: LodFadeUniforms;
     /** Whether to use cell-shaded (toon) lighting. */
     celShaded?: boolean;
   } = {},
@@ -113,6 +115,7 @@ export function createFacadeRenderer(
   // replace() calls no longer force recompilation either way.
   const materials = options.materials ?? new Map<string, THREE.ShaderMaterial>();
   const ownsMaterials = options.materials === undefined;
+  const detailFade = options.detailFade ?? options.lodFade;
   const meshes: THREE.InstancedMesh[] = [];
   const doorstepMaterials = new Map<string, THREE.MeshStandardMaterial>();
   let awningMaterial: THREE.MeshStandardMaterial | null = null;
@@ -166,7 +169,7 @@ export function createFacadeRenderer(
         roughness: 0.85,
         side: THREE.DoubleSide,
       });
-      if (options.lodFade) withLodFade(awningMaterial, options.lodFade);
+      if (detailFade) withLodFade(awningMaterial, detailFade);
     }
     const mesh = new THREE.InstancedMesh(awningGeometry(), awningMaterial, awnings.length);
     mesh.name = 'terminalvelocity-facades:store-awnings';
@@ -213,7 +216,7 @@ export function createFacadeRenderer(
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
       });
-      if (options.lodFade) withLodFade(streetArtMaterial, options.lodFade);
+      if (detailFade) withLodFade(streetArtMaterial, detailFade);
     }
     const geometry = new THREE.PlaneGeometry(1, 1);
     const mesh = new THREE.InstancedMesh(geometry, streetArtMaterial, murals.length);
@@ -328,7 +331,7 @@ export function createFacadeRenderer(
       doorstepMaterials,
       options.detailCastShadow !== false,
       withSecondary,
-      options.lodFade,
+      detailFade,
     );
     const surfaces: DoorstepSurface[] = [];
     for (const building of detailed) {
@@ -352,7 +355,7 @@ export function createFacadeRenderer(
       yield;
       addAwnings(detailed);
       yield;
-      addBalconies(detailed, group, meshes, doorstepMaterials, options.detailCastShadow !== false, options.lodFade);
+      addBalconies(detailed, group, meshes, doorstepMaterials, options.detailCastShadow !== false, detailFade);
     }
     stats = {
       buildings: accepted.length,

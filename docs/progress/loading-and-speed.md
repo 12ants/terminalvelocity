@@ -146,4 +146,12 @@ Part of the [progress folder](README.md).
   `600`, Performance defaults moved to `facadeDistance: 'near'` and
   `distantBuildings: 'simple'` (`RENDER_OPTIONS_REVISION = 4`), `FACADE_FRAGMENT_SHADER`
   distance-culls fine procedural ornament past 55 m (and skips noise lookups on unlit
-  windows), and 3D secondary details cap awnings at 48 within 160 m.
+  windows), and 3D secondary details cap awnings at 48 within 160 m. (Undone 2026-12-27, below.)
+
+## One level of detail for the city in sight (2026-12-27)
+
+- Full facades Medium, the default, draws every building in full out to the PS2 look's skyline
+  (380 m), where it was 90 m, and the automatic quality no longer pulls that in. Nothing
+  dissolves into anything in view; the skyline is left for what stands in the haze between two
+  builds of the layer, for ground just streamed in, and for Near. The layer is built again each
+  64 m rather than at each cell's edge. Ornament on a wall goes by its size on screen.

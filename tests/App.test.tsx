@@ -890,7 +890,7 @@ describe('App', () => {
     const menu = () => screen.queryByRole('navigation', { name: 'Game menu' });
     expect(within(menu()!).getAllByRole('button').map((entry) => entry.getAttribute('aria-label'))).toEqual([
       'Map', 'Look for', 'Bus route', 'Random place', 'Vehicles', 'Character', 'Inventory', 'Change camera, Chase',
-      'Radio', 'Inspect world', 'Multiplayer', 'Save & load', 'Settings', 'Dev tools',
+      'Weather & time', 'Radio', 'Inspect world', 'Multiplayer', 'Save & load', 'Settings', 'Dev tools',
     ]);
     // The camera can be pressed on through its modes; what is done once takes the menu away.
     fireEvent.click(menuButton(/^Change camera/));
@@ -2476,6 +2476,23 @@ describe('App', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('opens weather and time from the clock and from the menu, and sets the weather there', () => {
+    render(<App />);
+    showWorld();
+    revealHud();
+    const clock = screen.getByRole('button', { name: /^Weather & time, / });
+    fireEvent.click(clock);
+    const panel = screen.getByRole('dialog', { name: 'Weather & time' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Rain' }));
+    expect(runtime.setWeather).toHaveBeenLastCalledWith(expect.objectContaining({ choice: 'rain' }));
+    fireEvent.click(clock);
+    expect(screen.queryByRole('dialog', { name: 'Weather & time' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Weather & time' }));
+    expect(screen.getByRole('dialog', { name: 'Weather & time' })).toBeInTheDocument();
   });
 
   it('holds the clock at midnight behind the loading curtain, and starts it with the world', () => {

@@ -20,7 +20,9 @@ and the four logs before it:
 - **A shop in a storey under 2.85m** still gets its shop door and its neon above the
   ground storey, but no display glass. Real ones are rare; a 2.8m floor is a tagging
   artefact as often as not.
-- **Measure the facade shader on a real GPU.** It does more per pixel than before. Every
+- **Measure the facade shader on a real GPU.** It does more per pixel than before, and since
+  2026-12-27 it draws every building in sight
+  ([log](../logs/2026-12-27-one-facade-from-the-haze-in.md)). Every
   figure so far is SwiftShader. Since 2026-11-29 so does the skyline under Matched, and
   both discard pixels over the fade band between them (`lodFade.ts`). On 2026-12-01 the
   facade shader added a 55 m distance LOD skipping fine procedural ornament and unlit-window

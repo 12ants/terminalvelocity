@@ -10,8 +10,8 @@
  *   ISLAND_MIN_LANE: every two-way primary, secondary and tertiary street at its mapped
  *   width.
  * - **What:** ISLAND_LENGTH along the street and ISLAND_WIDTH across it, each end tapering
- *   to a nose, laid as sidewalk (sidewalks.ts) whose whole rim is kerb, at KERB_HEIGHT over
- *   the road. Between the two halves ISLAND_GAP is left to the road: it is where people walk,
+ *   to a nose, laid as sidewalk (sidewalks.ts) whose whole rim is kerb, at ISLAND_HEIGHT
+ *   over the road, twice a pavement's, so it is seen from a car in time. Between the two halves ISLAND_GAP is left to the road: it is where people walk,
  *   and a plateau right across the stripes was a step up and a step down in the middle of
  *   every crossing. Not a collider, like every kerb in this world: a
  *   walker steps up onto it through the pavement index and a wheel rolls through it.
@@ -20,24 +20,26 @@
  */
 import type { LocalPoint, WorldRoad } from '@/world/types';
 import type { Polygon } from './polygonOps';
-import { buildSidewalkPieceJob, KERB_HEIGHT, type SidewalkGround, type SidewalkPiece } from './sidewalks';
+import { buildSidewalkPieceJob, type SidewalkGround, type SidewalkPiece } from './sidewalks';
 
 /** Along the street, both halves and the gap between them. */
-export const ISLAND_LENGTH = 7.2;
+export const ISLAND_LENGTH = 5.6;
 /** The level gap between the halves: the 3m crossing and a hand's breadth either side, so
  * no kerb stands on a stripe. */
 export const ISLAND_GAP = 3.2;
-/** Across the street. Narrow, so a lane beside it is still a lane: a bus driving 1.9m off
- * the centreline passes it with a hand's breadth to spare. */
-export const ISLAND_WIDTH = 1;
+/** Across the street. What a tertiary street, the narrowest with an island, has over
+ * between two lanes a car keeps clear of it in, driving 1.9m off the centreline. */
+export const ISLAND_WIDTH = 1.5;
+/** How far it stands over the road. */
+export const ISLAND_HEIGHT = 0.16;
 /** How far each end tapers, and the width of the nose it tapers to. */
-const ISLAND_NOSE = 0.8;
-const ISLAND_NOSE_WIDTH = 0.4;
+const ISLAND_NOSE = 0.5;
+const ISLAND_NOSE_WIDTH = 0.8;
 /** The carriageway each side of an island has to keep, metres. */
-const ISLAND_MIN_LANE = 3.4;
+const ISLAND_MIN_LANE = 3.3;
 /** From the crossing's middle to the traffic light, along the street: near enough the gap for
  * a walker standing in it to reach its button, with its heads clear of the gap. */
-export const ISLAND_POST_OFFSET = 2.25;
+export const ISLAND_POST_OFFSET = 2.2;
 /** Past the outline on every side, so no corner of it lies on the box's edge, which the
  * sidewalk builder treats as a seam into the next tile and leaves without a kerb. */
 const BOX_MARGIN = 1;
@@ -170,9 +172,8 @@ export function islandOutlines(island: CrossingIsland): Polygon[] {
 }
 
 /**
- * The island as a piece of sidewalk: laid at a kerb over `roadAt`, the carriageway's
- * height, all across it rather than falling to the ground behind as a pavement does,
- * since an island has no behind. Its own outlines are its carriageway, so every edge of it
+ * The island as a piece of sidewalk: laid at ISLAND_HEIGHT over `roadAt`, the
+ * carriageway's height, all across it. Its own outlines are its carriageway, so every edge of it
  * is a kerb.
  */
 export function* islandSidewalkPieceJob(
@@ -186,7 +187,7 @@ export function* islandSidewalkPieceJob(
     minZ = Math.min(minZ, point.z); maxZ = Math.max(maxZ, point.z);
   }
   const ground: SidewalkGround = {
-    paving: { heightAt: (x, z) => roadAt(x, z) + KERB_HEIGHT, contoursIn: () => [] },
+    paving: { heightAt: (x, z) => roadAt(x, z) + ISLAND_HEIGHT, contoursIn: () => [] },
     roadAt,
   };
   return yield* buildSidewalkPieceJob(outlines, outlines, ground, {

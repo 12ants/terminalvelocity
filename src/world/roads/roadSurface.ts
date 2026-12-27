@@ -788,13 +788,6 @@ export function tileKerbDrops(tile: SurfaceTile): KerbDrop[] {
   return planned.drops;
 }
 
-/** The outlines of the ramps a tile's streets climb out on, which its paving stands beside
- * (sidewalks.ts). */
-export function tileRamps(tile: SurfaceTile): Polygon[] {
-  const ramps = (tile as PlannedTile).runs.filter((run) => run.layer === 'ramp');
-  return ramps.length ? toPolygons(unionPaths(ramps.flatMap((run) => bufferPolylines([run.points], run.halfWidth, 'butt')))) : [];
-}
-
 /** Whether (x, z) is inside the ring, by crossing count. */
 function inRing(ring: readonly LocalPoint[], x: number, z: number): boolean {
   let inside = false;

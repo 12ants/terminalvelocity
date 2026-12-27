@@ -162,8 +162,8 @@ export const SETTING_INFO = {
   },
   facadeDistance: {
     impact: 'medium',
-    what: 'How far away buildings keep their full fronts, with doors, steps and roofs of their own. Beyond that they get simpler.',
-    cost: 'Far took about a tenth longer than Medium. Near saved less than we could measure.',
+    what: 'How far away buildings keep their full fronts and roofs. On Medium that is as far as you can see in the PS2 look. On Near they get simpler a block or two away.',
+    cost: 'Near saved less than we could measure. Far is the same as Medium while the PS2 look is on.',
   },
   distantBuildings: {
     impact: 'low',
@@ -302,7 +302,7 @@ export const SETTING_INFO = {
   },
   hudStatus: {
     impact: 'none',
-    what: 'Your speed and the time, in the corner of the screen.',
+    what: 'Your speed and the time, in the corner of the screen. Press the time to change the hour and the weather.',
     cost: 'It is a little text over the picture.',
   },
   hudContext: {
