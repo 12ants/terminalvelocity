@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
 import {
-  createNoSigns, generateNoSigns, NO_SIGN_FOOTPRINT, NO_SIGN_TOP,
+  createNoSigns, generateNoSigns, noSignsStillStanding, NO_SIGN_FOOTPRINT, NO_SIGN_TOP,
 } from '@/world/props/noSigns';
 import { noSignSpillSources } from '@/world/props/lampLightMap';
 import { PavementOccupancy } from '@/world/props/pavementOccupancy';
@@ -82,6 +82,35 @@ describe('generateNoSigns', () => {
     const after = new PavementOccupancy();
     const placed = generateNoSigns([road], after);
     for (const sign of placed) expect(after.isClear(sign.x, sign.z, NO_SIGN_FOOTPRINT, NO_SIGN_TOP)).toBe(false);
+  });
+});
+
+describe('noSignsStillStanding', () => {
+  const road = street('first');
+  // What comes in with more of the map: a street that meets the first, taken before it.
+  const roads = [{ ...street('later'), points: [{ x: 60, z: -1000 }, { x: 60, z: 1000 }] }, road];
+  const seen = generateNoSigns([road]);
+
+  it('stands the boards already seen where they were, and the new ones clear of them', () => {
+    const occupancy = new PavementOccupancy();
+    const standing = noSignsStillStanding(seen, roads, occupancy);
+    // All but those the new street runs through.
+    expect(standing).toEqual(seen.filter((sign) => Math.abs(sign.x - 60) > 7));
+    const added = generateNoSigns(roads, occupancy);
+    expect(added.length).toBeGreaterThan(0);
+    for (const sign of added) {
+      for (const old of standing) expect(Math.hypot(sign.x - old.x, sign.z - old.z)).toBeGreaterThanOrEqual(120);
+    }
+  });
+
+  it('drops one whose spot has a house on it, or no street beside it', () => {
+    const [{ x, z }] = seen;
+    const house: WorldBuilding = {
+      id: 'house', height: 10, properties: {},
+      rings: [[{ x: x - 4, z: z - 4 }, { x: x + 4, z: z - 4 }, { x: x + 4, z: z + 4 }, { x: x - 4, z: z + 4 }]],
+    };
+    expect(noSignsStillStanding(seen, [road], new PavementOccupancy(), [house])).toEqual(seen.slice(1));
+    expect(noSignsStillStanding(seen, [], new PavementOccupancy())).toEqual([]);
   });
 });
 

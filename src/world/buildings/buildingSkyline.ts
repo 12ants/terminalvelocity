@@ -166,7 +166,7 @@ export interface SkylineBuilding {
 
 /** Walls run this far into the ground, so a box on a slope or a mound shows no gap
  * under its downhill side. */
-const WALL_SINK = 0.4;
+export const WALL_SINK = 0.4;
 /** The fallback generic window module when no WorldBuilding is supplied. */
 const SKYLINE_BAY_WIDTH = 3.2;
 const SKYLINE_FLOOR_HEIGHT = 3.1;
@@ -776,6 +776,17 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
 
   void main() {
     lodFade(vWorldXZ);
+    // First, and once: the haze has a building before it has the block behind it, and what
+    // is all haze needs no windows. The derivatives before it: past a return they are undefined.
+    float pixelX = fwidth(vSkyPos.x);
+    float pixelY = fwidth(vSkyPos.y);
+    #include <logdepthbuf_fragment>
+    float fogDepth = -vViewPosition.z;
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * fogDepth * fogDepth);
+    if (fogFactor > 0.985) {
+      gl_FragColor = vec4(fogColor, 1.0);
+      return;
+    }
     vec3 wall = vAlbedo;
     vec3 albedo = wall;
     vec3 emissive = vec3(0.0);
@@ -785,8 +796,6 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
       float y = vSkyPos.y;
       float wallLength = max(vSkyPos.z, 0.001);
       float wallTop = vSkyPos.w;
-      float pixelX = fwidth(x);
-      float pixelY = fwidth(y);
       float trimTone = vSkyTrim.w;
       vec3 trim = trimTone >= 0.0
         ? mix(wall, TRIM_STONE, trimTone)
@@ -811,7 +820,9 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
         cornice = mix(cornice, trim * 1.08, above(t, 0.86, tPixel));
         albedo = mix(albedo, cornice, above(y, corniceBottom, pixelY));
       }
+      #ifdef WEATHERED_FACADES
       albedo = wornWall(albedo, x, y, groundHere, wallTop, floor(vSkyLit.w + 0.5), 0.0, 1.0);
+      #endif
 
       float ww = vSkyWindow.x;
       float wh = vSkyWindow.y;
@@ -927,7 +938,9 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
       // Ground contact shadow matching FACADE_FRAGMENT_SHADER's bottom 0.6m darkening.
       float groundContact = 1.0 - smoothstep(0.0, 0.6, y);
       albedo *= 1.0 - groundContact * 0.3;
+      #ifdef WEATHERED_FACADES
       if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, x, y, floor(vSkyLit.w + 0.5), max(pixelX, pixelY));
+      #endif
     } else if (uWetness > 0.0) {
       albedo *= wetBodyTint(vWorldNormal);
     }
@@ -941,14 +954,11 @@ ${SCENE_LIGHTING_PARS_GLSL}${CLOUD_SHADOW_GLSL}${WET_SURFACE_GLSL}${WALL_WEAR_GL
       color += wetBodyShine(vWorldNormal, normalize(cameraPosition - lampWorldPosition(vViewPosition)));
     }
     gl_FragColor = vec4(color, 1.0);
-    #include <logdepthbuf_fragment>
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     // Last, as the near tier's walls and roofs are: the colour comes graded (skyFog.ts).
     // Mixed in linear light, the haze lifted a dark roof into a pale one beside the same
     // roof up close.
-    float fogDepth = -vViewPosition.z;
-    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * fogDepth * fogDepth);
     gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
   }
 `;

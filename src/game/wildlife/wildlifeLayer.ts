@@ -9,8 +9,9 @@
  */
 import * as THREE from 'three';
 import { INSPECTION_USER_DATA_KEY, type WorldInspectionRecord } from '@/world/inspection';
+import { fallenShare, QUARRY, type Carcass, type Quarry } from '@/game/hunting/quarry';
 import { horseChance as chance } from '@/game/vehicles/horseCoats';
-import { createAnimalPose, poseGroundAnimal, poseGull, type AnimalPose } from './animalPose';
+import { createAnimalPose, poseFallen, poseGroundAnimal, poseGull, type AnimalPose } from './animalPose';
 import { buildAnimalShapes, type AnimalKind, type AnimalShape } from './animalShapes';
 import {
   createGroundAnimal, createGull, startleGull, stepGroundAnimal, stepGull, turnBack, type Danger,
@@ -37,6 +38,10 @@ const SOLID = 45;
 const ROOM = 0.7;
 const NOSE = { deer: 0.8, fox: 0.6 } as const;
 const SHOT_HEARD = 90;
+/** How fast one killed on the run stops, seconds. */
+const SLIDE_SECONDS = 0.22;
+/** How far to the side of its feet the middle of a dead one lies, metres. */
+const FALLEN_ASIDE: Readonly<Record<AnimalKind, number>> = { deer: 0.55, fox: 0.28, gull: 0.1 };
 const SHADE_DISTANCE = 60;
 const SHADE_SIDES = 8;
 const SHADE_STRENGTH = 0.42;
@@ -65,8 +70,10 @@ export interface WildlifeFrame {
   slide(point: Point, y: number): Point;
 }
 
-interface Ground { kind: 'deer' | 'fox'; mind: GroundAnimal; y: number; slope: number; graze: number; look: number; held: number; wait: number }
-interface Bird { kind: 'gull'; mind: Gull; seatY: number; wait: number }
+/** What each has besides its mind: damage taken, seconds since that killed it, and its meat. */
+interface Body { hurt: number; dead: number | null; meat: number }
+interface Ground extends Body { kind: 'deer' | 'fox'; mind: GroundAnimal; y: number; slope: number; graze: number; look: number; held: number; wait: number }
+interface Bird extends Body { kind: 'gull'; mind: Gull; seatY: number; wait: number }
 type Animal = Ground | Bird;
 
 /** What a map was gathered for. */
@@ -77,6 +84,9 @@ export interface Wildlife {
   update(dt: number, clock: number, frame: WildlifeFrame): void;
   /** Where they all are, for the dev bridge. */
   states(): Array<{ kind: AnimalKind; x: number; y: number; z: number; mood: string }>;
+  /** The living ones, to be shot at, and the dead ones with meat on them. */
+  quarry(): Quarry[];
+  carcasses(): Carcass[];
   dispose(): void;
 }
 
@@ -202,6 +212,9 @@ export function createWildlife(): Wildlife {
   let arrived = true;
   let drawn = '';
 
+  const unhurt = (kind: AnimalKind): Body => ({ hurt: 0, dead: null, meat: QUARRY[kind].meat });
+  // A dead one stays in the list until the player has gone, which is also what keeps its place
+  // from bringing in another beside it.
   const populate = ({ data, x, z, night, groundAt, waterAt }: WildlifeFrame) => {
     if (last && Math.hypot(x - last.x, z - last.z) > JUMP) arrived = true;
     last = { x, z };
@@ -237,9 +250,9 @@ export function createWildlife(): Wildlife {
         if (kind === 'gull') {
           const gull = spot as GullSpot;
           const seatY = (gull.ashore ? null : waterAt(gull.x, gull.z)) ?? groundAt(gull.x, gull.z, Infinity);
-          animals.push({ kind, mind: createGull(gull, seatY, night >= DARK), seatY, wait: 0 });
+          animals.push({ kind, mind: createGull(gull, seatY, night >= DARK), seatY, wait: 0, ...unhurt(kind) });
         } else {
-          animals.push({ kind, mind: createGroundAnimal(kind, spot), y: groundAt(spot.x, spot.z, Infinity), slope: 0, graze: 0, look: 0, held: 0, wait: 0 });
+          animals.push({ kind, mind: createGroundAnimal(kind, spot), y: groundAt(spot.x, spot.z, Infinity), slope: 0, graze: 0, look: 0, held: 0, wait: 0, ...unhurt(kind) });
         }
         out += 1;
       }
@@ -299,9 +312,46 @@ export function createWildlife(): Wildlife {
     animal.look += (look - animal.look) * (1 - Math.exp(-dt / 0.2));
   };
 
+  const stepDead = (animal: Animal, dt: number, frame: WildlifeFrame) => {
+    const { mind } = animal;
+    if (animal.kind !== 'gull') {
+      const { mind: own } = animal;
+      animal.dead = (animal.dead ?? 0) + dt;
+      animal.wait -= dt;
+      // Shot running, it comes down over a few metres rather than on the spot.
+      own.speed *= Math.exp(-dt / SLIDE_SECONDS);
+      const on = { x: own.x + Math.sin(own.heading) * own.speed * dt, z: own.z + Math.cos(own.heading) * own.speed * dt };
+      if (own.speed > 0.1 && passable(on.x, on.z)) Object.assign(own, on);
+      else own.speed = 0;
+      if (animal.wait > 0 && own.speed === 0) return;
+      animal.wait = 1.5;
+      animal.y = frame.groundAt(mind.x, mind.z, animal.y);
+      return;
+    }
+    const gull = animal.mind;
+    if (!gull.flying) {
+      animal.dead = (animal.dead ?? 0) + dt;
+      return;
+    }
+    // Out of the air with what way it had on, turning over, and it lies where it lands.
+    gull.vy -= 9.8 * dt;
+    const drag = Math.exp(-dt / 1.2);
+    gull.vx *= drag;
+    gull.vz *= drag;
+    const at = { x: gull.x + gull.vx * dt, z: gull.z + gull.vz * dt };
+    if (free(at.x, at.z) || map?.water(at.x, at.z)) Object.assign(gull, at);
+    const water = frame.waterAt(gull.x, gull.z);
+    animal.seatY = water ?? frame.groundAt(gull.x, gull.z, gull.y);
+    gull.y += gull.vy * dt;
+    gull.bank += dt * 5;
+    if (gull.y > animal.seatY) return;
+    Object.assign(gull, { y: animal.seatY, flying: false, landing: false, vx: 0, vy: 0, vz: 0, bank: 0 });
+    gull.spot = { ...gull.spot, ashore: water === null };
+  };
+
   const stepBirds = (dt: number, frame: WildlifeFrame) => {
     for (const animal of animals) {
-      if (animal.kind !== 'gull') continue;
+      if (animal.kind !== 'gull' || animal.dead !== null) continue;
       const { mind } = animal;
       animal.wait -= dt;
       if (animal.wait <= 0) {
@@ -311,7 +361,7 @@ export function createWildlife(): Wildlife {
       if (!stepGull(mind, dt, { seatY: animal.seatY, danger: frame.danger, shot: heard(frame.shot, mind) !== null, night: frame.night >= DARK })) continue;
       // One up, and those beside it follow, not quite together.
       for (const other of animals) {
-        if (other.kind !== 'gull' || other === animal || Math.hypot(other.mind.x - mind.x, other.mind.z - mind.z) > 14) continue;
+        if (other.kind !== 'gull' || other === animal || other.dead !== null || Math.hypot(other.mind.x - mind.x, other.mind.z - mind.z) > 14) continue;
         startleGull(other.mind, 0.1 + chance(other.mind.seed, 30) * 0.8);
       }
     }
@@ -344,6 +394,13 @@ export function createWildlife(): Wildlife {
         poseGroundAnimal(shape, animal.kind, { speed, stride, graze: animal.graze, look: animal.look, clock, buck: chance(mind.seed, 8) < 0.45 }, pose);
         pose.pitch += animal.slope;
       }
+      if (animal.dead !== null) {
+        const over = fallenShare(animal.dead);
+        const tip = animal.kind === 'gull' ? 0 : animal.slope;
+        pose.pitch -= tip;
+        poseFallen(shape, kind, over, animal.kind === 'gull' && !animal.mind.spot.ashore, pose);
+        pose.pitch += tip;
+      }
       _root.makeRotationFromEuler(_euler.set(pose.pitch, mind.heading, pose.roll));
       _root.setPosition(mind.x - ox, y - oy + pose.lift, mind.z - oz);
       writeAnimal(shape, pose, _root, position.array as Float32Array, normal.array as Float32Array, at);
@@ -353,17 +410,22 @@ export function createWildlife(): Wildlife {
       const strength = grounded ? SHADE_STRENGTH * Math.min(1, (SHADE_DISTANCE - off) / 20) : 0;
       if (strength <= 0) continue;
       const base = shades * (SHADE_SIDES + 1);
-      const [long, wide] = SHADE_SIZE[kind];
+      const [long, thick] = SHADE_SIZE[kind];
       const sin = Math.sin(mind.heading);
       const cos = Math.cos(mind.heading);
+      // Lying down it is wider, and its middle is off to the side of where its feet were.
+      const over = animal.dead === null ? 0 : fallenShare(animal.dead) * FALLEN_ASIDE[kind];
+      const wide = thick + over * 0.7;
+      const shadeX = mind.x - ox - cos * over;
+      const shadeZ = mind.z - oz + sin * over;
       const fall = animal.kind === 'gull' ? 0 : Math.tan(animal.slope);
-      shadePosition.setXYZ(base, mind.x - ox, y - oy + SHADE_LIFT, mind.z - oz);
+      shadePosition.setXYZ(base, shadeX, y - oy + SHADE_LIFT, shadeZ);
       shadeColor.setXYZW(base, 0, 0, 0, strength);
       for (let s = 0; s < SHADE_SIDES; s += 1) {
         const angle = (s / SHADE_SIDES) * Math.PI * 2;
         const ahead = Math.cos(angle) * long;
         const aside = Math.sin(angle) * wide;
-        shadePosition.setXYZ(base + 1 + s, mind.x - ox + sin * ahead + cos * aside, y - oy + SHADE_LIFT - fall * ahead, mind.z - oz + cos * ahead - sin * aside);
+        shadePosition.setXYZ(base + 1 + s, shadeX + sin * ahead + cos * aside, y - oy + SHADE_LIFT - fall * ahead, shadeZ + cos * ahead - sin * aside);
         shadeColor.setXYZW(base + 1 + s, 0, 0, 0, 0);
       }
       shades += 1;
@@ -410,15 +472,39 @@ export function createWildlife(): Wildlife {
     group,
     update(dt, clock, frame) {
       populate(frame);
-      for (const animal of animals) if (animal.kind !== 'gull') stepGround(animal, dt, clock, frame);
+      for (const animal of animals) {
+        if (animal.dead !== null) stepDead(animal, dt, frame);
+        else if (animal.kind !== 'gull') stepGround(animal, dt, clock, frame);
+      }
       stepBirds(dt, frame);
       draw(clock, frame);
     },
     states: () => animals.map((animal) => ({
       kind: animal.kind, x: animal.mind.x, z: animal.mind.z,
       y: animal.kind === 'gull' ? animal.mind.y : animal.y,
-      mood: animal.kind === 'gull' ? (animal.mind.landing ? 'landing' : animal.mind.flying ? 'flying' : 'sitting') : animal.mind.mood,
+      mood: animal.dead !== null ? 'dead' : animal.kind === 'gull' ? (animal.mind.landing ? 'landing' : animal.mind.flying ? 'flying' : 'sitting') : animal.mind.mood,
     })),
+    quarry: () => animals.filter(({ dead }) => dead === null).map((animal) => ({
+      kind: animal.kind, x: animal.mind.x, z: animal.mind.z,
+      y: (animal.kind === 'gull' ? animal.mind.y : animal.y) + QUARRY[animal.kind].centreY,
+      hit(damage) {
+        if (animal.dead !== null) return false;
+        animal.hurt += damage;
+        if (animal.hurt < QUARRY[animal.kind].hp) return false;
+        animal.dead = 0;
+        animal.wait = 0;
+        return true;
+      },
+    })),
+    carcasses: () => animals.filter(({ dead }) => dead !== null).map((animal) => {
+      const { x, z, heading } = animal.mind;
+      const aside = FALLEN_ASIDE[animal.kind];
+      return {
+        kind: animal.kind, x: x - Math.cos(heading) * aside, z: z + Math.sin(heading) * aside,
+        y: animal.kind === 'gull' ? animal.mind.y : animal.y, meat: animal.meat,
+        cut(pieces) { animal.meat -= pieces; },
+      };
+    }),
     dispose() {
       group.removeFromParent();
       geometry.dispose();

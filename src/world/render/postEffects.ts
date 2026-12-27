@@ -59,7 +59,7 @@ const GRAIN_RATE = 24;
 /** Red and blue offset at the frame's corners, as a share of its size. */
 const ABERRATION_AMOUNT = 0.0045;
 /** Samples per pixel of the scene target, by the Antialiasing option. The canvas itself is
- * made without MSAA where this pass can run (postPassSupported), so these are the only
+ * made without MSAA (terminalVelocityRuntime), so these are the only
  * samples: a canvas's MSAA is fixed when its context is made, and the target's can change
  * between two frames. */
 const SCENE_SAMPLES: Readonly<Record<Antialiasing, number>> = { off: 0, fxaa: 0, msaa2: 2, msaa4: 4 };
@@ -241,25 +241,6 @@ type PostRenderer = Pick<THREE.WebGLRenderer,
   'render' | 'compile' | 'getContext' | 'setRenderTarget' | 'getRenderTarget' | 'getDrawingBufferSize' | 'info'> & {
   extensions: Pick<THREE.WebGLExtensions, 'has'>;
 };
-
-/**
- * Whether this device can run the pass at all: a WebGL2 context that can draw into
- * half-float. Asked of a throwaway context before the game's own is made, because the
- * answer decides that one's MSAA: without the pass, the canvas's own is the only
- * antialiasing there can be.
- */
-export function postPassSupported(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return false;
-    const supported = gl.getExtension('EXT_color_buffer_float') !== null || gl.getExtension('EXT_color_buffer_half_float') !== null;
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return supported;
-  } catch {
-    return false;
-  }
-}
 
 export interface PostPipeline {
   /**

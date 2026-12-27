@@ -6,7 +6,7 @@ import { createSkylineMaterial } from '@/world/buildings/buildingSkyline';
 import { createStreetLightMaterials } from '@/world/props/streetLightMeshes';
 import { createLodFadeUniforms, withLodFade } from '@/world/render/lodFade';
 import { MATTE_UNIFORMS } from '@/world/render/matteShading';
-import { withWear } from '@/world/render/wear';
+import { WEATHERED_FACADES, withFacadeWear, withWear } from '@/world/render/wear';
 import { groundWearData, surfaceWearData } from '@/world/render/wearTextures';
 
 function compiled(material: THREE.Material) {
@@ -23,6 +23,17 @@ describe('worn walls', () => {
     expect(FACADE_FRAGMENT_SHADER.match(body)?.[0]).toBeTruthy();
     expect(skyline.match(body)?.[0]).toBe(FACADE_FRAGMENT_SHADER.match(body)?.[0]);
     for (const source of [FACADE_FRAGMENT_SHADER, skyline]) expect(source).toMatch(/albedo = wornWall\(/);
+  });
+
+  it('are clean and dry near and far while WEATHERED_FACADES is off, and what hangs on them too', () => {
+    for (const source of [FACADE_FRAGMENT_SHADER, createSkylineMaterial().fragmentShader]) {
+      expect(source.includes('#define WEATHERED_FACADES')).toBe(WEATHERED_FACADES);
+      const drawn = source.replace(/#ifdef WEATHERED_FACADES[\s\S]*?#endif/g, '');
+      expect(drawn).not.toMatch(/albedo \*?= [^;]*(wornWall|wetWall|plasterGone)\(/);
+    }
+    const plain = new THREE.MeshStandardMaterial();
+    const hook = plain.onBeforeCompile;
+    expect(withFacadeWear(plain, { fixed: true }).onBeforeCompile === hook).toBe(!WEATHERED_FACADES);
   });
 
   it('keep the glass and the lit windows clean of soot', () => {

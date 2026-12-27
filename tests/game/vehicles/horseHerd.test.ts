@@ -18,7 +18,7 @@ function herd() {
   const load = vi.fn((seed: number) => {
     made.push(seed);
     const group = new THREE.Group();
-    return Promise.resolve({ group, update: vi.fn(), setCoat: vi.fn(), dispose: vi.fn() } as unknown as HorseModel);
+    return Promise.resolve({ group, update: vi.fn(), lie: vi.fn(), setCoat: vi.fn(), dispose: vi.fn() } as unknown as HorseModel);
   });
   return { scene, made, load, herd: createHorseHerd(scene, load) };
 }
@@ -70,5 +70,40 @@ describe('the herd', () => {
     expect(nearest).toBeGreaterThan(0.8);
     const wandered = loose.states().filter(({ x, z }, i) => Math.hypot(x - start[i].x, z - start[i].z) > 3);
     expect(wandered.length).toBeGreaterThan(4);
+  });
+
+  it('leaves a killed one lying, not to be ridden, and brings no other in its place', async () => {
+    const { herd: loose } = herd();
+    await fill(loose);
+    const [first] = loose.states();
+    const mark = loose.quarry().find(({ x, z }) => x === first.x && z === first.z)!;
+    expect(mark.hit(80)).toBe(false);
+    expect(mark.hit(25)).toBe(true);
+    for (let k = 0; k < 600; k += 1) loose.tick(1 / 60, tick);
+    await fill(loose);
+    const dead = loose.states().filter((state) => state.dead);
+    expect(dead).toHaveLength(1);
+    expect(Math.hypot(dead[0].x - first.x, dead[0].z - first.z)).toBeLessThan(0.5);
+    expect(loose.inReach(dead[0])?.horse.state.x).not.toBe(dead[0].x);
+    expect(loose.quarry()).toHaveLength(HERD_MOST - 1);
+    expect(loose.states()).toHaveLength(HERD_MOST);
+    const [carcass] = loose.carcasses();
+    expect(carcass.meat).toBe(5);
+    carcass.cut(5);
+    expect(loose.carcasses()[0].meat).toBe(0);
+    loose.dispose();
+  });
+
+  it('keeps the wounds of one that changes hands, and takes a dead one in as dead', async () => {
+    const { herd: loose } = herd();
+    await fill(loose);
+    const [first] = loose.states();
+    loose.quarry().find(({ x, z }) => x === first.x && z === first.z)!.hit(80);
+    const { horse } = loose.inReach(first)!;
+    loose.take(horse);
+    expect(horse.hurt).toBe(80);
+    loose.give({ ...horse, hurt: 100 });
+    expect(loose.carcasses()).toHaveLength(1);
+    loose.dispose();
   });
 });

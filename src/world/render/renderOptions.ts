@@ -453,15 +453,17 @@ export function groundCellSizeFor(options: Pick<RenderOptions, 'groundDetail' | 
 
 /** How far the street detail reaches with the PS2 look on, at most, metres: the lamps,
  * furniture and near buildings of the console's short sight line. The skyline beyond it
- * reaches RETRO_SKYLINE_DISTANCE. */
-export const RETRO_BUILDING_DISTANCE = 400;
+ * reaches RETRO_SKYLINE_DISTANCE, and this has to stay short of it, or the fog would move with
+ * the render budget. */
+export const RETRO_BUILDING_DISTANCE = 375;
 /** How far buildings are drawn at all with the PS2 look on. Short of the plain look's,
  * under its thicker fog, but far past the street detail: the city reads as far as its
  * roads do rather than stopping a few blocks out while the street lights carry on.
  * 850 and then 600 until 2026-12-24: the fog, and so the ground, roads and landuse behind it,
- * come in with this, which is a tenth of a phone's frame for blocks a pixel or two high. At
- * 425 the haze swallowed the view from a roof or the air. */
-export const RETRO_SKYLINE_DISTANCE = 450;
+ * come in with this, which is a tenth of a phone's frame for blocks a pixel or two high.
+ * 450 until 2026-12-27: shapes were two thirds of a laptop's frame in the city, and a closer
+ * skyline, which is most to be seen from the air, was chosen for the speed. */
+export const RETRO_SKYLINE_DISTANCE = 380;
 
 /** The lowest the render budget pulls the building distance to, as a fraction of the
  * tier's. Below this the near buildings' edge came in to a couple of blocks, which is a

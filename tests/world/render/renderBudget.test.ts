@@ -36,25 +36,25 @@ describe('createRenderBudget', () => {
     expect(budget.getScale()).toBeLessThan(1);
   });
 
-  it('steps back up once frame time recovers for long enough, but not immediately', () => {
+  it('steps back up once frame time recovers for long enough, but not soon', () => {
     const budget = createRenderBudget();
-    for (let i = 0; i < 60; i += 1) budget.sample(dtFor(30));
-    const loweredScale = budget.getScale();
-    expect(loweredScale).toBeLessThan(1);
-
-    // Not yet — the rolling average is still dominated by the recent slow frames, and
-    // even once it clears the "fast" threshold, the streak hasn't reached STEP_UP_AFTER.
-    for (let i = 0; i < 60; i += 1) budget.sample(dtFor(60));
-    expect(budget.getScale()).toBe(loweredScale);
-
-    for (let i = 0; i < 400; i += 1) budget.sample(dtFor(60));
-    expect(budget.getScale()).toBeGreaterThan(loweredScale);
+    const run = (fps: number, seconds: number) => {
+      for (let i = 0; i < seconds * fps; i += 1) budget.sample(dtFor(fps));
+    };
+    run(20, 3.2);
+    const lowered = budget.getScale();
+    expect(lowered).toBeLessThan(0.7);
+    // A minute, because this level has been too slow once.
+    run(60, 50);
+    expect(budget.getScale()).toBe(lowered);
+    run(60, 15);
+    expect(budget.getScale()).toBeGreaterThan(lowered);
   });
 
   it('recovers to exactly full scale (1), the same ceiling as an unscaled quality tier', () => {
     const budget = createRenderBudget();
     for (let i = 0; i < 60; i += 1) budget.sample(dtFor(20));
-    for (let i = 0; i < 2_000; i += 1) budget.sample(dtFor(120));
+    for (let i = 0; i < 40_000; i += 1) budget.sample(dtFor(120));
     expect(budget.getScale()).toBe(1);
   });
 
@@ -65,18 +65,18 @@ describe('createRenderBudget', () => {
       budget.sample(dtFor(3));
       seconds += 1 / 3;
     }
-    // Four steps; counted in frames, 45 a step, they took a minute.
-    expect(budget.getScale()).toBeCloseTo(0.4, 5);
+    // Three steps; counted in frames, 45 a step, they took most of a minute.
+    expect(budget.getScale()).toBeCloseTo(0.35, 5);
     expect(seconds).toBeLessThan(8);
   });
 
   it('does not step again on the frames from before its last step', () => {
     const budget = createRenderBudget();
     for (let i = 0; i < 45; i += 1) budget.sample(dtFor(30));
-    expect(budget.getScale()).toBeCloseTo(0.85, 5);
+    expect(budget.getScale()).toBeCloseTo(0.7, 5);
     // Fast from here: the slow frames that stepped it are not held against the new scale.
     for (let i = 0; i < 100; i += 1) budget.sample(dtFor(50));
-    expect(budget.getScale()).toBeCloseTo(0.85, 5);
+    expect(budget.getScale()).toBeCloseTo(0.7, 5);
   });
 
   it('is not stepped down by a burst of a few long frames amid fast ones', () => {
@@ -88,49 +88,36 @@ describe('createRenderBudget', () => {
     expect(budget.getScale()).toBe(1);
   });
 
-  it('waits longer before each try at a level the machine cannot hold', () => {
-    const budget = createRenderBudget();
-    // Fast enough one step down, too slow at full: what a middling phone does.
-    let steps = 0;
-    for (let seconds = 0; seconds < 300;) {
-      const dt = dtFor(budget.getScale() === 1 ? 40 : 60);
-      if (budget.sample(dt)) steps += 1;
-      seconds += dt;
+  it('hardly ever moves on a machine too slow for the level above', () => {
+    for (const [aim, slow, fast] of [['smooth', 40, 60], ['floor', 9, 30]] as const) {
+      const budget = createRenderBudget();
+      let steps = 0;
+      for (let seconds = 0; seconds < 600;) {
+        const dt = dtFor(budget.getScale() === 1 ? slow : fast);
+        if (budget.sample(dt, aim)) steps += 1;
+        seconds += dt;
+      }
+      // Tried after one, two and four minutes. Some 140 steps in five minutes, once.
+      expect(steps).toBeGreaterThan(2);
+      expect(steps).toBeLessThan(13);
     }
-    // About a round trip every four seconds before, some 140 steps in five minutes.
-    expect(steps).toBeGreaterThan(2);
-    expect(steps).toBeLessThan(22);
   });
 
-  it('as a floor remembers a level it cannot hold, though the one under it does', () => {
-    const budget = createRenderBudget();
-    let tries = 0;
-    for (let seconds = 0; seconds < 300;) {
-      const before = budget.getScale();
-      const dt = dtFor(before === 1 ? 9 : 20);
-      if (budget.sample(dt, 'floor') && before < 1 && budget.getScale() === 1) tries += 1;
-      seconds += dt;
-    }
-    // Ten when the step before it, which holds, cleared the way.
-    expect(tries).toBeGreaterThan(1);
-    expect(tries).toBeLessThan(8);
-  });
-
-  it('forgets a failed try once a step up has held', () => {
+  it('forgets a failed try once the level has held', () => {
     const budget = createRenderBudget();
     const run = (fps: number, seconds: number) => {
       for (let i = 0; i < seconds * fps; i += 1) budget.sample(dtFor(fps));
     };
     run(30, 1.6);
-    run(60, 4);
+    run(60, 62);
     expect(budget.getScale()).toBe(1);
-    run(30, 1.6); // undone at once: the next try waits twice as long
-    run(60, 4);
-    expect(budget.getScale()).toBeCloseTo(0.85, 5);
-    run(60, 20); // up again, and held
+    run(30, 1.6); // too slow again: the next try waits twice as long
+    run(60, 62);
+    expect(budget.getScale()).toBeCloseTo(0.7, 5);
+    run(60, 62 + 125); // up again, and held
     expect(budget.getScale()).toBe(1);
     run(30, 1.6);
-    run(60, 4);
+    run(60, 62);
     expect(budget.getScale()).toBe(1);
   });
 
@@ -142,12 +129,12 @@ describe('createRenderBudget', () => {
     expect(budget.getScale()).toBe(1);
   });
 
-  it('as a floor leaves a slow game alone until it nears ten frames a second', () => {
+  it('as a floor leaves the settings alone until the game is under some twenty frames a second', () => {
     const budget = createRenderBudget();
-    for (let i = 0; i < 1_000; i += 1) budget.sample(dtFor(16), 'floor');
+    for (let i = 0; i < 1_000; i += 1) budget.sample(dtFor(24), 'floor');
     expect(budget.getScale()).toBe(1);
     // Four stalls in a drive, not a slow game.
-    for (let i = 0; i < 200; i += 1) budget.sample(i % 50 ? dtFor(25) : 0.4, 'floor');
+    for (let i = 0; i < 200; i += 1) budget.sample(i % 50 ? dtFor(28) : 0.4, 'floor');
     expect(budget.getScale()).toBe(1);
   });
 
@@ -158,11 +145,11 @@ describe('createRenderBudget', () => {
     expect(time).toBeLessThan(3);
   });
 
-  it('as a floor goes back up at the twenty frames a second that a paced game holds', () => {
+  it('as a floor lowers a game the pacer holds at 20 a second, and raises one it holds at 30', () => {
     const budget = createRenderBudget();
-    for (let i = 0; i < 20; i += 1) budget.sample(dtFor(12), 'floor');
+    for (let i = 0; i < 100; i += 1) budget.sample(dtFor(20), 'floor');
     expect(budget.getScale()).toBeLessThan(1);
-    for (let i = 0; i < 1_500; i += 1) budget.sample(dtFor(20), 'floor');
+    for (let i = 0; i < 6_000; i += 1) budget.sample(dtFor(30), 'floor');
     expect(budget.getScale()).toBe(1);
   });
 });

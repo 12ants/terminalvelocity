@@ -803,6 +803,7 @@ ${ORNAMENT_BIT_GLSL}
       albedo = mix(albedo, cornice, above(y, corniceBottom, pixelY));
     }
 
+    #ifdef WEATHERED_FACADES
     // ---- Wear: under everything set into the wall, over everything that is of it ------
     albedo = wornWall(albedo, xs, y, groundHere, wallTop, floor(vFacadeParams.x + 0.5), detailFade, max(pixelX, pixelY));
     float overPlinth = y - max(plinthTop, groundHere);
@@ -811,6 +812,7 @@ ${ORNAMENT_BIT_GLSL}
       float gone = plasterGone(vec2(xs + mod(vFacadeParams.x, 61.0) * 1.7, y), max(pixelX, pixelY)) - overPlinth * 0.05;
       albedo = mix(albedo, mix(baseWallColor, PLINTH_STONE, 0.4) * 0.88, smoothstep(0.0, 0.03, gone) * detailFade * fine * 0.4);
     }
+    #endif
 
     // ---- The door and everything it owns ---------------------------------------------
     // The zone is the door with its frame, fanlight, cap and lamp: doorZone() in
@@ -1009,6 +1011,7 @@ ${ORNAMENT_BIT_GLSL}
           }
         }
 
+        #ifdef WEATHERED_FACADES
         if (closeDetail) {
           // What the rain washes off a sill runs down from its ends. Gone before the cell
           // is, or it would be cut off level under every window.
@@ -1021,6 +1024,7 @@ ${ORNAMENT_BIT_GLSL}
             albedo *= 1.0 - 0.15 * (1.0 - uWetness) * drip * detailFade * mix(0.3, 1.0, fine);
           }
         }
+        #endif
 
         float openingMask = bandMask(u + hw, ww, pixelX) * bandMask(v + hh, wh, pixelY);
         // Every window is a clean rectangle with a frame; glazing bars, where a period
@@ -1142,8 +1146,10 @@ ${ORNAMENT_BIT_GLSL}
         int doorSwatch = int(clamp(vDoorStyle.w + 0.5, 0.0, ${(DOOR_PALETTE.length - 1).toFixed(1)}));
         vec3 doorColor = vDoorStyle.w < 0.0 ? uDoorColor : uDoorPalette[doorSwatch];
         albedo = doorColor * styleShade;
+        #ifdef WEATHERED_FACADES
         // Kicked and splashed at the bottom.
         albedo = mix(albedo, GRIME, 0.16 * (1.0 - smoothstep(0.05, 0.55, y - doorBottom)));
+        #endif
 
         if (closeDetail) {
           float doorLocalX = (dx + doorHalf) / max(vDoorRect.z, 0.001);
@@ -1185,7 +1191,9 @@ ${ORNAMENT_BIT_GLSL}
     // base (facadeQuad.ts), so the visible seam is at y == WALL_BASE_SINK.
     float groundContact = 1.0 - smoothstep(0.0, 0.6, vLocalPos.y - ${WALL_BASE_SINK.toFixed(1)});
     albedo *= 1.0 - groundContact * 0.3;
+    #ifdef WEATHERED_FACADES
     if (uWetness > 0.0) albedo *= wetWall(vWorldNormal, xs, y, floor(vFacadeParams.x + 0.5), max(pixelX, pixelY));
+    #endif
 
     float shadowMask = getShadowMask() * cloudSunlight(lampWorldPosition(vViewPosition));
     vec2 nightShare = wallNightShare(vLocalPos.y - ${WALL_BASE_SINK.toFixed(1)});
