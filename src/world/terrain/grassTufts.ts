@@ -1,6 +1,8 @@
 /**
  * Grass blades round the camera, bent by the wind (render/wind.ts): one instanced draw of
- * tufts, four single triangles each, in the places grassPatches.ts planted.
+ * tufts, four blades each, in the places grassPatches.ts planted. A blade is two pieces, so
+ * that it bends rather than tips over, as in James Smyth's three-grass-demo, which leonel
+ * pointed to (2026-12-27): dense, broad blades with the wind rolling through them in waves.
  *
  * The first version (2026-11-29) was a lattice wrapped round the player in the vertex shader:
  * 39 thousand vertices whatever there was to see, behind the camera and on bare streets too,
@@ -32,15 +34,17 @@ import { getSurfaceNoise, SURFACE_NOISE_SPREAD } from './surfacePattern';
  * tip out from its root (metres, and of its height), its height and its width (of the tuft's
  * and of BLADE_WIDTH). Every tuft is these four, turned. */
 const BLADES = [
-  { lean: 0.3, out: 0.03, over: 0.16, height: 1.1, width: 1 },
-  { lean: 1.9, out: 0.09, over: 0.4, height: 0.85, width: 1.15 },
-  { lean: 3.6, out: 0.08, over: 0.3, height: 0.95, width: 0.95 },
-  { lean: 5.0, out: 0.1, over: 0.48, height: 0.75, width: 1.2 },
+  { lean: 0.3, out: 0.03, over: 0.2, height: 1.15, width: 1 },
+  { lean: 1.9, out: 0.11, over: 0.5, height: 0.9, width: 1.1 },
+  { lean: 3.4, out: 0.13, over: 0.35, height: 1, width: 0.95 },
+  { lean: 4.9, out: 0.1, over: 0.55, height: 0.8, width: 1.15 },
 ] as const;
-const VERTICES = BLADES.length * 3;
+/** A blade's corners: how far up it, and which way across and how much of its root's width. */
+const CORNERS = [[0, -0.5], [0, 0.5], [0.6, -0.33], [0.6, 0.33], [1, 0]] as const;
+const FACES = [0, 1, 2, 2, 1, 3, 2, 3, 4] as const;
 /** Metres across a blade's root close to, and how much of that is added for each metre of
  * distance. */
-const BLADE_WIDTH = 0.042;
+const BLADE_WIDTH = 0.048;
 const WIDER_PER_METER = 0.15;
 
 /** Metres a blade's root is sunk into the ground, under the centimetres its height, worked
@@ -49,10 +53,13 @@ const ROOT_SINK = 0.03;
 /** A blade's colour at its root and at its tip, as a multiple of the ground's: shaded in
  * the tuft at the root, catching the sun and a little yellower at the tip. Lit as the ground
  * is, this is all that sets a blade apart from the ground behind it. */
-const ROOT_SHADE = 0.6;
-const TIP_LIGHT = [1.42, 1.4, 1.18] as const;
+const ROOT_SHADE = 0.5;
+const TIP_LIGHT = [1.5, 1.48, 1.2] as const;
 /** How much lighter a tip is in a gust of one standard deviation, in a full wind. */
-const GUST_SHEEN = 0.08;
+const GUST_SHEEN = 0.14;
+/** The waves a wind sends through the grass: metres from one to the next, and how far each
+ * bends it over in a still air and for a full wind on top. */
+const WAVE = { length: 4.5, still: 0.08, wind: 0.24 } as const;
 /** Metres round the player's middle the blades are pressed aside in. */
 const PARTED = { full: 0.2, none: 0.75 } as const;
 
@@ -61,6 +68,7 @@ const glslFloat = (value: number) => value.toFixed(4);
 const TUFT_VERTEX_PARS = /* glsl */ `
 ${GROUND_LIGHT_VERTEX_GLSL}
 attribute vec2 bladeReach;
+attribute vec2 bladeCorner;
 attribute vec3 tuftRoot;
 attribute vec4 tuftShape;
 attribute vec3 tuftTint;
@@ -79,9 +87,9 @@ float grassShare(float away) {
 `;
 
 /**
- * In place of begin_vertex. `position` is a blade's root in the tuft, its y how tall the
- * blade is at the tip and 0 at the two corners of the root; `bladeReach` is the corner's way
- * out from there: across the root in widths, over from it in heights at the tip.
+ * In place of begin_vertex. `position` is a blade's root in the tuft, its y how tall the blade
+ * is; `bladeReach` how far over its tip hangs, in heights of the tuft; `bladeCorner` where on
+ * the blade the corner is: how far up, and across in widths of the root.
  */
 const TUFT_VERTEX = /* glsl */ `
 vec3 transformed;
@@ -98,24 +106,27 @@ vec3 transformed;
   // pixels each, and stood out from it as gravel does.
   float contrast = mix(0.7, 1.0, smoothstep(0.12, 0.3, tuftShape.x * ${glslFloat(TALLEST_TUFT)}));
   contrast *= 1.0 - smoothstep(${glslFloat(GRASS_FULL)}, ${glslFloat(GRASS_REACH)}, away);
-  vec3 light;
+  float up = bladeCorner.x;
+  vec2 across = turned * normalize(vec2(-bladeReach.y, bladeReach.x));
+  at += across * (bladeCorner.y * ${glslFloat(BLADE_WIDTH)} * (1.0 + ${glslFloat(WIDER_PER_METER)} * away) * step(0.001, grow));
+  vec3 light = vec3(${glslFloat(ROOT_SHADE)});
   float lift = 0.0;
-  if (position.y > 0.0) {
+  if (up > 0.0) {
     // Pressed downwind by the gust over it, fluttering about that; a lawn's short blades
     // stiffer than a meadow's.
     float gust = clamp(windGust(tuftRoot.xz), -2.0, 2.0);
     float push = uWind.z * (0.3 + 0.7 * smoothstep(-1.2, 1.5, gust));
-    float flutter = sin(uWind.w + dot(at, vec2(0.83, 0.57)) + position.y * 9.0) * (0.08 + 0.12 * uWind.z);
-    float bend = (push + flutter) * mix(0.3, 1.0, smoothstep(0.04, 0.3, height));
+    // Downwind, each tuft a little out of step with its neighbours.
+    float wave = sin(uWind.w - dot(tuftRoot.xz, uWind.xy) * ${glslFloat(2 * Math.PI / WAVE.length)} + tuftShape.y * 1.5 + position.y * 2.0);
+    float bend = (push + wave * (${glslFloat(WAVE.still)} + ${glslFloat(WAVE.wind)} * uWind.z)) * mix(0.3, 1.0, smoothstep(0.04, 0.3, height));
     vec2 aside = tuftRoot.xz - uGrassBody;
     float parted = 1.0 - smoothstep(${glslFloat(PARTED.full)}, ${glslFloat(PARTED.none)}, length(aside));
-    at += (turned * bladeReach + uWind.xy * bend + aside / max(length(aside), 0.05) * parted) * height;
+    // The further up the further over, which is what curves it.
+    at += (turned * bladeReach + uWind.xy * bend + aside / max(length(aside), 0.05) * parted) * height * up * up;
     // A bent blade is shorter, not longer: its tip comes down as it goes over.
-    lift = position.y * height * (1.0 - 0.45 * bend * bend) * (1.0 - 0.75 * parted);
-    light = vec3(${TIP_LIGHT.map(glslFloat).join(', ')}) * (1.0 + ${glslFloat(GUST_SHEEN)} * max(gust, 0.0) * uWind.z);
-  } else {
-    at += turned * bladeReach * ${glslFloat(BLADE_WIDTH)} * (1.0 + ${glslFloat(WIDER_PER_METER)} * away) * step(0.001, grow);
-    light = vec3(${glslFloat(ROOT_SHADE)});
+    lift = position.y * height * up * (1.0 - 0.45 * bend * bend * up) * (1.0 - 0.75 * parted);
+    vec3 tip = vec3(${TIP_LIGHT.map(glslFloat).join(', ')}) * (1.0 + ${glslFloat(GUST_SHEEN)} * max(gust + wave, 0.0) * uWind.z);
+    light = mix(light, tip, up);
   }
   transformed = vec3(at.x, tuftRoot.y - ${glslFloat(ROOT_SINK)} + lift, at.y);
   // Folded away, it draws nothing: a tuft gathered for a step the camera has not taken yet.
@@ -164,29 +175,29 @@ export function createGrassTuftMaterial(uniforms: GrassUniforms, lampPools: Lamp
 
 /** One tuft, and the instances' buffers over what grassPatches.ts gathers. */
 export function createGrassTuftGeometry(patches: Pick<GrassPatches, 'out'>): THREE.InstancedBufferGeometry {
-  const positions = new Float32Array(VERTICES * 3);
-  const reaches = new Float32Array(VERTICES * 2);
+  const vertices = BLADES.length * CORNERS.length;
+  const positions = new Float32Array(vertices * 3);
+  const reaches = new Float32Array(vertices * 2);
+  const places = new Float32Array(vertices * 2);
   BLADES.forEach(({ lean, out, over, height, width }, blade) => {
     const x = Math.cos(lean);
     const z = Math.sin(lean);
-    const corners = [
-      [0, z * width / 2, -x * width / 2],
-      [0, -z * width / 2, x * width / 2],
-      [height, x * over, z * over],
-    ];
-    corners.forEach(([y, reachX, reachZ], corner) => {
-      const at = blade * 3 + corner;
-      positions.set([x * out, y, z * out], at * 3);
-      reaches.set([reachX, reachZ], at * 2);
+    CORNERS.forEach(([up, across], corner) => {
+      const at = blade * CORNERS.length + corner;
+      positions.set([x * out, height, z * out], at * 3);
+      reaches.set([x * over, z * over], at * 2);
+      places.set([up, across * width], at * 2);
     });
   });
   const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setIndex(BLADES.flatMap((_, blade) => FACES.map((corner) => blade * CORNERS.length + corner)));
   const position = new THREE.BufferAttribute(positions, 3);
   geometry.setAttribute('position', position);
   // Three takes a lit geometry with no normals to be flat-shaded, another program. Nothing reads
   // this, so it is the positions' own buffer.
   geometry.setAttribute('normal', position);
   geometry.setAttribute('bladeReach', new THREE.BufferAttribute(reaches, 2));
+  geometry.setAttribute('bladeCorner', new THREE.BufferAttribute(places, 2));
   const { roots, shapes, tints } = patches.out;
   geometry.setAttribute('tuftRoot', new THREE.InstancedBufferAttribute(roots, 3).setUsage(THREE.DynamicDrawUsage));
   geometry.setAttribute('tuftShape', new THREE.InstancedBufferAttribute(shapes, 4, true).setUsage(THREE.DynamicDrawUsage));

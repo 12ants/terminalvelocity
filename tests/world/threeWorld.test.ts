@@ -656,7 +656,7 @@ describe('Three.js world geometry', () => {
       // Down the lane through the meadow, from beside it.
       const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2500);
       const draw = (y: number) => {
-        camera.position.set(0, y, 5);
+        camera.position.set(9, y, 5);
         camera.updateMatrixWorld();
         scene.onBeforeRender(null as never, scene, camera, null as never, null as never, null as never);
       };
@@ -675,8 +675,9 @@ describe('Three.js world geometry', () => {
 
       const roots = grass.geometry.getAttribute('tuftRoot');
       const tufts = Array.from({ length: grass.geometry.instanceCount }, (_, index) => ({ x: roots.getX(index), z: roots.getZ(index) }));
-      expect(tufts.length).toBeGreaterThan(200);
-      expect(tufts.some(({ x }) => x < -8)).toBe(true);
+      expect(tufts.length).toBeGreaterThan(50);
+      expect(tufts.some(({ x }) => x < 6)).toBe(true);
+      expect(tufts.some(({ x }) => x > 13)).toBe(true);
       // None on the lane.
       expect(tufts.some(({ x, z }) => z > -40 && Math.abs(x - 10) < 2.7)).toBe(false);
 

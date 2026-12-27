@@ -618,8 +618,8 @@ export interface EffectiveRenderQuality {
   celShaded: boolean;
 }
 
-/** The grass stays round the player's feet at the lowest quality. */
-const MIN_GRASS_REACH = 0.5;
+/** The least of the grass's reach that still gets from the camera to the player's feet. */
+const MIN_GRASS_REACH = 0.8;
 
 export function resolveEffectiveRenderQuality(
   options: RenderOptions,

@@ -28,7 +28,7 @@ looking at each tuft, sent 2,800 where 1,280 showed.
 
 The shader does the same sum of distance and shrinks the last tufts of the order into the ground,
 so none is seen to come or go. What is left is drawn wider with distance, and its colour goes over
-into the ground's by the end of the 32 m.
+into the ground's by the end of the reach.
 
 ## Lit in the vertex shader
 
@@ -42,11 +42,33 @@ Photographed beside the per-pixel version by day and at 23:00 the two could not 
 It is the matte shading (`matteShading.ts`) in every case. At High without the PS2 look the ground
 takes a little of the sky's reflection on top, which the grass goes without.
 
+## Only right by the player
+
+leonel, on the pictures of the first version, which reached 32 m: "make it only appear extremely
+near". It now ends 10 m from the camera, thinning out over the last 5 (`GRASS_REACH`,
+`GRASS_FULL`, `GRASS_LAST`). On foot the camera is some 6 m behind the player, so that is about
+4 m past them; much shorter and the grass would end before their feet. For the same reason the
+render budget now pulls it in to 8 m at the least, no longer to half.
+
+## Lusher, after two examples
+
+leonel then pointed to two examples: James Smyth's three-grass-demo (MIT; looked at, no code
+taken) and Alvaro Saburido's "Creating a grass field with TSL". What was taken from them:
+
+- Blades of two pieces that curve, bent by the square of the way up, twelve tufts a square metre
+  in place of nine, a little broader, darker at the root and lighter at the tip.
+- The wind as waves travelling downwind (`WAVE`), in place of a flutter each blade had to itself.
+- Taller and shorter patches some 2.6 m apart (`sward`), worked out as a patch is planted.
+
+Not taken: their brighter greens, since the ground here is muted on purpose and the blades take
+its colour, and TSL, which the renderer does not run. Five blades and fourteen tufts a square
+metre were tried and cost 10 ms.
+
 ## Settings
 
 - On by default, and `GRASS_AVAILABLE` is gone. Every stored payload says off, since nothing else
   could be stored, so revision 14 turns it on once.
-- The render budget pulls its reach in, to half at the least. Nothing is rebuilt for it.
+- The render budget pulls its reach in, to 0.8 of it at the least. Nothing is rebuilt for it.
 - The gusts across a meadow's own colour are High's alone now: they cost every pixel of the meadow
   a texture read.
 - Lawns are 15 or 16 cm, from 10: at 448 lines the shorter ones were specks.
@@ -55,7 +77,8 @@ takes a little of the sky's reflection on top, which the grass goes without.
 ## Trade-offs and things left undone
 
 - A tuft is one brightness: the edge of a shadow falls between tufts, not across a blade.
-- Blades are single triangles. Close to, on a sharp screen with the PS2 look off, they look it.
+- The lusher blades cost two to four times the thinner ones at the same reach.
+- A mown lawn's blades are short and still read as specks.
 - None at the performance tier, whose ground is lit another way.
 - Nothing keeps the grass off bins and benches, and only the player parts it.
 
@@ -67,11 +90,13 @@ and shown in turn, the median of 126 frames each, two runs of each build in turn
 | | Vertices | Reach | A frame without | with | The grass |
 | --- | --- | --- | --- | --- | --- |
 | First grass | 39,000 | 17 m | 137.6, 138.6 ms | 148.7, 149.1 ms | 11 ms |
-| Now | 21,600 | 32 m | 137.7, 135.0 ms | 143.0, 143.5 ms | 5 to 8 ms |
+| New, first version | 21,600 | 32 m | 137.7, 135.0 ms | 143.0, 143.5 ms | 5 to 8 ms |
+| New, only near | 8,200 | 10 m | 132.1, 132.2 ms | 135.8, 134.0 ms | 2 to 4 ms |
+| Now, lusher | 18,300 | 10 m | 133.7, 130.7 ms | 141.5, 138.3 ms | 8 ms |
 
 Before the light moved to the vertex shader it was 11 to 20 ms. On a street in Södermalm (18.0757,
 59.3150) 21 tufts are drawn, on a verge.
 
-`pnpm check`: ESLint 0 errors, types clean, Vitest 5,097 passed and 3 skipped. Playwright `@lean`: 12 passed. The full Playwright suite was not run.
+`pnpm check`: ESLint 0 errors, types clean, Vitest 5,109 passed and 3 skipped. Playwright `@lean`: 12 passed. The full Playwright suite was not run.
 
 Not timed on a phone.

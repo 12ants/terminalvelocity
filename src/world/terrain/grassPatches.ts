@@ -23,15 +23,17 @@ export const PATCH_METERS = 4;
 /** Metres between two questions to the ground, which is what keeps blades off a road's edge. */
 const SAMPLE_METERS = 0.5;
 const SAMPLES = PATCH_METERS / SAMPLE_METERS;
-/** Tufts on a patch grown full: nine a square metre. */
-export const TUFTS_PER_PATCH = 144;
+/** Tufts on a patch grown full: twelve a square metre. Under 256, as a byte tells each one's
+ * place in the order. */
+export const TUFTS_PER_PATCH = 192;
 
-/** Metres from the camera all of them are drawn to, and to which any are. Half a metre of
- * meadow is a few pixels at the far end, in a colour gone over into the ground's. */
-export const GRASS_FULL = 6;
-export const GRASS_REACH = 32;
+/** Metres from the camera all of them are drawn to, and to which any are. Only what is right by
+ * the player, as leonel asked (2026-12-27): on foot the camera is some six metres behind them,
+ * so much shorter than this and the grass would end before their feet. */
+export const GRASS_FULL = 5;
+export const GRASS_REACH = 10;
 /** The last stretch of the reach, over which what is left goes. */
-export const GRASS_LAST = 10;
+export const GRASS_LAST = 5;
 /** The share just before the camera, over one so that the last tuft in the order is grown
  * whole there. */
 export const GRASS_MOST = 1.3;
@@ -54,9 +56,9 @@ const SPROUT_STEP = 0.06;
 const KEPT = 2 * Math.ceil(GRASS_REACH / PATCH_METERS) + 2;
 const NOWHERE = 0x7fffffff;
 
-/** The most tufts drawn at once: about twice what a camera on open ground sees.
+/** The most tufts drawn at once: more than a camera looking straight down on a meadow sees.
  * What is over is left out from the far end. */
-export const MOST_TUFTS = 3072;
+export const MOST_TUFTS = 1536;
 
 /** The share of a patch's tufts standing `distance` metres off, `reach` being what is left of
  * GRASS_REACH at the quality drawn at (1 is all). grassShareGlsl is the same in the shader. */
@@ -113,6 +115,22 @@ function hash(a: number, b: number, c: number): number {
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Metres between the taller and the shorter patches of a meadow, and how much taller and
+ * shorter they are: all at one height it stood like a brush. */
+const SWARD_METERS = 2.6;
+const SWARD = { least: 0.6, most: 1.45 } as const;
+
+/** How tall the grass stands about here, 1 for as tall as its kind of ground says. */
+function sward(x: number, z: number): number {
+  const column = Math.floor(x / SWARD_METERS);
+  const row = Math.floor(z / SWARD_METERS);
+  const u = THREE.MathUtils.smoothstep(x / SWARD_METERS - column, 0, 1);
+  const v = THREE.MathUtils.smoothstep(z / SWARD_METERS - row, 0, 1);
+  const near = hash(column, row, 17) * (1 - u) + hash(column + 1, row, 17) * u;
+  const next = hash(column, row + 1, 17) * (1 - u) + hash(column + 1, row + 1, 17) * u;
+  return SWARD.least + (SWARD.most - SWARD.least) * (near * (1 - v) + next * v);
 }
 
 /** The patches round the one the camera is in, nearest first. */
@@ -214,7 +232,7 @@ export function createGrassPatches(): GrassPatches {
       roots[to * 3 + 1] = y;
       roots[to * 3 + 2] = (pz + v) * PATCH_METERS;
       const turn = hash(px * 257 + index, pz, 14) * Math.PI * 2;
-      shapes[to * 4] = byte(tuft[at] * (0.7 + 0.6 * hash(px * 257 + index, pz, 15)) / TALLEST_TUFT);
+      shapes[to * 4] = byte(tuft[at] * sward(roots[to * 3], roots[to * 3 + 2]) * (0.7 + 0.6 * hash(px * 257 + index, pz, 15)) / TALLEST_TUFT);
       shapes[to * 4 + 1] = byte(index / TUFTS_PER_PATCH);
       shapes[to * 4 + 2] = byte(0.5 + 0.5 * Math.cos(turn));
       shapes[to * 4 + 3] = byte(0.5 + 0.5 * Math.sin(turn));
