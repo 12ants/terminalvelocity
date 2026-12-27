@@ -488,6 +488,18 @@ describe('App', () => {
     expect(screen.queryByRole('navigation', { name: 'Choose your character' })).not.toBeInTheDocument();
   });
 
+  it('starts a new game by itself for a link to one, with no title before it', () => {
+    showTitle();
+    runtime.startOpeningRide.mockReturnValueOnce(true);
+    render(<App newGame />);
+    expect(runtime.startOpeningRide).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('navigation', { name: 'Title' })).not.toBeInTheDocument();
+    showWorld();
+    expect(screen.getByTestId('opening-veil')).not.toHaveClass('is-lifted');
+    act(() => { captured.onOpeningReady?.(); });
+    expect(screen.getByTestId('opening-veil')).toHaveClass('is-lifted');
+  });
+
   it('asks who to be before a new game, and starts as the one chosen', () => {
     showTitle();
     render(<App />);

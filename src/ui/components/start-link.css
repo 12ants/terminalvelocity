@@ -1,0 +1,31 @@
+/* A link to a place or the speed test, before the game (StartLinkPage.tsx). */
+.start-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  box-sizing: border-box;
+  height: 100dvh;
+  padding: 24px;
+  background: #000;
+  color: #eceef0;
+  font: 600 16px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+}
+.start-link p { margin: 0; overflow-wrap: anywhere; }
+.start-link-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.start-link-actions > * {
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 9px 18px;
+  border: 1px solid rgba(236, 238, 240, .4);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.start-link small { color: rgba(236, 238, 240, .6); font-size: 11px; font-weight: 400; }
+.start-link small a { color: inherit; }
