@@ -68,8 +68,10 @@ ground goes on under the harbour. Carried bodies (boats, trains) are now left ou
 
 ## Verification
 
-VERIFY
-
+- `tsc --noEmit` and `eslint .`: no errors. Vitest, with the newest main: 5259 passed, 3 skipped,
+  473 files.
+- `@lean` Playwright: 13 passed, before the last merge of main; `boats` and `app-smoke` again after.
+- Landmarks by the water stay level: City Hall and the Vasa Museum within 0.2 m under the walls.
 - Played: rowing and stepping off at Nybroviken; the 50 m and 155 m ships driven at Söder
   Mälarstrand; af Chapman's berth.
 - Ships there: 61 draws and 20,384 triangles a frame, against 63 and 20,733 on main with eight
