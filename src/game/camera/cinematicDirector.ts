@@ -46,25 +46,6 @@ export const SHOT_FOV: Record<CinematicShotKind, number> = {
   'pass-by': 30,
 };
 
-/**
- * How much longer each shot is held over the opening film: nine to sixteen seconds rather
- * than six to ten. The film opens on black and takes most of ten seconds to fade in
- * (App's opening veil), and at the director's own pace its first cut came while the
- * picture was still coming up out of the dark; and a night bus watched while the rider
- * sleeps wants a slower cut than a ride the player is spectating.
- */
-export const OPENING_SHOT_PACE = 1.6;
-
-/** Lens per shot over the opening film, vertical degrees. Wider than the director's own:
- * the opening frames the bus in the city it is heading into, so the street round it is
- * the subject as much as the bus, and the lens is nearer the player's own (95) that the
- * WAKE UP hand-over arrives at, so the zoom out of it is a smaller one. */
-export const OPENING_SHOT_FOV: Record<CinematicShotKind, number> = {
-  flank: 62,
-  crane: 68,
-  'pass-by': 52,
-};
-
 /** The crane's reach as a multiple of the flank shot's (about 30m round a car), and the
  * elevation it rises through over the shot. */
 const CRANE_RADIUS_SCALE = 1.28;
@@ -179,8 +160,6 @@ export interface CinematicInput {
   isWater: (x: number, z: number) => boolean;
   /** Buildings along a ray. Without one no plant can be checked, so there is no pass-by. */
   cast: BoomCaster | null;
-  /** Multiplies every shot's length (OPENING_SHOT_PACE over the opening); 1 when absent. */
-  shotPace?: number;
   /**
    * Things along a ray that hide the subject without being walls: tree crowns. They never
    * pull the boom in (a camera tucked under every canopy in a park would be worse), but a
@@ -190,13 +169,17 @@ export interface CinematicInput {
 }
 
 export interface CinematicShot {
-  kind: CinematicShotKind;
+  /** A set-up of the director's, or one of the opening film's (openingFilm.ts). */
+  kind: string;
   placement: CameraPlacement;
   fov: number;
   /** True on the first frame of a shot: the camera jumps there rather than easing. */
   cut: boolean;
   /** True when the position is fixed in the world, so it must not be eased or pulled in. */
   planted: boolean;
+  /** True when the position is to be used as it is, though it travels: a camera clamped to
+   * the bus. Eased, a close one swings into the body in every turn. */
+  exact: boolean;
 }
 
 export function createCinematicShot(): CinematicShot {
@@ -206,6 +189,7 @@ export function createCinematicShot(): CinematicShot {
     fov: SHOT_FOV.flank,
     cut: false,
     planted: false,
+    exact: false,
   };
 }
 
@@ -237,7 +221,7 @@ const lookAtScratch = new THREE.Vector3();
 const sightScratch = new THREE.Vector3();
 const candidateScratch = new THREE.Vector3();
 
-function sightlineClear(cast: BoomCaster, from: THREE.Vector3, to: THREE.Vector3): boolean {
+export function sightlineClear(cast: BoomCaster, from: THREE.Vector3, to: THREE.Vector3): boolean {
   const direction = sightScratch.copy(to).sub(from);
   const length = direction.length();
   if (length < 1e-6) return true;
@@ -246,7 +230,7 @@ function sightlineClear(cast: BoomCaster, from: THREE.Vector3, to: THREE.Vector3
 }
 
 /** Clear of walls and of screens alike: what a set-up is chosen by. */
-function viewClear(input: CinematicInput, from: THREE.Vector3, to: THREE.Vector3): boolean {
+export function viewClear(input: CinematicInput, from: THREE.Vector3, to: THREE.Vector3): boolean {
   return (input.cast === null || sightlineClear(input.cast, from, to))
     && (input.screen === null || sightlineClear(input.screen, from, to));
 }
@@ -314,7 +298,7 @@ function startShot(state: CinematicDirectorState, input: CinematicInput, lookAt:
   state.shotIndex += 1;
   state.startMs = startMs;
   state.screenedSinceMs = null;
-  state.durationMs = shotDurationAt(state.seed, state.shotIndex) * (input.shotPace ?? 1);
+  state.durationMs = shotDurationAt(state.seed, state.shotIndex);
   let kind = shotKindAt(state.seed, state.shotIndex, previous);
   if (kind === 'pass-by' && !plantPassBy(state, input, lookAt)) {
     // Nowhere to stand: the flank always works, unless that is what is on screen now.
@@ -351,13 +335,14 @@ function startShot(state: CinematicDirectorState, input: CinematicInput, lookAt:
     }
   }
   state.kind = kind;
-  if (kind === 'pass-by') state.durationMs = Math.min(state.durationMs, PASS_BY_MAX_MS * (input.shotPace ?? 1));
+  if (kind === 'pass-by') state.durationMs = Math.min(state.durationMs, PASS_BY_MAX_MS);
 }
 
 function placeShot(state: CinematicDirectorState, input: CinematicInput, lookAt: THREE.Vector3, out: CinematicShot): void {
   out.kind = state.kind;
   out.fov = SHOT_FOV[state.kind];
   out.planted = state.kind === 'pass-by';
+  out.exact = false;
   out.placement.lookAt.copy(lookAt);
   switch (state.kind) {
     case 'pass-by':
