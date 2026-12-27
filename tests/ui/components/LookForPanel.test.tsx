@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LookForBar, LookForPanel } from '@/ui/components/LookForPanel';
+import { KAKNASTORNET } from '@/game/lookFor';
 import { useLookFor } from '@/ui/hooks/useLookFor';
 
 const { searchPlaces } = vi.hoisted(() => ({ searchPlaces: vi.fn() }));
@@ -19,7 +20,10 @@ describe('looking for a type of place', () => {
   const onClose = vi.fn();
   const Harness = () => {
     const look = useLookFor(() => here, setTargets);
-    return <><LookForPanel look={look} onClose={onClose} /><LookForBar look={look} onOpen={vi.fn()} /></>;
+    return <>
+      <LookForPanel look={look} onClose={onClose} /><LookForBar look={look} onOpen={vi.fn()} />
+      <button type="button" onClick={() => look.leadTo(KAKNASTORNET)}>the driver sends you</button>
+    </>;
   };
   const press = async (name: string | RegExp) => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
@@ -53,6 +57,17 @@ describe('looking for a type of place', () => {
     await press(/^Gas station1/);
     expect(lastTargets()).toMatchObject({ pickedId: 'b' });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('leads to the one place the story names, over what was looked for, until stopped', async () => {
+    render(<Harness />);
+    await press('Gas stations');
+    await press('the driver sends you');
+    expect(lastTargets()).toMatchObject({ pickedId: KAKNASTORNET.id, places: [{ name: 'Kaknästornet' }] });
+    expect(within(screen.getByRole('group', { name: 'Looking for' })).getByText('Buy a GPS')).toBeInTheDocument();
+    await press('Stop looking');
+    expect(lastTargets()).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Looking for' })).not.toBeInTheDocument();
   });
 
   it('looks again once the player is some way on, and keeps the one picked', async () => {

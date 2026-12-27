@@ -45,7 +45,7 @@ const captured: {
   onCameraMode?: (mode: CameraMode) => void;
   onHint?: (hint: string | null) => void;
   onSpeech?: (line: string | null) => void;
-  onDriverDialogue?: (open: boolean) => void;
+  onDriverDialogue?: (open: boolean, errand?: boolean) => void;
   onStamina?: (reading: { current: number; max: number; balled: boolean; climbing: boolean }) => void;
   onPickup?: (pickup: { max: number; grew: boolean; key: number }) => void;
   onPhoneFound?: () => void;
@@ -128,6 +128,7 @@ const runtime = {
   setPhonePickupAvailable: vi.fn(),
   setFlashlight: vi.fn(),
   // The runtime announces the close rather than leaving App to assume it.
+  hearDriverErrand: vi.fn(),
   closeDriverDialogue: vi.fn(() => captured.onDriverDialogue?.(false)),
   spawnCar: vi.fn(() => true),
   spawnVehicle: vi.fn(async () => true),
@@ -169,7 +170,7 @@ vi.mock('@/game/terminalVelocityRuntime', () => ({
     onCameraMode: (mode: CameraMode) => void;
     onHint: (hint: string | null) => void;
     onSpeech: (line: string | null) => void;
-    onDriverDialogue: (open: boolean) => void;
+    onDriverDialogue: (open: boolean, errand?: boolean) => void;
     onStamina: NonNullable<typeof captured.onStamina>;
     onPickup: NonNullable<typeof captured.onPickup>;
     onPhoneFound: NonNullable<typeof captured.onPhoneFound>;
@@ -2214,6 +2215,19 @@ describe('App', () => {
     expect(runtime.toggleVehicle).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog', { name: 'Driver' })).not.toBeInTheDocument();
     expect(screen.getByText('GET OFF', { selector: '.control-hint span' })).toBeInTheDocument();
+  });
+
+  it('sends the player to Kaknästornet from the opening ride, and shows the way there', () => {
+    render(<App />);
+    act(() => { captured.onMode?.('bus'); captured.onDriverDialogue?.(true, true); });
+    expect(screen.queryByRole('group', { name: 'Looking for' })).not.toBeInTheDocument();
+    pressKey('Enter');
+    expect(runtime.hearDriverErrand).toHaveBeenCalledTimes(1);
+    expect(within(screen.getByRole('group', { name: 'Looking for' })).getByText('Kaknästornet')).toBeInTheDocument();
+    expect(runtime.setLookFor).toHaveBeenLastCalledWith(expect.objectContaining({ pickedId: 'story:kaknastornet' }));
+    const saved = JSON.parse(localStorage.getItem('terminalvelocity.story.v1')!) as { flags: string[]; questLog: { beatId: string }[] };
+    expect(saved.flags).toContain('errand:buy-gps');
+    expect(saved.questLog.map((entry) => entry.beatId)).toContain('driver-errand');
   });
 
   it('closes with nothing done on Escape at the question', () => {

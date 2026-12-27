@@ -7,6 +7,7 @@
     "opening:asked-driver",
     "opening:told-driver-yes",
     "opening:told-driver-no",
+    "errand:buy-gps",
     "bonfire:met",
     "bonfire:kept-phone",
     "bonfire:took-gps",
@@ -27,6 +28,14 @@
       "trigger": { "kind": "route-progress", "routeId": "opening-ride", "progress": 0 },
       "requiredFlags": [],
       "effects": [{ "kind": "set-flag", "flag": "opening:read-first-message" }]
+    },
+    {
+      "id": "driver-errand",
+      "title": "Buy a GPS at Kaknästornet",
+      "description": "The bus driver says to go to Kaknästornet, the tall tower north of here, and buy a GPS.",
+      "trigger": { "kind": "interaction", "targetId": "bus-driver" },
+      "requiredFlags": [],
+      "effects": [{ "kind": "set-flag", "flag": "errand:buy-gps" }]
     },
     {
       "id": "meet-bonfire-pill",

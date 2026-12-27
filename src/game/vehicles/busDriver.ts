@@ -13,6 +13,28 @@ import { BUS_DOOR_HINT } from './busExit';
 import type { PlayerMode } from '@/game/terminalVelocityRuntime';
 
 export const DRIVER_TALK_HINT = 'E · TALK TO DRIVER';
+/** The opening ride's standing hint until the driver has said where to go: getting off
+ * waits for that, so PRESS B TO GET OFF would name a key that does nothing. */
+export const DRIVER_FIRST_HINT = 'TALK TO THE DRIVER';
+/** Said when the rider asks to get off before then. */
+export const DRIVER_FIRST_LINE = 'Talk to the driver first.';
+
+/**
+ * The driver's errand on the opening ride, which the story starts from: 'due' from boarding
+ * until he has said it, then 'told'. 'none' on every other ride, where the rider gets off
+ * as they please. While it is due the bus takes no request to stop, and at the end of its
+ * route it stands with the door shut.
+ */
+export type DriverErrand = 'none' | 'due' | 'told';
+
+/**
+ * Whether a bus at the end of its route waits there rather than letting the rider off: until
+ * the errand is told, and then until the conversation is over, which pulling in would end in
+ * the middle of his question.
+ */
+export function waitsAtRouteEnd(errand: DriverErrand, talking: boolean): boolean {
+  return errand === 'due' || (errand === 'told' && talking);
+}
 
 /**
  * How close the rider has to be to the driver's seat for the prompt to come up, in metres
@@ -57,10 +79,14 @@ export function canTalkToDriver(
  * prompt, replaces PRESS B TO GET OFF while it is up. `promptUp` is false while the
  * conversation is open, when the prompt has done its job and B is still the way off. The
  * two prompts never compete: the driver's reach and the door's are metres apart.
+ *
+ * With the driver's errand due the way off is to talk to him, so that is what it says, and
+ * nothing once the talk is open.
  */
-export function drivingHint(hold: OpeningHold, promptUp: boolean, doorPromptUp = false): string | null {
+export function drivingHint(hold: OpeningHold, promptUp: boolean, doorPromptUp = false, errandDue = false, talking = false): string | null {
   if (hold === 'holding') return null;
   if (promptUp) return DRIVER_TALK_HINT;
+  if (errandDue) return talking ? null : DRIVER_FIRST_HINT;
   if (doorPromptUp) return BUS_DOOR_HINT;
   return ridingHint(hold);
 }
