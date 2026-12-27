@@ -5623,7 +5623,7 @@ function WorldScene({
       const strikes = walkerStrikes.check(person.position, strikeMovers, now, personBodyRef.current);
       for (const strike of strikes) {
         combat.receive(strike.damage);
-        // Thrown along the way the vehicle was going, the way a box is (combat's runOver).
+        // Thrown along the way the vehicle was going, the way an enemy is (combat's runOver).
         exitMomentumRef.current.set(strike.body.linearVelocity.x, 0, strike.body.linearVelocity.z).multiplyScalar(0.5);
         personVerticalRef.current = { verticalVelocity: 3.5, grounded: false };
         const owner = strike.body.userData.peerVehicle;

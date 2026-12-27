@@ -33,7 +33,7 @@ describe('the night\'s shapes', () => {
     const meshes = models.group.children as THREE.Mesh[];
     models.draw(director.enemies, 0);
     expect(meshes.map(({ visible }) => visible)).toEqual([false, false]);
-    for (const kind of ['zombie', 'stalker', 'wolf', 'box'] as const) addEnemy(director, 5000, 10, 5000, 5000, 0, 0, kind);
+    for (const kind of ['zombie', 'stalker', 'wolf', 'bearman'] as const) addEnemy(director, 5000, 10, 5000, 5000, 0, 0, kind);
     models.draw(director.enemies, 1);
     expect(meshes).toHaveLength(2);
     expect(meshes.every(({ visible }) => visible)).toBe(true);

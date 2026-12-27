@@ -93,9 +93,9 @@ describe('a wolf', () => {
 
 it('day fells the dead and the stalkers, uncounted, and sends the wolves off', () => {
   const director = createEnemyDirector();
-  const [zombie, stalker, wolf, box] = (['zombie', 'stalker', 'wolf', 'box'] as const).map((kind) => addEnemy(director, 0, 0, 20, 0, 0, 0, kind));
+  const [zombie, stalker, wolf, bearman] = (['zombie', 'stalker', 'wolf', 'bearman'] as const).map((kind) => addEnemy(director, 0, 0, 20, 0, 0, 0, kind));
   endNight(director, 3);
-  expect([zombie.diedAt, stalker.diedAt, wolf.diedAt, box.diedAt]).toEqual([3, 3, null, null]);
+  expect([zombie.diedAt, stalker.diedAt, wolf.diedAt, bearman.diedAt]).toEqual([3, 3, null, null]);
   expect(wolf.mood).toBe('away');
   expect(director.kills).toBe(0);
 });

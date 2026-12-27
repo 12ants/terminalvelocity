@@ -1,7 +1,7 @@
 /**
  * The fight's sounds, made in the browser rather than loaded: a shot is a burst of
- * filtered noise over a falling thump, a box going down a square-wave drop, and so on.
- * Nothing to fetch, nothing to decode, and the boxes they belong to are not realistic
+ * filtered noise over a falling thump, an enemy going down a square-wave drop, and so on.
+ * Nothing to fetch, nothing to decode, and the enemies they belong to are not realistic
  * either.
  *
  * Each sound is a recipe (COMBAT_SOUNDS): layers of noise or tone, each with a pitch or a
@@ -83,11 +83,11 @@ export const COMBAT_SOUNDS: Record<CombatSound, CombatSoundRecipe> = {
       { source: 'noise', filter: { type: 'lowpass', frequency: { from: 1800, to: 300 } }, gain: 0.4, length: 0.06 },
     ],
   },
-  // A box hit: a short square blip, as boxy as the thing hit.
+  // An enemy hit: a short square blip.
   hit: {
     layers: [{ source: 'square', pitch: { from: 260, to: 140 }, filter: { type: 'lowpass', frequency: { from: 2000, to: 800 } }, gain: 0.3, length: 0.07 }],
   },
-  // A box going down: a falling square, and a crumple of noise.
+  // An enemy going down: a falling square, and a crumple of noise.
   kill: {
     layers: [
       { source: 'square', pitch: { from: 360, to: 50 }, filter: { type: 'lowpass', frequency: { from: 2400, to: 400 } }, gain: 0.35, length: 0.38 },

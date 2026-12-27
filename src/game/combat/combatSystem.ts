@@ -32,7 +32,7 @@ import { QUARRY, type Quarry, type QuarryKind } from '@/game/hunting/quarry';
 import type { ItemStack } from '@/game/inventory/inventory';
 import { createCombatModels, type CombatModels } from './combatModels';
 import {
-  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY, ENEMY_SPECS, isAlive, pickSpawnKind,
+  addEnemy, aliveCount, clearEnemies, createEnemyDirector, damageEnemy, ENEMY_SPECS, isAlive, pickSpawnKind,
   endNight, pruneEnemies, spawnPointAround, stepEnemies, wantsSpawn, type Enemy, type EnemyDirector, type EnemyKind,
   type EnemyWorld,
 } from './enemies';
@@ -86,7 +86,7 @@ export interface CombatWorld {
   hitPeerVehicle?(peerId: string, damage: number, weapon: WeaponKind): void;
 }
 
-/** Ammunition a box left where it died, to be walked over. */
+/** Ammunition an enemy left where it died, to be walked over. */
 export interface CombatPickup {
   x: number;
   y: number;
@@ -112,7 +112,7 @@ export interface CombatTickInput {
   /** The walker's own body, which its own shots pass through. */
   walkerBody: RigidBody | null;
   /** On horseback: the shot leaves from higher up, the crowbar is swung down past the
-   * horse, and the boxes stop at the horse's flank rather than inside it. */
+   * horse, and the enemies stop at the horse's flank rather than inside it. */
   mounted?: boolean;
   /** On foot and standing in the street, or riding a horse down it: the only time enemies come, hit, or are fought. */
   onFoot: boolean;
@@ -179,7 +179,7 @@ export interface CombatSystem {
    * player landed on this page's vehicle. The same pool gunfire draws on, so a dented car
    * goes up sooner. Whether this wrecked it. */
   damageVehicle(vehicle: CombatVehicle, damage: number): boolean;
-  /** Ammunition lying where boxes died. */
+  /** Ammunition lying where enemies died. */
   pickups(): readonly CombatPickup[];
   tick(input: CombatTickInput): CombatTickResult;
   /** Draws the enemies and effects at `now`, and the weapon in hand if `armed`. The
@@ -216,7 +216,7 @@ const PUSH_SPEED_CAP = 4;
 /** m/s a vehicle must be doing to run an enemy over rather than nudge it: a walking pace,
  * so a car rolling to a stop among them does not count. */
 const RUN_OVER_SPEED = 4;
-/** Share of the vehicle's speed a box run over is thrown on at. */
+/** Share of the vehicle's speed an enemy run over is thrown on at. */
 const RUN_OVER_THROW = 0.8;
 /** Slower than this, m/s, a vehicle kills no animal at all. */
 const SLOWEST_KILL = Math.min(...Object.values(QUARRY).map(({ runOver }) => runOver));
@@ -225,9 +225,11 @@ const SLOWEST_KILL = Math.min(...Object.values(QUARRY).map(({ runOver }) => runO
 const QUARRY_PITCH = 0.75;
 const NO_SOUNDS: CombatSound[] = [];
 const NOTHING_PICKED: readonly ItemStack[] = [];
-/** Chance a box leaves ammunition where it dies, and of that being rounds over shells. */
+/** Chance an enemy leaves ammunition where it dies, and of that being rounds over shells. */
 const DROP_CHANCE = 0.35;
 const DROP_ROUNDS_SHARE = 0.6;
+/** Least height over its feet, metres, an enemy's collider is centred at. */
+const LEAST_CENTRE = 0.54;
 /** Seconds before a place with all it may hold is asked again. */
 const FULL_HAUNT_WAIT = 1;
 /** A zombie near enough to be heard, metres, and the seconds between one groan and the next. */
@@ -238,7 +240,7 @@ const PICKUP_SECONDS = 60;
 const MAX_PICKUPS = 16;
 /** Metres from the walker's feet at which a pickup is taken. */
 const PICKUP_REACH = 1.2;
-/** What runs a box over: a car, the bus, a train. */
+/** What runs an enemy over: a car, the bus, a train. */
 const VEHICLE_CATEGORIES = CATEGORY_CAR | CATEGORY_BUS | CATEGORY_TRAINS;
 /** Dips, radians below the aim, a shot tries for something it can damage, nearest the
  * aim first; the last is a little over it, for a sign or a lamp head. Down to 14 degrees:
@@ -269,9 +271,9 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   // The walker's own collision against buildings and street furniture, at each enemy's radius,
   // so an enemy is held by what holds the walker; and by vehicles, which the walker shoves
   // through its own body but an enemy has none to shove with.
-  const resolve = (feetY: number, x: number, z: number, radius: number = ENEMY_SPECS.box.radius) => resolveCharacterMovement(
+  const resolve = (feetY: number, x: number, z: number, radius: number) => resolveCharacterMovement(
     world.physics, feetY, x, z, radius, radius,
-    CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS | CATEGORY_CAR, Math.max(ENEMY.size * 0.6, radius * 1.1),
+    CATEGORY_BUILDINGS | CATEGORY_PROPS | CATEGORY_TRAINS | CATEGORY_CAR, Math.max(LEAST_CENTRE, radius * 1.1),
     false, 'marked', CATEGORY_CAR,
   );
 
@@ -294,7 +296,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   const pendingSounds = new Set<CombatSound>();
   /** An enemy hit, heard as a kill if it was one. */
   const pickups: CombatPickup[] = [];
-  /** The tick's random source, for what a box drops: the tick's input carries it. */
+  /** The tick's random source, for what an enemy drops: the tick's input carries it. */
   let random: () => number = Math.random;
   const hitEnemy = (enemy: Enemy, damage: number, dirX: number, dirZ: number, knockback: number, now: number) => {
     const killed = damageEnemy(director, enemy, damage, dirX, dirZ, knockback, now);
@@ -373,10 +375,10 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
     }
   };
 
-  /** Kills every box a vehicle going faster than RUN_OVER_SPEED is in, and throws it on
+  /** Kills every enemy a vehicle going faster than RUN_OVER_SPEED is in, and throws it on
    * along the vehicle's way. The count of those it killed. */
   const runOver = (now: number): number => {
-    // The scan below walks every body in the world; with no box up there is nothing to find.
+    // The scan below walks every body in the world; with no enemy up there is nothing to find.
     if (aliveCount(director) === 0) return 0;
     movers.length = 0;
     for (const body of world.physics.bodies()) {
@@ -590,7 +592,7 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
   };
 
   /**
-   * Where a shot from `origin` goes. Onto a box before an animal, so a gull passing over does
+   * Where a shot from `origin` goes. Onto an enemy before an animal, so a gull passing over does
    * not draw fire off something with its fists up; and onto an animal only where it can be
    * seen and nothing else to shoot at stands nearer, so aiming at a car hits the car.
    */
@@ -794,8 +796,8 @@ export function createCombatSystem(world: CombatWorld): CombatSystem {
         if (input.onFoot && wantsSpawn(director, now)) {
           const point = spawnPointAround(input.position.x, input.position.z, input.random);
           const haunt = (input.night ?? 0) >= NIGHT.comes ? world.hauntAt?.(point.x, point.z) ?? null : null;
-          const kind = haunt ? pickNightKind(director, haunt, input.random) : pickSpawnKind(director, input.random);
-          // Nobody else fills up a haunt that has all it may hold.
+          const kind = haunt ? pickNightKind(director, haunt, input.random) : pickSpawnKind(director);
+          // A place that has all it may hold is left at that, and asked again in a while.
           if (kind === null) director.nextSpawnAt = now + FULL_HAUNT_WAIT;
           // Open water and the inside of a building are no place for an enemy. Tried again
           // next tick rather than looped here: a walker on a jetty has water most of the

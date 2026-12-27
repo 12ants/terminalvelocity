@@ -1,5 +1,5 @@
 /**
- * The enemies: red boxes and heavy axe-wielding bearmen that turn up out of sight round
+ * The enemies: heavy axe-wielding bearmen that turn up out of sight round
  * the walker and close in on it; and at night, in the places haunts.ts names, zombies,
  * stalkers and wolves instead, whose ways are nightMinds.ts's.
  *
@@ -14,7 +14,7 @@
 
 import { afterHitting, afterHurt, thinkAtNight, type EnemyMood } from './nightMinds';
 
-export type EnemyKind = 'box' | 'bearman' | 'zombie' | 'stalker' | 'wolf';
+export type EnemyKind = 'bearman' | 'zombie' | 'stalker' | 'wolf';
 
 export type EnemyMoveState = 'idle' | 'walk' | 'sprint';
 
@@ -51,23 +51,6 @@ export interface EnemySpec {
 }
 
 export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
-  box: {
-    radius: 0.45,
-    height: 0.9,
-    hitCenterY: 0.45,
-    hitRadius: 0.54,
-    maxHp: 60,
-    speed: 3.4,
-    sprintSpeed: 3.4,
-    sprintRange: 0,
-    turnRate: 5,
-    contactGap: 0.35,
-    contactDamage: 12,
-    attackInterval: 0.9,
-    contactHeight: 1.6,
-    knockbackScale: 1,
-    separation: 1.1,
-  },
   bearman: {
     radius: 0.55,
     height: 2.2,
@@ -143,23 +126,6 @@ export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
 };
 
 export const ENEMY = {
-  /** Edge of the box, metres. */
-  size: 0.9,
-  maxHp: ENEMY_SPECS.box.maxHp,
-  /** m/s. Under the walker's 5 m/s walk, so walking away gains ground and running away
-   * loses them; standing still to aim lets them close. */
-  speed: ENEMY_SPECS.box.speed,
-  /** rad/s an enemy turns toward its target, so a box sidestepped swings round rather
-   * than snapping to face the new heading. */
-  turnRate: ENEMY_SPECS.box.turnRate,
-  /** Gap, metres, between the box's face and the walker's at which it lands a hit. */
-  contactGap: ENEMY_SPECS.box.contactGap,
-  contactDamage: ENEMY_SPECS.box.contactDamage,
-  /** Seconds between one enemy's hits while it stays in contact. */
-  attackInterval: ENEMY_SPECS.box.attackInterval,
-  /** Metres either side of the walker's height an enemy can still reach it from. Taller
-   * than a box, shorter than a storey: one on the street cannot hit a walker on a roof. */
-  contactHeight: ENEMY_SPECS.box.contactHeight,
   /** Ring, metres round the walker, new enemies are placed in: past the edge of what a
    * chase camera shows at street level, close enough to arrive within ten seconds. */
   spawnMinRadius: 24,
@@ -167,8 +133,9 @@ export const ENEMY = {
   /** Seconds between spawns while fewer than `maxAlive` are up. */
   spawnInterval: 2.2,
   maxAlive: 8,
-  /** Share of spawns that turn up as a bearman, up to `maxBearmen` alive at once. */
-  bearmanSpawnShare: 0.3,
+  /** The same after a bearman: he takes a magazine to stop, so the next is not on his heels. */
+  bearmanSpawnInterval: 7,
+  /** Bearmen alive at once. */
   maxBearmen: 2,
   /** Further than this from the walker an enemy is dropped: left behind by a car, or the
    * walker teleported away. */
@@ -177,14 +144,12 @@ export const ENEMY = {
   dyingSeconds: 0.7,
   /** 1/s at which a shove dies away. */
   knockDecay: 6,
-  /** Centres closer than this push apart, so a crowd forms a ring rather than one box. */
-  separation: ENEMY_SPECS.box.separation,
   /** How far, metres, an enemy can step up onto higher ground in one tick's worth of
    * movement; more than that is a wall, and the controller already stopped it there. */
   stepUp: 0.6,
-  /** Seconds a box walks along a wall it has been stopped by before trying the straight
+  /** Seconds an enemy walks along a wall it has been stopped by before trying the straight
    * line again. With no pathfinding this is all that gets one round a building corner;
-   * without it a box with a wall between it and the walker stood there for good. */
+   * without it one with a wall between it and the walker stood there for good. */
   detourSeconds: 1.2,
   /** Share of a tick's chase that counts as stopped: less headway than this is a wall. */
   blockedProgress: 0.3,
@@ -217,7 +182,7 @@ export interface Enemy {
   detourSide: 1 | -1;
   /** Metres walked, for its stride to be drawn from. */
   walked: number;
-  /** The rest is nightMinds.ts's; a box and a bearman only ever hunt. */
+  /** The rest is nightMinds.ts's; a bearman only ever hunts. */
   mood: EnemyMood;
   moodUntil: number;
   /** Seconds a stalker has been stared at since it last did anything about it. */
@@ -231,7 +196,7 @@ export interface EnemyWorld {
   /** Ground height at a point, no higher than `maxHeight`. */
   groundAt(x: number, z: number, maxHeight?: number): number;
   /** A move from where the enemy stands to the desired point, resolved against walls. */
-  move(feetY: number, fromX: number, fromZ: number, toX: number, toZ: number, radius?: number): { x: number; z: number };
+  move(feetY: number, fromX: number, fromZ: number, toX: number, toZ: number, radius: number): { x: number; z: number };
 }
 
 export interface EnemyTarget {
@@ -274,12 +239,9 @@ export function aliveCountByKind(director: EnemyDirector, kind: EnemyKind): numb
   return count;
 }
 
-/** Chooses the next enemy kind: a bearman bruiser up to `maxBearmen` alive, otherwise a box. */
-export function pickSpawnKind(director: EnemyDirector, random: () => number): EnemyKind {
-  if (aliveCountByKind(director, 'bearman') < ENEMY.maxBearmen && random() < ENEMY.bearmanSpawnShare) {
-    return 'bearman';
-  }
-  return 'box';
+/** Who comes where the night has nobody of its own: a bearman, or null with `maxBearmen` up. */
+export function pickSpawnKind(director: EnemyDirector): EnemyKind | null {
+  return aliveCountByKind(director, 'bearman') < ENEMY.maxBearmen ? 'bearman' : null;
 }
 
 /** Whether a new enemy is due: fewer than the cap up, the interval passed, not paused. */
@@ -304,7 +266,7 @@ export function addEnemy(
   faceX: number,
   faceZ: number,
   now: number,
-  kind: EnemyKind = 'box',
+  kind: EnemyKind = 'bearman',
 ): Enemy {
   const spec = ENEMY_SPECS[kind];
   const heading = Math.atan2(faceX - x, faceZ - z);
@@ -337,7 +299,7 @@ export function addEnemy(
   };
   director.nextId += 1;
   director.enemies.push(enemy);
-  director.nextSpawnAt = now + ENEMY.spawnInterval;
+  director.nextSpawnAt = now + (kind === 'bearman' ? ENEMY.bearmanSpawnInterval : ENEMY.spawnInterval);
   return enemy;
 }
 
@@ -397,7 +359,7 @@ export function stepEnemies(
     const distance = Math.hypot(dx, dz);
 
     const bearing = Math.atan2(dx, dz);
-    const intent = enemy.kind === 'box' || enemy.kind === 'bearman' ? null : thinkAtNight(enemy, target, bearing, distance, now, dt);
+    const intent = enemy.kind === 'bearman' ? null : thinkAtNight(enemy, target, bearing, distance, now, dt);
     const detouring = now < enemy.detourUntil;
     const wanted = (intent ? intent.heading : bearing) + (detouring ? enemy.detourSide * Math.PI / 2 : 0);
     const turn = wrap(wanted - enemy.heading);
@@ -473,7 +435,7 @@ function separate(enemies: Enemy[]): void {
   }
 }
 
-/** Drops boxes that have finished dying, and live ones left too far behind. */
+/** Drops those that have finished dying, and live ones left too far behind. */
 export function pruneEnemies(director: EnemyDirector, now: number, cx: number, cz: number): void {
   const far = ENEMY.despawnRadius * ENEMY.despawnRadius;
   director.enemies = director.enemies.filter((enemy) => {
