@@ -148,7 +148,7 @@ async function benchShipped(server, root, runs) {
       while (world.pump(PUMP_BUDGET_MS)) { /* the curtain's loop, without the frames between */ }
       const elapsed = performance.now() - started;
       const { finishedSlices, worstSliceMs } = world.buildDiagnostics();
-      while (world.skylinePending()) world.pump(0);
+      while (world.skylinePending() || world.propCellsPending()) world.pump(0);
       prints.push(fingerprint(scene, world));
       console.log(`  build ${run} ${baked ? 'planned at deploy' : 'planned live     '}: ${elapsed.toFixed(0)}ms, ${finishedSlices} slices, `
         + `worst ${worstSliceMs.toFixed(1)}ms, fingerprint ${prints[prints.length - 1]}`);

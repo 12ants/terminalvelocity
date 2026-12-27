@@ -47,7 +47,7 @@ import { lookupPrecomputedArea } from '@/world/providers/areaManifestCache';
 import { markLoadStage } from '@/performance/loadMarks';
 import { loadSurfaceBake } from '@/world/providers/surfaceBakeSource';
 import { cancelSoon, scheduleSoon } from '@/performance/scheduleSoon';
-import { arriveNow, arriveOverFrames } from './snapshotArrival';
+import { arriveNow, arriveOverFrames, nextFrame } from './snapshotArrival';
 import { startPlaceElevation, startSnapshotElevation } from '@/world/providers/snapshotGround';
 import { getTileSourceDiagnostics } from '@/world/providers/vectorTileSource';
 import { createThreeWorld, type ThreeWorld } from '@/world/threeWorld';
@@ -390,7 +390,7 @@ import {
 } from '@/game/vehicles/vehicleLightRig';
 import {
   instantiateTrafficScene, prepareTrafficModel, resolveTrafficCellSpot, STREET_MODELS, trafficCellHasCar, trafficCellKey,
-  TRAFFIC_CELL_SIZE, TRAFFIC_DESPAWN_RADIUS, TRAFFIC_MIN_PLAYER_DISTANCE, TRAFFIC_MODELS, TRAFFIC_SPAWN_INTERVAL_MS,
+  TRAFFIC_CELL_SIZE, TRAFFIC_DESPAWN_RADIUS, TRAFFIC_MIN_PLAYER_DISTANCE, TRAFFIC_MODELS, TRAFFIC_SPAWN_INTERVAL_MS, TRAFFIC_START_DELAY_MS,
   TRAFFIC_SPAWN_RADIUS, TRAFFIC_TARGET, type TrafficSpot,
 } from '@/game/vehicles/trafficVehicles';
 import { createCrtTelevision, type CrtTelevision } from '@/game/crtTelevision/crtTelevision';
@@ -2043,6 +2043,8 @@ function WorldScene({
   /** Which ambient car stands in which seeded cell, so a cell is never filled twice. */
   const trafficCellsRef = useRef(new Map<string, GtaVehicle>());
   const lastTrafficSpawnRef = useRef(0);
+  /** Whether an ambient car is on its way: the next is not asked for until it stands. */
+  const trafficComingRef = useRef(false);
   const streamTrafficRef = useRef<(time: number, player: THREE.Vector3) => void>(() => {});
   /** Every vehicle in the world, spawned and ambient alike. A stable callback so the frame
    * loop and the effects can all read the one list. */
@@ -5008,6 +5010,16 @@ function WorldScene({
         return null;
       });
       if (!object || disposedRef.current) return false;
+      // Its paint has just been laid on a canvas: sent up in one frame, measured in the next
+      // and drawn in the one after, not all in the frame its file arrived.
+      await nextFrame();
+      if (disposedRef.current) return false;
+      object.traverse((child) => {
+        const map = child instanceof THREE.Mesh ? (child.material as THREE.MeshStandardMaterial).map : null;
+        if (map) gl.initTexture(map);
+      });
+      await nextFrame();
+      if (disposedRef.current) return false;
       const prepared = prepareTrafficModel(object, model);
       // The car's world footprint at this heading, inset a little so a wing over a kerb is
       // not enough to reject an otherwise clear spot.
@@ -5066,6 +5078,9 @@ function WorldScene({
       }
       // With the landmarks: a car is a model to download and parse, and none is needed yet.
       if (landmarkHoldRef.current) return;
+      // One at a time, however slow the line: the nearest empty cell stays the nearest until its
+      // car stands in it, and was asked for again every interval meanwhile.
+      if (trafficComingRef.current) return;
       if (trafficCellsRef.current.size >= TRAFFIC_TARGET) return;
       if (time - lastTrafficSpawnRef.current < TRAFFIC_SPAWN_INTERVAL_MS) return;
       // The nearest cell round the player that is seeded with a car and not yet filled.
@@ -5098,7 +5113,8 @@ function WorldScene({
       const groundY = groundHeightAt(spot.x, spot.z);
       if (!Number.isFinite(groundY) || waterSurfaceAt(spot.x, spot.z) !== null) return;
       lastTrafficSpawnRef.current = time;
-      void spawnTrafficAt(spot, groundY, bestKey);
+      trafficComingRef.current = true;
+      void spawnTrafficAt(spot, groundY, bestKey).finally(() => { trafficComingRef.current = false; });
     };
     streamTrafficRef.current = streamTraffic;
 
@@ -6312,6 +6328,8 @@ function WorldScene({
       if (landmarkHold.busyAt < 0 || building || world.skylinePending() > 0) landmarkHold.busyAt = time;
       if (time - landmarkHold.busyAt >= LANDMARK_SETTLE_MS || time - landmarkHold.readyAt >= LANDMARK_WAIT_MAX_MS) {
         landmarkHoldRef.current = null;
+        // The landmarks and the sedans go first; the library's cars, each a file, after them.
+        lastTrafficSpawnRef.current = time + TRAFFIC_START_DELAY_MS;
         landmarkLayerRef.current?.setHeld(false);
         world.setParkedCarsHeld(false);
       }

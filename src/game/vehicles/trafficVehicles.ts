@@ -147,6 +147,9 @@ export const TRAFFIC_SPAWN_RADIUS = 170;
 export const TRAFFIC_DESPAWN_RADIUS = 240;
 export const TRAFFIC_MIN_PLAYER_DISTANCE = 18;
 export const TRAFFIC_SPAWN_INTERVAL_MS = 900;
+/** How much longer the first car waits once a loaded world has settled. The landmarks and the
+ * sedans by the road are let go in that same frame, and are downloads and parses of their own. */
+export const TRAFFIC_START_DELAY_MS = 1500;
 
 /** The side of the world the ambient cars are seeded on, in metres. A cell either has a
  * parked car or does not, decided from its coordinates alone, so the same street keeps the

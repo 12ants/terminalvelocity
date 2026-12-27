@@ -47,7 +47,8 @@ anything finished moves to [`progress/`](../progress/README.md) and gets a `logs
   is worth it: draping onto the ground grid (about 0.45 s profiled in Chromium at Nacka), deck
   sheets (0.30 s), road profiles (0.25 s) and the surface's triangulation (0.21 s). Those are
   finished vertices or heights rather than outlines, so weigh the download first. The bake
-  covers the start area only.
+  covers the start area only. Since 2026-12-27 it also holds what the clipper answers in that
+  build ([log](../logs/2026-12-27-less-at-once-and-less-in-memory.md)): 0.17 s for 148 KB.
 - **Load timeline, 2026-12-07** (Nacka, SwiftShader, warm; `terminalvelocity:load:*`
   marks): data 2.1 s, ground 2.6 s, built 7.8 s, curtain gone about 11.3 s. In Node,
   `buildSurfacesInto` is 6.4 s of a 15.3 s profile, Clipper 1.5 s self, GC 2.9 s. No safe

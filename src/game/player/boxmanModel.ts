@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { gltfLoader } from '@/game/gltfLoaders';
 import { CHARACTERS, DEFAULT_CHARACTER } from './characterCatalog';
 import { applyStandingPull } from '@/world/render/depthBias';
+import { disposeModel } from '@/world/render/disposeModel';
 import { createFootPlant } from './footPlant';
 import { createRiderRig } from './riderRig';
 import type { RiderPose } from './riderPose';
@@ -116,17 +117,7 @@ export function loadBoxmanModel(url: string = CHARACTERS[DEFAULT_CHARACTER].url)
         },
         dispose() {
           mixer.stopAllAction();
-          character.traverse((object) => {
-            if (object instanceof THREE.Mesh) object.geometry.dispose();
-          });
-          // The textures too, now that a body can be swapped for another (characterCatalog.ts):
-          // a material's dispose leaves its maps on the GPU.
-          for (const material of materials) {
-            for (const value of Object.values(material)) {
-              if (value instanceof THREE.Texture) value.dispose();
-            }
-            material.dispose();
-          }
+          disposeModel(character);
         },
       });
     }, undefined, (error) => {
